@@ -43,9 +43,11 @@ pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
         shell,
         working_directory: cwd.filter(|d| d.is_dir()).or_else(dirs::home_dir),
         drain_on_exit: false,
+        // The user's variables come last so they can override ours.
         env: env
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain(cfg.env.iter().map(|(k, v)| (k.clone(), v.clone())))
             .collect(),
     }
 }

@@ -180,6 +180,9 @@ rows = 30
 image_memory = 320    # MiB of decoded inline images kept per terminal
 # terminal_name = "nyx 0.1.0"  # XTVERSION reply; defaults to "nyx <version>"
 
+# [env]                # extra environment variables for every shell
+# EDITOR = "nvim"
+
 [glass]
 fill = 0.55           # 0.20 - 1.0
 blur = 36             # 0 - 60

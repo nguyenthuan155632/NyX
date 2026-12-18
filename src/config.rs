@@ -37,6 +37,8 @@ pub struct Config {
     /// `DEFAULT_TERMINAL_NAME`. Some programs decide which features to use
     /// from this reply.
     pub terminal_name: Option<String>,
+    /// Extra environment variables for every shell Nyx starts.
+    pub env: std::collections::BTreeMap<String, String>,
     pub colors: Colors,
     pub glass: Glass,
 }
@@ -77,6 +79,7 @@ impl Default for Config {
             shell: None,
             image_memory: 320,
             terminal_name: None,
+            env: Default::default(),
             colors: Colors::default(),
             glass: Glass::default(),
         }
