@@ -132,10 +132,11 @@ want the core of one, fast, on a Mac.
 | Configuration | one short TOML file | large option surface |
 | Tabs, splits, palette | built in | built in or via a multiplexer |
 | Translucent window with live controls | built in | varies |
-| Ligatures, scripting, plugins, settings UI | no | often |
+| Ligatures | yes, when the font has them | often |
+| Scripting, plugins, settings UI | no | often |
 | Inline images | kitty and iTerm2 protocols | often |
 
-If you rely on ligatures, session restore, a scripting API or Linux and
+If you rely on session restore, a scripting API or Linux and
 Windows builds, a larger terminal is the better choice today.
 
 ## Install
@@ -180,6 +181,7 @@ Nyx reads `~/.config/nyx/config.toml`. Every key is optional:
 ```toml
 font_family = "Menlo"
 font_size = 13.0
+ligatures = true      # the font's coding ligatures (->, !=, >=), if it has any
 padding = 14.0        # space around the text of each pane, in points
 scrollback = 10000
 option_as_alt = true
@@ -207,6 +209,13 @@ dim_inactive = true
 
 Fill and blur changed with the glass controls or a palette preset are written
 back to the `[glass]` table; the rest of the file is left as it is.
+
+Ligatures come from the font: Menlo has none, while fonts such as
+JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are
+drawn over the same cells as the characters they replace, so the grid,
+selection and copy are unchanged. Cells of different colours or styles, and
+the block cursor, are never joined. Set `ligatures = false` to draw each
+character on its own.
 
 `terminal_name` is what Nyx answers when a program asks for the terminal's
 name and version (XTVERSION, `CSI > q`). Some programs choose features, such

@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use glyphon::cosmic_text::{FeatureTag, FontFeatures};
 use glyphon::fontdb::Query;
 use glyphon::{
     Attrs, Buffer, CacheKey, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style,
@@ -878,6 +879,19 @@ fn row_buffer(m: CellMetrics) -> Buffer {
     buf
 }
 
+/// A terminal row's text shaped in one line, glyphs not yet on their cells.
+fn shape_row(fs: &mut FontSystem, row: &RowSnap, m: CellMetrics, default: &Attrs) -> Buffer {
+    let mut buf = row_buffer(m);
+    let mut runs = Vec::with_capacity(row.spans.len());
+    for s in &row.spans {
+        let attrs = span_attrs(s, default);
+        presentation_spans(fs, &row.text[s.start..s.end], &attrs, &mut runs);
+    }
+    buf.set_rich_text(runs, default, Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+    buf
+}
+
 /// A glyph placed relative to its buffer's top-left corner.
 struct GlyphQuad {
     x: f32,
@@ -1194,8 +1208,10 @@ pub struct Surface {
     panes: HashMap<u64, PaneCache>,
     labels: HashMap<u64, LabelEntry>,
     frame: u64,
-    key: Option<(CellMetrics, String)>,
+    key: Option<(CellMetrics, String, bool)>,
     family: Option<String>,
+    /// Font features for terminal text (ligatures on or off).
+    features: FontFeatures,
     baseline: f32,
     /// Time the current frame spent blocked on the surface (acquire, present).
     waited: Duration,
@@ -1279,6 +1295,7 @@ impl Surface {
             frame: 0,
             key: None,
             family: None,
+            features: FontFeatures::new(),
             baseline: 0.0,
             waited: Duration::ZERO,
             shown: false,
@@ -1331,7 +1348,7 @@ impl Surface {
         if self
             .key
             .as_ref()
-            .is_none_or(|(km, kf)| *km != m || kf != scene.font_family)
+            .is_none_or(|(km, kf, kl)| *km != m || kf != scene.font_family || *kl != scene.ligatures)
         {
             self.panes.values_mut().for_each(|p| *p = PaneCache::default());
             self.labels.clear();
@@ -1339,7 +1356,8 @@ impl Surface {
             gpu.set_mono_family(&self.family);
             self.baseline =
                 shape_probe(&mut gpu.font_system, self.family.as_deref(), m.font_px, m.cell_h).1;
-            self.key = Some((m, scene.font_family.to_string()));
+            self.features = features(scene.ligatures);
+            self.key = Some((m, scene.font_family.to_string(), scene.ligatures));
         }
 
         self.frame += 1;
@@ -1616,7 +1634,9 @@ impl Surface {
         // Rows that did not change move over from last frame's map.
         let snap = &cache.snap;
         std::mem::swap(&mut cache.rows, &mut cache.spare);
-        let default = Attrs::new().family(family(self.family.as_deref()));
+        let default = Attrs::new()
+            .family(family(self.family.as_deref()))
+            .font_features(self.features.clone());
         let fg = color_unit(color(theme.fg));
         for (i, row) in snap.rows.iter().enumerate() {
             if row.blank {
@@ -1625,14 +1645,7 @@ impl Surface {
             let hash = row.hash;
             if !cache.rows.contains_key(&hash) {
                 let shaped = cache.spare.remove(&hash).unwrap_or_else(|| {
-                    let mut buf = row_buffer(m);
-                    let mut runs = Vec::with_capacity(row.spans.len());
-                    for s in &row.spans {
-                        let attrs = span_attrs(s, &default);
-                        presentation_spans(&mut gpu.font_system, &row.text[s.start..s.end], &attrs, &mut runs);
-                    }
-                    buf.set_rich_text(runs, &default, Shaping::Advanced, None);
-                    buf.shape_until_scroll(&mut gpu.font_system, false);
+                    let buf = shape_row(&mut gpu.font_system, row, m, &default);
                     Shaped::row(buf, row.cols.clone(), m.cell_w)
                 });
                 cache.rows.insert(hash, shaped);
@@ -1843,6 +1856,22 @@ fn push_rect(out: &mut Vec<u8>, r: &TermRect, (ox, oy): (f32, f32), clip: [f32; 
     };
     put(out, &[x0, y0, x1 - x0, y1 - y0, c[0], c[1], c[2], 1.0]);
     put(out, &[0.0, 0.0, 0.0, 0.0, radius, 0.0, kind, 0.0]);
+}
+
+/// Separates differently styled cells in a row's text; see `RowSnap::copy`.
+const ZWSP: char = '\u{200B}';
+
+/// Font features for terminal text: the font's defaults, or with ligatures
+/// (and the contextual alternates most coding fonts build them from) off.
+fn features(ligatures: bool) -> FontFeatures {
+    let mut f = FontFeatures::new();
+    if !ligatures {
+        f.disable(FeatureTag::STANDARD_LIGATURES)
+            .disable(FeatureTag::CONTEXTUAL_LIGATURES)
+            .disable(FeatureTag::CONTEXTUAL_ALTERNATES)
+            .disable(FeatureTag::DISCRETIONARY_LIGATURES);
+    }
+    f
 }
 
 fn span_attrs<'a>(s: &Span, default: &Attrs<'a>) -> Attrs<'a> {
@@ -2161,13 +2190,25 @@ impl RowSnap {
             let (bold, italic) = (flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
             match self.spans.last_mut() {
                 Some(s) if space || (s.fg, s.bold, s.italic) == (fg, bold, italic) => s.end = end,
-                _ => self.spans.push(Span {
-                    start,
-                    end,
-                    fg,
-                    bold,
-                    italic,
-                }),
+                last => {
+                    // The shaper joins runs that differ only in colour, so a
+                    // ligature could span two styles (or the block cursor).
+                    // A zero-width space between them makes them separate words.
+                    let end = if last.is_some() && !self.text[..start].ends_with(' ') {
+                        self.text.insert(start, ZWSP);
+                        self.cols.resize(self.text.len(), col);
+                        self.text.len()
+                    } else {
+                        end
+                    };
+                    self.spans.push(Span {
+                        start,
+                        end,
+                        fg,
+                        bold,
+                        italic,
+                    });
+                }
             }
         }
         self.rects = rects.0;
@@ -2379,14 +2420,7 @@ mod tests {
         let mut row = RowSnap::default();
         row.copy(&term, 0, &theme, key, &cur, &mut Rects(Vec::new()), &mut None);
         let default = Attrs::new().family(family(fam.as_deref()));
-        let mut runs = Vec::new();
-        for s in &row.spans {
-            let attrs = span_attrs(s, &default);
-            presentation_spans(&mut fs, &row.text[s.start..s.end], &attrs, &mut runs);
-        }
-        let mut buf = row_buffer(m);
-        buf.set_rich_text(runs, &default, Shaping::Advanced, None);
-        buf.shape_until_scroll(&mut fs, false);
+        let buf = shape_row(&mut fs, &row, m, &default);
         let mut glyphs = Vec::new();
         let mut snap = CellSnap::default();
         for run in buf.layout_runs() {
@@ -2411,6 +2445,115 @@ mod tests {
             assert_eq!(g.1, (3 * i + 1) as f32 * m.cell_w, "{seq:?}");
             assert!(g.2 > 1.5 * m.cell_w && g.2 < 2.5 * m.cell_w, "{seq:?}: width {} cell {}", g.2, m.cell_w);
         }
+    }
+
+    /// A glyph of a shaped row: its text, glyph id, the glyph the font maps
+    /// its first char to, its snapped x, and the x range its ink covers.
+    #[derive(Debug)]
+    struct RowGlyph {
+        text: String,
+        id: u16,
+        plain: u16,
+        x: f32,
+        ink: Option<(f32, f32)>,
+    }
+
+    /// Copies row 0 of a terminal fed `input` (cursor drawn at `cursor` as a
+    /// block) and shapes it as a frame would, ligatures on or off.
+    fn ligature_row(
+        fs: &mut FontSystem,
+        fam: &str,
+        m: CellMetrics,
+        input: &str,
+        cursor: Option<usize>,
+        ligatures: bool,
+    ) -> Vec<RowGlyph> {
+        let mut term = Terminal::new(40, 2, nyx_vt::Config::default());
+        term.advance(input.as_bytes());
+        let theme = crate::config::Colors::default().theme();
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let at = cursor.map(|x| (0, x));
+        let shape = if at.is_some() { CursorShape::Block } else { CursorShape::Hidden };
+        let cur = CursorDraw { at, shape, color: theme.cursor };
+        let mut row = RowSnap::default();
+        row.copy(&term, 0, &theme, key, &cur, &mut Rects(Vec::new()), &mut None);
+        let default = Attrs::new().family(Family::Name(fam)).font_features(features(ligatures));
+        let buf = shape_row(fs, &row, m, &default);
+        let mut swash = SwashCache::new();
+        let mut snap = CellSnap::default();
+        let mut out = Vec::new();
+        for run in buf.layout_runs() {
+            for g in run.glyphs {
+                let dx = snap.shift(&row.cols, m.cell_w, g.start, g.x);
+                let p = g.physical((dx, 0.0), 1.0);
+                let ink = swash
+                    .get_image_uncached(fs, p.cache_key)
+                    .filter(|i| i.placement.width > 0)
+                    .map(|i| {
+                        let x0 = p.x as f32 + i.placement.left as f32;
+                        (x0, x0 + i.placement.width as f32)
+                    });
+                let font = fs.get_font(g.font_id, g.font_weight).unwrap();
+                let text = &row.text[g.start..g.end];
+                let plain = font.as_swash().charmap().map(text.chars().next().unwrap());
+                out.push(RowGlyph { text: text.into(), id: g.glyph_id, plain, x: g.x + dx, ink });
+            }
+        }
+        out
+    }
+
+    /// Ligatures (in fonts that have them) draw across their cells and
+    /// leave the grid alone: every glyph starts at its cell and the text
+    /// after them does not drift. They never join cells of different
+    /// styles, nor the block cursor, and can be turned off.
+    #[test]
+    fn ligatures_stay_on_their_cells() {
+        let mut fs = crate::startup::load_fonts();
+        let Some(fam) = ["JetBrainsMono Nerd Font", "JetBrains Mono", "Fira Code"]
+            .into_iter()
+            .find_map(|name| resolve_family(&fs, name))
+        else {
+            eprintln!("skipped: no font with coding ligatures installed");
+            return;
+        };
+        let cell_h = natural_height(&mut fs, Some(&fam), 28.0);
+        let (advance, _) = shape_probe(&mut fs, Some(&fam), 28.0, cell_h);
+        let m = CellMetrics { font_px: 28.0, cell_w: advance.round(), cell_h };
+        let at = |col: usize| col as f32 * m.cell_w;
+        // (shaped, plain) glyph ids of the glyphs drawing `text`.
+        let cell = |row: &[RowGlyph], text: &str| -> Vec<(u16, u16)> {
+            row.iter().filter(|g| g.text == text).map(|g| (g.id, g.plain)).collect()
+        };
+        let ligated = |row: &[RowGlyph], text: &str| cell(row, text).iter().any(|(id, plain)| id != plain);
+
+        let row = ligature_row(&mut fs, &fam, m, "a -> b != c >= d", None, true);
+        // "a -> b != c >= d": every glyph at its cell, "d" at column 15.
+        for (i, g) in row.iter().filter(|g| !g.text.trim().is_empty()).enumerate() {
+            let col = [0, 2, 3, 5, 7, 8, 10, 12, 13, 15][i];
+            assert_eq!(g.x, at(col), "{g:?}");
+        }
+        assert!(ligated(&row, "-") && ligated(&row, ">"), "{row:?}");
+        assert!(ligated(&row, "!") && ligated(&row, "="), "{row:?}");
+        // The arrow is drawn over both its cells (columns 2 and 3).
+        let ink: Vec<_> = row.iter().filter(|g| g.x == at(3)).filter_map(|g| g.ink).collect();
+        let (x0, x1) = ink.iter().fold((f32::MAX, f32::MIN), |(a, b), i| (a.min(i.0), b.max(i.1)));
+        assert!(x0 < at(2) + m.cell_w / 2.0 && x1 > at(3) + m.cell_w / 2.0, "{ink:?} {row:?}");
+        assert!(x0 >= at(2) - 1.0 && x1 <= at(4) + 1.0, "{ink:?} {row:?}");
+
+        // A colour change between "-" and ">" keeps them apart.
+        let row = ligature_row(&mut fs, &fam, m, "a -\x1b[31m> b", None, true);
+        assert!(!ligated(&row, "-") && !ligated(&row, ">"), "{row:?}");
+        assert_eq!(row.iter().find(|g| g.text == "b").map(|g| g.x), Some(at(5)), "{row:?}");
+        // So does a block cursor on the "-"; with it elsewhere they join.
+        let row = ligature_row(&mut fs, &fam, m, "a -> b", Some(2), true);
+        assert!(!ligated(&row, "-") && !ligated(&row, ">"), "{row:?}");
+        let row = ligature_row(&mut fs, &fam, m, "a -> b", Some(6), true);
+        assert!(ligated(&row, ">"), "{row:?}");
+
+        // Turned off: the plain glyphs, on the same cells.
+        let row = ligature_row(&mut fs, &fam, m, "a -> b != c", None, false);
+        assert!(row.iter().all(|g| g.id == g.plain || g.text.trim().is_empty()), "{row:?}");
+        assert_eq!(row.iter().find(|g| g.text == "c").map(|g| g.x), Some(at(10)), "{row:?}");
     }
 
     /// PostScript name of the face drawing each character of `text`.

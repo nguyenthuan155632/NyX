@@ -21,6 +21,8 @@ pub const DEFAULT_TERMINAL_NAME: &str = concat!("nyx ", env!("CARGO_PKG_VERSION"
 pub struct Config {
     pub font_family: String,
     pub font_size: f32,
+    /// Draw the font's programming ligatures (`->`, `!=`, `>=` ...).
+    pub ligatures: bool,
     /// Space between a pane's edge and its text, in points.
     pub padding: f32,
     pub scrollback: usize,
@@ -71,6 +73,7 @@ impl Default for Config {
         Self {
             font_family: "Menlo".into(),
             font_size: 13.0,
+            ligatures: true,
             padding: 14.0,
             scrollback: 10_000,
             option_as_alt: true,
@@ -380,6 +383,8 @@ mod tests {
         assert_eq!(cfg.cols, 80);
         assert_eq!(cfg.padding, 4.0);
         assert_eq!(cfg.glass, Glass::default());
+        assert!(cfg.ligatures);
+        assert!(!parse("ligatures = false\n").unwrap().ligatures);
         let theme = cfg.colors.theme();
         assert_eq!(theme.fg, [255, 255, 255]);
         assert_eq!(theme.table[0], [0, 0, 0]);

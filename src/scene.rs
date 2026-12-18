@@ -128,6 +128,8 @@ pub struct Scene<'a> {
     pub over: &'a [Prim],
     pub theme: &'a Theme,
     pub font_family: &'a str,
+    /// Draw the font's ligatures.
+    pub ligatures: bool,
     pub metrics: CellMetrics,
 }
 

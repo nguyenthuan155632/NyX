@@ -996,6 +996,7 @@ impl App {
             over: &layout.over,
             theme: &self.theme,
             font_family: &self.config.font_family,
+            ligatures: self.config.ligatures,
             metrics: win.metrics,
         };
         let stats = win.surface.draw(gpu, &scene);
