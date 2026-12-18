@@ -366,7 +366,7 @@ impl GpuCore {
 
 impl Gpu {
     pub fn new(display: OwnedDisplayHandle) -> Self {
-        Self::assemble(GpuCore::new(Some(display)), FontSystem::new())
+        Self::assemble(GpuCore::new(Some(display)), crate::startup::load_fonts())
     }
 
     /// Joins a `GpuCore` with a loaded font system.
@@ -2386,6 +2386,30 @@ mod tests {
             assert!(!emoji(&f, "☀"), "{font:?} {f:?}");
             assert!(emoji(&f, "😀"), "{font:?} {f:?}");
             assert!(f.last().unwrap().1.contains("Emoji"), "{font:?} {f:?}");
+        }
+    }
+
+    /// A row whose wide characters fall back from the generic monospace
+    /// family (what a configured font that is not installed resolves to)
+    /// is laid out at a finite position, so it is drawn. macOS's bitmap-only
+    /// "GB18030 Bitmap" face used to be picked for Han characters there, and
+    /// its missing metrics put the whole row at NaN.
+    #[test]
+    fn rows_with_cjk_fallback_are_laid_out() {
+        let mut fs = crate::startup::load_fonts();
+        for fam in [None, resolve_family(&fs, "Menlo")] {
+            let cell_h = natural_height(&mut fs, fam.as_deref(), 28.0);
+            let (advance, _) = shape_probe(&mut fs, fam.as_deref(), 28.0, cell_h);
+            let m = CellMetrics { font_px: 28.0, cell_w: advance.round(), cell_h };
+            for text in ["Wide: 中文字符ABC中", "Tiếng Việt: xin chào thế giới — 日本語 한국어"] {
+                let mut buf = row_buffer(m);
+                buf.set_text(text, &Attrs::new().family(family(fam.as_deref())), Shaping::Advanced, None);
+                buf.shape_until_scroll(&mut fs, false);
+                let runs: Vec<_> = buf.layout_runs().collect();
+                assert_eq!(runs.len(), 1, "{fam:?} {text}");
+                assert!(runs[0].line_y.is_finite(), "{fam:?} {text}: line at {}", runs[0].line_y);
+                assert!(runs[0].glyphs.iter().all(|g| g.y.is_finite()), "{fam:?} {text}");
+            }
         }
     }
 }

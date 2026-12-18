@@ -76,11 +76,23 @@ impl PaneTerm {
         redraw
     }
 
-    /// Drops the scrollback, and the images anchored to it.
-    pub fn clear_history(&mut self) {
-        self.term.clear_history();
+    /// "Clear scrollback": the scrollback and, on the main screen, the
+    /// visible text too, leaving the cursor at the top left; images anchored
+    /// to either go with them. The screen is
+    /// erased in place (ED 0 from the home position) rather than with ED 2,
+    /// which would move it into the scrollback just cleared; the shell then
+    /// gets a form feed and redraws its prompt on the empty screen.
+    pub fn clear_scrollback(&mut self) {
+        clear_scrollback(&mut self.term);
         self.images.sync(&mut self.term);
     }
+}
+
+fn clear_scrollback(term: &mut Terminal) {
+    if !term.is_alt_screen() {
+        term.advance(b"\x1b[H\x1b[J");
+    }
+    term.clear_history();
 }
 
 impl Sink for PaneTerm {
@@ -102,5 +114,29 @@ impl Sink for PaneTerm {
         self.term.resize(cols, rows);
         self.images.sync(&mut self.term);
         self.flush_replies();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shell answers the form feed sent after "Clear scrollback" with
+    /// ED 2, which moves what is on screen into the scrollback; the screen
+    /// must already be empty by then.
+    #[test]
+    fn clear_scrollback_leaves_nothing_to_scroll_back_to() {
+        let mut term = Terminal::new(20, 5, nyx_vt::Config::default());
+        for i in 0..30 {
+            term.advance(format!("line {i}\r\n").as_bytes());
+        }
+        term.advance(b"$ ");
+        assert!(term.history_len() > 0);
+        clear_scrollback(&mut term);
+        assert_eq!(term.history_len(), 0);
+        // The shell's clear-screen and new prompt.
+        term.advance(b"\x1b[H\x1b[2J$ ");
+        assert_eq!(term.history_len(), 0);
+        assert_eq!(term.cursor().line, 0);
     }
 }

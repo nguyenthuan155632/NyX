@@ -429,6 +429,16 @@ impl App {
         let metrics =
             CellMetrics::new(gpu, &cfg.font_family, self.font_size, window.scale_factor());
         startup::mark_once("cell metrics ready");
+        // Cells at the real scale are not exactly the points-sized ones
+        // scaled up (each is rounded to whole pixels), so the size chosen
+        // above can be a few columns off the configured grid: fix it while
+        // the window is still hidden.
+        let scale = window.scale_factor() as f32;
+        let (want_w, want_h) = window_px_for_grid(cfg, metrics, scale);
+        let current = window.inner_size();
+        if (current.width, current.height) != (want_w, want_h) {
+            let _ = window.request_inner_size(PhysicalSize::new(want_w, want_h));
+        }
         let size = window.inner_size();
         let mut surface = Surface::new(gpu, window.clone());
         surface.resize(gpu, size.width, size.height);
@@ -1200,7 +1210,7 @@ impl App {
             Action::Focus(dir) => self.move_focus(wid, dir),
             Action::ClearScrollback => {
                 if let Some(pane) = self.focused(wid) {
-                    pane.term.lock().clear_history();
+                    pane.term.lock().clear_scrollback();
                     pane.write(&b"\x0c"[..]);
                     self.redraw(wid);
                 }
@@ -1989,6 +1999,17 @@ fn window_size(grid: (usize, usize), m: CellMetrics) -> WindowSize {
     WindowSize::with_cells(grid.0 as u16, grid.1 as u16, m.cell_w as u16, m.cell_h as u16)
 }
 
+/// Inner window size in physical pixels whose content area holds exactly the
+/// configured grid at these cell metrics.
+fn window_px_for_grid(cfg: &Config, m: CellMetrics, scale: f32) -> (u32, u32) {
+    let probe_side = 4000.0 * scale;
+    let probe = ui::content_rect(probe_side, probe_side, scale);
+    let pad = 2.0 * cfg.padding * scale;
+    let w = f32::from(cfg.cols) * m.cell_w + pad + (probe_side - probe.w);
+    let h = f32::from(cfg.rows) * m.cell_h + pad + (probe_side - probe.h);
+    (w.ceil() as u32, h.ceil() as u32)
+}
+
 /// Grid that fits `rect`, at least one cell.
 fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
     let (cols, lines) = m.grid(rect.w, rect.h);
@@ -2137,5 +2158,43 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(shell_name(&config), "fish");
+    }
+
+    /// Text an input method is still composing filters the palette like
+    /// typed text, and the commit replaces it without doubling it.
+    #[test]
+    fn palette_filters_by_ime_preedit() {
+        let mut p = PaletteState::new();
+        let all = p.items.len();
+        p.preedit = "split d".into();
+        p.refilter();
+        assert!(p.items.len() < all);
+        assert_eq!(COMMANDS[p.items[0]].title, "Pane: Split down");
+        let composing = p.items.clone();
+        p.preedit.clear();
+        p.push("split d");
+        assert_eq!(p.query, "split d");
+        assert_eq!(p.items, composing);
+    }
+
+    /// The window opens with the configured grid at the real scale, whose
+    /// rounded cells are not the points-sized ones scaled up.
+    #[test]
+    fn window_size_fits_the_configured_grid() {
+        let cfg = Config {
+            cols: 100,
+            rows: 30,
+            ..Config::default()
+        };
+        for scale in [1.0f32, 2.0, 1.5] {
+            let m = CellMetrics {
+                font_px: 14.0 * scale,
+                cell_w: (8.43 * scale).round(),
+                cell_h: (16.5 * scale).ceil(),
+            };
+            let (w, h) = window_px_for_grid(&cfg, m, scale);
+            let rect = ui::content_rect(w as f32, h as f32, scale).inset(cfg.padding * scale);
+            assert_eq!(grid_of(m, rect), (100, 30), "scale {scale}");
+        }
     }
 }

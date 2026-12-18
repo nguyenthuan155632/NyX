@@ -233,9 +233,46 @@ fn parse_file(path: &Path) -> Option<(PathBuf, Vec<FaceInfo>)> {
     let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(map);
     let mut db = Database::new();
     db.load_font_source(Source::SharedFile(path.clone(), data.clone()));
-    let faces: Vec<FaceInfo> = db.faces().cloned().collect();
-    release_pages(data.as_ref().as_ref());
+    let bytes: &[u8] = data.as_ref().as_ref();
+    let faces: Vec<FaceInfo> = db
+        .faces()
+        .filter(|face| has_scalable_metrics(bytes, face.index))
+        .cloned()
+        .collect();
+    release_pages(bytes);
     (!faces.is_empty()).then_some((path, faces))
+}
+
+/// Whether face `index` of a font file has a `head` table with a usable
+/// units-per-em. Bitmap-only faces such as macOS's "GB18030 Bitmap" (an
+/// Apple `bhed` font) have none: the shaper then computes infinite line
+/// metrics, and a terminal row that falls back to such a face for one
+/// character is laid out at NaN and not drawn at all.
+fn has_scalable_metrics(d: &[u8], index: u32) -> bool {
+    let u32_at = |o: usize| {
+        d.get(o..o.checked_add(4)?)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    let u16_at = |o: usize| {
+        d.get(o..o.checked_add(2)?)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]) as usize)
+    };
+    let off = if d.starts_with(b"ttcf") {
+        match u32_at(12 + 4 * index as usize) {
+            Some(off) => off,
+            None => return false,
+        }
+    } else {
+        0
+    };
+    let tables = u16_at(off + 4).unwrap_or(0);
+    (0..tables).any(|t| {
+        let rec = off + 12 + 16 * t;
+        d.get(rec..rec + 4) == Some(b"head".as_slice())
+            && u32_at(rec + 8)
+                .and_then(|head| u16_at(head + 18))
+                .is_some_and(|upem| (16..=16384).contains(&upem))
+    })
 }
 
 /// Drops the pages that parsing touched from this process's resident set,
@@ -562,8 +599,15 @@ mod tests {
                 f.weight,
             )
         };
+        // Less the faces without scalable metrics, which are left out.
+        let scalable = |f: &&FaceInfo| match &f.source {
+            Source::File(p) | Source::SharedFile(p, _) => {
+                std::fs::read(p).is_ok_and(|d| has_scalable_metrics(&d, f.index))
+            }
+            Source::Binary(_) => true,
+        };
         let a: Vec<_> = ours.db().faces().map(key).collect();
-        let b: Vec<_> = theirs.db().faces().map(key).collect();
+        let b: Vec<_> = theirs.db().faces().filter(scalable).map(key).collect();
         assert_eq!(a.len(), b.len());
         assert!(a == b, "face order differs");
         assert_eq!(ours.locale(), theirs.locale());
@@ -572,5 +616,20 @@ mod tests {
                 .faces()
                 .all(|f| matches!(f.source, Source::SharedFile(..)))
         );
+    }
+
+    #[test]
+    fn bitmap_only_faces_are_left_out() {
+        // A face whose `head` says 1 unit per em, and one with no `head`.
+        let mut font = vec![0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        font.extend_from_slice(b"head");
+        font.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 54]);
+        font.resize(28 + 54, 0);
+        font[28 + 19] = 1;
+        assert!(!has_scalable_metrics(&font, 0));
+        font[28 + 18..28 + 20].copy_from_slice(&2048u16.to_be_bytes());
+        assert!(has_scalable_metrics(&font, 0));
+        font[12..16].copy_from_slice(b"bhed");
+        assert!(!has_scalable_metrics(&font, 0));
     }
 }
