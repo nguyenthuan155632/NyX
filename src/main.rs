@@ -591,6 +591,7 @@ impl App {
         let term_config = term::Config {
             scrolling_history: self.config.scrollback,
             image_budget: self.config.image_memory as usize * (1 << 20),
+            version_report: Some(concat!("nyx ", env!("CARGO_PKG_VERSION")).into()),
             ..Default::default()
         };
         let mut term = Term::new(

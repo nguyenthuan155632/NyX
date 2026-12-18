@@ -358,6 +358,11 @@ pub struct Config {
 
     /// Bytes of decoded inline image data kept per terminal.
     pub image_budget: usize,
+
+    /// Name and version reported for XTVERSION (`CSI > 0 q`). `None` leaves
+    /// the query unanswered. Programs use the reply to tell that a terminal
+    /// is there to be asked about further capabilities, such as images.
+    pub version_report: Option<String>,
 }
 
 impl Default for Config {
@@ -370,6 +375,7 @@ impl Default for Config {
             kitty_keyboard: Default::default(),
             osc52: Default::default(),
             image_budget: graphics::DEFAULT_BUDGET,
+            version_report: None,
         }
     }
 }
@@ -1431,6 +1437,13 @@ impl<T: EventListener> Handler for Term<T> {
                 self.reply(Event::PtyWrite(text));
             },
             _ => debug!("Unsupported device attributes intermediate"),
+        }
+    }
+
+    fn report_version(&mut self) {
+        if let Some(version) = &self.config.version_report {
+            let text = format!("\x1bP>|{version}\x1b\\");
+            self.reply(Event::PtyWrite(text));
         }
     }
 
