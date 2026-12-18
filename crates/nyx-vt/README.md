@@ -6,8 +6,7 @@ into screen state: a grid of cells with scrollback, the cursor, modes,
 palette, title and selection. It also produces the events and reply bytes
 the host has to act on. It does no I/O and starts no threads, has no
 dependencies, and leaves the PTY (`nyx-pty`), rendering, input encoding and
-locking to the host. See `PORTING.md` for moving Nyx over from
-`alacritty_terminal`.
+locking to the host.
 
 ## Design
 
