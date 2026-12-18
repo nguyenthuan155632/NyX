@@ -52,7 +52,11 @@ fn bulk_inputs() -> Vec<(String, PathBuf)> {
             data.push(b'\n');
         }
     }
-    std::fs::write(&path, &data).unwrap();
+    // Tests running in parallel each write the same content; a rename
+    // replaces the file in one step, so a reader never sees it truncated.
+    let tmp = scratch_dir().join(format!("generated.{:?}.tmp", std::thread::current().id()));
+    std::fs::write(&tmp, &data).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
     vec![("generated".into(), path)]
 }
 
@@ -251,6 +255,129 @@ fn sigwinch_reaches_the_foreground_job() {
     assert!(s.close(SECS(2)));
 }
 
+/// What a sink saw, in order: output and size changes.
+#[derive(Default)]
+struct Log {
+    data: Vec<u8>,
+    /// Each resize with the number of output bytes received before it.
+    resizes: Vec<(usize, WindowSize)>,
+}
+
+impl Sink for Log {
+    fn advance(&mut self, bytes: &[u8]) {
+        self.data.extend_from_slice(bytes);
+    }
+
+    fn resize(&mut self, size: WindowSize) {
+        self.resizes.push((self.data.len(), size));
+    }
+}
+
+fn wait_log(term: &TermLock<Log>, needle: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if String::from_utf8_lossy(&term.lock().data).contains(needle) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// The sink hears about a resize between the output written for the old
+/// size and the output written for the new one.
+#[test]
+fn resize_reaches_the_sink_in_stream_order() {
+    let pty = Pty::spawn(
+        &sh("printf 'before\\n'; read x; stty size; exec sleep 30"),
+        WindowSize::with_cells(80, 24, 8, 16),
+        Options::default(),
+    )
+    .unwrap();
+    let term = Arc::new(TermLock::new(Log::default()));
+    pty.attach(term.clone(), |_| {}).unwrap();
+    assert!(wait_log(&term, "before", SECS(5)));
+    let size = WindowSize::with_cells(100, 30, 9, 18);
+    pty.resize(size);
+    pty.write(b"\n".as_slice()).unwrap();
+    assert!(wait_log(&term, "30 100", SECS(5)));
+    let log = term.lock();
+    let text = String::from_utf8_lossy(&log.data).into_owned();
+    let before = text.find("before").unwrap() + "before".len();
+    let after = text.find("30 100").unwrap();
+    assert_eq!(log.resizes.len(), 1, "{:?}", log.resizes);
+    let (at, got) = log.resizes[0];
+    assert_eq!(got, size);
+    assert!(
+        before <= at && at <= after,
+        "resize at {at}, output {text:?}"
+    );
+}
+
+/// Output read before a resize but not yet fed (the sink was busy, or not
+/// attached yet) still reaches the sink before the resize does.
+#[test]
+fn buffered_output_comes_before_the_resize() {
+    let pty = Pty::spawn(
+        &sh("printf 'old size\\n'; read x; printf 'new size\\n'; exec sleep 30"),
+        WindowSize::new(80, 24),
+        Options::default(),
+    )
+    .unwrap();
+    let deadline = Instant::now() + SECS(5);
+    while pty.buffered() < "old size\r\n".len() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(pty.buffered(), "old size\r\n".len());
+    pty.resize(WindowSize::new(40, 10));
+    // Give the I/O thread time to apply it while nothing is attached.
+    std::thread::sleep(Duration::from_millis(50));
+    let term = Arc::new(TermLock::new(Log::default()));
+    pty.attach(term.clone(), |_| {}).unwrap();
+    pty.write(b"\n".as_slice()).unwrap();
+    assert!(wait_log(&term, "new size", SECS(5)));
+    let log = term.lock();
+    assert_eq!(
+        log.resizes,
+        vec![("old size\r\n".len(), WindowSize::new(40, 10))]
+    );
+}
+
+/// A burst of resizes ends with the sink at the size the child sees, and
+/// a resize to the size the PTY already has is not reported.
+#[test]
+fn quick_resizes_leave_sink_and_child_the_same_size() {
+    let pty = Pty::spawn(
+        &sh("echo READY; read x; stty size; exec sleep 30"),
+        WindowSize::new(210, 49),
+        Options::default(),
+    )
+    .unwrap();
+    let term = Arc::new(TermLock::new(Log::default()));
+    pty.attach(term.clone(), |_| {}).unwrap();
+    assert!(wait_log(&term, "READY", SECS(5)));
+    for (cols, rows) in [
+        (200, 47),
+        (190, 44),
+        (181, 42),
+        (190, 44),
+        (200, 47),
+        (96, 22),
+    ] {
+        pty.resize(WindowSize::new(cols, rows));
+    }
+    pty.write(b"\n".as_slice()).unwrap();
+    assert!(wait_log(&term, "22 96", SECS(5)));
+    assert_eq!(
+        term.lock().resizes.last().map(|r| r.1),
+        Some(WindowSize::new(96, 22))
+    );
+    let seen = term.lock().resizes.len();
+    pty.resize(WindowSize::new(96, 22));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(term.lock().resizes.len(), seen);
+}
+
 #[test]
 fn exit_status_comes_after_the_last_output() {
     let s = start(&sh("printf 'hello world'; exit 3"));
@@ -269,6 +396,47 @@ fn exit_waits_for_a_large_final_burst() {
         assert_eq!(status.and_then(|s| s.code()), Some(7));
         assert_eq!(data.len(), 3_000_000);
     }
+}
+
+/// A consumer slower than the exit drain's idle timeout: while the buffer
+/// is full the I/O thread cannot read, which is not the end of the output.
+#[test]
+fn exit_waits_for_a_slow_consumer() {
+    struct Slow(usize);
+    impl Sink for Slow {
+        fn advance(&mut self, bytes: &[u8]) {
+            // Longer than `exit_drain_idle`.
+            std::thread::sleep(Duration::from_millis(80));
+            self.0 += bytes.len();
+        }
+    }
+    let opts = Options {
+        buffer: 4096,
+        chunk: 1024,
+        ..Options::default()
+    };
+    let pty = Pty::spawn(
+        &sh("head -c 20000 /dev/zero | tr '\\0' a; exit 5"),
+        WindowSize::new(80, 24),
+        opts,
+    )
+    .unwrap();
+    let sink = Arc::new(TermLock::new(Slow(0)));
+    let (tx, rx) = mpsc::channel();
+    pty.attach(sink.clone(), move |ev| {
+        let _ = tx.send(ev);
+    })
+    .unwrap();
+    loop {
+        match rx.recv_timeout(SECS(30)).expect("no exit") {
+            Event::Exit(status) => {
+                assert_eq!(status.and_then(|s| s.code()), Some(5));
+                break;
+            }
+            Event::Wakeup => {}
+        }
+    }
+    assert_eq!(sink.lock().0, 20000);
 }
 
 /// Exit is reported even when a background process keeps the PTY open.

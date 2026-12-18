@@ -2,8 +2,6 @@
 //! file count), gathered on a worker thread so the UI never waits for git.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_int, c_void};
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -25,71 +23,10 @@ pub struct GitRequest {
     pub pid: u32,
 }
 
-// libproc, part of libSystem.
-unsafe extern "C" {
-    fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int)
-    -> c_int;
-    fn proc_name(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
-    fn proc_listchildpids(pid: c_int, buffer: *mut c_void, size: c_int) -> c_int;
-}
-
-const PROC_PIDVNODEPATHINFO: c_int = 9;
-/// `struct proc_vnodepathinfo`: two `vnode_info_path` (current and root
-/// directory), each a 152-byte `vnode_info` followed by a MAXPATHLEN path.
-const VNODEPATHINFO_SIZE: usize = 2352;
-const CDIR_PATH_OFFSET: usize = 152;
-const MAXPATHLEN: usize = 1024;
-
-fn process_name(pid: u32) -> Option<String> {
-    let mut buf = [0u8; 64];
-    // SAFETY: the buffer is valid for `buf.len()` bytes.
-    let n = unsafe { proc_name(pid as c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
-}
-
-fn first_child(pid: u32) -> Option<u32> {
-    let mut pids = [0 as c_int; 16];
-    let size = std::mem::size_of_val(&pids) as c_int;
-    // SAFETY: the buffer is valid for `size` bytes; the call returns a count.
-    let n = unsafe { proc_listchildpids(pid as c_int, pids.as_mut_ptr().cast(), size) };
-    (n > 0).then(|| pids[0] as u32).filter(|&p| p > 0)
-}
-
-fn process_cwd(pid: u32) -> Option<PathBuf> {
-    let mut buf = [0u8; VNODEPATHINFO_SIZE];
-    // SAFETY: the buffer has the size of `struct proc_vnodepathinfo`, which
-    // is what this flavor fills in.
-    let n = unsafe {
-        proc_pidinfo(
-            pid as c_int,
-            PROC_PIDVNODEPATHINFO,
-            0,
-            buf.as_mut_ptr().cast(),
-            buf.len() as c_int,
-        )
-    };
-    if n as usize != VNODEPATHINFO_SIZE {
-        return None;
-    }
-    let path = &buf[CDIR_PATH_OFFSET..CDIR_PATH_OFFSET + MAXPATHLEN];
-    let path = CStr::from_bytes_until_nul(path).ok()?;
-    let path = std::ffi::OsStr::from_bytes(path.to_bytes());
-    let path = PathBuf::from(path);
-    path.is_absolute().then_some(path)
-}
-
-/// Working directory of the shell started as process `pid`. The default shell
-/// runs under `login`, whose own directory never changes, so for `login` this
-/// looks at its child, the shell. A few system calls; cheap enough to call on
-/// the UI thread.
+/// Working directory of process `pid` (the pane's shell). A few system
+/// calls; cheap enough to call on the UI thread.
 pub fn shell_cwd(pid: u32) -> Option<PathBuf> {
-    // `login` runs as root, so its name may not be readable: treat that the
-    // same as seeing "login".
-    let shell = match process_name(pid) {
-        Some(name) if name != "login" => pid,
-        _ => first_child(pid).unwrap_or(pid),
-    };
-    process_cwd(shell)
+    nyx_pty::process_cwd(i32::try_from(pid).ok()?)
 }
 
 /// The directory of shell `pid`, and the git branch and changed-file count
@@ -203,8 +140,8 @@ mod tests {
     fn own_directory() {
         let me = std::process::id();
         assert_eq!(shell_cwd(me), std::env::current_dir().ok());
-        assert!(process_name(me).is_some());
         assert_eq!(shell_cwd(u32::MAX >> 1), None);
+        assert_eq!(shell_cwd(u32::MAX), None);
     }
 
     #[test]
@@ -214,7 +151,7 @@ mod tests {
             .current_dir("/tmp")
             .spawn()
             .unwrap();
-        let cwd = process_cwd(child.id());
+        let cwd = shell_cwd(child.id());
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(

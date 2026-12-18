@@ -69,7 +69,7 @@ impl Default for Config {
 /// Deliberate deviations from xterm that some hosts may want to emulate.
 ///
 /// All are off by default. They exist so behaviour that differs from the
-/// alacritty engine Nyx used before can be compared exactly in tests; each
+/// engine Nyx used before can be compared exactly in tests; each
 /// one names the xterm behaviour that is the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quirks {
@@ -90,19 +90,21 @@ pub struct Quirks {
     /// lines are gone.)
     pub delete_lines_at_top_saves_history: bool,
     /// ED 2 on the main screen always pushes at least one row into
-    /// scrollback and judges which rows are empty the way alacritty does
+    /// scrollback and judges which rows are empty the way the previous engine did
     /// (see `Grid::scroll_screen_into_history`).
-    pub clear_screen_like_alacritty: bool,
+    pub clear_screen_always_saves_a_row: bool,
     /// Outside origin mode CUU, CUD, CNL, CPL and VPR move across the scroll
     /// margins up to the screen edge. (VT100 and xterm stop at the margin
     /// when the cursor starts inside the scrolling region.)
     pub cursor_motion_ignores_margins: bool,
-    /// Resize the way alacritty does: the height changes before the text
+    /// Resize the way the previous engine did: the height changes before the text
     /// is reflowed; a shorter screen drops the rows below the cursor even
     /// when they hold text; reflow trims cells and keeps wrap flags by its
     /// rules; the saved cursor is only clamped; a pending wrap survives.
     /// (By default only blank rows below the cursor are dropped, so no text
-    /// is lost, and the saved cursor moves with its line.)
+    /// is lost, the top line stays while rewrapped text flows into the
+    /// blank rows below the cursor, and the saved cursor moves with its
+    /// line.)
     pub resize_lines_first: bool,
     /// C1 controls encoded in UTF-8 (U+0080..=U+009F) are ignored instead of
     /// acting like their ESC Fe equivalents (ECMA-48 5.3, xterm in UTF-8
@@ -470,11 +472,11 @@ impl Terminal {
             // the text by `shift` rows.
             let shift_saved = |saved: &mut Option<SavedCursor>, shift: isize| {
                 if compat && shift > 0 && saved.is_none() {
-                    // alacritty always has a saved cursor (at the origin).
+                    // The previous engine always has a saved cursor (at the origin).
                     *saved = Some(SavedCursor::default());
                 }
                 if let Some(saved) = saved.as_mut() {
-                    // Compatibility: alacritty moves it down when rows come
+                    // Compatibility: the previous engine moves it down when rows come
                     // back from scrollback but only clamps it otherwise.
                     let shift = if compat { shift.max(0) } else { shift };
                     saved.cursor.y =

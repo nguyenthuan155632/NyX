@@ -15,24 +15,18 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::EventListener;
-use alacritty_terminal::graphics::placeholder::PLACEHOLDER;
-use alacritty_terminal::graphics::{BELOW_BACKGROUND, ImageDraw};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::color::Colors;
-use alacritty_terminal::term::{RenderableContent, Term};
-use alacritty_terminal::vte::ansi::{Color as AnsiColor, CursorShape, NamedColor};
 use glyphon::fontdb::Query;
 use glyphon::{
     Attrs, Buffer, CacheKey, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style,
     SwashCache, SwashContent, Weight, Wrap,
 };
+use nyx_vt::{CursorShape, Damage, Flags, Point, Row, Terminal, UnderlineStyle};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::config::{Rgb, Theme};
 use crate::emoji::{self, Presentation};
+use crate::images::{BELOW_BACKGROUND, ImageDraw, PLACEHOLDER};
 use crate::scene::{Font, FrameStats, Label, Measure, PaneView, Prim, Quad, Rgba, Scene};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -1025,6 +1019,8 @@ struct TextItem {
 
 #[derive(Default)]
 struct PaneCache {
+    /// The pane's visible grid as last copied out of its terminal.
+    snap: PaneSnap,
     /// Shaped rows by content hash; `spare` is last frame's map, kept for its capacity.
     rows: HashMap<u64, Shaped>,
     spare: HashMap<u64, Shaped>,
@@ -1166,7 +1162,6 @@ pub struct Surface {
     items: Vec<TextItem>,
     images: Vec<u8>,
     image_items: Vec<ImageItem>,
-    snap: Snapshot,
     panes: HashMap<u64, PaneCache>,
     labels: HashMap<u64, LabelEntry>,
     frame: u64,
@@ -1177,6 +1172,8 @@ pub struct Surface {
     waited: Duration,
     /// A frame has been presented on this surface.
     shown: bool,
+    /// Earliest end of a synchronized update that held back a pane this frame.
+    sync_deadline: Option<Instant>,
     // Dropped last: the wgpu surface must not outlive its window.
     window: Arc<Window>,
 }
@@ -1248,7 +1245,6 @@ impl Surface {
             items: Vec::new(),
             images: Vec::new(),
             image_items: Vec::new(),
-            snap: Snapshot::default(),
             panes: HashMap::new(),
             labels: HashMap::new(),
             frame: 0,
@@ -1257,6 +1253,7 @@ impl Surface {
             baseline: 0.0,
             waited: Duration::ZERO,
             shown: false,
+            sync_deadline: None,
             window,
         };
         this.configure(gpu);
@@ -1285,19 +1282,22 @@ impl Surface {
         self.panes.remove(&id);
     }
 
-    /// Draws one frame. Locks each pane's terminal only while snapshotting it.
-    /// The reported CPU time leaves out waiting for a drawable and for present.
-    pub fn draw<L: EventListener>(&mut self, gpu: &mut Gpu, scene: &Scene<L>) -> FrameStats {
+    /// Draws one frame. Locks each pane's terminal only while copying out the
+    /// rows that changed. The reported CPU time leaves out waiting for a
+    /// drawable and for present.
+    pub fn draw(&mut self, gpu: &mut Gpu, scene: &Scene) -> FrameStats {
         let start = Instant::now();
         self.waited = Duration::ZERO;
+        self.sync_deadline = None;
         let presented = self.render(gpu, scene);
         FrameStats {
             cpu: start.elapsed().saturating_sub(self.waited),
             presented,
+            sync_deadline: self.sync_deadline,
         }
     }
 
-    fn render<L: EventListener>(&mut self, gpu: &mut Gpu, scene: &Scene<L>) -> bool {
+    fn render(&mut self, gpu: &mut Gpu, scene: &Scene) -> bool {
         let m = scene.metrics;
         if self
             .key
@@ -1515,13 +1515,7 @@ impl Surface {
         });
     }
 
-    fn add_pane<L: EventListener>(
-        &mut self,
-        gpu: &mut Gpu,
-        scene: &Scene<L>,
-        pane: &PaneView<L>,
-        screen: [f32; 4],
-    ) {
+    fn add_pane(&mut self, gpu: &mut Gpu, scene: &Scene, pane: &PaneView, screen: [f32; 4]) {
         let (m, theme) = (scene.metrics, scene.theme);
         let r = pane.rect;
         let (ox, oy) = (r.x.round(), r.y.round());
@@ -1534,28 +1528,52 @@ impl Surface {
         if clip[2] <= clip[0] || clip[3] <= clip[1] {
             return;
         }
-        let snap = &mut self.snap;
         let cache = self.panes.entry(pane.id).or_default();
+        let key = SnapKey {
+            metrics: m,
+            baseline: self.baseline,
+            focused: pane.focused,
+        };
         {
-            let term = pane.term.lock();
-            snap.take(&term, theme, m, pane.focused, (ox, oy), self.baseline);
-            // Textures of deleted images go as soon as the terminal says so.
-            let removed = term.graphics().removed_generation();
-            if removed != cache.images_removed {
-                cache.images_removed = removed;
-                cache.textures.retain(|uid, _| term.graphics().has_uid(*uid));
+            let mut guard = pane.term.lock();
+            let pt = &mut *guard;
+            let now = Instant::now();
+            if cache.snap.valid && pt.term.sync_pending(now) {
+                // The program is in the middle of a synchronized update:
+                // show the previous frame until it ends or times out.
+                if let Some(at) = pt.term.sync_deadline() {
+                    self.sync_deadline = Some(self.sync_deadline.map_or(at, |d| d.min(at)));
+                }
+            } else {
+                cache.snap.update(&pt.term, theme, key);
+                pt.term.reset_damage();
+                cache.snap.images.clear();
+                pt.images.draws(&pt.term, &mut cache.snap.images);
+                // Textures of deleted images go as soon as the terminal says so.
+                let removed = pt.images.removed_generation();
+                if removed != cache.images_removed {
+                    cache.images_removed = removed;
+                    cache.textures.retain(|uid, _| pt.images.has_uid(*uid));
+                }
             }
         }
+        let snap = &cache.snap;
 
-        for r in snap.rects.0.iter().chain(&snap.cursor.0) {
-            push_rect(&mut self.quads, r, clip);
+        for row in &snap.rows {
+            for r in &row.rects {
+                push_rect(&mut self.quads, r, (ox, oy), clip);
+            }
+        }
+        for r in &snap.cursor.0 {
+            push_rect(&mut self.quads, r, (ox, oy), clip);
         }
 
+        // Image seam: textures are uploaded here, from `images::ImageDraw`.
         add_images(
             gpu,
-            cache,
+            &mut cache.textures,
             pane.id,
-            &snap.images,
+            &cache.snap.images,
             (ox, oy),
             m,
             clip,
@@ -1565,33 +1583,26 @@ impl Surface {
         );
 
         // Rows that did not change move over from last frame's map.
+        let snap = &cache.snap;
         std::mem::swap(&mut cache.rows, &mut cache.spare);
         let default = Attrs::new().family(family(self.family.as_deref()));
         let fg = color_unit(color(theme.fg));
-        for (i, &(s0, s1)) in snap.rows.iter().enumerate() {
-            let spans = &snap.spans[s0..s1];
-            let text = |s: &Span| &snap.text[s.start..s.end];
-            if spans.iter().all(|s| text(s).trim_start_matches(' ').is_empty()) {
+        for (i, row) in snap.rows.iter().enumerate() {
+            if row.blank {
                 continue;
             }
-            let mut hasher = DefaultHasher::new();
-            for s in spans {
-                (text(s), s.fg, s.bold, s.italic).hash(&mut hasher);
-            }
-            let hash = hasher.finish();
+            let hash = row.hash;
             if !cache.rows.contains_key(&hash) {
                 let shaped = cache.spare.remove(&hash).unwrap_or_else(|| {
                     let mut buf = row_buffer(m);
-                    let mut runs = Vec::with_capacity(spans.len());
-                    for s in spans {
+                    let mut runs = Vec::with_capacity(row.spans.len());
+                    for s in &row.spans {
                         let attrs = span_attrs(s, &default);
-                        presentation_spans(&mut gpu.font_system, text(s), &attrs, &mut runs);
+                        presentation_spans(&mut gpu.font_system, &row.text[s.start..s.end], &attrs, &mut runs);
                     }
                     buf.set_rich_text(runs, &default, Shaping::Advanced, None);
                     buf.shape_until_scroll(&mut gpu.font_system, false);
-                    // The row's text is contiguous, from its first span to its last.
-                    let bytes = spans[0].start..spans[spans.len() - 1].end;
-                    Shaped::row(buf, snap.cols[bytes].to_vec(), m.cell_w)
+                    Shaped::row(buf, row.cols.clone(), m.cell_w)
                 });
                 cache.rows.insert(hash, shaped);
             }
@@ -1606,6 +1617,7 @@ impl Surface {
         cache.spare.clear();
 
         if let (false, Some((x, y))) = (pane.preedit.is_empty(), snap.cursor_cell) {
+            let (x, y) = (ox + x, oy + y);
             if cache.preedit.is_none() || cache.preedit_text != pane.preedit {
                 let mut buf = row_buffer(m);
                 let attrs = default.clone().color(color(theme.fg));
@@ -1621,8 +1633,8 @@ impl Surface {
                 .map_or(0.0, |p| p.width.ceil())
                 .max(m.cell_w);
             let (y1, t) = (y + m.cell_h, line_px(m));
-            push_rect(&mut self.quads, &TermRect::new(x, y, x + width, y1, theme.bg), clip);
-            push_rect(&mut self.quads, &TermRect::new(x, y1 - t, x + width, y1, theme.fg), clip);
+            push_rect(&mut self.quads, &TermRect::new(x, y, x + width, y1, theme.bg), (0.0, 0.0), clip);
+            push_rect(&mut self.quads, &TermRect::new(x, y1 - t, x + width, y1, theme.fg), (0.0, 0.0), clip);
             self.items.push(TextItem {
                 src: Src::Preedit(pane.id),
                 left: x,
@@ -1689,7 +1701,7 @@ impl ImageDraws<'_> {
 #[allow(clippy::too_many_arguments)]
 fn add_images(
     gpu: &Gpu,
-    cache: &mut PaneCache,
+    textures: &mut HashMap<u64, ImageTexture>,
     pane: u64,
     draws: &[ImageDraw],
     (ox, oy): (f32, f32),
@@ -1700,7 +1712,7 @@ fn add_images(
     items: &mut Vec<ImageItem>,
 ) {
     for d in draws {
-        let tex = match cache.textures.entry(d.uid) {
+        let tex = match textures.entry(d.uid) {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => {
                 let Some(tex) = ImageTexture::new(gpu, d) else { continue };
@@ -1746,9 +1758,9 @@ fn add_images(
         });
     }
     // Keep GPU memory in check: textures not drawn this frame go first.
-    let total: usize = cache.textures.values().map(|t| t.bytes).sum();
+    let total: usize = textures.values().map(|t| t.bytes).sum();
     if total > TEXTURE_BUDGET {
-        cache.textures.retain(|_, t| t.used == frame);
+        textures.retain(|_, t| t.used == frame);
     }
 }
 
@@ -1787,16 +1799,15 @@ fn push_quad(out: &mut Vec<u8>, q: &Quad) {
     put(out, &[q.radius, q.border_width, 0.0, 0.0]);
 }
 
-/// Opaque rectangle or shape from terminal content, clipped to `clip`.
-/// Shapes are dropped unless they fit entirely.
-fn push_rect(out: &mut Vec<u8>, r: &TermRect, clip: [f32; 4]) {
-    if r.shape != Shape::Rect
-        && (r.x0 < clip[0] || r.y0 < clip[1] || r.x1 > clip[2] || r.y1 > clip[3])
-    {
+/// Opaque rectangle or shape from terminal content, moved by `origin` (whole
+/// pixels) and clipped to `clip`. Shapes are dropped unless they fit entirely.
+fn push_rect(out: &mut Vec<u8>, r: &TermRect, (ox, oy): (f32, f32), clip: [f32; 4]) {
+    let (rx0, ry0, rx1, ry1) = (r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy);
+    if r.shape != Shape::Rect && (rx0 < clip[0] || ry0 < clip[1] || rx1 > clip[2] || ry1 > clip[3]) {
         return;
     }
-    let (x0, y0) = (r.x0.max(clip[0]), r.y0.max(clip[1]));
-    let (x1, y1) = (r.x1.min(clip[2]), r.y1.min(clip[3]));
+    let (x0, y0) = (rx0.max(clip[0]), ry0.max(clip[1]));
+    let (x1, y1) = (rx1.min(clip[2]), ry1.min(clip[3]));
     if x1 <= x0 || y1 <= y0 {
         return;
     }
@@ -1837,22 +1848,6 @@ fn color_unit(c: Color) -> Rgba {
 
 fn dim(c: Rgb) -> Rgb {
     c.map(|v| (v as u16 * 2 / 3) as u8)
-}
-
-fn resolve(color: AnsiColor, colors: &Colors, theme: &Theme) -> Rgb {
-    let over = |i: usize| colors[i].map(|c| [c.r, c.g, c.b]);
-    match color {
-        AnsiColor::Spec(c) => [c.r, c.g, c.b],
-        AnsiColor::Indexed(i) => over(i as usize).unwrap_or(theme.table[i as usize]),
-        AnsiColor::Named(n) => over(n as usize).unwrap_or_else(|| match n {
-            NamedColor::Foreground | NamedColor::BrightForeground => theme.fg,
-            NamedColor::Background => theme.bg,
-            NamedColor::Cursor => theme.cursor,
-            NamedColor::DimForeground => dim(theme.fg),
-            _ if (n as usize) < 16 => theme.table[n as usize],
-            _ => dim(theme.table[n as usize - NamedColor::DimBlack as usize]),
-        }),
-    }
 }
 
 struct TermRect {
@@ -1925,7 +1920,7 @@ impl Rects {
     }
 }
 
-/// A run of `Snapshot::text` with one style.
+/// A run of `RowSnap::text` with one style.
 struct Span {
     start: usize,
     end: usize,
@@ -1934,18 +1929,43 @@ struct Span {
     italic: bool,
 }
 
-/// One pane's visible grid, copied out under the terminal lock. Reused across
-/// panes and frames to avoid allocating.
+/// What a pane's snapshot depends on besides the terminal: when it changes,
+/// every row is copied out again.
+#[derive(Clone, Copy, PartialEq)]
+struct SnapKey {
+    metrics: CellMetrics,
+    baseline: f32,
+    focused: bool,
+}
+
+/// One viewport row, copied out under the terminal lock. Kept from frame to
+/// frame and refreshed only when the terminal reports the row as damaged.
+/// Coordinates are relative to the pane's top-left pixel.
 #[derive(Default)]
-struct Snapshot {
+struct RowSnap {
     text: String,
     /// Cell column of each byte of `text`.
     cols: Vec<u16>,
     spans: Vec<Span>,
-    /// Span range of each screen line.
-    rows: Vec<(usize, usize)>,
-    rects: Rects,
-    /// Drawn after `rects`.
+    /// Backgrounds, decorations and box-drawing shapes.
+    rects: Vec<TermRect>,
+    /// Key of the shaped text in `PaneCache::rows`.
+    hash: u64,
+    /// Nothing to shape: only spaces.
+    blank: bool,
+}
+
+/// A pane's visible grid. The vectors are reused, so a frame that copies
+/// rows does not allocate once they have grown to size.
+#[derive(Default)]
+struct PaneSnap {
+    /// False until the first copy, and after anything that makes the cached
+    /// rows unusable.
+    valid: bool,
+    key: Option<SnapKey>,
+    cols: usize,
+    rows: Vec<RowSnap>,
+    /// Drawn after the rows' rects.
     cursor: Rects,
     /// Top-left pixel of the cursor cell when it is in view.
     cursor_cell: Option<(f32, f32)>,
@@ -1953,130 +1973,165 @@ struct Snapshot {
     images: Vec<ImageDraw>,
 }
 
-impl Snapshot {
-    fn take<L: EventListener>(
-        &mut self,
-        term: &Term<L>,
-        theme: &Theme,
-        m: CellMetrics,
-        focused: bool,
-        (ox, oy): (f32, f32),
-        baseline: f32,
-    ) {
-        self.text.clear();
-        self.cols.clear();
-        self.spans.clear();
-        self.rows.clear();
-        self.rects.0.clear();
-        self.cursor.0.clear();
-        self.cursor_cell = None;
-        self.images.clear();
-        term.image_draws(&mut self.images);
+/// Everything about the cursor a row copy needs.
+struct CursorDraw {
+    /// Viewport row and column, if the cursor is in view.
+    at: Option<(usize, usize)>,
+    shape: CursorShape,
+    color: Rgb,
+}
 
-        let lines = term.screen_lines();
-        self.rows.resize(lines, (0, 0));
-        let RenderableContent {
-            display_iter,
-            selection,
-            cursor,
-            display_offset,
-            colors,
-            ..
-        } = term.renderable_content();
-        let offset = display_offset as i32;
-        let cursor_color = colors[NamedColor::Cursor].map_or(theme.cursor, |c| [c.r, c.g, c.b]);
-        let cursor_row = cursor.point.line.0 + offset;
-        let cursor_visible = (0..lines as i32).contains(&cursor_row);
-        let shape = if !cursor_visible {
+impl PaneSnap {
+    /// Copies the rows that changed since the last copy (all of them when
+    /// `key` changed or the terminal says so).
+    fn update(&mut self, term: &Terminal, theme: &Theme, key: SnapKey) {
+        let lines = term.lines();
+        let full = !self.valid
+            || self.key != Some(key)
+            || self.rows.len() != lines
+            || self.cols != term.cols();
+        self.valid = true;
+        self.key = Some(key);
+        self.cols = term.cols();
+        self.rows.resize_with(lines, RowSnap::default);
+
+        let palette = term.palette();
+        let offset = term.display_offset() as i32;
+        let cursor = term.cursor();
+        let row = cursor.line as i32 + offset;
+        let at = (0..lines as i32).contains(&row).then_some((row as usize, cursor.col));
+        let shape = if at.is_none() {
             CursorShape::Hidden
-        } else if !focused && cursor.shape != CursorShape::Hidden {
+        } else if !key.focused && cursor.shape != CursorShape::Hidden {
             CursorShape::HollowBlock
         } else {
             cursor.shape
         };
+        let cur = CursorDraw {
+            at,
+            shape,
+            color: palette.cursor().map_or(theme.cursor, |c| c.to_array()),
+        };
+        // The cursor's rows (old and new) are always among the damaged ones,
+        // so its shapes are made again below.
+        self.cursor.0.clear();
+        self.cursor_cell = None;
 
+        let (cursor, cell) = (&mut self.cursor, &mut self.cursor_cell);
+        match term.damage() {
+            Damage::Rows(damaged) if !full => {
+                for y in damaged {
+                    self.rows[y].copy(term, y, theme, key, &cur, cursor, cell);
+                }
+            }
+            _ => {
+                for (y, row) in self.rows.iter_mut().enumerate() {
+                    row.copy(term, y, theme, key, &cur, cursor, cell);
+                }
+            }
+        }
+    }
+}
+
+impl RowSnap {
+    /// Copies viewport row `y`.
+    #[allow(clippy::too_many_arguments)]
+    fn copy(
+        &mut self,
+        term: &Terminal,
+        y: usize,
+        theme: &Theme,
+        key: SnapKey,
+        cur: &CursorDraw,
+        cursor: &mut Rects,
+        cursor_cell: &mut Option<(f32, f32)>,
+    ) {
+        self.text.clear();
+        self.cols.clear();
+        self.spans.clear();
+        self.rects.clear();
+        let m = key.metrics;
         let t = line_px(m);
-        let mut current = -1;
-        for cell in display_iter {
-            let row = cell.point.line.0 + offset;
-            if !(0..lines as i32).contains(&row) || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        let baseline = key.baseline;
+        let palette = term.palette();
+        let selection = term.selection_range();
+        let line = y as i32 - term.display_offset() as i32;
+        let row: &Row = term.viewport_row(y);
+        let mut rects = Rects(std::mem::take(&mut self.rects));
+        let py = y as f32 * m.cell_h;
+
+        for (x, cell) in row.cells().iter().enumerate() {
+            let flags = cell.flags;
+            if flags.contains(Flags::WIDE_SPACER) {
                 continue;
             }
-            let flags = cell.flags;
-            let x = ox + cell.point.column.0 as f32 * m.cell_w;
-            let y = oy + row as f32 * m.cell_h;
-            let cw = if flags.contains(Flags::WIDE_CHAR) {
+            let px = x as f32 * m.cell_w;
+            let cw = if flags.contains(Flags::WIDE) {
                 2.0 * m.cell_w
             } else {
                 m.cell_w
             };
 
-            let mut fg = resolve(cell.fg, colors, theme);
-            let mut bg = resolve(cell.bg, colors, theme);
+            let mut fg = palette.resolve(cell.fg, true).to_array();
+            let mut bg = palette.resolve(cell.bg, false).to_array();
             if flags.contains(Flags::DIM) {
                 fg = dim(fg);
             }
             if flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
-            if selection.is_some_and(|s| s.contains(cell.point)) {
+            if selection.is_some_and(|s| s.contains(Point::new(line, x))) {
                 bg = theme.selection;
             }
-            if cell.point == cursor.point && cursor_visible {
-                self.cursor_cell = Some((x, y));
-                let c = &mut self.cursor;
-                match shape {
-                    CursorShape::Block => (fg, bg) = (theme.bg, cursor_color),
-                    CursorShape::Beam => c.push(x, y, x + t, y + m.cell_h, cursor_color),
+            if cur.at == Some((y, x)) {
+                *cursor_cell = Some((px, py));
+                match cur.shape {
+                    CursorShape::Block => (fg, bg) = (theme.bg, cur.color),
+                    CursorShape::Beam => cursor.push(px, py, px + t, py + m.cell_h, cur.color),
                     CursorShape::Underline => {
-                        c.push(x, y + m.cell_h - t, x + cw, y + m.cell_h, cursor_color)
+                        cursor.push(px, py + m.cell_h - t, px + cw, py + m.cell_h, cur.color)
                     }
-                    CursorShape::HollowBlock => c.outline(x, y, cw, m.cell_h, t, cursor_color),
+                    CursorShape::HollowBlock => cursor.outline(px, py, cw, m.cell_h, t, cur.color),
                     CursorShape::Hidden => {}
                 }
             }
             if bg != theme.bg {
-                self.rects.push(x, y, x + cw, y + m.cell_h, bg);
+                rects.push(px, py, px + cw, py + m.cell_h, bg);
             }
-            if flags.intersects(Flags::ALL_UNDERLINES) {
+            if flags.underline() != UnderlineStyle::None {
                 let uy = (baseline + t).min(m.cell_h - t);
-                self.rects.push(x, y + uy, x + cw, y + uy + t, fg);
+                rects.push(px, py + uy, px + cw, py + uy + t, fg);
             }
-            if flags.contains(Flags::STRIKEOUT) {
+            if flags.contains(Flags::STRIKE) {
                 let sy = baseline - m.font_px * 0.3;
-                self.rects.push(x, y + sy, x + cw, y + sy + t, fg);
+                rects.push(px, py + sy, px + cw, py + sy + t, fg);
             }
 
-            if row != current {
-                current = row;
-                self.rows[row as usize] = (self.spans.len(), self.spans.len());
-            }
             let start = self.text.len();
-            // The grid stores a literal tab in the first cell of a tab stop.
+            let marks = row.zerowidth(x);
+            // A literal tab can be stored in the first cell of a tab stop.
             // Image placeholder cells show a slice of an image (drawn from
-            // `images`), never their private-use glyph or diacritics.
-            if flags.intersects(Flags::HIDDEN | Flags::LEADING_WIDE_CHAR_SPACER)
-                || cell.c.is_control()
-                || cell.c == PLACEHOLDER
-                || box_rects(&mut self.rects, cell.c, x, y, m, fg)
-                || (cell.zerowidth().is_none() && media_shape(&mut self.rects, cell.c, x, y, m, fg))
+            // the pane's image draws), never their private-use glyph or
+            // diacritics.
+            if flags.intersects(Flags::HIDDEN | Flags::LEADING_SPACER)
+                || cell.ch.is_control()
+                || cell.ch == PLACEHOLDER
+                || box_rects(&mut rects, cell.ch, px, py, m, fg)
+                || (marks.is_empty() && media_shape(&mut rects, cell.ch, px, py, m, fg))
             {
                 self.text.push(' ');
             } else {
-                self.text.push(cell.c);
-                self.text.extend(cell.zerowidth().into_iter().flatten());
+                self.text.push(cell.ch);
+                self.text.extend(marks);
             }
 
             let end = self.text.len();
-            let col = u16::try_from(cell.point.column.0).unwrap_or(u16::MAX);
+            let col = u16::try_from(x).unwrap_or(u16::MAX);
             self.cols.resize(end, col);
             let space = &self.text[start..] == " ";
             let (bold, italic) = (flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
-            let range = &mut self.rows[row as usize];
             match self.spans.last_mut() {
-                Some(s) if range.1 > range.0 && (space || (s.fg, s.bold, s.italic) == (fg, bold, italic)) => {
-                    s.end = end
-                }
+                Some(s) if space || (s.fg, s.bold, s.italic) == (fg, bold, italic) => s.end = end,
                 _ => self.spans.push(Span {
                     start,
                     end,
@@ -2085,8 +2140,14 @@ impl Snapshot {
                     italic,
                 }),
             }
-            range.1 = self.spans.len();
         }
+        self.rects = rects.0;
+        self.blank = self.text.trim_start_matches(' ').is_empty();
+        let mut hasher = DefaultHasher::new();
+        for s in &self.spans {
+            (&self.text[s.start..s.end], s.fg, s.bold, s.italic).hash(&mut hasher);
+        }
+        self.hash = hasher.finish();
     }
 }
 

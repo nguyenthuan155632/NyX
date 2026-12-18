@@ -294,9 +294,9 @@ should leave them off.
 | `last_column_write_clears_wrap` | a line keeps its soft-wrap state until erased | writing the last column (print, ICH, DCH) unmarks the wrap |
 | `drop_stray_c1_bytes` | ill-formed bytes 0x80–0x9F become U+FFFD | they are dropped |
 | `delete_lines_at_top_saves_history` | lines removed by DL are gone | DL at the top of the main screen pushes them into scrollback |
-| `clear_screen_like_alacritty` | ED 2 moves the screen's text into scrollback | always pushes at least one row, and judges empty rows as alacritty does |
+| `clear_screen_always_saves_a_row` | ED 2 moves the screen's text into scrollback | always pushes at least one row, and judges empty rows as alacritty does |
 | `cursor_motion_ignores_margins` | CUU, CUD, CNL, CPL and VPR stop at the scroll margin | outside origin mode they go to the screen edge |
-| `resize_lines_first` | reflow first; only blank rows below the cursor are dropped; the saved cursor follows its line | height changes before reflow; rows below the cursor are dropped even with text; the saved cursor is only clamped; a pending wrap survives |
+| `resize_lines_first` | reflow first; the top line stays and rewrapped text flows into the blank rows below the cursor (rows come back from scrollback when it needs fewer); only blank rows below the cursor are dropped; the saved cursor follows its line | height changes before reflow; rows below the cursor are dropped even with text; the saved cursor is only clamped; a pending wrap survives |
 | `ignore_c1_controls` | C1 code points U+0080–U+009F act as their ESC equivalents | they are ignored |
 | `restore_keeps_origin_mode` | DECRC and SCORC restore DECOM | DECOM is left alone |
 | `cbt_needs_tab_stop` | CBT with no tab stop to the left moves to column 0 | the cursor stays |

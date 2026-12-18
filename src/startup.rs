@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use alacritty_terminal::event::WindowSize;
-use alacritty_terminal::tty;
 use glyphon::fontdb::{Database, FaceInfo, Source};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 
@@ -28,39 +26,38 @@ use crate::render::{Gpu, GpuCore};
 /// Pane id of the first shell; `App::next_pane` starts here.
 pub const FIRST_PANE: u64 = 1;
 
-/// PTY options for a new shell in `cwd` (home when `None` or not a directory).
-pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
-    let env = [
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("TERM_PROGRAM", "nyx"),
-        // This CLI draws inline images only in terminals it knows by name,
-        // and only with its full-screen renderer. Nyx supports the protocol
-        // it uses, so opt in. `[env]` in the config can override either.
-        ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
-        ("CLAUDE_CODE_NO_FLICKER", "1"),
-    ];
-    let shell = cfg.shell.as_deref().and_then(|s| {
-        let mut words = s.split_whitespace().map(String::from);
-        Some(tty::Shell::new(words.next()?, words.collect()))
-    });
-    tty::Options {
-        shell,
-        working_directory: cwd.filter(|d| d.is_dir()).or_else(dirs::home_dir),
-        drain_on_exit: false,
-        // The user's variables come last so they can override ours.
-        env: env
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .chain(cfg.env.iter().map(|(k, v)| (k.clone(), v.clone())))
-            .collect(),
+/// The command for a new shell in `cwd` (home when `None` or not a
+/// directory): the configured `shell` run as written, else the user's login
+/// shell started directly as a login shell.
+pub fn command(cfg: &Config, cwd: Option<PathBuf>) -> nyx_pty::Command {
+    let mut cmd = cfg
+        .shell
+        .as_deref()
+        .and_then(nyx_pty::Command::from_line)
+        .unwrap_or_else(nyx_pty::Command::shell);
+    if let Some(dir) = cwd {
+        cmd.cwd(dir);
     }
+    // nyx-pty also sets COLORTERM=truecolor.
+    cmd.term("xterm-256color");
+    cmd.term_program(Some(("nyx", None)));
+    // This CLI draws inline images only in terminals it knows by name, and
+    // only with its full-screen renderer. Nyx supports the protocol it uses,
+    // so opt in. `[env]` in the config can override either.
+    cmd.env("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1");
+    cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
+    // The user's variables come last so they can override ours.
+    for (key, value) in &cfg.env {
+        cmd.env(key, value);
+    }
+    cmd
 }
 
 /// Startup work running in the background.
 pub struct Early {
     /// The first shell, already running, at the provisional size `grid`.
-    pub pty: Option<tty::Pty>,
+    /// Its output waits in the PTY's buffer until the pane attaches.
+    pub pty: Option<nyx_pty::Pty>,
     pub grid: (usize, usize),
     gpu: Option<JoinHandle<GpuCore>>,
     fonts: Option<JoinHandle<FontSystem>>,
@@ -73,13 +70,8 @@ impl Early {
         // first window resizes it to what really fits. Forking now, while
         // the process is small and single-threaded, is also the cheapest.
         let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
-        let size = WindowSize {
-            num_cols: grid.0 as u16,
-            num_lines: grid.1 as u16,
-            cell_width: 0,
-            cell_height: 0,
-        };
-        let pty = match tty::new(&pty_options(cfg, None), size, FIRST_PANE) {
+        let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
+        let pty = match nyx_pty::Pty::spawn(&command(cfg, None), size, nyx_pty::Options::default()) {
             Ok(pty) => Some(pty),
             Err(err) => {
                 // Retried, and reported, when the first window opens.

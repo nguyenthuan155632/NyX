@@ -109,7 +109,7 @@ impl Row {
     }
 
     /// Like `content_len`, but trailing cells count as empty the way
-    /// alacritty judges them: a space or tab in the default colours without
+    /// the previous engine judges them: a space or tab in the default colours without
     /// inverse, underline, strike-through or attached marks (bold, italic,
     /// dim and hidden spaces are empty). Used for compatibility only.
     pub(crate) fn content_len_compat(&self) -> usize {
@@ -544,7 +544,7 @@ impl Grid {
     /// history and leave a clear screen (ED 2 on the main screen, so the
     /// cleared text stays reachable in scrollback).
     ///
-    /// `compat` reproduces alacritty: with no scrollback yet at least one
+    /// `compat` reproduces the previous engine: with no scrollback yet at least one
     /// row is pushed, tabs and
     /// bold/italic/dim/hidden blanks count as empty and a soft-wrapped row
     /// counts as content.
@@ -653,9 +653,28 @@ impl Grid {
         let cols = cols.max(1);
         let lines = lines.max(1);
         self.normalize();
+        let cy = cursor.1.min(self.lines - 1);
+        // The screen line the cursor should end up on if the text above it
+        // kept its height: where it is now, moved as a height change alone
+        // would move it (rows come back from scrollback when the screen
+        // grows; when it shrinks, blank rows below the cursor go first, then
+        // rows at the top).
+        let target_y = if lines > self.lines {
+            cy + (lines - self.lines).min(self.history)
+        } else {
+            let shrink = self.lines - lines;
+            let blank_below = (cy + 1..self.lines)
+                .rev()
+                .take_while(|&y| self.row(y).content_len() == 0)
+                .count();
+            cy.saturating_sub(shrink.saturating_sub(blank_below))
+        }
+        .min(lines - 1);
         let old_rows = std::mem::take(&mut self.rows);
         let old_oldest = self.oldest_abs();
-        let cursor_logical = self.history + cursor.1.min(self.lines - 1);
+        let cursor_logical = self.history + cy;
+        let old_top = self.history;
+        let mut new_top = 0usize;
         let old_cols = self.cols;
 
         // Rows after the cursor that are blank carry nothing worth keeping.
@@ -687,6 +706,9 @@ impl Grid {
                 if logical == j {
                     full_before_last = w.x >= cols;
                 }
+                if logical == old_top {
+                    new_top = w.position_abs() as usize;
+                }
                 map.push((old_oldest + logical as u64, w.position_abs()));
                 let mut len = if row.wrapped {
                     let mut n = row.cells.len();
@@ -695,7 +717,7 @@ impl Grid {
                     }
                     n
                 } else if compat {
-                    // alacritty keeps the cells that fill up the current
+                    // The previous engine keeps the cells that fill up the current
                     // output row as they are and trims only what moves on to
                     // further rows.
                     let prefix = if w.x >= cols { 0 } else { w.x };
@@ -777,11 +799,25 @@ impl Grid {
             out.push(Row::new(cols));
         }
 
-        // The screen is the last `lines` rows. Text below the cursor is
-        // never dropped for it; if the cursor's row ends up in scrollback
-        // the cursor stays on the top line.
+        // Where the screen starts. Text that rewraps into more rows flows
+        // down into the blank rows below the cursor: the top line of the
+        // screen stays (moved only as the height change moves it), and rows
+        // go into scrollback only when the cursor would pass the bottom.
+        // Text that rewraps into fewer rows pulls rows back from scrollback
+        // so the cursor keeps its line. Text below the cursor is never
+        // dropped; if that pushes the cursor's row into scrollback the
+        // cursor stays on the top line. (Compatibility: the screen is the
+        // last `lines` rows.)
         let total = out.len();
-        let screen_top = total.saturating_sub(lines);
+        let screen_top = if compat {
+            total.saturating_sub(lines)
+        } else {
+            let top = (new_top + cy).saturating_sub(target_y);
+            let keep_cursor_line = new_cursor.1.saturating_sub(target_y);
+            top.min(keep_cursor_line)
+                .max(new_cursor.1.saturating_sub(lines - 1))
+                .max(total.saturating_sub(lines))
+        };
         while out.len() < screen_top + lines {
             out.push(Row::new(cols));
         }

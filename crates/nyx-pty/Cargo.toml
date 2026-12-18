@@ -12,6 +12,3 @@ libc = "0.2"
 [[bin]]
 name = "nyx-pty-bench"
 path = "src/bin/bench.rs"
-
-[profile.release]
-debug = 1

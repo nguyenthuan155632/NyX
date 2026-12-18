@@ -130,7 +130,7 @@ impl Terminal {
     pub(crate) fn wrap_line(&mut self) {
         let (x, y) = (self.scr().cursor.x, self.scr().cursor.y);
         // Compatibility: a pending wrap kept through a resize can sit before
-        // the last column; alacritty then marks that cell, not the row end.
+        // the last column; the previous engine then marks that cell, not the row end.
         if x + 1 >= self.cols || !self.config.quirks.resize_lines_first {
             self.scr_mut().grid.row_mut(y).wrapped = true;
         }
@@ -195,7 +195,7 @@ impl Terminal {
         let end = x + bytes.len();
         // Compatibility: with lone wide halves about (only possible with
         // `edits_keep_wide_halves`) every cell is repaired on its own, in
-        // order, the way alacritty does.
+        // order, the way the previous engine does.
         let per_cell = self.config.quirks.edits_keep_wide_halves
             && end - x >= 2
             && self.scr().grid.row(y).cells[x..end]

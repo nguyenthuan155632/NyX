@@ -108,7 +108,7 @@ fuzz_target!(|data: &[u8]| {
         last_column_write_clears_wrap: bit(1),
         drop_stray_c1_bytes: bit(2),
         delete_lines_at_top_saves_history: bit(3),
-        clear_screen_like_alacritty: bit(4),
+        clear_screen_always_saves_a_row: bit(4),
         cursor_motion_ignores_margins: bit(5),
         resize_lines_first: bit(6),
         ignore_c1_controls: bit(7),

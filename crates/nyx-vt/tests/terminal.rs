@@ -2352,6 +2352,68 @@ fn reflow_round_trip() {
     assert_eq!(cursor(&t), (12, 0));
 }
 
+/// A width change keeps the cursor on its screen line: after a clear, with
+/// the prompt at the top, scrollback stays in scrollback.
+#[test]
+fn reflow_keeps_the_cursor_line() {
+    let mut t = term(80, 6);
+    feed(&mut t, "old 1\r\nold 2\r\nold 3\r\n\x1b[H\x1b[2J$ ");
+    let history = t.history_len();
+    assert!(history >= 3, "{history}");
+    assert_eq!(cursor(&t), (2, 0));
+    t.resize(40, 6);
+    assert_eq!(screen(&t), ["$", "", "", "", "", ""]);
+    assert_eq!(cursor(&t), (2, 0));
+    assert_eq!(t.history_len(), history);
+    t.resize(100, 8);
+    assert_eq!(cursor(&t).1, 2, "two rows came back from scrollback");
+    assert_eq!(text(&t, 2), "$");
+
+    // A line rewrapped right after a clear flows down, not into scrollback.
+    let mut t = term(80, 24);
+    feed(&mut t, "ready\r\n\x1b[H\x1b[2J\x1b[1Ga\x1b[40Gb\x1b[70Gc");
+    let history = t.history_len();
+    t.resize(40, 24);
+    assert_eq!(text(&t, 0), format!("a{}b", " ".repeat(38)));
+    assert_eq!(text(&t, 1), format!("{}c", " ".repeat(29)));
+    assert_eq!(cursor(&t), (30, 1));
+    assert_eq!(t.history_len(), history);
+
+    // With the prompt on the bottom line, widening pulls rewrapped history
+    // back so the prompt stays there.
+    let mut t = term(10, 3);
+    feed(&mut t, "0123456789abcde\r\nl1\r\nl2\r\nl3\r\n$ ");
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(20, 3);
+    assert_eq!(screen(&t), ["l2", "l3", "$"]);
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(5, 3);
+    assert_eq!(screen(&t), ["l2", "l3", "$"]);
+    assert_eq!(cursor(&t), (2, 2));
+
+    // Text moves down as the text above it is rewrapped into more rows,
+    // and back up when it is rejoined.
+    let mut t = term(10, 6);
+    feed(&mut t, "abcdefghij\r\nxy\r\n$ ");
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(5, 6);
+    assert_eq!(screen(&t), ["abcde", "fghij", "xy", "$", "", ""]);
+    assert_eq!(cursor(&t), (2, 3));
+    t.resize(10, 6);
+    assert_eq!(screen(&t), ["abcdefghij", "xy", "$", "", "", ""]);
+    assert_eq!(cursor(&t), (2, 2));
+
+    // Shrinking the height at the same time: blank rows below go first.
+    let mut t = term(10, 6);
+    feed(&mut t, "l0\r\nl1\r\n$ ");
+    t.resize(5, 4);
+    assert_eq!(cursor(&t), (2, 2));
+    assert_eq!(screen(&t), ["l0", "l1", "$", ""]);
+    t.resize(10, 2);
+    assert_eq!(cursor(&t), (2, 1));
+    assert_eq!(screen(&t), ["l1", "$"]);
+}
+
 #[test]
 fn reflow_wide_char_at_edge() {
     let mut t = term(7, 3);

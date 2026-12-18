@@ -1,12 +1,14 @@
 mod config;
 mod emoji;
 mod git;
+mod images;
 mod input;
 mod palette;
 mod panes;
 mod render;
 mod scene;
 mod startup;
+mod terminal;
 mod ui;
 
 use std::borrow::Cow;
@@ -18,20 +20,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop as PtyLoop, EventLoopSender, Msg};
-use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point, Side};
-use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{self, Term, TermMode};
-use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::Rgb;
+use nyx_pty::{Pty, TermLock, WindowSize};
+use nyx_vt::{Point, Scroll, SelectionKind, Side, TermMode};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -43,6 +37,7 @@ use palette::{Action, COMMANDS};
 use panes::{Dir, Divider, Split, Tree};
 use render::{CellMetrics, Gpu, Surface};
 use scene::{PaneView, Rect, Scene};
+use terminal::{PaneTerm, SharedTerm};
 use ui::{Hit, Layout};
 
 const TITLE: &str = "Nyx";
@@ -52,30 +47,19 @@ const MULTI_CLICK: Duration = Duration::from_millis(400);
 const PANE_GAP: f32 = 0.0;
 
 enum UserEvent {
-    Term(u64, TermEvent),
+    /// Output was parsed, or the child exited, in this pane.
+    Pty(u64, nyx_pty::Event),
     Git(u64, GitInfo),
     /// Images finished decoding in the background for this pane.
     Images(u64),
 }
 
-#[derive(Clone)]
-struct Listener {
-    proxy: EventLoopProxy<UserEvent>,
-    pane: u64,
-}
-
-impl EventListener for Listener {
-    fn send_event(&self, event: TermEvent) {
-        let _ = self.proxy.send_event(UserEvent::Term(self.pane, event));
-    }
-}
-
 struct Pane {
     id: u64,
     window: WindowId,
-    term: Arc<FairMutex<Term<Listener>>>,
-    sender: EventLoopSender,
-    pid: u32,
+    term: Arc<SharedTerm>,
+    /// The child and its I/O threads; dropping it hangs up.
+    pty: Pty,
     /// Set by the shell; `None` until it sets one.
     title: Option<String>,
     /// Grid size (columns, lines), kept in sync with the terminal.
@@ -94,37 +78,33 @@ struct Pane {
     git_pending: bool,
 }
 
-impl Drop for Pane {
-    fn drop(&mut self) {
-        let _ = self.sender.send(Msg::Shutdown);
-    }
-}
-
 impl Pane {
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        let _ = self.sender.send(Msg::Input(bytes.into()));
+        let _ = self.pty.write(bytes);
     }
 
     fn mode(&self) -> TermMode {
-        *self.term.lock().mode()
+        self.term.lock().term.mode()
     }
 
-    /// Resize the terminal and the PTY, only if the grid really changes.
+    /// Resize the PTY, only if the grid really changes.
     ///
-    /// The PTY loop resizes the terminal itself, after parsing the output it
-    /// has already read: the program wrote that for the old size. Resizing the
-    /// terminal here at once would parse it at the new size, and a full-screen
-    /// redraw caught that way (easy with a few quick font size changes) lands
-    /// scattered over the screen and stays so in the scrollback.
+    /// The terminal's grid follows from the PTY consumer
+    /// (`PaneTerm::resize`), after the output already read has been parsed:
+    /// the program wrote that for the old size. Resizing the grid here at
+    /// once would parse it at the new size, and a full-screen redraw caught
+    /// that way (easy with a few quick font size changes) lands scattered
+    /// over the screen and stays so in the scrollback.
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
         self.term
             .lock()
-            .set_cell_size(metrics.cell_w as u32, metrics.cell_h as u32);
+            .term
+            .set_cell_size_px(metrics.cell_w as u16, metrics.cell_h as u16);
         if grid == self.grid {
             return;
         }
         self.grid = grid;
-        let _ = self.sender.send(Msg::ResizeTerminal(window_size(grid, metrics)));
+        self.pty.resize(window_size(grid, metrics));
     }
 
     /// Resize even when the grid looks unchanged: the PTY may still have a
@@ -151,11 +131,11 @@ impl Pane {
     /// Grid point of a visible cell. The terminal may still have its old size
     /// for a moment after a resize, so the cell is clamped to it.
     fn grid_point(&self, col: usize, row: usize) -> Point {
-        let term = self.term.lock();
-        let grid = term.grid();
-        let col = col.min(grid.columns().saturating_sub(1));
-        let row = row.min(grid.screen_lines().saturating_sub(1));
-        Point::new(Line(row as i32 - grid.display_offset() as i32), Column(col))
+        let guard = self.term.lock();
+        let term = &guard.term;
+        let col = col.min(term.cols().saturating_sub(1));
+        let row = row.min(term.lines().saturating_sub(1));
+        Point::new(row as i32 - term.display_offset() as i32, col)
     }
 
     fn report(&self, button: u8, pressed: bool, cell: (usize, usize), mods: ModifiersState) {
@@ -332,6 +312,9 @@ struct Win {
     frame_ms: f32,
     frame_shown: f32,
     frame_shown_at: Instant,
+    /// A pane is holding its last frame for a synchronized update; redraw
+    /// when it times out, if its end has not caused a redraw by then.
+    sync_redraw: Option<Instant>,
 }
 
 impl Win {
@@ -483,6 +466,7 @@ impl App {
                 frame_ms: 0.0,
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
+                sync_redraw: None,
             },
         );
         if let Err(err) = self.add_tab(id, cwd) {
@@ -580,9 +564,14 @@ impl App {
         cwd: Option<PathBuf>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
-        let options = startup::pty_options(&self.config, cwd);
-        let pty = tty::new(&options, window_size(grid, metrics), id)?;
-        self.start_pane(window, id, grid, rect, pty)
+        let command = startup::command(&self.config, cwd);
+        let pty = Pty::spawn(&command, window_size(grid, metrics), nyx_pty::Options::default())?;
+        let pane = self.start_pane(window, id, grid, rect, pty)?;
+        pane.term
+            .lock()
+            .term
+            .set_cell_size_px(metrics.cell_w as u16, metrics.cell_h as u16);
+        Ok(pane)
     }
 
     /// Terminal and PTY reader for a shell that is already running.
@@ -592,39 +581,32 @@ impl App {
         id: u64,
         grid: (usize, usize),
         rect: Rect,
-        pty: tty::Pty,
+        pty: Pty,
     ) -> Result<Pane, Box<dyn Error>> {
-        let listener = Listener {
-            proxy: self.proxy.clone(),
-            pane: id,
-        };
-        let term_config = term::Config {
-            scrolling_history: self.config.scrollback,
-            image_budget: self.config.image_memory as usize * (1 << 20),
-            version_report: Some(self.config.version_report()),
+        let config = nyx_vt::Config {
+            scrollback: self.config.scrollback,
+            version_string: self.config.version_report(),
             ..Default::default()
         };
-        let mut term = Term::new(
-            term_config,
-            &TermSize::new(grid.0, grid.1),
-            listener.clone(),
-        );
         let proxy = self.proxy.clone();
-        term.set_image_waker(Some(Arc::new(move || {
-            let _ = proxy.send_event(UserEvent::Images(id));
-        })));
-        let term = Arc::new(FairMutex::new(term));
-        let pid = pty.child().id();
-        let pty_loop = PtyLoop::new(term.clone(), listener, pty, false, false)?;
-        let sender = pty_loop.channel();
-        pty_loop.spawn();
+        let images = images::Images::new(
+            self.config.image_memory as usize * (1 << 20),
+            Arc::new(move || {
+                let _ = proxy.send_event(UserEvent::Images(id));
+            }),
+        );
+        let term = PaneTerm::new(grid.0, grid.1, config, &self.theme, images, pty.writer());
+        let term = Arc::new(TermLock::new(term));
+        let proxy = self.proxy.clone();
+        pty.attach(term.clone(), move |event| {
+            let _ = proxy.send_event(UserEvent::Pty(id, event));
+        })?;
         startup::mark_once("pty spawned");
         Ok(Pane {
             id,
             window,
             term,
-            sender,
-            pid,
+            pty,
             title: None,
             grid,
             rect,
@@ -807,9 +789,9 @@ impl App {
             return;
         };
         let (col, line) = {
-            let term = pane.term.lock();
-            let p = term.grid().cursor.point;
-            (p.column.0, p.line.0 + term.grid().display_offset() as i32)
+            let guard = pane.term.lock();
+            let c = guard.term.cursor();
+            (c.col, c.line as i32 + guard.term.display_offset() as i32)
         };
         let m = win.metrics;
         win.window.set_ime_cursor_area(
@@ -980,7 +962,7 @@ impl App {
             .filter_map(|(id, _)| self.panes.get(id))
             .map(|p| PaneView {
                 id: p.id,
-                term: &*p.term,
+                term: &p.term,
                 rect: p.rect,
                 focused: win.focused && Some(p.id) == focus,
                 preedit: &p.preedit,
@@ -997,6 +979,7 @@ impl App {
             metrics: win.metrics,
         };
         let stats = win.surface.draw(gpu, &scene);
+        win.sync_redraw = stats.sync_deadline;
         // CPU time to build and encode the frame, smoothed a little. Shown at
         // the next redraw that happens anyway; never a reason to redraw.
         if stats.presented {
@@ -1062,7 +1045,7 @@ impl App {
     /// be up to a second old, from before a `cd`.
     fn pane_cwd(&self, id: u64) -> Option<PathBuf> {
         let pane = self.panes.get(&id)?;
-        git::shell_cwd(pane.pid).or_else(|| pane.git.cwd.clone())
+        pane.pty.shell_cwd().or_else(|| pane.git.cwd.clone())
     }
 
     /// Writes changed glass settings to the config file so they survive a restart.
@@ -1083,7 +1066,7 @@ impl App {
             pane.git_pending = true;
             let _ = self.git.send(GitRequest {
                 pane: id,
-                pid: pane.pid,
+                pid: pane.pty.shell_pid(),
             });
         }
     }
@@ -1106,54 +1089,51 @@ impl App {
         }
     }
 
-    fn terminal_event(&mut self, event_loop: &ActiveEventLoop, id: u64, event: TermEvent) {
-        if matches!(event, TermEvent::Exit | TermEvent::ChildExit(_)) {
-            self.close_pane(event_loop, id);
-            return;
+    fn pty_event(&mut self, event_loop: &ActiveEventLoop, id: u64, event: nyx_pty::Event) {
+        match event {
+            // Sent after the last of the child's output was parsed.
+            nyx_pty::Event::Exit(_) => self.close_pane(event_loop, id),
+            nyx_pty::Event::Wakeup => self.pane_output(id),
         }
+    }
+
+    /// New output was parsed: redraw, and act on what the terminal reported.
+    fn pane_output(&mut self, id: u64) {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
+        startup::mark_once("first shell output");
         let wid = pane.window;
-        match event {
-            TermEvent::Wakeup => {
-                startup::mark_once("first shell output");
-                let Some(win) = self.windows.get(&wid) else {
-                    return;
-                };
-                if win.rects.iter().any(|(p, _)| *p == id) {
-                    win.window.request_redraw();
+        // Collecting an empty drain does not allocate.
+        let events: Vec<nyx_vt::Event> = pane.term.lock().term.drain_events().collect();
+        if let Some(win) = self.windows.get(&wid)
+            && win.rects.iter().any(|(p, _)| *p == id)
+        {
+            win.window.request_redraw();
+        }
+        if self.focused_pane(wid) == Some(id) {
+            self.request_git(id);
+        }
+        for event in events {
+            match event {
+                nyx_vt::Event::Title(title) => self.set_pane_title(id, Some(title)),
+                nyx_vt::Event::ResetTitle => self.set_pane_title(id, None),
+                nyx_vt::Event::ClipboardStore { text, .. } => self.set_clipboard(text),
+                nyx_vt::Event::ClipboardLoad {
+                    clipboard,
+                    terminator,
+                } => {
+                    let text = self.clipboard_text();
+                    if let Some(pane) = self.panes.get(&id) {
+                        let mut term = pane.term.lock();
+                        term.term.clipboard_reply(clipboard, &text, terminator);
+                        term.flush_replies();
+                    }
                 }
-                if self.focused_pane(wid) == Some(id) {
-                    self.request_git(id);
-                }
+                // The redraw requested above covers the end of a
+                // synchronized update and colour changes.
+                _ => {}
             }
-            TermEvent::Title(title) => self.set_pane_title(id, Some(title)),
-            TermEvent::ResetTitle => self.set_pane_title(id, None),
-            TermEvent::PtyWrite(text) => pane.write(text.into_bytes()),
-            TermEvent::TextAreaSizeRequest(fmt) => {
-                if let Some(win) = self.windows.get(&wid) {
-                    pane.write(fmt(window_size(pane.grid, win.metrics)).into_bytes());
-                }
-            }
-            TermEvent::ColorRequest(index, fmt) => {
-                let custom = pane.term.lock().colors()[index];
-                let [r, g, b] =
-                    custom.map_or_else(|| theme_color(&self.theme, index), |c| [c.r, c.g, c.b]);
-                pane.write(fmt(Rgb { r, g, b }).into_bytes());
-            }
-            TermEvent::ClipboardStore(_, text) => self.set_clipboard(text),
-            TermEvent::ClipboardLoad(_, fmt) => {
-                let text = self.clipboard_text();
-                if let Some(pane) = self.panes.get(&id) {
-                    pane.write(fmt(&text).into_bytes());
-                }
-            }
-            TermEvent::MouseCursorDirty
-            | TermEvent::CursorBlinkingChange
-            | TermEvent::Bell
-            | TermEvent::Exit
-            | TermEvent::ChildExit(_) => {}
         }
     }
 
@@ -1218,11 +1198,7 @@ impl App {
             Action::Focus(dir) => self.move_focus(wid, dir),
             Action::ClearScrollback => {
                 if let Some(pane) = self.focused(wid) {
-                    {
-                        let mut term = pane.term.lock();
-                        term.grid_mut().clear_history();
-                        term.selection = None;
-                    }
+                    pane.term.lock().term.clear_history();
                     pane.write(&b"\x0c"[..]);
                     self.redraw(wid);
                 }
@@ -1230,7 +1206,7 @@ impl App {
             Action::Copy => {
                 let text = self
                     .focused(wid)
-                    .and_then(|p| p.term.lock().selection_to_string());
+                    .and_then(|p| p.term.lock().term.selection_to_string());
                 if let Some(text) = text.filter(|t| !t.is_empty()) {
                     self.set_clipboard(text);
                 }
@@ -1241,10 +1217,11 @@ impl App {
                     && !text.is_empty()
                 {
                     let mode = {
-                        let mut term = pane.term.lock();
+                        let mut guard = pane.term.lock();
+                        let term = &mut guard.term;
                         term.scroll_display(Scroll::Bottom);
-                        term.selection = None;
-                        *term.mode()
+                        term.clear_selection();
+                        term.mode()
                     };
                     pane.write(input::paste(&text, mode));
                     self.redraw(wid);
@@ -1410,7 +1387,7 @@ impl App {
                 _ => None,
             };
             if let Some(scroll) = scroll {
-                pane.term.lock().scroll_display(scroll);
+                pane.term.lock().term.scroll_display(scroll);
                 self.redraw(wid);
                 return;
             }
@@ -1418,9 +1395,9 @@ impl App {
 
         if let Some(bytes) = input::encode_key(&event, mods, mode, self.config.option_as_alt) {
             {
-                let mut term = pane.term.lock();
-                term.scroll_display(Scroll::Bottom);
-                term.selection = None;
+                let mut guard = pane.term.lock();
+                guard.term.scroll_display(Scroll::Bottom);
+                guard.term.clear_selection();
             }
             pane.write(bytes);
             self.redraw(wid);
@@ -1741,9 +1718,7 @@ impl App {
             pane.report(button + 32, true, (col, row), win.mods);
         } else if pane.selecting {
             let point = pane.grid_point(col, row);
-            if let Some(selection) = pane.term.lock().selection.as_mut() {
-                selection.update(point, side);
-            }
+            pane.term.lock().term.update_selection(point, side);
             win.window.request_redraw();
         }
     }
@@ -1777,7 +1752,7 @@ impl App {
 
         let point = pane.grid_point(col, row);
         if win.mods.super_key() {
-            let link = link_at(&pane.term.lock(), point);
+            let link = link_at(&pane.term.lock().term, point);
             if let Some(url) = link
                 && let Err(err) = Command::new("open").arg(&url).spawn()
             {
@@ -1792,12 +1767,12 @@ impl App {
             _ => 1,
         };
         pane.last_click = Some((now, point, count));
-        let ty = match count {
-            1 => SelectionType::Simple,
-            2 => SelectionType::Semantic,
-            _ => SelectionType::Lines,
+        let kind = match count {
+            1 => SelectionKind::Simple,
+            2 => SelectionKind::Semantic,
+            _ => SelectionKind::Lines,
         };
-        pane.term.lock().selection = Some(Selection::new(ty, point, side));
+        pane.term.lock().term.start_selection(kind, point, side);
         pane.selecting = true;
         win.window.request_redraw();
     }
@@ -1894,7 +1869,7 @@ impl App {
             let arrow = if lines > 0 { 'A' } else { 'B' };
             pane.write(format!("{prefix}{arrow}").repeat(count).into_bytes());
         } else {
-            pane.term.lock().scroll_display(Scroll::Delta(lines));
+            pane.term.lock().term.scroll_display(Scroll::Delta(lines));
             win.window.request_redraw();
         }
     }
@@ -1921,19 +1896,42 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Term(id, event) => self.terminal_event(event_loop, id, event),
+            UserEvent::Pty(id, event) => self.pty_event(event_loop, id, event),
             UserEvent::Git(id, info) => self.git_result(id, info),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
                 };
-                if pane.term.lock().poll_images()
+                let redraw = {
+                    let mut guard = pane.term.lock();
+                    let pt = &mut *guard;
+                    pt.images.poll(&mut pt.term)
+                };
+                if redraw
                     && let Some(win) = self.windows.get(&pane.window)
                 {
                     win.window.request_redraw();
                 }
             }
         }
+    }
+
+    /// Wakes the loop for synchronized updates that are about to time out;
+    /// otherwise it sleeps until the next event.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let mut next: Option<Instant> = None;
+        for win in self.windows.values_mut() {
+            match win.sync_redraw {
+                Some(at) if at <= now => {
+                    win.sync_redraw = None;
+                    win.window.request_redraw();
+                }
+                Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
+                None => {}
+            }
+        }
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
@@ -1990,12 +1988,7 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 fn window_size(grid: (usize, usize), m: CellMetrics) -> WindowSize {
-    WindowSize {
-        num_cols: grid.0 as u16,
-        num_lines: grid.1 as u16,
-        cell_width: m.cell_w as u16,
-        cell_height: m.cell_h as u16,
-    }
+    WindowSize::with_cells(grid.0 as u16, grid.1 as u16, m.cell_w as u16, m.cell_h as u16)
 }
 
 /// Grid that fits `rect`, at least one cell.
@@ -2004,47 +1997,12 @@ fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
     (cols.max(1), lines.max(1))
 }
 
-/// Default color for an OSC 4/10/11/12 query: 0-255 palette, 256 fg, 257 bg, 258 cursor.
-fn theme_color(theme: &Theme, index: usize) -> [u8; 3] {
-    match index {
-        0..=255 => theme.table[index],
-        257 => theme.bg,
-        258 => theme.cursor,
-        _ => theme.fg,
-    }
-}
-
-/// URL to open for a Cmd+click: the cell's OSC 8 hyperlink, else the
-/// whitespace-delimited word under the pointer.
-fn link_at(term: &Term<Listener>, point: Point) -> Option<String> {
-    let grid = term.grid();
-    let url = match grid[point].hyperlink() {
-        Some(link) => link.uri().to_string(),
-        None => {
-            let row = &grid[point.line];
-            let chars: Vec<char> = (0..grid.columns()).map(|c| row[Column(c)].c).collect();
-            let at = point.column.0;
-            if chars.get(at)?.is_whitespace() {
-                return None;
-            }
-            let start = chars[..at]
-                .iter()
-                .rposition(|c| c.is_whitespace())
-                .map_or(0, |i| i + 1);
-            let end = chars[at..]
-                .iter()
-                .position(|c| c.is_whitespace())
-                .map_or(chars.len(), |i| at + i);
-            let word: String = chars[start..end].iter().collect();
-            word.trim_start_matches(['(', '<', '[', '"', '\''])
-                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\''])
-                .to_string()
-        }
-    };
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|s| url.starts_with(s))
-        .then_some(url)
+/// URL to open for a Cmd+click: the cell's OSC 8 hyperlink, else a URL
+/// found in the text under the pointer. Only web and mail links are opened.
+fn link_at(term: &nyx_vt::Terminal, point: Point) -> Option<String> {
+    term.link_at(point)
+        .map(|link| link.uri)
+        .filter(|uri| ["http://", "https://", "mailto:"].iter().any(|s| uri.starts_with(s)))
 }
 
 /// Background blur radius of the window, in points. winit only offers on/off

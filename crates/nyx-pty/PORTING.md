@@ -15,11 +15,11 @@ comes from `nyx-vt`.
 | no `shell` (default: `/usr/bin/login -flp $USER /bin/zsh -fc "exec -a -zsh $SHELL"`) | `Command::shell()` — `$SHELL` as a login shell, started directly (`Login::Direct`); `Login::Wrapper` keeps the old `login` path |
 | `alacritty_terminal::event::WindowSize { num_cols, num_lines, cell_width, cell_height }` | `WindowSize::with_cells(cols, rows, cell_w, cell_h)`; before the window exists `WindowSize::new(cols, rows)` (pixels 0) |
 | `tty::Pty` | `nyx_pty::Pty` (owns the child, the master and the I/O thread) |
-| `Arc<FairMutex<Term<Listener>>>` | `Arc<TermLock<T>>` where `T: nyx_pty::Sink` (`fn advance(&mut self, &[u8])`) — the nyx-vt terminal |
+| `Arc<FairMutex<Term<Listener>>>` | `Arc<TermLock<T>>` where `T: nyx_pty::Sink` (`fn advance(&mut self, &[u8])`, and `fn resize(&mut self, WindowSize)`, called where a resize took effect in the stream) — the nyx-vt terminal |
 | `EventLoop::new(term, listener, pty, false, false)?.spawn()` | `pty.attach(term.clone(), move \|ev\| …)?` |
 | `EventLoopSender` | `Pty` itself, or a cloneable `nyx_pty::Writer` (`pty.writer()`) for other threads and for nyx-vt's replies |
 | `sender.send(Msg::Input(bytes))` | `pty.write(bytes)` — same `Into<Cow<'static, [u8]>>`; never blocks; `Err(WriteError::Full)` past 64 MiB queued |
-| `sender.send(Msg::Resize(size))` | `pty.resize(size)` |
+| `sender.send(Msg::Resize(size))` | `pty.resize(size)`; the sink's `resize` then resizes the grid after the output read at the old size |
 | `sender.send(Msg::Shutdown)` in `Drop for Pane` | nothing: dropping the `Pty` hangs up and returns at once |
 | `TermEvent::Wakeup` | `nyx_pty::Event::Wakeup` (coalesced: at most one per 4 ms, always one after the last output) |
 | `TermEvent::ChildExit(status)` / `TermEvent::Exit` | `nyx_pty::Event::Exit(Option<ExitStatus>)`, once, after all output was fed to the terminal |
@@ -57,7 +57,7 @@ start a reader early any more: `Early` just keeps the `Pty`.
 
 ```rust
 struct Pane {
-    term: Arc<TermLock<nyx_vt::Terminal>>,
+    term: Arc<TermLock<PaneTerm>>,
     pty: nyx_pty::Pty,          // replaces `sender` and `pid`
     // …
 }
@@ -70,7 +70,7 @@ impl Pane {
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
         if grid == self.grid { return; }
         self.grid = grid;
-        self.term.lock().resize(grid.0, grid.1);
+        // The grid follows in `Sink::resize`, in order with the output.
         self.pty.resize(window_size(grid, metrics));
     }
 }
@@ -84,7 +84,8 @@ let pty = nyx_pty::Pty::spawn(&startup::command(&self.config, cwd), window_size(
 self.start_pane(window, id, grid, rect, pty)
 
 // start_pane (also used for the early shell)
-let term = Arc::new(TermLock::new(nyx_vt::Terminal::new(/* … */, pty.writer())));
+// A sink that owns the terminal and a `pty.writer()` for its replies.
+let term = Arc::new(TermLock::new(PaneTerm::new(/* … */, pty.writer())));
 let proxy = self.proxy.clone();
 pty.attach(term.clone(), move |ev| {
     let _ = proxy.send_event(UserEvent::Pty(id, ev));

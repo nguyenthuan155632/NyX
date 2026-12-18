@@ -603,7 +603,7 @@ fn configs() -> Vec<Config> {
         last_column_write_clears_wrap: true,
         drop_stray_c1_bytes: true,
         delete_lines_at_top_saves_history: true,
-        clear_screen_like_alacritty: true,
+        clear_screen_always_saves_a_row: true,
         cursor_motion_ignores_margins: true,
         resize_lines_first: true,
         ignore_c1_controls: true,

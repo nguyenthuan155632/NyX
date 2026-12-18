@@ -3,13 +3,17 @@ name = "nyx"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+# Tests are listed below. tests/images.rs is left out until the inline image
+# crate is wired in (it exercises the image code of the old engine).
+autotests = false
 
 [dependencies]
-alacritty_terminal = { path = "vendor/alacritty_terminal" }
 arboard = "3.7.0"
 dirs = "7.0.0"
 glyphon = "0.12"
 memmap2 = "0.9"
+nyx-pty = { path = "crates/nyx-pty" }
+nyx-vt = { path = "crates/nyx-vt" }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
 pollster = "1.0.3"
@@ -19,15 +23,26 @@ toml = "1.2.3"
 wgpu = "30"
 winit = "0.30"
 
-[dev-dependencies]
-# The unmodified crates.io engine, used as the reference in the differential
-# tests and as the baseline in the engine benchmark.
-alacritty_upstream = { package = "alacritty_terminal", version = "=0.26.0" }
-base64 = "0.22"
-flate2 = "1.1"
-libc = "0.2"
-png = "0.18"
+[[test]]
+name = "event_loop"
+path = "tests/event_loop.rs"
 
 [[bench]]
 name = "engine"
 harness = false
+
+[workspace]
+members = ["crates/nyx-vt", "crates/nyx-pty"]
+# Built on its own with cargo-fuzz.
+exclude = ["crates/nyx-vt/fuzz"]
+
+# Profiles apply to the whole workspace and can only be set here.
+[profile.release.package.nyx-vt]
+codegen-units = 1
+
+[profile.bench]
+debug = 1
+
+[profile.dev.package.nyx-vt]
+# The differential tests replay large inputs.
+opt-level = 1

@@ -207,12 +207,6 @@ is used.
 
 ## How it works
 
-- **Engine.** `vendor/alacritty_terminal` and `vendor/vte` are copies of the
-  Alacritty terminal crates with fast paths added: printable ASCII is scanned
-  eight bytes at a time and written to the grid in runs, CSI parameters are
-  parsed in a tight loop, and rows about to be recycled from scrollback are
-  prefetched. A reader thread drains the pty while a second thread parses, and
-  wake-ups to the UI are coalesced.
 - **Renderer.** `src/render.rs` draws with wgpu on Metal: an instanced
   rounded-rectangle pipeline for the chrome and a glyph atlas for text, with
   rows cached by content so an unchanged line costs nothing.
@@ -224,13 +218,11 @@ is used.
 ## Development
 
 ```sh
-cargo test --release                 # unit, differential and pty tests
+cargo test --release                 # unit and pty tests
 cargo clippy --release --all-targets
 ```
 
-`tests/differential.rs` feeds the same input to the vendored engine and to the
-unmodified crates.io engine, split at random points, and compares every cell,
-the cursor, the modes and every reply. `tests/event_loop.rs` runs the reader
+`tests/event_loop.rs` runs the reader
 and parser threads against a real pty.
 
 The app icon is drawn by `scripts/make-icon.swift`; run
@@ -239,13 +231,10 @@ design boards the interface was built from are in `design/`.
 
 ## Licence
 
-Nyx is released under the [Apache License 2.0](LICENSE). The crates in
-`vendor/` are modified copies of upstream projects and keep their own licence
-files; see [vendor/README.md](vendor/README.md) for what was changed.
+Nyx is released under the [Apache License 2.0](LICENSE).
 
 ## Acknowledgements
 
-Nyx stands on [alacritty_terminal](https://github.com/alacritty/alacritty) and
-[vte](https://github.com/alacritty/vte) (Apache-2.0), [wgpu](https://wgpu.rs),
+Nyx stands on [wgpu](https://wgpu.rs),
 [winit](https://github.com/rust-windowing/winit) and
 [cosmic-text](https://github.com/pop-os/cosmic-text).

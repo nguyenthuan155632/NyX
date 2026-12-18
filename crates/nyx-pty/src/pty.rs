@@ -34,6 +34,17 @@ use crate::{procinfo, reaper, spawn};
 /// sequence or escape sequence may be split between two calls).
 pub trait Sink: Send + 'static {
     fn advance(&mut self, bytes: &[u8]);
+
+    /// The terminal size changed to `size` at this point of the stream:
+    /// every byte read from the PTY before the size was applied to it has
+    /// been passed to `advance`, and every byte after comes later. The
+    /// child wrote the earlier bytes for the old size, so a terminal
+    /// emulator should change its grid here, not when the UI asked for the
+    /// resize. Several requests that arrive before the I/O thread gets to
+    /// them are applied, and reported, as one.
+    fn resize(&mut self, size: WindowSize) {
+        let _ = size;
+    }
 }
 
 impl<F: FnMut(&[u8]) + Send + 'static> Sink for F {
@@ -183,6 +194,11 @@ pub(crate) struct Shared {
     closing: AtomicBool,
     input: Mutex<Input>,
     resize: Mutex<Option<WindowSize>>,
+    /// Sizes applied to the PTY, each with the stream position (bytes read
+    /// so far) at which it took effect, for the consumer to pass on.
+    applied: Mutex<VecDeque<(usize, WindowSize)>>,
+    /// `applied` is not empty.
+    applied_pending: AtomicBool,
     exit: Mutex<ExitState>,
     pending: AtomicU32,
     /// The I/O thread found the ring full and waits for space.
@@ -205,6 +221,56 @@ impl Shared {
 
     fn closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
+    }
+
+    /// I/O thread: `size` was just applied to the PTY. Everything read so
+    /// far was written for the previous size.
+    fn record_resize(&self, size: WindowSize) {
+        let at = self.ring.produced();
+        let mut applied = self.applied.lock().unwrap_or_else(|e| e.into_inner());
+        match applied.back_mut() {
+            // No output in between: only the latest size matters.
+            Some(last) if last.0 == at => last.1 = size,
+            _ => applied.push_back((at, size)),
+        }
+        self.applied_pending.store(true, Ordering::SeqCst);
+        drop(applied);
+        self.wake_consumer();
+    }
+
+    fn resize_pending(&self) -> bool {
+        self.applied_pending.load(Ordering::SeqCst)
+    }
+
+    /// Consumer: passes on the resizes due at the current read position.
+    /// Returns how many bytes may be fed before the next one is due.
+    fn apply_due_resizes(&self, sink: &mut (impl Sink + ?Sized)) -> Option<usize> {
+        if !self.resize_pending() {
+            return None;
+        }
+        loop {
+            let at = self.ring.consumed();
+            let due = {
+                let mut applied = self.applied.lock().unwrap_or_else(|e| e.into_inner());
+                match applied.front() {
+                    Some(&(pos, size)) if pos <= at => {
+                        applied.pop_front();
+                        Ok(size)
+                    }
+                    Some(&(pos, _)) => Err(Some(pos - at)),
+                    None => {
+                        self.applied_pending.store(false, Ordering::SeqCst);
+                        Err(None)
+                    }
+                }
+            };
+            match due {
+                // Called without the queue's lock: the sink may write to
+                // the PTY (an in-band size report).
+                Ok(size) => sink.resize(size),
+                Err(limit) => return limit,
+            }
+        }
     }
 
     fn exit_ready(&self) -> Option<Option<ExitStatus>> {
@@ -308,6 +374,8 @@ impl Pty {
                 closed: false,
             }),
             resize: Mutex::new(None),
+            applied: Mutex::new(VecDeque::new()),
+            applied_pending: AtomicBool::new(false),
             exit: Mutex::new(ExitState::default()),
             pending: AtomicU32::new(0),
             io_wants_space: AtomicBool::new(false),
@@ -433,6 +501,9 @@ impl Pty {
     /// Sets the terminal size. Applied by the I/O thread; when several
     /// arrive before it gets to them, only the last is applied. The kernel
     /// sends SIGWINCH to the foreground process group if the size changed.
+    /// Once applied, the attached sink gets [`Sink::resize`] at the right
+    /// place in the output stream. Nothing happens if the size is the one
+    /// the PTY already has.
     pub fn resize(&self, size: WindowSize) {
         *self.shared.resize.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
         self.shared.pending.fetch_or(RESIZE, Ordering::AcqRel);
@@ -611,6 +682,7 @@ fn io_loop(shared: &Shared, master: Arc<OwnedFd>, initial: WindowSize) {
             && spawn::set_size(fd, size).is_ok()
         {
             applied = size;
+            shared.record_resize(size);
         }
 
         if can_write && pending & INPUT != 0 {
@@ -814,12 +886,14 @@ trait Deliver: Send + 'static {
 struct Locked<S: ?Sized>(Arc<TermLock<S>>);
 struct Unlocked<S>(S);
 
-/// Feeds chunks to `sink` until the slice is done, the ring is empty, or
-/// `stop` says someone else wants the sink.
+/// Feeds chunks to `sink`, with the resizes due between them, until the
+/// slice is done, the ring is empty, or `stop` says someone else wants the
+/// sink.
 fn feed(shared: &Shared, sink: &mut (impl Sink + ?Sized), stop: impl Fn() -> bool) -> usize {
     let mut total = 0;
     while total < shared.opts.slice {
-        let data = shared.ring.filled(shared.opts.chunk);
+        let limit = shared.apply_due_resizes(sink).unwrap_or(usize::MAX);
+        let data = shared.ring.filled(shared.opts.chunk.min(limit));
         if data.is_empty() {
             break;
         }
@@ -867,7 +941,7 @@ fn consumer_loop<D: Deliver>(shared: &Shared, mut sink: D, mut events: impl FnMu
         if shared.closing() {
             return;
         }
-        if !shared.ring.is_empty() {
+        if !shared.ring.is_empty() || shared.resize_pending() {
             sink.deliver(shared);
             dirty = true;
             delivered = true;
@@ -879,7 +953,7 @@ fn consumer_loop<D: Deliver>(shared: &Shared, mut sink: D, mut events: impl FnMu
             last_wakeup = Some(now);
             dirty = false;
         }
-        if !shared.ring.is_empty() {
+        if !shared.ring.is_empty() || shared.resize_pending() {
             continue;
         }
         if !exit_sent && let Some(status) = shared.exit_ready() {
@@ -907,7 +981,8 @@ fn consumer_loop<D: Deliver>(shared: &Shared, mut sink: D, mut events: impl FnMu
         shared.consumer_parked.store(true, Ordering::SeqCst);
         fence(Ordering::SeqCst);
         let exit_pending = !exit_sent && shared.exit_ready().is_some();
-        if shared.ring.is_empty() && !shared.closing() && !exit_pending {
+        if shared.ring.is_empty() && !shared.closing() && !exit_pending && !shared.resize_pending()
+        {
             if dirty {
                 std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
             } else {
@@ -927,7 +1002,7 @@ fn spin_for_data(shared: &Shared) -> bool {
     let start = Instant::now();
     let mut i = 0u32;
     loop {
-        if !shared.ring.is_empty() || shared.closing() {
+        if !shared.ring.is_empty() || shared.closing() || shared.resize_pending() {
             return true;
         }
         i += 1;

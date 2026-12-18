@@ -384,7 +384,7 @@ impl Terminal {
             2 => {
                 let blank = self.blank();
                 if self.active == 0 {
-                    let compat = self.config.quirks.clear_screen_like_alacritty;
+                    let compat = self.config.quirks.clear_screen_always_saves_a_row;
                     self.screens[0]
                         .grid
                         .scroll_screen_into_history(blank, compat);

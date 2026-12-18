@@ -78,6 +78,18 @@ impl Ring {
         self.len() == 0
     }
 
+    /// Stream position of the next byte the producer will write (bytes
+    /// ever written). Exact on the producer's thread.
+    pub fn produced(&self) -> usize {
+        self.head.load(Ordering::Acquire)
+    }
+
+    /// Stream position of the next byte the consumer will read (bytes ever
+    /// consumed). Exact on the consumer's thread.
+    pub fn consumed(&self) -> usize {
+        self.tail.load(Ordering::Acquire)
+    }
+
     /// Producer: the contiguous free region to fill next, as (pointer,
     /// length). Length 0 means the ring is full.
     pub fn free_region(&self) -> (*mut u8, usize) {
