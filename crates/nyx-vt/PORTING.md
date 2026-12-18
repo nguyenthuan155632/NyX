@@ -134,9 +134,9 @@ changes, palette changes and resize all report `Full`.
 | Nyx today | nyx-vt |
 |---|---|
 | `TermEvent::ColorRequest(i, fmt)` + `term.colors()[i]` + `theme_color` (`main.rs:terminal_event`) | nothing: answered internally from the palette; delete `theme_color` |
-| `term.colors()[i]` (program override) | `palette.indexed_override(i)`, `palette.dynamic_override(DynamicColor::..)` |
+| `term.colors()[i]` (program override) | `palette.indexed_override(i)` |
 | `vte::ansi::Rgb { r, g, b }` | `nyx_vt::Rgb { r, g, b }` (`Rgb::new`, `to_array`) |
-| (none) | `Event::ColorsChanged` after OSC 4/10/11/12/104/110-112; `palette.generation()` for caches |
+| (none) | `Event::ColorsChanged` after OSC 4/10/11/12/104/110-112 |
 
 ## Modes for input encoding (`input.rs`, `main.rs`)
 

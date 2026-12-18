@@ -77,7 +77,6 @@ impl Images {
     pub fn has_uid(&self, uid: u64) -> bool;
     pub fn pixels(&self, uid: u64) -> Option<Arc<Pixels>>;
 
-    pub fn set_budget(&self, bytes: usize);
     pub fn set_cell_size(&self, width: u32, height: u32);
     pub fn budget(&self) -> usize;
     pub fn used(&self) -> usize;
@@ -175,7 +174,6 @@ after `resize` (mode 2048 reports), after `clipboard_reply`, and after
 | cell size change (`refresh_metrics`) | `term.set_cell_size_px(w, h)` and `images.set_cell_size(w, h)` |
 | screen switch, ED 2/3, RIS, scrolling | nothing: the terminal moves or drops the placements, the store follows at the next `advance`/`sync` |
 | host actions `clear_history`, `set_scrollback` | the terminal call, then `images.sync(&mut term)` |
-| `image_memory` config change | `images.set_budget(mib << 20)` |
 | pane close | drop the `PaneTerm`; the decoder thread ends when the last handle goes |
 
 **Each frame** (when the renderer copies the pane's rows, under the lock):

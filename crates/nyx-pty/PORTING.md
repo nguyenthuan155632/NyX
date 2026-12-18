@@ -116,7 +116,7 @@ takes the same lock for at most 256 KiB per acquisition, in 16 KiB chunks,
 checks between chunks whether anyone is waiting in `lock()`, lets go if so,
 and does not take the lock back until the waiters are through. Measured in
 `renderer_is_never_starved`: worst wait 18–60 µs over 250 acquisitions
-during a `yes` flood (mean under 1 µs). `try_lock()` exists for code that must not wait at all.
+during a `yes` flood (mean under 1 µs).
 
 Callers that want their own mutex can use `pty.attach_unlocked(sink, events)`:
 the sink is then called without any lock, in the same chunks.
@@ -131,9 +131,7 @@ the sink is then called without any lock, in the same chunks.
   The environment the shell sees is the same (`login -p` preserves it). Set
   `cmd.login(Login::Wrapper)` to get the old path back.
 * `LANG`/`LC_CTYPE`: when none of `LC_ALL`, `LC_CTYPE`, `LANG` is set (Nyx
-  launched from Finder or the Dock), `LC_CTYPE=UTF-8` is added. Pass
-  `cmd.locale_fallback(Some("en_US.UTF-8"))` (e.g. from `sys-locale`) to set
-  a full `LANG` instead.
+  launched from Finder or the Dock), `LC_CTYPE=UTF-8` is added.
 * Variables describing a parent terminal are removed when Nyx was started
   from one: `LINES`, `COLUMNS`, `TERM_SESSION_ID`, `TERM_PROGRAM_VERSION`,
   `WINDOWID`, `VTE_VERSION`, `TMUX`, `TMUX_PANE`, `STY`, `LC_TERMINAL*` and

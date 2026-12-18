@@ -124,20 +124,6 @@ impl Command {
         self
     }
 
-    /// Locale for `LANG` when none of `LC_ALL`, `LC_CTYPE` and `LANG` is set
-    /// (an app started from Finder gets no locale at all, and shells then
-    /// fall back to ASCII). The default sets only `LC_CTYPE=UTF-8`; pass a
-    /// full locale such as `en_US.UTF-8` to set `LANG` instead, or `None` to
-    /// leave the environment alone.
-    pub fn locale_fallback(&mut self, locale: Option<&str>) -> &mut Self {
-        self.locale_fallback = locale.map(Into::into);
-        self
-    }
-
-    pub fn get_login(&self) -> Login {
-        self.login
-    }
-
     /// Everything `posix_spawn` needs, resolved now (user, shell, home,
     /// directory, environment).
     pub(crate) fn prepare(&self) -> io::Result<Prepared> {

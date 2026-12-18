@@ -708,25 +708,3 @@ fn normalize_da(buf: &mut Vec<u8>) {
     // alacritty_terminal 0.26.0 encodes its own version the same way.
     replace_all(buf, nyx_da2.as_bytes(), b"\x1b[>0;2600;1c");
 }
-
-/// Rows with the background colour of each cell marked, for debugging.
-pub fn dump_bg(s: &Snap) -> String {
-    let mut out = String::new();
-    for (i, (row, wrapped)) in s.rows.iter().enumerate() {
-        let line = i as i64 - s.history as i64;
-        let text: String = row
-            .iter()
-            .map(|c| {
-                if c.bg != Col::Default {
-                    '#'
-                } else if c.ch == ' ' {
-                    '.'
-                } else {
-                    c.ch
-                }
-            })
-            .collect();
-        out += &format!("{line:>4} |{text}|{}\n", if *wrapped { " W" } else { "" });
-    }
-    out
-}

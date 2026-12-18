@@ -71,10 +71,6 @@ impl Selection {
         }
     }
 
-    pub fn kind(&self) -> SelectionKind {
-        self.kind
-    }
-
     pub(crate) fn update(&mut self, line: u64, col: usize, side: Side) {
         self.end = Anchor { line, col, side };
     }

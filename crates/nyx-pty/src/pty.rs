@@ -558,28 +558,6 @@ impl Pty {
             .or_else(|| self.shell_cwd())
     }
 
-    /// The child's exit status once it has exited and been reaped (which
-    /// may be before all of its output was delivered; [`Event::Exit`] waits
-    /// for that).
-    pub fn exit_status(&self) -> Option<ExitStatus> {
-        self.shared
-            .exit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .status
-            .flatten()
-    }
-
-    /// Whether the child has exited and been reaped.
-    pub fn has_exited(&self) -> bool {
-        self.shared
-            .exit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .status
-            .is_some()
-    }
-
     /// Bytes read from the PTY but not yet fed to a sink.
     pub fn buffered(&self) -> usize {
         self.shared.ring.len()

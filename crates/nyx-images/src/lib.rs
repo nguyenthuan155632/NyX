@@ -293,15 +293,6 @@ impl Images {
 
     // ----- settings -----------------------------------------------------------
 
-    /// Changes the budget for decoded data; images are evicted if needed.
-    pub fn set_budget(&self, budget: usize) {
-        self.lock().set_budget(budget);
-    }
-
-    pub fn budget(&self) -> usize {
-        self.lock().budget()
-    }
-
     /// Cell size in pixels. Commands use the size the terminal reports
     /// (`Terminal::set_cell_size_px`); this sets it for drawing placeholder
     /// cells before the next command arrives, e.g. after a font change.

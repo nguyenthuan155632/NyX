@@ -9,7 +9,6 @@
 pub struct TermMode(pub u32);
 
 impl TermMode {
-    pub const NONE: TermMode = TermMode(0);
     /// DECTCEM (?25): the cursor is visible.
     pub const SHOW_CURSOR: TermMode = TermMode(1 << 0);
     /// DECCKM (?1): cursor keys send application sequences (`ESC O A`).
@@ -54,8 +53,6 @@ impl TermMode {
     pub const IN_BAND_RESIZE: TermMode = TermMode(1 << 20);
     /// DECSCNM (?5): reverse video for the whole screen.
     pub const REVERSE_VIDEO: TermMode = TermMode(1 << 21);
-    /// ?12: the cursor blinks (set by the program).
-    pub const CURSOR_BLINK: TermMode = TermMode(1 << 22);
     /// ?1036/1039 style: Alt sends ESC (state only, for the host's encoder).
     pub const ALT_SENDS_ESC: TermMode = TermMode(1 << 23);
 
@@ -113,10 +110,5 @@ impl std::fmt::Debug for TermMode {
 
 /// Kitty keyboard protocol progressive-enhancement flags.
 pub mod kitty {
-    pub const DISAMBIGUATE: u8 = 1;
-    pub const REPORT_EVENT_TYPES: u8 = 2;
-    pub const REPORT_ALTERNATE_KEYS: u8 = 4;
-    pub const REPORT_ALL_KEYS_AS_ESCAPES: u8 = 8;
-    pub const REPORT_ASSOCIATED_TEXT: u8 = 16;
     pub const ALL: u8 = 31;
 }

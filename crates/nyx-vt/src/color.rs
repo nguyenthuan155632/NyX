@@ -68,10 +68,6 @@ impl Color {
         Color(TAG_RGB | (r as u32) << 16 | (g as u32) << 8 | b as u32)
     }
 
-    pub const fn from_rgb(c: Rgb) -> Self {
-        Self::rgb(c.r, c.g, c.b)
-    }
-
     /// The raw packed value, as stored in GPU buffers.
     pub const fn to_bits(self) -> u32 {
         self.0
@@ -163,11 +159,6 @@ impl Palette {
         self.generation += 1;
     }
 
-    /// Change counter; changes whenever any resolved colour may have changed.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     /// Effective palette entry `i`.
     pub fn indexed(&self, i: u8) -> Rgb {
         self.over[i as usize].unwrap_or(self.theme[i as usize])
@@ -196,14 +187,6 @@ impl Palette {
             DynamicColor::Foreground => self.foreground(),
             DynamicColor::Background => self.background(),
             DynamicColor::Cursor => self.cursor().unwrap_or(self.foreground()),
-        }
-    }
-
-    pub fn dynamic_override(&self, which: DynamicColor) -> Option<Rgb> {
-        match which {
-            DynamicColor::Foreground => self.over_fg,
-            DynamicColor::Background => self.over_bg,
-            DynamicColor::Cursor => self.over_cursor,
         }
     }
 

@@ -326,15 +326,6 @@ impl Engine {
 
     // ----- settings and counters -----------------------------------------
 
-    pub(crate) fn set_budget(&mut self, budget: usize) {
-        self.budget = budget;
-        let mut out = Vec::new();
-        self.evict(0, &mut out);
-        // Placements of evicted images are dropped from the terminal by the
-        // next `sync`.
-        self.stale = true;
-    }
-
     pub(crate) fn budget(&self) -> usize {
         self.budget
     }

@@ -15,9 +15,6 @@ pub struct Pixels {
 }
 
 impl Pixels {
-    pub fn bytes(&self) -> usize {
-        self.rgba.len()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

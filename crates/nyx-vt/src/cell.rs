@@ -206,25 +206,6 @@ impl Cell {
             extra: 0,
         }
     }
-
-    /// True if the cell has side data (combining marks, a hyperlink or an
-    /// underline colour). Look it up with [`crate::RowRef::extra`].
-    #[inline]
-    pub const fn has_extra(&self) -> bool {
-        self.extra != 0
-    }
-
-    /// Index into the row's side storage; only meaningful with `has_extra`.
-    #[inline]
-    pub const fn extra_index(&self) -> u16 {
-        self.extra
-    }
-
-    /// Is this cell indistinguishable from an erased cell with this bg?
-    #[inline]
-    pub fn is_blank_with(&self, bg: Color) -> bool {
-        self.ch == ' ' && self.bg == bg && self.flags.0 == 0 && self.extra == 0
-    }
 }
 
 /// An OSC 8 hyperlink.
@@ -244,10 +225,4 @@ pub struct CellExtra {
     pub hyperlink: Option<Arc<Hyperlink>>,
     /// SGR 58 underline colour; `None` means "same as the foreground".
     pub underline_color: Option<Color>,
-}
-
-impl CellExtra {
-    pub fn is_empty(&self) -> bool {
-        self.zerowidth.is_empty() && self.hyperlink.is_none() && self.underline_color.is_none()
-    }
 }

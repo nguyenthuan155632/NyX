@@ -30,8 +30,7 @@ pub const DEFAULT_MAX_STRING: usize = 8 << 20;
 
 /// Parameters of a CSI or DCS sequence.
 ///
-/// Parameters separated by `:` are sub-parameters of the one before them;
-/// [`Params::groups`] yields each parameter with its sub-parameters.
+/// Parameters separated by `:` are sub-parameters of the one before them.
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
     vals: [u16; MAX_PARAMS],
@@ -90,11 +89,6 @@ impl Params {
         &self.vals[..self.len as usize]
     }
 
-    /// Each parameter together with its `:` sub-parameters.
-    pub fn groups(&self) -> Groups<'_> {
-        Groups { p: self, i: 0 }
-    }
-
     #[inline]
     fn push(&mut self, v: u16, sub: bool) -> bool {
         let i = self.len as usize;
@@ -113,38 +107,6 @@ impl Params {
     fn clear(&mut self) {
         self.len = 0;
         self.sub = 0;
-    }
-
-    /// Build from a slice (tests and internal re-dispatch).
-    pub fn from_slice(vals: &[u16]) -> Params {
-        let mut p = Params::default();
-        for &v in vals.iter().take(MAX_PARAMS) {
-            p.push(v, false);
-        }
-        p
-    }
-}
-
-/// Iterator over parameter groups.
-pub struct Groups<'a> {
-    p: &'a Params,
-    i: usize,
-}
-
-impl<'a> Iterator for Groups<'a> {
-    type Item = &'a [u16];
-
-    fn next(&mut self) -> Option<&'a [u16]> {
-        let len = self.p.len as usize;
-        if self.i >= len {
-            return None;
-        }
-        let start = self.i;
-        self.i += 1;
-        while self.i < len && self.p.is_sub(self.i) {
-            self.i += 1;
-        }
-        Some(&self.p.vals[start..self.i])
     }
 }
 
@@ -433,11 +395,6 @@ impl Parser {
     /// Limit for buffered control strings; longer ones are dropped.
     pub fn set_max_string_len(&mut self, n: usize) {
         self.max_string = n.max(64);
-    }
-
-    /// True when no sequence or UTF-8 character is in progress.
-    pub fn is_ground(&self) -> bool {
-        self.state == State::Ground && self.utf8.idle()
     }
 
     /// Feed bytes to the parser.

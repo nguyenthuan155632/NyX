@@ -328,10 +328,6 @@ impl Grid {
         self.history
     }
 
-    pub fn max_history(&self) -> usize {
-        self.max_history
-    }
-
     #[inline]
     pub fn display_offset(&self) -> usize {
         self.display_offset

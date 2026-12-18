@@ -30,10 +30,6 @@ impl<T> TermLock<T> {
             inner: Mutex::new(value),
         }
     }
-
-    pub fn into_inner(self) -> T {
-        self.inner.into_inner().unwrap_or_else(|e| e.into_inner())
-    }
 }
 
 impl<T: ?Sized> TermLock<T> {
@@ -48,10 +44,6 @@ impl<T: ?Sized> TermLock<T> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         TermGuard { guard }
-    }
-
-    pub fn try_lock(&self) -> Option<TermGuard<'_, T>> {
-        self.try_lock_inner().ok().map(|guard| TermGuard { guard })
     }
 
     fn try_lock_inner(&self) -> Result<MutexGuard<'_, T>, ()> {
