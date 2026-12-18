@@ -1,0 +1,141 @@
+//! Shared drawing vocabulary. `ui.rs` produces these primitives, `main.rs`
+//! assembles a `Scene`, `render.rs` draws it. All coordinates and sizes are
+//! physical pixels with the origin at the window's top-left.
+
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::Term;
+
+use crate::config::Theme;
+use crate::render::CellMetrics;
+
+/// sRGB color with straight (not premultiplied) alpha, each 0.0..=1.0.
+pub type Rgba = [f32; 4];
+
+pub const fn rgb(hex: u32, alpha: f32) -> Rgba {
+    [
+        ((hex >> 16) & 0xff) as f32 / 255.0,
+        ((hex >> 8) & 0xff) as f32 / 255.0,
+        (hex & 0xff) as f32 / 255.0,
+        alpha,
+    ]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
+    pub fn inset(&self, d: f32) -> Self {
+        Self::new(self.x + d, self.y + d, (self.w - 2.0 * d).max(0.0), (self.h - 2.0 * d).max(0.0))
+    }
+}
+
+/// Filled, optionally rounded and bordered rectangle. Alpha-blended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quad {
+    pub rect: Rect,
+    /// Corner radius; 0 for square corners.
+    pub radius: f32,
+    pub fill: Rgba,
+    /// Border drawn inside the rect; ignored when `border_width` is 0.
+    pub border: Rgba,
+    pub border_width: f32,
+}
+
+impl Quad {
+    pub fn fill(rect: Rect, radius: f32, fill: Rgba) -> Self {
+        Self { rect, radius, fill, border: [0.0; 4], border_width: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Font {
+    /// Interface font (Inter if installed, else the system UI font), weight 400.
+    Ui,
+    /// Interface font, weight 500-600.
+    UiMedium,
+    /// The configured terminal font.
+    Mono,
+    /// The configured terminal font, bold.
+    MonoBold,
+}
+
+/// One line of interface text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    /// Left edge.
+    pub x: f32,
+    /// Vertical centre of the line.
+    pub y: f32,
+    pub text: String,
+    pub font: Font,
+    /// Font size in physical pixels.
+    pub size: f32,
+    pub color: Rgba,
+    /// Text past this width is clipped.
+    pub max_width: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prim {
+    Quad(Quad),
+    Label(Label),
+}
+
+/// Measures interface text so `ui.rs` can lay it out. Implemented by `render::Gpu`.
+pub trait Measure {
+    /// Width in physical pixels of `text` at `size`.
+    fn text_width(&mut self, text: &str, font: Font, size: f32) -> f32;
+}
+
+/// One terminal pane to draw.
+pub struct PaneView<'a, L> {
+    /// Stable id of the pane, used as the key of the renderer's row cache.
+    pub id: u64,
+    pub term: &'a FairMutex<Term<L>>,
+    /// Area for the grid; the renderer draws cells from its top-left corner.
+    pub rect: Rect,
+    /// Unfocused panes draw a hollow cursor.
+    pub focused: bool,
+    /// IME composition text shown at the cursor; empty when not composing.
+    pub preedit: &'a str,
+}
+
+/// Everything in one frame. Draw order:
+/// 1. clear the whole surface to `clear` (its alpha is the glass fill);
+/// 2. `under` quads, then terminal cell backgrounds, cursors and decorations;
+/// 3. `under` labels and terminal text;
+/// 4. `over` quads; 5. `over` labels.
+///
+/// Cells whose background equals the theme background draw nothing, so the
+/// glass shows through.
+pub struct Scene<'a, L> {
+    pub clear: Rgba,
+    pub under: &'a [Prim],
+    pub panes: Vec<PaneView<'a, L>>,
+    pub over: &'a [Prim],
+    pub theme: &'a Theme,
+    pub font_family: &'a str,
+    pub metrics: CellMetrics,
+}
+
+/// What a frame cost on the CPU, shown in the status bar.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameStats {
+    /// Building and encoding the frame, without time blocked on the surface.
+    pub cpu: std::time::Duration,
+    /// False when the frame was skipped (occluded, surface lost).
+    pub presented: bool,
+}

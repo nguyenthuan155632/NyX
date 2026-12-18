@@ -1,0 +1,403 @@
+//! Config file: ~/.config/nyx/config.toml. Every key is optional.
+
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+
+pub type Rgb = [u8; 3];
+
+/// Allowed glass fill (opacity of the window background).
+pub const FILL_RANGE: RangeInclusive<f32> = 0.20..=1.0;
+/// Allowed background blur radius, in points.
+pub const BLUR_RANGE: RangeInclusive<f32> = 0.0..=60.0;
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub font_family: String,
+    pub font_size: f32,
+    /// Space between a pane's edge and its text, in points.
+    pub padding: f32,
+    pub scrollback: usize,
+    /// Treat the Option key as Alt (sends ESC-prefixed keys).
+    pub option_as_alt: bool,
+    /// Initial grid size.
+    pub cols: u16,
+    pub rows: u16,
+    /// Shell program; defaults to the user's login shell.
+    pub shell: Option<String>,
+    pub colors: Colors,
+    pub glass: Glass,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Colors {
+    pub foreground: String,
+    pub background: String,
+    pub cursor: String,
+    pub selection: String,
+    /// The 16 ANSI colors: 8 normal, then 8 bright.
+    pub palette: Vec<String>,
+}
+
+/// The translucent window background.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Glass {
+    /// Opacity of the background, `FILL_RANGE`.
+    pub fill: f32,
+    /// Blur radius of what shows through, `BLUR_RANGE`.
+    pub blur: f32,
+    /// Dim panes that do not have focus.
+    pub dim_inactive: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            font_family: "Menlo".into(),
+            font_size: 13.0,
+            padding: 14.0,
+            scrollback: 10_000,
+            option_as_alt: true,
+            cols: 100,
+            rows: 30,
+            shell: None,
+            colors: Colors::default(),
+            glass: Glass::default(),
+        }
+    }
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        let palette = [
+            // Normal: black, red (coral), green (mint), yellow (amber),
+            // blue (azure), magenta (violet), cyan (teal), white.
+            "#1C2233", "#FF8B7A", "#6FE3B6", "#FFC46B", "#7FB0FF", "#D9A6FF", "#7FE3E0", "#C5CCDB",
+            // Bright.
+            "#4E566B", "#FFA99C", "#93F0CB", "#FFD591", "#A8C9FF", "#E7C4FF", "#A6F0EE", "#ECEFF8",
+        ];
+        Self {
+            foreground: "#DDE3F0".into(),
+            background: "#0A0E1C".into(),
+            cursor: "#6FE3B6".into(),
+            selection: "#26324F".into(),
+            palette: palette.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            fill: 0.55,
+            blur: 36.0,
+            dim_inactive: true,
+        }
+    }
+}
+
+impl Glass {
+    /// Values forced into their allowed ranges (NaN becomes the default).
+    pub fn clamped(self) -> Self {
+        let def = Self::default();
+        let clamp = |v: f32, range: &RangeInclusive<f32>, d: f32| {
+            if v.is_nan() {
+                d
+            } else {
+                v.clamp(*range.start(), *range.end())
+            }
+        };
+        Self {
+            fill: clamp(self.fill, &FILL_RANGE, def.fill),
+            blur: clamp(self.blur, &BLUR_RANGE, def.blur),
+            dim_inactive: self.dim_inactive,
+        }
+    }
+}
+
+/// Colors resolved to RGB, including the full 256-color table.
+pub struct Theme {
+    pub fg: Rgb,
+    pub bg: Rgb,
+    pub cursor: Rgb,
+    pub selection: Rgb,
+    pub table: [Rgb; 256],
+}
+
+fn hex(s: &str) -> Option<Rgb> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let n = u32::from_str_radix(s, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
+impl Colors {
+    pub fn theme(&self) -> Theme {
+        let def = Colors::default();
+        let pick = |s: &str, d: &str| hex(s).unwrap_or_else(|| hex(d).unwrap());
+        let mut table = [[0u8; 3]; 256];
+        for (i, color) in table.iter_mut().take(16).enumerate() {
+            let user = self.palette.get(i).map(String::as_str).unwrap_or("");
+            *color = pick(user, &def.palette[i]);
+        }
+        // 6x6x6 color cube.
+        let step = |v: usize| if v == 0 { 0 } else { (55 + 40 * v) as u8 };
+        for i in 0..216 {
+            table[16 + i] = [step(i / 36), step(i / 6 % 6), step(i % 6)];
+        }
+        // Grayscale ramp.
+        for i in 0..24 {
+            let v = (8 + 10 * i) as u8;
+            table[232 + i] = [v, v, v];
+        }
+        Theme {
+            fg: pick(&self.foreground, &def.foreground),
+            bg: pick(&self.background, &def.background),
+            cursor: pick(&self.cursor, &def.cursor),
+            selection: pick(&self.selection, &def.selection),
+            table,
+        }
+    }
+}
+
+fn parse(text: &str) -> Result<Config, toml::de::Error> {
+    let mut cfg: Config = toml::from_str(text)?;
+    cfg.glass = cfg.glass.clamped();
+    cfg.padding = if cfg.padding.is_finite() { cfg.padding.clamp(0.0, 64.0) } else { 14.0 };
+    Ok(cfg)
+}
+
+fn path() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".config/nyx/config.toml"))
+}
+
+pub fn load() -> Config {
+    let Some(path) = path() else {
+        return Config::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Config::default();
+    };
+    match parse(&text) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("nyx: {}: {err}", path.display());
+            Config::default()
+        }
+    }
+}
+
+/// Stores the glass fill and blur in the `[glass]` table of the config file.
+/// Only those two values change: comments, other keys and their order stay
+/// as they are. Refuses (with a reason) when the file is not plain enough to
+/// edit that way.
+pub fn save_glass(glass: Glass) -> Result<(), String> {
+    let path = path().ok_or("no home directory")?;
+    // Edit the file a symlink points to, not the link.
+    let path = path.canonicalize().unwrap_or(path);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    let Some(edited) = with_glass(&text, glass.fill, glass.blur) else {
+        return Err("[glass] is not a plain table; edit fill and blur by hand".into());
+    };
+    if edited == text {
+        return Ok(());
+    }
+    let dir = path.parent().ok_or("config path has no directory")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // Write a sibling file and rename it over the config, so a crash never
+    // leaves half a file behind.
+    let tmp = dir.join(".config.toml.nyx-tmp");
+    std::fs::write(&tmp, &edited).map_err(|e| e.to_string())?;
+    if let Ok(meta) = std::fs::metadata(&path) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Number as written to the config: an integer when whole, else at most two
+/// decimals.
+fn number(v: f32) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Glass fill and blur as floats, whether written as integers or not.
+fn normalize(mut table: toml::Table) -> toml::Table {
+    if let Some(toml::Value::Table(glass)) = table.get_mut("glass") {
+        for (_, value) in glass.iter_mut() {
+            if let toml::Value::Integer(i) = *value {
+                *value = toml::Value::Float(i as f64);
+            }
+        }
+    }
+    table
+}
+
+/// `text` with `fill` and `blur` set in its `[glass]` table, changing as
+/// little as possible. `None` when that cannot be done safely, e.g. the
+/// table is written inline or with dotted keys.
+fn with_glass(text: &str, fill: f32, blur: f32) -> Option<String> {
+    let values = [("fill", number(fill)), ("blur", number(blur))];
+    let mut expected: toml::Table = text.parse().ok()?;
+    match expected.entry("glass").or_insert_with(|| toml::Table::new().into()) {
+        toml::Value::Table(glass) => {
+            for (key, value) in &values {
+                glass.insert(key.to_string(), toml::Value::Float(value.parse().ok()?));
+            }
+        }
+        _ => return None,
+    }
+
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let code = |line: &str| line.split('#').next().unwrap_or("").trim().to_string();
+    match lines.iter().position(|l| code(l) == "[glass]") {
+        Some(header) => {
+            for (key, value) in &values {
+                let end = lines[header + 1..]
+                    .iter()
+                    .position(|l| code(l).starts_with('['))
+                    .map_or(lines.len(), |i| header + 1 + i);
+                let found = (header + 1..end).find(|&i| {
+                    let c = code(&lines[i]);
+                    c.strip_prefix(key).is_some_and(|rest| rest.trim_start().starts_with('='))
+                });
+                match found {
+                    Some(i) => lines[i] = replace_value(&lines[i], value)?,
+                    None => {
+                        // After the table's last key, before comments that
+                        // introduce whatever follows.
+                        let at = (header + 1..end)
+                            .rev()
+                            .find(|&i| !code(&lines[i]).is_empty())
+                            .unwrap_or(header);
+                        lines.insert(at + 1, format!("{key} = {value}"));
+                    }
+                }
+            }
+        }
+        None => {
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[glass]".into());
+            lines.extend(values.iter().map(|(key, value)| format!("{key} = {value}")));
+        }
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = lines.join(newline);
+    if text.ends_with('\n') || text.is_empty() {
+        out.push_str(newline);
+    }
+    // Only accept the edit if it means exactly what was intended.
+    let parsed: toml::Table = out.parse().ok()?;
+    (normalize(parsed) == normalize(expected)).then_some(out)
+}
+
+/// `line` (`key = value  # comment`) with its value replaced; keeps the
+/// spacing and any comment. `None` if the value is not a plain number.
+fn replace_value(line: &str, value: &str) -> Option<String> {
+    let eq = line.find('=')?;
+    let rest = &line[eq + 1..];
+    let start = rest.len() - rest.trim_start().len();
+    let old = rest[start..].split('#').next()?.trim_end();
+    if old.is_empty() || !old.chars().all(|c| c.is_ascii_digit() || "+-._eE".contains(c)) {
+        return None;
+    }
+    let tail = &rest[start + old.len()..];
+    Some(format!("{}{}{value}{tail}", &line[..eq + 1], &rest[..start]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid() {
+        let theme = Colors::default().theme();
+        assert_eq!(theme.bg, [0x0A, 0x0E, 0x1C]);
+        assert_eq!(theme.cursor, [0x6F, 0xE3, 0xB6]);
+        assert_eq!(theme.table[1], [0xFF, 0x8B, 0x7A]);
+        let def = Colors::default();
+        assert!(def.palette.iter().all(|c| hex(c).is_some()));
+        assert_eq!(Glass::default().clamped(), Glass::default());
+    }
+
+    #[test]
+    fn old_keys_still_load() {
+        let cfg = parse(
+            "font_family = \"Monaco\"\nfont_size = 14\npadding = 4\nscrollback = 5\n\
+             option_as_alt = false\ncols = 80\nrows = 24\nshell = \"/bin/zsh -l\"\n\
+             [colors]\nforeground = \"#ffffff\"\npalette = [\"#000000\"]\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.font_family, "Monaco");
+        assert_eq!(cfg.cols, 80);
+        assert_eq!(cfg.padding, 4.0);
+        assert_eq!(cfg.glass, Glass::default());
+        let theme = cfg.colors.theme();
+        assert_eq!(theme.fg, [255, 255, 255]);
+        assert_eq!(theme.table[0], [0, 0, 0]);
+        assert_eq!(theme.table[1], [0xFF, 0x8B, 0x7A]);
+    }
+
+    #[test]
+    fn glass_is_saved_in_place() {
+        // No [glass] table yet (only a commented-out one): one is appended.
+        let text = "# Nyx config.\nfont_size = 14.0\n\n# [glass]\n# fill = 0.55  # 0.20 - 1.0\n";
+        let out = with_glass(text, 0.62, 40.0).unwrap();
+        assert_eq!(out, format!("{text}\n[glass]\nfill = 0.62\nblur = 40\n"));
+        assert_eq!(parse(&out).unwrap().glass.fill, 0.62);
+
+        // Existing values are replaced, keeping comments and spacing.
+        let text = "[glass]\nfill   = 0.55 # opacity\nblur = 36\ndim_inactive = false\n\n# colors\n[colors]\nforeground = \"#ffffff\" # [glass]\n";
+        let out = with_glass(text, 1.0, 12.5).unwrap();
+        assert_eq!(out, text.replace("0.55 #", "1 #").replace("36", "12.5"));
+        let cfg = parse(&out).unwrap();
+        assert_eq!((cfg.glass.fill, cfg.glass.blur, cfg.glass.dim_inactive), (1.0, 12.5, false));
+
+        // A missing key goes after the table's last key, not after the
+        // comment that belongs to the next table.
+        let text = "[glass]\ndim_inactive = true\n\n# next\n[colors]\n";
+        let out = with_glass(text, 0.3, 0.0).unwrap();
+        assert_eq!(out, "[glass]\ndim_inactive = true\nfill = 0.3\nblur = 0\n\n# next\n[colors]\n");
+
+        // Same values: nothing changes. Empty file: a table is created.
+        assert_eq!(with_glass(&out, 0.3, 0.0).unwrap(), out);
+        assert_eq!(with_glass("", 0.55, 36.0).unwrap(), "[glass]\nfill = 0.55\nblur = 36\n");
+
+        // Shapes that cannot be edited line by line are refused.
+        assert_eq!(with_glass("glass = { fill = 0.5 }\n", 0.6, 1.0), None);
+        assert_eq!(with_glass("glass.fill = 0.5\n", 0.6, 1.0), None);
+        assert_eq!(with_glass("[ glass ]\nfill = 0.5\n", 0.6, 1.0), None);
+        assert_eq!(with_glass("[glass]\nfill = \"x\"\n", 0.6, 1.0), None);
+        assert_eq!(with_glass("not toml [", 0.6, 1.0), None);
+        // CRLF files stay CRLF.
+        let out = with_glass("a = 1\r\n[glass]\r\nfill = 1\r\n", 0.5, 2.0).unwrap();
+        assert_eq!(out, "a = 1\r\n[glass]\r\nfill = 0.5\r\nblur = 2\r\n");
+    }
+
+    #[test]
+    fn glass_table_is_clamped() {
+        let cfg = parse("[glass]\nfill = 0.1\nblur = 99\ndim_inactive = false\n").unwrap();
+        assert_eq!(cfg.glass.fill, 0.2);
+        assert_eq!(cfg.glass.blur, 60.0);
+        assert!(!cfg.glass.dim_inactive);
+        let cfg = parse("[glass]\nfill = 1\n").unwrap();
+        assert_eq!(cfg.glass.fill, 1.0);
+        assert_eq!(cfg.glass.blur, 36.0);
+        assert!(parse("[glass]\nopacity = 1\n").is_err());
+    }
+}

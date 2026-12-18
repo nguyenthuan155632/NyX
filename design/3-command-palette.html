@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Veil — command palette and glass HUD</title>
+<script src="71fcb44d-c495-4be0-bc8f-25be31f9e2f4"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek-ext */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek-ext */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek-ext */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* cyrillic-ext */
+
+/* cyrillic */
+
+/* greek */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+/* vietnamese */
+
+/* latin-ext */
+
+/* latin */
+
+</style>
+<style>
+body{margin:0}
+a{color:#7FB0FF}a:hover{color:#A8C9FF}
+input[type=range]{accent-color:#6FE3B6;width:100%;height:20px}
+</style>
+</helmet>
+
+<div style="width: 1200px; height: 820px; position: relative; overflow: hidden; background: linear-gradient(160deg, #060814 0%, #0A0F22 52%, #070A16 100%); font-family: Inter, system-ui, sans-serif">
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: radial-gradient(880px 620px at 14% 10%, rgba(74,106,255,0.28), transparent 62%), radial-gradient(760px 600px at 88% 80%, rgba(217,166,255,0.16), transparent 64%), radial-gradient(700px 460px at 56% 100%, rgba(64,214,186,0.13), transparent 62%)"></div>
+  <div aria-hidden="true" style="position: absolute; left: -180px; bottom: -280px; width: 1040px; height: 560px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; background: #0A0F20"></div>
+  <div aria-hidden="true" style="position: absolute; right: -220px; bottom: -320px; width: 1180px; height: 620px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; background: #0C142A"></div>
+
+  <div style="position: absolute; left: 60px; top: 56px; width: 1080px; height: 700px; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 46px 110px rgba(0,0,0,0.60), inset 0 1px 0 rgba(255,255,255,0.10); background: {{glassBg}}; -webkit-backdrop-filter: {{glassBlur}}; backdrop-filter: {{glassBlur}}">
+
+    <div style="height: 46px; flex: 0 0 46px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: rgba(255,255,255,0.045); border-bottom: 1px solid rgba(255,255,255,0.08)">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <button type="button" aria-label="Close window" style="width: 12px; height: 12px; border-radius: 50%; border: 0; padding: 0; background: #FF8B7A; cursor: pointer"></button>
+        <button type="button" aria-label="Minimize window" style="width: 12px; height: 12px; border-radius: 50%; border: 0; padding: 0; background: rgba(255,255,255,0.22); cursor: pointer"></button>
+        <button type="button" aria-label="Enter full screen" style="width: 12px; height: 12px; border-radius: 50%; border: 0; padding: 0; background: rgba(255,255,255,0.22); cursor: pointer"></button>
+      </div>
+      <button type="button" style="display: flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.10); color: #ECEFF8; font: 500 12px Inter, sans-serif; cursor: pointer"><span style="width: 6px; height: 6px; border-radius: 50%; background: #6FE3B6"></span>veil · zsh</button>
+      <div style="flex: 1 1 auto"></div>
+      <span style="padding: 6px 10px; border-radius: 8px; background: rgba(111,227,182,0.16); color: #6FE3B6; font: 500 11.5px Inter, sans-serif">⌘K open</span>
+    </div>
+
+    <div style="flex: 1 1 auto; position: relative; min-height: 0">
+      <div style="padding: 20px 24px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.85; color: #8E97AE">
+        <div><span style="color: #4F93D8">~/projects/veil</span>&nbsp;&nbsp;<span style="color: #9B74C4">main</span></div>
+        <div><span style="color: #4FA98A">❯</span> veil theme list</div>
+        <div>&nbsp;</div>
+        <div>&nbsp;&nbsp;clear&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;blur 12&nbsp;&nbsp;fill 30%</div>
+        <div>&nbsp;&nbsp;default&nbsp;&nbsp;&nbsp;blur 36&nbsp;&nbsp;fill 55%&nbsp;&nbsp;active</div>
+        <div>&nbsp;&nbsp;frosted&nbsp;&nbsp;&nbsp;blur 52&nbsp;&nbsp;fill 72%</div>
+        <div>&nbsp;&nbsp;opaque&nbsp;&nbsp;&nbsp;&nbsp;blur&nbsp;&nbsp;0&nbsp;&nbsp;fill 100%</div>
+      </div>
+      <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(4,6,12,0.46)"></div>
+
+      <div style="position: absolute; left: 50%; top: 56px; width: 660px; margin-left: -330px; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 36px 90px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.12); background: rgba(18,23,38,0.86); -webkit-backdrop-filter: blur(28px) saturate(170%); backdrop-filter: blur(28px) saturate(170%)">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 58px; border-bottom: 1px solid rgba(255,255,255,0.09)">
+          <svg width="17" height="17" sc-camel-view-box="0 0 18 18" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.4" stroke="#8A93AB" stroke-width="1.5"></circle><path d="M12.2 12.2L16 16" stroke="#8A93AB" stroke-width="1.5" stroke-linecap="round"></path></svg>
+          <label for="veil-q" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Search commands</label>
+          <input id="veil-q" type="text" value="{{ q }}" placeholder="Run a command, jump to a session…" sc-camel-on-input="{{ onQuery }}" sc-camel-on-change="{{ onQuery }}" style="flex: 1 1 auto; min-width: 0; background: none; border: 0; outline: none; color: #ECEFF8; font: 400 15px Inter, sans-serif">
+          <span style="font: 500 11px Inter, sans-serif; color: #8A93AB; padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.08)">esc</span>
+        </div>
+
+        <div style="padding: 8px">
+          <sc-for list="{{ items }}" as="item" hint-placeholder-count="6">
+            <button type="button" sc-camel-on-click="{{ item.pick }}" style="{{ item.rowStyle }}">
+              <span style="{{ item.badgeStyle }}">{{ item.kind }}</span>
+              <span style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; flex: 1 1 auto">
+                <span style="{{ item.titleStyle }}">{{ item.title }}</span>
+                <span style="font: 400 11.5px Inter, sans-serif; color: #8A93AB">{{ item.hint }}</span>
+              </span>
+              <span style="font: 500 11.5px 'JetBrains Mono', monospace; color: #A6AEC2">{{ item.keys }}</span>
+            </button>
+          </sc-for>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-top: 1px solid rgba(255,255,255,0.09); font: 400 11.5px Inter, sans-serif; color: #8A93AB">
+          <span>↑↓ move</span><span>↩ run</span><span>⌘↩ run in new pane</span>
+          <div style="flex: 1 1 auto"></div>
+          <span style="color: #6FE3B6">{{ count }} matches</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="height: 34px; flex: 0 0 34px; display: flex; align-items: center; gap: 18px; padding: 0 18px; background: rgba(6,9,18,0.42); border-top: 1px solid rgba(255,255,255,0.08); font: 500 11.5px Inter, sans-serif; color: #A6AEC2">
+      <span>palette</span><span style="color: #6FE3B6">{{ selected }}</span>
+      <div style="flex: 1 1 auto"></div>
+      <span>fill {{fillPct}}</span><span>blur {{blurPx}}px</span>
+    </div>
+  </div>
+
+  <div style="position: absolute; right: 44px; bottom: 34px; width: 330px; border-radius: 14px; padding: 16px 18px 18px; border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 30px 70px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.12); background: rgba(18,23,38,0.88); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%)">
+    <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px">
+      <span style="font: 600 12px 'Space Grotesk', Inter, sans-serif; letter-spacing: 0.1em; color: #ECEFF8">GLASS</span>
+      <span style="font: 400 11.5px Inter, sans-serif; color: #8A93AB">⌘⇧O · live</span>
+    </div>
+    <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 2px">
+      <label for="veil-fill" style="font: 500 12px Inter, sans-serif; color: #C6CDDD">Fill</label>
+      <span style="font: 500 12px 'JetBrains Mono', monospace; color: #6FE3B6">{{ fillPct }}</span>
+    </div>
+    <input id="veil-fill" type="range" min="20" max="100" step="1" value="{{ fill }}" sc-camel-on-input="{{ onFill }}" sc-camel-on-change="{{ onFill }}">
+    <div style="display: flex; align-items: baseline; justify-content: space-between; margin: 10px 0 2px">
+      <label for="veil-blur" style="font: 500 12px Inter, sans-serif; color: #C6CDDD">Blur</label>
+      <span style="font: 500 12px 'JetBrains Mono', monospace; color: #6FE3B6">{{ blurPx }}px</span>
+    </div>
+    <input id="veil-blur" type="range" min="0" max="60" step="2" value="{{ blur }}" sc-camel-on-input="{{ onBlur }}" sc-camel-on-change="{{ onBlur }}">
+    <p style="margin: 12px 0 0; font: 400 11.5px/1.5 Inter, sans-serif; color: #8A93AB">Below 62% fill Veil lays a scrim behind text so contrast stays above 4.5:1.</p>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1200,&quot;height&quot;:820}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { fill: 55, blur: 36, picked: 'opacity', q: 'glass' };
+  }
+  renderVals() {
+    const fill = this.state.fill;
+    const blur = this.state.blur;
+    const all = [
+      { id: 'opacity', kind: 'GL', title: 'Glass: Set window opacity…', hint: 'Live slider · per window or per pane', keys: '⌘⇧O' },
+      { id: 'vibrancy', kind: 'GL', title: 'Glass: Toggle vibrancy', hint: 'Saturate what shows through · on', keys: '⌘⇧V' },
+      { id: 'blur', kind: 'GL', title: 'Glass: Blur radius…', hint: 'Dual-kawase, quarter resolution', keys: '⌘⇧B' },
+      { id: 'frosted', kind: 'TH', title: 'Theme: Frosted', hint: 'Glass preset · blur 52 · fill 72% · 0.58 ms', keys: '' },
+      { id: 'split', kind: 'PN', title: 'Pane: Split right', hint: 'Inherits the glass of this pane', keys: '⌘D' },
+      { id: 'save', kind: 'SE', title: 'Session: Save layout as…', hint: '3 panes · 2 tabs · glass kept per pane', keys: '⌘S' }
+    ];
+    const q = (this.state.q || '').toLowerCase();
+    const rows = all.filter((r) => (r.title + ' ' + r.hint).toLowerCase().indexOf(q) !== -1);
+    const base = 'width: 100%; display: flex; align-items: center; gap: 13px; padding: 9px 12px; border-radius: 10px; border: 1px solid transparent; background: none; text-align: left; cursor: pointer';
+    const items = rows.map((r) => {
+      const on = r.id === this.state.picked;
+      return Object.assign({}, r, {
+        rowStyle: on
+          ? base + '; background: rgba(111,227,182,0.14); border-color: rgba(111,227,182,0.34)'
+          : base,
+        titleStyle: 'font: 500 13.5px Inter, sans-serif; color: ' + (on ? '#ECEFF8' : '#CBD2E2'),
+        badgeStyle: 'flex: 0 0 auto; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; font: 600 10.5px "JetBrains Mono", monospace; letter-spacing: 0.04em; background: ' +
+          (on ? 'rgba(111,227,182,0.22); color: #6FE3B6' : 'rgba(255,255,255,0.08); color: #A6AEC2'),
+        pick: () => this.setState({ picked: r.id })
+      });
+    });
+    const sel = all.filter((r) => r.id === this.state.picked)[0];
+    return {
+      items: items,
+      count: rows.length,
+      selected: sel ? sel.title : 'no match',
+      fill: fill,
+      blur: blur,
+      fillPct: fill + '%',
+      blurPx: blur,
+      glassBg: 'rgba(13,17,30,' + (fill / 100).toFixed(2) + ')',
+      glassBlur: 'blur(' + blur + 'px) saturate(170%)',
+      onFill: (e) => this.setState({ fill: Number(e.target.value) }),
+      onBlur: (e) => this.setState({ blur: Number(e.target.value) }),
+      onQuery: (e) => this.setState({ q: e.target.value }),
+      q: this.state.q
+    };
+  }
+}
+</script>
+
+
+</body></html>

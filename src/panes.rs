@@ -1,0 +1,370 @@
+//! Binary split tree of the panes in one tab, and the geometry derived from it.
+
+use crate::scene::Rect;
+
+/// How a split places its two children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Split {
+    /// Side by side; the new pane goes right.
+    Right,
+    /// Stacked; the new pane goes below.
+    Down,
+}
+
+/// Direction for moving focus between panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Node {
+    Leaf(u64),
+    Split {
+        split: Split,
+        /// Share of the space given to `a`, 0.0..1.0.
+        ratio: f32,
+        a: Box<Node>,
+        b: Box<Node>,
+    },
+}
+
+/// A draggable boundary between the two children of a split.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Divider {
+    /// Route from the root to the split: false = first child, true = second.
+    pub path: Vec<bool>,
+    pub split: Split,
+    /// The whole area the split divides.
+    pub area: Rect,
+    /// The gap between the children.
+    pub rect: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tree {
+    root: Node,
+}
+
+const MIN_RATIO: f32 = 0.1;
+const MAX_RATIO: f32 = 0.9;
+
+impl Tree {
+    pub fn new(id: u64) -> Self {
+        Self {
+            root: Node::Leaf(id),
+        }
+    }
+
+    /// Pane ids in reading order (left to right, top to bottom within splits).
+    pub fn ids(&self) -> Vec<u64> {
+        let mut out = Vec::new();
+        self.root.collect(&mut out);
+        out
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids().len()
+    }
+
+    pub fn contains(&self, id: u64) -> bool {
+        self.root.find(id)
+    }
+
+    /// Split pane `target`, putting `new` right of or below it. False when
+    /// `target` is not in the tree.
+    pub fn split(&mut self, target: u64, new: u64, split: Split) -> bool {
+        self.root.split(target, new, split)
+    }
+
+    /// Remove pane `id` and return the pane that should take focus (the first
+    /// pane of the sibling that grows into the freed space). `None` when `id`
+    /// is not in the tree or is the only pane, which is left in place.
+    pub fn remove(&mut self, id: u64) -> Option<u64> {
+        self.root.remove(id)
+    }
+
+    /// Outer rect of every pane, in `ids` order. `gap` is the divider width.
+    pub fn layout(&self, rect: Rect, gap: f32) -> Vec<(u64, Rect)> {
+        let mut out = Vec::new();
+        self.root.layout(rect, gap, &mut out);
+        out
+    }
+
+    pub fn dividers(&self, rect: Rect, gap: f32) -> Vec<Divider> {
+        let mut out = Vec::new();
+        self.root.dividers(rect, gap, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Set the ratio of the split at `path`, clamped so no pane collapses.
+    pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
+        let mut node = &mut self.root;
+        for &second in path {
+            match node {
+                Node::Split { a, b, .. } => node = if second { b } else { a },
+                Node::Leaf(_) => return,
+            }
+        }
+        if let Node::Split { ratio: r, .. } = node {
+            *r = ratio.clamp(MIN_RATIO, MAX_RATIO);
+        }
+    }
+}
+
+impl Node {
+    fn collect(&self, out: &mut Vec<u64>) {
+        match self {
+            Node::Leaf(id) => out.push(*id),
+            Node::Split { a, b, .. } => {
+                a.collect(out);
+                b.collect(out);
+            }
+        }
+    }
+
+    fn find(&self, id: u64) -> bool {
+        match self {
+            Node::Leaf(leaf) => *leaf == id,
+            Node::Split { a, b, .. } => a.find(id) || b.find(id),
+        }
+    }
+
+    fn first(&self) -> u64 {
+        match self {
+            Node::Leaf(id) => *id,
+            Node::Split { a, .. } => a.first(),
+        }
+    }
+
+    fn split(&mut self, target: u64, new: u64, split: Split) -> bool {
+        match self {
+            Node::Leaf(id) if *id == target => {
+                *self = Node::Split {
+                    split,
+                    ratio: 0.5,
+                    a: Box::new(Node::Leaf(target)),
+                    b: Box::new(Node::Leaf(new)),
+                };
+                true
+            }
+            Node::Leaf(_) => false,
+            Node::Split { a, b, .. } => a.split(target, new, split) || b.split(target, new, split),
+        }
+    }
+
+    fn remove(&mut self, id: u64) -> Option<u64> {
+        let Node::Split { a, b, .. } = self else {
+            return None;
+        };
+        let survivor = if **a == Node::Leaf(id) {
+            std::mem::replace(&mut **b, Node::Leaf(0))
+        } else if **b == Node::Leaf(id) {
+            std::mem::replace(&mut **a, Node::Leaf(0))
+        } else {
+            return a.remove(id).or_else(|| b.remove(id));
+        };
+        *self = survivor;
+        Some(self.first())
+    }
+
+    fn layout(&self, rect: Rect, gap: f32, out: &mut Vec<(u64, Rect)>) {
+        match self {
+            Node::Leaf(id) => out.push((*id, rect)),
+            Node::Split { split, ratio, a, b } => {
+                let (ra, _, rb) = split_rect(rect, *split, *ratio, gap);
+                a.layout(ra, gap, out);
+                b.layout(rb, gap, out);
+            }
+        }
+    }
+
+    fn dividers(&self, rect: Rect, gap: f32, path: &mut Vec<bool>, out: &mut Vec<Divider>) {
+        let Node::Split { split, ratio, a, b } = self else {
+            return;
+        };
+        let (ra, divider, rb) = split_rect(rect, *split, *ratio, gap);
+        out.push(Divider {
+            path: path.clone(),
+            split: *split,
+            area: rect,
+            rect: divider,
+        });
+        path.push(false);
+        a.dividers(ra, gap, path, out);
+        path.pop();
+        path.push(true);
+        b.dividers(rb, gap, path, out);
+        path.pop();
+    }
+}
+
+/// First child, divider gap, second child. Edges land on whole pixels.
+fn split_rect(rect: Rect, split: Split, ratio: f32, gap: f32) -> (Rect, Rect, Rect) {
+    match split {
+        Split::Right => {
+            let aw = ((rect.w - gap).max(0.0) * ratio).round();
+            let bx = rect.x + aw + gap;
+            (
+                Rect::new(rect.x, rect.y, aw, rect.h),
+                Rect::new(rect.x + aw, rect.y, gap, rect.h),
+                Rect::new(bx, rect.y, (rect.x + rect.w - bx).max(0.0), rect.h),
+            )
+        }
+        Split::Down => {
+            let ah = ((rect.h - gap).max(0.0) * ratio).round();
+            let by = rect.y + ah + gap;
+            (
+                Rect::new(rect.x, rect.y, rect.w, ah),
+                Rect::new(rect.x, rect.y + ah, rect.w, gap),
+                Rect::new(rect.x, by, rect.w, (rect.y + rect.h - by).max(0.0)),
+            )
+        }
+    }
+}
+
+impl Divider {
+    /// Ratio that puts this divider's centre under the mouse.
+    pub fn ratio_at(&self, x: f32, y: f32, gap: f32) -> f32 {
+        let (pos, start, len) = match self.split {
+            Split::Right => (x, self.area.x, self.area.w),
+            Split::Down => (y, self.area.y, self.area.h),
+        };
+        let len = (len - gap).max(1.0);
+        ((pos - start - gap / 2.0) / len).clamp(MIN_RATIO, MAX_RATIO)
+    }
+}
+
+/// The pane next to `from` in direction `dir`: the closest one on that side
+/// that overlaps it along the other axis, preferring the largest overlap.
+pub fn neighbor(rects: &[(u64, Rect)], from: u64, dir: Dir) -> Option<u64> {
+    let (_, f) = *rects.iter().find(|(id, _)| *id == from)?;
+    let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| a1.min(b1) - a0.max(b0);
+    let mut best: Option<(f32, f32, u64)> = None;
+    for &(id, r) in rects {
+        if id == from {
+            continue;
+        }
+        let (distance, shared) = match dir {
+            Dir::Left => (f.x - (r.x + r.w), overlap(f.y, f.y + f.h, r.y, r.y + r.h)),
+            Dir::Right => (r.x - (f.x + f.w), overlap(f.y, f.y + f.h, r.y, r.y + r.h)),
+            Dir::Up => (f.y - (r.y + r.h), overlap(f.x, f.x + f.w, r.x, r.x + r.w)),
+            Dir::Down => (r.y - (f.y + f.h), overlap(f.x, f.x + f.w, r.x, r.x + r.w)),
+        };
+        // Allow for rounding at the edges.
+        if distance < -0.5 || shared <= 0.0 {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some((d, s, _)) => distance < d - 0.5 || (distance <= d + 0.5 && shared > s),
+        };
+        if better {
+            best = Some((distance, shared, id));
+        }
+    }
+    best.map(|(_, _, id)| id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AREA: Rect = Rect::new(0.0, 0.0, 201.0, 101.0);
+
+    /// 1 | 2 over 3, i.e. 1 on the left, 2 top right, 3 bottom right.
+    fn three() -> Tree {
+        let mut t = Tree::new(1);
+        assert!(t.split(1, 2, Split::Right));
+        assert!(t.split(2, 3, Split::Down));
+        t
+    }
+
+    #[test]
+    fn split_and_layout() {
+        let t = three();
+        assert_eq!(t.ids(), vec![1, 2, 3]);
+        assert_eq!(t.len(), 3);
+        assert!(t.contains(3) && !t.contains(4));
+        let rects = t.layout(AREA, 1.0);
+        assert_eq!(rects[0], (1, Rect::new(0.0, 0.0, 100.0, 101.0)));
+        assert_eq!(rects[1], (2, Rect::new(101.0, 0.0, 100.0, 50.0)));
+        assert_eq!(rects[2], (3, Rect::new(101.0, 51.0, 100.0, 50.0)));
+    }
+
+    #[test]
+    fn split_unknown_target_does_nothing() {
+        let mut t = Tree::new(1);
+        assert!(!t.split(9, 2, Split::Right));
+        assert_eq!(t, Tree::new(1));
+    }
+
+    #[test]
+    fn remove_promotes_sibling() {
+        let mut t = three();
+        assert_eq!(t.remove(1), Some(2));
+        assert_eq!(t.ids(), vec![2, 3]);
+        let rects = t.layout(AREA, 1.0);
+        assert_eq!(rects[0], (2, Rect::new(0.0, 0.0, 201.0, 50.0)));
+
+        let mut t = three();
+        assert_eq!(t.remove(3), Some(2));
+        assert_eq!(t.ids(), vec![1, 2]);
+        assert_eq!(t.remove(2), Some(1));
+        assert_eq!(t.remove(1), None);
+        assert_eq!(t.ids(), vec![1]);
+        assert_eq!(t.remove(7), None);
+    }
+
+    #[test]
+    fn dividers_and_ratio() {
+        let mut t = three();
+        let divs = t.dividers(AREA, 1.0);
+        assert_eq!(divs.len(), 2);
+        assert_eq!(divs[0].path, Vec::<bool>::new());
+        assert_eq!(divs[0].rect, Rect::new(100.0, 0.0, 1.0, 101.0));
+        assert_eq!(divs[1].path, vec![true]);
+        assert_eq!(divs[1].split, Split::Down);
+        assert_eq!(divs[1].rect, Rect::new(101.0, 50.0, 100.0, 1.0));
+
+        let r = divs[0].ratio_at(50.5, 0.0, 1.0);
+        assert!((r - 0.25).abs() < 1e-6);
+        t.set_ratio(&divs[0].path, r);
+        assert_eq!(t.layout(AREA, 1.0)[0].1.w, 50.0);
+        t.set_ratio(&[], 5.0);
+        assert_eq!(t.layout(AREA, 1.0)[0].1.w, 180.0);
+        // Ratio of the nested split.
+        t.set_ratio(&[true], 0.0);
+        assert_eq!(t.layout(AREA, 1.0)[1].1.h, 10.0);
+    }
+
+    #[test]
+    fn focus_moves_to_neighbors() {
+        let rects = three().layout(AREA, 1.0);
+        assert_eq!(neighbor(&rects, 1, Dir::Right), Some(2));
+        assert_eq!(neighbor(&rects, 1, Dir::Left), None);
+        assert_eq!(neighbor(&rects, 2, Dir::Down), Some(3));
+        assert_eq!(neighbor(&rects, 3, Dir::Up), Some(2));
+        assert_eq!(neighbor(&rects, 3, Dir::Left), Some(1));
+        assert_eq!(neighbor(&rects, 2, Dir::Up), None);
+        assert_eq!(neighbor(&rects, 9, Dir::Up), None);
+    }
+
+    #[test]
+    fn focus_prefers_closest_then_largest_overlap() {
+        // Four columns of panes: 1 | 2 | 3, and 4 under 2 and 3.
+        let rects = [
+            (1, Rect::new(0.0, 0.0, 10.0, 20.0)),
+            (2, Rect::new(11.0, 0.0, 10.0, 10.0)),
+            (3, Rect::new(22.0, 0.0, 10.0, 10.0)),
+            (4, Rect::new(11.0, 11.0, 21.0, 9.0)),
+        ];
+        assert_eq!(neighbor(&rects, 1, Dir::Right), Some(2));
+        assert_eq!(neighbor(&rects, 3, Dir::Left), Some(2));
+        assert_eq!(neighbor(&rects, 4, Dir::Left), Some(1));
+        assert_eq!(neighbor(&rects, 4, Dir::Up), Some(2));
+    }
+}

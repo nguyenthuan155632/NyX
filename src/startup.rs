@@ -1,0 +1,577 @@
+//! Work started at the top of `main`, before the event loop exists, so that
+//! it overlaps AppKit's own startup: the shell, the GPU device and the font
+//! database. Also startup tracing.
+//!
+//! With `NYX_TRACE_STARTUP=1`, `mark` prints one line per phase to stderr:
+//!
+//! ```text
+//! nyx-trace <ms since exec> <ms since main> <unix time in µs> <phase>
+//! ```
+//!
+//! Without the variable every call is a load of a cached flag.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use alacritty_terminal::event::WindowSize;
+use alacritty_terminal::tty;
+use glyphon::fontdb::{Database, FaceInfo, Source};
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+
+use crate::config::Config;
+use crate::render::{Gpu, GpuCore};
+
+/// Pane id of the first shell; `App::next_pane` starts here.
+pub const FIRST_PANE: u64 = 1;
+
+/// PTY options for a new shell in `cwd` (home when `None` or not a directory).
+pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
+    let env = [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("TERM_PROGRAM", "nyx"),
+    ];
+    let shell = cfg.shell.as_deref().and_then(|s| {
+        let mut words = s.split_whitespace().map(String::from);
+        Some(tty::Shell::new(words.next()?, words.collect()))
+    });
+    tty::Options {
+        shell,
+        working_directory: cwd.filter(|d| d.is_dir()).or_else(dirs::home_dir),
+        drain_on_exit: false,
+        env: env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+/// Startup work running in the background.
+pub struct Early {
+    /// The first shell, already running, at the provisional size `grid`.
+    pub pty: Option<tty::Pty>,
+    pub grid: (usize, usize),
+    gpu: Option<JoinHandle<GpuCore>>,
+    fonts: Option<JoinHandle<FontSystem>>,
+}
+
+impl Early {
+    /// Spawns the first shell, then starts the GPU and font threads.
+    pub fn start(cfg: &Config) -> Self {
+        // The window is not there yet, so the grid is the configured one; the
+        // first window resizes it to what really fits. Forking now, while
+        // the process is small and single-threaded, is also the cheapest.
+        let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
+        let size = WindowSize {
+            num_cols: grid.0 as u16,
+            num_lines: grid.1 as u16,
+            cell_width: 0,
+            cell_height: 0,
+        };
+        let pty = match tty::new(&pty_options(cfg, None), size, FIRST_PANE) {
+            Ok(pty) => Some(pty),
+            Err(err) => {
+                // Retried, and reported, when the first window opens.
+                if enabled() {
+                    eprintln!("nyx: early shell spawn failed: {err}");
+                }
+                None
+            }
+        };
+        mark("shell spawned");
+        let gpu = thread::Builder::new()
+            .name("nyx-gpu-init".into())
+            .spawn(|| GpuCore::new(None))
+            .ok();
+        let family = cfg.font_family.clone();
+        let font_size = cfg.font_size;
+        let fonts = thread::Builder::new()
+            .name("nyx-font-init".into())
+            .spawn(move || {
+                let mut fs = load_fonts();
+                mark("font system ready");
+                warm_up(&mut fs, &family, font_size);
+                mark("fonts warmed up");
+                fs
+            })
+            .ok();
+        Self {
+            pty,
+            grid,
+            gpu,
+            fonts,
+        }
+    }
+
+    /// Waits for the GPU and font threads. Falls back to doing the work here
+    /// if a thread could not be started; a panic in one (no GPU) is re-raised.
+    pub fn gpu(&mut self) -> Gpu {
+        fn join<T>(h: JoinHandle<T>) -> T {
+            h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+        }
+        let core = self.gpu.take().map_or_else(|| GpuCore::new(None), join);
+        mark("gpu core joined");
+        let fonts = self.fonts.take().map_or_else(load_fonts, join);
+        mark("font system joined");
+        Gpu::assemble(core, fonts)
+    }
+}
+
+/// Builds the same font database as `FontSystem::new()` (same directories,
+/// same face order, same default families), several files at a time, and keeps
+/// every file memory-mapped.
+///
+/// Keeping the files mapped matters beyond startup: cosmic-text resolves each
+/// new set of text attributes (any new color counts) by reading every face
+/// whose weight differs, and an unmapped face is opened from disk each time,
+/// which costs tens of milliseconds per new color.
+pub fn load_fonts() -> FontSystem {
+    let files = font_files();
+    let threads = thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 6);
+    let chunk = files.len().div_ceil(threads).max(1);
+    let parsed: Vec<Vec<(PathBuf, Vec<FaceInfo>)>> = thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(chunk)
+            .map(|paths| scope.spawn(move || paths.iter().filter_map(|p| parse_file(p)).collect()))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut db = Database::new();
+    let mut seen = HashSet::new();
+    for (path, faces) in parsed.into_iter().flatten() {
+        if seen.insert(path) {
+            for face in faces {
+                db.push_face_info(face);
+            }
+        }
+    }
+    // As in cosmic-text's FontSystem::new().
+    db.set_monospace_family("Noto Sans Mono");
+    db.set_sans_serif_family("Open Sans");
+    db.set_serif_family("DejaVu Serif");
+    let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+    FontSystem::new_with_locale_and_db(locale, db)
+}
+
+/// Font files in the order `fontdb::Database::load_system_fonts` visits them.
+fn font_files() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push("/Library/Fonts".into());
+        dirs.push("/System/Library/Fonts".into());
+        if let Ok(entries) = std::fs::read_dir("/System/Library/AssetsV2") {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("com_apple_MobileAsset_Font")
+                {
+                    dirs.push(entry.path());
+                }
+            }
+        }
+        dirs.push("/Network/Library/Fonts".into());
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(Path::new(&home).join("Library/Fonts"));
+        }
+    }
+    let mut files = Vec::new();
+    let mut seen_dirs = HashSet::new();
+    for dir in dirs {
+        walk(&dir, &mut files, &mut seen_dirs);
+    }
+    files
+}
+
+fn walk(dir: &Path, files: &mut Vec<PathBuf>, seen_dirs: &mut HashSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        // Symlinks are followed, as fontdb does.
+        let is_dir = if kind.is_symlink() {
+            path.is_dir()
+        } else {
+            kind.is_dir()
+        };
+        if is_dir {
+            if let Ok(canon) = std::fs::canonicalize(&path)
+                && seen_dirs.insert(canon.clone())
+            {
+                walk(&canon, files, seen_dirs);
+            }
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("ttf" | "ttc" | "TTF" | "TTC" | "otf" | "otc" | "OTF" | "OTC")
+        ) {
+            files.push(path);
+        }
+    }
+}
+
+/// Maps one font file and reads its faces. Returns the canonical path, which
+/// is also the path fontdb would record.
+fn parse_file(path: &Path) -> Option<(PathBuf, Vec<FaceInfo>)> {
+    let path = std::fs::canonicalize(path).ok()?;
+    let file = File::open(&path).ok()?;
+    // SAFETY: as in fontdb, which maps font files the same way: a font file
+    // changed on disk while mapped can make reads return garbage.
+    let map = unsafe { memmap2::Mmap::map(&file).ok()? };
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(map);
+    let mut db = Database::new();
+    db.load_font_source(Source::SharedFile(path.clone(), data.clone()));
+    let faces: Vec<FaceInfo> = db.faces().cloned().collect();
+    release_pages(data.as_ref().as_ref());
+    (!faces.is_empty()).then_some((path, faces))
+}
+
+/// Drops the pages that parsing touched from this process's resident set,
+/// except the ones cosmic-text reads from every face whenever it resolves new
+/// text attributes: the collection header, the table directories and `fvar`.
+/// The rest (names, cmap, metrics of hundreds of fonts never drawn) would
+/// otherwise count towards RSS for the life of the process.
+fn release_pages(data: &[u8]) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn msync(addr: *mut std::ffi::c_void, len: usize, flags: i32) -> i32;
+            fn getpagesize() -> i32;
+        }
+        const MS_INVALIDATE: i32 = 0x2;
+        // SAFETY: plain libc call.
+        let page = usize::try_from(unsafe { getpagesize() })
+            .unwrap_or(16384)
+            .max(4096);
+        let pages = data.len().div_ceil(page);
+        let mut keep = vec![false; pages];
+        for r in header_ranges(data) {
+            let end = r.end.min(data.len());
+            if r.start < end {
+                keep[r.start / page..=(end - 1) / page].fill(true);
+            }
+        }
+        let mut i = 0;
+        while i < pages {
+            if keep[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < pages && !keep[i] {
+                i += 1;
+            }
+            let len = (i * page).min(data.len()) - start * page;
+            // SAFETY: a page-aligned subrange of one read-only file mapping;
+            // invalidating it only discards pages, which are re-read on access.
+            unsafe {
+                msync(
+                    data.as_ptr().add(start * page).cast_mut().cast(),
+                    len,
+                    MS_INVALIDATE,
+                )
+            };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = data;
+}
+
+/// Byte ranges of a font file's collection header, table directories and
+/// `fvar` tables.
+fn header_ranges(d: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let u32_at = |o: usize| {
+        d.get(o..o + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    let u16_at = |o: usize| {
+        d.get(o..o + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]) as usize)
+    };
+    let mut ranges = Vec::new();
+    let mut faces = Vec::new();
+    if d.starts_with(b"ttcf") {
+        let n = u32_at(8).unwrap_or(0).min(4096);
+        ranges.push(0..12 + 4 * n);
+        faces.extend((0..n).filter_map(|i| u32_at(12 + 4 * i)));
+    } else {
+        faces.push(0);
+    }
+    for off in faces {
+        let tables = u16_at(off + 4).unwrap_or(0);
+        ranges.push(off..off + 12 + 16 * tables);
+        for t in 0..tables {
+            let rec = off + 12 + 16 * t;
+            if d.get(rec..rec + 4) == Some(b"fvar".as_slice())
+                && let (Some(start), Some(len)) = (u32_at(rec + 8), u32_at(rec + 12))
+            {
+                ranges.push(start..start + len);
+            }
+        }
+    }
+    ranges
+}
+
+/// Loads the fonts the first frame needs, so the main thread finds them ready.
+fn warm_up(fs: &mut FontSystem, mono: &str, size: f32) {
+    let find = |fs: &FontSystem, name: &str| {
+        fs.db().faces().find_map(|face| {
+            face.families
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(n, _)| n.clone())
+        })
+    };
+    let mono = find(fs, mono);
+    let ui = ["Inter", ".SF NS", "System Font", "Helvetica Neue"]
+        .iter()
+        .find_map(|name| find(fs, name));
+    let mono_family = mono.as_deref().map_or(Family::Monospace, Family::Name);
+    let ui_family = ui.as_deref().map_or(Family::SansSerif, Family::Name);
+    let runs = [
+        (mono_family, Weight::NORMAL, "M~$%"),
+        (mono_family, Weight::BOLD, "M"),
+        (
+            ui_family,
+            Weight::MEDIUM,
+            "Nyx zsh · 100×30 fill 55% blur 36px 0.00 ms",
+        ),
+        (ui_family, Weight::NORMAL, "×"),
+    ];
+    for (family, weight, text) in runs {
+        let mut buf = Buffer::new_empty(Metrics::new(size, (size * 1.3).ceil()));
+        buf.set_text(
+            text,
+            &Attrs::new().family(family).weight(weight),
+            Shaping::Advanced,
+            None,
+        );
+        buf.shape_until_scroll(fs, false);
+    }
+}
+
+struct Trace {
+    main: Instant,
+    /// Process start (exec) as Unix time in µs, when the kernel tells us.
+    exec_us: Option<u64>,
+    seen: Mutex<Vec<&'static str>>,
+}
+
+static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
+
+/// Call first thing in `main`.
+pub fn init() {
+    TRACE.get_or_init(|| {
+        let on = std::env::var_os("NYX_TRACE_STARTUP").is_some_and(|v| !v.is_empty() && v != "0");
+        on.then(|| Trace {
+            main: Instant::now(),
+            exec_us: process_start_us(),
+            seen: Mutex::new(Vec::new()),
+        })
+    });
+}
+
+fn trace() -> Option<&'static Trace> {
+    TRACE.get().and_then(Option::as_ref)
+}
+
+pub fn enabled() -> bool {
+    trace().is_some()
+}
+
+/// Records a phase.
+pub fn mark(phase: &str) {
+    let Some(t) = trace() else { return };
+    let now_us = unix_us();
+    let since_main = t.main.elapsed().as_secs_f64() * 1000.0;
+    let since_exec = t
+        .exec_us
+        .map_or(f64::NAN, |e| now_us.saturating_sub(e) as f64 / 1000.0);
+    eprintln!("nyx-trace {since_exec:8.1} {since_main:8.1} {now_us} {phase}");
+}
+
+/// Records a phase the first time only.
+pub fn mark_once(phase: &'static str) {
+    let Some(t) = trace() else { return };
+    {
+        let mut seen = t.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.contains(&phase) {
+            return;
+        }
+        seen.push(phase);
+    }
+    mark(phase);
+}
+
+fn unix_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64)
+}
+
+/// Start time of this process from `sysctl(KERN_PROC_PID)`.
+#[cfg(target_os = "macos")]
+fn process_start_us() -> Option<u64> {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn sysctl(
+            name: *const i32,
+            namelen: u32,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *const c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+    // struct kinfo_proc is 648 bytes on 64-bit macOS and starts with
+    // kp_proc.p_un.__p_starttime, a struct timeval { i64 sec; i32 usec }.
+    let mut buf = [0u64; 81];
+    let mut len = std::mem::size_of_val(&buf);
+    let mib = [1, 14, 1, std::process::id() as i32]; // CTL_KERN, KERN_PROC, KERN_PROC_PID
+    // SAFETY: the buffer is writable for `len` bytes and the MIB is valid.
+    let rc = unsafe {
+        sysctl(
+            mib.as_ptr(),
+            4,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc != 0 || len < 16 {
+        return None;
+    }
+    let sec = buf[0];
+    let usec = buf[1] & 0xffff_ffff;
+    Some(sec * 1_000_000 + usec)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_start_us() -> Option<u64> {
+    None
+}
+
+/// Lets a window's first frame be drawn before macOS reports the window as
+/// visible.
+///
+/// wgpu hands out no drawable while the window's occlusion state says "not
+/// visible", and a window only reports "visible" about 100 ms after it is on
+/// screen. wgpu finds the window through the Metal layer's delegate, or the
+/// first delegate above it, so for the first frame the layer gets a stand-in
+/// delegate: a view that belongs to no window. It is removed again right after
+/// presenting, before Core Animation looks at the layer.
+///
+/// wgpu's check exists because acquiring drawables for a hidden window can
+/// block for a second once they are all queued; a single frame on a fresh
+/// layer cannot run into that.
+#[cfg(target_os = "macos")]
+pub struct Unhosted {
+    layer: objc2::rc::Retained<objc2::runtime::AnyObject>,
+    // Kept alive while it is the layer's (weak) delegate.
+    _stand_in: objc2::rc::Retained<objc2::runtime::AnyObject>,
+}
+
+#[cfg(target_os = "macos")]
+impl Unhosted {
+    /// `None` if the layer already has a delegate or the surface is not a
+    /// Metal one. Main thread only.
+    pub fn new(surface: &wgpu::Surface) -> Option<Self> {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send, msg_send_id};
+
+        // SAFETY: only reads the layer pointer; the surface keeps the layer
+        // alive, and the lock is released before wgpu takes it again.
+        let layer: *mut AnyObject = unsafe {
+            let hal = surface.as_hal::<wgpu::hal::api::Metal>()?;
+            let guard = hal.render_layer().lock();
+            object_ptr(&*guard)
+        };
+        // SAFETY: `layer` is a live CAMetalLayer, we are on the main thread,
+        // and these are plain CALayer / NSView messages.
+        unsafe {
+            let layer = Retained::retain(layer)?;
+            let current: Option<Retained<AnyObject>> = msg_send_id![&*layer, delegate];
+            if current.is_some() {
+                return None;
+            }
+            let stand_in: Retained<AnyObject> = msg_send_id![class!(NSView), new];
+            let _: () = msg_send![&*layer, setDelegate: &*stand_in];
+            Some(Self {
+                layer,
+                _stand_in: stand_in,
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Unhosted {
+    fn drop(&mut self) {
+        use objc2::msg_send;
+        let none: *const objc2::runtime::AnyObject = std::ptr::null();
+        // SAFETY: as in `new`; the layer is retained by us.
+        unsafe {
+            let _: () = msg_send![&*self.layer, setDelegate: none];
+        }
+    }
+}
+
+/// Raw pointer of an objc2 0.6 object (wgpu's), for use with our objc2 0.5.
+#[cfg(target_os = "macos")]
+fn object_ptr<T>(retained: &T) -> *mut objc2::runtime::AnyObject
+where
+    T: std::ops::Deref,
+{
+    std::ptr::from_ref::<T::Target>(&**retained)
+        .cast_mut()
+        .cast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_faces_as_font_system_new() {
+        let ours = load_fonts();
+        let theirs = FontSystem::new();
+        let key = |f: &FaceInfo| {
+            let path = match &f.source {
+                Source::File(p) | Source::SharedFile(p, _) => p.clone(),
+                Source::Binary(_) => PathBuf::new(),
+            };
+            (
+                path,
+                f.index,
+                f.families.clone(),
+                f.post_script_name.clone(),
+                f.weight,
+            )
+        };
+        let a: Vec<_> = ours.db().faces().map(key).collect();
+        let b: Vec<_> = theirs.db().faces().map(key).collect();
+        assert_eq!(a.len(), b.len());
+        assert!(a == b, "face order differs");
+        assert_eq!(ours.locale(), theirs.locale());
+        assert!(
+            ours.db()
+                .faces()
+                .all(|f| matches!(f.source, Source::SharedFile(..)))
+        );
+    }
+}

@@ -1,0 +1,1724 @@
+//! GPU rendering. The public items below are the contract `main.rs` relies on;
+//! keep their signatures.
+//!
+//! The framebuffer always holds premultiplied color and every pipeline blends
+//! with `PREMULTIPLIED_ALPHA_BLENDING`, so coverage accumulates correctly in
+//! the alpha channel that the compositor reads. Text uses its own small glyph
+//! pipeline rather than glyphon's renderer: glyphon's pipeline blends alpha
+//! with `SrcAlpha`, which stores coverage² and lets the desktop show through
+//! glyph edges. Layout and rasterization still come from cosmic-text/swash.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::EventListener;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::{RenderableContent, Term};
+use alacritty_terminal::vte::ansi::{Color as AnsiColor, CursorShape, NamedColor};
+use glyphon::fontdb::Query;
+use glyphon::{
+    Attrs, Buffer, CacheKey, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style,
+    SwashCache, SwashContent, Weight, Wrap,
+};
+use winit::event_loop::OwnedDisplayHandle;
+use winit::window::Window;
+
+use crate::config::{Rgb, Theme};
+use crate::emoji::{self, Presentation};
+use crate::scene::{Font, FrameStats, Label, Measure, PaneView, Prim, Quad, Rgba, Scene};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// Instance sizes in bytes: four vec4 for a quad, three for a glyph.
+const QUAD_BYTES: usize = 64;
+const GLYPH_BYTES: usize = 48;
+
+const QUAD_SHADER: &str = r#"
+struct Screen { size: vec2<f32>, pad: vec2<f32> }
+@group(0) @binding(0) var<uniform> screen: Screen;
+
+struct In {
+    @builtin(vertex_index) vi: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) fill: vec4<f32>,
+    @location(2) border: vec4<f32>,
+    @location(3) shape: vec4<f32>,
+}
+struct Out {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) p: vec2<f32>,
+    @location(1) @interpolate(flat) half: vec2<f32>,
+    @location(2) @interpolate(flat) fill: vec4<f32>,
+    @location(3) @interpolate(flat) border: vec4<f32>,
+    @location(4) @interpolate(flat) shape: vec2<f32>,
+}
+
+@vertex fn vs(v: In) -> Out {
+    let corner = vec2<f32>(f32(v.vi & 1u), f32(v.vi >> 1u));
+    // One pixel of margin for the anti-aliased edge.
+    let p = v.rect.xy - 1.0 + corner * (v.rect.zw + 2.0);
+    let half = v.rect.zw * 0.5;
+    var o: Out;
+    o.pos = vec4<f32>(p.x / screen.size.x * 2.0 - 1.0, 1.0 - p.y / screen.size.y * 2.0, 0.0, 1.0);
+    o.p = p - v.rect.xy - half;
+    o.half = half;
+    o.fill = v.fill;
+    o.border = v.border;
+    o.shape = vec2<f32>(min(v.shape.x, min(half.x, half.y)), v.shape.y);
+    return o;
+}
+
+fn rounded_box(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - half + r;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+@fragment fn fs(i: Out) -> @location(0) vec4<f32> {
+    let d = rounded_box(i.p, i.half, i.shape.x);
+    let outer = clamp(0.5 - d, 0.0, 1.0);
+    let ring = outer - clamp(0.5 - d - i.shape.y, 0.0, 1.0);
+    // The fill runs under the border, as CSS backgrounds do.
+    let fill = vec4<f32>(i.fill.rgb * i.fill.a, i.fill.a) * outer;
+    let border = vec4<f32>(i.border.rgb * i.border.a, i.border.a) * ring;
+    return border + fill * (1.0 - border.a);
+}
+"#;
+
+const GLYPH_SHADER: &str = r#"
+struct Screen { size: vec2<f32>, pad: vec2<f32> }
+@group(0) @binding(0) var<uniform> screen: Screen;
+@group(1) @binding(0) var mask_atlas: texture_2d<f32>;
+@group(1) @binding(1) var color_atlas: texture_2d<f32>;
+
+struct In {
+    @builtin(vertex_index) vi: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) uv: vec4<f32>,
+    @location(2) color: vec4<f32>,
+}
+struct Out {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) kind: f32,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex fn vs(v: In) -> Out {
+    let corner = vec2<f32>(f32(v.vi & 1u), f32(v.vi >> 1u));
+    let p = v.rect.xy + corner * v.rect.zw;
+    var o: Out;
+    o.pos = vec4<f32>(p.x / screen.size.x * 2.0 - 1.0, 1.0 - p.y / screen.size.y * 2.0, 0.0, 1.0);
+    o.uv = v.uv.xy + corner * v.rect.zw;
+    o.kind = v.uv.z;
+    o.color = v.color;
+    return o;
+}
+
+@fragment fn fs(i: Out) -> @location(0) vec4<f32> {
+    let t = vec2<i32>(floor(i.uv));
+    if i.kind < 0.5 {
+        let a = textureLoad(mask_atlas, t, 0).r * i.color.a;
+        return vec4<f32>(i.color.rgb * a, a);
+    }
+    let c = textureLoad(color_atlas, t, 0);
+    let a = c.a * i.color.a;
+    return vec4<f32>(c.rgb * a, a);
+}
+"#;
+
+/// State shared by every window: device, queue, fonts, glyph atlas, pipelines.
+pub struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    font_system: FontSystem,
+    swash: SwashCache,
+    atlas: Atlas,
+    screen_layout: wgpu::BindGroupLayout,
+    quad_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
+    ui_family: Option<String>,
+    mono_family: Option<String>,
+    /// `text_width` results by `text_key`.
+    widths: HashMap<u64, f32>,
+}
+
+/// The window-independent GPU half of `Gpu`. It needs neither the event loop
+/// nor fonts, so it can be built on another thread while those start up.
+pub struct GpuCore {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    atlas: Atlas,
+    screen_layout: wgpu::BindGroupLayout,
+    quad_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
+}
+
+impl GpuCore {
+    /// `display` may be `None` on Metal, which does not use it.
+    pub fn new(display: Option<OwnedDisplayHandle>) -> Self {
+        let mut desc = match display {
+            Some(display) => wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
+            None => wgpu::InstanceDescriptor::new_without_display_handle(),
+        };
+        // Probing Vulkan (MoltenVK) and GL on macOS only costs time.
+        if cfg!(target_os = "macos") {
+            desc.backends = wgpu::Backends::METAL;
+        }
+        let instance = wgpu::Instance::new(desc);
+        crate::startup::mark("gpu instance");
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("nyx: no GPU adapter");
+        crate::startup::mark("gpu adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("nyx: cannot open GPU device");
+        crate::startup::mark("gpu device");
+
+        let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("screen"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let texture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atlas"),
+            entries: &[texture(0), texture(1)],
+        });
+        let quad_pipeline = pipeline(
+            &device,
+            "quad",
+            QUAD_SHADER,
+            &[Some(&screen_layout)],
+            QUAD_BYTES,
+            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
+        );
+        let glyph_pipeline = pipeline(
+            &device,
+            "glyph",
+            GLYPH_SHADER,
+            &[Some(&screen_layout), Some(&atlas_layout)],
+            GLYPH_BYTES,
+            &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+        );
+        let atlas = Atlas::new(&device, atlas_layout);
+        crate::startup::mark("pipelines created");
+        Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            atlas,
+            screen_layout,
+            quad_pipeline,
+            glyph_pipeline,
+        }
+    }
+}
+
+impl Gpu {
+    pub fn new(display: OwnedDisplayHandle) -> Self {
+        Self::assemble(GpuCore::new(Some(display)), FontSystem::new())
+    }
+
+    /// Joins a `GpuCore` with a loaded font system.
+    pub fn assemble(core: GpuCore, font_system: FontSystem) -> Self {
+        let ui_family = ["Inter", ".SF NS", "System Font", "Helvetica Neue"]
+            .iter()
+            .find_map(|name| resolve_family(&font_system, name));
+        crate::startup::mark("ui family resolved");
+        let GpuCore {
+            instance,
+            adapter,
+            device,
+            queue,
+            atlas,
+            screen_layout,
+            quad_pipeline,
+            glyph_pipeline,
+        } = core;
+        Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            font_system,
+            swash: SwashCache::new(),
+            atlas,
+            screen_layout,
+            quad_pipeline,
+            glyph_pipeline,
+            ui_family,
+            mono_family: None,
+            widths: HashMap::new(),
+        }
+    }
+
+    fn set_mono_family(&mut self, family: &Option<String>) {
+        if self.mono_family != *family {
+            self.mono_family = family.clone();
+            self.widths.clear();
+        }
+    }
+}
+
+impl Measure for Gpu {
+    fn text_width(&mut self, text: &str, font: Font, size: f32) -> f32 {
+        let key = text_key(text, font, size);
+        if let Some(w) = self.widths.get(&key) {
+            return *w;
+        }
+        if self.widths.len() > 4096 {
+            self.widths.clear();
+        }
+        let buf = label_buffer(
+            &mut self.font_system,
+            self.ui_family.as_deref(),
+            self.mono_family.as_deref(),
+            text,
+            font,
+            size,
+        );
+        let w = line_width(&buf);
+        self.widths.insert(key, w);
+        w
+    }
+}
+
+fn pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    stride: usize,
+    attributes: &[wgpu::VertexAttribute],
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: stride as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes,
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FORMAT,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// One atlas texture packed in shelves.
+struct Page {
+    view: wgpu::TextureView,
+    texture: wgpu::Texture,
+    format: wgpu::TextureFormat,
+    size: u32,
+    shelves: Vec<Shelf>,
+    bottom: u32,
+}
+
+struct Shelf {
+    y: u32,
+    h: u32,
+    x: u32,
+}
+
+impl Page {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("glyph atlas"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        Self {
+            view: texture.create_view(&Default::default()),
+            texture,
+            format,
+            size,
+            shelves: Vec::new(),
+            bottom: 0,
+        }
+    }
+
+    fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        let size = self.size;
+        let shelf = self
+            .shelves
+            .iter_mut()
+            .filter(|s| s.h >= h && s.h <= h + h / 2 + 2 && s.x + w <= size)
+            .min_by_key(|s| s.h);
+        if let Some(s) = shelf {
+            s.x += w;
+            return Some((s.x - w, s.y));
+        }
+        if w > size || self.bottom + h > size {
+            return None;
+        }
+        let y = self.bottom;
+        self.shelves.push(Shelf { y, h, x: w });
+        self.bottom += h;
+        Some((0, y))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    left: f32,
+    top: f32,
+    color: bool,
+}
+
+/// The atlas ran out of room; `color` says which page.
+struct Full {
+    color: bool,
+}
+
+struct Atlas {
+    mask: Page,
+    color: Page,
+    glyphs: HashMap<CacheKey, Option<Slot>>,
+    layout: wgpu::BindGroupLayout,
+    bind_group: wgpu::BindGroup,
+    /// Bumped whenever cached slots become invalid.
+    epoch: u64,
+}
+
+impl Atlas {
+    fn new(device: &wgpu::Device, layout: wgpu::BindGroupLayout) -> Self {
+        let mask = Page::new(device, wgpu::TextureFormat::R8Unorm, 1024);
+        let color = Page::new(device, wgpu::TextureFormat::Rgba8Unorm, 512);
+        let bind_group = atlas_bind_group(device, &layout, &mask, &color);
+        Self {
+            mask,
+            color,
+            glyphs: HashMap::new(),
+            layout,
+            bind_group,
+            epoch: 0,
+        }
+    }
+
+    fn get(
+        &mut self,
+        key: CacheKey,
+        fs: &mut FontSystem,
+        swash: &mut SwashCache,
+        queue: &wgpu::Queue,
+    ) -> Result<Option<Slot>, Full> {
+        if let Some(slot) = self.glyphs.get(&key) {
+            return Ok(*slot);
+        }
+        let image = swash.get_image_uncached(fs, key);
+        let Some(image) = image.filter(|i| i.placement.width > 0 && i.placement.height > 0) else {
+            self.glyphs.insert(key, None);
+            return Ok(None);
+        };
+        let color = image.content == SwashContent::Color;
+        let (w, h) = (image.placement.width, image.placement.height);
+        let bpp = if color { 4 } else { 1 };
+        if image.data.len() != (w * h * bpp) as usize {
+            // Subpixel masks; cosmic-text does not request them.
+            self.glyphs.insert(key, None);
+            return Ok(None);
+        }
+        let page = if color { &mut self.color } else { &mut self.mask };
+        let (x, y) = page.alloc(w, h).ok_or(Full { color })?;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &page.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * bpp),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let slot = Slot {
+            x: x as f32,
+            y: y as f32,
+            w: w as f32,
+            h: h as f32,
+            left: image.placement.left as f32,
+            top: image.placement.top as f32,
+            color,
+        };
+        self.glyphs.insert(key, Some(slot));
+        Ok(Some(slot))
+    }
+
+    /// Empties the atlas, doubling the page that ran out of room if possible.
+    fn reset(&mut self, device: &wgpu::Device, full: Full) {
+        let page = if full.color { &mut self.color } else { &mut self.mask };
+        let max = device.limits().max_texture_dimension_2d;
+        if page.size < max {
+            *page = Page::new(device, page.format, (page.size * 2).min(max));
+            self.bind_group = atlas_bind_group(device, &self.layout, &self.mask, &self.color);
+        }
+        for page in [&mut self.mask, &mut self.color] {
+            page.shelves.clear();
+            page.bottom = 0;
+        }
+        self.glyphs.clear();
+        self.epoch += 1;
+    }
+}
+
+fn atlas_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    mask: &Page,
+    color: &Page,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("atlas"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&mask.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&color.view),
+            },
+        ],
+    })
+}
+
+/// Cell geometry in physical pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CellMetrics {
+    pub font_px: f32,
+    pub cell_w: f32,
+    pub cell_h: f32,
+}
+
+impl CellMetrics {
+    /// `font_size` is in points; `scale` is the window scale factor.
+    pub fn new(gpu: &mut Gpu, font_family: &str, font_size: f32, scale: f64) -> Self {
+        let font_px = font_size * scale as f32;
+        let family = resolve_family(&gpu.font_system, font_family);
+        gpu.set_mono_family(&family);
+        let cell_h = natural_height(&mut gpu.font_system, family.as_deref(), font_px);
+        let m = shape_probe(&mut gpu.font_system, family.as_deref(), font_px, cell_h);
+        Self {
+            font_px,
+            cell_w: m.0.round().max(1.0),
+            cell_h,
+        }
+    }
+
+    /// Grid size (columns, lines) that fits an area of the given physical size.
+    /// Never returns less than 2x1.
+    pub fn grid(&self, width: f32, height: f32) -> (usize, usize) {
+        let cols = (width / self.cell_w) as usize;
+        let lines = (height / self.cell_h) as usize;
+        (cols.max(2), lines.max(1))
+    }
+}
+
+/// Returns the exact installed family name matching `name`.
+fn resolve_family(fs: &FontSystem, name: &str) -> Option<String> {
+    fs.db().faces().find_map(|face| {
+        face.families
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(n, _)| n.clone())
+    })
+}
+
+fn family(name: Option<&str>) -> Family<'_> {
+    name.map_or(Family::Monospace, Family::Name)
+}
+
+/// Line height the font itself asks for; powerline glyphs are drawn to fill it.
+fn natural_height(fs: &mut FontSystem, fam: Option<&str>, font_px: f32) -> f32 {
+    let fallback = (font_px * 1.2).ceil();
+    let mut buf = Buffer::new_empty(Metrics::new(font_px, fallback));
+    buf.set_text("M", &Attrs::new().family(family(fam)), Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+    let glyph = buf
+        .layout_runs()
+        .find_map(|run| run.glyphs.first().map(|g| (g.font_id, g.font_weight)));
+    let Some(font) = glyph.and_then(|(id, weight)| fs.get_font(id, weight)) else {
+        return fallback;
+    };
+    let m = font.metrics();
+    let em = (m.ascent - m.descent + m.leading) / m.units_per_em as f32;
+    if em.is_finite() && em > 0.5 { (font_px * em).round() } else { fallback }
+}
+
+/// Shapes "M" and returns (advance, baseline offset from the line top).
+fn shape_probe(fs: &mut FontSystem, fam: Option<&str>, font_px: f32, cell_h: f32) -> (f32, f32) {
+    let mut buf = Buffer::new_empty(Metrics::new(font_px, cell_h));
+    buf.set_text("M", &Attrs::new().family(family(fam)), Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+    buf.layout_runs()
+        .find_map(|run| run.glyphs.first().map(|g| (g.w, run.line_y - run.line_top)))
+        .unwrap_or((font_px * 0.6, font_px))
+}
+
+fn text_key(text: &str, font: Font, size: f32) -> u64 {
+    let mut h = DefaultHasher::new();
+    (text, font, size.to_bits()).hash(&mut h);
+    h.finish()
+}
+
+fn label_line(size: f32) -> f32 {
+    (size * 1.3).ceil()
+}
+
+fn label_buffer(
+    fs: &mut FontSystem,
+    ui: Option<&str>,
+    mono: Option<&str>,
+    text: &str,
+    font: Font,
+    size: f32,
+) -> Buffer {
+    let ui = Attrs::new().family(ui.map_or(Family::SansSerif, Family::Name));
+    let attrs = match font {
+        Font::Ui => ui,
+        Font::UiMedium => ui.weight(Weight::MEDIUM),
+        Font::Mono => Attrs::new().family(family(mono)),
+        Font::MonoBold => Attrs::new().family(family(mono)).weight(Weight::BOLD),
+    };
+    let mut buf = Buffer::new_empty(Metrics::new(size, label_line(size)));
+    buf.set_wrap(Wrap::None);
+    let mut spans = Vec::new();
+    presentation_spans(fs, text, &attrs, &mut spans);
+    buf.set_rich_text(spans, &attrs, Shaping::Advanced, None);
+    buf.shape_until_scroll(fs, false);
+    buf
+}
+
+/// Fonts tried in order for a symbol drawn as text that the main font lacks.
+/// Font fallback would otherwise reach the colour emoji font first.
+const SYMBOL_FAMILIES: [&str; 5] =
+    ["Menlo", "Apple Symbols", "Zapf Dingbats", "STIXGeneral", "Arial Unicode MS"];
+const EMOJI_FAMILY: &str = "Apple Color Emoji";
+
+/// Whether the face `family` would use at `weight` has a glyph for `c`.
+fn covers(fs: &mut FontSystem, family: Family, weight: Weight, c: char) -> bool {
+    let query = Query {
+        families: &[family],
+        weight,
+        stretch: Stretch::Normal,
+        style: Style::Normal,
+    };
+    let Some(id) = fs.db().query(&query) else {
+        return false;
+    };
+    fs.get_font(id, weight)
+        .is_some_and(|font| font.as_swash().charmap().map(c) != 0)
+}
+
+/// Appends `text` as spans whose fonts draw emoji in colour and emoji-capable
+/// symbols (✳, ❤, ☀ …) as monochrome text, as their default presentation asks.
+fn presentation_spans<'a>(
+    fs: &mut FontSystem,
+    text: &'a str,
+    attrs: &Attrs<'a>,
+    out: &mut Vec<(&'a str, Attrs<'a>)>,
+) {
+    emoji::runs(text, |range, kind| match kind {
+        Presentation::Default => out.push((&text[range], attrs.clone())),
+        Presentation::Emoji => {
+            let emoji = attrs
+                .clone()
+                .family(Family::Name(EMOJI_FAMILY))
+                .weight(Weight::NORMAL)
+                .style(Style::Normal);
+            out.push((&text[range], emoji));
+        }
+        Presentation::Text => {
+            // Per character: the main font if it has the glyph, else the
+            // first symbol font that does. Variation selectors follow along.
+            let mut start = range.start;
+            let mut current: Option<Option<&'static str>> = None;
+            for (i, c) in text[range.clone()].char_indices() {
+                let i = range.start + i;
+                let pick = if c == '\u{FE0E}' || c == '\u{FE0F}' {
+                    current.flatten()
+                } else if covers(fs, attrs.family, attrs.weight, c) {
+                    None
+                } else {
+                    SYMBOL_FAMILIES
+                        .into_iter()
+                        .find(|f| covers(fs, Family::Name(f), Weight::NORMAL, c))
+                };
+                if current.is_some_and(|cur| cur != pick) {
+                    out.push((&text[start..i], symbol_attrs(attrs, current.flatten())));
+                    start = i;
+                }
+                current = Some(pick);
+            }
+            out.push((&text[start..range.end], symbol_attrs(attrs, current.flatten())));
+        }
+    });
+}
+
+fn symbol_attrs<'a>(attrs: &Attrs<'a>, family: Option<&'static str>) -> Attrs<'a> {
+    match family {
+        Some(f) => attrs.clone().family(Family::Name(f)).weight(Weight::NORMAL),
+        None => attrs.clone(),
+    }
+}
+
+fn line_width(buf: &Buffer) -> f32 {
+    buf.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
+}
+
+fn row_buffer(m: CellMetrics) -> Buffer {
+    let mut buf = Buffer::new_empty(Metrics::new(m.font_px, m.cell_h));
+    buf.set_wrap(Wrap::None);
+    buf.set_monospace_width(Some(m.cell_w));
+    buf.set_size(None, Some(m.cell_h));
+    buf
+}
+
+/// A glyph placed relative to its buffer's top-left corner.
+struct GlyphQuad {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    u: f32,
+    v: f32,
+    kind: f32,
+    color: Option<Rgba>,
+}
+
+/// A shaped buffer and its glyphs in the atlas, valid while `epoch` matches.
+struct Shaped {
+    buf: Buffer,
+    width: f32,
+    glyphs: Vec<GlyphQuad>,
+    epoch: u64,
+}
+
+impl Shaped {
+    fn new(buf: Buffer) -> Self {
+        Self {
+            width: line_width(&buf),
+            buf,
+            glyphs: Vec::new(),
+            epoch: u64::MAX,
+        }
+    }
+
+    fn rasterize(&mut self, gpu: &mut Gpu) -> Result<(), Full> {
+        self.glyphs.clear();
+        for run in self.buf.layout_runs() {
+            let line_y = run.line_y.round();
+            for g in run.glyphs {
+                // Buffers are always placed at whole pixels, so subpixel bins
+                // computed at the origin stay valid.
+                let p = g.physical((0.0, 0.0), 1.0);
+                let slot = gpu
+                    .atlas
+                    .get(p.cache_key, &mut gpu.font_system, &mut gpu.swash, &gpu.queue)?;
+                let Some(s) = slot else { continue };
+                self.glyphs.push(GlyphQuad {
+                    x: p.x as f32 + s.left,
+                    y: line_y + p.y as f32 - s.top,
+                    w: s.w,
+                    h: s.h,
+                    u: s.x,
+                    v: s.y,
+                    kind: if s.color { 1.0 } else { 0.0 },
+                    color: g.color_opt.map(color_unit),
+                });
+            }
+        }
+        self.epoch = gpu.atlas.epoch;
+        Ok(())
+    }
+
+    fn emit(&self, out: &mut Vec<u8>, item: &TextItem) {
+        let [cx0, cy0, cx1, cy1] = item.clip;
+        for g in &self.glyphs {
+            let (mut x0, mut y0) = (item.left + g.x, item.top + g.y);
+            let (x1, y1) = ((x0 + g.w).min(cx1), (y0 + g.h).min(cy1));
+            let (mut u, mut v) = (g.u, g.v);
+            if x0 < cx0 {
+                u += cx0 - x0;
+                x0 = cx0;
+            }
+            if y0 < cy0 {
+                v += cy0 - y0;
+                y0 = cy0;
+            }
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let c = g.color.unwrap_or(item.color);
+            put(out, &[x0, y0, x1 - x0, y1 - y0, u, v, g.kind, 0.0, c[0], c[1], c[2], c[3]]);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Src {
+    /// Pane id, row content hash.
+    Row(u64, u64),
+    Preedit(u64),
+    Label(u64),
+}
+
+struct TextItem {
+    src: Src,
+    left: f32,
+    top: f32,
+    /// x0, y0, x1, y1 in whole pixels.
+    clip: [f32; 4],
+    color: Rgba,
+}
+
+#[derive(Default)]
+struct PaneCache {
+    /// Shaped rows by content hash; `spare` is last frame's map, kept for its capacity.
+    rows: HashMap<u64, Shaped>,
+    spare: HashMap<u64, Shaped>,
+    preedit: Option<Shaped>,
+    preedit_text: String,
+}
+
+struct LabelEntry {
+    shaped: Shaped,
+    used: u64,
+}
+
+fn shaped<'a>(
+    panes: &'a HashMap<u64, PaneCache>,
+    labels: &'a HashMap<u64, LabelEntry>,
+    src: Src,
+) -> Option<&'a Shaped> {
+    match src {
+        Src::Row(id, hash) => panes.get(&id)?.rows.get(&hash),
+        Src::Preedit(id) => panes.get(&id)?.preedit.as_ref(),
+        Src::Label(key) => labels.get(&key).map(|l| &l.shaped),
+    }
+}
+
+fn shaped_mut<'a>(
+    panes: &'a mut HashMap<u64, PaneCache>,
+    labels: &'a mut HashMap<u64, LabelEntry>,
+    src: Src,
+) -> Option<&'a mut Shaped> {
+    match src {
+        Src::Row(id, hash) => panes.get_mut(&id)?.rows.get_mut(&hash),
+        Src::Preedit(id) => panes.get_mut(&id)?.preedit.as_mut(),
+        Src::Label(key) => labels.get_mut(&key).map(|l| &mut l.shaped),
+    }
+}
+
+/// Per-window surface, instance buffers and text caches.
+pub struct Surface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    /// The compositor blends the (premultiplied) framebuffer over the desktop.
+    translucent: bool,
+    screen: wgpu::Buffer,
+    screen_group: wgpu::BindGroup,
+    quad_buf: Option<wgpu::Buffer>,
+    glyph_buf: Option<wgpu::Buffer>,
+    // Reused every frame.
+    quads: Vec<u8>,
+    glyphs: Vec<u8>,
+    items: Vec<TextItem>,
+    snap: Snapshot,
+    panes: HashMap<u64, PaneCache>,
+    labels: HashMap<u64, LabelEntry>,
+    frame: u64,
+    key: Option<(CellMetrics, String)>,
+    family: Option<String>,
+    baseline: f32,
+    /// Time the current frame spent blocked on the surface (acquire, present).
+    waited: Duration,
+    /// A frame has been presented on this surface.
+    shown: bool,
+    // Dropped last: the wgpu surface must not outlive its window.
+    window: Arc<Window>,
+}
+
+/// Picks a compositing mode for the premultiplied framebuffer; true if translucent.
+fn alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> (wgpu::CompositeAlphaMode, bool) {
+    use wgpu::CompositeAlphaMode::*;
+    // On Metal, PostMultiplied is a non-opaque CAMetalLayer, which Core Animation
+    // composites as premultiplied. Elsewhere it means straight alpha, which a
+    // single blended pass cannot produce.
+    let premultiplied =
+        |m: &&wgpu::CompositeAlphaMode| **m == PreMultiplied || cfg!(target_vendor = "apple");
+    match [PostMultiplied, PreMultiplied]
+        .iter()
+        .filter(premultiplied)
+        .find(|m| modes.contains(m))
+    {
+        Some(&m) => (m, true),
+        None if modes.contains(&Opaque) => (Opaque, false),
+        None => (Auto, false),
+    }
+}
+
+impl Surface {
+    pub fn new(gpu: &Gpu, window: Arc<Window>) -> Self {
+        let size = window.inner_size();
+        let surface = gpu
+            .instance
+            .create_surface(window.clone())
+            .expect("nyx: cannot create surface");
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let (alpha_mode, translucent) = alpha_mode(&caps.alpha_modes);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: FORMAT,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let screen = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("screen"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let screen_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("screen"),
+            layout: &gpu.screen_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: screen.as_entire_binding(),
+            }],
+        });
+        let mut this = Self {
+            surface,
+            config,
+            translucent,
+            screen,
+            screen_group,
+            quad_buf: None,
+            glyph_buf: None,
+            quads: Vec::new(),
+            glyphs: Vec::new(),
+            items: Vec::new(),
+            snap: Snapshot::default(),
+            panes: HashMap::new(),
+            labels: HashMap::new(),
+            frame: 0,
+            key: None,
+            family: None,
+            baseline: 0.0,
+            waited: Duration::ZERO,
+            shown: false,
+            window,
+        };
+        this.configure(gpu);
+        this
+    }
+
+    fn configure(&mut self, gpu: &Gpu) {
+        self.surface.configure(&gpu.device, &self.config);
+        let mut size = Vec::with_capacity(16);
+        put(&mut size, &[self.config.width as f32, self.config.height as f32, 0.0, 0.0]);
+        gpu.queue.write_buffer(&self.screen, 0, &size);
+    }
+
+    /// Reconfigure for a new physical size. Zero sizes are ignored.
+    pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.configure(gpu);
+    }
+
+    /// Drops the cached rows of a closed pane.
+    pub fn forget_pane(&mut self, id: u64) {
+        self.panes.remove(&id);
+    }
+
+    /// Draws one frame. Locks each pane's terminal only while snapshotting it.
+    /// The reported CPU time leaves out waiting for a drawable and for present.
+    pub fn draw<L: EventListener>(&mut self, gpu: &mut Gpu, scene: &Scene<L>) -> FrameStats {
+        let start = Instant::now();
+        self.waited = Duration::ZERO;
+        let presented = self.render(gpu, scene);
+        FrameStats {
+            cpu: start.elapsed().saturating_sub(self.waited),
+            presented,
+        }
+    }
+
+    fn render<L: EventListener>(&mut self, gpu: &mut Gpu, scene: &Scene<L>) -> bool {
+        let m = scene.metrics;
+        if self
+            .key
+            .as_ref()
+            .is_none_or(|(km, kf)| *km != m || kf != scene.font_family)
+        {
+            self.panes.values_mut().for_each(|p| *p = PaneCache::default());
+            self.labels.clear();
+            self.family = resolve_family(&gpu.font_system, scene.font_family);
+            gpu.set_mono_family(&self.family);
+            self.baseline =
+                shape_probe(&mut gpu.font_system, self.family.as_deref(), m.font_px, m.cell_h).1;
+            self.key = Some((m, scene.font_family.to_string()));
+        }
+
+        self.frame += 1;
+        self.quads.clear();
+        self.glyphs.clear();
+        self.items.clear();
+        let screen = [0.0, 0.0, self.config.width as f32, self.config.height as f32];
+
+        self.add_prims(gpu, scene.under, screen);
+        for pane in &scene.panes {
+            self.add_pane(gpu, scene, pane, screen);
+        }
+        let (quad_split, item_split) = (self.quads.len(), self.items.len());
+        self.add_prims(gpu, scene.over, screen);
+        let frame = self.frame;
+        self.labels.retain(|_, l| l.used + 1 >= frame);
+
+        // Rasterize glyphs; when the atlas fills up it is emptied (and grown)
+        // and everything is placed again.
+        for attempt in 0..3 {
+            let mut full = None;
+            for item in &self.items {
+                let Some(s) = shaped_mut(&mut self.panes, &mut self.labels, item.src) else {
+                    continue;
+                };
+                if s.epoch != gpu.atlas.epoch
+                    && let Err(f) = s.rasterize(gpu)
+                {
+                    full = Some(f);
+                    if attempt < 2 {
+                        break;
+                    }
+                }
+            }
+            match full {
+                Some(f) if attempt < 2 => gpu.atlas.reset(&gpu.device, f),
+                _ => break,
+            }
+        }
+        let mut glyph_split = 0;
+        for (i, item) in self.items.iter().enumerate() {
+            if i == item_split {
+                glyph_split = self.glyphs.len();
+            }
+            if let Some(s) = shaped(&self.panes, &self.labels, item.src)
+                && s.epoch == gpu.atlas.epoch
+            {
+                s.emit(&mut self.glyphs, item);
+            }
+        }
+        if item_split == self.items.len() {
+            glyph_split = self.glyphs.len();
+        }
+
+        upload(gpu, &mut self.quad_buf, &self.quads, "quads");
+        upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
+
+        crate::startup::mark_once("first frame prepared");
+        #[cfg(target_os = "macos")]
+        let unhosted = if self.shown {
+            None
+        } else {
+            crate::startup::Unhosted::new(&self.surface)
+        };
+        let acquire = Instant::now();
+        let current = self.surface.get_current_texture();
+        self.waited += acquire.elapsed();
+        let texture = match current {
+            wgpu::CurrentSurfaceTexture::Success(t) => t,
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => return false,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Suboptimal(_) => {
+                self.configure(gpu);
+                return false;
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                #[cfg(target_os = "macos")]
+                drop(unhosted);
+                if let Ok(surface) = gpu.instance.create_surface(self.window.clone()) {
+                    self.surface = surface;
+                    self.configure(gpu);
+                }
+                return false;
+            }
+        };
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let [r, g, b, a] = scene.clear.map(f64::from);
+        let clear = if self.translucent {
+            wgpu::Color { r: r * a, g: g * a, b: b * a, a }
+        } else {
+            wgpu::Color { r, g, b, a: 1.0 }
+        };
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.screen_group, &[]);
+            let count = |bytes: usize, size: usize| (bytes / size) as u32;
+            let (quads, glyphs) = (self.quad_buf.as_ref(), self.glyph_buf.as_ref());
+            draw_layer(
+                &mut pass,
+                gpu,
+                quads,
+                0..count(quad_split, QUAD_BYTES),
+                glyphs,
+                0..count(glyph_split, GLYPH_BYTES),
+            );
+            if !scene.over.is_empty() {
+                draw_layer(
+                    &mut pass,
+                    gpu,
+                    quads,
+                    count(quad_split, QUAD_BYTES)..count(self.quads.len(), QUAD_BYTES),
+                    glyphs,
+                    count(glyph_split, GLYPH_BYTES)..count(self.glyphs.len(), GLYPH_BYTES),
+                );
+            }
+        }
+        crate::startup::mark_once("first frame encoded");
+        gpu.queue.submit(Some(encoder.finish()));
+        let present = Instant::now();
+        gpu.queue.present(texture);
+        self.waited += present.elapsed();
+        #[cfg(target_os = "macos")]
+        drop(unhosted);
+        self.shown = true;
+        crate::startup::mark_once("first frame presented");
+        true
+    }
+
+    fn add_prims(&mut self, gpu: &mut Gpu, prims: &[Prim], screen: [f32; 4]) {
+        for prim in prims {
+            match prim {
+                Prim::Quad(q) => push_quad(&mut self.quads, q),
+                Prim::Label(l) => self.add_label(gpu, l, screen),
+            }
+        }
+    }
+
+    fn add_label(&mut self, gpu: &mut Gpu, l: &Label, screen: [f32; 4]) {
+        if l.text.is_empty() {
+            return;
+        }
+        let key = text_key(&l.text, l.font, l.size);
+        let family = self.family.as_deref();
+        let entry = self.labels.entry(key).or_insert_with(|| {
+            let ui = gpu.ui_family.as_deref();
+            let buf = label_buffer(&mut gpu.font_system, ui, family, &l.text, l.font, l.size);
+            LabelEntry {
+                shaped: Shaped::new(buf),
+                used: 0,
+            }
+        });
+        entry.used = self.frame;
+        let left = l.x.round();
+        let top = (l.y - label_line(l.size) / 2.0).round();
+        let right = l.max_width.map_or(screen[2], |w| (left + w).floor().min(screen[2]));
+        self.items.push(TextItem {
+            src: Src::Label(key),
+            left,
+            top,
+            clip: [screen[0], screen[1], right, screen[3]],
+            color: l.color,
+        });
+    }
+
+    fn add_pane<L: EventListener>(
+        &mut self,
+        gpu: &mut Gpu,
+        scene: &Scene<L>,
+        pane: &PaneView<L>,
+        screen: [f32; 4],
+    ) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let r = pane.rect;
+        let (ox, oy) = (r.x.round(), r.y.round());
+        let clip = [
+            ox.max(screen[0]),
+            oy.max(screen[1]),
+            (r.x + r.w).round().min(screen[2]),
+            (r.y + r.h).round().min(screen[3]),
+        ];
+        if clip[2] <= clip[0] || clip[3] <= clip[1] {
+            return;
+        }
+        let snap = &mut self.snap;
+        snap.take(&pane.term.lock(), theme, m, pane.focused, (ox, oy), self.baseline);
+
+        for r in snap.rects.0.iter().chain(&snap.cursor.0) {
+            push_rect(&mut self.quads, r.x0, r.y0, r.x1, r.y1, r.color, clip);
+        }
+
+        // Rows that did not change move over from last frame's map.
+        let cache = self.panes.entry(pane.id).or_default();
+        std::mem::swap(&mut cache.rows, &mut cache.spare);
+        let default = Attrs::new().family(family(self.family.as_deref()));
+        let fg = color_unit(color(theme.fg));
+        for (i, &(s0, s1)) in snap.rows.iter().enumerate() {
+            let spans = &snap.spans[s0..s1];
+            let text = |s: &Span| &snap.text[s.start..s.end];
+            if spans.iter().all(|s| text(s).trim_start_matches(' ').is_empty()) {
+                continue;
+            }
+            let mut hasher = DefaultHasher::new();
+            for s in spans {
+                (text(s), s.fg, s.bold, s.italic).hash(&mut hasher);
+            }
+            let hash = hasher.finish();
+            if !cache.rows.contains_key(&hash) {
+                let shaped = cache.spare.remove(&hash).unwrap_or_else(|| {
+                    let mut buf = row_buffer(m);
+                    let mut runs = Vec::with_capacity(spans.len());
+                    for s in spans {
+                        let attrs = span_attrs(s, &default);
+                        presentation_spans(&mut gpu.font_system, text(s), &attrs, &mut runs);
+                    }
+                    buf.set_rich_text(runs, &default, Shaping::Advanced, None);
+                    buf.shape_until_scroll(&mut gpu.font_system, false);
+                    Shaped::new(buf)
+                });
+                cache.rows.insert(hash, shaped);
+            }
+            self.items.push(TextItem {
+                src: Src::Row(pane.id, hash),
+                left: ox,
+                top: oy + i as f32 * m.cell_h,
+                clip,
+                color: fg,
+            });
+        }
+        cache.spare.clear();
+
+        if let (false, Some((x, y))) = (pane.preedit.is_empty(), snap.cursor_cell) {
+            if cache.preedit.is_none() || cache.preedit_text != pane.preedit {
+                let mut buf = row_buffer(m);
+                let attrs = default.clone().color(color(theme.fg));
+                buf.set_text(pane.preedit, &attrs, Shaping::Advanced, None);
+                buf.shape_until_scroll(&mut gpu.font_system, false);
+                cache.preedit = Some(Shaped::new(buf));
+                cache.preedit_text.clear();
+                cache.preedit_text.push_str(pane.preedit);
+            }
+            let width = cache
+                .preedit
+                .as_ref()
+                .map_or(0.0, |p| p.width.ceil())
+                .max(m.cell_w);
+            let (y1, t) = (y + m.cell_h, line_px(m));
+            push_rect(&mut self.quads, x, y, x + width, y1, theme.bg, clip);
+            push_rect(&mut self.quads, x, y1 - t, x + width, y1, theme.fg, clip);
+            self.items.push(TextItem {
+                src: Src::Preedit(pane.id),
+                left: x,
+                top: y,
+                clip,
+                color: fg,
+            });
+        }
+    }
+}
+
+fn draw_layer(
+    pass: &mut wgpu::RenderPass,
+    gpu: &Gpu,
+    quad_buf: Option<&wgpu::Buffer>,
+    quads: Range<u32>,
+    glyph_buf: Option<&wgpu::Buffer>,
+    glyphs: Range<u32>,
+) {
+    if let (false, Some(buf)) = (quads.is_empty(), quad_buf) {
+        pass.set_pipeline(&gpu.quad_pipeline);
+        pass.set_vertex_buffer(0, buf.slice(..));
+        pass.draw(0..4, quads);
+    }
+    if let (false, Some(buf)) = (glyphs.is_empty(), glyph_buf) {
+        pass.set_pipeline(&gpu.glyph_pipeline);
+        pass.set_bind_group(1, &gpu.atlas.bind_group, &[]);
+        pass.set_vertex_buffer(0, buf.slice(..));
+        pass.draw(0..4, glyphs);
+    }
+}
+
+/// Writes `data` to the instance buffer in `slot`, growing it geometrically.
+fn upload(gpu: &Gpu, slot: &mut Option<wgpu::Buffer>, data: &[u8], label: &str) {
+    if data.is_empty() {
+        return;
+    }
+    let needed = data.len() as u64;
+    if slot.as_ref().is_none_or(|b| b.size() < needed) {
+        *slot = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: needed.next_power_of_two().max(1 << 16),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+    }
+    if let Some(buf) = slot {
+        gpu.queue.write_buffer(buf, 0, data);
+    }
+}
+
+fn put(out: &mut Vec<u8>, values: &[f32]) {
+    for v in values {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+}
+
+fn push_quad(out: &mut Vec<u8>, q: &Quad) {
+    let r = q.rect;
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let (f, b) = (q.fill, q.border);
+    put(out, &[r.x, r.y, r.w, r.h, f[0], f[1], f[2], f[3], b[0], b[1], b[2], b[3]]);
+    put(out, &[q.radius, q.border_width, 0.0, 0.0]);
+}
+
+/// Opaque square rectangle from terminal content, clipped to `clip`.
+fn push_rect(out: &mut Vec<u8>, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgb, clip: [f32; 4]) {
+    let (x0, y0) = (x0.max(clip[0]), y0.max(clip[1]));
+    let (x1, y1) = (x1.min(clip[2]), y1.min(clip[3]));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let c = c.map(|v| v as f32 / 255.0);
+    put(out, &[x0, y0, x1 - x0, y1 - y0, c[0], c[1], c[2], 1.0]);
+    put(out, &[0.0; 8]);
+}
+
+fn span_attrs<'a>(s: &Span, default: &Attrs<'a>) -> Attrs<'a> {
+    let mut attrs = default.clone().color(color(s.fg));
+    if s.bold {
+        attrs = attrs.weight(Weight::BOLD);
+    }
+    if s.italic {
+        attrs = attrs.style(Style::Italic);
+    }
+    attrs
+}
+
+/// Thickness of thin lines (underline, beam cursor, light box strokes).
+fn line_px(m: CellMetrics) -> f32 {
+    (m.font_px / 12.0).round().max(1.0)
+}
+
+fn color(c: Rgb) -> Color {
+    Color::rgb(c[0], c[1], c[2])
+}
+
+/// Surface colors are written as-is: the surface is not sRGB-encoded.
+fn color_unit(c: Color) -> Rgba {
+    c.as_rgba().map(|v| v as f32 / 255.0)
+}
+
+fn dim(c: Rgb) -> Rgb {
+    c.map(|v| (v as u16 * 2 / 3) as u8)
+}
+
+fn resolve(color: AnsiColor, colors: &Colors, theme: &Theme) -> Rgb {
+    let over = |i: usize| colors[i].map(|c| [c.r, c.g, c.b]);
+    match color {
+        AnsiColor::Spec(c) => [c.r, c.g, c.b],
+        AnsiColor::Indexed(i) => over(i as usize).unwrap_or(theme.table[i as usize]),
+        AnsiColor::Named(n) => over(n as usize).unwrap_or_else(|| match n {
+            NamedColor::Foreground | NamedColor::BrightForeground => theme.fg,
+            NamedColor::Background => theme.bg,
+            NamedColor::Cursor => theme.cursor,
+            NamedColor::DimForeground => dim(theme.fg),
+            _ if (n as usize) < 16 => theme.table[n as usize],
+            _ => dim(theme.table[n as usize - NamedColor::DimBlack as usize]),
+        }),
+    }
+}
+
+struct TermRect {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: Rgb,
+}
+
+/// Rectangles snapped to whole pixels so neighbouring cells leave no seams.
+#[derive(Default)]
+struct Rects(Vec<TermRect>);
+
+impl Rects {
+    fn push(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Rgb) {
+        let (x0, y0, x1, y1) = (x0.round(), y0.round(), x1.round(), y1.round());
+        if x1 > x0 && y1 > y0 {
+            self.0.push(TermRect {
+                x0,
+                y0,
+                x1,
+                y1,
+                color,
+            });
+        }
+    }
+
+    fn outline(&mut self, x: f32, y: f32, w: f32, h: f32, t: f32, color: Rgb) {
+        self.push(x, y, x + w, y + t, color);
+        self.push(x, y + h - t, x + w, y + h, color);
+        self.push(x, y, x + t, y + h, color);
+        self.push(x + w - t, y, x + w, y + h, color);
+    }
+}
+
+/// A run of `Snapshot::text` with one style.
+struct Span {
+    start: usize,
+    end: usize,
+    fg: Rgb,
+    bold: bool,
+    italic: bool,
+}
+
+/// One pane's visible grid, copied out under the terminal lock. Reused across
+/// panes and frames to avoid allocating.
+#[derive(Default)]
+struct Snapshot {
+    text: String,
+    spans: Vec<Span>,
+    /// Span range of each screen line.
+    rows: Vec<(usize, usize)>,
+    rects: Rects,
+    /// Drawn after `rects`.
+    cursor: Rects,
+    /// Top-left pixel of the cursor cell when it is in view.
+    cursor_cell: Option<(f32, f32)>,
+}
+
+impl Snapshot {
+    fn take<L: EventListener>(
+        &mut self,
+        term: &Term<L>,
+        theme: &Theme,
+        m: CellMetrics,
+        focused: bool,
+        (ox, oy): (f32, f32),
+        baseline: f32,
+    ) {
+        self.text.clear();
+        self.spans.clear();
+        self.rows.clear();
+        self.rects.0.clear();
+        self.cursor.0.clear();
+        self.cursor_cell = None;
+
+        let lines = term.screen_lines();
+        self.rows.resize(lines, (0, 0));
+        let RenderableContent {
+            display_iter,
+            selection,
+            cursor,
+            display_offset,
+            colors,
+            ..
+        } = term.renderable_content();
+        let offset = display_offset as i32;
+        let cursor_color = colors[NamedColor::Cursor].map_or(theme.cursor, |c| [c.r, c.g, c.b]);
+        let cursor_row = cursor.point.line.0 + offset;
+        let cursor_visible = (0..lines as i32).contains(&cursor_row);
+        let shape = if !cursor_visible {
+            CursorShape::Hidden
+        } else if !focused && cursor.shape != CursorShape::Hidden {
+            CursorShape::HollowBlock
+        } else {
+            cursor.shape
+        };
+
+        let t = line_px(m);
+        let mut current = -1;
+        for cell in display_iter {
+            let row = cell.point.line.0 + offset;
+            if !(0..lines as i32).contains(&row) || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let flags = cell.flags;
+            let x = ox + cell.point.column.0 as f32 * m.cell_w;
+            let y = oy + row as f32 * m.cell_h;
+            let cw = if flags.contains(Flags::WIDE_CHAR) {
+                2.0 * m.cell_w
+            } else {
+                m.cell_w
+            };
+
+            let mut fg = resolve(cell.fg, colors, theme);
+            let mut bg = resolve(cell.bg, colors, theme);
+            if flags.contains(Flags::DIM) {
+                fg = dim(fg);
+            }
+            if flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if selection.is_some_and(|s| s.contains(cell.point)) {
+                bg = theme.selection;
+            }
+            if cell.point == cursor.point && cursor_visible {
+                self.cursor_cell = Some((x, y));
+                let c = &mut self.cursor;
+                match shape {
+                    CursorShape::Block => (fg, bg) = (theme.bg, cursor_color),
+                    CursorShape::Beam => c.push(x, y, x + t, y + m.cell_h, cursor_color),
+                    CursorShape::Underline => {
+                        c.push(x, y + m.cell_h - t, x + cw, y + m.cell_h, cursor_color)
+                    }
+                    CursorShape::HollowBlock => c.outline(x, y, cw, m.cell_h, t, cursor_color),
+                    CursorShape::Hidden => {}
+                }
+            }
+            if bg != theme.bg {
+                self.rects.push(x, y, x + cw, y + m.cell_h, bg);
+            }
+            if flags.intersects(Flags::ALL_UNDERLINES) {
+                let uy = (baseline + t).min(m.cell_h - t);
+                self.rects.push(x, y + uy, x + cw, y + uy + t, fg);
+            }
+            if flags.contains(Flags::STRIKEOUT) {
+                let sy = baseline - m.font_px * 0.3;
+                self.rects.push(x, y + sy, x + cw, y + sy + t, fg);
+            }
+
+            if row != current {
+                current = row;
+                self.rows[row as usize] = (self.spans.len(), self.spans.len());
+            }
+            let start = self.text.len();
+            // The grid stores a literal tab in the first cell of a tab stop.
+            if flags.intersects(Flags::HIDDEN | Flags::LEADING_WIDE_CHAR_SPACER)
+                || cell.c.is_control()
+                || box_rects(&mut self.rects, cell.c, x, y, m, fg)
+            {
+                self.text.push(' ');
+            } else {
+                self.text.push(cell.c);
+                self.text.extend(cell.zerowidth().into_iter().flatten());
+            }
+
+            let end = self.text.len();
+            let space = &self.text[start..] == " ";
+            let (bold, italic) = (flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
+            let range = &mut self.rows[row as usize];
+            match self.spans.last_mut() {
+                Some(s) if range.1 > range.0 && (space || (s.fg, s.bold, s.italic) == (fg, bold, italic)) => {
+                    s.end = end
+                }
+                _ => self.spans.push(Span {
+                    start,
+                    end,
+                    fg,
+                    bold,
+                    italic,
+                }),
+            }
+            range.1 = self.spans.len();
+        }
+    }
+}
+
+/// Arm weights (left, right, up, down) for U+2500..=U+254B: 0 none, 1 light, 2 heavy.
+/// Dashed lines (U+2504..=U+250B) are left to the font.
+const BOX: &str = "\
+1100 2200 0011 0022 0000 0000 0000 0000 0000 0000 0000 0000 0101 0201 0102 0202 \
+1001 2001 1002 2002 0110 0210 0120 0220 1010 2010 1020 2020 0111 0211 0121 0112 \
+0122 0221 0212 0222 1011 2011 1021 1012 1022 2021 2012 2022 1101 2101 1201 2201 \
+1102 2102 1202 2202 1110 2110 1210 2210 1120 2120 1220 2220 1111 2111 1211 2211 \
+1121 1112 1122 2121 1221 2112 1212 2221 2212 2122 1222 2222";
+
+/// Same for the rounded corners U+256D..=U+2570 and half lines U+2574..=U+257B.
+const ARCS: &str = "0101 1001 1010 0110";
+const HALVES: &str = "1000 0010 0100 0001 2000 0020 0200 0002";
+
+fn arms(c: char) -> Option<[u8; 4]> {
+    let (table, i) = match c as u32 {
+        n @ 0x2500..=0x254B => (BOX, n - 0x2500),
+        n @ 0x256D..=0x2570 => (ARCS, n - 0x256D),
+        n @ 0x2574..=0x257B => (HALVES, n - 0x2574),
+        _ => return None,
+    };
+    let i = i as usize * 5;
+    let a: [u8; 4] = table.as_bytes()[i..i + 4].try_into().ok()?;
+    let a = a.map(|b| b - b'0');
+    (a != [0; 4]).then_some(a)
+}
+
+/// Draws box-drawing and block characters as rectangles. Returns false for other chars.
+fn box_rects(rects: &mut Rects, c: char, x: f32, y: f32, m: CellMetrics, color: Rgb) -> bool {
+    let (w, h) = (m.cell_w, m.cell_h);
+    let (hw, hh) = ((w / 2.0).round(), (h / 2.0).round());
+    match c {
+        '\u{2580}' => rects.push(x, y, x + w, y + hh, color),
+        '\u{2584}' => rects.push(x, y + hh, x + w, y + h, color),
+        '\u{2588}' => rects.push(x, y, x + w, y + h, color),
+        '\u{258C}' => rects.push(x, y, x + hw, y + h, color),
+        '\u{2590}' => rects.push(x + hw, y, x + w, y + h, color),
+        _ => {
+            let Some([l, r, u, d]) = arms(c) else {
+                return false;
+            };
+            let light = line_px(m);
+            let thick = |weight: u8| weight as f32 * light;
+            // The center square spans the thickest arm so corners and tees close.
+            let big = thick(l.max(r).max(u).max(d));
+            let (cx, cy) = (x + (w / 2.0).floor(), y + (h / 2.0).floor());
+            let (bx, by) = (cx - (big / 2.0).floor(), cy - (big / 2.0).floor());
+            let hline = |rects: &mut Rects, weight: u8, x0: f32, x1: f32| {
+                let t = thick(weight);
+                let y0 = cy - (t / 2.0).floor();
+                rects.push(x0, y0, x1, y0 + t, color);
+            };
+            let vline = |rects: &mut Rects, weight: u8, y0: f32, y1: f32| {
+                let t = thick(weight);
+                let x0 = cx - (t / 2.0).floor();
+                rects.push(x0, y0, x0 + t, y1, color);
+            };
+            hline(rects, l, x, bx + big);
+            hline(rects, r, bx, x + w);
+            vline(rects, u, y, by + big);
+            vline(rects, d, by, y + h);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PostScript name of the face drawing each character of `text`.
+    fn faces(fs: &mut FontSystem, text: &str, font: Font) -> Vec<(String, String)> {
+        let ui = resolve_family(fs, ".SF NS");
+        let buf = label_buffer(fs, ui.as_deref(), Some("Menlo"), text, font, 24.0);
+        let mut out = Vec::new();
+        for run in buf.layout_runs() {
+            for g in run.glyphs {
+                let face = fs.db().face(g.font_id).map(|f| f.post_script_name.clone());
+                out.push((text[g.start..g.end].to_string(), face.unwrap_or_default()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn symbols_draw_as_text_and_emoji_in_colour() {
+        let mut fs = FontSystem::new();
+        let emoji = |faces: &[(String, String)], ch: &str| {
+            faces.iter().find(|(t, _)| t == ch).unwrap().1.contains("Emoji")
+        };
+        for font in [Font::UiMedium, Font::Ui, Font::Mono, Font::MonoBold] {
+            let f = faces(&mut fs, "✳ Text ❤ ☀ 😀 ✳\u{FE0F}", font);
+            assert!(!emoji(&f, "✳"), "{font:?} {f:?}");
+            assert!(!emoji(&f, "❤"), "{font:?} {f:?}");
+            assert!(!emoji(&f, "☀"), "{font:?} {f:?}");
+            assert!(emoji(&f, "😀"), "{font:?} {f:?}");
+            assert!(f.last().unwrap().1.contains("Emoji"), "{font:?} {f:?}");
+        }
+    }
+}

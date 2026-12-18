@@ -1,0 +1,1070 @@
+//! Window chrome: title bar with tabs, status bar, pane dividers, command
+//! palette and glass popover. Pure layout: no GPU, no window, no terminal
+//! state. The public items below are the contract `main.rs` relies on; keep
+//! their signatures.
+
+use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, rgb};
+
+pub struct TabInfo {
+    pub title: String,
+    pub active: bool,
+}
+
+#[derive(Default)]
+pub struct StatusInfo {
+    /// Git branch of the focused pane's directory, if it is in a repository.
+    pub branch: Option<String>,
+    /// Number of changed files in that repository.
+    pub changed: usize,
+    /// Shell name, e.g. "zsh".
+    pub shell: String,
+    pub cols: usize,
+    pub lines: usize,
+    pub pane_count: usize,
+    /// Glass fill, 0.0..=1.0.
+    pub fill: f32,
+    /// Blur radius in points.
+    pub blur: f32,
+    pub frame_ms: f32,
+}
+
+pub struct PaletteItem {
+    /// Two-letter category badge, e.g. "GL", "TH", "PN".
+    pub badge: &'static str,
+    pub title: String,
+    pub subtitle: String,
+    /// Shortcut hint, e.g. "⌘D"; empty for none.
+    pub shortcut: &'static str,
+}
+
+pub struct PaletteView {
+    pub query: String,
+    /// Already filtered; at most `PALETTE_ROWS` are shown starting at `scroll`.
+    pub items: Vec<PaletteItem>,
+    pub selected: usize,
+    pub scroll: usize,
+}
+
+pub struct GlassView {
+    pub fill: f32,
+    pub blur: f32,
+}
+
+pub struct PaneChrome {
+    pub rect: Rect,
+    pub focused: bool,
+}
+
+pub struct UiState<'a> {
+    /// Surface size in physical pixels.
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub window_focused: bool,
+    pub tabs: &'a [TabInfo],
+    pub status: &'a StatusInfo,
+    /// Pane areas inside `content_rect`, as computed by `main.rs`.
+    pub panes: &'a [PaneChrome],
+    pub palette: Option<&'a PaletteView>,
+    pub glass: Option<&'a GlassView>,
+    /// Element under the mouse, for hover highlights.
+    pub hover: Hit,
+    /// First tab shown when there are more tabs than fit.
+    pub tab_scroll: usize,
+    /// Scroll the tab strip so the active tab is in view.
+    pub reveal_active: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Hit {
+    #[default]
+    None,
+    /// Empty title bar area: dragging it moves the window.
+    TitleBar,
+    Tab(usize),
+    TabClose(usize),
+    /// Arrows at the ends of a tab strip that does not fit.
+    TabsLeft,
+    TabsRight,
+    NewTab,
+    PaletteButton,
+    SplitButton,
+    GlassButton,
+    PaletteItem(usize),
+    /// Anywhere on the palette that is not an item (swallows the click).
+    Palette,
+    FillSlider,
+    BlurSlider,
+    /// Anywhere on the glass popover that is not a slider.
+    Glass,
+}
+
+pub struct Layout {
+    /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
+    pub under: Vec<Prim>,
+    /// Drawn above everything: palette and glass popover.
+    pub over: Vec<Prim>,
+    /// Hit regions, later entries on top.
+    pub hits: Vec<(Rect, Hit)>,
+    /// Slider tracks, for converting a mouse x to a value while dragging.
+    pub fill_track: Rect,
+    pub blur_track: Rect,
+    /// First tab shown; differs from `UiState::tab_scroll` after revealing
+    /// the active tab or when fewer tabs need scrolling.
+    pub tab_scroll: usize,
+}
+
+impl Layout {
+    pub fn hit(&self, x: f32, y: f32) -> Hit {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map_or(Hit::None, |(_, hit)| *hit)
+    }
+}
+
+/// Most rows shown in the palette list; short windows show fewer, see
+/// `palette_rows`.
+pub const PALETTE_ROWS: usize = 6;
+
+// Design sizes below are CSS px; they are multiplied by the scale at use.
+const TITLE_H: f32 = 46.0;
+const STATUS_H: f32 = 34.0;
+/// Left of the tabs stays free for the native traffic lights
+/// (14 padding + three 12px lights + two 8px gaps + 14 gap).
+const TABS_X: f32 = 80.0;
+const ROW_H: f32 = 52.0;
+const PALETTE_W: f32 = 660.0;
+const GLASS_W: f32 = 330.0;
+const GLASS_H: f32 = 196.0;
+const FILL_MIN: f32 = 0.2;
+const BLUR_MAX: f32 = 60.0;
+
+const BRIGHT: Rgba = rgb(0xECEFF8, 1.0);
+const TEXT: Rgba = rgb(0xDDE3F0, 1.0);
+const LABEL: Rgba = rgb(0xC6CDDD, 1.0);
+const ROW_TITLE: Rgba = rgb(0xCBD2E2, 1.0);
+const CHIP: Rgba = rgb(0xB6BECF, 1.0);
+const ICON: Rgba = rgb(0xAEB6C8, 1.0);
+const STATUS: Rgba = rgb(0xA6AEC2, 1.0);
+const DIM: Rgba = rgb(0x9AA3B8, 1.0);
+const MUTED: Rgba = rgb(0x8A93AB, 1.0);
+const MINT: Rgba = rgb(0x6FE3B6, 1.0);
+const NONE: Rgba = [0.0; 4];
+
+const fn white(a: f32) -> Rgba {
+    [1.0, 1.0, 1.0, a]
+}
+
+const fn mint(a: f32) -> Rgba {
+    rgb(0x6FE3B6, a)
+}
+
+/// Area left for terminal panes between the title bar and the status bar.
+pub fn content_rect(width: f32, height: f32, scale: f32) -> Rect {
+    let top = TITLE_H * scale;
+    Rect::new(0.0, top, width.max(0.0), (height - top - STATUS_H * scale).max(0.0))
+}
+
+/// Palette search row, list padding, footer and borders.
+fn palette_chrome(s: f32, hair: f32) -> f32 {
+    4.0 * hair + (58.0 + 16.0 + 34.0) * s
+}
+
+/// Rows the palette list can show in a window of this height (physical
+/// pixels), at least one.
+pub fn palette_rows(height: f32, scale: f32) -> usize {
+    let s = scale.max(0.1);
+    let c = content_rect(0.0, height, s);
+    let fit = (c.h - 72.0 * s - palette_chrome(s, s.round().max(1.0))) / (ROW_H * s);
+    (fit.floor().max(1.0) as usize).min(PALETTE_ROWS)
+}
+
+/// Height of one palette row in physical pixels.
+pub fn palette_row_height(scale: f32) -> f32 {
+    ROW_H * scale.max(0.1)
+}
+
+pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
+    let s = state.scale.max(0.1);
+    let mut ui = Ui {
+        s,
+        hair: s.round().max(1.0),
+        hover: state.hover,
+        m: measure,
+        under: Vec::with_capacity(48 + 4 * state.tabs.len() + 3 * state.panes.len()),
+        over: Vec::new(),
+        hits: Vec::with_capacity(8 + 2 * state.tabs.len()),
+    };
+    let tab_scroll = title_bar(&mut ui, state);
+    status_bar(&mut ui, state);
+    pane_chrome(&mut ui, state);
+    if let Some(p) = state.palette {
+        palette(&mut ui, state, p);
+    }
+    let (fill_track, blur_track) = match state.glass {
+        Some(g) => glass(&mut ui, state, g),
+        None => (Rect::default(), Rect::default()),
+    };
+    Layout { under: ui.under, over: ui.over, hits: ui.hits, fill_track, blur_track, tab_scroll }
+}
+
+struct Ui<'a> {
+    s: f32,
+    /// One CSS pixel, rounded to whole physical pixels.
+    hair: f32,
+    hover: Hit,
+    m: &'a mut dyn Measure,
+    under: Vec<Prim>,
+    over: Vec<Prim>,
+    hits: Vec<(Rect, Hit)>,
+}
+
+impl Ui<'_> {
+    fn width(&mut self, text: &str, font: Font, size: f32) -> f32 {
+        self.m.text_width(text, font, size)
+    }
+}
+
+type Style = (Font, f32, Rgba);
+
+fn quad(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba) {
+    out.push(Prim::Quad(Quad::fill(rect, radius, fill)));
+}
+
+fn framed(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Rgba, width: f32) {
+    out.push(Prim::Quad(Quad { rect, radius, fill, border, border_width: width }));
+}
+
+fn label(
+    out: &mut Vec<Prim>,
+    x: f32,
+    y: f32,
+    text: impl Into<String>,
+    style: Style,
+    max: Option<f32>,
+) {
+    let (font, size, color) = style;
+    let max_width = max.map(|m| m.max(0.0));
+    out.push(Prim::Label(Label { x, y, text: text.into(), font, size, color, max_width }));
+}
+
+/// Draws the title bar; returns the first tab shown.
+fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
+    let s = ui.s;
+    let bar = Rect::new(0.0, 0.0, st.width, TITLE_H * s);
+    quad(&mut ui.under, bar, 0.0, white(0.045));
+    quad(&mut ui.under, Rect::new(0.0, bar.h - ui.hair, st.width, ui.hair), 0.0, white(0.08));
+    ui.hits.push((bar, Hit::TitleBar));
+    let cy = bar.h / 2.0;
+
+    // Right cluster from the right edge: glass, split, then the ⌘K chip.
+    let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
+    let split = Rect { x: glass.x - 36.0 * s, ..glass };
+    let open = st.palette.is_some();
+    let text = if open { "⌘K open" } else { "⌘K" };
+    let size = 11.5 * s;
+    let tw = ui.width(text, Font::UiMedium, size);
+    let chip = Rect::new(split.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
+    let (fill, color) = match (open, ui.hover == Hit::PaletteButton) {
+        (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
+        (false, true) => (white(0.12), BRIGHT),
+        (false, false) => (white(0.08), CHIP),
+    };
+    quad(&mut ui.under, chip, 8.0 * s, fill);
+    label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
+    ui.hits.push((chip, Hit::PaletteButton));
+
+    let c = icon_button(ui, split, Hit::SplitButton, false);
+    split_icon(&mut ui.under, split, s, c);
+    let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
+    glass_icon(&mut ui.under, glass, s, c);
+
+    tabs(ui, st, cy, chip.x - 14.0 * s)
+}
+
+fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
+    ui.hits.push((r, hit));
+    let hov = ui.hover == hit;
+    if !active && !hov {
+        return ICON;
+    }
+    quad(&mut ui.under, r, 8.0 * ui.s, white(if hov { 0.12 } else { 0.08 }));
+    BRIGHT
+}
+
+/// The design's 16px "split right" icon: rounded frame with a vertical bar.
+fn split_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
+    let (x, y) = (r.x + 7.0 * s, r.y + 7.0 * s);
+    framed(out, Rect::new(x + 1.3 * s, y + 1.8 * s, 13.4 * s, 12.4 * s), 2.7 * s, NONE, c, 1.4 * s);
+    quad(out, Rect::new(x + 7.8 * s, y + 2.5 * s, 1.4 * s, 11.0 * s), 0.0, c);
+}
+
+/// The design's 16px glass icon: a ring with its right half filled.
+fn glass_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let outer = 6.3 * s;
+    framed(
+        out,
+        Rect::new(cx - outer, cy - outer, 2.0 * outer, 2.0 * outer),
+        outer,
+        NONE,
+        c,
+        1.4 * s,
+    );
+    // Quads cannot draw a half disc, so stack horizontal strips.
+    const STRIPS: usize = 8;
+    let rad = 5.6 * s;
+    let step = 2.0 * rad / STRIPS as f32;
+    for k in 0..STRIPS {
+        let y0 = -rad + k as f32 * step;
+        let mid = y0 + step / 2.0;
+        let w = (rad * rad - mid * mid).max(0.0).sqrt();
+        quad(out, Rect::new(cx, cy + y0, w, step), 0.0, c);
+    }
+}
+
+/// Tab pills, then the new-tab button, between `TABS_X` and `limit`.
+/// Returns the first tab shown.
+///
+/// A pill is the design's: 13px padding, the status dot on the active tab
+/// only, the title. Every pill also keeps room at its right end for the
+/// close button, so showing it on hover moves nothing. Titles shrink (with
+/// an ellipsis) until each is `MIN_TITLE` wide; past that the strip scrolls
+/// between two arrows.
+fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
+    const MIN_TITLE: f32 = 44.0;
+    let s = ui.s;
+    let (pad, gap, size, plus) = (13.0 * s, 6.0 * s, 12.0 * s, 28.0 * s);
+    let dot = 14.0 * s;
+    let (close, close_gap, close_pad) = (16.0 * s, 6.0 * s, 7.0 * s);
+    let arrow = 22.0 * s;
+    let start = TABS_X * s;
+    let n = st.tabs.len();
+
+    let natural: Vec<f32> =
+        st.tabs.iter().map(|t| ui.m.text_width(&t.title, Font::UiMedium, size)).collect();
+    let chrome = |i: usize| {
+        let dot = if st.tabs[i].active { dot } else { 0.0 };
+        pad + dot + close_gap + close + close_pad
+    };
+    let fixed: f32 = (0..n).map(|i| chrome(i) + gap).sum();
+    let room = limit - start - plus;
+    let mut cap = shrink_cap(&natural, room - fixed);
+    let overflow = n > 1 && cap < MIN_TITLE * s;
+    let (first, end, strip) = if overflow {
+        cap = MIN_TITLE * s;
+        let outer = |i: usize| chrome(i) + natural[i].min(cap) + gap;
+        let room = room - 2.0 * (arrow + gap);
+        let fits = |a: usize, b: usize| (a..b).map(outer).sum::<f32>() <= room;
+        let mut first = st.tab_scroll.min(n - 1);
+        if let Some(active) = st.tabs.iter().position(|t| t.active).filter(|_| st.reveal_active) {
+            if active < first {
+                first = active;
+            }
+            while first < active && !fits(first, active + 1) {
+                first += 1;
+            }
+        }
+        // No empty room after the last tab while some are scrolled away.
+        while first > 0 && fits(first - 1, n) {
+            first -= 1;
+        }
+        let mut end = first + 1;
+        while end < n && fits(first, end + 1) {
+            end += 1;
+        }
+        (first, end, start + arrow + gap)
+    } else {
+        (0, n, start)
+    };
+
+    // An arrow turns mint when the active tab is scrolled away on its side.
+    let active = st.tabs.iter().position(|t| t.active);
+    if overflow {
+        let left = Rect::new(start, cy - arrow / 2.0, arrow, arrow);
+        let marked = active.is_some_and(|a| a < first);
+        tab_arrow(ui, left, "‹", Hit::TabsLeft, first > 0, marked);
+    }
+    let mut x = strip;
+    for (i, (tab, &natural)) in st.tabs.iter().zip(&natural).enumerate().take(end).skip(first) {
+        let text_w = natural.min(cap);
+        let w = chrome(i) + text_w;
+        let pill = Rect::new(x, cy - 15.0 * s, w, 30.0 * s);
+        let hovered = matches!(ui.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
+        let mut tx = pill.x + pad;
+        if tab.active {
+            let fill = white(if hovered { 0.13 } else { 0.10 });
+            framed(&mut ui.under, pill, 9.0 * s, fill, white(0.12), ui.hair);
+            let a = if st.window_focused { 1.0 } else { 0.45 };
+            quad(&mut ui.under, Rect::new(tx, cy - 3.0 * s, 6.0 * s, 6.0 * s), 3.0 * s, mint(a));
+            tx += dot;
+        } else if hovered {
+            quad(&mut ui.under, pill, 9.0 * s, white(0.05));
+        }
+        let color = match (tab.active, st.window_focused, hovered) {
+            (true, true, _) => BRIGHT,
+            (true, false, _) => DIM,
+            (false, _, true) => TEXT,
+            (false, _, false) => DIM,
+        };
+        let title = ellipsize(ui, &tab.title, Font::UiMedium, size, text_w);
+        label(&mut ui.under, tx, cy, title, (Font::UiMedium, size, color), Some(text_w));
+        ui.hits.push((pill, Hit::Tab(i)));
+
+        let r = Rect::new(pill.x + pill.w - close_pad - close, cy - close / 2.0, close, close);
+        if hovered {
+            let on = ui.hover == Hit::TabClose(i);
+            if on {
+                quad(&mut ui.under, r, 5.0 * s, white(0.12));
+            }
+            close_icon(&mut ui.under, r, s, if on { BRIGHT } else { MUTED });
+        }
+        ui.hits.push((r, Hit::TabClose(i)));
+        x += w + gap;
+    }
+    if overflow {
+        let right = Rect::new(x, cy - arrow / 2.0, arrow, arrow);
+        let marked = active.is_some_and(|a| a >= end);
+        tab_arrow(ui, right, "›", Hit::TabsRight, end < n, marked);
+        x += arrow + gap;
+    }
+
+    if x + plus <= limit {
+        let r = Rect::new(x, cy - plus / 2.0, plus, plus);
+        let hov = ui.hover == Hit::NewTab;
+        if hov {
+            quad(&mut ui.under, r, 8.0 * s, white(0.08));
+        }
+        let c = if hov { BRIGHT } else { DIM };
+        let (mx, arm) = (r.x + plus / 2.0, 4.5 * s);
+        quad(&mut ui.under, Rect::new(mx - arm, cy - 0.75 * s, 2.0 * arm, 1.5 * s), 0.75 * s, c);
+        quad(&mut ui.under, Rect::new(mx - 0.75 * s, cy - arm, 1.5 * s, 2.0 * arm), 0.75 * s, c);
+        ui.hits.push((r, Hit::NewTab));
+    }
+    first
+}
+
+/// Scroll arrow of an overflowing tab strip; inert at the end it points to.
+fn tab_arrow(ui: &mut Ui, r: Rect, glyph: &str, hit: Hit, enabled: bool, marked: bool) {
+    let s = ui.s;
+    let hov = enabled && ui.hover == hit;
+    if hov {
+        quad(&mut ui.under, r, 7.0 * s, white(0.08));
+    }
+    let color = match (enabled, marked, hov) {
+        (false, _, _) => rgb(0x8A93AB, 0.35),
+        (true, true, _) => MINT,
+        (true, false, true) => BRIGHT,
+        (true, false, false) => DIM,
+    };
+    let size = 16.0 * s;
+    let w = ui.width(glyph, Font::UiMedium, size);
+    label(&mut ui.under, r.x + (r.w - w) / 2.0, r.y + r.h / 2.0 - 1.0 * s, glyph, (Font::UiMedium, size, color), None);
+    if enabled {
+        ui.hits.push((r, hit));
+    }
+}
+
+/// An 8px "×" made of two diagonal strokes, centred in `r`.
+fn close_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
+    // Quads are axis-aligned, so step small squares along both diagonals.
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (half, dot) = (3.5 * s, 1.4 * s);
+    const STEPS: usize = 9;
+    for k in 0..STEPS {
+        let t = -half + 2.0 * half * k as f32 / (STEPS - 1) as f32;
+        for (x, y) in [(cx + t, cy + t), (cx + t, cy - t)] {
+            let d = Rect::new(x - dot / 2.0, y - dot / 2.0, dot, dot);
+            quad(out, d, dot / 2.0, c);
+        }
+    }
+}
+
+/// `text`, cut and ended with "…" if it is wider than `max`.
+fn ellipsize(ui: &mut Ui, text: &str, font: Font, size: f32, max: f32) -> String {
+    if ui.width(text, font, size) <= max + 0.5 {
+        return text.to_string();
+    }
+    // Cut points: char boundaries not followed by a combining mark or joiner,
+    // so accents stay on their letters.
+    let joins = |c: char| {
+        matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F | 0x200D | 0xE0020..=0xE007F | 0x1F3FB..=0x1F3FF)
+    };
+    let cuts: Vec<usize> = text
+        .char_indices()
+        .filter(|&(i, c)| i > 0 && !joins(c))
+        .map(|(i, _)| i)
+        .collect();
+    let candidate = |k: usize| format!("{}…", text[..cuts[k]].trim_end());
+    // Largest prefix that fits, by bisection over the cut points.
+    let (mut lo, mut hi) = (0, cuts.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if ui.width(&candidate(mid), font, size) <= max + 0.5 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 { "…".to_string() } else { candidate(lo - 1) }
+}
+
+/// Largest width cap such that the capped widths sum to at most `budget`.
+fn shrink_cap(widths: &[f32], budget: f32) -> f32 {
+    if widths.iter().sum::<f32>() <= budget {
+        return f32::INFINITY;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut left = budget.max(0.0);
+    for (k, &w) in sorted.iter().enumerate() {
+        let share = left / (sorted.len() - k) as f32;
+        if w > share {
+            return share;
+        }
+        left -= w;
+    }
+    f32::INFINITY
+}
+
+fn status_bar(ui: &mut Ui, st: &UiState) {
+    let s = ui.s;
+    let bar = Rect::new(0.0, st.height - STATUS_H * s, st.width, STATUS_H * s);
+    quad(&mut ui.under, bar, 0.0, rgb(0x060912, 0.42));
+    quad(&mut ui.under, Rect::new(0.0, bar.y, st.width, ui.hair), 0.0, white(0.08));
+    let (cy, size, gap, edge) = (bar.y + bar.h / 2.0, 11.5 * s, 18.0 * s, 18.0 * s);
+    let info = st.status;
+
+    let right = [
+        (format!("fill {:.0}%", info.fill * 100.0), STATUS),
+        (format!("blur {:.0}px", info.blur), STATUS),
+        (format!("{:.2} ms", info.frame_ms), MINT),
+    ];
+    let mut rx = st.width - edge + gap;
+    for (text, color) in right.into_iter().rev() {
+        let w = ui.width(&text, Font::UiMedium, size);
+        if rx - gap - w < edge {
+            break;
+        }
+        rx -= gap + w;
+        label(&mut ui.under, rx, cy, text, (Font::UiMedium, size, color), None);
+    }
+
+    let branch = info.branch.as_ref().map(|b| {
+        let text = if info.changed > 0 { format!("{b} ✦ {}", info.changed) } else { b.clone() };
+        (text, MINT)
+    });
+    let shell = if info.shell.is_empty() {
+        format!("{}×{}", info.cols, info.lines)
+    } else {
+        format!("{} · {}×{}", info.shell, info.cols, info.lines)
+    };
+    let panes = (info.pane_count > 1).then(|| (format!("{} panes", info.pane_count), STATUS));
+    let mut x = edge;
+    for (text, color) in [branch, Some((shell, STATUS)), panes].into_iter().flatten() {
+        let room = rx - gap - x;
+        if room <= 0.0 {
+            break;
+        }
+        let w = ui.width(&text, Font::UiMedium, size);
+        label(&mut ui.under, x, cy, text, (Font::UiMedium, size, color), Some(room));
+        x += w + gap;
+    }
+}
+
+fn pane_chrome(ui: &mut Ui, st: &UiState) {
+    if st.panes.len() < 2 {
+        return;
+    }
+    let c = content_rect(st.width, st.height, ui.s);
+    let (right, bottom, line) = (c.x + c.w - 0.5, c.y + c.h - 0.5, white(0.10));
+    for p in st.panes {
+        let r = p.rect;
+        if !p.focused {
+            // "Dim inactive panes": 8% darker fill under the text.
+            quad(&mut ui.under, r, 0.0, rgb(0x04060C, 0.08));
+        }
+        if r.x + r.w < right {
+            quad(&mut ui.under, Rect::new(r.x + r.w - ui.hair, r.y, ui.hair, r.h), 0.0, line);
+        }
+        if r.y + r.h < bottom {
+            quad(&mut ui.under, Rect::new(r.x, r.y + r.h - ui.hair, r.w, ui.hair), 0.0, line);
+        }
+    }
+}
+
+fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
+    let (s, hair) = (ui.s, ui.hair);
+    let c = content_rect(st.width, st.height, s);
+    quad(&mut ui.over, c, 0.0, rgb(0x04060C, 0.46));
+
+    let scroll = p.scroll.min(p.items.len());
+    // Rows shrink to fit short windows.
+    let shown = (p.items.len() - scroll).min(palette_rows(st.height, s));
+    let fixed = palette_chrome(s, hair);
+    let rows = shown.max(1);
+    let w = (PALETTE_W * s).min(st.width - 32.0 * s).max(0.0);
+    let panel = Rect::new((st.width - w) / 2.0, c.y + 56.0 * s, w, fixed + rows as f32 * ROW_H * s);
+    framed(&mut ui.over, panel, 14.0 * s, rgb(0x121726, 0.86), white(0.16), hair);
+    ui.hits.push((panel, Hit::Palette));
+    let right = panel.x + panel.w - 18.0 * s;
+
+    // Search row: magnifier, query with caret, esc chip.
+    let cy = panel.y + hair + 29.0 * s;
+    let (mx, my) = (panel.x + 18.0 * s, cy - 8.5 * s);
+    framed(
+        &mut ui.over,
+        Rect::new(mx + 1.9 * s, my + 1.9 * s, 12.2 * s, 12.2 * s),
+        6.1 * s,
+        NONE,
+        MUTED,
+        1.5 * s,
+    );
+    for t in [12.4, 13.5, 14.6, 15.4] {
+        let d = Rect::new(mx + (t - 0.8) * s, my + (t - 0.8) * s, 1.6 * s, 1.6 * s);
+        quad(&mut ui.over, d, 0.8 * s, MUTED);
+    }
+    let esc_size = 11.0 * s;
+    let esc_w = ui.width("esc", Font::UiMedium, esc_size) + 16.0 * s;
+    let esc = Rect::new(right - esc_w, cy - 10.5 * s, esc_w, 21.0 * s);
+    quad(&mut ui.over, esc, 6.0 * s, white(0.08));
+    label(&mut ui.over, esc.x + 8.0 * s, cy, "esc", (Font::UiMedium, esc_size, MUTED), None);
+    let qx = mx + 29.0 * s;
+    let qmax = (esc.x - 12.0 * s - qx).max(0.0);
+    let qsize = 15.0 * s;
+    let mut caret = qx;
+    if p.query.is_empty() {
+        let hint = "Run a command…";
+        label(&mut ui.over, qx, cy, hint, (Font::Ui, qsize, MUTED), Some(qmax));
+    } else {
+        caret += ui.width(&p.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
+        label(&mut ui.over, qx, cy, p.query.as_str(), (Font::Ui, qsize, BRIGHT), Some(qmax));
+    }
+    quad(&mut ui.over, Rect::new(caret, cy - 9.0 * s, 1.5 * s, 18.0 * s), 0.0, MINT);
+    let sep = panel.y + hair + 58.0 * s;
+    quad(&mut ui.over, Rect::new(panel.x, sep, panel.w, hair), 0.0, white(0.09));
+
+    // Rows.
+    let mut y = sep + hair + 8.0 * s;
+    let row_w = (panel.w - 16.0 * s).max(0.0);
+    if shown == 0 {
+        let style = (Font::Ui, 13.0 * s, MUTED);
+        label(
+            &mut ui.over,
+            panel.x + 21.0 * s,
+            y + ROW_H * s / 2.0,
+            "No matching commands",
+            style,
+            None,
+        );
+    }
+    for (i, item) in p.items.iter().enumerate().skip(scroll).take(rows) {
+        let row = Rect::new(panel.x + 8.0 * s, y, row_w, ROW_H * s);
+        y += ROW_H * s;
+        let sel = i == p.selected;
+        if sel {
+            framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), hair);
+        } else if ui.hover == Hit::PaletteItem(i) {
+            quad(&mut ui.over, row, 10.0 * s, white(0.05));
+        }
+        ui.hits.push((row, Hit::PaletteItem(i)));
+        let rcy = row.y + row.h / 2.0;
+        let badge = Rect::new(row.x + 13.0 * s, rcy - 15.0 * s, 30.0 * s, 30.0 * s);
+        let (bfill, bcolor) = if sel { (mint(0.22), MINT) } else { (white(0.08), STATUS) };
+        quad(&mut ui.over, badge, 8.0 * s, bfill);
+        let bsize = 10.5 * s;
+        let bw = ui.width(item.badge, Font::MonoBold, bsize);
+        let bx = badge.x + (badge.w - bw) / 2.0;
+        label(&mut ui.over, bx, rcy, item.badge, (Font::MonoBold, bsize, bcolor), None);
+
+        let tx = badge.x + badge.w + 13.0 * s;
+        let mut text_end = row.x + row.w - 13.0 * s;
+        if !item.shortcut.is_empty() {
+            let ksize = 11.5 * s;
+            let kw = ui.width(item.shortcut, Font::Mono, ksize);
+            text_end -= kw;
+            label(&mut ui.over, text_end, rcy, item.shortcut, (Font::Mono, ksize, STATUS), None);
+            text_end -= 13.0 * s;
+        }
+        let max = Some(text_end - tx);
+        let tcolor = if sel { BRIGHT } else { ROW_TITLE };
+        label(
+            &mut ui.over,
+            tx,
+            row.y + 18.0 * s,
+            item.title.as_str(),
+            (Font::UiMedium, 13.5 * s, tcolor),
+            max,
+        );
+        let sub = (Font::Ui, 11.5 * s, MUTED);
+        label(&mut ui.over, tx, row.y + 35.0 * s, item.subtitle.as_str(), sub, max);
+    }
+
+    // Footer: key hints on the left, match count on the right.
+    let foot = sep + hair + (16.0 + rows as f32 * ROW_H) * s;
+    quad(&mut ui.over, Rect::new(panel.x, foot, panel.w, hair), 0.0, white(0.09));
+    let (fcy, fsize) = (foot + hair + 17.0 * s, 11.5 * s);
+    let n = p.items.len();
+    let count = if n == 1 { "1 match".to_string() } else { format!("{n} matches") };
+    let cw = ui.width(&count, Font::Ui, fsize);
+    let count_x = right - cw;
+    label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), None);
+    let mut x = panel.x + 18.0 * s;
+    for hint in ["↑↓ move", "↩ run"] {
+        let room = count_x - 16.0 * s - x;
+        if room <= 0.0 {
+            break;
+        }
+        let w = ui.width(hint, Font::Ui, fsize);
+        label(&mut ui.over, x, fcy, hint, (Font::Ui, fsize, MUTED), Some(room));
+        x += w + 16.0 * s;
+    }
+}
+
+/// Glass popover under the glass button; returns the fill and blur tracks.
+fn glass(ui: &mut Ui, st: &UiState, g: &GlassView) -> (Rect, Rect) {
+    let s = ui.s;
+    let w = (GLASS_W * s).min(st.width - 16.0 * s).max(0.0);
+    let x = (st.width - 14.0 * s - w).max(0.0);
+    let panel = Rect::new(x, TITLE_H * s + 6.0 * s, w, GLASS_H * s);
+    framed(&mut ui.over, panel, 14.0 * s, rgb(0x121726, 0.88), white(0.16), ui.hair);
+    ui.hits.push((panel, Hit::Glass));
+
+    let (ix, iw) = (x + 18.0 * s, (w - 36.0 * s).max(0.0));
+    let mut y = panel.y + ui.hair + 16.0 * s;
+    let hsize = 12.0 * s;
+    let hw = ui.width("GLASS", Font::UiMedium, hsize);
+    label(&mut ui.over, ix, y + 7.5 * s, "GLASS", (Font::UiMedium, hsize, BRIGHT), None);
+    let sub = (Font::Ui, 11.5 * s, MUTED);
+    label(&mut ui.over, ix + hw + 8.0 * s, y + 7.5 * s, "⌘⇧O · live", sub, Some(iw - hw - 8.0 * s));
+    y += 29.0 * s;
+
+    let fill_t = (g.fill - FILL_MIN) / (1.0 - FILL_MIN);
+    let fill_value = format!("{:.0}%", g.fill * 100.0);
+    let fill = slider(ui, ix, iw, y, ("Fill", fill_value), fill_t, Hit::FillSlider);
+    y += 47.0 * s;
+    let blur_value = format!("{:.0}px", g.blur);
+    let blur = slider(ui, ix, iw, y, ("Blur", blur_value), g.blur / BLUR_MAX, Hit::BlurSlider);
+    y += 49.0 * s + 8.6 * s;
+    let lh = 17.25 * s;
+    let lines = ["Changes apply to every window right away.", "Presets live in the palette: ⌘K, then “theme”."];
+    for (k, line) in lines.into_iter().enumerate() {
+        label(&mut ui.over, ix, y + k as f32 * lh, line, sub, Some(iw));
+    }
+    (fill, blur)
+}
+
+/// Label row plus a 20px slider; returns the track rect.
+fn slider(ui: &mut Ui, ix: f32, iw: f32, y: f32, text: (&str, String), t: f32, hit: Hit) -> Rect {
+    let s = ui.s;
+    let (name, value) = text;
+    let cy = y + 7.5 * s;
+    label(&mut ui.over, ix, cy, name, (Font::UiMedium, 12.0 * s, LABEL), None);
+    let vsize = 12.0 * s;
+    let vw = ui.width(&value, Font::Mono, vsize);
+    label(&mut ui.over, ix + iw - vw, cy, value, (Font::Mono, vsize, MINT), None);
+
+    let track = Rect::new(ix, y + 17.0 * s, iw, 20.0 * s);
+    let tcy = track.y + track.h / 2.0;
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    let knob_x = ix + t * iw;
+    quad(&mut ui.over, Rect::new(ix, tcy - 2.0 * s, iw, 4.0 * s), 2.0 * s, white(0.14));
+    quad(&mut ui.over, Rect::new(ix, tcy - 2.0 * s, knob_x - ix, 4.0 * s), 2.0 * s, MINT);
+    let r = if ui.hover == hit { 8.0 * s } else { 7.0 * s };
+    quad(&mut ui.over, Rect::new(knob_x - r, tcy - r, 2.0 * r, 2.0 * r), r, MINT);
+    ui.hits.push((track, hit));
+    track
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake;
+    impl Measure for Fake {
+        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+            text.chars().count() as f32 * size * 0.6
+        }
+    }
+
+    fn tabs(n: usize) -> Vec<TabInfo> {
+        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0 }).collect()
+    }
+
+    fn items(n: usize) -> Vec<PaletteItem> {
+        (0..n)
+            .map(|i| PaletteItem {
+                badge: "GL",
+                title: format!("Glass: item {i}"),
+                subtitle: "subtitle".into(),
+                shortcut: if i % 2 == 0 { "⌘D" } else { "" },
+            })
+            .collect()
+    }
+
+    fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiState<'a> {
+        UiState {
+            width: w,
+            height: h,
+            scale: 2.0,
+            window_focused: true,
+            tabs,
+            status,
+            panes: &[],
+            palette: None,
+            glass: None,
+            hover: Hit::None,
+            tab_scroll: 0,
+            reveal_active: true,
+        }
+    }
+
+    fn rect_of(l: &Layout, hit: Hit) -> Rect {
+        l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{hit:?}"))
+    }
+
+    fn center(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn content_sits_between_bars() {
+        let r = content_rect(1600.0, 1000.0, 2.0);
+        assert_eq!(r.y, 92.0);
+        assert_eq!(r.y + r.h, 1000.0 - 68.0);
+        assert_eq!(r.w, 1600.0);
+        assert_eq!(content_rect(10.0, 10.0, 2.0).h, 0.0);
+    }
+
+    #[test]
+    fn hits_tabs_and_buttons() {
+        let (t, status) = (tabs(3), StatusInfo::default());
+        let mut st = state(2000.0, 1200.0, &t, &status);
+        let l = build(&st, &mut Fake);
+        for i in 0..3 {
+            let r = rect_of(&l, Hit::Tab(i));
+            assert!(r.x >= TABS_X * 2.0);
+            let (x, y) = center(r);
+            assert_eq!(l.hit(x, y), Hit::Tab(i));
+        }
+        for h in [Hit::NewTab, Hit::PaletteButton, Hit::SplitButton, Hit::GlassButton] {
+            let (x, y) = center(rect_of(&l, h));
+            assert_eq!(l.hit(x, y), h);
+        }
+        assert_eq!(l.hit(1000.0, 4.0), Hit::TitleBar);
+        assert_eq!(l.hit(1000.0, 600.0), Hit::None);
+
+        st.hover = Hit::Tab(1);
+        let l = build(&st, &mut Fake);
+        let (x, y) = center(rect_of(&l, Hit::TabClose(1)));
+        assert_eq!(l.hit(x, y), Hit::TabClose(1));
+    }
+
+    fn labels(prims: &[Prim]) -> Vec<&Label> {
+        prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Label(l) => Some(l),
+                Prim::Quad(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hover_moves_nothing_and_close_does_not_touch_title() {
+        let mut t = tabs(3);
+        t[1].title = "✳ Build log".into();
+        let status = StatusInfo::default();
+        let mut st = state(2000.0, 1200.0, &t, &status);
+        let plain = build(&st, &mut Fake);
+        for hover in [Hit::Tab(0), Hit::Tab(1), Hit::TabClose(1)] {
+            st.hover = hover;
+            let l = build(&st, &mut Fake);
+            for i in 0..3 {
+                assert_eq!(rect_of(&l, Hit::Tab(i)), rect_of(&plain, Hit::Tab(i)));
+            }
+            let i = match hover {
+                Hit::Tab(i) | Hit::TabClose(i) => i,
+                _ => unreachable!(),
+            };
+            let pill = rect_of(&l, Hit::Tab(i));
+            let close = rect_of(&l, Hit::TabClose(i));
+            assert!(close.x + close.w < pill.x + pill.w && close.x > pill.x);
+            // The title ends at least 4px (scale 2) before the close button.
+            let title = labels(&l.under)
+                .into_iter()
+                .find(|lb| lb.text == st.tabs[i].title)
+                .unwrap();
+            let end = title.x + Fake.text_width(&title.text, title.font, title.size);
+            assert!(end + 8.0 <= close.x, "{end} vs {}", close.x);
+            assert!(title.x >= pill.x + 26.0);
+        }
+    }
+
+    #[test]
+    fn long_titles_get_an_ellipsis() {
+        let mut t = tabs(4);
+        t[2].title = "a very long title that cannot possibly fit in a narrow window".into();
+        let status = StatusInfo::default();
+        let l = build(&state(1400.0, 800.0, &t, &status), &mut Fake);
+        let cut = labels(&l.under).into_iter().find(|lb| lb.text.starts_with("a very")).unwrap();
+        assert!(cut.text.ends_with('…'));
+        assert!(Fake.text_width(&cut.text, cut.font, cut.size) <= cut.max_width.unwrap() + 0.5);
+        // Combining marks stay with their letter.
+        let mut ui = Ui {
+            s: 1.0,
+            hair: 1.0,
+            hover: Hit::None,
+            m: &mut Fake,
+            under: Vec::new(),
+            over: Vec::new(),
+            hits: Vec::new(),
+        };
+        let text = "e\u{301}e\u{301}e\u{301}e\u{301}";
+        let out = ellipsize(&mut ui, text, Font::Ui, 10.0, 6.0 * 3.0);
+        assert_eq!(out, "e\u{301}…");
+        assert_eq!(ellipsize(&mut ui, "abc", Font::Ui, 10.0, 18.0), "abc");
+        assert_eq!(ellipsize(&mut ui, "abcdef", Font::Ui, 10.0, 1.0), "…");
+    }
+
+    #[test]
+    fn every_tab_is_reachable() {
+        let status = StatusInfo::default();
+        let t: Vec<TabInfo> = (0..12)
+            .map(|i| TabInfo { title: format!("server {i} · pnpm dev"), active: i == 9 })
+            .collect();
+        let mut st = state(1300.0, 800.0, &t, &status);
+        st.tab_scroll = 0;
+        st.reveal_active = true;
+        let l = build(&st, &mut Fake);
+        let shown: Vec<usize> = l
+            .hits
+            .iter()
+            .filter_map(|(_, h)| if let Hit::Tab(i) = h { Some(*i) } else { None })
+            .collect();
+        assert!(shown.len() < 12 && shown.contains(&9), "{shown:?}");
+        assert_eq!(l.tab_scroll, shown[0]);
+        // Arrows lead to the rest; everything stays left of the ⌘K chip.
+        let left = rect_of(&l, Hit::TabsLeft);
+        let palette_btn = rect_of(&l, Hit::PaletteButton);
+        for (r, h) in &l.hits {
+            if matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsRight) {
+                assert!(r.x > left.x + left.w && r.x + r.w <= palette_btn.x, "{h:?}");
+            }
+        }
+        // Scrolled to the start without revealing: tab 0 shows, right arrow too.
+        st.reveal_active = false;
+        st.tab_scroll = 0;
+        let l = build(&st, &mut Fake);
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::Tab(0)));
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::TabsRight));
+        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::TabsLeft));
+        // Scrolled too far: clamped so the last tab ends the strip.
+        st.tab_scroll = 11;
+        let l = build(&st, &mut Fake);
+        assert!(l.tab_scroll < 11 && l.hits.iter().any(|(_, h)| *h == Hit::Tab(11)));
+        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::TabsRight));
+        // A few tabs fit without arrows.
+        let t = tabs(3);
+        let l = build(&state(1300.0, 800.0, &t, &status), &mut Fake);
+        assert!(!l.hits.iter().any(|(_, h)| matches!(h, Hit::TabsLeft | Hit::TabsRight)));
+    }
+
+    #[test]
+    fn palette_rows_fit_short_windows() {
+        assert_eq!(palette_rows(1400.0, 2.0), PALETTE_ROWS);
+        let short = palette_rows(700.0, 2.0);
+        assert!((1..PALETTE_ROWS).contains(&short));
+        assert_eq!(palette_rows(10.0, 2.0), 1);
+        // The panel shows exactly that many rows.
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let p = PaletteView { query: String::new(), items: items(10), selected: 0, scroll: 0 };
+        let mut st = state(1600.0, 700.0, &t, &status);
+        st.palette = Some(&p);
+        let l = build(&st, &mut Fake);
+        let n = l.hits.iter().filter(|(_, h)| matches!(h, Hit::PaletteItem(_))).count();
+        assert_eq!(n, short);
+        let panel = rect_of(&l, Hit::Palette);
+        assert!(panel.y + panel.h <= content_rect(1600.0, 700.0, 2.0).y + content_rect(1600.0, 700.0, 2.0).h);
+    }
+
+    #[test]
+    fn hits_palette_items() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let p = PaletteView { query: "gl".into(), items: items(10), selected: 3, scroll: 2 };
+        let mut st = state(2000.0, 1400.0, &t, &status);
+        st.palette = Some(&p);
+        let l = build(&st, &mut Fake);
+        for i in 2..2 + PALETTE_ROWS {
+            let (x, y) = center(rect_of(&l, Hit::PaletteItem(i)));
+            assert_eq!(l.hit(x, y), Hit::PaletteItem(i));
+        }
+        assert!(
+            !l.hits.iter().any(|(_, h)| *h == Hit::PaletteItem(1) || *h == Hit::PaletteItem(8))
+        );
+        let panel = rect_of(&l, Hit::Palette);
+        assert_eq!(l.hit(panel.x + 4.0, panel.y + 4.0), Hit::Palette);
+    }
+
+    #[test]
+    fn slider_tracks_inside_popover() {
+        let (t, status) = (tabs(2), StatusInfo::default());
+        let g = GlassView { fill: 0.55, blur: 36.0 };
+        let mut st = state(1600.0, 1000.0, &t, &status);
+        st.glass = Some(&g);
+        let l = build(&st, &mut Fake);
+        let pop = rect_of(&l, Hit::Glass);
+        for (track, hit) in [(l.fill_track, Hit::FillSlider), (l.blur_track, Hit::BlurSlider)] {
+            assert!(track.w > 0.0 && track.h > 0.0);
+            assert!(track.x >= pop.x && track.x + track.w <= pop.x + pop.w);
+            assert!(track.y >= pop.y && track.y + track.h <= pop.y + pop.h);
+            let (x, y) = center(track);
+            assert_eq!(l.hit(x, y), hit);
+        }
+        assert!(pop.x + pop.w <= 1600.0 && pop.y >= TITLE_H * 2.0);
+    }
+
+    #[test]
+    fn edge_cases_do_not_panic() {
+        let status = StatusInfo {
+            branch: Some("main".into()),
+            changed: 3,
+            shell: "zsh".into(),
+            pane_count: 3,
+            ..Default::default()
+        };
+        let g = GlassView { fill: 0.1, blur: f32::NAN };
+        let empty = PaletteView { query: String::new(), items: Vec::new(), selected: 0, scroll: 5 };
+        let full = PaletteView { query: "x".repeat(200), items: items(3), selected: 9, scroll: 0 };
+        let panes = [
+            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true },
+            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false },
+        ];
+        for n in [0, 1, 30] {
+            let t = tabs(n);
+            for (w, h) in [(200.0, 100.0), (1600.0, 1000.0), (0.0, 0.0)] {
+                for p in [&empty, &full] {
+                    let mut st = state(w, h, &t, &status);
+                    st.panes = &panes;
+                    st.palette = Some(p);
+                    st.glass = Some(&g);
+                    st.hover = Hit::Tab(n.saturating_sub(1));
+                    let l = build(&st, &mut Fake);
+                    assert!(!l.under.is_empty() && !l.over.is_empty());
+                }
+            }
+        }
+        // 30 tabs on a wide window: the visible ones stay inside the title bar.
+        let t = tabs(30);
+        let l = build(&state(1600.0, 1000.0, &t, &status), &mut Fake);
+        let palette_btn = rect_of(&l, Hit::PaletteButton);
+        for (r, h) in &l.hits {
+            if matches!(h, Hit::Tab(_) | Hit::NewTab) {
+                assert!(r.x + r.w <= palette_btn.x);
+            }
+        }
+    }
+}

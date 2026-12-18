@@ -1,0 +1,2154 @@
+mod config;
+mod emoji;
+mod git;
+mod input;
+mod palette;
+mod panes;
+mod render;
+mod scene;
+mod startup;
+mod ui;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop as PtyLoop, EventLoopSender, Msg};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::test::TermSize;
+use alacritty_terminal::term::{self, Term, TermMode};
+use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::Rgb;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+use winit::window::{CursorIcon, Window, WindowId};
+
+use git::{GitInfo, GitRequest};
+use config::{BLUR_RANGE, Config, FILL_RANGE, Glass, Theme};
+use palette::{Action, COMMANDS};
+use panes::{Dir, Divider, Split, Tree};
+use render::{CellMetrics, Gpu, Surface};
+use scene::{PaneView, Rect, Scene};
+use ui::{Hit, Layout};
+
+const TITLE: &str = "Nyx";
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+/// Space between split panes. None: ui.rs draws the divider line inside the
+/// edge of the pane before it.
+const PANE_GAP: f32 = 0.0;
+
+enum UserEvent {
+    Term(u64, TermEvent),
+    Git(u64, GitInfo),
+}
+
+#[derive(Clone)]
+struct Listener {
+    proxy: EventLoopProxy<UserEvent>,
+    pane: u64,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: TermEvent) {
+        let _ = self.proxy.send_event(UserEvent::Term(self.pane, event));
+    }
+}
+
+struct Pane {
+    id: u64,
+    window: WindowId,
+    term: Arc<FairMutex<Term<Listener>>>,
+    sender: EventLoopSender,
+    pid: u32,
+    /// Set by the shell; `None` until it sets one.
+    title: Option<String>,
+    /// Grid size (columns, lines), kept in sync with the terminal.
+    grid: (usize, usize),
+    /// Area of the cell grid in physical pixels: the pane rect minus padding.
+    rect: Rect,
+    preedit: String,
+    /// Time, cell and count of the last left click, for double/triple clicks.
+    last_click: Option<(Instant, Point, u8)>,
+    selecting: bool,
+    /// Button held while the terminal is in a mouse mode.
+    mouse_button: Option<u8>,
+    last_report_cell: Option<(usize, usize)>,
+    scroll_px: f64,
+    git: GitInfo,
+    git_pending: bool,
+}
+
+impl Drop for Pane {
+    fn drop(&mut self) {
+        let _ = self.sender.send(Msg::Shutdown);
+    }
+}
+
+impl Pane {
+    fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        let _ = self.sender.send(Msg::Input(bytes.into()));
+    }
+
+    fn mode(&self) -> TermMode {
+        *self.term.lock().mode()
+    }
+
+    /// Resize the terminal and the PTY, only if the grid really changes.
+    fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
+        if grid == self.grid {
+            return;
+        }
+        self.grid = grid;
+        self.term.lock().resize(TermSize::new(grid.0, grid.1));
+        let _ = self.sender.send(Msg::Resize(window_size(grid, metrics)));
+    }
+
+    /// Resize even when the grid looks unchanged: the PTY may still have a
+    /// provisional size from before the window existed.
+    fn force_resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
+        self.grid = (0, 0);
+        self.resize(grid, metrics);
+    }
+
+    /// Cell under window position (x, y): (column, row, side), clamped to the grid.
+    fn mouse_cell(&self, m: CellMetrics, x: f32, y: f32) -> (usize, usize, Side) {
+        let cx = ((x - self.rect.x) / m.cell_w).max(0.0);
+        let cy = ((y - self.rect.y) / m.cell_h).max(0.0);
+        let (cols, lines) = self.grid;
+        let col = cx as usize;
+        let side = if col >= cols || cx.fract() >= 0.5 {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        (col.min(cols - 1), (cy as usize).min(lines - 1), side)
+    }
+
+    fn grid_point(&self, col: usize, row: usize) -> Point {
+        let offset = self.term.lock().grid().display_offset();
+        Point::new(Line(row as i32 - offset as i32), Column(col))
+    }
+
+    fn report(&self, button: u8, pressed: bool, cell: (usize, usize), mods: ModifiersState) {
+        let mode = self.mode();
+        if let Some(bytes) = input::mouse_report(button, pressed, cell.0, cell.1, mods, mode) {
+            self.write(bytes);
+        }
+    }
+
+    fn focus_report(&self, focused: bool) {
+        if self.mode().contains(TermMode::FOCUS_IN_OUT) {
+            self.write(if focused {
+                &b"\x1b[I"[..]
+            } else {
+                &b"\x1b[O"[..]
+            });
+        }
+    }
+}
+
+struct Tab {
+    tree: Tree,
+    focus: u64,
+}
+
+struct PaletteState {
+    query: String,
+    /// IME composition, shown after the query.
+    preedit: String,
+    /// The text `items` was filtered with.
+    filtered_for: String,
+    /// Indexes into `COMMANDS`, best match first.
+    items: Vec<usize>,
+    selected: usize,
+    scroll: usize,
+    /// Trackpad scrolling not yet worth a whole row, in pixels.
+    scroll_px: f64,
+}
+
+impl PaletteState {
+    fn new() -> Self {
+        Self {
+            query: String::new(),
+            preedit: String::new(),
+            filtered_for: String::new(),
+            items: palette::filter(""),
+            selected: 0,
+            scroll: 0,
+            scroll_px: 0.0,
+        }
+    }
+
+    fn refilter(&mut self) {
+        // Text still being composed by an input method filters too, so the
+        // list follows typing with Telex and similar methods.
+        let query = format!("{}{}", self.query, self.preedit);
+        if query == self.filtered_for {
+            return;
+        }
+        self.items = palette::filter(&query);
+        self.filtered_for = query;
+        self.selected = 0;
+        self.scroll = 0;
+    }
+
+    fn push(&mut self, text: &str) {
+        self.query.extend(text.chars().filter(|c| !c.is_control()));
+        self.refilter();
+    }
+
+    /// Move the selection; `rows` is how many rows the list shows.
+    fn step(&mut self, delta: isize, rows: usize) {
+        let n = self.items.len() as isize;
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
+        self.reveal(rows);
+    }
+
+    /// Scroll so the selection is in view, without empty rows at the end.
+    fn reveal(&mut self, rows: usize) {
+        let max = self.items.len().saturating_sub(rows);
+        self.scroll = palette::scroll_to(self.selected, self.scroll, rows).min(max);
+    }
+
+    /// Scroll the list by whole rows (positive: towards the end); the
+    /// selection stays where it is.
+    fn scroll_by(&mut self, rows_delta: i32, rows: usize) {
+        let max = self.items.len().saturating_sub(rows) as i64;
+        self.scroll = (self.scroll as i64 + rows_delta as i64).clamp(0, max) as usize;
+    }
+
+    fn action(&self, index: usize) -> Option<Action> {
+        self.items.get(index).map(|&i| COMMANDS[i].action)
+    }
+}
+
+enum Drag {
+    Fill,
+    Blur,
+    Divider(Divider),
+}
+
+/// Everything the chrome layout depends on. The layout is rebuilt only when
+/// this changes.
+#[derive(PartialEq)]
+struct ChromeKey {
+    width: f32,
+    height: f32,
+    scale: f32,
+    focused: bool,
+    tabs: Vec<(String, bool)>,
+    status: StatusKey,
+    panes: Vec<(Rect, bool)>,
+    /// Displayed query, items, selected, scroll.
+    palette: Option<(String, Vec<usize>, usize, usize)>,
+    glass: Option<(f32, f32)>,
+    hover: Hit,
+    tab_scroll: usize,
+    reveal_active: bool,
+}
+
+#[derive(PartialEq)]
+struct StatusKey {
+    branch: Option<String>,
+    changed: usize,
+    shell: String,
+    cols: usize,
+    lines: usize,
+    pane_count: usize,
+    fill: f32,
+    blur: f32,
+    frame_ms: f32,
+}
+
+struct Win {
+    // Declared before `window` so the GPU surface is dropped first.
+    surface: Surface,
+    window: Arc<Window>,
+    size: PhysicalSize<u32>,
+    metrics: CellMetrics,
+    tabs: Vec<Tab>,
+    active: usize,
+    /// First tab shown when the tabs do not all fit.
+    tab_scroll: usize,
+    /// Bring the active tab into view at the next layout.
+    reveal_active: bool,
+    /// Trackpad scrolling over the tabs not yet worth a whole tab, in pixels.
+    tab_scroll_px: f64,
+    /// Outer rects of the active tab's panes.
+    rects: Vec<(u64, Rect)>,
+    chrome: Option<(ChromeKey, Layout)>,
+    title: String,
+    mods: ModifiersState,
+    cursor: PhysicalPosition<f64>,
+    /// The mouse is over the window, so `cursor` is current.
+    cursor_in: bool,
+    focused: bool,
+    hover: Hit,
+    icon: CursorIcon,
+    palette: Option<PaletteState>,
+    glass_open: bool,
+    drag: Option<Drag>,
+    /// Pane that got the last button press: it keeps receiving motion and
+    /// the release even when the mouse leaves it.
+    captured: Option<u64>,
+    last_title_click: Option<Instant>,
+    /// An IME commit happened and no key event has been seen since.
+    ime_swallowed_key: bool,
+    /// Frame CPU time, smoothed; `frame_shown` is what the status bar shows,
+    /// updated at most twice a second so it can be read (and so the chrome
+    /// is not rebuilt for it every frame).
+    frame_ms: f32,
+    frame_shown: f32,
+    frame_shown_at: Instant,
+}
+
+impl Win {
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn content(&self) -> Rect {
+        ui::content_rect(
+            self.size.width as f32,
+            self.size.height as f32,
+            self.scale(),
+        )
+    }
+
+    fn pos(&self) -> (f32, f32) {
+        (self.cursor.x as f32, self.cursor.y as f32)
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Hit {
+        self.chrome
+            .as_ref()
+            .map_or(Hit::None, |(_, layout)| layout.hit(x, y))
+    }
+
+    fn pane_at(&self, x: f32, y: f32) -> Option<u64> {
+        self.rects
+            .iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(id, _)| *id)
+    }
+
+    fn divider_at(&self, x: f32, y: f32) -> Option<Divider> {
+        let tab = self.tabs.get(self.active)?;
+        let grab = 3.0 * self.scale();
+        tab.tree
+            .dividers(self.content(), PANE_GAP)
+            .into_iter()
+            .find(|d| {
+                let r = d.rect;
+                Rect::new(r.x - grab, r.y - grab, r.w + 2.0 * grab, r.h + 2.0 * grab).contains(x, y)
+            })
+    }
+}
+
+struct App {
+    config: Config,
+    theme: Theme,
+    glass: Glass,
+    /// Glass settings as last read from or written to the config file.
+    saved_glass: Glass,
+    gpu: Option<Gpu>,
+    font_size: f32,
+    windows: HashMap<WindowId, Win>,
+    panes: HashMap<u64, Pane>,
+    next_pane: u64,
+    clipboard: Option<arboard::Clipboard>,
+    proxy: EventLoopProxy<UserEvent>,
+    git: mpsc::Sender<GitRequest>,
+    shell_name: String,
+    /// Startup work begun before the event loop.
+    early: Option<startup::Early>,
+    /// The first shell, started before the first window; it joins that window.
+    prespawned: Option<Pane>,
+}
+
+/// Opening windows, tabs and panes, and closing them.
+impl App {
+    fn open_window(&mut self, event_loop: &ActiveEventLoop, cwd: Option<PathBuf>) {
+        if let Err(err) = self.try_open_window(event_loop, cwd) {
+            eprintln!("nyx: cannot open window: {err}");
+        }
+        if self.windows.is_empty() {
+            event_loop.exit();
+        }
+    }
+
+    fn try_open_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        cwd: Option<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Ok(());
+        };
+        let cfg = &self.config;
+        // Size the window in points for the configured grid: cell size at
+        // scale 1, plus the chrome around the content area of a probe size.
+        let points = CellMetrics::new(gpu, &cfg.font_family, self.font_size, 1.0);
+        let probe = ui::content_rect(1000.0, 1000.0, 1.0);
+        let pad = 2.0 * cfg.padding;
+        let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
+        let height = cfg.rows as f32 * points.cell_h + pad + (1000.0 - probe.h);
+        let mut attrs = Window::default_attributes()
+            .with_title(TITLE)
+            .with_theme(Some(winit::window::Theme::Dark))
+            .with_transparent(true)
+            .with_blur(true)
+            .with_titlebar_transparent(true)
+            .with_fullsize_content_view(true)
+            .with_title_hidden(true)
+            .with_inner_size(LogicalSize::new(width, height))
+            // Shown once its first frame is drawn, so it never appears empty.
+            .with_visible(false);
+        if cfg.option_as_alt {
+            attrs = attrs.with_option_as_alt(OptionAsAlt::Both);
+        }
+        startup::mark_once("cell metrics (points) ready");
+        let window = Arc::new(event_loop.create_window(attrs)?);
+        startup::mark_once("window created");
+        window.set_ime_allowed(true);
+        set_blur_radius(&window, self.glass.blur);
+
+        let metrics =
+            CellMetrics::new(gpu, &cfg.font_family, self.font_size, window.scale_factor());
+        startup::mark_once("cell metrics ready");
+        let size = window.inner_size();
+        let mut surface = Surface::new(gpu, window.clone());
+        surface.resize(gpu, size.width, size.height);
+        startup::mark_once("surface configured");
+        let id = window.id();
+        self.windows.insert(
+            id,
+            Win {
+                surface,
+                window,
+                size,
+                metrics,
+                tabs: Vec::new(),
+                active: 0,
+                tab_scroll: 0,
+                reveal_active: true,
+                tab_scroll_px: 0.0,
+                rects: Vec::new(),
+                chrome: None,
+                title: TITLE.into(),
+                mods: ModifiersState::empty(),
+                cursor: PhysicalPosition::new(0.0, 0.0),
+                cursor_in: false,
+                focused: true,
+                hover: Hit::None,
+                icon: CursorIcon::Default,
+                palette: None,
+                glass_open: false,
+                drag: None,
+                captured: None,
+                last_title_click: None,
+                ime_swallowed_key: false,
+                frame_ms: 0.0,
+                frame_shown: 0.0,
+                frame_shown_at: Instant::now(),
+            },
+        );
+        if let Err(err) = self.add_tab(id, cwd) {
+            self.windows.remove(&id);
+            return Err(err);
+        }
+        // Draw now rather than at the first redraw event, which would come a
+        // display cycle after the window is shown.
+        self.draw(id);
+        if let Some(win) = self.windows.get(&id) {
+            win.window.set_visible(true);
+            startup::mark_once("window shown");
+        }
+        Ok(())
+    }
+
+    fn add_tab(&mut self, wid: WindowId, cwd: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get(&wid) else {
+            return Ok(());
+        };
+        let rect = win.content().inset(self.config.padding * win.scale());
+        let pane = match self.prespawned.take() {
+            Some(mut pane) => {
+                pane.window = wid;
+                pane.rect = rect;
+                pane.force_resize(grid_of(win.metrics, rect), win.metrics);
+                pane
+            }
+            None => {
+                let id = self.next_pane;
+                self.next_pane += 1;
+                self.spawn_pane(wid, id, win.metrics, rect, cwd)?
+            }
+        };
+        let id = pane.id;
+        self.panes.insert(id, pane);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return Ok(());
+        };
+        win.tabs.push(Tab {
+            tree: Tree::new(id),
+            focus: id,
+        });
+        win.active = win.tabs.len() - 1;
+        self.after_focus(wid, before);
+        Ok(())
+    }
+
+    fn split(&mut self, wid: WindowId, split: Split) {
+        let Some(focus) = self.focused_pane(wid) else {
+            return;
+        };
+        let cwd = self.pane_cwd(focus);
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let (content, pad) = (win.content(), self.config.padding * win.scale());
+        let metrics = win.metrics;
+        let tab = &mut win.tabs[win.active];
+        tab.tree.split(focus, id, split);
+        let Some(&(_, rect)) = tab
+            .tree
+            .layout(content, PANE_GAP)
+            .iter()
+            .find(|(p, _)| *p == id)
+        else {
+            return;
+        };
+        match self.spawn_pane(wid, id, metrics, rect.inset(pad), cwd) {
+            Ok(pane) => {
+                self.panes.insert(id, pane);
+                if let Some(win) = self.windows.get_mut(&wid) {
+                    win.tabs[win.active].focus = id;
+                }
+                self.after_focus(wid, Some(focus));
+            }
+            Err(err) => {
+                eprintln!("nyx: cannot open pane: {err}");
+                if let Some(win) = self.windows.get_mut(&wid) {
+                    win.tabs[win.active].tree.remove(id);
+                }
+            }
+        }
+    }
+
+    fn spawn_pane(
+        &self,
+        window: WindowId,
+        id: u64,
+        metrics: CellMetrics,
+        rect: Rect,
+        cwd: Option<PathBuf>,
+    ) -> Result<Pane, Box<dyn Error>> {
+        let grid = grid_of(metrics, rect);
+        let options = startup::pty_options(&self.config, cwd);
+        let pty = tty::new(&options, window_size(grid, metrics), id)?;
+        self.start_pane(window, id, grid, rect, pty)
+    }
+
+    /// Terminal and PTY reader for a shell that is already running.
+    fn start_pane(
+        &self,
+        window: WindowId,
+        id: u64,
+        grid: (usize, usize),
+        rect: Rect,
+        pty: tty::Pty,
+    ) -> Result<Pane, Box<dyn Error>> {
+        let listener = Listener {
+            proxy: self.proxy.clone(),
+            pane: id,
+        };
+        let term_config = term::Config {
+            scrolling_history: self.config.scrollback,
+            ..Default::default()
+        };
+        let term = Term::new(
+            term_config,
+            &TermSize::new(grid.0, grid.1),
+            listener.clone(),
+        );
+        let term = Arc::new(FairMutex::new(term));
+        let pid = pty.child().id();
+        let pty_loop = PtyLoop::new(term.clone(), listener, pty, false, false)?;
+        let sender = pty_loop.channel();
+        pty_loop.spawn();
+        startup::mark_once("pty spawned");
+        Ok(Pane {
+            id,
+            window,
+            term,
+            sender,
+            pid,
+            title: None,
+            grid,
+            rect,
+            preedit: String::new(),
+            last_click: None,
+            selecting: false,
+            mouse_button: None,
+            last_report_cell: None,
+            scroll_px: 0.0,
+            git: GitInfo::default(),
+            git_pending: false,
+        })
+    }
+
+    /// Close one pane; its tab goes with its last pane, and so on upwards.
+    fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: u64) {
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(index) = win.tabs.iter().position(|t| t.tree.contains(id)) else {
+            return;
+        };
+        let tab = &mut win.tabs[index];
+        if tab.tree.len() == 1 {
+            self.close_tab(event_loop, wid, index);
+            return;
+        }
+        if let Some(next) = tab.tree.remove(id)
+            && tab.focus == id
+        {
+            tab.focus = next;
+        }
+        self.drop_panes(wid, &[id]);
+        self.after_focus(wid, before);
+    }
+
+    fn close_tab(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, index: usize) {
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        if index >= win.tabs.len() {
+            return;
+        }
+        let tab = win.tabs.remove(index);
+        if index < win.active || win.active >= win.tabs.len() {
+            win.active = win.active.saturating_sub(1);
+        }
+        let empty = win.tabs.is_empty();
+        self.drop_panes(wid, &tab.tree.ids());
+        if empty {
+            self.close_window(event_loop, wid);
+        } else {
+            self.after_focus(wid, before);
+        }
+    }
+
+    fn close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
+        if let Some(win) = self.windows.remove(&wid) {
+            for tab in &win.tabs {
+                for id in tab.tree.ids() {
+                    self.panes.remove(&id);
+                }
+            }
+        }
+        if self.windows.is_empty() {
+            event_loop.exit();
+        }
+    }
+
+    fn drop_panes(&mut self, wid: WindowId, ids: &[u64]) {
+        let mut win = self.windows.get_mut(&wid);
+        for &id in ids {
+            self.panes.remove(&id);
+            if let Some(win) = win.as_mut() {
+                win.surface.forget_pane(id);
+                if win.captured == Some(id) {
+                    win.captured = None;
+                }
+            }
+        }
+    }
+}
+
+/// Focus, layout and chrome.
+impl App {
+    fn focused_pane(&self, wid: WindowId) -> Option<u64> {
+        let win = self.windows.get(&wid)?;
+        win.tabs.get(win.active).map(|t| t.focus)
+    }
+
+    fn focused(&self, wid: WindowId) -> Option<&Pane> {
+        self.panes.get(&self.focused_pane(wid)?)
+    }
+
+    fn redraw(&self, wid: WindowId) {
+        if let Some(win) = self.windows.get(&wid) {
+            win.window.request_redraw();
+        }
+    }
+
+    /// Lay out the active tab's panes and resize those whose grid changed.
+    fn relayout(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get(win.active) else {
+            win.rects.clear();
+            return;
+        };
+        let pad = self.config.padding * win.scale();
+        win.rects = tab.tree.layout(win.content(), PANE_GAP);
+        for &(id, rect) in &win.rects {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.rect = rect.inset(pad);
+                pane.resize(grid_of(win.metrics, pane.rect), win.metrics);
+            }
+        }
+    }
+
+    /// Call after anything that may change the active tab or focused pane;
+    /// `before` is the focused pane from before the change.
+    fn after_focus(&mut self, wid: WindowId, before: Option<u64>) {
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.reveal_active = true;
+        }
+        self.relayout(wid);
+        let now = self.focused_pane(wid);
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        if now != before {
+            if win.focused {
+                if let Some(pane) = before.and_then(|id| self.panes.get(&id)) {
+                    pane.focus_report(false);
+                }
+                if let Some(pane) = now.and_then(|id| self.panes.get(&id)) {
+                    pane.focus_report(true);
+                }
+            }
+            if let Some(id) = now {
+                self.request_git(id);
+            }
+        }
+        self.update_ime_area(wid);
+        self.sync_title(wid);
+        self.redraw(wid);
+    }
+
+    fn tab_title(&self, tab: &Tab) -> String {
+        self.panes
+            .get(&tab.focus)
+            .and_then(|p| p.title.clone())
+            .unwrap_or_else(|| TITLE.into())
+    }
+
+    /// Native window title (Mission Control, Window menu) follows the active tab.
+    fn sync_title(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get(win.active) else {
+            return;
+        };
+        let title = self.tab_title(tab);
+        if let Some(win) = self.windows.get_mut(&wid)
+            && win.title != title
+        {
+            win.window.set_title(&title);
+            win.title = title;
+        }
+    }
+
+    fn update_ime_area(&self, wid: WindowId) {
+        let (Some(win), Some(pane)) = (self.windows.get(&wid), self.focused(wid)) else {
+            return;
+        };
+        let (col, line) = {
+            let term = pane.term.lock();
+            let p = term.grid().cursor.point;
+            (p.column.0, p.line.0 + term.grid().display_offset() as i32)
+        };
+        let m = win.metrics;
+        win.window.set_ime_cursor_area(
+            PhysicalPosition::new(
+                pane.rect.x + col as f32 * m.cell_w,
+                pane.rect.y + line as f32 * m.cell_h,
+            ),
+            PhysicalSize::new(m.cell_w, m.cell_h),
+        );
+    }
+
+    fn chrome_key(&self, win: &Win) -> ChromeKey {
+        let focus = win.tabs.get(win.active).map(|t| t.focus);
+        let pane = focus.and_then(|id| self.panes.get(&id));
+        let dim = self.config.glass.dim_inactive;
+        ChromeKey {
+            width: win.size.width as f32,
+            height: win.size.height as f32,
+            scale: win.scale(),
+            focused: win.focused,
+            tabs: win
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (self.tab_title(t), i == win.active))
+                .collect(),
+            status: StatusKey {
+                branch: pane.and_then(|p| p.git.branch.clone()),
+                changed: pane.map_or(0, |p| p.git.changed),
+                shell: self.shell_name.clone(),
+                cols: pane.map_or(0, |p| p.grid.0),
+                lines: pane.map_or(0, |p| p.grid.1),
+                pane_count: win.rects.len(),
+                fill: self.glass.fill,
+                blur: self.glass.blur,
+                frame_ms: win.frame_shown,
+            },
+            // Without dimming every pane is drawn like the focused one.
+            panes: win
+                .rects
+                .iter()
+                .map(|&(id, r)| (r, !dim || Some(id) == focus))
+                .collect(),
+            palette: win.palette.as_ref().map(|p| {
+                (
+                    format!("{}{}", p.query, p.preedit),
+                    p.items.clone(),
+                    p.selected,
+                    p.scroll,
+                )
+            }),
+            glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
+            hover: win.hover,
+            tab_scroll: win.tab_scroll,
+            reveal_active: win.reveal_active,
+        }
+    }
+
+    /// Rebuild the window's chrome layout if any of its inputs changed.
+    fn update_chrome(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let key = self.chrome_key(win);
+        if win.chrome.as_ref().is_some_and(|(old, _)| *old == key) {
+            return;
+        }
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        let tabs: Vec<ui::TabInfo> = key
+            .tabs
+            .iter()
+            .map(|(title, active)| ui::TabInfo {
+                title: title.clone(),
+                active: *active,
+            })
+            .collect();
+        let s = &key.status;
+        let status = ui::StatusInfo {
+            branch: s.branch.clone(),
+            changed: s.changed,
+            shell: s.shell.clone(),
+            cols: s.cols,
+            lines: s.lines,
+            pane_count: s.pane_count,
+            fill: s.fill,
+            blur: s.blur,
+            frame_ms: s.frame_ms,
+        };
+        let panes: Vec<ui::PaneChrome> = key
+            .panes
+            .iter()
+            .map(|&(rect, focused)| ui::PaneChrome { rect, focused })
+            .collect();
+        let palette = key
+            .palette
+            .as_ref()
+            .map(|(query, items, selected, scroll)| ui::PaletteView {
+                query: query.clone(),
+                items: items
+                    .iter()
+                    .map(|&i| {
+                        let c = &COMMANDS[i];
+                        ui::PaletteItem {
+                            badge: c.badge,
+                            title: c.title.into(),
+                            subtitle: c.subtitle.into(),
+                            shortcut: c.shortcut,
+                        }
+                    })
+                    .collect(),
+                selected: *selected,
+                scroll: *scroll,
+            });
+        let glass = key.glass.map(|(fill, blur)| ui::GlassView { fill, blur });
+        let state = ui::UiState {
+            width: key.width,
+            height: key.height,
+            scale: key.scale,
+            window_focused: key.focused,
+            tabs: &tabs,
+            status: &status,
+            panes: &panes,
+            palette: palette.as_ref(),
+            glass: glass.as_ref(),
+            hover: key.hover,
+            tab_scroll: key.tab_scroll,
+            reveal_active: key.reveal_active,
+        };
+        let layout = ui::build(&state, gpu);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            // Keep where the strip ended up; the key is updated to match so
+            // this does not count as a change at the next frame.
+            let mut key = key;
+            win.tab_scroll = layout.tab_scroll;
+            win.reveal_active = false;
+            key.tab_scroll = win.tab_scroll;
+            key.reveal_active = false;
+            win.chrome = Some((key, layout));
+        }
+    }
+
+    fn draw(&mut self, wid: WindowId) {
+        let start = Instant::now();
+        self.update_chrome(wid);
+        let chrome = start.elapsed();
+        let focus = self.focused_pane(wid);
+        let (Some(gpu), Some(win)) = (self.gpu.as_mut(), self.windows.get_mut(&wid)) else {
+            return;
+        };
+        let Some((_, layout)) = &win.chrome else {
+            return;
+        };
+        // The chrome can move under a still mouse (a tab closed, the palette
+        // scrolled); keep the hover highlight on what is under it now.
+        if win.cursor_in && win.drag.is_none() {
+            let (x, y) = win.pos();
+            let hit = layout.hit(x, y);
+            if hit != win.hover {
+                win.hover = hit;
+                win.window.request_redraw();
+            }
+        }
+        let panes = win
+            .rects
+            .iter()
+            .filter_map(|(id, _)| self.panes.get(id))
+            .map(|p| PaneView {
+                id: p.id,
+                term: &*p.term,
+                rect: p.rect,
+                focused: win.focused && Some(p.id) == focus,
+                preedit: &p.preedit,
+            })
+            .collect();
+        let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
+        let scene = Scene {
+            clear: [r, g, b, self.glass.fill],
+            under: &layout.under,
+            panes,
+            over: &layout.over,
+            theme: &self.theme,
+            font_family: &self.config.font_family,
+            metrics: win.metrics,
+        };
+        let stats = win.surface.draw(gpu, &scene);
+        // CPU time to build and encode the frame, smoothed a little. Shown at
+        // the next redraw that happens anyway; never a reason to redraw.
+        if stats.presented {
+            let ms = (chrome + stats.cpu).as_secs_f32() * 1000.0;
+            win.frame_ms = if win.frame_ms > 0.0 {
+                win.frame_ms + (ms - win.frame_ms) * 0.25
+            } else {
+                ms
+            };
+            if win.frame_shown == 0.0 || win.frame_shown_at.elapsed() >= Duration::from_millis(500) {
+                win.frame_shown = (win.frame_ms * 100.0).round() / 100.0;
+                win.frame_shown_at = Instant::now();
+            }
+        }
+    }
+
+    /// Recompute cell metrics (font size or scale change). `None` means every window.
+    fn refresh_metrics(&mut self, only: Option<WindowId>) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        let mut ids = Vec::new();
+        for (id, win) in &mut self.windows {
+            if only.is_some_and(|only| only != *id) {
+                continue;
+            }
+            win.metrics = CellMetrics::new(
+                gpu,
+                &self.config.font_family,
+                self.font_size,
+                win.window.scale_factor(),
+            );
+            ids.push(*id);
+        }
+        for id in ids {
+            self.relayout(id);
+            self.update_ime_area(id);
+            self.redraw(id);
+        }
+    }
+
+    fn set_glass(&mut self, fill: f32, blur: f32) {
+        let glass = Glass {
+            fill,
+            blur,
+            ..self.glass
+        }
+        .clamped();
+        if glass == self.glass {
+            return;
+        }
+        let blur_changed = glass.blur.round() != self.glass.blur.round();
+        self.glass = glass;
+        for win in self.windows.values() {
+            if blur_changed {
+                set_blur_radius(&win.window, glass.blur);
+            }
+            win.window.request_redraw();
+        }
+    }
+
+    /// Current directory of a pane's shell, read now: the last git query can
+    /// be up to a second old, from before a `cd`.
+    fn pane_cwd(&self, id: u64) -> Option<PathBuf> {
+        let pane = self.panes.get(&id)?;
+        git::shell_cwd(pane.pid).or_else(|| pane.git.cwd.clone())
+    }
+
+    /// Writes changed glass settings to the config file so they survive a restart.
+    fn save_glass(&mut self) {
+        if self.saved_glass == self.glass {
+            return;
+        }
+        match config::save_glass(self.glass) {
+            Ok(()) => self.saved_glass = self.glass,
+            Err(err) => eprintln!("nyx: cannot save glass settings: {err}"),
+        }
+    }
+
+    fn request_git(&mut self, id: u64) {
+        if let Some(pane) = self.panes.get_mut(&id)
+            && !pane.git_pending
+        {
+            pane.git_pending = true;
+            let _ = self.git.send(GitRequest {
+                pane: id,
+                pid: pane.pid,
+            });
+        }
+    }
+}
+
+/// Terminal events, commands and keyboard.
+impl App {
+    fn clipboard_text(&mut self) -> String {
+        let Some(clipboard) = self.clipboard.as_mut() else {
+            return String::new();
+        };
+        clipboard.get_text().unwrap_or_default()
+    }
+
+    fn set_clipboard(&mut self, text: String) {
+        if let Some(clipboard) = self.clipboard.as_mut()
+            && let Err(err) = clipboard.set_text(text)
+        {
+            eprintln!("nyx: clipboard: {err}");
+        }
+    }
+
+    fn terminal_event(&mut self, event_loop: &ActiveEventLoop, id: u64, event: TermEvent) {
+        if matches!(event, TermEvent::Exit | TermEvent::ChildExit(_)) {
+            self.close_pane(event_loop, id);
+            return;
+        }
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let wid = pane.window;
+        match event {
+            TermEvent::Wakeup => {
+                startup::mark_once("first shell output");
+                let Some(win) = self.windows.get(&wid) else {
+                    return;
+                };
+                if win.rects.iter().any(|(p, _)| *p == id) {
+                    win.window.request_redraw();
+                }
+                if self.focused_pane(wid) == Some(id) {
+                    self.request_git(id);
+                }
+            }
+            TermEvent::Title(title) => self.set_pane_title(id, Some(title)),
+            TermEvent::ResetTitle => self.set_pane_title(id, None),
+            TermEvent::PtyWrite(text) => pane.write(text.into_bytes()),
+            TermEvent::TextAreaSizeRequest(fmt) => {
+                if let Some(win) = self.windows.get(&wid) {
+                    pane.write(fmt(window_size(pane.grid, win.metrics)).into_bytes());
+                }
+            }
+            TermEvent::ColorRequest(index, fmt) => {
+                let custom = pane.term.lock().colors()[index];
+                let [r, g, b] =
+                    custom.map_or_else(|| theme_color(&self.theme, index), |c| [c.r, c.g, c.b]);
+                pane.write(fmt(Rgb { r, g, b }).into_bytes());
+            }
+            TermEvent::ClipboardStore(_, text) => self.set_clipboard(text),
+            TermEvent::ClipboardLoad(_, fmt) => {
+                let text = self.clipboard_text();
+                if let Some(pane) = self.panes.get(&id) {
+                    pane.write(fmt(&text).into_bytes());
+                }
+            }
+            TermEvent::MouseCursorDirty
+            | TermEvent::CursorBlinkingChange
+            | TermEvent::Bell
+            | TermEvent::Exit
+            | TermEvent::ChildExit(_) => {}
+        }
+    }
+
+    fn set_pane_title(&mut self, id: u64, title: Option<String>) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        if pane.title == title {
+            return;
+        }
+        pane.title = title;
+        let wid = pane.window;
+        // Only the focused pane of a tab names it.
+        if let Some(win) = self.windows.get(&wid)
+            && win.tabs.iter().any(|t| t.focus == id)
+        {
+            win.window.request_redraw();
+            self.sync_title(wid);
+        }
+    }
+
+    fn git_result(&mut self, id: u64, info: GitInfo) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        pane.git_pending = false;
+        if pane.git == info {
+            return;
+        }
+        pane.git = info;
+        let wid = pane.window;
+        if self.focused_pane(wid) == Some(id) {
+            self.redraw(wid);
+        }
+    }
+
+    fn run(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let (count, active) = (win.tabs.len(), win.active);
+        match action {
+            Action::NewTab => {
+                let cwd = self.focused_pane(wid).and_then(|id| self.pane_cwd(id));
+                if let Err(err) = self.add_tab(wid, cwd) {
+                    eprintln!("nyx: cannot open tab: {err}");
+                }
+            }
+            Action::NewWindow => self.open_window(event_loop, None),
+            Action::SplitRight => self.split(wid, Split::Right),
+            Action::SplitDown => self.split(wid, Split::Down),
+            Action::ClosePane => {
+                if let Some(id) = self.focused_pane(wid) {
+                    self.close_pane(event_loop, id);
+                }
+            }
+            Action::NextTab => self.select_tab(wid, (active + 1) % count.max(1)),
+            Action::PrevTab => self.select_tab(wid, (active + count.max(1) - 1) % count.max(1)),
+            Action::SelectTab(index) => self.select_tab(wid, index),
+            // Cmd+9 is the last tab, as in browsers.
+            Action::LastTab => self.select_tab(wid, count.saturating_sub(1)),
+            Action::Focus(dir) => self.move_focus(wid, dir),
+            Action::ClearScrollback => {
+                if let Some(pane) = self.focused(wid) {
+                    {
+                        let mut term = pane.term.lock();
+                        term.grid_mut().clear_history();
+                        term.selection = None;
+                    }
+                    pane.write(&b"\x0c"[..]);
+                    self.redraw(wid);
+                }
+            }
+            Action::Copy => {
+                let text = self
+                    .focused(wid)
+                    .and_then(|p| p.term.lock().selection_to_string());
+                if let Some(text) = text.filter(|t| !t.is_empty()) {
+                    self.set_clipboard(text);
+                }
+            }
+            Action::Paste => {
+                let text = self.clipboard_text();
+                if let Some(pane) = self.focused(wid)
+                    && !text.is_empty()
+                {
+                    let mode = {
+                        let mut term = pane.term.lock();
+                        term.scroll_display(Scroll::Bottom);
+                        term.selection = None;
+                        *term.mode()
+                    };
+                    pane.write(input::paste(&text, mode));
+                    self.redraw(wid);
+                }
+            }
+            Action::FontBigger => {
+                self.font_size = (self.font_size + 1.0).min(72.0);
+                self.refresh_metrics(None);
+            }
+            Action::FontSmaller => {
+                self.font_size = (self.font_size - 1.0).max(6.0);
+                self.refresh_metrics(None);
+            }
+            Action::FontReset => {
+                self.font_size = self.config.font_size;
+                self.refresh_metrics(None);
+            }
+            Action::Glass { fill, blur } => {
+                self.set_glass(fill, blur);
+                self.save_glass();
+            }
+            Action::ToggleGlass => {
+                win.glass_open = !win.glass_open;
+                win.palette = None;
+                win.window.request_redraw();
+            }
+            Action::TogglePalette => {
+                win.palette = match win.palette {
+                    Some(_) => None,
+                    None => Some(PaletteState::new()),
+                };
+                win.glass_open = false;
+                win.window.request_redraw();
+            }
+        }
+    }
+
+    /// Scroll an overflowing tab strip by `delta` tabs. The layout clamps
+    /// the result.
+    fn scroll_tabs(&mut self, wid: WindowId, delta: i32) {
+        if let Some(win) = self.windows.get_mut(&wid) {
+            let max = win.tabs.len().saturating_sub(1) as i64;
+            let to = (win.tab_scroll as i64 + delta as i64).clamp(0, max) as usize;
+            if to != win.tab_scroll {
+                win.tab_scroll = to;
+                win.reveal_active = false;
+                win.window.request_redraw();
+            }
+        }
+    }
+
+    fn select_tab(&mut self, wid: WindowId, index: usize) {
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        if index == win.active {
+            // Already active, maybe scrolled out of the tab strip.
+            win.reveal_active = true;
+            win.window.request_redraw();
+            return;
+        }
+        if index >= win.tabs.len() {
+            return;
+        }
+        win.active = index;
+        self.after_focus(wid, before);
+    }
+
+    fn focus_pane(&mut self, wid: WindowId, id: u64) {
+        let before = self.focused_pane(wid);
+        if before == Some(id) {
+            return;
+        }
+        if let Some(win) = self.windows.get_mut(&wid)
+            && let Some(tab) = win.tabs.get_mut(win.active)
+            && tab.tree.contains(id)
+        {
+            tab.focus = id;
+            self.after_focus(wid, before);
+        }
+    }
+
+    fn move_focus(&mut self, wid: WindowId, dir: Dir) {
+        let (Some(win), Some(from)) = (self.windows.get(&wid), self.focused_pane(wid)) else {
+            return;
+        };
+        if let Some(to) = panes::neighbor(&win.rects, from, dir) {
+            self.focus_pane(wid, to);
+        }
+    }
+
+    fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let swallowed = std::mem::take(&mut win.ime_swallowed_key);
+        if event.state == ElementState::Pressed {
+            self.key(event_loop, wid, event);
+        } else if swallowed && !win.mods.control_key() && !win.mods.super_key() {
+            // Input methods such as Vietnamese Telex commit the word when a
+            // key like space or `-` ends it, and the press of that key is
+            // never delivered: only its release is. Send the key here.
+            let text = match &event.logical_key {
+                Key::Character(c) => c.to_string(),
+                Key::Named(NamedKey::Space) => " ".into(),
+                _ => return,
+            };
+            if let Some(palette) = win.palette.as_mut() {
+                palette.push(&text);
+                win.window.request_redraw();
+            } else if let Some(pane) = self.focused(wid) {
+                pane.write(text.into_bytes());
+            }
+        }
+    }
+
+    fn key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let mods = win.mods;
+        if win.palette.is_some() {
+            self.palette_key(event_loop, wid, &event);
+            return;
+        }
+        if win.glass_open && event.logical_key == Key::Named(NamedKey::Escape) {
+            let win = self.windows.get_mut(&wid).unwrap();
+            win.glass_open = false;
+            win.window.request_redraw();
+            return;
+        }
+        if mods.super_key() {
+            let action = match (&event.logical_key, mods.alt_key()) {
+                (Key::Named(key), true) => match key {
+                    NamedKey::ArrowLeft => Some(Action::Focus(Dir::Left)),
+                    NamedKey::ArrowRight => Some(Action::Focus(Dir::Right)),
+                    NamedKey::ArrowUp => Some(Action::Focus(Dir::Up)),
+                    NamedKey::ArrowDown => Some(Action::Focus(Dir::Down)),
+                    _ => None,
+                },
+                _ => match event.key_without_modifiers() {
+                    Key::Character(c) => palette::shortcut(&c, mods.shift_key()),
+                    _ => None,
+                },
+            };
+            if let Some(action) = action {
+                self.run(event_loop, wid, action);
+            }
+            return;
+        }
+
+        let Some(pane) = self.focused(wid) else {
+            return;
+        };
+        let mode = pane.mode();
+        if mods.shift_key() && !mode.contains(TermMode::ALT_SCREEN) {
+            let scroll = match event.logical_key {
+                Key::Named(NamedKey::PageUp) => Some(Scroll::PageUp),
+                Key::Named(NamedKey::PageDown) => Some(Scroll::PageDown),
+                Key::Named(NamedKey::Home) => Some(Scroll::Top),
+                Key::Named(NamedKey::End) => Some(Scroll::Bottom),
+                _ => None,
+            };
+            if let Some(scroll) = scroll {
+                pane.term.lock().scroll_display(scroll);
+                self.redraw(wid);
+                return;
+            }
+        }
+
+        if let Some(bytes) = input::encode_key(&event, mods, mode, self.config.option_as_alt) {
+            {
+                let mut term = pane.term.lock();
+                term.scroll_display(Scroll::Bottom);
+                term.selection = None;
+            }
+            pane.write(bytes);
+            self.redraw(wid);
+        }
+    }
+
+    /// Keys while the palette is open: they edit and drive the palette only.
+    fn palette_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+        let clipboard = if self.windows.get(&wid).is_some_and(|w| w.mods.super_key()) {
+            match event.key_without_modifiers() {
+                Key::Character(c) if c.eq_ignore_ascii_case("v") => Some(self.clipboard_text()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let mods = win.mods;
+        let rows = ui::palette_rows(win.size.height as f32, win.scale());
+        let Some(palette) = win.palette.as_mut() else {
+            return;
+        };
+        let mut run = None;
+        if mods.super_key() {
+            match (event.key_without_modifiers(), clipboard) {
+                (_, Some(text)) => palette.push(&text),
+                (Key::Character(c), _) if c.eq_ignore_ascii_case("k") && !mods.shift_key() => {
+                    win.palette = None;
+                }
+                _ => return,
+            }
+        } else {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => win.palette = None,
+                Key::Named(NamedKey::Enter) => {
+                    run = palette.action(palette.selected);
+                    win.palette = None;
+                }
+                Key::Named(NamedKey::ArrowUp) => palette.step(-1, rows),
+                Key::Named(NamedKey::ArrowDown) => palette.step(1, rows),
+                Key::Named(NamedKey::Backspace) => {
+                    palette.query.pop();
+                    palette.refilter();
+                }
+                _ => match &event.text {
+                    Some(text) if !mods.control_key() => palette.push(text),
+                    _ => return,
+                },
+            }
+        }
+        win.window.request_redraw();
+        if let Some(action) = run {
+            self.run(event_loop, wid, action);
+        }
+    }
+
+    fn ime(&mut self, wid: WindowId, ime: Ime) {
+        let focus = self.focused_pane(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let pane = focus.and_then(|id| self.panes.get_mut(&id));
+        match ime {
+            Ime::Preedit(text, _) => {
+                if let Some(palette) = win.palette.as_mut() {
+                    palette.preedit = text;
+                    palette.refilter();
+                } else if let Some(pane) = pane {
+                    pane.preedit = text;
+                } else {
+                    return;
+                }
+                self.update_ime_area(wid);
+            }
+            Ime::Commit(text) => {
+                win.ime_swallowed_key = true;
+                if let Some(palette) = win.palette.as_mut() {
+                    palette.preedit.clear();
+                    palette.push(&text);
+                } else if let Some(pane) = pane {
+                    pane.preedit.clear();
+                    pane.write(text.into_bytes());
+                } else {
+                    return;
+                }
+            }
+            Ime::Enabled | Ime::Disabled => return,
+        }
+        self.redraw(wid);
+    }
+}
+
+/// Mouse.
+impl App {
+    fn cursor_moved(&mut self, wid: WindowId, position: PhysicalPosition<f64>) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        win.cursor = position;
+        win.cursor_in = true;
+        let (x, y) = win.pos();
+        if win.drag.is_some() {
+            self.drag_to(wid, x, y);
+            return;
+        }
+        let hit = win.hit(x, y);
+        if hit != win.hover {
+            win.hover = hit;
+            win.window.request_redraw();
+        }
+        let over_pane = win.pane_at(x, y);
+        let icon = match (hit, win.divider_at(x, y), over_pane) {
+            (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
+            (Hit::None, Some(_), _) => CursorIcon::RowResize,
+            (Hit::None, None, Some(_)) => CursorIcon::Text,
+            _ => CursorIcon::Default,
+        };
+        if icon != win.icon {
+            win.icon = icon;
+            win.window.set_cursor(icon);
+        }
+        let target = match win.captured {
+            Some(id) => Some(id),
+            None if hit == Hit::None => over_pane,
+            None => None,
+        };
+        if let Some(id) = target {
+            self.pane_motion(wid, id);
+        }
+    }
+
+    fn drag_to(&mut self, wid: WindowId, x: f32, y: f32) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let fraction = |track: Rect| ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+        let lerp = |range: &std::ops::RangeInclusive<f32>, t: f32| {
+            range.start() + t * (range.end() - range.start())
+        };
+        let layout = win.chrome.as_ref().map(|(_, l)| l);
+        match &win.drag {
+            Some(Drag::Fill) => {
+                if let Some(layout) = layout {
+                    // Whole percents, as shown and saved.
+                    let fill = (lerp(&FILL_RANGE, fraction(layout.fill_track)) * 100.0).round();
+                    self.set_glass(fill / 100.0, self.glass.blur);
+                }
+            }
+            Some(Drag::Blur) => {
+                if let Some(layout) = layout {
+                    let blur = lerp(&BLUR_RANGE, fraction(layout.blur_track)).round();
+                    self.set_glass(self.glass.fill, blur);
+                }
+            }
+            Some(Drag::Divider(divider)) => {
+                let ratio = divider.ratio_at(x, y, PANE_GAP);
+                if let Some(tab) = win.tabs.get_mut(win.active) {
+                    tab.tree.set_ratio(&divider.path, ratio);
+                }
+                self.relayout(wid);
+                self.redraw(wid);
+            }
+            None => {}
+        }
+    }
+
+    fn mouse_input(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        wid: WindowId,
+        state: ElementState,
+        button: MouseButton,
+    ) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let pressed = state == ElementState::Pressed;
+        let (x, y) = win.pos();
+        if button == MouseButton::Left {
+            if !pressed && let Some(drag) = win.drag.take() {
+                if matches!(drag, Drag::Fill | Drag::Blur) {
+                    self.save_glass();
+                }
+                return;
+            }
+            if pressed {
+                let hit = win.hit(x, y);
+                if self.chrome_click(event_loop, wid, hit, x, y) {
+                    return;
+                }
+            }
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        // Middle click closes a tab, as in browsers.
+        if button == MouseButton::Middle
+            && pressed
+            && let Hit::Tab(index) | Hit::TabClose(index) = win.hit(x, y)
+        {
+            self.close_tab(event_loop, wid, index);
+            return;
+        }
+        let target = if pressed {
+            if win.hit(x, y) != Hit::None {
+                return;
+            }
+            win.pane_at(x, y)
+        } else {
+            win.captured.take().or_else(|| win.pane_at(x, y))
+        };
+        let Some(id) = target else {
+            return;
+        };
+        if pressed {
+            win.captured = Some(id);
+            self.focus_pane(wid, id);
+        }
+        self.pane_button(wid, id, pressed, button);
+    }
+
+    /// Handle a left press on the chrome; false when it belongs to a pane.
+    fn chrome_click(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        wid: WindowId,
+        hit: Hit,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return true;
+        };
+        // A click outside an open palette or popover only closes it.
+        if win.palette.is_some() && !matches!(hit, Hit::PaletteItem(_) | Hit::Palette) {
+            win.palette = None;
+            win.window.request_redraw();
+            return true;
+        }
+        if win.glass_open
+            && !matches!(
+                hit,
+                Hit::Glass | Hit::FillSlider | Hit::BlurSlider | Hit::GlassButton
+            )
+        {
+            win.glass_open = false;
+            win.window.request_redraw();
+            return true;
+        }
+        match hit {
+            Hit::None => match win.divider_at(x, y) {
+                Some(divider) => win.drag = Some(Drag::Divider(divider)),
+                None => return false,
+            },
+            Hit::TitleBar => {
+                let now = Instant::now();
+                if win
+                    .last_title_click
+                    .take()
+                    .is_some_and(|at| now - at < MULTI_CLICK)
+                {
+                    win.window.set_maximized(!win.window.is_maximized());
+                } else {
+                    win.last_title_click = Some(now);
+                    let _ = win.window.drag_window();
+                }
+            }
+            Hit::Tab(index) => self.select_tab(wid, index),
+            Hit::TabsLeft | Hit::TabsRight => {
+                let delta = if hit == Hit::TabsLeft { -1 } else { 1 };
+                self.scroll_tabs(wid, delta);
+            }
+            Hit::TabClose(index) => self.close_tab(event_loop, wid, index),
+            Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
+            Hit::PaletteButton => self.run(event_loop, wid, Action::TogglePalette),
+            Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
+            Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),
+            Hit::PaletteItem(index) => {
+                let action = win.palette.as_ref().and_then(|p| p.action(index));
+                win.palette = None;
+                win.window.request_redraw();
+                if let Some(action) = action {
+                    self.run(event_loop, wid, action);
+                }
+            }
+            Hit::FillSlider | Hit::BlurSlider => {
+                win.drag = Some(if hit == Hit::FillSlider {
+                    Drag::Fill
+                } else {
+                    Drag::Blur
+                });
+                self.drag_to(wid, x, y);
+            }
+            Hit::Palette | Hit::Glass => {}
+        }
+        true
+    }
+
+    fn pane_motion(&mut self, wid: WindowId, id: u64) {
+        let (Some(win), Some(pane)) = (self.windows.get(&wid), self.panes.get_mut(&id)) else {
+            return;
+        };
+        let (x, y) = win.pos();
+        let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
+        let mode = pane.mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
+            if pane.last_report_cell == Some((col, row)) {
+                return;
+            }
+            pane.last_report_cell = Some((col, row));
+            let button = match pane.mouse_button {
+                Some(b) if mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) => b,
+                None if mode.contains(TermMode::MOUSE_MOTION) => 3,
+                _ => return,
+            };
+            pane.report(button + 32, true, (col, row), win.mods);
+        } else if pane.selecting {
+            let point = pane.grid_point(col, row);
+            if let Some(selection) = pane.term.lock().selection.as_mut() {
+                selection.update(point, side);
+            }
+            win.window.request_redraw();
+        }
+    }
+
+    fn pane_button(&mut self, wid: WindowId, id: u64, pressed: bool, button: MouseButton) {
+        let (Some(win), Some(pane)) = (self.windows.get(&wid), self.panes.get_mut(&id)) else {
+            return;
+        };
+        let code = match button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+            _ => return,
+        };
+        let (x, y) = win.pos();
+        let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
+        let mode = pane.mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
+            pane.mouse_button = pressed.then_some(code);
+            pane.last_report_cell = Some((col, row));
+            pane.report(code, pressed, (col, row), win.mods);
+            return;
+        }
+        if code != 0 {
+            return;
+        }
+        if !pressed {
+            pane.selecting = false;
+            return;
+        }
+
+        let point = pane.grid_point(col, row);
+        if win.mods.super_key() {
+            let link = link_at(&pane.term.lock(), point);
+            if let Some(url) = link
+                && let Err(err) = Command::new("open").arg(&url).spawn()
+            {
+                eprintln!("nyx: open {url}: {err}");
+            }
+            return;
+        }
+
+        let now = Instant::now();
+        let count = match pane.last_click {
+            Some((at, p, n)) if p == point && now - at < MULTI_CLICK => n % 3 + 1,
+            _ => 1,
+        };
+        pane.last_click = Some((now, point, count));
+        let ty = match count {
+            1 => SelectionType::Simple,
+            2 => SelectionType::Semantic,
+            _ => SelectionType::Lines,
+        };
+        pane.term.lock().selection = Some(Selection::new(ty, point, side));
+        pane.selecting = true;
+        win.window.request_redraw();
+    }
+
+    fn mouse_wheel(&mut self, wid: WindowId, delta: MouseScrollDelta) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let (x, y) = win.pos();
+        let hit = win.hit(x, y);
+        if let Some(palette) = win.palette.as_mut() {
+            // The palette is modal: the wheel scrolls its list or nothing.
+            if matches!(hit, Hit::Palette | Hit::PaletteItem(_)) {
+                let rows = ui::palette_rows(win.size.height as f32, win.window.scale_factor() as f32);
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => {
+                        palette.scroll_px = 0.0;
+                        -y.round() as i32
+                    }
+                    MouseScrollDelta::PixelDelta(p) => {
+                        palette.scroll_px -= p.y;
+                        let row = ui::palette_row_height(win.window.scale_factor() as f32) as f64;
+                        let n = (palette.scroll_px / row).trunc();
+                        palette.scroll_px -= n * row;
+                        n as i32
+                    }
+                };
+                let before = palette.scroll;
+                palette.scroll_by(lines, rows);
+                if palette.scroll != before {
+                    win.window.request_redraw();
+                }
+            }
+            return;
+        }
+        if matches!(hit, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsLeft | Hit::TabsRight) {
+            // Either wheel axis scrolls a tab strip that does not fit.
+            let tabs = match delta {
+                MouseScrollDelta::LineDelta(dx, dy) => {
+                    win.tab_scroll_px = 0.0;
+                    let d = if dx.abs() > dy.abs() { -dx } else { -dy };
+                    d.signum() as i32 * (d.abs() > 0.0) as i32
+                }
+                MouseScrollDelta::PixelDelta(p) => {
+                    let d = if p.x.abs() > p.y.abs() { -p.x } else { -p.y };
+                    win.tab_scroll_px += d;
+                    let step = 40.0 * win.window.scale_factor();
+                    let n = (win.tab_scroll_px / step).trunc();
+                    win.tab_scroll_px -= n * step;
+                    n as i32
+                }
+            };
+            if tabs != 0 {
+                self.scroll_tabs(wid, tabs);
+            }
+            return;
+        }
+        if hit != Hit::None {
+            return;
+        }
+        let Some(pane) = win.pane_at(x, y).and_then(|id| self.panes.get_mut(&id)) else {
+            return;
+        };
+        let lines = match delta {
+            MouseScrollDelta::LineDelta(_, y) => {
+                pane.scroll_px = 0.0;
+                (y * 3.0).round() as i32
+            }
+            MouseScrollDelta::PixelDelta(p) => {
+                pane.scroll_px += p.y;
+                let cell_h = win.metrics.cell_h as f64;
+                let n = (pane.scroll_px / cell_h).trunc();
+                pane.scroll_px -= n * cell_h;
+                n as i32
+            }
+        };
+        if lines == 0 {
+            return;
+        }
+        let count = lines.unsigned_abs() as usize;
+        let mode = pane.mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
+            let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
+            let button = if lines > 0 { 64 } else { 65 };
+            for _ in 0..count {
+                pane.report(button, true, (col, row), win.mods);
+            }
+        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            let prefix = if mode.contains(TermMode::APP_CURSOR) {
+                "\x1bO"
+            } else {
+                "\x1b["
+            };
+            let arrow = if lines > 0 { 'A' } else { 'B' };
+            pane.write(format!("{prefix}{arrow}").repeat(count).into_bytes());
+        } else {
+            pane.term.lock().scroll_display(Scroll::Delta(lines));
+            win.window.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        startup::mark_once("resumed");
+        if self.gpu.is_none() {
+            event_loop.set_allows_automatic_window_tabbing(false);
+            let gpu = match self.early.as_mut() {
+                Some(early) => early.gpu(),
+                None => Gpu::new(event_loop.owned_display_handle()),
+            };
+            self.gpu = Some(gpu);
+            self.early = None;
+            startup::mark("gpu ready");
+        }
+        if self.windows.is_empty() {
+            self.open_window(event_loop, None);
+            startup::mark_once("window opened");
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Term(id, event) => self.terminal_event(event_loop, id, event),
+            UserEvent::Git(id, info) => self.git_result(id, info),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => self.close_window(event_loop, wid),
+            WindowEvent::RedrawRequested => self.draw(wid),
+            WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, wid, event),
+            WindowEvent::Ime(ime) => self.ime(wid, ime),
+            WindowEvent::ModifiersChanged(mods) => win.mods = mods.state(),
+            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(wid, position),
+            WindowEvent::CursorLeft { .. } => {
+                win.cursor_in = false;
+                if win.hover != Hit::None {
+                    win.hover = Hit::None;
+                    win.window.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.mouse_input(event_loop, wid, state, button)
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.mouse_wheel(wid, delta),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_ref() {
+                    win.surface.resize(gpu, size.width, size.height);
+                }
+                win.size = size;
+                win.reveal_active = true;
+                let rows = ui::palette_rows(size.height as f32, win.scale());
+                if let Some(palette) = win.palette.as_mut() {
+                    palette.reveal(rows);
+                }
+                self.relayout(wid);
+                self.update_ime_area(wid);
+                self.redraw(wid);
+            }
+            WindowEvent::ScaleFactorChanged { .. } => self.refresh_metrics(Some(wid)),
+            WindowEvent::Focused(focused) => {
+                win.focused = focused;
+                win.window.request_redraw();
+                if let Some(pane) = self.focused(wid) {
+                    pane.focus_report(focused);
+                    if focused {
+                        self.request_git(pane.id);
+                    }
+                }
+            }
+            WindowEvent::Occluded(false) => win.window.request_redraw(),
+            _ => {}
+        }
+    }
+}
+
+fn window_size(grid: (usize, usize), m: CellMetrics) -> WindowSize {
+    WindowSize {
+        num_cols: grid.0 as u16,
+        num_lines: grid.1 as u16,
+        cell_width: m.cell_w as u16,
+        cell_height: m.cell_h as u16,
+    }
+}
+
+/// Grid that fits `rect`, at least one cell.
+fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
+    let (cols, lines) = m.grid(rect.w, rect.h);
+    (cols.max(1), lines.max(1))
+}
+
+/// Default color for an OSC 4/10/11/12 query: 0-255 palette, 256 fg, 257 bg, 258 cursor.
+fn theme_color(theme: &Theme, index: usize) -> [u8; 3] {
+    match index {
+        0..=255 => theme.table[index],
+        257 => theme.bg,
+        258 => theme.cursor,
+        _ => theme.fg,
+    }
+}
+
+/// URL to open for a Cmd+click: the cell's OSC 8 hyperlink, else the
+/// whitespace-delimited word under the pointer.
+fn link_at(term: &Term<Listener>, point: Point) -> Option<String> {
+    let grid = term.grid();
+    let url = match grid[point].hyperlink() {
+        Some(link) => link.uri().to_string(),
+        None => {
+            let row = &grid[point.line];
+            let chars: Vec<char> = (0..grid.columns()).map(|c| row[Column(c)].c).collect();
+            let at = point.column.0;
+            if chars.get(at)?.is_whitespace() {
+                return None;
+            }
+            let start = chars[..at]
+                .iter()
+                .rposition(|c| c.is_whitespace())
+                .map_or(0, |i| i + 1);
+            let end = chars[at..]
+                .iter()
+                .position(|c| c.is_whitespace())
+                .map_or(chars.len(), |i| at + i);
+            let word: String = chars[start..end].iter().collect();
+            word.trim_start_matches(['(', '<', '[', '"', '\''])
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\''])
+                .to_string()
+        }
+    };
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| url.starts_with(s))
+        .then_some(url)
+}
+
+/// Background blur radius of the window, in points. winit only offers on/off
+/// (a fixed radius of 80), so this makes the same private call with our radius.
+fn set_blur_radius(window: &Window, radius: f32) {
+    use objc2::rc::Retained;
+    use objc2_app_kit::NSView;
+    use std::ffi::c_void;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSMainConnectionID() -> *mut c_void;
+        fn CGSSetWindowBackgroundBlurRadius(
+            connection: *mut c_void,
+            window_number: isize,
+            radius: i64,
+        ) -> i32;
+    }
+
+    let handle = window.window_handle().map(|h| h.as_raw());
+    let Ok(RawWindowHandle::AppKit(handle)) = handle else {
+        window.set_blur(radius > 0.0);
+        return;
+    };
+    // SAFETY: winit hands out a valid NSView pointer and calls us on the main
+    // thread. The two CGS functions are the ones winit itself declares and
+    // calls for `set_blur`, with the same argument types.
+    let status = unsafe {
+        let Some(view) = Retained::<NSView>::retain(handle.ns_view.as_ptr().cast()) else {
+            window.set_blur(radius > 0.0);
+            return;
+        };
+        let Some(ns_window) = view.window() else {
+            window.set_blur(radius > 0.0);
+            return;
+        };
+        CGSSetWindowBackgroundBlurRadius(
+            CGSMainConnectionID(),
+            ns_window.windowNumber(),
+            radius.round() as i64,
+        )
+    };
+    if status != 0 {
+        window.set_blur(radius > 0.0);
+    }
+}
+
+/// Shell name for the status bar, e.g. "zsh".
+fn shell_name(config: &Config) -> String {
+    let program = config
+        .shell
+        .as_deref()
+        .and_then(|s| s.split_whitespace().next().map(String::from))
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "sh".into());
+    Path::new(&program)
+        .file_name()
+        .map_or(program.clone(), |n| n.to_string_lossy().into_owned())
+}
+
+fn main() {
+    startup::init();
+    startup::mark("main");
+    let config = config::load();
+    startup::mark("config loaded");
+    let mut early = startup::Early::start(&config);
+    let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
+        Ok(event_loop) => event_loop,
+        Err(err) => {
+            eprintln!("nyx: {err}");
+            std::process::exit(1);
+        }
+    };
+    startup::mark("event loop created");
+    let clipboard = arboard::Clipboard::new()
+        .map_err(|err| eprintln!("nyx: clipboard unavailable: {err}"))
+        .ok();
+    startup::mark("clipboard ready");
+    let (git, requests) = mpsc::channel();
+    let worker_proxy = event_loop.create_proxy();
+    if let Err(err) = std::thread::Builder::new()
+        .name("nyx-git".into())
+        .spawn(move || {
+            git::worker(requests, |pane, info| {
+                worker_proxy.send_event(UserEvent::Git(pane, info)).is_ok()
+            })
+        })
+    {
+        eprintln!("nyx: git status unavailable: {err}");
+    }
+    let mut app = App {
+        theme: config.colors.theme(),
+        glass: config.glass,
+        saved_glass: config.glass,
+        font_size: config.font_size,
+        shell_name: shell_name(&config),
+        config,
+        gpu: None,
+        windows: HashMap::new(),
+        panes: HashMap::new(),
+        next_pane: startup::FIRST_PANE,
+        clipboard,
+        proxy: event_loop.create_proxy(),
+        git,
+        early: None,
+        prespawned: None,
+    };
+    // Start reading the early shell now, so its first output is parsed by
+    // the time the window draws.
+    if let Some(pty) = early.pty.take() {
+        let id = app.next_pane;
+        app.next_pane += 1;
+        // The real window id is set when the first window adopts the pane.
+        match app.start_pane(WindowId::dummy(), id, early.grid, Rect::default(), pty) {
+            Ok(pane) => app.prespawned = Some(pane),
+            Err(err) => eprintln!("nyx: cannot start shell: {err}"),
+        }
+    }
+    app.early = Some(early);
+    if let Err(err) = event_loop.run_app(&mut app) {
+        eprintln!("nyx: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_names() {
+        let config = Config {
+            shell: Some("/opt/homebrew/bin/fish -l".into()),
+            ..Config::default()
+        };
+        assert_eq!(shell_name(&config), "fish");
+    }
+}
