@@ -1,27 +1,166 @@
-# Nyx
+<p align="center">
+  <img src="assets/icon-1024.png" width="128" alt="Nyx icon">
+</p>
 
-Nyx is a light, GPU-rendered terminal emulator for macOS, with tabs, splits,
-a translucent glass window and a command palette.
+<h1 align="center">Nyx</h1>
 
-## Build and run
+<p align="center">
+  A small, fast, GPU-rendered terminal for macOS.<br>
+  Glass window, tabs, splits and a command palette, in about 7,000 lines of Rust.
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/splits.png" width="820" alt="Nyx with two panes">
+</p>
+
+## Why Nyx
+
+Most terminals grow until they are a platform. Nyx goes the other way: it does
+the things a terminal is used for every day, does them fast, and leaves the
+rest out.
+
+- **It opens instantly.** The shell is started before the window exists, fonts
+  and the GPU are set up on background threads, and the first frame is drawn
+  before the window is shown. Your prompt is waiting for you, not the other way
+  round.
+- **It keeps up with output.** The terminal engine has fast paths for runs of
+  plain text, for colour sequences and for scrolling into history, and reads
+  from the shell on its own thread. End to end it runs at the speed macOS can
+  deliver the bytes.
+- **It is quiet when idle.** Nothing is polled and nothing blinks. An idle Nyx
+  uses 0% CPU.
+- **It looks like one thing.** One translucent window with its own tab bar,
+  status bar, palette and controls, drawn by the same renderer as the text.
+- **It is small enough to read.** The app is about 7,000 lines of Rust in
+  eleven files. No plugin system, no scripting language, no settings UI to
+  maintain.
+
+## Features
+
+**Window**
+- Translucent "glass" background with adjustable fill and blur (⌘⇧O), with
+  Clear, Default, Frosted and Opaque presets
+- Tabs in the title bar, with overflow scrolling when there are many
+- Split panes, right and down, nested as deep as you like, with draggable
+  dividers and dimming of inactive panes
+- Status bar with git branch and changed-file count, shell, grid size and
+  frame time
+
+**Terminal**
+- xterm-compatible emulation with 256 colours and truecolor, alternate screen,
+  mouse reporting and bracketed paste
+- Bold, italic, underline, strikethrough, dim and inverse; wide characters,
+  combining marks and colour emoji
+- 10,000 lines of scrollback by default
+- Selection by drag, word (double-click) and line (triple-click); ⌘-click to
+  open links
+- Input method support, including Vietnamese Telex, in panes and in the palette
+
+**Command palette**
+- ⌘K opens a fuzzy-searchable list of every command, with its shortcut
+
+<p align="center">
+  <img src="docs/screenshots/palette.png" width="410" alt="Command palette">
+  <img src="docs/screenshots/glass.png" width="410" alt="Glass controls">
+</p>
+
+## Performance
+
+Measured on an Apple M4 Pro, macOS 26, against Ghostty 1.3.1, both in a
+94×29 window. The machine was under load during the runs, so read the numbers
+as a comparison, not as absolutes.
+
+**Startup** (process launch until the first command of a minimal shell runs,
+five launches each)
+
+| | Nyx | Ghostty |
+|---|---|---|
+| Median | 23 ms | 229 ms |
+| Range | 20–34 ms | 199–267 ms |
+
+Nyx puts its first frame on screen 150–200 ms after launch.
+
+**Throughput** (`cat` of a file, then a cursor-position round trip so every
+byte has been processed; median of six runs, lower is better)
+
+| Input | Nyx | Ghostty |
+|---|---|---|
+| 50 MB of plain ASCII lines | 0.61 s | 0.69 s |
+| 30 MB of truecolor text | 0.39 s | 0.62 s |
+| 20 MB of mixed Unicode | 0.20 s | 0.23 s |
+| `seq 1 2000000` | 0.22 s | 0.27 s |
+| 20 MB of cursor addressing | 0.26 s | 0.33 s |
+
+The macOS pseudo-terminal hands a terminal about 1 KB per read, which caps
+every terminal at roughly 100–200 MB/s. The engine on its own parses the same
+files at 160–300 MB/s, so most of what is left is the kernel.
+
+Memory use after these runs was about the same for both (126 MB and 129 MB).
+
+You can reproduce the engine numbers:
+
+```sh
+python3 benches/gen_data.py benches/data     # creates about 135 MB of input
+cargo bench --bench engine -- parse          # parser and grid only
+cargo bench --bench engine -- full           # through a real pty
+```
+
+## How it compares
+
+Nyx is not trying to replace a full-featured terminal. It is for people who
+want the core of one, fast, on a Mac.
+
+| | Nyx | Larger terminals |
+|---|---|---|
+| Platforms | macOS only | usually several |
+| Size | about 7,000 lines of app code | tens to hundreds of thousands |
+| Configuration | one short TOML file | large option surface |
+| Tabs, splits, palette | built in | built in or via a multiplexer |
+| Translucent window with live controls | built in | varies |
+| Ligatures, scripting, plugins, settings UI | no | often |
+| Inline images | not yet | often |
+
+If you rely on ligatures, session restore, a scripting API or Linux and
+Windows builds, a larger terminal is the better choice today.
+
+## Install
 
 Requires macOS 13 or later and a Rust toolchain.
 
 ```sh
-cargo run --release
+git clone https://github.com/nguyenthuan155632/Nyx.git
+cd Nyx
+scripts/bundle.sh --install    # builds Nyx.app and copies it to /Applications
 ```
 
-## Bundle and install
+To build without installing, run `scripts/bundle.sh` (the app is written to
+`target/Nyx.app`), or run straight from the source tree with
+`cargo run --release`.
 
-```sh
-scripts/bundle.sh            # builds target/Nyx.app (ad-hoc signed)
-scripts/bundle.sh --install  # also copies it to /Applications/Nyx.app
-```
+The app is signed ad hoc, not notarised.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌘K | Command palette |
+| ⌘T / ⌘N | New tab / new window |
+| ⌘W | Close pane, then tab, then window |
+| ⌘D / ⌘⇧D | Split right / split down |
+| ⌘⌥ + arrows | Move focus between panes |
+| ⌘1 – ⌘8, ⌘9 | Go to tab / last tab |
+| ⌘⇧[ / ⌘⇧] | Previous / next tab |
+| ⌘⇧O | Glass controls |
+| ⌘⇧K | Clear scrollback |
+| ⌘C / ⌘V | Copy / paste |
+| ⌘= / ⌘− / ⌘0 | Font size: larger / smaller / reset |
+| ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | Scroll |
+
+The command palette lists every command.
 
 ## Configuration
 
-Nyx reads its configuration from `~/.config/nyx/config.toml`. Every key is
-optional:
+Nyx reads `~/.config/nyx/config.toml`. Every key is optional:
 
 ```toml
 font_family = "Menlo"
@@ -37,21 +176,53 @@ rows = 30
 fill = 0.55           # 0.20 - 1.0
 blur = 36             # 0 - 60
 dim_inactive = true
+
+# [colors]
+# foreground = "#DDE3F0"
+# background = "#0A0E1C"
+# cursor     = "#6FE3B6"
+# selection  = "#26324F"
+# palette    = ["#1C2233", "..."]   # 16 ANSI colours: 8 normal, then 8 bright
 ```
 
-Fill and blur changed with the glass popover (⌘⇧O) or a palette preset are
-written back to the `[glass]` table; the rest of the file is left as it is.
+Fill and blur changed with the glass controls or a palette preset are written
+back to the `[glass]` table; the rest of the file is left as it is.
 
-## Shortcuts
+## How it works
 
-The command palette (⌘K) lists every command.
+- **Engine.** `vendor/alacritty_terminal` and `vendor/vte` are copies of the
+  Alacritty terminal crates with fast paths added: printable ASCII is scanned
+  eight bytes at a time and written to the grid in runs, CSI parameters are
+  parsed in a tight loop, and rows about to be recycled from scrollback are
+  prefetched. A reader thread drains the pty while a second thread parses, and
+  wake-ups to the UI are coalesced.
+- **Renderer.** `src/render.rs` draws with wgpu on Metal: an instanced
+  rounded-rectangle pipeline for the chrome and a glyph atlas for text, with
+  rows cached by content so an unchanged line costs nothing.
+- **Chrome.** `src/ui.rs` is a pure function from window state to rectangles,
+  labels and hit regions, which keeps it easy to test.
+- **Startup.** `src/startup.rs` spawns the shell first and loads fonts and the
+  GPU device in parallel.
 
-## Icon
-
-The app icon is drawn by `scripts/make-icon.swift`. To regenerate
-`assets/icon-1024.png`, `assets/Nyx.iconset` and `assets/Nyx.icns`, run from
-the project root:
+## Development
 
 ```sh
-swift scripts/make-icon.swift
+cargo test --release                 # unit, differential and pty tests
+cargo clippy --release --all-targets
 ```
+
+`tests/differential.rs` feeds the same input to the vendored engine and to the
+unmodified crates.io engine, split at random points, and compares every cell,
+the cursor, the modes and every reply. `tests/event_loop.rs` runs the reader
+and parser threads against a real pty.
+
+The app icon is drawn by `scripts/make-icon.swift`; run
+`swift scripts/make-icon.swift` from the project root to regenerate it. The
+design boards the interface was built from are in `design/`.
+
+## Acknowledgements
+
+Nyx stands on [alacritty_terminal](https://github.com/alacritty/alacritty) and
+[vte](https://github.com/alacritty/vte) (Apache-2.0), [wgpu](https://wgpu.rs),
+[winit](https://github.com/rust-windowing/winit) and
+[cosmic-text](https://github.com/pop-os/cosmic-text).
