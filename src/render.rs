@@ -1397,10 +1397,6 @@ impl Surface {
             glyph_split = self.glyphs.len();
         }
 
-        upload(gpu, &mut self.quad_buf, &self.quads, "quads");
-        upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
-        upload(gpu, &mut self.image_buf, &self.images, "images");
-
         crate::startup::mark_once("first frame prepared");
         #[cfg(target_os = "macos")]
         let unhosted = if self.shown {
@@ -1430,6 +1426,12 @@ impl Surface {
                 return false;
             }
         };
+        // Only now that the frame will be submitted: every write is staged
+        // in a new GPU buffer that lives until the next submit, and while
+        // the window is occluded (a locked screen) there is none.
+        upload(gpu, &mut self.quad_buf, &self.quads, "quads");
+        upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
+        upload(gpu, &mut self.image_buf, &self.images, "images");
         let view = texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

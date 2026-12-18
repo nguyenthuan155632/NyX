@@ -1964,7 +1964,13 @@ impl ApplicationHandler<UserEvent> for App {
                 self.mouse_input(event_loop, wid, state, button)
             }
             WindowEvent::MouseWheel { delta, .. } => self.mouse_wheel(wid, delta),
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
+                // The event can be stale: the one for the size the window was
+                // created with arrives after the resize that opening the
+                // window asks for. Laying out for it would reflow the whole
+                // scrollback twice (and signal the shell twice), so go by the
+                // size the window has now.
+                let size = win.window.inner_size();
                 if let Some(gpu) = self.gpu.as_ref() {
                     win.surface.resize(gpu, size.width, size.height);
                 }
