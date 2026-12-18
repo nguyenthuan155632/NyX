@@ -3,8 +3,6 @@ name = "nyx"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-# Tests are listed below. tests/images.rs is left out until the inline image
-# crate is wired in (it exercises the image code of the old engine).
 autotests = false
 
 [dependencies]
@@ -12,6 +10,7 @@ arboard = "3.7.0"
 dirs = "7.0.0"
 glyphon = "0.12"
 memmap2 = "0.9"
+nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
 nyx-vt = { path = "crates/nyx-vt" }
 objc2 = "0.5"

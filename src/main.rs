@@ -1,7 +1,6 @@
 mod config;
 mod emoji;
 mod git;
-mod images;
 mod input;
 mod palette;
 mod panes;
@@ -98,8 +97,7 @@ impl Pane {
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
         self.term
             .lock()
-            .term
-            .set_cell_size_px(metrics.cell_w as u16, metrics.cell_h as u16);
+            .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
         if grid == self.grid {
             return;
         }
@@ -569,8 +567,7 @@ impl App {
         let pane = self.start_pane(window, id, grid, rect, pty)?;
         pane.term
             .lock()
-            .term
-            .set_cell_size_px(metrics.cell_w as u16, metrics.cell_h as u16);
+            .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
         Ok(pane)
     }
 
@@ -589,13 +586,18 @@ impl App {
             ..Default::default()
         };
         let proxy = self.proxy.clone();
-        let images = images::Images::new(
-            self.config.image_memory as usize * (1 << 20),
-            Arc::new(move || {
-                let _ = proxy.send_event(UserEvent::Images(id));
-            }),
+        let wake: nyx_images::Waker = Arc::new(move || {
+            let _ = proxy.send_event(UserEvent::Images(id));
+        });
+        let term = PaneTerm::new(
+            grid.0,
+            grid.1,
+            config,
+            &self.theme,
+            (self.config.image_memory as usize) << 20,
+            wake,
+            pty.writer(),
         );
-        let term = PaneTerm::new(grid.0, grid.1, config, &self.theme, images, pty.writer());
         let term = Arc::new(TermLock::new(term));
         let proxy = self.proxy.clone();
         pty.attach(term.clone(), move |event| {
@@ -1198,7 +1200,7 @@ impl App {
             Action::Focus(dir) => self.move_focus(wid, dir),
             Action::ClearScrollback => {
                 if let Some(pane) = self.focused(wid) {
-                    pane.term.lock().term.clear_history();
+                    pane.term.lock().clear_history();
                     pane.write(&b"\x0c"[..]);
                     self.redraw(wid);
                 }
@@ -1902,11 +1904,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
                 };
-                let redraw = {
-                    let mut guard = pane.term.lock();
-                    let pt = &mut *guard;
-                    pt.images.poll(&mut pt.term)
-                };
+                let redraw = pane.term.lock().poll_images();
                 if redraw
                     && let Some(win) = self.windows.get(&pane.window)
                 {

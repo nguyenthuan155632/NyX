@@ -1,6 +1,5 @@
 //! Inline images on nyx-vt: kitty graphics protocol and iTerm2
 //! `OSC 1337 ; File`, driven through the parser like a PTY would. Headless.
-//! These are the scenarios of the engine Nyx used before, re-expressed.
 
 mod common;
 

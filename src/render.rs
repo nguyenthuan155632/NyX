@@ -20,13 +20,13 @@ use glyphon::{
     Attrs, Buffer, CacheKey, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style,
     SwashCache, SwashContent, Weight, Wrap,
 };
+use nyx_images::{Draw as ImageDraw, Frame as ImageFrame, Layer as ImageLayer, PLACEHOLDER};
 use nyx_vt::{CursorShape, Damage, Flags, Point, Row, Terminal, UnderlineStyle};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::config::{Rgb, Theme};
 use crate::emoji::{self, Presentation};
-use crate::images::{BELOW_BACKGROUND, ImageDraw, PLACEHOLDER};
 use crate::scene::{Font, FrameStats, Label, Measure, PaneView, Prim, Quad, Rgba, Scene};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -1042,13 +1042,20 @@ struct ImageTexture {
 impl ImageTexture {
     fn new(gpu: &Gpu, draw: &ImageDraw) -> Option<Self> {
         let p = &draw.pixels;
-        let max = gpu.device.limits().max_texture_dimension_2d;
-        if p.width == 0 || p.height == 0 || p.width > max || p.height > max {
+        if p.width == 0 || p.height == 0 || p.rgba.len() < p.width as usize * p.height as usize * 4 {
             return None;
         }
+        // Larger than the GPU takes: upload a reduced copy. Texture
+        // coordinates are fractions of the image, so drawing is unchanged.
+        let max = gpu.device.limits().max_texture_dimension_2d;
+        let reduced = (p.width > max || p.height > max).then(|| shrink(p, max));
+        let (width, height, rgba) = match &reduced {
+            Some((w, h, rgba)) => (*w, *h, rgba.as_slice()),
+            None => (p.width, p.height, p.rgba.as_slice()),
+        };
         let size = wgpu::Extent3d {
-            width: p.width,
-            height: p.height,
+            width,
+            height,
             depth_or_array_layers: 1,
         };
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -1068,10 +1075,10 @@ impl ImageTexture {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &p.rgba,
+            rgba,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(p.width * 4),
+                bytes_per_row: Some(width * 4),
                 rows_per_image: None,
             },
             size,
@@ -1093,20 +1100,42 @@ impl ImageTexture {
         });
         Some(Self {
             bind_group,
-            bytes: p.rgba.len(),
+            bytes: rgba.len(),
             used: 0,
         })
     }
 }
 
-/// Where an image is drawn relative to the terminal's own layers.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ImageLayer {
-    /// Under cell backgrounds (z < -2^30).
-    UnderBackground,
-    /// Over backgrounds, under text (z < 0).
-    UnderText,
-    OverText,
+/// Averages `factor` x `factor` blocks of `p` (premultiplied RGBA, so plain
+/// averages are right) into an image whose sides are at most `max`.
+fn shrink(p: &nyx_images::Pixels, max: u32) -> (u32, u32, Vec<u8>) {
+    let factor = p.width.max(p.height).div_ceil(max.max(1));
+    let (w, h) = (p.width.div_ceil(factor), p.height.div_ceil(factor));
+    let (sw, sh, f) = (p.width as usize, p.height as usize, factor as usize);
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    let mut sum = vec![0u32; w as usize * 4];
+    for y in 0..h as usize {
+        sum.fill(0);
+        let rows = (y * f)..((y + 1) * f).min(sh);
+        let count_y = rows.len();
+        for sy in rows {
+            let src = &p.rgba[sy * sw * 4..(sy + 1) * sw * 4];
+            for (sx, px) in src.as_chunks::<4>().0.iter().enumerate() {
+                let o = sx / f * 4;
+                for c in 0..4 {
+                    sum[o + c] += u32::from(px[c]);
+                }
+            }
+        }
+        let dst = &mut out[y * w as usize * 4..(y + 1) * w as usize * 4];
+        for x in 0..w as usize {
+            let count = (count_y * (((x + 1) * f).min(sw) - x * f)) as u32;
+            for c in 0..4 {
+                dst[x * 4 + c] = ((sum[x * 4 + c] + count / 2) / count) as u8;
+            }
+        }
+    }
+    (w, h, out)
 }
 
 /// One image instance of the frame: its texture is `(pane, uid)`.
@@ -1450,11 +1479,11 @@ impl Surface {
                 // under text, text, images over text.
                 let pane_quads = count(pane_quads, QUAD_BYTES);
                 draw_layer(&mut pass, gpu, quads, 0..pane_quads, None, 0..0);
-                images.draw(&mut pass, gpu, ImageLayer::UnderBackground);
+                images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
                 draw_layer(&mut pass, gpu, quads, pane_quads..count(quad_split, QUAD_BYTES), None, 0..0);
-                images.draw(&mut pass, gpu, ImageLayer::UnderText);
+                images.draw(&mut pass, gpu, ImageLayer::BelowText);
                 draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..count(glyph_split, GLYPH_BYTES));
-                images.draw(&mut pass, gpu, ImageLayer::OverText);
+                images.draw(&mut pass, gpu, ImageLayer::AboveText);
             }
             if !scene.over.is_empty() {
                 draw_layer(
@@ -1547,8 +1576,7 @@ impl Surface {
             } else {
                 cache.snap.update(&pt.term, theme, key);
                 pt.term.reset_damage();
-                cache.snap.images.clear();
-                pt.images.draws(&pt.term, &mut cache.snap.images);
+                pt.images.frame(&pt.term, &mut cache.snap.images);
                 // Textures of deleted images go as soon as the terminal says so.
                 let removed = pt.images.removed_generation();
                 if removed != cache.images_removed {
@@ -1568,12 +1596,12 @@ impl Surface {
             push_rect(&mut self.quads, r, (ox, oy), clip);
         }
 
-        // Image seam: textures are uploaded here, from `images::ImageDraw`.
+        // Textures are uploaded here, after the lock is released.
         add_images(
             gpu,
             &mut cache.textures,
             pane.id,
-            &cache.snap.images,
+            &cache.snap.images.draws,
             (ox, oy),
             m,
             clip,
@@ -1744,15 +1772,8 @@ fn add_images(
         v0 += (cy0 - y0) * dv;
         v1 -= (y1 - cy1) * dv;
         put(out, &[cx0, cy0, cx1 - cx0, cy1 - cy0, u0, v0, u1, v1]);
-        let layer = if d.z < BELOW_BACKGROUND {
-            ImageLayer::UnderBackground
-        } else if d.z < 0 {
-            ImageLayer::UnderText
-        } else {
-            ImageLayer::OverText
-        };
         items.push(ImageItem {
-            layer,
+            layer: d.layer,
             pane,
             uid: d.uid,
         });
@@ -1969,8 +1990,8 @@ struct PaneSnap {
     cursor: Rects,
     /// Top-left pixel of the cursor cell when it is in view.
     cursor_cell: Option<(f32, f32)>,
-    /// Image placements in view.
-    images: Vec<ImageDraw>,
+    /// Images in view.
+    images: ImageFrame,
 }
 
 /// Everything about the cursor a row copy needs.
@@ -2265,6 +2286,32 @@ fn box_rects(rects: &mut Rects, c: char, x: f32, y: f32, m: CellMetrics, color: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An image over the texture limit is reduced by a whole factor to fit,
+    /// averaging blocks (partial blocks at the edges included).
+    #[test]
+    fn shrink_fits_the_texture_limit() {
+        // 5x3: each pixel's red is its column * 10, alpha 255.
+        let mut rgba = Vec::new();
+        for _ in 0..3 {
+            for x in 0..5u8 {
+                rgba.extend_from_slice(&[x * 10, 0, 0, 255]);
+            }
+        }
+        let p = nyx_images::Pixels {
+            width: 5,
+            height: 3,
+            rgba,
+        };
+        let (w, h, out) = shrink(&p, 4);
+        assert_eq!((w, h), (3, 2));
+        assert_eq!(out.len(), 3 * 2 * 4);
+        let reds: Vec<u8> = out.as_chunks::<4>().0.iter().map(|px| px[0]).collect();
+        assert_eq!(reds, [5, 25, 40, 5, 25, 40]);
+        assert!(out.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+        let (w, h, _) = shrink(&p, 2);
+        assert_eq!((w, h), (2, 1));
+    }
 
     /// At font sizes where the advance is not a whole number of pixels, the
     /// shaper's positions drift away from the cells (by up to a column every

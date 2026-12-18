@@ -105,8 +105,7 @@ pub struct Draw {
 
 `dst` is relative to the viewport's top-left cell and already includes the
 display offset and the pixel offsets inside the first cell (as fractions of
-a cell), exactly like `ImageDraw::dst` before: multiply by the cell size and
-add the pane origin. `top` is negative for an image that starts above the
+a cell): multiply by the cell size and add the pane origin. `top` is negative for an image that starts above the
 viewport. The public modules `base64`, `decode`, `kitty`, `iterm` and
 `placeholder` hold the building blocks (decoders, parsers, diacritics
 table) for tests and tools.
@@ -114,8 +113,8 @@ table) for tests and tools.
 ## How the app wires this in
 
 **Who owns what.** Each pane owns one `Images` next to its
-`nyx_vt::Terminal`, inside the same lock (the `PaneTerm` of nyx-vt's
-`PORTING.md`). The handler installed in the terminal and the `Images` handle
+`nyx_vt::Terminal`, inside the same lock (Nyx's `PaneTerm`, in
+`src/terminal.rs`). The handler installed in the terminal and the `Images` handle
 share one store through an internal `Arc<Mutex<_>>`; that mutex is only
 ever taken while the terminal lock is held, so it is never contended and
 cannot deadlock. Never call `Images` methods that take the terminal without
@@ -130,15 +129,18 @@ pub struct PaneTerm {
 
 impl PaneTerm {
     fn new(cols: usize, lines: usize, config: nyx_vt::Config, image_memory_mib: usize,
-           writer: nyx_pty::Writer, wake: impl Fn() + Send + Sync + 'static) -> Self {
+           writer: nyx_pty::Writer, wake: nyx_images::Waker) -> Self {
         let mut term = nyx_vt::Terminal::new(cols, lines, config);
-        term.set_cell_size_px(cell_w, cell_h);
         let images = nyx_images::Images::with_budget(image_memory_mib << 20);
-        images.set_cell_size(cell_w as u32, cell_h as u32);
         images.attach(&mut term);
-        // Was `term.set_image_waker`: post `UserEvent::Images(pane_id)`.
-        images.set_waker(Some(std::sync::Arc::new(wake)));
+        // Posts `UserEvent::Images(pane_id)` to the UI thread.
+        images.set_waker(Some(wake));
         PaneTerm { term, images, writer }
+    }
+
+    fn set_cell_size(&mut self, w: u16, h: u16) {
+        self.term.set_cell_size_px(w, h);
+        self.images.set_cell_size(w.into(), h.into());
     }
 
     fn flush(&mut self) {
@@ -159,9 +161,9 @@ impl nyx_pty::Sink for PaneTerm {
 **Replies.** All replies go out through `Images::take_replies`, which
 returns the terminal's own replies and the image replies in order, and
 holds back everything behind a reply that waits for a background decode.
-Call it (via `flush`) wherever the app used to call `term.take_replies()`:
-after `advance`, after `resize` (mode 2048 reports), after
-`clipboard_reply`, and after `poll`.
+Call it (via `flush`) instead of `term.take_replies()`: after `advance`,
+after `resize` (mode 2048 reports), after `clipboard_reply`, and after
+`poll`.
 
 **Events.**
 
@@ -176,24 +178,24 @@ after `advance`, after `resize` (mode 2048 reports), after
 | `image_memory` config change | `images.set_budget(mib << 20)` |
 | pane close | drop the `PaneTerm`; the decoder thread ends when the last handle goes |
 
-**Each frame** (in `Snapshot::take`, under the lock, replacing
-`term.image_draws(&mut self.images)`):
+**Each frame** (when the renderer copies the pane's rows, under the lock):
 
 ```rust
-// `self.frame` is a nyx_images::Frame kept in the Snapshot; `frame`
+// `frame` is a nyx_images::Frame kept with the pane's snapshot; `frame`
 // clears and refills it.
-pane.images.frame(&term, &mut self.frame);
-// Text: skip the glyph of placeholder cells (was `cell.c == PLACEHOLDER`).
-if self.frame.hides(y, x) { /* draw a space */ }
-// Textures (was `term.graphics().removed_generation()` / `has_uid`):
+pane.images.frame(&term, &mut frame);
+// Text: skip the glyph of placeholder cells. `frame.hides(y, x)` answers
+// this for the viewport; a renderer that copies only changed rows can test
+// `cell.ch == nyx_images::PLACEHOLDER` instead, which is the same set.
+if frame.hides(y, x) { /* draw a space */ }
+// Textures: drop those of removed images.
 let removed = pane.images.removed_generation();
 if removed != cache.images_removed {
     cache.images_removed = removed;
     cache.textures.retain(|uid, _| pane.images.has_uid(*uid));
 }
-// `add_images` works unchanged on `&self.frame.draws`: `d.uid`, `d.pixels`,
-// `d.src`, `d.dst`, and `d.layer` instead of comparing `d.z` with
-// BELOW_BACKGROUND.
+// After the lock is released: upload `d.pixels` for new `d.uid`s and draw
+// `d.src` into `d.dst` in the pass of `d.layer`, for each of `frame.draws`.
 ```
 
 `frame` costs one pass over the placements in view plus a scan of the
@@ -222,31 +224,13 @@ remove one of these workarounds.
 
 ## Changes needed in nyx-vt
 
-1. **Placements below a scroll region that feeds the scrollback**
-   (`src/term/control.rs`, `Terminal::scroll_up_from`). When the region
-   starts at line 0 of the main screen and ends above the bottom, the rows
-   below it keep their screen position but get new absolute line numbers.
-   The code calls `region_changed(after + bottom, after + lines, 0)`, which
-   clears placements under the *new* numbers; the placements anchored to
-   those rows keep their *old* numbers and so show one row higher per
-   scrolled line (inside the region). They should move by `+n` instead: for
-   `before + bottom .. before + lines` add `n` to `line` (a
-   `Placements::shift` without the range check of `shift_region`). Test:
-   `lines_below_a_scroll_region_keep_their_images` (ignored until fixed).
-2. **ED 0 and ED 1 should not remove placements** (`src/term/control.rs`,
-   `Terminal::erase_display`, cases 0 and 1 call
-   `clear_placements_on_screen`). kitty and the previous engine remove
-   images only for ED 2 and ED 3, and nyx-vt's own documentation says so.
-   As it is, `CSI J` with the cursor on an image's last row (where kitty
-   leaves it after `C=0`) deletes the image. Test:
-   `erasing_below_the_cursor_keeps_images` (ignored until fixed).
-3. **Cursor after a placement at the right edge** (`src/term/strings.rs`,
+1. **Cursor after a placement at the right edge** (`src/term/strings.rs`,
    `Terminal::apply_graphics`, `GraphicsCommand::Place` with
    `move_cursor`). nyx-vt leaves the cursor on the last column with a
    pending wrap; kitty moves it to column 0 of the next line (index,
    scrolling if needed). Worked around in `Images::sync` by feeding `CR IND`
    when the cursor is still where the placement left it.
-4. **Notify the handler of RIS and screen switches** (`src/graphics.rs`,
+2. **Notify the handler of RIS and screen switches** (`src/graphics.rs`,
    `GraphicsHandler`; called from `full_reset`, `enter_alt`, `leave_alt` in
    `src/term/control.rs`). Add provided methods `fn reset(&mut self) {}` and
    `fn screen_changed(&mut self, alternate: bool) {}`. Worked around by
@@ -254,46 +238,44 @@ remove one of these workarounds.
    sync and payload start; a switch to the alternate screen and back between
    two syncs goes unnoticed (stale alternate-screen images are then kept
    until evicted).
-5. **A place in the reply stream for late replies** (`src/graphics.rs`,
+3. **A place in the reply stream for late replies** (`src/graphics.rs`,
    `GraphicsCommand`; `src/term/mod.rs`, `replies`). For example
    `GraphicsCommand::ReplyLater(token)` that holds the terminal's later
    replies back until `Terminal::complete_reply(token, bytes)`. Worked
    around by splitting the input after every ST and keeping an ordered
    queue in the store (`Images::take_replies`).
-6. **Delete by cell and z-index** (`src/graphics.rs`, `DeleteTarget`):
+4. **Delete by cell and z-index** (`src/graphics.rs`, `DeleteTarget`):
    `AtCellZ(col, line, z)` for kitty `d=q`. Worked around in `sync` by
    deleting the matching placements one by one.
-7. **Placements of the inactive screen** (`src/term/mod.rs`,
+5. **Placements of the inactive screen** (`src/term/mod.rs`,
    `Terminal::placements`): add `placements_of(alternate: bool)` (and a
    screen for `GraphicsCommand::Delete`). Images evicted while their screen
    is inactive keep their placements in the terminal until that screen is
    active again; they are not drawn meanwhile and are removed at the next
    sync there.
-8. **Cell size getter** (`src/term/mod.rs`): `Terminal::cell_size_px()`.
+6. **Cell size getter** (`src/term/mod.rs`): `Terminal::cell_size_px()`.
    Commands use the size in `GraphicsContext`; drawing placeholder cells
    uses the last size seen or `Images::set_cell_size`.
-9. Only if iTerm2 multipart transfers are wanted: route `1337;FileEnd` to
+7. Only if iTerm2 multipart transfers are wanted: route `1337;FileEnd` to
    the handler (`src/term/strings.rs`, `is_iterm_image`).
 
 ## Tests
 
 ```sh
-cargo test --release
-cargo test --release -- --ignored   # the two cases waiting for nyx-vt fixes
+cargo test --release -p nyx-images
 ```
 
-* `tests/images.rs`: the 32 scenarios of the previous engine (queries,
-  quiet levels, chunked transmission split anywhere, raw/zlib formats, ids,
+* `tests/images.rs`: queries, quiet levels, chunked transmission split anywhere, raw/zlib formats, ids,
   numbers and placement ids, every delete mode, scrolling and scroll
-  regions, clears, alternate screen and RIS, resize, budget and eviction,
+  regions (including lines below a region that feeds the scrollback),
+  clears, alternate screen and RIS, resize, budget and eviction,
   file/temp file/shared memory, background decoding with ordered replies,
   iTerm2, hostile input, base64, decoders, kitty and iTerm2 arguments, and
-  Unicode placeholders including two captures from a TUI program), plus one
-  ignored case (nyx-vt change 1).
+  Unicode placeholders including two captures from a TUI program.
 * `tests/anchoring.rs`: placements follow their text through reflow
   (narrower, wider, into the scrollback and back), screens keep separate
   ids, host scrollback clearing, cursor wrap at the right edge, deferred work
-  done before the next byte, and one ignored case (nyx-vt change 2).
+  done before the next byte, and ED 0/ED 1 leaving images in place.
 * `tests/protocol.rs`: refused actions, retransmission, layers, display
   offset, aborted and interleaved transmissions, sixel, iTerm2 limits,
   placement and image limits, reply pass-through, feeding the terminal

@@ -164,11 +164,9 @@ fn deferred_work_is_done_before_the_next_command() {
     assert_eq!(d[1].dst, [1.0, 1.0, 1.0, 1.0]);
 }
 
-/// ED 0 and ED 1 erase text, not images: kitty (and the engine Nyx used
-/// before) remove images only for ED 2 and ED 3. nyx-vt 0.1 also drops
-/// placements crossing the erased lines, so an image whose last row holds
-/// the cursor disappears on `CSI J` (see the README, "Changes needed in
-/// nyx-vt").
+/// ED 0 and ED 1 erase text, not images: as in kitty, images are removed
+/// only by ED 2 and ED 3, so an image whose last row holds the cursor (where
+/// `C=0` leaves it) survives `CSI J`.
 #[test]
 fn erasing_below_the_cursor_keeps_images() {
     let mut t = T::new(20, 6);

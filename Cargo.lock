@@ -1186,6 +1186,7 @@ dependencies = [
  "dirs",
  "glyphon",
  "memmap2",
+ "nyx-images",
  "nyx-pty",
  "nyx-vt",
  "objc2 0.5.3",

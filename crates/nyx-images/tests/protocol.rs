@@ -1,4 +1,4 @@
-//! Protocol details beyond the scenarios carried over from the old engine.
+//! Protocol details beyond the scenarios of `images.rs`.
 
 mod common;
 
