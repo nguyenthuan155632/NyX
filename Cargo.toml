@@ -23,7 +23,10 @@ winit = "0.30"
 # The unmodified crates.io engine, used as the reference in the differential
 # tests and as the baseline in the engine benchmark.
 alacritty_upstream = { package = "alacritty_terminal", version = "=0.26.0" }
+base64 = "0.22"
+flate2 = "1.1"
 libc = "0.2"
+png = "0.18"
 
 [[bench]]
 name = "engine"

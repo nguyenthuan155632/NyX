@@ -11,6 +11,10 @@ pub type Rgb = [u8; 3];
 pub const FILL_RANGE: RangeInclusive<f32> = 0.20..=1.0;
 /// Allowed background blur radius, in points.
 pub const BLUR_RANGE: RangeInclusive<f32> = 0.0..=60.0;
+/// Longest `terminal_name`, in bytes.
+pub const TERMINAL_NAME_MAX: usize = 64;
+/// What XTVERSION reports unless `terminal_name` says otherwise.
+pub const DEFAULT_TERMINAL_NAME: &str = concat!("nyx ", env!("CARGO_PKG_VERSION"));
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -27,6 +31,14 @@ pub struct Config {
     pub rows: u16,
     /// Shell program; defaults to the user's login shell.
     pub shell: Option<String>,
+    /// Memory for decoded inline images per terminal, in MiB.
+    pub image_memory: u32,
+    /// Name and version reported to XTVERSION (`CSI > q`); defaults to
+    /// `DEFAULT_TERMINAL_NAME`. Some programs decide which features to use
+    /// from this reply.
+    pub terminal_name: Option<String>,
+    /// Extra environment variables for every shell Nyx starts.
+    pub env: std::collections::BTreeMap<String, String>,
     pub colors: Colors,
     pub glass: Glass,
 }
@@ -65,6 +77,9 @@ impl Default for Config {
             cols: 100,
             rows: 30,
             shell: None,
+            image_memory: 320,
+            terminal_name: None,
+            env: Default::default(),
             colors: Colors::default(),
             glass: Glass::default(),
         }
@@ -166,10 +181,28 @@ impl Colors {
     }
 }
 
+impl Config {
+    /// The reply to XTVERSION: `terminal_name`, or the default.
+    pub fn version_report(&self) -> String {
+        self.terminal_name.clone().unwrap_or_else(|| DEFAULT_TERMINAL_NAME.into())
+    }
+}
+
+/// A terminal name goes verbatim into a DCS reply, so it must be printable
+/// ASCII (no escape or string terminator can sneak in) and short.
+fn valid_terminal_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= TERMINAL_NAME_MAX && name.bytes().all(|b| (0x20..0x7F).contains(&b))
+}
+
 fn parse(text: &str) -> Result<Config, toml::de::Error> {
     let mut cfg: Config = toml::from_str(text)?;
     cfg.glass = cfg.glass.clamped();
     cfg.padding = if cfg.padding.is_finite() { cfg.padding.clamp(0.0, 64.0) } else { 14.0 };
+    if let Some(name) = cfg.terminal_name.take_if(|name| !valid_terminal_name(name)) {
+        eprintln!(
+            "nyx: terminal_name {name:?} ignored: it must be 1 to {TERMINAL_NAME_MAX} printable ASCII characters"
+        );
+    }
     Ok(cfg)
 }
 
@@ -387,6 +420,26 @@ mod tests {
         // CRLF files stay CRLF.
         let out = with_glass("a = 1\r\n[glass]\r\nfill = 1\r\n", 0.5, 2.0).unwrap();
         assert_eq!(out, "a = 1\r\n[glass]\r\nfill = 0.5\r\nblur = 2\r\n");
+    }
+
+    #[test]
+    fn terminal_name_is_validated() {
+        let cfg = parse("").unwrap();
+        assert_eq!(cfg.terminal_name, None);
+        assert_eq!(cfg.version_report(), DEFAULT_TERMINAL_NAME);
+        assert!(DEFAULT_TERMINAL_NAME.starts_with("nyx "));
+        let cfg = parse("terminal_name = \"myterm 1.2\"\n").unwrap();
+        assert_eq!(cfg.version_report(), "myterm 1.2");
+        let longest = "x".repeat(TERMINAL_NAME_MAX);
+        let cfg = parse(&format!("terminal_name = \"{longest}\"\n")).unwrap();
+        assert_eq!(cfg.version_report(), longest);
+        // Anything that could break out of the reply, or is unreasonable,
+        // falls back to the default.
+        for bad in ["", "   ", "a\\u001b\\\\", "caf\u{e9}", "tab\\there", &"x".repeat(TERMINAL_NAME_MAX + 1)] {
+            let cfg = parse(&format!("terminal_name = \"{bad}\"\n")).unwrap();
+            assert_eq!(cfg.version_report(), DEFAULT_TERMINAL_NAME, "{bad:?}");
+        }
+        assert!(parse("terminal_name = 5\n").is_err());
     }
 
     #[test]

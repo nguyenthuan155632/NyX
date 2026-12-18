@@ -53,12 +53,15 @@ version = "0.26.0"
 dependencies = [
  "base64",
  "bitflags 2.13.2",
+ "flate2",
+ "gif",
  "home",
  "libc",
  "log",
  "miow",
  "parking_lot",
  "piper",
+ "png",
  "polling",
  "regex-automata",
  "rustix 1.1.6",
@@ -68,6 +71,8 @@ dependencies = [
  "unicode-width",
  "vte 0.15.0",
  "windows-sys 0.59.0",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -726,6 +731,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "weezl",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1203,12 +1217,15 @@ dependencies = [
  "alacritty_terminal 0.26.0",
  "alacritty_terminal 0.26.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "arboard",
+ "base64",
  "dirs",
+ "flate2",
  "glyphon",
  "libc",
  "memmap2",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
+ "png",
  "pollster",
  "serde",
  "sys-locale",

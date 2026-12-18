@@ -34,6 +34,11 @@ pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
         ("TERM", "xterm-256color"),
         ("COLORTERM", "truecolor"),
         ("TERM_PROGRAM", "nyx"),
+        // This CLI draws inline images only in terminals it knows by name,
+        // and only with its full-screen renderer. Nyx supports the protocol
+        // it uses, so opt in. `[env]` in the config can override either.
+        ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
+        ("CLAUDE_CODE_NO_FLICKER", "1"),
     ];
     let shell = cfg.shell.as_deref().and_then(|s| {
         let mut words = s.split_whitespace().map(String::from);
@@ -43,9 +48,11 @@ pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
         shell,
         working_directory: cwd.filter(|d| d.is_dir()).or_else(dirs::home_dir),
         drain_on_exit: false,
+        // The user's variables come last so they can override ours.
         env: env
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain(cfg.env.iter().map(|(k, v)| (k.clone(), v.clone())))
             .collect(),
     }
 }

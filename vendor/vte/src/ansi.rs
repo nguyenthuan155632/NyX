@@ -548,6 +548,9 @@ pub trait Handler {
     /// Identify the terminal (should write back to the pty stream).
     fn identify_terminal(&mut self, _intermediate: Option<char>) {}
 
+    /// Report the terminal's name and version (XTVERSION, `CSI > 0 q`).
+    fn report_version(&mut self) {}
+
     /// Report device status.
     fn device_status(&mut self, _: usize) {}
 
@@ -712,6 +715,20 @@ pub trait Handler {
 
     /// Pop the last title from the stack.
     fn pop_title(&mut self) {}
+
+    /// An application program command (`ESC _ ... ESC \\`) started.
+    fn apc_start(&mut self) {}
+
+    /// The next piece of the current application program command.
+    fn apc_put(&mut self, _data: &[u8]) {}
+
+    /// The application program command ended; `terminated` is false when it
+    /// was cancelled by CAN or SUB.
+    fn apc_end(&mut self, _terminated: bool) {}
+
+    /// iTerm2 file transfer, `OSC 1337 ; File = args : data`. `args` is the
+    /// text between `File=` and the first `:`, `data` the base64 after it.
+    fn iterm_file(&mut self, _args: &[u8], _data: &[u8]) {}
 
     /// Report text area size in pixels.
     fn text_area_size_pixels(&mut self) {}
@@ -1364,6 +1381,36 @@ where
     }
 
     #[inline]
+    fn osc_dispatch_raw(&mut self, raw: &[u8], _bell_terminated: bool) -> bool {
+        const FILE: &[u8] = b"1337;File=";
+        if !raw.starts_with(FILE) {
+            return false;
+        }
+        let rest = &raw[FILE.len()..];
+        let (args, data) = match rest.iter().position(|&b| b == b':') {
+            Some(colon) => (&rest[..colon], &rest[colon + 1..]),
+            None => (rest, &[][..]),
+        };
+        self.handler.iterm_file(args, data);
+        true
+    }
+
+    #[inline]
+    fn apc_start(&mut self) {
+        self.handler.apc_start();
+    }
+
+    #[inline]
+    fn apc_put(&mut self, data: &[u8]) {
+        self.handler.apc_put(data);
+    }
+
+    #[inline]
+    fn apc_end(&mut self, terminated: bool) {
+        self.handler.apc_end(terminated);
+    }
+
+    #[inline]
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         let terminator = if bell_terminated { "\x07" } else { "\x1b\\" };
 
@@ -1746,6 +1793,7 @@ where
                 let mode = next_param_or(0);
                 handler.report_private_mode(PrivateMode::new(mode));
             },
+            ('q', [b'>']) if next_param_or(0) == 0 => handler.report_version(),
             ('q', [b' ']) => {
                 // DECSCUSR (CSI Ps SP q) -- Set Cursor Style.
                 let cursor_style_id = next_param_or(0);

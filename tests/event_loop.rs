@@ -414,3 +414,84 @@ fn resize_reaches_the_child() {
     assert!(s.shutdown(Duration::from_secs(3)));
 }
 
+
+
+/// Resize the terminal the way the UI does: through the event loop, which
+/// keeps the resize in its place in the output.
+fn resize_in_order(s: &new::Session, cols: usize, lines: usize) {
+    use alacritty_terminal::event_loop::Msg;
+    s.sender.send(Msg::ResizeTerminal(new::window(cols, lines))).unwrap();
+}
+
+fn wait_for(s: &new::Session, timeout: Duration, mut done: impl FnMut(&[String]) -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        s.pump(Duration::from_millis(20), |_| false);
+        if done(&s.screen_text()) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn quick_resizes_leave_child_and_grid_the_same_size() {
+    let mut s = new::start("/bin/sh", &["-c", "read x; stty size; exec sleep 30"], 210, 49, false);
+    std::thread::sleep(Duration::from_millis(100));
+    // A few font size steps in a row, as fast as the keys come.
+    for (cols, lines) in [(200, 47), (190, 44), (181, 42), (190, 44), (200, 47), (96, 22)] {
+        resize_in_order(&s, cols, lines);
+    }
+    s.input(b"\n");
+    assert!(wait_for(&s, Duration::from_secs(5), |text| text.iter().any(|l| l == "22 96")), "{:?}", s.screen_text());
+    let term = s.term.lock();
+    use alacritty_terminal::grid::Dimensions;
+    assert_eq!((term.columns(), term.screen_lines()), (96, 22));
+    drop(term);
+    assert!(s.shutdown(Duration::from_secs(3)));
+}
+
+#[test]
+fn resize_during_a_synchronized_redraw_keeps_its_layout() {
+    // A full-screen redraw laid out for 60 columns, words placed with absolute
+    // columns, held in a synchronized update that ends a little later.
+    let words = "one two three four five six seven eight nine ten eleven";
+    let mut frame = String::from("\x1b[?2026h\x1b[H\x1b[2J");
+    let mut col = 1;
+    for word in words.split(' ') {
+        frame += &format!("\x1b[{col}G{word}");
+        col += word.len() + 1;
+    }
+    let path = scratch("sync_redraw");
+    std::fs::write(&path, frame).unwrap();
+    let script = format!("printf 'ready\\n'; cat '{}'; sleep 0.5; printf '\\033[?2026l'; exec sleep 30", path.display());
+    let mut s = new::start("/bin/sh", &["-c", &script], 60, 6, false);
+    assert!(wait_for(&s, Duration::from_secs(5), |text| text.iter().any(|l| l == "ready")));
+
+    // The redraw is read and held back by now; the window narrows before the
+    // update ends (the program has not seen the new size when it wrote it).
+    std::thread::sleep(Duration::from_millis(40));
+    resize_in_order(&s, 20, 6);
+    std::thread::sleep(Duration::from_millis(700));
+    resize_in_order(&s, 60, 6);
+
+    // Parsed at the width it was written for and reflowed, the line comes back
+    // whole. Parsed at 20 columns, the words would pile up at the margin, wrap,
+    // and spread over the screen when it grows again.
+    let all_lines = |s: &new::Session| {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line};
+        let term = s.term.lock();
+        let grid = term.grid();
+        (grid.topmost_line().0..=grid.bottommost_line().0)
+            .map(|l| (0..grid.columns()).map(|c| grid[Line(l)][Column(c)].c).collect::<String>().trim_end().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !all_lines(&s).iter().any(|l| l == words) {
+        s.pump(Duration::from_millis(20), |_| false);
+    }
+    let lines = all_lines(&s);
+    assert!(lines.iter().any(|l| l == words), "{lines:?}");
+    assert!(s.shutdown(Duration::from_secs(3)));
+}

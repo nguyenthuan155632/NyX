@@ -14,6 +14,7 @@ use log::{debug, trace};
 use unicode_width::UnicodeWidthChar;
 
 use crate::event::{Event, EventListener};
+use crate::graphics::{self, Graphics, ImageDraw, placeholder};
 use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Side};
 use crate::selection::{Selection, SelectionRange, SelectionType};
@@ -327,6 +328,9 @@ pub struct Term<T> {
 
     /// Config directly for the terminal.
     config: Config,
+
+    /// Inline images.
+    graphics: Graphics,
 }
 
 /// Configuration options for the [`Term`].
@@ -351,6 +355,14 @@ pub struct Config {
 
     /// OSC52 support mode.
     pub osc52: Osc52,
+
+    /// Bytes of decoded inline image data kept per terminal.
+    pub image_budget: usize,
+
+    /// Name and version reported for XTVERSION (`CSI > 0 q`). `None` leaves
+    /// the query unanswered. Programs use the reply to tell that a terminal
+    /// is there to be asked about further capabilities, such as images.
+    pub version_report: Option<String>,
 }
 
 impl Default for Config {
@@ -362,6 +374,8 @@ impl Default for Config {
             vi_mode_cursor_style: Default::default(),
             kitty_keyboard: Default::default(),
             osc52: Default::default(),
+            image_budget: graphics::DEFAULT_BUDGET,
+            version_report: None,
         }
     }
 }
@@ -423,6 +437,7 @@ impl<T> Term<T> {
         let damage = TermDamageState::new(num_cols, num_lines);
 
         Term {
+            graphics: Graphics::new(config.image_budget),
             inactive_grid,
             scroll_region,
             event_proxy,
@@ -514,6 +529,8 @@ impl<T> Term<T> {
         } else {
             self.grid.update_history(self.config.scrolling_history);
         }
+
+        self.graphics.set_budget(self.config.image_budget);
 
         if self.config.kitty_keyboard != old_config.kitty_keyboard {
             self.keyboard_mode_stack = Vec::new();
@@ -674,8 +691,13 @@ impl<T> Term<T> {
         self.vi_mode_cursor.point.line += delta;
 
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
+        let cursors = (self.grid.cursor.point.line, self.inactive_grid.cursor.point.line);
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
+
+        // Images keep their distance to the cursor, which stays with the text.
+        self.graphics.shift(is_alt, (self.grid.cursor.point.line - cursors.0).0 as i64);
+        self.graphics.shift(!is_alt, (self.inactive_grid.cursor.point.line - cursors.1).0 as i64);
 
         // Invalidate selection and tabs only when necessary.
         if old_cols != num_cols {
@@ -730,6 +752,7 @@ impl<T> Term<T> {
 
         mem::swap(&mut self.grid, &mut self.inactive_grid);
         self.mode ^= TermMode::ALT_SCREEN;
+        self.graphics.set_alt(self.mode.contains(TermMode::ALT_SCREEN));
         self.selection = None;
         self.mark_fully_damaged();
     }
@@ -759,6 +782,7 @@ impl<T> Term<T> {
 
         // Scroll between origin and bottom
         self.grid.scroll_down(&region, lines);
+        self.graphics.scroll_down(region.start.0, region.end.0, lines);
         self.mark_fully_damaged();
     }
 
@@ -778,6 +802,7 @@ impl<T> Term<T> {
         self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
 
         self.grid.scroll_up(&region, lines);
+        self.graphics.scroll_up(region.start.0, region.end.0, lines, self.grid.history_size());
 
         // Scroll vi mode cursor.
         let viewport_top = Line(-(self.grid.display_offset() as i32));
@@ -1036,6 +1061,112 @@ impl<T> Term<T> {
         };
         trace!("Setting keyboard mode to {new_mode:?}");
         self.mode |= new_mode;
+    }
+}
+
+/// Inline images.
+impl<T: EventListener> Term<T> {
+    /// Sends a reply to the PTY, after any reply still waiting for an image decode.
+    fn reply(&mut self, event: Event) {
+        if self.graphics.replies_waiting() {
+            self.graphics.queue_reply(event);
+        } else {
+            self.event_proxy.send_event(event);
+        }
+    }
+
+    fn flush_replies(&mut self) {
+        while let Some(event) = self.graphics.pop_reply() {
+            self.event_proxy.send_event(event);
+        }
+    }
+
+    fn image_ctx(&self) -> graphics::Ctx {
+        graphics::Ctx {
+            line: self.grid.cursor.point.line.0,
+            col: self.grid.cursor.point.column.0,
+            lines: self.screen_lines(),
+            cols: self.columns(),
+        }
+    }
+
+    /// Sends replies, then moves the cursor past a placed image as kitty does:
+    /// to the column after it on its last row, wrapping to the next line.
+    fn after_image(&mut self, moved: Option<(u32, u32)>) {
+        self.flush_replies();
+        if self.graphics.take_changed() {
+            self.mark_fully_damaged();
+        }
+        let Some((cols, rows)) = moved else { return };
+        for _ in 1..rows {
+            self.linefeed();
+        }
+        let col = self.grid.cursor.point.column.0 + cols as usize;
+        self.grid.cursor.input_needs_wrap = false;
+        if col >= self.columns() {
+            self.grid.cursor.point.column = Column(0);
+            self.linefeed();
+        } else {
+            self.grid.cursor.point.column = Column(col);
+        }
+    }
+
+    /// Takes images decoded in the background and sends the replies that
+    /// waited for them. Returns true if anything changed.
+    pub fn poll_images(&mut self) -> bool {
+        let changed = self.graphics.poll();
+        if changed {
+            self.graphics.take_changed();
+            self.flush_replies();
+            self.mark_fully_damaged();
+        }
+        changed
+    }
+
+    /// Lets large images decode on a background thread; `waker` is called from
+    /// that thread when results are ready for [`Term::poll_images`].
+    pub fn set_image_waker(&mut self, waker: Option<graphics::Waker>) {
+        self.graphics.set_waker(waker);
+    }
+}
+
+impl<T> Term<T> {
+    /// Size of one cell in pixels, used to size images.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.graphics.set_cell_size(width, height);
+    }
+
+    /// Image placements in view, ordered by z-index; appended to `out`.
+    /// Includes the images shown by Unicode placeholder cells.
+    pub fn image_draws(&self, out: &mut Vec<ImageDraw>) {
+        let start = out.len();
+        let (lines, offset) = (self.screen_lines(), self.grid.display_offset());
+        self.graphics.draws(lines, offset, out);
+        // Placeholder cells only show something through a virtual placement,
+        // so without one the grid is not searched at all.
+        if !self.graphics.has_virtual() {
+            return;
+        }
+        for row in 0..lines {
+            let cells = &self.grid[Line(row as i32 - offset as i32)][..];
+            if !cells.iter().any(|c| c.c == placeholder::PLACEHOLDER) {
+                continue;
+            }
+            let found = cells.iter().enumerate().filter(|(_, c)| c.c == placeholder::PLACEHOLDER).map(
+                |(col, c)| placeholder::Cell {
+                    col,
+                    fg: placeholder::color_id(c.fg),
+                    underline: c.underline_color().map_or(0, placeholder::color_id),
+                    marks: c.zerowidth().unwrap_or(&[]),
+                },
+            );
+            self.graphics.placeholder_row(row, found, out);
+        }
+        out[start..].sort_by_key(|d| d.z);
+    }
+
+    pub fn graphics(&self) -> &Graphics {
+        &self.graphics
     }
 }
 
@@ -1321,15 +1452,22 @@ impl<T: EventListener> Handler for Term<T> {
             None => {
                 trace!("Reporting primary device attributes");
                 let text = String::from("\x1b[?6c");
-                self.event_proxy.send_event(Event::PtyWrite(text));
+                self.reply(Event::PtyWrite(text));
             },
             Some('>') => {
                 trace!("Reporting secondary device attributes");
                 let version = version_number(env!("CARGO_PKG_VERSION"));
                 let text = format!("\x1b[>0;{version};1c");
-                self.event_proxy.send_event(Event::PtyWrite(text));
+                self.reply(Event::PtyWrite(text));
             },
             _ => debug!("Unsupported device attributes intermediate"),
+        }
+    }
+
+    fn report_version(&mut self) {
+        if let Some(version) = &self.config.version_report {
+            let text = format!("\x1bP>|{version}\x1b\\");
+            self.reply(Event::PtyWrite(text));
         }
     }
 
@@ -1343,7 +1481,7 @@ impl<T: EventListener> Handler for Term<T> {
         let current_mode =
             self.keyboard_mode_stack.last().unwrap_or(&KeyboardModes::NO_MODE).bits();
         let text = format!("\x1b[?{current_mode}u");
-        self.event_proxy.send_event(Event::PtyWrite(text));
+        self.reply(Event::PtyWrite(text));
     }
 
     #[inline]
@@ -1396,12 +1534,12 @@ impl<T: EventListener> Handler for Term<T> {
         match arg {
             5 => {
                 let text = String::from("\x1b[0n");
-                self.event_proxy.send_event(Event::PtyWrite(text));
+                self.reply(Event::PtyWrite(text));
             },
             6 => {
                 let pos = self.grid.cursor.point;
                 let text = format!("\x1b[{};{}R", pos.line + 1, pos.column + 1);
-                self.event_proxy.send_event(Event::PtyWrite(text));
+                self.reply(Event::PtyWrite(text));
             },
             _ => debug!("unknown device status query: {arg}"),
         };
@@ -1738,7 +1876,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Requested write of escape sequence for color code {prefix}: color[{index}]");
 
         let terminator = terminator.to_owned();
-        self.event_proxy.send_event(Event::ColorRequest(
+        self.reply(Event::ColorRequest(
             index,
             Arc::new(move |color| {
                 format!(
@@ -1799,7 +1937,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let terminator = terminator.to_owned();
 
-        self.event_proxy.send_event(Event::ClipboardLoad(
+        self.reply(Event::ClipboardLoad(
             clipboard_type,
             Arc::new(move |text| {
                 let base64 = Base64.encode(text);
@@ -1848,12 +1986,14 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
             },
             ansi::ClearMode::All => {
+                self.graphics.clear_screen(screen_lines);
                 if self.mode.contains(TermMode::ALT_SCREEN) {
                     self.grid.reset_region(..);
                 } else {
                     let old_offset = self.grid.display_offset();
 
-                    self.grid.clear_viewport();
+                    let positions = self.grid.clear_viewport();
+                    self.graphics.scrolled_into_history(positions);
 
                     // Compute number of lines scrolled by clearing the viewport.
                     let lines = self.grid.display_offset().saturating_sub(old_offset);
@@ -1866,6 +2006,7 @@ impl<T: EventListener> Handler for Term<T> {
             },
             ansi::ClearMode::Saved if self.history_size() > 0 => {
                 self.grid.clear_history();
+                self.graphics.clear_history();
 
                 self.vi_mode_cursor.point.line =
                     self.vi_mode_cursor.point.line.grid_clamp(self, Boundary::Cursor);
@@ -1902,6 +2043,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.cursor_style = None;
         self.grid.reset();
         self.inactive_grid.reset();
+        self.graphics.reset();
         self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
         self.tabs = TabStops::new(self.columns());
         self.title_stack = Vec::new();
@@ -2149,7 +2291,7 @@ impl<T: EventListener> Handler for Term<T> {
             PrivateMode::Unknown(_) => ModeState::NotSupported,
         };
 
-        self.event_proxy.send_event(Event::PtyWrite(format!(
+        self.reply(Event::PtyWrite(format!(
             "\x1b[?{};{}$y",
             mode.raw(),
             state as u8,
@@ -2206,7 +2348,7 @@ impl<T: EventListener> Handler for Term<T> {
             ansi::Mode::Unknown(_) => ModeState::NotSupported,
         };
 
-        self.event_proxy.send_event(Event::PtyWrite(format!(
+        self.reply(Event::PtyWrite(format!(
             "\x1b[{};{}$y",
             mode.raw(),
             state as u8,
@@ -2318,8 +2460,30 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn apc_start(&mut self) {
+        self.graphics.apc_start();
+    }
+
+    #[inline]
+    fn apc_put(&mut self, data: &[u8]) {
+        self.graphics.apc_put(data);
+    }
+
+    fn apc_end(&mut self, terminated: bool) {
+        let ctx = self.image_ctx();
+        let moved = self.graphics.apc_end(terminated, ctx);
+        self.after_image(moved);
+    }
+
+    fn iterm_file(&mut self, args: &[u8], data: &[u8]) {
+        let ctx = self.image_ctx();
+        let moved = self.graphics.iterm_file(args, data, ctx);
+        self.after_image(moved);
+    }
+
+    #[inline]
     fn text_area_size_pixels(&mut self) {
-        self.event_proxy.send_event(Event::TextAreaSizeRequest(Arc::new(move |window_size| {
+        self.reply(Event::TextAreaSizeRequest(Arc::new(move |window_size| {
             let height = window_size.num_lines * window_size.cell_height;
             let width = window_size.num_cols * window_size.cell_width;
             format!("\x1b[4;{height};{width}t")
@@ -2329,7 +2493,7 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn text_area_size_chars(&mut self) {
         let text = format!("\x1b[8;{};{}t", self.screen_lines(), self.columns());
-        self.event_proxy.send_event(Event::PtyWrite(text));
+        self.reply(Event::PtyWrite(text));
     }
 }
 

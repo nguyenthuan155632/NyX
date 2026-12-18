@@ -314,7 +314,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
     }
 
-    pub fn clear_viewport<D>(&mut self)
+    /// Returns the number of lines moved into history.
+    pub fn clear_viewport<D>(&mut self) -> usize
     where
         T: ResetDiscriminant<D>,
         D: PartialEq,
@@ -338,6 +339,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         for line in (0..(self.lines - positions)).map(Line::from) {
             self.raw[line].reset(&self.cursor.template);
         }
+
+        positions
     }
 
     /// Completely reset the grid state.

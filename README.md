@@ -55,6 +55,12 @@ rest out.
 - Selection by drag, word (double-click) and line (triple-click); ⌘-click to
   open links
 - Input method support, including Vietnamese Telex, in panes and in the palette
+- Inline images with the kitty graphics protocol and the iTerm2
+  `OSC 1337 ; File=` protocol: PNG, JPEG, GIF (first frame) and raw RGB/RGBA,
+  sized in cells or pixels, layered under or over text, scrolling with the
+  text into scrollback. Kitty's Unicode placeholders (U+10EEEE cells that
+  full-screen programs and multiplexers move around as text) are supported.
+  Animation, relative placements and Sixel are not.
 
 **Command palette**
 - ⌘K opens a fuzzy-searchable list of every command, with its shortcut
@@ -118,7 +124,7 @@ want the core of one, fast, on a Mac.
 | Tabs, splits, palette | built in | built in or via a multiplexer |
 | Translucent window with live controls | built in | varies |
 | Ligatures, scripting, plugins, settings UI | no | often |
-| Inline images | not yet | often |
+| Inline images | kitty and iTerm2 protocols | often |
 
 If you rely on ligatures, session restore, a scripting API or Linux and
 Windows builds, a larger terminal is the better choice today.
@@ -171,6 +177,11 @@ option_as_alt = true
 cols = 100            # initial window size, in cells
 rows = 30
 # shell = "/bin/zsh"  # defaults to your login shell
+image_memory = 320    # MiB of decoded inline images kept per terminal
+# terminal_name = "nyx 0.1.0"  # XTVERSION reply; defaults to "nyx <version>"
+
+# [env]                # extra environment variables for every shell
+# EDITOR = "nvim"
 
 [glass]
 fill = 0.55           # 0.20 - 1.0
@@ -187,6 +198,12 @@ dim_inactive = true
 
 Fill and blur changed with the glass controls or a palette preset are written
 back to the `[glass]` table; the rest of the file is left as it is.
+
+`terminal_name` is what Nyx answers when a program asks for the terminal's
+name and version (XTVERSION, `CSI > q`). Some programs choose features, such
+as inline images, by that name; set it only if you know what the program
+expects. It must be 1 to 64 printable ASCII characters, otherwise the default
+is used.
 
 ## How it works
 
