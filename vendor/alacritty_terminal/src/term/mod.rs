@@ -14,7 +14,7 @@ use log::{debug, trace};
 use unicode_width::UnicodeWidthChar;
 
 use crate::event::{Event, EventListener};
-use crate::graphics::{self, Graphics, ImageDraw};
+use crate::graphics::{self, Graphics, ImageDraw, placeholder};
 use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Side};
 use crate::selection::{Selection, SelectionRange, SelectionType};
@@ -1137,8 +1137,32 @@ impl<T> Term<T> {
     }
 
     /// Image placements in view, ordered by z-index; appended to `out`.
+    /// Includes the images shown by Unicode placeholder cells.
     pub fn image_draws(&self, out: &mut Vec<ImageDraw>) {
-        self.graphics.draws(self.screen_lines(), self.grid.display_offset(), out);
+        let start = out.len();
+        let (lines, offset) = (self.screen_lines(), self.grid.display_offset());
+        self.graphics.draws(lines, offset, out);
+        // Placeholder cells only show something through a virtual placement,
+        // so without one the grid is not searched at all.
+        if !self.graphics.has_virtual() {
+            return;
+        }
+        for row in 0..lines {
+            let cells = &self.grid[Line(row as i32 - offset as i32)][..];
+            if !cells.iter().any(|c| c.c == placeholder::PLACEHOLDER) {
+                continue;
+            }
+            let found = cells.iter().enumerate().filter(|(_, c)| c.c == placeholder::PLACEHOLDER).map(
+                |(col, c)| placeholder::Cell {
+                    col,
+                    fg: placeholder::color_id(c.fg),
+                    underline: c.underline_color().map_or(0, placeholder::color_id),
+                    marks: c.zerowidth().unwrap_or(&[]),
+                },
+            );
+            self.graphics.placeholder_row(row, found, out);
+        }
+        out[start..].sort_by_key(|d| d.z);
     }
 
     pub fn graphics(&self) -> &Graphics {

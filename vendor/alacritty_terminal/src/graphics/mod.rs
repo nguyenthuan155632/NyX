@@ -26,6 +26,7 @@ use crate::event::Event;
 pub mod base64;
 pub mod decode;
 pub mod kitty;
+pub mod placeholder;
 
 pub use decode::Pixels;
 use decode::Format;
@@ -108,10 +109,25 @@ struct Placement {
     z: i32,
 }
 
+/// A placement made with `U=1`: never drawn by itself, it says how
+/// Unicode placeholder cells show the image. It has no position on screen,
+/// so scrolling and clearing leave it alone.
+#[derive(Debug, Clone)]
+struct Virtual {
+    image: u32,
+    id: u32,
+    /// Size in cells as given; 0 when left to the image size.
+    cols: u32,
+    rows: u32,
+    src: [f32; 4],
+    z: i32,
+}
+
 #[derive(Default)]
 struct Store {
     images: HashMap<u32, Image>,
     placements: Vec<Placement>,
+    virtuals: Vec<Virtual>,
     /// Lines scrolled into history (or off the top) so far.
     scrolled: i64,
     next_internal: u32,
@@ -138,6 +154,11 @@ impl Store {
 
     fn by_number(&self, number: u32) -> Option<u32> {
         self.images.values().filter(|i| i.number == number).max_by_key(|i| i.uid).map(|i| i.id)
+    }
+
+    /// Whether image `id` has a placement of either kind.
+    fn is_placed(&self, id: u32) -> bool {
+        self.placements.iter().any(|p| p.image == id) || self.virtuals.iter().any(|v| v.image == id)
     }
 }
 
@@ -281,6 +302,18 @@ impl Graphics {
         self.stores[self.alt as usize].placements.len()
     }
 
+    /// Virtual placements (`U=1`) of the active screen.
+    pub fn virtual_count(&self) -> usize {
+        self.stores[self.alt as usize].virtuals.len()
+    }
+
+    /// Whether Unicode placeholder cells can show anything on the active
+    /// screen. When not, the grid need not be searched for them.
+    #[inline]
+    pub fn has_virtual(&self) -> bool {
+        !self.stores[self.alt as usize].virtuals.is_empty()
+    }
+
     pub fn set_cell_size(&mut self, width: u32, height: u32) {
         self.cell = (width.max(1), height.max(1));
     }
@@ -290,9 +323,9 @@ impl Graphics {
         self.worker = None;
     }
 
-    fn fingerprint(&self) -> (u64, u64, usize, usize) {
+    fn fingerprint(&self) -> (u64, u64, usize, usize, usize) {
         let store = &self.stores[self.alt as usize];
-        (self.tick, self.removed, store.images.len(), store.placements.len())
+        (self.tick, self.removed, store.images.len(), store.placements.len(), store.virtuals.len())
     }
 
     /// Whether image state may have changed since the last call.
@@ -340,6 +373,78 @@ impl Graphics {
             });
         }
         out[start..].sort_by_key(|d| d.z);
+    }
+
+    /// Draws for the Unicode placeholder cells of screen row `row`, given in
+    /// column order. Consecutive cells showing consecutive columns of the
+    /// same image row become one draw.
+    pub fn placeholder_row<'a>(
+        &self,
+        row: usize,
+        cells: impl IntoIterator<Item = placeholder::Cell<'a>>,
+        out: &mut Vec<ImageDraw>,
+    ) {
+        let store = &self.stores[self.alt as usize];
+        if store.virtuals.is_empty() {
+            return;
+        }
+        // The placeholder directly to the left: column, colours, position.
+        let mut left: Option<(usize, u32, u32, placeholder::Position)> = None;
+        let mut run: Option<Run> = None;
+        for cell in cells {
+            let adjacent = left.filter(|l| l.0.checked_add(1) == Some(cell.col)).map(|l| (l.1, l.2, l.3));
+            let pos = placeholder::infer(&cell, adjacent);
+            left = Some((cell.col, cell.fg, cell.underline, pos));
+            let image = placeholder::image_id(cell.fg, pos.msb);
+            if let Some(r) = &mut run
+                && Some(r.image) == image
+                && r.placement == cell.underline
+                && r.row == pos.row
+                && r.screen_col + r.len as usize == cell.col
+                && r.col.checked_add(r.len) == Some(pos.col)
+            {
+                r.len += 1;
+                continue;
+            }
+            if let Some(r) = run.take() {
+                self.placeholder_draw(store, row, &r, out);
+            }
+            run = image.map(|image| Run {
+                image,
+                placement: cell.underline,
+                row: pos.row,
+                col: pos.col,
+                screen_col: cell.col,
+                len: 1,
+            });
+        }
+        if let Some(r) = run {
+            self.placeholder_draw(store, row, &r, out);
+        }
+    }
+
+    fn placeholder_draw(&self, store: &Store, row: usize, r: &Run, out: &mut Vec<ImageDraw>) {
+        // Placement 0 means any virtual placement of the image; the latest wins.
+        let Some(v) = store
+            .virtuals
+            .iter()
+            .rev()
+            .find(|v| v.image == r.image && (r.placement == 0 || v.id == r.placement))
+        else {
+            return;
+        };
+        let Some(image) = store.images.get(&v.image) else { return };
+        let Some(pixels) = &image.pixels else { return };
+        let cell = (self.cell.0 as f32, self.cell.1 as f32);
+        let Some(fit) = placeholder::Fit::new(v.src, v.cols, v.rows, cell, MAX_CELLS) else { return };
+        let Some((src, dst)) = fit.slice(r.row, r.col, r.len) else { return };
+        out.push(ImageDraw {
+            uid: image.uid,
+            pixels: pixels.clone(),
+            src,
+            dst: [r.screen_col as f32 + dst[0], row as f32 + dst[1], dst[2], dst[3]],
+            z: v.z,
+        });
     }
 
     // Screen events.
@@ -457,6 +562,7 @@ impl Graphics {
         }
         store.images.clear();
         store.placements.clear();
+        store.virtuals.clear();
         self.used -= freed;
     }
 
@@ -468,6 +574,7 @@ impl Graphics {
             self.used -= image.bytes;
             self.removed += 1;
             store.placements.retain(|p| p.image != id);
+            store.virtuals.retain(|v| v.image != id);
         }
     }
 
@@ -477,7 +584,7 @@ impl Graphics {
         let orphans: Vec<u32> = store
             .images
             .values()
-            .filter(|i| !i.client && !store.placements.iter().any(|p| p.image == i.id))
+            .filter(|i| !i.client && !store.is_placed(i.id))
             .map(|i| i.id)
             .collect();
         for id in orphans {
@@ -495,11 +602,11 @@ impl Graphics {
             for (si, store) in self.stores.iter().enumerate() {
                 let active = si == self.alt as usize;
                 for image in store.images.values() {
+                    // Images of virtual placements count as visible: whether
+                    // placeholder cells show them is not known here.
                     let visible = active
-                        && store
-                            .placements
-                            .iter()
-                            .any(|p| p.image == image.id && store.on_screen(p, self.lines));
+                        && (store.placements.iter().any(|p| p.image == image.id && store.on_screen(p, self.lines))
+                            || store.virtuals.iter().any(|v| v.image == image.id));
                     let key = (visible, image.used);
                     if best.as_ref().is_none_or(|b| key < b.0) {
                         best = Some((key, si == 1, image.id));
@@ -921,6 +1028,13 @@ impl Graphics {
             return Err("EINVAL:empty source rectangle".into());
         }
         let (cols, rows) = (cmd.cols.min(MAX_CELLS), cmd.rows.min(MAX_CELLS));
+        let src = [x as f32, y as f32, sw as f32, sh as f32];
+        if cmd.unicode != 0 {
+            // Shown only through placeholder cells: not at the cursor, and
+            // the cursor stays where it is.
+            self.add_virtual(Virtual { image: id, id: cmd.placement, cols, rows, src, z: cmd.z });
+            return Ok(None);
+        }
         let (dw, dh) = match (cols, rows) {
             (0, 0) => (sw as f32, sh as f32),
             (c, 0) => (c as f32 * cw, c as f32 * cw * sh as f32 / sw as f32),
@@ -929,9 +1043,25 @@ impl Graphics {
         };
         let x_off = (cmd.x_off as f32).min(cw - 1.0);
         let y_off = (cmd.y_off as f32).min(ch - 1.0);
-        let src = [x as f32, y as f32, sw as f32, sh as f32];
         let moved = self.add_placement(id, cmd.placement, src, (dw, dh), (x_off, y_off), (cols, rows), cmd.z, ctx);
         Ok((cmd.cursor_movement != 1).then_some(moved))
+    }
+
+    fn add_virtual(&mut self, v: Virtual) {
+        self.tick += 1;
+        let tick = self.tick;
+        let store = self.store();
+        // A new placement with the same id replaces the old one, as for
+        // ordinary placements; id 0 too, so that repeating the command does
+        // not pile up placements.
+        store.virtuals.retain(|old| !(old.image == v.image && old.id == v.id));
+        if store.virtuals.len() >= MAX_PLACEMENTS {
+            store.virtuals.remove(0);
+        }
+        if let Some(image) = store.images.get_mut(&v.image) {
+            image.used = tick;
+        }
+        store.virtuals.push(v);
     }
 
     /// Adds a placement of `dw` x `dh` pixels; returns the cells it covers.
@@ -998,14 +1128,21 @@ impl Graphics {
         let mut targets: Vec<u32> = Vec::new();
         match what.to_ascii_lowercase() {
             b'a' => store.placements.retain(|p| !store_on_screen(scrolled, p, lines)),
+            // Only deletes by image id, number or id range reach virtual
+            // placements: the others select by screen position, which
+            // virtual placements do not have.
             b'i' => {
                 targets.push(cmd.id);
-                store.placements.retain(|p| !(p.image == cmd.id && (cmd.placement == 0 || p.id == cmd.placement)));
+                let hit = |image: u32, id: u32| image == cmd.id && (cmd.placement == 0 || id == cmd.placement);
+                store.placements.retain(|p| !hit(p.image, p.id));
+                store.virtuals.retain(|v| !hit(v.image, v.id));
             },
             b'n' => {
-                if let Some(id) = store.by_number(cmd.number) {
-                    targets.push(id);
-                    store.placements.retain(|p| !(p.image == id && (cmd.placement == 0 || p.id == cmd.placement)));
+                if let Some(image) = store.by_number(cmd.number) {
+                    targets.push(image);
+                    let hit = |i: u32, id: u32| i == image && (cmd.placement == 0 || id == cmd.placement);
+                    store.placements.retain(|p| !hit(p.image, p.id));
+                    store.virtuals.retain(|v| !hit(v.image, v.id));
                 }
             },
             b'c' => store.placements.retain(|p| !covers(p, ctx.col as i64, ctx.line as i64)),
@@ -1021,6 +1158,7 @@ impl Graphics {
                 let range = cmd.src_x..=cmd.src_y;
                 targets.extend(store.images.keys().filter(|id| range.contains(id)));
                 store.placements.retain(|p| !range.contains(&p.image));
+                store.virtuals.retain(|v| !range.contains(&v.image));
             },
             _ => return,
         }
@@ -1029,7 +1167,7 @@ impl Graphics {
             let unplaced: Vec<u32> = store
                 .images
                 .values()
-                .filter(|i| !store.placements.iter().any(|p| p.image == i.id))
+                .filter(|i| !store.is_placed(i.id))
                 .filter(|i| targets.is_empty() || targets.contains(&i.id))
                 .map(|i| i.id)
                 .collect();
@@ -1110,6 +1248,17 @@ impl Graphics {
         self.changed = true;
         Some(self.add_placement(id, 0, src, (dw, dh), (0.0, 0.0), (0, 0), 0, ctx))
     }
+}
+
+/// Consecutive placeholder cells showing consecutive columns of one image row.
+struct Run {
+    image: u32,
+    placement: u32,
+    /// Image row and first image column, in cells of the placement box.
+    row: u32,
+    col: u32,
+    screen_col: usize,
+    len: u32,
 }
 
 enum Ready {

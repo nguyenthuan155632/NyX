@@ -23,6 +23,11 @@ use vte::ansi;
 #[cfg(unix)]
 mod pipelined;
 
+/// Grid dimensions of a window size, at least one cell.
+fn term_size(size: WindowSize) -> crate::term::test::TermSize {
+    crate::term::test::TermSize::new(usize::from(size.num_cols).max(1), usize::from(size.num_lines).max(1))
+}
+
 /// Max bytes to read from the PTY before forced terminal synchronization.
 pub(crate) const READ_BUFFER_SIZE: usize = 0x10_0000;
 
@@ -40,6 +45,14 @@ pub enum Msg {
 
     /// Instruction to resize the PTY.
     Resize(WindowSize),
+
+    /// Resize the terminal grid, then the PTY.
+    ///
+    /// Output read from the PTY before this message, including output held back
+    /// by a synchronized update, is parsed at the old size first: the program
+    /// wrote it for that size, and parsing it at the new one scatters text that
+    /// was positioned with absolute cursor moves.
+    ResizeTerminal(WindowSize),
 }
 
 /// The main event loop.
@@ -100,6 +113,17 @@ where
             match msg {
                 Msg::Input(input) => state.write_list.push_back(input),
                 Msg::Resize(window_size) => self.pty.on_resize(window_size),
+                Msg::ResizeTerminal(window_size) => {
+                    // This loop parses on this thread, so everything read so far
+                    // is parsed already, except a synchronized update.
+                    let mut terminal = self.terminal.lock();
+                    if state.parser.sync_timeout().sync_timeout().is_some() {
+                        state.parser.stop_sync(&mut *terminal);
+                    }
+                    terminal.resize(term_size(window_size));
+                    drop(terminal);
+                    self.pty.on_resize(window_size);
+                },
                 Msg::Shutdown => return false,
             }
         }

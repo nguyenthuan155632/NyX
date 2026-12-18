@@ -40,7 +40,7 @@ pub struct Command {
     pub cursor_movement: u32,
     /// `z`.
     pub z: i32,
-    /// `U`: unicode placeholders (unsupported).
+    /// `U`: 1 makes a virtual placement, shown by Unicode placeholder cells.
     pub unicode: u32,
     /// `d`: what to delete.
     pub delete: u8,

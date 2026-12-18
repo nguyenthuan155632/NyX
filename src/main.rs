@@ -110,6 +110,12 @@ impl Pane {
     }
 
     /// Resize the terminal and the PTY, only if the grid really changes.
+    ///
+    /// The PTY loop resizes the terminal itself, after parsing the output it
+    /// has already read: the program wrote that for the old size. Resizing the
+    /// terminal here at once would parse it at the new size, and a full-screen
+    /// redraw caught that way (easy with a few quick font size changes) lands
+    /// scattered over the screen and stays so in the scrollback.
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
         self.term
             .lock()
@@ -118,8 +124,7 @@ impl Pane {
             return;
         }
         self.grid = grid;
-        self.term.lock().resize(TermSize::new(grid.0, grid.1));
-        let _ = self.sender.send(Msg::Resize(window_size(grid, metrics)));
+        let _ = self.sender.send(Msg::ResizeTerminal(window_size(grid, metrics)));
     }
 
     /// Resize even when the grid looks unchanged: the PTY may still have a
@@ -143,9 +148,14 @@ impl Pane {
         (col.min(cols - 1), (cy as usize).min(lines - 1), side)
     }
 
+    /// Grid point of a visible cell. The terminal may still have its old size
+    /// for a moment after a resize, so the cell is clamped to it.
     fn grid_point(&self, col: usize, row: usize) -> Point {
-        let offset = self.term.lock().grid().display_offset();
-        Point::new(Line(row as i32 - offset as i32), Column(col))
+        let term = self.term.lock();
+        let grid = term.grid();
+        let col = col.min(grid.columns().saturating_sub(1));
+        let row = row.min(grid.screen_lines().saturating_sub(1));
+        Point::new(Line(row as i32 - grid.display_offset() as i32), Column(col))
     }
 
     fn report(&self, button: u8, pressed: bool, cell: (usize, usize), mods: ModifiersState) {
@@ -591,7 +601,7 @@ impl App {
         let term_config = term::Config {
             scrolling_history: self.config.scrollback,
             image_budget: self.config.image_memory as usize * (1 << 20),
-            version_report: Some(concat!("nyx ", env!("CARGO_PKG_VERSION")).into()),
+            version_report: Some(self.config.version_report()),
             ..Default::default()
         };
         let mut term = Term::new(

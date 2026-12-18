@@ -790,3 +790,300 @@ fn iterm_arguments() {
     assert_eq!((a.width, a.height), (Size::Cells(3.0), Size::Auto));
     assert_eq!(Args::parse(b"width=-4;height=nanpx").width, Size::Auto);
 }
+
+// Unicode placeholders.
+
+use alacritty_terminal::graphics::placeholder::{self, PLACEHOLDER};
+
+/// Frames of a full-screen program drawing an image with Unicode placeholders,
+/// reduced to graphics commands, cursor movement and colours. Captured at
+/// 100x40 cells in the alternate screen, told cells of 14x28 pixels. The
+/// image (`a=T,U=1`, i=14551424, 240x160, c=24,r=8) shows at row 25, column
+/// 73; the second file deletes it and re-sends it under new ids, drawn
+/// elsewhere.
+const PLACEHOLDER_FRAME: &[u8] = include_bytes!("data/placeholder_frame.bin");
+const AFTER_SUBMIT: &[u8] = include_bytes!("data/after_submit.bin");
+
+fn program_term() -> T {
+    let mut t = T::new(100, 40);
+    t.term.set_cell_size(14, 28);
+    t.feed(b"\x1b[?1049h");
+    t
+}
+
+/// A placeholder cell with diacritics for these numbers.
+fn ph(numbers: &[u32]) -> String {
+    let mut s = PLACEHOLDER.to_string();
+    s.extend(numbers.iter().map(|&n| placeholder::diacritic_char(n).unwrap()));
+    s
+}
+
+/// Cells covered by the draws, as (row, column), with duplicates.
+fn covered(draws: &[ImageDraw]) -> Vec<(i32, i32)> {
+    let mut cells = Vec::new();
+    for d in draws {
+        let [x, y, w, h] = d.dst;
+        for row in y.floor() as i32..(y + h).ceil() as i32 {
+            for col in x.floor() as i32..(x + w).ceil() as i32 {
+                cells.push((row, col));
+            }
+        }
+    }
+    cells.sort();
+    cells
+}
+
+fn rect(top: i32, left: i32, rows: i32, cols: i32) -> Vec<(i32, i32)> {
+    (top..top + rows).flat_map(|r| (left..left + cols).map(move |c| (r, c))).collect()
+}
+
+/// Checks that `draws` show a whole `iw`x`ih` image in `rows` horizontal
+/// strips, one per row, top to bottom, without gaps or overlaps.
+fn assert_tiles(draws: &[ImageDraw], iw: f32, ih: f32, rows: usize) {
+    assert_eq!(draws.len(), rows, "{draws:?}");
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    let strip = ih / rows as f32;
+    let mut draws = draws.to_vec();
+    draws.sort_by(|a, b| a.dst[1].total_cmp(&b.dst[1]));
+    for (i, d) in draws.iter().enumerate() {
+        let [sx, sy, sw, sh] = d.src;
+        assert!(close(sx, 0.0) && close(sw, iw), "{d:?}");
+        assert!(close(sy, i as f32 * strip) && close(sh, strip), "{d:?}");
+        assert_eq!((d.pixels.width, d.pixels.height), (iw as u32, ih as u32));
+    }
+}
+
+#[test]
+fn program_frame_shows_the_image_in_its_placeholder_cells() {
+    let mut t = program_term();
+    t.feed(PLACEHOLDER_FRAME);
+    assert!(t.replies.take().is_empty());
+    // One image with one virtual placement, which is not drawn by itself.
+    let g = t.term.graphics();
+    assert_eq!((g.image_count(), g.placement_count(), g.virtual_count()), (1, 0, 1));
+
+    // The cells keep their diacritics: row first, then column.
+    let grid = t.term.grid();
+    let marks = |line: i32, col: usize| grid[Line(line)][Column(col)].zerowidth().map(<[char]>::to_vec);
+    assert_eq!(grid[Line(25)][Column(73)].c, PLACEHOLDER);
+    assert_eq!(marks(25, 73), Some(vec!['\u{0305}', '\u{0305}']));
+    assert_eq!(marks(25, 74), Some(vec!['\u{0305}', '\u{030D}']));
+    assert_eq!(marks(26, 77), Some(vec!['\u{030D}', '\u{0312}']));
+    assert_eq!(marks(32, 96), Some(vec![placeholder::diacritic_char(7).unwrap(), placeholder::diacritic_char(23).unwrap()]));
+    assert_eq!(grid[Line(25)][Column(72)].c, ' ');
+    assert_eq!(grid[Line(25)][Column(97)].c, ' ');
+
+    // One draw per row, exactly over the 24x8 cells, slicing the image into
+    // strips that tile it.
+    let draws = t.draws();
+    assert_eq!(covered(&draws), rect(25, 73, 8, 24));
+    for d in &draws {
+        assert_eq!((d.dst[0], d.dst[2], d.dst[3]), (73.0, 24.0, 1.0), "{d:?}");
+    }
+    assert_tiles(&draws, 240.0, 160.0, 8);
+}
+
+#[test]
+fn program_redraw_replaces_the_image() {
+    let mut t = program_term();
+    t.feed(PLACEHOLDER_FRAME);
+    let old = t.draws()[0].uid;
+    t.feed(AFTER_SUBMIT);
+    assert!(t.replies.take().is_empty());
+    // The first two ids were deleted with their placements; the last one
+    // remains, drawn where the program put its placeholders.
+    let g = t.term.graphics();
+    assert_eq!((g.image_count(), g.placement_count(), g.virtual_count()), (1, 0, 1));
+    let draws = t.draws();
+    assert!(draws.iter().all(|d| d.uid != old && d.uid == draws[0].uid), "{draws:?}");
+    assert_eq!(covered(&draws), rect(9, 3, 8, 24));
+    assert_tiles(&draws, 240.0, 160.0, 8);
+
+    // Fed in pieces of every size, the result is the same.
+    for size in [1, 2, 3, 7, 64] {
+        let mut u = program_term();
+        for part in PLACEHOLDER_FRAME.chunks(size).chain(AFTER_SUBMIT.chunks(size)) {
+            u.feed(part);
+        }
+        assert_eq!(covered(&u.draws()), rect(9, 3, 8, 24), "pieces of {size}");
+    }
+}
+
+#[test]
+fn virtual_placement_is_not_drawn_at_the_cursor() {
+    let mut t = T::new(20, 5);
+    t.feed(b"ab");
+    t.feed(&apc("a=T,U=1,i=7,c=4,r=2,f=100", &png(40, 40, false)));
+    assert_eq!(t.replies.take(), [ok(7)]);
+    assert_eq!(t.cursor(), (0, 2));
+    assert!(t.draws().is_empty());
+    let g = t.term.graphics();
+    assert_eq!((g.placement_count(), g.virtual_count()), (0, 1));
+    // `a=p,U=1` makes one too, also with `C=0` and without moving.
+    t.feed(&apc("a=p,U=1,i=7,p=3,c=2,r=1", &[]));
+    assert_eq!(t.replies.take(), ["\x1b_Gi=7,p=3;OK\x1b\\".to_string()]);
+    assert_eq!(t.cursor(), (0, 2));
+    assert_eq!(t.term.graphics().virtual_count(), 2);
+    // Repeating it replaces the placement instead of adding one.
+    t.feed(&apc("a=p,U=1,i=7,p=3,c=2,r=1,q=1", &[]));
+    assert_eq!(t.term.graphics().virtual_count(), 2);
+    // On an image that does not exist: nothing, and quietly with q=2.
+    t.feed(&apc("a=p,U=1,q=2,i=4294967295", &[]));
+    assert!(t.replies.take().is_empty());
+    assert_eq!(t.term.graphics().virtual_count(), 2);
+    assert!(t.draws().is_empty());
+}
+
+#[test]
+fn placeholders_with_palette_ids_and_inferred_positions() {
+    let mut t = T::new(20, 5);
+    t.feed(&apc("a=T,U=1,q=2,i=42,c=3,r=2,f=100", &png(30, 40, false)));
+    // The protocol's example: only the first column has a row diacritic.
+    let text = format!("\x1b[38;5;42m{}{}{}\r\n{}{}{}\x1b[39m", ph(&[0]), ph(&[]), ph(&[]), ph(&[1]), ph(&[]), ph(&[]));
+    t.feed(text.as_bytes());
+    let draws = t.draws();
+    // Cells 10x20: a 30x40 box holds the 30x40 image exactly.
+    assert_eq!(covered(&draws), rect(0, 0, 2, 3));
+    assert_tiles(&draws, 30.0, 40.0, 2);
+}
+
+#[test]
+fn image_id_high_byte_comes_from_the_third_diacritic() {
+    let mut t = T::new(20, 5);
+    let id = 42 + (2 << 24);
+    t.feed(&apc(&format!("a=T,U=1,q=2,i={id},c=2,r=1,f=100"), &png(20, 20, false)));
+    // Truecolour 0x00002A is 42 too.
+    t.feed(format!("\x1b[38;2;0;0;42m{}{}", ph(&[0, 0, 2]), ph(&[0, 1, 2])).as_bytes());
+    assert_eq!(covered(&t.draws()), rect(0, 0, 1, 2));
+    assert_eq!(t.draws().len(), 1);
+    // Without the byte, or with another one, it is some other image.
+    t.feed(format!("\r\n{}{}\r\n{}", ph(&[0, 0]), ph(&[0, 1]), ph(&[0, 0, 3])).as_bytes());
+    assert_eq!(covered(&t.draws()), rect(0, 0, 1, 2));
+    // The byte carries over to the next cell when it is left out there.
+    t.feed(format!("\r\n{}{}", ph(&[0, 0, 2]), ph(&[0, 1])).as_bytes());
+    let mut want = rect(0, 0, 1, 2);
+    want.extend(rect(3, 0, 1, 2));
+    assert_eq!(covered(&t.draws()), want);
+}
+
+#[test]
+fn underline_colour_selects_the_placement() {
+    let mut t = T::new(20, 5);
+    t.feed(&apc("a=t,q=2,i=5,f=100", &png(20, 20, false)));
+    // Placement 1 is 2x1 cells, placement 2 is 4x2 cells.
+    t.feed(&apc("a=p,U=1,q=2,i=5,p=1,c=2,r=1", &[]));
+    t.feed(&apc("a=p,U=1,q=2,i=5,p=2,c=4,r=2", &[]));
+    let row = |n: usize| (0..n).map(|c| ph(&[0, c as u32])).collect::<String>();
+    t.feed(format!("\x1b[38;5;5m\x1b[58;5;1m{}", row(4)).as_bytes());
+    // Placement 1 fills its two columns; the other two cells are outside it.
+    let draws = t.draws();
+    assert_eq!(covered(&draws), rect(0, 0, 1, 2));
+    assert_eq!(draws[0].src, [0.0, 0.0, 20.0, 20.0]);
+    // Placement 2 (truecolour underline 0x000002): the 20x20 image fills
+    // its 40x40 pixels, so its first row shows the top half of the image.
+    t.feed(format!("\r\n\x1b[58;2;0;0;2m{}", row(4)).as_bytes());
+    let draws = t.draws();
+    let d = draws.iter().find(|d| d.dst[1] >= 1.0).unwrap();
+    assert_eq!(d.dst, [0.0, 1.0, 4.0, 1.0]);
+    assert_eq!(d.src, [0.0, 0.0, 20.0, 10.0]);
+    // A box wider than the image leaves margins without draws: 4x1 cells
+    // (40x20 pixels) hold the image at its own size in the middle two.
+    t.feed(&apc("a=p,U=1,q=2,i=5,p=3,c=4,r=1", &[]));
+    t.feed(format!("\r\n\x1b[58;5;3m{}", row(4)).as_bytes());
+    let draws = t.draws();
+    let d = draws.iter().find(|d| d.dst[1] >= 2.0).unwrap();
+    assert_eq!(d.dst, [1.0, 2.0, 2.0, 1.0]);
+    assert_eq!(d.src, [0.0, 0.0, 20.0, 20.0]);
+    // A placement id that does not exist shows nothing.
+    t.feed(format!("\r\n\x1b[58;5;9m{}", row(4)).as_bytes());
+    assert_eq!(t.draws().len(), 3);
+}
+
+#[test]
+fn placeholders_follow_the_image_and_its_deletion() {
+    let mut t = T::new(20, 5);
+    // Text first, image later: the draw appears once the image does.
+    t.feed(format!("\x1b[38;5;9m{}{}", ph(&[0, 0]), ph(&[0, 1])).as_bytes());
+    assert!(t.draws().is_empty());
+    t.feed(&apc("a=T,U=1,q=2,i=9,c=2,r=1,f=100", &png(20, 20, false)));
+    assert_eq!(covered(&t.draws()), rect(0, 0, 1, 2));
+    // Deletes by position never touch virtual placements.
+    for d in ["a", "A", "c", "p,x=1,y=1", "x,x=1", "y,y=1", "z,z=0"] {
+        t.feed(&apc(&format!("a=d,q=2,d={d}"), &[]));
+    }
+    assert_eq!(covered(&t.draws()), rect(0, 0, 1, 2));
+    // Clearing the screen erases the cells, not the placement.
+    t.feed(b"\x1b[2J");
+    assert!(t.draws().is_empty());
+    assert_eq!(t.term.graphics().virtual_count(), 1);
+    t.feed(format!("\x1b[H{}{}", ph(&[0, 0]), ph(&[0, 1])).as_bytes());
+    assert_eq!(t.draws().len(), 1);
+    // Deleting the image takes the placement: the cells remain, undrawn.
+    t.feed(&apc("a=d,q=2,d=I,i=9", &[]));
+    assert!(t.draws().is_empty());
+    let g = t.term.graphics();
+    assert_eq!((g.image_count(), g.virtual_count()), (0, 0));
+    assert_eq!(t.term.grid()[Line(0)][Column(0)].c, PLACEHOLDER);
+    // So do deletes by placement id, number and id range.
+    t.feed(&apc("a=T,U=1,q=2,i=9,p=4,f=100", &png(20, 20, false)));
+    t.feed(&apc("a=d,q=2,d=i,i=9,p=5", &[]));
+    assert_eq!(t.term.graphics().virtual_count(), 1);
+    t.feed(&apc("a=d,q=2,d=i,i=9,p=4", &[]));
+    assert_eq!(t.term.graphics().virtual_count(), 0);
+    t.feed(&apc("a=T,U=1,q=2,i=9,I=3,f=100", &png(20, 20, false)));
+    t.feed(&apc("a=d,q=2,d=N,I=3", &[]));
+    assert_eq!(t.term.graphics().image_count(), 0);
+    t.feed(&apc("a=T,U=1,q=2,i=9,f=100", &png(20, 20, false)));
+    t.feed(&apc("a=d,q=2,d=R,x=1,y=10", &[]));
+    assert_eq!(t.term.graphics().image_count(), 0);
+}
+
+#[test]
+fn placeholders_scroll_with_the_text() {
+    let mut t = T::new(10, 4);
+    t.feed(&apc("a=T,U=1,q=2,i=3,c=1,r=1,f=100", &png(10, 20, false)));
+    t.feed(format!("\x1b[38;5;3m{}\x1b[39m\r\n\n\n\n", ph(&[0, 0])).as_bytes());
+    assert!(t.draws().is_empty());
+    // Scrolled into history; back in view when the display scrolls up.
+    t.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(1));
+    assert_eq!(covered(&t.draws()), rect(0, 0, 1, 1));
+    t.term.scroll_display(alacritty_terminal::grid::Scroll::Bottom);
+    t.feed(b"\x1b[3J\x1b[H\x1b[38;5;3m\r\n");
+    t.feed(ph(&[0, 0]).as_bytes());
+    assert_eq!(covered(&t.draws()), rect(1, 0, 1, 1));
+}
+
+#[test]
+fn hostile_placeholders_never_panic() {
+    let mut t = T::new(400, 6);
+    // Huge boxes are bounded (to 1000x1000 cells, where the 4x4 image is
+    // centred, rows 250..750 at these cell sizes).
+    t.feed(&apc("a=T,U=1,q=2,i=1,c=4294967295,r=4294967295,f=100", &png(4, 4, false)));
+    // Rows and columns past the end of the diacritics table (by inference),
+    // and an id byte that does not fit in 32 bits.
+    let long: String = std::iter::once(ph(&[296, 296])).chain((0..399).map(|_| ph(&[]))).collect();
+    t.feed(format!("\x1b[38;5;1m{long}\r\n{}{}\r\n", ph(&[0, 0, 296]), ph(&[0, 1, 255])).as_bytes());
+    // Id 0 (default colours) and ids with no image.
+    t.feed(format!("\x1b[39m{}\x1b[38;5;200m{}\r\n", ph(&[0, 0]), ph(&[0, 0])).as_bytes());
+    // Marks that are not diacritics of the table, and stray marks.
+    t.feed(format!("\x1b[38;5;1m{}\u{0300}\u{0305}\u{0305}{}", PLACEHOLDER, ph(&[0, 1, 0, 0, 0, 0])).as_bytes());
+    let draws = t.draws();
+    for d in &draws {
+        assert!(d.dst.iter().chain(&d.src).all(|v| v.is_finite()), "{d:?}");
+        assert!(d.dst[0] >= 0.0 && d.dst[0] + d.dst[2] <= 400.0 + 1e-3, "{d:?}");
+    }
+    // Only the first row shows anything, all 400 cells of it in one draw;
+    // the others are in the margin above the image or name no image.
+    assert_eq!(covered(&draws), rect(0, 0, 1, 400));
+    assert_eq!(draws.len(), 1);
+
+    // Many virtual placements stay bounded.
+    for p in 1..5000 {
+        t.feed(&apc(&format!("a=p,U=1,q=2,i=1,p={p}"), &[]));
+    }
+    assert!(t.term.graphics().virtual_count() <= 4096);
+    // Without any virtual placement, nothing is searched or drawn.
+    t.feed(&apc("a=d,q=2,d=I,i=1", &[]));
+    assert!(!t.term.graphics().has_virtual());
+    assert!(t.draws().is_empty());
+}

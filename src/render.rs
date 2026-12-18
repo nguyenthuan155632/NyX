@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::EventListener;
+use alacritty_terminal::graphics::placeholder::PLACEHOLDER;
 use alacritty_terminal::graphics::{BELOW_BACKGROUND, ImageDraw};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::cell::Flags;
@@ -901,6 +902,10 @@ struct Shaped {
     width: f32,
     glyphs: Vec<GlyphQuad>,
     epoch: u64,
+    /// For a terminal row: the cell column of each byte of the text, and the
+    /// cell width. Glyphs are then placed at their cells instead of where the
+    /// shaper's advances put them.
+    cells: Option<(Vec<u16>, f32)>,
 }
 
 impl Shaped {
@@ -910,6 +915,15 @@ impl Shaped {
             buf,
             glyphs: Vec::new(),
             epoch: u64::MAX,
+            cells: None,
+        }
+    }
+
+    /// A terminal row; `cols` holds the column of each byte of its text.
+    fn row(buf: Buffer, cols: Vec<u16>, cell_w: f32) -> Self {
+        Self {
+            cells: Some((cols, cell_w)),
+            ..Self::new(buf)
         }
     }
 
@@ -917,10 +931,15 @@ impl Shaped {
         self.glyphs.clear();
         for run in self.buf.layout_runs() {
             let line_y = run.line_y.round();
+            let mut snap = CellSnap::default();
             for g in run.glyphs {
+                let dx = self
+                    .cells
+                    .as_ref()
+                    .map_or(0.0, |(cols, cell_w)| snap.shift(cols, *cell_w, g.start, g.x));
                 // Buffers are always placed at whole pixels, so subpixel bins
                 // computed at the origin stay valid.
-                let p = g.physical((0.0, 0.0), 1.0);
+                let p = g.physical((dx, 0.0), 1.0);
                 let slot = gpu
                     .atlas
                     .get(p.cache_key, &mut gpu.font_system, &mut gpu.swash, &gpu.queue)?;
@@ -961,6 +980,29 @@ impl Shaped {
             let c = g.color.unwrap_or(item.color);
             put(out, &[x0, y0, x1 - x0, y1 - y0, u, v, g.kind, 0.0, c[0], c[1], c[2], c[3]]);
         }
+    }
+}
+
+/// Moves glyphs onto the cell grid. The shaper lays a row out with the font's
+/// own advance, which is rarely a whole number of pixels while cells are: at
+/// some font sizes the text drifts by a fraction of a pixel per column, several
+/// cells over a wide window, and wide or fallback glyphs shift what follows.
+/// Each cluster is shifted to start at its cell; glyphs within a cluster (marks)
+/// keep their offsets from its first glyph.
+#[derive(Default)]
+struct CellSnap {
+    start: Option<usize>,
+    shift: f32,
+}
+
+impl CellSnap {
+    /// Shift for a glyph of the cluster at byte `start`, laid out at `x`.
+    fn shift(&mut self, cols: &[u16], cell_w: f32, start: usize, x: f32) -> f32 {
+        if self.start != Some(start) {
+            self.start = Some(start);
+            self.shift = cols.get(start).map_or(0.0, |&col| f32::from(col) * cell_w - x);
+        }
+        self.shift
     }
 }
 
@@ -1547,7 +1589,9 @@ impl Surface {
                     }
                     buf.set_rich_text(runs, &default, Shaping::Advanced, None);
                     buf.shape_until_scroll(&mut gpu.font_system, false);
-                    Shaped::new(buf)
+                    // The row's text is contiguous, from its first span to its last.
+                    let bytes = spans[0].start..spans[spans.len() - 1].end;
+                    Shaped::row(buf, snap.cols[bytes].to_vec(), m.cell_w)
                 });
                 cache.rows.insert(hash, shaped);
             }
@@ -1895,6 +1939,8 @@ struct Span {
 #[derive(Default)]
 struct Snapshot {
     text: String,
+    /// Cell column of each byte of `text`.
+    cols: Vec<u16>,
     spans: Vec<Span>,
     /// Span range of each screen line.
     rows: Vec<(usize, usize)>,
@@ -1918,6 +1964,7 @@ impl Snapshot {
         baseline: f32,
     ) {
         self.text.clear();
+        self.cols.clear();
         self.spans.clear();
         self.rows.clear();
         self.rects.0.clear();
@@ -2006,8 +2053,11 @@ impl Snapshot {
             }
             let start = self.text.len();
             // The grid stores a literal tab in the first cell of a tab stop.
+            // Image placeholder cells show a slice of an image (drawn from
+            // `images`), never their private-use glyph or diacritics.
             if flags.intersects(Flags::HIDDEN | Flags::LEADING_WIDE_CHAR_SPACER)
                 || cell.c.is_control()
+                || cell.c == PLACEHOLDER
                 || box_rects(&mut self.rects, cell.c, x, y, m, fg)
                 || (cell.zerowidth().is_none() && media_shape(&mut self.rects, cell.c, x, y, m, fg))
             {
@@ -2018,6 +2068,8 @@ impl Snapshot {
             }
 
             let end = self.text.len();
+            let col = u16::try_from(cell.point.column.0).unwrap_or(u16::MAX);
+            self.cols.resize(end, col);
             let space = &self.text[start..] == " ";
             let (bold, italic) = (flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC));
             let range = &mut self.rows[row as usize];
@@ -2152,6 +2204,46 @@ fn box_rects(rects: &mut Rects, c: char, x: f32, y: f32, m: CellMetrics, color: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// At font sizes where the advance is not a whole number of pixels, the
+    /// shaper's positions drift away from the cells (by up to a column every
+    /// two dozen on JetBrains Mono at 24 px). Snapped, every cluster starts at
+    /// its cell: plain text, a wide character, a mark on a letter, a ligature.
+    #[test]
+    fn row_glyphs_start_at_their_cells() {
+        let mut fs = FontSystem::new();
+        let fam = resolve_family(&fs, "JetBrainsMono Nerd Font").or_else(|| resolve_family(&fs, "Menlo"));
+        // Each char and its column: "中" is two cells wide, the acute accent
+        // sits on the "e" before it, "->" is a ligature in some fonts.
+        let mut cells: Vec<(char, u16)> = "storing snow -> ".chars().zip(0..).collect();
+        cells.extend([('中', 16), ('e', 18), ('\u{301}', 18)]);
+        cells.extend(" and ice ".chars().zip(19..).chain("y".repeat(150).chars().zip(28..)));
+        let mut text = String::new();
+        let mut cols = Vec::new();
+        for (c, col) in cells {
+            text.push(c);
+            cols.resize(text.len(), col);
+        }
+        for px in [20.0f32, 22.0, 24.0, 26.0, 28.0, 30.0, 34.0, 36.0] {
+            let (advance, _) = shape_probe(&mut fs, fam.as_deref(), px, (px * 1.25).ceil());
+            let m = CellMetrics { font_px: px, cell_w: advance.round(), cell_h: (px * 1.25).ceil() };
+            let mut buf = row_buffer(m);
+            buf.set_text(&text, &Attrs::new().family(family(fam.as_deref())), Shaping::Advanced, None);
+            buf.shape_until_scroll(&mut fs, false);
+            let mut snap = CellSnap::default();
+            let mut seen = None;
+            for run in buf.layout_runs() {
+                for g in run.glyphs {
+                    let x = g.x + snap.shift(&cols, m.cell_w, g.start, g.x);
+                    if seen != Some(g.start) {
+                        seen = Some(g.start);
+                        let want = f32::from(cols[g.start]) * m.cell_w;
+                        assert!((x - want).abs() < 0.01, "{px} px: {:?} at {x}, want {want}", &text[g.start..g.end]);
+                    }
+                }
+            }
+        }
+    }
 
     /// PostScript name of the face drawing each character of `text`.
     fn faces(fs: &mut FontSystem, text: &str, font: Font) -> Vec<(String, String)> {
