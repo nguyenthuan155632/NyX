@@ -54,10 +54,13 @@ rest out.
 - xterm-compatible emulation with 256 colours and truecolor, alternate screen,
   mouse reporting and bracketed paste
 - Bold, italic, underline, strikethrough, dim and inverse; wide characters,
-  combining marks and colour emoji
+  combining marks and colour emoji, with skin tones, flags and ZWJ sequences
+  kept in one double-width cell
 - 10,000 lines of scrollback by default
 - Selection by drag, word (double-click) and line (triple-click); ⌘-click to
-  open links
+  open links (held ⌘ underlines the link under the pointer)
+- Application keypad mode; the bell bounces the Dock icon when the window is
+  in the background
 - Input method support, including Vietnamese Telex, in panes and in the palette
 - Inline images with the kitty graphics protocol and the iTerm2
   `OSC 1337 ; File=` protocol: PNG, JPEG, GIF (first frame) and raw RGB/RGBA,

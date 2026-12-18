@@ -1562,6 +1562,7 @@ impl Surface {
             metrics: m,
             baseline: self.baseline,
             focused: pane.focused,
+            link: pane.link,
         };
         {
             let mut guard = pane.term.lock();
@@ -1957,6 +1958,8 @@ struct SnapKey {
     metrics: CellMetrics,
     baseline: f32,
     focused: bool,
+    /// The hovered link's first and last cell, underlined.
+    link: Option<(Point, Point)>,
 }
 
 /// One viewport row, copied out under the terminal lock. Kept from frame to
@@ -2119,7 +2122,10 @@ impl RowSnap {
             if bg != theme.bg {
                 rects.push(px, py, px + cw, py + m.cell_h, bg);
             }
-            if flags.underline() != UnderlineStyle::None {
+            let in_link = key
+                .link
+                .is_some_and(|(a, b)| (a..=b).contains(&Point::new(line, x)));
+            if flags.underline() != UnderlineStyle::None || in_link {
                 let uy = (baseline + t).min(m.cell_h - t);
                 rects.push(px, py + uy, px + cw, py + uy + t, fg);
             }
@@ -2350,6 +2356,58 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Emoji sequences the terminal keeps in one cell are shaped as one
+    /// colour glyph at that cell, and the text after them stays on its cells.
+    #[test]
+    fn emoji_sequences_draw_as_one_glyph() {
+        let mut fs = crate::startup::load_fonts();
+        let fam = resolve_family(&fs, "Menlo");
+        let cell_h = natural_height(&mut fs, fam.as_deref(), 28.0);
+        let (advance, _) = shape_probe(&mut fs, fam.as_deref(), 28.0, cell_h);
+        let m = CellMetrics { font_px: 28.0, cell_w: advance.round(), cell_h };
+        let seqs = ["👍🏽", "🇻🇳", "👨\u{200D}👩\u{200D}👧", "❤\u{FE0F}"];
+        let mut term = Terminal::new(40, 2, nyx_vt::Config::default());
+        term.advance(format!("|{}|", seqs.join("|")).as_bytes());
+        let theme = crate::config::Colors::default().theme();
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let cur = CursorDraw { at: None, shape: CursorShape::Hidden, color: theme.cursor };
+        let mut row = RowSnap::default();
+        row.copy(&term, 0, &theme, key, &cur, &mut Rects(Vec::new()), &mut None);
+        let default = Attrs::new().family(family(fam.as_deref()));
+        let mut runs = Vec::new();
+        for s in &row.spans {
+            let attrs = span_attrs(s, &default);
+            presentation_spans(&mut fs, &row.text[s.start..s.end], &attrs, &mut runs);
+        }
+        let mut buf = row_buffer(m);
+        buf.set_rich_text(runs, &default, Shaping::Advanced, None);
+        buf.shape_until_scroll(&mut fs, false);
+        let mut glyphs = Vec::new();
+        let mut snap = CellSnap::default();
+        for run in buf.layout_runs() {
+            for g in run.glyphs {
+                let x = g.x + snap.shift(&row.cols, m.cell_w, g.start, g.x);
+                let face = fs.db().face(g.font_id).map(|f| f.post_script_name.clone()).unwrap_or_default();
+                glyphs.push((row.text[g.start..g.end].to_string(), x, g.w, face));
+            }
+        }
+        // Bars at columns 0, 3, 6, 9, 12; each emoji between them is one
+        // glyph from the colour font, about two cells wide.
+        let bars: Vec<f32> = glyphs.iter().filter(|g| g.0 == "|").map(|g| g.1).collect();
+        assert_eq!(bars, [0.0, 3.0, 6.0, 9.0, 12.0].map(|c| c * m.cell_w), "{glyphs:?}");
+        for (i, seq) in seqs.iter().enumerate() {
+            // Ignore empty glyphs some fonts give a variation selector.
+            let hits: Vec<_> =
+                glyphs.iter().filter(|g| seq.contains(g.0.as_str()) && g.0 != "|" && g.2 > 0.0).collect();
+            assert_eq!(hits.len(), 1, "{seq:?}: {glyphs:?}");
+            let g = hits[0];
+            assert_eq!(&g.0, seq);
+            assert!(g.3.contains("Emoji"), "{seq:?}: {g:?}");
+            assert_eq!(g.1, (3 * i + 1) as f32 * m.cell_w, "{seq:?}");
+            assert!(g.2 > 1.5 * m.cell_w && g.2 < 2.5 * m.cell_w, "{seq:?}: width {} cell {}", g.2, m.cell_w);
         }
     }
 

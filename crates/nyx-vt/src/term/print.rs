@@ -258,10 +258,16 @@ impl Terminal {
         let mut widths = [0u8; 128];
         let mut rest = chars;
         while !rest.is_empty() {
+            // The pictograph after a ZWJ may join the cell before it.
+            if self.last_char == Some(ZWJ) {
+                self.print_char(rest[0]);
+                rest = &rest[1..];
+                continue;
+            }
             if self.scr().cursor.pending_wrap {
                 // A mark arriving with the wrap pending belongs to the last
                 // character of this row; only printable text wraps.
-                if unicode::width(rest[0]) == 0 {
+                if unicode::print_width(rest[0]) == 0 {
                     self.print_char(rest[0]);
                     rest = &rest[1..];
                     continue;
@@ -277,7 +283,9 @@ impl Terminal {
             let mut n = 0;
             let limit = rest.len().min(widths.len());
             while n < limit {
-                let w = unicode::width(rest[n]);
+                // Characters that may join the one before them read as
+                // zero-width here, so they end the segment like marks.
+                let w = unicode::print_width(rest[n]);
                 if w == 0 || x + w as usize > cols {
                     break;
                 }
@@ -289,7 +297,8 @@ impl Terminal {
                 }
             }
             if n == 0 {
-                // A zero-width mark or a wide character at the margin.
+                // A zero-width mark, a wide character at the margin or a
+                // character that may join the one before it.
                 self.print_char(rest[0]);
                 rest = &rest[1..];
                 continue;
@@ -343,9 +352,12 @@ impl Terminal {
     }
 
     /// Print one character.
+    // Rare on the fast path; kept out of it so that stays compact.
+    #[inline(never)]
     pub(crate) fn print_char(&mut self, c: char) {
         // REP replays the character as received, through the charset in
         // effect when it repeats.
+        let after_zwj = self.last_char == Some(ZWJ);
         self.last_char = Some(c);
         let c = {
             let cs = &mut self.scr_mut().cursor.charsets;
@@ -354,6 +366,12 @@ impl Terminal {
         let width = unicode::width(c) as usize;
         if width == 0 {
             self.attach_zerowidth(c);
+            return;
+        }
+        if !self.config.quirks.per_codepoint_width
+            && (after_zwj || unicode::may_join_previous(c))
+            && self.join_previous(c, after_zwj)
+        {
             return;
         }
         let cols = self.cols;
@@ -476,6 +494,57 @@ impl Terminal {
         }
     }
 
+    /// The cell holding the character printed just before the cursor, if
+    /// the cursor is not at the start of its line.
+    fn previous_cell(&self) -> Option<(usize, usize)> {
+        let cur = &self.scr().cursor;
+        let (mut x, y) = (cur.x, cur.y);
+        if !cur.pending_wrap {
+            x = x.checked_sub(1)?;
+        }
+        if self.scr().grid.row(y).cells[x]
+            .flags
+            .contains(Flags::WIDE_SPACER)
+        {
+            x = x.checked_sub(1)?;
+        }
+        Some((x, y))
+    }
+
+    /// Extend the emoji sequence before the cursor with `c`, a character
+    /// that has a width of its own: an emoji modifier after a pictograph, a
+    /// regional indicator completing a flag, or a pictograph following a
+    /// ZWJ that follows a pictograph. The cell keeps the whole sequence and
+    /// becomes two cells wide. Returns false when `c` does not join.
+    #[cold]
+    #[inline(never)]
+    fn join_previous(&mut self, c: char, after_zwj: bool) -> bool {
+        let Some((x, y)) = self.previous_cell() else {
+            return false;
+        };
+        let row = self.scr().grid.row(y);
+        let cell = row.cells[x];
+        let marks = row.zerowidth(x);
+        let tail = marks.last().copied().unwrap_or(cell.ch);
+        let joins = if unicode::is_emoji_modifier(c) {
+            unicode::is_extended_pictographic(tail)
+        } else if unicode::is_regional_indicator(c) {
+            unicode::is_regional_indicator(cell.ch) && marks.is_empty()
+        } else {
+            after_zwj
+                && tail == ZWJ
+                && unicode::is_extended_pictographic(c)
+                && unicode::is_extended_pictographic(cell.ch)
+        };
+        if !joins {
+            return false;
+        }
+        if self.push_mark(x, y, c) && !cell.flags.contains(Flags::WIDE) {
+            self.widen(x, y);
+        }
+        true
+    }
+
     /// Attach a zero-width character to the cell before the cursor.
     fn attach_zerowidth(&mut self, c: char) {
         let scr = &mut self.screens[self.active & 1];
@@ -487,16 +556,147 @@ impl Terminal {
         if row.cells[x].flags.contains(Flags::WIDE_SPACER) {
             x = x.saturating_sub(1);
         }
+        if self.push_mark(x, y, c) && c == EMOJI_SELECTOR && !self.config.quirks.per_codepoint_width
+        {
+            self.emoji_selector(x, y);
+        }
+    }
+
+    /// U+FE0F was just attached to cell `x` of line `y`: it asks for the
+    /// emoji form of a text-default character, which is two cells wide.
+    #[cold]
+    #[inline(never)]
+    fn emoji_selector(&mut self, x: usize, y: usize) {
+        let row = self.scr().grid.row(y);
+        let cell = &row.cells[x];
+        let wants = !cell.flags.intersects(Flags::WIDE_MASK)
+            && row.zerowidth(x) == [EMOJI_SELECTOR]
+            && (unicode::is_extended_pictographic(cell.ch)
+                || matches!(cell.ch, '0'..='9' | '#' | '*'));
+        if wants && self.previous_cell() == Some((x, y)) {
+            self.widen(x, y);
+        }
+    }
+
+    /// Append `c` to the marks of cell `x` on line `y`; false if the cell
+    /// already holds as many as it may.
+    #[inline]
+    fn push_mark(&mut self, x: usize, y: usize, c: char) -> bool {
+        let row = self.screens[self.active & 1].grid.row_mut(y);
         let cell = row.cells[x];
         let mut extra = row.extra(&cell).cloned().unwrap_or_default();
         // Bound the side storage a hostile stream of marks can create.
         if extra.zerowidth.len() >= 32 {
-            return;
+            return false;
         }
         extra.zerowidth.push(c);
         let idx = row.add_extra(extra);
         row.cells[x].extra = idx;
         row.touch(x, x + 1);
         self.damage_line(y);
+        true
     }
+
+    /// Make the narrow cell `x` of line `y`, the one just printed, two
+    /// cells wide. In the last column it moves to the next line the way a
+    /// wide character that does not fit does.
+    #[cold]
+    #[inline(never)]
+    fn widen(&mut self, x: usize, y: usize) {
+        let cols = self.cols;
+        if cols < 2 {
+            return;
+        }
+        if x + 1 < cols {
+            self.fix_wide_edges(y, x + 1, x + 2);
+            let scr = &mut self.screens[self.active & 1];
+            let row = scr.grid.row_mut(y);
+            make_wide(row, x);
+            row.touch(x, x + 2);
+            let cur = &mut scr.cursor;
+            if !cur.pending_wrap && cur.y == y && cur.x == x + 1 {
+                if x + 2 < cols {
+                    cur.x = x + 2;
+                } else {
+                    cur.x = cols - 1;
+                    cur.pending_wrap = true;
+                }
+            }
+        } else {
+            let pending = self.scr().cursor.pending_wrap;
+            if !pending || !self.mode.contains(TermMode::LINE_WRAP) {
+                // Nowhere to put the second half; it stays narrow.
+                return;
+            }
+            let row = self.screens[self.active & 1].grid.row_mut(y);
+            let cell = row.cells[x];
+            let extra = row.extra(&cell).cloned();
+            let blank_extra = extra_without_marks(row, &cell);
+            row.cells[x] = Cell {
+                ch: ' ',
+                flags: Flags((cell.flags.0 & Flags::SGR_MASK.0) | Flags::LEADING_SPACER.0),
+                extra: blank_extra,
+                ..cell
+            };
+            row.touch(x, x + 1);
+            self.damage_line(y);
+            self.wrap_line();
+            let y = self.scr().cursor.y;
+            self.fix_wide_edges(y, 0, 2);
+            let scr = &mut self.screens[self.active & 1];
+            let row = scr.grid.row_mut(y);
+            let idx = extra.map_or(0, |e| row.add_extra(e));
+            row.cells[0] = Cell { extra: idx, ..cell };
+            make_wide(row, 0);
+            row.touch(0, 2);
+            let cur = &mut scr.cursor;
+            if cols > 2 {
+                cur.x = 2;
+            } else {
+                cur.x = cols - 1;
+                cur.pending_wrap = true;
+            }
+        }
+        self.damage_line(y);
+        if self.selection.is_some() {
+            self.touch_selection(y);
+        }
+    }
+}
+
+const ZWJ: char = '\u{200D}';
+const EMOJI_SELECTOR: char = '\u{FE0F}';
+
+/// Side-storage value for a copy of `cell` without its marks.
+fn extra_without_marks(row: &mut Row, cell: &Cell) -> u16 {
+    match row.extra(cell) {
+        None => 0,
+        Some(e) if e.zerowidth.is_empty() => cell.extra,
+        Some(e) if e.hyperlink.is_none() && e.underline_color.is_none() => 0,
+        Some(e) => {
+            let keep = CellExtra {
+                zerowidth: Vec::new(),
+                ..e.clone()
+            };
+            row.add_extra(keep)
+        }
+    }
+}
+
+/// Turn narrow cell `x` into the first half of a wide character and the
+/// cell after it into its spacer, which keeps the attributes and hyperlink.
+fn make_wide(row: &mut Row, x: usize) {
+    let first = row.cells[x];
+    let spacer_extra = extra_without_marks(row, &first);
+    let cell = &mut row.cells[x];
+    cell.flags.insert(Flags::WIDE);
+    let mut flags = cell.flags;
+    flags.remove(Flags::WIDE);
+    flags.insert(Flags::WIDE_SPACER);
+    row.cells[x + 1] = Cell {
+        ch: ' ',
+        flags,
+        extra: spacer_extra,
+        ..row.cells[x]
+    };
 }

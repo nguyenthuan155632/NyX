@@ -127,6 +127,13 @@ pub struct Quirks {
     /// even when that leaves half of a wide character behind. (By default
     /// the whole character is erased, as one half cannot be shown alone.)
     pub edits_keep_wide_halves: bool,
+    /// Every code point is printed on its own: an emoji modifier, the
+    /// second regional indicator of a flag and the pictographs of a ZWJ
+    /// sequence take cells of their own, and U+FE0F leaves a narrow
+    /// character narrow. (By default these join the cell before them, which
+    /// then holds the whole emoji sequence and is two cells wide, as in
+    /// kitty and Ghostty.)
+    pub per_codepoint_width: bool,
 }
 
 /// Cursor shapes (DECSCUSR plus the hollow block hosts draw when unfocused).

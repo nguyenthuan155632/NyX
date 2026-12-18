@@ -109,6 +109,8 @@ pub struct PaneView<'a> {
     pub focused: bool,
     /// IME composition text shown at the cursor; empty when not composing.
     pub preedit: &'a str,
+    /// First and last cell of a link to underline (Cmd held over it).
+    pub link: Option<(nyx_vt::Point, nyx_vt::Point)>,
 }
 
 /// Everything in one frame. Draw order:
