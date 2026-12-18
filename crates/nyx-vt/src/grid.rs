@@ -98,6 +98,18 @@ impl Row {
         }
     }
 
+    /// `Row::new(cols)`, reusing this row's storage.
+    fn recycle(mut self, cols: usize) -> Row {
+        self.cells.clear();
+        self.cells.resize(cols, Cell::BLANK);
+        self.extras.clear();
+        Row {
+            cells: self.cells,
+            extras: self.extras,
+            ..Row::new(0)
+        }
+    }
+
     /// Number of columns up to the last one that is not a default blank.
     pub fn content_len(&self) -> usize {
         let end = (self.occ as usize).min(self.cells.len());
@@ -670,7 +682,7 @@ impl Grid {
             cy.saturating_sub(shrink.saturating_sub(blank_below))
         }
         .min(lines - 1);
-        let old_rows = std::mem::take(&mut self.rows);
+        let mut old_rows = std::mem::take(&mut self.rows);
         let old_oldest = self.oldest_abs();
         let cursor_logical = self.history + cy;
         let old_top = self.history;
@@ -688,6 +700,10 @@ impl Grid {
         }
 
         let mut out: Vec<Row> = Vec::with_capacity(end + 4);
+        // Rows of lines already rewrapped, whose storage the new rows reuse:
+        // the whole scrollback is copied, and allocating a second one while
+        // the first is still held would leave the process that much larger.
+        let mut spare: Vec<Row> = Vec::new();
         let mut map = Vec::new();
         let mut new_cursor = (0usize, 0usize);
         let mut pending = false;
@@ -698,7 +714,7 @@ impl Grid {
             while j + 1 < end && old_rows[j].wrapped {
                 j += 1;
             }
-            let mut w = Rewrapper::new(cols, &mut out);
+            let mut w = Rewrapper::new(cols, &mut out, &mut spare);
             w.mark = old_rows[i].mark;
             let mut full_before_last = false;
             for (k, row) in old_rows[i..=j].iter().enumerate() {
@@ -784,6 +800,11 @@ impl Grid {
             // (In compatibility mode its cells were pushed already.)
             let blank_tail = !compat && j > i && full_before_last && old_rows[j].content_len() == 0;
             w.finish();
+            spare.extend(
+                old_rows[i..=j]
+                    .iter_mut()
+                    .map(|r| std::mem::replace(r, Row::new(0))),
+            );
             if open_end && let Some(last) = out.last_mut() {
                 last.wrapped = true;
             }
@@ -791,12 +812,12 @@ impl Grid {
                 if let Some(last) = out.last_mut() {
                     last.wrapped = true;
                 }
-                out.push(Row::new(cols));
+                out.push(fresh_row(&mut spare, cols));
             }
             i = j + 1;
         }
         while out.len() <= new_cursor.1 {
-            out.push(Row::new(cols));
+            out.push(fresh_row(&mut spare, cols));
         }
 
         // Where the screen starts. Text that rewraps into more rows flows
@@ -819,7 +840,7 @@ impl Grid {
                 .max(total.saturating_sub(lines))
         };
         while out.len() < screen_top + lines {
-            out.push(Row::new(cols));
+            out.push(fresh_row(&mut spare, cols));
         }
         out.truncate(screen_top + lines);
         let mut history = screen_top;
@@ -853,10 +874,19 @@ impl Grid {
     }
 }
 
+/// A blank row of `cols` cells, reusing a spare row's storage if there is one.
+fn fresh_row(spare: &mut Vec<Row>, cols: usize) -> Row {
+    match spare.pop() {
+        Some(row) => row.recycle(cols),
+        None => Row::new(cols),
+    }
+}
+
 /// Lays cells of one logical line out into rows of a new width.
 struct Rewrapper<'a> {
     cols: usize,
     out: &'a mut Vec<Row>,
+    spare: &'a mut Vec<Row>,
     row: Row,
     x: usize,
     mark: SemanticMark,
@@ -864,11 +894,12 @@ struct Rewrapper<'a> {
 }
 
 impl<'a> Rewrapper<'a> {
-    fn new(cols: usize, out: &'a mut Vec<Row>) -> Self {
+    fn new(cols: usize, out: &'a mut Vec<Row>, spare: &'a mut Vec<Row>) -> Self {
         Rewrapper {
             cols,
             out,
-            row: Row::new(cols),
+            row: fresh_row(spare, cols),
+            spare,
             x: 0,
             mark: SemanticMark::None,
             started: false,
@@ -891,7 +922,7 @@ impl<'a> Rewrapper<'a> {
     }
 
     fn wrap(&mut self) {
-        let mut row = std::mem::replace(&mut self.row, Row::new(self.cols));
+        let mut row = std::mem::replace(&mut self.row, fresh_row(self.spare, self.cols));
         row.wrapped = true;
         if !self.started {
             row.mark = self.mark;
@@ -1017,6 +1048,58 @@ mod tests {
         assert_eq!(text(&g, 1), "def");
         assert!(g.row(0).is_wrapped());
         assert_eq!(cur, (2, 1, false));
+    }
+
+    #[test]
+    fn reflow_reuses_row_storage() {
+        let mut g = Grid::new(10, 3, 100);
+        for i in 0..60 {
+            put(&mut g, 2, &format!("line {i} xx"));
+            g.scroll_up(0, 3, 1, Cell::BLANK, true);
+        }
+        let old: std::collections::HashSet<*const Cell> = (0..g.history() + g.lines())
+            .map(|i| g.row_logical(i).cells.as_ptr())
+            .collect();
+        g.resize_reflow(8, 3, (0, 2), false);
+        let (rows, cols) = (g.history() + g.lines(), g.cols());
+        let reused = (0..rows)
+            .filter(|&i| old.contains(&g.row_logical(i).cells.as_ptr()))
+            .count();
+        // Lines that wrap into two rows need one new row each; every other
+        // row is an old one with its cells cleared and rewritten.
+        assert!(reused * 2 >= rows, "{reused} of {rows} rows reused");
+        for i in 0..rows {
+            let row = g.row_logical(i);
+            assert_eq!(row.cells.len(), cols);
+            assert!(
+                row.cells[row.content_len()..]
+                    .iter()
+                    .all(|c| *c == Cell::BLANK)
+            );
+        }
+        // The text survives: the newest lines, each rejoined from its rows.
+        let mut lines = vec![String::new()];
+        for i in 0..rows {
+            let row = g.row_logical(i);
+            let len = if row.is_wrapped() {
+                cols
+            } else {
+                row.content_len()
+            };
+            lines
+                .last_mut()
+                .unwrap()
+                .extend(row.cells[..len].iter().map(|c| c.ch));
+            if !row.is_wrapped() {
+                lines.push(String::new());
+            }
+        }
+        let text: Vec<&str> = lines
+            .iter()
+            .map(String::as_str)
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(text.last(), Some(&"line 59 xx"));
     }
 
     #[test]
