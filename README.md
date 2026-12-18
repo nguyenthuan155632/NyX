@@ -108,8 +108,8 @@ The macOS pseudo-terminal hands a terminal about 1 KB per read, which caps
 what any terminal can do end to end. The engine on its own parses the same
 files at 350–770 MB/s, so most of what is left is the kernel.
 
-**Memory and idle.** A new window uses about 103 MB (Ghostty: 122 MB). After
-the runs above, with a full 10,000-line scrollback, Nyx held 162 MB and
+**Memory and idle.** A new window uses about 100 MB (Ghostty: 122 MB). After
+the runs above, with a full 10,000-line scrollback, Nyx held 124–132 MB and
 Ghostty 146 MB. Idle, Nyx uses no CPU at all.
 
 You can reproduce the engine numbers:
