@@ -135,7 +135,18 @@ impl Terminal {
             }
             if bottom < lines {
                 // Rows below the region stayed put while their numbers moved.
-                self.region_changed(after + bottom as u64, after + lines as u64, 0);
+                // Whatever is anchored to them follows.
+                let n = after - before;
+                let (lo, hi) = (before + bottom as u64, before + lines as u64);
+                let scr = &mut self.screens[self.active & 1];
+                if !scr.placements.is_empty() {
+                    scr.placements.move_lines(lo, hi, n);
+                }
+                if let Some(sel) = &self.selection
+                    && sel.intersects_lines(lo, hi + n - 1)
+                {
+                    self.selection = None;
+                }
             }
             if let Some(sel) = &self.selection
                 && sel.oldest_line() < oldest
@@ -372,14 +383,12 @@ impl Terminal {
                 for yy in y + 1..lines {
                     self.clear_row(yy);
                 }
-                self.clear_placements_on_screen(y, lines);
             }
             1 => {
                 for yy in 0..y {
                     self.clear_row(yy);
                 }
                 self.erase_cells(y, 0, x + 1);
-                self.clear_placements_on_screen(0, y + 1);
             }
             2 => {
                 let blank = self.blank();

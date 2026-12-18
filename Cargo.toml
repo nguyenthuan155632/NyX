@@ -32,7 +32,7 @@ name = "engine"
 harness = false
 
 [workspace]
-members = ["crates/nyx-vt", "crates/nyx-pty"]
+members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images"]
 # Built on its own with cargo-fuzz.
 exclude = ["crates/nyx-vt/fuzz"]
 

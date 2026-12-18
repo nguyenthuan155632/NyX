@@ -2184,27 +2184,24 @@ fn placements_and_erase_display() {
     feed(&mut t, "\x1b[2J");
     assert!(t.placements().is_empty());
 
-    // ED 0 and ED 1 clear images on the erased lines only.
+    // ED 0 and ED 1 erase text only: images go with ED 2 and ED 3.
     let mut t = term(10, 4);
     for y in 0..4 {
         feed(&mut t, &format!("\x1b[{};1H", y + 1));
         t.apply_graphics(place(y + 1, 1, 1, false));
     }
-    feed(&mut t, "\x1b[3;1H\x1b[J");
+    feed(&mut t, "\x1b[3;1H\x1b[J\x1b[1;1H\x1b[1J");
+    assert_eq!(t.placements().len(), 4);
+
+    // Scrolling a region that starts at the top renumbers the rows below
+    // it; an image there stays on its row.
+    let mut t = term(10, 4);
+    feed(&mut t, "\x1b[4;1H");
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\x1b[1;2r\x1b[2;1H\n\n");
     assert_eq!(
-        t.placements()
-            .iter()
-            .map(|p| p.image_id)
-            .collect::<Vec<_>>(),
-        [1, 2]
-    );
-    feed(&mut t, "\x1b[1;1H\x1b[1J");
-    assert_eq!(
-        t.placements()
-            .iter()
-            .map(|p| p.image_id)
-            .collect::<Vec<_>>(),
-        [2]
+        t.visible_placements().map(|(row, _)| row).collect::<Vec<_>>(),
+        [3]
     );
 }
 

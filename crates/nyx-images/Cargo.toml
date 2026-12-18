@@ -1,0 +1,22 @@
+[package]
+name = "nyx-images"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Inline images for nyx-vt: the kitty graphics protocol (with Unicode placeholders) and iTerm2 inline images."
+publish = false
+
+[lib]
+name = "nyx_images"
+path = "src/lib.rs"
+
+[dependencies]
+nyx-vt = { path = "../nyx-vt" }
+png = "0.18"
+zune-jpeg = "0.5"
+zune-core = "0.5"
+flate2 = "1.1"
+gif = { version = "0.14", default-features = false, features = ["std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

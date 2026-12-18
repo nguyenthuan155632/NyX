@@ -163,6 +163,16 @@ impl Placements {
         });
     }
 
+    /// Renumber the placements on lines `lo..hi` by `+n`: their rows kept
+    /// their place on screen while the line numbers moved under them.
+    pub(crate) fn move_lines(&mut self, lo: u64, hi: u64, n: u64) {
+        for p in &mut self.list {
+            if p.line >= lo && p.line < hi {
+                p.line += n;
+            }
+        }
+    }
+
     pub(crate) fn delete(&mut self, target: DeleteTarget, screen_top: u64) {
         let covers_line =
             |p: &Placement, abs: u64| abs >= p.line && abs < p.line + p.rows.max(1) as u64;
