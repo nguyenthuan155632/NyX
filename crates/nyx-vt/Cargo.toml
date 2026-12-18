@@ -1,0 +1,35 @@
+[package]
+name = "nyx-vt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Terminal emulation core for Nyx: VT parser, grid, scrollback and terminal state. No I/O, no dependencies."
+publish = false
+
+[lib]
+name = "nyx_vt"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+# The unmodified crates.io engine, used only as the behavioural reference in
+# the differential tests and as the baseline in the throughput benchmark.
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+
+[[bench]]
+name = "throughput"
+harness = false
+
+[profile.release]
+debug = 1
+codegen-units = 1
+lto = "thin"
+
+[profile.bench]
+debug = 1
+codegen-units = 1
+lto = "thin"
+
+[profile.test]
+opt-level = 1

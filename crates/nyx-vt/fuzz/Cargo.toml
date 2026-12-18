@@ -1,0 +1,26 @@
+[package]
+name = "nyx-vt-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Standalone: not a member of any workspace above, and not built by the
+# main crate's `cargo build`/`cargo test`.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+nyx-vt = { path = ".." }
+
+[[bin]]
+name = "advance"
+path = "fuzz_targets/advance.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
