@@ -44,6 +44,16 @@ pub use params::{Params, ParamsIter};
 const MAX_INTERMEDIATES: usize = 2;
 const MAX_OSC_PARAMS: usize = 16;
 const MAX_OSC_RAW: usize = 1024;
+/// APC bytes parsed one at a time are handed over in pieces of this size.
+const APC_PIECE: usize = 4096;
+/// Largest OSC string kept with the `std` feature. Longer strings are dropped
+/// whole rather than dispatched truncated; inline images (OSC 1337) are the
+/// only legitimate use of strings this long.
+#[cfg(feature = "std")]
+const MAX_OSC_STD: usize = 64 << 20;
+/// Capacity kept for the OSC buffer after a long string was dispatched.
+#[cfg(feature = "std")]
+const OSC_KEEP: usize = 4096;
 
 /// Parser for raw _VTE_ protocol which delegates actions to a [`Perform`]
 ///
@@ -64,6 +74,13 @@ pub struct Parser<const OSC_RAW_BUF_SIZE: usize = MAX_OSC_RAW> {
     osc_raw: Vec<u8>,
     osc_params: [(usize, usize); MAX_OSC_PARAMS],
     osc_num_params: usize,
+    /// APC bytes not yet handed to the performer.
+    #[cfg(feature = "std")]
+    apc_buf: Vec<u8>,
+    #[cfg(not(feature = "std"))]
+    apc_buf: ArrayVec<u8, APC_PIECE>,
+    /// The current OSC string grew past `MAX_OSC_STD` and will be dropped.
+    osc_overflow: bool,
     ignoring: bool,
     partial_utf8: [u8; 4],
     partial_utf8_len: usize,
@@ -113,6 +130,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         if self.partial_utf8_len != 0 {
             i += self.advance_partial_utf8(performer, bytes);
         }
+        if matches!(self.state, State::ApcString | State::OscString) {
+            i += self.advance_string(performer, &bytes[i..]);
+        }
 
         while i != bytes.len() {
             match self.state {
@@ -147,6 +167,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         // Handle partial codepoints from previous calls to `advance`.
         if self.partial_utf8_len != 0 {
             i += self.advance_partial_utf8(performer, bytes);
+        }
+        if matches!(self.state, State::ApcString | State::OscString) {
+            i += self.advance_string(performer, &bytes[i..]);
         }
 
         while i != bytes.len() && !performer.terminated() {
@@ -188,6 +211,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             State::EscapeIntermediate => self.advance_esc_intermediate(performer, byte),
             State::OscString => self.advance_osc_string(performer, byte),
             State::SosPmApcString => self.anywhere(performer, byte),
+            State::ApcString => self.advance_apc_byte(performer, byte),
             State::Ground => unreachable!(),
         }
     }
@@ -403,7 +427,11 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 self.osc_num_params = 0;
                 self.state = State::OscString
             },
-            0x5E..=0x5F => self.state = State::SosPmApcString,
+            0x5E => self.state = State::SosPmApcString,
+            0x5F => {
+                performer.apc_start();
+                self.state = State::ApcString
+            },
             0x60..=0x7E => {
                 performer.esc_dispatch(self.intermediates(), self.ignoring, byte);
                 self.state = State::Ground
@@ -457,7 +485,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                         return;
                     }
                 }
-                self.action_osc_put_param()
+                self.action_osc_put_param();
+                // Kept in the raw string, outside the parameter slices.
+                self.action_osc_put(byte);
             },
             _ => self.action_osc_put(byte),
         }
@@ -558,10 +588,10 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             // Only process up to MAX_OSC_PARAMS.
             MAX_OSC_PARAMS => return,
 
-            // All other params depend on previous indexing.
+            // All other params start after the previous one's separator.
             _ => {
                 let prev = self.osc_params[param_idx - 1];
-                let begin = prev.1;
+                let begin = (prev.1 + 1).min(idx);
                 self.osc_params[param_idx] = (begin, idx);
             },
         }
@@ -577,14 +607,131 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 return;
             }
         }
+        #[cfg(feature = "std")]
+        {
+            if self.osc_raw.len() >= MAX_OSC_STD {
+                self.osc_overflow = true;
+                return;
+            }
+        }
         self.osc_raw.push(byte);
+    }
+
+    /// Append a run of OSC bytes that are neither controls nor `;`.
+    #[inline]
+    fn action_osc_put_run(&mut self, run: &[u8]) {
+        #[cfg(not(feature = "std"))]
+        {
+            let room = self.osc_raw.capacity() - self.osc_raw.len();
+            let _ = self.osc_raw.try_extend_from_slice(&run[..run.len().min(room)]);
+        }
+        #[cfg(feature = "std")]
+        {
+            let room = MAX_OSC_STD - self.osc_raw.len().min(MAX_OSC_STD);
+            if run.len() > room {
+                self.osc_overflow = true;
+            }
+            self.osc_raw.extend_from_slice(&run[..run.len().min(room)]);
+        }
     }
 
     fn osc_end<P: Perform>(&mut self, performer: &mut P, byte: u8) {
         self.action_osc_put_param();
-        self.osc_dispatch(performer, byte);
+        if !self.osc_overflow {
+            self.osc_dispatch(performer, byte);
+        }
         self.osc_raw.clear();
+        #[cfg(feature = "std")]
+        if self.osc_raw.capacity() > OSC_KEEP {
+            self.osc_raw.shrink_to(OSC_KEEP);
+        }
         self.osc_num_params = 0;
+        self.osc_overflow = false;
+    }
+
+    /// Bulk path for the APC and OSC string states. Only taken at the start
+    /// of `advance`: an extra arm in the per-byte loop costs a few percent on
+    /// escape-heavy output, so inside one buffer strings go byte by byte.
+    #[cold]
+    fn advance_string<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
+        let mut i = 0;
+        while i != bytes.len() {
+            i += match self.state {
+                State::ApcString => self.advance_apc(performer, &bytes[i..]),
+                State::OscString => self.advance_osc(performer, &bytes[i..]),
+                _ => break,
+            };
+        }
+        i
+    }
+
+    /// Consume OSC string bytes up to and including the next control or `;`.
+    /// Returns the number of bytes consumed.
+    #[inline(always)]
+    fn advance_osc<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
+        let run = bytes.iter().position(|&b| b < 0x20 || b == b';').unwrap_or(bytes.len());
+        if run != 0 {
+            self.action_osc_put_run(&bytes[..run]);
+        }
+        if run == bytes.len() {
+            return run;
+        }
+        self.advance_osc_string(performer, bytes[run]);
+        run + 1
+    }
+
+    /// One APC byte. Bytes are collected and handed over in pieces.
+    #[inline]
+    fn advance_apc_byte<P: Perform>(&mut self, performer: &mut P, byte: u8) {
+        match byte {
+            0x18 | 0x1A | 0x1B => {
+                self.flush_apc(performer);
+                self.advance_apc(performer, &[byte]);
+            },
+            _ => {
+                self.apc_buf.push(byte);
+                if self.apc_buf.len() == APC_PIECE {
+                    self.flush_apc(performer);
+                }
+            },
+        }
+    }
+
+    /// Hand collected APC bytes to the performer.
+    #[inline]
+    fn flush_apc<P: Perform>(&mut self, performer: &mut P) {
+        if !self.apc_buf.is_empty() {
+            performer.apc_put(&self.apc_buf);
+            self.apc_buf.clear();
+        }
+    }
+
+    /// Hand APC string bytes to the performer up to the next byte that ends
+    /// the string (ESC, CAN, SUB), which is consumed too. Returns the number
+    /// of bytes consumed.
+    #[inline(always)]
+    fn advance_apc<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
+        self.flush_apc(performer);
+        let Some(end) = memchr::memchr3(0x1B, 0x18, 0x1A, bytes) else {
+            performer.apc_put(bytes);
+            return bytes.len();
+        };
+        if end != 0 {
+            performer.apc_put(&bytes[..end]);
+        }
+        match bytes[end] {
+            0x1B => {
+                performer.apc_end(true);
+                self.reset_params();
+                self.state = State::Escape;
+            },
+            byte => {
+                performer.apc_end(false);
+                performer.execute(byte);
+                self.state = State::Ground;
+            },
+        }
+        end + 1
     }
 
     /// Reset escape sequence parameters and intermediates.
@@ -602,6 +749,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     /// The aliasing is needed here for multiple slices into self.osc_raw
     #[inline]
     fn osc_dispatch<P: Perform>(&self, performer: &mut P, byte: u8) {
+        if performer.osc_dispatch_raw(&self.osc_raw, byte == 0x07) {
+            return;
+        }
         let mut slices: [MaybeUninit<&[u8]>; MAX_OSC_PARAMS] =
             unsafe { MaybeUninit::uninit().assume_init() };
 
@@ -818,6 +968,8 @@ enum State {
     EscapeIntermediate,
     OscString,
     SosPmApcString,
+    /// Application program command string, streamed to the performer.
+    ApcString,
     #[default]
     Ground,
 }
@@ -885,6 +1037,25 @@ pub trait Perform {
 
     /// Dispatch an operating system command.
     fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {}
+
+    /// Offered the whole raw OSC string (without `ESC ]` and the terminator)
+    /// before it is split into parameters. Returning true means it was handled
+    /// and [`Perform::osc_dispatch`] is not called.
+    #[inline]
+    fn osc_dispatch_raw(&mut self, _raw: &[u8], _bell_terminated: bool) -> bool {
+        false
+    }
+
+    /// An application program command (`ESC _`) started.
+    fn apc_start(&mut self) {}
+
+    /// Bytes of the current application program command, in order. A string
+    /// may arrive in any number of pieces.
+    fn apc_put(&mut self, _data: &[u8]) {}
+
+    /// The application program command ended: `true` when terminated by ESC
+    /// (normally ST), `false` when cancelled by CAN or SUB.
+    fn apc_end(&mut self, _terminated: bool) {}
 
     /// A final character has arrived for a CSI sequence
     ///
@@ -990,6 +1161,7 @@ mod tests {
         Print(char),
         Execute(u8),
         DcsUnhook,
+        Apc(Vec<u8>, bool),
     }
 
     impl Perform for Dispatcher {
@@ -1030,6 +1202,86 @@ mod tests {
         fn execute(&mut self, byte: u8) {
             self.dispatched.push(Sequence::Execute(byte));
         }
+
+        fn apc_start(&mut self) {
+            self.dispatched.push(Sequence::Apc(Vec::new(), false));
+        }
+
+        fn apc_put(&mut self, data: &[u8]) {
+            match self.dispatched.last_mut() {
+                Some(Sequence::Apc(buf, false)) => buf.extend_from_slice(data),
+                _ => panic!("apc_put outside an APC"),
+            }
+        }
+
+        fn apc_end(&mut self, terminated: bool) {
+            match self.dispatched.last_mut() {
+                Some(Sequence::Apc(_, done)) if terminated => *done = true,
+                Some(Sequence::Apc(..)) => {
+                    self.dispatched.pop();
+                },
+                _ => panic!("apc_end outside an APC"),
+            }
+        }
+    }
+
+    #[test]
+    fn apc_split_anywhere() {
+        const INPUT: &[u8] = b"a\x1b_Gi=1,a=q;AAAA\x1b\\b\x1b_Gx\x18c\x1b^pm\x1b\\d";
+        let mut whole = Dispatcher::default();
+        Parser::<1024>::new().advance(&mut whole, INPUT);
+        assert_eq!(whole.dispatched, [
+            Sequence::Print('a'),
+            Sequence::Apc(b"Gi=1,a=q;AAAA".to_vec(), true),
+            Sequence::Esc(vec![], false, b'\\'),
+            Sequence::Print('b'),
+            Sequence::Execute(0x18),
+            Sequence::Print('c'),
+            Sequence::Esc(vec![], false, b'\\'),
+            Sequence::Print('d'),
+        ]);
+        for split in 1..INPUT.len() {
+            let mut dispatcher = Dispatcher::default();
+            let mut parser = Parser::<1024>::new();
+            parser.advance(&mut dispatcher, &INPUT[..split]);
+            parser.advance(&mut dispatcher, &INPUT[split..]);
+            assert_eq!(dispatcher.dispatched, whole.dispatched, "split at {split}");
+        }
+        let mut bytewise = Dispatcher::default();
+        let mut parser = Parser::<1024>::new();
+        for byte in INPUT {
+            parser.advance_until_terminated(&mut bytewise, &[*byte]);
+        }
+        assert_eq!(bytewise.dispatched, whole.dispatched);
+    }
+
+    #[test]
+    fn osc_runs_match_bytewise() {
+        const INPUT: &[u8] = b"\x1b]0;ti\x01tle;x\x07\x1b]1337;File=a=b;c:QUJD\x1b\\z";
+        let mut whole = Dispatcher::default();
+        Parser::<1024>::new().advance(&mut whole, INPUT);
+        let mut bytewise = Dispatcher::default();
+        let mut parser = Parser::<1024>::new();
+        for byte in INPUT {
+            parser.advance(&mut bytewise, &[*byte]);
+        }
+        assert_eq!(whole.dispatched, bytewise.dispatched);
+        assert_eq!(whole.dispatched[0], Sequence::Osc(vec![b"0".to_vec(), b"title".to_vec(), b"x".to_vec()], true));
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn oversized_osc_is_dropped() {
+        let mut dispatcher = Dispatcher::default();
+        let mut parser = Parser::new();
+        parser.advance(&mut dispatcher, b"\x1b]52;c;");
+        let chunk = vec![b'a'; 1 << 20];
+        for _ in 0..(MAX_OSC_STD >> 20) + 1 {
+            parser.advance(&mut dispatcher, &chunk);
+        }
+        parser.advance(&mut dispatcher, b"\x07\x1b]0;t\x07");
+        assert_eq!(dispatcher.dispatched, [Sequence::Osc(vec![b"0".to_vec(), b"t".to_vec()], true)]);
+        assert!(parser.osc_raw.capacity() <= OSC_KEEP);
     }
 
     #[test]

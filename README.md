@@ -55,6 +55,11 @@ rest out.
 - Selection by drag, word (double-click) and line (triple-click); ⌘-click to
   open links
 - Input method support, including Vietnamese Telex, in panes and in the palette
+- Inline images with the kitty graphics protocol and the iTerm2
+  `OSC 1337 ; File=` protocol: PNG, JPEG, GIF (first frame) and raw RGB/RGBA,
+  sized in cells or pixels, layered under or over text, scrolling with the
+  text into scrollback. Animation, Unicode placeholders, relative placements
+  and Sixel are not supported.
 
 **Command palette**
 - ⌘K opens a fuzzy-searchable list of every command, with its shortcut
@@ -118,7 +123,7 @@ want the core of one, fast, on a Mac.
 | Tabs, splits, palette | built in | built in or via a multiplexer |
 | Translucent window with live controls | built in | varies |
 | Ligatures, scripting, plugins, settings UI | no | often |
-| Inline images | not yet | often |
+| Inline images | kitty and iTerm2 protocols | often |
 
 If you rely on ligatures, session restore, a scripting API or Linux and
 Windows builds, a larger terminal is the better choice today.
@@ -171,6 +176,7 @@ option_as_alt = true
 cols = 100            # initial window size, in cells
 rows = 30
 # shell = "/bin/zsh"  # defaults to your login shell
+image_memory = 320    # MiB of decoded inline images kept per terminal
 
 [glass]
 fill = 0.55           # 0.20 - 1.0

@@ -5,6 +5,14 @@
 //! reads, the vendored engine must end in exactly the state that the unmodified
 //! crates.io release reaches when fed the same bytes in one go.
 //!
+//! Inline images (kitty graphics APC, iTerm2 `OSC 1337 ; File=`) are a
+//! deliberate difference: upstream ignores them, while the vendored engine
+//! stores images, replies and moves the cursor past them. Inputs that create,
+//! place or delete images are therefore tested in `tests/images.rs`. Here only
+//! image sequences that change nothing (malformed, quiet queries, deletes
+//! with nothing to delete, `inline=0` files) are fed, and those must leave the
+//! engine exactly where upstream ends, damage included.
+//!
 //! Environment knobs:
 //! - `DIFF_FUZZ_CASES`: number of fuzz cases (default 10000).
 //! - `DIFF_FUZZ_SEED`: base seed of the fuzzer.
@@ -1251,6 +1259,11 @@ fn adversarial_cases() -> Vec<Case> {
         case("sync ends pending", "\x1b[?2026hpending \x1b[31m text\x1b[?2026$p"),
         case("sync with queries", "\x1b[?2026h\x1b[5n\x1b[6n\x1b[c\x1b[?2026$p\x1b[?2026l\x1b[?2026$p"),
         // Device status and attributes.
+        case(
+            "image no-ops",
+            "A\x1b_Ga=d,q=2\x1b\\B\x1b_Ga=q,i=1,q=2,s=1,v=1,f=24;AAAA\x1b\\C\x1b_Gzzz=1;\x1b\\D\x1b_Ga=d,d=I,i=7,q=2\x1b\\\
+             E\x1b]1337;File=inline=0;size=4:AAAA\x07F\x1b]1337;File=inline=1:\x07G\x1b_Gm=1;AAAA\x18H",
+        ),
         case("queries", "\x1b[5n\x1b[6n\x1b[c\x1b[>c\x1b[0c\x1b[14t\x1b[16t\x1b[18t\x1b[?6n\x1b[?996n\x1b[3;5H\x1b[6n0123456789\x1b[6n"),
         // Reset.
         case("RIS", "\x1b[31;1m\x1b(0\x1b[?7l\x1b[4h\x1b[2;3r\x1b]2;t\x07abc\x1bcdef\x1b[6n"),

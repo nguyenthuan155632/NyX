@@ -54,6 +54,8 @@ const PANE_GAP: f32 = 0.0;
 enum UserEvent {
     Term(u64, TermEvent),
     Git(u64, GitInfo),
+    /// Images finished decoding in the background for this pane.
+    Images(u64),
 }
 
 #[derive(Clone)]
@@ -109,6 +111,9 @@ impl Pane {
 
     /// Resize the terminal and the PTY, only if the grid really changes.
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
+        self.term
+            .lock()
+            .set_cell_size(metrics.cell_w as u32, metrics.cell_h as u32);
         if grid == self.grid {
             return;
         }
@@ -585,13 +590,18 @@ impl App {
         };
         let term_config = term::Config {
             scrolling_history: self.config.scrollback,
+            image_budget: self.config.image_memory as usize * (1 << 20),
             ..Default::default()
         };
-        let term = Term::new(
+        let mut term = Term::new(
             term_config,
             &TermSize::new(grid.0, grid.1),
             listener.clone(),
         );
+        let proxy = self.proxy.clone();
+        term.set_image_waker(Some(Arc::new(move || {
+            let _ = proxy.send_event(UserEvent::Images(id));
+        })));
         let term = Arc::new(FairMutex::new(term));
         let pid = pty.child().id();
         let pty_loop = PtyLoop::new(term.clone(), listener, pty, false, false)?;
@@ -1902,6 +1912,16 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Term(id, event) => self.terminal_event(event_loop, id, event),
             UserEvent::Git(id, info) => self.git_result(id, info),
+            UserEvent::Images(id) => {
+                let Some(pane) = self.panes.get(&id) else {
+                    return;
+                };
+                if pane.term.lock().poll_images()
+                    && let Some(win) = self.windows.get(&pane.window)
+                {
+                    win.window.request_redraw();
+                }
+            }
         }
     }
 

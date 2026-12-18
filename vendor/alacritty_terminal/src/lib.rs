@@ -5,6 +5,7 @@
 #![cfg_attr(clippy, deny(warnings))]
 
 pub mod event;
+pub mod graphics;
 pub mod event_loop;
 pub mod grid;
 pub mod index;

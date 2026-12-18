@@ -27,6 +27,8 @@ pub struct Config {
     pub rows: u16,
     /// Shell program; defaults to the user's login shell.
     pub shell: Option<String>,
+    /// Memory for decoded inline images per terminal, in MiB.
+    pub image_memory: u32,
     pub colors: Colors,
     pub glass: Glass,
 }
@@ -65,6 +67,7 @@ impl Default for Config {
             cols: 100,
             rows: 30,
             shell: None,
+            image_memory: 320,
             colors: Colors::default(),
             glass: Glass::default(),
         }
