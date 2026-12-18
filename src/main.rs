@@ -28,7 +28,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use git::{GitInfo, GitRequest};
 use config::{BLUR_RANGE, Config, FILL_RANGE, Glass, Theme};
@@ -72,6 +72,11 @@ struct Pane {
     /// Button held while the terminal is in a mouse mode.
     mouse_button: Option<u8>,
     last_report_cell: Option<(usize, usize)>,
+    /// The last left press opened a link; its release is not reported.
+    link_click: bool,
+    /// Cells of the link under the pointer while Cmd is held (first and
+    /// last, inclusive), drawn underlined.
+    hover_link: Option<(Point, Point)>,
     scroll_px: f64,
     git: GitInfo,
     git_pending: bool,
@@ -627,6 +632,8 @@ impl App {
             selecting: false,
             mouse_button: None,
             last_report_cell: None,
+            link_click: false,
+            hover_link: None,
             scroll_px: 0.0,
             git: GitInfo::default(),
             git_pending: false,
@@ -978,6 +985,7 @@ impl App {
                 rect: p.rect,
                 focused: win.focused && Some(p.id) == focus,
                 preedit: &p.preedit,
+                link: p.hover_link,
             })
             .collect();
         let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
@@ -1131,6 +1139,15 @@ impl App {
                 nyx_vt::Event::Title(title) => self.set_pane_title(id, Some(title)),
                 nyx_vt::Event::ResetTitle => self.set_pane_title(id, None),
                 nyx_vt::Event::ClipboardStore { text, .. } => self.set_clipboard(text),
+                nyx_vt::Event::Bell => {
+                    // Bounce the Dock icon once, only when nobody is looking.
+                    if let Some(win) = self.windows.get(&wid)
+                        && !win.focused
+                    {
+                        win.window
+                            .request_user_attention(Some(UserAttentionType::Informational));
+                    }
+                }
                 nyx_vt::Event::ClipboardLoad {
                     clipboard,
                     terminator,
@@ -1529,10 +1546,14 @@ impl App {
             (Hit::None, None, Some(_)) => CursorIcon::Text,
             _ => CursorIcon::Default,
         };
-        if icon != win.icon {
-            win.icon = icon;
-            win.window.set_cursor(icon);
+        // While Cmd is held the hand over a link is managed below.
+        if !(win.icon == CursorIcon::Pointer && win.mods.super_key()) {
+            set_icon(win, icon);
         }
+        self.update_link_hover(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         let target = match win.captured {
             Some(id) => Some(id),
             None if hit == Hit::None => over_pane,
@@ -1540,6 +1561,53 @@ impl App {
         };
         if let Some(id) = target {
             self.pane_motion(wid, id);
+        }
+    }
+
+    /// Underline the link under the pointer while Cmd is held, and show the
+    /// pointing hand over it.
+    fn update_link_hover(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let (x, y) = win.pos();
+        let target = if win.mods.super_key()
+            && win.cursor_in
+            && win.drag.is_none()
+            && win.captured.is_none()
+            && win.hit(x, y) == Hit::None
+        {
+            win.pane_at(x, y)
+        } else {
+            None
+        };
+        let mut found = false;
+        let mut changed = false;
+        for (id, _) in &win.rects {
+            let Some(pane) = self.panes.get_mut(id) else {
+                continue;
+            };
+            let link = if Some(*id) == target {
+                let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
+                let point = pane.grid_point(col, row);
+                openable_link(&pane.term.lock().term, point).map(|l| (l.start, l.end))
+            } else {
+                None
+            };
+            found |= link.is_some();
+            if pane.hover_link != link {
+                pane.hover_link = link;
+                changed = true;
+            }
+        }
+        if changed {
+            win.window.request_redraw();
+        }
+        if found {
+            set_icon(win, CursorIcon::Pointer);
+        } else if win.icon == CursorIcon::Pointer {
+            let text = win.cursor_in && win.pane_at(x, y).is_some() && win.hit(x, y) == Hit::None;
+            set_icon(win, if text { CursorIcon::Text } else { CursorIcon::Default });
         }
     }
 
@@ -1747,6 +1815,20 @@ impl App {
         };
         let (x, y) = win.pos();
         let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
+        // Cmd+click opens a link, also when the program wants the mouse
+        // (the mouse protocols cannot report Cmd anyway).
+        if code == 0 && pressed && win.mods.super_key() {
+            let point = pane.grid_point(col, row);
+            let link = openable_link(&pane.term.lock().term, point);
+            if let Some(link) = link {
+                open_link(&link.uri);
+                pane.link_click = true;
+                return;
+            }
+        }
+        if code == 0 && !pressed && std::mem::take(&mut pane.link_click) {
+            return;
+        }
         let mode = pane.mode();
         if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
             pane.mouse_button = pressed.then_some(code);
@@ -1764,12 +1846,7 @@ impl App {
 
         let point = pane.grid_point(col, row);
         if win.mods.super_key() {
-            let link = link_at(&pane.term.lock().term, point);
-            if let Some(url) = link
-                && let Err(err) = Command::new("open").arg(&url).spawn()
-            {
-                eprintln!("nyx: open {url}: {err}");
-            }
+            // Cmd+click away from a link does nothing.
             return;
         }
 
@@ -1951,7 +2028,10 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(wid),
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, wid, event),
             WindowEvent::Ime(ime) => self.ime(wid, ime),
-            WindowEvent::ModifiersChanged(mods) => win.mods = mods.state(),
+            WindowEvent::ModifiersChanged(mods) => {
+                win.mods = mods.state();
+                self.update_link_hover(wid);
+            }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(wid, position),
             WindowEvent::CursorLeft { .. } => {
                 win.cursor_in = false;
@@ -1959,12 +2039,19 @@ impl ApplicationHandler<UserEvent> for App {
                     win.hover = Hit::None;
                     win.window.request_redraw();
                 }
+                self.update_link_hover(wid);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.mouse_input(event_loop, wid, state, button)
             }
             WindowEvent::MouseWheel { delta, .. } => self.mouse_wheel(wid, delta),
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
+                // The event can be stale: the one for the size the window was
+                // created with arrives after the resize that opening the
+                // window asks for. Laying out for it would reflow the whole
+                // scrollback twice (and signal the shell twice), so go by the
+                // size the window has now.
+                let size = win.window.inner_size();
                 if let Some(gpu) = self.gpu.as_ref() {
                     win.surface.resize(gpu, size.width, size.height);
                 }
@@ -2016,12 +2103,34 @@ fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
     (cols.max(1), lines.max(1))
 }
 
-/// URL to open for a Cmd+click: the cell's OSC 8 hyperlink, else a URL
-/// found in the text under the pointer. Only web and mail links are opened.
-fn link_at(term: &nyx_vt::Terminal, point: Point) -> Option<String> {
+/// The link a Cmd+click at `point` opens: the cell's OSC 8 hyperlink, else
+/// a URL found in the text under the pointer. Only web and mail links are
+/// opened.
+fn openable_link(term: &nyx_vt::Terminal, point: Point) -> Option<nyx_vt::Link> {
     term.link_at(point)
-        .map(|link| link.uri)
-        .filter(|uri| ["http://", "https://", "mailto:"].iter().any(|s| uri.starts_with(s)))
+        .filter(|l| ["http://", "https://", "mailto:"].iter().any(|s| l.uri.starts_with(s)))
+}
+
+/// The command that opens `url` in the default browser or mail client.
+fn open_command(url: &str) -> Command {
+    let mut cmd = Command::new("/usr/bin/open");
+    cmd.arg(url);
+    cmd
+}
+
+fn open_link(url: &str) {
+    match open_command(url).spawn() {
+        // Reap it so it does not linger as a zombie.
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(err) => eprintln!("nyx: open {url}: {err}"),
+    }
+}
+
+fn set_icon(win: &mut Win, icon: CursorIcon) {
+    if icon != win.icon {
+        win.icon = icon;
+        win.window.set_cursor(icon);
+    }
 }
 
 /// Background blur radius of the window, in points. winit only offers on/off
@@ -2150,6 +2259,65 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a Cmd+click at viewport cell (col, row) would open: the same
+    /// steps as `pane_button`, from the grid point to the command line.
+    fn click(term: &nyx_vt::Terminal, col: usize, row: usize) -> Option<Vec<String>> {
+        let point = Point::new(row as i32 - term.display_offset() as i32, col);
+        let link = openable_link(term, point)?;
+        let cmd = open_command(&link.uri);
+        assert_eq!(cmd.get_program(), "/usr/bin/open");
+        Some(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect())
+    }
+
+    fn term_with(cols: usize, lines: usize, text: &str) -> nyx_vt::Terminal {
+        let mut t = nyx_vt::Terminal::new(cols, lines, nyx_vt::Config::default());
+        t.advance(text.as_bytes());
+        t
+    }
+
+    #[test]
+    fn cmd_click_opens_plain_urls() {
+        let t = term_with(40, 3, "see https://example.com/a?b=1. ok");
+        for col in [4, 15, 28] {
+            assert_eq!(click(&t, col, 0), Some(vec!["https://example.com/a?b=1".into()]));
+        }
+        assert_eq!(click(&t, 3, 0), None);
+        assert_eq!(click(&t, 29, 0), None);
+    }
+
+    #[test]
+    fn cmd_click_opens_osc8_links() {
+        let t = term_with(
+            40,
+            3,
+            "go \x1b]8;id=1;https://example.org/x\x1b\\here\x1b]8;;\x1b\\ now",
+        );
+        for col in 3..7 {
+            assert_eq!(click(&t, col, 0), Some(vec!["https://example.org/x".into()]));
+        }
+        assert_eq!(click(&t, 7, 0), None);
+        // Only web and mail links are opened.
+        let t = term_with(40, 3, "\x1b]8;;file:///etc/passwd\x1b\\f\x1b]8;;\x1b\\");
+        assert_eq!(click(&t, 0, 0), None);
+    }
+
+    #[test]
+    fn cmd_click_opens_urls_wrapped_across_rows() {
+        let url = "https://example.com/0123456789abcdef";
+        let mut t = term_with(20, 4, &format!("xx {url} end"));
+        for (col, row) in [(3, 0), (19, 0), (0, 1), (18, 1)] {
+            assert_eq!(click(&t, col, row), Some(vec![url.into()]), "{col},{row}");
+        }
+        // Still right when scrolled back: push it into the scrollback and
+        // look at it there.
+        t.advance(b"\r\n\n\n\n\n");
+        assert_eq!(click(&t, 3, 0), None);
+        t.scroll_display(Scroll::Delta(4));
+        assert_eq!(t.display_offset(), 4);
+        assert_eq!(click(&t, 3, 0), Some(vec![url.into()]));
+        assert_eq!(click(&t, 18, 1), Some(vec![url.into()]));
+    }
 
     #[test]
     fn shell_names() {

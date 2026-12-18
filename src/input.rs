@@ -2,7 +2,7 @@
 
 use nyx_vt::TermMode;
 use winit::event::KeyEvent;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 /// Bytes to send to the shell for a key press, if any.
@@ -36,6 +36,14 @@ pub fn encode_key(
             format!("\x1b[{n}~")
         }
     };
+    if mode.contains(TermMode::APP_KEYPAD)
+        && event.location == KeyLocation::Numpad
+        && m == 1
+        && let PhysicalKey::Code(code) = event.physical_key
+        && let Some(seq) = keypad_application(code)
+    {
+        return Some(seq.as_bytes().to_vec());
+    }
     let app = mode.contains(TermMode::APP_CURSOR);
     let esc = |s: &str| if alt { format!("\x1b{s}") } else { s.to_string() };
 
@@ -76,6 +84,32 @@ pub fn encode_key(
         _ => esc(event.text_with_all_modifiers()?),
     };
     Some(out.into_bytes())
+}
+
+/// What an unmodified keypad key sends in application keypad mode (DECKPAM,
+/// DECNKM), as xterm sends it; `None` for keys that keep their usual bytes.
+fn keypad_application(code: KeyCode) -> Option<&'static str> {
+    Some(match code {
+        KeyCode::Numpad0 => "\x1bOp",
+        KeyCode::Numpad1 => "\x1bOq",
+        KeyCode::Numpad2 => "\x1bOr",
+        KeyCode::Numpad3 => "\x1bOs",
+        KeyCode::Numpad4 => "\x1bOt",
+        KeyCode::Numpad5 => "\x1bOu",
+        KeyCode::Numpad6 => "\x1bOv",
+        KeyCode::Numpad7 => "\x1bOw",
+        KeyCode::Numpad8 => "\x1bOx",
+        KeyCode::Numpad9 => "\x1bOy",
+        KeyCode::NumpadEnter => "\x1bOM",
+        KeyCode::NumpadAdd => "\x1bOk",
+        KeyCode::NumpadComma => "\x1bOl",
+        KeyCode::NumpadSubtract => "\x1bOm",
+        KeyCode::NumpadDecimal => "\x1bOn",
+        KeyCode::NumpadDivide => "\x1bOo",
+        KeyCode::NumpadMultiply => "\x1bOj",
+        KeyCode::NumpadEqual => "\x1bOX",
+        _ => return None,
+    })
 }
 
 /// Encode a mouse report. `button` is the xterm button code (0 left, 1 middle,
@@ -124,6 +158,40 @@ pub fn paste(text: &str, mode: TermMode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keypad_application_sequences() {
+        let digits = [
+            KeyCode::Numpad0,
+            KeyCode::Numpad1,
+            KeyCode::Numpad2,
+            KeyCode::Numpad3,
+            KeyCode::Numpad4,
+            KeyCode::Numpad5,
+            KeyCode::Numpad6,
+            KeyCode::Numpad7,
+            KeyCode::Numpad8,
+            KeyCode::Numpad9,
+        ];
+        for (code, last) in digits.into_iter().zip("pqrstuvwxy".chars()) {
+            assert_eq!(keypad_application(code), Some(format!("\x1bO{last}").as_str()));
+        }
+        let others = [
+            (KeyCode::NumpadEnter, "\x1bOM"),
+            (KeyCode::NumpadAdd, "\x1bOk"),
+            (KeyCode::NumpadSubtract, "\x1bOm"),
+            (KeyCode::NumpadDecimal, "\x1bOn"),
+            (KeyCode::NumpadDivide, "\x1bOo"),
+            (KeyCode::NumpadMultiply, "\x1bOj"),
+            (KeyCode::NumpadEqual, "\x1bOX"),
+        ];
+        for (code, seq) in others {
+            assert_eq!(keypad_application(code), Some(seq));
+        }
+        // Keys off the keypad are not touched.
+        assert_eq!(keypad_application(KeyCode::Digit1), None);
+        assert_eq!(keypad_application(KeyCode::Enter), None);
+    }
 
     #[test]
     fn x10_mode_reports_presses_only() {

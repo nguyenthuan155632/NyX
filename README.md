@@ -54,10 +54,13 @@ rest out.
 - xterm-compatible emulation with 256 colours and truecolor, alternate screen,
   mouse reporting and bracketed paste
 - Bold, italic, underline, strikethrough, dim and inverse; wide characters,
-  combining marks and colour emoji
+  combining marks and colour emoji, with skin tones, flags and ZWJ sequences
+  kept in one double-width cell
 - 10,000 lines of scrollback by default
 - Selection by drag, word (double-click) and line (triple-click); ⌘-click to
-  open links
+  open links (held ⌘ underlines the link under the pointer)
+- Application keypad mode; the bell bounces the Dock icon when the window is
+  in the background
 - Input method support, including Vietnamese Telex, in panes and in the palette
 - Inline images with the kitty graphics protocol and the iTerm2
   `OSC 1337 ; File=` protocol: PNG, JPEG, GIF (first frame) and raw RGB/RGBA,
@@ -105,8 +108,8 @@ The macOS pseudo-terminal hands a terminal about 1 KB per read, which caps
 what any terminal can do end to end. The engine on its own parses the same
 files at 350–770 MB/s, so most of what is left is the kernel.
 
-**Memory and idle.** A new window uses about 103 MB (Ghostty: 122 MB). After
-the runs above, with a full 10,000-line scrollback, Nyx held 162 MB and
+**Memory and idle.** A new window uses about 100 MB (Ghostty: 122 MB). After
+the runs above, with a full 10,000-line scrollback, Nyx held 124–132 MB and
 Ghostty 146 MB. Idle, Nyx uses no CPU at all.
 
 You can reproduce the engine numbers:

@@ -100,6 +100,58 @@ pub fn width(c: char) -> u8 {
     lookup(&tables::WIDTH_STAGE1, &tables::WIDTH_STAGE2, cp)
 }
 
+/// Like [`width`], but 0 for the characters that may join the one before
+/// them although they have a width of their own (emoji modifiers and
+/// regional indicators, see [`may_join_previous`]). The printing fast path
+/// uses it to send them the slow way, with the combining marks, at no extra
+/// cost per character.
+#[inline]
+pub(crate) fn print_width(c: char) -> u8 {
+    let cp = c as u32;
+    if cp < 0x7F {
+        return (cp >= 0x20) as u8;
+    }
+    if cp < 0x300 {
+        return (cp >= 0xA0 && cp != 0xAD) as u8;
+    }
+    lookup(&PRINT_STAGE1, &PRINT_STAGE2, cp)
+}
+
+/// The width tables with an extra stage-2 block for each of U+1F100..U+1F1FF
+/// and U+1F300..U+1F3FF, in which regional indicators and emoji modifiers
+/// read 0.
+const PRINT_BLOCKS: usize = tables::WIDTH_STAGE2.len() + 2;
+
+static PRINT_STAGE1: [u8; 4352] = {
+    let mut t = tables::WIDTH_STAGE1;
+    t[0x1F1] = (PRINT_BLOCKS - 2) as u8;
+    t[0x1F3] = (PRINT_BLOCKS - 1) as u8;
+    t
+};
+
+static PRINT_STAGE2: [[u8; 64]; PRINT_BLOCKS] = {
+    const fn clear(block: &mut [u8; 64], from: u32, to: u32) {
+        let mut cp = from;
+        while cp <= to {
+            block[((cp & 0xFF) >> 2) as usize] &= !(3 << ((cp & 3) * 2));
+            cp += 1;
+        }
+    }
+    let mut t = [[0u8; 64]; PRINT_BLOCKS];
+    let mut i = 0;
+    while i < tables::WIDTH_STAGE2.len() {
+        t[i] = tables::WIDTH_STAGE2[i];
+        i += 1;
+    }
+    let mut ri = tables::WIDTH_STAGE2[tables::WIDTH_STAGE1[0x1F1] as usize];
+    clear(&mut ri, 0x1F1E6, 0x1F1FF);
+    t[PRINT_BLOCKS - 2] = ri;
+    let mut modifiers = tables::WIDTH_STAGE2[tables::WIDTH_STAGE1[0x1F3] as usize];
+    clear(&mut modifiers, 0x1F3FB, 0x1F3FF);
+    t[PRINT_BLOCKS - 1] = modifiers;
+    t
+};
+
 /// Same as `width(c) == 0`, kept as its own fn for readability.
 #[inline]
 pub fn is_zero_width(c: char) -> bool {
@@ -120,6 +172,25 @@ pub fn is_emoji_presentation(c: char) -> bool {
 #[inline]
 pub fn is_extended_pictographic(c: char) -> bool {
     lookup(&tables::PROPS_STAGE1, &tables::PROPS_STAGE2, c as u32) & EXTENDED_PICTOGRAPHIC != 0
+}
+
+/// Emoji modifiers (the five skin tones, U+1F3FB..U+1F3FF).
+#[inline]
+pub fn is_emoji_modifier(c: char) -> bool {
+    (c as u32).wrapping_sub(0x1F3FB) < 5
+}
+
+/// Regional indicator symbols (U+1F1E6..U+1F1FF); a pair is a flag.
+#[inline]
+pub fn is_regional_indicator(c: char) -> bool {
+    (c as u32).wrapping_sub(0x1F1E6) < 26
+}
+
+/// Characters that may join the cell before them although they have a
+/// width of their own: emoji modifiers and regional indicators.
+#[inline]
+pub fn may_join_previous(c: char) -> bool {
+    is_emoji_modifier(c) || is_regional_indicator(c)
 }
 
 #[cfg(test)]
@@ -274,6 +345,16 @@ mod tests {
         assert_eq!(width('\u{E0FFF}'), 0); // reserved default-ignorable
         assert_eq!(width('\u{10FFFF}'), 1);
         assert_eq!(width('\u{F0000}'), 1); // private use
+    }
+
+    #[test]
+    fn print_width_differs_only_for_joining_characters() {
+        for cp in 0..=0x10FFFF {
+            if let Some(c) = char::from_u32(cp) {
+                let want = if may_join_previous(c) { 0 } else { width(c) };
+                assert_eq!(print_width(c), want, "U+{cp:04X}");
+            }
+        }
     }
 
     #[test]

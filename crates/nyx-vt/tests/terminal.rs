@@ -2602,3 +2602,193 @@ fn full_reset() {
     assert_eq!(t.keyboard_flags(), 0);
     assert_eq!(ask(&mut t, "\x1bP$qm\x1b\\"), "\x1bP1$r0m\x1b\\");
 }
+
+// ----- emoji sequences --------------------------------------------------
+
+/// Columns taken by each cell that starts a character on line 0, with the
+/// character and its marks.
+fn layout(t: &Terminal) -> Vec<(String, usize)> {
+    let row = t.row(0).unwrap();
+    let mut out = Vec::new();
+    for (x, c) in row.cells().iter().enumerate() {
+        if c.flags.contains(Flags::WIDE_SPACER) || c.ch == ' ' {
+            continue;
+        }
+        let mut s = String::from(c.ch);
+        s.extend(row.zerowidth(x));
+        out.push((s, if c.flags.contains(Flags::WIDE) { 2 } else { 1 }));
+    }
+    out
+}
+
+const SEQUENCES: [&str; 6] = [
+    "\u{1F44D}\u{1F3FD}",                          // thumbs up, medium skin tone
+    "\u{1F1FB}\u{1F1F3}",                          // flag of Viet Nam
+    "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", // family
+    "\u{2764}\u{FE0F}",                            // red heart
+    "1\u{FE0F}\u{20E3}",                           // keycap one
+    "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",          // rainbow flag
+];
+
+#[test]
+fn emoji_sequences_take_one_wide_cell() {
+    for seq in SEQUENCES {
+        for split in [false, true] {
+            let mut t = term(20, 3);
+            if split {
+                // One code point per write: the fast and slow print paths
+                // must agree.
+                for c in format!("|{seq}|").chars() {
+                    feed(&mut t, &c.to_string());
+                }
+            } else {
+                feed(&mut t, &format!("|{seq}|"));
+            }
+            assert_eq!(
+                layout(&t),
+                [("|".into(), 1), (seq.to_string(), 2), ("|".into(), 1)],
+                "{seq:?} split={split}"
+            );
+            assert_eq!(cursor(&t), (4, 0), "{seq:?}");
+            assert_wide_consistent(&t);
+        }
+    }
+}
+
+#[test]
+fn emoji_sequences_in_a_long_run() {
+    let mut t = term(40, 3);
+    feed(
+        &mut t,
+        "|\u{1F44D}\u{1F3FD}|\u{1F1FB}\u{1F1F3}|\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}|\u{2764}\u{FE0F}|e\u{301}|\u{65E5}\u{672C}|",
+    );
+    // Bars every three columns, then é (1) and two CJK characters (4).
+    let row = t.row(0).unwrap().cells();
+    for x in [0, 3, 6, 9, 12, 14, 19] {
+        assert_eq!(row[x].ch, '|', "column {x}");
+    }
+    assert_eq!(cursor(&t), (20, 0));
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn emoji_sequences_copy_whole() {
+    let mut t = term(20, 3);
+    let line = format!("{}x", SEQUENCES.concat());
+    feed(&mut t, &line);
+    let got = select(
+        &mut t,
+        SelectionKind::Simple,
+        (0, 0, Side::Left),
+        (0, 19, Side::Right),
+    );
+    assert_eq!(got.as_deref(), Some(line.as_str()));
+}
+
+#[test]
+fn lone_emoji_parts_keep_their_width() {
+    // A skin tone after a letter, a lone regional indicator, a third
+    // indicator after a flag, a pictograph after a ZWJ that follows text.
+    let mut t = term(20, 3);
+    feed(&mut t, "a\u{1F3FD}");
+    assert_eq!(layout(&t), [("a".into(), 1), ("\u{1F3FD}".into(), 2)]);
+    let mut t = term(20, 3);
+    feed(&mut t, "\u{1F1FB}x");
+    assert_eq!(layout(&t), [("\u{1F1FB}".into(), 1), ("x".into(), 1)]);
+    let mut t = term(20, 3);
+    feed(&mut t, "\u{1F1FB}\u{1F1F3}\u{1F1FB}");
+    assert_eq!(
+        layout(&t),
+        [("\u{1F1FB}\u{1F1F3}".into(), 2), ("\u{1F1FB}".into(), 1)]
+    );
+    let mut t = term(20, 3);
+    feed(&mut t, "a\u{200D}\u{1F469}");
+    assert_eq!(
+        layout(&t),
+        [("a\u{200D}".into(), 1), ("\u{1F469}".into(), 2)]
+    );
+    // At the start of a line nothing joins.
+    let mut t = term(20, 3);
+    feed(&mut t, "\u{1F44D}\r\n\u{1F3FD}");
+    assert_eq!(text(&t, 1), "\u{1F3FD}");
+    // VS15 leaves a character as it is; VS16 after a wide emoji too.
+    let mut t = term(20, 3);
+    feed(&mut t, "\u{2764}\u{FE0E}\u{1F600}\u{FE0F}");
+    assert_eq!(
+        layout(&t),
+        [
+            ("\u{2764}\u{FE0E}".into(), 1),
+            ("\u{1F600}\u{FE0F}".into(), 2)
+        ]
+    );
+    // VS16 after ordinary text does nothing.
+    let mut t = term(20, 3);
+    feed(&mut t, "a\u{FE0F}b");
+    assert_eq!(layout(&t), [("a\u{FE0F}".into(), 1), ("b".into(), 1)]);
+}
+
+#[test]
+fn emoji_widened_in_the_last_column_wraps() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcd\u{2764}\u{FE0F}x");
+    assert_eq!(screen(&t), ["abcd", "\u{2764}\u{FE0F}x", ""]);
+    assert!(cell(&t, 0, 4).flags.contains(Flags::LEADING_SPACER));
+    assert!(t.row(0).unwrap().is_wrapped());
+    assert!(cell(&t, 1, 0).flags.contains(Flags::WIDE));
+    assert_eq!(cursor(&t), (3, 1));
+    assert_wide_consistent(&t);
+    // A flag completed in the last column does the same.
+    let mut t = term(5, 3);
+    feed(&mut t, "abcd\u{1F1FB}\u{1F1F3}");
+    assert_eq!(screen(&t), ["abcd", "\u{1F1FB}\u{1F1F3}", ""]);
+    assert_eq!(cursor(&t), (2, 1));
+    assert_wide_consistent(&t);
+    // Without autowrap it stays narrow.
+    let mut t = term(5, 3);
+    feed(&mut t, "\x1b[?7labcd\u{2764}\u{FE0F}");
+    assert_eq!(screen(&t), ["abcd\u{2764}\u{FE0F}", "", ""]);
+    assert_wide_consistent(&t);
+    // Widening in the second to last column sets the pending wrap.
+    let mut t = term(5, 3);
+    feed(&mut t, "abc\u{2764}\u{FE0F}x");
+    assert_eq!(screen(&t), ["abc\u{2764}\u{FE0F}", "x", ""]);
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn widening_splits_the_wide_char_it_overlaps() {
+    // Print over the left half of a CJK character, then widen.
+    let mut t = term(10, 3);
+    feed(&mut t, "a\u{65E5}b\x1b[1;2H\u{2764}\u{FE0F}");
+    assert_eq!(
+        screen(&t),
+        ["a\u{2764}\u{FE0F}b"]
+            .into_iter()
+            .map(String::from)
+            .chain(["".into(), "".into()])
+            .collect::<Vec<_>>()
+    );
+    assert_wide_consistent(&t);
+    // Hyperlinks carry over to the spacer.
+    let mut t = term(10, 3);
+    feed(
+        &mut t,
+        "\x1b]8;;http://x\x1b\\\u{2764}\u{FE0F}\x1b]8;;\x1b\\",
+    );
+    let row = t.row(0).unwrap();
+    for x in 0..2 {
+        let e = row.extra(&row.cells()[x]).expect("link");
+        assert_eq!(e.hyperlink.as_ref().unwrap().uri, "http://x");
+    }
+    assert!(row.zerowidth(1).is_empty());
+}
+
+#[test]
+fn per_codepoint_width_quirk_keeps_the_old_layout() {
+    let mut t = term_with(20, 3, |c| c.quirks.per_codepoint_width = true);
+    feed(
+        &mut t,
+        "\u{1F44D}\u{1F3FD}\u{2764}\u{FE0F}\u{1F1FB}\u{1F1F3}",
+    );
+    assert_eq!(cursor(&t), (7, 0));
+}
