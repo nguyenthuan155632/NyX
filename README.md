@@ -220,6 +220,12 @@ The app icon is drawn by `scripts/make-icon.swift`; run
 `swift scripts/make-icon.swift` from the project root to regenerate it. The
 design boards the interface was built from are in `design/`.
 
+## Licence
+
+Nyx is released under the [Apache License 2.0](LICENSE). The crates in
+`vendor/` are modified copies of upstream projects and keep their own licence
+files; see [vendor/README.md](vendor/README.md) for what was changed.
+
 ## Acknowledgements
 
 Nyx stands on [alacritty_terminal](https://github.com/alacritty/alacritty) and
