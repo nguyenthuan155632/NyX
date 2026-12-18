@@ -64,14 +64,14 @@ pub struct Early {
 }
 
 impl Early {
-    /// Spawns the first shell, then starts the GPU and font threads.
-    pub fn start(cfg: &Config) -> Self {
+    /// Spawns the first shell in `cwd`, then starts the GPU and font threads.
+    pub fn start(cfg: &Config, cwd: Option<PathBuf>) -> Self {
         // The window is not there yet, so the grid is the configured one; the
         // first window resizes it to what really fits. Forking now, while
         // the process is small and single-threaded, is also the cheapest.
         let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
         let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
-        let pty = match nyx_pty::Pty::spawn(&command(cfg, None), size, nyx_pty::Options::default()) {
+        let pty = match nyx_pty::Pty::spawn(&command(cfg, cwd), size, nyx_pty::Options::default()) {
             Ok(pty) => Some(pty),
             Err(err) => {
                 // Retried, and reported, when the first window opens.

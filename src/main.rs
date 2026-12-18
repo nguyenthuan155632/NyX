@@ -6,6 +6,7 @@ mod palette;
 mod panes;
 mod render;
 mod scene;
+mod session;
 mod startup;
 mod terminal;
 mod ui;
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 use nyx_pty::{Pty, TermLock, WindowSize};
 use nyx_vt::{Point, Scroll, SelectionKind, Side, TermMode};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -36,6 +37,7 @@ use palette::{Action, COMMANDS};
 use panes::{Dir, Divider, Split, Tree};
 use render::{CellMetrics, Gpu, Surface};
 use scene::{PaneView, Rect, Scene};
+use session::{Frame, Placement, Session, TabState, WindowState};
 use terminal::{PaneTerm, SharedTerm};
 use ui::{Hit, Layout};
 
@@ -44,6 +46,8 @@ const MULTI_CLICK: Duration = Duration::from_millis(400);
 /// Space between split panes. None: ui.rs draws the divider line inside the
 /// edge of the pane before it.
 const PANE_GAP: f32 = 0.0;
+/// How long after a change to windows, tabs or panes the session is saved.
+const SESSION_DELAY: Duration = Duration::from_secs(1);
 
 enum UserEvent {
     /// Output was parsed, or the child exited, in this pane.
@@ -318,6 +322,8 @@ struct Win {
     /// A pane is holding its last frame for a synchronized update; redraw
     /// when it times out, if its end has not caused a redraw by then.
     sync_redraw: Option<Instant>,
+    /// When the window opened; the session keeps windows in that order.
+    opened: Instant,
 }
 
 impl Win {
@@ -382,6 +388,12 @@ struct App {
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
     prespawned: Option<Pane>,
+    /// Saved session to reopen when the app starts.
+    restore: Option<Session>,
+    /// When the session is due to be saved, after a change.
+    session_due: Option<Instant>,
+    /// The session as last written, to skip writing it unchanged.
+    session_text: Option<String>,
 }
 
 /// Opening windows, tabs and panes, and closing them.
@@ -400,8 +412,27 @@ impl App {
         event_loop: &ActiveEventLoop,
         cwd: Option<PathBuf>,
     ) -> Result<(), Box<dyn Error>> {
-        let Some(gpu) = self.gpu.as_mut() else {
+        let Some(id) = self.create_window(event_loop, None)? else {
             return Ok(());
+        };
+        if let Err(err) = self.add_tab(id, cwd) {
+            self.windows.remove(&id);
+            return Err(err);
+        }
+        self.show_window(id);
+        Ok(())
+    }
+
+    /// A hidden window without tabs. `place` is a restored position (if
+    /// any) and size in points; otherwise the window fits the configured
+    /// grid. `None` before the GPU is ready.
+    fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        place: Option<Placement>,
+    ) -> Result<Option<WindowId>, Box<dyn Error>> {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Ok(None);
         };
         let cfg = &self.config;
         // Size the window in points for the configured grid: cell size at
@@ -411,6 +442,10 @@ impl App {
         let pad = 2.0 * cfg.padding;
         let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
         let height = cfg.rows as f32 * points.cell_h + pad + (1000.0 - probe.h);
+        let size = match place {
+            Some(Placement { size: (w, h), .. }) => LogicalSize::new(w, h),
+            None => LogicalSize::new(width.into(), height.into()),
+        };
         let mut attrs = Window::default_attributes()
             .with_title(TITLE)
             .with_theme(Some(winit::window::Theme::Dark))
@@ -419,11 +454,18 @@ impl App {
             .with_titlebar_transparent(true)
             .with_fullsize_content_view(true)
             .with_title_hidden(true)
-            .with_inner_size(LogicalSize::new(width, height))
+            .with_inner_size(size)
             // Shown once its first frame is drawn, so it never appears empty.
             .with_visible(false);
         if cfg.option_as_alt {
             attrs = attrs.with_option_as_alt(OptionAsAlt::Both);
+        }
+        if let Some(Placement {
+            position: Some((x, y)),
+            ..
+        }) = place
+        {
+            attrs = attrs.with_position(LogicalPosition::new(x, y));
         }
         startup::mark_once("cell metrics (points) ready");
         let window = Arc::new(event_loop.create_window(attrs)?);
@@ -441,7 +483,7 @@ impl App {
         let scale = window.scale_factor() as f32;
         let (want_w, want_h) = window_px_for_grid(cfg, metrics, scale);
         let current = window.inner_size();
-        if (current.width, current.height) != (want_w, want_h) {
+        if place.is_none() && (current.width, current.height) != (want_w, want_h) {
             let _ = window.request_inner_size(PhysicalSize::new(want_w, want_h));
         }
         let size = window.inner_size();
@@ -480,12 +522,13 @@ impl App {
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
                 sync_redraw: None,
+                opened: Instant::now(),
             },
         );
-        if let Err(err) = self.add_tab(id, cwd) {
-            self.windows.remove(&id);
-            return Err(err);
-        }
+        Ok(Some(id))
+    }
+
+    fn show_window(&mut self, id: WindowId) {
         // Draw now rather than at the first redraw event, which would come a
         // display cycle after the window is shown.
         self.draw(id);
@@ -493,7 +536,6 @@ impl App {
             win.window.set_visible(true);
             startup::mark_once("window shown");
         }
-        Ok(())
     }
 
     fn add_tab(&mut self, wid: WindowId, cwd: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
@@ -696,7 +738,10 @@ impl App {
             }
         }
         if self.windows.is_empty() {
+            self.clear_session();
             event_loop.exit();
+        } else {
+            self.mark_session();
         }
     }
 
@@ -712,6 +757,185 @@ impl App {
             }
         }
     }
+}
+
+/// Saving the session and opening it again.
+impl App {
+    /// Something worth saving changed; save a little later, once.
+    fn mark_session(&mut self) {
+        if self.config.restore_session && self.session_due.is_none() {
+            self.session_due = Some(Instant::now() + SESSION_DELAY);
+        }
+    }
+
+    /// The windows open now, the focused one last so it opens on top.
+    fn snapshot(&self) -> Session {
+        let mut wins: Vec<&Win> = self.windows.values().collect();
+        wins.sort_by_key(|w| (w.focused, w.opened));
+        let windows = wins
+            .iter()
+            .map(|win| WindowState {
+                frame: window_frame(&win.window),
+                active: win.active,
+                tabs: win
+                    .tabs
+                    .iter()
+                    .map(|tab| TabState::capture(&tab.tree, tab.focus, |id| self.pane_cwd(id)))
+                    .collect(),
+            })
+            .collect();
+        Session::new(windows)
+    }
+
+    fn save_session(&mut self) {
+        self.session_due = None;
+        // With no window left there is nothing to keep; closing the last one
+        // has already cleared the file.
+        if !self.config.restore_session || self.windows.is_empty() {
+            return;
+        }
+        let Some(text) = self.snapshot().to_text() else {
+            return;
+        };
+        if self.session_text.as_ref() == Some(&text) {
+            return;
+        }
+        match session::store(Some(&text)) {
+            Ok(()) => self.session_text = Some(text),
+            Err(err) => eprintln!("nyx: cannot save session: {err}"),
+        }
+    }
+
+    /// Every window was closed by hand: the next start opens a fresh window.
+    fn clear_session(&mut self) {
+        self.session_due = None;
+        self.session_text = None;
+        if self.config.restore_session
+            && let Err(err) = session::store(None)
+        {
+            eprintln!("nyx: cannot clear session: {err}");
+        }
+    }
+
+    /// Open the windows of a saved session. False if none could be opened.
+    fn restore_session(&mut self, event_loop: &ActiveEventLoop, saved: Session) -> bool {
+        let screens: Vec<Frame> = event_loop
+            .available_monitors()
+            .map(|m| {
+                let scale = m.scale_factor();
+                let pos = m.position().to_logical::<f64>(scale);
+                let size = m.size().to_logical::<f64>(scale);
+                Frame {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                }
+            })
+            .collect();
+        for state in saved.windows {
+            let place = state.frame.map(|f| session::place(f, &screens));
+            let wid = match self.create_window(event_loop, place) {
+                Ok(Some(wid)) => wid,
+                Ok(None) => break,
+                Err(err) => {
+                    eprintln!("nyx: cannot open window: {err}");
+                    continue;
+                }
+            };
+            let mut active = 0;
+            for (index, tab) in state.tabs.iter().enumerate() {
+                if self.restore_tab(wid, tab) && index <= state.active {
+                    active = self.windows.get(&wid).map_or(0, |w| w.tabs.len() - 1);
+                }
+            }
+            let Some(win) = self.windows.get_mut(&wid) else {
+                continue;
+            };
+            if win.tabs.is_empty() {
+                self.windows.remove(&wid);
+                continue;
+            }
+            win.active = active;
+            self.after_focus(wid, None);
+            self.show_window(wid);
+        }
+        // Not used if the first window could not be restored.
+        self.prespawned = None;
+        !self.windows.is_empty()
+    }
+
+    /// Add a saved tab to window `wid`, starting a shell in each pane's
+    /// directory. Panes that fail to start are left out. False if none
+    /// started.
+    fn restore_tab(&mut self, wid: WindowId, saved: &TabState) -> bool {
+        let Some(win) = self.windows.get(&wid) else {
+            return false;
+        };
+        let (content, pad, metrics) = (win.content(), self.config.padding * win.scale(), win.metrics);
+        // The shell started early becomes the first pane.
+        let mut early = self.prespawned.as_ref().map(|p| p.id);
+        let mut next = self.next_pane;
+        let Some(restored) = saved.build(|| {
+            early.take().unwrap_or_else(|| {
+                next += 1;
+                next - 1
+            })
+        }) else {
+            return false;
+        };
+        self.next_pane = next;
+        let mut tree = restored.tree;
+        let rects = tree.layout(content, PANE_GAP);
+        let mut started = 0;
+        for (id, cwd) in restored.panes {
+            let rect = rects
+                .iter()
+                .find(|(p, _)| *p == id)
+                .map_or(Rect::default(), |(_, r)| r.inset(pad));
+            let pane = match self.prespawned.take_if(|p| p.id == id) {
+                Some(mut pane) => {
+                    pane.window = wid;
+                    pane.rect = rect;
+                    pane.force_resize(grid_of(metrics, rect), metrics);
+                    Ok(pane)
+                }
+                None => self.spawn_pane(wid, id, metrics, rect, cwd),
+            };
+            match pane {
+                Ok(pane) => {
+                    self.panes.insert(id, pane);
+                    started += 1;
+                }
+                Err(err) => {
+                    eprintln!("nyx: cannot open pane: {err}");
+                    tree.remove(id);
+                }
+            }
+        }
+        if started == 0 {
+            return false;
+        }
+        let ids = tree.ids();
+        let focus = if ids.contains(&restored.focus) { restored.focus } else { ids[0] };
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.tabs.push(Tab { tree, focus });
+        }
+        true
+    }
+}
+
+/// Outer position and inner size of a window, in points.
+fn window_frame(window: &Window) -> Option<Frame> {
+    let scale = window.scale_factor();
+    let pos = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = window.inner_size().to_logical::<f64>(scale);
+    Some(Frame {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    })
 }
 
 /// Focus, layout and chrome.
@@ -756,6 +980,7 @@ impl App {
         if let Some(win) = self.windows.get_mut(&wid) {
             win.reveal_active = true;
         }
+        self.mark_session();
         self.relayout(wid);
         let now = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
@@ -1193,8 +1418,13 @@ impl App {
         if pane.git == info {
             return;
         }
+        // A `cd`: worth saving, and found without polling.
+        let moved = pane.git.cwd != info.cwd;
         pane.git = info;
         let wid = pane.window;
+        if moved {
+            self.mark_session();
+        }
         if self.focused_pane(wid) == Some(id) {
             self.redraw(wid);
         }
@@ -1640,6 +1870,7 @@ impl App {
                 if let Some(tab) = win.tabs.get_mut(win.active) {
                     tab.tree.set_ratio(&divider.path, ratio);
                 }
+                self.mark_session();
                 self.relayout(wid);
                 self.redraw(wid);
             }
@@ -1979,7 +2210,13 @@ impl ApplicationHandler<UserEvent> for App {
             startup::mark("gpu ready");
         }
         if self.windows.is_empty() {
-            self.open_window(event_loop, None);
+            let restored = self
+                .restore
+                .take()
+                .is_some_and(|saved| self.restore_session(event_loop, saved));
+            if !restored {
+                self.open_window(event_loop, None);
+            }
             startup::mark_once("window opened");
         }
     }
@@ -2017,7 +2254,17 @@ impl ApplicationHandler<UserEvent> for App {
                 None => {}
             }
         }
+        match self.session_due {
+            Some(at) if at <= now => self.save_session(),
+            Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
+            None => {}
+        }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
+    /// Quitting (also at logout or restart): keep the windows still open.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_session();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
@@ -2065,7 +2312,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.relayout(wid);
                 self.update_ime_area(wid);
                 self.redraw(wid);
+                self.mark_session();
             }
+            WindowEvent::Moved(_) => self.mark_session(),
             WindowEvent::ScaleFactorChanged { .. } => self.refresh_metrics(Some(wid)),
             WindowEvent::Focused(focused) => {
                 win.focused = focused;
@@ -2198,7 +2447,13 @@ fn main() {
     startup::mark("main");
     let config = config::load();
     startup::mark("config loaded");
-    let mut early = startup::Early::start(&config);
+    let restore = if config.restore_session {
+        session::load()
+    } else {
+        None
+    };
+    // The first shell starts where the first restored pane was.
+    let mut early = startup::Early::start(&config, restore.as_ref().and_then(Session::first_cwd));
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -2239,6 +2494,9 @@ fn main() {
         git,
         early: None,
         prespawned: None,
+        restore,
+        session_due: None,
+        session_text: None,
     };
     // Start reading the early shell now, so its first output is parsed by
     // the time the window draws.

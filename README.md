@@ -36,7 +36,7 @@ rest out.
 - **It looks like one thing.** One translucent window with its own tab bar,
   status bar, palette and controls, drawn by the same renderer as the text.
 - **It is small enough to read.** The app is about 8,000 lines of Rust in
-  twelve files, and the engine crates about 16,000 more. No plugin system, no scripting language, no settings UI to
+  thirteen files, and the engine crates about 16,000 more. No plugin system, no scripting language, no settings UI to
   maintain.
 
 ## Features
@@ -49,6 +49,8 @@ rest out.
   dividers and dimming of inactive panes
 - Status bar with git branch and changed-file count, shell, grid size and
   frame time
+- Session restore: after a quit or a restart, windows, tabs, splits and each
+  pane's directory come back (running programs and scrollback do not)
 
 **Terminal**
 - xterm-compatible emulation with 256 colours and truecolor, alternate screen,
@@ -136,7 +138,7 @@ want the core of one, fast, on a Mac.
 | Scripting, plugins, settings UI | no | often |
 | Inline images | kitty and iTerm2 protocols | often |
 
-If you rely on session restore, a scripting API or Linux and
+If you rely on a scripting API or Linux and
 Windows builds, a larger terminal is the better choice today.
 
 ## Install
@@ -190,6 +192,7 @@ rows = 30
 # shell = "/bin/zsh"  # defaults to your login shell
 image_memory = 320    # MiB of decoded inline images kept per terminal
 # terminal_name = "nyx 0.1.0"  # XTVERSION reply; defaults to "nyx <version>"
+restore_session = true  # reopen the last session's windows, tabs and splits
 
 # [env]                # extra environment variables for every shell
 # EDITOR = "nvim"
@@ -222,6 +225,15 @@ name and version (XTVERSION, `CSI > q`). Some programs choose features, such
 as inline images, by that name; set it only if you know what the program
 expects. It must be 1 to 64 printable ASCII characters, otherwise the default
 is used.
+
+`restore_session` brings back the windows, their size and position, tabs,
+splits and each pane's working directory when Nyx starts; a new shell starts
+in each pane. The session is kept in
+`~/Library/Application Support/Nyx/session.toml`, saved shortly after each
+change and when Nyx quits. Closing every window yourself ends the session, so
+the next start opens a single fresh window. A directory that no longer exists
+falls back to your home, and a window that was on a screen that is gone opens
+where macOS puts new windows.
 
 ## How it works
 

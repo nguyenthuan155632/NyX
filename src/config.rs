@@ -41,6 +41,8 @@ pub struct Config {
     pub terminal_name: Option<String>,
     /// Extra environment variables for every shell Nyx starts.
     pub env: std::collections::BTreeMap<String, String>,
+    /// Reopen the windows, tabs, splits and directories of the last session.
+    pub restore_session: bool,
     pub colors: Colors,
     pub glass: Glass,
 }
@@ -83,6 +85,7 @@ impl Default for Config {
             image_memory: 320,
             terminal_name: None,
             env: Default::default(),
+            restore_session: true,
             colors: Colors::default(),
             glass: Glass::default(),
         }
@@ -385,6 +388,8 @@ mod tests {
         assert_eq!(cfg.glass, Glass::default());
         assert!(cfg.ligatures);
         assert!(!parse("ligatures = false\n").unwrap().ligatures);
+        assert!(cfg.restore_session);
+        assert!(!parse("restore_session = false\n").unwrap().restore_session);
         let theme = cfg.colors.theme();
         assert_eq!(theme.fg, [255, 255, 255]);
         assert_eq!(theme.table[0], [0, 0, 0]);

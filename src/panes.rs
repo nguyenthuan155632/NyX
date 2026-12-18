@@ -44,6 +44,17 @@ pub struct Divider {
     pub rect: Rect,
 }
 
+/// One node of a tree in preorder, see `Tree::walk`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Walk {
+    Leaf(u64),
+    Split(Split, f32),
+}
+
+/// Deepest nesting `Tree::from_walk` accepts, so bad input cannot overflow
+/// the stack.
+const MAX_DEPTH: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tree {
     root: Node,
@@ -100,6 +111,21 @@ impl Tree {
         out
     }
 
+    /// The tree in preorder: each split is followed by its two children.
+    pub fn walk(&self) -> Vec<Walk> {
+        let mut out = Vec::new();
+        self.root.walk(&mut out);
+        out
+    }
+
+    /// Rebuild a tree from `walk` output. `None` unless the items form
+    /// exactly one tree. Ratios are clamped as in `set_ratio`.
+    pub fn from_walk(items: &[Walk]) -> Option<Self> {
+        let mut rest = items.iter();
+        let root = Node::from_walk(&mut rest, 0)?;
+        rest.next().is_none().then_some(Self { root })
+    }
+
     /// Set the ratio of the split at `path`, clamped so no pane collapses.
     pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
         let mut node = &mut self.root;
@@ -124,6 +150,32 @@ impl Node {
                 b.collect(out);
             }
         }
+    }
+
+    fn walk(&self, out: &mut Vec<Walk>) {
+        match self {
+            Node::Leaf(id) => out.push(Walk::Leaf(*id)),
+            Node::Split { split, ratio, a, b } => {
+                out.push(Walk::Split(*split, *ratio));
+                a.walk(out);
+                b.walk(out);
+            }
+        }
+    }
+
+    fn from_walk<'a>(items: &mut impl Iterator<Item = &'a Walk>, depth: usize) -> Option<Node> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        Some(match *items.next()? {
+            Walk::Leaf(id) => Node::Leaf(id),
+            Walk::Split(split, ratio) => Node::Split {
+                split,
+                ratio: if ratio.is_nan() { 0.5 } else { ratio.clamp(MIN_RATIO, MAX_RATIO) },
+                a: Box::new(Node::from_walk(items, depth + 1)?),
+                b: Box::new(Node::from_walk(items, depth + 1)?),
+            },
+        })
     }
 
     fn find(&self, id: u64) -> bool {
@@ -339,6 +391,38 @@ mod tests {
         // Ratio of the nested split.
         t.set_ratio(&[true], 0.0);
         assert_eq!(t.layout(AREA, 1.0)[1].1.h, 10.0);
+    }
+
+    #[test]
+    fn walk_round_trip() {
+        let mut t = three();
+        t.set_ratio(&[], 0.3);
+        t.set_ratio(&[true], 0.7);
+        let items = t.walk();
+        assert_eq!(
+            items,
+            vec![
+                Walk::Split(Split::Right, 0.3),
+                Walk::Leaf(1),
+                Walk::Split(Split::Down, 0.7),
+                Walk::Leaf(2),
+                Walk::Leaf(3),
+            ]
+        );
+        assert_eq!(Tree::from_walk(&items), Some(t));
+        assert_eq!(Tree::from_walk(&[Walk::Leaf(4)]), Some(Tree::new(4)));
+        // Missing or extra items, and bad ratios.
+        assert_eq!(Tree::from_walk(&[]), None);
+        assert_eq!(Tree::from_walk(&items[..4]), None);
+        assert_eq!(Tree::from_walk(&[Walk::Leaf(1), Walk::Leaf(2)]), None);
+        let odd = [Walk::Split(Split::Down, f32::NAN), Walk::Leaf(1), Walk::Leaf(2)];
+        assert_eq!(Tree::from_walk(&odd).unwrap().walk()[0], Walk::Split(Split::Down, 0.5));
+        let odd = [Walk::Split(Split::Down, 3.0), Walk::Leaf(1), Walk::Leaf(2)];
+        assert_eq!(Tree::from_walk(&odd).unwrap().walk()[0], Walk::Split(Split::Down, MAX_RATIO));
+        // Too deep.
+        let mut deep = vec![Walk::Split(Split::Right, 0.5); MAX_DEPTH + 1];
+        deep.extend((0..MAX_DEPTH as u64 + 2).map(Walk::Leaf));
+        assert_eq!(Tree::from_walk(&deep), None);
     }
 
     #[test]
