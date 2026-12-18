@@ -23,16 +23,20 @@ rest out.
   and the GPU are set up on background threads, and the first frame is drawn
   before the window is shown. Your prompt is waiting for you, not the other way
   round.
-- **It keeps up with output.** The terminal engine has fast paths for runs of
-  plain text, for colour sequences and for scrolling into history, and reads
-  from the shell on its own thread. End to end it runs at the speed macOS can
-  deliver the bytes.
+- **It keeps up with output.** Nyx has its own terminal engine, written for
+  this app: 16-byte cells, fast paths for runs of plain text, colour sequences
+  and scrolling into history, and a reader thread that never waits for the
+  renderer. In the tests below it finishes the same output two to three times
+  sooner than Ghostty.
+- **It is its own code, top to bottom.** The escape-sequence parser, the grid,
+  the pty layer and the image protocols are three small crates in this
+  repository. The engine has no dependencies and no `unsafe`.
 - **It is quiet when idle.** Nothing is polled and nothing blinks. An idle Nyx
   uses 0% CPU.
 - **It looks like one thing.** One translucent window with its own tab bar,
   status bar, palette and controls, drawn by the same renderer as the text.
-- **It is small enough to read.** The app is about 7,000 lines of Rust in
-  eleven files. No plugin system, no scripting language, no settings UI to
+- **It is small enough to read.** The app is about 8,000 lines of Rust in
+  twelve files, and the engine crates about 16,000 more. No plugin system, no scripting language, no settings UI to
   maintain.
 
 ## Features
@@ -73,35 +77,37 @@ rest out.
 ## Performance
 
 Measured on an Apple M4 Pro, macOS 26, against Ghostty 1.3.1, both in a
-94×29 window. The machine was under load during the runs, so read the numbers
-as a comparison, not as absolutes.
+94×29 window. The machine was in normal use during the runs, so read the
+numbers as a comparison, not as absolutes.
 
 **Startup** (process launch until the first command of a minimal shell runs,
-five launches each)
+six launches each)
 
 | | Nyx | Ghostty |
 |---|---|---|
-| Median | 23 ms | 229 ms |
-| Range | 20–34 ms | 199–267 ms |
+| Median | 19 ms | 204 ms |
+| Range | 18–21 ms | 201–214 ms |
 
-Nyx puts its first frame on screen 150–200 ms after launch.
+Nyx puts its first frame on screen 110–125 ms after launch.
 
 **Throughput** (`cat` of a file, then a cursor-position round trip so every
 byte has been processed; median of six runs, lower is better)
 
-| Input | Nyx | Ghostty |
-|---|---|---|
-| 50 MB of plain ASCII lines | 0.61 s | 0.69 s |
-| 30 MB of truecolor text | 0.39 s | 0.62 s |
-| 20 MB of mixed Unicode | 0.20 s | 0.23 s |
-| `seq 1 2000000` | 0.22 s | 0.27 s |
-| 20 MB of cursor addressing | 0.26 s | 0.33 s |
+| Input | Nyx | Ghostty | |
+|---|---|---|---|
+| 50 MB of plain ASCII lines | 0.21 s | 0.47 s | 2.2× |
+| 30 MB of truecolor text | 0.15 s | 0.44 s | 2.9× |
+| 20 MB of mixed Unicode | 0.09 s | 0.17 s | 2.0× |
+| `seq 1 2000000` | 0.10 s | 0.18 s | 1.8× |
+| 20 MB of cursor addressing | 0.12 s | 0.24 s | 2.0× |
 
 The macOS pseudo-terminal hands a terminal about 1 KB per read, which caps
-every terminal at roughly 100–200 MB/s. The engine on its own parses the same
-files at 160–300 MB/s, so most of what is left is the kernel.
+what any terminal can do end to end. The engine on its own parses the same
+files at 350–770 MB/s, so most of what is left is the kernel.
 
-Memory use after these runs was about the same for both (126 MB and 129 MB).
+**Memory and idle.** A new window uses about 103 MB (Ghostty: 122 MB). After
+the runs above, with a full 10,000-line scrollback, Nyx held 162 MB and
+Ghostty 146 MB. Idle, Nyx uses no CPU at all.
 
 You can reproduce the engine numbers:
 
@@ -119,7 +125,7 @@ want the core of one, fast, on a Mac.
 | | Nyx | Larger terminals |
 |---|---|---|
 | Platforms | macOS only | usually several |
-| Size | about 7,000 lines of app code | tens to hundreds of thousands |
+| Size | about 8,000 lines of app code, 16,000 of engine | tens to hundreds of thousands |
 | Configuration | one short TOML file | large option surface |
 | Tabs, splits, palette | built in | built in or via a multiplexer |
 | Translucent window with live controls | built in | varies |
@@ -207,12 +213,17 @@ is used.
 
 ## How it works
 
-- **Engine.** `vendor/alacritty_terminal` and `vendor/vte` are copies of the
-  Alacritty terminal crates with fast paths added: printable ASCII is scanned
-  eight bytes at a time and written to the grid in runs, CSI parameters are
-  parsed in a tight loop, and rows about to be recycled from scrollback are
-  prefetched. A reader thread drains the pty while a second thread parses, and
-  wake-ups to the UI are coalesced.
+- **Engine.** `crates/nyx-vt` is the terminal: a table-driven parser, a ring
+  of 16-byte cells with scrollback and reflow, selection, and a damage list
+  that tells the renderer which rows changed. It depends only on the standard
+  library.
+- **Shell I/O.** `crates/nyx-pty` starts the shell and moves bytes: one thread
+  reads the pty into a lock-free buffer, another feeds the engine, and a window
+  resize reaches the grid at the exact point in the output where the shell saw
+  it, so a redraw in progress is never laid out at the wrong size.
+- **Images.** `crates/nyx-images` implements the kitty and iTerm2 image
+  protocols on top of the engine, decodes off the main thread and keeps images
+  attached to their text when lines rewrap.
 - **Renderer.** `src/render.rs` draws with wgpu on Metal: an instanced
   rounded-rectangle pipeline for the chrome and a glyph atlas for text, with
   rows cached by content so an unchanged line costs nothing.
@@ -224,14 +235,14 @@ is used.
 ## Development
 
 ```sh
-cargo test --release                 # unit, differential and pty tests
-cargo clippy --release --all-targets
+cargo test --release --workspace     # app, engine, pty and image tests
+cargo clippy --release --all-targets --workspace
 ```
 
-`tests/differential.rs` feeds the same input to the vendored engine and to the
-unmodified crates.io engine, split at random points, and compares every cell,
-the cursor, the modes and every reply. `tests/event_loop.rs` runs the reader
-and parser threads against a real pty.
+`tests/event_loop.rs` runs the reader and parser threads against a real pty.
+The engine has its own suite in `crates/nyx-vt/tests`, including a
+differential test that replays random input through a reference
+implementation and compares the screens.
 
 The app icon is drawn by `scripts/make-icon.swift`; run
 `swift scripts/make-icon.swift` from the project root to regenerate it. The
@@ -239,13 +250,10 @@ design boards the interface was built from are in `design/`.
 
 ## Licence
 
-Nyx is released under the [Apache License 2.0](LICENSE). The crates in
-`vendor/` are modified copies of upstream projects and keep their own licence
-files; see [vendor/README.md](vendor/README.md) for what was changed.
+Nyx is released under the [Apache License 2.0](LICENSE).
 
 ## Acknowledgements
 
-Nyx stands on [alacritty_terminal](https://github.com/alacritty/alacritty) and
-[vte](https://github.com/alacritty/vte) (Apache-2.0), [wgpu](https://wgpu.rs),
+Nyx stands on [wgpu](https://wgpu.rs),
 [winit](https://github.com/rust-windowing/winit) and
 [cosmic-text](https://github.com/pop-os/cosmic-text).

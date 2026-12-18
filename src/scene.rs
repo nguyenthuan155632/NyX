@@ -2,11 +2,9 @@
 //! assembles a `Scene`, `render.rs` draws it. All coordinates and sizes are
 //! physical pixels with the origin at the window's top-left.
 
-use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::Term;
-
 use crate::config::Theme;
 use crate::render::CellMetrics;
+use crate::terminal::SharedTerm;
 
 /// sRGB color with straight (not premultiplied) alpha, each 0.0..=1.0.
 pub type Rgba = [f32; 4];
@@ -101,10 +99,10 @@ pub trait Measure {
 }
 
 /// One terminal pane to draw.
-pub struct PaneView<'a, L> {
+pub struct PaneView<'a> {
     /// Stable id of the pane, used as the key of the renderer's row cache.
     pub id: u64,
-    pub term: &'a FairMutex<Term<L>>,
+    pub term: &'a SharedTerm,
     /// Area for the grid; the renderer draws cells from its top-left corner.
     pub rect: Rect,
     /// Unfocused panes draw a hollow cursor.
@@ -121,10 +119,10 @@ pub struct PaneView<'a, L> {
 ///
 /// Cells whose background equals the theme background draw nothing, so the
 /// glass shows through.
-pub struct Scene<'a, L> {
+pub struct Scene<'a> {
     pub clear: Rgba,
     pub under: &'a [Prim],
-    pub panes: Vec<PaneView<'a, L>>,
+    pub panes: Vec<PaneView<'a>>,
     pub over: &'a [Prim],
     pub theme: &'a Theme,
     pub font_family: &'a str,
@@ -138,4 +136,7 @@ pub struct FrameStats {
     pub cpu: std::time::Duration,
     /// False when the frame was skipped (occluded, surface lost).
     pub presented: bool,
+    /// A pane kept its previous frame because the program is in the middle
+    /// of a synchronized update; draw again by this time at the latest.
+    pub sync_deadline: Option<std::time::Instant>,
 }

@@ -1,6 +1,6 @@
 //! Keyboard and mouse encoding (legacy xterm sequences).
 
-use alacritty_terminal::term::TermMode;
+use nyx_vt::TermMode;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -88,6 +88,13 @@ pub fn mouse_report(
     mods: ModifiersState,
     mode: TermMode,
 ) -> Option<Vec<u8>> {
+    // X10 compatibility mode (9) reports button presses only, without
+    // modifiers.
+    let x10 = !mode.intersects(TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION);
+    if x10 && !pressed {
+        return None;
+    }
+    let mods = if x10 { ModifiersState::empty() } else { mods };
     let code = button
         + 4 * mods.shift_key() as u8
         + 8 * mods.alt_key() as u8
@@ -111,5 +118,35 @@ pub fn paste(text: &str, mode: TermMode) -> Vec<u8> {
         format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes()
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x10_mode_reports_presses_only() {
+        let x10 = TermMode::MOUSE_X10;
+        let shift = ModifiersState::SHIFT;
+        assert_eq!(
+            mouse_report(0, true, 2, 3, shift, x10),
+            Some(b"\x1b[M #$".to_vec())
+        );
+        assert_eq!(mouse_report(0, false, 2, 3, shift, x10), None);
+        let click = TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(
+            mouse_report(0, true, 2, 3, shift, click),
+            Some(b"\x1b[M$#$".to_vec())
+        );
+        assert_eq!(
+            mouse_report(0, false, 2, 3, shift, click),
+            Some(b"\x1b[M##$".to_vec())
+        );
+        let sgr = click | TermMode::SGR_MOUSE;
+        assert_eq!(
+            mouse_report(0, false, 2, 3, ModifiersState::empty(), sgr),
+            Some(b"\x1b[<0;3;4m".to_vec())
+        );
     }
 }

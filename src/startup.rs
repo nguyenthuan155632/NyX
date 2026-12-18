@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use alacritty_terminal::event::WindowSize;
-use alacritty_terminal::tty;
 use glyphon::fontdb::{Database, FaceInfo, Source};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 
@@ -28,39 +26,38 @@ use crate::render::{Gpu, GpuCore};
 /// Pane id of the first shell; `App::next_pane` starts here.
 pub const FIRST_PANE: u64 = 1;
 
-/// PTY options for a new shell in `cwd` (home when `None` or not a directory).
-pub fn pty_options(cfg: &Config, cwd: Option<PathBuf>) -> tty::Options {
-    let env = [
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("TERM_PROGRAM", "nyx"),
-        // This CLI draws inline images only in terminals it knows by name,
-        // and only with its full-screen renderer. Nyx supports the protocol
-        // it uses, so opt in. `[env]` in the config can override either.
-        ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
-        ("CLAUDE_CODE_NO_FLICKER", "1"),
-    ];
-    let shell = cfg.shell.as_deref().and_then(|s| {
-        let mut words = s.split_whitespace().map(String::from);
-        Some(tty::Shell::new(words.next()?, words.collect()))
-    });
-    tty::Options {
-        shell,
-        working_directory: cwd.filter(|d| d.is_dir()).or_else(dirs::home_dir),
-        drain_on_exit: false,
-        // The user's variables come last so they can override ours.
-        env: env
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .chain(cfg.env.iter().map(|(k, v)| (k.clone(), v.clone())))
-            .collect(),
+/// The command for a new shell in `cwd` (home when `None` or not a
+/// directory): the configured `shell` run as written, else the user's login
+/// shell started directly as a login shell.
+pub fn command(cfg: &Config, cwd: Option<PathBuf>) -> nyx_pty::Command {
+    let mut cmd = cfg
+        .shell
+        .as_deref()
+        .and_then(nyx_pty::Command::from_line)
+        .unwrap_or_else(nyx_pty::Command::shell);
+    if let Some(dir) = cwd {
+        cmd.cwd(dir);
     }
+    // nyx-pty also sets COLORTERM=truecolor.
+    cmd.term("xterm-256color");
+    cmd.term_program(Some(("nyx", None)));
+    // This CLI draws inline images only in terminals it knows by name, and
+    // only with its full-screen renderer. Nyx supports the protocol it uses,
+    // so opt in. `[env]` in the config can override either.
+    cmd.env("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1");
+    cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
+    // The user's variables come last so they can override ours.
+    for (key, value) in &cfg.env {
+        cmd.env(key, value);
+    }
+    cmd
 }
 
 /// Startup work running in the background.
 pub struct Early {
     /// The first shell, already running, at the provisional size `grid`.
-    pub pty: Option<tty::Pty>,
+    /// Its output waits in the PTY's buffer until the pane attaches.
+    pub pty: Option<nyx_pty::Pty>,
     pub grid: (usize, usize),
     gpu: Option<JoinHandle<GpuCore>>,
     fonts: Option<JoinHandle<FontSystem>>,
@@ -73,13 +70,8 @@ impl Early {
         // first window resizes it to what really fits. Forking now, while
         // the process is small and single-threaded, is also the cheapest.
         let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
-        let size = WindowSize {
-            num_cols: grid.0 as u16,
-            num_lines: grid.1 as u16,
-            cell_width: 0,
-            cell_height: 0,
-        };
-        let pty = match tty::new(&pty_options(cfg, None), size, FIRST_PANE) {
+        let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
+        let pty = match nyx_pty::Pty::spawn(&command(cfg, None), size, nyx_pty::Options::default()) {
             Ok(pty) => Some(pty),
             Err(err) => {
                 // Retried, and reported, when the first window opens.
@@ -241,9 +233,46 @@ fn parse_file(path: &Path) -> Option<(PathBuf, Vec<FaceInfo>)> {
     let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(map);
     let mut db = Database::new();
     db.load_font_source(Source::SharedFile(path.clone(), data.clone()));
-    let faces: Vec<FaceInfo> = db.faces().cloned().collect();
-    release_pages(data.as_ref().as_ref());
+    let bytes: &[u8] = data.as_ref().as_ref();
+    let faces: Vec<FaceInfo> = db
+        .faces()
+        .filter(|face| has_scalable_metrics(bytes, face.index))
+        .cloned()
+        .collect();
+    release_pages(bytes);
     (!faces.is_empty()).then_some((path, faces))
+}
+
+/// Whether face `index` of a font file has a `head` table with a usable
+/// units-per-em. Bitmap-only faces such as macOS's "GB18030 Bitmap" (an
+/// Apple `bhed` font) have none: the shaper then computes infinite line
+/// metrics, and a terminal row that falls back to such a face for one
+/// character is laid out at NaN and not drawn at all.
+fn has_scalable_metrics(d: &[u8], index: u32) -> bool {
+    let u32_at = |o: usize| {
+        d.get(o..o.checked_add(4)?)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    let u16_at = |o: usize| {
+        d.get(o..o.checked_add(2)?)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]) as usize)
+    };
+    let off = if d.starts_with(b"ttcf") {
+        match u32_at(12 + 4 * index as usize) {
+            Some(off) => off,
+            None => return false,
+        }
+    } else {
+        0
+    };
+    let tables = u16_at(off + 4).unwrap_or(0);
+    (0..tables).any(|t| {
+        let rec = off + 12 + 16 * t;
+        d.get(rec..rec + 4) == Some(b"head".as_slice())
+            && u32_at(rec + 8)
+                .and_then(|head| u16_at(head + 18))
+                .is_some_and(|upem| (16..=16384).contains(&upem))
+    })
 }
 
 /// Drops the pages that parsing touched from this process's resident set,
@@ -570,8 +599,15 @@ mod tests {
                 f.weight,
             )
         };
+        // Less the faces without scalable metrics, which are left out.
+        let scalable = |f: &&FaceInfo| match &f.source {
+            Source::File(p) | Source::SharedFile(p, _) => {
+                std::fs::read(p).is_ok_and(|d| has_scalable_metrics(&d, f.index))
+            }
+            Source::Binary(_) => true,
+        };
         let a: Vec<_> = ours.db().faces().map(key).collect();
-        let b: Vec<_> = theirs.db().faces().map(key).collect();
+        let b: Vec<_> = theirs.db().faces().filter(scalable).map(key).collect();
         assert_eq!(a.len(), b.len());
         assert!(a == b, "face order differs");
         assert_eq!(ours.locale(), theirs.locale());
@@ -580,5 +616,20 @@ mod tests {
                 .faces()
                 .all(|f| matches!(f.source, Source::SharedFile(..)))
         );
+    }
+
+    #[test]
+    fn bitmap_only_faces_are_left_out() {
+        // A face whose `head` says 1 unit per em, and one with no `head`.
+        let mut font = vec![0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        font.extend_from_slice(b"head");
+        font.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 54]);
+        font.resize(28 + 54, 0);
+        font[28 + 19] = 1;
+        assert!(!has_scalable_metrics(&font, 0));
+        font[28 + 18..28 + 20].copy_from_slice(&2048u16.to_be_bytes());
+        assert!(has_scalable_metrics(&font, 0));
+        font[12..16].copy_from_slice(b"bhed");
+        assert!(!has_scalable_metrics(&font, 0));
     }
 }

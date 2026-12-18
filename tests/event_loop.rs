@@ -1,215 +1,171 @@
-//! End-to-end tests of the PTY event loop: real child processes on a real PTY,
-//! driven through `EventLoop` like Nyx does.
-//!
-//! The vendored engine (blocking reader thread + parser thread) is compared
-//! against the crates.io engine on the same child output.
+//! End-to-end tests of the terminal pipeline as Nyx wires it: a real child on
+//! a real PTY (nyx-pty), its output fed to a nyx-vt `Terminal` through a sink
+//! that writes the terminal's replies back and applies resizes in stream
+//! order. Raw PTY behaviour (shutdown, hangup, exit ordering, paste) is
+//! covered by nyx-pty's own tests.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use nyx_pty::{Command, Event, Options, Pty, Sink, TermLock, WindowSize, Writer};
+use nyx_vt::{Config, Flags, TermMode, Terminal};
+
 const BENCH_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/data");
+const SECS: fn(u64) -> Duration = Duration::from_secs;
 
-macro_rules! harness {
-    ($m:ident, $krate:ident) => {
-        #[allow(dead_code)]
-        mod $m {
-            use std::sync::{mpsc, Arc};
-            use std::thread::JoinHandle;
-            use std::time::Duration;
-
-            use $krate as at;
-            use at::event::{Event, EventListener, WindowSize};
-            use at::event_loop::{EventLoop, EventLoopSender, Msg, State};
-            use at::grid::Dimensions;
-            use at::index::{Column, Line};
-            use at::sync::FairMutex;
-            use at::term::test::TermSize;
-            use at::term::{Config, Term};
-            use at::tty::{self, Pty};
-
-            #[derive(Debug)]
-            pub enum Ev {
-                Wakeup,
-                Write(String),
-                ChildExit(Option<i32>),
-                Exit,
-                Other(String),
-            }
-
-            #[derive(Clone)]
-            pub struct Listener(pub mpsc::Sender<Ev>);
-
-            impl EventListener for Listener {
-                fn send_event(&self, event: Event) {
-                    let ev = match event {
-                        Event::Wakeup => Ev::Wakeup,
-                        Event::PtyWrite(s) => Ev::Write(s),
-                        Event::ChildExit(status) => Ev::ChildExit(status.code()),
-                        Event::Exit => Ev::Exit,
-                        other => Ev::Other(format!("{other:?}")),
-                    };
-                    let _ = self.0.send(ev);
-                }
-            }
-
-            pub struct Session {
-                pub term: Arc<FairMutex<Term<Listener>>>,
-                pub sender: EventLoopSender,
-                pub events: mpsc::Receiver<Ev>,
-                pub handle: Option<JoinHandle<(EventLoop<Pty, Listener>, State)>>,
-            }
-
-            pub fn window(cols: usize, lines: usize) -> WindowSize {
-                WindowSize {
-                    num_cols: cols as u16,
-                    num_lines: lines as u16,
-                    cell_width: 8,
-                    cell_height: 16,
-                }
-            }
-
-            pub fn start(
-                program: &str,
-                args: &[&str],
-                cols: usize,
-                lines: usize,
-                drain_on_exit: bool,
-            ) -> Session {
-                let (tx, events) = mpsc::channel();
-                let listener = Listener(tx);
-                let config = Config { scrolling_history: 1000, ..Default::default() };
-                let term = Term::new(config, &TermSize::new(cols, lines), listener.clone());
-                let term = Arc::new(FairMutex::new(term));
-                let options = tty::Options {
-                    shell: Some(tty::Shell::new(
-                        program.into(),
-                        args.iter().map(|s| s.to_string()).collect(),
-                    )),
-                    working_directory: None,
-                    drain_on_exit,
-                    env: Default::default(),
-                };
-                let pty = tty::new(&options, window(cols, lines), 0).unwrap();
-                let event_loop =
-                    EventLoop::new(term.clone(), listener, pty, drain_on_exit, false).unwrap();
-                let sender = event_loop.channel();
-                let handle = Some(event_loop.spawn());
-                Session { term, sender, events, handle }
-            }
-
-            impl Session {
-                /// Answer terminal replies like the UI does, until `stop` says so
-                /// or the timeout expires. Returns whether `stop` fired.
-                pub fn pump(&self, timeout: Duration, stop: impl FnMut(&Ev) -> bool) -> bool {
-                    self.pump_with(timeout, true, stop)
-                }
-
-                /// Like `pump`, optionally without writing replies back (the tty
-                /// would echo them at a time that depends on scheduling).
-                pub fn pump_with(
-                    &self,
-                    timeout: Duration,
-                    reply: bool,
-                    mut stop: impl FnMut(&Ev) -> bool,
-                ) -> bool {
-                    let deadline = std::time::Instant::now() + timeout;
-                    loop {
-                        let left = deadline.saturating_duration_since(std::time::Instant::now());
-                        match self.events.recv_timeout(left) {
-                            Ok(ev) => {
-                                if let (true, Ev::Write(s)) = (reply, &ev) {
-                                    let _ = self.sender.send(Msg::Input(s.clone().into_bytes().into()));
-                                }
-                                if stop(&ev) {
-                                    return true;
-                                }
-                            },
-                            Err(_) => return false,
-                        }
-                    }
-                }
-
-                pub fn input(&self, bytes: &[u8]) {
-                    self.sender.send(Msg::Input(bytes.to_vec().into())).unwrap();
-                }
-
-                pub fn resize(&self, cols: usize, lines: usize) {
-                    self.term.lock().resize(TermSize::new(cols, lines));
-                    self.sender.send(Msg::Resize(window(cols, lines))).unwrap();
-                }
-
-                /// Shut the loop down and wait for its thread, at most `timeout`.
-                pub fn shutdown(&mut self, timeout: Duration) -> bool {
-                    let _ = self.sender.send(Msg::Shutdown);
-                    self.join(timeout)
-                }
-
-                pub fn join(&mut self, timeout: Duration) -> bool {
-                    let handle = self.handle.take().unwrap();
-                    let (tx, rx) = mpsc::channel();
-                    std::thread::spawn(move || {
-                        // Dropping the result drops the PTY, which waits for the child.
-                        drop(handle.join());
-                        let _ = tx.send(());
-                    });
-                    rx.recv_timeout(timeout).is_ok()
-                }
-
-                /// Every cell of history and screen, plus the cursor.
-                pub fn snapshot(&self) -> Vec<String> {
-                    snapshot(&self.term.lock())
-                }
-
-            }
-
-            /// The state of a terminal fed `bytes` in one go, without a PTY.
-            pub fn reference(bytes: &[u8], cols: usize, lines: usize) -> Vec<String> {
-                let (tx, _rx) = mpsc::channel();
-                let config = Config { scrolling_history: 1000, ..Default::default() };
-                let mut term = Term::new(config, &TermSize::new(cols, lines), Listener(tx));
-                let mut processor: at::vte::ansi::Processor = at::vte::ansi::Processor::new();
-                processor.advance(&mut term, bytes);
-                snapshot(&term)
-            }
-
-            pub fn snapshot(term: &Term<Listener>) -> Vec<String> {
-                    let grid = term.grid();
-                    let mut out = Vec::new();
-                    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-                        let row = &grid[Line(line)];
-                        let cells: Vec<String> =
-                            (0..grid.columns()).map(|c| format!("{:?}", row[Column(c)])).collect();
-                        out.push(cells.join("|"));
-                    }
-                    out.push(format!(
-                        "cursor {:?} wrap {}",
-                        grid.cursor.point, grid.cursor.input_needs_wrap
-                    ));
-                    out
-            }
-
-            impl Session {
-                /// The visible text, one string per line, trailing spaces trimmed.
-                pub fn screen_text(&self) -> Vec<String> {
-                    let term = self.term.lock();
-                    let grid = term.grid();
-                    (0..grid.screen_lines() as i32)
-                        .map(|l| {
-                            let row = &grid[Line(l)];
-                            let s: String = (0..grid.columns()).map(|c| row[Column(c)].c).collect();
-                            s.trim_end().to_string()
-                        })
-                        .collect()
-                }
-            }
-        }
-    };
+/// What the app's sink does: feed the terminal, send its replies to the
+/// PTY, and resize the grid where the PTY's size changed in the stream.
+struct App {
+    term: Terminal,
+    writer: Writer,
+    /// Write replies back (off where the tty's echo of them would make the
+    /// result depend on timing).
+    reply: bool,
+    /// Cursor position reports produced so far.
+    reports: usize,
+    resizes: Vec<WindowSize>,
 }
 
-harness!(new, alacritty_terminal);
-harness!(old, alacritty_upstream);
+impl App {
+    fn flush(&mut self) {
+        self.term.drain_events().for_each(drop);
+        if self.term.has_replies() {
+            let replies = self.term.take_replies();
+            self.reports += replies.iter().filter(|&&b| b == b'R').count();
+            if self.reply {
+                let _ = self.writer.write(replies);
+            }
+        }
+    }
+}
+
+impl Sink for App {
+    fn advance(&mut self, bytes: &[u8]) {
+        self.term.advance(bytes);
+        self.flush();
+    }
+
+    fn resize(&mut self, size: WindowSize) {
+        let (cols, rows) = (size.cols.max(1), size.rows.max(1));
+        self.term.resize(cols as usize, rows as usize);
+        if size.pixel_width > 0 && size.pixel_height > 0 {
+            self.term
+                .set_cell_size_px(size.pixel_width / cols, size.pixel_height / rows);
+        }
+        self.resizes.push(size);
+        self.flush();
+    }
+}
+
+fn config() -> Config {
+    Config {
+        scrollback: 1000,
+        ..Config::default()
+    }
+}
+
+fn window(cols: u16, rows: u16) -> WindowSize {
+    WindowSize::with_cells(cols, rows, 8, 16)
+}
+
+struct Session {
+    pty: Pty,
+    term: Arc<TermLock<App>>,
+    events: Receiver<Event>,
+}
+
+fn start(script: &str, args: &[&str], cols: u16, rows: u16, reply: bool) -> Session {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c").arg(script).args(args.iter().copied());
+    let pty = Pty::spawn(&cmd, window(cols, rows), Options::default()).expect("spawn");
+    let mut term = Terminal::new(cols as usize, rows as usize, config());
+    term.set_cell_size_px(8, 16);
+    let app = App {
+        term,
+        writer: pty.writer(),
+        reply,
+        reports: 0,
+        resizes: Vec::new(),
+    };
+    let term = Arc::new(TermLock::new(app));
+    let (tx, events) = mpsc::channel();
+    pty.attach(term.clone(), move |ev| {
+        let _ = tx.send(ev);
+    })
+    .expect("attach");
+    Session { pty, term, events }
+}
+
+impl Session {
+    /// Waits until `done` holds for the terminal, checking after each event
+    /// and at least every 20 ms.
+    fn wait(&self, timeout: Duration, mut done: impl FnMut(&App) -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if done(&self.term.lock()) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            let _ = self.events.recv_timeout(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_text(&self, timeout: Duration, line: &str) -> bool {
+        self.wait(timeout, |app| {
+            screen_text(&app.term).iter().any(|l| l == line)
+        })
+    }
+
+    fn screen(&self) -> Vec<String> {
+        screen_text(&self.term.lock().term)
+    }
+}
+
+fn row_text(term: &Terminal, line: i32) -> String {
+    let row = term.row(line).expect("row");
+    let s: String = row
+        .cells()
+        .iter()
+        .filter(|c| !c.flags.contains(Flags::WIDE_SPACER))
+        .map(|c| c.ch)
+        .collect();
+    s.trim_end().to_string()
+}
+
+/// The visible text, one string per line, trailing spaces trimmed.
+fn screen_text(term: &Terminal) -> Vec<String> {
+    (0..term.lines() as i32)
+        .map(|l| row_text(term, l))
+        .collect()
+}
+
+/// History and screen text.
+fn all_text(term: &Terminal) -> Vec<String> {
+    (-(term.history_len() as i32)..term.lines() as i32)
+        .map(|l| row_text(term, l))
+        .collect()
+}
+
+/// Every cell of history and screen, plus the cursor.
+fn snapshot(term: &Terminal) -> Vec<String> {
+    let mut out: Vec<String> = (-(term.history_len() as i32)..term.lines() as i32)
+        .map(|l| {
+            let cells = term.row(l).expect("row").cells();
+            let cells: Vec<String> = cells
+                .iter()
+                .map(|c| format!("{:?} {:?} {:?} {:?}", c.ch, c.fg, c.bg, c.flags))
+                .collect();
+            cells.join("|")
+        })
+        .collect();
+    out.push(format!("cursor {:?}", term.cursor()));
+    out
+}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nyx-event-loop-test-{}", std::process::id()));
@@ -257,32 +213,28 @@ fn inputs() -> Vec<(String, PathBuf)> {
     out
 }
 
-const SCRIPT: &str = "cat \"$0\"; printf '\\033[6n'; exec sleep 30";
-
-/// What the vendored engine shows after `cat file` through a real PTY must be
-/// what the crates.io engine shows when fed the same bytes in one go. (Feeding
-/// upstream through a PTY would make the reference depend on read boundaries:
-/// upstream vte drops a character when a multi-byte one is split across reads.)
+/// What a terminal shows after `cat file` through a real PTY, split at
+/// whatever boundaries the reads happened to have, must be what it shows
+/// when fed the same bytes in one go.
 #[test]
-fn same_grid_as_upstream_through_a_real_pty() {
+fn same_grid_through_a_real_pty() {
+    const SCRIPT: &str = "cat \"$0\"; printf '\\033[6n'; exec sleep 30";
     for (name, path) in inputs() {
         let file = path.to_string_lossy().into_owned();
-        let args = ["-c", SCRIPT, file.as_str()];
+        // Replies are counted, not written: the tty would echo them into the
+        // output at a time that depends on scheduling.
+        let s = start(SCRIPT, &[&file], 94, 29, false);
 
-        let mut session = new::start("/bin/sh", &args, 94, 29, false);
-
-        // The DSR after `cat` comes back as a PtyWrite once all output was
-        // parsed; count the cursor reports the file itself asks for too.
+        // The DSR after `cat` is answered once all output was parsed; count
+        // the cursor reports the file itself asks for too.
         let data = std::fs::read(&path).unwrap();
         let expected = 1 + data.windows(4).filter(|w| w == b"\x1b[6n").count();
-        let mut reports = 0;
-        let done = session.pump_with(Duration::from_secs(60), false, |ev| {
-            reports += matches!(ev, new::Ev::Write(s) if s.ends_with('R')) as usize;
-            reports == expected
-        });
-        assert!(done, "{name}: no final DSR reply");
-        let got = session.snapshot();
-        assert!(session.shutdown(Duration::from_secs(5)), "{name}: loop did not stop");
+        assert!(
+            s.wait(SECS(60), |app| app.reports >= expected),
+            "{name}: no final DSR reply"
+        );
+        let got = snapshot(&s.term.lock().term);
+        assert!(s.pty.close(SECS(5)), "{name}: pty threads did not stop");
 
         // The PTY turns LF into CR LF.
         let mut bytes = Vec::with_capacity(data.len() * 11 / 10);
@@ -293,7 +245,10 @@ fn same_grid_as_upstream_through_a_real_pty() {
             bytes.push(b);
         }
         bytes.extend_from_slice(b"\x1b[6n");
-        let want = old::reference(&bytes, 94, 29);
+        let mut reference = Terminal::new(94, 29, config());
+        reference.set_cell_size_px(8, 16);
+        reference.advance(&bytes);
+        let want = snapshot(&reference);
 
         assert_eq!(want.len(), got.len(), "{name}: line count differs");
         for (i, (w, g)) in want.iter().zip(&got).enumerate() {
@@ -304,157 +259,91 @@ fn same_grid_as_upstream_through_a_real_pty() {
 }
 
 #[test]
-fn shutdown_while_child_is_silent() {
-    let mut s = new::start("/bin/sh", &["-c", "exec sleep 30"], 80, 24, false);
-    std::thread::sleep(Duration::from_millis(100));
-    let start = Instant::now();
-    assert!(s.shutdown(Duration::from_secs(3)), "event loop did not stop");
-    assert!(start.elapsed() < Duration::from_secs(2));
-}
-
-/// The PTY is dropped (and waits for the child) right after the loop stops.
-/// A child blocked writing into a full PTY can only finish exiting once its
-/// output drains, so the reader has to keep draining after shutdown.
-#[test]
-fn shutdown_during_a_flood() {
-    for _ in 0..5 {
-        let mut s = new::start("/bin/sh", &["-c", "exec yes nyx-flood"], 80, 24, false);
-        std::thread::sleep(Duration::from_millis(100));
-        let start = Instant::now();
-        assert!(s.shutdown(Duration::from_secs(3)), "event loop did not stop");
-        assert!(start.elapsed() < Duration::from_secs(1), "took {:?}", start.elapsed());
-    }
-}
-
-/// After the PTY is dropped the reader must let go of the master, or processes
-/// still holding the slave never see the hangup.
-#[test]
-fn reader_releases_the_pty_for_background_holders() {
-    let marker = scratch("hangup-marker");
-    let _ = std::fs::remove_file(&marker);
-    // A background job that keeps the slave open and reports when reading from
-    // it fails, which only happens once the master is fully closed.
-    let script = format!(
-        "(trap '' HUP; while read -r line; do :; done; touch '{}') </dev/tty & exec sleep 30",
-        marker.display()
-    );
-    let mut s = new::start("/bin/sh", &["-c", &script], 80, 24, false);
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(s.shutdown(Duration::from_secs(3)), "event loop did not stop");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !marker.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(marker.exists(), "background reader never saw the hangup");
-}
-
-#[test]
 fn child_exit_is_reported_after_its_output() {
-    let mut s = new::start("/bin/sh", &["-c", "printf 'hello world'; exit 3"], 80, 24, true);
-    let (tx, rx) = mpsc::channel();
-    let got_exit = s.pump(Duration::from_secs(5), |ev| {
-        if let new::Ev::ChildExit(code) = ev {
-            let _ = tx.send(*code);
+    let s = start("printf 'hello world'; exit 3", &[], 80, 24, true);
+    let deadline = Instant::now() + SECS(10);
+    let status = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match s.events.recv_timeout(left) {
+            Ok(Event::Exit(status)) => break status,
+            Ok(Event::Wakeup) => {}
+            Err(_) => panic!("no exit event"),
         }
-        matches!(ev, new::Ev::Exit) || matches!(ev, new::Ev::Wakeup) && rx.try_recv().is_ok()
-    });
-    assert!(got_exit, "no exit events");
-    assert!(s.join(Duration::from_secs(3)), "event loop did not stop after the child exited");
-    assert_eq!(s.screen_text()[0], "hello world");
+    };
+    assert_eq!(status.and_then(|s| s.code()), Some(3));
+    assert_eq!(s.screen()[0], "hello world");
 }
 
 #[test]
 fn input_reaches_the_child_and_its_output_comes_back() {
-    let mut s = new::start("/bin/cat", &[], 80, 24, false);
-    std::thread::sleep(Duration::from_millis(100));
-    s.input(b"ping\n");
-    let ok = s.pump(Duration::from_secs(5), |_| false);
-    assert!(!ok);
+    let s = start("exec /bin/cat", &[], 80, 24, true);
+    s.pty.write(b"ping\n".as_slice()).unwrap();
     // Echoed by the tty, then written back by cat.
-    let text = s.screen_text();
-    assert_eq!(&text[..2], &["ping".to_string(), "ping".to_string()], "{text:?}");
+    let ok = s.wait(SECS(10), |app| {
+        screen_text(&app.term)[..2] == ["ping", "ping"]
+    });
+    assert!(ok, "{:?}", s.screen());
 
-    // A large paste: more than the kernel buffers, so writes must cope with a
-    // full PTY while the reader keeps draining.
+    // A paste larger than the kernel buffers.
     let line = "0123456789".repeat(7);
     let mut paste = String::new();
     for i in 0..2000 {
         paste.push_str(&format!("{i:05} {line}\n"));
     }
-    s.input(paste.as_bytes());
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < deadline {
-        s.pump(Duration::from_millis(50), |_| false);
-        let text = s.screen_text();
-        if text.iter().rev().take(3).any(|l| l.starts_with("01999 ")) {
-            break;
-        }
-    }
-    let text = s.screen_text();
-    assert!(text.iter().any(|l| l.starts_with("01999 ")), "paste did not come back: {text:?}");
-    assert!(s.shutdown(Duration::from_secs(3)));
+    s.pty.write(paste.into_bytes()).unwrap();
+    let ok = s.wait(SECS(30), |app| {
+        screen_text(&app.term)
+            .iter()
+            .rev()
+            .take(3)
+            .any(|l| l.starts_with("01999 "))
+    });
+    assert!(ok, "paste did not come back: {:?}", s.screen());
 }
 
 #[test]
 fn resize_reaches_the_child() {
-    let mut s = new::start("/bin/sh", &["-c", "read x; stty size; exec sleep 30"], 80, 24, false);
-    std::thread::sleep(Duration::from_millis(100));
-    s.resize(100, 30);
-    std::thread::sleep(Duration::from_millis(50));
-    s.input(b"\n");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        s.pump(Duration::from_millis(50), |_| false);
-        if s.screen_text().iter().any(|l| l == "30 100") {
-            break;
-        }
-    }
-    let text = s.screen_text();
-    assert!(text.iter().any(|l| l == "30 100"), "{text:?}");
-    assert!(s.shutdown(Duration::from_secs(3)));
-}
-
-
-
-/// Resize the terminal the way the UI does: through the event loop, which
-/// keeps the resize in its place in the output.
-fn resize_in_order(s: &new::Session, cols: usize, lines: usize) {
-    use alacritty_terminal::event_loop::Msg;
-    s.sender.send(Msg::ResizeTerminal(new::window(cols, lines))).unwrap();
-}
-
-fn wait_for(s: &new::Session, timeout: Duration, mut done: impl FnMut(&[String]) -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        s.pump(Duration::from_millis(20), |_| false);
-        if done(&s.screen_text()) {
-            return true;
-        }
-    }
-    false
+    let s = start("read x; stty size; exec sleep 30", &[], 80, 24, true);
+    s.pty.resize(window(100, 30));
+    s.pty.write(b"\n".as_slice()).unwrap();
+    assert!(s.wait_text(SECS(10), "30 100"), "{:?}", s.screen());
+    let app = s.term.lock();
+    assert_eq!((app.term.cols(), app.term.lines()), (100, 30));
 }
 
 #[test]
 fn quick_resizes_leave_child_and_grid_the_same_size() {
-    let mut s = new::start("/bin/sh", &["-c", "read x; stty size; exec sleep 30"], 210, 49, false);
-    std::thread::sleep(Duration::from_millis(100));
-    // A few font size steps in a row, as fast as the keys come.
-    for (cols, lines) in [(200, 47), (190, 44), (181, 42), (190, 44), (200, 47), (96, 22)] {
-        resize_in_order(&s, cols, lines);
+    let s = start(
+        "printf 'ready\\n'; read x; stty size; exec sleep 30",
+        &[],
+        210,
+        49,
+        true,
+    );
+    assert!(s.wait_text(SECS(10), "ready"));
+    // A few font size steps in a row, as fast as the keys come. The PTY is
+    // the only thing resized: the sink follows it.
+    for (cols, rows) in [
+        (200, 47),
+        (190, 44),
+        (181, 42),
+        (190, 44),
+        (200, 47),
+        (96, 22),
+    ] {
+        s.pty.resize(window(cols, rows));
     }
-    s.input(b"\n");
-    assert!(wait_for(&s, Duration::from_secs(5), |text| text.iter().any(|l| l == "22 96")), "{:?}", s.screen_text());
-    let term = s.term.lock();
-    use alacritty_terminal::grid::Dimensions;
-    assert_eq!((term.columns(), term.screen_lines()), (96, 22));
-    drop(term);
-    assert!(s.shutdown(Duration::from_secs(3)));
+    s.pty.write(b"\n".as_slice()).unwrap();
+    assert!(s.wait_text(SECS(10), "22 96"), "{:?}", s.screen());
+    let app = s.term.lock();
+    assert_eq!((app.term.cols(), app.term.lines()), (96, 22));
+    assert_eq!(app.resizes.last(), Some(&window(96, 22)));
 }
 
 #[test]
 fn resize_during_a_synchronized_redraw_keeps_its_layout() {
     // A full-screen redraw laid out for 60 columns, words placed with absolute
-    // columns, held in a synchronized update that ends a little later.
+    // columns, inside a synchronized update that ends when the test says so.
     let words = "one two three four five six seven eight nine ten eleven";
     let mut frame = String::from("\x1b[?2026h\x1b[H\x1b[2J");
     let mut col = 1;
@@ -464,34 +353,60 @@ fn resize_during_a_synchronized_redraw_keeps_its_layout() {
     }
     let path = scratch("sync_redraw");
     std::fs::write(&path, frame).unwrap();
-    let script = format!("printf 'ready\\n'; cat '{}'; sleep 0.5; printf '\\033[?2026l'; exec sleep 30", path.display());
-    let mut s = new::start("/bin/sh", &["-c", &script], 60, 6, false);
-    assert!(wait_for(&s, Duration::from_secs(5), |text| text.iter().any(|l| l == "ready")));
+    let script = "cat \"$0\"; read x; printf '\\033[?2026l'; exec sleep 30";
+    let file = path.to_string_lossy().into_owned();
+    let s = start(script, &[&file], 60, 6, true);
+    let synced = |app: &App| app.term.mode().contains(TermMode::SYNC_UPDATE);
+    let ok = s.wait(SECS(10), |app| {
+        synced(app) && screen_text(&app.term)[0] == words
+    });
+    assert!(ok, "{:?}", s.screen());
 
-    // The redraw is read and held back by now; the window narrows before the
-    // update ends (the program has not seen the new size when it wrote it).
-    std::thread::sleep(Duration::from_millis(40));
-    resize_in_order(&s, 20, 6);
-    std::thread::sleep(Duration::from_millis(700));
-    resize_in_order(&s, 60, 6);
+    // The window narrows while the update is held (the program wrote the
+    // redraw before it could see the new size), then grows back.
+    s.pty.resize(window(20, 6));
+    assert!(s.wait(SECS(10), |app| app.term.cols() == 20 && synced(app)));
+    s.pty.resize(window(60, 6));
+    s.pty.write(b"\n".as_slice()).unwrap();
 
-    // Parsed at the width it was written for and reflowed, the line comes back
-    // whole. Parsed at 20 columns, the words would pile up at the margin, wrap,
-    // and spread over the screen when it grows again.
-    let all_lines = |s: &new::Session| {
-        use alacritty_terminal::grid::Dimensions;
-        use alacritty_terminal::index::{Column, Line};
-        let term = s.term.lock();
-        let grid = term.grid();
-        (grid.topmost_line().0..=grid.bottommost_line().0)
-            .map(|l| (0..grid.columns()).map(|c| grid[Line(l)][Column(c)].c).collect::<String>().trim_end().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !all_lines(&s).iter().any(|l| l == words) {
-        s.pump(Duration::from_millis(20), |_| false);
+    // Parsed at the width it was written for and reflowed, the line comes
+    // back whole. Parsed at 20 columns, the words would pile up at the
+    // margin.
+    let ok = s.wait(SECS(10), |app| {
+        app.term.cols() == 60 && !synced(app) && all_text(&app.term).iter().any(|l| l == words)
+    });
+    assert!(ok, "{:?}", all_text(&s.term.lock().term));
+}
+
+/// Output the child wrote before a resize, still unparsed when the window
+/// changes size, must be parsed at the old size. Holding the terminal lock
+/// stands in for a busy consumer: the bytes are read from the PTY but not
+/// yet parsed when the resize is requested. Resizing the grid right away
+/// (as the UI used to) would put the `c` on top of the `b`.
+#[test]
+fn output_read_before_a_resize_is_parsed_at_the_old_size() {
+    const LINE: &str = "\x1b[1Ga\x1b[40Gb\x1b[70Gc";
+    let script = format!("stty -echo; printf 'ready\\n'; read x; printf '{LINE}'; exec sleep 30");
+    let s = start(&script, &[], 80, 24, true);
+    assert!(s.wait_text(SECS(10), "ready"));
+
+    let guard = s.term.lock();
+    s.pty.write(b"\n".as_slice()).unwrap();
+    let deadline = Instant::now() + SECS(10);
+    while s.pty.buffered() < LINE.len() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
     }
-    let lines = all_lines(&s);
-    assert!(lines.iter().any(|l| l == words), "{lines:?}");
-    assert!(s.shutdown(Duration::from_secs(3)));
+    assert_eq!(s.pty.buffered(), LINE.len(), "the line was not read");
+    s.pty.resize(window(40, 24));
+    std::thread::sleep(Duration::from_millis(50));
+    drop(guard);
+
+    let ok = s.wait(SECS(10), |app| {
+        !app.resizes.is_empty() && screen_text(&app.term).iter().any(|l| l.starts_with('a'))
+    });
+    assert!(ok, "{:?}", s.screen());
+    let text = s.screen();
+    let b = format!("a{}b", " ".repeat(38));
+    let c = format!("{}c", " ".repeat(29));
+    assert_eq!(&text[..3], &["ready".to_string(), b, c], "{text:?}");
 }

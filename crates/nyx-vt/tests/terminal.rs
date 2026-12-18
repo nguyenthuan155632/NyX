@@ -1,0 +1,2604 @@
+//! Terminal-level tests through the public API, with the default (xterm)
+//! configuration unless a test says otherwise.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use nyx_vt::{
+    ClipboardKind, Config, CursorShape, DeleteTarget, Event, Flags, GraphicsCommand,
+    GraphicsContext, GraphicsHandler, GraphicsProtocol, Point, Rgb, Scroll, SelectionKind,
+    SemanticMark, Side, TermMode, Terminal, Terminator, UnderlineStyle,
+};
+
+// ----- helpers ----------------------------------------------------------
+
+fn term(cols: usize, lines: usize) -> Terminal {
+    Terminal::new(cols, lines, Config::default())
+}
+
+fn term_with(cols: usize, lines: usize, f: impl FnOnce(&mut Config)) -> Terminal {
+    let mut c = Config::default();
+    f(&mut c);
+    Terminal::new(cols, lines, c)
+}
+
+fn feed(t: &mut Terminal, s: &str) {
+    t.advance(s.as_bytes());
+}
+
+/// Feed `s` and return the reply bytes as a string.
+fn ask(t: &mut Terminal, s: &str) -> String {
+    t.take_replies();
+    feed(t, s);
+    String::from_utf8(t.take_replies()).unwrap()
+}
+
+fn events(t: &mut Terminal) -> Vec<Event> {
+    t.drain_events().collect()
+}
+
+/// Text of `line` without wide-character spacers, trailing blanks trimmed.
+fn text(t: &Terminal, line: i32) -> String {
+    let row = t.row(line).expect("row exists");
+    let mut s = String::new();
+    for (x, c) in row.cells().iter().enumerate() {
+        if c.flags
+            .intersects(Flags::WIDE_SPACER | Flags::LEADING_SPACER)
+        {
+            continue;
+        }
+        s.push(c.ch);
+        s.extend(row.zerowidth(x));
+    }
+    s.trim_end_matches(' ').to_string()
+}
+
+fn screen(t: &Terminal) -> Vec<String> {
+    (0..t.lines() as i32).map(|y| text(t, y)).collect()
+}
+
+fn cursor(t: &Terminal) -> (usize, usize) {
+    let c = t.cursor();
+    (c.col, c.line)
+}
+
+fn cell(t: &Terminal, line: i32, col: usize) -> nyx_vt::Cell {
+    *t.cell(Point::new(line, col)).expect("cell exists")
+}
+
+/// Every wide character is followed by its spacer and every spacer follows
+/// a wide character.
+fn assert_wide_consistent(t: &Terminal) {
+    let first = -(t.history_len() as i32);
+    for line in first..t.lines() as i32 {
+        let cells = t.row(line).unwrap().cells();
+        for x in 0..cells.len() {
+            let f = cells[x].flags;
+            if f.contains(Flags::WIDE) {
+                assert!(
+                    x + 1 < cells.len() && cells[x + 1].flags.contains(Flags::WIDE_SPACER),
+                    "wide char without spacer at {line},{x}"
+                );
+            }
+            if f.contains(Flags::WIDE_SPACER) {
+                assert!(
+                    x > 0 && cells[x - 1].flags.contains(Flags::WIDE),
+                    "spacer without wide char at {line},{x}"
+                );
+            }
+        }
+    }
+}
+
+fn select(
+    t: &mut Terminal,
+    kind: SelectionKind,
+    a: (i32, usize, Side),
+    b: (i32, usize, Side),
+) -> Option<String> {
+    t.start_selection(kind, Point::new(a.0, a.1), a.2);
+    t.update_selection(Point::new(b.0, b.1), b.2);
+    t.selection_to_string()
+}
+
+fn damaged_rows(t: &Terminal) -> Option<Vec<usize>> {
+    match t.damage() {
+        nyx_vt::Damage::Full => None,
+        nyx_vt::Damage::Rows(r) => Some(r.collect()),
+    }
+}
+
+// ----- replies ----------------------------------------------------------
+
+#[test]
+fn device_attributes() {
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1b[c"), "\x1b[?62;22;52c");
+    assert_eq!(ask(&mut t, "\x1b[0c"), "\x1b[?62;22;52c");
+    // DECID (ESC Z) answers like DA1.
+    assert_eq!(ask(&mut t, "\x1bZ"), "\x1b[?62;22;52c");
+
+    let mut parts = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap());
+    let num = parts.next().unwrap() * 10000 + parts.next().unwrap() * 100 + parts.next().unwrap();
+    assert_eq!(ask(&mut t, "\x1b[>c"), format!("\x1b[>1;{num};0c"));
+    assert_eq!(ask(&mut t, "\x1b[>0c"), format!("\x1b[>1;{num};0c"));
+
+    assert_eq!(ask(&mut t, "\x1b[=c"), "\x1bP!|00000000\x1b\\");
+    // Non-zero parameters are not requests.
+    assert_eq!(ask(&mut t, "\x1b[1c\x1b[>1c\x1b[=1c"), "");
+    assert!(!t.has_replies());
+}
+
+#[test]
+fn xtversion() {
+    let mut t = term(80, 24);
+    let v = format!("nyx-vt({})", env!("CARGO_PKG_VERSION"));
+    assert_eq!(ask(&mut t, "\x1b[>q"), format!("\x1bP>|{v}\x1b\\"));
+    assert_eq!(ask(&mut t, "\x1b[>0q"), format!("\x1bP>|{v}\x1b\\"));
+
+    let mut t = term_with(80, 24, |c| c.version_string = "host 1.2".into());
+    assert_eq!(ask(&mut t, "\x1b[>q"), "\x1bP>|host 1.2\x1b\\");
+}
+
+#[test]
+fn device_status_reports() {
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1b[5n"), "\x1b[0n");
+    assert_eq!(ask(&mut t, "\x1b[6n"), "\x1b[1;1R");
+    assert_eq!(ask(&mut t, "\x1b[7;12H\x1b[6n"), "\x1b[7;12R");
+    assert_eq!(ask(&mut t, "\x1b[?6n"), "\x1b[?7;12R");
+
+    // Under DECOM the report is relative to the scrolling region.
+    feed(&mut t, "\x1b[5;10r\x1b[?6h\x1b[2;3H");
+    assert_eq!(cursor(&t), (2, 5));
+    assert_eq!(ask(&mut t, "\x1b[6n"), "\x1b[2;3R");
+    assert_eq!(ask(&mut t, "\x1b[?6n"), "\x1b[?2;3R");
+    // CUP is clamped to the region in origin mode.
+    feed(&mut t, "\x1b[99;99H");
+    assert_eq!(cursor(&t), (79, 9));
+    assert_eq!(ask(&mut t, "\x1b[6n"), "\x1b[6;80R");
+    feed(&mut t, "\x1b[?6l");
+    assert_eq!(ask(&mut t, "\x1b[6n"), "\x1b[1;1R");
+}
+
+#[test]
+fn decrqm_private_and_ansi() {
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1b[?25$p"), "\x1b[?25;1$y");
+    assert_eq!(ask(&mut t, "\x1b[?7$p"), "\x1b[?7;1$y");
+    assert_eq!(ask(&mut t, "\x1b[?1049$p"), "\x1b[?1049;2$y");
+    assert_eq!(ask(&mut t, "\x1b[?2004$p"), "\x1b[?2004;2$y");
+    assert_eq!(ask(&mut t, "\x1b[?9999$p"), "\x1b[?9999;0$y");
+    feed(&mut t, "\x1b[?25l\x1b[?1049h\x1b[?2004h\x1b[?1006h");
+    assert_eq!(ask(&mut t, "\x1b[?25$p"), "\x1b[?25;2$y");
+    assert_eq!(ask(&mut t, "\x1b[?1049$p"), "\x1b[?1049;1$y");
+    assert_eq!(ask(&mut t, "\x1b[?47$p"), "\x1b[?47;1$y");
+    assert_eq!(ask(&mut t, "\x1b[?2004$p"), "\x1b[?2004;1$y");
+    assert_eq!(ask(&mut t, "\x1b[?1006$p"), "\x1b[?1006;1$y");
+    // ?12 reflects the effective blinking (config default: off).
+    assert_eq!(ask(&mut t, "\x1b[?12$p"), "\x1b[?12;2$y");
+    feed(&mut t, "\x1b[?12h");
+    assert_eq!(ask(&mut t, "\x1b[?12$p"), "\x1b[?12;1$y");
+
+    assert_eq!(ask(&mut t, "\x1b[4$p"), "\x1b[4;2$y");
+    assert_eq!(ask(&mut t, "\x1b[20$p"), "\x1b[20;2$y");
+    feed(&mut t, "\x1b[4;20h");
+    assert_eq!(ask(&mut t, "\x1b[4$p"), "\x1b[4;1$y");
+    assert_eq!(ask(&mut t, "\x1b[20$p"), "\x1b[20;1$y");
+    assert_eq!(ask(&mut t, "\x1b[99$p"), "\x1b[99;0$y");
+    // A private mode number asked as ANSI is a different mode.
+    assert_eq!(ask(&mut t, "\x1b[25$p"), "\x1b[25;0$y");
+}
+
+#[test]
+fn decrqss() {
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1bP$qm\x1b\\"), "\x1bP1$r0m\x1b\\");
+    feed(&mut t, "\x1b[1;3;4:3;31;102;38:5:200m");
+    assert_eq!(
+        ask(&mut t, "\x1bP$qm\x1b\\"),
+        "\x1bP1$r0;1;3;4:3;38:5:200;102m\x1b\\"
+    );
+    feed(&mut t, "\x1b[0;48;2;1;2;3;58:5:9m");
+    assert_eq!(
+        ask(&mut t, "\x1bP$qm\x1b\\"),
+        "\x1bP1$r0;48:2::1:2:3;58:5:9m\x1b\\"
+    );
+
+    assert_eq!(ask(&mut t, "\x1bP$qr\x1b\\"), "\x1bP1$r1;24r\x1b\\");
+    feed(&mut t, "\x1b[3;10r");
+    assert_eq!(ask(&mut t, "\x1bP$qr\x1b\\"), "\x1bP1$r3;10r\x1b\\");
+
+    // Default cursor: steady block.
+    assert_eq!(ask(&mut t, "\x1bP$q q\x1b\\"), "\x1bP1$r2 q\x1b\\");
+    feed(&mut t, "\x1b[5 q");
+    assert_eq!(ask(&mut t, "\x1bP$q q\x1b\\"), "\x1bP1$r5 q\x1b\\");
+    feed(&mut t, "\x1b[4 q");
+    assert_eq!(ask(&mut t, "\x1bP$q q\x1b\\"), "\x1bP1$r4 q\x1b\\");
+
+    assert_eq!(ask(&mut t, "\x1bP$q\"q\x1b\\"), "\x1bP1$r0\"q\x1b\\");
+    assert_eq!(ask(&mut t, "\x1bP$qx\x1b\\"), "\x1bP0$r\x1b\\");
+    // BEL does not end a DCS: it is part of the data, which makes this an
+    // unknown request.
+    assert_eq!(ask(&mut t, "\x1bP$qr\x07\x1b\\"), "\x1bP0$r\x1b\\");
+}
+
+#[test]
+fn window_size_reports() {
+    let mut t = term(80, 24);
+    t.set_cell_size_px(10, 20);
+    assert_eq!(ask(&mut t, "\x1b[14t"), "\x1b[4;480;800t");
+    assert_eq!(ask(&mut t, "\x1b[16t"), "\x1b[6;20;10t");
+    assert_eq!(ask(&mut t, "\x1b[18t"), "\x1b[8;24;80t");
+    t.resize(100, 30);
+    assert_eq!(ask(&mut t, "\x1b[14t"), "\x1b[4;600;1000t");
+    assert_eq!(ask(&mut t, "\x1b[18t"), "\x1b[8;30;100t");
+    // In-band resize reports (?2048) on enable and on each resize.
+    assert_eq!(ask(&mut t, "\x1b[?2048h"), "\x1b[48;30;100;600;1000t");
+    t.resize(50, 10);
+    assert_eq!(
+        String::from_utf8(t.take_replies()).unwrap(),
+        "\x1b[48;10;50;200;500t"
+    );
+}
+
+#[test]
+fn kitty_keyboard_off_by_default() {
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1b[?u"), "");
+    feed(&mut t, "\x1b[>1u\x1b[=3u");
+    assert_eq!(t.keyboard_flags(), 0);
+    assert_eq!(ask(&mut t, "\x1b[?u"), "");
+    // `CSI u` alone is still SCORC.
+    feed(&mut t, "\x1b[2;3H\x1b[s\x1b[H\x1b[u");
+    assert_eq!(cursor(&t), (2, 1));
+}
+
+fn kitty_term() -> Terminal {
+    term_with(80, 24, |c| c.kitty_keyboard = true)
+}
+
+#[test]
+fn kitty_keyboard_flags() {
+    let mut t = kitty_term();
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?0u");
+    feed(&mut t, "\x1b[>5u");
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?5u");
+    assert_eq!(t.keyboard_flags(), 5);
+    // `=` changes the current (top) flags: 1 set, 2 or, 3 and-not.
+    feed(&mut t, "\x1b[=2;2u");
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?7u");
+    feed(&mut t, "\x1b[=5;3u");
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?2u");
+    feed(&mut t, "\x1b[=24u");
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?24u");
+    feed(&mut t, "\x1b[=1;9u");
+    assert_eq!(t.keyboard_flags(), 24, "unknown mode is ignored");
+    // Push another level; popping returns to the one below.
+    feed(&mut t, "\x1b[>1u");
+    assert_eq!(t.keyboard_flags(), 1);
+    feed(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 24);
+    feed(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+    // Popping an empty stack is harmless.
+    feed(&mut t, "\x1b[<5u");
+    assert_eq!(ask(&mut t, "\x1b[?u"), "\x1b[?0u");
+    // `=` with nothing pushed still sets the current flags.
+    feed(&mut t, "\x1b[=3u");
+    assert_eq!(t.keyboard_flags(), 3);
+    feed(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+    // Unknown bits are masked off.
+    feed(&mut t, "\x1b[>255u");
+    assert_eq!(t.keyboard_flags(), 31);
+    // Pop several at once.
+    feed(&mut t, "\x1b[>1u\x1b[>2u\x1b[<2u");
+    assert_eq!(t.keyboard_flags(), 31);
+    feed(&mut t, "\x1b[<u");
+    // Each screen has its own stack.
+    feed(&mut t, "\x1b[>4u\x1b[?1049h");
+    assert_eq!(t.keyboard_flags(), 0);
+    feed(&mut t, "\x1b[>8u");
+    assert_eq!(t.keyboard_flags(), 8);
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(t.keyboard_flags(), 4);
+}
+
+#[test]
+fn kitty_keyboard_stack_is_bounded() {
+    let mut t = kitty_term();
+    for i in 0..100u8 {
+        feed(&mut t, &format!("\x1b[>{}u", i % 32));
+    }
+    assert_eq!(t.keyboard_flags(), 99 % 32);
+    // Popping everything empties it even though more were pushed.
+    feed(&mut t, "\x1b[<1000u");
+    assert_eq!(t.keyboard_flags(), 0);
+}
+
+#[test]
+fn osc_color_queries_echo_terminator() {
+    let mut t = term(80, 24);
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x07"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x1b\\"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]4;0;?;255;?\x07"),
+        "\x1b]4;0;rgb:0000/0000/0000\x07\x1b]4;255;rgb:eeee/eeee/eeee\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?\x07"),
+        "\x1b]10;rgb:d8d8/d8d8/d8d8\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x1b\\"),
+        "\x1b]11;rgb:1818/1818/1818\x1b\\"
+    );
+    // No cursor colour: the foreground is reported.
+    assert_eq!(
+        ask(&mut t, "\x1b]12;?\x07"),
+        "\x1b]12;rgb:d8d8/d8d8/d8d8\x07"
+    );
+    // Following arguments address the next dynamic colours.
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?;?\x07"),
+        "\x1b]10;rgb:d8d8/d8d8/d8d8\x07\x1b]11;rgb:1818/1818/1818\x07"
+    );
+    assert!(events(&mut t).is_empty(), "queries change nothing");
+}
+
+#[test]
+fn osc_color_set_and_reset() {
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b]4;1;#102030;2;rgb:ff/00/80\x07");
+    assert_eq!(events(&mut t), vec![Event::ColorsChanged]);
+    assert_eq!(t.palette().indexed(1), Rgb::new(0x10, 0x20, 0x30));
+    assert_eq!(t.palette().indexed(2), Rgb::new(0xff, 0, 0x80));
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x07"),
+        "\x1b]4;1;rgb:1010/2020/3030\x07"
+    );
+    feed(&mut t, "\x1b]104;1\x07");
+    assert_eq!(events(&mut t), vec![Event::ColorsChanged]);
+    assert_eq!(t.palette().indexed(1), Rgb::new(0xcd, 0, 0));
+    assert_eq!(t.palette().indexed(2), Rgb::new(0xff, 0, 0x80));
+    feed(&mut t, "\x1b]104\x07");
+    assert_eq!(t.palette().indexed(2), Rgb::new(0, 0xcd, 0));
+    assert_eq!(t.palette().indexed_override(2), None);
+
+    feed(
+        &mut t,
+        "\x1b]10;#010203\x07\x1b]11;rgb:a/b/c\x1b\\\x1b]12;#ff0000\x07",
+    );
+    assert_eq!(t.palette().foreground(), Rgb::new(1, 2, 3));
+    assert_eq!(t.palette().background(), Rgb::new(0xaa, 0xbb, 0xcc));
+    assert_eq!(t.palette().cursor(), Some(Rgb::new(0xff, 0, 0)));
+    assert_eq!(
+        ask(&mut t, "\x1b]12;?\x07"),
+        "\x1b]12;rgb:ffff/0000/0000\x07"
+    );
+    events(&mut t);
+    feed(&mut t, "\x1b]110\x07");
+    assert_eq!(t.palette().foreground(), Rgb::new(0xd8, 0xd8, 0xd8));
+    assert_eq!(t.palette().background(), Rgb::new(0xaa, 0xbb, 0xcc));
+    feed(&mut t, "\x1b]111\x07");
+    assert_eq!(t.palette().background(), Rgb::new(0x18, 0x18, 0x18));
+    feed(&mut t, "\x1b]112\x07");
+    assert_eq!(t.palette().cursor(), None);
+    assert_eq!(events(&mut t), vec![Event::ColorsChanged; 3]);
+
+    // Invalid specs change nothing.
+    feed(
+        &mut t,
+        "\x1b]4;1;bogus\x07\x1b]10;#12\x07\x1b]4;300;#ffffff\x07",
+    );
+    assert!(events(&mut t).is_empty());
+    assert_eq!(t.palette().indexed(1), Rgb::new(0xcd, 0, 0));
+}
+
+#[test]
+fn osc52_clipboard() {
+    // Reads are refused by default.
+    let mut t = term(80, 24);
+    assert_eq!(ask(&mut t, "\x1b]52;c;?\x07"), "");
+    assert!(events(&mut t).is_empty());
+
+    feed(&mut t, "\x1b]52;c;aGVsbG8=\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardStore {
+            clipboard: ClipboardKind::Clipboard,
+            text: "hello".into()
+        }]
+    );
+    feed(&mut t, "\x1b]52;p;d29ybGQ=\x1b\\");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardStore {
+            clipboard: ClipboardKind::Primary,
+            text: "world".into()
+        }]
+    );
+    feed(&mut t, "\x1b]52;s0;eA==\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardStore {
+            clipboard: ClipboardKind::Other(b's'),
+            text: "x".into()
+        }]
+    );
+    // An empty selection parameter means the clipboard.
+    feed(&mut t, "\x1b]52;;eQ==\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardStore {
+            clipboard: ClipboardKind::Clipboard,
+            text: "y".into()
+        }]
+    );
+    // Not base64, or not UTF-8: ignored.
+    feed(&mut t, "\x1b]52;c;!!!\x07\x1b]52;c;/w==\x07");
+    assert!(events(&mut t).is_empty());
+
+    let mut t = term_with(80, 24, |c| c.allow_clipboard_read = true);
+    feed(&mut t, "\x1b]52;c;?\x1b\\");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardLoad {
+            clipboard: ClipboardKind::Clipboard,
+            terminator: Terminator::St
+        }]
+    );
+    feed(&mut t, "\x1b]52;p;?\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardLoad {
+            clipboard: ClipboardKind::Primary,
+            terminator: Terminator::Bel
+        }]
+    );
+    assert!(!t.has_replies());
+    t.clipboard_reply(ClipboardKind::Primary, "hi", Terminator::Bel);
+    assert_eq!(
+        String::from_utf8(t.take_replies()).unwrap(),
+        "\x1b]52;p;aGk=\x07"
+    );
+    t.clipboard_reply(ClipboardKind::Clipboard, "", Terminator::St);
+    assert_eq!(
+        String::from_utf8(t.take_replies()).unwrap(),
+        "\x1b]52;c;\x1b\\"
+    );
+
+    let mut t = term_with(80, 24, |c| c.allow_clipboard_write = false);
+    feed(&mut t, "\x1b]52;c;aGVsbG8=\x07");
+    assert!(events(&mut t).is_empty());
+}
+
+// ----- OSC --------------------------------------------------------------
+
+#[test]
+fn titles_and_icon_name() {
+    let mut t = term(80, 24);
+    assert_eq!(t.title(), None);
+    feed(&mut t, "\x1b]0;zero\x07");
+    assert_eq!(events(&mut t), vec![Event::Title("zero".into())]);
+    feed(&mut t, "\x1b]2;two;with;semicolons\x1b\\");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Title("two;with;semicolons".into())]
+    );
+    assert_eq!(t.title(), Some("two;with;semicolons"));
+    feed(&mut t, "\x1b]1;icon\x07");
+    assert_eq!(events(&mut t), vec![Event::IconName("icon".into())]);
+    assert_eq!(
+        t.title(),
+        Some("two;with;semicolons"),
+        "OSC 1 leaves the title"
+    );
+    feed(&mut t, "\x1b]2;caf\u{e9} \u{1F600}\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Title("caf\u{e9} \u{1F600}".into())]
+    );
+
+    // An empty title resets it.
+    feed(&mut t, "\x1b]2;\x07");
+    assert_eq!(events(&mut t), vec![Event::ResetTitle]);
+    assert_eq!(t.title(), None);
+    feed(&mut t, "\x1b]0;\x1b\\");
+    assert_eq!(events(&mut t), vec![Event::ResetTitle]);
+
+    // RIS resets a set title.
+    feed(&mut t, "\x1b]2;x\x07");
+    events(&mut t);
+    feed(&mut t, "\x1bc");
+    assert!(events(&mut t).contains(&Event::ResetTitle));
+    assert_eq!(t.title(), None);
+}
+
+#[test]
+fn title_stack() {
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b]2;one\x07\x1b[22t\x1b]2;two\x07");
+    events(&mut t);
+    feed(&mut t, "\x1b[23t");
+    assert_eq!(events(&mut t), vec![Event::Title("one".into())]);
+    assert_eq!(t.title(), Some("one"));
+    // Popping an empty stack does nothing.
+    feed(&mut t, "\x1b[23t");
+    assert!(events(&mut t).is_empty());
+    assert_eq!(t.title(), Some("one"));
+
+    // A title pushed while unset pops back to "no title".
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b[22;0t\x1b]2;temp\x07\x1b[23;0t");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Title("temp".into()), Event::ResetTitle]
+    );
+    assert_eq!(t.title(), None);
+
+    // Nested pushes pop in reverse order.
+    feed(
+        &mut t,
+        "\x1b]2;a\x07\x1b[22t\x1b]2;b\x07\x1b[22t\x1b]2;c\x07",
+    );
+    events(&mut t);
+    feed(&mut t, "\x1b[23t\x1b[23t");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Title("b".into()), Event::Title("a".into())]
+    );
+}
+
+#[test]
+fn osc7_working_directory() {
+    let mut t = term(80, 24);
+    feed(
+        &mut t,
+        "\x1b]7;file://host.example/home/me/my%20dir%2Fx\x07",
+    );
+    assert_eq!(
+        events(&mut t),
+        vec![Event::CwdChanged("/home/me/my dir/x".into())]
+    );
+    assert_eq!(t.cwd(), Some("/home/me/my dir/x"));
+    feed(&mut t, "\x1b]7;file:///tmp/%e2%9c%93\x1b\\");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::CwdChanged("/tmp/\u{2713}".into())]
+    );
+    // A bare path is accepted too.
+    feed(&mut t, "\x1b]7;/srv\x07");
+    assert_eq!(t.cwd(), Some("/srv"));
+    events(&mut t);
+    // A URL without a path, or another scheme, is ignored.
+    feed(
+        &mut t,
+        "\x1b]7;file://host\x07\x1b]7;http://x/y\x07\x1b]7;\x07",
+    );
+    assert!(events(&mut t).is_empty());
+    assert_eq!(t.cwd(), Some("/srv"));
+    // A broken escape is kept literally.
+    feed(&mut t, "\x1b]7;file:///a%zzb%4\x07");
+    assert_eq!(t.cwd(), Some("/a%zzb%4"));
+    // iTerm2's CurrentDir.
+    events(&mut t);
+    feed(&mut t, "\x1b]1337;CurrentDir=/var/log\x07");
+    assert_eq!(events(&mut t), vec![Event::CwdChanged("/var/log".into())]);
+    assert_eq!(t.cwd(), Some("/var/log"));
+}
+
+#[test]
+fn osc8_hyperlinks() {
+    let mut t = term(20, 3);
+    feed(
+        &mut t,
+        "ab\x1b]8;id=x;http://e.com/\x07link\x1b]8;;\x07 after",
+    );
+    for col in 0..12 {
+        let link = t
+            .cell_extra(Point::new(0, col))
+            .and_then(|e| e.hyperlink.clone());
+        if (2..6).contains(&col) {
+            let link = link.expect("linked cell");
+            assert_eq!(link.uri, "http://e.com/");
+            assert_eq!(link.id.as_deref(), Some("x"));
+        } else {
+            assert!(link.is_none(), "col {col} must not be linked");
+        }
+    }
+    // Without an id; the link survives a line wrap.
+    feed(
+        &mut t,
+        "\r\n\x1b]8;;https://w/\x1b\\0123456789012345678901\x1b]8;;\x1b\\",
+    );
+    let l = t
+        .cell_extra(Point::new(2, 1))
+        .unwrap()
+        .hyperlink
+        .clone()
+        .unwrap();
+    assert_eq!(l.uri, "https://w/");
+    assert_eq!(l.id, None);
+    assert!(
+        t.cell_extra(Point::new(2, 2))
+            .and_then(|e| e.hyperlink.clone())
+            .is_none()
+    );
+}
+
+#[test]
+fn osc133_semantic_marks() {
+    let mut t = term(20, 6);
+    feed(
+        &mut t,
+        "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07",
+    );
+    assert_eq!(
+        events(&mut t),
+        vec![Event::CommandFinished { exit: Some(0) }]
+    );
+    assert_eq!(
+        t.semantic_marks(),
+        vec![
+            (0, SemanticMark::PromptStart),
+            (1, SemanticMark::OutputStart),
+            (2, SemanticMark::CommandEnd(Some(0))),
+        ]
+    );
+    assert_eq!(t.row(0).unwrap().mark(), SemanticMark::PromptStart);
+    // A prompt start replaces another mark on the same row.
+    feed(&mut t, "\x1b]133;A\x1b\\");
+    assert_eq!(t.row(2).unwrap().mark(), SemanticMark::PromptStart);
+    feed(
+        &mut t,
+        "\r\n\x1b]133;D\x07\r\n\x1b]133;D;-2\x07\r\n\x1b]133;D;abc\x07",
+    );
+    assert_eq!(
+        events(&mut t),
+        vec![
+            Event::CommandFinished { exit: None },
+            Event::CommandFinished { exit: Some(-2) },
+            Event::CommandFinished { exit: None },
+        ]
+    );
+    assert_eq!(t.row(4).unwrap().mark(), SemanticMark::CommandEnd(Some(-2)));
+    // Marks scroll into history with their rows.
+    feed(&mut t, "\r\n\n\n");
+    let marks = t.semantic_marks();
+    assert_eq!(marks[0], (-3, SemanticMark::PromptStart));
+    assert_eq!(marks.len(), 6);
+    // Unknown kinds are ignored.
+    feed(&mut t, "\x1b]133;Z\x07");
+    assert_eq!(t.semantic_marks().len(), 6);
+}
+
+#[test]
+fn notifications() {
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b]9;build done\x07");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Notification {
+            title: String::new(),
+            body: "build done".into()
+        }]
+    );
+    // ConEmu progress reports are not notifications.
+    feed(&mut t, "\x1b]9;4;1;50\x07");
+    assert!(events(&mut t).is_empty());
+    feed(&mut t, "\x1b]777;notify;Title;Body; with semicolon\x1b\\");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::Notification {
+            title: "Title".into(),
+            body: "Body; with semicolon".into()
+        }]
+    );
+    feed(&mut t, "\x1b]777;other;x;y\x07");
+    assert!(events(&mut t).is_empty());
+}
+
+#[test]
+fn osc_cancelled_and_unknown() {
+    let mut t = term(20, 3);
+    feed(&mut t, "\x1b]2;foo\x18bar");
+    assert!(events(&mut t).is_empty());
+    assert_eq!(t.title(), None);
+    assert_eq!(text(&t, 0), "bar");
+    feed(&mut t, "\x1b]2;foo\x1abaz");
+    assert!(events(&mut t).is_empty());
+    // An OSC whose ESC is not followed by `\` still ends there; the
+    // following escape sequence is carried out.
+    feed(&mut t, "\r\x1b]2;t\x1b[2Cz");
+    assert_eq!(events(&mut t), vec![Event::Title("t".into())]);
+    assert_eq!(cursor(&t), (3, 0));
+
+    let before = screen(&t);
+    let cur = cursor(&t);
+    feed(
+        &mut t,
+        "\x1b]5555;x\x07\x1b]abc;def\x07\x1b];\x07\x1b]\x07\x1b]99999999999999;x\x1b\\",
+    );
+    assert!(events(&mut t).is_empty());
+    assert!(!t.has_replies());
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), cur);
+}
+
+#[test]
+fn bell_event() {
+    let mut t = term(10, 2);
+    feed(&mut t, "a\x07b\x07");
+    assert_eq!(events(&mut t), vec![Event::Bell, Event::Bell]);
+    assert_eq!(text(&t, 0), "ab");
+    // BEL ends an OSC instead of ringing.
+    feed(&mut t, "\x1b]2;x\x07");
+    assert_eq!(events(&mut t), vec![Event::Title("x".into())]);
+}
+
+// ----- xterm behaviours the differential tests turn off ------------------
+
+#[test]
+fn lnm_makes_lf_return() {
+    let mut t = term(10, 6);
+    feed(&mut t, "ab\ncd");
+    assert_eq!(screen(&t)[..2], ["ab", "  cd"]);
+    feed(&mut t, "\x1b[20h\r\nef\ngh\x0bij\x0ckl");
+    assert_eq!(screen(&t), ["ab", "  cd", "ef", "gh", "ij", "kl"]);
+    // VT and FF act like LF: the screen scrolled for the last two lines.
+    let mut t = term(10, 5);
+    feed(&mut t, "\x1b[20hab\ncd\x0bef\x0cgh");
+    assert_eq!(screen(&t), ["ab", "cd", "ef", "gh", ""]);
+    assert_eq!(cursor(&t), (2, 3));
+    feed(&mut t, "\x1b[20l\nx");
+    assert_eq!(text(&t, 4), "  x");
+}
+
+#[test]
+fn cbt_without_tab_stops_goes_to_margin() {
+    let mut t = term(40, 2);
+    feed(&mut t, "\x1b[1;20H\x1b[Z");
+    assert_eq!(cursor(&t), (16, 0));
+    feed(&mut t, "\x1b[2Z");
+    assert_eq!(cursor(&t), (0, 0));
+    feed(&mut t, "\x1b[3g\x1b[1;20H\x1b[Z");
+    assert_eq!(cursor(&t), (0, 0));
+    // A stop set with HTS is honoured.
+    feed(&mut t, "\x1b[1;5H\x1bH\x1b[1;30H\x1b[Z");
+    assert_eq!(cursor(&t), (4, 0));
+    feed(&mut t, "\x1b[Z");
+    assert_eq!(cursor(&t), (0, 0));
+}
+
+#[test]
+fn decom_reset_homes_cursor() {
+    let mut t = term(20, 10);
+    feed(&mut t, "\x1b[3;8r\x1b[?6h");
+    assert_eq!(cursor(&t), (0, 2));
+    feed(&mut t, "\x1b[3;5H");
+    assert_eq!(cursor(&t), (4, 4));
+    feed(&mut t, "\x1b[?6l");
+    assert_eq!(cursor(&t), (0, 0));
+    assert!(!t.mode().contains(TermMode::ORIGIN));
+}
+
+#[test]
+fn decsc_decrc_save_origin_mode() {
+    let mut t = term(20, 10);
+    feed(&mut t, "\x1b[3;8r\x1b[?6h\x1b[2;4H\x1b7");
+    feed(&mut t, "\x1b[?6l\x1b[9;9H");
+    assert!(!t.mode().contains(TermMode::ORIGIN));
+    feed(&mut t, "\x1b8");
+    assert!(t.mode().contains(TermMode::ORIGIN));
+    assert_eq!(cursor(&t), (3, 3));
+    // And the other way round, with SCOSC/SCORC.
+    feed(&mut t, "\x1b[?6l\x1b[1;1H\x1b[s\x1b[?6h\x1b[u");
+    assert!(!t.mode().contains(TermMode::ORIGIN));
+    assert_eq!(cursor(&t), (0, 0));
+    // DECRC without DECSC: home, origin mode off.
+    let mut t = term(20, 10);
+    feed(&mut t, "\x1b[3;8r\x1b[?6h\x1b[4;4H\x1b8");
+    assert!(!t.mode().contains(TermMode::ORIGIN));
+    assert_eq!(cursor(&t), (0, 0));
+}
+
+#[test]
+fn decsc_decrc_save_shift_state() {
+    let mut t = term(20, 4);
+    // G1 is DEC special graphics; SO selects it.
+    // (DECRC also restores the position, so CUP moves on after it.)
+    feed(&mut t, "\x1b)0\x0eq\x1b7\x0fq\x1b8\x1b[1;3Hq");
+    assert_eq!(text(&t, 0), "\u{2500}q\u{2500}");
+    // The reverse: saved under SI, restored after SO.
+    feed(&mut t, "\x1b[2;1H\x0f\x1b7\x0eq\x1b8\x1b[2;2Hq");
+    assert_eq!(text(&t, 1), "\u{2500}q");
+    // Designations are saved too.
+    feed(&mut t, "\x1b[3;1H\x1b(0\x1b7\x1b(Bq\x1b8\x1b[3;2Hq");
+    assert_eq!(text(&t, 2), "q\u{2500}");
+}
+
+#[test]
+fn sgr_attributes() {
+    let mut t = term(20, 2);
+    feed(
+        &mut t,
+        "\x1b[21ma\x1b[24mb\x1b[4:3mc\x1b[4mD\x1b[4:0me\x1b[1;2;3;5;7;8;9;53mf\x1b[22;23;25;27;28;29;55mg",
+    );
+    let ul = |x| cell(&t, 0, x).flags.underline();
+    assert_eq!(ul(0), UnderlineStyle::Double);
+    assert_eq!(ul(1), UnderlineStyle::None);
+    assert_eq!(ul(2), UnderlineStyle::Curly);
+    assert_eq!(ul(3), UnderlineStyle::Single);
+    assert_eq!(ul(4), UnderlineStyle::None);
+    let all = Flags::BOLD
+        | Flags::DIM
+        | Flags::ITALIC
+        | Flags::BLINK
+        | Flags::INVERSE
+        | Flags::HIDDEN
+        | Flags::STRIKE
+        | Flags::OVERLINE;
+    assert!(cell(&t, 0, 5).flags.contains(all));
+    assert!(!cell(&t, 0, 6).flags.intersects(all));
+    feed(
+        &mut t,
+        "\x1b[0;31;102mh\x1b[38;2;1;2;3;48:5:200mi\x1b[39;49mj",
+    );
+    assert_eq!(cell(&t, 0, 7).fg, nyx_vt::Color::indexed(1));
+    assert_eq!(cell(&t, 0, 7).bg, nyx_vt::Color::indexed(10));
+    assert_eq!(cell(&t, 0, 8).fg, nyx_vt::Color::rgb(1, 2, 3));
+    assert_eq!(cell(&t, 0, 8).bg, nyx_vt::Color::indexed(200));
+    assert_eq!(cell(&t, 0, 9).fg, nyx_vt::Color::DEFAULT);
+    assert_eq!(cell(&t, 0, 9).bg, nyx_vt::Color::DEFAULT);
+    feed(&mut t, "\x1b[58:2::9:8:7mk\x1b[59ml");
+    assert_eq!(
+        t.cell_extra(Point::new(0, 10)).unwrap().underline_color,
+        Some(nyx_vt::Color::rgb(9, 8, 7))
+    );
+    assert!(t.cell_extra(Point::new(0, 11)).is_none());
+}
+
+#[test]
+fn c1_controls_in_utf8() {
+    let mut t = term(20, 5);
+    // U+009B is CSI.
+    feed(&mut t, "a\u{9b}5Cb");
+    assert_eq!(text(&t, 0), "a     b");
+    // U+0084 IND keeps the column, U+0085 NEL returns.
+    feed(&mut t, "\u{84}c\u{85}d");
+    assert_eq!(text(&t, 1), "       c");
+    assert_eq!(text(&t, 2), "d");
+    // U+009D OSC, U+0088 HTS, U+008D RI.
+    feed(&mut t, "\u{9d}2;c1 title\x07");
+    assert_eq!(events(&mut t), vec![Event::Title("c1 title".into())]);
+    feed(&mut t, "\u{8d}");
+    assert_eq!(cursor(&t), (1, 1));
+    // U+009A is DECID.
+    assert_eq!(ask(&mut t, "\u{9a}"), "\x1b[?62;22;52c");
+    // U+0090 is DCS.
+    assert_eq!(ask(&mut t, "\u{90}$qr\x1b\\"), "\x1bP1$r1;5r\x1b\\");
+}
+
+#[test]
+fn raw_c1_bytes_become_replacement() {
+    let mut t = term(20, 3);
+    t.advance(b"a\x9b5Cb\x85c\x84d\x80\x9f");
+    assert_eq!(
+        text(&t, 0),
+        "a\u{FFFD}5Cb\u{FFFD}c\u{FFFD}d\u{FFFD}\u{FFFD}"
+    );
+    assert_eq!(cursor(&t), (11, 0));
+    // Ill-formed UTF-8: maximal subparts each become one U+FFFD.
+    let mut t = term(20, 3);
+    t.advance(b"\xe2\x82x\xf0\x9f\x98y\xc0\xafz\xed\xa0\x80w\xff");
+    assert_eq!(
+        text(&t, 0),
+        "\u{FFFD}x\u{FFFD}y\u{FFFD}\u{FFFD}z\u{FFFD}\u{FFFD}\u{FFFD}w\u{FFFD}"
+    );
+}
+
+#[test]
+fn cursor_motion_stops_at_margins() {
+    let mut t = term(10, 24);
+    feed(&mut t, "\x1b[5;10r");
+    // Inside the region: stops at the margins.
+    feed(&mut t, "\x1b[7;1H\x1b[20A");
+    assert_eq!(cursor(&t), (0, 4));
+    feed(&mut t, "\x1b[30B");
+    assert_eq!(cursor(&t), (0, 9));
+    feed(&mut t, "\x1b[7;1H\x1b[20F");
+    assert_eq!(cursor(&t), (0, 4));
+    feed(&mut t, "\x1b[7;3H\x1b[20E");
+    assert_eq!(cursor(&t), (0, 9));
+    feed(&mut t, "\x1b[7;1H\x1b[20e");
+    assert_eq!(cursor(&t), (0, 9));
+    // Above the region: CUU goes to the top of the screen, CUD stops at
+    // the bottom margin.
+    feed(&mut t, "\x1b[2;1H\x1b[20A");
+    assert_eq!(cursor(&t), (0, 0));
+    feed(&mut t, "\x1b[2;1H\x1b[30B");
+    assert_eq!(cursor(&t), (0, 9));
+    // Below the region: CUD goes to the bottom, CUU stops at the top margin.
+    feed(&mut t, "\x1b[15;1H\x1b[30B");
+    assert_eq!(cursor(&t), (0, 23));
+    feed(&mut t, "\x1b[15;1H\x1b[30A");
+    assert_eq!(cursor(&t), (0, 4));
+}
+
+#[test]
+fn ed1_clears_lines_above_and_up_to_cursor() {
+    let mut t = term(5, 4);
+    feed(&mut t, "aaaaabbbbbcccccddddd");
+    feed(&mut t, "\x1b[3;3H\x1b[1J");
+    assert_eq!(screen(&t), ["", "", "   cc", "ddddd"]);
+    // ED 0 from the middle.
+    feed(&mut t, "\x1b[4;2H\x1b[J");
+    assert_eq!(screen(&t), ["", "", "   cc", "d"]);
+    // ED 1 on the first line touches only that line.
+    let mut t = term(5, 2);
+    feed(&mut t, "aaaaabbbbb\x1b[1;2H\x1b[1J");
+    assert_eq!(screen(&t), ["  aaa", "bbbbb"]);
+}
+
+#[test]
+fn el_variants() {
+    let mut t = term(6, 1);
+    feed(&mut t, "abcdef\x1b[1;3H\x1b[K");
+    assert_eq!(text(&t, 0), "ab");
+    feed(&mut t, "\rabcdef\x1b[1;3H\x1b[1K");
+    assert_eq!(text(&t, 0), "   def");
+    feed(&mut t, "\x1b[2K");
+    assert_eq!(text(&t, 0), "");
+    // EL 0 with a pending wrap erases nothing.
+    feed(&mut t, "\rabcdef\x1b[K");
+    assert_eq!(text(&t, 0), "abcdef");
+    assert!(t.cursor().pending_wrap);
+}
+
+#[test]
+fn dch_past_margin_only_removes_from_cursor() {
+    let mut t = term(10, 2);
+    feed(&mut t, "abcdefghij\x1b[1;4H\x1b[100P");
+    assert_eq!(text(&t, 0), "abc");
+    assert_eq!(cursor(&t), (3, 0));
+    feed(&mut t, "\x1b[2;1Hklmnopqrst\x1b[2;3H\x1b[2P");
+    assert_eq!(text(&t, 1), "klopqrst");
+    // DCH with the background colour fills from the right with it.
+    feed(&mut t, "\x1b[44m\x1b[P\x1b[0m");
+    assert_eq!(text(&t, 1), "klpqrst");
+    assert_eq!(cell(&t, 1, 9).bg, nyx_vt::Color::indexed(4));
+}
+
+#[test]
+fn irm_with_wide_chars_leaves_no_halves() {
+    let mut t = term(5, 2);
+    feed(&mut t, "ab\u{4e2d}d\x1b[4h\r");
+    assert_eq!(text(&t, 0), "ab\u{4e2d}d");
+    feed(&mut t, "X");
+    assert_eq!(text(&t, 0), "Xab\u{4e2d}");
+    assert_wide_consistent(&t);
+    // Pushed past the margin without its spacer: blanked.
+    feed(&mut t, "\rY");
+    assert_eq!(text(&t, 0), "YXab");
+    assert!(!cell(&t, 0, 4).flags.intersects(Flags::WIDE_MASK));
+    assert_wide_consistent(&t);
+    // Inserting a wide char.
+    feed(&mut t, "\x1b[2;1Habcd\x1b[2;2H\u{6587}");
+    assert_eq!(text(&t, 1), "a\u{6587}bc");
+    assert_eq!(cursor(&t), (3, 1));
+    assert_wide_consistent(&t);
+}
+
+// Insert mode: a wide character pushed off the margin must not disturb the
+// character left of the cursor.
+#[test]
+fn irm_insert_before_wide_char_at_margin() {
+    let mut t = term(4, 1);
+    feed(&mut t, "ab\u{4e2d}\x1b[4h\x1b[1;2HY");
+    assert_eq!(text(&t, 0), "aYb");
+    assert_wide_consistent(&t);
+}
+
+// Insert mode on a wide character: on its first half it moves right whole;
+// on its second half it is split into blanks with no orphan spacer.
+#[test]
+fn irm_insert_on_wide_char() {
+    let mut t = term(5, 1);
+    // On the first half the character must move whole; the repair done
+    // for an overwrite strips its spacer instead.
+    feed(&mut t, "\u{4e2d}xyz\x1b[4h\x1b[1;1HZ");
+    assert_eq!(text(&t, 0), "Z\u{4e2d}xy");
+    assert_wide_consistent(&t);
+
+    let mut t = term(5, 1);
+    feed(&mut t, "\u{4e2d}\u{6587}x\x1b[4h\x1b[1;2HZ");
+    assert_eq!(text(&t, 0), " Z \u{6587}");
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn edits_over_half_a_wide_char_erase_it() {
+    // ECH on the spacer.
+    let mut t = term(8, 1);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;3H\x1b[X");
+    assert_eq!(text(&t, 0), "a  b");
+    assert_wide_consistent(&t);
+    // ECH ending on the wide char's first half.
+    let mut t = term(8, 1);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;1H\x1b[2X");
+    assert_eq!(text(&t, 0), "   b");
+    assert_wide_consistent(&t);
+    // DCH on the spacer.
+    let mut t = term(8, 1);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;3H\x1b[P");
+    assert_eq!(text(&t, 0), "a b");
+    assert_wide_consistent(&t);
+    // DCH on the first half.
+    let mut t = term(8, 1);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;2H\x1b[P");
+    assert_eq!(text(&t, 0), "a b");
+    assert_wide_consistent(&t);
+    // DCH removing cells up to the first half pulls the spacer left.
+    let mut t = term(8, 1);
+    feed(&mut t, "ab\u{4e2d}c\x1b[1;1H\x1b[3P");
+    assert_eq!(text(&t, 0), " c");
+    assert_wide_consistent(&t);
+    // ICH on the spacer.
+    let mut t = term(8, 1);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;3H\x1b[@");
+    assert_eq!(text(&t, 0), "a   b");
+    assert_wide_consistent(&t);
+    // ICH pushing a wide char over the margin.
+    let mut t = term(4, 1);
+    feed(&mut t, "ab\u{4e2d}\x1b[1;1H\x1b[@");
+    assert_eq!(text(&t, 0), " ab");
+    assert_wide_consistent(&t);
+    // EL 1 ending on the first half; EL 0 starting on the spacer.
+    let mut t = term(8, 2);
+    feed(
+        &mut t,
+        "a\u{4e2d}b\x1b[1;2H\x1b[1K\r\nc\u{6587}d\x1b[2;3H\x1b[K",
+    );
+    assert_eq!(screen(&t), ["   b", "c"]);
+    assert_wide_consistent(&t);
+    // Overwriting either half with a narrow char.
+    let mut t = term(8, 2);
+    feed(&mut t, "a\u{4e2d}b\x1b[1;3Hx\r\nc\u{6587}d\x1b[2;2Hy");
+    assert_eq!(screen(&t), ["a xb", "cy d"]);
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn resize_keeps_text_below_cursor() {
+    let mut t = term(10, 5);
+    feed(&mut t, "l0\r\nl1\r\nl2\r\nl3\r\nl4\x1b[3;1H");
+    assert_eq!(cursor(&t), (0, 2));
+    t.resize(10, 3);
+    assert_eq!(screen(&t), ["l2", "l3", "l4"]);
+    assert_eq!(t.history_len(), 2);
+    assert_eq!(text(&t, -2), "l0");
+    assert_eq!(cursor(&t), (0, 0));
+    t.resize(10, 5);
+    assert_eq!(screen(&t), ["l0", "l1", "l2", "l3", "l4"]);
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(cursor(&t), (0, 2));
+    // Blank rows below the cursor go first.
+    let mut t = term(10, 5);
+    feed(&mut t, "l0\r\nl1");
+    t.resize(10, 2);
+    assert_eq!(screen(&t), ["l0", "l1"]);
+    assert_eq!(t.history_len(), 0);
+}
+
+#[test]
+fn resize_moves_saved_cursor_with_its_line() {
+    let mut t = term(10, 5);
+    feed(&mut t, "l0\r\nl1\r\nl2\r\nl3\r\nl4\x1b[4;2H\x1b7\x1b[3;1H");
+    t.resize(10, 3);
+    feed(&mut t, "\x1b8");
+    assert_eq!(cursor(&t), (1, 1));
+    assert_eq!(text(&t, 1), "l3");
+    // Through a reflow too.
+    let mut t = term(10, 5);
+    feed(
+        &mut t,
+        "l0\r\nl1\r\nabcdefghij\r\nl3\x1b[4;2H\x1b7\x1b[1;1H",
+    );
+    t.resize(5, 5);
+    // "abcdefghij" now takes two rows, so "l3" moved down one.
+    assert_eq!(screen(&t), ["l0", "l1", "abcde", "fghij", "l3"]);
+    feed(&mut t, "\x1b8");
+    assert_eq!(cursor(&t), (1, 4));
+}
+
+#[test]
+fn lf_clears_pending_wrap() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcde");
+    assert!(t.cursor().pending_wrap);
+    assert_eq!(cursor(&t), (4, 0));
+    feed(&mut t, "\n");
+    assert!(!t.cursor().pending_wrap);
+    feed(&mut t, "x");
+    assert_eq!(screen(&t), ["abcde", "    x", ""]);
+    assert!(!t.row(0).unwrap().is_wrapped());
+    // Other cursor motions clear it too.
+    feed(&mut t, "\x1b[A");
+    assert!(!t.cursor().pending_wrap);
+    feed(&mut t, "\x1b[3;1Hfghij\x1b[D");
+    assert!(!t.cursor().pending_wrap);
+    assert_eq!(cursor(&t), (3, 2));
+}
+
+#[test]
+fn autowrap_and_decawm() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcdefg");
+    assert_eq!(screen(&t), ["abcde", "fg", ""]);
+    assert!(t.row(0).unwrap().is_wrapped());
+    assert!(!t.row(1).unwrap().is_wrapped());
+    feed(&mut t, "\x1b[?7l\x1b[3;1H123456789");
+    assert_eq!(text(&t, 2), "12349");
+    assert!(!t.row(2).unwrap().is_wrapped());
+    // A wide char that does not fit with autowrap off is dropped.
+    feed(&mut t, "\x1b[3;5H\u{4e2d}");
+    assert_eq!(text(&t, 2), "12349");
+    // With autowrap a wide char that does not fit wraps, leaving a spacer.
+    let mut t = term(5, 2);
+    feed(&mut t, "abcd\u{4e2d}");
+    assert!(cell(&t, 0, 4).flags.contains(Flags::LEADING_SPACER));
+    assert_eq!(screen(&t), ["abcd", "\u{4e2d}"]);
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn wide_chars_default_print_path() {
+    // A wide char exactly filling the last two columns: pending wrap, no
+    // leading spacer.
+    let mut t = term(5, 3);
+    feed(&mut t, "abc\u{4e2d}");
+    assert_eq!(cursor(&t), (4, 0));
+    assert!(t.cursor().pending_wrap);
+    assert!(!cell(&t, 0, 4).flags.contains(Flags::LEADING_SPACER));
+    feed(&mut t, "x");
+    assert_eq!(screen(&t), ["abc\u{4e2d}", "x", ""]);
+    assert!(t.row(0).unwrap().is_wrapped());
+    // Overwriting the first half with a wide char, then the second half.
+    feed(&mut t, "\x1b[3;1H\u{4e2d}\u{6587}\x1b[3;1H\u{5b57}");
+    assert_eq!(text(&t, 2), "\u{5b57}\u{6587}");
+    feed(&mut t, "\x1b[3;2H\u{5b57}");
+    assert_eq!(text(&t, 2), " \u{5b57}");
+    assert!(!cell(&t, 2, 3).flags.intersects(Flags::WIDE_MASK));
+    assert_wide_consistent(&t);
+    // A run of wide chars over several rows of an odd width.
+    let mut t = term(5, 4);
+    feed(&mut t, &"\u{4e2d}".repeat(7));
+    assert_eq!(
+        screen(&t),
+        [
+            "\u{4e2d}\u{4e2d}",
+            "\u{4e2d}\u{4e2d}",
+            "\u{4e2d}\u{4e2d}",
+            "\u{4e2d}"
+        ]
+    );
+    for y in 0..3 {
+        assert!(cell(&t, y, 4).flags.contains(Flags::LEADING_SPACER));
+        assert!(t.row(y).unwrap().is_wrapped());
+    }
+    assert_wide_consistent(&t);
+    // Overwriting the row that starts after a leading spacer drops the
+    // spacer above.
+    feed(&mut t, "\x1b[2;1Hab");
+    assert!(!cell(&t, 0, 4).flags.contains(Flags::LEADING_SPACER));
+    assert_wide_consistent(&t);
+    // Marks after a wide char attach to it, also inside a run.
+    let mut t = term(10, 2);
+    feed(&mut t, "\u{4e2d}\u{301}\u{302}a\u{6587}\u{308}");
+    assert_eq!(t.row(0).unwrap().zerowidth(0), &['\u{301}', '\u{302}']);
+    assert_eq!(t.row(0).unwrap().zerowidth(3), &['\u{308}']);
+    assert_eq!(cursor(&t), (5, 0));
+    // Wide chars in a one-column terminal take one cell.
+    let mut t = term(1, 3);
+    feed(&mut t, "\u{4e2d}\u{6587}");
+    assert_eq!(screen(&t), ["\u{4e2d}", "\u{6587}", ""]);
+}
+
+#[test]
+fn wide_text_whole_vs_char_by_char() {
+    let text_in = "ab\u{4e2d}c\u{1F600}\u{301}de\u{6587}\u{5b57}f\u{0}g\u{4e2d}\u{4e2d}\u{4e2d}hij\u{e9}k\u{1F468}\u{200D}\u{1F469}l";
+    for cols in [1, 2, 3, 4, 5, 7, 8] {
+        for prefix in ["", "x", "\x1b[1;31m", "\x1b]8;;http://a/\x07"] {
+            let input = format!("{prefix}{text_in}\r\n{text_in}{text_in}");
+            let mut a = term(cols, 6);
+            feed(&mut a, &input);
+            let mut b = term(cols, 6);
+            for c in input.chars() {
+                feed(&mut b, c.encode_utf8(&mut [0; 4]));
+            }
+            assert_eq!(cursor(&a), cursor(&b), "cols {cols} {prefix:?}");
+            assert_eq!(a.cursor().pending_wrap, b.cursor().pending_wrap);
+            for line in -(a.history_len() as i32)..6 {
+                let (ra, rb) = (a.row(line).unwrap(), b.row(line).unwrap());
+                assert_eq!(ra.is_wrapped(), rb.is_wrapped(), "cols {cols} line {line}");
+                for x in 0..cols {
+                    let (ca, cb) = (ra.cells()[x], rb.cells()[x]);
+                    assert_eq!(
+                        (ca.ch, ca.fg, ca.flags),
+                        (cb.ch, cb.fg, cb.flags),
+                        "cols {cols} {line},{x}"
+                    );
+                    assert_eq!(ra.extra(&ca), rb.extra(&cb), "cols {cols} {line},{x}");
+                }
+            }
+            assert_wide_consistent(&a);
+        }
+    }
+}
+
+#[test]
+fn tabs_and_rep() {
+    let mut t = term(20, 2);
+    feed(&mut t, "a\tb\tc");
+    assert_eq!(cell(&t, 0, 8).ch, 'b');
+    assert_eq!(cell(&t, 0, 16).ch, 'c');
+    feed(&mut t, "\t\t\tx");
+    assert_eq!(cell(&t, 0, 19).ch, 'x');
+    feed(&mut t, "\r\n\x1b[3I");
+    assert_eq!(cursor(&t), (19, 1));
+    feed(&mut t, "\rz\x1b[4b");
+    assert_eq!(text(&t, 1), "zzzzz");
+    feed(&mut t, "\u{4e2d}\x1b[2b");
+    assert_eq!(text(&t, 1), "zzzzz\u{4e2d}\u{4e2d}\u{4e2d}");
+}
+
+#[test]
+fn scroll_regions_and_line_edits() {
+    let mut t = term(4, 5);
+    feed(&mut t, "0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\n");
+    assert_eq!(screen(&t), ["0", "2", "3", "", "4"]);
+    assert_eq!(t.history_len(), 0, "region scrolls never feed history");
+    feed(&mut t, "\x1b[2;1H\x1bM");
+    assert_eq!(screen(&t), ["0", "", "2", "3", "4"]);
+    feed(&mut t, "\x1b[3;1H\x1b[L");
+    assert_eq!(screen(&t), ["0", "", "", "2", "4"]);
+    feed(&mut t, "\x1b[2;1H\x1b[2M");
+    assert_eq!(screen(&t), ["0", "2", "", "", "4"]);
+    feed(&mut t, "\x1b[S");
+    assert_eq!(screen(&t), ["0", "", "", "", "4"]);
+    feed(&mut t, "\x1b[r\x1b[1;1H\x1b[T");
+    assert_eq!(screen(&t), ["", "0", "", "", ""]);
+    // IL outside the region does nothing.
+    feed(&mut t, "\x1b[3;4r\x1b[1;1H\x1b[L");
+    assert_eq!(screen(&t), ["", "0", "", "", ""]);
+}
+
+#[test]
+fn alt_screen() {
+    let mut t = term(10, 3);
+    feed(&mut t, "main\x1b[?1049h");
+    assert!(t.is_alt_screen());
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ScreenChanged { alternate: true }]
+    );
+    assert_eq!(screen(&t), ["", "", ""]);
+    assert_eq!(cursor(&t), (4, 0));
+    feed(&mut t, "alt\r\n\n\n\n");
+    assert_eq!(t.history_len(), 0, "no scrollback on the alternate screen");
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ScreenChanged { alternate: false }]
+    );
+    assert_eq!(screen(&t), ["main", "", ""]);
+    assert_eq!(cursor(&t), (4, 0));
+    // ?1049 clears the alternate screen on entry.
+    feed(&mut t, "\x1b[?1049h");
+    assert_eq!(screen(&t), ["", "", ""]);
+    feed(&mut t, "x\x1b[?1049l\x1b[?47h");
+    assert_eq!(screen(&t), ["    x", "", ""]);
+    feed(&mut t, "\x1b[?47l\x1b[?1047h\x1b[?1047l\x1b[?1047h");
+    // ?1047 clears when leaving.
+    assert_eq!(screen(&t), ["", "", ""]);
+}
+
+#[test]
+fn decaln_and_soft_reset() {
+    let mut t = term(3, 2);
+    feed(&mut t, "\x1b[2;2r\x1b#8");
+    assert_eq!(screen(&t), ["EEE", "EEE"]);
+    assert_eq!(cursor(&t), (0, 0));
+    feed(&mut t, "\x1b[1;31m\x1b[?6h\x1b[4h\x1b[!p");
+    assert!(!t.mode().intersects(TermMode::ORIGIN | TermMode::INSERT));
+    assert_eq!(ask(&mut t, "\x1bP$qm\x1b\\"), "\x1bP1$r0m\x1b\\");
+    assert_eq!(ask(&mut t, "\x1bP$qr\x1b\\"), "\x1bP1$r1;2r\x1b\\");
+}
+
+#[test]
+fn cursor_style() {
+    let mut t = term(5, 2);
+    assert_eq!(t.cursor().shape, CursorShape::Block);
+    assert!(!t.cursor().blinking);
+    feed(&mut t, "\x1b[5 q");
+    assert_eq!(events(&mut t), vec![Event::CursorStyleChanged]);
+    assert_eq!(t.cursor().shape, CursorShape::Beam);
+    assert!(t.cursor().blinking);
+    feed(&mut t, "\x1b[?25l");
+    assert_eq!(t.cursor().shape, CursorShape::Hidden);
+    feed(&mut t, "\x1b[?25h\x1b[0 q");
+    assert_eq!(t.cursor().shape, CursorShape::Block);
+    assert!(!t.cursor().blinking);
+    let mut t = term_with(5, 2, |c| {
+        c.cursor_shape = CursorShape::Underline;
+        c.cursor_blinking = true;
+    });
+    assert_eq!(t.cursor().shape, CursorShape::Underline);
+    assert_eq!(ask(&mut t, "\x1bP$q q\x1b\\"), "\x1bP1$r3 q\x1b\\");
+}
+
+#[test]
+fn combining_marks() {
+    let mut t = term(5, 2);
+    feed(&mut t, "e\u{301}\u{4e2d}\u{302}x");
+    assert_eq!(t.row(0).unwrap().zerowidth(0), &['\u{301}']);
+    assert_eq!(t.row(0).unwrap().zerowidth(1), &['\u{302}']);
+    assert_eq!(text(&t, 0), "e\u{301}\u{4e2d}\u{302}x");
+    // A mark after a pending wrap reached through `print_char` (insert
+    // mode) attaches to the last column.
+    let mut t = term(3, 2);
+    feed(&mut t, "\x1b[4habc\u{308}");
+    assert_eq!(t.row(0).unwrap().zerowidth(2), &['\u{308}']);
+    assert_eq!(cursor(&t), (2, 0));
+    assert!(t.cursor().pending_wrap);
+}
+
+// A combining mark right after a write to the last column attaches to
+// that character; it does not trigger the pending wrap.
+#[test]
+fn combining_mark_after_pending_wrap() {
+    let mut t = term(3, 2);
+    feed(&mut t, "abc\u{308}");
+    assert_eq!(t.row(0).unwrap().zerowidth(2), &['\u{308}']);
+    assert_eq!(cursor(&t), (2, 0));
+    assert!(t.cursor().pending_wrap);
+    assert!(!t.row(0).unwrap().is_wrapped());
+}
+
+// ----- selection ----------------------------------------------------------
+
+#[test]
+fn selection_simple() {
+    let mut t = term(20, 3);
+    feed(&mut t, "hello world\r\nsecond line");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (0, 4, Side::Right)
+        )
+        .as_deref(),
+        Some("hello")
+    );
+    // Reversed anchors.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 10, Side::Right),
+            (0, 6, Side::Left)
+        )
+        .as_deref(),
+        Some("world")
+    );
+    // Starting on the right half of a cell excludes it.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 4, Side::Right),
+            (1, 5, Side::Left)
+        )
+        .as_deref(),
+        Some(" world\nsecon")
+    );
+    // A click without movement selects nothing.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 3, Side::Left),
+            (0, 3, Side::Left)
+        ),
+        None
+    );
+    let r = t.selection_range();
+    assert_eq!(r, None);
+    select(
+        &mut t,
+        SelectionKind::Simple,
+        (0, 1, Side::Left),
+        (1, 2, Side::Right),
+    );
+    let r = t.selection_range().unwrap();
+    assert_eq!(
+        (r.start, r.end, r.block),
+        (Point::new(0, 1), Point::new(1, 2), false)
+    );
+    assert!(r.contains(Point::new(0, 19)));
+    assert!(!r.contains(Point::new(1, 3)));
+    t.clear_selection();
+    assert!(!t.has_selection());
+    assert_eq!(t.selection_to_string(), None);
+}
+
+#[test]
+fn selection_semantic() {
+    let mut t = term(30, 3);
+    feed(&mut t, "foo bar,baz (qux) \u{4e2d}\u{6587}x end");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 5, Side::Left),
+            (0, 5, Side::Left)
+        )
+        .as_deref(),
+        Some("bar")
+    );
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 9, Side::Left),
+            (0, 9, Side::Left)
+        )
+        .as_deref(),
+        Some("baz")
+    );
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 14, Side::Left),
+            (0, 14, Side::Left)
+        )
+        .as_deref(),
+        Some("qux")
+    );
+    // Wide chars, clicked on the spacer.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 19, Side::Left),
+            (0, 19, Side::Left)
+        )
+        .as_deref(),
+        Some("\u{4e2d}\u{6587}x")
+    );
+    // Dragging extends by words.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 1, Side::Left),
+            (0, 9, Side::Left)
+        )
+        .as_deref(),
+        Some("foo bar,baz")
+    );
+    // On a separator, just that cell.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 7, Side::Left),
+            (0, 7, Side::Left)
+        )
+        .as_deref(),
+        Some(",")
+    );
+
+    let mut t = term_with(30, 3, |c| c.word_separators = "".into());
+    feed(&mut t, "foo bar,baz (qux)");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (0, 5, Side::Left),
+            (0, 5, Side::Left)
+        )
+        .as_deref(),
+        Some("bar,baz")
+    );
+
+    // Words continue across a soft wrap.
+    let mut t = term(5, 3);
+    feed(&mut t, "ab cdefgh ij");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Semantic,
+            (1, 0, Side::Left),
+            (1, 0, Side::Left)
+        )
+        .as_deref(),
+        Some("cdefgh")
+    );
+}
+
+#[test]
+fn selection_lines() {
+    let mut t = term(5, 4);
+    feed(&mut t, "abc\r\nabcdefgh\r\nxyz");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Lines,
+            (0, 1, Side::Left),
+            (0, 1, Side::Left)
+        )
+        .as_deref(),
+        Some("abc")
+    );
+    // A soft-wrapped line is selected whole from either row.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Lines,
+            (2, 0, Side::Left),
+            (2, 0, Side::Left)
+        )
+        .as_deref(),
+        Some("abcdefgh")
+    );
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Lines,
+            (1, 4, Side::Left),
+            (3, 0, Side::Left)
+        )
+        .as_deref(),
+        Some("abcdefgh\nxyz")
+    );
+    let r = t.selection_range().unwrap();
+    assert_eq!((r.start, r.end), (Point::new(1, 0), Point::new(3, 4)));
+}
+
+#[test]
+fn selection_block() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcde\r\nfghij\r\nklmno");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Block,
+            (0, 1, Side::Left),
+            (2, 3, Side::Right)
+        )
+        .as_deref(),
+        Some("bcd\nghi\nlmn")
+    );
+    // Dragged right to left.
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Block,
+            (2, 3, Side::Right),
+            (0, 1, Side::Left)
+        )
+        .as_deref(),
+        Some("bcd\nghi\nlmn")
+    );
+    let r = t.selection_range().unwrap();
+    assert!(r.block);
+    assert!(r.contains(Point::new(1, 2)));
+    assert!(!r.contains(Point::new(1, 0)));
+}
+
+#[test]
+fn selection_survives_scrolling() {
+    let mut t = term(10, 3);
+    feed(&mut t, "aaa\r\nbbb\r\nccc");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (1, 0, Side::Left),
+            (1, 2, Side::Right)
+        )
+        .as_deref(),
+        Some("bbb")
+    );
+    feed(&mut t, "\r\nddd\r\neee");
+    assert!(t.has_selection());
+    assert_eq!(t.selection_to_string().as_deref(), Some("bbb"));
+    let r = t.selection_range().unwrap();
+    assert_eq!(r.start, Point::new(-1, 0));
+    // Viewing history does not change it either.
+    t.scroll_display(Scroll::Top);
+    assert_eq!(t.selection_to_string().as_deref(), Some("bbb"));
+    t.scroll_display(Scroll::Bottom);
+    // Once its lines leave the scrollback it is gone.
+    let mut t = term_with(10, 2, |c| c.scrollback = 1);
+    feed(&mut t, "aaa\r\nbbb");
+    select(
+        &mut t,
+        SelectionKind::Simple,
+        (0, 0, Side::Left),
+        (0, 2, Side::Right),
+    );
+    feed(&mut t, "\r\n");
+    assert!(t.has_selection());
+    feed(&mut t, "\r\n");
+    assert!(!t.has_selection());
+}
+
+#[test]
+fn selection_cleared_by_writes_over_it() {
+    let mut t = term(10, 4);
+    feed(&mut t, "aaa\r\nbbb\r\nccc");
+    select(
+        &mut t,
+        SelectionKind::Simple,
+        (1, 0, Side::Left),
+        (1, 2, Side::Right),
+    );
+    // Writing elsewhere keeps it.
+    feed(&mut t, "\x1b[3;5Hx\x1b[1;1H\x1b[K");
+    assert!(t.has_selection());
+    // Writing on its line clears it.
+    feed(&mut t, "\x1b[2;8Hy");
+    assert!(!t.has_selection());
+    // So do erases and line edits.
+    for edit in [
+        "\x1b[2;1H\x1b[K",
+        "\x1b[2;1H\x1b[X",
+        "\x1b[2;1H\x1b[P",
+        "\x1b[2;1H\x1b[@",
+        "\x1b[2J",
+        "\x1b[1;1H\x1b[M",
+        "\x1b[1;1H\x1b[L",
+    ] {
+        let mut t = term(10, 4);
+        feed(&mut t, "aaa\r\nbbb\r\nccc");
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (1, 0, Side::Left),
+            (1, 2, Side::Right),
+        );
+        feed(&mut t, edit);
+        assert!(!t.has_selection(), "{edit:?} keeps the selection");
+    }
+    // Resizing clears it.
+    let mut t = term(10, 4);
+    feed(&mut t, "aaa");
+    select(
+        &mut t,
+        SelectionKind::Simple,
+        (0, 0, Side::Left),
+        (0, 2, Side::Right),
+    );
+    t.resize(12, 4);
+    assert!(!t.has_selection());
+}
+
+#[test]
+fn selection_text_rules() {
+    // Soft wraps joined, hard newlines kept.
+    let mut t = term(5, 4);
+    feed(&mut t, "abcdefgh\r\nij");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (2, 4, Side::Right)
+        )
+        .as_deref(),
+        Some("abcdefgh\nij")
+    );
+    // Trailing spaces trimmed on hard lines, kept inside text.
+    let mut t = term(10, 3);
+    feed(&mut t, "a  b   \r\nc");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (1, 9, Side::Right)
+        )
+        .as_deref(),
+        Some("a  b\nc")
+    );
+    // A soft-wrapped row ending in spaces keeps them (they are text).
+    let mut t = term(4, 3);
+    feed(&mut t, "ab  cd");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (1, 3, Side::Right)
+        )
+        .as_deref(),
+        Some("ab  cd")
+    );
+    // Wide chars once, combining marks kept.
+    let mut t = term(10, 2);
+    feed(&mut t, "\u{4e2d}\u{6587}e\u{301}!");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (0, 9, Side::Right)
+        )
+        .as_deref(),
+        Some("\u{4e2d}\u{6587}e\u{301}!")
+    );
+    // A wide char wrapped to the next row leaves no space behind.
+    let mut t = term(5, 2);
+    feed(&mut t, "abcd\u{4e2d}");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (1, 4, Side::Right)
+        )
+        .as_deref(),
+        Some("abcd\u{4e2d}")
+    );
+    // Tabs come back as tabs.
+    let mut t = term(20, 2);
+    feed(&mut t, "a\tb\t\tc");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (0, 19, Side::Right)
+        )
+        .as_deref(),
+        Some("a\tb\t\tc")
+    );
+    // Blank lines between text stay.
+    let mut t = term(5, 4);
+    feed(&mut t, "a\r\n\r\n\r\nb");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Simple,
+            (0, 0, Side::Left),
+            (3, 4, Side::Right)
+        )
+        .as_deref(),
+        Some("a\n\n\nb")
+    );
+    // Selection reaching into history.
+    let mut t = term(5, 2);
+    feed(&mut t, "1\r\n2\r\n3\r\n4");
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Lines,
+            (-2, 0, Side::Left),
+            (1, 0, Side::Left)
+        )
+        .as_deref(),
+        Some("1\n2\n3\n4")
+    );
+}
+
+// ----- links --------------------------------------------------------------
+
+#[test]
+fn url_detection() {
+    let mut t = term(60, 4);
+    feed(
+        &mut t,
+        "see https://example.com/path. or (http://e.org/a_(b)) ok",
+    );
+    let l = t.link_at(Point::new(0, 10)).unwrap();
+    assert_eq!(l.uri, "https://example.com/path");
+    assert_eq!(
+        (l.start, l.end, l.explicit),
+        (Point::new(0, 4), Point::new(0, 27), false)
+    );
+    // The first and last character of the URL count, the trimmed dot not.
+    assert!(t.link_at(Point::new(0, 4)).is_some());
+    assert!(t.link_at(Point::new(0, 27)).is_some());
+    assert!(t.link_at(Point::new(0, 28)).is_none());
+    assert!(t.link_at(Point::new(0, 3)).is_none());
+    let l = t.link_at(Point::new(0, 40)).unwrap();
+    assert_eq!(l.uri, "http://e.org/a_(b)");
+    assert_eq!(l.end, Point::new(0, 51));
+    assert!(t.link_at(Point::new(0, 52)).is_none());
+    // A scheme alone is not a link; neither is one glued to a word.
+    feed(&mut t, "\r\nhttps:// xhttps://a.b mailto:me@x.y");
+    assert!(t.link_at(Point::new(1, 2)).is_none());
+    assert!(t.link_at(Point::new(1, 14)).is_none());
+    assert_eq!(t.link_at(Point::new(1, 26)).unwrap().uri, "mailto:me@x.y");
+    // Quotes and angle brackets end a URL.
+    feed(&mut t, "\r\n<https://a.b/c>, \"http://q.r/s\"");
+    assert_eq!(t.link_at(Point::new(2, 5)).unwrap().uri, "https://a.b/c");
+    assert_eq!(t.link_at(Point::new(2, 22)).unwrap().uri, "http://q.r/s");
+    // Out of range points.
+    assert!(t.link_at(Point::new(100, 0)).is_none());
+    assert!(t.link_at(Point::new(-100, 0)).is_none());
+    assert!(t.link_at(Point::new(0, 1000)).is_none());
+}
+
+#[test]
+fn url_across_soft_wrap() {
+    let mut t = term(20, 4);
+    feed(&mut t, "xx https://example.com/abcdefghij end");
+    assert!(t.row(0).unwrap().is_wrapped());
+    let l = t.link_at(Point::new(1, 5)).unwrap();
+    assert_eq!(l.uri, "https://example.com/abcdefghij");
+    assert_eq!((l.start, l.end), (Point::new(0, 3), Point::new(1, 12)));
+    assert_eq!(t.link_at(Point::new(0, 3)).unwrap(), l);
+    // A hard line break ends it.
+    let mut t = term(20, 4);
+    feed(&mut t, "xx https://example.co\r\nm/abc");
+    assert_eq!(
+        t.link_at(Point::new(0, 5)).unwrap().uri,
+        "https://example.co"
+    );
+    assert!(t.link_at(Point::new(1, 1)).is_none());
+}
+
+#[test]
+fn explicit_hyperlinks_found() {
+    let mut t = term(10, 3);
+    feed(&mut t, "a\x1b]8;;http://x.y/\x07click here\x1b]8;;\x07 b");
+    let l = t.link_at(Point::new(0, 3)).unwrap();
+    assert_eq!(l.uri, "http://x.y/");
+    assert!(l.explicit);
+    assert_eq!((l.start, l.end), (Point::new(0, 1), Point::new(1, 0)));
+    assert_eq!(t.link_at(Point::new(1, 0)).unwrap(), l);
+    assert!(t.link_at(Point::new(0, 0)).is_none());
+    assert!(t.link_at(Point::new(1, 2)).is_none());
+    // Explicit links win over URLs in their text.
+    let mut t = term(40, 2);
+    feed(
+        &mut t,
+        "\x1b]8;;http://real/\x07https://shown.example\x1b]8;;\x07",
+    );
+    assert_eq!(t.link_at(Point::new(0, 5)).unwrap().uri, "http://real/");
+    // Two adjacent links with different targets are separate.
+    let mut t = term(20, 2);
+    feed(&mut t, "\x1b]8;;a:1\x07aa\x1b]8;;a:2\x07bb\x1b]8;;\x07");
+    let l = t.link_at(Point::new(0, 1)).unwrap();
+    assert_eq!((l.uri.as_str(), l.end), ("a:1", Point::new(0, 1)));
+    let l = t.link_at(Point::new(0, 2)).unwrap();
+    assert_eq!((l.uri.as_str(), l.start), ("a:2", Point::new(0, 2)));
+}
+
+// ----- images -------------------------------------------------------------
+
+/// Protocol, cursor, alternate screen and DCS parameters of a payload.
+type Begin = (GraphicsProtocol, (usize, usize), bool, Vec<u16>);
+
+#[derive(Default, Debug)]
+struct Log {
+    begins: Vec<Begin>,
+    data: Vec<u8>,
+    ends: Vec<bool>,
+    chunks: usize,
+}
+
+struct Recorder {
+    log: Arc<Mutex<Log>>,
+    /// Commands returned for each payload.
+    answer: Vec<GraphicsCommand>,
+}
+
+impl GraphicsHandler for Recorder {
+    fn begin(&mut self, protocol: GraphicsProtocol, ctx: &GraphicsContext) {
+        self.log.lock().unwrap().begins.push((
+            protocol,
+            ctx.cursor,
+            ctx.alt_screen,
+            ctx.dcs_params.clone(),
+        ));
+    }
+
+    fn data(&mut self, chunk: &[u8]) {
+        let mut l = self.log.lock().unwrap();
+        l.data.extend_from_slice(chunk);
+        l.chunks += 1;
+    }
+
+    fn end(&mut self, aborted: bool, out: &mut Vec<GraphicsCommand>) {
+        self.log.lock().unwrap().ends.push(aborted);
+        if !aborted {
+            out.extend(self.answer.iter().cloned());
+        }
+    }
+}
+
+fn place(image_id: u32, cols: u16, rows: u16, move_cursor: bool) -> GraphicsCommand {
+    GraphicsCommand::Place {
+        image_id,
+        placement_id: 0,
+        cols,
+        rows,
+        offset_px: (0, 0),
+        z: 0,
+        move_cursor,
+    }
+}
+
+fn with_handler(t: &mut Terminal, answer: Vec<GraphicsCommand>) -> Arc<Mutex<Log>> {
+    let log = Arc::new(Mutex::new(Log::default()));
+    t.set_graphics_handler(Some(Box::new(Recorder {
+        log: log.clone(),
+        answer,
+    })));
+    log
+}
+
+const KITTY: &str = "\x1b_Ga=T,f=100,i=1;iVBORw0KGgo=\x1b\\";
+const ITERM: &str = "\x1b]1337;File=inline=1;size=8:iVBORw0KGgo=\x07";
+
+#[test]
+fn kitty_payload_streamed() {
+    for bytewise in [false, true] {
+        let mut t = term(20, 5);
+        let log = with_handler(&mut t, vec![place(1, 2, 1, false)]);
+        feed(&mut t, "ab");
+        if bytewise {
+            for b in KITTY.bytes() {
+                t.advance(&[b]);
+            }
+        } else {
+            feed(&mut t, KITTY);
+        }
+        let l = log.lock().unwrap();
+        assert_eq!(
+            l.begins,
+            vec![(GraphicsProtocol::Kitty, (2, 0), false, vec![])]
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&l.data),
+            "a=T,f=100,i=1;iVBORw0KGgo="
+        );
+        assert_eq!(l.ends, vec![false]);
+        if bytewise {
+            assert!(l.chunks >= 20, "streamed in pieces");
+        }
+        drop(l);
+        assert_eq!(t.placements().len(), 1);
+        let p = t.placements()[0];
+        assert_eq!((p.image_id, p.line, p.col, p.cols, p.rows), (1, 0, 2, 2, 1));
+        // Nothing was printed.
+        assert_eq!(text(&t, 0), "ab");
+    }
+}
+
+#[test]
+fn iterm_payload_streamed() {
+    for bytewise in [false, true] {
+        let mut t = term(20, 5);
+        let log = with_handler(&mut t, vec![place(7, 3, 2, true)]);
+        feed(&mut t, "\r\nxy");
+        if bytewise {
+            for b in ITERM.bytes() {
+                t.advance(&[b]);
+            }
+        } else {
+            feed(&mut t, ITERM);
+        }
+        let l = log.lock().unwrap();
+        assert_eq!(
+            l.begins,
+            vec![(GraphicsProtocol::Iterm2, (2, 1), false, vec![])]
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&l.data),
+            "File=inline=1;size=8:iVBORw0KGgo="
+        );
+        assert_eq!(l.ends, vec![false]);
+        drop(l);
+        let p = t.placements()[0];
+        assert_eq!((p.image_id, p.line, p.col, p.cols, p.rows), (7, 1, 2, 3, 2));
+        // The cursor moved to the image's last row, past its right edge.
+        assert_eq!(cursor(&t), (5, 2));
+        assert!(events(&mut t).is_empty());
+    }
+}
+
+#[test]
+fn sixel_payload_streamed() {
+    let mut t = term(20, 5);
+    let log = with_handler(&mut t, vec![]);
+    feed(&mut t, "\x1bP0;1;0q\"1;1;2;2#0~~\x1b\\");
+    let l = log.lock().unwrap();
+    assert_eq!(
+        l.begins,
+        vec![(GraphicsProtocol::Sixel, (0, 0), false, vec![0, 1, 0])]
+    );
+    assert_eq!(String::from_utf8_lossy(&l.data), "\"1;1;2;2#0~~");
+    assert_eq!(l.ends, vec![false]);
+}
+
+#[test]
+fn graphics_abort_and_no_handler() {
+    let mut t = term(20, 5);
+    let log = with_handler(&mut t, vec![place(1, 1, 1, false)]);
+    feed(&mut t, "\x1b_Ga=T;abc\x18x");
+    assert_eq!(log.lock().unwrap().ends, vec![true]);
+    assert!(t.placements().is_empty());
+    assert_eq!(text(&t, 0), "x");
+    // Other APC strings do not reach the handler.
+    feed(&mut t, "\x1b_Hello\x1b\\");
+    assert_eq!(log.lock().unwrap().begins.len(), 1);
+    // Non-image OSC 1337 does not either.
+    feed(&mut t, "\x1b]1337;SetUserVar=a=Yg==\x07");
+    assert_eq!(log.lock().unwrap().begins.len(), 1);
+
+    // Without a handler payloads vanish.
+    let mut t = term(20, 5);
+    feed(&mut t, KITTY);
+    feed(&mut t, ITERM);
+    feed(&mut t, "\x1bPq#0~~\x1b\\ok");
+    assert!(t.placements().is_empty());
+    assert_eq!(text(&t, 0), "ok");
+    assert!(events(&mut t).is_empty());
+}
+
+#[test]
+fn graphics_commands() {
+    let mut t = term(20, 5);
+    let _log = with_handler(
+        &mut t,
+        vec![
+            GraphicsCommand::PlaceAt {
+                image_id: 2,
+                placement_id: 5,
+                col: 3,
+                line: 4,
+                cols: 1,
+                rows: 1,
+                z: -1,
+            },
+            GraphicsCommand::Reply(b"\x1b_Gi=1;OK\x1b\\".to_vec()),
+        ],
+    );
+    assert_eq!(ask(&mut t, KITTY), "\x1b_Gi=1;OK\x1b\\");
+    let p = t.placements()[0];
+    assert_eq!(
+        (p.image_id, p.placement_id, p.line, p.col, p.z),
+        (2, 5, 4, 3, -1)
+    );
+    // The same ids replace the placement.
+    feed(&mut t, KITTY);
+    assert_eq!(t.placements().len(), 1);
+    t.apply_graphics(place(3, 1, 1, false));
+    assert_eq!(t.placements().len(), 2);
+    assert_eq!(t.placements()[0].z, -1, "lowest z first");
+    t.apply_graphics(GraphicsCommand::Delete(DeleteTarget::Image(2)));
+    assert_eq!(t.placements().len(), 1);
+    t.apply_graphics(GraphicsCommand::Delete(DeleteTarget::All));
+    assert!(t.placements().is_empty());
+}
+
+#[test]
+fn placements_scroll_with_text() {
+    let mut t = term_with(10, 4, |c| c.scrollback = 3);
+    feed(&mut t, "\x1b[3;1H");
+    t.apply_graphics(place(1, 2, 2, false));
+    assert_eq!(t.placements()[0].line, 2);
+    let vis: Vec<i64> = t.visible_placements().map(|(y, _)| y).collect();
+    assert_eq!(vis, [2]);
+    feed(&mut t, "\x1b[4;1H\n");
+    assert_eq!(t.placements()[0].line, 2, "anchored to its absolute line");
+    assert_eq!(
+        t.visible_placements().map(|(y, _)| y).collect::<Vec<_>>(),
+        [1]
+    );
+    feed(&mut t, "\n\n");
+    // Top row above the viewport, bottom row still visible.
+    assert_eq!(
+        t.visible_placements().map(|(y, _)| y).collect::<Vec<_>>(),
+        [-1]
+    );
+    feed(&mut t, "\n");
+    assert_eq!(t.visible_placements().count(), 0);
+    assert_eq!(t.placements().len(), 1, "kept in scrollback");
+    // Visible again when the view scrolls back.
+    t.scroll_display(Scroll::Delta(2));
+    assert_eq!(
+        t.visible_placements().map(|(y, _)| y).collect::<Vec<_>>(),
+        [0]
+    );
+    t.scroll_display(Scroll::Bottom);
+    // Evicted with the last of its history rows.
+    feed(&mut t, "\n\n");
+    assert_eq!(t.placements().len(), 1);
+    feed(&mut t, "\n");
+    assert!(t.placements().is_empty());
+}
+
+#[test]
+fn placements_evicted_by_history_changes() {
+    let mut t = term(10, 2);
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\n\n\n");
+    assert_eq!(t.placements().len(), 1);
+    t.set_scrollback(1);
+    assert!(t.placements().is_empty());
+
+    let mut t = term(10, 2);
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\n\n\n");
+    t.clear_history();
+    assert!(t.placements().is_empty());
+
+    // Region scrolls move placements inside the region, and drop the ones
+    // pushed out of it.
+    let mut t = term(10, 5);
+    feed(&mut t, "\x1b[3;1H");
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\x1b[2;5r\x1b[S");
+    assert_eq!(t.placements()[0].line, 1);
+    feed(&mut t, "\x1b[S");
+    assert!(t.placements().is_empty());
+}
+
+#[test]
+fn placements_and_erase_display() {
+    // ED 2 moves rows with text into scrollback, images on them included.
+    let mut t = term(10, 3);
+    feed(&mut t, "text");
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\x1b[2J");
+    assert_eq!(t.history_len(), 1);
+    assert_eq!(t.placements().len(), 1);
+    assert_eq!(t.visible_placements().count(), 0);
+    // ED 3 drops them with the scrollback.
+    feed(&mut t, "\x1b[3J");
+    assert_eq!(t.history_len(), 0);
+    assert!(t.placements().is_empty());
+
+    // An image on a blank part of the screen is just cleared by ED 2.
+    let mut t = term(10, 3);
+    feed(&mut t, "text\r\n");
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\x1b[2J");
+    assert!(t.placements().is_empty());
+
+    // ED 0 and ED 1 erase text only: images go with ED 2 and ED 3.
+    let mut t = term(10, 4);
+    for y in 0..4 {
+        feed(&mut t, &format!("\x1b[{};1H", y + 1));
+        t.apply_graphics(place(y + 1, 1, 1, false));
+    }
+    feed(&mut t, "\x1b[3;1H\x1b[J\x1b[1;1H\x1b[1J");
+    assert_eq!(t.placements().len(), 4);
+
+    // Scrolling a region that starts at the top renumbers the rows below
+    // it; an image there stays on its row.
+    let mut t = term(10, 4);
+    feed(&mut t, "\x1b[4;1H");
+    t.apply_graphics(place(1, 1, 1, false));
+    feed(&mut t, "\x1b[1;2r\x1b[2;1H\n\n");
+    assert_eq!(
+        t.visible_placements().map(|(row, _)| row).collect::<Vec<_>>(),
+        [3]
+    );
+}
+
+#[test]
+fn placements_per_screen() {
+    let mut t = term(10, 3);
+    let log = with_handler(&mut t, vec![place(1, 1, 1, false)]);
+    feed(&mut t, KITTY);
+    assert_eq!(t.placements().len(), 1);
+    feed(&mut t, "\x1b[?1049h");
+    assert!(t.placements().is_empty());
+    feed(&mut t, KITTY);
+    feed(&mut t, KITTY);
+    assert_eq!(t.placements().len(), 2);
+    assert!(
+        log.lock().unwrap().begins[1].2,
+        "context says alternate screen"
+    );
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(t.placements().len(), 1);
+    feed(&mut t, "\x1b[?1049h");
+    assert!(
+        t.placements().is_empty(),
+        "?1049 clears the alternate screen"
+    );
+}
+
+#[test]
+fn placements_follow_reflow() {
+    let mut t = term(10, 4);
+    feed(&mut t, "abcdefghijkl\r\n");
+    t.apply_graphics(place(1, 1, 1, false));
+    assert_eq!(t.placements()[0].line, 2);
+    t.resize(5, 4);
+    // "abcdefghijkl" now takes three rows.
+    assert_eq!(t.line_of_abs(t.placements()[0].line), 3);
+    t.resize(20, 4);
+    assert_eq!(t.line_of_abs(t.placements()[0].line), 1);
+}
+
+// ----- damage -------------------------------------------------------------
+
+#[test]
+fn damage_tracking() {
+    let mut t = term(10, 5);
+    assert_eq!(damaged_rows(&t), None, "everything is new");
+    t.reset_damage();
+    assert_eq!(damaged_rows(&t), Some(vec![0]), "the cursor row");
+    feed(&mut t, "\x1b[3;1H");
+    assert_eq!(
+        damaged_rows(&t),
+        Some(vec![0, 2]),
+        "old and new cursor rows"
+    );
+    t.reset_damage();
+    feed(&mut t, "x\x1b[5;1Hy\x1b[4;1H");
+    assert_eq!(damaged_rows(&t), Some(vec![2, 3, 4]));
+    t.reset_damage();
+    assert_eq!(damaged_rows(&t), Some(vec![3]));
+    // Scrolling damages everything.
+    feed(&mut t, "\x1b[5;1H\n");
+    assert_eq!(damaged_rows(&t), None);
+    t.reset_damage();
+    feed(&mut t, "\x1b[2J");
+    assert_eq!(damaged_rows(&t), None);
+    t.reset_damage();
+    t.mark_fully_damaged();
+    assert_eq!(damaged_rows(&t), None);
+    t.reset_damage();
+    t.scroll_display(Scroll::Delta(1));
+    assert_eq!(damaged_rows(&t), None);
+    t.reset_damage();
+    // Scrolled back by 1: screen line y is drawn at viewport row y + 1.
+    // The previous cursor row (screen line 4) is below the viewport now.
+    feed(&mut t, "\x1b[2;1Hz");
+    assert_eq!(damaged_rows(&t), Some(vec![2]));
+    t.reset_damage();
+    t.resize(12, 5);
+    assert_eq!(damaged_rows(&t), None);
+    t.reset_damage();
+    feed(&mut t, "\x1b]4;1;#000000\x07");
+    assert_eq!(damaged_rows(&t), None, "colour changes redraw everything");
+}
+
+// ----- synchronized output --------------------------------------------------
+
+#[test]
+fn synchronized_output() {
+    let mut t = term_with(10, 3, |c| c.sync_timeout = Duration::from_millis(500));
+    let now = std::time::Instant::now();
+    assert!(!t.sync_pending(now));
+    assert_eq!(t.sync_deadline(), None);
+    feed(&mut t, "\x1b[?2026h");
+    assert!(t.mode().contains(TermMode::SYNC_UPDATE));
+    assert_eq!(ask(&mut t, "\x1b[?2026$p"), "\x1b[?2026;1$y");
+    let deadline = t.sync_deadline().unwrap();
+    assert!(t.sync_pending(deadline - Duration::from_millis(1)));
+    feed(&mut t, "text\x1b[?2026l");
+    assert_eq!(events(&mut t), vec![Event::SyncEnded]);
+    assert!(!t.sync_pending(deadline - Duration::from_millis(1)));
+    assert_eq!(t.sync_deadline(), None);
+    assert!(!t.mode().contains(TermMode::SYNC_UPDATE));
+    assert_eq!(ask(&mut t, "\x1b[?2026$p"), "\x1b[?2026;2$y");
+    // Ending again does nothing.
+    feed(&mut t, "\x1b[?2026l");
+    assert!(events(&mut t).is_empty());
+
+    // Timing out.
+    feed(&mut t, "\x1b[?2026h");
+    let deadline = t.sync_deadline().unwrap();
+    let start = deadline - Duration::from_millis(500);
+    assert!(t.sync_pending(start));
+    assert!(events(&mut t).is_empty());
+    assert!(!t.sync_pending(deadline));
+    assert_eq!(events(&mut t), vec![Event::SyncEnded]);
+    assert!(!t.mode().contains(TermMode::SYNC_UPDATE));
+    assert!(!t.sync_pending(deadline + Duration::from_secs(1)));
+    assert!(events(&mut t).is_empty());
+    // RIS ends it too.
+    feed(&mut t, "\x1b[?2026h\x1bc");
+    assert_eq!(t.sync_deadline(), None);
+}
+
+// ----- reflow ---------------------------------------------------------------
+
+#[test]
+fn reflow_round_trip() {
+    let mut t = term(10, 4);
+    feed(&mut t, "abcdefghijklmno\r\nxyz\x1b[2;3H");
+    assert_eq!(text(&t, 1), "klmno");
+    assert_eq!(cell(&t, 1, 2).ch, 'm');
+    t.resize(5, 4);
+    assert_eq!(screen(&t), ["abcde", "fghij", "klmno", "xyz"]);
+    assert_eq!(cursor(&t), (2, 2), "cursor stays on 'm'");
+    t.resize(4, 4);
+    assert_eq!(t.history_len(), 1);
+    assert_eq!(text(&t, -1), "abcd");
+    assert_eq!(cell(&t, t.cursor().line as i32, t.cursor().col).ch, 'm');
+    t.resize(10, 4);
+    assert_eq!(screen(&t), ["abcdefghij", "klmno", "xyz", ""]);
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(cursor(&t), (2, 1));
+    t.resize(30, 4);
+    assert_eq!(screen(&t), ["abcdefghijklmno", "xyz", "", ""]);
+    assert_eq!(cursor(&t), (12, 0));
+}
+
+/// A width change keeps the cursor on its screen line: after a clear, with
+/// the prompt at the top, scrollback stays in scrollback.
+#[test]
+fn reflow_keeps_the_cursor_line() {
+    let mut t = term(80, 6);
+    feed(&mut t, "old 1\r\nold 2\r\nold 3\r\n\x1b[H\x1b[2J$ ");
+    let history = t.history_len();
+    assert!(history >= 3, "{history}");
+    assert_eq!(cursor(&t), (2, 0));
+    t.resize(40, 6);
+    assert_eq!(screen(&t), ["$", "", "", "", "", ""]);
+    assert_eq!(cursor(&t), (2, 0));
+    assert_eq!(t.history_len(), history);
+    t.resize(100, 8);
+    assert_eq!(cursor(&t).1, 2, "two rows came back from scrollback");
+    assert_eq!(text(&t, 2), "$");
+
+    // A line rewrapped right after a clear flows down, not into scrollback.
+    let mut t = term(80, 24);
+    feed(&mut t, "ready\r\n\x1b[H\x1b[2J\x1b[1Ga\x1b[40Gb\x1b[70Gc");
+    let history = t.history_len();
+    t.resize(40, 24);
+    assert_eq!(text(&t, 0), format!("a{}b", " ".repeat(38)));
+    assert_eq!(text(&t, 1), format!("{}c", " ".repeat(29)));
+    assert_eq!(cursor(&t), (30, 1));
+    assert_eq!(t.history_len(), history);
+
+    // With the prompt on the bottom line, widening pulls rewrapped history
+    // back so the prompt stays there.
+    let mut t = term(10, 3);
+    feed(&mut t, "0123456789abcde\r\nl1\r\nl2\r\nl3\r\n$ ");
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(20, 3);
+    assert_eq!(screen(&t), ["l2", "l3", "$"]);
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(5, 3);
+    assert_eq!(screen(&t), ["l2", "l3", "$"]);
+    assert_eq!(cursor(&t), (2, 2));
+
+    // Text moves down as the text above it is rewrapped into more rows,
+    // and back up when it is rejoined.
+    let mut t = term(10, 6);
+    feed(&mut t, "abcdefghij\r\nxy\r\n$ ");
+    assert_eq!(cursor(&t), (2, 2));
+    t.resize(5, 6);
+    assert_eq!(screen(&t), ["abcde", "fghij", "xy", "$", "", ""]);
+    assert_eq!(cursor(&t), (2, 3));
+    t.resize(10, 6);
+    assert_eq!(screen(&t), ["abcdefghij", "xy", "$", "", "", ""]);
+    assert_eq!(cursor(&t), (2, 2));
+
+    // Shrinking the height at the same time: blank rows below go first.
+    let mut t = term(10, 6);
+    feed(&mut t, "l0\r\nl1\r\n$ ");
+    t.resize(5, 4);
+    assert_eq!(cursor(&t), (2, 2));
+    assert_eq!(screen(&t), ["l0", "l1", "$", ""]);
+    t.resize(10, 2);
+    assert_eq!(cursor(&t), (2, 1));
+    assert_eq!(screen(&t), ["l1", "$"]);
+}
+
+#[test]
+fn reflow_wide_char_at_edge() {
+    let mut t = term(7, 3);
+    feed(&mut t, "abc\u{4e2d}de\r\n");
+    t.resize(4, 3);
+    assert_eq!(screen(&t), ["abc", "\u{4e2d}de", ""]);
+    assert!(cell(&t, 0, 3).flags.contains(Flags::LEADING_SPACER));
+    assert!(t.row(0).unwrap().is_wrapped());
+    assert_wide_consistent(&t);
+    assert_eq!(
+        select(
+            &mut t,
+            SelectionKind::Lines,
+            (0, 0, Side::Left),
+            (0, 0, Side::Left)
+        )
+        .as_deref(),
+        Some("abc\u{4e2d}de")
+    );
+    t.resize(7, 3);
+    assert_eq!(screen(&t), ["abc\u{4e2d}de", "", ""]);
+    assert!(!cell(&t, 0, 3).flags.contains(Flags::LEADING_SPACER));
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn reflow_pending_wrap_cursor() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcde");
+    assert!(t.cursor().pending_wrap);
+    t.resize(10, 3);
+    assert_eq!(cursor(&t), (5, 0));
+    assert!(!t.cursor().pending_wrap);
+    feed(&mut t, "f");
+    assert_eq!(text(&t, 0), "abcdef");
+}
+
+#[test]
+fn resize_to_one_cell_and_back() {
+    let mut t = term(10, 4);
+    feed(&mut t, "hello\r\n\u{4e2d}\u{6587}\r\nend");
+    t.resize(1, 1);
+    assert_eq!((t.cols(), t.lines()), (1, 1));
+    assert_eq!(cursor(&t).1, 0);
+    feed(&mut t, "x\u{4e2d}y\x1b[5;5H\x1b[2J");
+    t.resize(0, 0);
+    assert_eq!((t.cols(), t.lines()), (1, 1));
+    t.resize(10, 4);
+    assert_eq!((t.cols(), t.lines()), (10, 4));
+    assert_wide_consistent(&t);
+    let all: Vec<String> = (-(t.history_len() as i32)..4)
+        .map(|l| text(&t, l))
+        .collect();
+    assert!(all.iter().any(|l| l == "hello"), "{all:?}");
+
+    let mut t = term(10, 4);
+    feed(&mut t, "hello world\r\nagain");
+    for (c, l) in [(1, 10), (10, 1), (1, 1), (3, 2), (10, 4)] {
+        t.resize(c, l);
+        let cur = t.cursor();
+        assert!(cur.col < c && cur.line < l);
+    }
+    let all: Vec<String> = (-(t.history_len() as i32)..4)
+        .map(|l| text(&t, l))
+        .collect();
+    assert!(all.contains(&"hello worl".to_string()), "{all:?}");
+    assert!(all.contains(&"again".to_string()), "{all:?}");
+}
+
+#[test]
+fn resize_alt_screen_does_not_reflow() {
+    let mut t = term(6, 2);
+    feed(&mut t, "\x1b[?1049habcdefgh");
+    t.resize(3, 2);
+    assert_eq!(screen(&t), ["abc", "gh"]);
+    t.resize(6, 2);
+    assert_eq!(screen(&t), ["abc", "gh"]);
+}
+
+// ----- scrollback -----------------------------------------------------------
+
+#[test]
+fn scrollback_limit_and_viewport() {
+    let mut t = term_with(10, 3, |c| c.scrollback = 5);
+    for i in 0..20 {
+        feed(&mut t, &format!("line{i}\r\n"));
+    }
+    assert_eq!(t.history_len(), 5);
+    assert_eq!(text(&t, -5), "line13");
+    assert_eq!(screen(&t), ["line18", "line19", ""]);
+    assert!(t.row(-6).is_none());
+
+    t.scroll_display(Scroll::Delta(2));
+    assert_eq!(t.display_offset(), 2);
+    assert_eq!(
+        t.viewport_row(0).cells()[..6]
+            .iter()
+            .map(|c| c.ch)
+            .collect::<String>(),
+        "line16"
+    );
+    t.scroll_display(Scroll::Delta(100));
+    assert_eq!(t.display_offset(), 5);
+    t.scroll_display(Scroll::PageDown);
+    assert_eq!(t.display_offset(), 2);
+    t.scroll_display(Scroll::Delta(-100));
+    assert_eq!(t.display_offset(), 0);
+    t.scroll_display(Scroll::PageUp);
+    assert_eq!(t.display_offset(), 3);
+    t.scroll_display(Scroll::Top);
+    assert_eq!(t.display_offset(), 5);
+    t.scroll_display(Scroll::Bottom);
+    assert_eq!(t.display_offset(), 0);
+
+    t.set_scrollback(2);
+    assert_eq!(t.history_len(), 2);
+    assert_eq!(text(&t, -2), "line16");
+    for i in 0..5 {
+        feed(&mut t, &format!("more{i}\r\n"));
+    }
+    assert_eq!(t.history_len(), 2);
+    t.set_scrollback(100);
+    feed(&mut t, "a\r\nb\r\nc\r\n");
+    assert_eq!(t.history_len(), 5);
+
+    t.scroll_display(Scroll::Delta(3));
+    t.clear_history();
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(t.display_offset(), 0);
+}
+
+#[test]
+fn scrollback_disabled_and_ed3() {
+    let mut t = term_with(10, 2, |c| c.scrollback = 0);
+    feed(&mut t, "a\r\nb\r\nc\r\n");
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(screen(&t), ["c", ""]);
+
+    let mut t = term(10, 2);
+    feed(&mut t, "a\r\nb\r\nc\r\nd");
+    assert_eq!(t.history_len(), 2);
+    t.scroll_display(Scroll::Top);
+    feed(&mut t, "\x1b[3J");
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(t.display_offset(), 0);
+    assert_eq!(screen(&t), ["c", "d"], "ED 3 leaves the screen alone");
+    // ED 2 on the main screen keeps the cleared text in scrollback.
+    feed(&mut t, "\x1b[2J");
+    assert_eq!(t.history_len(), 2);
+    assert_eq!(text(&t, -2), "c");
+    assert_eq!(screen(&t), ["", ""]);
+    assert_eq!(cursor(&t), (1, 1), "ED does not move the cursor");
+    // ED 2 on a blank screen adds nothing.
+    feed(&mut t, "\x1b[2J");
+    assert_eq!(t.history_len(), 2);
+}
+
+#[test]
+fn rows_and_abs_lines() {
+    let mut t = term(5, 2);
+    feed(&mut t, "a\r\nb\r\nc\r\nd");
+    assert_eq!(t.abs_line(0), 2);
+    assert_eq!(t.line_of_abs(0), -2);
+    assert_eq!(text(&t, t.line_of_abs(0)), "a");
+    assert!(t.row(2).is_none());
+    assert!(t.cell(Point::new(0, 5)).is_none());
+    // viewport_row clamps an out-of-range row to the last one.
+    assert_eq!(t.viewport_row(99).cells()[0].ch, 'd');
+}
+
+#[test]
+fn full_reset() {
+    let mut t = term(10, 3);
+    feed(
+        &mut t,
+        "abc\r\n\r\n\r\n\x1b[?1049h\x1b[4h\x1b]4;1;#000000\x07\x1b[>3u\x1b[1;31m",
+    );
+    events(&mut t);
+    feed(&mut t, "\x1bc");
+    assert!(!t.is_alt_screen());
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(screen(&t), ["", "", ""]);
+    assert_eq!(cursor(&t), (0, 0));
+    assert_eq!(
+        t.mode(),
+        TermMode::SHOW_CURSOR | TermMode::LINE_WRAP | TermMode::ALTERNATE_SCROLL
+    );
+    assert_eq!(t.palette().indexed(1), Rgb::new(0xcd, 0, 0));
+    assert_eq!(t.keyboard_flags(), 0);
+    assert_eq!(ask(&mut t, "\x1bP$qm\x1b\\"), "\x1bP1$r0m\x1b\\");
+}
