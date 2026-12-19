@@ -3465,13 +3465,29 @@ fn char_action(key: &str, mods: ModifiersState) -> Option<Action> {
     palette::shortcut(key, mods.shift_key(), mods.control_key())
 }
 
+/// The window's number (`NSWindow.windowNumber`): what the window server,
+/// and other apps through it, know the window by. Not positive before the
+/// window is first on screen. Call on the main thread.
+fn window_number(window: &Window) -> Option<isize> {
+    use objc2::rc::Retained;
+    use objc2_app_kit::NSView;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return None;
+    };
+    // SAFETY: winit hands out a valid NSView pointer, and we are on the main
+    // thread, as the caller promises.
+    unsafe {
+        let view = Retained::<NSView>::retain(handle.ns_view.as_ptr().cast())?;
+        Some(view.window()?.windowNumber())
+    }
+}
+
 /// Background blur radius of the window, in points. winit only offers on/off
 /// (a fixed radius of 80), so this makes the same private call with our radius.
 fn set_blur_radius(window: &Window, radius: f32) {
-    use objc2::rc::Retained;
-    use objc2_app_kit::NSView;
     use std::ffi::c_void;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -3483,29 +3499,14 @@ fn set_blur_radius(window: &Window, radius: f32) {
         ) -> i32;
     }
 
-    let handle = window.window_handle().map(|h| h.as_raw());
-    let Ok(RawWindowHandle::AppKit(handle)) = handle else {
+    let Some(number) = window_number(window) else {
         window.set_blur(radius > 0.0);
         return;
     };
-    // SAFETY: winit hands out a valid NSView pointer and calls us on the main
-    // thread. The two CGS functions are the ones winit itself declares and
+    // SAFETY: the two CGS functions are the ones winit itself declares and
     // calls for `set_blur`, with the same argument types.
-    let status = unsafe {
-        let Some(view) = Retained::<NSView>::retain(handle.ns_view.as_ptr().cast()) else {
-            window.set_blur(radius > 0.0);
-            return;
-        };
-        let Some(ns_window) = view.window() else {
-            window.set_blur(radius > 0.0);
-            return;
-        };
-        CGSSetWindowBackgroundBlurRadius(
-            CGSMainConnectionID(),
-            ns_window.windowNumber(),
-            radius.round() as i64,
-        )
-    };
+    let status =
+        unsafe { CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), number, radius.round() as i64) };
     if status != 0 {
         window.set_blur(radius > 0.0);
     }
