@@ -559,9 +559,6 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
     let info = st.status;
 
     let mut right = Vec::new();
-    if info.quit {
-        right.push((QUIT_HINT.to_string(), AMBER));
-    }
     if let Some((fill, blur)) = info.glass {
         right.push((format!("fill {:.0}%", fill * 100.0), STATUS));
         right.push((format!("blur {blur:.0}px"), STATUS));
@@ -570,14 +567,24 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         right.push((format!("{}×{}", info.cols, info.lines), STATUS));
     }
     right.push((format!("{:.2} ms", info.frame_ms), MINT));
+    // The quit hint answers the first ⌘Q, so it goes left of the readouts
+    // but before them in line for room: they make way for it (and the left
+    // items for both), and in the narrowest bar it is cut, never dropped.
+    let room = (st.width - 2.0 * edge).max(0.0);
+    let quit = info.quit.then(|| ellipsize(ui, QUIT_HINT, font, size, room));
+    let reserve = quit.as_ref().map_or(0.0, |q| ui.width(q, font, size) + gap);
     let mut rx = st.width - edge + gap;
     for (text, color) in right.into_iter().rev() {
         let w = ui.width(&text, font, size);
-        if rx - gap - w < edge {
+        if rx - gap - w - reserve < edge {
             break;
         }
         rx -= gap + w;
         label(&mut ui.under, rx, cy, text, (font, size, color), None);
+    }
+    if let Some(text) = quit {
+        rx -= reserve;
+        label(&mut ui.under, rx, cy, text, (font, size, AMBER), None);
     }
 
     let mut left: Vec<(String, Rgba)> = Vec::new();
@@ -1286,6 +1293,43 @@ mod tests {
         assert!(!texts.iter().any(|t| t == "עברית" || t == "ctx 51%"), "{texts:?}");
         // Left-to-right segments still get their coloured parts.
         assert!(texts.iter().any(|t| t == "Fable") && texts.iter().any(|t| t == "ctx 5%"), "{texts:?}");
+    }
+
+    /// While it shows, the quit hint keeps its place in a narrow status bar:
+    /// the readouts and the left items make way for it.
+    #[test]
+    fn quit_hint_has_priority_in_a_narrow_bar() {
+        let status = StatusInfo {
+            branch: Some("main".into()),
+            process: Some("zsh".into()),
+            segments: vec!["Fable · ctx 5%".into()],
+            cols: 120,
+            lines: 40,
+            glass: Some((0.8, 24.0)),
+            quit: true,
+            frame_ms: 1.25,
+            ..StatusInfo::default()
+        };
+        for w in [3000.0, 1200.0, 800.0, 560.0] {
+            let l = build(&state(w, 1000.0, &[], &status), &mut Fake);
+            let items = status_labels(&l, 1000.0);
+            assert!(items.iter().any(|i| i.2 == QUIT_HINT), "{w}: {items:?}");
+            for pair in items.windows(2) {
+                assert!(pair[0].1 <= pair[1].0 + 0.5, "{w}: {pair:?}");
+            }
+            assert!(items.iter().all(|i| i.0 >= 0.0 && i.1 <= w + 0.5), "{w}: {items:?}");
+        }
+        // Too narrow for all of it: cut, still there.
+        let l = build(&state(300.0, 1000.0, &[], &status), &mut Fake);
+        let items = status_labels(&l, 1000.0);
+        let hint = items.iter().find(|i| i.2.starts_with("Press") && i.2.ends_with('…'));
+        assert!(hint.is_some_and(|h| h.0 >= 0.0 && h.1 <= 300.0 + 0.5), "{items:?}");
+        // Wide: everything shows, the hint left of the readouts.
+        let l = build(&state(3000.0, 1000.0, &[], &status), &mut Fake);
+        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        let at = |t: &str| texts.iter().position(|x| x == t);
+        assert!(at(QUIT_HINT) < at("fill 80%") && at("1.25 ms").is_some(), "{texts:?}");
+        assert!(at("main").is_some() && at("zsh").is_some(), "{texts:?}");
     }
 
     #[test]
