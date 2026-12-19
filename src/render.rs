@@ -1548,7 +1548,7 @@ impl Surface {
         }
         let (over_quads, over_items) = (self.quads.len(), self.items.len());
         self.add_prims(gpu, scene.over, screen);
-        // Drawn second, but kept apart until now so the other ranges stay contiguous.
+        // Drawn first, but kept apart until now so the other ranges stay contiguous.
         let backdrop_quads = self.quads.len();
         self.quads.extend_from_slice(&self.backdrops);
         let frame = self.frame;
@@ -1649,10 +1649,12 @@ impl Surface {
                 items: &self.image_items,
                 panes: &self.panes,
             };
-            // Chrome, pane backdrops, images under backgrounds, cell
-            // backgrounds, images under text, text, images over text.
-            draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
+            // Pane backdrops, chrome, images under backgrounds, cell
+            // backgrounds, images under text, text, images over text. The
+            // backdrops go first so the dividers and inactive-pane dimming,
+            // which lie inside the pane areas, stay visible over them.
             draw_layer(&mut pass, gpu, quads, l.backdrop_quads..l.quads_end, None, 0..0);
+            draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
             draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowText);
@@ -1746,6 +1748,12 @@ impl Surface {
                     cache.images_removed = removed;
                     cache.textures.retain(|uid, _| pt.images.has_uid(*uid));
                 }
+                // The matches are placed on the rows just copied, and stay
+                // with them while a synchronized update holds them.
+                cache.snap.matches.clear();
+                if let Some(found) = pane.find {
+                    match_rects(&pt.term, found, m, &mut cache.snap.matches);
+                }
             }
         }
         let snap = &cache.snap;
@@ -1761,8 +1769,22 @@ impl Surface {
             push_quad(&mut self.backdrops, &Quad::fill(rect, 0.0, [fill[0], fill[1], fill[2], 1.0]));
         }
 
+        // Cell backgrounds, then search matches, then what is drawn over
+        // both: selection, block cursor, decorations and shapes.
         for row in &snap.rows {
             for r in &row.rects {
+                push_rect(&mut self.quads, r, (ox, oy), clip);
+            }
+        }
+        // A search closed during a synchronized update takes its matches
+        // with it.
+        if pane.find.is_some() {
+            for r in &snap.matches {
+                push_rect(&mut self.quads, r, (ox, oy), clip);
+            }
+        }
+        for row in &snap.rows {
+            for r in &row.fore {
                 push_rect(&mut self.quads, r, (ox, oy), clip);
             }
         }
@@ -1858,6 +1880,22 @@ impl Surface {
     }
 }
 
+/// Backgrounds of the search matches in view, over the cells' own and under
+/// the text: amber, the current match brighter.
+fn match_rects(term: &Terminal, found: &crate::find::Highlights, m: CellMetrics, out: &mut Vec<TermRect>) {
+    const MATCH: Rgb = [0x6B, 0x55, 0x1C];
+    const CURRENT: Rgb = [0xC8, 0x7D, 0x1E];
+    let cols = term.cols();
+    for y in 0..term.lines() {
+        let abs = term.grid().visible_abs(y);
+        let (y0, y1) = (y as f32 * m.cell_h, (y + 1) as f32 * m.cell_h);
+        for (first, last, current) in found.on_line(abs, cols) {
+            let (x0, x1) = (first as f32 * m.cell_w, (last + 1).min(cols) as f32 * m.cell_w);
+            out.push(TermRect::new(x0, y0, x1, y1, if current { CURRENT } else { MATCH }));
+        }
+    }
+}
+
 /// A pane's origin (whole pixels) and the part of the screen it may draw
 /// in; `None` when that is empty.
 fn pane_clip(pane: &PaneView, screen: [f32; 4]) -> Option<((f32, f32), [f32; 4])> {
@@ -1873,15 +1911,16 @@ fn pane_clip(pane: &PaneView, screen: [f32; 4]) -> Option<((f32, f32), [f32; 4])
 }
 
 /// Where each layer of a frame starts in its quad and glyph instances.
-/// Layers are drawn in order: chrome under the panes, pane backdrops and the
+/// Layers are drawn in order: pane backdrops, chrome under the panes and the
 /// panes; IME compositions; chrome over the panes.
 #[derive(Clone, Copy, Debug)]
 struct Layers {
     pane_quads: u32,
     preedit_quads: u32,
     over_quads: u32,
-    /// Pane backdrops come last in the buffer but are drawn right after
-    /// the chrome under the panes.
+    /// Pane backdrops come last in the buffer but are drawn first, under
+    /// the chrome under the panes (whose dividers and dimming lie inside
+    /// the pane areas).
     backdrop_quads: u32,
     quads_end: u32,
     preedit_glyphs: u32,
@@ -2211,8 +2250,11 @@ struct RowSnap {
     /// Cell column of each byte of `text`.
     cols: Vec<u16>,
     spans: Vec<Span>,
-    /// Backgrounds, decorations and box-drawing shapes.
+    /// The cells' own backgrounds: drawn first, under search matches.
     rects: Vec<TermRect>,
+    /// What is drawn over the backgrounds and the search matches: the
+    /// selection, the block cursor, decorations and box-drawing shapes.
+    fore: Vec<TermRect>,
     /// Key of the shaped text in `PaneCache::rows`.
     hash: u64,
     /// Nothing to shape: only spaces.
@@ -2238,6 +2280,8 @@ struct PaneSnap {
     bg: Rgb,
     /// Images in view.
     images: ImageFrame,
+    /// Backgrounds of the search matches on these rows.
+    matches: Vec<TermRect>,
 }
 
 /// Everything about the cursor a row copy needs.
@@ -2320,6 +2364,7 @@ impl RowSnap {
         self.cols.clear();
         self.spans.clear();
         self.rects.clear();
+        self.fore.clear();
         let m = key.metrics;
         let t = line_px(m);
         let baseline = key.baseline;
@@ -2331,6 +2376,7 @@ impl RowSnap {
         let line = y as i32 - term.display_offset() as i32;
         let row: &Row = term.viewport_row(y);
         let mut rects = Rects(std::mem::take(&mut self.rects));
+        let mut fore = Rects(std::mem::take(&mut self.fore));
         let py = y as f32 * m.cell_h;
         // A cursor on the right half of a wide character (CUB after it, or
         // CUP to that column) is drawn on the character's first column.
@@ -2362,13 +2408,19 @@ impl RowSnap {
             if flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
+            if bg != default_bg {
+                rects.push(px, py, px + cw, py + m.cell_h, bg);
+            }
+            // The selection and the block cursor fill the cell over any
+            // search match; the cell's own background stays under it.
+            let mut over = None;
             if selection.is_some_and(|s| s.contains(Point::new(line, x))) {
-                bg = theme.selection;
+                over = Some(theme.selection);
             }
             if cursor_col == Some(x) {
                 *cursor_cell = Some((px, py));
                 match cur.shape {
-                    CursorShape::Block => (fg, bg) = (default_bg, cur.color),
+                    CursorShape::Block => (fg, over) = (default_bg, Some(cur.color)),
                     CursorShape::Beam => cursor.push(px, py, px + t, py + m.cell_h, cur.color),
                     CursorShape::Underline => {
                         cursor.push(px, py + m.cell_h - t, px + cw, py + m.cell_h, cur.color)
@@ -2377,19 +2429,19 @@ impl RowSnap {
                     CursorShape::Hidden => {}
                 }
             }
-            if bg != default_bg {
-                rects.push(px, py, px + cw, py + m.cell_h, bg);
+            if let Some(fill) = over {
+                fore.push(px, py, px + cw, py + m.cell_h, fill);
             }
             let in_link = key
                 .link
                 .is_some_and(|(a, b)| (a..=b).contains(&Point::new(line, x)));
             if flags.underline() != UnderlineStyle::None || in_link {
                 let uy = (baseline + t).min(m.cell_h - t);
-                rects.push(px, py + uy, px + cw, py + uy + t, fg);
+                fore.push(px, py + uy, px + cw, py + uy + t, fg);
             }
             if flags.contains(Flags::STRIKE) {
                 let sy = baseline - m.font_px * 0.3;
-                rects.push(px, py + sy, px + cw, py + sy + t, fg);
+                fore.push(px, py + sy, px + cw, py + sy + t, fg);
             }
 
             let start = self.text.len();
@@ -2397,17 +2449,19 @@ impl RowSnap {
             // A literal tab can be stored in the first cell of a tab stop.
             // Image placeholder cells show a slice of an image (drawn from
             // the pane's image draws), never their private-use glyph or
-            // diacritics.
+            // diacritics. A paragraph separator would start a second line
+            // in the row's one-line buffer.
             if flags.intersects(Flags::HIDDEN | Flags::LEADING_SPACER)
                 || cell.ch.is_control()
+                || breaks_paragraph(cell.ch)
                 || cell.ch == PLACEHOLDER
-                || box_rects(&mut rects, cell.ch, px, py, m, fg)
-                || (marks.is_empty() && media_shape(&mut rects, cell.ch, px, py, m, fg))
+                || box_rects(&mut fore, cell.ch, px, py, m, fg)
+                || (marks.is_empty() && media_shape(&mut fore, cell.ch, px, py, m, fg))
             {
                 self.text.push(' ');
             } else {
                 self.text.push(cell.ch);
-                self.text.extend(marks);
+                self.text.extend(marks.iter().filter(|&&c| !breaks_paragraph(c)));
             }
 
             let end = self.text.len();
@@ -2439,13 +2493,22 @@ impl RowSnap {
             }
         }
         self.rects = rects.0;
-        self.blank = self.text.trim_start_matches(' ').is_empty();
+        self.fore = fore.0;
+        self.blank =self.text.trim_start_matches(' ').is_empty();
         let mut hasher = DefaultHasher::new();
         for s in &self.spans {
             (&self.text[s.start..s.end], s.fg, s.bold, s.italic).hash(&mut hasher);
         }
         self.hash = hasher.finish();
     }
+}
+
+/// Characters of bidi class B (paragraph separators), at which the shaper
+/// ends a line. The VT handles the C0 and C1 ones as controls, so only
+/// U+2029 can be stored in a cell; the rest are listed for completeness.
+/// U+2028 LINE SEPARATOR is whitespace to the shaper and needs nothing.
+fn breaks_paragraph(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{1C}'..='\u{1E}' | '\u{85}' | '\u{2029}')
 }
 
 /// Draws the media control symbols U+23F4..=U+23FA as plain shapes the size of
@@ -2692,7 +2755,7 @@ mod tests {
         Scene {
             clear: [r, g, b, 0.5],
             under: &[],
-            panes: vec![PaneView { id: 1, term, rect, area, focused: true, preedit, link: None }],
+            panes: vec![PaneView { id: 1, term, rect, area, focused: true, preedit, link: None, find: None }],
             over: &[],
             theme,
             font_family: "Menlo",
@@ -2814,6 +2877,130 @@ mod tests {
         }
     }
 
+    /// Chrome under the panes that lies inside a pane (a split divider,
+    /// inactive-pane dimming) stays visible over a backdrop set with OSC 11.
+    #[test]
+    fn pane_chrome_is_drawn_over_the_backdrop() {
+        let mut gpu = headless_gpu();
+        let m = CellMetrics::new(&mut gpu, "Menlo", 14.0, 2.0);
+        let theme = crate::config::Colors::default().theme();
+        let (w, h) = (200, (m.cell_h * 2.0) as u32);
+        let area = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let divider = Rect::new(w as f32 - 2.0, 0.0, 2.0, h as f32);
+        let under = [
+            Prim::Quad(Quad::fill(area, 0.0, [0.0, 0.0, 0.0, 0.5])),
+            Prim::Quad(Quad::fill(divider, 0.0, [1.0, 1.0, 1.0, 1.0])),
+        ];
+        let (_pty, term) = pane_term(10, 2, &theme, "\x1b[?25l\x1b]11;rgb:20/40/c0\x07");
+        let mut surface = Surface::offscreen(&gpu, w, h);
+        let mut sc = scene(&theme, m, &term, (area, area), "");
+        sc.under = &under;
+        let px = surface.pixels(&mut gpu, &sc);
+        // Dimmed blue inside, white on the divider.
+        let p = px.at(w / 2, h - 2);
+        assert!(p[2] > 64 && p[2] < 0xc0 - 32 && p[3] == 255, "not dimmed: {p:?}");
+        assert_eq!(px.at(w - 1, h / 2), [255, 255, 255, 255], "divider hidden");
+    }
+
+    /// A search match fills its cells over their own backgrounds but under
+    /// what is drawn on them: box-drawing lines, underlines, the block
+    /// cursor and the selection all stay visible.
+    #[test]
+    fn search_matches_are_drawn_under_shapes_cursor_and_selection() {
+        let mut gpu = headless_gpu();
+        let m = CellMetrics::new(&mut gpu, "Menlo", 14.0, 2.0);
+        let mut theme = crate::config::Colors::default().theme();
+        theme.bg = [0, 0, 0];
+        // Cells: 0 `─`, 1 `│`, 2 an underlined space, 3 a red space, 5 the
+        // block cursor, 6..8 selected; all of 0..8 in one match. Shapes and
+        // underline in pure green.
+        let text = "\x1b[2 q\x1b[38;2;0;255;0m─│\x1b[4m \x1b[24;48;2;255;0;0m \x1b[0m\r\x1b[5C";
+        let (_pty, term) = pane_term(10, 1, &theme, text);
+        {
+            let mut pt = term.lock();
+            let t = &mut pt.term;
+            t.start_selection(nyx_vt::SelectionKind::Simple, Point::new(0, 6), nyx_vt::Side::Left);
+            t.update_selection(Point::new(0, 7), nyx_vt::Side::Right);
+        }
+        let abs = term.lock().term.abs_line(0);
+        let found = crate::find::Highlights {
+            matches: vec![crate::find::Match { start: (abs, 0), end: (abs, 8) }],
+            current: None,
+        };
+        let (cw, ch) = (m.cell_w, m.cell_h);
+        let (w, h) = ((cw * 10.0) as u32, ch.ceil() as u32);
+        let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let mut surface = Surface::offscreen(&gpu, w, h);
+        let mut sc = scene(&theme, m, &term, (rect, rect), "");
+        sc.panes[0].find = Some(&found);
+        let px = surface.pixels(&mut gpu, &sc);
+        let cell = |x: usize| px.area(x as f32 * cw + 1.0, 0.0, (x + 1) as f32 * cw - 1.0, ch).collect::<Vec<_>>();
+        let green = |p: &[u8; 4]| p[1] > 200 && p[0] < 64;
+        let amber = |p: &[u8; 4]| p[0] == 0x6B && p[1] == 0x55 && p[2] == 0x1C;
+        let near = |p: &[u8; 4], c: Rgb| (0..3).all(|i| p[i].abs_diff(c[i]) <= 2);
+        for x in [0, 1, 2] {
+            let c = cell(x);
+            assert!(c.iter().any(green), "cell {x}: line or underline hidden by the match");
+            assert!(c.iter().any(amber), "cell {x}: no match fill");
+        }
+        // The match covers the cell's own background.
+        assert!(cell(3).iter().all(amber), "cell 3: {:?}", cell(3)[0]);
+        assert!(cell(5).iter().all(|p| near(p, theme.cursor)), "cursor hidden: {:?}", cell(5)[0]);
+        for x in [6, 7] {
+            assert!(cell(x).iter().all(|p| near(p, theme.selection)), "cell {x}: selection holed: {:?}", cell(x)[0]);
+        }
+        assert!(cell(4).iter().all(amber) && !cell(9).iter().any(amber));
+    }
+
+    /// During a synchronized update the rows of the frame before it are
+    /// drawn, and so are that frame's search highlights: matches found in
+    /// the new text would land on rows that still show the old.
+    #[test]
+    fn search_highlights_stay_with_the_rows_during_a_synchronized_update() {
+        let mut gpu = headless_gpu();
+        let m = CellMetrics::new(&mut gpu, "Menlo", 14.0, 2.0);
+        let mut theme = crate::config::Colors::default().theme();
+        theme.bg = [0, 0, 0];
+        let size = nyx_pty::WindowSize::new(10, 3);
+        let pty = nyx_pty::Pty::spawn(&nyx_pty::Command::new("/bin/cat"), size, Default::default()).expect("pty");
+        let config = nyx_vt::Config { sync_timeout: std::time::Duration::from_secs(600), ..Default::default() };
+        let mut pt = PaneTerm::new(10, 3, config, &theme, 1 << 20, Arc::new(|| {}), pty.writer());
+        pt.term.advance(b"\x1b[?25lneedle\r\nb\r\nc");
+        let term = nyx_pty::TermLock::new(pt);
+        let abs = term.lock().term.abs_line(0);
+        let on = |abs: u64, last: usize| crate::find::Highlights {
+            matches: vec![crate::find::Match { start: (abs, 0), end: (abs, last) }],
+            current: None,
+        };
+        let (cw, ch) = (m.cell_w, m.cell_h);
+        let (w, h) = ((cw * 10.0) as u32, (ch * 3.0).ceil() as u32);
+        let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let mut surface = Surface::offscreen(&gpu, w, h);
+        let amber = |p: [u8; 4]| p[0] == 0x6B && p[1] == 0x55 && p[2] == 0x1C;
+        let lit = |px: &Pixels, row: usize| px.area(0.0, row as f32 * ch + 1.0, w as f32, (row + 1) as f32 * ch - 1.0).any(amber);
+        let found = on(abs, 5);
+        let mut sc = scene(&theme, m, &term, (rect, rect), "");
+        sc.panes[0].find = Some(&found);
+        let px = surface.pixels(&mut gpu, &sc);
+        assert!(lit(&px, 0) && !lit(&px, 1) && !lit(&px, 2));
+        // The update scrolls `needle` off the screen and prints `d` on the
+        // bottom row; a search of the new text finds `d`.
+        term.lock().term.advance(b"\x1b[?2026h\r\nd");
+        let found = on(abs + 3, 0);
+        let mut sc = scene(&theme, m, &term, (rect, rect), "");
+        sc.panes[0].find = Some(&found);
+        let px = surface.pixels(&mut gpu, &sc);
+        assert!(lit(&px, 0) && !lit(&px, 2), "highlights moved ahead of the rows");
+        // Once it ends, the new rows and their highlights.
+        term.lock().term.advance(b"\x1b[?2026l");
+        let px = surface.pixels(&mut gpu, &sc);
+        assert!(!lit(&px, 0) && lit(&px, 2));
+        // Closing the search takes the highlights away, even mid-update.
+        term.lock().term.advance(b"\x1b[?2026h\r\n");
+        let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, (rect, rect), ""));
+        assert!((0..3).all(|row| !lit(&px, row)));
+    }
+
     /// The block cursor's text takes the terminal's default background,
     /// as set with OSC 11.
     #[test]
@@ -2829,6 +3016,30 @@ mod tests {
         let mut row = RowSnap::default();
         row.copy(&term, 0, &theme, key, &cur, &mut Rects::default(), &mut None);
         assert_eq!(row.spans[0].fg, [0x20, 0x40, 0xc0]);
+    }
+
+    /// A paragraph separator in a cell is drawn as a space: the row shapes
+    /// as one line and the text after it stays on its cells.
+    #[test]
+    fn paragraph_separator_keeps_the_row_on_one_line() {
+        let m = CellMetrics { font_px: 28.0, cell_w: 17.0, cell_h: 34.0 };
+        let mut term = Terminal::new(20, 2, nyx_vt::Config::default());
+        let theme = crate::config::Colors::default().theme();
+        term.advance("hello\u{2029}world".as_bytes());
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let cur = CursorDraw { at: None, shape: CursorShape::Hidden, color: theme.cursor };
+        let mut row = RowSnap::default();
+        row.copy(&term, 0, &theme, key, &cur, &mut Rects::default(), &mut None);
+        assert!(!row.text.chars().any(breaks_paragraph), "{:?}", row.text);
+        assert_eq!(row.text.len(), row.cols.len());
+        let w = row.text.find('w').expect("world");
+        assert_eq!(row.cols[w], 6);
+
+        let mut fs = FontSystem::new();
+        let buf = shape_row(&mut fs, &row, m, &Attrs::new());
+        assert_eq!(buf.layout_runs().count(), 1);
+        let run = buf.layout_runs().next().expect("run");
+        assert!(run.glyphs.iter().any(|g| g.start == w), "no glyph for 'world'");
     }
 
     /// The pane's own text right of the cursor stays under the IME
@@ -3182,7 +3393,7 @@ mod tests {
         let mut rects = Rects(Vec::new());
         row.copy(&term, 0, &theme, key, &cur, &mut rects, &mut None);
         assert!(!row.text.chars().any(private_use), "{:?}", row.text);
-        let shapes: Vec<_> = row.rects.iter().filter(|r| r.shape != Shape::Rect).collect();
+        let shapes: Vec<_> = row.fore.iter().filter(|r| r.shape != Shape::Rect).collect();
         assert_eq!(shapes.len(), 8);
         for (r, col) in shapes.iter().zip([3, 5, 6, 7, 8, 9, 10, 11]) {
             let x = col as f32 * m.cell_w;

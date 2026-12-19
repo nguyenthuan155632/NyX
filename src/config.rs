@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 pub type Rgb = [u8; 3];
 
+/// Allowed font size, in points; the same bounds as zooming with Cmd+/-.
+pub const FONT_SIZE_RANGE: RangeInclusive<f32> = 6.0..=72.0;
 /// Allowed glass fill (opacity of the window background).
 pub const FILL_RANGE: RangeInclusive<f32> = 0.20..=1.0;
 /// Allowed background blur radius, in points.
@@ -174,9 +176,12 @@ pub struct Theme {
     pub table: [Rgb; 256],
 }
 
+/// `"#RRGGBB"` (the `#` is optional) as RGB.
 fn hex(s: &str) -> Option<Rgb> {
-    let s = s.trim().trim_start_matches('#');
-    if s.len() != 6 {
+    let s = s.trim();
+    let s = s.strip_prefix('#').unwrap_or(s);
+    // `from_str_radix` alone would also take a sign (`"+12345"`).
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let n = u32::from_str_radix(s, 16).ok()?;
@@ -236,9 +241,10 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             let err: toml::de::Error = err;
             let line = err
                 .span()
-                .map(|span| text[..span.start.min(text.len())].lines().count().max(1));
+                .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
             let at = line.map(|l| format!(" (line {l})")).unwrap_or_default();
-            warnings.push(format!("not valid TOML{at}: {}; using the default settings", err.message().trim()));
+            let message = printable(err.message().trim());
+            warnings.push(format!("not valid TOML{at}: {message}; using the default settings"));
             return (Config::default(), warnings);
         }
     };
@@ -248,16 +254,27 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             ("env", toml::Value::Table(vars)) => {
                 let mut env = toml::Table::new();
                 for (name, value) in vars {
+                    // A NUL cannot be passed to a program, and `=` ends a
+                    // variable's name.
+                    if name.is_empty() || name.contains(['=', '\0']) {
+                        warnings.push(format!("env.{name:?}: not a valid variable name; skipped"));
+                        continue;
+                    }
                     let text = match value {
                         toml::Value::String(s) => s,
                         toml::Value::Integer(i) => i.to_string(),
                         toml::Value::Float(f) => f.to_string(),
                         toml::Value::Boolean(b) => b.to_string(),
                         other => {
+                            let name = printable(&name);
                             warnings.push(format!("env.{name}: expected a string, found {}; skipped", other.type_str()));
                             continue;
                         }
                     };
+                    if text.contains('\0') {
+                        warnings.push(format!("env.{}: contains a NUL character; skipped", printable(&name)));
+                        continue;
+                    }
                     env.insert(name, toml::Value::String(text));
                 }
                 good.insert(key, toml::Value::Table(env));
@@ -294,11 +311,25 @@ fn parse(text: &str) -> (Config, Vec<String>) {
         Ok(cfg) => cfg,
         Err(err) => {
             // Each key passed on its own; this is not expected.
-            warnings.push(format!("{}; using the default settings", err.message().trim()));
+            warnings.push(format!("{}; using the default settings", printable(err.message().trim())));
             Config::default()
         }
     };
     cfg.glass = cfg.glass.clamped();
+    let size = cfg.font_size;
+    if !size.is_finite() {
+        cfg.font_size = Config::default().font_size;
+        warnings.push(format!("font_size {size} ignored: not a number; using {}", cfg.font_size));
+    } else if !FONT_SIZE_RANGE.contains(&size) {
+        cfg.font_size = size.clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
+        warnings.push(format!(
+            "font_size {size} is outside {} to {}; using {}",
+            FONT_SIZE_RANGE.start(),
+            FONT_SIZE_RANGE.end(),
+            cfg.font_size
+        ));
+    }
+    check_colors(&mut cfg.colors, &mut warnings);
     cfg.padding = if cfg.padding.is_finite() { cfg.padding.clamp(0.0, 64.0) } else { 14.0 };
     if let Some(name) = cfg.terminal_name.take_if(|name| !valid_terminal_name(name)) {
         warnings.push(format!(
@@ -308,9 +339,46 @@ fn parse(text: &str) -> (Config, Vec<String>) {
     (cfg, warnings)
 }
 
+/// Puts the default back for each colour that is not `#RRGGBB`, and drops
+/// palette entries past the 16th, with a warning for each.
+fn check_colors(colors: &mut Colors, warnings: &mut Vec<String>) {
+    let def = Colors::default();
+    let extra = colors.palette.len().saturating_sub(def.palette.len());
+    if extra > 0 {
+        colors.palette.truncate(def.palette.len());
+        warnings.push(format!(
+            "colors.palette: {extra} entries past the {} ANSI colours ignored",
+            def.palette.len()
+        ));
+    }
+    let mut check = |key: String, color: &mut String, default: &str| {
+        if hex(color).is_none() {
+            warnings.push(format!("colors.{key}: {color:?} is not a colour like \"#1A2B3C\"; skipped"));
+            *color = default.to_string();
+        }
+    };
+    check("foreground".into(), &mut colors.foreground, &def.foreground);
+    check("background".into(), &mut colors.background, &def.background);
+    check("cursor".into(), &mut colors.cursor, &def.cursor);
+    check("selection".into(), &mut colors.selection, &def.selection);
+    for (i, color) in colors.palette.iter_mut().enumerate() {
+        check(format!("palette[{i}]"), color, &def.palette[i]);
+    }
+}
+
+/// `text` with its control characters written as escapes (`\u{1b}`, `\n`):
+/// warnings are shown in a terminal, where a key holding an escape
+/// sequence would otherwise act on it.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { c.escape_debug().to_string() } else { c.to_string() })
+        .collect()
+}
+
 /// A warning for setting `key`, rejected with `err`.
 fn problem(key: &str, err: &toml::de::Error) -> String {
-    let message = err.message().trim();
+    let (key, message) = (printable(key), printable(err.message().trim()));
+    let (key, message) = (key.as_str(), message.as_str());
     if message.starts_with("unknown field") {
         let hint = key.replace('-', "_");
         let known = message.contains(&format!("`{}`", hint.rsplit('.').next().unwrap_or(&hint)));
@@ -356,9 +424,21 @@ pub fn load() -> Config {
 /// as they are. Refuses (with a reason) when the file is not plain enough to
 /// edit that way.
 pub fn save_glass(glass: Glass) -> Result<(), String> {
-    let path = path().ok_or("no home directory")?;
-    // Edit the file a symlink points to, not the link.
-    let path = path.canonicalize().unwrap_or(path);
+    save_glass_to(path().ok_or("no home directory")?, glass)
+}
+
+/// `save_glass`, for the config file at `path`.
+fn save_glass_to(path: PathBuf, glass: Glass) -> Result<(), String> {
+    // Edit the file a symlink points to, not the link. A link to nothing is
+    // left alone rather than replaced by a file.
+    let path = match path.canonicalize() {
+        Ok(real) => real,
+        Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink()) => {
+            let to = std::fs::read_link(&path).map_or_else(|_| "?".into(), |t| t.display().to_string());
+            return Err(format!("{} is a symlink to {to}, which does not exist", path.display()));
+        }
+        Err(_) => path,
+    };
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -602,6 +682,109 @@ mod tests {
         assert_eq!(cfg.shell, Some(Shell::Words(vec!["/opt/homebrew/bin/fish".into(), "-l".into()])));
         assert!(parse("shell = []\n").unwrap().shell.unwrap().command().is_none());
         assert!(parse("shell = 1\n").is_err());
+    }
+
+    #[test]
+    fn font_size_is_kept_in_range() {
+        assert_eq!(parse("font_size = 14.5\n").unwrap().font_size, 14.5);
+        for (text, size) in [("0", 6.0), ("-3", 6.0), ("200", 72.0), ("nan", 13.0), ("inf", 13.0), ("-inf", 13.0)] {
+            let (cfg, warnings) = super::parse(&format!("font_size = {text}\n"));
+            assert_eq!(cfg.font_size, size, "{text}");
+            assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
+            assert!(warnings[0].starts_with("font_size"), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn bad_colors_are_reported() {
+        let cfg = parse("[colors]\nforeground = \"123456\"\nbackground = \" #ABCDEF \"\n").unwrap();
+        assert_eq!(cfg.colors.theme().fg, [0x12, 0x34, 0x56]);
+        assert_eq!(cfg.colors.theme().bg, [0xAB, 0xCD, 0xEF]);
+        let def = Colors::default();
+        let text = "[colors]\nforeground = \"red\"\nbackground = \"#12345\"\ncursor = \"+12345\"\nselection = \"#1234567\"\n\
+                    palette = [\"#000000\", \"-00001\", \"##000000\"]\n";
+        let (cfg, warnings) = super::parse(text);
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+        for key in ["foreground", "background", "cursor", "selection", "palette[1]", "palette[2]"] {
+            assert!(warnings.iter().any(|w| w.starts_with(&format!("colors.{key}:"))), "{key} in {warnings:?}");
+        }
+        assert_eq!(cfg.colors.foreground, def.foreground);
+        assert_eq!(cfg.colors.cursor, def.cursor);
+        assert_eq!(cfg.colors.palette, ["#000000", &def.palette[1], &def.palette[2]]);
+        assert_eq!(hex("+12345"), None);
+        // More than 16 entries: the rest are dropped, with one warning.
+        let palette = vec!["\"#000000\""; 18].join(", ");
+        let (cfg, warnings) = super::parse(&format!("[colors]\npalette = [{palette}]\n"));
+        assert_eq!(cfg.colors.palette.len(), 16);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("colors.palette: 2 entries"), "{warnings:?}");
+    }
+
+    #[test]
+    fn env_names_and_values_are_checked() {
+        // TOML lets a NUL through as an escape.
+        let (cfg, warnings) = super::parse("[env]\nA = \"a\\u0000b\"\nB = \"b\"\n");
+        assert!(!cfg.env.contains_key("A"));
+        assert_eq!(cfg.env["B"], "b");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("env.A:"), "{warnings:?}");
+        let (cfg, warnings) = super::parse("[env]\n\"\" = \"x\"\n\"A=B\" = \"x\"\n\"C\\u0000\" = \"x\"\nD = \"x=y\"\n");
+        assert_eq!(cfg.env.keys().collect::<Vec<_>>(), ["D"]);
+        assert_eq!(cfg.env["D"], "x=y");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+    }
+
+    #[test]
+    fn warnings_hold_no_control_characters() {
+        // Quoted keys may hold any character as an escape; the warnings
+        // are shown in a terminal.
+        let text = concat!(
+            "\"a\\u001b]0;x\\u0007\\nb\" = 1\n",
+            "[glass]\n\"c\\u001b[2J\" = 1\n",
+            "[colors]\n\"d\\r\" = 1\n",
+            "[env]\n\"E\\u001b[31m\" = [1]\n\"F\\u0085\" = \"a\\u0000\"\n\"G\\n\" = \"=\\u0000\"\n",
+        );
+        let (_, warnings) = super::parse(text);
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+        for w in &warnings {
+            assert!(!w.chars().any(char::is_control), "{w:?}");
+        }
+        assert!(warnings.iter().any(|w| w.contains("`a\\u{1b}]0;x\\u{7}\\nb`")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("env.E\\u{1b}[31m: expected a string")), "{warnings:?}");
+        // Ordinary names read as before.
+        let (_, warnings) = super::parse("font-size = 15\n[env]\nX = [1]\n");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w == "unknown setting `font-size` (did you mean `font_size`?); skipped"));
+        assert!(warnings.iter().any(|w| w.starts_with("env.X: expected a string")), "{warnings:?}");
+    }
+
+    #[test]
+    fn toml_error_line_is_where_it_starts() {
+        for (text, line) in [("cols = 90\n= 1\n", 2), ("= 1\n", 1), ("a = 1\n\nb = = 2\n", 3)] {
+            let (_, warnings) = super::parse(text);
+            assert!(warnings[0].starts_with(&format!("not valid TOML (line {line})")), "{text:?}: {warnings:?}");
+        }
+    }
+
+    #[test]
+    fn glass_is_not_saved_over_a_dangling_symlink() {
+        let dir = std::env::temp_dir().join(format!("nyx-config-{}-dangling", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("config.toml");
+        let target = dir.join("dotfiles/nyx.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = save_glass_to(link.clone(), Glass::default()).unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        assert!(!target.exists());
+        // A link to a file that exists edits that file.
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, "cols = 90\n").unwrap();
+        save_glass_to(link.clone(), Glass::default()).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        assert!(std::fs::read_to_string(&target).unwrap().contains("[glass]"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

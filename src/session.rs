@@ -245,8 +245,16 @@ pub fn path() -> Option<PathBuf> {
 pub fn load() -> Option<Session> {
     let text = std::fs::read_to_string(path()?).ok()?;
     let mut session = Session::parse(&text)?;
-    session.forget_missing_dirs(Path::is_dir);
+    session.forget_missing_dirs(|dir| keep_dir(dir, crate::git::is_local, Path::is_dir));
     Some(session)
+}
+
+/// Whether a saved directory is kept at startup. One on a volume that is
+/// not local is kept unchecked: a stat there can block for long when the
+/// server is gone, before any window shows. A pane that cannot enter it
+/// starts in the home directory.
+fn keep_dir(dir: &Path, is_local: impl Fn(&Path) -> bool, is_dir: impl Fn(&Path) -> bool) -> bool {
+    !is_local(dir) || is_dir(dir)
 }
 
 /// Write `text` as the saved session, or remove the file when `None`. The
@@ -427,5 +435,19 @@ mod tests {
         // No screen information: size kept, position left to the system.
         let placed = place(frame(10.0, 10.0, 800.0, 600.0), &[]);
         assert_eq!((placed.position, placed.size), (None, (800.0, 600.0)));
+    }
+
+    /// Directories on volumes that are not local are kept without a stat;
+    /// local ones are kept only if they exist.
+    #[test]
+    fn startup_checks_only_local_directories() {
+        let local = |d: &Path| !d.starts_with("/Volumes/share");
+        let stat = |d: &Path| {
+            assert!(local(d), "stat on a network volume: {d:?}");
+            d == Path::new("/work/here")
+        };
+        assert!(keep_dir(Path::new("/work/here"), local, stat));
+        assert!(!keep_dir(Path::new("/work/gone"), local, stat));
+        assert!(keep_dir(Path::new("/Volumes/share/project"), local, stat));
     }
 }

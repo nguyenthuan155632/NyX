@@ -625,6 +625,10 @@ impl Grid {
             self.lines -= into_history;
             self.scrolled += into_history as u64;
             shift = -(into_history as isize);
+            if self.display_offset > 0 {
+                // A view scrolled back stays on its text.
+                self.display_offset += into_history;
+            }
             if self.history > self.max_history {
                 let extra = self.history - self.max_history;
                 self.rows.drain(..extra);
@@ -636,6 +640,9 @@ impl Grid {
             self.history -= pull;
             self.lines += pull;
             self.scrolled -= pull as u64;
+            // A view scrolled back stays on its text, as far as the
+            // shorter history allows.
+            self.display_offset = self.display_offset.saturating_sub(pull);
             shift = pull as isize;
             self.normalize();
             for _ in 0..delta - pull {
@@ -654,17 +661,22 @@ impl Grid {
     ///
     /// Blank rows below the cursor are dropped unless `compat` is set
     /// (`Quirks::resize_lines_first`), which also keeps a dangling soft wrap
-    /// on a full last row.
+    /// on a full last row. The third value places those dropped rows: the
+    /// old absolute line of the first one and the new absolute line it
+    /// stands for, right below the kept rows and the cursor; the rows after
+    /// it keep their distance from it.
     pub(crate) fn resize_reflow(
         &mut self,
         cols: usize,
         lines: usize,
         cursor: (usize, usize),
         compat: bool,
-    ) -> ((usize, usize, bool), Vec<(u64, u64)>) {
+    ) -> Reflowed {
         let cols = cols.max(1);
         let lines = lines.max(1);
         self.normalize();
+        // The absolute line at the top of a view scrolled back into history.
+        let view_top = (self.display_offset > 0).then(|| self.scrolled - self.display_offset as u64);
         let cy = cursor.1.min(self.lines - 1);
         // The screen line the cursor should end up on if the text above it
         // kept its height: where it is now, moved as a height change alone
@@ -707,6 +719,8 @@ impl Grid {
         let mut map = Vec::new();
         let mut new_cursor = (0usize, 0usize);
         let mut pending = false;
+        // The row (relative to `out`) that holds the start of `view_top`.
+        let mut view_top_new: Option<u64> = None;
         let mut i = 0;
         while i < end {
             // One logical line: rows i..=j.
@@ -714,9 +728,17 @@ impl Grid {
             while j + 1 < end && old_rows[j].wrapped {
                 j += 1;
             }
+            let line_start = out.len();
+            // Marks of the line's later rows, with the output row (relative
+            // to `out`) that holds the first cell of their row. A mark does
+            // not record its column, so that row is the closest known place.
+            let mut later_marks: Vec<(usize, SemanticMark)> = Vec::new();
             let mut w = Rewrapper::new(cols, &mut out, &mut spare);
             w.mark = old_rows[i].mark;
             let mut full_before_last = false;
+            // Set when the cursor needs a blank row of its own after the
+            // line's text.
+            let mut cursor_row = false;
             for (k, row) in old_rows[i..=j].iter().enumerate() {
                 let logical = i + k;
                 if logical == j {
@@ -726,7 +748,19 @@ impl Grid {
                     new_top = w.position_abs() as usize;
                 }
                 map.push((old_oldest + logical as u64, w.position_abs()));
-                let mut len = if row.wrapped {
+                // Where the row's first cell lands (a wide one that does not
+                // fit at the end of a row goes to the next).
+                let first_at = match row.cells.first() {
+                    Some(cell) => w.next_position(cell).1,
+                    None => w.position_abs() as usize,
+                };
+                if view_top == Some(old_oldest + logical as u64) {
+                    view_top_new = Some(first_at as u64);
+                }
+                if k > 0 && row.mark != SemanticMark::None {
+                    later_marks.push((first_at, row.mark));
+                }
+                let len = if row.wrapped {
                     let mut n = row.cells.len();
                     if n > 0 && row.cells[n - 1].flags.contains(Flags::LEADING_SPACER) {
                         n -= 1;
@@ -762,16 +796,16 @@ impl Grid {
                     row.content_len()
                 };
                 let cursor_here = logical == cursor_logical;
-                if cursor_here
-                    && cursor.0 < len
-                    && row.cells[cursor.0].flags.contains(Flags::WIDE_SPACER)
-                {
-                    // Keep the cursor on the character, not its spacer.
-                    len = len.max(cursor.0 + 1);
-                }
                 for x in 0..len {
                     if cursor_here && x == cursor.0 {
-                        new_cursor = w.next_position(&row.cells[x]);
+                        new_cursor = if row.cells[x].flags.contains(Flags::WIDE_SPACER) && w.x > 0 {
+                            // The spacer is re-created right after its wide
+                            // character, which was just pushed: the cursor
+                            // stays on that right half.
+                            (w.x - 1, w.out.len())
+                        } else {
+                            w.next_position(&row.cells[x])
+                        };
                     }
                     w.push(row, &row.cells[x]);
                 }
@@ -779,16 +813,27 @@ impl Grid {
                     // The cursor is past the text: keep its distance from
                     // the end of the text without storing blank cells. Right
                     // after a full row it waits there with a pending wrap.
+                    // Only the last line kept, or a row in the middle of a
+                    // line, has rows of its own after it; at the end of any
+                    // other line the next rows belong to the line after,
+                    // where a pending wrap or a spill would write. There
+                    // the cursor stops at the last column, or, when the
+                    // last row is full and has no blank cell left, the line
+                    // gets one blank row more for the cursor (as a blank
+                    // last row that `blank_tail` keeps).
                     let off = w.x + (cursor.0 - len);
-                    if off == cols {
+                    let last_line = compat || j + 1 >= end;
+                    if (last_line || logical < j) && off == cols {
                         new_cursor = (cols - 1, w.out.len());
                         pending = true;
-                    } else {
+                    } else if last_line || logical < j || off < cols {
                         new_cursor = (off % cols, w.out.len() + off / cols);
+                    } else if w.x >= cols {
+                        cursor_row = true;
+                        new_cursor = ((off - cols).min(cols - 1), w.out.len() + 1);
+                    } else {
+                        new_cursor = (cols - 1, w.out.len());
                     }
-                }
-                if row.mark != SemanticMark::None && k > 0 && w.mark == SemanticMark::None {
-                    w.mark = row.mark;
                 }
             }
             // Compatibility: a soft wrap into a row that is gone (dropped
@@ -798,7 +843,8 @@ impl Grid {
             // stays a row of its own when the text before it ends up filling
             // a whole row; otherwise it would silently disappear.
             // (In compatibility mode its cells were pushed already.)
-            let blank_tail = !compat && j > i && full_before_last && old_rows[j].content_len() == 0;
+            let blank_tail = cursor_row
+                || (!compat && j > i && full_before_last && old_rows[j].content_len() == 0);
             w.finish();
             spare.extend(
                 old_rows[i..=j]
@@ -814,8 +860,22 @@ impl Grid {
                 }
                 out.push(fresh_row(&mut spare, cols));
             }
+            // A row that already has a mark (several old rows joined into
+            // one when widening) keeps the first.
+            for (at, mark) in later_marks {
+                let at = at.clamp(line_start, out.len() - 1);
+                if out[at].mark == SemanticMark::None {
+                    out[at].mark = mark;
+                }
+            }
             i = j + 1;
         }
+        // Old row `end` (dropped, if there is one) sits right below
+        // everything kept.
+        let tail = (
+            old_oldest + end as u64,
+            old_oldest + out.len().max(new_cursor.1 + 1) as u64,
+        );
         while out.len() <= new_cursor.1 {
             out.push(fresh_row(&mut spare, cols));
         }
@@ -865,14 +925,30 @@ impl Grid {
         self.lines = lines;
         self.cols = cols;
         self.scrolled = new_oldest + history as u64;
-        self.display_offset = self.display_offset.min(history);
+        // A view scrolled back keeps the same text at its top: the row that
+        // holds the start of the old top row. If that row is gone from
+        // scrollback, the view shows the oldest row left. A view at the
+        // bottom stays there.
+        self.display_offset = match view_top_new {
+            None => 0,
+            Some(rel) => {
+                let new_top = new_oldest + rel.saturating_sub(dropped as u64);
+                (self.scrolled.saturating_sub(new_top) as usize).min(history)
+            }
+        };
         let cy = new_cursor.1.saturating_sub(dropped + history);
         (
             (new_cursor.0.min(cols - 1), cy.min(lines - 1), pending),
             map,
+            tail,
         )
     }
 }
+
+/// What [`Grid::resize_reflow`] returns: the cursor (col, line, pending
+/// wrap), the map from old to new absolute lines, and where the blank rows
+/// it dropped stand (old absolute line of the first one, new absolute line).
+pub(crate) type Reflowed = ((usize, usize, bool), Vec<(u64, u64)>, (u64, u64));
 
 /// A blank row of `cols` cells, reusing a spare row's storage if there is one.
 fn fresh_row(spare: &mut Vec<Row>, cols: usize) -> Row {
@@ -907,8 +983,9 @@ impl<'a> Rewrapper<'a> {
     }
 
     /// Relative logical index (in `out`) of the row the next cell goes to.
+    /// A full row, the line's first one included, sends it to the next row.
     fn position_abs(&self) -> u64 {
-        self.out.len() as u64 + u64::from(self.x >= self.cols && self.started)
+        self.out.len() as u64 + u64::from(self.x >= self.cols)
     }
 
     /// Where `cell` will land if pushed next: (col, logical row).
@@ -1039,11 +1116,11 @@ mod tests {
         put(&mut g, 0, "abcd");
         g.row_mut(0).wrapped = true;
         put(&mut g, 1, "ef");
-        let (cur, _) = g.resize_reflow(6, 3, (2, 1), false);
+        let (cur, _, _) = g.resize_reflow(6, 3, (2, 1), false);
         assert_eq!(text(&g, 0), "abcdef");
         assert!(!g.row(0).is_wrapped());
         assert_eq!(cur, (5, 0, true));
-        let (cur, _) = g.resize_reflow(3, 3, (cur.0, cur.1), false);
+        let (cur, _, _) = g.resize_reflow(3, 3, (cur.0, cur.1), false);
         assert_eq!(text(&g, 0), "abc");
         assert_eq!(text(&g, 1), "def");
         assert!(g.row(0).is_wrapped());
@@ -1106,7 +1183,7 @@ mod tests {
     fn resize_to_one_by_one() {
         let mut g = Grid::new(10, 5, 10);
         put(&mut g, 4, "hello");
-        let (cur, _) = g.resize_reflow(1, 1, (3, 4), false);
+        let (cur, _, _) = g.resize_reflow(1, 1, (3, 4), false);
         assert_eq!(g.cols(), 1);
         assert_eq!(g.lines(), 1);
         assert_eq!((cur.0, cur.1), (0, 0));

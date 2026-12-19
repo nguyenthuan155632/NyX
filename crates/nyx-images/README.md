@@ -214,8 +214,9 @@ freeing images whose last placement was removed by a positional delete,
 moving the cursor to the next line after a full-width image, and keeping a
 reply that waits for a decode in front of the terminal's later replies.
 `Images::advance` splits the input right after every `ESC \` (which ends
-every kitty command) and after every `ESC c` (RIS, which the handler is not
-told about), and after each piece calls `sync`. The parser is resumable at
+every kitty command), after every BEL (which usually ends iTerm2 images) and
+after every `ESC c` (RIS, which the handler is not told about), and after
+each piece calls `sync`. The parser is resumable at
 any byte, so splitting changes nothing else; the tests compare the result of
 every split position with the unsplit input. Each change listed below would
 remove one of these workarounds.
@@ -232,10 +233,11 @@ remove one of these workarounds.
    `GraphicsHandler`; called from `full_reset`, `enter_alt`, `leave_alt` in
    `src/term/control.rs`). Add provided methods `fn reset(&mut self) {}` and
    `fn screen_changed(&mut self, alternate: bool) {}`. Worked around by
-   splitting the input after `ESC c` and comparing `is_alt_screen()` at each
-   sync and payload start; a switch to the alternate screen and back between
-   two syncs goes unnoticed (stale alternate-screen images are then kept
-   until evicted).
+   splitting the input after `ESC c` and comparing `is_alt_screen()` and
+   `alt_screen_clears()` at each sync and payload start. The count of
+   alternate screen clears (modes 1047 and 1049; mode 47 keeps the screen)
+   catches a clear even when the screen in use is the same again by the
+   next sync.
 3. **A place in the reply stream for late replies** (`src/graphics.rs`,
    `GraphicsCommand`; `src/term/mod.rs`, `replies`). For example
    `GraphicsCommand::ReplyLater(token)` that holds the terminal's later

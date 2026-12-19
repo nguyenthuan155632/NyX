@@ -141,6 +141,7 @@ impl Terminal {
             lines: self.lines,
             cell_px: self.cell_px,
             alt_screen: self.active == 1,
+            alt_screen_clears: self.alt_clears,
             dcs_params,
         };
         match self.graphics.as_mut() {
@@ -557,8 +558,17 @@ impl Terminal {
         };
         let y = self.scr().cursor.y;
         let row = self.scr_mut().grid.row_mut(y);
-        // A prompt start is the most useful mark to keep on a row.
-        if row.mark == SemanticMark::None || mark == SemanticMark::PromptStart {
+        // A prompt start is the most useful mark to keep on a row. A command
+        // end replaces an output start: a command without output leaves both
+        // on the row its next prompt is drawn on, and the end says so.
+        let replace = match mark {
+            SemanticMark::PromptStart => true,
+            SemanticMark::CommandEnd(_) => {
+                matches!(row.mark, SemanticMark::None | SemanticMark::OutputStart)
+            }
+            _ => row.mark == SemanticMark::None,
+        };
+        if replace {
             row.mark = mark;
         }
     }

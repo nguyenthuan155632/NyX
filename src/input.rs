@@ -47,12 +47,15 @@ pub fn encode_key(
     let app = mode.contains(TermMode::APP_CURSOR);
     let esc = |s: &str| if alt { format!("\x1b{s}") } else { s.to_string() };
 
+    if let Some(seq) = editing_key(&event.logical_key, mods) {
+        return Some(seq.to_vec());
+    }
+
     let out = match &event.logical_key {
         Key::Named(key) => match key {
-            NamedKey::Enter => esc("\r"),
+            NamedKey::Enter => enter(shift, alt, ctrl).into(),
             NamedKey::Escape => "\x1b".into(),
-            NamedKey::Tab if shift => "\x1b[Z".into(),
-            NamedKey::Tab => "\t".into(),
+            NamedKey::Tab => tab(shift, alt).into(),
             NamedKey::Backspace if ctrl => esc("\x08"),
             NamedKey::Backspace => esc("\x7f"),
             NamedKey::Space if ctrl => esc("\0"),
@@ -84,6 +87,74 @@ pub fn encode_key(
         _ => esc(event.text_with_all_modifiers()?),
     };
     Some(out.into_bytes())
+}
+
+/// What Tab sends: Shift+Tab is back-tab (`ESC [ Z`); with Option as Alt
+/// a plain Tab gets the ESC prefix, like Enter, Backspace and text keys.
+fn tab(shift: bool, alt: bool) -> &'static str {
+    match (shift, alt) {
+        (true, _) => "\x1b[Z",
+        (false, true) => "\x1b\t",
+        (false, false) => "\t",
+    }
+}
+
+/// The line-editing keys of macOS, as Terminal.app, iTerm2 and Ghostty
+/// send them: bytes that readline and zle bind by default.
+///
+/// | Keys | Bytes | Edit |
+/// |---|---|---|
+/// | Option+Left / Right | `ESC b` / `ESC f` | back / forward a word |
+/// | Option+Backspace | `ESC DEL` | delete the word before |
+/// | Option+Delete | `ESC d` | delete the word after |
+/// | Cmd+Left / Right | `^A` / `^E` | start / end of line |
+/// | Cmd+Backspace | `^U` | delete to the start of the line |
+/// | Cmd+Delete | `^K` | delete to the end of the line |
+///
+/// The xterm form of Option+Left (`ESC [ 1 ; 3 D`) is unbound in a default
+/// zsh, which prints its tail (`;3D`) instead. The Option keys hold whatever
+/// `option_as_alt` says, since these keys have no Option character to type.
+/// Only Option alone or Cmd alone counts: with Shift or Ctrl added the key
+/// keeps its usual meaning.
+pub fn editing_key(key: &Key, mods: ModifiersState) -> Option<&'static [u8]> {
+    let Key::Named(key) = key else {
+        return None;
+    };
+    let seq: &'static [u8] = if mods == ModifiersState::ALT {
+        match key {
+            NamedKey::ArrowLeft => b"\x1bb",
+            NamedKey::ArrowRight => b"\x1bf",
+            NamedKey::Backspace => b"\x1b\x7f",
+            NamedKey::Delete => b"\x1bd",
+            _ => return None,
+        }
+    } else if mods == ModifiersState::SUPER {
+        match key {
+            NamedKey::ArrowLeft => b"\x01",
+            NamedKey::ArrowRight => b"\x05",
+            NamedKey::Backspace => b"\x15",
+            NamedKey::Delete => b"\x0b",
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    Some(seq)
+}
+
+/// What Enter sends. Shift+Enter sends LF (what Ctrl+J types): Claude
+/// Code, Codex and similar tell it from Enter and start a new line instead
+/// of submitting, while shells and editors take it as Enter, so a command
+/// typed with Shift still down (after a `"` or `)`) runs as usual. Option
+/// with `option_as_alt` sends `ESC CR`; with Ctrl it stays CR.
+fn enter(shift: bool, alt: bool, ctrl: bool) -> &'static str {
+    if alt {
+        "\x1b\r"
+    } else if shift && !ctrl {
+        "\n"
+    } else {
+        "\r"
+    }
 }
 
 /// What an unmodified keypad key sends in application keypad mode (DECKPAM,
@@ -190,15 +261,24 @@ fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: PhysicalKey)
 }
 
 /// Encode a mouse report. `button` is the xterm button code (0 left, 1 middle,
-/// 2 right, 64/65 wheel, +32 for motion). `col` and `row` are zero-based.
+/// 2 right, 64/65 wheel, +32 for motion). `cell` is the zero-based (column,
+/// row); `pixel` the zero-based pointer position in pixels within the pane's
+/// text area, used by SGR pixel reports (1016).
+///
+/// The encodings, by xterm's precedence when several are set: SGR (1006)
+/// and SGR pixels (1016) `CSI < b ; x ; y M/m`; urxvt (1015) `CSI b ; x ; y
+/// M` with b offset by 32; UTF-8 (1005), the legacy bytes with each
+/// coordinate above 127 written as a UTF-8 code point; else the legacy
+/// `CSI M b x y` bytes.
 pub fn mouse_report(
     button: u8,
     pressed: bool,
-    col: usize,
-    row: usize,
+    cell: (usize, usize),
+    pixel: (usize, usize),
     mods: ModifiersState,
     mode: TermMode,
 ) -> Option<Vec<u8>> {
+    let (col, row) = cell;
     // X10 compatibility mode (9) reports button presses only, without
     // modifiers.
     let x10 = !mode.intersects(TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION);
@@ -209,17 +289,33 @@ pub fn mouse_report(
     let mod_bits =
         4 * mods.shift_key() as u8 + 8 * mods.alt_key() as u8 + 16 * mods.control_key() as u8;
     let code = button + mod_bits;
-    if mode.contains(TermMode::SGR_MOUSE) {
+    if mode.intersects(TermMode::SGR_MOUSE | TermMode::SGR_PIXELS_MOUSE) {
         let end = if pressed { 'M' } else { 'm' };
-        return Some(format!("\x1b[<{code};{};{}{end}", col + 1, row + 1).into_bytes());
+        // Pixel positions are one-based like cells, as xterm sends them.
+        let (x, y) = if mode.contains(TermMode::SGR_PIXELS_MOUSE) { pixel } else { cell };
+        return Some(format!("\x1b[<{code};{};{}{end}", x + 1, y + 1).into_bytes());
+    }
+    // The other encodings have no release button number (3), but keep the
+    // modifier bits, as xterm sends them.
+    let code = if pressed { code } else { 3 + mod_bits };
+    if mode.contains(TermMode::URXVT_MOUSE) {
+        return Some(format!("\x1b[{};{};{}M", 32 + u32::from(code), col + 1, row + 1).into_bytes());
+    }
+    if mode.contains(TermMode::UTF8_MOUSE) {
+        // Each value is 32 + the one-based coordinate; UTF-8 reaches 2047.
+        let mut out = String::from("\x1b[M");
+        for value in [32 + usize::from(code), 33 + col, 33 + row] {
+            if value > 0x7ff {
+                return None;
+            }
+            out.push(char::from_u32(value as u32)?);
+        }
+        return Some(out.into_bytes());
     }
     // Legacy encoding cannot address cells past 223.
     if col >= 223 || row >= 223 {
         return None;
     }
-    // A legacy release has no button number (3), but keeps the modifier
-    // bits, as xterm sends it.
-    let code = if pressed { code } else { 3 + mod_bits };
     Some(vec![0x1b, b'[', b'M', 32 + code, 33 + col as u8, 33 + row as u8])
 }
 
@@ -272,27 +368,63 @@ mod tests {
     }
 
     #[test]
+    fn macos_editing_keys() {
+        let named = Key::Named;
+        let alt = ModifiersState::ALT;
+        let cmd = ModifiersState::SUPER;
+        let key = |k, mods| editing_key(&named(k), mods);
+        assert_eq!(key(NamedKey::ArrowLeft, alt), Some(&b"\x1bb"[..]));
+        assert_eq!(key(NamedKey::ArrowRight, alt), Some(&b"\x1bf"[..]));
+        assert_eq!(key(NamedKey::Backspace, alt), Some(&b"\x1b\x7f"[..]));
+        assert_eq!(key(NamedKey::Delete, alt), Some(&b"\x1bd"[..]));
+        assert_eq!(key(NamedKey::ArrowLeft, cmd), Some(&b"\x01"[..]));
+        assert_eq!(key(NamedKey::ArrowRight, cmd), Some(&b"\x05"[..]));
+        assert_eq!(key(NamedKey::Backspace, cmd), Some(&b"\x15"[..]));
+        assert_eq!(key(NamedKey::Delete, cmd), Some(&b"\x0b"[..]));
+        // Other keys and other modifier sets keep their usual meaning:
+        // Cmd+Option+arrows move focus between panes.
+        assert_eq!(key(NamedKey::ArrowUp, alt), None);
+        assert_eq!(key(NamedKey::ArrowUp, cmd), None);
+        assert_eq!(key(NamedKey::ArrowLeft, ModifiersState::empty()), None);
+        assert_eq!(key(NamedKey::ArrowLeft, alt | ModifiersState::SHIFT), None);
+        assert_eq!(key(NamedKey::ArrowLeft, alt | ModifiersState::CONTROL), None);
+        assert_eq!(key(NamedKey::ArrowLeft, alt | cmd), None);
+        assert_eq!(editing_key(&ch("b"), alt), None);
+    }
+
+    #[test]
+    fn shift_enter_sends_lf() {
+        assert_eq!(enter(false, false, false), "\r");
+        assert_eq!(enter(true, false, false), "\n");
+        // Option+Enter (with `option_as_alt`) is unchanged.
+        assert_eq!(enter(false, true, false), "\x1b\r");
+        assert_eq!(enter(true, true, false), "\x1b\r");
+        assert_eq!(enter(true, false, true), "\r");
+        assert_eq!(enter(false, false, true), "\r");
+    }
+
+    #[test]
     fn x10_mode_reports_presses_only() {
         let x10 = TermMode::MOUSE_X10;
         let shift = ModifiersState::SHIFT;
         assert_eq!(
-            mouse_report(0, true, 2, 3, shift, x10),
+            mouse_report(0, true, (2, 3), (0, 0), shift, x10),
             Some(b"\x1b[M #$".to_vec())
         );
-        assert_eq!(mouse_report(0, false, 2, 3, shift, x10), None);
+        assert_eq!(mouse_report(0, false, (2, 3), (0, 0), shift, x10), None);
         let click = TermMode::MOUSE_REPORT_CLICK;
         assert_eq!(
-            mouse_report(0, true, 2, 3, shift, click),
+            mouse_report(0, true, (2, 3), (0, 0), shift, click),
             Some(b"\x1b[M$#$".to_vec())
         );
         // The release keeps Shift (3 + 4), like xterm.
         assert_eq!(
-            mouse_report(0, false, 2, 3, shift, click),
+            mouse_report(0, false, (2, 3), (0, 0), shift, click),
             Some(b"\x1b[M'#$".to_vec())
         );
         let sgr = click | TermMode::SGR_MOUSE;
         assert_eq!(
-            mouse_report(0, false, 2, 3, ModifiersState::empty(), sgr),
+            mouse_report(0, false, (2, 3), (0, 0), ModifiersState::empty(), sgr),
             Some(b"\x1b[<0;3;4m".to_vec())
         );
     }
@@ -337,9 +469,79 @@ mod tests {
     fn repro_legacy_release_keeps_modifiers() {
         let click = TermMode::MOUSE_REPORT_CLICK;
         assert_eq!(
-            mouse_report(0, false, 2, 3, ModifiersState::CONTROL, click),
+            mouse_report(0, false, (2, 3), (0, 0), ModifiersState::CONTROL, click),
             Some(vec![0x1b, b'[', b'M', 32 + 3 + 16, 33 + 2, 33 + 3])
         );
+    }
+
+    #[test]
+    fn sgr_pixel_reports_pixels() {
+        let none = ModifiersState::empty();
+        let pixels = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_PIXELS_MOUSE;
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (157, 412), none, pixels),
+            Some(b"\x1b[<0;158;413M".to_vec())
+        );
+        assert_eq!(
+            mouse_report(2, false, (2, 3), (0, 0), ModifiersState::SHIFT, pixels),
+            Some(b"\x1b[<6;1;1m".to_vec())
+        );
+        // With 1006 also set, pixels still win.
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (157, 412), none, pixels | TermMode::SGR_MOUSE),
+            Some(b"\x1b[<0;158;413M".to_vec())
+        );
+    }
+
+    #[test]
+    fn urxvt_reports_decimal_with_offset_button() {
+        let none = ModifiersState::empty();
+        let urxvt = TermMode::MOUSE_REPORT_CLICK | TermMode::URXVT_MOUSE;
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (0, 0), none, urxvt),
+            Some(b"\x1b[32;3;4M".to_vec())
+        );
+        // A release is button 3, with the modifier bits.
+        assert_eq!(
+            mouse_report(0, false, (299, 3), (0, 0), ModifiersState::CONTROL, urxvt),
+            Some(b"\x1b[51;300;4M".to_vec())
+        );
+        // SGR wins over urxvt.
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (0, 0), none, urxvt | TermMode::SGR_MOUSE),
+            Some(b"\x1b[<0;3;4M".to_vec())
+        );
+    }
+
+    #[test]
+    fn utf8_reports_encode_large_coordinates() {
+        let none = ModifiersState::empty();
+        let utf8 = TermMode::MOUSE_REPORT_CLICK | TermMode::UTF8_MOUSE;
+        // Small values are the legacy bytes.
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (0, 0), none, utf8),
+            Some(b"\x1b[M #$".to_vec())
+        );
+        // Column 100 is 132, past ASCII: a two-byte code point.
+        let bytes = mouse_report(0, true, (99, 3), (0, 0), none, utf8).unwrap();
+        assert_eq!(bytes, "\x1b[M \u{84}$".as_bytes());
+        assert!(std::str::from_utf8(&bytes).is_ok());
+        // Beyond 2047 there is no encoding.
+        assert_eq!(mouse_report(0, true, (2015, 3), (0, 0), none, utf8), None);
+        assert!(mouse_report(0, true, (2014, 3), (0, 0), none, utf8).is_some());
+        // urxvt wins over UTF-8.
+        assert_eq!(
+            mouse_report(0, true, (2, 3), (0, 0), none, utf8 | TermMode::URXVT_MOUSE),
+            Some(b"\x1b[32;3;4M".to_vec())
+        );
+    }
+
+    #[test]
+    fn option_tab_gets_the_esc_prefix() {
+        assert_eq!(tab(false, false), "\t");
+        assert_eq!(tab(false, true), "\x1b\t");
+        assert_eq!(tab(true, false), "\x1b[Z");
+        assert_eq!(tab(true, true), "\x1b[Z");
     }
 }
 

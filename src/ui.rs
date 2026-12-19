@@ -50,6 +50,16 @@ pub struct PaletteView {
     pub scroll: usize,
 }
 
+/// The search field of a pane (⌘F).
+pub struct FindView {
+    /// Area of the pane searched; the field sits at its top right.
+    pub pane: Rect,
+    /// The query, with any IME composition after it.
+    pub query: String,
+    /// "3/12", "No matches", or empty while nothing is searched for.
+    pub count: String,
+}
+
 pub struct GlassView {
     pub fill: f32,
     pub blur: f32,
@@ -72,6 +82,7 @@ pub struct UiState<'a> {
     pub panes: &'a [PaneChrome],
     pub palette: Option<&'a PaletteView>,
     pub glass: Option<&'a GlassView>,
+    pub find: Option<&'a FindView>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit.
@@ -102,6 +113,8 @@ pub enum Hit {
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
     Glass,
+    /// The search field (swallows the click).
+    Find,
 }
 
 pub struct Layout {
@@ -143,6 +156,8 @@ const ROW_H: f32 = 52.0;
 const PALETTE_W: f32 = 660.0;
 const GLASS_W: f32 = 330.0;
 const GLASS_H: f32 = 196.0;
+const FIND_W: f32 = 320.0;
+const FIND_H: f32 = 38.0;
 const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
@@ -216,6 +231,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let tab_scroll = title_bar(&mut ui, state);
     status_bar(&mut ui, state);
     pane_chrome(&mut ui, state);
+    if let Some(f) = state.find {
+        find_field(&mut ui, f);
+    }
     if let Some(p) = state.palette {
         palette(&mut ui, state, p);
     }
@@ -395,17 +413,37 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
     } else {
         (0, n, start)
     };
+    let active = st.tabs.iter().position(|t| t.active);
+    // A pill is worth more than the arrows: when not even the first pill's
+    // chrome fits between them, the active tab is shown alone, without
+    // arrows, its title as narrow as it has to be.
+    let arrows = overflow && strip + chrome(first) <= limit - (arrow + gap);
+    let (first, end, strip) = if overflow && !arrows {
+        let a = active.unwrap_or(0);
+        (a, a + 1, start)
+    } else {
+        (first, end, strip)
+    };
 
     // An arrow turns mint when the active tab is scrolled away on its side.
-    let active = st.tabs.iter().position(|t| t.active);
-    if overflow {
+    if arrows && start + arrow <= limit {
         let left = Rect::new(start, cy - arrow / 2.0, arrow, arrow);
         let marked = active.is_some_and(|a| a < first);
         tab_arrow(ui, left, "‹", Hit::TabsLeft, first > 0, marked);
     }
+    // Nothing crosses `limit`, also in a window too narrow for one pill at
+    // its smallest: a pill's title shrinks to what is left before it (and
+    // the right arrow), and a pill whose chrome alone does not fit is left
+    // out with the ones after it.
+    let right_arrow = if arrows { arrow + gap } else { 0.0 };
     let mut x = strip;
+    let mut end_shown = first;
     for (i, (tab, &natural)) in st.tabs.iter().zip(&natural).enumerate().take(end).skip(first) {
-        let text_w = natural.min(cap);
+        let text_w = natural.min(cap).min(limit - right_arrow - x - chrome(i));
+        if text_w < 0.0 {
+            break;
+        }
+        end_shown = i + 1;
         let w = chrome(i) + text_w;
         let pill = Rect::new(x, cy - 15.0 * s, w, 30.0 * s);
         let hovered = matches!(ui.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
@@ -440,7 +478,8 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
         ui.hits.push((r, Hit::TabClose(i)));
         x += w + gap;
     }
-    if overflow {
+    let end = end_shown;
+    if arrows && x + arrow <= limit {
         let right = Rect::new(x, cy - arrow / 2.0, arrow, arrow);
         let marked = active.is_some_and(|a| a >= end);
         tab_arrow(ui, right, "›", Hit::TabsRight, end < n, marked);
@@ -776,18 +815,7 @@ fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
     // Search row: magnifier, query with caret, esc chip.
     let cy = panel.y + hair + 29.0 * s;
     let (mx, my) = (panel.x + 18.0 * s, cy - 8.5 * s);
-    framed(
-        &mut ui.over,
-        Rect::new(mx + 1.9 * s, my + 1.9 * s, 12.2 * s, 12.2 * s),
-        6.1 * s,
-        NONE,
-        MUTED,
-        1.5 * s,
-    );
-    for t in [12.4, 13.5, 14.6, 15.4] {
-        let d = Rect::new(mx + (t - 0.8) * s, my + (t - 0.8) * s, 1.6 * s, 1.6 * s);
-        quad(&mut ui.over, d, 0.8 * s, MUTED);
-    }
+    magnifier(&mut ui.over, mx, my, s);
     let esc_size = 11.0 * s;
     let esc_w = ui.width("esc", Font::UiMedium, esc_size) + 16.0 * s;
     let esc = Rect::new(right - esc_w, cy - 10.5 * s, esc_w, 21.0 * s);
@@ -885,6 +913,53 @@ fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
     }
 }
 
+/// The design's 17px magnifier, its top-left corner at (`x`, `y`).
+fn magnifier(out: &mut Vec<Prim>, x: f32, y: f32, s: f32) {
+    framed(out, Rect::new(x + 1.9 * s, y + 1.9 * s, 12.2 * s, 12.2 * s), 6.1 * s, NONE, MUTED, 1.5 * s);
+    for t in [12.4, 13.5, 14.6, 15.4] {
+        let d = Rect::new(x + (t - 0.8) * s, y + (t - 0.8) * s, 1.6 * s, 1.6 * s);
+        quad(out, d, 0.8 * s, MUTED);
+    }
+}
+
+/// Where the search field sits over a pane whose outer rect is `pane`, at
+/// scale `s`.
+pub fn find_field_rect(pane: Rect, s: f32) -> Rect {
+    let w = (FIND_W * s).min(pane.w - 20.0 * s).max(0.0);
+    Rect::new(pane.x + pane.w - 10.0 * s - w, pane.y + 10.0 * s, w, FIND_H * s)
+}
+
+/// The search field at the top right of the searched pane: magnifier, the
+/// query with its caret, and the match count.
+fn find_field(ui: &mut Ui, f: &FindView) {
+    let (s, hair) = (ui.s, ui.hair);
+    let panel = find_field_rect(f.pane, s);
+    framed(&mut ui.over, panel, 10.0 * s, rgb(0x121726, 0.88), white(0.16), hair);
+    ui.hits.push((panel, Hit::Find));
+    let cy = panel.y + panel.h / 2.0;
+    magnifier(&mut ui.over, panel.x + 12.0 * s, cy - 8.5 * s, s);
+    let mut end = panel.x + panel.w - 12.0 * s;
+    if !f.count.is_empty() {
+        let size = 11.5 * s;
+        let cw = ui.width(&f.count, Font::UiMedium, size);
+        let found = f.count.starts_with(|c: char| c.is_ascii_digit());
+        let x = (end - cw).max(panel.x + 38.0 * s);
+        label(&mut ui.over, x, cy, f.count.as_str(), (Font::UiMedium, size, if found { MINT } else { RED }), Some(end - x));
+        end = x - 10.0 * s;
+    }
+    let qx = panel.x + 38.0 * s;
+    let qmax = (end - qx).max(0.0);
+    let qsize = 13.5 * s;
+    let mut caret = qx;
+    if f.query.is_empty() {
+        label(&mut ui.over, qx, cy, "Find in scrollback", (Font::Ui, qsize, MUTED), Some(qmax));
+    } else {
+        caret += ui.width(&f.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
+        label(&mut ui.over, qx, cy, f.query.as_str(), (Font::Ui, qsize, BRIGHT), Some(qmax));
+    }
+    quad(&mut ui.over, Rect::new(caret, cy - 8.0 * s, 1.5 * s, 16.0 * s), 0.0, MINT);
+}
+
 /// Glass popover under the glass button; returns the fill and blur tracks.
 fn glass(ui: &mut Ui, st: &UiState, g: &GlassView) -> (Rect, Rect) {
     let s = ui.s;
@@ -977,6 +1052,7 @@ mod tests {
             panes: &[],
             palette: None,
             glass: None,
+            find: None,
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
@@ -1091,6 +1167,66 @@ mod tests {
         assert_eq!(ellipsize(&mut ui, "abcdef", Font::Ui, 10.0, 1.0), "…");
     }
 
+    /// In narrow windows the tab strip stops before the ⌘K chip: pills,
+    /// arrows and the new-tab button, as drawn and as hit.
+    #[test]
+    fn tab_strip_stays_left_of_the_buttons() {
+        let status = StatusInfo::default();
+        let long = |n: usize| -> Vec<TabInfo> {
+            (0..n)
+                .map(|i| TabInfo { title: format!("~/workspaces/project-{i}/a/long/path · nvim"), active: i == n - 1 })
+                .collect()
+        };
+        for (n, t) in [1, 2, 5].into_iter().flat_map(|n| [(n, tabs(n)), (n, long(n))]) {
+            for w in (100..=800).step_by(10) {
+                for (hover, reveal) in [(Hit::None, true), (Hit::None, false), (Hit::Tab(0), true), (Hit::TabClose(0), false)] {
+                    let mut st = state(w as f32, 800.0, &t, &status);
+                    st.hover = hover;
+                    st.reveal_active = reveal;
+                    let l = build(&st, &mut Fake);
+                    let chip = rect_of(&l, Hit::PaletteButton);
+                    let what = format!("{n} tabs, width {w}, hover {hover:?}, reveal {reveal}");
+                    // The active tab shows whenever its chrome alone fits
+                    // between the strip's start and the gap before the chip
+                    // (scale 2: padding, dot, close button and their gaps).
+                    let active = t.iter().position(|t| t.active).unwrap();
+                    let chrome = (13.0 + 14.0 + 6.0 + 16.0 + 7.0) * 2.0;
+                    let shown = l.hits.iter().any(|(_, h)| *h == Hit::Tab(active));
+                    if TABS_X * 2.0 + chrome <= chip.x - 14.0 * 2.0 {
+                        let pills = l.hits.iter().filter(|(_, h)| matches!(h, Hit::Tab(_))).count();
+                        assert!(shown || (!reveal && pills > 0), "{what}: no active tab, {pills} pills");
+                    }
+                    for (r, h) in &l.hits {
+                        if matches!(
+                            h,
+                            Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsLeft | Hit::TabsRight
+                        ) {
+                            assert!(r.x + r.w <= chip.x, "{what}: {h:?} at {r:?}, chip at {}", chip.x);
+                        }
+                    }
+                    // Everything drawn in the strip, from its start up to the chip.
+                    let strip = TABS_X * 2.0;
+                    for p in &l.under {
+                        let (x, right) = match p {
+                            Prim::Quad(q) => (q.rect.x, q.rect.x + q.rect.w),
+                            Prim::Label(lb) => {
+                                let w = Fake.text_width(&lb.text, lb.font, lb.size);
+                                (lb.x, lb.x + lb.max_width.map_or(w, |m| m.min(w)))
+                            }
+                        };
+                        if x >= strip && x < chip.x {
+                            assert!(right <= chip.x + 0.01, "{what}: drawn to {right}, chip at {}", chip.x);
+                        }
+                    }
+                }
+            }
+        }
+        // A wide window still shows the whole title.
+        let t = tabs(1);
+        let l = build(&state(1600.0, 800.0, &t, &status), &mut Fake);
+        assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
+    }
+
     #[test]
     fn every_tab_is_reachable() {
         let status = StatusInfo::default();
@@ -1168,6 +1304,42 @@ mod tests {
         );
         let panel = rect_of(&l, Hit::Palette);
         assert_eq!(l.hit(panel.x + 4.0, panel.y + 4.0), Hit::Palette);
+    }
+
+    #[test]
+    fn find_field_sits_in_its_pane() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let pane = Rect::new(800.0, 92.0, 800.0, 840.0);
+        let f = FindView { pane, query: "needle".into(), count: "3/12".into() };
+        let mut st = state(1600.0, 1000.0, &t, &status);
+        st.find = Some(&f);
+        let l = build(&st, &mut Fake);
+        let field = rect_of(&l, Hit::Find);
+        assert!(field.x >= pane.x && field.x + field.w <= pane.x + pane.w);
+        assert!(field.y >= pane.y && field.y + field.h <= pane.y + pane.h);
+        let (x, y) = center(field);
+        assert_eq!(l.hit(x, y), Hit::Find);
+        let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
+        assert!(texts.contains(&"needle") && texts.contains(&"3/12"), "{texts:?}");
+        // Empty: a hint, no count. The palette is drawn over it.
+        let empty = FindView { pane, query: String::new(), count: String::new() };
+        let p = PaletteView { query: String::new(), items: items(3), selected: 0, scroll: 0 };
+        st.find = Some(&empty);
+        st.palette = Some(&p);
+        let l = build(&st, &mut Fake);
+        let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
+        assert!(texts.contains(&"Find in scrollback"), "{texts:?}");
+        let field = rect_of(&l, Hit::Find);
+        let panel = rect_of(&l, Hit::Palette);
+        let at = |h: Hit| l.hits.iter().position(|(_, x)| *x == h).unwrap();
+        assert!(at(Hit::Find) < at(Hit::Palette));
+        assert!(field.w > 0.0 && panel.w > 0.0);
+        // A pane too narrow for it does not panic or spill out.
+        let tiny = FindView { pane: Rect::new(0.0, 92.0, 10.0, 40.0), query: "x".repeat(80), count: "No matches".into() };
+        st.find = Some(&tiny);
+        let l = build(&st, &mut Fake);
+        let field = rect_of(&l, Hit::Find);
+        assert!(field.w >= 0.0 && field.x + field.w <= 10.0);
     }
 
     #[test]

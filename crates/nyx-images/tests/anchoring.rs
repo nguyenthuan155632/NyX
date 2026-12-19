@@ -177,3 +177,68 @@ fn erasing_below_the_cursor_keeps_images() {
     t.feed(b"\x1b[1J");
     assert_eq!(t.draws().len(), 1);
 }
+
+#[test]
+fn iterm_image_ended_by_bel_wraps_the_cursor_within_the_same_read() {
+    // 400x40 pixels shrink to the 20 columns of the screen: the image
+    // reaches the right edge and the cursor goes to the next line, then the
+    // CR LF after it moves one line further, however the input is split.
+    let mut seq = osc("inline=1", &png(400, 40, false));
+    let bel = seq.len();
+    seq.extend_from_slice(b"\r\n");
+    let mut whole = T::new(20, 5);
+    whole.feed(&seq);
+    assert_eq!(whole.cursor(), (2, 0));
+    let mut split = T::new(20, 5);
+    split.feed(&seq[..bel]);
+    split.feed(&seq[bel..]);
+    assert_eq!(split.cursor(), (2, 0));
+}
+
+#[test]
+fn full_width_image_wraps_the_cursor_at_the_scroll_region_bottom() {
+    let mut t = T::new(80, 24);
+    // Region on lines 0..=9, cursor on line 8: the five rows of the image
+    // stop at the region's bottom, line 9.
+    t.feed(b"\x1b[1;10r\x1b[9;1H");
+    t.feed(&apc("a=T,f=24,s=1,v=1,c=80,r=5,q=2", &[0; 3]));
+    assert_eq!(t.cursor(), (9, 0));
+    assert!(!t.term.cursor().pending_wrap);
+    // Below the region the screen's bottom limits it.
+    t.feed(b"\x1b[22;1H");
+    t.feed(&apc("a=T,f=24,s=1,v=1,c=80,r=5,q=2", &[0; 3]));
+    assert_eq!(t.cursor(), (23, 0));
+    assert!(!t.term.cursor().pending_wrap);
+}
+
+#[test]
+fn alternate_screen_images_go_only_when_the_screen_is_cleared() {
+    let mut t = T::new(20, 6);
+    // Mode 47 keeps the alternate screen's contents, images included.
+    t.feed(b"\x1b[?47htext");
+    t.feed(&apc("a=T,f=24,s=1,v=1,i=1,q=2,C=1", &[0; 3]));
+    t.feed(b"\x1b[?47l");
+    t.feed(b"\x1b[?47h");
+    assert_eq!(t.text(0), "text");
+    assert_eq!(t.draws().len(), 1);
+    t.feed(b"\x1b_Ga=p,i=1,C=1\x1b\\");
+    assert_eq!(t.replies(), ok(1));
+    t.feed(b"\x1b[?47l");
+    // Mode 1049 clears it on entry, also when leaving and entering again
+    // in one read.
+    t.feed(b"\x1b[?1049h");
+    assert!(t.draws().is_empty());
+    assert_eq!(t.images.image_count(), 0);
+    t.feed(&apc("a=T,f=24,s=1,v=1,i=2,q=2,C=1", &[0; 3]));
+    assert_eq!(t.draws().len(), 1);
+    t.feed(b"\x1b[?1049l\x1b[?1049h");
+    assert!(t.draws().is_empty());
+    assert_eq!(t.images.image_count(), 0);
+    t.feed(b"\x1b_Ga=p,i=2\x1b\\");
+    assert!(t.replies().contains("ENOENT"));
+    // Mode 1047 clears it on leaving.
+    t.feed(b"\x1b[?1049l\x1b[?1047h");
+    t.feed(&apc("a=T,f=24,s=1,v=1,i=3,q=2,C=1", &[0; 3]));
+    t.feed(b"\x1b[?1047l");
+    assert_eq!(t.images.image_count(), 0);
+}

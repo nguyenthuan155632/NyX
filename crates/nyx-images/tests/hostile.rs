@@ -309,7 +309,8 @@ fn giant_declared_sizes_are_refused_without_allocating() {
     t.feed(b"\x1b_Ga=p,i=2,c=4294967295,r=4294967295,X=4294967295,Y=4294967295,C=1\x1b\\");
     let d = t.draws();
     assert_eq!(d.len(), 1);
-    assert_eq!((d[0].dst[2], d[0].dst[3]), (1000.0, 1000.0));
+    // 1000 cells each way, less the offsets (9 and 19 pixels).
+    assert_eq!((d[0].dst[2], d[0].dst[3]), (9991.0 / 10.0, 19981.0 / 20.0));
     assert!(d[0].dst[0] < 1.0 && d[0].dst[1] < 1.0);
     // The cursor stays on the screen after a 1000-row image.
     t.feed(b"\x1b_Ga=p,i=2,r=1000,q=2\x1b\\");

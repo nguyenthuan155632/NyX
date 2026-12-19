@@ -31,6 +31,8 @@ pub struct GraphicsContext {
     /// Cell size in pixels as last given to [`crate::Terminal::resize`].
     pub cell_px: (u16, u16),
     pub alt_screen: bool,
+    /// [`crate::Terminal::alt_screen_clears`] when the payload started.
+    pub alt_screen_clears: u64,
     /// Sixel only: the DCS parameters.
     pub dcs_params: Vec<u16>,
 }

@@ -558,6 +558,35 @@ fn title_stack() {
 }
 
 #[test]
+fn title_stack_is_bounded() {
+    // A pushed title is stored cut to a few KiB, on a character boundary.
+    let mut t = term(80, 24);
+    let long = "\u{e9}".repeat(100_000);
+    feed(
+        &mut t,
+        &format!("\x1b]2;{long}\x07\x1b[22t\x1b]2;x\x07\x1b[23t"),
+    );
+    let popped = t.title().expect("title restored");
+    assert!(popped.len() <= 4096, "{}", popped.len());
+    assert!(!popped.is_empty());
+    assert!(popped.chars().all(|c| c == '\u{e9}'));
+
+    // Only the most recent pushes are kept.
+    let mut t = term(80, 24);
+    for i in 0..20 {
+        feed(&mut t, &format!("\x1b]2;t{i}\x07\x1b[22t"));
+    }
+    events(&mut t);
+    for _ in 0..20 {
+        feed(&mut t, "\x1b[23t");
+    }
+    let popped: Vec<Event> = events(&mut t);
+    assert_eq!(popped.len(), 10);
+    assert_eq!(popped[0], Event::Title("t19".into()));
+    assert_eq!(popped[9], Event::Title("t10".into()));
+}
+
+#[test]
 fn osc7_working_directory() {
     let mut t = term(80, 24);
     feed(
@@ -681,6 +710,58 @@ fn osc133_semantic_marks() {
     // Unknown kinds are ignored.
     feed(&mut t, "\x1b]133;Z\x07");
     assert_eq!(t.semantic_marks().len(), 6);
+}
+
+/// A mark on a later row of a wrapped line survives a reflow: it goes to
+/// the row that now holds the start of the row it was on, or to the line's
+/// first row when that is where the text before it now fits.
+#[test]
+fn osc133_mark_on_a_wrapped_row_survives_reflow() {
+    let mut t = term(4, 3);
+    feed(&mut t, "abcde\x1b]133;B\x07fgh");
+    assert_eq!(t.semantic_marks(), vec![(1, SemanticMark::InputStart)]);
+    t.resize(2, 3);
+    // "abcdefgh" in rows "ab" "cd" "ef" "gh": "efgh" starts on "ef".
+    let marks = t.semantic_marks();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0].1, SemanticMark::InputStart);
+    let row = t.row(marks[0].0).unwrap();
+    assert_eq!(row.cells()[0].ch, 'e');
+
+    let mut t = term(4, 3);
+    feed(&mut t, "abcde\x1b]133;B\x07f");
+    t.resize(8, 3);
+    assert_eq!(t.semantic_marks(), vec![(0, SemanticMark::InputStart)]);
+
+    // A line with marks on both its rows keeps both when they stay apart.
+    let mut t = term(4, 3);
+    feed(&mut t, "\x1b]133;A\x07abcde\x1b]133;B\x07fgh");
+    t.resize(2, 4);
+    let marks = t.semantic_marks();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    assert_eq!(marks[0].1, SemanticMark::PromptStart);
+    assert_eq!(t.row(marks[0].0).unwrap().cells()[0].ch, 'a');
+    assert_eq!(marks[1].1, SemanticMark::InputStart);
+    assert_eq!(t.row(marks[1].0).unwrap().cells()[0].ch, 'e');
+}
+
+/// A command without output leaves its output start and its end on the
+/// same row, where the next prompt goes: the end is what the row keeps.
+#[test]
+fn osc133_command_end_replaces_an_empty_output() {
+    let mut t = term(20, 6);
+    feed(&mut t, "\x1b]133;D;0\x07$ true\r\n\x1b]133;C\x07\x1b]133;D;0\x07$ ");
+    assert_eq!(
+        t.semantic_marks(),
+        vec![(0, SemanticMark::CommandEnd(Some(0))), (1, SemanticMark::CommandEnd(Some(0)))]
+    );
+    // Neither replaces a prompt start, and a second end keeps the first.
+    feed(&mut t, "\r\n\x1b]133;A\x07\x1b]133;D;1\x07\r\n\x1b]133;D;2\x07\x1b]133;D;3\x07");
+    assert_eq!(t.row(2).unwrap().mark(), SemanticMark::PromptStart);
+    assert_eq!(t.row(3).unwrap().mark(), SemanticMark::CommandEnd(Some(2)));
+    // An output start does not replace an end.
+    feed(&mut t, "\x1b]133;C\x07");
+    assert_eq!(t.row(3).unwrap().mark(), SemanticMark::CommandEnd(Some(2)));
 }
 
 #[test]
@@ -2501,6 +2582,302 @@ fn reflow_pending_wrap_cursor() {
     assert!(!t.cursor().pending_wrap);
     feed(&mut t, "f");
     assert_eq!(text(&t, 0), "abcdef");
+}
+
+/// A cursor past the end of its line's text stays on that line when
+/// another line follows it, rather than moving onto the next line's row.
+#[test]
+fn reflow_cursor_past_text_stays_on_its_line() {
+    let mut t = term(80, 6);
+    feed(&mut t, "ab\r\ntext\x1b[A\x1b[71G");
+    assert_eq!(cursor(&t), (70, 0));
+    t.resize(40, 6);
+    assert_eq!(screen(&t), ["ab", "text", "", "", "", ""]);
+    assert_eq!(cursor(&t), (39, 0));
+}
+
+/// A saved cursor on a blank row below the cursor keeps its row.
+#[test]
+fn reflow_keeps_saved_cursor_on_blank_row() {
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b[20;1H\x1b7\x1b[1;1Hhi");
+    t.resize(100, 24);
+    feed(&mut t, "\x1b8");
+    assert_eq!(cursor(&t), (0, 19));
+}
+
+/// A line whose first row exactly fills the new width: the saved cursor on
+/// the old second row follows the text onto the new second row.
+#[test]
+fn reflow_saved_cursor_after_exactly_full_row() {
+    let mut t = term(5, 4);
+    feed(&mut t, "abcd\u{4e2d}\x1b7\r\n");
+    assert_eq!(text(&t, 1), "\u{4e2d}");
+    t.resize(4, 4);
+    assert_eq!(screen(&t), ["abcd", "\u{4e2d}", "", ""]);
+    feed(&mut t, "\x1b8");
+    assert_eq!(cursor(&t), (2, 1));
+}
+
+/// A cursor on the right half of a wide character stays on that half.
+#[test]
+fn reflow_cursor_on_wide_spacer() {
+    let mut t = term(10, 3);
+    feed(&mut t, "ab\u{4e2d}cd\x1b[4G");
+    assert_eq!(cursor(&t), (3, 0));
+    t.resize(8, 3);
+    assert_eq!(text(&t, 0), "ab\u{4e2d}cd");
+    assert_eq!(cursor(&t), (3, 0));
+}
+
+/// A cursor on the blank last row of a wrapped line stays on that row when
+/// the text before it rewraps into full rows.
+#[test]
+fn reflow_cursor_on_blank_tail_row() {
+    let mut t = term(10, 6);
+    feed(&mut t, "abcdefghijk\x08\x1b[K\r\n\r\nzz\x1b[2;4H");
+    assert_eq!(cursor(&t), (3, 1));
+    t.resize(5, 6);
+    assert_eq!(cursor(&t), (3, 2));
+    feed(&mut t, "X");
+    assert_eq!(screen(&t), ["abcde", "fghij", "   X", "", "zz", ""]);
+}
+
+/// A cursor past the text of a line that rewraps into full rows, with
+/// another line after it: printing does not overwrite any text.
+#[test]
+fn reflow_cursor_past_full_rows_keeps_text() {
+    let mut t = term(20, 6);
+    feed(&mut t, "abcdefghij\r\nzz\x1b[1;16H");
+    t.resize(5, 6);
+    feed(&mut t, "X");
+    assert_eq!(screen(&t), ["abcde", "fghij", "    X", "zz", "", ""]);
+
+    let mut t = term(20, 6);
+    feed(&mut t, "abcdefghij\r\nzz\x1b[1;12H");
+    t.resize(10, 6);
+    feed(&mut t, "X");
+    assert_eq!(screen(&t), ["abcdefghij", " X", "zz", "", "", ""]);
+
+    // Right after the text: the next character goes on a row of the line.
+    let mut t = term(20, 6);
+    feed(&mut t, "abcdefghij\r\nzz\x1b[1;11H");
+    t.resize(5, 6);
+    feed(&mut t, "X");
+    assert_eq!(screen(&t), ["abcde", "fghij", "X", "zz", "", ""]);
+}
+
+/// A view scrolled back into the history keeps showing the same text at its
+/// top through a resize, with or without reflow; a view at the bottom stays
+/// at the bottom.
+#[test]
+fn resize_keeps_the_scrolled_back_view_on_its_text() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut rnd = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut checked = 0;
+    for case in 0..3000 {
+        let (cols, lines) = (1 + rnd(12), 1 + rnd(8));
+        let mut t = term(cols, lines);
+        let mut next_narrow = 0x100u32;
+        let mut next_wide = 0x4e00u32;
+        let mut input = String::new();
+        for _ in 0..rnd(30) {
+            for _ in 0..rnd(3 * cols) {
+                if rnd(6) == 0 {
+                    input.push(char::from_u32(next_wide).unwrap());
+                    next_wide += 1;
+                } else {
+                    input.push(char::from_u32(next_narrow).unwrap());
+                    next_narrow += 1;
+                }
+            }
+            input.push_str("\r\n");
+        }
+        feed(&mut t, &input);
+        let offset = rnd(t.history_len() + 1);
+        t.scroll_display(Scroll::Delta(offset as i32));
+        assert_eq!(t.display_offset(), offset);
+        // The first character of the top row of the view, if it has one.
+        let first = |t: &Terminal, y: usize| {
+            t.viewport_row(y)
+                .cells()
+                .iter()
+                .find(|c| !c.flags.intersects(Flags::WIDE_SPACER | Flags::LEADING_SPACER))
+                .map(|c| c.ch)
+                .filter(|&c| c != ' ')
+        };
+        let top = first(&t, 0);
+        let (new_cols, new_lines) = (1 + rnd(12), 1 + rnd(8));
+        let old = format!("{cols}x{lines} offset {offset}");
+        t.resize(new_cols, new_lines);
+        let ctx = || format!("case {case}: {old} -> {new_cols}x{new_lines}, offset {}", t.display_offset());
+        if offset == 0 {
+            assert_eq!(t.display_offset(), 0, "{}", ctx());
+            continue;
+        }
+        // A wide character does not survive a single column.
+        let Some(c) = top.filter(|c| all_chars(&t).contains(c)) else {
+            continue;
+        };
+        checked += 1;
+        if t.display_offset() > 0 {
+            let row: Vec<char> = t.viewport_row(0).cells().iter().map(|c| c.ch).collect();
+            assert!(row.contains(&c), "{}: {c:?} not at the top, {row:?}", ctx());
+        } else {
+            // The text is on the screen now.
+            assert!(
+                (0..t.lines()).any(|y| t.viewport_row(y).cells().iter().any(|x| x.ch == c)),
+                "{}: {c:?} not visible",
+                ctx()
+            );
+        }
+    }
+    assert!(checked > 1000, "only {checked} cases checked");
+}
+
+/// Resizing while scrolled back keeps the line at the top of the view.
+#[test]
+fn resize_keeps_the_scrolled_back_line_at_the_top() {
+    let mut t = term(40, 6);
+    for i in 0..60 {
+        let tail = "x".repeat(if i % 2 == 0 { 30 } else { 5 });
+        feed(&mut t, &format!("L{i:02} {tail}\r\n"));
+    }
+    t.scroll_display(Scroll::Delta(20));
+    let top = |t: &Terminal| -> String { t.viewport_row(0).cells().iter().take(3).map(|c| c.ch).collect() };
+    assert_eq!(top(&t), "L35");
+    t.resize(20, 6);
+    assert_eq!(top(&t), "L35");
+    t.resize(40, 6);
+    assert_eq!(top(&t), "L35");
+    // Height changes without reflow keep it too.
+    t.resize(40, 3);
+    assert_eq!(top(&t), "L35");
+    t.resize(40, 10);
+    assert_eq!(top(&t), "L35");
+    t.scroll_display(Scroll::Bottom);
+    t.resize(20, 6);
+    assert_eq!(t.display_offset(), 0);
+}
+
+/// Every character on the screen and in scrollback, wide-character halves
+/// and spacers left out.
+fn all_chars(t: &Terminal) -> Vec<char> {
+    let mut out = Vec::new();
+    for line in -(t.history_len() as i32)..t.lines() as i32 {
+        for c in t.row(line).expect("row exists").cells() {
+            if !c.flags.intersects(Flags::WIDE_SPACER | Flags::LEADING_SPACER) && c.ch != ' ' {
+                out.push(c.ch);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Random small screens, contents, cursor positions and resizes: reflow
+/// never panics, and the first character printed after it writes over no
+/// text except the character the cursor was on before.
+#[test]
+fn reflow_random_print_keeps_text() {
+    // xorshift64: fixed seed, no dependency.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut checked = 0;
+    for case in 0..3000 {
+        let (cols, lines) = (1 + rnd(12), 1 + rnd(8));
+        let mut t = term(cols, lines);
+        // Every character printed is distinct, so each one can be found
+        // again after the reflow.
+        let mut next_narrow = 0x100u32;
+        let mut next_wide = 0x4e00u32;
+        let mut input = String::new();
+        for _ in 0..rnd(40) {
+            match rnd(20) {
+                0..=10 => {
+                    input.push(char::from_u32(next_narrow).unwrap());
+                    next_narrow += 1;
+                }
+                11..=12 => {
+                    input.push(char::from_u32(next_wide).unwrap());
+                    next_wide += 1;
+                }
+                13..=14 => input.push_str("\r\n"),
+                15 => input.push_str("\x08\x1b[K"),
+                16 => input.push_str("\x1b[A"),
+                17 => input.push_str(&format!("\x1b[{}G", 1 + rnd(cols))),
+                18 => input.push_str("\x1b[L"),
+                _ => input.push_str(&format!("\x1b[{};{}H", 1 + rnd(lines), 1 + rnd(cols))),
+            }
+        }
+        let (x, y) = (rnd(cols), rnd(lines));
+        input.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
+        feed(&mut t, &input);
+        // The character the cursor is on (the left half for a wide one).
+        // The padding before a wide character that wrapped goes away in
+        // reflow, so a cursor on it stands for that character.
+        let row = t.row(y as i32).unwrap().cells();
+        let under = if row[x].flags.contains(Flags::WIDE_SPACER) && x > 0 {
+            row[x - 1].ch
+        } else if row[x].flags.contains(Flags::LEADING_SPACER) {
+            t.row(y as i32 + 1).map_or(' ', |r| r.cells()[0].ch)
+        } else {
+            row[x].ch
+        };
+        let old_screen = screen(&t);
+        let (new_cols, new_lines) = (1 + rnd(12), 1 + rnd(8));
+        t.resize(new_cols, new_lines);
+        let before = all_chars(&t);
+        let new_screen = screen(&t);
+        let new_cursor = cursor(&t);
+        if new_cursor.1 == 0 && t.history_len() > 0 {
+            // Text below the cursor is never dropped: when it pushes the
+            // cursor's row into scrollback, the cursor stays on the top
+            // line, over other text.
+            continue;
+        }
+        checked += 1;
+        feed(&mut t, "#");
+        let after = all_chars(&t);
+        for c in before {
+            assert!(
+                c == under || after.binary_search(&c).is_ok(),
+                "case {case}: {cols}x{lines} -> {new_cols}x{new_lines}, cursor ({x},{y}) \
+                 input {input:?}: {c:?} was overwritten\n{old_screen:?}\n{new_screen:?} \
+                 cursor {new_cursor:?}\n{:?}",
+                screen(&t)
+            );
+        }
+    }
+    assert!(checked > 2000, "only {checked} cases checked");
+}
+
+/// A saved cursor on a blank row below the text stays below it when the
+/// rows between the cursor and that row rewrap taller.
+#[test]
+fn reflow_saved_cursor_below_taller_text() {
+    let mut t = term(20, 12);
+    feed(&mut t, "\x1b[8;1H\x1b7\x1b[1;1Hhi\r\n");
+    feed(&mut t, &"x".repeat(40));
+    feed(&mut t, "\x1b[1;3H");
+    t.resize(5, 12);
+    feed(&mut t, "\x1b8");
+    assert_eq!(cursor(&t), (0, 11));
+    feed(&mut t, "S");
+    let s = screen(&t);
+    assert_eq!(s[0], "hi");
+    assert!(s[1..9].iter().all(|r| r == "xxxxx"), "{s:?}");
+    assert_eq!(s[11], "S");
 }
 
 #[test]

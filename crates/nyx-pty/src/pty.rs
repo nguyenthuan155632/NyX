@@ -517,45 +517,76 @@ impl Pty {
     }
 
     /// Pid of the shell: the child, or with the `login` wrapper its child.
+    /// Once the child has been reaped (its pid may belong to another process
+    /// by then), the pid of the child.
     pub fn shell_pid(&self) -> u32 {
-        if self.login_wrapper
-            && let Some(&c) = procinfo::child_pids(self.pid).first()
-        {
-            return c as u32;
-        }
-        self.pid as u32
+        reaper::while_unreaped(self.pid, || self.shell_pid_unreaped()).unwrap_or(self.pid) as u32
+    }
+
+    /// Pid of the shell, as [`shell_pid`](Self::shell_pid), while the child
+    /// has not been reaped; `None` after, when the pid may name another
+    /// process.
+    pub fn live_shell_pid(&self) -> Option<u32> {
+        reaper::while_unreaped(self.pid, || self.shell_pid_unreaped()).map(|p| p as u32)
     }
 
     /// Process group in the foreground of the terminal (the shell at its
-    /// prompt, or the job it runs), if any.
+    /// prompt, or the job it runs), if any. `None` once the child has been
+    /// reaped.
     pub fn foreground_pgrp(&self) -> Option<u32> {
-        // SAFETY: tcgetpgrp on our open master descriptor.
-        let pgrp = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-        if pgrp > 0 {
-            return Some(pgrp as u32);
-        }
-        // The kernel's view from the session leader, as `ps -o tpgid` shows.
-        procinfo::terminal_pgrp(self.pid).map(|p| p as u32)
+        reaper::while_unreaped(self.pid, || self.foreground_pgrp_unreaped())
+            .flatten()
+            .map(|p| p as u32)
     }
 
     /// Name of the foreground process (e.g. "vim"), else of the shell.
+    /// `None` once the child has been reaped.
     pub fn foreground_name(&self) -> Option<String> {
-        self.foreground_pgrp()
-            .and_then(|p| procinfo::process_name(p as libc::pid_t))
-            .or_else(|| procinfo::process_name(self.shell_pid() as libc::pid_t))
+        reaper::while_unreaped(self.pid, || {
+            self.foreground_pgrp_unreaped()
+                .and_then(procinfo::group_name)
+                .or_else(|| procinfo::process_name(self.shell_pid_unreaped()))
+        })
+        .flatten()
     }
 
     /// Working directory of the shell. This is what a new split or tab
-    /// should start in.
+    /// should start in. `None` once the child has been reaped.
     pub fn shell_cwd(&self) -> Option<std::path::PathBuf> {
-        procinfo::process_cwd(self.shell_pid() as libc::pid_t)
+        reaper::while_unreaped(self.pid, || procinfo::process_cwd(self.shell_pid_unreaped())).flatten()
     }
 
     /// Working directory of the foreground process, else of the shell.
+    /// `None` once the child has been reaped.
     pub fn foreground_cwd(&self) -> Option<std::path::PathBuf> {
-        self.foreground_pgrp()
-            .and_then(|p| procinfo::process_cwd(p as libc::pid_t))
-            .or_else(|| self.shell_cwd())
+        reaper::while_unreaped(self.pid, || {
+            self.foreground_pgrp_unreaped()
+                .and_then(|p| procinfo::group_pids(p).into_iter().find_map(procinfo::process_cwd))
+                .or_else(|| procinfo::process_cwd(self.shell_pid_unreaped()))
+        })
+        .flatten()
+    }
+
+    /// For use inside `reaper::while_unreaped(self.pid, ..)`.
+    fn shell_pid_unreaped(&self) -> libc::pid_t {
+        if self.login_wrapper
+            && let Some(&c) = procinfo::child_pids(self.pid).first()
+        {
+            return c;
+        }
+        self.pid
+    }
+
+    /// For use inside `reaper::while_unreaped(self.pid, ..)`: after the
+    /// reap, the fallback below would read a pid that may have been reused.
+    fn foreground_pgrp_unreaped(&self) -> Option<libc::pid_t> {
+        // SAFETY: tcgetpgrp on our open master descriptor.
+        let pgrp = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if pgrp > 0 {
+            return Some(pgrp);
+        }
+        // The kernel's view from the session leader, as `ps -o tpgid` shows.
+        procinfo::terminal_pgrp(self.pid)
     }
 
     /// Bytes read from the PTY but not yet fed to a sink.
@@ -597,15 +628,20 @@ impl Pty {
         // What a terminal does when its window closes: SIGHUP to the job in
         // the foreground and to the shell's process group. Closing the
         // master afterwards also makes the kernel hang up the session.
-        if let Some(pgrp) = self.foreground_pgrp() {
-            // SAFETY: getpgrp takes no arguments.
-            let ours = unsafe { libc::getpgrp() };
-            if pgrp as libc::pid_t != ours && pgrp as libc::pid_t != self.pid {
-                // SAFETY: killpg only takes integers. The group is the
-                // terminal's foreground group at this moment.
-                unsafe { libc::killpg(pgrp as libc::pid_t, libc::SIGHUP) };
+        // Nothing is sent once the child has been reaped: the group found
+        // then could be another program's.
+        reaper::while_unreaped(self.pid, || {
+            if let Some(pgrp) = self.foreground_pgrp_unreaped() {
+                // SAFETY: getpgrp takes no arguments.
+                let ours = unsafe { libc::getpgrp() };
+                if pgrp != ours && pgrp != self.pid {
+                    // SAFETY: killpg only takes integers. The group is the
+                    // terminal's foreground group at this moment, and the
+                    // child is not reaped while the lock is held.
+                    unsafe { libc::killpg(pgrp, libc::SIGHUP) };
+                }
             }
-        }
+        });
         if reaper::signal(self.pid, libc::SIGHUP, true) {
             // Still alive after the grace period: SIGKILL. (A root-owned
             // `login` refuses our signals, but it exits on the kernel's

@@ -1,6 +1,7 @@
 mod cli;
 mod config;
 mod emoji;
+mod find;
 mod git;
 mod input;
 mod instance;
@@ -32,7 +33,7 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
-use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId};
 
 use git::{GitInfo, GitRequest};
 use config::{BLUR_RANGE, Config, FILL_RANGE, Glass, Theme};
@@ -64,6 +65,141 @@ enum UserEvent {
     Segment(instance::Segment),
 }
 
+/// Protocol code of a mouse button: 0 left, 1 middle, 2 right.
+fn button_code(button: MouseButton) -> Option<u8> {
+    match button {
+        MouseButton::Left => Some(0),
+        MouseButton::Middle => Some(1),
+        MouseButton::Right => Some(2),
+        _ => None,
+    }
+}
+
+/// A set of mouse buttons, by protocol code (see `button_code`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Buttons(u8);
+
+impl Buttons {
+    fn insert(&mut self, code: u8) {
+        self.0 |= 1 << code;
+    }
+
+    /// Removes `code`; whether it was in the set.
+    fn remove(&mut self, code: u8) -> bool {
+        let had = self.contains(code);
+        self.0 &= !(1 << code);
+        had
+    }
+
+    fn contains(self, code: u8) -> bool {
+        self.0 & (1 << code) != 0
+    }
+
+    fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The lowest code in the set: the button a drag report names.
+    fn first(self) -> Option<u8> {
+        (self.0 != 0).then(|| self.0.trailing_zeros() as u8)
+    }
+}
+
+/// The pane that gets the motion and releases of the buttons pressed over
+/// it, until all of them are released, even when the pointer leaves it.
+/// A press the chrome took is never in `held`, so its release reaches no
+/// pane.
+#[derive(Debug, Default)]
+struct Capture {
+    pane: Option<u64>,
+    held: Buttons,
+}
+
+impl Capture {
+    /// A press of `code` over pane `under` (or over no pane); returns the
+    /// pane it goes to. While other buttons are held it goes to the pane
+    /// that has them, so each release finds its press.
+    fn press(&mut self, code: u8, under: Option<u64>) -> Option<u64> {
+        // A press of a button already held means its release never came
+        // (it was let go outside the app): start over.
+        if self.pane.is_none() || self.held.is_empty() || self.held.contains(code) {
+            self.pane = under;
+            self.held = Buttons::default();
+        }
+        if self.pane.is_some() {
+            self.held.insert(code);
+        }
+        self.pane
+    }
+
+    /// A press of `code` is coming. When `code` is already held its release
+    /// never came (it was let go outside the app, or while a system gesture
+    /// had the pointer): the capture starts over, and the pane that had it
+    /// is returned so its drag can be ended. Called before `press`, and
+    /// also for a press the chrome takes.
+    fn start_over(&mut self, code: u8) -> Option<u64> {
+        if self.held.contains(code) {
+            std::mem::take(self).pane
+        } else {
+            None
+        }
+    }
+
+    /// The releases of every held button will not come (the window lost
+    /// focus): drop the capture, returning the pane that had it.
+    fn drop_all(&mut self) -> Option<u64> {
+        std::mem::take(self).pane
+    }
+
+    /// A release of `code`; the pane its press went to, if one did.
+    fn release(&mut self, code: u8) -> Option<u64> {
+        if !self.held.remove(code) {
+            return None;
+        }
+        let pane = self.pane;
+        if self.held.is_empty() {
+            self.pane = None;
+        }
+        pane
+    }
+
+    /// The pane `id` is gone: releases meant for it go nowhere.
+    fn forget(&mut self, id: u64) {
+        if self.pane == Some(id) {
+            *self = Capture::default();
+        }
+    }
+}
+
+/// The status-bar lookups of a pane: at most one in flight, and at most one
+/// more wanted while it is.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct GitRequests {
+    in_flight: bool,
+    again: bool,
+}
+
+impl GitRequests {
+    /// A lookup is wanted; true when it is to be sent now. While one is in
+    /// flight, remember to send another when it returns.
+    fn want(&mut self) -> bool {
+        if self.in_flight {
+            self.again = true;
+            false
+        } else {
+            self.in_flight = true;
+            true
+        }
+    }
+
+    /// The lookup in flight returned; true when another is to be sent now
+    /// (and is then in flight).
+    fn done(&mut self) -> bool {
+        self.in_flight = std::mem::take(&mut self.again);
+        self.in_flight
+    }
+}
+
 struct Pane {
     id: u64,
     window: WindowId,
@@ -74,14 +210,17 @@ struct Pane {
     title: Option<String>,
     /// Grid size (columns, lines), kept in sync with the terminal.
     grid: (usize, usize),
+    /// Cell size in pixels last given to the PTY, with `grid`.
+    cell_px: (u16, u16),
     /// Area of the cell grid in physical pixels: the pane rect minus padding.
     rect: Rect,
     preedit: String,
     /// Time, cell and count of the last left click, for double/triple clicks.
     last_click: Option<(Instant, Point, u8)>,
     selecting: bool,
-    /// Button held while the terminal is in a mouse mode.
-    mouse_button: Option<u8>,
+    /// Buttons held whose press was reported to the program (in a mouse
+    /// mode); only their releases are reported.
+    mouse_buttons: Buttons,
     last_report_cell: Option<(usize, usize)>,
     /// The last left press opened a link; its release is not reported.
     link_click: bool,
@@ -90,7 +229,7 @@ struct Pane {
     hover_link: Option<(Point, Point)>,
     scroll_px: f64,
     git: GitInfo,
-    git_pending: bool,
+    git_requests: GitRequests,
     /// Command timing from OSC 133, for the status bar.
     commands: status::Commands,
     /// Status segments set by programs in this pane.
@@ -117,6 +256,14 @@ fn exit_notice(status: Option<std::process::ExitStatus>) -> String {
     }
 }
 
+/// Pixel offset of `p` from `origin` for the pixel reports of mode 1016,
+/// kept inside a grid of `cells` cells of `cell` pixels: the size the PTY
+/// reports. The pane rect can be up to a cell wider, as the grid is floored.
+fn report_pixel(p: f32, origin: f32, cells: usize, cell: u16) -> usize {
+    let last = (cells * usize::from(cell)).saturating_sub(1);
+    ((p - origin).max(0.0) as usize).min(last)
+}
+
 /// Shows `text` at the end of the pane, marks it ended and hides the
 /// cursor; any key closes it from then on.
 fn end_pane(pane: &mut Pane, text: &str) {
@@ -129,6 +276,9 @@ fn end_pane(pane: &mut Pane, text: &str) {
 fn config_notice(warnings: &[String]) -> String {
     let mut text = String::from("\x1b[33mnyx: some settings in ~/.config/nyx/config.toml were skipped:\r\n");
     for warning in warnings {
+        // The warnings escape what they quote from the file; anything left
+        // that a terminal would act on is dropped.
+        let warning: String = warning.chars().filter(|c| !c.is_control()).collect();
         text.push_str(&format!("  - {warning}\r\n"));
     }
     text.push_str("\x1b[0m\r\n");
@@ -144,7 +294,9 @@ impl Pane {
         self.term.lock().term.mode()
     }
 
-    /// Resize the PTY, only if the grid really changes.
+    /// Resize the PTY, only if the grid or the cell's pixel size really
+    /// changes. A pixel-only change (moving to a display of another scale)
+    /// still goes to the PTY, so TIOCGWINSZ reports the new pixel size.
     ///
     /// The terminal's grid follows from the PTY consumer
     /// (`PaneTerm::resize`), after the output already read has been parsed:
@@ -153,13 +305,13 @@ impl Pane {
     /// that way (easy with a few quick font size changes) lands scattered
     /// over the screen and stays so in the scrollback.
     fn resize(&mut self, grid: (usize, usize), metrics: CellMetrics) {
-        self.term
-            .lock()
-            .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
-        if grid == self.grid {
+        let cell_px = (metrics.cell_w as u16, metrics.cell_h as u16);
+        self.term.lock().set_cell_size(cell_px.0, cell_px.1);
+        if grid == self.grid && cell_px == self.cell_px {
             return;
         }
         self.grid = grid;
+        self.cell_px = cell_px;
         self.pty.resize(window_size(grid, metrics));
     }
 
@@ -194,9 +346,15 @@ impl Pane {
         Point::new(row as i32 - term.display_offset() as i32, col)
     }
 
-    fn report(&self, button: u8, pressed: bool, cell: (usize, usize), mods: ModifiersState) {
+    /// Report a mouse event at `cell`; `pos` is the pointer in window
+    /// pixels, for the pixel reports of mode 1016.
+    fn report(&self, button: u8, pressed: bool, cell: (usize, usize), pos: (f32, f32), mods: ModifiersState) {
         let mode = self.mode();
-        if let Some(bytes) = input::mouse_report(button, pressed, cell.0, cell.1, mods, mode) {
+        let pixel = (
+            report_pixel(pos.0, self.rect.x, self.grid.0, self.cell_px.0),
+            report_pixel(pos.1, self.rect.y, self.grid.1, self.cell_px.1),
+        );
+        if let Some(bytes) = input::mouse_report(button, pressed, cell, pixel, mods, mode) {
             self.write(bytes);
         }
     }
@@ -293,7 +451,13 @@ impl PaletteState {
 enum Drag {
     Fill,
     Blur,
-    Divider(Divider),
+    /// A split's divider, in the tab at index `tab`, whose panes were
+    /// `panes` when the drag began; the drag ends when that no longer holds.
+    Divider {
+        tab: usize,
+        panes: Vec<u64>,
+        divider: Divider,
+    },
 }
 
 /// Everything the chrome layout depends on. The layout is rebuilt only when
@@ -310,6 +474,8 @@ struct ChromeKey {
     /// Displayed query, items, selected, scroll.
     palette: Option<(String, Vec<usize>, usize, usize)>,
     glass: Option<(f32, f32)>,
+    /// Search field: the searched pane's area, the displayed query, the count.
+    find: Option<(Rect, String, String)>,
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,
@@ -357,10 +523,16 @@ struct Win {
     icon: CursorIcon,
     palette: Option<PaletteState>,
     glass_open: bool,
+    /// The open search field (⌘F) and its matches. Keys go to it while it
+    /// is open and the palette is not.
+    find: Option<find::FindState>,
     drag: Option<Drag>,
-    /// Pane that got the last button press: it keeps receiving motion and
-    /// the release even when the mouse leaves it.
-    captured: Option<u64>,
+    /// Pane that got the presses of the buttons held: it keeps receiving
+    /// motion and their releases even when the mouse leaves it.
+    captured: Capture,
+    /// The frame from the last time the window was not fullscreen: what
+    /// the session saves while it is, so it reopens as an ordinary window.
+    windowed_frame: Option<Frame>,
     last_title_click: Option<Instant>,
     /// Frame CPU time, smoothed; `frame_shown` is what the status bar shows,
     /// updated at most twice a second so it can be read (and so the chrome
@@ -382,6 +554,24 @@ impl Win {
     /// focused last, is in front.
     fn recency(&self) -> (bool, Instant) {
         (self.focused, self.focused_at)
+    }
+
+    /// Remember the window's frame, unless it is fullscreen now.
+    fn note_windowed_frame(&mut self) {
+        if self.window.fullscreen().is_none()
+            && let Some(frame) = window_frame(&self.window)
+        {
+            self.windowed_frame = Some(frame);
+        }
+    }
+
+    /// The frame the session saves for this window.
+    fn saved_frame(&self) -> Option<Frame> {
+        frame_to_save(
+            window_frame(&self.window),
+            self.window.fullscreen().is_some(),
+            self.windowed_frame,
+        )
     }
 
     fn scale(&self) -> f32 {
@@ -459,8 +649,11 @@ struct App {
     /// Requests from the command line that wait for the GPU.
     pending_open: Vec<instance::Open>,
     /// Makes this the one running Nyx and takes `nyx DIR` requests; the
-    /// socket goes when the app does.
-    _instance: Option<(instance::Lock, Option<instance::Server>)>,
+    /// socket goes when the app does. The server comes first: tuple fields
+    /// drop in order, so its socket file is removed while the lock is still
+    /// held, and a Nyx started meanwhile cannot bind a socket this one then
+    /// deletes.
+    _instance: Option<(Option<instance::Server>, instance::Lock)>,
     /// What shells are told about reaching this app.
     reach: startup::Reach,
 }
@@ -611,8 +804,10 @@ impl App {
                 icon: CursorIcon::Default,
                 palette: None,
                 glass_open: false,
+                find: None,
                 drag: None,
-                captured: None,
+                captured: Capture::default(),
+                windowed_frame: None,
                 last_title_click: None,
                 frame_ms: 0.0,
                 frame_shown: 0.0,
@@ -791,17 +986,18 @@ impl App {
             pty,
             title: None,
             grid,
+            cell_px: (0, 0),
             rect,
             preedit: String::new(),
             last_click: None,
             selecting: false,
-            mouse_button: None,
+            mouse_buttons: Buttons::default(),
             last_report_cell: None,
             link_click: false,
             hover_link: None,
             scroll_px: 0.0,
             git: GitInfo::default(),
-            git_pending: false,
+            git_requests: GitRequests::default(),
             commands: status::Commands::default(),
             segments: status::Segments::default(),
             started: Instant::now(),
@@ -878,9 +1074,7 @@ impl App {
             self.panes.remove(&id);
             if let Some(win) = win.as_mut() {
                 win.surface.forget_pane(id);
-                if win.captured == Some(id) {
-                    win.captured = None;
-                }
+                win.captured.forget(id);
             }
         }
     }
@@ -902,7 +1096,7 @@ impl App {
         let windows = wins
             .iter()
             .map(|win| WindowState {
-                frame: window_frame(&win.window),
+                frame: win.saved_frame(),
                 active: win.active,
                 tabs: win
                     .tabs
@@ -1065,6 +1259,14 @@ fn window_frame(window: &Window) -> Option<Frame> {
     })
 }
 
+/// The frame to save for a window whose frame is `current`: while it is
+/// fullscreen, its last frame from before (a screen-sized frame would
+/// reopen as an ordinary window filling the screen); `None` lets the
+/// system place it when no such frame is known.
+fn frame_to_save(current: Option<Frame>, fullscreen: bool, windowed: Option<Frame>) -> Option<Frame> {
+    if fullscreen { windowed } else { current }
+}
+
 /// Focus, layout and chrome.
 impl App {
     fn focused_pane(&self, wid: WindowId) -> Option<u64> {
@@ -1105,6 +1307,8 @@ impl App {
     /// `before` is the focused pane from before the change.
     fn after_focus(&mut self, wid: WindowId, before: Option<u64>) {
         if let Some(win) = self.windows.get_mut(&wid) {
+            // A divider drag is left alone: `drag_to` ends it once its tab
+            // or that tab's panes are no longer the ones it was grabbed in.
             win.reveal_active = true;
         }
         self.mark_session();
@@ -1112,6 +1316,12 @@ impl App {
         let now = self.focused_pane(wid);
         if now != before {
             self.end_composition(wid, before);
+        }
+        // The search belongs to the pane it searches.
+        if let Some(win) = self.windows.get_mut(&wid)
+            && win.find.as_ref().is_some_and(|f| Some(f.pane) != now)
+        {
+            win.find = None;
         }
         let Some(win) = self.windows.get(&wid) else {
             return;
@@ -1159,7 +1369,7 @@ impl App {
     }
 
     /// Drop the text an input method is composing in pane `id` and the
-    /// palette of window `wid`, and end the composition in the input method,
+    /// palette and search field of window `wid`, and end the composition in the input method,
     /// so it does not go on in whatever gets the keys next.
     fn end_composition(&mut self, wid: WindowId, id: Option<u64>) {
         let mut composing = false;
@@ -1175,6 +1385,9 @@ impl App {
             palette.preedit.clear();
             palette.refilter();
             composing = true;
+        }
+        if let Some(find) = win.find.as_mut() {
+            composing |= !std::mem::take(&mut find.preedit).is_empty();
         }
         if composing {
             // winit asks the input method to discard its composition when
@@ -1255,6 +1468,10 @@ impl App {
                 )
             }),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
+            find: win.find.as_ref().and_then(|f| {
+                let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
+                Some((*rect, f.text(), f.counter()))
+            }),
             hover: win.hover,
             tab_scroll: win.tab_scroll,
             reveal_active: win.reveal_active,
@@ -1321,6 +1538,11 @@ impl App {
                 scroll: *scroll,
             });
         let glass = key.glass.map(|(fill, blur)| ui::GlassView { fill, blur });
+        let find = key.find.as_ref().map(|(pane, query, count)| ui::FindView {
+            pane: *pane,
+            query: query.clone(),
+            count: count.clone(),
+        });
         let state = ui::UiState {
             width: key.width,
             height: key.height,
@@ -1331,6 +1553,7 @@ impl App {
             panes: &panes,
             palette: palette.as_ref(),
             glass: glass.as_ref(),
+            find: find.as_ref(),
             hover: key.hover,
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,
@@ -1350,6 +1573,7 @@ impl App {
 
     fn draw(&mut self, wid: WindowId) {
         let start = Instant::now();
+        self.refresh_find(wid);
         self.update_chrome(wid);
         let chrome = start.elapsed();
         let focus = self.focused_pane(wid);
@@ -1381,6 +1605,7 @@ impl App {
                 focused: win.focused && Some(p.id) == focus,
                 preedit: &p.preedit,
                 link: p.hover_link,
+                find: win.find.as_ref().filter(|f| f.pane == p.id).map(|f| &f.found),
             })
             .collect();
         let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
@@ -1477,14 +1702,26 @@ impl App {
     }
 
     fn request_git(&mut self, id: u64) {
+        // Once the program has ended its pid may name another process,
+        // whose job, cwd and branch must not show as the pane's.
         if let Some(pane) = self.panes.get_mut(&id)
-            && !pane.git_pending
+            && !pane.ended
+            && pane.git_requests.want()
         {
-            pane.git_pending = true;
-            let _ = self.git.send(GitRequest {
-                pane: id,
-                pid: pane.pty.shell_pid(),
-            });
+            self.send_git(id);
+        }
+    }
+
+    /// Send the request `GitRequests` has just marked in flight.
+    fn send_git(&mut self, id: u64) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        match pane.pty.live_shell_pid().filter(|_| !pane.ended) {
+            Some(pid) => {
+                let _ = self.git.send(GitRequest { pane: id, pid });
+            }
+            None => pane.git_requests = GitRequests::default(),
         }
     }
 }
@@ -1536,10 +1773,23 @@ impl App {
         let wid = pane.window;
         // Collecting an empty drain does not allocate.
         let events: Vec<nyx_vt::Event> = pane.term.lock().term.drain_events().collect();
+        let mut hover = false;
         if let Some(win) = self.windows.get(&wid)
             && win.rects.iter().any(|(p, _)| *p == id)
         {
             win.window.request_redraw();
+            // The text under the pointer may have changed: underline the
+            // link there now, only while Cmd is held.
+            hover = win.mods.super_key();
+        }
+        if hover {
+            self.update_link_hover(wid);
+        }
+        // New text: search it again at the next frame.
+        if let Some(find) = self.windows.get_mut(&wid).and_then(|w| w.find.as_mut())
+            && find.pane == id
+        {
+            find.stale = true;
         }
         if self.focused_pane(wid) == Some(id) {
             self.request_git(id);
@@ -1636,7 +1886,14 @@ impl App {
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
-        pane.git_pending = false;
+        // Output that came while this request was out may have changed
+        // the directory or the job after the worker looked: ask once more.
+        if pane.git_requests.done() {
+            self.send_git(id);
+        }
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
         if pane.git == info {
             return;
         }
@@ -1678,9 +1935,13 @@ impl App {
                 let now = Instant::now();
                 // Ask each terminal now: the job the status bar last saw can
                 // be stale for a quiet one (`sleep 600`, an idle ssh).
-                let busy = self.panes.len() > 1
-                    || self.panes.values().any(|p| {
-                        p.commands.running() || git::foreground_job(p.pty.shell_pid()).is_some()
+                // A pane whose program has ended runs nothing, and its pid
+                // may name another process by now.
+                let live = || self.panes.values().filter(|p| !p.ended);
+                let busy = live().count() > 1
+                    || live().any(|p| {
+                        p.commands.running()
+                            || p.pty.live_shell_pid().and_then(git::foreground_job).is_some()
                     });
                 if busy && !self.quit_flash.visible(now) {
                     self.quit_flash.show(now);
@@ -1768,6 +2029,53 @@ impl App {
                 win.glass_open = false;
                 win.window.request_redraw();
             }
+            Action::SelectAll => {
+                if let Some(pane) = self.focused(wid) {
+                    let mut guard = pane.term.lock();
+                    let term = &mut guard.term;
+                    match find::select_all_range(term) {
+                        Some((first, last)) => {
+                            term.start_selection(SelectionKind::Lines, first, Side::Left);
+                            term.update_selection(last, Side::Right);
+                        }
+                        None => term.clear_selection(),
+                    }
+                    drop(guard);
+                    self.redraw(wid);
+                }
+            }
+            Action::ScrollTop => self.scroll_focused(wid, Scroll::Top),
+            Action::ScrollBottom => self.scroll_focused(wid, Scroll::Bottom),
+            Action::ScrollPageUp => self.scroll_focused(wid, Scroll::PageUp),
+            Action::ScrollPageDown => self.scroll_focused(wid, Scroll::PageDown),
+            Action::PromptPrev | Action::PromptNext => {
+                if let Some(pane) = self.focused(wid) {
+                    let mut guard = pane.term.lock();
+                    let term = &mut guard.term;
+                    if let Some(offset) = find::prompt_offset(term, action == Action::PromptPrev) {
+                        let delta = offset as i32 - term.display_offset() as i32;
+                        term.scroll_display(Scroll::Delta(delta));
+                    }
+                    drop(guard);
+                    self.redraw(wid);
+                }
+            }
+            Action::ToggleFullscreen => {
+                let full = win.window.fullscreen().is_some();
+                if !full {
+                    win.note_windowed_frame();
+                }
+                win.window
+                    .set_fullscreen(if full { None } else { Some(Fullscreen::Borderless(None)) });
+            }
+            Action::Find => self.open_find(wid),
+            Action::FindNext | Action::FindPrev => {
+                if win.find.is_none() {
+                    self.open_find(wid);
+                } else {
+                    self.find_step(wid, action == Action::FindNext);
+                }
+            }
         }
     }
 
@@ -1830,9 +2138,16 @@ impl App {
     /// ended a word, arrives as `Ime::Commit` (see `vendor/winit`).
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
         // A pane whose program ended early closes on any key but Cmd
-        // shortcuts and modifiers alone.
+        // shortcuts and modifiers alone. While the palette or the search
+        // field is open, keys drive that instead; the glass popover takes
+        // only Escape, so other keys still close the pane.
         if event.state == ElementState::Pressed
-            && !self.windows.get(&wid).is_some_and(|w| w.mods.super_key())
+            && !self.windows.get(&wid).is_some_and(|w| {
+                w.mods.super_key()
+                    || w.palette.is_some()
+                    || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
+                    || w.find.is_some()
+            })
             && !matches!(
                 event.logical_key,
                 Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
@@ -1862,7 +2177,17 @@ impl App {
             win.window.request_redraw();
             return;
         }
-        if mods.super_key() {
+        if let Some(find) = &win.find {
+            if Some(find.pane) == self.focused_pane(wid) {
+                self.find_key(event_loop, wid, &event);
+                return;
+            }
+            // Its pane went away: the keys go where they would without it.
+            self.close_find(wid);
+        }
+        // Cmd+Left, Cmd+Backspace and the like edit the line: they go to
+        // the shell through `encode_key` below, not to a command.
+        if mods.super_key() && input::editing_key(&event.logical_key, mods).is_none() {
             if let Some(action) = cmd_action(&event, mods) {
                 self.run(event_loop, wid, action);
             }
@@ -1973,6 +2298,8 @@ impl App {
                 if let Some(palette) = win.palette.as_mut() {
                     palette.preedit = text;
                     palette.refilter();
+                } else if let Some(find) = win.find.as_mut() {
+                    find.preedit = text;
                 } else if let Some(pane) = pane {
                     pane.preedit = text;
                 } else {
@@ -1984,8 +2311,18 @@ impl App {
                 if let Some(palette) = win.palette.as_mut() {
                     palette.preedit.clear();
                     palette.push(&text);
+                } else if let Some(find) = win.find.as_mut() {
+                    find.preedit.clear();
+                    find.push(&text);
                 } else if let Some(pane) = pane {
                     pane.preedit.clear();
+                    // Committed text is typing: like a key press, it shows
+                    // the bottom of the screen and drops the selection.
+                    {
+                        let mut guard = pane.term.lock();
+                        guard.term.scroll_display(Scroll::Bottom);
+                        guard.term.clear_selection();
+                    }
                     pane.write(text.into_bytes());
                 } else {
                     return;
@@ -1998,6 +2335,9 @@ impl App {
                     palette.preedit.clear();
                     palette.refilter();
                 }
+                if let Some(find) = win.find.as_mut() {
+                    find.preedit.clear();
+                }
                 if let Some(pane) = pane {
                     pane.preedit.clear();
                 }
@@ -2005,6 +2345,162 @@ impl App {
             Ime::Enabled => return,
         }
         self.redraw(wid);
+    }
+}
+
+/// The search field (⌘F), and scrolling and selecting in the focused pane.
+impl App {
+    fn scroll_focused(&mut self, wid: WindowId, scroll: Scroll) {
+        if let Some(pane) = self.focused(wid) {
+            pane.term.lock().term.scroll_display(scroll);
+            self.redraw(wid);
+        }
+    }
+
+    /// Open the search field on the focused pane; when it is open already,
+    /// it stays as it is.
+    fn open_find(&mut self, wid: WindowId) {
+        let focus = self.focused_pane(wid);
+        let Some(id) = focus else {
+            return;
+        };
+        if self.windows.get(&wid).is_some_and(|w| w.find.is_some()) {
+            self.redraw(wid);
+            return;
+        }
+        // Composing goes to the pane or the field, not across.
+        self.end_composition(wid, focus);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.find = Some(find::FindState::new(id));
+            win.window.request_redraw();
+        }
+    }
+
+    fn close_find(&mut self, wid: WindowId) {
+        self.end_composition(wid, None);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.find = None;
+            win.window.request_redraw();
+        }
+    }
+
+    /// Run the search again if its text or the pane's text changed, and
+    /// bring a new current match into view. Called before each frame.
+    fn refresh_find(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(pane) = win.find.as_ref().and_then(|f| self.panes.get(&f.pane)) else {
+            return;
+        };
+        let cover = find_cover(win, pane);
+        let Some(find) = win.find.as_mut() else {
+            return;
+        };
+        let mut guard = pane.term.lock();
+        if let Some(m) = find.refresh(&guard.term) {
+            reveal(&mut guard.term, m, cover);
+        }
+    }
+
+    /// Go to the next match up (`older`) or down, and show it.
+    fn find_step(&mut self, wid: WindowId, older: bool) {
+        self.refresh_find(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(pane) = win.find.as_ref().and_then(|f| self.panes.get(&f.pane)) else {
+            return;
+        };
+        let cover = find_cover(win, pane);
+        let Some(find) = win.find.as_mut() else {
+            return;
+        };
+        if let Some(m) = find.step(older) {
+            reveal(&mut pane.term.lock().term, m, cover);
+        }
+        self.redraw(wid);
+    }
+
+    /// Keys while the search field is open: they edit the query and move
+    /// between matches, and never reach the shell. Cmd shortcuts run as
+    /// usual, but paste goes into the field.
+    fn find_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+        let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
+            return;
+        };
+        let key = &event.logical_key;
+        if mods.super_key() {
+            // Cmd+Backspace clears the query; the other line-editing keys
+            // have nothing to edit here.
+            if input::editing_key(key, mods).is_some() {
+                if *key == Key::Named(NamedKey::Backspace)
+                    && let Some(find) = self.windows.get_mut(&wid).and_then(|w| w.find.as_mut())
+                {
+                    find.query.clear();
+                    self.redraw(wid);
+                }
+                return;
+            }
+            match cmd_action(event, mods) {
+                Some(Action::Paste) => {
+                    let text = self.clipboard_text();
+                    if let Some(find) = self.windows.get_mut(&wid).and_then(|w| w.find.as_mut()) {
+                        // One line of it: a search does not span lines.
+                        find.push(text.lines().next().unwrap_or(""));
+                        self.redraw(wid);
+                    }
+                }
+                Some(action) => self.run(event_loop, wid, action),
+                None => {}
+            }
+            return;
+        }
+        let scroll = match key {
+            Key::Named(NamedKey::PageUp) if mods.shift_key() => Some(Scroll::PageUp),
+            Key::Named(NamedKey::PageDown) if mods.shift_key() => Some(Scroll::PageDown),
+            Key::Named(NamedKey::Home) if mods.shift_key() => Some(Scroll::Top),
+            Key::Named(NamedKey::End) if mods.shift_key() => Some(Scroll::Bottom),
+            _ => None,
+        };
+        if let Some(scroll) = scroll {
+            self.scroll_focused(wid, scroll);
+            return;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => return self.close_find(wid),
+            Key::Named(NamedKey::Enter) => return self.find_step(wid, !mods.shift_key()),
+            Key::Named(NamedKey::ArrowUp) => return self.find_step(wid, true),
+            Key::Named(NamedKey::ArrowDown) => return self.find_step(wid, false),
+            _ => {}
+        }
+        let Some(find) = self.windows.get_mut(&wid).and_then(|w| w.find.as_mut()) else {
+            return;
+        };
+        match (key, &event.text) {
+            (Key::Named(NamedKey::Backspace), _) if mods.alt_key() => find.pop_word(),
+            (Key::Named(NamedKey::Backspace), _) => find.pop(),
+            (_, Some(text)) if !mods.control_key() => find.push(text),
+            _ => return,
+        }
+        self.redraw(wid);
+    }
+}
+
+/// The cells of `pane` under the search field of `win`.
+fn find_cover(win: &Win, pane: &Pane) -> find::Cover {
+    let Some(&(_, outer)) = win.rects.iter().find(|(id, _)| *id == pane.id) else {
+        return find::Cover::default();
+    };
+    let field = ui::find_field_rect(outer, win.scale());
+    find::Cover::under(field, pane.rect, win.metrics.cell_w, win.metrics.cell_h)
+}
+
+/// Scroll so that match `m` is in view and not under the search field.
+fn reveal(term: &mut nyx_vt::Terminal, m: find::Match, cover: find::Cover) {
+    if let Some(offset) = find::reveal_offset(term, m, cover) {
+        let delta = offset as i32 - term.display_offset() as i32;
+        term.scroll_display(Scroll::Delta(delta));
     }
 }
 
@@ -2041,7 +2537,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let target = match win.captured {
+        let target = match win.captured.pane {
             Some(id) => Some(id),
             None if hit == Hit::None => over_pane,
             None => None,
@@ -2061,7 +2557,7 @@ impl App {
         let target = if win.mods.super_key()
             && win.cursor_in
             && win.drag.is_none()
-            && win.captured.is_none()
+            && win.captured.pane.is_none()
             && win.hit(x, y) == Hit::None
         {
             win.pane_at(x, y)
@@ -2121,11 +2617,21 @@ impl App {
                     self.set_glass(self.glass.fill, blur);
                 }
             }
-            Some(Drag::Divider(divider)) => {
-                let ratio = divider.ratio_at(x, y, PANE_GAP);
-                if let Some(tab) = win.tabs.get_mut(win.active) {
-                    tab.tree.set_ratio(&divider.path, ratio);
+            Some(Drag::Divider {
+                tab,
+                panes,
+                divider,
+            }) => {
+                // The divider's path only means something in the tree it was
+                // taken from: another tab, or a pane gone or added, ends the
+                // drag.
+                let same = *tab == win.active && win.tabs.get(*tab).is_some_and(|t| t.tree.ids() == *panes);
+                if !same {
+                    win.drag = None;
+                    return;
                 }
+                let ratio = divider.ratio_at(x, y, PANE_GAP);
+                win.tabs[*tab].tree.set_ratio(&divider.path, ratio);
                 self.mark_session();
                 self.relayout(wid);
                 self.redraw(wid);
@@ -2146,6 +2652,24 @@ impl App {
         };
         let pressed = state == ElementState::Pressed;
         let (x, y) = win.pos();
+        // A press of a button already held means its release was lost: end
+        // the drag it began, in the pane that had it or on a divider or
+        // slider, before this press goes anywhere (the chrome included).
+        if pressed && let Some(code) = button_code(button) {
+            let lost_drag = if code == 0 { win.drag.take() } else { None };
+            let dropped = win.captured.start_over(code);
+            if let Some(drag) = lost_drag
+                && matches!(drag, Drag::Fill | Drag::Blur)
+            {
+                self.save_glass();
+            }
+            if let Some(id) = dropped {
+                self.end_pane_drag(id);
+            }
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         if button == MouseButton::Left {
             if !pressed && let Some(drag) = win.drag.take() {
                 if matches!(drag, Drag::Fill | Drag::Blur) {
@@ -2171,19 +2695,26 @@ impl App {
             self.close_tab(event_loop, wid, index);
             return;
         }
+        let Some(code) = button_code(button) else {
+            return;
+        };
         let target = if pressed {
             if win.hit(x, y) != Hit::None {
                 return;
             }
-            win.pane_at(x, y)
+            let under = win.pane_at(x, y);
+            win.captured.press(code, under)
         } else {
-            win.captured.take().or_else(|| win.pane_at(x, y))
+            // A release goes only to the pane its press went to: a press the
+            // tabs, palette, popover, search field or a divider took has its
+            // release swallowed here, so the pane under the pointer never
+            // gets an unpaired release.
+            win.captured.release(code)
         };
         let Some(id) = target else {
             return;
         };
         if pressed {
-            win.captured = Some(id);
             self.focus_pane(wid, id);
         }
         self.pane_button(wid, id, pressed, button);
@@ -2219,7 +2750,14 @@ impl App {
         }
         match hit {
             Hit::None => match win.divider_at(x, y) {
-                Some(divider) => win.drag = Some(Drag::Divider(divider)),
+                Some(divider) => {
+                    let panes = win.tabs.get(win.active).map(|t| t.tree.ids()).unwrap_or_default();
+                    win.drag = Some(Drag::Divider {
+                        tab: win.active,
+                        panes,
+                        divider,
+                    });
+                }
                 None => return false,
             },
             Hit::TitleBar => {
@@ -2261,7 +2799,7 @@ impl App {
                 });
                 self.drag_to(wid, x, y);
             }
-            Hit::Palette | Hit::Glass => {}
+            Hit::Palette | Hit::Glass | Hit::Find => {}
         }
         true
     }
@@ -2273,17 +2811,26 @@ impl App {
         let (x, y) = win.pos();
         let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
         let mode = pane.mode();
-        if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
-            if pane.last_report_cell == Some((col, row)) {
+        // A drag goes where its press went (the program, or a selection),
+        // whatever Shift does meanwhile; with no button held, Shift decides.
+        let to_app = match (pane.mouse_buttons.first(), pane.selecting) {
+            (Some(_), _) => true,
+            (None, true) => false,
+            (None, false) => !win.mods.shift_key(),
+        };
+        if to_app && mode.intersects(TermMode::MOUSE_MODE) {
+            // Pixel reports (1016) move with every pixel, cell reports
+            // with every cell.
+            if !mode.contains(TermMode::SGR_PIXELS_MOUSE) && pane.last_report_cell == Some((col, row)) {
                 return;
             }
             pane.last_report_cell = Some((col, row));
-            let button = match pane.mouse_button {
+            let button = match pane.mouse_buttons.first() {
                 Some(b) if mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) => b,
                 None if mode.contains(TermMode::MOUSE_MOTION) => 3,
                 _ => return,
             };
-            pane.report(button + 32, true, (col, row), win.mods);
+            pane.report(button + 32, true, (col, row), (x, y), win.mods);
         } else if pane.selecting {
             let point = pane.grid_point(col, row);
             pane.term.lock().term.update_selection(point, side);
@@ -2291,15 +2838,56 @@ impl App {
         }
     }
 
+    /// End the drag in pane `id` whose releases will not come: its
+    /// selection stops following the pointer, a pending link click is
+    /// dropped, and the program is told each button it got the press of is
+    /// released, so it does not take hovering for a drag.
+    fn end_pane_drag(&mut self, id: u64) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        pane.selecting = false;
+        pane.link_click = false;
+        let mut buttons = std::mem::take(&mut pane.mouse_buttons);
+        let Some(win) = self.windows.get(&pane.window) else {
+            return;
+        };
+        if buttons.is_empty() || !pane.mode().intersects(TermMode::MOUSE_MODE) {
+            return;
+        }
+        let (x, y) = win.pos();
+        let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
+        pane.last_report_cell = Some((col, row));
+        while let Some(code) = buttons.first() {
+            buttons.remove(code);
+            pane.report(code, false, (col, row), (x, y), win.mods);
+        }
+    }
+
+    /// The window lost focus: releases of buttons held now may never come
+    /// (a system gesture or screenshot took the pointer mid-drag), so end
+    /// every drag in it. A release that still comes later finds nothing
+    /// held and is dropped.
+    fn end_drags(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let drag = win.drag.take();
+        let dropped = win.captured.drop_all();
+        if matches!(drag, Some(Drag::Fill | Drag::Blur)) {
+            self.save_glass();
+        }
+        if let Some(id) = dropped {
+            self.end_pane_drag(id);
+        }
+    }
+
     fn pane_button(&mut self, wid: WindowId, id: u64, pressed: bool, button: MouseButton) {
         let (Some(win), Some(pane)) = (self.windows.get(&wid), self.panes.get_mut(&id)) else {
             return;
         };
-        let code = match button {
-            MouseButton::Left => 0,
-            MouseButton::Middle => 1,
-            MouseButton::Right => 2,
-            _ => return,
+        let Some(code) = button_code(button) else {
+            return;
         };
         let (x, y) = win.pos();
         let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
@@ -2318,17 +2906,27 @@ impl App {
             return;
         }
         let mode = pane.mode();
+        if !pressed {
+            // A release goes where its press went, whatever Shift does
+            // meanwhile: to the program if it got this button's press. A
+            // left release ends the selection drag either way.
+            let to_app = pane.mouse_buttons.remove(code);
+            if code == 0 {
+                pane.selecting = false;
+            }
+            if to_app && mode.intersects(TermMode::MOUSE_MODE) {
+                pane.last_report_cell = Some((col, row));
+                pane.report(code, false, (col, row), (x, y), win.mods);
+            }
+            return;
+        }
         if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
-            pane.mouse_button = pressed.then_some(code);
+            pane.mouse_buttons.insert(code);
             pane.last_report_cell = Some((col, row));
-            pane.report(code, pressed, (col, row), win.mods);
+            pane.report(code, true, (col, row), (x, y), win.mods);
             return;
         }
         if code != 0 {
-            return;
-        }
-        if !pressed {
-            pane.selecting = false;
             return;
         }
 
@@ -2413,6 +3011,7 @@ impl App {
         let Some(pane) = win.pane_at(x, y).and_then(|id| self.panes.get_mut(&id)) else {
             return;
         };
+        let delta = if win.mods.shift_key() { shift_wheel(delta) } else { delta };
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, y) => {
                 pane.scroll_px = 0.0;
@@ -2435,7 +3034,7 @@ impl App {
             let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
             let button = if lines > 0 { 64 } else { 65 };
             for _ in 0..count {
-                pane.report(button, true, (col, row), win.mods);
+                pane.report(button, true, (col, row), (x, y), win.mods);
             }
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
             let prefix = if mode.contains(TermMode::APP_CURSOR) {
@@ -2448,6 +3047,8 @@ impl App {
         } else {
             pane.term.lock().term.scroll_display(Scroll::Delta(lines));
             win.window.request_redraw();
+            // Other text is under the pointer now.
+            self.update_link_hover(wid);
         }
     }
 }
@@ -2588,6 +3189,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 win.size = size;
                 win.reveal_active = true;
+                win.note_windowed_frame();
                 let rows = ui::palette_rows(size.height as f32, win.scale());
                 if let Some(palette) = win.palette.as_mut() {
                     palette.reveal(rows);
@@ -2597,12 +3199,28 @@ impl ApplicationHandler<UserEvent> for App {
                 self.redraw(wid);
                 self.mark_session();
             }
-            WindowEvent::Moved(_) => self.mark_session(),
-            WindowEvent::ScaleFactorChanged { .. } => self.refresh_metrics(Some(wid)),
+            WindowEvent::Moved(_) => {
+                win.note_windowed_frame();
+                self.mark_session();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // The pixel size changes with the scale, and the `Resized`
+                // that follows comes after this layout: lay out at the new
+                // size now, so panes get one resize, not one at the stale
+                // size and another at the right one. `Resized` then finds
+                // the grid unchanged.
+                let size = win.window.inner_size();
+                if let Some(gpu) = self.gpu.as_ref() {
+                    win.surface.resize(gpu, size.width, size.height);
+                }
+                win.size = size;
+                self.refresh_metrics(Some(wid));
+            }
             WindowEvent::Focused(focused) => {
                 if !focused {
                     let focus = self.focused_pane(wid);
                     self.end_composition(wid, focus);
+                    self.end_drags(wid);
                 }
                 let Some(win) = self.windows.get_mut(&wid) else {
                     return;
@@ -2622,6 +3240,19 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Occluded(false) => win.window.request_redraw(),
             _ => {}
         }
+    }
+}
+
+/// The wheel delta over a pane while Shift is held. macOS turns Shift+wheel
+/// from an ordinary mouse into a horizontal scroll; panes only scroll
+/// vertically, so a purely horizontal delta counts as a vertical one.
+fn shift_wheel(delta: MouseScrollDelta) -> MouseScrollDelta {
+    match delta {
+        MouseScrollDelta::LineDelta(x, 0.0) => MouseScrollDelta::LineDelta(0.0, x),
+        MouseScrollDelta::PixelDelta(p) if p.y == 0.0 => {
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, p.x))
+        }
+        delta => delta,
     }
 }
 
@@ -2662,7 +3293,13 @@ fn open_command(url: &str) -> Command {
 }
 
 fn open_link(url: &str) {
-    match open_command(url).spawn() {
+    // Held so the child cannot inherit a descriptor a pane being spawned
+    // has not yet made close-on-exec.
+    let spawned = {
+        let _guard = nyx_pty::spawn_lock();
+        open_command(url).spawn()
+    };
+    match spawned {
         // Reap it so it does not linger as a zombie.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
         Err(err) => eprintln!("nyx: open {url}: {err}"),
@@ -2732,7 +3369,8 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             NamedKey::ArrowDown => Some(Action::Focus(Dir::Down)),
             _ => None,
         },
-        _ => palette::shortcut(&input::shortcut_key(event)?, mods.shift_key()),
+        (Key::Named(key), false) => palette::named_shortcut(*key, mods.shift_key()),
+        _ => palette::shortcut(&input::shortcut_key(event)?, mods.shift_key(), mods.control_key()),
     }?;
     (!event.repeat || action.repeats()).then_some(action)
 }
@@ -2965,7 +3603,7 @@ fn main() {
                 .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
                 .ok()
         });
-        app._instance = Some((lock, server));
+        app._instance = Some((server, lock));
     }
     // Start reading the early shell now, so its first output is parsed by
     // the time the window draws.
@@ -2989,6 +3627,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_wheel_turns_horizontal_into_vertical() {
+        let line = |x, y| MouseScrollDelta::LineDelta(x, y);
+        let pixel = |x, y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(x, y));
+        // macOS sends Shift+wheel from a mouse as a horizontal scroll.
+        assert_eq!(shift_wheel(line(-1.0, 0.0)), line(0.0, -1.0));
+        assert_eq!(shift_wheel(pixel(12.0, 0.0)), pixel(0.0, 12.0));
+        // A vertical delta (a trackpad) is kept as it is.
+        assert_eq!(shift_wheel(line(0.5, 2.0)), line(0.5, 2.0));
+        assert_eq!(shift_wheel(pixel(3.0, -8.0)), pixel(3.0, -8.0));
+    }
 
     #[test]
     fn early_exit_and_config_notices() {
@@ -3117,5 +3767,173 @@ mod tests {
         drop(held);
         assert!(matches!(claim(Some(&dir), false, &None), Claim::Owner(_)));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    const LEFT: u8 = 0;
+    const MIDDLE: u8 = 1;
+    const RIGHT: u8 = 2;
+
+    /// With two buttons held over a pane, both releases reach it, in
+    /// either order, and the capture ends with the last one.
+    #[test]
+    fn capture_keeps_every_held_button() {
+        let mut c = Capture::default();
+        assert_eq!(c.press(LEFT, Some(1)), Some(1));
+        // The second press goes to the pane that has the first, wherever
+        // the pointer is.
+        assert_eq!(c.press(RIGHT, Some(2)), Some(1));
+        assert_eq!(c.release(RIGHT), Some(1));
+        assert_eq!(c.pane, Some(1));
+        assert_eq!(c.release(LEFT), Some(1));
+        assert_eq!(c.pane, None);
+        assert_eq!(c.release(LEFT), None);
+    }
+
+    /// A press the chrome took is never captured, so its release reaches
+    /// no pane, and it does not end the capture of a button that is held.
+    #[test]
+    fn capture_drops_releases_of_presses_it_did_not_get() {
+        let mut c = Capture::default();
+        assert_eq!(c.press(LEFT, Some(1)), Some(1));
+        // A right press or middle click on a tab never calls `press`.
+        assert_eq!(c.release(RIGHT), None);
+        assert_eq!(c.release(MIDDLE), None);
+        assert_eq!(c.pane, Some(1));
+        assert_eq!(c.release(LEFT), Some(1));
+        // A press over no pane is not captured either.
+        assert_eq!(c.press(LEFT, None), None);
+        assert_eq!(c.release(LEFT), None);
+    }
+
+    /// A press of a button already held (its release never came) starts
+    /// over at the pane under the pointer.
+    #[test]
+    fn capture_starts_over_after_a_lost_release() {
+        let mut c = Capture::default();
+        c.press(LEFT, Some(1));
+        assert_eq!(c.press(LEFT, Some(2)), Some(2));
+        assert_eq!(c.release(LEFT), Some(2));
+        assert_eq!(c.pane, None);
+    }
+
+    /// Starting over hands back the pane that lost the capture, so its drag
+    /// can be ended, whether the new press goes to a pane or the chrome.
+    #[test]
+    fn capture_start_over_hands_back_the_dropped_pane() {
+        let mut c = Capture::default();
+        assert_eq!(c.start_over(LEFT), None);
+        c.press(LEFT, Some(1));
+        c.press(RIGHT, Some(1));
+        // A middle press is no lost release: the capture stays.
+        assert_eq!(c.start_over(MIDDLE), None);
+        assert_eq!(c.pane, Some(1));
+        // A second left press: pane 1's left release was lost.
+        assert_eq!(c.start_over(LEFT), Some(1));
+        assert_eq!(c.pane, None);
+        assert_eq!(c.press(LEFT, Some(2)), Some(2));
+        // Pane 1's lost releases go nowhere now, pane 2's to it.
+        assert_eq!(c.release(RIGHT), None);
+        assert_eq!(c.release(LEFT), Some(2));
+        // A left press the chrome takes (no `press` after) also ends a
+        // stale capture.
+        c.press(LEFT, Some(3));
+        assert_eq!(c.start_over(LEFT), Some(3));
+        assert_eq!(c.release(LEFT), None);
+        // Over no pane: nothing to hand back.
+        c.press(LEFT, None);
+        assert_eq!(c.start_over(LEFT), None);
+    }
+
+    /// Losing focus drops the capture and every held button with it.
+    #[test]
+    fn capture_drop_all_hands_back_the_pane() {
+        let mut c = Capture::default();
+        assert_eq!(c.drop_all(), None);
+        c.press(LEFT, Some(1));
+        c.press(MIDDLE, Some(4));
+        assert_eq!(c.drop_all(), Some(1));
+        assert_eq!(c.release(LEFT), None);
+        assert_eq!(c.release(MIDDLE), None);
+        assert_eq!(c.press(RIGHT, Some(2)), Some(2));
+    }
+
+    #[test]
+    fn capture_forgets_a_closed_pane() {
+        let mut c = Capture::default();
+        c.press(LEFT, Some(1));
+        c.press(RIGHT, Some(1));
+        c.forget(2);
+        assert_eq!(c.pane, Some(1));
+        c.forget(1);
+        assert_eq!(c.release(RIGHT), None);
+        assert_eq!(c.release(LEFT), None);
+        assert_eq!(c.press(RIGHT, Some(3)), Some(3));
+    }
+
+    /// Only a button whose press was reported has its release reported,
+    /// and a drag names the lowest held one.
+    #[test]
+    fn reported_buttons_pair_presses_and_releases() {
+        let mut b = Buttons::default();
+        assert_eq!(b.first(), None);
+        b.insert(RIGHT);
+        b.insert(LEFT);
+        assert_eq!(b.first(), Some(LEFT));
+        assert!(b.remove(RIGHT));
+        assert!(!b.remove(RIGHT));
+        assert!(!b.remove(MIDDLE));
+        assert_eq!(b.first(), Some(LEFT));
+        assert!(b.remove(LEFT));
+        assert!(b.is_empty());
+    }
+
+    /// Pixel reports stay inside the grid the PTY reports, though the pane
+    /// rect is wider by the part of a cell the grid leaves over.
+    #[test]
+    fn report_pixel_stays_in_the_grid() {
+        // 10 cells of 8 pixels from x = 5: pixels 0 to 79.
+        assert_eq!(report_pixel(5.0, 5.0, 10, 8), 0);
+        assert_eq!(report_pixel(2.0, 5.0, 10, 8), 0);
+        assert_eq!(report_pixel(84.9, 5.0, 10, 8), 79);
+        assert_eq!(report_pixel(85.0, 5.0, 10, 8), 79);
+        assert_eq!(report_pixel(91.0, 5.0, 10, 8), 79);
+        assert_eq!(report_pixel(40.5, 5.0, 10, 8), 35);
+        assert_eq!(report_pixel(9.0, 0.0, 0, 8), 0);
+    }
+
+    /// A lookup wanted while one is in flight is sent once when it returns;
+    /// any number of wants meanwhile make one follow-up, and none make
+    /// none.
+    #[test]
+    fn git_requests_follow_up_once() {
+        let mut g = GitRequests::default();
+        assert!(g.want());
+        assert!(!g.want());
+        assert!(!g.want());
+        assert!(g.done());
+        assert!(!g.done());
+        assert_eq!(g, GitRequests::default());
+        assert!(g.want());
+        assert!(!g.done());
+        assert!(g.want());
+    }
+
+    #[test]
+    fn fullscreen_saves_the_windowed_frame() {
+        let screen = Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 982.0,
+        };
+        let windowed = Frame {
+            x: 100.0,
+            y: 80.0,
+            width: 800.0,
+            height: 500.0,
+        };
+        assert_eq!(frame_to_save(Some(windowed), false, None), Some(windowed));
+        assert_eq!(frame_to_save(Some(screen), true, Some(windowed)), Some(windowed));
+        assert_eq!(frame_to_save(Some(screen), true, None), None);
     }
 }

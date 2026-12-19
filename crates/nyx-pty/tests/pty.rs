@@ -711,6 +711,19 @@ fn session_directory_and_environment() {
     assert!(s.close(SECS(2)));
 }
 
+/// A working directory the child cannot enter is not checked by the parent;
+/// the child starts in the home directory instead.
+#[test]
+fn missing_directory_starts_in_home() {
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    let mut cmd = sh("pwd -P; exec sleep 30");
+    cmd.cwd("/nonexistent/nyx-test-dir");
+    let mut s = start(&cmd);
+    let want = format!("{}\r\n", home.display());
+    assert!(s.wait_for(&want, SECS(5)), "{:?}", s.text());
+    assert!(s.close(SECS(2)));
+}
+
 /// The foreground job's name and directory, as the UI shows them, with an
 /// interactive shell (job control on) running a command.
 #[test]
@@ -937,4 +950,84 @@ fn program_is_looked_up_on_path() {
     let (status, data) = s.wait_exit(SECS(5)).unwrap();
     assert_eq!(status.and_then(|s| s.code()), Some(0));
     assert_eq!(data, b"found on path\r\n");
+}
+
+/// After the child has been reaped its pid may belong to another process:
+/// nothing is looked up by it anymore, and closing signals no one.
+#[test]
+fn no_lookups_after_the_child_is_reaped() {
+    let mut s = start(&sh("cd /tmp; read x"));
+    let deadline = Instant::now() + SECS(5);
+    while s.pty().shell_cwd().is_none() {
+        assert!(Instant::now() < deadline, "no working directory");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(s.pty().foreground_pgrp().is_some());
+    assert_eq!(s.pty().foreground_name().as_deref(), Some("sh"));
+    assert_eq!(s.pty().live_shell_pid(), Some(s.pty().shell_pid()));
+    s.pty().write(b"\n".as_slice()).unwrap();
+    assert!(s.wait_exit(SECS(5)).is_some());
+    assert_eq!(s.pty().live_shell_pid(), None);
+    assert_eq!(s.pty().foreground_pgrp(), None);
+    assert_eq!(s.pty().foreground_name(), None);
+    assert_eq!(s.pty().shell_cwd(), None);
+    assert_eq!(s.pty().foreground_cwd(), None);
+    assert!(s.close(SECS(2)));
+}
+
+/// The foreground job is named after a live member of its group when the
+/// leader is gone (`true | sleep 30` once `true` is done).
+#[test]
+fn foreground_name_outlives_the_group_leader() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-i");
+    let mut s = start(&cmd);
+    s.pty().write(b"/usr/bin/true | /bin/sleep 30\n".as_slice()).unwrap();
+    let shell = s.pty().shell_pid();
+    let deadline = Instant::now() + SECS(10);
+    loop {
+        let fg = s.pty().foreground_pgrp().filter(|&g| g != shell);
+        if fg.is_some_and(|g| nyx_pty::process_name(g as i32).is_none()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the pipeline's leader never went");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(s.pty().foreground_name().as_deref(), Some("sleep"));
+    assert!(s.pty().foreground_cwd().is_some());
+    assert!(s.close(SECS(2)));
+}
+
+/// A program started under the spawn lock by other code (as the git worker
+/// does) never holds the exec-error pipe of a PTY being spawned, which
+/// would hold `Pty::spawn` up until that program exits.
+#[test]
+fn spawn_is_not_held_up_by_programs_started_meanwhile() {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let others = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut children = Vec::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) && children.len() < 50 {
+                let child = {
+                    let _guard = nyx_pty::spawn_lock();
+                    std::process::Command::new("/bin/sleep").arg("5").spawn()
+                };
+                children.extend(child.ok());
+            }
+            children
+        })
+    };
+    for _ in 0..iterations() * 5 {
+        let t = Instant::now();
+        let pty = Pty::spawn(&Command::new("/usr/bin/true"), WindowSize::new(80, 24), Options::default())
+            .unwrap();
+        assert!(t.elapsed() < SECS(2), "spawn took {:?}", t.elapsed());
+        drop(pty);
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for mut child in others.join().unwrap() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }

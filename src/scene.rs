@@ -114,6 +114,8 @@ pub struct PaneView<'a> {
     pub preedit: &'a str,
     /// First and last cell of a link to underline (Cmd held over it).
     pub link: Option<(nyx_vt::Point, nyx_vt::Point)>,
+    /// Search matches to highlight behind the text.
+    pub find: Option<&'a crate::find::Highlights>,
 }
 
 /// Everything in one frame. Draw order:

@@ -15,7 +15,10 @@ const MODE_SET: u8 = 1;
 const MODE_RESET: u8 = 2;
 
 const KITTY_STACK_MAX: usize = 16;
-const TITLE_STACK_MAX: usize = 4096;
+/// Titles kept by `CSI 22 t` (xterm keeps 10).
+const TITLE_STACK_MAX: usize = 10;
+/// Bytes of a title kept on the title stack; longer titles are cut.
+const TITLE_STACK_TITLE_MAX: usize = 4096;
 
 impl Terminal {
     // ----- C0 / C1 ------------------------------------------------------
@@ -654,6 +657,7 @@ impl Terminal {
             let blank = self.blank();
             self.screens[1].grid.clear_screen(blank);
             self.screens[1].placements.list.clear();
+            self.alt_clears += 1;
         }
         self.active = 1;
         self.mode.insert(TermMode::ALT_SCREEN);
@@ -670,6 +674,7 @@ impl Terminal {
             let blank = self.blank();
             self.screens[1].grid.clear_screen(blank);
             self.screens[1].placements.list.clear();
+            self.alt_clears += 1;
         }
         let gl = self.screens[1].cursor.charsets.gl;
         self.active = 0;
@@ -691,6 +696,7 @@ impl Terminal {
     pub(crate) fn full_reset(&mut self) {
         let (cols, lines) = (self.cols, self.lines);
         let scrollback = self.config.scrollback;
+        self.resets += 1;
         self.screens = [
             super::Screen::new(cols, lines, scrollback),
             super::Screen::new(cols, lines, 0),
@@ -845,7 +851,14 @@ impl Terminal {
                 if self.title_stack.len() >= TITLE_STACK_MAX {
                     self.title_stack.remove(0);
                 }
-                self.title_stack.push(self.title.clone());
+                let title = self.title.as_deref().map(|t| {
+                    let mut end = t.len().min(TITLE_STACK_TITLE_MAX);
+                    while !t.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    t[..end].to_string()
+                });
+                self.title_stack.push(title);
             }
             23 => {
                 if let Some(t) = self.title_stack.pop() {

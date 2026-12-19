@@ -358,6 +358,10 @@ pub struct Terminal {
     pub(crate) stream_buf: Vec<u8>,
     pub(crate) dcs_params: Vec<u16>,
     pub(crate) sync: Option<Sync>,
+    /// Times the alternate screen was cleared on entering or leaving it.
+    pub(crate) alt_clears: u64,
+    /// Times the terminal was reset to its power-on state (RIS).
+    pub(crate) resets: u64,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -413,6 +417,8 @@ impl Terminal {
             stream_buf: Vec::new(),
             dcs_params: Vec::new(),
             sync: None,
+            alt_clears: 0,
+            resets: 0,
         };
         t.reset_tabs();
         t
@@ -518,19 +524,26 @@ impl Terminal {
                 // A pending wrap means the cursor logically sits just past
                 // the last column; reflow it from there.
                 let vx = if scr.cursor.pending_wrap { cx + 1 } else { cx };
-                let ((nx, ny, wrap), map) = scr.grid.resize_reflow(cols, lines, (vx, cy), compat);
+                let ((nx, ny, wrap), map, tail) =
+                    scr.grid.resize_reflow(cols, lines, (vx, cy), compat);
                 scr.cursor.x = nx;
                 scr.cursor.y = ny;
                 scr.cursor.pending_wrap = wrap;
                 scr.placements.remap(&map);
                 if let (Some(saved), Some(abs)) = (scr.saved.as_mut(), saved_line) {
                     if !compat {
-                        // The saved cursor stays with its line.
+                        // The saved cursor stays with its line. Blank rows
+                        // below the text are dropped by reflow and have no
+                        // entry; one of those keeps its distance from the
+                        // end of the text, which may have rewrapped taller
+                        // or shorter. Rows gone from scrollback fall back to
+                        // the top.
+                        let top = scr.grid.scrolled();
                         let new_abs = match map.binary_search_by_key(&abs, |m| m.0) {
                             Ok(k) => map[k].1,
-                            Err(_) => scr.grid.scrolled(),
+                            Err(_) if abs >= tail.0 => tail.1 + (abs - tail.0),
+                            Err(_) => top,
                         };
-                        let top = scr.grid.scrolled();
                         saved.cursor.y = new_abs.saturating_sub(top).min(lines as u64 - 1) as usize;
                     }
                     saved.cursor.y = saved.cursor.y.min(lines - 1);
@@ -590,6 +603,26 @@ impl Terminal {
 
     pub fn is_alt_screen(&self) -> bool {
         self.active == 1
+    }
+
+    /// Counts the times the alternate screen was cleared by switching to or
+    /// from it (modes 1047 and 1049; mode 47 keeps it). A change since the
+    /// last look means its contents, images included, are gone, even if the
+    /// screen in use is the same.
+    pub fn alt_screen_clears(&self) -> u64 {
+        self.alt_clears
+    }
+
+    /// Counts the full resets (RIS, `ESC c`). Each one replaces both
+    /// screens and the scrollback with empty ones, numbering lines from 0
+    /// again, so a change since the last look means every row may differ.
+    pub fn resets(&self) -> u64 {
+        self.resets
+    }
+
+    /// The scroll region as `top..bottom` in screen lines.
+    pub fn scroll_region(&self) -> std::ops::Range<usize> {
+        self.top..self.bottom
     }
 
     /// Rows held in the active screen's scrollback.

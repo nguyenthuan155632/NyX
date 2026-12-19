@@ -223,10 +223,15 @@ impl Env {
         }
     }
 
-    /// Whether `command` runs `path`: written out, or with `~` or `$HOME`.
+    /// Whether `command` runs `path`: written out (quoted as `shell_word`
+    /// quotes it, or bare as older versions wrote it), or with `~` or
+    /// `$HOME`.
     fn runs(&self, command: &str, path: &Path) -> bool {
         let command = command.trim();
         let full = path.display().to_string();
+        if command == shell_word(path) {
+            return true;
+        }
         let short = path
             .strip_prefix(&self.home)
             .map(|rest| rest.display().to_string())
@@ -346,9 +351,17 @@ pub fn run(args: &Args, env: &Env, out: &mut impl io::Write) -> i32 {
     for step in &steps {
         let mut note = step.note.clone();
         failed |= step.failed;
+        // A step's ops depend on the ones before them (the Claude step
+        // records the user's status line before replacing it), so after one
+        // fails the rest are not carried out.
+        let mut stopped = false;
         for op in &step.ops {
             let _ = write!(note, "\n  {}", describe(op, env));
             if args.dry_run {
+                continue;
+            }
+            if stopped {
+                note.push_str(" (skipped: an earlier change failed)");
                 continue;
             }
             match apply(op, &env.stamp) {
@@ -358,6 +371,7 @@ pub fn run(args: &Args, env: &Env, out: &mut impl io::Write) -> i32 {
                 Ok(None) => {}
                 Err(err) => {
                     failed = true;
+                    stopped = true;
                     let _ = write!(note, " FAILED: {err}");
                 }
             }
@@ -683,6 +697,13 @@ pub struct ClaudeSetup<'a> {
     pub ours_end: &'a dyn Fn(&str) -> bool,
 }
 
+/// Whether `command`, which runs Nyx's script, is the script's full path
+/// written without the quotes `wanted` (from `shell_word`) has.
+fn unquoted(command: &str, wanted: &str) -> bool {
+    let command = command.trim();
+    command.starts_with('/') && command != wanted
+}
+
 /// `path` as a word of a shell command.
 fn shell_word(path: &Path) -> String {
     let text = path.display().to_string();
@@ -718,7 +739,7 @@ fn claude(env: &Env, args: &Args) -> Step {
             .is_some_and(|rest| env.runs(rest, &segment) || env.runs(rest.trim_end().trim_matches('\''), &segment))
     };
     let nyx = ClaudeSetup {
-        status: &status.display().to_string(),
+        status: &shell_word(&status),
         end: &end,
         ours_status: &ours_status,
         ours_end: &ours_end,
@@ -814,6 +835,9 @@ pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Res
     let current = map.get("statusLine").cloned();
     let current_command = current.as_ref().and_then(|s| s.get("command")).and_then(|c| c.as_str());
     let status_ours = current_command.is_some_and(nyx.ours_status);
+    // Nyx's status line as older versions wrote it: the full path without
+    // quotes, which does not run when the path has a space.
+    let stale = status_ours && current_command.is_some_and(|c| unquoted(c, nyx.status));
     if current.is_some() && !status_ours && !force {
         let what = current_command.map_or_else(|| "another status line".to_string(), |c| format!("status line {c:?}"));
         return Ok((
@@ -825,11 +849,15 @@ pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Res
         Ok(found) => found,
         Err(err) => return Ok((Edit::Refused(format!("skipped: {err}; add the hooks by hand")), None)),
     };
-    if status_ours && end_ours {
+    if status_ours && !stale && end_ours {
         return Ok((Edit::Unchanged("already set up".into()), None));
     }
     let mut what = Vec::new();
     let mut replaced = None;
+    if stale && let Some(serde_json::Value::Object(line)) = map.get_mut("statusLine") {
+        what.push("quote the statusLine path");
+        line.insert("command".into(), nyx.status.into());
+    }
     if !status_ours {
         what.push(if current.is_some() { "replace statusLine" } else { "set statusLine" });
         replaced = current;
@@ -922,7 +950,7 @@ fn codex(env: &Env, args: &Args) -> Step {
     let edit = if args.remove {
         codex_remove(current, ours)
     } else {
-        codex_install(current, &command.display().to_string(), ours)
+        codex_install(current, &shell_word(&command), ours)
     };
     let mut step = step_for(Target::Codex, &path, env, text.as_deref(), edit);
     if !args.remove && !step.ops.is_empty() {
@@ -960,7 +988,7 @@ pub fn codex_install(text: &str, command: &str, ours: impl Fn(&str) -> bool) -> 
     let Some(hooks) = hooks.as_table_mut() else {
         return Ok(Edit::Refused("skipped: `hooks` is not a plain table; add the hooks by hand".into()));
     };
-    let mut added = Vec::new();
+    let (mut added, mut quoted) = (Vec::new(), Vec::new());
     for event in CODEX_EVENTS {
         let entries = hooks.entry(event).or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
         let Some(entries) = entries.as_array_of_tables_mut() else {
@@ -969,6 +997,22 @@ pub fn codex_install(text: &str, command: &str, ours: impl Fn(&str) -> bool) -> 
             )));
         };
         if entries.iter().any(|e| hook_commands(e).iter().any(|c| ours(c))) {
+            // Quote a path that older versions wrote bare.
+            let mut changed = false;
+            for entry in entries.iter_mut() {
+                if let Some(Item::ArrayOfTables(inner)) = entry.get_mut("hooks") {
+                    for hook in inner.iter_mut() {
+                        let old = hook.get("command").and_then(|c| c.as_str()).filter(|c| ours(c) && unquoted(c, command));
+                        if old.is_some() {
+                            hook["command"] = value(command);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                quoted.push(event);
+            }
             continue;
         }
         let mut hook = Table::new();
@@ -984,12 +1028,19 @@ pub fn codex_install(text: &str, command: &str, ours: impl Fn(&str) -> bool) -> 
         entries.push(entry);
         added.push(event);
     }
-    if added.is_empty() {
+    if added.is_empty() && quoted.is_empty() {
         return Ok(Edit::Unchanged("already set up".into()));
     }
     let out = doc.to_string();
     let out = out.strip_prefix('\n').map(str::to_string).unwrap_or(out);
-    Ok(Edit::Changed(out, format!("add {} hooks", added.join(", "))))
+    let mut what = Vec::new();
+    if !added.is_empty() {
+        what.push(format!("add {} hooks", added.join(", ")));
+    }
+    if !quoted.is_empty() {
+        what.push(format!("quote the path in {} hooks", quoted.join(", ")));
+    }
+    Ok(Edit::Changed(out, what.join(", ")))
 }
 
 /// Remove the hooks that run Nyx's command, and entries and tables left
@@ -1695,5 +1746,76 @@ command = "docs-mcp"
         // No temporary files are left behind by any of it.
         let left: Vec<_> = snapshot(&home).into_iter().filter(|(p, _)| p.to_string_lossy().contains("nyx-tmp")).collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn commands_are_quoted_when_home_has_a_space() {
+        let (_s, env) = scratch("with space");
+        let home = env.home.clone();
+        assert!(home.display().to_string().contains(' '));
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let settings = home.join(".claude/settings.json");
+        let config = home.join(".codex/config.toml");
+        let status = shell_word(&env.script(STATUS_LINE));
+        let hook = shell_word(&env.script(CODEX_HOOK));
+        assert!(status.starts_with('\'') && hook.starts_with('\''));
+        let (code, out) = setup(&env, &[]);
+        assert_eq!(code, 0, "{out}");
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(value["statusLine"]["command"], status.as_str());
+        let doc: toml::Table = std::fs::read_to_string(&config).unwrap().parse().unwrap();
+        assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"].as_str(), Some(hook.as_str()));
+        let before = snapshot(&home);
+        let (_, out) = setup(&env, &[]);
+        assert!(out.contains("claude   already set up") && out.contains("codex    already set up"), "{out}");
+        assert_eq!(snapshot(&home), before);
+
+        // As older versions wrote them, without quotes: recognised, and
+        // quoted on the next run.
+        let bare_status = env.script(STATUS_LINE).display().to_string();
+        let bare_hook = env.script(CODEX_HOOK).display().to_string();
+        let text = std::fs::read_to_string(&settings).unwrap().replace(&status, &bare_status);
+        std::fs::write(&settings, &text).unwrap();
+        let toml = std::fs::read_to_string(&config).unwrap().replace(&hook, &bare_hook);
+        std::fs::write(&config, &toml).unwrap();
+        let (code, out) = setup(&env, &[]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("quote the statusLine path"), "{out}");
+        assert!(out.contains("quote the path in SessionStart, Stop, SessionEnd hooks"), "{out}");
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(value["statusLine"]["command"], status.as_str());
+        assert!(!std::fs::read_to_string(&config).unwrap().contains(&format!("\"{bare_hook}\"")));
+
+        // The old form is removed as well.
+        std::fs::write(&settings, &text).unwrap();
+        std::fs::write(&config, &toml).unwrap();
+        let (code, out) = setup(&env, &["--remove"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}\n");
+        assert!(!std::fs::read_to_string(&config).unwrap().contains("hooks"));
+    }
+
+    #[test]
+    fn a_failed_change_stops_the_rest_of_its_step() {
+        let (_s, env) = scratch("stop");
+        let home = env.home.clone();
+        let settings = home.join(".claude/settings.json");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let mine = r#"{"statusLine": {"type": "command", "command": "~/bin/mine.sh"}}"#;
+        std::fs::write(&settings, mine).unwrap();
+        // The scripts are in place, but setup's state cannot be written.
+        assert_eq!(setup(&env, &["scripts"]).0, 0);
+        let dir = env.state.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let (code, out) = setup(&env, &["claude", "--force"]);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("FAILED"), "{out}");
+        assert!(out.contains("update ~/.claude/settings.json (skipped: an earlier change failed)"), "{out}");
+        // The user's status line is still there, since it could not be
+        // recorded.
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+        assert!(!env.state.exists());
     }
 }

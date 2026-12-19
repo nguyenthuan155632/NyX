@@ -185,7 +185,7 @@ impl Images {
     // ----- input and replies ------------------------------------------------
 
     /// Feeds PTY output to the terminal. Use this instead of
-    /// `Terminal::advance`: the input is split after every ST (and RIS), so
+    /// `Terminal::advance`: the input is split after every ST, BEL and RIS, so
     /// that work needing the terminal's state is done right after the
     /// command that asked for it, and image replies keep their place among
     /// the terminal's own.
@@ -209,7 +209,15 @@ impl Images {
                 i += 1;
                 continue;
             }
-            match bytes[i..].iter().position(|&b| b == 0x1b) {
+            match bytes[i..].iter().position(|&b| b == 0x1b || b == 0x07) {
+                Some(n) if bytes[i + n] == 0x07 => {
+                    // BEL ends OSC sequences (the usual end of iTerm2
+                    // images); elsewhere the extra split does no harm.
+                    i += n + 1;
+                    term.advance(&bytes[start..i]);
+                    start = i;
+                    self.after(term, false);
+                }
                 Some(n) => {
                     i += n + 1;
                     esc = true;
@@ -288,7 +296,11 @@ impl Images {
     /// thread; `waker` is called from that thread when results are ready
     /// for [`Images::poll`]. Without a waker everything decodes at once.
     pub fn set_waker(&self, waker: Option<Waker>) {
-        self.lock().set_waker(waker);
+        // Called with no lock held, so that it may call into the store.
+        let wake = self.lock().set_waker(waker);
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 
     // ----- settings -----------------------------------------------------------

@@ -42,8 +42,9 @@ mod sys;
 
 pub use command::{Command, Login};
 pub use lock::{TermGuard, TermLock};
-pub use procinfo::{child_pids, process_cwd, process_name, terminal_pgrp};
+pub use procinfo::{child_pids, group_name, group_pids, process_cwd, process_name, terminal_pgrp};
 pub use pty::{Event, Options, Pty, Sink, WindowSize, WriteError, Writer};
+pub use spawn::spawn_lock;
 
 /// Number of open descriptors in this process; for leak checks in tests.
 pub fn open_fd_count() -> usize {

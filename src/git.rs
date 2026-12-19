@@ -36,14 +36,17 @@ pub fn shell_cwd(pid: u32) -> Option<PathBuf> {
 }
 
 /// Name of the process group in the foreground of shell `pid`'s terminal,
-/// unless that is the shell (at its prompt).
+/// unless that is the shell (at its prompt). The group's leader may have
+/// exited while the rest runs on (`cat big | less` once `cat` is done): the
+/// name is then another member's, and empty if none can be named, which
+/// still counts as a job.
 pub fn foreground_job(pid: u32) -> Option<String> {
     let pid = i32::try_from(pid).ok()?;
     let pgrp = nyx_pty::terminal_pgrp(pid)?;
     if pgrp == pid || pgrp <= 0 {
         return None;
     }
-    nyx_pty::process_name(pgrp).filter(|n| !n.is_empty())
+    Some(nyx_pty::group_name(pgrp).unwrap_or_default())
 }
 
 /// Branch name and number of changed files from `git status --porcelain=v1 -b`.
@@ -335,7 +338,8 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
 /// but failed (not a repository).
 fn git_status(git: &Path, dir: &Path, untracked: bool, timeout: Duration) -> Outcome {
     let start = Instant::now();
-    let child = Command::new(git)
+    let mut cmd = Command::new(git);
+    cmd
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
@@ -350,8 +354,13 @@ fn git_status(git: &Path, dir: &Path, untracked: bool, timeout: Duration) -> Out
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Its own process group, so a timeout kills whatever git started.
-        .process_group(0)
-        .spawn();
+        .process_group(0);
+    // git keeps the descriptors it inherits: none may be half made by a
+    // PTY being opened at this moment.
+    let child = {
+        let _guard = nyx_pty::spawn_lock();
+        cmd.spawn()
+    };
     let Ok(mut child) = child else {
         return Outcome::Failed;
     };
@@ -406,8 +415,8 @@ fn kill(mut child: std::process::Child) {
 /// Whether `dir` is on a local file system. Uses the kernel's cached mount
 /// list (`MNT_NOWAIT`), which never waits on a network server; unknown
 /// counts as local.
-fn is_local(dir: &Path) -> bool {
-    mounts().map_or(true, |m| local_in(&m, dir))
+pub fn is_local(dir: &Path) -> bool {
+    mounts().is_none_or(|m| local_in(&m, dir))
 }
 
 /// Mount points and whether each is local.
@@ -479,6 +488,32 @@ mod tests {
             job = foreground_job(shell);
         }
         assert_eq!(job.as_deref(), Some("sleep"));
+        pty.close(Duration::from_secs(2));
+    }
+
+    /// A pipeline whose first command (the group's leader) is done still
+    /// counts as a job, named after a command that still runs.
+    #[test]
+    fn job_outlives_its_group_leader() {
+        let mut cmd = nyx_pty::Command::new("/bin/sh");
+        cmd.arg("-i");
+        let size = nyx_pty::WindowSize::with_cells(80, 24, 8, 16);
+        let pty = nyx_pty::Pty::spawn(&cmd, size, nyx_pty::Options::default()).unwrap();
+        let sink = std::sync::Arc::new(nyx_pty::TermLock::new(Discard));
+        pty.attach(sink, |_| {}).unwrap();
+        let shell = pty.shell_pid();
+        pty.write(&b"/usr/bin/true | /bin/sleep 30\n"[..]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let leader_gone = || {
+            nyx_pty::terminal_pgrp(shell as i32)
+                .is_some_and(|g| g != shell as i32 && nyx_pty::process_name(g).is_none())
+        };
+        while !leader_gone() {
+            assert!(Instant::now() < deadline, "the pipeline's leader never went");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(foreground_job(shell).as_deref(), Some("sleep"));
+        assert_eq!(pty.foreground_name().as_deref(), Some("sleep"));
         pty.close(Duration::from_secs(2));
     }
 

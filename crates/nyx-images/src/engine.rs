@@ -9,8 +9,8 @@
 //! out of history, cleared, reflowed) in [`Engine::reconcile`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use nyx_vt::{DeleteTarget, GraphicsCommand, GraphicsContext, GraphicsProtocol, Terminal};
@@ -58,6 +58,8 @@ pub(crate) struct Image {
     pub(crate) pixels: Option<Arc<Pixels>>,
     /// Decode job in flight; 0 when none.
     job: u64,
+    /// Set to stop that job if the image goes before it is decoded.
+    cancel: Option<Arc<AtomicBool>>,
     bytes: usize,
     used: u64,
 }
@@ -152,32 +154,58 @@ struct Job {
     id: u64,
     format: Format,
     data: Vec<u8>,
+    /// Set when the image went away: the job is skipped.
+    cancel: Arc<AtomicBool>,
 }
+
+/// Reply to a transmission whose image went before its decode finished.
+const CANCELLED: &str = "ECANCELED:image removed before it was decoded";
 
 struct Worker {
     jobs: Sender<Job>,
     done: Receiver<(u64, Result<Pixels, String>)>,
+    /// The waker the thread calls after each decode. Changing it keeps the
+    /// thread and the jobs it has queued.
+    waker: Arc<Mutex<Option<Waker>>>,
 }
 
 impl Worker {
     fn spawn(waker: Waker) -> Option<Self> {
         let (jobs, job_rx) = mpsc::channel::<Job>();
         let (done_tx, done) = mpsc::channel();
+        let shared = Arc::new(Mutex::new(Some(waker)));
+        let current = shared.clone();
         std::thread::Builder::new()
             .name("image decoder".into())
             .spawn(move || {
                 // Ends when the store (and with it `jobs`) is dropped.
                 while let Ok(job) = job_rx.recv() {
+                    if job.cancel.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     let result = decode::decode(job.format, &job.data);
                     drop(job.data);
                     if done_tx.send((job.id, result)).is_err() {
                         break;
                     }
-                    waker();
+                    // Called outside the lock, so that a waker may set
+                    // another one.
+                    let waker = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(waker) = waker {
+                        waker();
+                    }
                 }
             })
             .ok()?;
-        Some(Self { jobs, done })
+        Some(Self {
+            jobs,
+            done,
+            waker: shared,
+        })
+    }
+
+    fn set_waker(&self, waker: Option<Waker>) {
+        *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = waker;
     }
 }
 
@@ -259,14 +287,17 @@ enum Deferred {
     /// Kitty moves the cursor to the start of the next line when an image
     /// reaches the right edge; nyx-vt leaves it at the edge with a pending
     /// wrap. Finished here if the cursor is still where the placement left
-    /// it.
-    WrapCursor { line: usize },
+    /// it: `rows` below screen line `start`, as far as the scroll region
+    /// lets it go.
+    WrapCursor { start: usize, rows: usize },
 }
 
 pub(crate) struct Engine {
     pub(crate) stores: [Store; 2],
     /// The alternate screen is active (as far as the store knows).
     pub(crate) alt: bool,
+    /// The terminal's count of alternate screen clears, as last seen.
+    alt_clears: u64,
     budget: usize,
     used: usize,
     tick: u64,
@@ -298,6 +329,7 @@ impl Engine {
         Self {
             stores: Default::default(),
             alt: false,
+            alt_clears: 0,
             budget,
             used: 0,
             tick: 0,
@@ -334,9 +366,24 @@ impl Engine {
         self.used
     }
 
-    pub(crate) fn set_waker(&mut self, waker: Option<Waker>) {
+    /// Returns the new waker when it should be called once, outside every
+    /// lock: a decode is queued, running or finished but not yet polled.
+    /// One that finished while no waker was set woke no one, and the thread
+    /// wakes only when a decode ends.
+    #[must_use]
+    pub(crate) fn set_waker(&mut self, waker: Option<Waker>) -> Option<Waker> {
+        // The decoder thread keeps running: decodes already queued finish
+        // and wake the new waker, and their replies are not held back.
+        if let Some(worker) = &self.worker {
+            worker.set_waker(waker.clone());
+        }
         self.waker = waker;
-        self.worker = None;
+        let waiting = self.worker.is_some()
+            && self
+                .stores
+                .iter()
+                .any(|s| s.images.values().any(|i| i.job != 0));
+        if waiting { self.waker.clone() } else { None }
     }
 
     pub(crate) fn set_cell_size(&mut self, width: u32, height: u32) {
@@ -367,11 +414,16 @@ impl Engine {
 
     // ----- screens --------------------------------------------------------
 
-    /// The terminal is on the alternate screen (`true`) or the main one.
-    fn set_alt(&mut self, alt: bool) {
-        if alt && !self.alt {
-            // Entering the alternate screen starts it without images.
+    /// The terminal is on the alternate screen (`true`) or the main one, and
+    /// has cleared the alternate screen `clears` times.
+    fn set_alt(&mut self, alt: bool, clears: u64) {
+        if clears != self.alt_clears {
+            // The terminal cleared the alternate screen (on entering it with
+            // mode 1049, leaving it with 1047, maybe both since the last
+            // look): its images went with the text. Mode 47 keeps both.
+            self.alt_clears = clears;
             self.clear_store(true);
+            self.stale = true;
         }
         if alt != self.alt {
             self.stale = true;
@@ -398,10 +450,44 @@ impl Engine {
         if !store.images.is_empty() {
             self.removed += 1;
         }
-        store.images.clear();
+        let images: Vec<Image> = store.images.drain().map(|(_, i)| i).collect();
         store.metas.clear();
         store.virtuals.clear();
         self.used -= freed;
+        for image in &images {
+            self.cancel_decode(image);
+        }
+    }
+
+    /// Stops the decode of an image that is going away, and answers the
+    /// reply waiting for it now rather than after a decode nobody needs.
+    fn cancel_decode(&mut self, image: &Image) {
+        if image.job == 0 {
+            return;
+        }
+        if let Some(cancel) = &image.cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.resolve(image.job, &Err(CANCELLED.to_string()));
+    }
+
+    /// Turns the replies waiting for decode `job` into their final text.
+    fn resolve(&mut self, job: u64, result: &Result<(), String>) {
+        for slot in self.queue.iter_mut().chain(self.fresh.iter_mut()) {
+            if let Slot::Pending {
+                job: j,
+                keys,
+                quiet,
+            } = slot
+                && *j == job
+            {
+                *slot = Slot::Ready(
+                    reply_text(keys, *quiet, result)
+                        .map(String::into_bytes)
+                        .unwrap_or_default(),
+                );
+            }
+        }
     }
 
     // ----- images -----------------------------------------------------------
@@ -424,6 +510,7 @@ impl Engine {
                     self.stale = true;
                 }
             }
+            self.cancel_decode(&image);
         }
     }
 
@@ -567,9 +654,11 @@ impl Engine {
                         .images
                         .get_mut(&id)
                         .expect("found above");
+                    // Done: removing the image below no longer cancels.
+                    image.job = 0;
+                    image.cancel = None;
                     if pixels.width == image.width && pixels.height == image.height {
                         image.pixels = Some(Arc::new(pixels));
-                        image.job = 0;
                         Ok(())
                     } else {
                         self.remove_image(alt, id, out);
@@ -577,27 +666,17 @@ impl Engine {
                     }
                 }
                 (Some((alt, id)), Err(e)) => {
+                    if let Some(image) = self.stores[alt as usize].images.get_mut(&id) {
+                        image.job = 0;
+                        image.cancel = None;
+                    }
                     self.remove_image(alt, id, out);
                     Err(e)
                 }
-                // Deleted meanwhile; kitty would have replied before deleting.
-                (None, result) => result.map(drop),
+                // Removed while decoding: its reply went out then.
+                (None, _) => continue,
             };
-            for slot in self.queue.iter_mut().chain(self.fresh.iter_mut()) {
-                if let Slot::Pending {
-                    job: j,
-                    keys,
-                    quiet,
-                } = slot
-                    && *j == job
-                {
-                    *slot = Slot::Ready(
-                        reply_text(keys, *quiet, &result)
-                            .map(String::into_bytes)
-                            .unwrap_or_default(),
-                    );
-                }
-            }
+            self.resolve(job, &result);
         }
         changed
     }
@@ -605,7 +684,7 @@ impl Engine {
     // ----- terminal hookup --------------------------------------------------
 
     pub(crate) fn begin(&mut self, protocol: GraphicsProtocol, ctx: &GraphicsContext) {
-        self.set_alt(ctx.alt_screen);
+        self.set_alt(ctx.alt_screen, ctx.alt_screen_clears);
         if ctx.cell_px.0 > 0 && ctx.cell_px.1 > 0 {
             self.cell = (ctx.cell_px.0 as u32, ctx.cell_px.1 as u32);
         }
@@ -658,7 +737,7 @@ impl Engine {
     /// Run by the host after every piece of input that ended a command.
     pub(crate) fn sync(&mut self, term: &mut Terminal) -> Option<&'static [u8]> {
         let mut out = Vec::new();
-        self.set_alt(term.is_alt_screen());
+        self.set_alt(term.is_alt_screen(), term.alt_screen_clears());
         self.poll_into(&mut out);
         let mut free = false;
         let mut inject = None;
@@ -685,7 +764,17 @@ impl Engine {
                     self.stale = true;
                 }
                 Deferred::FreeUnplaced => free = true,
-                Deferred::WrapCursor { line } => {
+                Deferred::WrapCursor { start, rows } => {
+                    // The placement moved the cursor down by index, which
+                    // stops at the region's bottom margin when it started
+                    // above it, otherwise at the screen's last line.
+                    let region = term.scroll_region();
+                    let last = if start < region.end {
+                        region.end - 1
+                    } else {
+                        term.lines() - 1
+                    };
+                    let line = (start + rows - 1).min(last);
                     let c = term.cursor();
                     if c.pending_wrap && c.col + 1 == term.cols() && c.line == line {
                         // Carriage return, then index (scrolling if needed).
@@ -957,10 +1046,10 @@ impl Engine {
             return;
         }
         self.tick += 1;
-        let (pixels, job) = match ready {
-            Ready::Now(pixels) => (Some(Arc::new(pixels)), 0),
+        let (pixels, job, cancel) = match ready {
+            Ready::Now(pixels) => (Some(Arc::new(pixels)), 0, None),
             Ready::Later(format, data) => match self.submit(format, data) {
-                Ok(job) => (None, job),
+                Ok((job, cancel)) => (None, job, Some(cancel)),
                 Err(e) => {
                     self.reply(&keys, cmd.quiet, Err(e), out);
                     return;
@@ -976,6 +1065,7 @@ impl Engine {
             height,
             pixels,
             job,
+            cancel,
             bytes,
             used: self.tick,
         };
@@ -1016,6 +1106,11 @@ impl Engine {
             100 => None,
             f => return Err(format!("EINVAL:unknown format {f}")),
         };
+        // Raw pixels are refused by their declared size before anything is
+        // inflated or copied, as PNGs are by their header.
+        if raw_bpp.is_some() && decode::checked_size(cmd.width, cmd.height)? > self.budget {
+            return Err("ENOSPC:image larger than the memory budget".into());
+        }
         let data = match cmd.compression {
             0 => data,
             b'z' => {
@@ -1023,7 +1118,7 @@ impl Engine {
                     Some(bpp) => decode::checked_size(cmd.width, cmd.height)? / 4 * bpp,
                     None => self.budget,
                 };
-                decode::inflate(&data, limit)?
+                decode::inflate(&data, limit.min(self.budget))?
             }
             c => return Err(format!("EINVAL:unknown compression {}", c as char)),
         };
@@ -1063,7 +1158,7 @@ impl Engine {
         Ok((pixels.width, pixels.height, Ready::Now(pixels)))
     }
 
-    fn submit(&mut self, format: Format, data: Vec<u8>) -> Result<u64, String> {
+    fn submit(&mut self, format: Format, data: Vec<u8>) -> Result<(u64, Arc<AtomicBool>), String> {
         if self.worker.is_none() {
             let waker = self.waker.clone().ok_or("EINVAL:no decoder")?;
             self.worker = Some(Worker::spawn(waker).ok_or("EINVAL:cannot start decoder")?);
@@ -1071,11 +1166,17 @@ impl Engine {
         self.next_job += 1;
         let id = self.next_job;
         let worker = self.worker.as_ref().ok_or("EINVAL:no decoder")?;
+        let cancel = Arc::new(AtomicBool::new(false));
         worker
             .jobs
-            .send(Job { id, format, data })
+            .send(Job {
+                id,
+                format,
+                data,
+                cancel: cancel.clone(),
+            })
             .map_err(|_| "EINVAL:decoder stopped")?;
-        Ok(id)
+        Ok((id, cancel))
     }
 
     /// Puts image `id` at the cursor (or makes a virtual placement).
@@ -1121,14 +1222,23 @@ impl Engine {
             });
             return Ok(());
         }
-        let (dw, dh) = match (cols, rows) {
-            (0, 0) => (sw as f32, sh as f32),
-            (c, 0) => (c as f32 * cw, c as f32 * cw * sh as f32 / sw as f32),
-            (0, r) => (r as f32 * ch * sw as f32 / sh as f32, r as f32 * ch),
-            (c, r) => (c as f32 * cw, r as f32 * ch),
-        };
         let x_off = (cmd.x_off as f32).min(cw - 1.0);
         let y_off = (cmd.y_off as f32).min(ch - 1.0);
+        // As in kitty, an image given `c` or `r` ends at the edge of those
+        // cells: the offset into the first cell comes out of its size. With
+        // neither it keeps its own size and the offset adds to the cells.
+        let (dw, dh) = match (cols, rows) {
+            (0, 0) => (sw as f32, sh as f32),
+            (c, 0) => {
+                let w = c as f32 * cw - x_off;
+                (w, w * sh as f32 / sw as f32)
+            }
+            (0, r) => {
+                let h = r as f32 * ch - y_off;
+                (h * sw as f32 / sh as f32, h)
+            }
+            (c, r) => (c as f32 * cw - x_off, r as f32 * ch - y_off),
+        };
         self.add_placement(
             id,
             cmd.placement,
@@ -1261,9 +1371,10 @@ impl Engine {
             move_cursor,
         });
         if move_cursor && self.ctx.col + cols as usize >= self.ctx.cols {
-            // The cursor ends on the image's last row (scrolling if needed).
-            let line = (self.ctx.line + rows as usize - 1).min(self.ctx.lines - 1);
-            self.deferred.push(Deferred::WrapCursor { line });
+            self.deferred.push(Deferred::WrapCursor {
+                start: self.ctx.line,
+                rows: rows.max(1) as usize,
+            });
         }
     }
 
@@ -1465,10 +1576,10 @@ impl Engine {
         if !self.evict(bytes, out) {
             return;
         }
-        let (pixels, job) = match ready {
-            Ready::Now(pixels) => (Some(Arc::new(pixels)), 0),
+        let (pixels, job, cancel) = match ready {
+            Ready::Now(pixels) => (Some(Arc::new(pixels)), 0, None),
             Ready::Later(format, data) => match self.submit(format, data) {
-                Ok(job) => (None, job),
+                Ok((job, cancel)) => (None, job, Some(cancel)),
                 Err(_) => return,
             },
         };
@@ -1483,6 +1594,7 @@ impl Engine {
             height: ih,
             pixels,
             job,
+            cancel,
             bytes,
             used: self.tick,
         };

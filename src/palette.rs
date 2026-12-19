@@ -1,5 +1,7 @@
 //! Commands: what the keyboard shortcuts and the command palette can run.
 
+use winit::keyboard::NamedKey;
+
 use crate::panes::Dir;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +30,22 @@ pub enum Action {
     ToggleGlass,
     TogglePalette,
     Quit,
+    /// Select the focused pane's scrollback and screen.
+    SelectAll,
+    ScrollTop,
+    ScrollBottom,
+    ScrollPageUp,
+    ScrollPageDown,
+    /// Show the previous / next shell prompt at the top of the view.
+    PromptPrev,
+    PromptNext,
+    ToggleFullscreen,
+    /// Open the search field of the focused pane.
+    Find,
+    /// The next match up (older) / down (newer); opens the search field
+    /// when it is closed.
+    FindNext,
+    FindPrev,
 }
 
 impl Action {
@@ -42,6 +60,12 @@ impl Action {
                 | Action::Focus(_)
                 | Action::FontBigger
                 | Action::FontSmaller
+                | Action::ScrollPageUp
+                | Action::ScrollPageDown
+                | Action::PromptPrev
+                | Action::PromptNext
+                | Action::FindNext
+                | Action::FindPrev
         )
     }
 }
@@ -100,6 +124,13 @@ pub const COMMANDS: &[Command] = &[
         Action::NewWindow,
     ),
     cmd(
+        "WN",
+        "Window: Toggle full screen",
+        "Also ⌃⌘F",
+        "⌘↩",
+        Action::ToggleFullscreen,
+    ),
+    cmd(
         "PN",
         "Pane: Split right",
         "New pane beside the focused one",
@@ -128,6 +159,52 @@ pub const COMMANDS: &[Command] = &[
         "⌘V",
         Action::Paste,
     ),
+    cmd(
+        "ED",
+        "Edit: Select all",
+        "The focused pane's scrollback and screen",
+        "⌘A",
+        Action::SelectAll,
+    ),
+    cmd(
+        "FD",
+        "Find: Search scrollback…",
+        "Case-insensitive, in the focused pane",
+        "⌘F",
+        Action::Find,
+    ),
+    cmd(
+        "FD",
+        "Find: Next match",
+        "The next one up, towards older output",
+        "⌘G",
+        Action::FindNext,
+    ),
+    cmd(
+        "FD",
+        "Find: Previous match",
+        "The next one down, towards newer output",
+        "⌘⇧G",
+        Action::FindPrev,
+    ),
+    cmd(
+        "SC",
+        "Scroll: Previous prompt",
+        "Jump to the prompt above (shell integration)",
+        "⌘↑",
+        Action::PromptPrev,
+    ),
+    cmd(
+        "SC",
+        "Scroll: Next prompt",
+        "Jump to the prompt below (shell integration)",
+        "⌘↓",
+        Action::PromptNext,
+    ),
+    cmd("SC", "Scroll: Page up", "One screen up", "⌘PgUp", Action::ScrollPageUp),
+    cmd("SC", "Scroll: Page down", "One screen down", "⌘PgDn", Action::ScrollPageDown),
+    cmd("SC", "Scroll: To top", "The start of the scrollback", "⌘Home", Action::ScrollTop),
+    cmd("SC", "Scroll: To bottom", "Back to the prompt", "⌘End", Action::ScrollBottom),
     cmd(
         "ED",
         "Edit: Clear scrollback",
@@ -249,8 +326,13 @@ pub fn scroll_to(selected: usize, scroll: usize, rows: usize) -> usize {
 }
 
 /// Action for Cmd + `key` (the key without modifiers, lowercase letters).
-pub fn shortcut(key: &str, shift: bool) -> Option<Action> {
-    let action = match (key.to_lowercase().as_str(), shift) {
+/// Ctrl makes a difference only for ⌃⌘F, full screen as in other macOS apps.
+pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
+    let key = key.to_lowercase();
+    if ctrl && key == "f" {
+        return Some(Action::ToggleFullscreen);
+    }
+    let action = match (key.as_str(), shift) {
         ("t", _) => Action::NewTab,
         ("n", _) => Action::NewWindow,
         ("w", _) => Action::ClosePane,
@@ -259,6 +341,10 @@ pub fn shortcut(key: &str, shift: bool) -> Option<Action> {
         ("d", true) => Action::SplitDown,
         ("c", _) => Action::Copy,
         ("v", _) => Action::Paste,
+        ("a", false) => Action::SelectAll,
+        ("f", false) => Action::Find,
+        ("g", false) => Action::FindNext,
+        ("g", true) => Action::FindPrev,
         ("k", false) => Action::TogglePalette,
         ("k", true) => Action::ClearScrollback,
         ("o", true) => Action::ToggleGlass,
@@ -272,6 +358,22 @@ pub fn shortcut(key: &str, shift: bool) -> Option<Action> {
             Ok(n @ 1..=8) => Action::SelectTab(n - 1),
             _ => return None,
         },
+    };
+    Some(action)
+}
+
+/// Action for Cmd + a named key (Cmd + Option + arrows move the focus, and
+/// Cmd + Left / Right / Backspace / Delete edit the line; neither comes here).
+pub fn named_shortcut(key: NamedKey, shift: bool) -> Option<Action> {
+    let action = match key {
+        NamedKey::Enter if !shift => Action::ToggleFullscreen,
+        NamedKey::ArrowUp => Action::PromptPrev,
+        NamedKey::ArrowDown => Action::PromptNext,
+        NamedKey::Home => Action::ScrollTop,
+        NamedKey::End => Action::ScrollBottom,
+        NamedKey::PageUp => Action::ScrollPageUp,
+        NamedKey::PageDown => Action::ScrollPageDown,
+        _ => return None,
     };
     Some(action)
 }
@@ -340,6 +442,7 @@ mod tests {
 
     #[test]
     fn shortcuts() {
+        let shortcut = |key, shift| shortcut(key, shift, false);
         assert_eq!(shortcut("k", false), Some(Action::TogglePalette));
         assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));
         assert_eq!(shortcut("d", true), Some(Action::SplitDown));
@@ -350,6 +453,75 @@ mod tests {
         assert_eq!(shortcut("]", false), None);
         assert_eq!(shortcut("o", false), None);
         assert_eq!(shortcut("x", false), None);
+        assert_eq!(shortcut("a", false), Some(Action::SelectAll));
+        assert_eq!(shortcut("a", true), None);
+        assert_eq!(shortcut("f", false), Some(Action::Find));
+        assert_eq!(shortcut("F", true), None);
+        assert_eq!(shortcut("g", false), Some(Action::FindNext));
+        assert_eq!(shortcut("G", true), Some(Action::FindPrev));
+    }
+
+    #[test]
+    fn ctrl_cmd_f_is_full_screen() {
+        assert_eq!(shortcut("f", false, true), Some(Action::ToggleFullscreen));
+        assert_eq!(shortcut("F", true, true), Some(Action::ToggleFullscreen));
+        // Ctrl changes nothing else.
+        assert_eq!(shortcut("t", false, true), Some(Action::NewTab));
+        assert_eq!(shortcut("g", false, true), Some(Action::FindNext));
+    }
+
+    #[test]
+    fn named_shortcuts() {
+        assert_eq!(named_shortcut(NamedKey::Enter, false), Some(Action::ToggleFullscreen));
+        assert_eq!(named_shortcut(NamedKey::Enter, true), None);
+        for shift in [false, true] {
+            assert_eq!(named_shortcut(NamedKey::ArrowUp, shift), Some(Action::PromptPrev));
+            assert_eq!(named_shortcut(NamedKey::ArrowDown, shift), Some(Action::PromptNext));
+            assert_eq!(named_shortcut(NamedKey::Home, shift), Some(Action::ScrollTop));
+            assert_eq!(named_shortcut(NamedKey::End, shift), Some(Action::ScrollBottom));
+            assert_eq!(named_shortcut(NamedKey::PageUp, shift), Some(Action::ScrollPageUp));
+            assert_eq!(named_shortcut(NamedKey::PageDown, shift), Some(Action::ScrollPageDown));
+        }
+        // Left / Right edit the line, and other keys mean nothing with Cmd.
+        for key in [NamedKey::ArrowLeft, NamedKey::ArrowRight, NamedKey::Backspace, NamedKey::Tab, NamedKey::Escape] {
+            assert_eq!(named_shortcut(key, false), None, "{key:?}");
+        }
+    }
+
+    /// Every command with a shortcut lists the key that runs it, and no
+    /// two commands claim the same key.
+    #[test]
+    fn listed_shortcuts_run_their_commands() {
+        let named = |s: &str| match s {
+            "↩" => Some(NamedKey::Enter),
+            "↑" => Some(NamedKey::ArrowUp),
+            "↓" => Some(NamedKey::ArrowDown),
+            "Home" => Some(NamedKey::Home),
+            "End" => Some(NamedKey::End),
+            "PgUp" => Some(NamedKey::PageUp),
+            "PgDn" => Some(NamedKey::PageDown),
+            _ => None,
+        };
+        let mut seen = Vec::new();
+        for c in COMMANDS.iter().filter(|c| !c.shortcut.is_empty()) {
+            assert!(!seen.contains(&c.shortcut), "{} twice", c.shortcut);
+            seen.push(c.shortcut);
+            let rest = c.shortcut.strip_prefix('⌘').unwrap();
+            let (shift, key) = match rest.strip_prefix('⇧') {
+                Some(key) => (true, key),
+                None => (false, rest),
+            };
+            let key = match key {
+                "+" => "=",
+                "−" => "-",
+                k => k,
+            };
+            let action = match named(key) {
+                Some(k) => named_shortcut(k, shift),
+                None => shortcut(key, shift, false),
+            };
+            assert_eq!(action, Some(c.action), "{}", c.shortcut);
+        }
     }
 
     #[test]
@@ -358,6 +530,16 @@ mod tests {
             assert!(action.repeats(), "{action:?}");
         }
         assert!(Action::Focus(Dir::Left).repeats());
+        for action in [
+            Action::ScrollPageUp,
+            Action::ScrollPageDown,
+            Action::PromptPrev,
+            Action::PromptNext,
+            Action::FindNext,
+            Action::FindPrev,
+        ] {
+            assert!(action.repeats(), "{action:?}");
+        }
         for action in [
             Action::Quit,
             Action::ClosePane,
@@ -370,6 +552,11 @@ mod tests {
             Action::Paste,
             Action::ClearScrollback,
             Action::FontReset,
+            Action::SelectAll,
+            Action::ScrollTop,
+            Action::ScrollBottom,
+            Action::ToggleFullscreen,
+            Action::Find,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

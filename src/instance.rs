@@ -410,6 +410,14 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    /// Held by tests that need a lock file or socket they close to be
+    /// closed for good: a pane another test forks meanwhile holds copies of
+    /// both until it closes the descriptors it inherited, which `spawn`
+    /// waits for under this lock.
+    fn no_forks() -> std::sync::MutexGuard<'static, ()> {
+        nyx_pty::spawn_lock()
+    }
+
     fn scratch(name: &str) -> PathBuf {
         // Short: socket paths are limited to about 100 bytes.
         let dir = PathBuf::from(format!("/tmp/nyx-inst-{}-{name}", std::process::id()));
@@ -533,6 +541,7 @@ mod tests {
     /// refused without being kept.
     #[test]
     fn segments_reach_the_holder() {
+        let _no_forks = no_forks();
         let dir = scratch("seg");
         let lock = lock(&dir).unwrap().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -563,6 +572,7 @@ mod tests {
 
     #[test]
     fn one_lock_holder_at_a_time() {
+        let _no_forks = no_forks();
         let dir = scratch("lock");
         let first = lock(&dir).unwrap();
         assert!(first.is_some());
@@ -578,6 +588,7 @@ mod tests {
     #[test]
     fn repro_read_only_lock_file() {
         use std::os::unix::fs::PermissionsExt;
+        let _no_forks = no_forks();
         let dir = scratch("rolock");
         std::fs::write(lock_path(&dir), "").unwrap();
         std::fs::set_permissions(lock_path(&dir), std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -595,6 +606,7 @@ mod tests {
     #[test]
     fn a_second_client_waits_for_the_app_the_first_one_starts() {
         use std::sync::{Arc, Mutex};
+        let _no_forks = no_forks();
         let dir = scratch("launch");
         let (tx, rx) = mpsc::channel::<Open>();
         let app: Arc<Mutex<Vec<(Lock, Server)>>> = Arc::default();
@@ -654,6 +666,7 @@ mod tests {
 
     #[test]
     fn nothing_running() {
+        let _no_forks = no_forks();
         let dir = scratch("none");
         let open = Open { dir: None, tab: false };
         assert_eq!(send(&dir, &open).unwrap(), Sent::NotRunning);
@@ -668,6 +681,7 @@ mod tests {
 
     #[test]
     fn requests_reach_the_holder_and_stale_sockets_are_replaced() {
+        let _no_forks = no_forks();
         let dir = scratch("serve");
         drop(UnixListener::bind(socket_path(&dir)).unwrap());
         let lock = lock(&dir).unwrap().unwrap();

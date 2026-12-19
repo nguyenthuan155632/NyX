@@ -64,6 +64,34 @@ pub fn child_pids(pid: libc::pid_t) -> Vec<libc::pid_t> {
         .collect()
 }
 
+/// Live members of process group `pgrp`, at most 64, its leader first when
+/// it is one of them.
+pub fn group_pids(pgrp: libc::pid_t) -> Vec<libc::pid_t> {
+    let mut pids = [0 as libc::pid_t; 64];
+    // SAFETY: the buffer is valid for its size in bytes; the call returns
+    // how many pids it wrote.
+    let n = unsafe {
+        libc::proc_listpgrppids(
+            pgrp,
+            pids.as_mut_ptr().cast(),
+            size_of_val(&pids) as libc::c_int,
+        )
+    };
+    let mut pids: Vec<_> = pids[..n.clamp(0, 64) as usize]
+        .iter()
+        .copied()
+        .filter(|&p| p > 0)
+        .collect();
+    pids.sort_by_key(|&p| p != pgrp);
+    pids
+}
+
+/// Name of process group `pgrp`: its leader's, or while the leader is gone
+/// (`cat big | less` once `cat` is done) that of another live member.
+pub fn group_name(pgrp: libc::pid_t) -> Option<String> {
+    process_name(pgrp).or_else(|| group_pids(pgrp).into_iter().find_map(process_name))
+}
+
 /// Foreground process group of the controlling terminal of `pid`'s session.
 pub fn terminal_pgrp(pid: libc::pid_t) -> Option<libc::pid_t> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();

@@ -440,6 +440,91 @@ fn async_decode_keeps_replies_in_order() {
 }
 
 #[test]
+fn removed_images_cancel_their_decode() {
+    let mut t = T::new(80, 24);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = wakes.clone();
+    t.images.set_waker(Some(Arc::new(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = tx.lock().unwrap().send(());
+    })));
+    let big = png(1100, 1000, false);
+    // Deleted before its decode finished: the reply says so at once, and
+    // nothing waits for the decoder.
+    t.feed(&apc("a=T,f=100,i=2,C=1", &big));
+    t.feed(b"\x1b_Ga=d,d=I,i=2\x1b\\\x1b[5n");
+    assert_eq!(
+        t.replies(),
+        "\x1b_Gi=2;ECANCELED:image removed before it was decoded\x1b\\\x1b[0n"
+    );
+    // Each retransmission cancels the decode of the one before.
+    for _ in 0..6 {
+        t.feed(&apc("a=T,f=100,i=1,C=1", &big));
+    }
+    t.feed(b"\x1b[5n");
+    let mut all = t.replies();
+    while !all.ends_with("\x1b[0n") {
+        wait_for_decode(&mut t, &rx);
+        all.push_str(&t.replies());
+    }
+    let cancelled = "\x1b_Gi=1;ECANCELED:image removed before it was decoded\x1b\\";
+    assert_eq!(all, format!("{}{}\x1b[0n", cancelled.repeat(5), ok(1)));
+    assert_eq!(t.images.image_count(), 1);
+    assert_eq!(t.draws().len(), 1);
+    // Only decodes already running when cancelled, and the last one, ran.
+    let woken = wakes.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(woken <= 3, "{woken} decodes finished");
+}
+
+/// A decode queued before the waker changes still finishes, wakes the new
+/// waker, and releases the replies behind it.
+#[test]
+fn changing_the_waker_keeps_queued_decodes() {
+    let mut t = T::new(80, 24);
+    t.images.set_waker(Some(Arc::new(|| {})));
+    t.feed(&apc("a=T,f=100,i=7", &png(1100, 1000, false)));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    t.images.set_waker(Some(Arc::new(move || {
+        let _ = tx.lock().unwrap().send(());
+    })));
+    t.feed(b"\x1b[5n");
+    let mut all = t.replies();
+    while !all.ends_with("\x1b[0n") {
+        wait_for_decode(&mut t, &rx);
+        all.push_str(&t.replies());
+    }
+    assert_eq!(all, format!("{}\x1b[0n", ok(7)));
+    assert_eq!(t.draws().len(), 1);
+}
+
+/// A decode that finishes while no waker is set is signalled to the next
+/// waker set, which may call back into the store.
+#[test]
+fn a_decode_finished_without_a_waker_wakes_the_next_one() {
+    let mut t = T::new(80, 24);
+    t.images.set_waker(Some(Arc::new(|| {})));
+    t.feed(&apc("a=T,f=100,i=1", &png(1100, 1000, false)));
+    t.images.set_waker(None);
+    // The decode finishes meanwhile; nothing can be watched for that
+    // without taking its result.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let images = t.images.clone();
+    t.images.set_waker(Some(Arc::new(move || {
+        let _ = images.used();
+        let _ = tx.lock().unwrap().send(());
+    })));
+    rx.recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the finished decode never woke the new waker");
+    assert!(t.images.poll(&mut t.term));
+    assert_eq!(t.replies(), ok(1));
+}
+
+#[test]
 fn iterm_inline_images() {
     let mut t = T::new(40, 10);
     let png = png(30, 40, true);
@@ -556,8 +641,11 @@ fn hostile_input_never_panics_or_grows() {
     t.replies();
     assert!(t.images.used() <= nyx_images::DEFAULT_BUDGET);
     assert!(t.term.cursor().line < t.term.lines());
-    // A huge declared size is refused without allocating it.
+    // A huge declared size is refused without allocating it: over the
+    // budget by its size alone, otherwise for missing data.
     t.feed(&apc("a=t,f=32,s=10000,v=10000,i=1", &[0; 16]));
+    assert!(t.replies().contains("ENOSPC"));
+    t.feed(&apc("a=t,f=32,s=8000,v=8000,i=1", &[0; 16]));
     assert!(t.replies().contains("ENODATA"));
     t.feed(&apc("a=t,f=32,s=10001,v=1,i=1", &[0; 16]));
     assert!(t.replies().contains("EINVAL"));

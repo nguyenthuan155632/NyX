@@ -13,7 +13,8 @@
 //! between fork and exec, everything prepared by the parent beforehand:
 //! setsid, open the slave (and TIOCSCTTY), dup2 onto 0/1/2, close every
 //! other descriptor, chdir, reset signal dispositions and the mask, execve.
-//! An exec failure is reported back through a close-on-exec pipe.
+//! A close-on-exec pipe tells the parent when the other descriptors are
+//! closed and reports an exec failure.
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::io;
@@ -25,6 +26,7 @@ use crate::WindowSize;
 use crate::command::Prepared;
 use crate::sys::{self, check};
 use std::mem::size_of;
+use std::sync::{Mutex, MutexGuard};
 
 /// The master side of a new PTY and the path of its slave.
 pub(crate) struct PtyPair {
@@ -36,12 +38,32 @@ pub(crate) struct PtyPair {
     pub slave: OwnedFd,
 }
 
+/// Held from creating a descriptor until it is close-on-exec, where the two
+/// are separate steps (macOS has no `pipe2`), and from the fork until the
+/// child has closed the descriptors it inherited (or failed): until then
+/// the child holds a copy of every descriptor of the process. Not while the
+/// child enters its directory and execs, which can block for long. Code elsewhere in the process that starts a
+/// program which keeps the descriptors it inherits (`std::process::Command`)
+/// holds it around the spawn, so that program never inherits one of these
+/// descriptors. Code that needs a descriptor it closes to be closed for
+/// good (a lock file, a listening socket) can hold it too.
+pub fn spawn_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub(crate) fn open_pty(size: WindowSize) -> io::Result<PtyPair> {
+    let guard = spawn_lock();
+    // macOS's posix_openpt honours O_CLOEXEC; the fcntl and the lock cover
+    // a system that would ignore it.
     // SAFETY: posix_openpt only takes flags.
-    let fd = check(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) })?;
+    let fd = check(unsafe {
+        libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
+    })?;
     // SAFETY: `fd` is a fresh descriptor owned by no one else.
     let master = unsafe { OwnedFd::from_raw_fd(fd) };
     sys::set_cloexec(fd)?;
+    drop(guard);
     // SAFETY: grantpt/unlockpt on the master descriptor we own.
     unsafe {
         check(libc::grantpt(fd))?;
@@ -140,6 +162,9 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
     };
 
     // Exec errors come back through this pipe; it closes on a good exec.
+    // A program started elsewhere that inherited the write end would hold
+    // off the EOF below until it exits.
+    let guard = spawn_lock();
     let mut pipe_fds = [0 as c_int; 2];
     // SAFETY: `pipe_fds` has room for the two descriptors.
     check(unsafe { libc::pipe(pipe_fds.as_mut_ptr()) })?;
@@ -158,11 +183,14 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
         argv: argv.as_ptr(),
         envp: envp.as_ptr(),
         cwd: cmd.cwd.as_ptr(),
+        home: cmd.home.as_ptr(),
         slave: slave_path.as_ptr(),
         err_fd: tx.as_raw_fd(),
         fds: fds.as_mut_ptr(),
         fds_len: fds.len(),
         max_fd,
+        #[cfg(test)]
+        stop_before_chdir: STOP_BEFORE_CHDIR.with(|s| s.get()),
     };
 
     // Block every signal around fork so that no handler of the host app
@@ -190,24 +218,96 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
     }
     drop(tx);
 
-    // Wait for exec (EOF) or an errno from the child.
-    let mut buf = [0u8; 4];
-    let mut got = 0;
-    while got < 4 {
-        let n = sys::read(rx.as_raw_fd(), buf[got..].as_mut_ptr(), 4 - got);
-        if n <= 0 {
-            break;
+    // The child reports on the pipe (see `REPORT_READY`): first that it has
+    // closed the descriptors it inherited, which takes no time, then an
+    // errno if it fails; the pipe closes when it execs. The lock is held
+    // until the first report, as the descriptors are no longer in the
+    // child's hands after it.
+    let first = read_report(&rx, None);
+    drop(guard);
+    let report = match first {
+        // Waiting for exec can take long (a chdir or an exec on a hung
+        // network mount): not forever. Past the wait the child counts as
+        // started; a failure after that ends it with code 127, after a line
+        // on its terminal (see `Child::exec`), and the pipe's read end is
+        // closed here.
+        Report::Ready => read_report(&rx, Some(EXEC_WAIT_MS)),
+        other => other,
+    };
+    match report {
+        Report::Failed(errno) => {
+            // The child has _exit()ed; reap it here.
+            let mut status = 0;
+            // SAFETY: waits for our own child.
+            unsafe { sys::retry(|| libc::waitpid(pid, &mut status, 0)) };
+            Err(io::Error::from_raw_os_error(errno))
         }
-        got += n as usize;
+        Report::Ready | Report::Closed | Report::TimedOut => Ok(pid),
     }
-    if got == 4 {
-        // The child has _exit()ed; reap it here.
-        let mut status = 0;
-        // SAFETY: waits for our own child.
-        unsafe { sys::retry(|| libc::waitpid(pid, &mut status, 0)) };
-        return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(buf)));
+}
+
+/// How long `spawn` waits for the child to exec once it has closed the
+/// inherited descriptors.
+const EXEC_WAIT_MS: c_int = 1000;
+
+/// The child's first report: it has closed every descriptor it inherited
+/// except the pipe and its terminal. One byte on its own.
+const REPORT_READY: u8 = b'R';
+/// The child's failure report: this byte and the errno (4 bytes, native
+/// order), in a single write of 5 bytes (atomic on a pipe).
+const REPORT_FAILED: u8 = b'E';
+
+enum Report {
+    Ready,
+    Failed(i32),
+    /// The pipe closed: the child exec'd (or died some other way, which the
+    /// reaper reports).
+    Closed,
+    TimedOut,
+}
+
+/// Reads the next report from the child, waiting `timeout_ms` at most if
+/// given.
+fn read_report(rx: &OwnedFd, timeout_ms: Option<c_int>) -> Report {
+    if let Some(timeout) = timeout_ms {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout as u64);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let mut pfd = libc::pollfd {
+                fd: rx.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: polls one descriptor we own.
+            let n = unsafe { libc::poll(&mut pfd, 1, left.as_millis() as c_int) };
+            if n > 0 {
+                break;
+            }
+            if n == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return Report::TimedOut;
+            }
+        }
     }
-    Ok(pid)
+    let mut tag = 0u8;
+    if sys::read(rx.as_raw_fd(), &mut tag, 1) != 1 {
+        return Report::Closed;
+    }
+    match tag {
+        REPORT_READY => Report::Ready,
+        REPORT_FAILED => {
+            let mut buf = [0u8; 4];
+            let mut got = 0;
+            while got < 4 {
+                let n = sys::read(rx.as_raw_fd(), buf[got..].as_mut_ptr(), 4 - got);
+                if n <= 0 {
+                    return Report::Closed;
+                }
+                got += n as usize;
+            }
+            Report::Failed(i32::from_ne_bytes(buf))
+        }
+        _ => Report::Closed,
+    }
 }
 
 /// The first executable `name` in `dirs`, as posix_spawnp would search PATH.
@@ -234,11 +334,22 @@ struct Child {
     argv: *const *const c_char,
     envp: *const *const c_char,
     cwd: *const c_char,
+    /// Where to go when `cwd` cannot be entered.
+    home: *const c_char,
     slave: *const c_char,
     err_fd: c_int,
     fds: *mut libc::proc_fdinfo,
     fds_len: usize,
     max_fd: c_int,
+    /// Tests stop the child just before its chdir, where a hung mount
+    /// would block it.
+    #[cfg(test)]
+    stop_before_chdir: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    static STOP_BEFORE_CHDIR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Child {
@@ -267,8 +378,17 @@ impl Child {
             if fd > 2 {
                 libc::close(fd);
             }
+            // Everything above takes no time; what follows can block (a chdir
+            // or exec on a hung network mount). From here the child holds no
+            // descriptor of the parent's but the pipe, so the parent stops
+            // holding the spawn lock.
             self.close_other_fds();
-            if libc::chdir(self.cwd) < 0 {
+            libc::write(self.err_fd, (&REPORT_READY as *const u8).cast(), 1);
+            #[cfg(test)]
+            if self.stop_before_chdir {
+                libc::kill(libc::getpid(), libc::SIGSTOP);
+            }
+            if libc::chdir(self.cwd) < 0 && libc::chdir(self.home) < 0 {
                 libc::chdir(c"/".as_ptr());
             }
             let mut dfl: libc::sigaction = std::mem::zeroed();
@@ -282,7 +402,44 @@ impl Child {
             libc::sigemptyset(&mut none);
             libc::sigprocmask(libc::SIG_SETMASK, &none, ptr::null_mut());
             libc::execve(self.path, self.argv, self.envp);
-            self.fail()
+            let errno = *libc::__error();
+            if !self.report(errno) {
+                // The parent stopped waiting and sees only the exit: say on
+                // the terminal what failed. Only then: the exit waits for
+                // the terminal's output to be read, which no one does while
+                // the parent is still waiting here.
+                self.say_exec_failed(errno);
+            }
+            libc::_exit(127)
+        }
+    }
+
+    /// Writes `nyx: cannot run <path> (errno N)` to the terminal (standard
+    /// error, which is the terminal by now). No allocation.
+    unsafe fn say_exec_failed(&self, errno: c_int) {
+        let mut digits = [0u8; 12];
+        let mut at = digits.len();
+        let mut n = errno.unsigned_abs();
+        loop {
+            at -= 1;
+            digits[at] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        // SAFETY: `path` is NUL terminated; write is async-signal-safe.
+        unsafe {
+            let mut len = 0;
+            while *self.path.add(len) != 0 {
+                len += 1;
+            }
+            let put = |b: &[u8]| libc::write(2, b.as_ptr().cast(), b.len());
+            put(b"nyx: cannot run ");
+            libc::write(2, self.path.cast(), len);
+            put(b" (errno ");
+            put(&digits[at..]);
+            put(b")\n");
         }
     }
 
@@ -319,14 +476,145 @@ impl Child {
         }
     }
 
+    /// Reports errno on the pipe and exits with code 127.
     unsafe fn fail(&self) -> ! {
-        // SAFETY: __error() returns this thread's errno location; write and
-        // _exit are async-signal-safe.
+        // SAFETY: __error() returns this thread's errno location; _exit is
+        // async-signal-safe.
         unsafe {
-            let errno = *libc::__error();
-            let bytes = errno.to_ne_bytes();
-            libc::write(self.err_fd, bytes.as_ptr().cast(), 4);
+            self.report(*libc::__error());
             libc::_exit(127)
         }
+    }
+
+    /// Reports `errno` on the pipe. False when the parent has closed its end
+    /// (it stopped waiting); SIGPIPE is ignored so that the write fails
+    /// rather than ending the child by the signal.
+    unsafe fn report(&self, errno: c_int) -> bool {
+        // SAFETY: sigaction and write are async-signal-safe.
+        unsafe {
+            let mut ign: libc::sigaction = std::mem::zeroed();
+            ign.sa_sigaction = libc::SIG_IGN;
+            libc::sigaction(libc::SIGPIPE, &ign, ptr::null_mut());
+            let mut report = [REPORT_FAILED, 0, 0, 0, 0];
+            report[1..].copy_from_slice(&errno.to_ne_bytes());
+            libc::write(self.err_fd, report.as_ptr().cast(), report.len()) == report.len() as isize
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The master is close-on-exec from the start, so a program started by
+    /// other code never inherits it.
+    #[test]
+    fn master_is_close_on_exec() {
+        let pair = open_pty(WindowSize::new(80, 24)).unwrap();
+        for fd in [pair.master.as_raw_fd(), pair.slave.as_raw_fd()] {
+            // SAFETY: F_GETFD on a descriptor we own.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+    }
+
+    /// Runs `spawn` with the child stopping itself just before its chdir,
+    /// as a child stuck on a hung network mount would block there. Returns
+    /// the result and how long `spawn` took, or None if it has not returned
+    /// in five seconds (the stopped child is then resumed, and so is any
+    /// other child, until `spawn` returns). One at a time: a second one
+    /// waiting for the lock behind the first would stop a child after its
+    /// caller gave up.
+    fn spawn_stalled(
+        program: &str,
+    ) -> Option<(io::Result<libc::pid_t>, std::time::Duration, PtyPair)> {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let program = program.to_owned();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let pair = open_pty(WindowSize::new(80, 24)).unwrap();
+            let prepared = crate::Command::new(&program).prepare().unwrap();
+            STOP_BEFORE_CHDIR.with(|s| s.set(true));
+            let t = Instant::now();
+            let r = spawn(&prepared, &pair.slave_path);
+            tx.send((r, t.elapsed(), pair)).ok();
+        });
+        if let Ok(r) = rx.recv_timeout(Duration::from_secs(5)) {
+            return Some(r);
+        }
+        loop {
+            for c in crate::child_pids(std::process::id() as i32) {
+                // SAFETY: resumes our own children.
+                unsafe { libc::kill(c, libc::SIGCONT) };
+            }
+            if rx.recv_timeout(Duration::from_millis(100)).is_ok() {
+                return None;
+            }
+        }
+    }
+
+    /// Waits for `pid` and returns its raw wait status.
+    fn reap(pid: libc::pid_t) -> c_int {
+        let mut status = 0;
+        // SAFETY: waits for our own child.
+        unsafe { sys::retry(|| libc::waitpid(pid, &mut status, 0)) };
+        status
+    }
+
+    /// A child that stalls after closing its inherited descriptors but
+    /// before exec neither keeps the spawn lock nor holds the caller for
+    /// more than the exec wait; it carries on when resumed.
+    #[test]
+    fn stalled_child_releases_the_lock_and_the_caller() {
+        use std::time::Duration;
+        let (r, took, _pair) =
+            spawn_stalled("/usr/bin/true").expect("spawn blocked on a stalled child");
+        let pid = r.unwrap();
+        assert!(took < Duration::from_secs(3), "spawn took {took:?}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _guard = spawn_lock();
+            tx.send(()).ok();
+        });
+        let locked = rx.recv_timeout(Duration::from_secs(2));
+        // SAFETY: resumes our own child.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        assert!(locked.is_ok(), "the spawn lock is still held");
+        let status = reap(pid);
+        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0, "{status:#x}");
+    }
+
+    /// An exec failure after `spawn` has stopped waiting shows as the
+    /// child's exit with code 127 (not a death by SIGPIPE on the closed
+    /// error pipe), after a line on the terminal saying what failed.
+    #[test]
+    fn exec_failure_after_the_wait_exits_with_127() {
+        use std::time::Duration;
+        let (r, _took, pair) =
+            spawn_stalled("/nonexistent/program").expect("spawn blocked on a stalled child");
+        let pid = r.expect("the failure is not known yet");
+        // SAFETY: resumes our own child.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        // Read before reaping: the child's exit waits for its terminal's
+        // output to drain.
+        let mut out = Vec::new();
+        let mut buf = [0u8; 256];
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        sys::set_nonblocking(pair.master.as_raw_fd(), true).unwrap();
+        while !String::from_utf8_lossy(&out).contains('\n') && std::time::Instant::now() < deadline {
+            let n = sys::read(pair.master.as_raw_fd(), buf.as_mut_ptr(), buf.len());
+            if n > 0 {
+                out.extend_from_slice(&buf[..n as usize]);
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let status = reap(pid);
+        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 127, "{status:#x}");
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("nyx: cannot run /nonexistent/program"), "{text:?}");
     }
 }

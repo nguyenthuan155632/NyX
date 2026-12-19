@@ -204,11 +204,10 @@ impl Command {
             }
         };
 
-        let cwd = self
-            .cwd
-            .clone()
-            .filter(|d| d.is_dir())
-            .unwrap_or_else(|| PathBuf::from(&user.home));
+        // Not checked here: a stat of a directory on a network volume whose
+        // server is gone can block for a long time. The child's chdir
+        // decides, falling back to `home`.
+        let cwd = self.cwd.clone().unwrap_or_else(|| PathBuf::from(&user.home));
 
         let env = self.environment(&user);
         let search_path = !path.as_bytes().contains(&b'/');
@@ -232,6 +231,7 @@ impl Command {
                 })
                 .collect::<io::Result<_>>()?,
             cwd: cstring(cwd.into_os_string())?,
+            home: cstring(user.home.clone().into())?,
         })
     }
 
@@ -521,6 +521,8 @@ pub(crate) struct Prepared {
     pub argv: Vec<CString>,
     pub env: Vec<CString>,
     pub cwd: CString,
+    /// Where the child goes when it cannot change to `cwd`.
+    pub home: CString,
 }
 
 /// The user running this process.

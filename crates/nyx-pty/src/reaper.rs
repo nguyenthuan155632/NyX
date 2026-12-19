@@ -117,6 +117,22 @@ pub(crate) fn signal(pid: libc::pid_t, sig: i32, group: bool) -> bool {
     true
 }
 
+/// Runs `f` if `pid` has not been reaped yet, with the lock that reaping
+/// takes held, so whatever `f` looks up or signals by `pid` (or by the
+/// group it leads or the terminal it controls) is still that child's and
+/// not a reused pid's. `None` once it was reaped. `f` must not call back
+/// into the reaper.
+pub(crate) fn while_unreaped<R>(pid: libc::pid_t, f: impl FnOnce() -> R) -> Option<R> {
+    let r = reaper().ok()?;
+    let children = r.children.lock().unwrap_or_else(|e| e.into_inner());
+    if !children.contains_key(&pid) {
+        return None;
+    }
+    let out = f();
+    drop(children);
+    Some(out)
+}
+
 /// SIGKILL to `pid` after `delay` unless it has exited by then.
 pub(crate) fn kill_after(pid: libc::pid_t, delay: Duration) {
     let Ok(r) = reaper() else { return };
@@ -245,5 +261,24 @@ mod tests {
             let _ = crate::sys::read(fd, buf.as_mut_ptr(), buf.len());
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Lookups by a child's pid run only until it is reaped.
+    #[test]
+    fn while_unreaped_stops_at_reaping() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "read x"]);
+        let pair = spawn::open_pty(crate::WindowSize::new(80, 24)).unwrap();
+        let pid = spawn::spawn(&cmd.prepare().unwrap(), &pair.slave_path).unwrap();
+        drop(pair.slave);
+        let (tx, rx) = mpsc::channel();
+        watch(pid, Box::new(move |status| tx.send(status).unwrap())).unwrap();
+        assert_eq!(while_unreaped(pid, || 7), Some(7));
+        // SAFETY: our own unreaped child.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        rx.recv_timeout(Duration::from_secs(5)).expect("child never reaped");
+        assert_eq!(while_unreaped(pid, || 7), None);
+        // Never ours.
+        assert_eq!(while_unreaped(std::process::id() as libc::pid_t, || 7), None);
     }
 }

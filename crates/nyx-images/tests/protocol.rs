@@ -167,3 +167,29 @@ fn feeding_the_terminal_directly_and_syncing_later() {
     t.term.advance(&apc("a=T,f=24,s=1,v=1,i=1", &[0; 3]));
     assert_eq!(t.replies(), ok(1));
 }
+
+#[test]
+fn pixel_offsets_stay_inside_the_cells_given() {
+    // As in kitty: with `c` or `r` the image ends at the edge of the cells
+    // given, and the offset into the first cell comes out of its size.
+    let mut t = T::new(20, 5);
+    t.feed(&apc("a=t,f=24,s=2,v=1,i=1,q=2", &[0; 6]));
+    t.feed(b"\x1b_Ga=p,i=1,c=2,r=1,X=5,C=1,q=2\x1b\\");
+    assert_eq!(t.draws()[0].dst, [0.5, 0.0, 1.5, 1.0]);
+    t.feed(b"\x1b_Ga=d,d=a,q=2\x1b\\");
+    t.feed(b"\x1b_Ga=p,i=1,c=2,r=2,X=5,Y=10,C=1,q=2\x1b\\");
+    assert_eq!(t.draws()[0].dst, [0.5, 0.5, 1.5, 1.5]);
+    t.feed(b"\x1b_Ga=d,d=a,q=2\x1b\\");
+    // One of them given: the other follows the aspect ratio of what is left.
+    t.feed(b"\x1b_Ga=p,i=1,c=3,X=6,C=1,q=2\x1b\\");
+    // 30 - 6 = 24 pixels wide, so 12 high.
+    assert_eq!(t.draws()[0].dst, [0.6, 0.0, 2.4, 0.6]);
+    t.feed(b"\x1b_Ga=d,d=a,q=2\x1b\\");
+    t.feed(b"\x1b_Ga=p,i=1,r=1,Y=4,C=1,q=2\x1b\\");
+    // 20 - 4 = 16 pixels high, so 32 wide.
+    assert_eq!(t.draws()[0].dst, [0.0, 0.2, 3.2, 0.8]);
+    t.feed(b"\x1b_Ga=d,d=a,q=2\x1b\\");
+    // Neither: the image keeps its size and the offset adds to it.
+    t.feed(b"\x1b_Ga=p,i=1,X=5,C=1,q=2\x1b\\");
+    assert_eq!(t.draws()[0].dst, [0.5, 0.0, 0.2, 0.05]);
+}
