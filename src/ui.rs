@@ -28,8 +28,6 @@ pub struct StatusInfo {
     /// Glass fill (0.0..=1.0) and blur radius, shown only shortly after
     /// they changed.
     pub glass: Option<(f32, f32)>,
-    /// Cmd+Q was pressed while shells are open: ask for it once more.
-    pub quit: bool,
     pub frame_ms: f32,
 }
 
@@ -162,7 +160,6 @@ const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
 const MIN_SEGMENT: f32 = 72.0;
-const QUIT_HINT: &str = "Press ⌘Q again to quit all windows";
 /// Padding inside a status chip, and the step from one chip's text to the
 /// next: twice the padding plus the gap between chips.
 const CHIP_PAD: f32 = 9.0;
@@ -606,24 +603,14 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         right.push((format!("{}×{}", info.cols, info.lines), STATUS));
     }
     right.push((format!("{:.2} ms", info.frame_ms), MINT));
-    // The quit hint answers the first ⌘Q, so it goes left of the readouts
-    // but before them in line for room: they make way for it (and the left
-    // items for both), and in the narrowest bar it is cut, never dropped.
-    let room = (st.width - 2.0 * edge).max(0.0);
-    let quit = info.quit.then(|| ellipsize(ui, QUIT_HINT, font, size, room));
-    let reserve = quit.as_ref().map_or(0.0, |q| ui.width(q, font, size) + gap);
     let mut rx = st.width - edge + gap;
     for (text, color) in right.into_iter().rev() {
         let w = ui.width(&text, font, size);
-        if rx - gap - w - reserve < edge {
+        if rx - gap - w < edge {
             break;
         }
         rx -= gap + w;
         label(&mut ui.under, rx, cy, text, (font, size, color), None);
-    }
-    if let Some(text) = quit {
-        rx -= reserve;
-        label(&mut ui.under, rx, cy, text, (font, size, AMBER), None);
     }
 
     let mut left: Vec<(String, Rgba)> = Vec::new();
@@ -1372,7 +1359,6 @@ mod tests {
             lines: 24,
             pane_count: 3,
             glass: Some((0.5, f32::NAN)),
-            quit: true,
             frame_ms: f32::NAN,
         };
         let g = GlassView { fill: 0.1, blur: f32::NAN };
@@ -1467,43 +1453,6 @@ mod tests {
         assert!(texts.iter().any(|t| t == "Fable") && texts.iter().any(|t| t == "ctx 5%"), "{texts:?}");
     }
 
-    /// While it shows, the quit hint keeps its place in a narrow status bar:
-    /// the readouts and the left items make way for it.
-    #[test]
-    fn quit_hint_has_priority_in_a_narrow_bar() {
-        let status = StatusInfo {
-            branch: Some("main".into()),
-            process: Some("zsh".into()),
-            segments: vec!["Fable · ctx 5%".into()],
-            cols: 120,
-            lines: 40,
-            glass: Some((0.8, 24.0)),
-            quit: true,
-            frame_ms: 1.25,
-            ..StatusInfo::default()
-        };
-        for w in [3000.0, 1200.0, 800.0, 560.0] {
-            let l = build(&state(w, 1000.0, &[], &status), &mut Fake);
-            let items = status_labels(&l, 1000.0);
-            assert!(items.iter().any(|i| i.2 == QUIT_HINT), "{w}: {items:?}");
-            for pair in items.windows(2) {
-                assert!(pair[0].1 <= pair[1].0 + 0.5, "{w}: {pair:?}");
-            }
-            assert!(items.iter().all(|i| i.0 >= 0.0 && i.1 <= w + 0.5), "{w}: {items:?}");
-        }
-        // Too narrow for all of it: cut, still there.
-        let l = build(&state(300.0, 1000.0, &[], &status), &mut Fake);
-        let items = status_labels(&l, 1000.0);
-        let hint = items.iter().find(|i| i.2.starts_with("Press") && i.2.ends_with('…'));
-        assert!(hint.is_some_and(|h| h.0 >= 0.0 && h.1 <= 300.0 + 0.5), "{items:?}");
-        // Wide: everything shows, the hint left of the readouts.
-        let l = build(&state(3000.0, 1000.0, &[], &status), &mut Fake);
-        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
-        let at = |t: &str| texts.iter().position(|x| x == t);
-        assert!(at(QUIT_HINT) < at("fill 80%") && at("1.25 ms").is_some(), "{texts:?}");
-        assert!(at("main").is_some() && at("zsh").is_some(), "{texts:?}");
-    }
-
     #[test]
     fn status_items_never_overlap() {
         let mut status = StatusInfo {
@@ -1516,7 +1465,6 @@ mod tests {
             lines: 40,
             pane_count: 2,
             glass: Some((0.8, 24.0)),
-            quit: false,
             frame_ms: 1.25,
         };
         for w in [3000.0, 1600.0, 900.0, 400.0, 120.0] {

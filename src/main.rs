@@ -1,5 +1,6 @@
 mod cli;
 mod config;
+mod confirm;
 mod emoji;
 mod find;
 mod git;
@@ -63,6 +64,8 @@ enum UserEvent {
     Open(instance::Open),
     /// `nyx segment` set a status segment of one of this app's panes.
     Segment(instance::Segment),
+    /// Quit from the menu, the Dock or the system (logout, restart).
+    Quit,
 }
 
 /// Protocol code of a mouse button: 0 left, 1 middle, 2 right.
@@ -492,7 +495,6 @@ struct StatusKey {
     lines: usize,
     pane_count: usize,
     glass: Option<(f32, f32)>,
-    quit: bool,
     frame_ms: f32,
 }
 
@@ -632,8 +634,6 @@ struct App {
     git: mpsc::Sender<GitRequest>,
     /// Glass values show in the status bar for a moment after a change.
     glass_flash: status::Flash,
-    /// Cmd+Q asked to quit while shells are open; a second one confirms.
-    quit_flash: status::Flash,
     /// Startup work begun before the event loop.
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
@@ -1003,6 +1003,82 @@ impl App {
             started: Instant::now(),
             ended: false,
         })
+    }
+
+    /// What runs in these panes, one entry per busy pane: the name of its
+    /// program when known. Each terminal is asked now: the job the status
+    /// bar last saw can be stale for a quiet one (`sleep 600`, an idle ssh).
+    /// A pane whose program has ended runs nothing, and its pid may name
+    /// another process by now.
+    fn running(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Option<String>> {
+        ids.into_iter()
+            .filter_map(|id| self.panes.get(&id))
+            .filter(|p| !p.ended)
+            .filter_map(|p| match p.pty.live_shell_pid().and_then(git::foreground_job) {
+                Some(name) => Some(Some(name).filter(|n| !n.is_empty())),
+                None => p.commands.running().then_some(None),
+            })
+            .collect()
+    }
+
+    /// Whether closing `ids` (all of `scope`) may go ahead: asks in a sheet
+    /// on `wid` when something still runs there.
+    fn may_close(&self, scope: confirm::Scope, ids: Vec<u64>, wid: Option<WindowId>) -> bool {
+        let Some(prompt) = confirm::prompt(scope, &self.running(ids)) else {
+            return true;
+        };
+        let window = wid.and_then(|w| self.windows.get(&w)).map(|w| &*w.window);
+        confirm::ask(&prompt, window)
+    }
+
+    fn window_panes(&self, wid: WindowId) -> Vec<u64> {
+        self.windows
+            .get(&wid)
+            .map(|w| w.tabs.iter().flat_map(|t| t.tree.ids()).collect())
+            .unwrap_or_default()
+    }
+
+    /// ⌘W: close the pane, asking first if something runs in it.
+    fn ask_close_pane(&mut self, event_loop: &ActiveEventLoop, id: u64) {
+        let wid = self.panes.get(&id).map(|p| p.window);
+        if self.may_close(confirm::Scope::Pane, vec![id], wid) {
+            self.close_pane(event_loop, id);
+        }
+    }
+
+    /// The tab's close button: asks first if something runs in the tab.
+    fn ask_close_tab(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, index: usize) {
+        let ids = self
+            .windows
+            .get(&wid)
+            .and_then(|w| w.tabs.get(index))
+            .map(|t| t.tree.ids())
+            .unwrap_or_default();
+        if self.may_close(confirm::Scope::Tab, ids, Some(wid)) {
+            self.close_tab(event_loop, wid, index);
+        }
+    }
+
+    /// The window's close button: asks first if something runs in it.
+    fn ask_close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
+        if self.may_close(confirm::Scope::Window, self.window_panes(wid), Some(wid)) {
+            self.close_window(event_loop, wid);
+        }
+    }
+
+    /// ⌘Q, and Quit from the menu, the Dock or the system: quits, asking
+    /// first if something runs in any pane. Panes that only hold a shell at
+    /// its prompt close without asking; the session brings them back.
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        let front = self
+            .windows
+            .iter()
+            .max_by_key(|(_, w)| w.recency())
+            .map(|(&id, _)| id);
+        let ids = self.panes.keys().copied().collect();
+        if self.may_close(confirm::Scope::App, ids, front) {
+            event_loop.exit();
+        }
     }
 
     /// Close one pane; its tab goes with its last pane, and so on upwards.
@@ -1450,7 +1526,6 @@ impl App {
                     .glass_flash
                     .visible(Instant::now())
                     .then_some((self.glass.fill, self.glass.blur)),
-                quit: self.quit_flash.visible(Instant::now()),
                 frame_ms: win.frame_shown,
             },
             // Without dimming every pane is drawn like the focused one.
@@ -1509,7 +1584,6 @@ impl App {
             lines: s.lines,
             pane_count: s.pane_count,
             glass: s.glass,
-            quit: s.quit,
             frame_ms: s.frame_ms,
         };
         let panes: Vec<ui::PaneChrome> = key
@@ -1926,32 +2000,10 @@ impl App {
             Action::SplitDown => self.split(wid, Split::Down),
             Action::ClosePane => {
                 if let Some(id) = self.focused_pane(wid) {
-                    self.close_pane(event_loop, id);
+                    self.ask_close_pane(event_loop, id);
                 }
             }
-            Action::Quit => {
-                // Quitting ends every shell in every window. With more than
-                // one pane open, or a job running, ask for the key twice.
-                let now = Instant::now();
-                // Ask each terminal now: the job the status bar last saw can
-                // be stale for a quiet one (`sleep 600`, an idle ssh).
-                // A pane whose program has ended runs nothing, and its pid
-                // may name another process by now.
-                let live = || self.panes.values().filter(|p| !p.ended);
-                let busy = live().count() > 1
-                    || live().any(|p| {
-                        p.commands.running()
-                            || p.pty.live_shell_pid().and_then(git::foreground_job).is_some()
-                    });
-                if busy && !self.quit_flash.visible(now) {
-                    self.quit_flash.show(now);
-                    for win in self.windows.values() {
-                        win.window.request_redraw();
-                    }
-                } else {
-                    event_loop.exit();
-                }
-            }
+            Action::Quit => self.quit(event_loop),
             Action::NextTab => self.select_tab(wid, (active + 1) % count.max(1)),
             Action::PrevTab => self.select_tab(wid, (active + count.max(1) - 1) % count.max(1)),
             Action::SelectTab(index) => self.select_tab(wid, index),
@@ -2693,7 +2745,7 @@ impl App {
             && pressed
             && let Hit::Tab(index) | Hit::TabClose(index) = win.hit(x, y)
         {
-            self.close_tab(event_loop, wid, index);
+            self.ask_close_tab(event_loop, wid, index);
             return;
         }
         let Some(code) = button_code(button) else {
@@ -2779,7 +2831,7 @@ impl App {
                 let delta = if hit == Hit::TabsLeft { -1 } else { 1 };
                 self.scroll_tabs(wid, delta);
             }
-            Hit::TabClose(index) => self.close_tab(event_loop, wid, index),
+            Hit::TabClose(index) => self.ask_close_tab(event_loop, wid, index),
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
             Hit::PaletteButton => self.run(event_loop, wid, Action::TogglePalette),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
@@ -3089,6 +3141,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.early = None;
             startup::mark("gpu ready");
             unbind_menu_quit();
+            // The menu's Quit, the Dock and logout ask through here too.
+            let proxy = self.proxy.clone();
+            event_loop.on_terminate_request(move || {
+                let _ = proxy.send_event(UserEvent::Quit);
+            });
         }
         if self.windows.is_empty() {
             let restored = self
@@ -3114,6 +3171,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Open(open) if self.gpu.is_none() => self.pending_open.push(open),
             UserEvent::Open(open) => self.open_request(event_loop, open),
             UserEvent::Segment(segment) => self.set_segment(segment),
+            UserEvent::Quit => self.quit(event_loop),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -3157,15 +3215,6 @@ impl ApplicationHandler<UserEvent> for App {
             status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
             status::FlashPoll::Idle => {}
         }
-        match self.quit_flash.poll(now) {
-            status::FlashPoll::Expired => {
-                for win in self.windows.values() {
-                    win.window.request_redraw();
-                }
-            }
-            status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
-            status::FlashPoll::Idle => {}
-        }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -3179,7 +3228,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         match event {
-            WindowEvent::CloseRequested => self.close_window(event_loop, wid),
+            WindowEvent::CloseRequested => self.ask_close_window(event_loop, wid),
             WindowEvent::RedrawRequested => self.draw(wid),
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, wid, event),
             WindowEvent::Ime(ime) => self.ime(wid, ime),
@@ -3337,8 +3386,8 @@ fn set_icon(win: &mut Win, icon: CursorIcon) {
 }
 
 /// Takes Cmd+Q away from the application menu's Quit item, so the key comes
-/// to Nyx, which asks once more before ending open shells. Quit stays in
-/// the menu.
+/// to Nyx like its other shortcuts. Quit stays in the menu; both ask before
+/// ending a running program (`App::quit`).
 fn unbind_menu_quit() {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Sel};
@@ -3606,7 +3655,6 @@ fn main() {
         saved_glass: config.glass,
         font_size: config.font_size,
         glass_flash: status::Flash::default(),
-        quit_flash: status::Flash::default(),
         config,
         gpu: None,
         windows: HashMap::new(),

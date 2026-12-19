@@ -4,8 +4,8 @@
 |---|---|
 | ⌘K | Command palette |
 | ⌘T / ⌘N | New tab / new window |
-| ⌘W | Close pane, then tab, then window |
-| ⌘Q | Quit; with more than one pane open, or a program running, press it again to confirm |
+| ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
+| ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
 | ⌘D / ⌘⇧D | Split right / split down |
 | ⌘⌥ + arrows | Move focus between panes |
 | ⌘1 – ⌘8, ⌘9 | Go to tab / last tab |

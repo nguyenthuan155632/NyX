@@ -490,6 +490,11 @@ pub trait ActiveEventLoopExtMacOS {
     fn set_allows_automatic_window_tabbing(&self, enabled: bool);
     /// Returns whether the system can automatically organize windows into tabs.
     fn allows_automatic_window_tabbing(&self) -> bool;
+    /// Nyx: run `handler` when AppKit asks whether the app may terminate
+    /// (`terminate:` from the menu's Quit, the Dock, logout). It should send
+    /// a user event through an `EventLoopProxy`; that event is handled at
+    /// once, and the app quits only if its handler calls `exit()`.
+    fn on_terminate_request(&self, handler: impl Fn() + 'static);
 }
 
 impl ActiveEventLoopExtMacOS for ActiveEventLoop {
@@ -507,6 +512,10 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
 
     fn allows_automatic_window_tabbing(&self) -> bool {
         self.p.allows_automatic_window_tabbing()
+    }
+
+    fn on_terminate_request(&self, handler: impl Fn() + 'static) {
+        self.p.on_terminate_request(handler)
     }
 }
 
