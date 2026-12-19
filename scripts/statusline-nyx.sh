@@ -14,13 +14,26 @@
 dir=$(dirname "$0")
 
 text=$(jq -r '
-  def pct: if . == null then empty else (. | floor | tostring) + "%" end;
+  # Each field is read on its own: a missing field, or one of an unexpected
+  # type, drops only that field, never the whole line.
+  def num: if type == "number" then . elif type == "string" then (tonumber? // null) else null end;
+  def str: if type == "string" then select(. != "") elif type == "number" then tostring else empty end;
+  def pct: num | if . == null then empty else (floor | tostring) + "%" end;
+  # Two decimals ($1.50); an amount under half a cent shows as <$0.01.
+  def money: num
+    | if . == null or . < 0 then empty
+      elif . > 0 and . < 0.005 then "<$0.01"
+      else ((. * 100 + 0.5) | floor) as $c
+        | ($c % 100) as $cents
+        | "$" + (($c - $cents) / 100 | tostring) + "." + (if $cents < 10 then "0" else "" end) + ($cents | tostring)
+      end;
+  def field(f): [try f catch empty][0] // empty;
   [
-    (.model.display_name // empty),
-    (.context_window.used_percentage | pct | "ctx " + .),
-    (.cost.total_cost_usd // empty | "$" + ((. * 100 | round) / 100 | tostring)),
-    (.rate_limits.five_hour.used_percentage | pct | "5h " + .),
-    (.rate_limits.seven_day.used_percentage | pct | "7d " + .)
+    field(.model.display_name | str),
+    field(.context_window.used_percentage | pct | "ctx " + .),
+    field(.cost.total_cost_usd | money),
+    field(.rate_limits.five_hour.used_percentage | pct | "5h " + .),
+    field(.rate_limits.seven_day.used_percentage | pct | "7d " + .)
   ] | join(" · ")
 ' 2>/dev/null)
 

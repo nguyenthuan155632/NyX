@@ -39,6 +39,29 @@ out=$(echo '{"model":{"display_name":"Sonnet"},"context_window":{"used_percentag
 check "claude: absent fields" "$out" "Sonnet"
 
 : >"$NYX_STATUS_TTY"
+out=$("$dir/statusline-nyx.sh" <"$fx/claude-statusline-odd-types.json")
+check "claude: odd field types drop or coerce one field" "$out" "Sonnet · ctx 8% · \$1.50"
+check "claude: odd field types segment" "$(segment)" "$out"
+
+money() {
+  echo "{\"cost\":{\"total_cost_usd\":$1}}" | "$dir/statusline-nyx.sh"
+}
+check "claude: cost two decimals" "$(money 1.5)" "\$1.50"
+check "claude: cost rounds" "$(money 12.345)" "\$12.35"
+check "claude: cost zero" "$(money 0)" "\$0.00"
+check "claude: small cost not shown as zero" "$(money 0.004)" "<\$0.01"
+check "claude: cost under a dollar" "$(money 0.07)" "\$0.07"
+check "claude: cost as text" "$(money '"0.5"')" "\$0.50"
+check "claude: cost not a number" "$(money '"free"')" ""
+
+: >"$NYX_STATUS_TTY"
+out=$(echo '{"model":"Opus","context_window":{"used_percentage":12}}' | "$dir/statusline-nyx.sh")
+check "claude: model not an object" "$out" "ctx 12%"
+
+out=$(echo 'not json' | "$dir/statusline-nyx.sh")
+check "claude: input not JSON" "$out" ""
+
+: >"$NYX_STATUS_TTY"
 printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
   "$fx/codex-rollout.jsonl" | "$dir/codex-nyx-hook.sh"
 check "codex: stop" "$(segment)" "gpt-6-luna · ctx 4% · 5h 6% · 7d 21%"
@@ -47,6 +70,20 @@ check "codex: stop" "$(segment)" "gpt-6-luna · ctx 4% · 5h 6% · 7d 21%"
 echo '{"hook_event_name":"SessionStart","model":"gpt-6-luna","transcript_path":null}' |
   "$dir/codex-nyx-hook.sh"
 check "codex: no transcript yet" "$(segment)" "gpt-6-luna"
+
+: >"$NYX_STATUS_TTY"
+printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
+  "$fx/codex-rollout-odd-types.jsonl" | "$dir/codex-nyx-hook.sh"
+check "codex: odd field types" "$(segment)" "gpt-6-luna · ctx 5% · 5h 6%"
+
+: >"$NYX_STATUS_TTY"
+printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
+  "$fx/codex-rollout-truncated.jsonl" | "$dir/codex-nyx-hook.sh"
+check "codex: event cut short keeps the model" "$(segment)" "gpt-6-luna"
+
+: >"$NYX_STATUS_TTY"
+echo '{"hook_event_name":"Stop","model":{"id":"x"},"transcript_path":7}' | "$dir/codex-nyx-hook.sh"
+check "codex: odd input types" "$(segment)" ""
 
 : >"$NYX_STATUS_TTY"
 echo '{"hook_event_name":"SessionEnd"}' | "$dir/codex-nyx-hook.sh"

@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-18T14:34:32.379Z","type":"session_meta","payload":{"id":"00000000-0000-0000-0000-000000000000","cwd":"/tmp/project"}}
+{"timestamp":"2026-12-18T14:34:33.466Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":"10000"},"model_context_window":"200000"},"rate_limits":{"primary":{"used_percent":"6.5","window_minutes":"300"},"secondary":{"used_percent":null,"window_minutes":10080}}}}
