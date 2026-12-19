@@ -42,12 +42,20 @@ pub struct GraphicsContext {
 pub struct Placement {
     pub image_id: u32,
     pub placement_id: u32,
-    /// Absolute line of the top row (see [`crate::Terminal::abs_line`]).
+    /// Absolute line of the top row still shown (see
+    /// [`crate::Terminal::abs_line`]).
     pub line: u64,
     pub col: u16,
-    /// Size in cells.
+    /// Size in cells. `rows` counts the rows still shown: a scroll inside a
+    /// region can cut rows off the top or the bottom of the placement.
     pub cols: u16,
     pub rows: u16,
+    /// Rows of the placement's box cut off above `line` and below its last
+    /// row by scrolling. The box was `clip_top + rows + clip_bottom` rows
+    /// high when placed; a renderer draws only the part of the image in
+    /// rows `clip_top..clip_top + rows` of it.
+    pub clip_top: u16,
+    pub clip_bottom: u16,
     /// Pixel offset of the image inside the top-left cell.
     pub offset_px: (u16, u16),
     /// Stacking order: negative values draw below text.
@@ -149,18 +157,47 @@ impl Placements {
     }
 
     /// Text in absolute lines `lo..hi` moved by `delta` lines (a scroll
-    /// inside a region). Placements anchored there move along; the ones
-    /// pushed outside the range are removed.
-    pub(crate) fn shift_region(&mut self, lo: u64, hi: u64, delta: i64) {
+    /// inside a region); `end` is the line just below the screen.
+    ///
+    /// As in kitty, a placement moves along only when it lies wholly inside
+    /// the region: one that also covers rows outside it stays where it is,
+    /// because the text of those rows did not move. Rows hanging below the
+    /// screen count as inside when the region reaches the screen's bottom,
+    /// so an image taller than the screen scrolls up into view.
+    ///
+    /// Rows a scroll up pushes above the region's top, and rows a scroll
+    /// down pushes below its bottom, are cut off for good: the placement
+    /// keeps the rows left and counts the cut in `clip_top`/`clip_bottom`.
+    /// Scrolling back the other way does not bring them back (kitty trims
+    /// the image the same way). The placement goes when no row is left.
+    pub(crate) fn shift_region(&mut self, lo: u64, hi: u64, end: u64, delta: i64) {
         self.list.retain_mut(|p| {
-            if p.line < lo || p.line >= hi {
+            let rows = p.rows.max(1) as u64;
+            let inside = p.line >= lo && p.line < hi && (p.line + rows <= hi || hi >= end);
+            if !inside {
                 return true;
             }
-            let moved = p.line as i64 + delta;
-            if moved < lo as i64 || moved >= hi as i64 {
+            let mut top = p.line as i64 + delta;
+            let mut bottom = top + rows as i64;
+            let mut cut_top = 0;
+            let mut cut_bottom = 0;
+            if top < lo as i64 {
+                cut_top = lo as i64 - top;
+                top = lo as i64;
+            }
+            if delta > 0 && bottom > hi as i64 {
+                cut_bottom = bottom - hi as i64;
+                bottom = hi as i64;
+            }
+            if bottom <= top {
                 return false;
             }
-            p.line = moved as u64;
+            p.line = top as u64;
+            if cut_top > 0 || cut_bottom > 0 {
+                p.rows = (bottom - top) as u16;
+                p.clip_top = p.clip_top.saturating_add(cut_top as u16);
+                p.clip_bottom = p.clip_bottom.saturating_add(cut_bottom as u16);
+            }
             true
         });
     }
@@ -221,6 +258,8 @@ mod tests {
             col: 0,
             cols: 2,
             rows,
+            clip_top: 0,
+            clip_bottom: 0,
             offset_px: (0, 0),
             z: 0,
         }
@@ -244,9 +283,64 @@ mod tests {
         let mut p = Placements::default();
         p.add(pl(5, 1));
         p.add(pl(8, 1));
-        p.shift_region(5, 10, -2);
+        p.shift_region(5, 10, 20, -2);
         assert_eq!(p.list.len(), 1);
         assert_eq!(p.list[0].line, 6);
+    }
+
+    #[test]
+    fn region_shift_clips_instead_of_dropping() {
+        // Up: the top rows go above the region and are cut.
+        let mut p = Placements::default();
+        p.add(pl(6, 4));
+        p.shift_region(5, 12, 20, -3);
+        let q = p.list[0];
+        assert_eq!((q.line, q.rows, q.clip_top, q.clip_bottom), (5, 2, 2, 0));
+        // Back down: the cut rows stay cut, the bottom moves along.
+        p.shift_region(5, 12, 20, 2);
+        let q = p.list[0];
+        assert_eq!((q.line, q.rows, q.clip_top, q.clip_bottom), (7, 2, 2, 0));
+        // Down past the bottom: cut there.
+        p.shift_region(5, 12, 20, 4);
+        let q = p.list[0];
+        assert_eq!((q.line, q.rows, q.clip_top, q.clip_bottom), (11, 1, 2, 1));
+        // Gone once no row is left.
+        p.shift_region(5, 12, 20, 1);
+        assert!(p.is_empty());
+
+        let mut p = Placements::default();
+        p.add(pl(6, 4));
+        p.shift_region(5, 12, 20, -5);
+        assert!(p.is_empty(), "all four rows pushed out");
+    }
+
+    #[test]
+    fn region_shift_leaves_placements_straddling_the_region() {
+        let mut p = Placements::default();
+        p.add(pl(3, 4)); // starts above the region
+        p.add(pl(10, 4)); // runs past its bottom (not the screen's)
+        p.shift_region(5, 12, 20, -2);
+        assert_eq!(p.list[0].line, 3);
+        assert_eq!(p.list[1].line, 10);
+        assert!(p.list.iter().all(|q| q.rows == 4 && q.clip_top == 0));
+        p.shift_region(5, 12, 20, 2);
+        assert_eq!(p.list[0].line, 3);
+        assert_eq!(p.list[1].line, 10);
+    }
+
+    #[test]
+    fn region_shift_at_the_screen_bottom_keeps_rows_below_the_screen() {
+        // A placement taller than the screen hangs below it; scrolling up
+        // brings those rows into view.
+        let mut p = Placements::default();
+        p.add(pl(3, 12));
+        p.shift_region(0, 10, 10, -5);
+        let q = p.list[0];
+        assert_eq!((q.line, q.rows, q.clip_top, q.clip_bottom), (0, 10, 2, 0));
+        // A scroll down cuts what goes below the screen.
+        p.shift_region(0, 10, 10, 1);
+        let q = p.list[0];
+        assert_eq!((q.line, q.rows, q.clip_top, q.clip_bottom), (1, 9, 2, 1));
     }
 
     #[test]

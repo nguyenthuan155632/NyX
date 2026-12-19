@@ -180,12 +180,14 @@ impl Terminal {
     /// Text in absolute lines `lo..hi` moved by `delta` without the line
     /// numbers following it: adjust what is anchored there.
     fn region_changed(&mut self, lo: u64, hi: u64, delta: i64) {
+        let lines = self.lines as u64;
         let scr = &mut self.screens[self.active & 1];
         if !scr.placements.is_empty() {
             if delta == 0 {
                 scr.placements.clear_lines(lo, hi);
             } else {
-                scr.placements.shift_region(lo, hi, delta);
+                let end = scr.grid.scrolled() + lines;
+                scr.placements.shift_region(lo, hi, end, delta);
             }
         }
         if let Some(sel) = &self.selection

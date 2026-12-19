@@ -201,7 +201,7 @@ impl Images {
                 if b == b'\\' || b == b'c' {
                     term.advance(&bytes[start..=i]);
                     start = i + 1;
-                    self.after(term, b == b'c');
+                    self.after(term, b == b'c', false);
                 }
                 if b == 0x1b {
                     esc = true;
@@ -216,7 +216,7 @@ impl Images {
                     i += n + 1;
                     term.advance(&bytes[start..i]);
                     start = i;
-                    self.after(term, false);
+                    self.after(term, false, false);
                 }
                 Some(n) => {
                     i += n + 1;
@@ -227,23 +227,32 @@ impl Images {
         }
         if start < bytes.len() {
             term.advance(&bytes[start..]);
-            self.after(term, false);
+            // Work left by a command waits for the next ST, BEL or RIS, as
+            // it would if this input had not stopped here. The input may
+            // have stopped between the ESC and the `\` of the ST closing the
+            // command (the parser ends the command on the ESC already): done
+            // now, the work would run before the `\`. And a command closed by
+            // an ESC that starts another sequence instead leaves its work
+            // until the next split point, wherever the reads end.
+            self.after(term, false, true);
         }
         *carry = esc;
     }
 
-    fn after(&self, term: &mut Terminal, reset: bool) {
+    /// Syncs the store after a piece of input; with `hold`, work left by
+    /// the last command stays queued for the next sync.
+    fn after(&self, term: &mut Terminal, reset: bool, hold: bool) {
         let inject = {
             let mut e = self.lock();
             if reset {
                 e.reset();
             }
-            e.sync(term)
+            e.sync(term, hold)
         };
         if let Some(bytes) = inject {
             term.advance(bytes);
             // The injected index can scroll a placement out of the history.
-            self.lock().sync(term);
+            self.lock().sync(term, false);
         }
     }
 
@@ -255,7 +264,7 @@ impl Images {
     ///
     /// [`advance`]: Images::advance
     pub fn sync(&self, term: &mut Terminal) {
-        self.after(term, false);
+        self.after(term, false, false);
     }
 
     /// Bytes to write to the PTY: the terminal's replies and the image

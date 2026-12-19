@@ -735,13 +735,20 @@ impl Engine {
     /// Catches up with the terminal: screen switches, placements it dropped
     /// on its own, work that needed its state, replies waiting for decodes.
     /// Run by the host after every piece of input that ended a command.
-    pub(crate) fn sync(&mut self, term: &mut Terminal) -> Option<&'static [u8]> {
+    /// With `hold` the work left by commands stays queued: the input may
+    /// have stopped in the middle of the ST that closed the last one.
+    pub(crate) fn sync(&mut self, term: &mut Terminal, hold: bool) -> Option<&'static [u8]> {
         let mut out = Vec::new();
         self.set_alt(term.is_alt_screen(), term.alt_screen_clears());
         self.poll_into(&mut out);
         let mut free = false;
         let mut inject = None;
-        for d in std::mem::take(&mut self.deferred) {
+        let deferred = if hold {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.deferred)
+        };
+        for d in deferred {
             match d {
                 Deferred::AtCellZ { col, line, z } => {
                     let top = term.abs_line(0) as i64;
@@ -777,8 +784,16 @@ impl Engine {
                     let line = (start + rows - 1).min(last);
                     let c = term.cursor();
                     if c.pending_wrap && c.col + 1 == term.cols() && c.line == line {
-                        // Carriage return, then index (scrolling if needed).
-                        inject = Some(&b"\r\x1bD"[..]);
+                        // Carriage return, then line feed (an index,
+                        // scrolling if needed; with LNM set it returns the
+                        // carriage again, which changes nothing). Only C0
+                        // controls: the parser runs them inside an escape
+                        // or CSI sequence without leaving it, so this is
+                        // safe when the input ended on the ESC of the ST
+                        // that closed the command and its `\` comes in the
+                        // next read. An ESC here would replace that one
+                        // and turn the `\` into text.
+                        inject = Some(&b"\r\n"[..]);
                     }
                 }
             }
@@ -1656,17 +1671,15 @@ impl Engine {
             if image.uid != meta.uid {
                 continue;
             }
+            let Some((src, top, height)) = clipped(meta, p) else {
+                continue;
+            };
             frame.draws.push(Draw {
                 uid: image.uid,
                 image_id: image.id,
                 pixels: pixels.clone(),
-                src: meta.src,
-                dst: [
-                    p.col as f32 + meta.x_off,
-                    row as f32 + meta.y_off,
-                    meta.w,
-                    meta.h,
-                ],
+                src,
+                dst: [p.col as f32 + meta.x_off, row as f32 + top, meta.w, height],
                 z: meta.z,
                 layer: Layer::of(meta.z),
             });
@@ -1702,6 +1715,33 @@ impl Engine {
         }
         frame.draws.sort_by_key(|d| d.z);
     }
+}
+
+/// The part of a placement still shown after scrolling cut rows off it:
+/// source rectangle, then top (from the placement's first shown row) and
+/// height of the destination, in cells. `None` when the image lies wholly
+/// in the rows cut off (it may not fill its box).
+fn clipped(meta: &Meta, p: &nyx_vt::Placement) -> Option<([f32; 4], f32, f32)> {
+    if p.clip_top == 0 && p.clip_bottom == 0 {
+        return Some((meta.src, meta.y_off, meta.h));
+    }
+    // In cells from the top of the box as placed.
+    let shown_top = p.clip_top as f32;
+    let shown_bottom = shown_top + p.rows.max(1) as f32;
+    let top = meta.y_off.max(shown_top);
+    let bottom = (meta.y_off + meta.h).min(shown_bottom);
+    if bottom <= top || meta.h <= 0.0 {
+        return None;
+    }
+    let [sx, sy, sw, sh] = meta.src;
+    let scale = sh / meta.h;
+    let src = [
+        sx,
+        sy + (top - meta.y_off) * scale,
+        sw,
+        (bottom - top) * scale,
+    ];
+    Some((src, top - shown_top, bottom - top))
 }
 
 /// Draws for the Unicode placeholder cells of viewport row `row`, given in
