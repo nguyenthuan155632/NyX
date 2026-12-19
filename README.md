@@ -158,6 +158,29 @@ To build without installing, run `scripts/bundle.sh` (the app is written to
 
 The app is signed ad hoc, not notarised.
 
+### Command line
+
+```sh
+nyx setup path         # once: link `nyx` into ~/.local/bin
+nyx                    # open the current directory
+nyx ~/work/project     # open a directory
+nyx --tab src          # as a tab in the front window instead
+```
+
+Run as `/Applications/Nyx.app/Contents/MacOS/nyx setup path` the first time.
+`nyx [DIR]` opens a new window with the shell in DIR (the current directory
+when none is given; relative paths are taken from where you run it) and
+returns at once. If Nyx is running, the window opens there; otherwise Nyx
+starts, restores the last session as usual and opens DIR on top of it. A
+path that is not a directory is an error and opens nothing. Started from
+Finder or the Dock, Nyx behaves as before.
+
+Only one Nyx runs at a time, so two of them never restore and overwrite the
+same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`
+and takes requests on `nyx.sock` next to it. A development build run while
+the app is open (`cargo run`) still starts, but without restoring or saving
+the session.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -196,8 +219,8 @@ for two seconds after you change them.
 Branch, changed files and the foreground program are refreshed at most once
 a second per pane, when the focused pane prints something.
 
-Nyx does not set up shell integration. For the last-command item in zsh,
-add something like this to `~/.zshrc`:
+The last-command item needs the shell to mark commands. `nyx setup zsh`
+adds this to `~/.zshrc` (see [Setup](#setup)); or add it yourself:
 
 ```zsh
 _nyx_preexec() { printf '\e]133;C\a' }
@@ -236,6 +259,50 @@ one: the pane the agent runs in. Outside Nyx (`TERM_PROGRAM` other than
 `scripts/test-status-scripts.sh` checks them against the data in
 `scripts/fixtures/`.
 
+### Setup
+
+`nyx setup` makes the Claude Code and Codex segments below work in one step:
+
+```sh
+nyx setup              # scripts, Claude Code and Codex
+nyx setup --dry-run    # show what would change
+nyx setup --remove     # undo
+```
+
+It installs the three scripts (built into the app) in
+`~/.config/nyx/scripts`, sets them as the Claude Code status line in
+`~/.claude/settings.json` and adds the three Codex hooks to
+`~/.codex/config.toml`, changing nothing else in those files. Claude Code
+and Codex are skipped when their directory does not exist; name targets to
+do only some of it (`nyx setup claude`). Run it again after updating Nyx to
+update the installed scripts.
+
+| Target | What it does |
+|---|---|
+| `scripts` | install or update the scripts in `~/.config/nyx/scripts` |
+| `claude` | `statusLine` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) |
+| `codex` | `SessionStart`, `Stop`, `SessionEnd` hooks in `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| `zsh` | the OSC 133 marks above, in a marked block of `~/.zshrc`; not by default |
+| `path` | a `nyx` link to the app's binary in `~/.local/bin`; not by default |
+
+| Option | |
+|---|---|
+| `--dry-run` | print what would change, change nothing |
+| `--remove` | remove what setup added (all targets when none are named) |
+| `--force` | replace a status line, or a `nyx` in the bin directory, that is not Nyx's |
+| `--bin-dir DIR` | put the `nyx` link in DIR instead of `~/.local/bin` |
+
+Setup is safe to run again: what is already in place is left as it is. A
+file it changes is first copied next to itself as
+`<name>.nyx-backup-<UTC time>`, and written in one step; a symlinked file
+(dotfiles) is changed where the link points. An existing status line other
+than Nyx's is kept unless you pass `--force`. It warns when `jq`, which the
+scripts need, is not on `PATH`, and when the bin directory is not on `PATH`.
+Codex runs hooks only when its hooks feature is on (see `codex features list`).
+
+The entries setup writes are the ones below, with the scripts' full path;
+use them to set things up by hand.
+
 ### Claude Code
 
 [`scripts/statusline-nyx.sh`](scripts/statusline-nyx.sh) is a
@@ -243,15 +310,11 @@ one: the pane the agent runs in. Outside Nyx (`TERM_PROGRAM` other than
 puts the model, context use, session cost and, for subscribers, 5-hour and
 7-day rate-limit use in the segment `claude`, e.g.
 `Opus · ctx 8% · $1.23 · 5h 23% · 7d 41%`, and prints the same text as
-Claude Code's own status line. Enable it in `~/.claude/settings.json`:
+Claude Code's own status line. `nyx setup claude` enables it; by hand, in
+`~/.claude/settings.json`:
 
 ```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "/path/to/nyx/scripts/statusline-nyx.sh"
-  }
-}
+"statusLine": { "type": "command", "command": "~/.config/nyx/scripts/statusline-nyx.sh" }
 ```
 
 ### Codex
@@ -261,24 +324,15 @@ Claude Code's own status line. Enable it in `~/.claude/settings.json`:
 and the session's rollout file; from the last `token_count` event there it
 shows the model, context use and the rate-limit windows in the segment
 `codex`, e.g. `gpt-6-luna · ctx 4% · 5h 6% · 7d 21%`. It updates when a
-session starts and after each turn, and clears when the session ends. Add to
-`~/.codex/config.toml` (hooks must be on; see `codex features list`):
+session starts and after each turn, and clears when the session ends.
+`nyx setup codex` adds the hooks; by hand, in `~/.codex/config.toml`, this
+and the same for `Stop` and `SessionEnd`:
 
 ```toml
 [[hooks.SessionStart]]
 [[hooks.SessionStart.hooks]]
 type = "command"
-command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
-
-[[hooks.Stop]]
-[[hooks.Stop.hooks]]
-type = "command"
-command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
-
-[[hooks.SessionEnd]]
-[[hooks.SessionEnd.hooks]]
-type = "command"
-command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
+command = "/Users/you/.config/nyx/scripts/codex-nyx-hook.sh"
 ```
 
 The rollout format is not documented by Codex; if it changes, the segment
