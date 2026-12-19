@@ -161,6 +161,7 @@ pub fn alacritty_quirks() -> Quirks {
         per_codepoint_width: true,
         mouse_reset_keeps_other_modes: true,
         edits_keep_cursor: true,
+        tab_wraps_at_margin: true,
     }
 }
 

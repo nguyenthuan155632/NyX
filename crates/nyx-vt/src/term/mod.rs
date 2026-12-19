@@ -142,6 +142,10 @@ pub struct Quirks {
     /// (xterm clears a pending wrap on all four, and IL and DL move the
     /// cursor to the left margin, as DEC STD 070 says.)
     pub edits_keep_cursor: bool,
+    /// HT with a pending wrap moves to the start of the next line and
+    /// soft-wraps the row. (xterm's HT never wraps: the cursor and the
+    /// pending wrap stay.)
+    pub tab_wraps_at_margin: bool,
 }
 
 /// Cursor shapes (DECSCUSR plus the hollow block hosts draw when unfocused).

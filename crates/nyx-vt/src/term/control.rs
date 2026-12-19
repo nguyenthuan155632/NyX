@@ -275,8 +275,10 @@ impl Terminal {
     /// copying the text gives the tab back.
     fn tab_forward(&mut self, n: usize, is_ht: bool) {
         if is_ht && self.scr().cursor.pending_wrap {
-            // At the right margin a tab has nowhere to go but the next line.
-            if self.mode.contains(TermMode::LINE_WRAP) {
+            // At the right margin a tab has nowhere to go. xterm's
+            // TabToNextStop never wraps: the cursor and the pending wrap
+            // stay, so only a following character wraps.
+            if self.config.quirks.tab_wraps_at_margin && self.mode.contains(TermMode::LINE_WRAP) {
                 self.wrap_line();
             }
             return;

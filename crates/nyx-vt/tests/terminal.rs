@@ -2253,7 +2253,9 @@ fn placements_and_erase_display() {
     t.apply_graphics(place(1, 1, 1, false));
     feed(&mut t, "\x1b[1;2r\x1b[2;1H\n\n");
     assert_eq!(
-        t.visible_placements().map(|(row, _)| row).collect::<Vec<_>>(),
+        t.visible_placements()
+            .map(|(row, _)| row)
+            .collect::<Vec<_>>(),
         [3]
     );
 }
@@ -2952,13 +2954,46 @@ fn ed3_in_alternate_screen_clears_main_scrollback() {
     assert_eq!(screen(&t), vec!["line8", "line9", ""]);
 }
 
+// HT at a pending wrap never wraps (xterm TabToNextStop): the cursor and the
+// pending wrap stay, so CR returns to the same row and only a printed
+// character wraps.
+#[test]
+fn tab_at_pending_wrap_does_not_wrap() {
+    let mut t = term(10, 3);
+    feed(&mut t, "0123456789\t");
+    assert_eq!(cursor(&t), (9, 0));
+    assert!(!t.row(0).unwrap().is_wrapped());
+    feed(&mut t, "\rX");
+    assert_eq!(screen(&t), vec!["X123456789", "", ""]);
+    // On the last line it does not scroll.
+    let mut t = term(10, 2);
+    feed(&mut t, "a\r\n0123456789\t");
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(screen(&t), vec!["a", "0123456789"]);
+    // A printed character still wraps.
+    let mut t = term(10, 3);
+    feed(&mut t, "0123456789\tX");
+    assert_eq!(screen(&t), vec!["0123456789", "X", ""]);
+    assert!(t.row(0).unwrap().is_wrapped());
+    // The old behaviour stays available as a quirk.
+    let mut t = term_with(10, 3, |c| c.quirks.tab_wraps_at_margin = true);
+    feed(&mut t, "0123456789\t\rX");
+    assert_eq!(screen(&t), vec!["0123456789", "X", ""]);
+}
+
 // ----- modes ----------------------------------------------------------------
 
 // Mouse tracking is one setting in xterm: resetting any tracking mode turns
 // it off, not only the mode that is on.
 #[test]
 fn resetting_any_mouse_tracking_mode_turns_tracking_off() {
-    for (set, reset) in [(1003, 1002), (1002, 1000), (1000, 9), (9, 1003), (1003, 1003)] {
+    for (set, reset) in [
+        (1003, 1002),
+        (1002, 1000),
+        (1000, 9),
+        (9, 1003),
+        (1003, 1003),
+    ] {
         let mut t = term(20, 5);
         feed(&mut t, &format!("\x1b[?{set}h\x1b[?{reset}l"));
         assert!(
