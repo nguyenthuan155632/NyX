@@ -32,7 +32,6 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use git::{GitInfo, GitRequest};
@@ -1864,20 +1863,7 @@ impl App {
             return;
         }
         if mods.super_key() {
-            let action = match (&event.logical_key, mods.alt_key()) {
-                (Key::Named(key), true) => match key {
-                    NamedKey::ArrowLeft => Some(Action::Focus(Dir::Left)),
-                    NamedKey::ArrowRight => Some(Action::Focus(Dir::Right)),
-                    NamedKey::ArrowUp => Some(Action::Focus(Dir::Up)),
-                    NamedKey::ArrowDown => Some(Action::Focus(Dir::Down)),
-                    _ => None,
-                },
-                _ => match event.key_without_modifiers() {
-                    Key::Character(c) => palette::shortcut(&c, mods.shift_key()),
-                    _ => None,
-                },
-            };
-            if let Some(action) = action {
+            if let Some(action) = cmd_action(&event, mods) {
                 self.run(event_loop, wid, action);
             }
             return;
@@ -1913,51 +1899,62 @@ impl App {
         }
     }
 
-    /// Keys while the palette is open: they edit and drive the palette only.
+    /// Keys while the palette is open: they edit and drive the palette.
+    /// Cmd shortcuts other than paste close it and run as usual.
     fn palette_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
-        let clipboard = if self.windows.get(&wid).is_some_and(|w| w.mods.super_key()) {
-            match event.key_without_modifiers() {
-                Key::Character(c) if c.eq_ignore_ascii_case("v") => Some(self.clipboard_text()),
-                _ => None,
-            }
-        } else {
-            None
+        let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
+            return;
         };
+        if mods.super_key() {
+            match cmd_action(event, mods) {
+                Some(Action::Paste) => {
+                    let text = self.clipboard_text();
+                    if let Some(win) = self.windows.get_mut(&wid)
+                        && let Some(palette) = win.palette.as_mut()
+                    {
+                        palette.push(&text);
+                        win.window.request_redraw();
+                    }
+                }
+                // Cmd+K closes the palette; the others close it and run.
+                Some(action) => {
+                    self.end_composition(wid, None);
+                    if let Some(win) = self.windows.get_mut(&wid) {
+                        win.palette = None;
+                        win.window.request_redraw();
+                    }
+                    if action != Action::TogglePalette {
+                        self.run(event_loop, wid, action);
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let mods = win.mods;
         let rows = ui::palette_rows(win.size.height as f32, win.scale());
         let Some(palette) = win.palette.as_mut() else {
             return;
         };
         let mut run = None;
-        if mods.super_key() {
-            match (event.key_without_modifiers(), clipboard) {
-                (_, Some(text)) => palette.push(&text),
-                (Key::Character(c), _) if c.eq_ignore_ascii_case("k") && !mods.shift_key() => {
-                    win.palette = None;
-                }
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => win.palette = None,
+            Key::Named(NamedKey::Enter) => {
+                run = palette.action(palette.selected);
+                win.palette = None;
+            }
+            Key::Named(NamedKey::ArrowUp) => palette.step(-1, rows),
+            Key::Named(NamedKey::ArrowDown) => palette.step(1, rows),
+            Key::Named(NamedKey::Backspace) => {
+                palette.query.pop();
+                palette.refilter();
+            }
+            _ => match &event.text {
+                Some(text) if !mods.control_key() => palette.push(text),
                 _ => return,
-            }
-        } else {
-            match &event.logical_key {
-                Key::Named(NamedKey::Escape) => win.palette = None,
-                Key::Named(NamedKey::Enter) => {
-                    run = palette.action(palette.selected);
-                    win.palette = None;
-                }
-                Key::Named(NamedKey::ArrowUp) => palette.step(-1, rows),
-                Key::Named(NamedKey::ArrowDown) => palette.step(1, rows),
-                Key::Named(NamedKey::Backspace) => {
-                    palette.query.pop();
-                    palette.refilter();
-                }
-                _ => match &event.text {
-                    Some(text) if !mods.control_key() => palette.push(text),
-                    _ => return,
-                },
-            }
+            },
         }
         win.window.request_redraw();
         if let Some(action) = run {
@@ -2726,6 +2723,22 @@ fn unbind_menu_quit() {
 
 /// Background blur radius of the window, in points. winit only offers on/off
 /// (a fixed radius of 80), so this makes the same private call with our radius.
+/// The action for a key pressed with Cmd, if any. An auto-repeat only
+/// repeats actions where that makes sense (see `Action::repeats`).
+fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
+    let action = match (&event.logical_key, mods.alt_key()) {
+        (Key::Named(key), true) => match key {
+            NamedKey::ArrowLeft => Some(Action::Focus(Dir::Left)),
+            NamedKey::ArrowRight => Some(Action::Focus(Dir::Right)),
+            NamedKey::ArrowUp => Some(Action::Focus(Dir::Up)),
+            NamedKey::ArrowDown => Some(Action::Focus(Dir::Down)),
+            _ => None,
+        },
+        _ => palette::shortcut(&input::shortcut_key(event)?, mods.shift_key()),
+    }?;
+    (!event.repeat || action.repeats()).then_some(action)
+}
+
 fn set_blur_radius(window: &Window, radius: f32) {
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;

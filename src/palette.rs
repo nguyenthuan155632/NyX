@@ -30,6 +30,22 @@ pub enum Action {
     Quit,
 }
 
+impl Action {
+    /// Whether holding the shortcut down repeats the action. Repeating makes
+    /// sense for stepping (font size, tabs, focus); for the rest, an
+    /// auto-repeat would open, close or quit many times over.
+    pub fn repeats(&self) -> bool {
+        matches!(
+            self,
+            Action::NextTab
+                | Action::PrevTab
+                | Action::Focus(_)
+                | Action::FontBigger
+                | Action::FontSmaller
+        )
+    }
+}
+
 pub struct Command {
     pub badge: &'static str,
     pub title: &'static str,
@@ -334,5 +350,28 @@ mod tests {
         assert_eq!(shortcut("]", false), None);
         assert_eq!(shortcut("o", false), None);
         assert_eq!(shortcut("x", false), None);
+    }
+
+    #[test]
+    fn only_stepping_actions_repeat() {
+        for action in [Action::NextTab, Action::PrevTab, Action::FontBigger, Action::FontSmaller] {
+            assert!(action.repeats(), "{action:?}");
+        }
+        assert!(Action::Focus(Dir::Left).repeats());
+        for action in [
+            Action::Quit,
+            Action::ClosePane,
+            Action::NewTab,
+            Action::NewWindow,
+            Action::SplitRight,
+            Action::SplitDown,
+            Action::TogglePalette,
+            Action::ToggleGlass,
+            Action::Paste,
+            Action::ClearScrollback,
+            Action::FontReset,
+        ] {
+            assert!(!action.repeats(), "{action:?}");
+        }
     }
 }
