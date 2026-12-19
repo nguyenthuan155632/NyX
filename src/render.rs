@@ -1297,6 +1297,8 @@ pub struct Surface {
     image_buf: Option<wgpu::Buffer>,
     // Reused every frame.
     quads: Vec<u8>,
+    /// Pane backdrops, moved to the end of `quads` once the frame is built.
+    backdrops: Vec<u8>,
     glyphs: Vec<u8>,
     items: Vec<TextItem>,
     images: Vec<u8>,
@@ -1392,6 +1394,7 @@ impl Surface {
             glyph_buf: None,
             image_buf: None,
             quads: Vec::new(),
+            backdrops: Vec::new(),
             glyphs: Vec::new(),
             items: Vec::new(),
             images: Vec::new(),
@@ -1525,6 +1528,7 @@ impl Surface {
 
         self.frame += 1;
         self.quads.clear();
+        self.backdrops.clear();
         self.glyphs.clear();
         self.items.clear();
         self.images.clear();
@@ -1544,6 +1548,9 @@ impl Surface {
         }
         let (over_quads, over_items) = (self.quads.len(), self.items.len());
         self.add_prims(gpu, scene.over, screen);
+        // Drawn second, but kept apart until now so the other ranges stay contiguous.
+        let backdrop_quads = self.quads.len();
+        self.quads.extend_from_slice(&self.backdrops);
         let frame = self.frame;
         self.labels.retain(|_, l| l.used + 1 >= frame);
 
@@ -1589,6 +1596,7 @@ impl Surface {
             pane_quads: quad(pane_quads),
             preedit_quads: quad(preedit_quads),
             over_quads: quad(over_quads),
+            backdrop_quads: quad(backdrop_quads),
             quads_end: quad(self.quads.len()),
             preedit_glyphs: glyph(preedit_glyphs.unwrap_or(end)),
             over_glyphs: glyph(over_glyphs.unwrap_or(end)),
@@ -1641,18 +1649,15 @@ impl Surface {
                 items: &self.image_items,
                 panes: &self.panes,
             };
-            if self.image_items.is_empty() {
-                draw_layer(&mut pass, gpu, quads, 0..l.preedit_quads, glyphs, 0..l.preedit_glyphs);
-            } else {
-                // Chrome, images under backgrounds, cell backgrounds, images
-                // under text, text, images over text.
-                draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
-                images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
-                draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
-                images.draw(&mut pass, gpu, ImageLayer::BelowText);
-                draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.preedit_glyphs);
-                images.draw(&mut pass, gpu, ImageLayer::AboveText);
-            }
+            // Chrome, pane backdrops, images under backgrounds, cell
+            // backgrounds, images under text, text, images over text.
+            draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
+            draw_layer(&mut pass, gpu, quads, l.backdrop_quads..l.quads_end, None, 0..0);
+            images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
+            draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
+            images.draw(&mut pass, gpu, ImageLayer::BelowText);
+            draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.preedit_glyphs);
+            images.draw(&mut pass, gpu, ImageLayer::AboveText);
             draw_layer(
                 &mut pass,
                 gpu,
@@ -1665,7 +1670,7 @@ impl Surface {
                 &mut pass,
                 gpu,
                 quads,
-                l.over_quads..l.quads_end,
+                l.over_quads..l.backdrop_quads,
                 glyphs,
                 l.over_glyphs..l.glyphs_end,
             );
@@ -1744,6 +1749,17 @@ impl Surface {
             }
         }
         let snap = &cache.snap;
+
+        // A default background the program changed covers the whole pane,
+        // padding included, under its images and cells.
+        if snap.bg != theme.bg {
+            let a = pane.area;
+            let (x0, y0) = (a.x.round().max(screen[0]), a.y.round().max(screen[1]));
+            let (x1, y1) = ((a.x + a.w).round().min(screen[2]), (a.y + a.h).round().min(screen[3]));
+            let rect = crate::scene::Rect::new(x0, y0, x1 - x0, y1 - y0);
+            let fill = snap.bg.map(|v| v as f32 / 255.0);
+            push_quad(&mut self.backdrops, &Quad::fill(rect, 0.0, [fill[0], fill[1], fill[2], 1.0]));
+        }
 
         for row in &snap.rows {
             for r in &row.rects {
@@ -1828,7 +1844,8 @@ impl Surface {
                 .map_or(0.0, |p| p.width.ceil())
                 .max(m.cell_w);
             let (y1, t) = (y + m.cell_h, line_px(m));
-            push_rect(&mut self.quads, &TermRect::new(x, y, x + width, y1, theme.bg), (0.0, 0.0), clip);
+            let bg = cache.snap.bg;
+            push_rect(&mut self.quads, &TermRect::new(x, y, x + width, y1, bg), (0.0, 0.0), clip);
             push_rect(&mut self.quads, &TermRect::new(x, y1 - t, x + width, y1, theme.fg), (0.0, 0.0), clip);
             self.items.push(TextItem {
                 src: Src::Preedit(pane.id),
@@ -1856,13 +1873,16 @@ fn pane_clip(pane: &PaneView, screen: [f32; 4]) -> Option<((f32, f32), [f32; 4])
 }
 
 /// Where each layer of a frame starts in its quad and glyph instances.
-/// Layers are drawn in order: chrome under the panes and the panes; IME
-/// compositions; chrome over the panes.
+/// Layers are drawn in order: chrome under the panes, pane backdrops and the
+/// panes; IME compositions; chrome over the panes.
 #[derive(Clone, Copy, Debug)]
 struct Layers {
     pane_quads: u32,
     preedit_quads: u32,
     over_quads: u32,
+    /// Pane backdrops come last in the buffer but are drawn right after
+    /// the chrome under the panes.
+    backdrop_quads: u32,
     quads_end: u32,
     preedit_glyphs: u32,
     over_glyphs: u32,
@@ -2213,6 +2233,9 @@ struct PaneSnap {
     cursor: Rects,
     /// Top-left pixel of the cursor cell when it is in view.
     cursor_cell: Option<(f32, f32)>,
+    /// The terminal's default background (the theme's unless the program
+    /// changed it with OSC 11).
+    bg: Rgb,
     /// Images in view.
     images: ImageFrame,
 }
@@ -2230,11 +2253,14 @@ impl PaneSnap {
     /// `key` changed or the terminal says so).
     fn update(&mut self, term: &Terminal, theme: &Theme, key: SnapKey) {
         let lines = term.lines();
+        let bg = term.palette().background().to_array();
         let full = !self.valid
             || self.key != Some(key)
+            || self.bg != bg
             || self.rows.len() != lines
             || self.cols != term.cols();
         self.valid = true;
+        self.bg = bg;
         self.key = Some(key);
         self.cols = term.cols();
         self.rows.resize_with(lines, RowSnap::default);
@@ -2298,6 +2324,9 @@ impl RowSnap {
         let t = line_px(m);
         let baseline = key.baseline;
         let palette = term.palette();
+        // Cells in the default background draw nothing: the pane's
+        // backdrop (or the glass) shows.
+        let default_bg = palette.background().to_array();
         let selection = term.selection_range();
         let line = y as i32 - term.display_offset() as i32;
         let row: &Row = term.viewport_row(y);
@@ -2339,7 +2368,7 @@ impl RowSnap {
             if cursor_col == Some(x) {
                 *cursor_cell = Some((px, py));
                 match cur.shape {
-                    CursorShape::Block => (fg, bg) = (theme.bg, cur.color),
+                    CursorShape::Block => (fg, bg) = (default_bg, cur.color),
                     CursorShape::Beam => cursor.push(px, py, px + t, py + m.cell_h, cur.color),
                     CursorShape::Underline => {
                         cursor.push(px, py + m.cell_h - t, px + cw, py + m.cell_h, cur.color)
@@ -2348,7 +2377,7 @@ impl RowSnap {
                     CursorShape::Hidden => {}
                 }
             }
-            if bg != theme.bg {
+            if bg != default_bg {
                 rects.push(px, py, px + cw, py + m.cell_h, bg);
             }
             let in_link = key
@@ -2656,14 +2685,14 @@ mod tests {
         theme: &'a Theme,
         m: CellMetrics,
         term: &'a SharedTerm,
-        rect: Rect,
+        (rect, area): (Rect, Rect),
         preedit: &'a str,
     ) -> Scene<'a> {
         let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
         Scene {
             clear: [r, g, b, 0.5],
             under: &[],
-            panes: vec![PaneView { id: 1, term, rect, focused: true, preedit, link: None }],
+            panes: vec![PaneView { id: 1, term, rect, area, focused: true, preedit, link: None }],
             over: &[],
             theme,
             font_family: "Menlo",
@@ -2693,7 +2722,7 @@ mod tests {
             let (w, h) = ((m.cell_w * 20.0) as u32, m.cell_h.ceil() as u32);
             let mut surface = Surface::offscreen(&gpu, w, h);
             let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
-            let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, rect, ""));
+            let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, (rect, rect), ""));
             let (cw, ch) = (m.cell_w as u32, m.cell_h.round() as u32);
             let cov = |x: u32, y: u32| px.at(x, y)[1] as f32 / 255.0;
             for (i, &c) in seps.iter().enumerate() {
@@ -2745,6 +2774,63 @@ mod tests {
         }
     }
 
+    /// A default background set with OSC 11 covers the whole pane: cells,
+    /// padding and the strip right of the grid, all opaque. Without it, the
+    /// same places let the glass through.
+    #[test]
+    fn changed_default_background_covers_the_pane() {
+        let mut gpu = headless_gpu();
+        let m = CellMetrics::new(&mut gpu, "Menlo", 14.0, 2.0);
+        let theme = crate::config::Colors::default().theme();
+        let (w, h) = (400, (m.cell_h * 4.0) as u32 + 40);
+        let area = Rect::new(0.0, 0.0, w as f32, h as f32);
+        // The grid, inset by the padding, is narrower than its rect.
+        let rect = area.inset(20.0);
+        let blue = [0x20, 0x40, 0xc0];
+        let old = theme.bg;
+        // Hidden cursor; two cells explicitly in the old default colour.
+        let cells = format!("\x1b[?25l\x1b[48;2;{};{};{}m  \x1b[0m", old[0], old[1], old[2]);
+        for osc in [true, false] {
+            let text = if osc { format!("\x1b]11;rgb:20/40/c0\x07{cells}") } else { cells.clone() };
+            let (_pty, term) = pane_term(10, 4, &theme, &text);
+            let mut surface = Surface::offscreen(&gpu, w, h);
+            let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, (rect, area), ""));
+            let x2 = 20.0 + 2.0 * m.cell_w;
+            let old_cells = |x: u32, y: u32| (x as f32) >= 20.0 && (x as f32) < x2 && (y as f32) >= 20.0 && (y as f32) < 20.0 + m.cell_h;
+            for y in 0..h {
+                for x in 0..w {
+                    let p = px.at(x, y);
+                    if old_cells(x, y) {
+                        // Opaque old default only where it is no longer the default.
+                        let want = if osc { [old[0], old[1], old[2], 255] } else { p };
+                        assert_eq!(p, want, "({x}, {y})");
+                    } else if osc {
+                        assert_eq!(p, [blue[0], blue[1], blue[2], 255], "OSC 11: ({x}, {y})");
+                    } else {
+                        assert!(p[3] < 200, "glass covered at ({x}, {y}): {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The block cursor's text takes the terminal's default background,
+    /// as set with OSC 11.
+    #[test]
+    fn block_cursor_text_uses_the_default_background() {
+        let m = CellMetrics { font_px: 28.0, cell_w: 17.0, cell_h: 34.0 };
+        let mut term = Terminal::new(20, 2, nyx_vt::Config::default());
+        let theme = crate::config::Colors::default().theme();
+        let rgb = |c: Rgb| nyx_vt::Rgb::new(c[0], c[1], c[2]);
+        term.palette_mut().set_theme(&theme.table.map(rgb), rgb(theme.fg), rgb(theme.bg), None);
+        term.advance(b"\x1b]11;rgb:20/40/c0\x07x\r");
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let cur = CursorDraw { at: Some((0, 0)), shape: CursorShape::Block, color: theme.cursor };
+        let mut row = RowSnap::default();
+        row.copy(&term, 0, &theme, key, &cur, &mut Rects::default(), &mut None);
+        assert_eq!(row.spans[0].fg, [0x20, 0x40, 0xc0]);
+    }
+
     /// The pane's own text right of the cursor stays under the IME
     /// composition instead of being drawn over it.
     #[test]
@@ -2757,7 +2843,7 @@ mod tests {
         let (w, h) = ((m.cell_w * 20.0) as u32, (m.cell_h * 3.0) as u32);
         let mut surface = Surface::offscreen(&gpu, w, h);
         let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
-        let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, rect, "日本"));
+        let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, (rect, rect), "日本"));
         let line = line_px(m);
         // The composition, at its own width, from the cursor.
         let width = surface.panes[&1].preedit.as_ref().map_or(0.0, |p| p.width.ceil());

@@ -105,6 +105,9 @@ pub struct PaneView<'a> {
     pub term: &'a SharedTerm,
     /// Area for the grid; the renderer draws cells from its top-left corner.
     pub rect: Rect,
+    /// The pane's whole area: the grid, its padding and the strip the grid
+    /// leaves over. A default background the program set (OSC 11) fills it.
+    pub area: Rect,
     /// Unfocused panes draw a hollow cursor.
     pub focused: bool,
     /// IME composition text shown at the cursor; empty when not composing.
@@ -120,8 +123,9 @@ pub struct PaneView<'a> {
 /// 4. IME compositions (`PaneView::preedit`), above every pane's text;
 /// 5. `over` quads; 6. `over` labels.
 ///
-/// Cells whose background equals the theme background draw nothing, so the
-/// glass shows through.
+/// Cells whose background equals the terminal's default background draw
+/// nothing. While that is the theme background the glass shows through; a
+/// default background the program changed fills the pane's `area` instead.
 pub struct Scene<'a> {
     pub clear: Rgba,
     pub under: &'a [Prim],

@@ -1265,11 +1265,12 @@ impl App {
         let panes = win
             .rects
             .iter()
-            .filter_map(|(id, _)| self.panes.get(id))
-            .map(|p| PaneView {
+            .filter_map(|(id, area)| self.panes.get(id).map(|p| (p, *area)))
+            .map(|(p, area)| PaneView {
                 id: p.id,
                 term: &p.term,
                 rect: p.rect,
+                area,
                 focused: win.focused && Some(p.id) == focus,
                 preedit: &p.preedit,
                 link: p.hover_link,
