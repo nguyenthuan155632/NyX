@@ -32,7 +32,7 @@ pub struct Config {
     pub cols: u16,
     pub rows: u16,
     /// Shell program; defaults to the user's login shell.
-    pub shell: Option<String>,
+    pub shell: Option<Shell>,
     /// Memory for decoded inline images per terminal, in MiB.
     pub image_memory: u32,
     /// Name and version reported to XTVERSION (`CSI > q`); defaults to
@@ -45,6 +45,30 @@ pub struct Config {
     pub restore_session: bool,
     pub colors: Colors,
     pub glass: Glass,
+    /// Problems found while loading the file: settings that were skipped and
+    /// why. Everything else in the file still applies.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
+}
+
+/// The `shell` setting: a line split like a shell would split it
+/// (`"zsh -c 'tmux new -A -s main'"`), or the words themselves
+/// (`["zsh", "-l"]`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Shell {
+    Line(String),
+    Words(Vec<String>),
+}
+
+impl Shell {
+    /// The command, or `None` when the setting has no program.
+    pub fn command(&self) -> Option<nyx_pty::Command> {
+        match self {
+            Shell::Line(line) => nyx_pty::Command::from_line(line),
+            Shell::Words(words) => nyx_pty::Command::from_argv(words),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -88,6 +112,7 @@ impl Default for Config {
             restore_session: true,
             colors: Colors::default(),
             glass: Glass::default(),
+            warnings: Vec::new(),
         }
     }
 }
@@ -200,36 +225,130 @@ fn valid_terminal_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= TERMINAL_NAME_MAX && name.bytes().all(|b| (0x20..0x7F).contains(&b))
 }
 
-fn parse(text: &str) -> Result<Config, toml::de::Error> {
-    let mut cfg: Config = toml::from_str(text)?;
+/// The config in `text`, and what was wrong with it. Settings are checked
+/// one by one: a misspelt key or a value of the wrong type skips that
+/// setting only, with a warning, instead of discarding the whole file.
+fn parse(text: &str) -> (Config, Vec<String>) {
+    let mut warnings = Vec::new();
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(err) => {
+            let err: toml::de::Error = err;
+            let line = err
+                .span()
+                .map(|span| text[..span.start.min(text.len())].lines().count().max(1));
+            let at = line.map(|l| format!(" (line {l})")).unwrap_or_default();
+            warnings.push(format!("not valid TOML{at}: {}; using the default settings", err.message().trim()));
+            return (Config::default(), warnings);
+        }
+    };
+    let mut good = toml::Table::new();
+    for (key, value) in table {
+        match (key.as_str(), value) {
+            ("env", toml::Value::Table(vars)) => {
+                let mut env = toml::Table::new();
+                for (name, value) in vars {
+                    let text = match value {
+                        toml::Value::String(s) => s,
+                        toml::Value::Integer(i) => i.to_string(),
+                        toml::Value::Float(f) => f.to_string(),
+                        toml::Value::Boolean(b) => b.to_string(),
+                        other => {
+                            warnings.push(format!("env.{name}: expected a string, found {}; skipped", other.type_str()));
+                            continue;
+                        }
+                    };
+                    env.insert(name, toml::Value::String(text));
+                }
+                good.insert(key, toml::Value::Table(env));
+            }
+            (section @ ("colors" | "glass"), toml::Value::Table(inner)) => {
+                let mut kept = toml::Table::new();
+                for (name, value) in inner {
+                    let mut one = toml::Table::new();
+                    one.insert(name.clone(), value.clone());
+                    let mut probe = toml::Table::new();
+                    probe.insert(section.to_string(), toml::Value::Table(one));
+                    match probe.try_into::<Config>() {
+                        Ok(_) => {
+                            kept.insert(name, value);
+                        }
+                        Err(err) => warnings.push(problem(&format!("{section}.{name}"), &err)),
+                    }
+                }
+                good.insert(key, toml::Value::Table(kept));
+            }
+            (_, value) => {
+                let mut probe = toml::Table::new();
+                probe.insert(key.clone(), value.clone());
+                match probe.try_into::<Config>() {
+                    Ok(_) => {
+                        good.insert(key, value);
+                    }
+                    Err(err) => warnings.push(problem(&key, &err)),
+                }
+            }
+        }
+    }
+    let mut cfg: Config = match good.try_into() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            // Each key passed on its own; this is not expected.
+            warnings.push(format!("{}; using the default settings", err.message().trim()));
+            Config::default()
+        }
+    };
     cfg.glass = cfg.glass.clamped();
     cfg.padding = if cfg.padding.is_finite() { cfg.padding.clamp(0.0, 64.0) } else { 14.0 };
     if let Some(name) = cfg.terminal_name.take_if(|name| !valid_terminal_name(name)) {
-        eprintln!(
-            "nyx: terminal_name {name:?} ignored: it must be 1 to {TERMINAL_NAME_MAX} printable ASCII characters"
-        );
+        warnings.push(format!(
+            "terminal_name {name:?} ignored: it must be 1 to {TERMINAL_NAME_MAX} printable ASCII characters"
+        ));
     }
-    Ok(cfg)
+    (cfg, warnings)
+}
+
+/// A warning for setting `key`, rejected with `err`.
+fn problem(key: &str, err: &toml::de::Error) -> String {
+    let message = err.message().trim();
+    if message.starts_with("unknown field") {
+        let hint = key.replace('-', "_");
+        let known = message.contains(&format!("`{}`", hint.rsplit('.').next().unwrap_or(&hint)));
+        if known && hint != key {
+            return format!("unknown setting `{key}` (did you mean `{hint}`?); skipped");
+        }
+        return format!("unknown setting `{key}`; skipped");
+    }
+    format!("{key}: {message}; skipped")
 }
 
 fn path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".config/nyx/config.toml"))
 }
 
+/// The config file, or the defaults when there is none. Problems with the
+/// file are in `Config::warnings` (and printed to stderr); the app shows
+/// them, since stderr goes nowhere when it is started from the Dock.
 pub fn load() -> Config {
     let Some(path) = path() else {
         return Config::default();
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Config::default();
-    };
-    match parse(&text) {
-        Ok(cfg) => cfg,
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Config::default(),
         Err(err) => {
-            eprintln!("nyx: {}: {err}", path.display());
-            Config::default()
+            let mut cfg = Config::default();
+            cfg.warnings.push(format!("cannot read it ({err}); using the default settings"));
+            eprintln!("nyx: {}: {}", path.display(), cfg.warnings[0]);
+            return cfg;
         }
+    };
+    let (mut cfg, warnings) = parse(&text);
+    for warning in &warnings {
+        eprintln!("nyx: {}: {warning}", path.display());
     }
+    cfg.warnings = warnings;
+    cfg
 }
 
 /// Stores the glass fill and blur in the `[glass]` table of the config file.
@@ -363,6 +482,14 @@ fn replace_value(line: &str, value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The config, or the warnings when there were any.
+    fn parse(text: &str) -> Result<Config, Vec<String>> {
+        match super::parse(text) {
+            (cfg, warnings) if warnings.is_empty() => Ok(cfg),
+            (_, warnings) => Err(warnings),
+        }
+    }
+
     #[test]
     fn defaults_are_valid() {
         let theme = Colors::default().theme();
@@ -446,8 +573,10 @@ mod tests {
         // Anything that could break out of the reply, or is unreasonable,
         // falls back to the default.
         for bad in ["", "   ", "a\\u001b\\\\", "caf\u{e9}", "tab\\there", &"x".repeat(TERMINAL_NAME_MAX + 1)] {
-            let cfg = parse(&format!("terminal_name = \"{bad}\"\n")).unwrap();
+            // (It is reported as well.)
+            let (cfg, warnings) = super::parse(&format!("terminal_name = \"{bad}\"\n"));
             assert_eq!(cfg.version_report(), DEFAULT_TERMINAL_NAME, "{bad:?}");
+            assert_eq!(warnings.len(), 1, "{bad:?}");
         }
         assert!(parse("terminal_name = 5\n").is_err());
     }
@@ -462,5 +591,61 @@ mod tests {
         assert_eq!(cfg.glass.fill, 1.0);
         assert_eq!(cfg.glass.blur, 36.0);
         assert!(parse("[glass]\nopacity = 1\n").is_err());
+    }
+
+    #[test]
+    fn shell_as_a_line_or_as_words() {
+        let cfg = parse("shell = \"zsh -c 'tmux new -A -s main'\"\n").unwrap();
+        assert!(matches!(cfg.shell, Some(Shell::Line(_))));
+        assert!(cfg.shell.unwrap().command().is_some());
+        let cfg = parse("shell = [\"/opt/homebrew/bin/fish\", \"-l\"]\n").unwrap();
+        assert_eq!(cfg.shell, Some(Shell::Words(vec!["/opt/homebrew/bin/fish".into(), "-l".into()])));
+        assert!(parse("shell = []\n").unwrap().shell.unwrap().command().is_none());
+        assert!(parse("shell = 1\n").is_err());
+    }
+}
+
+#[cfg(test)]
+mod repro {
+    use super::*;
+
+    /// One mistake anywhere used to throw the whole file away: the user's
+    /// shell, font, colours and [env] all silently reverted to defaults (the
+    /// error went to stderr, which nobody sees when Nyx starts from the
+    /// Dock). Now only the bad setting is skipped, and it is reported.
+    #[test]
+    fn one_bad_key_keeps_the_rest_of_the_config() {
+        let text = "font_family = \"JetBrains Mono\"\nshell = \"/opt/homebrew/bin/fish -l\"\nfont-size = 15\n";
+        let (cfg, warnings) = parse(text);
+        assert_eq!(cfg.font_family, "JetBrains Mono");
+        assert_eq!(cfg.shell, Some(Shell::Line("/opt/homebrew/bin/fish -l".into())));
+        assert_eq!(warnings, ["unknown setting `font-size` (did you mean `font_size`?); skipped"]);
+
+        let text = "font_family = \"JetBrains Mono\"\n[env]\nNODE_OPTIONS = \"--max-old-space-size=8192\"\nDEBUG = 1\n";
+        let (cfg, warnings) = parse(text);
+        assert_eq!(cfg.font_family, "JetBrains Mono");
+        assert_eq!(cfg.env["NODE_OPTIONS"], "--max-old-space-size=8192");
+        assert_eq!(cfg.env["DEBUG"], "1");
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        // A value of the wrong type skips that value only, nested ones too.
+        let text = "font_size = \"big\"\ncols = 90\n[glass]\nfill = 0.5\nblur = \"x\"\n[colors]\nforeground = 3\nbackground = \"#000000\"\n[env]\nX = [1]\nY = \"y\"\n";
+        let (cfg, warnings) = parse(text);
+        assert_eq!(cfg.font_size, Config::default().font_size);
+        assert_eq!(cfg.cols, 90);
+        assert_eq!((cfg.glass.fill, cfg.glass.blur), (0.5, Glass::default().blur));
+        assert_eq!(cfg.colors.background, "#000000");
+        assert_eq!(cfg.colors.foreground, Colors::default().foreground);
+        assert_eq!(cfg.env.get("Y").map(String::as_str), Some("y"));
+        assert!(!cfg.env.contains_key("X"));
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        for key in ["font_size", "glass.blur", "colors.foreground", "env.X"] {
+            assert!(warnings.iter().any(|w| w.starts_with(key)), "{key} in {warnings:?}");
+        }
+
+        // Only a file that is not TOML at all falls back to the defaults.
+        let (cfg, warnings) = parse("cols = 90\nrows = [\n");
+        assert_eq!(cfg.cols, Config::default().cols);
+        assert!(warnings[0].starts_with("not valid TOML (line "), "{warnings:?}");
     }
 }

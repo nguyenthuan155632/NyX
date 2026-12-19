@@ -32,9 +32,13 @@ pub const FIRST_PANE: u64 = 1;
 pub fn command(cfg: &Config, cwd: Option<PathBuf>) -> nyx_pty::Command {
     let mut cmd = cfg
         .shell
-        .as_deref()
-        .and_then(nyx_pty::Command::from_line)
+        .as_ref()
+        .and_then(crate::config::Shell::command)
         .unwrap_or_else(nyx_pty::Command::shell);
+    // Without LANG or LC_* in the environment (started from the Dock), the
+    // shell gets LANG for the system's language and region.
+    static LOCALE: OnceLock<Option<String>> = OnceLock::new();
+    cmd.system_locale(LOCALE.get_or_init(sys_locale::get_locale).as_deref());
     if let Some(dir) = cwd {
         cmd.cwd(dir);
     }

@@ -351,7 +351,8 @@ scrollback = 10000
 option_as_alt = true
 cols = 100            # initial window size, in cells
 rows = 30
-# shell = "/bin/zsh"  # defaults to your login shell
+# shell = "/bin/zsh"  # defaults to your login shell; quoted like a shell line
+#                     # ("zsh -c 'tmux new -A -s main'") or as words (["fish", "-l"])
 image_memory = 320    # MiB of decoded inline images kept per terminal
 # terminal_name = "nyx 0.1.0"  # XTVERSION reply; defaults to "nyx <version>"
 restore_session = true  # reopen the last session's windows, tabs and splits
@@ -374,6 +375,19 @@ dim_inactive = true
 
 Fill and blur changed with the glass controls or a palette preset are written
 back to the `[glass]` table; the rest of the file is left as it is.
+
+A setting Nyx does not know, or a value of the wrong type, is skipped and the
+rest of the file still applies; what was skipped is shown in the first pane
+when Nyx starts. Only a file that is not valid TOML at all is ignored as a
+whole.
+
+`shell` names a program on `PATH` or in the usual places (`/etc/paths`,
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, ...), since Nyx started
+from the Dock has only the system's directories on its own `PATH`. Shells get
+`LANG` for the system's language and region (as in Terminal) when Nyx's own
+environment sets no locale, and none of the variables of the terminal, editor
+or coding agent Nyx was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
+`NVIM`, `SHLVL`, ...). Variables in `[env]` are always set as written.
 
 Ligatures come from the font: Menlo has none, while fonts such as
 JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are

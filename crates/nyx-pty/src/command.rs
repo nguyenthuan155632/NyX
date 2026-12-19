@@ -67,14 +67,49 @@ impl Command {
         }
     }
 
-    /// Parses a configured shell line such as `"/opt/homebrew/bin/fish -l"`:
-    /// split on whitespace, the first word is the program. The program is run
-    /// as written, not made a login shell (pass `-l` for that).
+    /// Parses a configured shell line such as `"/opt/homebrew/bin/fish -l"`
+    /// or `zsh -c 'tmux new -A -s main'`: split into words the way a shell
+    /// does (single and double quotes, backslash escapes), the first word is
+    /// the program. An absolute program path that contains spaces may also be
+    /// written unquoted. The program is run as written, not made a login
+    /// shell (pass `-l` for that). `None` when the line has no words.
     pub fn from_line(line: &str) -> Option<Self> {
-        let mut words = line.split_whitespace();
-        let mut cmd = Self::new(words.next()?);
-        cmd.args.extend(words.map(OsString::from));
+        let mut words = split_words(line);
+        if words.is_empty() {
+            return None;
+        }
+        // `/Applications/My Tools/bin/fish -l`: the program is the shortest
+        // run of leading words that names an existing file.
+        if words[0].starts_with('/') && !Path::new(&words[0]).exists() {
+            for n in 2..=words.len() {
+                let joined = words[..n].join(" ");
+                if Path::new(&joined).is_file() {
+                    words.splice(..n, [joined]);
+                    break;
+                }
+            }
+        }
+        Self::from_argv(&words)
+    }
+
+    /// The program and its arguments as separate words (the array form of
+    /// the `shell` setting). `None` when `argv` is empty.
+    pub fn from_argv<S: AsRef<OsStr>>(argv: &[S]) -> Option<Self> {
+        let (program, args) = argv.split_first()?;
+        let mut cmd = Self::new(program.as_ref());
+        cmd.args.extend(args.iter().map(|a| a.as_ref().to_os_string()));
         Some(cmd)
+    }
+
+    /// Sets the locale a shell gets when the environment names none, from
+    /// the system's locale identifier (`en-US`, `vi_VN`, `zh-Hans-CN`): it
+    /// becomes `LANG=<lang>_<REGION>.UTF-8` when the system has such a
+    /// locale, as Terminal.app does. Without one, or with `None`, only the
+    /// character set is chosen (`LC_CTYPE=C.UTF-8`, else `UTF-8`).
+    pub fn system_locale(&mut self, id: Option<&str>) -> &mut Self {
+        let name = id.and_then(|id| locale_name(id, |name| locale_dir().join(name).is_dir()));
+        self.locale_fallback = Some(name.map_or_else(|| default_locale_fallback().into(), OsString::from));
+        self
     }
 
     pub fn arg(&mut self, arg: impl Into<OsString>) -> &mut Self {
@@ -176,8 +211,15 @@ impl Command {
             .unwrap_or_else(|| PathBuf::from(&user.home));
 
         let env = self.environment(&user);
+        let search_path = !path.as_bytes().contains(&b'/');
+        let search = if search_path {
+            program_dirs(env.get(OsStr::new("PATH")).map(OsString::as_os_str), &user.home)
+        } else {
+            Vec::new()
+        };
         Ok(Prepared {
-            search_path: !path.as_bytes().contains(&b'/'),
+            search_path,
+            search,
             path: cstring(path)?,
             argv: argv.into_iter().map(cstring).collect::<io::Result<_>>()?,
             env: env
@@ -198,32 +240,12 @@ impl Command {
         // When Nyx itself was started from a terminal (or tmux), sizes and
         // that terminal's identity would mislead programs and shell
         // integrations running in ours.
-        for key in [
-            "LINES",
-            "COLUMNS",
-            "TERM_SESSION_ID",
-            "TERM_PROGRAM_VERSION",
-            "WINDOWID",
-            "VTE_VERSION",
-            "TMUX",
-            "TMUX_PANE",
-            "STY",
-        ] {
-            env.remove(OsStr::new(key));
-        }
-        const FOREIGN: [&str; 6] = [
-            "GHOSTTY_",
-            "ITERM_",
-            "KITTY_",
-            "ALACRITTY_",
-            "WEZTERM_",
-            "LC_TERMINAL",
-        ];
-        env.retain(|k, _| {
-            !FOREIGN
-                .iter()
-                .any(|p| k.as_bytes().starts_with(p.as_bytes()))
-        });
+        //
+        // The same goes for the session of an editor or coding agent Nyx was
+        // started from: `claude` refuses to start inside what looks like
+        // another Claude Code session, and `GIT_EDITOR=true` makes `git
+        // commit` give up. Variables set in `[env]` are applied after this.
+        env.retain(|k, _| !is_session_variable(k.as_bytes()));
         env.insert("TERM".into(), self.term.clone());
         env.insert("COLORTERM".into(), "truecolor".into());
         if let Some((name, version)) = &self.term_program {
@@ -261,14 +283,228 @@ impl Command {
     }
 }
 
-/// `LC_CTYPE` value that selects UTF-8 without choosing a language: on macOS
-/// the locale named `UTF-8` exists for exactly this; elsewhere `C.UTF-8`.
+/// Variables that belong to the terminal, editor or agent session Nyx was
+/// started from, not to the user: none of them is right in a new shell.
+const SESSION_VARIABLES: &[&str] = &[
+    // Sizes and the identity of another terminal.
+    "LINES",
+    "COLUMNS",
+    "TERM_SESSION_ID",
+    "TERM_PROGRAM_VERSION",
+    "WINDOWID",
+    "VTE_VERSION",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "TERMINAL_EMULATOR",
+    "INSIDE_EMACS",
+    "ZED_TERM",
+    "KONSOLE_VERSION",
+    // Coding agents.
+    "CLAUDECODE",
+    "AI_AGENT",
+    "CURSOR_TRACE_ID",
+    // Editors that set themselves up as git's editor or credential helper.
+    "GIT_EDITOR",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "NVIM",
+    "VIM",
+    "VIMRUNTIME",
+    "MYVIMRC",
+    // `cargo run`.
+    "CARGO",
+    "CARGO_MANIFEST_DIR",
+    "CARGO_MANIFEST_PATH",
+    "CARGO_PRIMARY_PACKAGE",
+    "CARGO_CRATE_NAME",
+    "CARGO_BIN_NAME",
+    // The launching shell's own state; the new shell sets its own.
+    "SHLVL",
+    "OLDPWD",
+    "PWD",
+    "_",
+    "__CFBundleIdentifier",
+    "XPC_SERVICE_NAME",
+];
+
+/// Prefixes of such variables.
+const SESSION_PREFIXES: &[&str] = &[
+    "GHOSTTY_",
+    "ITERM_",
+    "KITTY_",
+    "ALACRITTY_",
+    "WEZTERM_",
+    "WARP_",
+    "LC_TERMINAL",
+    "CLAUDE_CODE_",
+    "CODEX_SANDBOX",
+    "NVIM_",
+    "VSCODE_",
+    "CARGO_PKG_",
+    "__INTELLIJ_",
+];
+
+fn is_session_variable(key: &[u8]) -> bool {
+    SESSION_VARIABLES.iter().any(|v| v.as_bytes() == key)
+        || SESSION_PREFIXES.iter().any(|p| key.starts_with(p.as_bytes()))
+}
+
+/// Where the system keeps its locales.
+fn locale_dir() -> &'static Path {
+    Path::new("/usr/share/locale")
+}
+
+/// `LC_CTYPE` value that selects UTF-8 without choosing a language:
+/// `C.UTF-8`, which Linux hosts reached over ssh also have; on macOS before
+/// it had one, the macOS-only `UTF-8`.
 fn default_locale_fallback() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "UTF-8"
-    } else {
+    if !cfg!(target_os = "macos") || locale_dir().join("C.UTF-8").is_dir() {
         "C.UTF-8"
+    } else {
+        "UTF-8"
     }
+}
+
+/// `<lang>_<REGION>.UTF-8` for a locale identifier such as `en-US`,
+/// `de_AT`, `zh-Hans-CN` or `en-VN`, if `exists` knows it. A language whose
+/// region has no locale of its own gets the language's main one (`en_US`,
+/// `de_DE`, ...).
+fn locale_name(id: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    let id = id.split(['.', '@']).next()?;
+    let mut parts = id.split(['-', '_']).filter(|p| !p.is_empty());
+    let lang = parts.next()?.to_ascii_lowercase();
+    if !(2..=3).contains(&lang.len()) || !lang.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let region = parts
+        .find(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    let main = match lang.as_str() {
+        "en" => "US".to_string(),
+        "zh" => "CN".to_string(),
+        "ja" => "JP".to_string(),
+        "ko" => "KR".to_string(),
+        "sv" => "SE".to_string(),
+        "da" => "DK".to_string(),
+        "cs" => "CZ".to_string(),
+        "uk" => "UA".to_string(),
+        "el" => "GR".to_string(),
+        "he" => "IL".to_string(),
+        "nb" | "no" => "NO".to_string(),
+        "vi" => "VN".to_string(),
+        other => other.to_ascii_uppercase(),
+    };
+    region
+        .into_iter()
+        .chain([main])
+        .map(|region| format!("{lang}_{region}.UTF-8"))
+        .find(|name| exists(name))
+}
+
+/// Where to find a program given by name: the `PATH` the child gets, then
+/// what a login shell would have (`/etc/paths`, `/etc/paths.d`, as
+/// `path_helper` reads them) and common install locations. Started from the
+/// Dock, the app's own `PATH` is only `/usr/bin:/bin:/usr/sbin:/sbin`, which
+/// misses shells installed with Homebrew or Nix.
+fn program_dirs(path: Option<&OsStr>, home: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    let mut lines = |file: &Path| {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            dirs.extend(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(PathBuf::from));
+        }
+    };
+    lines(Path::new("/etc/paths"));
+    if let Ok(entries) = std::fs::read_dir("/etc/paths.d") {
+        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        for file in files {
+            lines(&file);
+        }
+    }
+    let home = Path::new(home);
+    dirs.extend(
+        [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/run/current-system/sw/bin",
+            "/nix/var/nix/profiles/default/bin",
+            "/opt/local/bin",
+        ]
+        .map(PathBuf::from),
+    );
+    dirs.extend([".nix-profile/bin", ".local/bin", ".cargo/bin"].map(|d| home.join(d)));
+    if dirs.is_empty() {
+        dirs.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| d.is_absolute() && seen.insert(d.clone()));
+    dirs
+}
+
+/// `line` split into words as a POSIX shell would, without expansions:
+/// whitespace separates words, single quotes keep everything, double quotes
+/// keep everything but `\"`, `\\`, `\$` and `` \` ``, and a backslash
+/// outside quotes takes the next character as it is. A quote left open
+/// runs to the end of the line.
+fn split_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            '\'' => {
+                in_word = true;
+                for c in chars.by_ref() {
+                    if c == '\'' {
+                        break;
+                    }
+                    word.push(c);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => match chars.next() {
+                            Some(n @ ('"' | '\\' | '$' | '`')) => word.push(n),
+                            Some('\n') => {}
+                            Some(n) => {
+                                word.push('\\');
+                                word.push(n);
+                            }
+                            None => word.push('\\'),
+                        },
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                match chars.next() {
+                    Some('\n') => {}
+                    Some(n) => word.push(n),
+                    None => word.push('\\'),
+                }
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    words
 }
 
 fn cstring(s: OsString) -> io::Result<CString> {
@@ -280,6 +516,8 @@ fn cstring(s: OsString) -> io::Result<CString> {
 pub(crate) struct Prepared {
     pub path: CString,
     pub search_path: bool,
+    /// Where to look for `path` when `search_path`, in order.
+    pub search: Vec<PathBuf>,
     pub argv: Vec<CString>,
     pub env: Vec<CString>,
     pub cwd: CString,
@@ -387,6 +625,69 @@ mod tests {
                 "-f"
             ]
         );
+    }
+
+    #[test]
+    fn shell_lines_are_split_like_a_shell_does() {
+        let words = |line: &str| split_words(line);
+        assert_eq!(words("  fish   -l "), ["fish", "-l"]);
+        assert_eq!(words("zsh -c 'tmux new -A -s main'"), ["zsh", "-c", "tmux new -A -s main"]);
+        assert_eq!(words(r#"sh -c "echo \"hi\" \$HOME \x""#), ["sh", "-c", r#"echo "hi" $HOME \x"#]);
+        assert_eq!(words(r"/My\ Tools/sh a''b ''"), ["/My Tools/sh", "ab", ""]);
+        assert_eq!(words("sh -c 'open"), ["sh", "-c", "open"]);
+        assert!(words("   ").is_empty());
+        assert!(Command::from_line(" ").is_none());
+        assert_eq!(argv(&Command::from_argv(&["/bin/zsh", "-l"]).unwrap()), ["zsh", "-l"]);
+        assert!(Command::from_argv::<&str>(&[]).is_none());
+    }
+
+    #[test]
+    fn bare_program_names_are_found_where_a_login_shell_looks() {
+        let dirs = program_dirs(Some(OsStr::new("/usr/bin:/bin")), "/Users/x");
+        assert_eq!(&dirs[..2], [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/Users/x/.local/bin"] {
+            assert!(dirs.contains(&PathBuf::from(dir)), "{dir} in {dirs:?}");
+        }
+        // No duplicates, so the order of the first ones is what counts.
+        let unique: std::collections::HashSet<_> = dirs.iter().collect();
+        assert_eq!(unique.len(), dirs.len());
+        let p = Command::new("fish").prepare().unwrap();
+        assert!(p.search_path && p.search.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(!Command::new("/bin/sh").prepare().unwrap().search_path);
+    }
+
+    #[test]
+    fn system_locale_becomes_a_portable_lang() {
+        let known = ["en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "de_AT.UTF-8", "zh_CN.UTF-8", "vi_VN.UTF-8"];
+        let name = |id: &str| locale_name(id, |n| known.contains(&n));
+        assert_eq!(name("en-US").as_deref(), Some("en_US.UTF-8"));
+        assert_eq!(name("en_GB").as_deref(), Some("en_GB.UTF-8"));
+        assert_eq!(name("en-VN").as_deref(), Some("en_US.UTF-8"));
+        assert_eq!(name("de-CH").as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(name("de-AT").as_deref(), Some("de_AT.UTF-8"));
+        assert_eq!(name("zh-Hans-CN").as_deref(), Some("zh_CN.UTF-8"));
+        assert_eq!(name("vi").as_deref(), Some("vi_VN.UTF-8"));
+        assert_eq!(name("vi_VN.UTF-8@x").as_deref(), Some("vi_VN.UTF-8"));
+        assert_eq!(name("tlh-QO"), None);
+        assert_eq!(name(""), None);
+        let lang = |id: Option<&str>| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.system_locale(id);
+            cmd.locale_fallback.unwrap().into_string().unwrap()
+        };
+        assert_eq!(lang(Some("en-US")), "en_US.UTF-8");
+        assert_eq!(lang(None), default_locale_fallback());
+        assert_ne!(default_locale_fallback(), "UTF-8", "this macOS has C.UTF-8");
+    }
+
+    #[test]
+    fn session_variables_are_recognised() {
+        for key in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "VSCODE_GIT_IPC_HANDLE", "NVIM_LISTEN_ADDRESS", "SHLVL", "OLDPWD", "__CFBundleIdentifier"] {
+            assert!(is_session_variable(key.as_bytes()), "{key}");
+        }
+        for key in ["PATH", "HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "EDITOR", "LANG", "SSH_AUTH_SOCK", "CARGO_HOME"] {
+            assert!(!is_session_variable(key.as_bytes()), "{key}");
+        }
     }
 
     #[test]

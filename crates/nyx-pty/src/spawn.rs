@@ -114,7 +114,7 @@ const FD_LIST_LEN: usize = 1024;
 pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pid_t> {
     // Everything the child needs is made here: it must not allocate.
     let path = if cmd.search_path {
-        resolve(&cmd.path)?
+        resolve(&cmd.path, &cmd.search)?
     } else {
         cmd.path.clone()
     };
@@ -210,10 +210,9 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
     Ok(pid)
 }
 
-/// The first executable `name` on the parent's PATH, as posix_spawnp would.
-fn resolve(name: &CStr) -> io::Result<CString> {
-    let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    for dir in std::env::split_paths(&path) {
+/// The first executable `name` in `dirs`, as posix_spawnp would search PATH.
+fn resolve(name: &CStr, dirs: &[std::path::PathBuf]) -> io::Result<CString> {
+    for dir in dirs {
         let full = dir.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
         let Ok(c) = CString::new(full.as_os_str().as_bytes()) else {
             continue;
@@ -223,7 +222,10 @@ fn resolve(name: &CStr) -> io::Result<CString> {
             return Ok(c);
         }
     }
-    Err(io::Error::from(io::ErrorKind::NotFound))
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{} not found on PATH or in the usual places", name.to_string_lossy()),
+    ))
 }
 
 /// Raw pointers into data the parent keeps alive across fork.
