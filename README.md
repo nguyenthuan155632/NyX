@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/splits.png" width="820" alt="Nyx with two panes">
+  <img src="docs/screenshots/splits.png" width="820" alt="Nyx with two panes and the status bar showing the git branch, the last command and a Claude Code segment">
 </p>
 
 ## Why switch to Nyx

@@ -1,5 +1,9 @@
 # Status bar
 
+<p align="center">
+  <img src="screenshots/splits.png" width="820" alt="The status bar under two panes: branch, last command, pane count and a Claude Code segment">
+</p>
+
 The bar under the panes shows what Nyx knows about the focused pane, and
 only what it knows (nothing is shown in place of a missing value):
 
