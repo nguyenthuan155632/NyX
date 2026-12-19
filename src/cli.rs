@@ -21,6 +21,7 @@ Nyx, a GPU terminal for macOS
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
+  nyx segment KEY [TEXT]
   nyx --help | --version
 
 Opening:
@@ -30,6 +31,8 @@ Opening:
 
 Commands:
   setup    install the status bar integrations (nyx setup --help)
+  segment  set (with no TEXT: clear) status segment KEY of the pane this
+           runs in; does nothing outside Nyx
 
 Options:
   --window     open a new window (the default)
@@ -45,6 +48,8 @@ pub enum Cli {
     /// Ask the running app, or a new one, to open a directory.
     Open { dir: Option<PathBuf>, tab: bool },
     Setup(setup::Args),
+    /// Set or clear a status segment of the pane this runs in.
+    Segment { key: String, text: OsString },
     Help(&'static str),
     Version,
 }
@@ -92,6 +97,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if first.as_os_str() == "setup" {
         return setup::parse(&args[1..]).map(Cli::Setup);
     }
+    if first.as_os_str() == "segment" {
+        return parse_segment(&args[1..]);
+    }
     let launch = first.as_os_str() == LAUNCH;
     let mut tab = false;
     let mut dir: Option<PathBuf> = None;
@@ -124,6 +132,43 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
         return Ok(Cli::App(Some(Open { dir, tab })));
     }
     Ok(Cli::Open { dir, tab })
+}
+
+const SEGMENT_USAGE: &str = "usage: nyx segment KEY [TEXT]";
+
+fn parse_segment(args: &[&OsString]) -> Result<Cli, String> {
+    let (key, text) = match args {
+        [key] => (key, OsString::new()),
+        [key, text] => (key, (*text).clone()),
+        _ => return Err(SEGMENT_USAGE.into()),
+    };
+    let key = key.to_str().filter(|k| instance::valid_key(k)).ok_or_else(|| {
+        format!(
+            "segment key must be 1 to {} of A-Z a-z 0-9 _ -\n{SEGMENT_USAGE}",
+            crate::status::MAX_KEY
+        )
+    })?;
+    Ok(Cli::Segment { key: key.to_string(), text })
+}
+
+/// `nyx segment KEY [TEXT]`: send the segment to the app this shell runs
+/// in, found from `NYX_PANE` and `NYX_SOCKET` (read through `env`). Runs on
+/// every status line refresh, so it is quick and quiet: outside Nyx, or
+/// with no app listening, it does nothing and succeeds. It never starts the
+/// app. Returns the exit status.
+pub fn segment(key: &str, text: &OsString, env: impl Fn(&str) -> Option<OsString>) -> i32 {
+    use std::os::unix::ffi::OsStrExt;
+    let (Some(pane), Some(socket)) = (env("NYX_PANE"), env("NYX_SOCKET")) else {
+        return 0;
+    };
+    let Some(request) = pane
+        .to_str()
+        .and_then(|pane| instance::encode_segment(pane, key, text.as_bytes()))
+    else {
+        return 0;
+    };
+    let _ = instance::send_segment(Path::new(&socket), &request);
+    0
 }
 
 /// `dir` (the current directory when `None`) as an absolute path, `.` and
@@ -339,6 +384,92 @@ mod tests {
         ] {
             assert_eq!(parse(&launch_args(&request), FINDER), Ok(Cli::App(Some(request))));
         }
+    }
+
+    #[test]
+    fn segment_is_a_command() {
+        for ctx in [SHELL, FINDER, DEV, SCRIPT] {
+            assert_eq!(
+                parse(&args(&["segment", "build", "a b"]), ctx),
+                Ok(Cli::Segment { key: "build".into(), text: "a b".into() })
+            );
+            assert_eq!(
+                parse(&args(&["segment", "build"]), ctx),
+                Ok(Cli::Segment { key: "build".into(), text: "".into() })
+            );
+        }
+        for bad in [&["segment"][..], &["segment", "a", "b", "c"], &["segment", "a b"], &["segment", ""]] {
+            assert!(parse(&args(bad), SHELL).is_err(), "{bad:?}");
+        }
+    }
+
+    /// Outside Nyx, or with no app there, `nyx segment` does nothing,
+    /// quickly, and succeeds; it never starts the app or creates anything.
+    #[test]
+    fn segment_without_an_app_does_nothing() {
+        use std::collections::HashMap;
+        use std::ffi::OsStr;
+        use std::time::{Duration, Instant};
+        let base = PathBuf::from(format!("/tmp/nyx-seg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let socket = base.join("state/nyx.sock");
+        let pane = instance::pane_ref(3);
+        let pane = OsStr::new(&pane);
+        let run = |vars: &[(&str, &OsStr)]| {
+            let vars: HashMap<String, OsString> =
+                vars.iter().map(|(k, v)| (k.to_string(), v.to_os_string())).collect();
+            let start = Instant::now();
+            let status = segment("build", &"ok".into(), |name| vars.get(name).cloned());
+            assert!(start.elapsed() < Duration::from_millis(500));
+            status
+        };
+        assert_eq!(run(&[]), 0);
+        assert_eq!(run(&[("NYX_PANE", pane)]), 0);
+        assert_eq!(run(&[("NYX_SOCKET", socket.as_os_str())]), 0);
+        assert_eq!(run(&[("NYX_PANE", pane), ("NYX_SOCKET", socket.as_os_str())]), 0);
+        assert_eq!(run(&[("NYX_PANE", OsStr::new("junk")), ("NYX_SOCKET", socket.as_os_str())]), 0);
+        assert!(!socket.parent().unwrap().exists());
+        // A socket file nobody listens on (the app crashed).
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        assert_eq!(run(&[("NYX_PANE", pane), ("NYX_SOCKET", socket.as_os_str())]), 0);
+        let left: Vec<_> = std::fs::read_dir(socket.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [OsString::from("nyx.sock")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Inside Nyx it reaches the app.
+    #[test]
+    fn segment_reaches_the_app() {
+        use std::io::Read;
+        let base = PathBuf::from(format!("/tmp/nyx-segok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let socket = base.join("nyx.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let pane = OsString::from(instance::pane_ref(3));
+        let env = |name: &str| match name {
+            "NYX_PANE" => Some(pane.clone()),
+            "NYX_SOCKET" => Some(socket.clone().into()),
+            _ => None,
+        };
+        assert_eq!(segment("build", &"a b".into(), env), 0);
+        let mut bytes = Vec::new();
+        listener.accept().unwrap().0.read_to_end(&mut bytes).unwrap();
+        assert_eq!(
+            instance::decode_request(&bytes),
+            Ok(instance::Request::Segment(instance::Segment {
+                pid: std::process::id(),
+                pane: 3,
+                key: "build".into(),
+                text: "a b".into(),
+            }))
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

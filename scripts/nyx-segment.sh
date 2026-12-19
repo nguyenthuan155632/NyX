@@ -4,11 +4,18 @@
 # Usage: nyx-segment.sh <key> [text]
 #   With no text (or empty text) the segment is cleared.
 #
-# The sequence goes to /dev/tty, or, when this runs without a controlling
-# terminal (as status line and hook commands of coding agents often do), to
-# the terminal of the nearest ancestor process that has one. Set
-# NYX_STATUS_TTY to write it to another file instead (for testing).
-# Outside Nyx (TERM_PROGRAM other than nyx) it does nothing.
+# In a pane of a Nyx that sets NYX_PANE, NYX_SOCKET and NYX_BIN, this runs
+# `$NYX_BIN segment <key> [text]`, which hands the segment to the app over
+# its socket. The terminal is left alone: a sequence written to it from here
+# can land in the middle of one the program in the pane is writing, and
+# garble both.
+#
+# Otherwise (an older Nyx, or a development build that does not listen on
+# the socket) it writes OSC 1337 SetUserVar to /dev/tty, or, when this runs
+# without a controlling terminal (as status line and hook commands of coding
+# agents often do), to the terminal of the nearest ancestor process that has
+# one. Set NYX_STATUS_TTY to write it to that file instead, whatever the
+# environment (for testing). Outside Nyx it does nothing.
 
 key=$1
 text=${2-}
@@ -40,6 +47,12 @@ tty_path() {
   done
   return 1
 }
+
+if [ -z "${NYX_STATUS_TTY-}" ] && [ -n "${NYX_PANE-}" ] && [ -n "${NYX_SOCKET-}" ] &&
+  [ -n "${NYX_BIN-}" ] && [ -x "$NYX_BIN" ]; then
+  "$NYX_BIN" segment "$key" "$text" 2>/dev/null
+  exit 0
+fi
 
 case "$TERM_PROGRAM" in
   nyx | Nyx) ;;

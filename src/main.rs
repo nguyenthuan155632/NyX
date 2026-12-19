@@ -61,6 +61,8 @@ enum UserEvent {
     Images(u64),
     /// `nyx DIR` asked this app to open a window or tab.
     Open(instance::Open),
+    /// `nyx segment` set a status segment of one of this app's panes.
+    Segment(instance::Segment),
 }
 
 struct Pane {
@@ -462,6 +464,8 @@ struct App {
     /// Makes this the one running Nyx and takes `nyx DIR` requests; the
     /// socket goes when the app does.
     _instance: Option<(instance::Lock, Option<instance::Server>)>,
+    /// What shells are told about reaching this app.
+    reach: startup::Reach,
 }
 
 /// Opening windows, tabs and panes, and closing them.
@@ -719,7 +723,7 @@ impl App {
         cwd: Option<PathBuf>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
-        let command = startup::command(&self.config, cwd);
+        let command = startup::command(&self.config, cwd, &self.reach, id);
         let size = window_size(grid, metrics);
         let mut pane = match Pty::spawn(&command, size, nyx_pty::Options::default()) {
             Ok(pty) => self.start_pane(window, id, grid, rect, pty)?,
@@ -1560,6 +1564,27 @@ impl App {
                 // synchronized update and colour changes.
                 _ => {}
             }
+        }
+    }
+
+    /// A segment from `nyx segment`: applied as if the pane had written the
+    /// user variable itself. Unknown panes (closed since) are ignored.
+    fn set_segment(&mut self, segment: instance::Segment) {
+        let id = segment.pane;
+        let pane = match self.panes.get_mut(&id) {
+            Some(pane) => pane,
+            // The early shell, before it joins a window.
+            None => match self.prespawned.as_mut() {
+                Some(pane) if pane.id == id => pane,
+                _ => return,
+            },
+        };
+        let running = pane.commands.running();
+        let name = format!("{}{}", status::PREFIX, segment.key);
+        if pane.segments.set_var(&name, &segment.text, running)
+            && let Some(win) = self.windows.get(&pane.window)
+        {
+            win.window.request_redraw();
         }
     }
 
@@ -2438,6 +2463,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Git(id, info) => self.git_result(id, info),
             UserEvent::Open(open) if self.gpu.is_none() => self.pending_open.push(open),
             UserEvent::Open(open) => self.open_request(event_loop, open),
+            UserEvent::Segment(segment) => self.set_segment(segment),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -2780,6 +2806,9 @@ fn main() {
     let first_open = match cli::parse(&args, ctx) {
         Ok(cli::Cli::App(open)) => open,
         Ok(cli::Cli::Open { dir, tab }) => std::process::exit(cli::open(dir.as_deref(), tab)),
+        Ok(cli::Cli::Segment { key, text }) => {
+            std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
+        }
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -2803,6 +2832,16 @@ fn main() {
     let mut config = config::load();
     startup::mark("config loaded");
     let lock = claim_instance(ctx, &first_open, &mut config);
+    // Bound now so the first shell, started next, can be told where it is.
+    let listener = lock.as_ref().and_then(|lock| {
+        lock.listen()
+            .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
+            .ok()
+    });
+    let reach = startup::Reach {
+        socket: listener.as_ref().map(|l| l.path().to_path_buf()),
+        exe: std::env::current_exe().ok(),
+    };
     let restore = if config.restore_session {
         session::load()
     } else {
@@ -2814,7 +2853,7 @@ fn main() {
         Some(session) => session.first_cwd(),
         None => first_open.as_ref().and_then(|o| o.dir.clone()),
     };
-    let mut early = startup::Early::start(&config, first_cwd.clone());
+    let mut early = startup::Early::start(&config, first_cwd.clone(), &reach);
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -2862,15 +2901,27 @@ fn main() {
         session_text: None,
         pending_open: first_open.into_iter().collect(),
         _instance: None,
+        reach,
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
     if let Some(lock) = lock {
         let proxy = event_loop.create_proxy();
-        let server = lock
-            .serve(move |open| proxy.send_event(UserEvent::Open(open)).is_ok())
-            .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
-            .ok();
+        let pid = std::process::id();
+        let server = listener.and_then(|listener| {
+            listener
+                .serve(move |request| match request {
+                    instance::Request::Open(open) => proxy.send_event(UserEvent::Open(open)).is_ok(),
+                    // For panes of an earlier app (a shell that outlived
+                    // it, in tmux say): nothing to do.
+                    instance::Request::Segment(segment) if segment.pid != pid => true,
+                    instance::Request::Segment(segment) => {
+                        proxy.send_event(UserEvent::Segment(segment)).is_ok()
+                    }
+                })
+                .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
+                .ok()
+        });
         app._instance = Some((lock, server));
     }
     // Start reading the early shell now, so its first output is parsed by
@@ -2878,6 +2929,8 @@ fn main() {
     if let Some(pty) = early.pty.take() {
         let id = app.next_pane;
         app.next_pane += 1;
+        // Its NYX_PANE was given before the app existed.
+        debug_assert_eq!(id, startup::FIRST_PANE);
         // The real window id is set when the first window adopts the pane.
         match app.start_pane(WindowId::dummy(), id, early.grid, Rect::default(), pty) {
             Ok(pane) => app.prespawned = Some(pane),

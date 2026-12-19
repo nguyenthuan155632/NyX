@@ -26,10 +26,24 @@ use crate::render::{Gpu, GpuCore};
 /// Pane id of the first shell; `App::next_pane` starts here.
 pub const FIRST_PANE: u64 = 1;
 
-/// The command for a new shell in `cwd` (home when `None` or not a
-/// directory): the configured `shell` run as written, else the user's login
-/// shell started directly as a login shell.
-pub fn command(cfg: &Config, cwd: Option<PathBuf>) -> nyx_pty::Command {
+/// How a shell reaches the app it runs in, for `nyx segment`: set only when
+/// this app listens on the instance socket.
+#[derive(Clone, Debug, Default)]
+pub struct Reach {
+    pub socket: Option<PathBuf>,
+    /// This binary, which runs `nyx segment`.
+    pub exe: Option<PathBuf>,
+}
+
+/// The command for pane `pane`'s shell in `cwd` (home when `None` or not
+/// a directory): the configured `shell` run as written, else the user's
+/// login shell started directly as a login shell.
+///
+/// When the app listens on its socket, the shell gets `NYX_PANE` (this
+/// pane, see `instance::pane_ref`), `NYX_SOCKET` and `NYX_BIN` (this
+/// binary), which `scripts/nyx-segment.sh` uses to set status segments
+/// through the socket rather than the terminal.
+pub fn command(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> nyx_pty::Command {
     let mut cmd = cfg
         .shell
         .as_ref()
@@ -50,6 +64,15 @@ pub fn command(cfg: &Config, cwd: Option<PathBuf>) -> nyx_pty::Command {
     // so opt in. `[env]` in the config can override either.
     cmd.env("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1");
     cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
+    // Not inherited from a Nyx this one was started in.
+    for key in ["NYX_PANE", "NYX_SOCKET", "NYX_BIN"] {
+        cmd.env_remove(key);
+    }
+    if let (Some(socket), Some(exe)) = (&reach.socket, &reach.exe) {
+        cmd.env("NYX_PANE", crate::instance::pane_ref(pane));
+        cmd.env("NYX_SOCKET", socket);
+        cmd.env("NYX_BIN", exe);
+    }
     // The user's variables come last so they can override ours.
     for (key, value) in &cfg.env {
         cmd.env(key, value);
@@ -68,14 +91,15 @@ pub struct Early {
 }
 
 impl Early {
-    /// Spawns the first shell in `cwd`, then starts the GPU and font threads.
-    pub fn start(cfg: &Config, cwd: Option<PathBuf>) -> Self {
+    /// Spawns the first shell, pane `FIRST_PANE`, in `cwd`, then starts the
+    /// GPU and font threads.
+    pub fn start(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach) -> Self {
         // The window is not there yet, so the grid is the configured one; the
         // first window resizes it to what really fits. Forking now, while
         // the process is small and single-threaded, is also the cheapest.
         let grid = (usize::from(cfg.cols).max(2), usize::from(cfg.rows).max(1));
         let size = nyx_pty::WindowSize::new(grid.0 as u16, grid.1 as u16);
-        let pty = match nyx_pty::Pty::spawn(&command(cfg, cwd), size, nyx_pty::Options::default()) {
+        let pty = match nyx_pty::Pty::spawn(&command(cfg, cwd, reach, FIRST_PANE), size, nyx_pty::Options::default()) {
             Ok(pty) => Some(pty),
             Err(err) => {
                 // Retried, and reported, when the first window opens.

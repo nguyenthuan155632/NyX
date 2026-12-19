@@ -9,8 +9,19 @@
 //! connection: the client writes it and shuts down its side, the app
 //! answers `ok` or `error <reason>` and closes.
 //!
-//! Request format: the line `nyx 1 open window` (or `tab`), then the
-//! directory's bytes up to the end, nothing for the default directory.
+//! Requests:
+//!
+//! - `nyx 1 open window` (or `tab`) and a newline, then the directory's
+//!   bytes up to the end, nothing for the default directory.
+//! - `nyx 1 segment <pane> <key>` and a newline, then the segment's text up
+//!   to the end, nothing to clear it: sets a status segment of a pane, like
+//!   `OSC 1337 SetUserVar=nyx_status_<key>` written by a program in it, but
+//!   without sharing the pane's terminal with that program (a sequence
+//!   written to the tty from another process can land inside one the
+//!   program is writing, and both come out garbled). `<pane>` is the
+//!   pane's `NYX_PANE`: `<app pid>:<pane id>`, so a shell that outlived
+//!   its app (in tmux, say) cannot reach a pane of the next one. The client
+//!   need not wait for the answer.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -22,8 +33,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const HEADER: &str = "nyx 1 open ";
+const SEGMENT_HEADER: &str = "nyx 1 segment ";
 /// Longest request accepted; a path is far shorter.
-const MAX_REQUEST: u64 = 64 * 1024;
+const MAX_REQUEST: usize = 64 * 1024;
+/// Most bytes of segment text kept; the status bar shows far fewer
+/// (`status::MAX_TEXT` characters).
+pub const MAX_SEGMENT_TEXT: usize = 1024;
+/// Longest `NYX_PANE` value: a pid, a colon and a pane id.
+const MAX_PANE_REF: usize = 32;
 /// How long either side waits for the other to write.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a client waits for an app that holds the lock but is not
@@ -36,6 +53,83 @@ const STARTING_WAIT: Duration = Duration::from_secs(5);
 pub struct Open {
     pub dir: Option<PathBuf>,
     pub tab: bool,
+}
+
+/// Set (or, with empty text, clear) status segment `key` of a pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segment {
+    /// The app the pane belongs to; others ignore the request.
+    pub pid: u32,
+    pub pane: u64,
+    /// Checked like a user variable's key: `A-Z a-z 0-9 _ -`, at most
+    /// `status::MAX_KEY` bytes.
+    pub key: String,
+    /// At most `MAX_SEGMENT_TEXT` bytes, not yet cleaned.
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    Open(Open),
+    Segment(Segment),
+}
+
+/// `NYX_PANE` for pane `pane` of this process.
+pub fn pane_ref(pane: u64) -> String {
+    format!("{}:{pane}", std::process::id())
+}
+
+fn parse_pane_ref(text: &str) -> Option<(u32, u64)> {
+    let (pid, pane) = text.split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(pid) && digits(pane)).then_some(())?;
+    Some((pid.parse().ok()?, pane.parse().ok()?))
+}
+
+/// A segment key as `status::Segments` takes it.
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= crate::status::MAX_KEY
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The segment request for `pane` (a `NYX_PANE` value). `None` when the
+/// pane reference or key could not be read back.
+pub fn encode_segment(pane: &str, key: &str, text: &[u8]) -> Option<Vec<u8>> {
+    if parse_pane_ref(pane).is_none() || !valid_key(key) {
+        return None;
+    }
+    let mut out = format!("{SEGMENT_HEADER}{pane} {key}\n").into_bytes();
+    out.extend_from_slice(&text[..text.len().min(MAX_SEGMENT_TEXT)]);
+    Some(out)
+}
+
+/// Any request.
+pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
+    if !bytes.starts_with(SEGMENT_HEADER.as_bytes()) {
+        return decode(bytes).map(Request::Open);
+    }
+    let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
+    let line = std::str::from_utf8(&bytes[SEGMENT_HEADER.len()..newline])
+        .map_err(|_| "request line is not text")?;
+    let (pane, key) = line.split_once(' ').ok_or("no segment key")?;
+    if pane.len() > MAX_PANE_REF {
+        return Err("bad pane".into());
+    }
+    let (pid, pane) = parse_pane_ref(pane).ok_or("bad pane")?;
+    if !valid_key(key) {
+        return Err("bad segment key".into());
+    }
+    let rest = &bytes[newline + 1..];
+    let text = String::from_utf8_lossy(&rest[..rest.len().min(MAX_SEGMENT_TEXT)]).into_owned();
+    Ok(Request::Segment(Segment {
+        pid,
+        pane,
+        key: key.to_string(),
+        text,
+    }))
 }
 
 /// The app's state directory: where the session, lock and socket live.
@@ -119,25 +213,26 @@ pub struct Server {
     path: PathBuf,
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+/// A bound socket not yet taking requests: bound early, so shells started
+/// before the app can take requests already know where to send them.
+pub struct Listener {
+    listener: UnixListener,
+    server: Server,
 }
 
-impl Lock {
-    /// Listen for requests, handing each to `handle` on a background thread.
-    /// `handle` returns false once the app can no longer take requests. A
-    /// socket file left behind by an earlier run is replaced: holding the
-    /// lock means nobody else is listening on it.
-    pub fn serve(&self, handle: impl Fn(Open) -> bool + Send + 'static) -> io::Result<Server> {
-        let path = socket_path(&self.dir);
-        match std::fs::remove_file(&path) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-            _ => {}
-        }
-        let listener = UnixListener::bind(&path)?;
+impl Listener {
+    pub fn path(&self) -> &Path {
+        &self.server.path
+    }
+
+    /// Take requests, handing each to `handle` on a background thread.
+    /// `handle` returns false once the app can no longer take requests.
+    pub fn serve(self, handle: impl Fn(Request) -> bool + Send + 'static) -> io::Result<Server> {
+        let Listener { listener, server } = self;
         thread::Builder::new().name("nyx-instance".into()).spawn(move || {
+            // One at a time, each within IO_TIMEOUT in all, and of bounded
+            // size: a client that stalls holds up the others for a while
+            // but costs no memory.
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 let reply = match read_request(&mut stream).map(&handle) {
@@ -145,21 +240,75 @@ impl Lock {
                     Ok(false) => "error Nyx is quitting\n".to_string(),
                     Err(err) => format!("error {err}\n"),
                 };
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
                 let _ = stream.write_all(reply.as_bytes());
             }
         })?;
-        Ok(Server { path })
+        Ok(server)
     }
 }
 
-fn read_request(stream: &mut UnixStream) -> Result<Open, String> {
-    stream.set_read_timeout(Some(IO_TIMEOUT)).map_err(|e| e.to_string())?;
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Lock {
+    /// Bind the socket. A socket file left behind by an earlier run is
+    /// replaced: holding the lock means nobody else is listening on it.
+    pub fn listen(&self) -> io::Result<Listener> {
+        let path = socket_path(&self.dir);
+        match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        let listener = UnixListener::bind(&path)?;
+        Ok(Listener {
+            listener,
+            server: Server { path },
+        })
+    }
+
+    /// `listen`, then `Listener::serve`.
+    #[cfg(test)]
+    pub fn serve(&self, handle: impl Fn(Request) -> bool + Send + 'static) -> io::Result<Server> {
+        self.listen()?.serve(handle)
+    }
+}
+
+/// Read one request: at most `MAX_REQUEST` bytes, within `IO_TIMEOUT` in
+/// all (not per read, so a client trickling bytes cannot stretch it).
+fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
+    let deadline = Instant::now() + IO_TIMEOUT;
     let mut bytes = Vec::new();
-    stream
-        .take(MAX_REQUEST)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    decode(&bytes)
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("timed out".into());
+        }
+        // macOS refuses this (EINVAL) once the client has closed its end,
+        // as `nyx segment` does at once; reads then end without waiting.
+        let _ = stream.set_read_timeout(Some(left));
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) if bytes.len() + n > MAX_REQUEST => return Err("request too long".into()),
+            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    decode_request(&bytes)
+}
+
+/// `nyx segment`: hand a segment to the app listening on `socket`, without
+/// waiting for its answer. Never starts an app.
+pub fn send_segment(socket: &Path, request: &[u8]) -> io::Result<()> {
+    let mut stream = UnixStream::connect(socket)?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    stream.write_all(request)?;
+    stream.shutdown(std::net::Shutdown::Write)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -296,6 +445,122 @@ mod tests {
         }
     }
 
+    fn segment(pid: u32, pane: u64, key: &str, text: &str) -> Request {
+        Request::Segment(Segment { pid, pane, key: key.into(), text: text.into() })
+    }
+
+    #[test]
+    fn segment_requests_round_trip() {
+        let bytes = encode_segment("123:7", "claude", "Opus · ctx 8%".as_bytes()).unwrap();
+        assert_eq!(bytes, "nyx 1 segment 123:7 claude\nOpus · ctx 8%".as_bytes());
+        assert_eq!(decode_request(&bytes), Ok(segment(123, 7, "claude", "Opus · ctx 8%")));
+        // Empty text clears; newlines and the like are the status bar's
+        // business (it cleans the text as it does a user variable's).
+        let bytes = encode_segment("1:2", "a-b_C9", b"").unwrap();
+        assert_eq!(decode_request(&bytes), Ok(segment(1, 2, "a-b_C9", "")));
+        let bytes = encode_segment("1:2", "k", b"two\nlines \xff").unwrap();
+        assert_eq!(decode_request(&bytes), Ok(segment(1, 2, "k", "two\nlines \u{fffd}")));
+        // Open requests still decode as before.
+        let open = Open { dir: Some("/a".into()), tab: true };
+        assert_eq!(decode_request(&encode(&open)), Ok(Request::Open(open)));
+        assert_eq!(pane_ref(5), format!("{}:5", std::process::id()));
+    }
+
+    #[test]
+    fn segment_requests_are_bounded() {
+        // Text past the limit is cut, on both sides.
+        let long = vec![b'x'; 3 * MAX_SEGMENT_TEXT];
+        let bytes = encode_segment("1:2", "k", &long).unwrap();
+        assert!(bytes.len() < MAX_SEGMENT_TEXT + 64);
+        let mut raw = b"nyx 1 segment 1:2 k\n".to_vec();
+        raw.extend_from_slice(&long);
+        let Ok(Request::Segment(seg)) = decode_request(&raw) else { panic!() };
+        assert_eq!(seg.text.len(), MAX_SEGMENT_TEXT);
+        // Cut inside a character: replaced, not a panic.
+        let mut raw = b"nyx 1 segment 1:2 k\n".to_vec();
+        raw.extend(std::iter::repeat_n("é".as_bytes(), MAX_SEGMENT_TEXT).flatten());
+        raw.insert(raw.len() - 2 * MAX_SEGMENT_TEXT, b'x');
+        assert!(decode_request(&raw).is_ok());
+        let key = "k".repeat(crate::status::MAX_KEY);
+        assert!(encode_segment("1:2", &key, b"").is_some());
+        assert!(encode_segment("1:2", &format!("{key}k"), b"").is_none());
+    }
+
+    #[test]
+    fn bad_segment_requests_are_refused() {
+        for bad in [
+            &b"nyx 1 segment 1:2\nx"[..],
+            b"nyx 1 segment 1:2 \nx",
+            b"nyx 1 segment 1:2 a b\nx",
+            b"nyx 1 segment 1:2 a.b\nx",
+            b"nyx 1 segment 2 k\nx",
+            b"nyx 1 segment :2 k\nx",
+            b"nyx 1 segment 1: k\nx",
+            b"nyx 1 segment -1:2 k\nx",
+            b"nyx 1 segment 1:+2 k\nx",
+            b"nyx 1 segment 99999999999:2 k\nx",
+            b"nyx 1 segment 1:99999999999999999999999 k\nx",
+            b"nyx 1 segment 1:2 k",
+            b"nyx 1 segment \xff:2 k\nx",
+            b"nyx 1 segment ",
+        ] {
+            assert!(decode_request(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+        for pane in ["", "7", "1:2:3", "a:b", "1:2\nnyx 1 open window", " 1:2"] {
+            assert!(encode_segment(pane, "k", b"").is_none(), "{pane:?}");
+        }
+        for key in ["", "a b", "a\nb", "é"] {
+            assert!(encode_segment("1:2", key, b"").is_none(), "{key:?}");
+        }
+        // Whatever the bytes, no panic.
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..2000 {
+            let mut bytes = b"nyx 1 segment ".to_vec();
+            for _ in 0..next() % 48 {
+                bytes.push(b"0123456789: \nk-_\xff"[(next() % 17) as usize]);
+            }
+            let _ = decode_request(&bytes);
+        }
+    }
+
+    /// Segments reach the app over the socket, and a request too large is
+    /// refused without being kept.
+    #[test]
+    fn segments_reach_the_holder() {
+        let dir = scratch("seg");
+        let lock = lock(&dir).unwrap().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let listener = lock.listen().unwrap();
+        assert_eq!(listener.path(), socket_path(&dir));
+        let server = listener
+            .serve(move |request| {
+                tx.send(request).unwrap();
+                true
+            })
+            .unwrap();
+        let bytes = encode_segment("4:9", "build", b"ok").unwrap();
+        send_segment(&socket_path(&dir), &bytes).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), segment(4, 9, "build", "ok"));
+        let mut raw = UnixStream::connect(socket_path(&dir)).unwrap();
+        let mut big = b"nyx 1 segment 4:9 k\n".to_vec();
+        big.resize(MAX_REQUEST + 1, b'x');
+        // The app stops reading at the limit; the rest may not be taken.
+        let _ = raw.write_all(&big);
+        let _ = raw.shutdown(std::net::Shutdown::Write);
+        let mut reply = String::new();
+        let _ = raw.read_to_string(&mut reply);
+        assert_eq!(reply, "error request too long\n");
+        assert!(rx.try_recv().is_err());
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn one_lock_holder_at_a_time() {
         let dir = scratch("lock");
@@ -357,7 +622,12 @@ mod tests {
                         tx.send(launch_open).unwrap();
                         thread::sleep(Duration::from_millis(150));
                         let tx = Mutex::new(tx);
-                        let server = lock.serve(move |o| tx.lock().unwrap().send(o).is_ok()).unwrap();
+                        let server = lock
+                            .serve(move |r| match r {
+                                Request::Open(o) => tx.lock().unwrap().send(o).is_ok(),
+                                Request::Segment(_) => true,
+                            })
+                            .unwrap();
                         app.lock().unwrap().push((lock, server));
                     });
                     Ok(())
@@ -403,7 +673,10 @@ mod tests {
         let lock = lock(&dir).unwrap().unwrap();
         let (tx, rx) = mpsc::channel();
         let server = lock
-            .serve(move |open| {
+            .serve(move |request| {
+                let Request::Open(open) = request else {
+                    return true;
+                };
                 let tab = open.tab;
                 tx.send(open).unwrap();
                 !tab

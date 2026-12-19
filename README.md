@@ -173,13 +173,14 @@ when none is given; relative paths are taken from where you run it) and
 returns at once. If Nyx is running, the window opens there; otherwise Nyx
 starts, restores the last session as usual and opens DIR on top of it. A
 path that is not a directory is an error and opens nothing. Started from
-Finder or the Dock, Nyx behaves as before.
+Finder or the Dock, Nyx behaves as before; `open -a Nyx --args DIR` opens
+DIR like `nyx DIR` (relative paths are taken from `/`).
 
 Only one Nyx runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`
 and takes requests on `nyx.sock` next to it. A development build run while
 the app is open (`cargo run`) still starts, but without restoring or saving
-the session.
+the session, as does a Nyx that cannot take the lock for any other reason.
 
 ## Shortcuts
 
@@ -250,14 +251,49 @@ printf '\e]1337;SetUserVar=nyx_status_build=\a'
   become spaces). Longer segments are cut with `…`, and those that would get
   too narrow are left out, last key first.
 
+Write the sequence only to your own output, as part of what your program
+prints. Written to the pane's terminal from another process (a status line
+or hook command running beside a program that is redrawing), it can land in
+the middle of one of that program's own sequences, and the rest of that
+sequence shows up as text. From another process, use `nyx segment` instead:
+
+```sh
+nyx segment build 'build: ok'   # set
+nyx segment build               # clear
+```
+
+It hands the segment to the app over the socket that `nyx DIR` uses
+(`nyx 1 segment <pane> <key>` and a newline, then the text), and never
+touches the terminal. Each shell Nyx starts has the variables it needs:
+
+- `NYX_PANE`: the pane, as `<app pid>:<pane id>`; requests for a pane of
+  another app (a shell that outlived its Nyx, in tmux say) are ignored;
+- `NYX_SOCKET`: the app's socket;
+- `NYX_BIN`: the `nyx` binary of the running app, so scripts need not find
+  it on `PATH`.
+
+Segments set this way follow the same rules as above (one set while a
+command runs goes when it ends). `nyx segment` needs neither `jq` nor
+`base64` and returns at once; outside Nyx, or when the app is not there, it
+does nothing and exits 0, and it never starts the app.
+
+Nyx sets these variables only when it listens on the socket: the app in
+Nyx.app does, while a development build run outside the bundle does so only
+when no other Nyx is running (the one that runs owns the socket). In a
+shell without them, segments go through the terminal as before.
+
 [`scripts/nyx-segment.sh`](scripts/nyx-segment.sh) `<key> [text]` does
-this for you (no text clears). It writes to `/dev/tty`, or, when it runs
-without a controlling terminal (as the status line and hook commands of
-coding agents do), to the terminal of the nearest ancestor process that has
-one: the pane the agent runs in. Outside Nyx (`TERM_PROGRAM` other than
-`nyx`) it does nothing. The samples below use it and need `jq`;
-`scripts/test-status-scripts.sh` checks them against the data in
-`scripts/fixtures/`.
+this for you (no text clears): with `NYX_PANE`, `NYX_SOCKET` and an
+executable `NYX_BIN` it runs `"$NYX_BIN" segment`. Without them (an older
+Nyx, or a development build that does not listen) it falls back to writing
+the sequence to `/dev/tty`, or, when it runs without a controlling terminal
+(as the status line and hook commands of coding agents do), to the terminal
+of the nearest ancestor process that has one: the pane the agent runs in.
+That fallback can garble the output of a program redrawing in the pane at
+the same moment. Outside Nyx it does nothing. The samples below use it and
+need `jq`; `scripts/test-status-scripts.sh` checks them against the data in
+`scripts/fixtures/` (it sets `NYX_STATUS_TTY`, which makes the script write
+the sequence to that file).
 
 ### Setup
 
