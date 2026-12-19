@@ -372,11 +372,19 @@ struct Win {
     /// A pane is holding its last frame for a synchronized update; redraw
     /// when it times out, if its end has not caused a redraw by then.
     sync_redraw: Option<Instant>,
-    /// When the window opened; the session keeps windows in that order.
-    opened: Instant,
+    /// When the window last got the focus (or opened). The front window is
+    /// the one focused most recently, and the session keeps windows in
+    /// that order, so they reopen stacked as they were.
+    focused_at: Instant,
 }
 
 impl Win {
+    /// Orders windows from back to front: the focused one, else the one
+    /// focused last, is in front.
+    fn recency(&self) -> (bool, Instant) {
+        (self.focused, self.focused_at)
+    }
+
     fn scale(&self) -> f32 {
         self.window.scale_factor() as f32
     }
@@ -489,7 +497,7 @@ impl App {
         let front = self
             .windows
             .iter()
-            .max_by_key(|(_, w)| (w.focused, w.opened))
+            .max_by_key(|(_, w)| w.recency())
             .map(|(&id, _)| id);
         let wid = match front {
             Some(wid) if open.tab => match self.add_tab(wid, open.dir) {
@@ -610,7 +618,7 @@ impl App {
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
                 sync_redraw: None,
-                opened: Instant::now(),
+                focused_at: Instant::now(),
             },
         );
         Ok(Some(id))
@@ -890,7 +898,7 @@ impl App {
     /// The windows open now, the focused one last so it opens on top.
     fn snapshot(&self) -> Session {
         let mut wins: Vec<&Win> = self.windows.values().collect();
-        wins.sort_by_key(|w| (w.focused, w.opened));
+        wins.sort_by_key(|w| w.recency());
         let windows = wins
             .iter()
             .map(|win| WindowState {
@@ -2541,6 +2549,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::ScaleFactorChanged { .. } => self.refresh_metrics(Some(wid)),
             WindowEvent::Focused(focused) => {
                 win.focused = focused;
+                if focused {
+                    win.focused_at = Instant::now();
+                }
                 win.window.request_redraw();
                 if let Some(pane) = self.focused(wid) {
                     pane.focus_report(focused);
