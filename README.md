@@ -78,7 +78,7 @@ How these were measured, and how to run them yourself:
 **The keys you already know**
 - ⌥← / ⌥→ jump by word, ⌘← / ⌘→ to the ends of the line, ⌘⌫ clears it
 - ⌘↑ / ⌘↓ jump from prompt to prompt through your history
-- ⇧↩ adds a new line without sending, in Claude Code and similar tools
+- ⇧↩ or ⌘↩ adds a new line without sending, in Claude Code and similar tools
 - ⌘-click opens links
 
 **A command palette**
