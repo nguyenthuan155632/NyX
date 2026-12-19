@@ -1,5 +1,6 @@
 //! Status line facts about a shell (its directory, git branch and changed
-//! file count), gathered on a worker thread so the UI never waits for git.
+//! file count, and the job in its foreground), gathered on a worker thread
+//! so the UI never waits for git.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,6 +17,8 @@ pub struct GitInfo {
     pub cwd: Option<PathBuf>,
     pub branch: Option<String>,
     pub changed: usize,
+    /// Name of the foreground job, when it is not the shell itself.
+    pub process: Option<String>,
 }
 
 pub struct GitRequest {
@@ -32,8 +35,9 @@ pub fn shell_cwd(pid: u32) -> Option<PathBuf> {
 /// The directory of shell `pid`, and the git branch and changed-file count
 /// there. Spawns `git`; worker thread only.
 fn git_info(pid: u32) -> GitInfo {
+    let process = foreground_job(pid);
     let Some(cwd) = shell_cwd(pid) else {
-        return GitInfo::default();
+        return GitInfo { process, ..GitInfo::default() };
     };
     let status = Command::new("git")
         .arg("--no-optional-locks")
@@ -51,7 +55,19 @@ fn git_info(pid: u32) -> GitInfo {
         cwd: Some(cwd),
         branch,
         changed,
+        process,
     }
+}
+
+/// Name of the process group in the foreground of shell `pid`'s terminal,
+/// unless that is the shell (at its prompt).
+fn foreground_job(pid: u32) -> Option<String> {
+    let pid = i32::try_from(pid).ok()?;
+    let pgrp = nyx_pty::terminal_pgrp(pid)?;
+    if pgrp == pid || pgrp <= 0 {
+        return None;
+    }
+    nyx_pty::process_name(pgrp).filter(|n| !n.is_empty())
 }
 
 /// Branch name and number of changed files from `git status --porcelain=v1 -b`.

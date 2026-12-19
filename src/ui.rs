@@ -16,15 +16,18 @@ pub struct StatusInfo {
     pub branch: Option<String>,
     /// Number of changed files in that repository.
     pub changed: usize,
-    /// Shell name, e.g. "zsh".
-    pub shell: String,
+    /// Foreground job of the focused pane, when it is not the shell itself.
+    pub process: Option<String>,
+    /// How the last command ended (label, failed), from OSC 133.
+    pub command: Option<(String, bool)>,
+    /// Segments set by programs in the focused pane, in key order.
+    pub segments: Vec<String>,
     pub cols: usize,
     pub lines: usize,
     pub pane_count: usize,
-    /// Glass fill, 0.0..=1.0.
-    pub fill: f32,
-    /// Blur radius in points.
-    pub blur: f32,
+    /// Glass fill (0.0..=1.0) and blur radius, shown only shortly after
+    /// they changed.
+    pub glass: Option<(f32, f32)>,
     pub frame_ms: f32,
 }
 
@@ -140,6 +143,8 @@ const GLASS_W: f32 = 330.0;
 const GLASS_H: f32 = 196.0;
 const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
+/// Narrowest a program's status segment is cut to; past that it is dropped.
+const MIN_SEGMENT: f32 = 72.0;
 
 const BRIGHT: Rgba = rgb(0xECEFF8, 1.0);
 const TEXT: Rgba = rgb(0xDDE3F0, 1.0);
@@ -151,6 +156,7 @@ const STATUS: Rgba = rgb(0xA6AEC2, 1.0);
 const DIM: Rgba = rgb(0x9AA3B8, 1.0);
 const MUTED: Rgba = rgb(0x8A93AB, 1.0);
 const MINT: Rgba = rgb(0x6FE3B6, 1.0);
+const RED: Rgba = rgb(0xFF7A85, 1.0);
 const NONE: Rgba = [0.0; 4];
 
 const fn white(a: f32) -> Rgba {
@@ -530,49 +536,105 @@ fn shrink_cap(widths: &[f32], budget: f32) -> f32 {
     f32::INFINITY
 }
 
+/// Status bar: facts about the focused pane on the left, then segments set
+/// by programs; readouts on the right. The left items share what room the
+/// right leaves, the longest cut first, so nothing overlaps.
 fn status_bar(ui: &mut Ui, st: &UiState) {
     let s = ui.s;
     let bar = Rect::new(0.0, st.height - STATUS_H * s, st.width, STATUS_H * s);
     quad(&mut ui.under, bar, 0.0, rgb(0x060912, 0.42));
     quad(&mut ui.under, Rect::new(0.0, bar.y, st.width, ui.hair), 0.0, white(0.08));
     let (cy, size, gap, edge) = (bar.y + bar.h / 2.0, 11.5 * s, 18.0 * s, 18.0 * s);
+    let font = Font::UiMedium;
     let info = st.status;
 
-    let right = [
-        (format!("fill {:.0}%", info.fill * 100.0), STATUS),
-        (format!("blur {:.0}px", info.blur), STATUS),
-        (format!("{:.2} ms", info.frame_ms), MINT),
-    ];
+    let mut right = Vec::new();
+    if let Some((fill, blur)) = info.glass {
+        right.push((format!("fill {:.0}%", fill * 100.0), STATUS));
+        right.push((format!("blur {blur:.0}px"), STATUS));
+    }
+    if info.cols > 0 && info.lines > 0 {
+        right.push((format!("{}×{}", info.cols, info.lines), STATUS));
+    }
+    right.push((format!("{:.2} ms", info.frame_ms), MINT));
     let mut rx = st.width - edge + gap;
     for (text, color) in right.into_iter().rev() {
-        let w = ui.width(&text, Font::UiMedium, size);
+        let w = ui.width(&text, font, size);
         if rx - gap - w < edge {
             break;
         }
         rx -= gap + w;
-        label(&mut ui.under, rx, cy, text, (Font::UiMedium, size, color), None);
+        label(&mut ui.under, rx, cy, text, (font, size, color), None);
     }
 
-    let branch = info.branch.as_ref().map(|b| {
+    let mut left: Vec<(String, Rgba)> = Vec::new();
+    if let Some(b) = &info.branch {
         let text = if info.changed > 0 { format!("{b} ✦ {}", info.changed) } else { b.clone() };
-        (text, MINT)
-    });
-    let shell = if info.shell.is_empty() {
-        format!("{}×{}", info.cols, info.lines)
-    } else {
-        format!("{} · {}×{}", info.shell, info.cols, info.lines)
-    };
-    let panes = (info.pane_count > 1).then(|| (format!("{} panes", info.pane_count), STATUS));
+        left.push((text, MINT));
+    }
+    if let Some(p) = &info.process {
+        left.push((p.clone(), STATUS));
+    }
+    if let Some((text, failed)) = &info.command {
+        left.push((text.clone(), if *failed { RED } else { STATUS }));
+    }
+    if info.pane_count > 1 {
+        left.push((format!("{} panes", info.pane_count), STATUS));
+    }
+    let limit = rx - gap;
     let mut x = edge;
-    for (text, color) in [branch, Some((shell, STATUS)), panes].into_iter().flatten() {
-        let room = rx - gap - x;
-        if room <= 0.0 {
-            break;
-        }
-        let w = ui.width(&text, Font::UiMedium, size);
-        label(&mut ui.under, x, cy, text, (Font::UiMedium, size, color), Some(room));
+    for (text, color, w) in fit(ui, left, limit - x, 0.0) {
+        label(&mut ui.under, x, cy, text, (font, size, color), Some(limit - x));
         x += w + gap;
     }
+    let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
+    for (text, color, w) in fit(ui, segments, limit - x, MIN_SEGMENT * s) {
+        label(&mut ui.under, x, cy, text, (font, size, color), Some(limit - x));
+        x += w + gap;
+    }
+}
+
+/// Status items laid out in `room`, with a gap after each but the last:
+/// the widest are cut with an ellipsis until all fit. While that would make
+/// any narrower than `min`, the last item is dropped instead. Returns the
+/// items with their widths; those that still do not fit are left out.
+fn fit(
+    ui: &mut Ui,
+    mut items: Vec<(String, Rgba)>,
+    room: f32,
+    min: f32,
+) -> Vec<(String, Rgba, f32)> {
+    let (font, size, gap) = (Font::UiMedium, 11.5 * ui.s, 18.0 * ui.s);
+    let mut widths: Vec<f32> = items.iter().map(|(t, _)| ui.width(t, font, size)).collect();
+    let cap = loop {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let budget = room - gap * (items.len() - 1) as f32;
+        let cap = shrink_cap(&widths, budget);
+        if cap >= min {
+            break cap;
+        }
+        items.pop();
+        widths.pop();
+    };
+    let mut out = Vec::with_capacity(items.len());
+    let mut used = 0.0;
+    for ((text, color), w) in items.into_iter().zip(widths) {
+        let (text, w) = if w > cap {
+            let cut = ellipsize(ui, &text, font, size, cap);
+            let w = ui.width(&cut, font, size);
+            (cut, w)
+        } else {
+            (text, w)
+        };
+        if used + w > room + 0.5 {
+            break;
+        }
+        used += w + gap;
+        out.push((text, color, w));
+    }
+    out
 }
 
 fn pane_chrome(ui: &mut Ui, st: &UiState) {
@@ -1032,9 +1094,14 @@ mod tests {
         let status = StatusInfo {
             branch: Some("main".into()),
             changed: 3,
-            shell: "zsh".into(),
+            process: Some("vim".into()),
+            command: Some(("✗ 1 · 2.0s".into(), true)),
+            segments: vec!["x".repeat(500); 8],
+            cols: 80,
+            lines: 24,
             pane_count: 3,
-            ..Default::default()
+            glass: Some((0.5, f32::NAN)),
+            frame_ms: f32::NAN,
         };
         let g = GlassView { fill: 0.1, blur: f32::NAN };
         let empty = PaletteView { query: String::new(), items: Vec::new(), selected: 0, scroll: 5 };
@@ -1066,5 +1133,66 @@ mod tests {
                 assert!(r.x + r.w <= palette_btn.x);
             }
         }
+    }
+
+    /// Status bar labels as (x, right edge, text), left to right.
+    fn status_labels(l: &Layout, h: f32) -> Vec<(f32, f32, String)> {
+        let mut out: Vec<(f32, f32, String)> = labels(&l.under)
+            .into_iter()
+            .filter(|lb| lb.y > h - STATUS_H * 2.0)
+            .map(|lb| (lb.x, lb.x + Fake.text_width(&lb.text, lb.font, lb.size), lb.text.clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    #[test]
+    fn status_items_never_overlap() {
+        let mut status = StatusInfo {
+            branch: Some("feature/a-very-long-branch-name-indeed".into()),
+            changed: 12,
+            process: Some("cargo".into()),
+            command: Some(("✓ 3.1s".into(), false)),
+            segments: (0..8).map(|i| format!("segment {i} {}", "word ".repeat(15))).collect(),
+            cols: 120,
+            lines: 40,
+            pane_count: 2,
+            glass: Some((0.8, 24.0)),
+            frame_ms: 1.25,
+        };
+        for w in [3000.0, 1600.0, 900.0, 400.0, 120.0] {
+            for glass in [Some((0.8, 24.0)), None] {
+                status.glass = glass;
+                let l = build(&state(w, 1000.0, &[], &status), &mut Fake);
+                let items = status_labels(&l, 1000.0);
+                for pair in items.windows(2) {
+                    assert!(pair[0].1 <= pair[1].0 + 0.5, "{w}: {pair:?}");
+                }
+                assert!(items.iter().all(|i| i.0 >= 0.0 && i.1 <= w + 0.5));
+                let has_fill = items.iter().any(|i| i.2.starts_with("fill "));
+                assert!(!has_fill || glass.is_some());
+            }
+        }
+        // Nyx's own items stay whole; long segments are cut, and those
+        // that would get too narrow are dropped from the last key.
+        status.glass = Some((0.8, 24.0));
+        let l = build(&state(3000.0, 1000.0, &[], &status), &mut Fake);
+        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        for t in ["cargo", "✓ 3.1s", "2 panes", "fill 80%", "blur 24px", "120×40", "1.25 ms"] {
+            assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
+        }
+        assert!(texts.iter().any(|t| t.starts_with("segment 0") && t.ends_with('…')));
+        assert!(!texts.iter().any(|t| t.starts_with("segment 7")));
+        // Room comes back when the glass readouts hide.
+        status.glass = None;
+        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
+        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        assert!(texts.iter().any(|t| t == "2 panes"), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("segment 0")), "{texts:?}");
+        // Nothing to say: no placeholders.
+        let bare = StatusInfo::default();
+        let l = build(&state(1600.0, 1000.0, &[], &bare), &mut Fake);
+        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        assert_eq!(texts, ["0.00 ms"]);
     }
 }

@@ -8,13 +8,14 @@ mod render;
 mod scene;
 mod session;
 mod startup;
+mod status;
 mod terminal;
 mod ui;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -84,6 +85,10 @@ struct Pane {
     scroll_px: f64,
     git: GitInfo,
     git_pending: bool,
+    /// Command timing from OSC 133, for the status bar.
+    commands: status::Commands,
+    /// Status segments set by programs in this pane.
+    segments: status::Segments,
 }
 
 impl Pane {
@@ -270,12 +275,13 @@ struct ChromeKey {
 struct StatusKey {
     branch: Option<String>,
     changed: usize,
-    shell: String,
+    process: Option<String>,
+    command: Option<(String, bool)>,
+    segments: Vec<String>,
     cols: usize,
     lines: usize,
     pane_count: usize,
-    fill: f32,
-    blur: f32,
+    glass: Option<(f32, f32)>,
     frame_ms: f32,
 }
 
@@ -383,7 +389,8 @@ struct App {
     clipboard: Option<arboard::Clipboard>,
     proxy: EventLoopProxy<UserEvent>,
     git: mpsc::Sender<GitRequest>,
-    shell_name: String,
+    /// Glass values show in the status bar for a moment after a change.
+    glass_flash: status::Flash,
     /// Startup work begun before the event loop.
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
@@ -679,6 +686,8 @@ impl App {
             scroll_px: 0.0,
             git: GitInfo::default(),
             git_pending: false,
+            commands: status::Commands::default(),
+            segments: status::Segments::default(),
         })
     }
 
@@ -1065,12 +1074,21 @@ impl App {
             status: StatusKey {
                 branch: pane.and_then(|p| p.git.branch.clone()),
                 changed: pane.map_or(0, |p| p.git.changed),
-                shell: self.shell_name.clone(),
+                process: pane
+                    .and_then(|p| p.git.process.as_deref())
+                    .map(status::clean)
+                    .filter(|p| !p.is_empty()),
+                command: pane
+                    .and_then(|p| p.commands.last)
+                    .map(|c| (c.label(), c.failed())),
+                segments: pane.map_or_else(Vec::new, |p| p.segments.texts()),
                 cols: pane.map_or(0, |p| p.grid.0),
                 lines: pane.map_or(0, |p| p.grid.1),
                 pane_count: win.rects.len(),
-                fill: self.glass.fill,
-                blur: self.glass.blur,
+                glass: self
+                    .glass_flash
+                    .visible(Instant::now())
+                    .then_some((self.glass.fill, self.glass.blur)),
                 frame_ms: win.frame_shown,
             },
             // Without dimming every pane is drawn like the focused one.
@@ -1118,12 +1136,13 @@ impl App {
         let status = ui::StatusInfo {
             branch: s.branch.clone(),
             changed: s.changed,
-            shell: s.shell.clone(),
+            process: s.process.clone(),
+            command: s.command.clone(),
+            segments: s.segments.clone(),
             cols: s.cols,
             lines: s.lines,
             pane_count: s.pane_count,
-            fill: s.fill,
-            blur: s.blur,
+            glass: s.glass,
             frame_ms: s.frame_ms,
         };
         let panes: Vec<ui::PaneChrome> = key
@@ -1279,6 +1298,7 @@ impl App {
         }
         let blur_changed = glass.blur.round() != self.glass.blur.round();
         self.glass = glass;
+        self.glass_flash.show(Instant::now());
         for win in self.windows.values() {
             if blur_changed {
                 set_blur_radius(&win.window, glass.blur);
@@ -1372,6 +1392,23 @@ impl App {
                     {
                         win.window
                             .request_user_attention(Some(UserAttentionType::Informational));
+                    }
+                }
+                nyx_vt::Event::CommandStarted => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.commands.started(Instant::now());
+                    }
+                }
+                nyx_vt::Event::CommandFinished { exit } => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.commands.finished(exit, Instant::now());
+                        pane.segments.command_finished();
+                    }
+                }
+                nyx_vt::Event::UserVar { name, value } => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        let running = pane.commands.running();
+                        pane.segments.set_var(&name, &value, running);
                     }
                 }
                 nyx_vt::Event::ClipboardLoad {
@@ -2259,6 +2296,15 @@ impl ApplicationHandler<UserEvent> for App {
             Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
             None => {}
         }
+        match self.glass_flash.poll(now) {
+            status::FlashPoll::Expired => {
+                for win in self.windows.values() {
+                    win.window.request_redraw();
+                }
+            }
+            status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
+            status::FlashPoll::Idle => {}
+        }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -2429,19 +2475,6 @@ fn set_blur_radius(window: &Window, radius: f32) {
     }
 }
 
-/// Shell name for the status bar, e.g. "zsh".
-fn shell_name(config: &Config) -> String {
-    let program = config
-        .shell
-        .as_deref()
-        .and_then(|s| s.split_whitespace().next().map(String::from))
-        .or_else(|| std::env::var("SHELL").ok())
-        .unwrap_or_else(|| "sh".into());
-    Path::new(&program)
-        .file_name()
-        .map_or(program.clone(), |n| n.to_string_lossy().into_owned())
-}
-
 fn main() {
     startup::init();
     startup::mark("main");
@@ -2483,7 +2516,7 @@ fn main() {
         glass: config.glass,
         saved_glass: config.glass,
         font_size: config.font_size,
-        shell_name: shell_name(&config),
+        glass_flash: status::Flash::default(),
         config,
         gpu: None,
         windows: HashMap::new(),
@@ -2576,15 +2609,6 @@ mod tests {
         assert_eq!(t.display_offset(), 4);
         assert_eq!(click(&t, 3, 0), Some(vec![url.into()]));
         assert_eq!(click(&t, 18, 1), Some(vec![url.into()]));
-    }
-
-    #[test]
-    fn shell_names() {
-        let config = Config {
-            shell: Some("/opt/homebrew/bin/fish -l".into()),
-            ..Config::default()
-        };
-        assert_eq!(shell_name(&config), "fish");
     }
 
     /// Text an input method is still composing filters the palette like
