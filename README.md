@@ -182,7 +182,7 @@ The command palette lists every command.
 The bar under the panes shows what Nyx knows about the focused pane, and
 only what it knows (nothing is shown in place of a missing value):
 
-- the git branch, with `✦ N` for N changed files;
+- the git branch, with `±N` for N changed files;
 - the program in the foreground, while it is not the shell itself;
 - how the last command ended, e.g. `✓ 1.2s` or `✗ 127 · 3m 05s`, when the
   shell marks commands with OSC 133 (`C` when a command starts, `D;<exit>`

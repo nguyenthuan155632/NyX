@@ -145,6 +145,10 @@ const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
 const MIN_SEGMENT: f32 = 72.0;
+/// Padding inside a status chip, and the step from one chip's text to the
+/// next: twice the padding plus the gap between chips.
+const CHIP_PAD: f32 = 9.0;
+const STATUS_GAP: f32 = 2.0 * CHIP_PAD + 6.0;
 
 const BRIGHT: Rgba = rgb(0xECEFF8, 1.0);
 const TEXT: Rgba = rgb(0xDDE3F0, 1.0);
@@ -569,7 +573,7 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
 
     let mut left: Vec<(String, Rgba)> = Vec::new();
     if let Some(b) = &info.branch {
-        let text = if info.changed > 0 { format!("{b} ✦ {}", info.changed) } else { b.clone() };
+        let text = if info.changed > 0 { format!("{b}  ±{}", info.changed) } else { b.clone() };
         left.push((text, MINT));
     }
     if let Some(p) = &info.process {
@@ -581,16 +585,24 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
     if info.pane_count > 1 {
         left.push((format!("{} panes", info.pane_count), STATUS));
     }
+    // Each item sits in its own chip: text plus padding, a small gap between.
+    let (pad, chip_h) = (CHIP_PAD * s, 22.0 * s);
+    let step = STATUS_GAP * s;
     let limit = rx - gap;
-    let mut x = edge;
-    for (text, color, w) in fit(ui, left, limit - x, 0.0) {
-        label(&mut ui.under, x, cy, text, (font, size, color), Some(limit - x));
-        x += w + gap;
-    }
+    let mut x = 12.0 * s;
     let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
-    for (text, color, w) in fit(ui, segments, limit - x, MIN_SEGMENT * s) {
-        label(&mut ui.under, x, cy, text, (font, size, color), Some(limit - x));
-        x += w + gap;
+    for (items, min) in [(left, 0.0), (segments, MIN_SEGMENT * s)] {
+        for (text, color, w) in fit(ui, items, limit - x - 2.0 * pad, min) {
+            let fill = match color {
+                MINT => mint(0.13),
+                RED => rgb(0xFF7A85, 0.16),
+                _ => white(0.065),
+            };
+            let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
+            quad(&mut ui.under, chip, 7.0 * s, fill);
+            label(&mut ui.under, x + pad, cy, text, (font, size, color), Some(limit - x - pad));
+            x += w + step;
+        }
     }
 }
 
@@ -604,7 +616,7 @@ fn fit(
     room: f32,
     min: f32,
 ) -> Vec<(String, Rgba, f32)> {
-    let (font, size, gap) = (Font::UiMedium, 11.5 * ui.s, 18.0 * ui.s);
+    let (font, size, gap) = (Font::UiMedium, 11.5 * ui.s, STATUS_GAP * ui.s);
     let mut widths: Vec<f32> = items.iter().map(|(t, _)| ui.width(t, font, size)).collect();
     let cap = loop {
         if items.is_empty() {
