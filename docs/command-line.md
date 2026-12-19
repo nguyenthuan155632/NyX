@@ -24,6 +24,48 @@ and takes requests on `nyx.sock` next to it. A development build run while
 the app is open (`cargo run`) still starts, but without restoring or saving
 the session, as does a Nyx that cannot take the lock for any other reason.
 
+## Tabs
+
+Other programs can list the running app's tabs and switch between them:
+
+```sh
+nyx tabs              # one line per tab
+nyx tab 4521 2        # make the third tab of window 4521 the active one
+```
+
+`nyx tabs` prints a line per tab, windows from front to back and each
+window's tabs in tab bar order, with four fields separated by tab
+characters: the window's number (the `windowNumber` macOS gives it, which is
+also its CGWindowID, so window lists and screen capture find the same
+window), the tab's place in the tab bar from 0, `1` for the window's active
+tab or `0`, and the title the tab bar shows, with tabs, newlines and other
+control characters turned into spaces. A window not on screen yet is not
+listed.
+
+```
+4521	0	0	~/work/nyx
+4521	1	1	vim src/main.rs
+88	0	1	~
+```
+
+`nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it
+does not bring the window to the front. Neither command starts Nyx; with no
+app running they fail.
+
+The same requests go straight over `nyx.sock`, one per connection: write the
+request, shut down the writing side, read the answer to the end.
+
+| Request | Answer |
+| --- | --- |
+| `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
+| `nyx 1 tab <window> <index>\n` | `ok\n` |
+
+Nothing may follow the request line. A request the app cannot carry out (an
+unknown window or tab, a malformed line) is answered with `error <reason>\n`,
+and so is one the app cannot answer within two seconds (`error Nyx is
+busy`). A Nyx older than these requests answers both with `error unknown
+request …`.
+
 ---
 
 [Back to the README](../README.md)

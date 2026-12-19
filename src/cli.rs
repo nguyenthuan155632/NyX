@@ -1,5 +1,6 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
-//! when there is one), `nyx setup` installs the status bar integrations.
+//! when there is one), `nyx setup` installs the status bar integrations,
+//! `nyx tabs` and `nyx tab` list and select the running app's tabs.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, Nyx runs as it always has.
 
@@ -8,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::instance::{self, Open, Sent};
+use crate::instance::{self, Open, SelectTab, Sent};
 use crate::setup;
 
 /// Internal: run as the app and open this request once the session is
@@ -22,6 +23,8 @@ Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
   nyx segment KEY [TEXT]
+  nyx tabs
+  nyx tab WINDOW INDEX
   nyx --help | --version
 
 Opening:
@@ -33,6 +36,11 @@ Commands:
   setup    install the status bar integrations (nyx setup --help)
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside Nyx
+  tabs     list the running app's tabs, a line each: window number, tab
+           index from 0, 1 for a window's active tab (else 0) and title,
+           separated by tabs
+  tab      make tab INDEX the active tab of window WINDOW (as listed by
+           nyx tabs), without bringing the window to the front
 
 Options:
   --window     open a new window (the default)
@@ -50,6 +58,10 @@ pub enum Cli {
     Setup(setup::Args),
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
+    /// List the running app's tabs.
+    Tabs,
+    /// Select a tab of the running app.
+    SelectTab(SelectTab),
     Help(&'static str),
     Version,
 }
@@ -100,6 +112,15 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if first.as_os_str() == "segment" {
         return parse_segment(&args[1..]);
     }
+    if first.as_os_str() == "tabs" {
+        return match &args[1..] {
+            [] => Ok(Cli::Tabs),
+            _ => Err("usage: nyx tabs".into()),
+        };
+    }
+    if first.as_os_str() == "tab" {
+        return parse_select_tab(&args[1..]);
+    }
     let launch = first.as_os_str() == LAUNCH;
     let mut tab = false;
     let mut dir: Option<PathBuf> = None;
@@ -149,6 +170,46 @@ fn parse_segment(args: &[&OsString]) -> Result<Cli, String> {
         )
     })?;
     Ok(Cli::Segment { key: key.to_string(), text })
+}
+
+fn parse_select_tab(args: &[&OsString]) -> Result<Cli, String> {
+    const USAGE: &str = "usage: nyx tab WINDOW INDEX";
+    let [window, index] = args else {
+        return Err(USAGE.into());
+    };
+    fn number<T: std::str::FromStr>(arg: &OsString) -> Option<T> {
+        arg.to_str()
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse().ok())
+    }
+    match (number(window), number(index)) {
+        (Some(window), Some(index)) => Ok(Cli::SelectTab(SelectTab { window, index })),
+        _ => Err(format!("WINDOW and INDEX must be numbers\n{USAGE}")),
+    }
+}
+
+/// `nyx tabs` (`select` `None`) or `nyx tab WINDOW INDEX`: ask the running
+/// app, print what it answers. Never starts the app. Returns the exit
+/// status.
+pub fn tabs(select: Option<SelectTab>) -> i32 {
+    let Some(state) = instance::state_dir() else {
+        eprintln!("nyx: no application support directory");
+        return 1;
+    };
+    let request = match select {
+        Some(select) => instance::encode_select_tab(select),
+        None => instance::encode_tabs(),
+    };
+    match instance::ask(&instance::socket_path(&state), &request) {
+        Ok(list) => {
+            print!("{list}");
+            0
+        }
+        Err(err) => {
+            eprintln!("nyx: {err}");
+            1
+        }
+    }
 }
 
 /// `nyx segment KEY [TEXT]`: send the segment to the app this shell runs
@@ -470,6 +531,32 @@ mod tests {
             }))
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tabs_are_commands() {
+        for ctx in [SHELL, FINDER, DEV, SCRIPT] {
+            assert_eq!(parse(&args(&["tabs"]), ctx), Ok(Cli::Tabs));
+            assert_eq!(
+                parse(&args(&["tab", "4521", "2"]), ctx),
+                Ok(Cli::SelectTab(SelectTab { window: 4521, index: 2 }))
+            );
+        }
+        for bad in [
+            &["tabs", "x"][..],
+            &["tab"],
+            &["tab", "1"],
+            &["tab", "1", "2", "3"],
+            &["tab", "-1", "2"],
+            &["tab", "1", "+2"],
+            &["tab", "x", "2"],
+            &["tab", "", "2"],
+            &["tab", "99999999999999999999", "0"],
+        ] {
+            assert!(parse(&args(bad), SHELL).is_err(), "{bad:?}");
+        }
+        // A directory of that name is still reachable.
+        assert_eq!(parse(&args(&["./tabs"]), SHELL), Ok(open(Some("./tabs"), false)));
     }
 
     #[test]

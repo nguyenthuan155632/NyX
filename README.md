@@ -141,7 +141,7 @@ nyx ~/work/project                                    # open a directory from an
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
-| [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, and how one app serves every shell |
+| [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs |
 | [Performance](docs/performance.md) | The full benchmarks and how to reproduce them |
 | [How Nyx is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
 

@@ -64,6 +64,11 @@ enum UserEvent {
     Open(instance::Open),
     /// `nyx segment` set a status segment of one of this app's panes.
     Segment(instance::Segment),
+    /// A `tabs` request over the socket: send the list back.
+    Tabs(mpsc::SyncSender<instance::Answer>),
+    /// A `tab` request over the socket: select the tab, send the outcome
+    /// back.
+    SelectTab(instance::SelectTab, mpsc::SyncSender<instance::Answer>),
     /// Quit from the menu, the Dock or the system (logout, restart).
     Quit,
 }
@@ -2163,6 +2168,44 @@ impl App {
         self.after_focus(wid, before);
     }
 
+    /// Every window's tabs for a `tabs` request: windows from front to
+    /// back, titles as the tab bar shows them. Windows not on screen yet
+    /// have no number and are left out.
+    fn tab_list(&self) -> Vec<instance::TabEntry> {
+        let mut wins: Vec<&Win> = self.windows.values().collect();
+        wins.sort_by_key(|w| std::cmp::Reverse(w.recency()));
+        let mut list = Vec::new();
+        for win in wins {
+            let Some(number) = listed_number(&win.window) else {
+                continue;
+            };
+            for (index, tab) in win.tabs.iter().enumerate() {
+                list.push(instance::TabEntry {
+                    window: number,
+                    index,
+                    selected: index == win.active,
+                    title: self.tab_title(tab),
+                });
+            }
+        }
+        list
+    }
+
+    /// A `tab` request: select the tab as a click on it does, without
+    /// bringing its window forward.
+    fn select_numbered_tab(&mut self, select: instance::SelectTab) -> Result<(), String> {
+        let (&wid, win) = self
+            .windows
+            .iter()
+            .find(|(_, w)| listed_number(&w.window) == Some(select.window))
+            .ok_or_else(|| format!("no window {}", select.window))?;
+        if select.index >= win.tabs.len() {
+            return Err(format!("no tab {} in window {}", select.index, select.window));
+        }
+        self.select_tab(wid, select.index);
+        Ok(())
+    }
+
     fn focus_pane(&mut self, wid: WindowId, id: u64) {
         let before = self.focused_pane(wid);
         if before == Some(id) {
@@ -3171,6 +3214,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Open(open) if self.gpu.is_none() => self.pending_open.push(open),
             UserEvent::Open(open) => self.open_request(event_loop, open),
             UserEvent::Segment(segment) => self.set_segment(segment),
+            UserEvent::Tabs(reply) => {
+                let _ = reply.try_send(Ok(instance::format_tabs(&self.tab_list())));
+            }
+            UserEvent::SelectTab(select, reply) => {
+                let _ = reply.try_send(self.select_numbered_tab(select).map(|()| String::new()));
+            }
             UserEvent::Quit => self.quit(event_loop),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
@@ -3484,6 +3533,12 @@ fn window_number(window: &Window) -> Option<isize> {
     }
 }
 
+/// The number a `tabs` request lists the window under: `None` until it has
+/// been on screen.
+fn listed_number(window: &Window) -> Option<i64> {
+    window_number(window).filter(|&n| n > 0).map(|n| n as i64)
+}
+
 /// Background blur radius of the window, in points. winit only offers on/off
 /// (a fixed radius of 80), so this makes the same private call with our radius.
 fn set_blur_radius(window: &Window, radius: f32) {
@@ -3581,6 +3636,8 @@ fn main() {
         Ok(cli::Cli::Segment { key, text }) => {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
+        Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
+        Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -3681,13 +3738,33 @@ fn main() {
         let pid = std::process::id();
         let server = listener.and_then(|listener| {
             listener
-                .serve(move |request| match request {
-                    instance::Request::Open(open) => proxy.send_event(UserEvent::Open(open)).is_ok(),
-                    // For panes of an earlier app (a shell that outlived
-                    // it, in tmux say): nothing to do.
-                    instance::Request::Segment(segment) if segment.pid != pid => true,
-                    instance::Request::Segment(segment) => {
-                        proxy.send_event(UserEvent::Segment(segment)).is_ok()
+                .serve(move |request| {
+                    // `tabs` and `tab` are answered by the event loop, on a
+                    // channel that goes with the request; the others are
+                    // only handed over.
+                    let (event, answer) = match request {
+                        instance::Request::Open(open) => (UserEvent::Open(open), None),
+                        // For panes of an earlier app (a shell that
+                        // outlived it, in tmux say): nothing to do.
+                        instance::Request::Segment(segment) if segment.pid != pid => {
+                            return Ok(String::new());
+                        }
+                        instance::Request::Segment(segment) => (UserEvent::Segment(segment), None),
+                        instance::Request::Tabs => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            (UserEvent::Tabs(reply), Some(answer))
+                        }
+                        instance::Request::SelectTab(select) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            (UserEvent::SelectTab(select, reply), Some(answer))
+                        }
+                    };
+                    proxy
+                        .send_event(event)
+                        .map_err(|_| instance::QUITTING.to_string())?;
+                    match answer {
+                        Some(answer) => instance::wait_answer(&answer, instance::ANSWER_WAIT)?,
+                        None => Ok(String::new()),
                     }
                 })
                 .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))

@@ -22,6 +22,23 @@
 //!   pane's `NYX_PANE`: `<app pid>:<pane id>`, so a shell that outlived
 //!   its app (in tmux, say) cannot reach a pane of the next one. The client
 //!   need not wait for the answer.
+//! - `nyx 1 tabs` and a newline, nothing after it: lists the tabs of every
+//!   window. The answer is `ok` and a newline, then a line per tab, windows
+//!   from front to back and each window's tabs in tab bar order:
+//!   `<window>\t<index>\t<selected>\t<title>\n`. `<window>` is the window's
+//!   number (`NSWindow.windowNumber`, the CGWindowID other apps see),
+//!   `<index>` the tab's place in the tab bar from 0, `<selected>` `1` for
+//!   the window's active tab and `0` for the others, and `<title>` the text
+//!   the tab bar shows for it (before any shortening), in UTF-8, with
+//!   control characters (tabs and newlines among them) turned into spaces.
+//!   A window not on screen yet is left out.
+//! - `nyx 1 tab <window> <index>` and a newline, nothing after it: makes tab
+//!   `<index>` the active tab of window `<window>` (numbers as `tabs` gives
+//!   them), as a click on it in the tab bar does. It does not bring the
+//!   window to the front or focus it. An unknown window or tab is an error.
+//!
+//! The app answers `tabs` and `tab` once the event loop has done the work,
+//! or with `error Nyx is busy` when it has not within `ANSWER_WAIT`.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -29,11 +46,24 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const HEADER: &str = "nyx 1 open ";
 const SEGMENT_HEADER: &str = "nyx 1 segment ";
+const TABS_LINE: &str = "nyx 1 tabs";
+const TAB_HEADER: &str = "nyx 1 tab ";
+/// Longest answer a client reads; a list of a few hundred tabs is far
+/// shorter.
+const MAX_ANSWER: u64 = 1024 * 1024;
+/// How long a request that needs the event loop waits for it. Shorter than
+/// `IO_TIMEOUT`, so a client hears that the app is busy rather than giving
+/// up on the answer.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(2);
+/// The answer when the event loop is gone.
+pub const QUITTING: &str = "Nyx is quitting";
+const BUSY: &str = "Nyx is busy";
 /// Longest request accepted; a path is far shorter.
 const MAX_REQUEST: usize = 64 * 1024;
 /// Most bytes of segment text kept; the status bar shows far fewer
@@ -68,10 +98,90 @@ pub struct Segment {
     pub text: String,
 }
 
+/// Make tab `index` the active tab of the window numbered `window`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectTab {
+    pub window: i64,
+    pub index: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Open(Open),
     Segment(Segment),
+    /// List the tabs of every window.
+    Tabs,
+    SelectTab(SelectTab),
+}
+
+/// What the app makes of a request: the text after the `ok` line (empty
+/// for most requests), or why it refused.
+pub type Answer = Result<String, String>;
+
+/// A tab as `tabs` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabEntry {
+    /// The window's number (`NSWindow.windowNumber`).
+    pub window: i64,
+    /// Place in the tab bar, from 0.
+    pub index: usize,
+    /// The window's active tab.
+    pub selected: bool,
+    /// As the tab bar shows it, not yet cleaned.
+    pub title: String,
+}
+
+/// The `tabs` answer for `tabs`, in the order given: a line per tab.
+pub fn format_tabs(tabs: &[TabEntry]) -> String {
+    let mut out = String::new();
+    for tab in tabs {
+        let title: String = tab
+            .title
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{title}\n",
+            tab.window,
+            tab.index,
+            u8::from(tab.selected)
+        ));
+    }
+    out
+}
+
+/// Wait up to `limit` (`ANSWER_WAIT` in the app) for the event loop to
+/// answer on `rx`.
+pub fn wait_answer<T>(rx: &mpsc::Receiver<T>, limit: Duration) -> Result<T, String> {
+    match rx.recv_timeout(limit) {
+        Ok(answer) => Ok(answer),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(BUSY.into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(QUITTING.into()),
+    }
+}
+
+/// `nyx 1 tab <window> <index>` after its header.
+fn decode_select_tab(args: &str) -> Result<SelectTab, String> {
+    let (window, index) = args.split_once(' ').ok_or("no tab index")?;
+    let digits = |s: &str| !s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(window) {
+        return Err("bad window number".into());
+    }
+    if !digits(index) {
+        return Err("bad tab index".into());
+    }
+    Ok(SelectTab {
+        window: window.parse().map_err(|_| "bad window number")?,
+        index: index.parse().map_err(|_| "bad tab index")?,
+    })
+}
+
+pub fn encode_select_tab(select: SelectTab) -> Vec<u8> {
+    format!("{TAB_HEADER}{} {}\n", select.window, select.index).into_bytes()
+}
+
+pub fn encode_tabs() -> Vec<u8> {
+    format!("{TABS_LINE}\n").into_bytes()
 }
 
 /// `NYX_PANE` for pane `pane` of this process.
@@ -108,6 +218,20 @@ pub fn encode_segment(pane: &str, key: &str, text: &[u8]) -> Option<Vec<u8>> {
 
 /// Any request.
 pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
+    if bytes.starts_with(TABS_LINE.as_bytes()) || bytes.starts_with(TAB_HEADER.as_bytes()) {
+        let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
+        if newline + 1 != bytes.len() {
+            return Err("unexpected text after the request line".into());
+        }
+        let line = std::str::from_utf8(&bytes[..newline]).map_err(|_| "request line is not text")?;
+        if line == TABS_LINE {
+            return Ok(Request::Tabs);
+        }
+        if let Some(args) = line.strip_prefix(TAB_HEADER) {
+            return decode_select_tab(args).map(Request::SelectTab);
+        }
+        return Err(format!("unknown request {line:?}"));
+    }
     if !bytes.starts_with(SEGMENT_HEADER.as_bytes()) {
         return decode(bytes).map(Request::Open);
     }
@@ -226,19 +350,20 @@ impl Listener {
     }
 
     /// Take requests, handing each to `handle` on a background thread.
-    /// `handle` returns false once the app can no longer take requests.
-    pub fn serve(self, handle: impl Fn(Request) -> bool + Send + 'static) -> io::Result<Server> {
+    /// `handle` refuses with `QUITTING` once the app can no longer take
+    /// requests.
+    pub fn serve(self, handle: impl Fn(Request) -> Answer + Send + 'static) -> io::Result<Server> {
         let Listener { listener, server } = self;
         thread::Builder::new().name("nyx-instance".into()).spawn(move || {
-            // One at a time, each within IO_TIMEOUT in all, and of bounded
-            // size: a client that stalls holds up the others for a while
-            // but costs no memory.
+            // One at a time, each within IO_TIMEOUT in all (plus up to
+            // ANSWER_WAIT for the event loop), and of bounded size: a
+            // client that stalls holds up the others for a while but costs
+            // no memory.
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let reply = match read_request(&mut stream).map(&handle) {
-                    Ok(true) => "ok\n".to_string(),
-                    Ok(false) => "error Nyx is quitting\n".to_string(),
-                    Err(err) => format!("error {err}\n"),
+                let reply = match read_request(&mut stream).and_then(&handle) {
+                    Ok(body) => format!("ok\n{body}"),
+                    Err(err) => format!("error {}\n", err.replace(['\r', '\n'], " ")),
                 };
                 let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
                 let _ = stream.write_all(reply.as_bytes());
@@ -272,7 +397,7 @@ impl Lock {
 
     /// `listen`, then `Listener::serve`.
     #[cfg(test)]
-    pub fn serve(&self, handle: impl Fn(Request) -> bool + Send + 'static) -> io::Result<Server> {
+    pub fn serve(&self, handle: impl Fn(Request) -> Answer + Send + 'static) -> io::Result<Server> {
         self.listen()?.serve(handle)
     }
 }
@@ -391,18 +516,36 @@ fn wait_listening(dir: &Path, limit: Duration) -> bool {
     }
 }
 
-fn deliver(mut stream: UnixStream, open: &Open) -> io::Result<()> {
+fn deliver(stream: UnixStream, open: &Open) -> io::Result<()> {
+    exchange(stream, &encode(open)).map(drop)
+}
+
+/// Send `request` and read the answer: the text after `ok` and its
+/// newline, or the reason given with `error` as the error.
+fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    stream.write_all(&encode(open))?;
+    stream.write_all(request)?;
     stream.shutdown(std::net::Shutdown::Write)?;
-    let mut reply = String::new();
-    stream.take(1024).read_to_string(&mut reply)?;
+    let mut reply = Vec::new();
+    stream.take(MAX_ANSWER).read_to_end(&mut reply)?;
+    let reply = String::from_utf8_lossy(&reply);
+    if let Some(body) = reply.strip_prefix("ok\n") {
+        return Ok(body.to_string());
+    }
     match reply.trim_end().strip_prefix("error ") {
-        None if reply.trim_end() == "ok" => Ok(()),
+        None if reply.trim_end() == "ok" => Ok(String::new()),
         Some(reason) => Err(io::Error::other(reason.to_string())),
         None => Err(io::Error::other(format!("unexpected reply {reply:?}"))),
     }
+}
+
+/// Ask the app listening on `socket` for `request` (an encoded `tabs` or
+/// `tab` request) and return its answer. Never starts an app.
+pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
+    let stream = UnixStream::connect(socket)
+        .map_err(|err| io::Error::new(err.kind(), format!("Nyx is not running ({err})")))?;
+    exchange(stream, request)
 }
 
 #[cfg(test)]
@@ -550,7 +693,7 @@ mod tests {
         let server = listener
             .serve(move |request| {
                 tx.send(request).unwrap();
-                true
+                Ok(String::new())
             })
             .unwrap();
         let bytes = encode_segment("4:9", "build", b"ok").unwrap();
@@ -636,8 +779,11 @@ mod tests {
                         let tx = Mutex::new(tx);
                         let server = lock
                             .serve(move |r| match r {
-                                Request::Open(o) => tx.lock().unwrap().send(o).is_ok(),
-                                Request::Segment(_) => true,
+                                Request::Open(o) => {
+                                    tx.lock().unwrap().send(o).map_err(|_| QUITTING.to_string())?;
+                                    Ok(String::new())
+                                }
+                                _ => Ok(String::new()),
                             })
                             .unwrap();
                         app.lock().unwrap().push((lock, server));
@@ -689,11 +835,11 @@ mod tests {
         let server = lock
             .serve(move |request| {
                 let Request::Open(open) = request else {
-                    return true;
+                    return Ok(String::new());
                 };
                 let tab = open.tab;
                 tx.send(open).unwrap();
-                !tab
+                if tab { Err(QUITTING.into()) } else { Ok(String::new()) }
             })
             .unwrap();
         let open = Open { dir: Some("/tmp/x y".into()), tab: false };
@@ -711,6 +857,128 @@ mod tests {
         assert!(reply.starts_with("error "), "{reply}");
         drop(server);
         assert!(!socket_path(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_requests_round_trip() {
+        assert_eq!(encode_tabs(), b"nyx 1 tabs\n");
+        assert_eq!(decode_request(&encode_tabs()), Ok(Request::Tabs));
+        let select = SelectTab { window: 4521, index: 3 };
+        assert_eq!(encode_select_tab(select), b"nyx 1 tab 4521 3\n");
+        assert_eq!(decode_request(&encode_select_tab(select)), Ok(Request::SelectTab(select)));
+        let big = SelectTab { window: i64::MAX, index: 0 };
+        assert_eq!(decode_request(&encode_select_tab(big)), Ok(Request::SelectTab(big)));
+        // The others still decode as before.
+        let open = Open { dir: None, tab: true };
+        assert_eq!(decode_request(&encode(&open)), Ok(Request::Open(open)));
+    }
+
+    #[test]
+    fn bad_tab_requests_are_refused() {
+        for bad in [
+            &b"nyx 1 tabs"[..],
+            b"nyx 1 tabs\nx",
+            b"nyx 1 tabs \n",
+            b"nyx 1 tabsx\n",
+            b"nyx 1 tab\n",
+            b"nyx 1 tab \n",
+            b"nyx 1 tab 12\n",
+            b"nyx 1 tab 12 \n",
+            b"nyx 1 tab  12 0\n",
+            b"nyx 1 tab 12 0 1\n",
+            b"nyx 1 tab -12 0\n",
+            b"nyx 1 tab 12 -1\n",
+            b"nyx 1 tab 12 +1\n",
+            b"nyx 1 tab x 0\n",
+            b"nyx 1 tab 12 0",
+            b"nyx 1 tab 12 0\nx",
+            b"nyx 1 tab 99999999999999999999 0\n",
+            b"nyx 1 tab 12 99999999999999999999\n",
+            b"nyx 1 tab \xff 0\n",
+            b"nyx 2 tabs\n",
+        ] {
+            assert!(decode_request(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn tab_lists_are_one_line_per_tab() {
+        let tab = |window, index, selected, title: &str| TabEntry { window, index, selected, title: title.into() };
+        assert_eq!(format_tabs(&[]), "");
+        let list = [
+            tab(4521, 0, false, "~/work"),
+            tab(4521, 1, true, "vim\tmain.rs\nline two\r"),
+            tab(4521, 2, false, "Nyx"),
+            tab(88, 0, true, "日本語 · ✨ café"),
+            tab(88, 1, false, "bell\u{7}esc\u{1b}[1mdel\u{7f}c1\u{9b}"),
+        ];
+        assert_eq!(
+            format_tabs(&list),
+            "4521\t0\t0\t~/work\n\
+             4521\t1\t1\tvim main.rs line two \n\
+             4521\t2\t0\tNyx\n\
+             88\t0\t1\t日本語 · ✨ café\n\
+             88\t1\t0\tbell esc [1mdel c1 \n"
+        );
+        // Every line has exactly four fields, whatever the title.
+        for line in format_tabs(&list).lines() {
+            assert_eq!(line.split('\t').count(), 4, "{line:?}");
+        }
+    }
+
+    /// `tabs` and `tab` over the socket: the answer carries the list, a
+    /// refusal its reason, and an event loop that does not answer in time
+    /// gets the client an error rather than a hang.
+    #[test]
+    fn tab_requests_reach_the_holder() {
+        let _no_forks = no_forks();
+        let dir = scratch("tabs");
+        let lock = lock(&dir).unwrap().unwrap();
+        let (tx, rx) = mpsc::channel::<mpsc::SyncSender<Answer>>();
+        let tx = std::sync::Mutex::new(tx);
+        // Stands in for the event loop: each request waits for an answer
+        // from it, as the app's handler does.
+        let server = lock
+            .serve(move |request| {
+                let (answer_tx, answer_rx) = mpsc::sync_channel(1);
+                tx.lock().unwrap().send(answer_tx).map_err(|_| QUITTING.to_string())?;
+                // Short: the test holds `no_forks` while it waits.
+                let answer = wait_answer(&answer_rx, Duration::from_millis(200))?;
+                match request {
+                    Request::Tabs | Request::SelectTab(_) => answer,
+                    _ => Err("unexpected request".into()),
+                }
+            })
+            .unwrap();
+        let socket = socket_path(&dir);
+        let event_loop = thread::spawn(move || {
+            let list = format_tabs(&[
+                TabEntry { window: 7, index: 0, selected: true, title: "a\tb".into() },
+                TabEntry { window: 9, index: 0, selected: false, title: "c".into() },
+            ]);
+            rx.recv().unwrap().send(Ok(list)).unwrap();
+            rx.recv().unwrap().send(Ok(String::new())).unwrap();
+            rx.recv().unwrap().send(Err("no window 5".into())).unwrap();
+            // Never answers the next one.
+            let _late = rx.recv().unwrap();
+            thread::sleep(Duration::from_millis(500));
+        });
+        assert_eq!(ask(&socket, &encode_tabs()).unwrap(), "7\t0\t1\ta b\n9\t0\t0\tc\n");
+        let select = encode_select_tab(SelectTab { window: 9, index: 0 });
+        assert_eq!(ask(&socket, &select).unwrap(), "");
+        let err = ask(&socket, &encode_select_tab(SelectTab { window: 5, index: 0 })).unwrap_err();
+        assert_eq!(err.to_string(), "no window 5");
+        let start = Instant::now();
+        let err = ask(&socket, &encode_tabs()).unwrap_err();
+        assert_eq!(err.to_string(), BUSY);
+        assert!(start.elapsed() < Duration::from_millis(450));
+        event_loop.join().unwrap();
+        // A bad request is refused before it reaches the event loop.
+        let err = ask(&socket, b"nyx 1 tab 1\n").unwrap_err();
+        assert_eq!(err.to_string(), "no tab index");
+        drop(server);
+        assert!(ask(&socket, &encode_tabs()).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
