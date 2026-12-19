@@ -2,7 +2,7 @@
 name = "nyx-images"
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "MIT OR Apache-2.0"
 description = "Inline images for nyx-vt: the kitty graphics protocol (with Unicode placeholders) and iTerm2 inline images."
 publish = false
 

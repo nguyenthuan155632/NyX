@@ -146,7 +146,12 @@ nyx ~/work/project                                    # open a directory from an
 
 ## Licence
 
-Nyx is released under the [Apache License 2.0](LICENSE).
+Nyx is released under either of the [MIT licence](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your choice.
+
+Unless you state otherwise, any contribution you submit for inclusion in Nyx
+is licensed the same way, without additional terms. The bundled copy of
+winit in `vendor/winit` keeps its own licence (Apache-2.0).
 
 ## Acknowledgements
 
