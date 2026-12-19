@@ -26,7 +26,9 @@ made while the key is interpreted and decides afterwards
 - a hidden press sends all inserted text, in order, as `Ime::Commit`;
 - a press that only typed its own characters is sent as the key, as before;
 - a non-text key (Enter, Tab, arrows, Backspace, Escape, Ctrl or Cmd held)
-  passed on after a commit is sent after the commits.
+  passed on after a commit is sent after the commits;
+- a Cmd press always reaches the app, so shortcuts such as Cmd+Q cannot be
+  swallowed by an input method.
 
 `insertText:` outside a key press (character viewer, dictation, a clicked
 candidate) is always a commit. The tests in `ime_press.rs` run as part of

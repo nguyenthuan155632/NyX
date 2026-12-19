@@ -109,8 +109,11 @@ impl KeyPress {
         // Ctrl or Cmd combinations) was passed on by the input method: the app
         // gets the key. A text key there is the input method's business, and
         // its text, if any, came through `insertText:`.
+        // A Cmd press is a shortcut, never text: it always reaches the app,
+        // even if the input method kept it to itself.
         let key = !(had_ime_input || replaced)
             || self.forward
+            || cmd
             || (self.command_after_commit && !types_text(characters, ctrl, cmd));
         // The key's own text travels with the key; everything else is a commit.
         let own_text = key && !replaced;
@@ -336,6 +339,18 @@ mod tests {
             view.key_with("t", false, true, &[Insert("á"), Command]),
             commits_then_key(&["á"])
         );
+    }
+
+    #[test]
+    fn cmd_presses_always_reach_the_app() {
+        // Even when the input method keeps composing and asks for nothing.
+        let mut view = View::enabled();
+        compose(&mut view, &[("a", "a")]);
+        assert_eq!(view.key_with("q", false, true, &[Mark("a")]), key_only());
+        // Or commits and asks for nothing.
+        let mut view = View::enabled();
+        compose(&mut view, &[("a", "a")]);
+        assert_eq!(view.key_with("q", false, true, &[Insert("a")]), commits_then_key(&["a"]));
     }
 
     #[test]
