@@ -117,7 +117,8 @@ pub struct PaneView<'a> {
 /// 1. clear the whole surface to `clear` (its alpha is the glass fill);
 /// 2. `under` quads, then terminal cell backgrounds, cursors and decorations;
 /// 3. `under` labels and terminal text;
-/// 4. `over` quads; 5. `over` labels.
+/// 4. IME compositions (`PaneView::preedit`), above every pane's text;
+/// 5. `over` quads; 6. `over` labels.
 ///
 /// Cells whose background equals the theme background draw nothing, so the
 /// glass shows through.

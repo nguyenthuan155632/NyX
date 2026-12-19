@@ -1190,7 +1190,8 @@ fn shaped_mut<'a>(
 
 /// Per-window surface, instance buffers and text caches.
 pub struct Surface {
-    surface: wgpu::Surface<'static>,
+    /// `None` for an offscreen surface in tests.
+    surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     /// The compositor blends the (premultiplied) framebuffer over the desktop.
     translucent: bool,
@@ -1220,7 +1221,7 @@ pub struct Surface {
     /// Earliest end of a synchronized update that held back a pane this frame.
     sync_deadline: Option<Instant>,
     // Dropped last: the wgpu surface must not outlive its window.
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
 }
 
 /// Picks a compositing mode for the premultiplied framebuffer; true if translucent.
@@ -1262,6 +1263,16 @@ impl Surface {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
+        Self::build(gpu, Some(surface), Some(window), config, translucent)
+    }
+
+    fn build(
+        gpu: &Gpu,
+        surface: Option<wgpu::Surface<'static>>,
+        window: Option<Arc<Window>>,
+        config: wgpu::SurfaceConfiguration,
+        translucent: bool,
+    ) -> Self {
         let screen = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("screen"),
             size: 16,
@@ -1307,7 +1318,9 @@ impl Surface {
     }
 
     fn configure(&mut self, gpu: &Gpu) {
-        self.surface.configure(&gpu.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&gpu.device, &self.config);
+        }
         let mut size = Vec::with_capacity(16);
         put(&mut size, &[self.config.width as f32, self.config.height as f32, 0.0, 0.0]);
         gpu.queue.write_buffer(&self.screen, 0, &size);
@@ -1344,6 +1357,61 @@ impl Surface {
     }
 
     fn render(&mut self, gpu: &mut Gpu, scene: &Scene) -> bool {
+        let layers = self.prepare(gpu, scene);
+
+        crate::startup::mark_once("first frame prepared");
+        let Some(surface) = self.surface.as_ref() else {
+            return false;
+        };
+        #[cfg(target_os = "macos")]
+        let unhosted = if self.shown {
+            None
+        } else {
+            crate::startup::Unhosted::new(surface)
+        };
+        let acquire = Instant::now();
+        let current = surface.get_current_texture();
+        self.waited += acquire.elapsed();
+        let texture = match current {
+            wgpu::CurrentSurfaceTexture::Success(t) => t,
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => return false,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Suboptimal(_) => {
+                self.configure(gpu);
+                return false;
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                #[cfg(target_os = "macos")]
+                drop(unhosted);
+                if let Some(window) = self.window.clone()
+                    && let Ok(surface) = gpu.instance.create_surface(window)
+                {
+                    self.surface = Some(surface);
+                    self.configure(gpu);
+                }
+                return false;
+            }
+        };
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let encoder = self.encode(gpu, scene, &view, layers);
+        crate::startup::mark_once("first frame encoded");
+        gpu.queue.submit(Some(encoder.finish()));
+        let present = Instant::now();
+        gpu.queue.present(texture);
+        self.waited += present.elapsed();
+        #[cfg(target_os = "macos")]
+        drop(unhosted);
+        self.shown = true;
+        crate::startup::mark_once("first frame presented");
+        true
+    }
+
+    /// Builds the frame's quad, glyph and image instances; returns where
+    /// each layer starts in them.
+    fn prepare(&mut self, gpu: &mut Gpu, scene: &Scene) -> Layers {
         let m = scene.metrics;
         if self
             .key
@@ -1373,7 +1441,13 @@ impl Surface {
         for pane in &scene.panes {
             self.add_pane(gpu, scene, pane, screen);
         }
-        let (quad_split, item_split) = (self.quads.len(), self.items.len());
+        // IME compositions go above every pane's text, which would
+        // otherwise be drawn over them.
+        let (preedit_quads, preedit_items) = (self.quads.len(), self.items.len());
+        for pane in &scene.panes {
+            self.add_preedit(gpu, scene, pane, screen);
+        }
+        let (over_quads, over_items) = (self.quads.len(), self.items.len());
         self.add_prims(gpu, scene.over, screen);
         let frame = self.frame;
         self.labels.retain(|_, l| l.used + 1 >= frame);
@@ -1400,10 +1474,13 @@ impl Surface {
                 _ => break,
             }
         }
-        let mut glyph_split = 0;
+        let (mut preedit_glyphs, mut over_glyphs) = (None, None);
         for (i, item) in self.items.iter().enumerate() {
-            if i == item_split {
-                glyph_split = self.glyphs.len();
+            if i == preedit_items {
+                preedit_glyphs = Some(self.glyphs.len());
+            }
+            if i == over_items {
+                over_glyphs = Some(self.glyphs.len());
             }
             if let Some(s) = shaped(&self.panes, &self.labels, item.src)
                 && s.epoch == gpu.atlas.epoch
@@ -1411,48 +1488,33 @@ impl Surface {
                 s.emit(&mut self.glyphs, item);
             }
         }
-        if item_split == self.items.len() {
-            glyph_split = self.glyphs.len();
+        let end = self.glyphs.len();
+        let (quad, glyph) = (|b| (b / QUAD_BYTES) as u32, |b| (b / GLYPH_BYTES) as u32);
+        Layers {
+            pane_quads: quad(pane_quads),
+            preedit_quads: quad(preedit_quads),
+            over_quads: quad(over_quads),
+            quads_end: quad(self.quads.len()),
+            preedit_glyphs: glyph(preedit_glyphs.unwrap_or(end)),
+            over_glyphs: glyph(over_glyphs.unwrap_or(end)),
+            glyphs_end: glyph(end),
         }
+    }
 
-        crate::startup::mark_once("first frame prepared");
-        #[cfg(target_os = "macos")]
-        let unhosted = if self.shown {
-            None
-        } else {
-            crate::startup::Unhosted::new(&self.surface)
-        };
-        let acquire = Instant::now();
-        let current = self.surface.get_current_texture();
-        self.waited += acquire.elapsed();
-        let texture = match current {
-            wgpu::CurrentSurfaceTexture::Success(t) => t,
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return false,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Suboptimal(_) => {
-                self.configure(gpu);
-                return false;
-            }
-            wgpu::CurrentSurfaceTexture::Lost => {
-                #[cfg(target_os = "macos")]
-                drop(unhosted);
-                if let Ok(surface) = gpu.instance.create_surface(self.window.clone()) {
-                    self.surface = surface;
-                    self.configure(gpu);
-                }
-                return false;
-            }
-        };
+    /// Uploads the frame's instances and records drawing it into `view`.
+    fn encode(
+        &mut self,
+        gpu: &Gpu,
+        scene: &Scene,
+        view: &wgpu::TextureView,
+        l: Layers,
+    ) -> wgpu::CommandEncoder {
         // Only now that the frame will be submitted: every write is staged
         // in a new GPU buffer that lives until the next submit, and while
         // the window is occluded (a locked screen) there is none.
         upload(gpu, &mut self.quad_buf, &self.quads, "quads");
         upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
         upload(gpu, &mut self.image_buf, &self.images, "images");
-        let view = texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
         let [r, g, b, a] = scene.clear.map(f64::from);
         let clear = if self.translucent {
             wgpu::Color { r: r * a, g: g * a, b: b * a, a }
@@ -1464,7 +1526,7 @@ impl Surface {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1478,7 +1540,6 @@ impl Surface {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.screen_group, &[]);
-            let count = |bytes: usize, size: usize| (bytes / size) as u32;
             let (quads, glyphs) = (self.quad_buf.as_ref(), self.glyph_buf.as_ref());
             let images = ImageDraws {
                 buf: self.image_buf.as_ref(),
@@ -1486,46 +1547,35 @@ impl Surface {
                 panes: &self.panes,
             };
             if self.image_items.is_empty() {
-                draw_layer(
-                    &mut pass,
-                    gpu,
-                    quads,
-                    0..count(quad_split, QUAD_BYTES),
-                    glyphs,
-                    0..count(glyph_split, GLYPH_BYTES),
-                );
+                draw_layer(&mut pass, gpu, quads, 0..l.preedit_quads, glyphs, 0..l.preedit_glyphs);
             } else {
                 // Chrome, images under backgrounds, cell backgrounds, images
                 // under text, text, images over text.
-                let pane_quads = count(pane_quads, QUAD_BYTES);
-                draw_layer(&mut pass, gpu, quads, 0..pane_quads, None, 0..0);
+                draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
                 images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
-                draw_layer(&mut pass, gpu, quads, pane_quads..count(quad_split, QUAD_BYTES), None, 0..0);
+                draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
                 images.draw(&mut pass, gpu, ImageLayer::BelowText);
-                draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..count(glyph_split, GLYPH_BYTES));
+                draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.preedit_glyphs);
                 images.draw(&mut pass, gpu, ImageLayer::AboveText);
             }
-            if !scene.over.is_empty() {
-                draw_layer(
-                    &mut pass,
-                    gpu,
-                    quads,
-                    count(quad_split, QUAD_BYTES)..count(self.quads.len(), QUAD_BYTES),
-                    glyphs,
-                    count(glyph_split, GLYPH_BYTES)..count(self.glyphs.len(), GLYPH_BYTES),
-                );
-            }
+            draw_layer(
+                &mut pass,
+                gpu,
+                quads,
+                l.preedit_quads..l.over_quads,
+                glyphs,
+                l.preedit_glyphs..l.over_glyphs,
+            );
+            draw_layer(
+                &mut pass,
+                gpu,
+                quads,
+                l.over_quads..l.quads_end,
+                glyphs,
+                l.over_glyphs..l.glyphs_end,
+            );
         }
-        crate::startup::mark_once("first frame encoded");
-        gpu.queue.submit(Some(encoder.finish()));
-        let present = Instant::now();
-        gpu.queue.present(texture);
-        self.waited += present.elapsed();
-        #[cfg(target_os = "macos")]
-        drop(unhosted);
-        self.shown = true;
-        crate::startup::mark_once("first frame presented");
-        true
+        encoder
     }
 
     fn add_prims(&mut self, gpu: &mut Gpu, prims: &[Prim], screen: [f32; 4]) {
@@ -1566,17 +1616,9 @@ impl Surface {
 
     fn add_pane(&mut self, gpu: &mut Gpu, scene: &Scene, pane: &PaneView, screen: [f32; 4]) {
         let (m, theme) = (scene.metrics, scene.theme);
-        let r = pane.rect;
-        let (ox, oy) = (r.x.round(), r.y.round());
-        let clip = [
-            ox.max(screen[0]),
-            oy.max(screen[1]),
-            (r.x + r.w).round().min(screen[2]),
-            (r.y + r.h).round().min(screen[3]),
-        ];
-        if clip[2] <= clip[0] || clip[3] <= clip[1] {
+        let Some(((ox, oy), clip)) = pane_clip(pane, screen) else {
             return;
-        }
+        };
         let cache = self.panes.entry(pane.id).or_default();
         let key = SnapKey {
             metrics: m,
@@ -1659,8 +1701,22 @@ impl Surface {
             });
         }
         cache.spare.clear();
+    }
 
-        if let (false, Some((x, y))) = (pane.preedit.is_empty(), snap.cursor_cell) {
+    /// The IME composition at a pane's cursor. Added after every pane so it
+    /// is drawn above their text.
+    fn add_preedit(&mut self, gpu: &mut Gpu, scene: &Scene, pane: &PaneView, screen: [f32; 4]) {
+        let (m, theme) = (scene.metrics, scene.theme);
+        let Some(((ox, oy), clip)) = pane_clip(pane, screen) else {
+            return;
+        };
+        let Some(cache) = self.panes.get_mut(&pane.id) else {
+            return;
+        };
+        if let (false, Some((x, y))) = (pane.preedit.is_empty(), cache.snap.cursor_cell) {
+            let default = Attrs::new()
+                .family(family(self.family.as_deref()))
+                .font_features(self.features.clone());
             let (x, y) = (ox + x, oy + y);
             if cache.preedit.is_none() || cache.preedit_text != pane.preedit {
                 let mut buf = row_buffer(m);
@@ -1684,10 +1740,38 @@ impl Surface {
                 left: x,
                 top: y,
                 clip,
-                color: fg,
+                color: color_unit(color(theme.fg)),
             });
         }
     }
+}
+
+/// A pane's origin (whole pixels) and the part of the screen it may draw
+/// in; `None` when that is empty.
+fn pane_clip(pane: &PaneView, screen: [f32; 4]) -> Option<((f32, f32), [f32; 4])> {
+    let r = pane.rect;
+    let (ox, oy) = (r.x.round(), r.y.round());
+    let clip = [
+        ox.max(screen[0]),
+        oy.max(screen[1]),
+        (r.x + r.w).round().min(screen[2]),
+        (r.y + r.h).round().min(screen[3]),
+    ];
+    (clip[2] > clip[0] && clip[3] > clip[1]).then_some(((ox, oy), clip))
+}
+
+/// Where each layer of a frame starts in its quad and glyph instances.
+/// Layers are drawn in order: chrome under the panes and the panes; IME
+/// compositions; chrome over the panes.
+#[derive(Clone, Copy, Debug)]
+struct Layers {
+    pane_quads: u32,
+    preedit_quads: u32,
+    over_quads: u32,
+    quads_end: u32,
+    preedit_glyphs: u32,
+    over_glyphs: u32,
+    glyphs_end: u32,
 }
 
 fn draw_layer(
@@ -2344,6 +2428,162 @@ fn box_rects(rects: &mut Rects, c: char, x: f32, y: f32, m: CellMetrics, color: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::scene::Rect;
+    use crate::terminal::{PaneTerm, SharedTerm};
+
+    impl Surface {
+        /// A surface that draws into textures instead of a window.
+        fn offscreen(gpu: &Gpu, width: u32, height: u32) -> Self {
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width,
+                height,
+                present_mode: wgpu::PresentMode::Fifo,
+                alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+                view_formats: vec![],
+                desired_maximum_frame_latency: 2,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+            };
+            Self::build(gpu, None, None, config, true)
+        }
+
+        /// Draws `scene` as `draw` does and reads the frame back: premultiplied
+        /// RGBA, row by row.
+        fn pixels(&mut self, gpu: &mut Gpu, scene: &Scene) -> Pixels {
+            let layers = self.prepare(gpu, scene);
+            let (w, h) = (self.config.width, self.config.height);
+            let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let mut encoder = self.encode(gpu, scene, &view, layers);
+            let row = (w * 4).div_ceil(256) * 256;
+            let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(row * h),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+            gpu.queue.submit(Some(encoder.finish()));
+            buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            let data = buf.slice(..).get_mapped_range().expect("mapped");
+            let mut px = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                let line = &data[(y * row) as usize..][..(w * 4) as usize];
+                px.extend(line.chunks_exact(4).map(|p| [p[2], p[1], p[0], p[3]]));
+            }
+            Pixels { w, h, px }
+        }
+    }
+
+    struct Pixels {
+        w: u32,
+        h: u32,
+        px: Vec<[u8; 4]>,
+    }
+
+    impl Pixels {
+        fn at(&self, x: u32, y: u32) -> [u8; 4] {
+            self.px[(y * self.w + x) as usize]
+        }
+
+        /// Pixels in `x0..x1`, `y0..y1` (clamped to the frame).
+        fn area(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> impl Iterator<Item = [u8; 4]> + '_ {
+            let (x0, y0) = (x0.max(0.0) as u32, y0.max(0.0) as u32);
+            let (x1, y1) = ((x1 as u32).min(self.w), (y1 as u32).min(self.h));
+            (y0..y1).flat_map(move |y| (x0..x1).map(move |x| self.at(x, y)))
+        }
+    }
+
+    fn headless_gpu() -> Gpu {
+        Gpu::assemble(GpuCore::new(None), crate::startup::load_fonts())
+    }
+
+    /// A pane's terminal with `text` fed to it. The PTY (running `cat`,
+    /// never written to) only provides the reply channel.
+    fn pane_term(cols: usize, lines: usize, theme: &Theme, text: &str) -> (nyx_pty::Pty, SharedTerm) {
+        let size = nyx_pty::WindowSize::new(cols as u16, lines as u16);
+        let pty = nyx_pty::Pty::spawn(&nyx_pty::Command::new("/bin/cat"), size, Default::default())
+            .expect("pty");
+        let config = nyx_vt::Config::default();
+        let mut pt = PaneTerm::new(cols, lines, config, theme, 1 << 20, Arc::new(|| {}), pty.writer());
+        pt.term.advance(text.as_bytes());
+        (pty, nyx_pty::TermLock::new(pt))
+    }
+
+    fn scene<'a>(
+        theme: &'a Theme,
+        m: CellMetrics,
+        term: &'a SharedTerm,
+        rect: Rect,
+        preedit: &'a str,
+    ) -> Scene<'a> {
+        let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
+        Scene {
+            clear: [r, g, b, 0.5],
+            under: &[],
+            panes: vec![PaneView { id: 1, term, rect, focused: true, preedit, link: None }],
+            over: &[],
+            theme,
+            font_family: "Menlo",
+            ligatures: true,
+            metrics: m,
+        }
+    }
+
+    fn reddish(p: [u8; 4]) -> bool {
+        p[0] > 96 && p[1] < 48 && p[2] < 48
+    }
+
+    /// The pane's own text right of the cursor stays under the IME
+    /// composition instead of being drawn over it.
+    #[test]
+    fn preedit_is_drawn_over_the_row_text() {
+        let mut gpu = headless_gpu();
+        let m = CellMetrics::new(&mut gpu, "Menlo", 14.0, 2.0);
+        let theme = crate::config::Colors::default().theme();
+        // Red text, cursor back on the third cell.
+        let (_pty, term) = pane_term(20, 3, &theme, "\x1b[38;2;255;0;0mabcdefghij\r\x1b[2C");
+        let (w, h) = ((m.cell_w * 20.0) as u32, (m.cell_h * 3.0) as u32);
+        let mut surface = Surface::offscreen(&gpu, w, h);
+        let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, rect, "日本"));
+        let line = line_px(m);
+        // The composition, at its own width, from the cursor.
+        let width = surface.panes[&1].preedit.as_ref().map_or(0.0, |p| p.width.ceil());
+        assert!(width > 2.0 * m.cell_w, "composition {width} px wide");
+        let (x0, x1) = (2.0 * m.cell_w, 2.0 * m.cell_w + width);
+        let covered = px.area(x0, 0.0, x1, m.cell_h - line).filter(|&p| reddish(p)).count();
+        assert_eq!(covered, 0, "row text drawn over the composition");
+        // The row is drawn (in red) around it, and the composition's text is there.
+        assert!(px.area(0.0, 0.0, x0, m.cell_h).any(reddish), "no row text");
+        assert!(px.area(x1, 0.0, 10.0 * m.cell_w, m.cell_h).any(reddish));
+        let fg = |p: [u8; 4]| p[0] > 160 && p[1] > 160 && p[2] > 160;
+        assert!(px.area(x0, 0.0, x1, m.cell_h).any(fg), "no composition text");
+    }
 
     /// An image over the texture limit is reduced by a whole factor to fit,
     /// averaging blocks (partial blocks at the edges included).
