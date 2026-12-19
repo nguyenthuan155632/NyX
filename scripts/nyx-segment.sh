@@ -8,7 +8,7 @@
 # terminal (as status line and hook commands of coding agents often do), to
 # the terminal of the nearest ancestor process that has one. Set
 # NYX_STATUS_TTY to write it to another file instead (for testing).
-# Outside Nyx (TERM_PROGRAM other than Nyx) it does nothing.
+# Outside Nyx (TERM_PROGRAM other than nyx) it does nothing.
 
 key=$1
 text=${2-}
@@ -41,7 +41,10 @@ tty_path() {
   return 1
 }
 
-[ "$TERM_PROGRAM" = "Nyx" ] || [ -n "$NYX_STATUS_TTY" ] || exit 0
+case "$TERM_PROGRAM" in
+  nyx | Nyx) ;;
+  *) [ -n "$NYX_STATUS_TTY" ] || exit 0 ;;
+esac
 tty=$(tty_path) || exit 0
 value=$(printf '%s' "$text" | base64 | tr -d '\n')
 printf '\033]1337;SetUserVar=nyx_status_%s=%s\007' "$key" "$value" >>"$tty" 2>/dev/null

@@ -232,7 +232,7 @@ this for you (no text clears). It writes to `/dev/tty`, or, when it runs
 without a controlling terminal (as the status line and hook commands of
 coding agents do), to the terminal of the nearest ancestor process that has
 one: the pane the agent runs in. Outside Nyx (`TERM_PROGRAM` other than
-`Nyx`) it does nothing. The samples below use it and need `jq`;
+`nyx`) it does nothing. The samples below use it and need `jq`;
 `scripts/test-status-scripts.sh` checks them against the data in
 `scripts/fixtures/`.
 
