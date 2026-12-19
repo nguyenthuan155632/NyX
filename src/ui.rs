@@ -161,6 +161,9 @@ const DIM: Rgba = rgb(0x9AA3B8, 1.0);
 const MUTED: Rgba = rgb(0x8A93AB, 1.0);
 const MINT: Rgba = rgb(0x6FE3B6, 1.0);
 const RED: Rgba = rgb(0xFF7A85, 1.0);
+const AMBER: Rgba = rgb(0xF2C36B, 1.0);
+const BLUE: Rgba = rgb(0x7FB2FF, 1.0);
+const VIOLET: Rgba = rgb(0xB79CFF, 1.0);
 const NONE: Rgba = [0.0; 4];
 
 const fn white(a: f32) -> Rgba {
@@ -577,33 +580,86 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         left.push((text, MINT));
     }
     if let Some(p) = &info.process {
-        left.push((p.clone(), STATUS));
+        left.push((p.clone(), BLUE));
     }
     if let Some((text, failed)) = &info.command {
-        left.push((text.clone(), if *failed { RED } else { STATUS }));
+        left.push((text.clone(), if *failed { RED } else { MINT }));
     }
     if info.pane_count > 1 {
-        left.push((format!("{} panes", info.pane_count), STATUS));
+        left.push((format!("{} panes", info.pane_count), VIOLET));
     }
     // Each item sits in its own chip: text plus padding, a small gap between.
     let (pad, chip_h) = (CHIP_PAD * s, 22.0 * s);
     let step = STATUS_GAP * s;
     let limit = rx - gap;
     let mut x = 12.0 * s;
-    let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
-    for (items, min) in [(left, 0.0), (segments, MIN_SEGMENT * s)] {
-        for (text, color, w) in fit(ui, items, limit - x - 2.0 * pad, min) {
-            let fill = match color {
-                MINT => mint(0.13),
-                RED => rgb(0xFF7A85, 0.16),
-                _ => white(0.065),
-            };
-            let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
-            quad(&mut ui.under, chip, 7.0 * s, fill);
-            label(&mut ui.under, x + pad, cy, text, (font, size, color), Some(limit - x - pad));
-            x += w + step;
-        }
+    for (text, color, w) in fit(ui, left, limit - x - 2.0 * pad, 0.0) {
+        let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
+        quad(&mut ui.under, chip, 7.0 * s, tint(color, 0.14));
+        label(&mut ui.under, x + pad, cy, text, (font, size, color), Some(limit - x - pad));
+        x += w + step;
     }
+    let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
+    let fitted = fit(ui, segments, limit - x - 2.0 * pad, MIN_SEGMENT * s);
+    for (i, (text, _, w)) in fitted.into_iter().enumerate() {
+        let accent = SEGMENT_ACCENTS[i % SEGMENT_ACCENTS.len()];
+        let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
+        quad(&mut ui.under, chip, 7.0 * s, tint(accent, 0.11));
+        // Parts between " · " get their own colour; each starts where the
+        // text before it ends, so the chip is as wide as the whole text.
+        let mut at = 0;
+        for (n, part) in text.split(SEGMENT_SEP).enumerate() {
+            let px = x + pad + ui.width(&text[..at], font, size);
+            let color = part_color(n, part, accent);
+            label(&mut ui.under, px, cy, part, (font, size, color), Some(limit - px));
+            at += part.len();
+            if at < text.len() {
+                let dx = x + pad + ui.width(&text[..at], font, size);
+                label(&mut ui.under, dx, cy, SEGMENT_SEP, (font, size, MUTED), Some(limit - dx));
+                at += SEGMENT_SEP.len();
+            }
+        }
+        x += w + step;
+    }
+}
+
+/// Separator between the parts of a program's status segment.
+const SEGMENT_SEP: &str = " · ";
+/// Accent of the first, second, ... program segment.
+const SEGMENT_ACCENTS: [Rgba; 4] = [AMBER, BLUE, VIOLET, MINT];
+
+/// The colour as a faint chip background.
+fn tint(color: Rgba, alpha: f32) -> Rgba {
+    [color[0], color[1], color[2], alpha]
+}
+
+/// Colour of part `n` of a segment: the first part (its name) takes the
+/// accent, a percentage goes from green to red as it fills up, money is
+/// amber, the rest is plain.
+fn part_color(n: usize, part: &str, accent: Rgba) -> Rgba {
+    if let Some(pct) = percent(part) {
+        return match pct {
+            p if p >= 80.0 => RED,
+            p if p >= 50.0 => AMBER,
+            _ => MINT,
+        };
+    }
+    if n == 0 {
+        accent
+    } else if part.contains('$') {
+        AMBER
+    } else {
+        LABEL
+    }
+}
+
+/// The number before a `%` in `part`, as in "ctx 51%" or "5h 6.5%".
+fn percent(part: &str) -> Option<f32> {
+    let head = &part[..part.find('%')?];
+    let start = head
+        .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(0, |i| i + head[i..].chars().next().map_or(1, char::len_utf8));
+    head[start..].parse().ok()
 }
 
 /// Status items laid out in `room`, with a gap after each but the last:
@@ -1156,6 +1212,35 @@ mod tests {
             .collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out
+    }
+
+    #[test]
+    fn segment_parts_are_coloured() {
+        assert_eq!(percent("ctx 51%"), Some(51.0));
+        assert_eq!(percent("5h 6.5%"), Some(6.5));
+        assert_eq!(percent("7d 100%"), Some(100.0));
+        assert_eq!(percent("%"), None);
+        assert_eq!(percent("Opus"), None);
+        assert_eq!(part_color(0, "Fable 5.2", AMBER), AMBER);
+        assert_eq!(part_color(1, "ctx 12%", AMBER), MINT);
+        assert_eq!(part_color(1, "ctx 51%", AMBER), AMBER);
+        assert_eq!(part_color(3, "7d 93%", BLUE), RED);
+        assert_eq!(part_color(2, "$16.91", BLUE), AMBER);
+        assert_eq!(part_color(2, "medium", BLUE), LABEL);
+
+        // The parts and their separators are separate labels, in order,
+        // and together read as the segment's text.
+        let status = StatusInfo {
+            segments: vec!["Fable 5.2 · ctx 51% · $16.91 · 7d 85%".into()],
+            ..StatusInfo::default()
+        };
+        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
+        let items = status_labels(&l, 1000.0);
+        let text: String = items.iter().take(7).map(|i| i.2.as_str()).collect();
+        assert_eq!(text, "Fable 5.2 · ctx 51% · $16.91 · 7d 85%");
+        for pair in items.windows(2) {
+            assert!(pair[0].1 <= pair[1].0 + 0.5, "{pair:?}");
+        }
     }
 
     #[test]
