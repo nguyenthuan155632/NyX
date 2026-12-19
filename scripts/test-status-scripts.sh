@@ -2,6 +2,8 @@
 # Checks the status segment scripts against the sample data in fixtures/.
 # Usage: scripts/test-status-scripts.sh   (needs jq)
 set -u
+# Run inside Nyx, these would send the test segments to a real pane.
+unset NYX_PANE NYX_SOCKET NYX_BIN
 dir=$(cd "$(dirname "$0")" && pwd)
 fx=$dir/fixtures
 tmp=$(mktemp -d)
