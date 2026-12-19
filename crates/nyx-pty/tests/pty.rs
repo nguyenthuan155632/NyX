@@ -453,6 +453,23 @@ fn exit_with_a_background_process_holding_the_pty() {
     assert!(s.close(SECS(2)));
 }
 
+/// An executable file without a `#!` line runs under /bin/sh, as execvp
+/// and shells run it, with its arguments.
+#[test]
+fn script_without_interpreter_line_runs_under_sh() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch_dir().join("no-shebang");
+    std::fs::write(&path, "printf 'ran:%s:%s' \"$0\" \"$1\"\nexit 3\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = Command::new(&path);
+    cmd.arg("one");
+    let s = start(&cmd);
+    let (status, data) = s.wait_exit(SECS(5)).expect("no exit event");
+    assert_eq!(status.and_then(|s| s.code()), Some(3));
+    let text = String::from_utf8_lossy(&data);
+    assert_eq!(text, format!("ran:{}:one", path.display()));
+}
+
 #[test]
 fn signal_death_is_reported() {
     let s = start(&sh("kill -TERM $$"));

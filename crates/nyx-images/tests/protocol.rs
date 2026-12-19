@@ -97,6 +97,70 @@ fn aborted_and_interleaved_transmissions() {
     assert_eq!(t.draws().len(), 1);
 }
 
+/// The base64 of `payload` cut into `n` pieces.
+fn pieces(payload: &[u8], n: usize) -> Vec<String> {
+    let encoded = b64(payload);
+    let size = encoded.len().div_ceil(n).next_multiple_of(4);
+    encoded
+        .as_bytes()
+        .chunks(size)
+        .map(|c| String::from_utf8(c.to_vec()).unwrap())
+        .collect()
+}
+
+#[test]
+fn later_chunks_ignore_keys_other_than_m_and_q() {
+    let mut t = T::new(20, 5);
+    let p = pieces(&png(5, 5, false), 3);
+    assert_eq!(p.len(), 3);
+    t.feed(format!("\x1b_Ga=T,f=100,i=4,C=1,m=1;{}\x1b\\", p[0]).as_bytes());
+    // Repeating the first chunk's keys, or giving another id, does not
+    // start a new transmission.
+    t.feed(format!("\x1b_Ga=T,f=100,t=d,i=4,m=1;{}\x1b\\", p[1]).as_bytes());
+    t.feed(format!("\x1b_Gi=9,f=24,m=0;{}\x1b\\", p[2]).as_bytes());
+    assert_eq!(t.replies(), ok(4));
+    assert_eq!(t.draws().len(), 1);
+    assert_eq!(t.draws()[0].pixels.width, 5);
+}
+
+#[test]
+fn a_query_between_chunks_keeps_the_transmission() {
+    let mut t = T::new(20, 5);
+    let p = pieces(&png(5, 5, false), 2);
+    t.feed(format!("\x1b_Ga=T,f=100,i=4,C=1,m=1;{}\x1b\\", p[0]).as_bytes());
+    t.feed(&apc("a=q,i=31,s=1,v=1,f=24", &[0; 3]));
+    assert_eq!(t.replies(), ok(31));
+    t.feed(format!("\x1b_Gm=0;{}\x1b\\", p[1]).as_bytes());
+    assert_eq!(t.replies(), ok(4));
+    assert_eq!(t.draws().len(), 1);
+    // A chunked query works the same way, and a cancelled one too.
+    t.feed(b"\x1b_Ga=d,d=A\x1b\\");
+    t.feed(format!("\x1b_Ga=T,f=100,i=5,C=1,m=1;{}\x1b\\", p[0]).as_bytes());
+    t.feed(b"\x1b_Ga=q,i=32,s=1,v=1,f=24,m=1;AA\x1b\\\x1b_Gm=0;AA\x1b\\");
+    t.feed(b"\x1b_Ga=q,i=33,m=1;AA\x18");
+    assert_eq!(t.replies(), ok(32));
+    t.feed(format!("\x1b_Gm=0;{}\x1b\\", p[1]).as_bytes());
+    assert_eq!(t.replies(), ok(5));
+    assert_eq!(t.draws().len(), 1);
+}
+
+#[test]
+fn iterm_auto_height_is_capped() {
+    let mut t = T::new(40, 5);
+    // 2 cells wide makes 400 rows; iTerm2 stops at 255 and narrows the image.
+    t.feed(&osc("inline=1;width=2", &png(10, 4000, false)));
+    t.term.scroll_display(nyx_vt::Scroll::Top);
+    let d = t.draws();
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].dst[3], 255.0);
+    assert!((d[0].dst[2] - 2.0 * 255.0 / 400.0).abs() < 1e-3, "{:?}", d[0].dst);
+    // An explicit height is kept.
+    let mut t = T::new(40, 5);
+    t.feed(&osc("inline=1;width=2;height=300", &png(10, 4000, false)));
+    t.term.scroll_display(nyx_vt::Scroll::Top);
+    assert_eq!(t.draws()[0].dst[3], 300.0);
+}
+
 #[test]
 fn sixel_is_ignored() {
     let mut t = T::new(20, 5);

@@ -279,6 +279,13 @@ impl Command {
                 None => env.remove(k),
             };
         }
+        // `KEY=value` cannot carry a key that is empty, holds `=` (the child
+        // would see another key and value) or NUL: such variables are left
+        // out rather than failing the spawn or passing something else on.
+        env.retain(|k, _| {
+            let k = k.as_bytes();
+            !k.is_empty() && !k.contains(&b'=') && !k.contains(&0)
+        });
         env
     }
 }
@@ -710,5 +717,18 @@ mod tests {
         assert!(env.iter().any(|e| e.starts_with("LANG=")
             || e.starts_with("LC_CTYPE=")
             || e.starts_with("LC_ALL=")));
+    }
+
+    #[test]
+    fn malformed_environment_keys_are_left_out() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env("PATH=/tmp/x:", "/evil")
+            .env("", "empty")
+            .env("NUL\0KEY", "v")
+            .env("NYX_OK", "a=b");
+        let p = cmd.prepare().expect("bad keys do not fail the spawn");
+        let env: Vec<String> = p.env.iter().map(|e| e.to_string_lossy().into_owned()).collect();
+        assert!(env.contains(&"NYX_OK=a=b".to_string()));
+        assert!(!env.iter().any(|e| e.starts_with("PATH=/tmp/x") || e.starts_with('=') || e.contains("NUL")), "{env:?}");
     }
 }
