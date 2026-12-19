@@ -28,6 +28,8 @@ pub struct StatusInfo {
     /// Glass fill (0.0..=1.0) and blur radius, shown only shortly after
     /// they changed.
     pub glass: Option<(f32, f32)>,
+    /// Cmd+Q was pressed while shells are open: ask for it once more.
+    pub quit: bool,
     pub frame_ms: f32,
 }
 
@@ -145,6 +147,7 @@ const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
 const MIN_SEGMENT: f32 = 72.0;
+const QUIT_HINT: &str = "Press ⌘Q again to quit all windows";
 /// Padding inside a status chip, and the step from one chip's text to the
 /// next: twice the padding plus the gap between chips.
 const CHIP_PAD: f32 = 9.0;
@@ -556,6 +559,9 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
     let info = st.status;
 
     let mut right = Vec::new();
+    if info.quit {
+        right.push((QUIT_HINT.to_string(), AMBER));
+    }
     if let Some((fill, blur)) = info.glass {
         right.push((format!("fill {:.0}%", fill * 100.0), STATUS));
         right.push((format!("blur {blur:.0}px"), STATUS));
@@ -1169,6 +1175,7 @@ mod tests {
             lines: 24,
             pane_count: 3,
             glass: Some((0.5, f32::NAN)),
+            quit: true,
             frame_ms: f32::NAN,
         };
         let g = GlassView { fill: 0.1, blur: f32::NAN };
@@ -1255,6 +1262,7 @@ mod tests {
             lines: 40,
             pane_count: 2,
             glass: Some((0.8, 24.0)),
+            quit: false,
             frame_ms: 1.25,
         };
         for w in [3000.0, 1600.0, 900.0, 400.0, 120.0] {

@@ -27,6 +27,7 @@ pub enum Action {
     },
     ToggleGlass,
     TogglePalette,
+    Quit,
 }
 
 pub struct Command {
@@ -237,6 +238,7 @@ pub fn shortcut(key: &str, shift: bool) -> Option<Action> {
         ("t", _) => Action::NewTab,
         ("n", _) => Action::NewWindow,
         ("w", _) => Action::ClosePane,
+        ("q", _) => Action::Quit,
         ("d", false) => Action::SplitRight,
         ("d", true) => Action::SplitDown,
         ("c", _) => Action::Copy,

@@ -282,6 +282,7 @@ struct StatusKey {
     lines: usize,
     pane_count: usize,
     glass: Option<(f32, f32)>,
+    quit: bool,
     frame_ms: f32,
 }
 
@@ -391,6 +392,8 @@ struct App {
     git: mpsc::Sender<GitRequest>,
     /// Glass values show in the status bar for a moment after a change.
     glass_flash: status::Flash,
+    /// Cmd+Q asked to quit while shells are open; a second one confirms.
+    quit_flash: status::Flash,
     /// Startup work begun before the event loop.
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
@@ -1089,6 +1092,7 @@ impl App {
                     .glass_flash
                     .visible(Instant::now())
                     .then_some((self.glass.fill, self.glass.blur)),
+                quit: self.quit_flash.visible(Instant::now()),
                 frame_ms: win.frame_shown,
             },
             // Without dimming every pane is drawn like the focused one.
@@ -1143,6 +1147,7 @@ impl App {
             lines: s.lines,
             pane_count: s.pane_count,
             glass: s.glass,
+            quit: s.quit,
             frame_ms: s.frame_ms,
         };
         let panes: Vec<ui::PaneChrome> = key
@@ -1485,6 +1490,20 @@ impl App {
             Action::ClosePane => {
                 if let Some(id) = self.focused_pane(wid) {
                     self.close_pane(event_loop, id);
+                }
+            }
+            Action::Quit => {
+                // Quitting ends every shell in every window. With more than
+                // one pane open, or a job running, ask for the key twice.
+                let now = Instant::now();
+                let busy = self.panes.len() > 1 || self.panes.values().any(|p| p.git.process.is_some());
+                if busy && !self.quit_flash.visible(now) {
+                    self.quit_flash.show(now);
+                    for win in self.windows.values() {
+                        win.window.request_redraw();
+                    }
+                } else {
+                    event_loop.exit();
                 }
             }
             Action::NextTab => self.select_tab(wid, (active + 1) % count.max(1)),
@@ -2252,6 +2271,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.gpu = Some(gpu);
             self.early = None;
             startup::mark("gpu ready");
+            unbind_menu_quit();
         }
         if self.windows.is_empty() {
             let restored = self
@@ -2304,6 +2324,15 @@ impl ApplicationHandler<UserEvent> for App {
             None => {}
         }
         match self.glass_flash.poll(now) {
+            status::FlashPoll::Expired => {
+                for win in self.windows.values() {
+                    win.window.request_redraw();
+                }
+            }
+            status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
+            status::FlashPoll::Idle => {}
+        }
+        match self.quit_flash.poll(now) {
             status::FlashPoll::Expired => {
                 for win in self.windows.values() {
                     win.window.request_redraw();
@@ -2436,6 +2465,51 @@ fn set_icon(win: &mut Win, icon: CursorIcon) {
     }
 }
 
+/// Takes Cmd+Q away from the application menu's Quit item, so the key comes
+/// to Nyx, which asks once more before ending open shells. Quit stays in
+/// the menu.
+fn unbind_menu_quit() {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Sel};
+    use objc2::{class, msg_send, msg_send_id, sel};
+
+    // SAFETY: called on the main thread once the application has its menu;
+    // these are plain NSMenu / NSMenuItem messages.
+    unsafe {
+        let app: Option<Retained<AnyObject>> = msg_send_id![class!(NSApplication), sharedApplication];
+        let menu: Option<Retained<AnyObject>> = match &app {
+            Some(app) => msg_send_id![app, mainMenu],
+            None => None,
+        };
+        let Some(menu) = menu else {
+            return;
+        };
+        let empty: Retained<AnyObject> = msg_send_id![class!(NSString), string];
+        let count: isize = msg_send![&menu, numberOfItems];
+        for i in 0..count {
+            let item: Option<Retained<AnyObject>> = msg_send_id![&menu, itemAtIndex: i];
+            let sub: Option<Retained<AnyObject>> = match &item {
+                Some(item) => msg_send_id![item, submenu],
+                None => None,
+            };
+            let Some(sub) = sub else {
+                continue;
+            };
+            let items: isize = msg_send![&sub, numberOfItems];
+            for j in 0..items {
+                let entry: Option<Retained<AnyObject>> = msg_send_id![&sub, itemAtIndex: j];
+                let Some(entry) = entry else {
+                    continue;
+                };
+                let action: Option<Sel> = msg_send![&entry, action];
+                if action == Some(sel!(terminate:)) {
+                    let _: () = msg_send![&entry, setKeyEquivalent: &*empty];
+                }
+            }
+        }
+    }
+}
+
 /// Background blur radius of the window, in points. winit only offers on/off
 /// (a fixed radius of 80), so this makes the same private call with our radius.
 fn set_blur_radius(window: &Window, radius: f32) {
@@ -2530,6 +2604,7 @@ fn main() {
         saved_glass: config.glass,
         font_size: config.font_size,
         glass_flash: status::Flash::default(),
+        quit_flash: status::Flash::default(),
         config,
         gpu: None,
         windows: HashMap::new(),
