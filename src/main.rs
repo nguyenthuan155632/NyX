@@ -94,6 +94,44 @@ struct Pane {
     commands: status::Commands,
     /// Status segments set by programs in this pane.
     segments: status::Segments,
+    /// When the program started.
+    started: Instant,
+    /// The program could not start, or ended right after starting: the pane
+    /// stays to show why, and any key closes it.
+    ended: bool,
+}
+
+/// A program that ends sooner than this after starting keeps its pane open,
+/// so that a broken `shell` setting shows its error instead of the window
+/// (and, with one window, the app) vanishing.
+const EARLY_EXIT: Duration = Duration::from_secs(1);
+
+/// What a pane whose program ended early shows.
+fn exit_notice(status: Option<std::process::ExitStatus>) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match status {
+        Some(s) if s.code().is_some() => format!("[process exited: code {}]", s.code().unwrap_or(0)),
+        Some(s) if s.signal().is_some() => format!("[process exited: signal {}]", s.signal().unwrap_or(0)),
+        _ => "[process exited]".into(),
+    }
+}
+
+/// Shows `text` at the end of the pane, marks it ended and hides the
+/// cursor; any key closes it from then on.
+fn end_pane(pane: &mut Pane, text: &str) {
+    pane.ended = true;
+    let text = format!("\r\n\x1b[0;1m{text}\x1b[0m\r\n[press any key to close this pane]\x1b[?25l");
+    pane.term.lock().term.advance(text.replace('\n', "\r\n").replace("\r\r", "\r").as_bytes());
+}
+
+/// The problems in the config file, as shown in the first pane.
+fn config_notice(warnings: &[String]) -> String {
+    let mut text = String::from("\x1b[33mnyx: some settings in ~/.config/nyx/config.toml were skipped:\r\n");
+    for warning in warnings {
+        text.push_str(&format!("  - {warning}\r\n"));
+    }
+    text.push_str("\x1b[0m\r\n");
+    text
 }
 
 impl Pane {
@@ -668,8 +706,26 @@ impl App {
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
         let command = startup::command(&self.config, cwd);
-        let pty = Pty::spawn(&command, window_size(grid, metrics), nyx_pty::Options::default())?;
-        let pane = self.start_pane(window, id, grid, rect, pty)?;
+        let size = window_size(grid, metrics);
+        let mut pane = match Pty::spawn(&command, size, nyx_pty::Options::default()) {
+            Ok(pty) => self.start_pane(window, id, grid, rect, pty)?,
+            Err(err) => {
+                // Keep a pane to say so, held open by a program that waits.
+                eprintln!("nyx: cannot start shell: {err}");
+                let mut hold = nyx_pty::Command::new("/bin/sleep");
+                hold.arg("2147483647");
+                let pty = Pty::spawn(&hold, size, nyx_pty::Options::default()).map_err(|_| err.to_string())?;
+                let mut pane = self.start_pane(window, id, grid, rect, pty)?;
+                let hint = if self.config.shell.is_some() {
+                    "\nCheck `shell` in ~/.config/nyx/config.toml."
+                } else {
+                    ""
+                };
+                end_pane(&mut pane, &format!("nyx: cannot start the shell: {err}{hint}"));
+                pane
+            }
+        };
+        pane.started = Instant::now();
         pane.term
             .lock()
             .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
@@ -703,6 +759,11 @@ impl App {
             wake,
             pty.writer(),
         );
+        let mut term = term;
+        if id == startup::FIRST_PANE && !self.config.warnings.is_empty() {
+            // Before the shell's first output, which waits until attached.
+            term.term.advance(config_notice(&self.config.warnings).as_bytes());
+        }
         let term = Arc::new(TermLock::new(term));
         let proxy = self.proxy.clone();
         pty.attach(term.clone(), move |event| {
@@ -729,6 +790,8 @@ impl App {
             git_pending: false,
             commands: status::Commands::default(),
             segments: status::Segments::default(),
+            started: Instant::now(),
+            ended: false,
         })
     }
 
@@ -1402,7 +1465,20 @@ impl App {
     fn pty_event(&mut self, event_loop: &ActiveEventLoop, id: u64, event: nyx_pty::Event) {
         match event {
             // Sent after the last of the child's output was parsed.
-            nyx_pty::Event::Exit(_) => self.close_pane(event_loop, id),
+            nyx_pty::Event::Exit(status) => {
+                let pane = match self.panes.get_mut(&id) {
+                    Some(pane) => Some(pane),
+                    None => self.prespawned.as_mut().filter(|p| p.id == id),
+                };
+                match pane {
+                    Some(pane) if !pane.ended && pane.started.elapsed() < EARLY_EXIT => {
+                        end_pane(pane, &exit_notice(status));
+                        let wid = pane.window;
+                        self.redraw(wid);
+                    }
+                    _ => self.close_pane(event_loop, id),
+                }
+            }
             nyx_pty::Event::Wakeup => self.pane_output(id),
         }
     }
@@ -1670,6 +1746,19 @@ impl App {
     }
 
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        // A pane whose program ended early closes on any key but Cmd
+        // shortcuts and modifiers alone.
+        if event.state == ElementState::Pressed
+            && !self.windows.get(&wid).is_some_and(|w| w.mods.super_key())
+            && !matches!(
+                event.logical_key,
+                Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
+            )
+            && let Some(id) = self.focused(wid).filter(|p| p.ended).map(|p| p.id)
+        {
+            self.close_pane(event_loop, id);
+            return;
+        }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -2765,6 +2854,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_exit_and_config_notices() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(exit_notice(Some(std::process::ExitStatus::from_raw(127 << 8))), "[process exited: code 127]");
+        assert_eq!(exit_notice(Some(std::process::ExitStatus::from_raw(9))), "[process exited: signal 9]");
+        assert_eq!(exit_notice(None), "[process exited]");
+        let text = config_notice(&["unknown setting `x`; skipped".into()]);
+        assert!(text.contains("config.toml were skipped:\r\n  - unknown setting `x`; skipped\r\n"), "{text:?}");
+    }
 
     /// What a Cmd+click at viewport cell (col, row) would open: the same
     /// steps as `pane_button`, from the grid point to the command line.
