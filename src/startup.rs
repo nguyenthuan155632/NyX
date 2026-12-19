@@ -128,6 +128,12 @@ impl Early {
 /// new set of text attributes (any new color counts) by reading every face
 /// whose weight differs, and an unmapped face is opened from disk each time,
 /// which costs tens of milliseconds per new color.
+/// Al Bayan's private-use face maps U+E000.. to Arabic fragments: font
+/// fallback must never draw Powerline or Nerd Font icons with it.
+fn usable(face: &FaceInfo) -> bool {
+    !face.post_script_name.starts_with(".AlBayanPUA")
+}
+
 pub fn load_fonts() -> FontSystem {
     let files = font_files();
     let threads = thread::available_parallelism()
@@ -148,7 +154,7 @@ pub fn load_fonts() -> FontSystem {
     let mut seen = HashSet::new();
     for (path, faces) in parsed.into_iter().flatten() {
         if seen.insert(path) {
-            for face in faces {
+            for face in faces.into_iter().filter(usable) {
                 db.push_face_info(face);
             }
         }
@@ -599,7 +605,8 @@ mod tests {
                 f.weight,
             )
         };
-        // Less the faces without scalable metrics, which are left out.
+        // Less the faces without scalable metrics, and the unusable ones,
+        // which are left out.
         let scalable = |f: &&FaceInfo| match &f.source {
             Source::File(p) | Source::SharedFile(p, _) => {
                 std::fs::read(p).is_ok_and(|d| has_scalable_metrics(&d, f.index))
@@ -607,7 +614,7 @@ mod tests {
             Source::Binary(_) => true,
         };
         let a: Vec<_> = ours.db().faces().map(key).collect();
-        let b: Vec<_> = theirs.db().faces().filter(scalable).map(key).collect();
+        let b: Vec<_> = theirs.db().faces().filter(scalable).filter(|f| usable(f)).map(key).collect();
         assert_eq!(a.len(), b.len());
         assert!(a == b, "face order differs");
         assert_eq!(ours.locale(), theirs.locale());

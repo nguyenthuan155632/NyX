@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use glyphon::cosmic_text::{FeatureTag, FontFeatures};
@@ -96,10 +96,54 @@ fn triangle(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
     return -sqrt(d.x) * sign(d.y);
 }
 
-// Kind 0: rounded box; 2-5: triangle pointing right, left, up, down.
+// Distance to the segment a, b.
+fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// Approximate signed distance to the ellipse centred at 0 with radii r.
+fn ellipse(p: vec2<f32>, r: vec2<f32>) -> f32 {
+    let k0 = length(p / r);
+    let k1 = length(p / (r * r));
+    if k1 < 1e-6 {
+        return -min(r.x, r.y);
+    }
+    return k0 * (k0 - 1.0) / k1;
+}
+
+// Powerline separators pointing right, filling the box (half size h);
+// t is the stroke width of the thin ones. 6: chevron, 8: half disc, 10: arc.
+fn powerline(p: vec2<f32>, h: vec2<f32>, t: f32, k: i32) -> f32 {
+    var d: f32;
+    if k == 6 {
+        let tip = vec2<f32>(h.x - 0.5 * t, 0.0);
+        d = min(segment(p, vec2<f32>(-h.x, -h.y), tip), segment(p, tip, vec2<f32>(-h.x, h.y))) - 0.5 * t;
+    } else {
+        // Centred on the flat side, as wide and as tall as the cell.
+        let c = p - vec2<f32>(-h.x, 0.0);
+        let r = vec2<f32>(2.0 * h.x, h.y);
+        if k == 8 {
+            d = ellipse(c, r);
+        } else {
+            d = abs(ellipse(c, r - 0.5 * t)) - 0.5 * t;
+        }
+    }
+    // Nothing outside the cell.
+    return max(d, rounded_box(p, h, 0.0));
+}
+
+// Kind 0: rounded box; 2-5: triangle pointing right, left, up, down;
+// 6-11: powerline separators (see powerline), odd kinds mirrored to point left.
 fn shape_distance(i: Out) -> f32 {
     let h = i.half;
     let k = i32(round(i.kind));
+    if k >= 6 {
+        let left = (k & 1) == 1;
+        let p = select(i.p, vec2<f32>(-i.p.x, i.p.y), left);
+        return powerline(p, h, i.shape.x, k & ~1);
+    }
     if k == 2 {
         return triangle(i.p, vec2<f32>(-h.x, -h.y), vec2<f32>(h.x, 0.0), vec2<f32>(-h.x, h.y));
     } else if k == 3 {
@@ -817,6 +861,7 @@ fn covers(fs: &mut FontSystem, family: Family, weight: Weight, c: char) -> bool 
 
 /// Appends `text` as spans whose fonts draw emoji in colour and emoji-capable
 /// symbols (✳, ❤, ☀ …) as monochrome text, as their default presentation asks.
+/// Private-use icons the main font lacks come from an installed Nerd Font.
 fn presentation_spans<'a>(
     fs: &mut FontSystem,
     text: &'a str,
@@ -824,7 +869,15 @@ fn presentation_spans<'a>(
     out: &mut Vec<(&'a str, Attrs<'a>)>,
 ) {
     emoji::runs(text, |range, kind| match kind {
-        Presentation::Default => out.push((&text[range], attrs.clone())),
+        Presentation::Default if !text[range.clone()].chars().any(private_use) => {
+            out.push((&text[range], attrs.clone()))
+        }
+        Presentation::Default => split_fonts(fs, text, range, attrs, out, |fs, c| {
+            if !private_use(c) || covers(fs, attrs.family, attrs.weight, c) {
+                return None;
+            }
+            nerd_family(fs).filter(|f| covers(fs, Family::Name(f), Weight::NORMAL, c))
+        }),
         Presentation::Emoji => {
             let emoji = attrs
                 .clone()
@@ -833,31 +886,73 @@ fn presentation_spans<'a>(
                 .style(Style::Normal);
             out.push((&text[range], emoji));
         }
-        Presentation::Text => {
-            // Per character: the main font if it has the glyph, else the
-            // first symbol font that does. Variation selectors follow along.
-            let mut start = range.start;
-            let mut current: Option<Option<&'static str>> = None;
-            for (i, c) in text[range.clone()].char_indices() {
-                let i = range.start + i;
-                let pick = if c == '\u{FE0E}' || c == '\u{FE0F}' {
-                    current.flatten()
-                } else if covers(fs, attrs.family, attrs.weight, c) {
-                    None
-                } else {
-                    SYMBOL_FAMILIES
-                        .into_iter()
-                        .find(|f| covers(fs, Family::Name(f), Weight::NORMAL, c))
-                };
-                if current.is_some_and(|cur| cur != pick) {
-                    out.push((&text[start..i], symbol_attrs(attrs, current.flatten())));
-                    start = i;
-                }
-                current = Some(pick);
+        // The main font if it has the glyph, else the first symbol font
+        // that does.
+        Presentation::Text => split_fonts(fs, text, range, attrs, out, |fs, c| {
+            if covers(fs, attrs.family, attrs.weight, c) {
+                return None;
             }
-            out.push((&text[start..range.end], symbol_attrs(attrs, current.flatten())));
-        }
+            SYMBOL_FAMILIES
+                .into_iter()
+                .find(|f| covers(fs, Family::Name(f), Weight::NORMAL, c))
+        }),
     });
+}
+
+/// Appends `text[range]` as spans in the family `pick` chooses per character
+/// (`None`: the one in `attrs`). Variation selectors follow along.
+fn split_fonts<'a>(
+    fs: &mut FontSystem,
+    text: &'a str,
+    range: Range<usize>,
+    attrs: &Attrs<'a>,
+    out: &mut Vec<(&'a str, Attrs<'a>)>,
+    mut pick: impl FnMut(&mut FontSystem, char) -> Option<&'static str>,
+) {
+    let mut start = range.start;
+    let mut current: Option<Option<&'static str>> = None;
+    for (i, c) in text[range.clone()].char_indices() {
+        let i = range.start + i;
+        let family = if c == '\u{FE0E}' || c == '\u{FE0F}' {
+            current.flatten()
+        } else {
+            pick(fs, c)
+        };
+        if current.is_some_and(|cur| cur != family) {
+            out.push((&text[start..i], symbol_attrs(attrs, current.flatten())));
+            start = i;
+        }
+        current = Some(family);
+    }
+    out.push((&text[start..range.end], symbol_attrs(attrs, current.flatten())));
+}
+
+/// Private-use code points, where Powerline and Nerd Font icons live.
+fn private_use(c: char) -> bool {
+    matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+}
+
+/// An installed Nerd Font family, for icons the main font lacks: the
+/// symbols-only font if there is one, else a monospaced build, else any.
+fn nerd_family(fs: &FontSystem) -> Option<&'static str> {
+    static FAMILY: OnceLock<Option<String>> = OnceLock::new();
+    FAMILY
+        .get_or_init(|| {
+            let rank = |name: &str| match name {
+                "Symbols Nerd Font Mono" => Some(0),
+                "Symbols Nerd Font" => Some(1),
+                n if n.ends_with("Nerd Font Mono") => Some(2),
+                n if n.contains("Nerd Font") => Some(3),
+                _ => None,
+            };
+            fs.db()
+                .faces()
+                .flat_map(|face| face.families.iter())
+                .filter_map(|(name, _)| Some((rank(name)?, name)))
+                .min()
+                .map(|(_, name)| name.clone())
+        })
+        .as_deref()
 }
 
 fn symbol_attrs<'a>(attrs: &Attrs<'a>, family: Option<&'static str>) -> Attrs<'a> {
@@ -1937,6 +2032,10 @@ fn push_rect(out: &mut Vec<u8>, r: &TermRect, (ox, oy): (f32, f32), clip: [f32; 
         Shape::Rect => (0.0, 0.0),
         Shape::Circle => ((x1 - x0).max(y1 - y0), 0.0),
         Shape::Triangle(dir) => (0.0, 2.0 + dir as u8 as f32),
+        // The stroke width goes where the radius would.
+        Shape::Chevron(dir, t) => (t as f32, 6.0 + dir as u8 as f32),
+        Shape::HalfDisc(dir) => (0.0, 8.0 + dir as u8 as f32),
+        Shape::Arc(dir, t) => (t as f32, 10.0 + dir as u8 as f32),
     };
     put(out, &[x0, y0, x1 - x0, y1 - y0, c[0], c[1], c[2], 1.0]);
     put(out, &[0.0, 0.0, 0.0, 0.0, radius, 0.0, kind, 0.0]);
@@ -2015,6 +2114,12 @@ enum Shape {
     Rect,
     Circle,
     Triangle(Dir),
+    /// Powerline separators pointing right or left: an open chevron
+    /// (stroke width in pixels), a half disc whose flat side is the cell
+    /// edge, and the outline of that half disc.
+    Chevron(Dir, u8),
+    HalfDisc(Dir),
+    Arc(Dir, u8),
 }
 
 /// Direction a triangle points to; the order matches the quad shader's kinds.
@@ -2386,11 +2491,24 @@ fn arms(c: char) -> Option<[u8; 4]> {
     (a != [0; 4]).then_some(a)
 }
 
-/// Draws box-drawing and block characters as rectangles. Returns false for other chars.
+/// Draws box-drawing and block characters as rectangles, and the Powerline
+/// separators U+E0B0..=U+E0B7 as shapes filling the cell (fonts without
+/// them would otherwise fall back to unrelated private-use glyphs). Returns
+/// false for other chars.
 fn box_rects(rects: &mut Rects, c: char, x: f32, y: f32, m: CellMetrics, color: Rgb) -> bool {
     let (w, h) = (m.cell_w, m.cell_h);
     let (hw, hh) = ((w / 2.0).round(), (h / 2.0).round());
+    let stroke = line_px(m) as u8;
+    let mut cell = |shape| rects.push_shape(x, y, x + w, y + h, color, shape);
     match c {
+        '\u{E0B0}' => cell(Shape::Triangle(Dir::Right)),
+        '\u{E0B1}' => cell(Shape::Chevron(Dir::Right, stroke)),
+        '\u{E0B2}' => cell(Shape::Triangle(Dir::Left)),
+        '\u{E0B3}' => cell(Shape::Chevron(Dir::Left, stroke)),
+        '\u{E0B4}' => cell(Shape::HalfDisc(Dir::Right)),
+        '\u{E0B5}' => cell(Shape::Arc(Dir::Right, stroke)),
+        '\u{E0B6}' => cell(Shape::HalfDisc(Dir::Left)),
+        '\u{E0B7}' => cell(Shape::Arc(Dir::Left, stroke)),
         '\u{2580}' => rects.push(x, y, x + w, y + hh, color),
         '\u{2584}' => rects.push(x, y + hh, x + w, y + h, color),
         '\u{2588}' => rects.push(x, y, x + w, y + h, color),
@@ -2556,6 +2674,75 @@ mod tests {
 
     fn reddish(p: [u8; 4]) -> bool {
         p[0] > 96 && p[1] < 48 && p[2] < 48
+    }
+
+    /// Powerline separators drawn as shapes fill their cell exactly, at
+    /// any cell size, and stay inside it.
+    #[test]
+    fn powerline_separators_fill_their_cells() {
+        let mut gpu = headless_gpu();
+        let mut theme = crate::config::Colors::default().theme();
+        theme.bg = [0, 0, 0];
+        let seps: Vec<char> = ('\u{E0B0}'..='\u{E0B7}').collect();
+        // Separators on odd columns, in pure green: coverage is the green channel.
+        let text: String = seps.iter().map(|c| format!(" {c}")).collect();
+        let text = format!("\x1b[?25l\x1b[38;2;0;255;0m{text}");
+        for (pt, scale) in [(11.0, 1.0), (13.0, 2.0), (20.0, 2.0)] {
+            let m = CellMetrics::new(&mut gpu, "Menlo", pt, scale);
+            let (_pty, term) = pane_term(20, 1, &theme, &text);
+            let (w, h) = ((m.cell_w * 20.0) as u32, m.cell_h.ceil() as u32);
+            let mut surface = Surface::offscreen(&gpu, w, h);
+            let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+            let px = surface.pixels(&mut gpu, &scene(&theme, m, &term, rect, ""));
+            let (cw, ch) = (m.cell_w as u32, m.cell_h.round() as u32);
+            let cov = |x: u32, y: u32| px.at(x, y)[1] as f32 / 255.0;
+            for (i, &c) in seps.iter().enumerate() {
+                let x0 = (2 * i as u32 + 1) * cw;
+                let what = format!("U+{:X} at {pt}pt x{scale} ({cw}x{ch} cell)", c as u32);
+                // Mirror the left-pointing ones.
+                let left = (c as u32) & 2 != 0;
+                let at = |x: u32, y: u32| cov(if left { x0 + cw - 1 - x } else { x0 + x }, y);
+                let area: f32 = (0..ch).flat_map(|y| (0..cw).map(move |x| (x, y))).map(|(x, y)| at(x, y)).sum::<f32>()
+                    / (cw * ch) as f32;
+                let mid = ch / 2;
+                // Nothing spills into the blank cells either side.
+                let spill = (0..ch).map(|y| cov(x0 - 1, y).max(cov(x0 + cw, y))).fold(0.0, f32::max);
+                assert!(spill < 0.05, "{what}: spills {spill}");
+                // The empty corners at the pointed side.
+                assert!(at(cw - 1, 0) < 0.1 && at(cw - 1, ch - 1) < 0.1, "{what}: corner filled");
+                match c as u32 & !2 {
+                    // Solid triangle: the flat side runs the cell's full
+                    // height and the tip reaches the far edge.
+                    0xE0B0 => {
+                        // (The slanted edges start at its corners.)
+                        assert!((1..ch - 1).all(|y| at(0, y) > 0.9), "{what}: flat side not full height");
+                        assert!(at(0, 0) > 0.4 && at(0, ch - 1) > 0.4, "{what}: corners");
+                        assert!(at(cw - 1, mid) > 0.4, "{what}: tip short of the edge");
+                        assert!((area - 0.5).abs() < 0.06, "{what}: area {area}");
+                    }
+                    // Chevron: a stroke from the corners to the tip, open inside.
+                    0xE0B1 => {
+                        assert!(at(0, 0) > 0.4 && at(0, ch - 1) > 0.4, "{what}: ends");
+                        assert!(at(cw - 1, mid) > 0.4, "{what}: tip");
+                        assert!(at(0, mid) < 0.1, "{what}: filled");
+                        assert!(area > 0.04 && area < 0.35, "{what}: area {area}");
+                    }
+                    // Half disc: full height on the flat side, reaching the far edge.
+                    0xE0B4 => {
+                        assert!(at(0, 1) > 0.5 && at(0, ch - 2) > 0.5, "{what}: flat side");
+                        assert!(at(cw - 1, mid) > 0.4, "{what}: short of the edge");
+                        let disc = std::f32::consts::FRAC_PI_4;
+                        assert!((area - disc).abs() < 0.08, "{what}: area {area}");
+                    }
+                    // Arc: the outline of that half disc.
+                    _ => {
+                        assert!(at(cw - 1, mid) > 0.4, "{what}: short of the edge");
+                        assert!(at(0, mid) < 0.1 && at(cw / 2, mid) < 0.1, "{what}: filled");
+                        assert!(area > 0.04 && area < 0.35, "{what}: area {area}");
+                    }
+                }
+            }
+        }
     }
 
     /// The pane's own text right of the cursor stays under the IME
@@ -2887,6 +3074,55 @@ mod tests {
             assert_eq!(cell, Some((2.0 * m.cell_w, 0.0)), "{shape:?}: cursor cell, where the preedit sits");
             assert!(!cursor.0.is_empty(), "{shape:?}: no cursor drawn");
             assert!(cursor.0.iter().all(|r| r.x0 >= 2.0 * m.cell_w), "{shape:?}");
+        }
+    }
+
+    /// With the default font (Menlo), powerline separators in a prompt are
+    /// drawn as shapes filling the cell, not as glyphs from whatever
+    /// private-use font fallback finds.
+    #[test]
+    fn powerline_separators_with_the_default_font() {
+        let mut fs = crate::startup::load_fonts();
+        let fam = resolve_family(&fs, "Menlo");
+        let cell_h = natural_height(&mut fs, fam.as_deref(), 26.0);
+        let (advance, _) = shape_probe(&mut fs, fam.as_deref(), 26.0, cell_h);
+        let m = CellMetrics { font_px: 26.0, cell_w: advance.round(), cell_h };
+        let mut term = Terminal::new(20, 2, nyx_vt::Config::default());
+        term.advance("\x1b[44m ~ \x1b[34;49m\u{E0B0}\x1b[0m \u{E0B1}\u{E0B2}\u{E0B3}\u{E0B4}\u{E0B5}\u{E0B6}\u{E0B7}".as_bytes());
+        let theme = crate::config::Colors::default().theme();
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        let cur = CursorDraw { at: None, shape: CursorShape::Hidden, color: theme.cursor };
+        let mut row = RowSnap::default();
+        let mut rects = Rects(Vec::new());
+        row.copy(&term, 0, &theme, key, &cur, &mut rects, &mut None);
+        assert!(!row.text.chars().any(private_use), "{:?}", row.text);
+        let shapes: Vec<_> = row.rects.iter().filter(|r| r.shape != Shape::Rect).collect();
+        assert_eq!(shapes.len(), 8);
+        for (r, col) in shapes.iter().zip([3, 5, 6, 7, 8, 9, 10, 11]) {
+            let x = col as f32 * m.cell_w;
+            assert_eq!((r.x0, r.y0, r.x1, r.y1), (x, 0.0, x + m.cell_w, m.cell_h.round()));
+        }
+    }
+
+    /// Other Powerline and Nerd Font icons the main font lacks come from an
+    /// installed Nerd Font, never from Al Bayan's private-use face.
+    #[test]
+    fn nerd_font_icons_never_use_al_bayan() {
+        let mut fs = crate::startup::load_fonts();
+        let nerd = nerd_family(&fs).map(str::to_owned);
+        // Branch, lock, folder, terminal, a Material Design icon.
+        for text in ["\u{E0A0}", "\u{E0A2}", "\u{F07B}", "\u{F120}", "\u{F0A0B}"] {
+            for (_, face) in faces(&mut fs, text, Font::Mono) {
+                assert!(!face.starts_with(".AlBayan"), "{text:?} drawn from {face}");
+                if let Some(nerd) = &nerd {
+                    let family = fs
+                        .db()
+                        .faces()
+                        .find(|f| f.post_script_name == face)
+                        .map(|f| f.families.iter().any(|(n, _)| n == nerd));
+                    assert_eq!(family, Some(true), "{text:?} drawn from {face}, not {nerd}");
+                }
+            }
         }
     }
 }
