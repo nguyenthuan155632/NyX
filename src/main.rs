@@ -441,6 +441,8 @@ struct App {
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
     prespawned: Option<Pane>,
+    /// The directory `prespawned` was started in (`None`: the default one).
+    prespawned_cwd: Option<PathBuf>,
     /// Saved session to reopen when the app starts.
     restore: Option<Session>,
     /// When the session is due to be saved, after a change.
@@ -630,7 +632,11 @@ impl App {
             return Ok(());
         };
         let rect = win.content().inset(self.config.padding * win.scale());
-        let pane = match self.prespawned.take() {
+        // The early shell only fits a tab for the directory it started in
+        // (a `nyx DIR` that arrived during startup wants another one).
+        let early = self.prespawned.take();
+        let early = early.filter(|_| self.prespawned_cwd == cwd);
+        let pane = match early {
             Some(mut pane) => {
                 pane.window = wid;
                 pane.rect = rect;
@@ -2797,7 +2803,7 @@ fn main() {
         Some(session) => session.first_cwd(),
         None => first_open.as_ref().and_then(|o| o.dir.clone()),
     };
-    let mut early = startup::Early::start(&config, first_cwd);
+    let mut early = startup::Early::start(&config, first_cwd.clone());
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -2839,6 +2845,7 @@ fn main() {
         git,
         early: None,
         prespawned: None,
+        prespawned_cwd: first_cwd,
         restore,
         session_due: None,
         session_text: None,
