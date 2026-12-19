@@ -407,9 +407,6 @@ impl Terminal {
                         .scroll_screen_into_history(blank, compat);
                     let oldest = self.screens[0].grid.oldest_abs();
                     self.screens[0].placements.evict_before(oldest);
-                    if self.screens[0].grid.display_offset() != 0 {
-                        // Keep the view on the same text, as with new output.
-                    }
                 } else {
                     self.screens[1].grid.clear_screen(blank);
                 }
@@ -418,13 +415,16 @@ impl Terminal {
                 self.full_damage = true;
             }
             3 => {
-                let scr = &mut self.screens[self.active & 1];
+                // The alternate screen has no scrollback of its own: ED 3
+                // there clears the main screen's (xterm).
+                let scr = &mut self.screens[0];
                 let had = scr.grid.history() > 0;
                 scr.grid.clear_history();
                 let oldest = scr.grid.oldest_abs();
                 scr.placements.evict_before(oldest);
                 if had {
-                    if let Some(sel) = &self.selection
+                    if self.active & 1 == 0
+                        && let Some(sel) = &self.selection
                         && sel.oldest_line() < oldest
                     {
                         self.selection = None;

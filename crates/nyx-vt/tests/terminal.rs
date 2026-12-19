@@ -2916,6 +2916,42 @@ fn il_and_dl_move_to_left_margin() {
     }
 }
 
+// ED 2 pushes the screen into scrollback; a view scrolled back stays on the
+// same text instead of jumping.
+#[test]
+fn clear_screen_while_scrolled_back_keeps_view() {
+    let mut t = term(10, 3);
+    for i in 0..20 {
+        feed(&mut t, &format!("l{i}\r\n"));
+    }
+    t.scroll_display(Scroll::Delta(5));
+    let view = |t: &Terminal| -> Vec<String> {
+        (0..3)
+            .map(|y| {
+                let s: String = t.viewport_row(y).cells().iter().map(|c| c.ch).collect();
+                s.trim_end().to_string()
+            })
+            .collect()
+    };
+    let before = view(&t);
+    feed(&mut t, "abc\x1b[2J");
+    assert_eq!(view(&t), before);
+}
+
+// The alternate screen has no scrollback; ED 3 there clears the main
+// screen's (xterm).
+#[test]
+fn ed3_in_alternate_screen_clears_main_scrollback() {
+    let mut t = term(10, 3);
+    for i in 0..10 {
+        feed(&mut t, &format!("line{i}\r\n"));
+    }
+    assert!(t.history_len() > 0);
+    feed(&mut t, "\x1b[?1049h\x1b[3J\x1b[?1049l");
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(screen(&t), vec!["line8", "line9", ""]);
+}
+
 // ----- modes ----------------------------------------------------------------
 
 // Mouse tracking is one setting in xterm: resetting any tracking mode turns

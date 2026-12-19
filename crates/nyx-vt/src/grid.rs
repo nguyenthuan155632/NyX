@@ -575,6 +575,10 @@ impl Grid {
         for _ in 0..last {
             self.push_line(blank);
         }
+        if self.display_offset != 0 {
+            // Keep the view on the same text, as with new output.
+            self.display_offset = (self.display_offset + last).min(self.history);
+        }
         self.clear_screen(blank);
     }
 
