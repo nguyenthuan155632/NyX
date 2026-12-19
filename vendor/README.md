@@ -37,3 +37,18 @@ Nyx's tests (`src/input.rs` includes the file).
 Disallowing input (`Window::set_ime_allowed(false)`) also asks the input
 method to discard its composition, so turning input off and on again ends a
 composition for good (Nyx does this when focus leaves a pane).
+
+### The patch: asking before the app terminates
+
+Upstream winit lets `terminate:` (the menu's Quit, the Dock, logout) end the
+app without asking it. Patched, the application delegate implements
+`applicationShouldTerminate:` and calls a handler the app registers with
+`ActiveEventLoopExtMacOS::on_terminate_request`
+(`src/platform_impl/macos/app_state.rs`, `event_loop.rs`,
+`src/platform/macos.rs`). The delegate handles pending user events at once
+and lets the app terminate only if it called `exit()`; with no handler it
+terminates as before. Nyx uses this to show its confirmation when a program
+is still running.
+
+A resize or a scale change that arrives while the app is inside its event
+handler (a modal dialog) is queued instead of calling the handler again.

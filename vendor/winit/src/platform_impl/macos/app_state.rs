@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
-use std::mem;
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
+use std::{fmt, mem};
 use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationTerminateReply, NSRunningApplication,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 
@@ -40,6 +41,8 @@ pub(super) struct AppState {
     start_time: Cell<Option<Instant>>,
     wait_timeout: Cell<Option<Instant>>,
     pending_redraw: RefCell<Vec<WindowId>>,
+    /// Nyx: told when AppKit asks whether the app may terminate.
+    terminate_request: RefCell<Option<TerminateRequest>>,
     // NOTE: This is strongly referenced by our `NSWindowDelegate` and our `NSView` subclass, and
     // as such should be careful to not add fields that, in turn, strongly reference those.
 }
@@ -70,8 +73,23 @@ declare_class!(
         fn app_will_terminate(&self, notification: &NSNotification) {
             self.will_terminate(notification)
         }
+
+        #[method(applicationShouldTerminate:)]
+        fn app_should_terminate(&self, _sender: &NSApplication) -> NSApplicationTerminateReply {
+            self.should_terminate()
+        }
     }
 );
+
+/// Nyx: what the app runs when a quit comes from outside its own keys (the
+/// menu's Quit, the Dock, logout).
+pub(crate) struct TerminateRequest(Rc<dyn Fn()>);
+
+impl fmt::Debug for TerminateRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TerminateRequest")
+    }
+}
 
 impl ApplicationDelegate {
     pub(super) fn new(
@@ -98,6 +116,7 @@ impl ApplicationDelegate {
             start_time: Cell::new(None),
             wait_timeout: Cell::new(None),
             pending_redraw: RefCell::new(vec![]),
+            terminate_request: RefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -169,6 +188,38 @@ impl ApplicationDelegate {
         let app = NSApplication::sharedApplication(mtm);
         notify_windows_of_exit(&app);
         self.internal_exit();
+    }
+
+    /// Nyx: `terminate:` (the menu's Quit, the Dock, logout) asks the app
+    /// first. The request runs synchronously: `handler` queues a user event,
+    /// which is handled here and now, and the app calls `exit()` if it may
+    /// quit. Then AppKit terminates as usual (`applicationWillTerminate:`
+    /// sends `LoopExiting`); otherwise the quit is cancelled.
+    fn should_terminate(&self) -> NSApplicationTerminateReply {
+        let handler = self.ivars().terminate_request.borrow().as_ref().map(|h| h.0.clone());
+        let Some(handler) = handler else {
+            return NSApplicationTerminateReply::NSTerminateNow;
+        };
+        // In use only while the app runs a modal dialog of its own from the
+        // handler, a quit confirmation among them: that one decides.
+        if self.ivars().event_handler.in_use() {
+            return NSApplicationTerminateReply::NSTerminateCancel;
+        }
+        if !self.ivars().event_handler.ready() || !self.is_running() {
+            return NSApplicationTerminateReply::NSTerminateNow;
+        }
+        handler();
+        self.handle_event(Event::UserEvent(HandlePendingUserEvents));
+        if self.exiting() {
+            NSApplicationTerminateReply::NSTerminateNow
+        } else {
+            NSApplicationTerminateReply::NSTerminateCancel
+        }
+    }
+
+    /// Nyx: see `should_terminate`.
+    pub fn set_terminate_request(&self, handler: impl Fn() + 'static) {
+        *self.ivars().terminate_request.borrow_mut() = Some(TerminateRequest(Rc::new(handler)));
     }
 
     pub fn get(mtm: MainThreadMarker) -> Retained<Self> {
@@ -267,6 +318,13 @@ impl ApplicationDelegate {
     }
 
     pub fn handle_window_event(&self, window_id: WindowId, event: WindowEvent) {
+        // Nyx: a resize or a scale change can arrive while the app runs a
+        // modal dialog from its handler (the window moved to another
+        // display); handling it then would panic, so it waits like others.
+        if self.ivars().event_handler.in_use() {
+            self.maybe_queue_window_event(window_id, event);
+            return;
+        }
         self.handle_event(Event::WindowEvent { window_id: RootWindowId(window_id), event });
     }
 

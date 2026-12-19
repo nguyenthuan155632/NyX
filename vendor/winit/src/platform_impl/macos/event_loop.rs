@@ -157,6 +157,11 @@ impl ActiveEventLoop {
         NSApplication::sharedApplication(self.mtm).hideOtherApplications(None)
     }
 
+    /// Nyx: see `ApplicationDelegate::should_terminate`.
+    pub(crate) fn on_terminate_request(&self, handler: impl Fn() + 'static) {
+        self.delegate.set_terminate_request(handler);
+    }
+
     pub(crate) fn set_allows_automatic_window_tabbing(&self, enabled: bool) {
         NSWindow::setAllowsAutomaticWindowTabbing(enabled, self.mtm)
     }
