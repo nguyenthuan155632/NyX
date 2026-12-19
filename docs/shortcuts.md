@@ -1,0 +1,46 @@
+# Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌘K | Command palette |
+| ⌘T / ⌘N | New tab / new window |
+| ⌘W | Close pane, then tab, then window |
+| ⌘D / ⌘⇧D | Split right / split down |
+| ⌘⌥ + arrows | Move focus between panes |
+| ⌘1 – ⌘8, ⌘9 | Go to tab / last tab |
+| ⌘⇧[ / ⌘⇧] | Previous / next tab |
+| ⌘⇧O | Glass controls |
+| ⌘⇧K | Clear scrollback |
+| ⌘C / ⌘V | Copy / paste |
+| ⌘A | Select all: the focused pane's scrollback and screen |
+| ⌘F | Search the focused pane's scrollback |
+| ⌘G / ⌘⇧G | Next match up / down (also ↩ / ⇧↩ in the search field) |
+| ⌘= / ⌘− / ⌘0 | Font size: larger / smaller / reset |
+| ⌘↩ or ⌃⌘F | Full screen |
+| ⌘↑ / ⌘↓ | Previous / next shell prompt (needs OSC 133 marks) |
+| ⌘PageUp / ⌘PageDown / ⌘Home / ⌘End | Scroll a page / to the top / to the bottom |
+| ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | The same |
+| ⇧↩ | A new line without submitting in Claude Code and similar tools (sends LF, like ⌃J); Enter as usual in shells |
+| ⌥← / ⌥→ | Back / forward a word |
+| ⌥⌫ / ⌥⌦ | Delete the word before / after |
+| ⌘← / ⌘→ | Start / end of the line |
+| ⌘⌫ / ⌘⌦ | Delete to the start / end of the line |
+
+The command palette lists every command.
+
+The search field (⌘F) sits at the top right of the pane it searches. It
+matches text ignoring case, across soft-wrapped lines, in the screen and
+the scrollback; every match is highlighted and the current one is brighter.
+↩, ⌘G or ↑ go to the next match up (older output), ⇧↩, ⌘⇧G or ↓ to the
+next one down; the count shows which match is current, counted from the
+newest. ⌥⌫ deletes a word and ⌘⌫ the whole query. Esc closes the field and
+clears the highlights; so does moving the focus to another pane.
+
+⌘↑ and ⌘↓ show the previous or next prompt at the top of the view. They
+use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
+them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
+each prompt.
+
+---
+
+[Back to the README](../README.md)
