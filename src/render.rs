@@ -2114,6 +2114,15 @@ impl RowSnap {
         let row: &Row = term.viewport_row(y);
         let mut rects = Rects(std::mem::take(&mut self.rects));
         let py = y as f32 * m.cell_h;
+        // A cursor on the right half of a wide character (CUB after it, or
+        // CUP to that column) is drawn on the character's first column.
+        let cursor_col = cur.at.filter(|&(cy, _)| cy == y).map(|(_, cx)| {
+            let spacer = row
+                .cells()
+                .get(cx)
+                .is_some_and(|c| c.flags.contains(Flags::WIDE_SPACER));
+            if spacer && cx > 0 { cx - 1 } else { cx }
+        });
 
         for (x, cell) in row.cells().iter().enumerate() {
             let flags = cell.flags;
@@ -2138,7 +2147,7 @@ impl RowSnap {
             if selection.is_some_and(|s| s.contains(Point::new(line, x))) {
                 bg = theme.selection;
             }
-            if cur.at == Some((y, x)) {
+            if cursor_col == Some(x) {
                 *cursor_cell = Some((px, py));
                 match cur.shape {
                     CursorShape::Block => (fg, bg) = (theme.bg, cur.color),
@@ -2613,6 +2622,31 @@ mod tests {
                 assert!(runs[0].line_y.is_finite(), "{fam:?} {text}: line at {}", runs[0].line_y);
                 assert!(runs[0].glyphs.iter().all(|g| g.y.is_finite()), "{fam:?} {text}");
             }
+        }
+    }
+
+    /// A cursor the program put on the right half of a wide character
+    /// (CUB 1 after "中", or CUP to that column) is still drawn, and the
+    /// IME preedit still has a cell to sit on.
+    #[test]
+    fn cursor_on_the_right_half_of_a_wide_char_is_drawn() {
+        let m = CellMetrics { font_px: 28.0, cell_w: 17.0, cell_h: 34.0 };
+        let mut term = Terminal::new(20, 2, nyx_vt::Config::default());
+        term.advance("ab中\x1b[D".as_bytes());
+        let c = term.cursor();
+        assert_eq!((c.line, c.col), (0, 3), "cursor should sit on the spacer column");
+        let theme = crate::config::Colors::default().theme();
+        let key = SnapKey { metrics: m, baseline: 20.0, focused: true, link: None };
+        for shape in [CursorShape::Beam, CursorShape::Underline, CursorShape::HollowBlock] {
+            let cur = CursorDraw { at: Some((0, 3)), shape, color: theme.cursor };
+            let mut row = RowSnap::default();
+            let mut cursor = Rects::default();
+            let mut cell = None;
+            row.copy(&term, 0, &theme, key, &cur, &mut cursor, &mut cell);
+            // On the character's first column.
+            assert_eq!(cell, Some((2.0 * m.cell_w, 0.0)), "{shape:?}: cursor cell, where the preedit sits");
+            assert!(!cursor.0.is_empty(), "{shape:?}: no cursor drawn");
+            assert!(cursor.0.iter().all(|r| r.x0 >= 2.0 * m.cell_w), "{shape:?}");
         }
     }
 }
