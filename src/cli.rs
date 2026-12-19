@@ -1,0 +1,340 @@
+//! The command line: `nyx [DIR]` opens a window in DIR (in the running app
+//! when there is one), `nyx setup` installs the status bar integrations.
+//! Decided at the top of `main`, before any window or GPU work; started with
+//! no arguments from Finder or the Dock, Nyx runs as it always has.
+
+use std::ffi::OsString;
+use std::io::IsTerminal;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::instance::{self, Open, Sent};
+use crate::setup;
+
+/// Internal: run as the app and open this request once the session is
+/// restored. Passed by the CLI when it starts the app.
+pub const LAUNCH: &str = "--launch";
+
+pub const HELP: &str = "\
+Nyx, a GPU terminal for macOS
+
+Usage:
+  nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
+  nyx setup [TARGET...] [OPTIONS]
+  nyx --help | --version
+
+Opening:
+  If Nyx is running, it opens a new window (or with --tab, a tab in its
+  front window) with the shell in DIR, and this command returns at once.
+  Otherwise Nyx starts, restores the last session, and opens DIR on top.
+
+Commands:
+  setup    install the status bar integrations (nyx setup --help)
+
+Options:
+  --window     open a new window (the default)
+  --tab        open a tab in the front window
+  -h, --help   show this help
+  -V, --version  show the version
+";
+
+#[derive(Debug, PartialEq)]
+pub enum Cli {
+    /// Run the app, opening `Option<Open>` once it is up.
+    App(Option<Open>),
+    /// Ask the running app, or a new one, to open a directory.
+    Open { dir: Option<PathBuf>, tab: bool },
+    Setup(setup::Args),
+    Help(&'static str),
+    Version,
+}
+
+/// How the process was started, which decides what no arguments mean.
+#[derive(Clone, Copy, Debug)]
+pub struct Context {
+    /// Standard input is a terminal: run from a shell, not from Finder.
+    pub tty: bool,
+    /// The binary is the one inside Nyx.app.
+    pub bundled: bool,
+}
+
+impl Context {
+    pub fn current() -> Self {
+        Self {
+            tty: std::io::stdin().is_terminal(),
+            bundled: bundle().is_some(),
+        }
+    }
+}
+
+/// Parse the arguments after the program name.
+pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
+    // Older macOS versions pass a process serial number to apps it starts.
+    let args: Vec<&OsString> = args
+        .iter()
+        .filter(|a| !a.to_str().is_some_and(|s| s.starts_with("-psn_")))
+        .collect();
+    let Some(first) = args.first() else {
+        // From a shell, the app binary opens the current directory like
+        // `nyx .`. A binary outside the app (cargo run) runs in the
+        // foreground as before.
+        return Ok(if ctx.tty && ctx.bundled {
+            Cli::Open { dir: None, tab: false }
+        } else {
+            Cli::App(None)
+        });
+    };
+    if first.as_os_str() == "setup" {
+        return setup::parse(&args[1..]).map(Cli::Setup);
+    }
+    let launch = first.as_os_str() == LAUNCH;
+    let mut tab = false;
+    let mut dir: Option<PathBuf> = None;
+    let mut options = true;
+    for arg in &args[usize::from(launch)..] {
+        let text = arg.to_str().unwrap_or("");
+        if options && text.starts_with('-') && text != "-" {
+            match text {
+                "--" => options = false,
+                "--tab" => tab = true,
+                "--window" => tab = false,
+                "-h" | "--help" => return Ok(Cli::Help(HELP)),
+                "-V" | "--version" => return Ok(Cli::Version),
+                _ => return Err(format!("unknown option {text}")),
+            }
+        } else if dir.is_some() {
+            return Err("only one directory can be given".into());
+        } else {
+            dir = Some(PathBuf::from(arg));
+        }
+    }
+    if launch {
+        return Ok(Cli::App(Some(Open { dir, tab })));
+    }
+    Ok(Cli::Open { dir, tab })
+}
+
+/// `dir` (the current directory when `None`) as an absolute path, `.` and
+/// `..` worked out by name, so a directory reached through a symlink keeps
+/// the name the shell shows. An error when it is not a directory.
+pub fn resolve_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf, String> {
+    let given = dir.unwrap_or(Path::new("."));
+    let mut out = PathBuf::new();
+    for part in cwd.join(given).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    match std::fs::metadata(&out) {
+        Ok(meta) if meta.is_dir() => Ok(out),
+        Ok(_) => Err(format!("{}: not a directory", given.display())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("{}: no such directory", given.display()))
+        }
+        Err(err) => Err(format!("{}: {err}", given.display())),
+    }
+}
+
+/// The current directory as the shell names it: `$PWD` when it is the same
+/// directory (it keeps symlinked names), else the real path.
+pub fn current_dir() -> Result<PathBuf, String> {
+    let real = std::env::current_dir().map_err(|e| format!("current directory: {e}"))?;
+    if let Some(pwd) = std::env::var_os("PWD").map(PathBuf::from)
+        && pwd.is_absolute()
+        && same_file(&pwd, &real)
+    {
+        return Ok(pwd);
+    }
+    Ok(real)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// The Nyx.app this binary is in, if it is the app's own binary.
+pub fn bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    bundle_of(&exe)
+}
+
+/// `X.app` for a binary at `X.app/Contents/MacOS/<name>`.
+pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && app.extension()? == "app")
+        .then(|| app.to_path_buf())
+}
+
+/// `nyx [DIR]`: hand the directory to the running app, or start the app
+/// with it. Returns the exit status.
+pub fn open(dir: Option<&Path>, tab: bool) -> i32 {
+    let dir = match current_dir().and_then(|cwd| resolve_dir(dir, &cwd)) {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("nyx: {err}");
+            return 1;
+        }
+    };
+    let request = Open { dir: Some(dir), tab };
+    let Some(state) = instance::state_dir() else {
+        eprintln!("nyx: no application support directory");
+        return 1;
+    };
+    match instance::send(&state, &request) {
+        Ok(Sent::Delivered) => {
+            // Bring the app to the front; it has put the new window on top.
+            if let Some(app) = bundle() {
+                let _ = Command::new("/usr/bin/open").arg("-a").arg(app).status();
+            }
+            0
+        }
+        Ok(Sent::NotRunning) => match launch(&request) {
+            Ok(()) => 0,
+            Err(err) => {
+                eprintln!("nyx: cannot start Nyx: {err}");
+                1
+            }
+        },
+        Err(err) => {
+            eprintln!("nyx: {err}");
+            1
+        }
+    }
+}
+
+/// Arguments that make a new app open `open` after restoring the session.
+pub fn launch_args(open: &Open) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![LAUNCH.into(), if open.tab { "--tab" } else { "--window" }.into(), "--".into()];
+    if let Some(dir) = &open.dir {
+        args.push(dir.into());
+    }
+    args
+}
+
+/// Start the app, detached from this terminal: through Launch Services
+/// when this binary is in Nyx.app, so it is a proper app with a Dock icon;
+/// otherwise this binary in a new session.
+fn launch(open: &Open) -> std::io::Result<()> {
+    if let Some(app) = bundle() {
+        let status = Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(app)
+            .arg("--args")
+            .args(launch_args(open))
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("open exited with {status}")))
+        };
+    }
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args(launch_args(open))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Its own session: closing this terminal does not hang it up.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    const SHELL: Context = Context { tty: true, bundled: true };
+    const FINDER: Context = Context { tty: false, bundled: true };
+    const DEV: Context = Context { tty: true, bundled: false };
+
+    fn open(dir: Option<&str>, tab: bool) -> Cli {
+        Cli::Open { dir: dir.map(PathBuf::from), tab }
+    }
+
+    #[test]
+    fn no_arguments() {
+        assert_eq!(parse(&[], SHELL), Ok(open(None, false)));
+        assert_eq!(parse(&[], FINDER), Ok(Cli::App(None)));
+        assert_eq!(parse(&[], DEV), Ok(Cli::App(None)));
+        assert_eq!(parse(&args(&["-psn_0_12345"]), FINDER), Ok(Cli::App(None)));
+    }
+
+    #[test]
+    fn directories_and_options() {
+        assert_eq!(parse(&args(&["."]), FINDER), Ok(open(Some("."), false)));
+        assert_eq!(parse(&args(&["--tab", "src"]), SHELL), Ok(open(Some("src"), true)));
+        assert_eq!(parse(&args(&["--tab", "--window", "a"]), SHELL), Ok(open(Some("a"), false)));
+        assert_eq!(parse(&args(&["--tab"]), DEV), Ok(open(None, true)));
+        assert_eq!(parse(&args(&["--", "-dash"]), SHELL), Ok(open(Some("-dash"), false)));
+        assert_eq!(parse(&args(&["-"]), SHELL), Ok(open(Some("-"), false)));
+        assert_eq!(parse(&args(&["./setup"]), SHELL), Ok(open(Some("./setup"), false)));
+        assert_eq!(parse(&args(&["--help"]), SHELL), Ok(Cli::Help(HELP)));
+        assert_eq!(parse(&args(&["a", "-V"]), SHELL), Ok(Cli::Version));
+        assert!(parse(&args(&["a", "b"]), SHELL).is_err());
+        assert!(parse(&args(&["--bogus"]), SHELL).is_err());
+    }
+
+    #[test]
+    fn launch_round_trips() {
+        for request in [
+            Open { dir: Some("/tmp/a b".into()), tab: true },
+            Open { dir: Some("/-x".into()), tab: false },
+            Open { dir: None, tab: false },
+        ] {
+            assert_eq!(parse(&launch_args(&request), FINDER), Ok(Cli::App(Some(request))));
+        }
+    }
+
+    #[test]
+    fn setup_is_a_command() {
+        assert!(matches!(parse(&args(&["setup"]), SHELL), Ok(Cli::Setup(_))));
+        assert!(parse(&args(&["setup", "--bogus"]), SHELL).is_err());
+    }
+
+    #[test]
+    fn directories_resolve_against_the_caller() {
+        let base = std::env::temp_dir().join(format!("nyx-cli-{}", std::process::id()));
+        let sub = base.join("a/b");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(base.join("file"), "").unwrap();
+        assert_eq!(resolve_dir(None, &sub), Ok(sub.clone()));
+        assert_eq!(resolve_dir(Some(Path::new(".")), &sub), Ok(sub.clone()));
+        assert_eq!(resolve_dir(Some(Path::new("..")), &sub), Ok(base.join("a")));
+        assert_eq!(resolve_dir(Some(Path::new("a/./b/")), &base), Ok(sub.clone()));
+        assert_eq!(resolve_dir(Some(&sub), Path::new("/")), Ok(sub.clone()));
+        assert_eq!(resolve_dir(Some(Path::new("file")), &base), Err("file: not a directory".into()));
+        assert_eq!(resolve_dir(Some(Path::new("nope")), &base), Err("nope: no such directory".into()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn bundle_paths() {
+        assert_eq!(
+            bundle_of(Path::new("/Applications/Nyx.app/Contents/MacOS/nyx")),
+            Some(PathBuf::from("/Applications/Nyx.app"))
+        );
+        assert_eq!(bundle_of(Path::new("/work/nyx/target/release/nyx")), None);
+        assert_eq!(bundle_of(Path::new("/nyx")), None);
+    }
+}

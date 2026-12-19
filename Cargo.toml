@@ -9,6 +9,7 @@ autotests = false
 arboard = "3.7.0"
 dirs = "7.0.0"
 glyphon = "0.12"
+libc = "0.2"
 memmap2 = "0.9"
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
@@ -17,8 +18,10 @@ objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
 pollster = "1.0.3"
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 sys-locale = "0.3"
 toml = "1.2.3"
+toml_edit = "0.25"
 wgpu = "30"
 winit = "0.30"
 

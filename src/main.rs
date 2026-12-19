@@ -1,12 +1,15 @@
+mod cli;
 mod config;
 mod emoji;
 mod git;
 mod input;
+mod instance;
 mod palette;
 mod panes;
 mod render;
 mod scene;
 mod session;
+mod setup;
 mod startup;
 mod status;
 mod terminal;
@@ -56,6 +59,8 @@ enum UserEvent {
     Git(u64, GitInfo),
     /// Images finished decoding in the background for this pane.
     Images(u64),
+    /// `nyx DIR` asked this app to open a window or tab.
+    Open(instance::Open),
 }
 
 struct Pane {
@@ -404,6 +409,11 @@ struct App {
     session_due: Option<Instant>,
     /// The session as last written, to skip writing it unchanged.
     session_text: Option<String>,
+    /// Requests from the command line that wait for the GPU.
+    pending_open: Vec<instance::Open>,
+    /// Makes this the one running Nyx and takes `nyx DIR` requests; the
+    /// socket goes when the app does.
+    _instance: Option<(instance::Lock, Option<instance::Server>)>,
 }
 
 /// Opening windows, tabs and panes, and closing them.
@@ -431,6 +441,34 @@ impl App {
         }
         self.show_window(id);
         Ok(())
+    }
+
+    /// Open what `nyx DIR` asked for, and bring it to the front: a tab in
+    /// the front window, or a new window when asked or when there is none.
+    fn open_request(&mut self, event_loop: &ActiveEventLoop, open: instance::Open) {
+        let front = self
+            .windows
+            .iter()
+            .max_by_key(|(_, w)| (w.focused, w.opened))
+            .map(|(&id, _)| id);
+        let wid = match front {
+            Some(wid) if open.tab => match self.add_tab(wid, open.dir) {
+                Ok(()) => Some(wid),
+                Err(err) => {
+                    eprintln!("nyx: cannot open tab: {err}");
+                    None
+                }
+            },
+            _ => {
+                let before: Vec<WindowId> = self.windows.keys().copied().collect();
+                self.open_window(event_loop, open.dir);
+                self.windows.keys().copied().find(|id| !before.contains(id))
+            }
+        };
+        if let Some(win) = wid.and_then(|id| self.windows.get(&id)) {
+            win.window.focus_window();
+        }
+        self.mark_session();
     }
 
     /// A hidden window without tabs. `place` is a restored position (if
@@ -2278,10 +2316,15 @@ impl ApplicationHandler<UserEvent> for App {
                 .restore
                 .take()
                 .is_some_and(|saved| self.restore_session(event_loop, saved));
-            if !restored {
+            // A directory given on the command line opens on top of the
+            // restored session, or instead of the usual first window.
+            if !restored && self.pending_open.is_empty() {
                 self.open_window(event_loop, None);
             }
             startup::mark_once("window opened");
+        }
+        for open in std::mem::take(&mut self.pending_open) {
+            self.open_request(event_loop, open);
         }
     }
 
@@ -2289,6 +2332,8 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Pty(id, event) => self.pty_event(event_loop, id, event),
             UserEvent::Git(id, info) => self.git_result(id, info),
+            UserEvent::Open(open) if self.gpu.is_none() => self.pending_open.push(open),
+            UserEvent::Open(open) => self.open_request(event_loop, open),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -2562,18 +2607,86 @@ fn held_word_key(text: &str) -> bool {
     !text.is_empty() && text.chars().all(char::is_alphabetic)
 }
 
+/// Make this the one running Nyx. When another one runs, the app inside
+/// Nyx.app hands it `open` (a new window by default) and exits; a binary
+/// outside the app (a development build) runs anyway but leaves the session
+/// alone, since the other one owns it. `None` when this process does not
+/// hold the lock.
+fn claim_instance(
+    ctx: cli::Context,
+    open: &Option<instance::Open>,
+    config: &mut Config,
+) -> Option<instance::Lock> {
+    let dir = instance::state_dir()?;
+    match instance::lock(&dir) {
+        Ok(Some(lock)) => return Some(lock),
+        Ok(None) => {}
+        Err(err) => {
+            eprintln!("nyx: cannot check for a running Nyx: {err}");
+            return None;
+        }
+    }
+    if ctx.bundled {
+        let request = open.clone().unwrap_or(instance::Open { dir: None, tab: false });
+        match instance::send(&dir, &request) {
+            Ok(instance::Sent::Delivered) => std::process::exit(0),
+            // It quit in the meantime: take its place.
+            Ok(instance::Sent::NotRunning) => {
+                if let Ok(Some(lock)) = instance::lock(&dir) {
+                    return Some(lock);
+                }
+            }
+            Err(err) => eprintln!("nyx: {err}"),
+        }
+    }
+    eprintln!("nyx: another Nyx is running; this one does not restore or save the session");
+    config.restore_session = false;
+    None
+}
+
 fn main() {
     startup::init();
     startup::mark("main");
-    let config = config::load();
+    let ctx = cli::Context::current();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let first_open = match cli::parse(&args, ctx) {
+        Ok(cli::Cli::App(open)) => open,
+        Ok(cli::Cli::Open { dir, tab }) => std::process::exit(cli::open(dir.as_deref(), tab)),
+        Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
+            Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
+            Err(err) => {
+                eprintln!("nyx: {err}");
+                1
+            }
+        }),
+        Ok(cli::Cli::Help(text)) => {
+            print!("{text}");
+            return;
+        }
+        Ok(cli::Cli::Version) => {
+            println!("nyx {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Err(err) => {
+            eprintln!("nyx: {err}\nTry `nyx --help`.");
+            std::process::exit(2);
+        }
+    };
+    let mut config = config::load();
     startup::mark("config loaded");
+    let lock = claim_instance(ctx, &first_open, &mut config);
     let restore = if config.restore_session {
         session::load()
     } else {
         None
     };
-    // The first shell starts where the first restored pane was.
-    let mut early = startup::Early::start(&config, restore.as_ref().and_then(Session::first_cwd));
+    // The first shell starts where the first restored pane was, or else in
+    // the directory asked for.
+    let first_cwd = match &restore {
+        Some(session) => session.first_cwd(),
+        None => first_open.as_ref().and_then(|o| o.dir.clone()),
+    };
+    let mut early = startup::Early::start(&config, first_cwd);
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -2618,7 +2731,19 @@ fn main() {
         restore,
         session_due: None,
         session_text: None,
+        pending_open: first_open.into_iter().collect(),
+        _instance: None,
     };
+    // Take `nyx DIR` requests from now on; they wait for the GPU like the
+    // first window does.
+    if let Some(lock) = lock {
+        let proxy = event_loop.create_proxy();
+        let server = lock
+            .serve(move |open| proxy.send_event(UserEvent::Open(open)).is_ok())
+            .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
+            .ok();
+        app._instance = Some((lock, server));
+    }
     // Start reading the early shell now, so its first output is parsed by
     // the time the window draws.
     if let Some(pty) = early.pty.take() {
