@@ -40,6 +40,8 @@ pub(crate) const MAX_CELLS: u32 = 1000;
 const ASYNC_PIXELS: u64 = 1 << 20;
 /// Largest iTerm2 file accepted, decoded (also bounded by the budget).
 const MAX_ITERM_FILE: usize = 64 << 20;
+/// Tallest iTerm2 image, in rows, when its height is left to the image.
+const ITERM_MAX_ROWS: u32 = 255;
 /// Cell size assumed until the terminal or the host gives one.
 const DEFAULT_CELL: (u32, u32) = (10, 20);
 
@@ -306,6 +308,9 @@ pub(crate) struct Engine {
     stream: Stream,
     apc: Apc,
     loading: Option<Loading>,
+    /// A transmission set aside while a query that arrived between its
+    /// chunks is received; it goes on once the query is answered.
+    held: Option<Loading>,
     iterm: Iterm,
     /// Replies in order; empty unless something waits for a decode.
     queue: VecDeque<Slot>,
@@ -343,6 +348,7 @@ impl Engine {
             stream: Stream::None,
             apc: Apc::default(),
             loading: None,
+            held: None,
             iterm: Iterm::default(),
             queue: VecDeque::new(),
             fresh: Vec::new(),
@@ -437,6 +443,7 @@ impl Engine {
         self.clear_store(true);
         self.alt = false;
         self.loading = None;
+        self.held = None;
         self.apc = Apc::default();
         self.iterm = Iterm::default();
         self.stream = Stream::None;
@@ -919,6 +926,14 @@ impl Engine {
             if continuation {
                 self.apc.to_loading = true;
             } else if direct {
+                // A query between the chunks of a transmission is answered on
+                // its own and does not cancel the transmission.
+                if cmd.action == b'q'
+                    && self.held.is_none()
+                    && self.loading.as_ref().is_some_and(|l| l.cmd.action != b'q')
+                {
+                    self.held = self.loading.take();
+                }
                 self.loading = Some(Loading {
                     cmd: cmd.clone(),
                     data: Vec::new(),
@@ -944,7 +959,7 @@ impl Engine {
         };
         if !terminated {
             if self.apc.to_loading {
-                self.loading = None;
+                self.loading = self.held.take();
             }
             return;
         }
@@ -972,6 +987,7 @@ impl Engine {
                     let Some(loading) = self.loading.take() else {
                         return;
                     };
+                    self.loading = self.held.take();
                     let data = match loading.error {
                         Some(e) => Err(e),
                         None => Ok(loading.data),
@@ -1633,6 +1649,14 @@ impl Engine {
             }
             (Some(w), Some(h)) => (w, h),
         };
+        // Width is limited to the screen above; a height left to the image
+        // is limited to iTerm2's 255 rows, the width shrinking with it.
+        let max_h = ITERM_MAX_ROWS as f32 * ch;
+        let (dw, dh) = if h.is_none() && dh > max_h {
+            (dw * max_h / dh, max_h)
+        } else {
+            (dw, dh)
+        };
         let (dw, dh) = (
             dw.clamp(1.0, MAX_CELLS as f32 * cw),
             dh.clamp(1.0, MAX_CELLS as f32 * ch),
@@ -1850,12 +1874,16 @@ enum Ready {
 }
 
 /// Whether `cmd` continues the chunked transmission started by `first`.
+/// After the first chunk only `m` and `q` count, as in kitty: any other keys
+/// a direct transmission repeats (or changes) are ignored. A query between
+/// the chunks of a transmission is a command of its own.
 fn is_continuation(cmd: &Command, first: &Command) -> bool {
-    !cmd.has(b'a')
-        && !cmd.has(b'f')
-        && !cmd.has(b't')
-        && (cmd.id == 0 || cmd.id == first.id)
-        && (cmd.number == 0 || cmd.number == first.number)
+    cmd.medium == b'd'
+        && match cmd.action {
+            b't' | b'T' => true,
+            b'q' => first.action == b'q',
+            _ => false,
+        }
 }
 
 fn reply_text(keys: &str, quiet: u32, result: &Result<(), String>) -> Option<String> {

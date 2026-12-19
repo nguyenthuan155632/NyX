@@ -43,15 +43,10 @@ fn read_file(path: &Path, offset: u64, want: usize, limit: usize) -> Result<Vec<
     if denied.iter().any(|d| canonical.starts_with(d)) {
         return Err("EPERM:not a regular file".into());
     }
-    // Checked before opening so that FIFOs and devices never block the parser.
-    let meta = std::fs::metadata(&canonical).map_err(|e| format!("EBADF:{e}"))?;
-    if !meta.is_file() {
-        return Err("EPERM:not a regular file".into());
-    }
+    let (mut file, meta) = open_regular(&canonical)?;
     if meta.len() > offset.saturating_add(limit as u64) && want == limit {
         return Err("EFBIG:file too large".into());
     }
-    let mut file = std::fs::File::open(&canonical).map_err(|e| format!("EBADF:{e}"))?;
     file.seek(SeekFrom::Start(offset))
         .map_err(|e| format!("EBADF:{e}"))?;
     let mut data = Vec::new();
@@ -59,6 +54,25 @@ fn read_file(path: &Path, offset: u64, want: usize, limit: usize) -> Result<Vec<
         .read_to_end(&mut data)
         .map_err(|e| format!("EBADF:{e}"))?;
     Ok(data)
+}
+
+/// Opens `path` without blocking and checks what was opened, through the
+/// descriptor: a FIFO or device swapped in after the path was checked can
+/// neither block the parser nor be read, and a symlink swapped in is refused.
+fn open_regular(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|e| format!("EBADF:{e}"))?;
+    let meta = file.metadata().map_err(|e| format!("EBADF:{e}"))?;
+    if !meta.is_file() {
+        return Err("EPERM:not a regular file".into());
+    }
+    Ok((file, meta))
 }
 
 /// Directories temporary files may be in, resolved (so `/tmp` and
@@ -160,5 +174,61 @@ mod shm {
 mod shm {
     pub fn read(_: &str, _: u64, _: usize, _: usize) -> Result<Vec<u8>, String> {
         Err("EINVAL:shared memory is not supported here".into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nyx-medium-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_fifo_is_refused_without_blocking() {
+        let dir = scratch("fifo");
+        let fifo = dir.join("pipe");
+        let c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // Opening a FIFO with no writer for reading would wait for one; the
+        // descriptor is checked instead, as when a FIFO replaces a file after
+        // its path was checked.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_regular(&fifo).map(|_| ()));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a FIFO blocked");
+        assert_eq!(result, Err("EPERM:not a regular file".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_symlink_swapped_in_is_refused() {
+        let dir = scratch("link");
+        let target = dir.join("target");
+        std::fs::write(&target, b"data").unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(open_regular(&link).is_err());
+        let (_, meta) = open_regular(&target).unwrap();
+        assert_eq!(meta.len(), 4);
+        let cmd = Command {
+            medium: b'f',
+            ..Command::default()
+        };
+        assert_eq!(
+            read(&cmd, target.as_os_str().as_bytes(), 100),
+            Ok(b"data".to_vec())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

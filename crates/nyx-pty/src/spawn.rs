@@ -142,6 +142,11 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
     };
     let mut argv: Vec<*const c_char> = cmd.argv.iter().map(|a| a.as_ptr()).collect();
     argv.push(ptr::null());
+    // A file without `#!` that the kernel refuses (ENOEXEC) runs under
+    // /bin/sh, as execvp and shells do: `sh <path> <args...>`.
+    let mut sh_argv: Vec<*const c_char> = vec![c"sh".as_ptr(), path.as_ptr()];
+    sh_argv.extend(cmd.argv.iter().skip(1).map(|a| a.as_ptr()));
+    sh_argv.push(ptr::null());
     let mut envp: Vec<*const c_char> = cmd.env.iter().map(|e| e.as_ptr()).collect();
     envp.push(ptr::null());
     let mut fds = vec![
@@ -181,6 +186,7 @@ pub(crate) fn spawn(cmd: &Prepared, slave_path: &CString) -> io::Result<libc::pi
     let child = Child {
         path: path.as_ptr(),
         argv: argv.as_ptr(),
+        sh_argv: sh_argv.as_ptr(),
         envp: envp.as_ptr(),
         cwd: cmd.cwd.as_ptr(),
         home: cmd.home.as_ptr(),
@@ -332,6 +338,8 @@ fn resolve(name: &CStr, dirs: &[std::path::PathBuf]) -> io::Result<CString> {
 struct Child {
     path: *const c_char,
     argv: *const *const c_char,
+    /// `argv` for running `path` with /bin/sh when it has no `#!` line.
+    sh_argv: *const *const c_char,
     envp: *const *const c_char,
     cwd: *const c_char,
     /// Where to go when `cwd` cannot be entered.
@@ -403,6 +411,10 @@ impl Child {
             libc::sigprocmask(libc::SIG_SETMASK, &none, ptr::null_mut());
             libc::execve(self.path, self.argv, self.envp);
             let errno = *libc::__error();
+            if errno == libc::ENOEXEC {
+                // Reported as ENOEXEC if the shell cannot run either.
+                libc::execve(c"/bin/sh".as_ptr(), self.sh_argv, self.envp);
+            }
             if !self.report(errno) {
                 // The parent stopped waiting and sees only the exit: say on
                 // the terminal what failed. Only then: the exit waits for
