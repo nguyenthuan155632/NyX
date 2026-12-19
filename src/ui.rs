@@ -634,8 +634,14 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
     let mut x = 12.0 * s;
     for (text, color, w) in fit(ui, left, limit - x - 2.0 * pad, 0.0) {
         let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
-        quad(&mut ui.under, chip, 7.0 * s, tint(color, 0.14));
-        label(&mut ui.under, x + pad, cy, text, (font, size, color), Some(limit - x - pad));
+        // A coding agent's chip wears its own colour, solid, under white text.
+        let own = if info.process.as_deref() == Some(text.as_str()) { agent_fill(&text) } else { None };
+        let (fill, ink) = match own {
+            Some(fill) => (fill, white(1.0)),
+            None => (tint(color, 0.14), color),
+        };
+        quad(&mut ui.under, chip, 7.0 * s, fill);
+        label(&mut ui.under, x + pad, cy, text, (font, size, ink), Some(limit - x - pad));
         x += w + step;
     }
     let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
@@ -667,6 +673,16 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
             }
         }
         x += w + step;
+    }
+}
+
+/// Chip colour of a coding agent running in the pane: orange for claude,
+/// teal for codex. Other programs keep the plain chip.
+fn agent_fill(process: &str) -> Option<Rgba> {
+    match process {
+        "claude" => Some(rgb(0xD97757, 1.0)),
+        "codex" => Some(rgb(0x10A37F, 1.0)),
+        _ => None,
     }
 }
 
@@ -1005,6 +1021,14 @@ fn slider(ui: &mut Ui, ix: f32, iw: f32, y: f32, text: (&str, String), t: f32, h
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_get_their_own_chip_colour() {
+        assert_eq!(agent_fill("claude"), Some(rgb(0xD97757, 1.0)));
+        assert_eq!(agent_fill("codex"), Some(rgb(0x10A37F, 1.0)));
+        assert_ne!(agent_fill("claude"), agent_fill("codex"));
+        assert_eq!(agent_fill("vim"), None);
+    }
 
     struct Fake;
     impl Measure for Fake {
