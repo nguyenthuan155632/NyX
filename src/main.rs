@@ -18,7 +18,7 @@ mod ui;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -2707,31 +2707,52 @@ fn claim_instance(
     open: &Option<instance::Open>,
     config: &mut Config,
 ) -> Option<instance::Lock> {
-    let dir = instance::state_dir()?;
-    match instance::lock(&dir) {
-        Ok(Some(lock)) => return Some(lock),
-        Ok(None) => {}
-        Err(err) => {
-            eprintln!("nyx: cannot check for a running Nyx: {err}");
-            return None;
+    match claim(instance::state_dir().as_deref(), ctx.bundled, open) {
+        Claim::Owner(lock) => Some(lock),
+        Claim::Delivered => std::process::exit(0),
+        // Whatever the reason (another Nyx, or a lock that cannot be taken),
+        // the session may belong to someone else: leave it alone.
+        Claim::Guest(why) => {
+            eprintln!("nyx: {why}; this one does not restore or save the session");
+            config.restore_session = false;
+            None
         }
     }
-    if ctx.bundled {
+}
+
+enum Claim {
+    /// This process holds the lock: it owns the session and the socket.
+    Owner(instance::Lock),
+    /// The running Nyx took the request; this process should exit.
+    Delivered,
+    /// Run without the lock, and so without the session; why.
+    Guest(String),
+}
+
+/// The decision behind `claim_instance`, for the state directory `dir`.
+fn claim(dir: Option<&Path>, bundled: bool, open: &Option<instance::Open>) -> Claim {
+    let Some(dir) = dir else {
+        return Claim::Guest("no application support directory".into());
+    };
+    match instance::lock(dir) {
+        Ok(Some(lock)) => return Claim::Owner(lock),
+        Ok(None) => {}
+        Err(err) => return Claim::Guest(format!("cannot check for a running Nyx: {err}")),
+    }
+    if bundled {
         let request = open.clone().unwrap_or(instance::Open { dir: None, tab: false });
-        match instance::send(&dir, &request) {
-            Ok(instance::Sent::Delivered) => std::process::exit(0),
+        match instance::send(dir, &request) {
+            Ok(instance::Sent::Delivered) => return Claim::Delivered,
             // It quit in the meantime: take its place.
             Ok(instance::Sent::NotRunning) => {
-                if let Ok(Some(lock)) = instance::lock(&dir) {
-                    return Some(lock);
+                if let Ok(Some(lock)) = instance::lock(dir) {
+                    return Claim::Owner(lock);
                 }
             }
             Err(err) => eprintln!("nyx: {err}"),
         }
     }
-    eprintln!("nyx: another Nyx is running; this one does not restore or save the session");
-    config.restore_session = false;
-    None
+    Claim::Guest("another Nyx is running".into())
 }
 
 fn main() {
@@ -2970,5 +2991,27 @@ mod tests {
             let rect = ui::content_rect(w as f32, h as f32, scale).inset(cfg.padding * scale);
             assert_eq!(grid_of(m, rect), (100, 30), "scale {scale}");
         }
+    }
+
+    /// Without the lock, for whatever reason, the app must leave the
+    /// session alone: a lock that cannot be taken counts as a guest.
+    #[test]
+    fn unclaimable_instance_is_a_guest() {
+        let base = PathBuf::from(format!("/tmp/nyx-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // The state directory is a file: the lock cannot be taken at all.
+        let file = base.join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(matches!(claim(Some(&file), false, &None), Claim::Guest(_)));
+        assert!(matches!(claim(Some(&file), true, &None), Claim::Guest(_)));
+        assert!(matches!(claim(None, true, &None), Claim::Guest(_)));
+        // Held by someone else, and not the bundled app: a guest.
+        let dir = base.join("state");
+        let held = instance::lock(&dir).unwrap().unwrap();
+        assert!(matches!(claim(Some(&dir), false, &None), Claim::Guest(_)));
+        drop(held);
+        assert!(matches!(claim(Some(&dir), false, &None), Claim::Owner(_)));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

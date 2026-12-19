@@ -86,14 +86,24 @@ pub struct Lock {
     dir: PathBuf,
 }
 
+/// Open `path` for locking: `flock` needs no write access, so a lock file
+/// this user cannot write (one left by `sudo nyx`, owned by root) still
+/// works. Created when missing.
+fn open_lock_file(path: &Path) -> io::Result<File> {
+    match File::open(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path),
+        other => other,
+    }
+}
+
 /// Take the lock in `dir`. `Ok(None)` when another process holds it.
 pub fn lock(dir: &Path) -> io::Result<Option<Lock>> {
     std::fs::create_dir_all(dir)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path(dir))?;
+    let file = open_lock_file(&lock_path(dir))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(Lock {
             _file: file,
@@ -247,6 +257,23 @@ mod tests {
         drop(first);
         assert!(lock(&dir).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `nyx.lock` this user cannot write (left by `sudo nyx DIR`, which
+    /// creates it as root) must not stop the app from taking the lock, nor
+    /// `nyx DIR` from starting it: flock needs no write access.
+    #[test]
+    fn repro_read_only_lock_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("rolock");
+        std::fs::write(lock_path(&dir), "").unwrap();
+        std::fs::set_permissions(lock_path(&dir), std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Released at once, so the `send` below finds nobody running.
+        let taken = lock(&dir).map(|l| l.is_some());
+        let sent = send(&dir, &Open { dir: None, tab: false });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(taken, Ok(true)), "lock: {taken:?}");
+        assert_eq!(sent.unwrap(), Sent::NotRunning);
     }
 
     #[test]
