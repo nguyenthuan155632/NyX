@@ -363,8 +363,6 @@ struct Win {
     /// the release even when the mouse leaves it.
     captured: Option<u64>,
     last_title_click: Option<Instant>,
-    /// An IME commit happened and no key event has been seen since.
-    ime_swallowed_key: bool,
     /// Frame CPU time, smoothed; `frame_shown` is what the status bar shows,
     /// updated at most twice a second so it can be read (and so the chrome
     /// is not rebuilt for it every frame).
@@ -617,7 +615,6 @@ impl App {
                 drag: None,
                 captured: None,
                 last_title_click: None,
-                ime_swallowed_key: false,
                 frame_ms: 0.0,
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
@@ -1114,6 +1111,9 @@ impl App {
         self.mark_session();
         self.relayout(wid);
         let now = self.focused_pane(wid);
+        if now != before {
+            self.end_composition(wid, before);
+        }
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
@@ -1156,6 +1156,33 @@ impl App {
         {
             win.window.set_title(&title);
             win.title = title;
+        }
+    }
+
+    /// Drop the text an input method is composing in pane `id` and the
+    /// palette of window `wid`, and end the composition in the input method,
+    /// so it does not go on in whatever gets the keys next.
+    fn end_composition(&mut self, wid: WindowId, id: Option<u64>) {
+        let mut composing = false;
+        if let Some(pane) = id.and_then(|id| self.panes.get_mut(&id)) {
+            composing |= !std::mem::take(&mut pane.preedit).is_empty();
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        if let Some(palette) = win.palette.as_mut()
+            && !palette.preedit.is_empty()
+        {
+            palette.preedit.clear();
+            palette.refilter();
+            composing = true;
+        }
+        if composing {
+            // winit asks the input method to discard its composition when
+            // input is turned off.
+            win.window.set_ime_allowed(false);
+            win.window.set_ime_allowed(true);
+            win.window.request_redraw();
         }
     }
 
@@ -1714,11 +1741,22 @@ impl App {
                 self.save_glass();
             }
             Action::ToggleGlass => {
+                let focus = self.focused_pane(wid);
+                self.end_composition(wid, focus);
+                let Some(win) = self.windows.get_mut(&wid) else {
+                    return;
+                };
                 win.glass_open = !win.glass_open;
                 win.palette = None;
                 win.window.request_redraw();
             }
             Action::TogglePalette => {
+                // Composing goes to the pane or the palette, not across.
+                let focus = self.focused_pane(wid);
+                self.end_composition(wid, focus);
+                let Some(win) = self.windows.get_mut(&wid) else {
+                    return;
+                };
                 win.palette = match win.palette {
                     Some(_) => None,
                     None => Some(PaletteState::new()),
@@ -1784,6 +1822,8 @@ impl App {
         }
     }
 
+    /// Key presses only. Text from an input method, including the key that
+    /// ended a word, arrives as `Ime::Commit` (see `vendor/winit`).
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
         // A pane whose program ended early closes on any key but Cmd
         // shortcuts and modifiers alone.
@@ -1798,34 +1838,8 @@ impl App {
             self.close_pane(event_loop, id);
             return;
         }
-        let Some(win) = self.windows.get_mut(&wid) else {
-            return;
-        };
-        let swallowed = std::mem::take(&mut win.ime_swallowed_key);
         if event.state == ElementState::Pressed {
             self.key(event_loop, wid, event);
-        } else if swallowed && !win.mods.control_key() && !win.mods.super_key() {
-            // Input methods such as Vietnamese Telex commit the word when a
-            // key like space or `-` ends it, and the press of that key is
-            // never delivered: only its release is. Send the key here.
-            let text = match &event.logical_key {
-                Key::Character(c) => c.to_string(),
-                Key::Named(NamedKey::Space) => " ".into(),
-                _ => return,
-            };
-            // Typed fast, the last letter of the word is still held when the
-            // next key ends it, and is released first. It is part of the
-            // word already: keep waiting for the key that ended it.
-            if held_word_key(&text) {
-                win.ime_swallowed_key = true;
-                return;
-            }
-            if let Some(palette) = win.palette.as_mut() {
-                palette.push(&text);
-                win.window.request_redraw();
-            } else if let Some(pane) = self.focused(wid) {
-                pane.write(text.into_bytes());
-            }
         }
     }
 
@@ -1965,7 +1979,6 @@ impl App {
                 self.update_ime_area(wid);
             }
             Ime::Commit(text) => {
-                win.ime_swallowed_key = true;
                 if let Some(palette) = win.palette.as_mut() {
                     palette.preedit.clear();
                     palette.push(&text);
@@ -1976,7 +1989,18 @@ impl App {
                     return;
                 }
             }
-            Ime::Enabled | Ime::Disabled => return,
+            // The input method went away (switched, or input turned off):
+            // nothing is composing any more.
+            Ime::Disabled => {
+                if let Some(palette) = win.palette.as_mut() {
+                    palette.preedit.clear();
+                    palette.refilter();
+                }
+                if let Some(pane) = pane {
+                    pane.preedit.clear();
+                }
+            }
+            Ime::Enabled => return,
         }
         self.redraw(wid);
     }
@@ -2574,6 +2598,13 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Moved(_) => self.mark_session(),
             WindowEvent::ScaleFactorChanged { .. } => self.refresh_metrics(Some(wid)),
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    let focus = self.focused_pane(wid);
+                    self.end_composition(wid, focus);
+                }
+                let Some(win) = self.windows.get_mut(&wid) else {
+                    return;
+                };
                 win.focused = focused;
                 if focused {
                     win.focused_at = Instant::now();
@@ -2732,12 +2763,6 @@ fn set_blur_radius(window: &Window, radius: f32) {
     if status != 0 {
         window.set_blur(radius > 0.0);
     }
-}
-
-/// Whether a key released right after an input method committed a word is
-/// one of the word's own keys rather than the key that ended it.
-fn held_word_key(text: &str) -> bool {
-    !text.is_empty() && text.chars().all(char::is_alphabetic)
 }
 
 /// Make this the one running Nyx. When another one runs, the app inside
@@ -3018,16 +3043,6 @@ mod tests {
 
     /// Text an input method is still composing filters the palette like
     /// typed text, and the commit replaces it without doubling it.
-    #[test]
-    fn letters_held_over_a_commit_do_not_end_the_word() {
-        for key in ["s", "x", "j", "g", "e", "S"] {
-            assert!(held_word_key(key), "{key}");
-        }
-        for key in [" ", "-", ".", ",", "1", "/", ""] {
-            assert!(!held_word_key(key), "{key:?}");
-        }
-    }
-
     #[test]
     fn palette_filters_by_ime_preedit() {
         let mut p = PaletteState::new();
