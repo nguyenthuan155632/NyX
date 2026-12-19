@@ -16,11 +16,11 @@
 | ⌘F | Search the focused pane's scrollback |
 | ⌘G / ⌘⇧G | Next match up / down (also ↩ / ⇧↩ in the search field) |
 | ⌘= / ⌘− / ⌘0 | Font size: larger / smaller / reset |
-| ⌘↩ or ⌃⌘F | Full screen |
+| ⌃⌘F | Full screen |
 | ⌘↑ / ⌘↓ | Previous / next shell prompt (needs OSC 133 marks) |
 | ⌘PageUp / ⌘PageDown / ⌘Home / ⌘End | Scroll a page / to the top / to the bottom |
 | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | The same |
-| ⇧↩ | A new line without submitting in Claude Code and similar tools (sends LF, like ⌃J); Enter as usual in shells |
+| ⇧↩ or ⌘↩ | A new line without submitting in Claude Code and similar tools (sends LF, like ⌃J); Enter as usual in shells |
 | ⌥← / ⌥→ | Back / forward a word |
 | ⌥⌫ / ⌥⌦ | Delete the word before / after |
 | ⌘← / ⌘→ | Start / end of the line |

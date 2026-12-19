@@ -126,8 +126,8 @@ pub const COMMANDS: &[Command] = &[
     cmd(
         "WN",
         "Window: Toggle full screen",
-        "Also ⌃⌘F",
-        "⌘↩",
+        "",
+        "⌃⌘F",
         Action::ToggleFullscreen,
     ),
     cmd(
@@ -363,10 +363,10 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
 }
 
 /// Action for Cmd + a named key (Cmd + Option + arrows move the focus, and
-/// Cmd + Left / Right / Backspace / Delete edit the line; neither comes here).
-pub fn named_shortcut(key: NamedKey, shift: bool) -> Option<Action> {
+/// Cmd + Left / Right / Backspace / Delete / Enter go to the shell; neither
+/// comes here). Shift makes no difference.
+pub fn named_shortcut(key: NamedKey, _shift: bool) -> Option<Action> {
     let action = match key {
-        NamedKey::Enter if !shift => Action::ToggleFullscreen,
         NamedKey::ArrowUp => Action::PromptPrev,
         NamedKey::ArrowDown => Action::PromptNext,
         NamedKey::Home => Action::ScrollTop,
@@ -472,7 +472,8 @@ mod tests {
 
     #[test]
     fn named_shortcuts() {
-        assert_eq!(named_shortcut(NamedKey::Enter, false), Some(Action::ToggleFullscreen));
+        // Cmd+Enter types a new line: it is not a command.
+        assert_eq!(named_shortcut(NamedKey::Enter, false), None);
         assert_eq!(named_shortcut(NamedKey::Enter, true), None);
         for shift in [false, true] {
             assert_eq!(named_shortcut(NamedKey::ArrowUp, shift), Some(Action::PromptPrev));
@@ -506,7 +507,11 @@ mod tests {
         for c in COMMANDS.iter().filter(|c| !c.shortcut.is_empty()) {
             assert!(!seen.contains(&c.shortcut), "{} twice", c.shortcut);
             seen.push(c.shortcut);
-            let rest = c.shortcut.strip_prefix('⌘').unwrap();
+            let (ctrl, rest) = match c.shortcut.strip_prefix('⌃') {
+                Some(rest) => (true, rest),
+                None => (false, c.shortcut),
+            };
+            let rest = rest.strip_prefix('⌘').unwrap();
             let (shift, key) = match rest.strip_prefix('⇧') {
                 Some(key) => (true, key),
                 None => (false, rest),
@@ -518,7 +523,7 @@ mod tests {
             };
             let action = match named(key) {
                 Some(k) => named_shortcut(k, shift),
-                None => shortcut(key, shift, false),
+                None => shortcut(key, shift, ctrl),
             };
             assert_eq!(action, Some(c.action), "{}", c.shortcut);
         }

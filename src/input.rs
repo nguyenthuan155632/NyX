@@ -110,6 +110,7 @@ fn tab(shift: bool, alt: bool) -> &'static str {
 /// | Cmd+Left / Right | `^A` / `^E` | start / end of line |
 /// | Cmd+Backspace | `^U` | delete to the start of the line |
 /// | Cmd+Delete | `^K` | delete to the end of the line |
+/// | Cmd+Enter | LF | a new line without submitting (see `enter`) |
 ///
 /// The xterm form of Option+Left (`ESC [ 1 ; 3 D`) is unbound in a default
 /// zsh, which prints its tail (`;3D`) instead. The Option keys hold whatever
@@ -134,6 +135,7 @@ pub fn editing_key(key: &Key, mods: ModifiersState) -> Option<&'static [u8]> {
             NamedKey::ArrowRight => b"\x05",
             NamedKey::Backspace => b"\x15",
             NamedKey::Delete => b"\x0b",
+            NamedKey::Enter => b"\n",
             _ => return None,
         }
     } else {
@@ -381,6 +383,8 @@ mod tests {
         assert_eq!(key(NamedKey::ArrowRight, cmd), Some(&b"\x05"[..]));
         assert_eq!(key(NamedKey::Backspace, cmd), Some(&b"\x15"[..]));
         assert_eq!(key(NamedKey::Delete, cmd), Some(&b"\x0b"[..]));
+        assert_eq!(key(NamedKey::Enter, cmd), Some(&b"\n"[..]));
+        assert_eq!(key(NamedKey::Enter, alt), None);
         // Other keys and other modifier sets keep their usual meaning:
         // Cmd+Option+arrows move focus between panes.
         assert_eq!(key(NamedKey::ArrowUp, alt), None);
