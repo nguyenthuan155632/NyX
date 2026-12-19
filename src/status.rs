@@ -336,4 +336,24 @@ mod tests {
         f.show(t0 + FLASH);
         assert!(f.visible(t0 + FLASH + FLASH / 2));
     }
+
+    /// The bytes `scripts/nyx-segment.sh` writes, through the terminal.
+    #[test]
+    fn from_escape_sequence_to_segment() {
+        let mut term = nyx_vt::Terminal::new(20, 4, nyx_vt::Config::default());
+        let mut s = Segments::default();
+        let mut feed = |bytes: &[u8], s: &mut Segments| {
+            term.advance(bytes);
+            for e in term.drain_events().collect::<Vec<_>>() {
+                if let nyx_vt::Event::UserVar { name, value } = e {
+                    s.set_var(&name, &value, false);
+                }
+            }
+        };
+        // "Opus · ctx 8%\n" in base64.
+        feed(b"\x1b]1337;SetUserVar=nyx_status_claude=T3B1cyDCtyBjdHggOCUK\x07", &mut s);
+        assert_eq!(s.texts(), ["Opus · ctx 8%"]);
+        feed(b"\x1b]1337;SetUserVar=nyx_status_claude=\x07", &mut s);
+        assert!(s.texts().is_empty());
+    }
 }
