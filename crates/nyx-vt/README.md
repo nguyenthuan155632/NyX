@@ -135,7 +135,7 @@ APC.
 | `S`, `T` | SU, SD (`T` with more than one parameter is ignored) |
 | `a`, `e`, `d` | HPR, VPR, VPA |
 | `b` | REP |
-| `c`, `> c`, `= c` | DA1 (`CSI ?62;22;52c`), DA2 (`CSI >1;version;0c`), DA3 (`DCS !\|00000000 ST`) |
+| `c`, `> c`, `= c` | DA1 (`CSI ?62;22;52c`), DA2 (`CSI >1;277;0c`, a fixed xterm patch level), DA3 (`DCS !\|00000000 ST`) |
 | `g` | TBC 0 and 3 |
 | `h`, `l`, `? h`, `? l` | SM, RM, DECSET, DECRST (see Modes) |
 | `m` | SGR |
@@ -302,6 +302,7 @@ should leave them off.
 | `origin_reset_keeps_cursor` | resetting DECOM homes the cursor | the cursor stays |
 | `locking_shift_is_global` | the SI/SO locking shift is saved and restored with the cursor | one setting for the terminal, kept by DECRC and screen switches |
 | `edits_keep_wide_halves` | ICH, DCH, ECH, EL and ED erase a whole wide character they cut | exactly the requested cells change, leaving half a wide character |
+| `mouse_reset_keeps_other_modes` | resetting any mouse tracking mode (9, 1000, 1002, 1003) turns tracking off | only the named mode is turned off |
 
 ### Differences the differential tests work around
 

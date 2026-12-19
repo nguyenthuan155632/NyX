@@ -118,12 +118,10 @@ fn device_attributes() {
     // DECID (ESC Z) answers like DA1.
     assert_eq!(ask(&mut t, "\x1bZ"), "\x1b[?62;22;52c");
 
-    let mut parts = env!("CARGO_PKG_VERSION")
-        .split('.')
-        .map(|p| p.parse::<u32>().unwrap());
-    let num = parts.next().unwrap() * 10000 + parts.next().unwrap() * 100 + parts.next().unwrap();
-    assert_eq!(ask(&mut t, "\x1b[>c"), format!("\x1b[>1;{num};0c"));
-    assert_eq!(ask(&mut t, "\x1b[>0c"), format!("\x1b[>1;{num};0c"));
+    // DA2 gives a fixed xterm patch level: vim turns on SGR mouse reports
+    // only from 277 up.
+    assert_eq!(ask(&mut t, "\x1b[>c"), "\x1b[>1;277;0c");
+    assert_eq!(ask(&mut t, "\x1b[>0c"), "\x1b[>1;277;0c");
 
     assert_eq!(ask(&mut t, "\x1b[=c"), "\x1bP!|00000000\x1b\\");
     // Non-zero parameters are not requests.
@@ -2885,4 +2883,26 @@ fn erase_whole_line_clears_soft_wrap() {
     let mut t = term(10, 6);
     feed(&mut t, "0123456789abc\x1b[A\x1b[5G\x1b[1K");
     assert!(t.row(0).unwrap().is_wrapped());
+}
+
+// ----- modes ----------------------------------------------------------------
+
+// Mouse tracking is one setting in xterm: resetting any tracking mode turns
+// it off, not only the mode that is on.
+#[test]
+fn resetting_any_mouse_tracking_mode_turns_tracking_off() {
+    for (set, reset) in [(1003, 1002), (1002, 1000), (1000, 9), (9, 1003), (1003, 1003)] {
+        let mut t = term(20, 5);
+        feed(&mut t, &format!("\x1b[?{set}h\x1b[?{reset}l"));
+        assert!(
+            !t.mode().intersects(TermMode::MOUSE_MODE),
+            "?{set}h ?{reset}l left {:?}",
+            t.mode()
+        );
+    }
+    // Setting one replaces the other.
+    let mut t = term(20, 5);
+    feed(&mut t, "\x1b[?1000h\x1b[?1003h");
+    assert!(t.mode().contains(TermMode::MOUSE_MOTION));
+    assert!(!t.mode().contains(TermMode::MOUSE_REPORT_CLICK));
 }

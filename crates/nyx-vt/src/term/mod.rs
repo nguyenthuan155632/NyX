@@ -134,6 +134,10 @@ pub struct Quirks {
     /// then holds the whole emoji sequence and is two cells wide, as in
     /// kitty and Ghostty.)
     pub per_codepoint_width: bool,
+    /// Resetting a mouse tracking mode (9, 1000, 1002, 1003) turns off only
+    /// that mode, so another one that is set stays on. (In xterm tracking
+    /// is one setting: resetting any of these modes turns it off.)
+    pub mouse_reset_keeps_other_modes: bool,
 }
 
 /// Cursor shapes (DECSCUSR plus the hollow block hosts draw when unfocused).

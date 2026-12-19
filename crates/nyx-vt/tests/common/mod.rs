@@ -159,6 +159,7 @@ pub fn alacritty_quirks() -> Quirks {
         locking_shift_is_global: true,
         edits_keep_wide_halves: true,
         per_codepoint_width: true,
+        mouse_reset_keeps_other_modes: true,
     }
 }
 
@@ -700,11 +701,7 @@ fn replace_all(buf: &mut Vec<u8>, from: &[u8], to: &[u8]) {
 
 fn normalize_da(buf: &mut Vec<u8>) {
     replace_all(buf, b"\x1b[?62;22;52c", b"\x1b[?6c");
-    let v: Vec<u32> = env!("CARGO_PKG_VERSION")
-        .split('.')
-        .map(|s| s.parse().unwrap())
-        .collect();
-    let nyx_da2 = format!("\x1b[>1;{};0c", v[0] * 10000 + v[1] * 100 + v[2]);
-    // alacritty_terminal 0.26.0 encodes its own version the same way.
-    replace_all(buf, nyx_da2.as_bytes(), b"\x1b[>0;2600;1c");
+    // Nyx answers DA2 with a fixed xterm patch level; alacritty_terminal
+    // 0.26.0 with its own version.
+    replace_all(buf, b"\x1b[>1;277;0c", b"\x1b[>0;2600;1c");
 }

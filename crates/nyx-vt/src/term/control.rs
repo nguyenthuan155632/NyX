@@ -848,8 +848,10 @@ impl Terminal {
     // ----- modes --------------------------------------------------------
 
     fn set_private_mode(&mut self, mode: u16, on: bool) {
+        // Tracking is one setting in xterm: setting a mode replaces the
+        // others and resetting any of them turns tracking off.
         let mouse = |t: &mut Terminal, m: TermMode| {
-            if on {
+            if on || !t.config.quirks.mouse_reset_keeps_other_modes {
                 t.mode.remove(TermMode::MOUSE_MODE);
             }
             t.mode.set(m, on);
@@ -1237,14 +1239,11 @@ impl Terminal {
             (0, 0, b'Z') => self.tab_backward(n1()),
             (0, 0, b'b') => self.repeat_last(n1()),
             (0, 0, b'c') if p.get(0) == 0 => self.primary_device_attributes(),
-            (b'>', 0, b'c') if p.get(0) == 0 => {
-                let v = env!("CARGO_PKG_VERSION");
-                let mut parts = v.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
-                let num = parts.next().unwrap_or(0) * 10000
-                    + parts.next().unwrap_or(0) * 100
-                    + parts.next().unwrap_or(0);
-                self.reply(&format!("\x1b[>1;{num};0c"));
-            }
+            // DA2 answers with a fixed xterm patch level, not the crate
+            // version: programs read it as xterm's. vim needs at least 277
+            // to use SGR mouse reports (the same answer WezTerm gives).
+            // XTVERSION names the real version.
+            (b'>', 0, b'c') if p.get(0) == 0 => self.reply("\x1b[>1;277;0c"),
             (b'=', 0, b'c') if p.get(0) == 0 => self.reply("\x1bP!|00000000\x1b\\"),
             (0, 0, b'd') => self.goto_line(n1() - 1),
             (0, 0, b'g') => match p.get(0) {

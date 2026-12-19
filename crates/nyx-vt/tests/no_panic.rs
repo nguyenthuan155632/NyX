@@ -616,6 +616,7 @@ fn configs() -> Vec<Config> {
         locking_shift_is_global: true,
         edits_keep_wide_halves: true,
         per_codepoint_width: true,
+        mouse_reset_keeps_other_modes: true,
     };
     let mut quirky = Config {
         quirks: all,
