@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon-1024.png" width="128" alt="Nyx icon">
+  <img src="assets/icon-1024.png" width="128" alt="Nyx icon: a terminal prompt inside a glowing solar eclipse">
 </p>
 
 <h1 align="center">Nyx</h1>
