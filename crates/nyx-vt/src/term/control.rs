@@ -361,6 +361,14 @@ impl Terminal {
         }
     }
 
+    /// Erase from column `x` to the end of line `y` (EL 0 / ED 0). Nothing
+    /// is left to continue on the next line, so the line is no longer
+    /// soft-wrapped (xterm ClearRight).
+    fn erase_right(&mut self, y: usize, x: usize) {
+        self.erase_cells(y, x, self.cols);
+        self.scr_mut().grid.row_mut(y).wrapped = false;
+    }
+
     fn clear_row(&mut self, y: usize) {
         let blank = self.blank();
         self.scr_mut().grid.row_mut(y).clear(blank);
@@ -379,7 +387,7 @@ impl Terminal {
         let lines = self.lines;
         match mode {
             0 => {
-                self.erase_cells(y, x, self.cols);
+                self.erase_right(y, x);
                 for yy in y + 1..lines {
                     self.clear_row(yy);
                 }
@@ -445,10 +453,10 @@ impl Terminal {
         match mode {
             // With a pending wrap the cursor is logically past the last
             // column, so there is nothing to its right.
-            0 if pending => {}
-            0 => self.erase_cells(y, x, self.cols),
+            0 if pending => self.scr_mut().grid.row_mut(y).wrapped = false,
+            0 => self.erase_right(y, x),
             1 => self.erase_cells(y, 0, x + 1),
-            2 => self.erase_cells(y, 0, self.cols),
+            2 => self.erase_right(y, 0),
             _ => {}
         }
     }

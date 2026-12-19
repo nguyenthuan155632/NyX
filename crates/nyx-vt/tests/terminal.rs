@@ -2847,3 +2847,42 @@ fn per_codepoint_width_quirk_keeps_the_old_layout() {
     );
     assert_eq!(cursor(&t), (7, 0));
 }
+
+// ----- erasing and editing -------------------------------------------------
+
+// Erasing to the end of a row leaves nothing to continue on the next line,
+// so the row is no longer soft-wrapped (xterm ClearRight). Here a shell line
+// editor shortens a command line that had wrapped.
+#[test]
+fn erase_to_end_of_line_clears_soft_wrap() {
+    let mut t = term(10, 6);
+    feed(&mut t, "$ 0123456789abc");
+    assert!(t.row(0).unwrap().is_wrapped());
+    feed(&mut t, "\x1b[A\x1b[9G\x1b[J\r\nout\r\n$ ");
+    assert!(!t.row(0).unwrap().is_wrapped());
+    t.start_selection(SelectionKind::Lines, Point::new(0, 0), Side::Left);
+    assert_eq!(t.selection_to_string().as_deref(), Some("$ 012345"));
+    // Reflow must keep "out" on its own line, narrower or wider.
+    t.resize(8, 6);
+    t.resize(10, 6);
+    assert_eq!(&screen(&t)[..3], &["$ 012345", "out", "$"]);
+    t.resize(20, 6);
+    assert_eq!(&screen(&t)[..3], &["$ 012345", "out", "$"]);
+}
+
+#[test]
+fn erase_whole_line_clears_soft_wrap() {
+    let mut t = term(10, 6);
+    feed(&mut t, "0123456789abc\x1b[A\x1b[2K\rnew");
+    assert!(!t.row(0).unwrap().is_wrapped());
+    // EL 0 does the same. EL 1 and ECH (xterm ClearInLine) leave it.
+    let mut t = term(10, 6);
+    feed(&mut t, "0123456789abc\x1b[A\x1b[5G\x1b[K");
+    assert!(!t.row(0).unwrap().is_wrapped());
+    let mut t = term(10, 6);
+    feed(&mut t, "0123456789abc\x1b[A\x1b[5G\x1b[6X");
+    assert!(t.row(0).unwrap().is_wrapped());
+    let mut t = term(10, 6);
+    feed(&mut t, "0123456789abc\x1b[A\x1b[5G\x1b[1K");
+    assert!(t.row(0).unwrap().is_wrapped());
+}
