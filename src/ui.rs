@@ -285,6 +285,9 @@ fn label(
 fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let s = ui.s;
     let bar = Rect::new(0.0, 0.0, st.width, TITLE_H * s);
+    // A dark wash under the light veil, so what shows through the glass does
+    // not crowd the tabs.
+    quad(&mut ui.under, bar, 0.0, rgb(0x060912, 0.3));
     quad(&mut ui.under, bar, 0.0, white(0.045));
     quad(&mut ui.under, Rect::new(0.0, bar.h - ui.hair, st.width, ui.hair), 0.0, white(0.08));
     ui.hits.push((bar, Hit::TitleBar));
