@@ -194,6 +194,54 @@ pub fn send(dir: &Path, open: &Open) -> io::Result<Sent> {
     }
 }
 
+/// Hand `open` to the running app, or start one with `launch` (which passes
+/// `open` along itself). `Sent::NotRunning` means it was launched.
+///
+/// Launching is one client at a time, under `nyx.launch.lock`, and lasts
+/// until the new app listens: until then nothing shows that an app is on its
+/// way, and a second `nyx DIR` would start it again, which Launch Services
+/// turns into a reopen of the app starting up, without that DIR. So a
+/// client that finds nobody running waits for any launch under way, asks
+/// again, and launches only if there is still nobody.
+pub fn send_or_launch(
+    dir: &Path,
+    open: &Open,
+    launch: impl FnOnce() -> io::Result<()>,
+) -> io::Result<Sent> {
+    if send(dir, open)? == Sent::Delivered {
+        return Ok(Sent::Delivered);
+    }
+    std::fs::create_dir_all(dir)?;
+    let launching = open_lock_file(&launch_lock_path(dir))?;
+    launching.lock()?;
+    if send(dir, open)? == Sent::Delivered {
+        return Ok(Sent::Delivered);
+    }
+    launch()?;
+    wait_listening(dir, STARTING_WAIT);
+    Ok(Sent::NotRunning)
+}
+
+fn launch_lock_path(dir: &Path) -> PathBuf {
+    dir.join("nyx.launch.lock")
+}
+
+/// Wait up to `limit` for an app to listen in `dir`. Whether it does.
+fn wait_listening(dir: &Path, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        // An empty request: the app answers it with an error and does
+        // nothing.
+        if UnixStream::connect(socket_path(dir)).is_ok() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn deliver(mut stream: UnixStream, open: &Open) -> io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
@@ -274,6 +322,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(taken, Ok(true)), "lock: {taken:?}");
         assert_eq!(sent.unwrap(), Sent::NotRunning);
+    }
+
+    /// `nyx A; nyx B` (or both at once) with Nyx not running: one app is
+    /// started, with A, and B reaches it over the socket rather than
+    /// starting it again (which would lose B).
+    #[test]
+    fn a_second_client_waits_for_the_app_the_first_one_starts() {
+        use std::sync::{Arc, Mutex};
+        let dir = scratch("launch");
+        let (tx, rx) = mpsc::channel::<Open>();
+        let app: Arc<Mutex<Vec<(Lock, Server)>>> = Arc::default();
+        let launches = Arc::new(Mutex::new(0));
+        let client = |name: &str| {
+            let (dir, tx, app, launches) = (dir.clone(), tx.clone(), app.clone(), launches.clone());
+            let open = Open { dir: Some(PathBuf::from(format!("/{name}"))), tab: false };
+            thread::spawn(move || {
+                let launch_open = open.clone();
+                let app_dir = dir.clone();
+                send_or_launch(&dir, &open, move || {
+                    *launches.lock().unwrap() += 1;
+                    // The app takes a moment before it holds the lock, and
+                    // another before it listens.
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(150));
+                        // A client checking for a running app holds the
+                        // lock for a moment; the real app retries too.
+                        let lock = loop {
+                            if let Some(lock) = lock(&app_dir).unwrap() {
+                                break lock;
+                            }
+                            thread::sleep(Duration::from_millis(5));
+                        };
+                        tx.send(launch_open).unwrap();
+                        thread::sleep(Duration::from_millis(150));
+                        let tx = Mutex::new(tx);
+                        let server = lock.serve(move |o| tx.lock().unwrap().send(o).is_ok()).unwrap();
+                        app.lock().unwrap().push((lock, server));
+                    });
+                    Ok(())
+                })
+                .unwrap()
+            })
+        };
+        let a = client("a");
+        let b = client("b");
+        let mut sent = [a.join().unwrap(), b.join().unwrap()];
+        sent.sort_by_key(|s| *s == Sent::Delivered);
+        assert_eq!(sent, [Sent::NotRunning, Sent::Delivered]);
+        // And one more, right after.
+        assert_eq!(client("c").join().unwrap(), Sent::Delivered);
+        let mut got: Vec<PathBuf> = (0..3)
+            .map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap().dir.unwrap())
+            .collect();
+        got.sort();
+        assert_eq!(got, ["/a", "/b", "/c"].map(PathBuf::from));
+        assert_eq!(*launches.lock().unwrap(), 1);
+        app.lock().unwrap().clear();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

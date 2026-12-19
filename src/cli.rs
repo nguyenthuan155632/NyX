@@ -56,6 +56,10 @@ pub struct Context {
     pub tty: bool,
     /// The binary is the one inside Nyx.app.
     pub bundled: bool,
+    /// Started by Launch Services (Finder, the Dock, `open -a`): its parent
+    /// is launchd. To Launch Services this process already is the running
+    /// Nyx, so it must not hand anything to `open -a` again.
+    pub launched: bool,
 }
 
 impl Context {
@@ -63,6 +67,7 @@ impl Context {
         Self {
             tty: std::io::stdin().is_terminal(),
             bundled: bundle().is_some(),
+            launched: unsafe { libc::getppid() } == 1,
         }
     }
 }
@@ -111,6 +116,13 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if launch {
         return Ok(Cli::App(Some(Open { dir, tab })));
     }
+    // `open -a Nyx --args DIR`: this is the app, with no shell to resolve
+    // DIR against (Launch Services starts apps in `/`). Asking `open -a` to
+    // start the app would only reach this same process, without DIR.
+    if ctx.bundled && ctx.launched && !ctx.tty {
+        let dir = dir.map(|d| normalize(Path::new("/"), &d));
+        return Ok(Cli::App(Some(Open { dir, tab })));
+    }
     Ok(Cli::Open { dir, tab })
 }
 
@@ -119,6 +131,19 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
 /// the name the shell shows. An error when it is not a directory.
 pub fn resolve_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf, String> {
     let given = dir.unwrap_or(Path::new("."));
+    let out = normalize(cwd, given);
+    match std::fs::metadata(&out) {
+        Ok(meta) if meta.is_dir() => Ok(out),
+        Ok(_) => Err(format!("{}: not a directory", given.display())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("{}: no such directory", given.display()))
+        }
+        Err(err) => Err(format!("{}: {err}", given.display())),
+    }
+}
+
+/// `given` joined to `cwd`, with `.` and `..` worked out by name.
+fn normalize(cwd: &Path, given: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in cwd.join(given).components() {
         match part {
@@ -129,14 +154,7 @@ pub fn resolve_dir(dir: Option<&Path>, cwd: &Path) -> Result<PathBuf, String> {
             other => out.push(other),
         }
     }
-    match std::fs::metadata(&out) {
-        Ok(meta) if meta.is_dir() => Ok(out),
-        Ok(_) => Err(format!("{}: not a directory", given.display())),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("{}: no such directory", given.display()))
-        }
-        Err(err) => Err(format!("{}: {err}", given.display())),
-    }
+    out
 }
 
 /// The current directory as the shell names it: `$PWD` when it is the same
@@ -192,7 +210,7 @@ pub fn open(dir: Option<&Path>, tab: bool) -> i32 {
         eprintln!("nyx: no application support directory");
         return 1;
     };
-    match instance::send(&state, &request) {
+    match instance::send_or_launch(&state, &request, || launch(&request)) {
         Ok(Sent::Delivered) => {
             // Bring the app to the front; it has put the new window on top.
             if let Some(app) = bundle() {
@@ -200,13 +218,7 @@ pub fn open(dir: Option<&Path>, tab: bool) -> i32 {
             }
             0
         }
-        Ok(Sent::NotRunning) => match launch(&request) {
-            Ok(()) => 0,
-            Err(err) => {
-                eprintln!("nyx: cannot start Nyx: {err}");
-                1
-            }
-        },
+        Ok(Sent::NotRunning) => 0,
         Err(err) => {
             eprintln!("nyx: {err}");
             1
@@ -237,7 +249,7 @@ fn launch(open: &Open) -> std::io::Result<()> {
         return if status.success() {
             Ok(())
         } else {
-            Err(std::io::Error::other(format!("open exited with {status}")))
+            Err(std::io::Error::other(format!("cannot start Nyx: open exited with {status}")))
         };
     }
     use std::os::unix::process::CommandExt;
@@ -253,7 +265,9 @@ fn launch(open: &Open) -> std::io::Result<()> {
             Ok(())
         });
     }
-    cmd.spawn().map(drop)
+    cmd.spawn()
+        .map(drop)
+        .map_err(|err| std::io::Error::other(format!("cannot start Nyx: {err}")))
 }
 
 #[cfg(test)]
@@ -264,9 +278,15 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
-    const SHELL: Context = Context { tty: true, bundled: true };
-    const FINDER: Context = Context { tty: false, bundled: true };
-    const DEV: Context = Context { tty: true, bundled: false };
+    const SHELL: Context = Context { tty: true, bundled: true, launched: false };
+    const FINDER: Context = Context { tty: false, bundled: true, launched: true };
+    const DEV: Context = Context { tty: true, bundled: false, launched: false };
+    /// The app's binary run by a script or editor, without a terminal.
+    const SCRIPT: Context = Context { tty: false, bundled: true, launched: false };
+
+    fn app(dir: Option<&str>, tab: bool) -> Cli {
+        Cli::App(Some(Open { dir: dir.map(PathBuf::from), tab }))
+    }
 
     fn open(dir: Option<&str>, tab: bool) -> Cli {
         Cli::Open { dir: dir.map(PathBuf::from), tab }
@@ -282,7 +302,11 @@ mod tests {
 
     #[test]
     fn directories_and_options() {
-        assert_eq!(parse(&args(&["."]), FINDER), Ok(open(Some("."), false)));
+        // From Launch Services the directory is for this process, the app,
+        // to open: handing it to `open -a` would only reach this process
+        // again and lose it. Launch Services starts apps in `/`.
+        assert_eq!(parse(&args(&["."]), FINDER), Ok(app(Some("/"), false)));
+        assert_eq!(parse(&args(&["."]), SCRIPT), Ok(open(Some("."), false)));
         assert_eq!(parse(&args(&["--tab", "src"]), SHELL), Ok(open(Some("src"), true)));
         assert_eq!(parse(&args(&["--tab", "--window", "a"]), SHELL), Ok(open(Some("a"), false)));
         assert_eq!(parse(&args(&["--tab"]), DEV), Ok(open(None, true)));
@@ -293,6 +317,17 @@ mod tests {
         assert_eq!(parse(&args(&["a", "-V"]), SHELL), Ok(Cli::Version));
         assert!(parse(&args(&["a", "b"]), SHELL).is_err());
         assert!(parse(&args(&["--bogus"]), SHELL).is_err());
+    }
+
+    /// `open -a Nyx --args DIR` with Nyx not running: this process is the
+    /// app and must open DIR itself.
+    #[test]
+    fn repro_launch_services_dir_argument_runs_the_app() {
+        assert_eq!(parse(&args(&["/tmp"]), FINDER), Ok(app(Some("/tmp"), false)));
+        assert_eq!(parse(&args(&["--tab", "a/../b"]), FINDER), Ok(app(Some("/b"), true)));
+        assert_eq!(parse(&args(&["--tab"]), FINDER), Ok(app(None, true)));
+        assert!(parse(&args(&["--bogus"]), FINDER).is_err());
+        assert!(matches!(parse(&args(&["setup"]), FINDER), Ok(Cli::Setup(_))));
     }
 
     #[test]
