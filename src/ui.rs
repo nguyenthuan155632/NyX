@@ -611,6 +611,14 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         let accent = SEGMENT_ACCENTS[i % SEGMENT_ACCENTS.len()];
         let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
         quad(&mut ui.under, chip, 7.0 * s, tint(accent, 0.11));
+        // Right-to-left text is reordered when it is shaped, so parts placed
+        // by the width of the logical text before them would land in the
+        // wrong place: draw it whole, in one colour.
+        if has_rtl(&text) {
+            label(&mut ui.under, x + pad, cy, text, (font, size, LABEL), Some(limit - x - pad));
+            x += w + step;
+            continue;
+        }
         // Parts between " · " get their own colour; each starts where the
         // text before it ends, so the chip is as wide as the whole text.
         let mut at = 0;
@@ -627,6 +635,16 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         }
         x += w + step;
     }
+}
+
+/// Whether `text` has right-to-left letters (Hebrew, Arabic, Syriac, Thaana,
+/// N'Ko and the like) or explicit right-to-left marks.
+fn has_rtl(text: &str) -> bool {
+    !text.is_ascii()
+        && text.chars().any(|c| {
+            matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF
+                | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF | 0x200F | 0x202B | 0x202E | 0x2067)
+        })
 }
 
 /// Separator between the parts of a program's status segment.
@@ -1248,6 +1266,26 @@ mod tests {
         for pair in items.windows(2) {
             assert!(pair[0].1 <= pair[1].0 + 0.5, "{pair:?}");
         }
+    }
+
+    /// A segment with right-to-left text is one label: its parts cannot be
+    /// placed by the width of the (logical) text before them.
+    #[test]
+    fn right_to_left_segments_are_drawn_whole() {
+        assert!(has_rtl("שלום"));
+        assert!(has_rtl("ctx · مرحبا"));
+        assert!(!has_rtl("Fable 5.2 · ctx 51% · 日本"));
+        let segment = "עברית · ctx 51% · $1.20";
+        let status = StatusInfo {
+            segments: vec![segment.into(), "Fable · ctx 5%".into()],
+            ..StatusInfo::default()
+        };
+        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
+        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        assert_eq!(texts.iter().filter(|t| t.as_str() == segment).count(), 1, "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "עברית" || t == "ctx 51%"), "{texts:?}");
+        // Left-to-right segments still get their coloured parts.
+        assert!(texts.iter().any(|t| t == "Fable") && texts.iter().any(|t| t == "ctx 5%"), "{texts:?}");
     }
 
     #[test]
