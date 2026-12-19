@@ -47,8 +47,9 @@ rest out.
 - Tabs in the title bar, with overflow scrolling when there are many
 - Split panes, right and down, nested as deep as you like, with draggable
   dividers and dimming of inactive panes
-- Status bar with git branch and changed-file count, shell, grid size and
-  frame time
+- Status bar with git branch and changed-file count, the running program,
+  how the last command ended and how long it took, grid size and frame
+  time; programs can add their own segments (see [Status bar](#status-bar))
 - Session restore: after a quit or a restart, windows, tabs, splits and each
   pane's directory come back (running programs and scrollback do not)
 
@@ -175,6 +176,113 @@ The app is signed ad hoc, not notarised.
 | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | Scroll |
 
 The command palette lists every command.
+
+## Status bar
+
+The bar under the panes shows what Nyx knows about the focused pane, and
+only what it knows (nothing is shown in place of a missing value):
+
+- the git branch, with `✦ N` for N changed files;
+- the program in the foreground, while it is not the shell itself;
+- how the last command ended, e.g. `✓ 1.2s` or `✗ 127 · 3m 05s`, when the
+  shell marks commands with OSC 133 (`C` when a command starts, `D;<exit>`
+  when it ends);
+- the number of panes, when there is more than one;
+- segments set by programs (below), after Nyx's own items.
+
+On the right are the grid size and frame time; glass fill and blur appear
+for two seconds after you change them.
+
+Branch, changed files and the foreground program are refreshed at most once
+a second per pane, when the focused pane prints something.
+
+Nyx does not set up shell integration. For the last-command item in zsh,
+add something like this to `~/.zshrc`:
+
+```zsh
+_nyx_preexec() { printf '\e]133;C\a' }
+_nyx_precmd() { printf '\e]133;D;%s\a' "$?" }
+preexec_functions+=(_nyx_preexec)
+precmd_functions=(_nyx_precmd $precmd_functions)
+```
+
+### Segments from programs
+
+A program sets a segment of its pane with the user-variable sequence used by
+iTerm2 and WezTerm, naming it `nyx_status_<key>` and giving the text in
+base64; an empty value clears it:
+
+```sh
+printf '\e]1337;SetUserVar=nyx_status_build=%s\a' "$(printf 'build: ok' | base64)"
+printf '\e]1337;SetUserVar=nyx_status_build=\a'
+```
+
+- Segments belong to the pane and go when it closes; the bar shows the
+  focused pane's, ordered by key.
+- A segment set while a command runs (between OSC 133 `C` and `D`) is
+  removed when that command ends, so a tool's segments do not outlive it.
+  Without OSC 133 they stay until cleared.
+- At most 8 segments per pane; keys up to 32 characters of `A-Z a-z 0-9 _ -`;
+  text up to 80 characters, on one line (control characters and newlines
+  become spaces). Longer segments are cut with `…`, and those that would get
+  too narrow are left out, last key first.
+
+[`scripts/nyx-segment.sh`](scripts/nyx-segment.sh) `<key> [text]` does
+this for you (no text clears). It writes to `/dev/tty`, or, when it runs
+without a controlling terminal (as the status line and hook commands of
+coding agents do), to the terminal of the nearest ancestor process that has
+one: the pane the agent runs in. Outside Nyx (`TERM_PROGRAM` other than
+`Nyx`) it does nothing. The samples below use it and need `jq`;
+`scripts/test-status-scripts.sh` checks them against the data in
+`scripts/fixtures/`.
+
+### Claude Code
+
+[`scripts/statusline-nyx.sh`](scripts/statusline-nyx.sh) is a
+[Claude Code status line](https://code.claude.com/docs/en/statusline) that
+puts the model, context use, session cost and, for subscribers, 5-hour and
+7-day rate-limit use in the segment `claude`, e.g.
+`Opus · ctx 8% · $1.23 · 5h 23% · 7d 41%`, and prints the same text as
+Claude Code's own status line. Enable it in `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/path/to/nyx/scripts/statusline-nyx.sh"
+  }
+}
+```
+
+### Codex
+
+[`scripts/codex-nyx-hook.sh`](scripts/codex-nyx-hook.sh) is a
+[Codex hook](https://learn.chatgpt.com/docs/hooks). Codex passes it the model
+and the session's rollout file; from the last `token_count` event there it
+shows the model, context use and the rate-limit windows in the segment
+`codex`, e.g. `gpt-6-luna · ctx 4% · 5h 6% · 7d 21%`. It updates when a
+session starts and after each turn, and clears when the session ends. Add to
+`~/.codex/config.toml` (hooks must be on; see `codex features list`):
+
+```toml
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
+
+[[hooks.SessionEnd]]
+[[hooks.SessionEnd.hooks]]
+type = "command"
+command = "/path/to/nyx/scripts/codex-nyx-hook.sh"
+```
+
+The rollout format is not documented by Codex; if it changes, the segment
+falls back to the model name alone.
 
 ## Configuration
 
