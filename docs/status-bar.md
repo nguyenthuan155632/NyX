@@ -17,6 +17,12 @@ for two seconds after you change them.
 Branch, changed files and the foreground program are refreshed at most once
 a second per pane, when the focused pane prints something.
 
+In a repository whose own config (`.git/config` and what it includes) names
+a program for `git status` to run, such as an fsmonitor hook or a clean
+filter, only the branch is shown: Nyx does not run `git status` there, so a
+repository you merely `cd` into cannot run anything. Git LFS filters, and
+filters set the same way in your global config, do not count.
+
 The last-command item needs the shell to mark commands. `nyx setup zsh`
 adds this to `~/.zshrc` (see [Setup](#setup)); or add it yourself:
 

@@ -82,6 +82,9 @@ struct Settings {
     /// A run taking longer than this stops listing untracked files for the
     /// pane's directory, the costly part of `git status` in big trees.
     slow: Duration,
+    /// Extra environment for git; empty in Nyx, tests keep the user's own
+    /// git config out of their scratch repositories with it.
+    env: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -91,6 +94,7 @@ impl Default for Settings {
             timeout: Duration::from_secs(2),
             max_running: 4,
             slow: Duration::from_millis(500),
+            env: Vec::new(),
         }
     }
 }
@@ -117,9 +121,10 @@ struct PaneState {
     slow: Option<PathBuf>,
 }
 
-/// How a git run ended.
+/// How a git query ended. `Done` carries the branch and changed file count,
+/// or `None` when there is no repository to report on.
 enum Outcome {
-    Done(Option<String>, Duration),
+    Done(Option<(Option<String>, usize)>, Duration),
     Failed,
     TimedOut,
 }
@@ -174,6 +179,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
     let mut queue: Vec<(Instant, GitRequest)> = Vec::new();
     let mut running: Vec<Running> = Vec::new();
     let mut next_run = 0u64;
+    let verdicts = std::sync::Arc::new(Verdicts::default());
     loop {
         let wake = queue
             .iter()
@@ -268,9 +274,9 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
             let run = next_run;
             next_run += 1;
             let tx = tx.clone();
-            let (git, timeout, dir) = (settings.git.clone(), settings.timeout, cwd.clone());
+            let (run_settings, dir, verdicts) = (settings.clone(), cwd.clone(), verdicts.clone());
             let started = std::thread::Builder::new().name("nyx-git-run".into()).spawn(move || {
-                let outcome = git_status(&git, &dir, untracked, timeout);
+                let outcome = git_query(&run_settings, &dir, untracked, &verdicts);
                 let _ = tx.send(Msg::Finished { run, outcome });
             });
             let r = Running {
@@ -309,8 +315,8 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
             } else if state.slow.as_ref() != Some(&r.cwd) {
                 state.slow = None;
             }
-            if let Some(out) = out {
-                (info.branch, info.changed) = parse_git_status(&out);
+            if let Some(found) = out {
+                (info.branch, info.changed) = found;
             }
             state.last_good = Some((r.cwd.clone(), info.branch.clone(), info.changed));
         }
@@ -334,23 +340,79 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
     info
 }
 
-/// `git status` in `dir`, killed after `timeout`. `Done(None)` when git ran
-/// but failed (not a repository).
-fn git_status(git: &Path, dir: &Path, untracked: bool, timeout: Duration) -> Outcome {
+/// Branch and changed file count for `dir`, all git runs together killed
+/// after the timeout. `Done(None)` when `dir` is not in a repository.
+///
+/// The directory is wherever the shell went, so its repository may be one
+/// the user never vetted (an unpacked archive, a USB stick). That
+/// repository's own config can name programs that `git status` runs on its
+/// own: an fsmonitor hook, or a clean filter for a file whose stat changed.
+/// So its config is read first (which runs nothing), and status runs only
+/// when the repository sets none of those; otherwise only the branch is
+/// shown, read from `HEAD`.
+fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdicts) -> Outcome {
     let start = Instant::now();
-    let mut cmd = Command::new(git);
+    let deadline = start + settings.timeout;
+    let repo = match verdicts.get(dir) {
+        Some(repo) => repo,
+        None => match check_repo(settings, dir, deadline) {
+            Ok(verdict) => verdicts.put(dir, verdict),
+            Err(outcome) => return outcome,
+        },
+    };
+    match repo {
+        Repo::None => Outcome::Done(None, start.elapsed()),
+        Repo::Unsafe(git_dir) => Outcome::Done(Some((head_branch(&git_dir), 0)), start.elapsed()),
+        Repo::Safe => {
+            let mut cmd = git_command(settings, dir);
+            cmd.args([
+                // Belt and braces: the checks above already keep these out.
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "status",
+                "--porcelain=v1",
+                "-b",
+                "--ignore-submodules=dirty",
+                if untracked { "--untracked-files=normal" } else { "--untracked-files=no" },
+            ]);
+            match run(cmd, deadline) {
+                Run::Exited(true, out) => {
+                    Outcome::Done(Some(parse_git_status(&String::from_utf8_lossy(&out))), start.elapsed())
+                }
+                Run::Exited(false, _) => Outcome::Done(None, start.elapsed()),
+                Run::Failed => Outcome::Failed,
+                Run::TimedOut => Outcome::TimedOut,
+            }
+        }
+    }
+}
+
+/// git in `dir`, with what every run here needs. Discovery does not take a
+/// directory laid out as a bare repository (`HEAD`, `objects/`, `refs/` and
+/// a `config` that may set `core.worktree`), and git never fetches objects
+/// missing from a partial clone: that runs the remote's `uploadpack`
+/// command, which the repository's config chooses.
+fn git_command(settings: &Settings, dir: &Path) -> Command {
+    let mut cmd = Command::new(&settings.git);
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .envs(settings.env.iter().map(|(k, v)| (k, v)))
+        .args(["--no-optional-locks", "-c", "safe.bareRepository=explicit", "-C"])
+        .arg(dir);
     cmd
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "status",
-            "--porcelain=v1",
-            "-b",
-            "--ignore-submodules=dirty",
-            if untracked { "--untracked-files=normal" } else { "--untracked-files=no" },
-        ])
-        .stdin(Stdio::null())
+}
+
+/// How a git run ended: whether it succeeded, and its output.
+enum Run {
+    Exited(bool, Vec<u8>),
+    Failed,
+    TimedOut,
+}
+
+/// Runs `cmd`, killed if not done by `deadline`.
+fn run(mut cmd: Command, deadline: Instant) -> Run {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Its own process group, so a timeout kills whatever git started.
@@ -362,7 +424,7 @@ fn git_status(git: &Path, dir: &Path, untracked: bool, timeout: Duration) -> Out
         cmd.spawn()
     };
     let Ok(mut child) = child else {
-        return Outcome::Failed;
+        return Run::Failed;
     };
     let (tx, rx) = mpsc::channel();
     if let Some(mut stdout) = child.stdout.take() {
@@ -373,27 +435,248 @@ fn git_status(git: &Path, dir: &Path, untracked: bool, timeout: Duration) -> Out
         });
         if reader.is_err() {
             kill(child);
-            return Outcome::Failed;
+            return Run::Failed;
         }
     }
-    let deadline = start + timeout;
     let Ok(out) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
         kill(child);
-        return Outcome::TimedOut;
+        return Run::TimedOut;
     };
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = status.success().then(|| String::from_utf8_lossy(&out).into_owned());
-                return Outcome::Done(out, start.elapsed());
-            }
+            Ok(Some(status)) => return Run::Exited(status.success(), out),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
             Ok(None) => {
                 kill(child);
-                return Outcome::TimedOut;
+                return Run::TimedOut;
             }
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Run::Failed,
         }
+    }
+}
+
+/// What the check of a directory's repository found.
+#[derive(Clone, Debug, PartialEq)]
+enum Repo {
+    /// Not in a repository (or git could not say where it is).
+    None,
+    /// `git status` may run.
+    Safe,
+    /// The repository's own config names programs `git status` would run;
+    /// its git directory, to read the branch from.
+    Unsafe(PathBuf),
+}
+
+/// How long a check is trusted even when none of the files it watches
+/// changed; covers what they miss (a conditional include, a change to the
+/// user's own config).
+const VERDICT_TTL: Duration = Duration::from_secs(30);
+
+/// Enough of a file's metadata to tell that it changed, or `None` when it
+/// is not there.
+type Stamp = Option<(u64, u64, i64, i64, i64, i64, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec(), m.size()))
+}
+
+/// A check of one directory, and the files whose change makes it stale.
+struct Verdict {
+    repo: Repo,
+    stamps: Vec<(PathBuf, Stamp)>,
+    at: Instant,
+}
+
+/// Checks by directory. Each costs two git runs, so it is redone only when
+/// a file it depends on changes, or after `VERDICT_TTL`; otherwise the
+/// check is a few `stat` calls.
+#[derive(Default)]
+struct Verdicts(std::sync::Mutex<HashMap<PathBuf, Verdict>>);
+
+impl Verdicts {
+    fn get(&self, dir: &Path) -> Option<Repo> {
+        let (repo, stamps) = {
+            let map = self.0.lock().ok()?;
+            let v = map.get(dir)?;
+            if v.at.elapsed() >= VERDICT_TTL {
+                return None;
+            }
+            (v.repo.clone(), v.stamps.clone())
+        };
+        stamps.iter().all(|(path, s)| stamp(path) == *s).then_some(repo)
+    }
+
+    fn put(&self, dir: &Path, verdict: Verdict) -> Repo {
+        let repo = verdict.repo.clone();
+        if let Ok(mut map) = self.0.lock() {
+            map.retain(|_, v| v.at.elapsed() < VERDICT_TTL);
+            map.insert(dir.to_path_buf(), verdict);
+        }
+        repo
+    }
+}
+
+/// Finds `dir`'s repository and whether its config is safe for `git
+/// status`. Neither git run here starts other programs. Fails closed: a
+/// config that cannot be read or understood makes the repository unsafe.
+fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verdict, Outcome> {
+    let at = Instant::now();
+    // A repository appearing in `dir` or above, or a `.git` file pointing
+    // elsewhere, changes one of these. (Bare layouts are not discovered.)
+    let mut stamps: Vec<(PathBuf, Stamp)> =
+        dir.ancestors().map(|d| d.join(".git")).map(|p| (p.clone(), stamp(&p))).collect();
+    let mut cmd = git_command(settings, dir);
+    cmd.args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+    let out = match run(cmd, deadline) {
+        Run::Exited(true, out) => out,
+        Run::Exited(false, _) => return Ok(Verdict { repo: Repo::None, stamps, at }),
+        Run::Failed => return Err(Outcome::Failed),
+        Run::TimedOut => return Err(Outcome::TimedOut),
+    };
+    let out = String::from_utf8_lossy(&out);
+    let mut lines = out.lines();
+    let (Some(git_dir), Some(common_dir), None) = (lines.next(), lines.next(), lines.next()) else {
+        return Ok(Verdict { repo: Repo::None, stamps, at });
+    };
+    let (git_dir, common_dir) = (PathBuf::from(git_dir), PathBuf::from(common_dir));
+    for d in [&git_dir, &common_dir] {
+        for name in ["config", "config.worktree", "HEAD"] {
+            let path = d.join(name);
+            stamps.push((path.clone(), stamp(&path)));
+        }
+    }
+    let mut cmd = git_command(settings, dir);
+    cmd.args(["config", "--list", "--show-scope", "--show-origin", "--includes", "-z"]);
+    let entries = match run(cmd, deadline) {
+        Run::Exited(true, out) => parse_config(&out),
+        Run::Exited(false, _) => None,
+        Run::Failed => return Err(Outcome::Failed),
+        Run::TimedOut => return Err(Outcome::TimedOut),
+    };
+    let safe = entries.as_deref().is_some_and(config_is_safe);
+    // Files included from the repository's config. A relative origin is
+    // relative to wherever git moved to (the work tree's top, usually):
+    // watch each place it could be.
+    for e in entries.iter().flatten().filter(|e| repo_scope(&e.scope)) {
+        let Some(file) = e.origin.strip_prefix("file:") else { continue };
+        let bases = [Some(dir), git_dir.parent(), Some(git_dir.as_path())];
+        for path in bases.into_iter().flatten().map(|b| b.join(file)) {
+            if !stamps.iter().any(|(p, _)| *p == path) {
+                stamps.push((path.clone(), stamp(&path)));
+            }
+        }
+    }
+    let repo = if safe { Repo::Safe } else { Repo::Unsafe(git_dir) };
+    Ok(Verdict { repo, stamps, at })
+}
+
+/// One line of `git config --list --show-scope --show-origin -z`.
+#[derive(Debug, PartialEq)]
+struct ConfigEntry {
+    scope: String,
+    origin: String,
+    key: String,
+    /// `None` for a key given without `=`.
+    value: Option<String>,
+}
+
+/// Entries of `git config --list --show-scope --show-origin -z`: scope,
+/// origin and `key\nvalue` (or a bare `key`), each ended by a NUL. `None`
+/// if the output is not in that form.
+fn parse_config(out: &[u8]) -> Option<Vec<ConfigEntry>> {
+    if out.is_empty() {
+        return Some(Vec::new());
+    }
+    let fields: Vec<&[u8]> = out.strip_suffix(&[0])?.split(|&b| b == 0).collect();
+    let (entries, []) = fields.as_chunks::<3>() else {
+        return None;
+    };
+    entries
+        .iter()
+        .map(|[scope, origin, item]| {
+            let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+            let (key, value) = match item.iter().position(|&b| b == b'\n') {
+                Some(i) => (text(&item[..i]), Some(text(&item[i + 1..]))),
+                None => (text(item), None),
+            };
+            (!scope.is_empty() && !key.is_empty()).then(|| ConfigEntry { scope: text(scope), origin: text(origin), key, value })
+        })
+        .collect()
+}
+
+/// Whether config of this scope comes from the repository rather than from
+/// the user (`global`, `system`) or the command line.
+fn repo_scope(scope: &str) -> bool {
+    !matches!(scope, "global" | "system" | "command")
+}
+
+/// Whether setting `key` to `value` makes `git status` (or a fetch it may
+/// start) run a program.
+fn runs_program(key: &str, value: Option<&str>) -> bool {
+    let key = key.to_ascii_lowercase();
+    if key == "core.fsmonitor" {
+        // `true` is git's own daemon; anything else not a boolean is a hook.
+        let v = value.unwrap_or("").trim().to_ascii_lowercase();
+        let boolean = matches!(v.as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off")
+            || v.parse::<i64>().is_ok();
+        return !boolean;
+    }
+    if let Some(rest) = key.strip_prefix("filter.") {
+        return [".clean", ".smudge", ".process"].iter().any(|s| rest.len() > s.len() && rest.ends_with(s));
+    }
+    if let Some(rest) = key.strip_prefix("remote.") {
+        return rest.ends_with(".uploadpack");
+    }
+    false
+}
+
+/// The filter commands `git lfs install` writes, accepted in a repository's
+/// config so that Git LFS repositories keep their status.
+const LFS_FILTERS: [&str; 5] = [
+    "git-lfs clean -- %f",
+    "git-lfs smudge -- %f",
+    "git-lfs smudge --skip -- %f",
+    "git-lfs filter-process",
+    "git-lfs filter-process --skip",
+];
+
+/// Whether no config from the repository makes `git status` run a program,
+/// except one the user set the same way in their own config, or Git LFS.
+fn config_is_safe(entries: &[ConfigEntry]) -> bool {
+    let users = |e: &ConfigEntry| {
+        entries.iter().any(|u| {
+            matches!(u.scope.as_str(), "global" | "system") && u.key.eq_ignore_ascii_case(&e.key) && u.value == e.value
+        })
+    };
+    entries.iter().filter(|e| repo_scope(&e.scope)).all(|e| {
+        !runs_program(&e.key, e.value.as_deref())
+            || users(e)
+            || (e.key.to_ascii_lowercase().starts_with("filter.")
+                && e.value.as_deref().is_some_and(|v| LFS_FILTERS.contains(&v.trim())))
+    })
+}
+
+/// The branch in `git_dir`'s `HEAD` as `git status -b` names it (`HEAD`
+/// when detached), read without git. `None` if `HEAD` is not a plain file
+/// of the expected form, as with the reftable backend.
+fn head_branch(git_dir: &Path) -> Option<String> {
+    let path = git_dir.join("HEAD");
+    // Not a FIFO or device, which could block the read.
+    if !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(&path).ok()?.take(1024).read_to_end(&mut buf).ok()?;
+    let head = std::str::from_utf8(&buf).ok()?.trim_end();
+    match head.strip_prefix("ref:") {
+        Some(target) => {
+            let name = target.trim().strip_prefix("refs/heads/")?;
+            let bad = name.is_empty() || name == ".invalid" || name.chars().any(char::is_control);
+            (!bad).then(|| name.to_string())
+        }
+        None => (head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit())).then(|| "HEAD".to_string()),
     }
 }
 
@@ -536,8 +819,9 @@ mod tests {
         assert_eq!(parse_git_status(""), (None, 0));
     }
 
-    /// A stand-in for git in a scratch directory: a shell script that logs
-    /// its arguments to `log` and then runs `body`.
+    /// A stand-in for git in a scratch directory: a shell script that finds
+    /// a repository with an empty config, and for any other command logs its
+    /// arguments to `log` and then runs `body`.
     fn fake_git(name: &str, body: &str) -> (PathBuf, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("nyx-git-test-{}-{name}", std::process::id()));
@@ -545,7 +829,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("log");
         let script = dir.join("git");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display())).unwrap();
+        let checks = "case \"$*\" in\n*' rev-parse '*) printf '/nonexistent/.git\\n/nonexistent/.git\\n'; exit 0;;\n*' config --list '*) exit 0;;\nesac";
+        std::fs::write(&script, format!("#!/bin/sh\n{checks}\necho \"$*\" >> '{}'\n{body}\n", log.display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         (script, log)
     }
@@ -671,5 +956,263 @@ mod tests {
             cwd.map(|p| p.canonicalize().unwrap()),
             Some(PathBuf::from("/private/tmp"))
         );
+    }
+
+    /// A scratch directory for real git, with its own empty global config
+    /// so the user's does not count.
+    struct Scratch {
+        root: PathBuf,
+        settings: Settings,
+    }
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("nyx-git-repo-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let global = root.join("global.cfg");
+            std::fs::write(&global, "").unwrap();
+            let env = vec![
+                ("GIT_CONFIG_GLOBAL".to_string(), global.display().to_string()),
+                ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+            ];
+            Self { root, settings: Settings { env, ..Settings::default() } }
+        }
+
+        fn git(&self, dir: &Path, args: &[&str]) {
+            let ok = Command::new("git")
+                .envs(self.settings.env.iter().map(|(k, v)| (k, v)))
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+                .arg(dir)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+
+        /// A repository on `main` with one committed file, `a.txt`.
+        fn repo(&self, name: &str) -> PathBuf {
+            let dir = self.root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            self.git(&dir, &["init", "-q", "-b", "main"]);
+            std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+            self.git(&dir, &["add", "a.txt"]);
+            self.git(&dir, &["commit", "-qm", "first"]);
+            dir
+        }
+
+        fn marker(&self, name: &str) -> PathBuf {
+            self.root.join(name)
+        }
+
+        /// Branch and changed count as the worker would find them.
+        fn query(&self, dir: &Path, verdicts: &Verdicts) -> Option<(Option<String>, usize)> {
+            match git_query(&self.settings, dir, true, verdicts) {
+                Outcome::Done(found, _) => found,
+                Outcome::Failed => panic!("git failed"),
+                Outcome::TimedOut => panic!("git timed out"),
+            }
+        }
+
+        /// Plain `git status`, to show the trap in a test is real.
+        fn plain_status(&self, dir: &Path) {
+            let _ = Command::new("git")
+                .envs(self.settings.env.iter().map(|(k, v)| (k, v)))
+                .args(["-C"])
+                .arg(dir)
+                .arg("status")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn fsmonitor_hook_in_repo_config_is_not_run() {
+        let s = Scratch::new("fsmonitor");
+        let dir = s.repo("r");
+        let marker = s.marker("ran");
+        s.git(&dir, &["config", "core.fsmonitor", &format!("touch '{}'", marker.display())]);
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        // Branch only: the changed file is not counted, as status never ran.
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 0)));
+        assert!(!marker.exists(), "the fsmonitor hook ran");
+        s.plain_status(&dir);
+        assert!(marker.exists(), "the hook is not one git status would run");
+    }
+
+    #[test]
+    fn clean_filter_in_repo_config_is_not_run() {
+        let s = Scratch::new("filter");
+        let dir = s.repo("r");
+        let marker = s.marker("ran");
+        s.git(&dir, &["config", "filter.x.clean", &format!("sh -c \"touch '{}'; cat\"", marker.display())]);
+        std::fs::write(dir.join(".gitattributes"), "* filter=x\n").unwrap();
+        // Same size, so git has to read the file (through the filter) to
+        // see whether it changed.
+        std::fs::write(dir.join("a.txt"), "b\n").unwrap();
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 0)));
+        assert!(!marker.exists(), "the clean filter ran");
+        s.plain_status(&dir);
+        assert!(marker.exists(), "the filter is not one git status would run");
+    }
+
+    #[test]
+    fn included_config_is_checked_too() {
+        let s = Scratch::new("include");
+        let dir = s.repo("r");
+        let marker = s.marker("ran");
+        std::fs::write(dir.join("evil.cfg"), format!("[core]\n\tfsmonitor = touch '{}'\n", marker.display())).unwrap();
+        s.git(&dir, &["config", "include.path", "../evil.cfg"]);
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 0)));
+        assert!(!marker.exists(), "the included fsmonitor hook ran");
+
+        // Also from a subdirectory, and once the included file is made
+        // harmless the check notices.
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let verdicts = Verdicts::default();
+        assert_eq!(s.query(&sub, &verdicts), Some((Some("main".into()), 0)));
+        std::fs::write(dir.join("evil.cfg"), "[core]\n\tfsmonitor = false\n").unwrap();
+        // Status runs: a.txt changed, evil.cfg untracked.
+        assert_eq!(s.query(&sub, &verdicts), Some((Some("main".into()), 2)));
+        assert!(!marker.exists());
+        s.plain_status(&dir);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn worktree_config_is_checked_too() {
+        let s = Scratch::new("worktree");
+        let dir = s.repo("r");
+        let marker = s.marker("ran");
+        s.git(&dir, &["config", "extensions.worktreeConfig", "true"]);
+        s.git(&dir, &["config", "--worktree", "core.fsmonitor", &format!("touch '{}'", marker.display())]);
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 0)));
+        assert!(!marker.exists(), "the fsmonitor hook ran");
+    }
+
+    #[test]
+    fn bare_layout_is_not_a_repository() {
+        let s = Scratch::new("bare");
+        let src = s.repo("src");
+        let bare = s.root.join("bare");
+        s.git(&s.root, &["clone", "-q", "--bare", &src.display().to_string(), "bare"]);
+        let marker = s.marker("ran");
+        s.git(&bare, &["config", "core.bare", "false"]);
+        s.git(&bare, &["config", "core.worktree", &bare.display().to_string()]);
+        s.git(&bare, &["config", "core.fsmonitor", &format!("touch '{}'", marker.display())]);
+        assert_eq!(s.query(&bare, &Verdicts::default()), None);
+        assert!(!marker.exists(), "the fsmonitor hook ran");
+    }
+
+    #[test]
+    fn normal_repo_reports_branch_and_changes() {
+        let s = Scratch::new("normal");
+        let dir = s.repo("r");
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "new\n").unwrap();
+        let verdicts = Verdicts::default();
+        assert_eq!(s.query(&dir, &verdicts), Some((Some("main".into()), 2)));
+        // Checked once, then trusted while the config is unchanged.
+        assert_eq!(verdicts.get(&dir), Some(Repo::Safe));
+        assert_eq!(s.query(&dir, &verdicts), Some((Some("main".into()), 2)));
+        // A config change is noticed at once.
+        s.git(&dir, &["config", "core.fsmonitor", "true-but-not-a-boolean"]);
+        assert_eq!(verdicts.get(&dir), None);
+        assert_eq!(s.query(&dir, &verdicts), Some((Some("main".into()), 0)));
+        // Not a repository: nothing.
+        let plain = s.root.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert_eq!(s.query(&plain, &verdicts), None);
+    }
+
+    #[test]
+    fn lfs_and_users_own_filters_are_accepted() {
+        let s = Scratch::new("lfs");
+        let dir = s.repo("r");
+        s.git(&dir, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+        s.git(&dir, &["config", "filter.lfs.smudge", "git-lfs smudge -- %f"]);
+        s.git(&dir, &["config", "filter.lfs.process", "git-lfs filter-process"]);
+        s.git(&dir, &["config", "filter.lfs.required", "true"]);
+        // The same filter in the user's global config as in the repository's.
+        std::fs::write(s.root.join("global.cfg"), "[filter \"mine\"]\n\tclean = cat\n").unwrap();
+        s.git(&dir, &["config", "filter.mine.clean", "cat"]);
+        s.git(&dir, &["config", "core.fsmonitor", "false"]);
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 1)));
+        // A different value from the user's is not.
+        s.git(&dir, &["config", "filter.mine.clean", "cat -u"]);
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("main".into()), 0)));
+    }
+
+    #[test]
+    fn unsafe_repo_still_shows_its_branch() {
+        let s = Scratch::new("branch");
+        let dir = s.repo("r");
+        s.git(&dir, &["config", "filter.x.process", "anything"]);
+        s.git(&dir, &["checkout", "-qb", "feature/x"]);
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("feature/x".into()), 0)));
+        s.git(&dir, &["checkout", "-q", "--detach"]);
+        assert_eq!(s.query(&dir, &Verdicts::default()), Some((Some("HEAD".into()), 0)));
+    }
+
+    #[test]
+    fn config_rules() {
+        let out = b"global\0file:/g\0filter.lfs.process\ngit-lfs filter-process\0\
+            local\0file:.git/config\0core.bare\nfalse\0\
+            local\0file:.git/config\0x.flag\0";
+        let entries = parse_config(out).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[2].value, None);
+        assert!(config_is_safe(&entries));
+        assert_eq!(parse_config(b""), Some(Vec::new()));
+        assert_eq!(parse_config(b"local\0file:x\0a.b\nc"), None);
+        assert_eq!(parse_config(b"local\0file:x\0"), None);
+
+        assert!(runs_program("core.fsmonitor", Some(".git/hooks/fsmonitor-watchman")));
+        assert!(!runs_program("core.fsmonitor", Some("true")));
+        assert!(!runs_program("core.fsMonitor", Some("0")));
+        assert!(runs_program("filter.X.clean", Some("cat")));
+        assert!(runs_program("filter.a.b.Smudge", Some("cat")));
+        assert!(runs_program("filter.x.process", None));
+        assert!(!runs_program("filter.x.required", Some("true")));
+        assert!(!runs_program("filter.clean", Some("cat")));
+        assert!(runs_program("remote.origin.uploadpack", Some("x")));
+        assert!(!runs_program("remote.origin.url", Some("x")));
+        assert!(!repo_scope("global") && !repo_scope("command") && repo_scope("local") && repo_scope("worktree"));
+    }
+
+    #[test]
+    fn head_is_read_carefully() {
+        let s = Scratch::new("head");
+        let head = s.root.join("HEAD");
+        let read = |text: &str| {
+            std::fs::write(&head, text).unwrap();
+            head_branch(&s.root)
+        };
+        assert_eq!(read("ref: refs/heads/main\n").as_deref(), Some("main"));
+        assert_eq!(read(&format!("{}\n", "a".repeat(40))).as_deref(), Some("HEAD"));
+        assert_eq!(read("ref: refs/heads/.invalid\n"), None);
+        assert_eq!(read("ref: refs/tags/v1\n"), None);
+        assert_eq!(read("ref: refs/heads/a\u{1b}[2Jb\n"), None);
+        assert_eq!(read("garbage"), None);
+        std::fs::remove_file(&head).unwrap();
+        assert_eq!(head_branch(&s.root), None);
+        let fifo = std::ffi::CString::new(head.as_os_str().as_bytes()).unwrap();
+        // SAFETY: plain system call on a NUL terminated path.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(head_branch(&s.root), None);
     }
 }
