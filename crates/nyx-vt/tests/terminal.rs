@@ -2297,6 +2297,46 @@ fn placements_evicted_by_history_changes() {
 }
 
 #[test]
+fn region_scrolls_cut_rows_off_placements() {
+    let rows = |t: &Terminal| {
+        let p = t.placements()[0];
+        (p.line, p.rows, p.clip_top, p.clip_bottom)
+    };
+    // Inside a region: rows pushed above its top are cut, the rest stay.
+    let mut t = term(10, 10);
+    feed(&mut t, "\x1b[3;9r\x1b[4;1H");
+    t.apply_graphics(place(1, 1, 4, false));
+    feed(&mut t, "\x1b[2S");
+    assert_eq!(rows(&t), (2, 3, 1, 0));
+    // Back down: the cut rows stay cut; past the bottom more are cut.
+    feed(&mut t, "\x1b[5T");
+    assert_eq!(rows(&t), (7, 2, 1, 1));
+    feed(&mut t, "\x1b[2T");
+    assert!(t.placements().is_empty());
+
+    // On the alternate screen every scroll is a region scroll.
+    let mut t = term(10, 10);
+    feed(&mut t, "\x1b[?1049h\x1b[3;1H");
+    t.apply_graphics(place(1, 1, 4, false));
+    feed(&mut t, "\x1b[10;1H\n\n\n");
+    assert_eq!(rows(&t), (0, 3, 1, 0));
+    assert_eq!(
+        t.visible_placements().map(|(y, _)| y).collect::<Vec<_>>(),
+        [0]
+    );
+    // Line edits shift the same way: DL on the image's first row cuts it.
+    feed(&mut t, "\x1b[1;1H\x1b[M");
+    assert_eq!(rows(&t), (0, 2, 2, 0));
+
+    // A placement that also covers rows outside the region stays put.
+    let mut t = term(10, 10);
+    feed(&mut t, "\x1b[2;1H");
+    t.apply_graphics(place(1, 1, 4, false));
+    feed(&mut t, "\x1b[3;9r\x1b[3S\x1b[2T");
+    assert_eq!(rows(&t), (1, 4, 0, 0));
+}
+
+#[test]
 fn placements_and_erase_display() {
     // ED 2 moves rows with text into scrollback, images on them included.
     let mut t = term(10, 3);

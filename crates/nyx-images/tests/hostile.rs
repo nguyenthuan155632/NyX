@@ -404,11 +404,54 @@ fn input_split_at_every_byte_gives_the_same_result() {
     stream.extend_from_slice(b"\x1bc\x1b[6n");
     stream.extend_from_slice(&apc("a=T,f=24,s=1,v=1,i=8", &[0; 3]));
 
-    let mut whole = T::new(20, 8);
-    whole.feed(&stream);
-    let want = summary(&mut whole);
+    let want = same_at_every_split(&stream);
     assert!(want.0.contains(&ok(8)), "{:?}", want.0);
     assert_eq!(want.3, 1);
+}
+
+#[test]
+fn images_at_the_right_edge_give_the_same_result_at_every_split() {
+    // Images reaching the right edge move the cursor to the next line, also
+    // when the input stops between the ESC and the `\` of the ST: one kitty
+    // image, one iTerm2 image ended by ST rather than BEL, then a kitty
+    // command closed by an ESC that starts a CSI instead of ending an ST.
+    let mut stream = b"\x1b[2;1H".to_vec();
+    stream.extend_from_slice(&apc("a=T,f=24,s=200,v=1,i=10", &[4; 200 * 3]));
+    stream.extend_from_slice(b"wrapped\r");
+    stream.extend_from_slice(b"\x1b]1337;File=inline=1;width=20;height=1;preserveAspectRatio=0:");
+    stream.extend_from_slice(b64(&png(8, 8, false)).as_bytes());
+    stream.extend_from_slice(b"\x1b\\more\r");
+    let edge = apc("a=T,f=24,s=200,v=1,i=11,q=2", &[6; 200 * 3]);
+    stream.extend_from_slice(&edge[..edge.len() - 1]);
+    stream.extend_from_slice(b"[2Cz\r\nlast\x1b[6n");
+
+    let want = same_at_every_split(&stream);
+    assert_eq!(want.0, format!("{}\x1b[5;5R", ok(10)));
+    assert_eq!(want.2.len(), 3, "{:?}", want.2);
+    assert_eq!(want.5[2], "wrapped");
+    // The CSI after the last command cancelled its pending wrap before the
+    // next split point, where the cursor fix-up would have run: `z` stays
+    // on the image's line.
+    assert_eq!(want.5[3], format!("more{}z", " ".repeat(15)));
+    assert_eq!(want.5[4], "last");
+}
+
+/// Feeds `stream` whole, split in two at every byte, byte by byte and in
+/// random pieces, and checks that all give the same result, which it
+/// returns.
+fn same_at_every_split(
+    stream: &[u8],
+) -> (
+    String,
+    (usize, usize),
+    Vec<String>,
+    usize,
+    usize,
+    Vec<String>,
+) {
+    let mut whole = T::new(20, 8);
+    whole.feed(stream);
+    let want = summary(&mut whole);
 
     for split in 1..stream.len() {
         let mut t = T::new(20, 8);
@@ -416,23 +459,23 @@ fn input_split_at_every_byte_gives_the_same_result() {
         t.feed(&stream[split..]);
         assert_eq!(summary(&mut t), want, "split at {split}");
     }
-    // Byte by byte, and in random pieces.
     let mut t = T::new(20, 8);
-    for b in &stream {
+    for b in stream {
         t.feed(&[*b]);
     }
-    assert_eq!(summary(&mut t), want);
+    assert_eq!(summary(&mut t), want, "byte by byte");
     let mut rng = Rng(77);
     for _ in 0..50 {
         let mut t = T::new(20, 8);
-        let mut rest = &stream[..];
+        let mut rest = stream;
         while !rest.is_empty() {
             let n = (1 + rng.next() as usize % 200).min(rest.len());
             t.feed(&rest[..n]);
             rest = &rest[n..];
         }
-        assert_eq!(summary(&mut t), want);
+        assert_eq!(summary(&mut t), want, "random pieces");
     }
+    want
 }
 
 #[test]

@@ -196,6 +196,8 @@ impl Terminal {
                     col: x as u16,
                     cols,
                     rows,
+                    clip_top: 0,
+                    clip_bottom: 0,
                     offset_px,
                     z,
                 });
@@ -234,6 +236,8 @@ impl Terminal {
                     col,
                     cols,
                     rows,
+                    clip_top: 0,
+                    clip_bottom: 0,
                     offset_px: (0, 0),
                     z,
                 });

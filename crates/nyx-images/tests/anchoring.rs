@@ -196,6 +196,35 @@ fn iterm_image_ended_by_bel_wraps_the_cursor_within_the_same_read() {
 }
 
 #[test]
+fn full_width_image_with_the_input_split_inside_its_st() {
+    // The read stops right after the ESC of the ST closing the command; the
+    // `\` comes with the next read. The cursor still wraps once, and the
+    // `\` is not printed.
+    let mut seq = b"\x1b[2;1H".to_vec();
+    seq.extend(apc("a=T,f=24,s=200,v=20,i=1,q=2", &[1; 200 * 20 * 3]));
+    seq.extend(b"next");
+    let k = seq.len() - 5;
+    assert_eq!(&seq[k - 1..=k], b"\x1b\\");
+    let mut whole = T::new(20, 10);
+    whole.feed(&seq);
+    let mut split = T::new(20, 10);
+    split.feed(&seq[..k]);
+    split.feed(&seq[k..]);
+    for t in [&whole, &split] {
+        assert_eq!(t.text(1), "");
+        assert_eq!(t.text(2), "next");
+        assert_eq!(t.cursor(), (2, 4));
+    }
+    // Also when the read after the ESC is a single byte.
+    let mut t = T::new(20, 10);
+    t.feed(&seq[..k]);
+    t.feed(&seq[k..=k]);
+    t.feed(&seq[k + 1..]);
+    assert_eq!(t.text(2), "next");
+    assert_eq!(t.cursor(), (2, 4));
+}
+
+#[test]
 fn full_width_image_wraps_the_cursor_at_the_scroll_region_bottom() {
     let mut t = T::new(80, 24);
     // Region on lines 0..=9, cursor on line 8: the five rows of the image
