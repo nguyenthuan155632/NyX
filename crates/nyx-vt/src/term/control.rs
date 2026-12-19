@@ -461,10 +461,12 @@ impl Terminal {
         }
     }
 
-    /// ICH.
+    /// ICH. Clears a pending wrap (xterm ResetWrap).
     fn insert_blank(&mut self, n: usize) {
+        let keep = self.config.quirks.edits_keep_cursor;
         let (x, y) = {
-            let c = &self.scr().cursor;
+            let c = &mut self.scr_mut().cursor;
+            c.pending_wrap &= keep;
             (c.x, c.y)
         };
         let cols = self.cols;
@@ -496,10 +498,12 @@ impl Terminal {
         }
     }
 
-    /// DCH.
+    /// DCH. Clears a pending wrap, as ICH does.
     fn delete_chars(&mut self, n: usize) {
+        let keep = self.config.quirks.edits_keep_cursor;
         let (x, y) = {
-            let c = &self.scr().cursor;
+            let c = &mut self.scr_mut().cursor;
+            c.pending_wrap &= keep;
             (c.x, c.y)
         };
         let cols = self.cols;
@@ -544,12 +548,24 @@ impl Terminal {
         self.erase_cells(y, x, x + n);
     }
 
+    /// Inside the scroll region IL and DL also move the cursor to the left
+    /// margin and clear a pending wrap (xterm, DEC STD 070).
+    fn line_edit_home(&mut self) {
+        if self.config.quirks.edits_keep_cursor {
+            return;
+        }
+        let c = &mut self.scr_mut().cursor;
+        c.x = 0;
+        c.pending_wrap = false;
+    }
+
     /// IL.
     fn insert_lines(&mut self, n: usize) {
         let y = self.scr().cursor.y;
         if y < self.top || y >= self.bottom {
             return;
         }
+        self.line_edit_home();
         self.scroll_down_from(y, n);
     }
 
@@ -559,6 +575,7 @@ impl Terminal {
         if y < self.top || y >= self.bottom {
             return;
         }
+        self.line_edit_home();
         if y == 0 && self.config.quirks.delete_lines_at_top_saves_history {
             self.scroll_up_from(0, n);
             return;

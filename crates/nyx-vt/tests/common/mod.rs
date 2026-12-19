@@ -160,6 +160,7 @@ pub fn alacritty_quirks() -> Quirks {
         edits_keep_wide_halves: true,
         per_codepoint_width: true,
         mouse_reset_keeps_other_modes: true,
+        edits_keep_cursor: true,
     }
 }
 

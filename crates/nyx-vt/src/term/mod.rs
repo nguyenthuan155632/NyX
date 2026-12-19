@@ -138,6 +138,10 @@ pub struct Quirks {
     /// that mode, so another one that is set stays on. (In xterm tracking
     /// is one setting: resetting any of these modes turns it off.)
     pub mouse_reset_keeps_other_modes: bool,
+    /// ICH, DCH, IL and DL leave the cursor and a pending wrap as they are.
+    /// (xterm clears a pending wrap on all four, and IL and DL move the
+    /// cursor to the left margin, as DEC STD 070 says.)
+    pub edits_keep_cursor: bool,
 }
 
 /// Cursor shapes (DECSCUSR plus the hollow block hosts draw when unfocused).

@@ -2885,6 +2885,37 @@ fn erase_whole_line_clears_soft_wrap() {
     assert!(t.row(0).unwrap().is_wrapped());
 }
 
+// ICH and DCH clear a pending wrap (xterm ResetWrap): the next character
+// goes into the last column instead of wrapping.
+#[test]
+fn ich_and_dch_clear_pending_wrap() {
+    let mut t = term(5, 3);
+    feed(&mut t, "abcde\x1b[@X");
+    assert_eq!(screen(&t), vec!["abcdX", "", ""]);
+    let mut t = term(5, 3);
+    feed(&mut t, "abcde\x1b[PY");
+    assert_eq!(screen(&t), vec!["abcdY", "", ""]);
+}
+
+// Inside the scroll region IL and DL move the cursor to the left margin
+// (xterm, DEC STD 070); outside it they do nothing.
+#[test]
+fn il_and_dl_move_to_left_margin() {
+    for seq in ["\x1b[L", "\x1b[M"] {
+        let mut t = term(20, 5);
+        feed(&mut t, &format!("\x1b[3;5H{seq}"));
+        assert_eq!(cursor(&t), (0, 2), "{seq:?}");
+        // A pending wrap is cleared too.
+        let mut t = term(5, 3);
+        feed(&mut t, &format!("abcde{seq}x"));
+        assert_eq!(cursor(&t), (1, 0), "{seq:?}");
+        // Outside the region the cursor stays.
+        let mut t = term(20, 5);
+        feed(&mut t, &format!("\x1b[1;2r\x1b[4;5H{seq}"));
+        assert_eq!(cursor(&t), (4, 3), "{seq:?}");
+    }
+}
+
 // ----- modes ----------------------------------------------------------------
 
 // Mouse tracking is one setting in xterm: resetting any tracking mode turns

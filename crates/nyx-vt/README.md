@@ -302,6 +302,7 @@ should leave them off.
 | `origin_reset_keeps_cursor` | resetting DECOM homes the cursor | the cursor stays |
 | `locking_shift_is_global` | the SI/SO locking shift is saved and restored with the cursor | one setting for the terminal, kept by DECRC and screen switches |
 | `edits_keep_wide_halves` | ICH, DCH, ECH, EL and ED erase a whole wide character they cut | exactly the requested cells change, leaving half a wide character |
+| `edits_keep_cursor` | ICH, DCH, IL and DL clear a pending wrap; IL and DL move the cursor to the left margin | the cursor and a pending wrap stay |
 | `mouse_reset_keeps_other_modes` | resetting any mouse tracking mode (9, 1000, 1002, 1003) turns tracking off | only the named mode is turned off |
 
 ### Differences the differential tests work around
