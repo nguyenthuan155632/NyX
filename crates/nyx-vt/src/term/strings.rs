@@ -20,26 +20,32 @@ impl Actor for Terminal {
     #[inline]
     fn print_ascii(&mut self, bytes: &[u8]) {
         self.print_ascii_run(bytes);
+        self.rep_ready = true;
     }
 
     #[inline]
     fn print_chars(&mut self, chars: &[char]) {
         Terminal::print_chars(self, chars);
+        self.rep_ready = true;
     }
 
     fn execute(&mut self, byte: u8) {
+        self.rep_ready = false;
         self.execute_control(byte);
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8) {
+        self.rep_ready = false;
         self.esc(intermediates, final_byte);
     }
 
     fn csi_dispatch(&mut self, seq: &Sequence) {
         self.csi(seq);
+        self.rep_ready = false;
     }
 
     fn string_mode(&mut self, kind: StringKind, head: &[u8], dcs: Option<&Sequence>) -> StringMode {
+        self.rep_ready = false;
         match kind {
             StringKind::Osc if head == b"1337" => StringMode::Stream,
             StringKind::Osc => StringMode::Buffer,

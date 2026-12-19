@@ -546,10 +546,12 @@ impl Terminal {
         }
     }
 
-    /// ECH.
+    /// ECH. Clears a pending wrap, as ICH and DCH do (xterm ClearRight).
     fn erase_chars(&mut self, n: usize) {
+        let keep = self.config.quirks.edits_keep_cursor;
         let (x, y) = {
-            let c = &self.scr().cursor;
+            let c = &mut self.scr_mut().cursor;
+            c.pending_wrap &= keep;
             (c.x, c.y)
         };
         self.erase_cells(y, x, x + n);
@@ -600,8 +602,13 @@ impl Terminal {
         self.full_damage = true;
     }
 
-    /// REP.
+    /// REP. Only a character printed just before it is repeated: after a
+    /// control, another sequence or a REP there is nothing to repeat
+    /// (xterm).
     fn repeat_last(&mut self, n: usize) {
+        if !self.rep_ready && !self.config.quirks.rep_after_controls {
+            return;
+        }
         let Some(c) = self.last_char else { return };
         if c.is_ascii() && (' '..='~').contains(&c) {
             let buf = [c as u8; 256];
@@ -668,8 +675,15 @@ impl Terminal {
         self.events.push(Event::ScreenChanged { alternate: true });
     }
 
+    /// Modes 47 and 1047 keep the cursor where it is on the alternate
+    /// screen; 1049 (`restore_cursor`) then does DECRC, even when the main
+    /// screen is already in use (xterm).
     fn leave_alt(&mut self, restore_cursor: bool, clear: bool) {
+        let own_cursor = self.config.quirks.alt_screen_keeps_own_cursor;
         if self.active == 0 {
+            if restore_cursor && !own_cursor {
+                self.restore_cursor();
+            }
             return;
         }
         if clear {
@@ -686,6 +700,9 @@ impl Terminal {
         }
         if restore_cursor {
             self.restore_cursor();
+        } else if !own_cursor {
+            // One cursor serves both screens.
+            self.screens[0].cursor = self.screens[1].cursor.clone();
         }
         self.selection = None;
         self.full_damage = true;

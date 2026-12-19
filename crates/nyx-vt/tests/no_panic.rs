@@ -619,6 +619,8 @@ fn configs() -> Vec<Config> {
         mouse_reset_keeps_other_modes: true,
         edits_keep_cursor: true,
         tab_wraps_at_margin: true,
+        alt_screen_keeps_own_cursor: true,
+        rep_after_controls: true,
     };
     let mut quirky = Config {
         quirks: all,
