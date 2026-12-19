@@ -2237,7 +2237,8 @@ impl App {
                     if let Some(win) = self.windows.get_mut(&wid)
                         && let Some(palette) = win.palette.as_mut()
                     {
-                        palette.push(&text);
+                        // One line of it, as the search field takes.
+                        palette.push(text.lines().next().unwrap_or(""));
                         win.window.request_redraw();
                     }
                 }
@@ -2935,6 +2936,28 @@ impl App {
             // Cmd+click away from a link does nothing.
             return;
         }
+        if win.mods.shift_key() {
+            // Shift+click extends the selection to the click: the end
+            // farther from it stays put. A word or line selection goes on
+            // by characters from its edge.
+            let mut guard = pane.term.lock();
+            let term = &mut guard.term;
+            if let Some(range) = term.selection_range() {
+                let (anchor, anchor_side) = if extend_keeps_start(range.start, range.end, point, term.cols()) {
+                    (range.start, Side::Left)
+                } else {
+                    (range.end, Side::Right)
+                };
+                let kind = if range.block { SelectionKind::Block } else { SelectionKind::Simple };
+                term.start_selection(kind, anchor, anchor_side);
+                term.update_selection(point, side);
+                drop(guard);
+                pane.last_click = None;
+                pane.selecting = true;
+                win.window.request_redraw();
+                return;
+            }
+        }
 
         let now = Instant::now();
         let count = match pane.last_click {
@@ -3370,9 +3393,27 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             _ => None,
         },
         (Key::Named(key), false) => palette::named_shortcut(*key, mods.shift_key()),
-        _ => palette::shortcut(&input::shortcut_key(event)?, mods.shift_key(), mods.control_key()),
+        _ => char_action(&input::shortcut_key(event)?, mods),
     }?;
     (!event.repeat || action.repeats()).then_some(action)
+}
+
+/// Whether Shift+click at `click` keeps the selection's `start` (and moves
+/// its end), rather than keeping its `end`: the end farther from the click,
+/// in text order, stays put.
+fn extend_keeps_start(start: Point, end: Point, click: Point, cols: usize) -> bool {
+    let at = |p: Point| i64::from(p.line) * cols as i64 + p.col as i64;
+    (at(click) - at(start)).abs() >= (at(click) - at(end)).abs()
+}
+
+/// The action for Cmd + a character key. No character shortcut uses
+/// Option, so with Option down (⌘⌥W) the key runs nothing rather than
+/// the command of the same key without it.
+fn char_action(key: &str, mods: ModifiersState) -> Option<Action> {
+    if mods.alt_key() {
+        return None;
+    }
+    palette::shortcut(key, mods.shift_key(), mods.control_key())
 }
 
 /// Background blur radius of the window, in points. winit only offers on/off
@@ -3627,6 +3668,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmd_option_letters_run_nothing() {
+        let cmd = ModifiersState::SUPER;
+        let cmd_alt = ModifiersState::SUPER | ModifiersState::ALT;
+        assert_eq!(char_action("w", cmd), Some(Action::ClosePane));
+        assert_eq!(char_action("w", cmd_alt), None);
+        assert_eq!(char_action("q", cmd_alt), None);
+        assert_eq!(char_action("1", cmd_alt), None);
+        assert_eq!(char_action("k", cmd_alt | ModifiersState::SHIFT), None);
+        assert_eq!(char_action("f", cmd | ModifiersState::CONTROL), Some(Action::ToggleFullscreen));
+    }
+
+    #[test]
+    fn shift_click_keeps_the_far_end() {
+        let p = |line, col| Point::new(line, col);
+        let (start, end) = (p(2, 10), p(4, 5));
+        // After the selection or nearer its end: the start stays.
+        assert!(extend_keeps_start(start, end, p(6, 0), 80));
+        assert!(extend_keeps_start(start, end, p(4, 0), 80));
+        // Before it or nearer its start: the end stays.
+        assert!(!extend_keeps_start(start, end, p(0, 0), 80));
+        assert!(!extend_keeps_start(start, end, p(2, 20), 80));
+        // Scrollback lines are negative.
+        assert!(!extend_keeps_start(p(-3, 0), p(1, 0), p(-5, 4), 80));
+    }
 
     #[test]
     fn shift_wheel_turns_horizontal_into_vertical() {
