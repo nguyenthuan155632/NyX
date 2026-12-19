@@ -31,3 +31,7 @@ made while the key is interpreted and decides afterwards
 `insertText:` outside a key press (character viewer, dictation, a clicked
 candidate) is always a commit. The tests in `ime_press.rs` run as part of
 Nyx's tests (`src/input.rs` includes the file).
+
+Disallowing input (`Window::set_ime_allowed(false)`) also asks the input
+method to discard its composition, so turning input off and on again ends a
+composition for good (Nyx does this when focus leaves a pane).

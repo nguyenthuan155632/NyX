@@ -894,6 +894,11 @@ impl WinitView {
 
         // Clear markedText
         *self.ivars().marked_text.borrow_mut() = NSMutableAttributedString::new();
+        // End the input method's composition too, or it goes on with the next
+        // key wherever the app sends it.
+        if let Some(input_context) = self.inputContext() {
+            input_context.discardMarkedText();
+        }
 
         if self.ivars().ime_state.get() != ImeState::Disabled {
             self.ivars().ime_state.set(ImeState::Disabled);
