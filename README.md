@@ -271,7 +271,8 @@ nyx setup --remove     # undo
 
 It installs the three scripts (built into the app) in
 `~/.config/nyx/scripts`, sets them as the Claude Code status line in
-`~/.claude/settings.json` and adds the three Codex hooks to
+`~/.claude/settings.json` (with a `SessionEnd` hook that clears the segment
+when a session ends) and adds the three Codex hooks to
 `~/.codex/config.toml`, changing nothing else in those files. Claude Code
 and Codex are skipped when their directory does not exist; name targets to
 do only some of it (`nyx setup claude`). Run it again after updating Nyx to
@@ -280,7 +281,7 @@ update the installed scripts.
 | Target | What it does |
 |---|---|
 | `scripts` | install or update the scripts in `~/.config/nyx/scripts` |
-| `claude` | `statusLine` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) |
+| `claude` | `statusLine` and a `SessionEnd` hook in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) |
 | `codex` | `SessionStart`, `Stop`, `SessionEnd` hooks in `~/.codex/config.toml` (or `$CODEX_HOME`) |
 | `zsh` | the OSC 133 marks above, in a marked block of `~/.zshrc`; not by default |
 | `path` | a `nyx` link to the app's binary in `~/.local/bin`; not by default |
@@ -294,9 +295,13 @@ update the installed scripts.
 
 Setup is safe to run again: what is already in place is left as it is. A
 file it changes is first copied next to itself as
-`<name>.nyx-backup-<UTC time>`, and written in one step; a symlinked file
-(dotfiles) is changed where the link points. An existing status line other
-than Nyx's is kept unless you pass `--force`. It warns when `jq`, which the
+`<name>.nyx-backup-<UTC time>` (never over an earlier backup), and written
+in one step, only if nothing else changed it meanwhile; a symlinked file
+(dotfiles) is changed where the link points. A symlink to a missing file, a
+read-only file or a directory where a file belongs is reported and left
+alone. An existing status line other than Nyx's is kept unless you pass
+`--force`; setup then remembers it in `~/.config/nyx/setup-state.json`, and
+`--remove` puts it back. It warns when `jq`, which the
 scripts need, is not on `PATH`, and when the bin directory is not on `PATH`.
 Codex runs hooks only when its hooks feature is on (see `codex features list`).
 
@@ -314,8 +319,16 @@ Claude Code's own status line. `nyx setup claude` enables it; by hand, in
 `~/.claude/settings.json`:
 
 ```json
-"statusLine": { "type": "command", "command": "~/.config/nyx/scripts/statusline-nyx.sh" }
+"statusLine": { "type": "command", "command": "~/.config/nyx/scripts/statusline-nyx.sh" },
+"hooks": {
+  "SessionEnd": [
+    { "hooks": [{ "type": "command", "command": "~/.config/nyx/scripts/nyx-segment.sh claude \"\"" }] }
+  ]
+}
 ```
+
+The `SessionEnd` hook clears the segment after `/exit`, `/clear` or when
+Claude Code ends otherwise; without it the last status stays in the bar.
 
 ### Codex
 

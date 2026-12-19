@@ -4,10 +4,13 @@
 //! Every change is planned first, as a list of file operations, and only
 //! then carried out, so `--dry-run` shows exactly what a real run would do.
 //! A file that is changed or removed is first copied next to itself as
-//! `<name>.nyx-backup-<UTC time>`; new contents are written to a sibling
-//! file and renamed over the old one. A symlinked file is edited where the
-//! link points. Running setup again changes nothing, and `--remove` takes
-//! away only what setup adds.
+//! `<name>.nyx-backup-<UTC time>` (never over an earlier backup); new
+//! contents are written to a sibling file and renamed over the old one, and
+//! only if the file still holds what setup read. A symlinked file is edited
+//! where the link points; a link to nothing, a read-only file or a directory
+//! where a file belongs is reported and left alone. Running setup again
+//! changes nothing, and `--remove` takes away only what setup adds and puts
+//! back a status line that `--force` replaced.
 //!
 //! All paths come in through `Env`, so tests run against temp directories.
 
@@ -52,6 +55,7 @@ pub const SCRIPTS: [(&str, &str); 3] = [
 ];
 
 const STATUS_LINE: &str = "statusline-nyx.sh";
+const SEGMENT: &str = "nyx-segment.sh";
 const CODEX_HOOK: &str = "codex-nyx-hook.sh";
 const CODEX_EVENTS: [&str; 3] = ["SessionStart", "Stop", "SessionEnd"];
 
@@ -157,6 +161,8 @@ pub struct Env {
     pub scripts: PathBuf,
     pub zshrc: PathBuf,
     pub bin_dir: PathBuf,
+    /// What setup must remember between runs: status lines it replaced.
+    pub state: PathBuf,
     /// The binary `path` links to.
     pub exe: Option<PathBuf>,
     /// `PATH`, to find jq and to tell whether `bin_dir` is on it.
@@ -175,6 +181,7 @@ impl Env {
             scripts: home.join(".config/nyx/scripts"),
             zshrc: home.join(".zshrc"),
             bin_dir: home.join(".local/bin"),
+            state: home.join(".config/nyx/setup-state.json"),
             exe: None,
             path: None,
             stamp: stamp(std::time::SystemTime::now()),
@@ -272,7 +279,9 @@ pub fn stamp(time: std::time::SystemTime) -> String {
 /// One change to the file system.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    Write { path: PathBuf, bytes: Vec<u8>, mode: Option<u32> },
+    /// Write `bytes` to the file, if it still holds `before` (`None`: if it
+    /// still does not exist).
+    Write { path: PathBuf, bytes: Vec<u8>, mode: Option<u32>, before: Option<Vec<u8>> },
     /// Remove a file, first copying it aside if `backup`.
     Remove { path: PathBuf, backup: bool },
     /// Remove the directory if it is empty.
@@ -377,31 +386,45 @@ fn describe(op: &Op, env: &Env) -> String {
     }
 }
 
-/// Carry out `op`. Returns the backup made, if any.
+/// Carry out `op`. Returns the backup made, if any. A failure leaves the
+/// file as it was.
 pub fn apply(op: &Op, stamp: &str) -> io::Result<Option<PathBuf>> {
     match op {
-        Op::Write { path, bytes, mode } => {
+        Op::Write { path, bytes, mode, before } => {
             // Write where a symlink points, keeping the link.
-            let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-            let backup = backup(&path, stamp)?;
+            let path = resolve(path)?;
+            writable(&path)?;
             let dir = path.parent().ok_or_else(|| io::Error::other("no parent directory"))?;
             std::fs::create_dir_all(dir)?;
-            let tmp = sibling(&path, ".nyx-tmp");
-            std::fs::write(&tmp, bytes)?;
+            let current = match std::fs::read(&path) {
+                Ok(bytes) => Some(bytes),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            };
+            if current != *before {
+                return Err(io::Error::other("changed while setup was running; left alone"));
+            }
             let perms = match (mode, std::fs::metadata(&path)) {
                 (Some(mode), _) => Some(std::fs::Permissions::from_mode(*mode)),
                 (None, Ok(meta)) => Some(meta.permissions()),
                 (None, Err(_)) => None,
             };
-            if let Some(perms) = perms {
-                std::fs::set_permissions(&tmp, perms)?;
-            }
+            let tmp = temp_file(&path, bytes, perms)?;
+            let backup = backup(&path, stamp).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
             std::fs::rename(&tmp, &path).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })?;
             Ok(backup)
         }
         Op::Remove { path, backup: keep } => {
+            match std::fs::symlink_metadata(path) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(err) => return Err(err),
+                Ok(meta) if meta.is_dir() => return Err(io::Error::other("is a directory; left alone")),
+                Ok(_) => {}
+            }
             let backup = if *keep { backup(path, stamp)? } else { None };
             match std::fs::remove_file(path) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
@@ -413,18 +436,43 @@ pub fn apply(op: &Op, stamp: &str) -> io::Result<Option<PathBuf>> {
             Ok(None)
         }
         Op::Link { path, target } => {
-            let backup = backup(path, stamp)?;
+            if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+                return Err(io::Error::other("is a directory; left alone"));
+            }
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            let tmp = sibling(path, ".nyx-tmp");
-            let _ = std::fs::remove_file(&tmp);
-            std::os::unix::fs::symlink(target, &tmp)?;
+            let tmp = unique_sibling(path, |tmp| std::os::unix::fs::symlink(target, tmp))?;
+            let backup = backup(path, stamp).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
             std::fs::rename(&tmp, path).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })?;
             Ok(backup)
         }
+    }
+}
+
+/// The file `path` names: itself, or where a symlink leads. A link that
+/// leads nowhere is an error, so that no file is put in its place.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => path.canonicalize().map_err(|_| {
+            let to = std::fs::read_link(path).map_or_else(|_| "?".into(), |t| t.display().to_string());
+            io::Error::other(format!("is a symlink to {to}, which does not exist; left alone"))
+        }),
+        _ => Ok(path.to_path_buf()),
+    }
+}
+
+/// Whether setup may replace the file at `path` (already resolved): it is
+/// missing, or a regular file that is not read-only.
+fn writable(path: &Path) -> io::Result<()> {
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => Err(io::Error::other("is not a regular file; left alone")),
+        Ok(meta) if meta.permissions().readonly() => Err(io::Error::other("is read-only; left alone")),
+        _ => Ok(()),
     }
 }
 
@@ -435,23 +483,78 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Copy a regular file at `path` aside before it changes. Symlinks and
-/// missing files need none.
-fn backup(path: &Path, stamp: &str) -> io::Result<Option<PathBuf>> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => {
-            let to = sibling(path, &format!(".nyx-backup-{stamp}"));
-            std::fs::copy(path, &to)?;
-            Ok(Some(to))
+/// Makes a new file next to `path` with `create`, under a name no other
+/// file (or concurrent run of setup) has, and returns that name.
+fn unique_sibling(path: &Path, create: impl Fn(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let tmp = sibling(path, &format!(".nyx-tmp-{}-{n}", std::process::id()));
+        match create(&tmp) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+            Ok(()) => return Ok(tmp),
         }
-        _ => Ok(None),
     }
 }
 
+/// A new file next to `path` holding `bytes`.
+fn temp_file(path: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> io::Result<PathBuf> {
+    use std::io::Write as _;
+    let tmp = unique_sibling(path, |tmp| std::fs::OpenOptions::new().write(true).create_new(true).open(tmp).map(drop))?;
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        if let Some(perms) = perms {
+            std::fs::set_permissions(&tmp, perms)?;
+        }
+        Ok(())
+    })();
+    match written {
+        Ok(()) => Ok(tmp),
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
+}
+
+/// Copy a regular file at `path` aside before it changes, under a name not
+/// taken yet: `<name>.nyx-backup-<stamp>`, else with `-2`, `-3`, ...
+/// Symlinks and missing files need none.
+fn backup(path: &Path, stamp: &str) -> io::Result<Option<PathBuf>> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => meta,
+        _ => return Ok(None),
+    };
+    let mut from = std::fs::File::open(path)?;
+    for n in 1.. {
+        let suffix = if n == 1 { format!(".nyx-backup-{stamp}") } else { format!(".nyx-backup-{stamp}-{n}") };
+        let to = sibling(path, &suffix);
+        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        };
+        let copied = io::copy(&mut from, &mut file).and_then(|_| file.sync_all());
+        if let Err(err) = copied {
+            let _ = std::fs::remove_file(&to);
+            return Err(err);
+        }
+        let _ = std::fs::set_permissions(&to, meta.permissions());
+        return Ok(Some(to));
+    }
+    unreachable!()
+}
+
+/// The text of the file at `path`, `None` if there is none. A symlink to
+/// nothing is an error: writing there would replace the link.
 fn read(path: &Path) -> io::Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => resolve(path).map(|_| None),
         Err(err) => Err(err),
     }
 }
@@ -475,6 +578,7 @@ fn install_scripts(env: &Env) -> Step {
             path,
             bytes: text.as_bytes().to_vec(),
             mode: Some(0o755),
+            before: current,
         });
     }
     let dir = env.show(&env.scripts);
@@ -512,7 +616,7 @@ fn remove_scripts(env: &Env) -> Step {
 }
 
 /// The result of editing a config file's text.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     /// Nothing to do, and why.
     Unchanged(String),
@@ -522,20 +626,70 @@ pub enum Edit {
     Refused(String),
 }
 
-fn step_for(target: Target, path: &Path, env: &Env, edit: Result<Edit, String>) -> Step {
+/// The step for an edit of the file at `path`, whose text was `before`.
+fn step_for(target: Target, path: &Path, env: &Env, before: Option<&str>, edit: Result<Edit, String>) -> Step {
     let shown = env.show(path);
     match edit {
         Ok(Edit::Unchanged(why)) => Step::new(target, why),
         Ok(Edit::Refused(why)) => Step::new(target, why),
-        Ok(Edit::Changed(text, what)) => Step {
-            ops: vec![Op::Write {
-                path: path.to_path_buf(),
-                bytes: text.into_bytes(),
-                mode: None,
-            }],
-            ..Step::new(target, format!("{what} in {shown}"))
-        },
+        Ok(Edit::Changed(text, what)) => {
+            if let Err(err) = resolve(path).and_then(|p| writable(&p)) {
+                return Step::failed(target, format!("{shown} {err}"));
+            }
+            Step {
+                ops: vec![Op::Write {
+                    path: path.to_path_buf(),
+                    bytes: text.into_bytes(),
+                    mode: None,
+                    before: before.map(|t| t.as_bytes().to_vec()),
+                }],
+                ..Step::new(target, format!("{what} in {shown}"))
+            }
+        }
         Err(err) => Step::failed(target, format!("{shown}: {err}; left alone")),
+    }
+}
+
+/// Setup's own state (`Env::state`), as text and as an object.
+fn read_state(env: &Env) -> Result<(Option<String>, serde_json::Map<String, serde_json::Value>), String> {
+    let text = read(&env.state).map_err(|e| format!("{}: {e}", env.show(&env.state)))?;
+    let map = parse_settings(text.as_deref()).map_err(|e| format!("{}: {e}", env.show(&env.state)))?;
+    Ok((text, map))
+}
+
+/// The op that stores `map` as setup's state, removing the file when empty.
+fn state_op(env: &Env, before: Option<String>, map: serde_json::Map<String, serde_json::Value>) -> Result<Op, String> {
+    if map.is_empty() {
+        return Ok(Op::Remove { path: env.state.clone(), backup: false });
+    }
+    Ok(Op::Write {
+        path: env.state.clone(),
+        bytes: settings_text(map)?.into_bytes(),
+        mode: None,
+        before: before.map(String::into_bytes),
+    })
+}
+
+/// Key of `Env::state` under which a replaced status line is kept.
+const REPLACED: &str = "replaced_claude_status_lines";
+
+/// What Nyx puts in Claude Code's settings, and how to recognise it.
+pub struct ClaudeSetup<'a> {
+    /// The status line command.
+    pub status: &'a str,
+    /// The SessionEnd hook command, which clears the segment.
+    pub end: &'a str,
+    pub ours_status: &'a dyn Fn(&str) -> bool,
+    pub ours_end: &'a dyn Fn(&str) -> bool,
+}
+
+/// `path` as a word of a shell command.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+@%=:,".contains(&b)) {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
     }
 }
 
@@ -544,16 +698,77 @@ fn claude(env: &Env, args: &Args) -> Step {
         return Step::new(Target::Claude, format!("skipped: Claude Code not found ({} missing)", env.show(&env.claude)));
     }
     let path = env.claude.join("settings.json");
-    let edit = read(&path).map_err(|e| e.to_string()).and_then(|text| {
-        let command = env.script(STATUS_LINE);
-        let ours = |c: &str| env.runs(c, &command);
-        if args.remove {
-            claude_remove(text.as_deref(), ours)
-        } else {
-            claude_install(text.as_deref(), &command.display().to_string(), ours, args.force)
+    let text = match read(&path) {
+        Ok(text) => text,
+        Err(err) => return Step::failed(Target::Claude, format!("{}: {err}", env.show(&path))),
+    };
+    let (state_text, mut state) = match read_state(env) {
+        Ok(state) => state,
+        Err(err) => return Step::failed(Target::Claude, format!("{err}; left alone")),
+    };
+    let status = env.script(STATUS_LINE);
+    let segment = env.script(SEGMENT);
+    let end = format!("{} claude \"\"", shell_word(&segment));
+    let ours_status = |c: &str| env.runs(c, &status);
+    let ours_end = |c: &str| {
+        let c = c.trim();
+        ["claude \"\"", "claude ''", "claude"]
+            .iter()
+            .find_map(|tail| c.strip_suffix(tail))
+            .is_some_and(|rest| env.runs(rest, &segment) || env.runs(rest.trim_end().trim_matches('\''), &segment))
+    };
+    let nyx = ClaudeSetup {
+        status: &status.display().to_string(),
+        end: &end,
+        ours_status: &ours_status,
+        ours_end: &ours_end,
+    };
+    let key = path.display().to_string();
+    let replaced = state.get(REPLACED).and_then(|r| r.get(&key)).cloned();
+    if args.remove {
+        let edit = claude_remove(text.as_deref(), &nyx, replaced.as_ref());
+        let restored = matches!(&edit, Ok(Edit::Changed(..))) && replaced.is_some();
+        let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit);
+        // Forget the replaced status line once it is back (or when it can
+        // no longer be put back because Nyx's is gone).
+        let gone = restored || !step.failed && claude_status(text.as_deref()).is_none_or(|c| !ours_status(&c));
+        if replaced.is_some() && gone && !step.failed {
+            if let Some(serde_json::Value::Object(r)) = state.get_mut(REPLACED) {
+                r.shift_remove(&key);
+                if r.is_empty() {
+                    state.shift_remove(REPLACED);
+                }
+            }
+            match state_op(env, state_text, state) {
+                Ok(op) => step.ops.push(op),
+                Err(err) => return Step::failed(Target::Claude, err),
+            }
         }
-    });
-    step_for(Target::Claude, &path, env, edit)
+        return step;
+    }
+    let edit = claude_install(text.as_deref(), &nyx, args.force);
+    let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit.as_ref().map(|(e, _)| e.clone()).map_err(Clone::clone));
+    if let Ok((Edit::Changed(..), Some(old))) = edit
+        && !step.failed
+    {
+        // Remember the user's status line first, so that `--remove` can put
+        // it back: if writing settings.json then fails, nothing is lost.
+        let r = state.entry(REPLACED).or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if let serde_json::Value::Object(r) = r {
+            r.insert(key, old);
+        }
+        match state_op(env, state_text, state) {
+            Ok(op) => step.ops.insert(0, op),
+            Err(err) => return Step::failed(Target::Claude, err),
+        }
+    }
+    step
+}
+
+/// The command of the status line in settings `text`, if any.
+fn claude_status(text: Option<&str>) -> Option<String> {
+    let map = parse_settings(text).ok()?;
+    Some(map.get("statusLine")?.get("command")?.as_str()?.to_string())
 }
 
 fn parse_settings(text: Option<&str>) -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -573,42 +788,123 @@ fn settings_text(map: serde_json::Map<String, serde_json::Value>) -> Result<Stri
         .map_err(|e| e.to_string())
 }
 
-/// Set `statusLine` to run `command`, keeping every other key.
-pub fn claude_install(text: Option<&str>, command: &str, ours: impl Fn(&str) -> bool, force: bool) -> Result<Edit, String> {
-    let mut map = parse_settings(text)?;
-    let current = map.get("statusLine");
-    let current_command = current.and_then(|s| s.get("command")).and_then(|c| c.as_str());
-    if current_command.is_some_and(&ours) {
-        return Ok(Edit::Unchanged("already set up".into()));
-    }
-    if current.is_some() && !force {
-        let what = current_command.map_or_else(|| "another status line".to_string(), |c| format!("status line {c:?}"));
-        return Ok(Edit::Refused(format!(
-            "skipped: settings.json already has {what}; use --force to replace it"
-        )));
-    }
-    let what = if current.is_some() { "replace statusLine" } else { "set statusLine" };
-    map.insert(
-        "statusLine".into(),
-        serde_json::json!({ "type": "command", "command": command }),
-    );
-    Ok(Edit::Changed(settings_text(map)?, what.into()))
+/// Whether the SessionEnd hooks in `map` include one that `ours` accepts.
+/// `Err` when `hooks.SessionEnd` is not shaped as Claude Code documents it.
+fn has_end_hook(map: &serde_json::Map<String, serde_json::Value>, ours: &dyn Fn(&str) -> bool) -> Result<bool, String> {
+    let Some(hooks) = map.get("hooks") else {
+        return Ok(false);
+    };
+    let hooks = hooks.as_object().ok_or("`hooks` is not an object")?;
+    let Some(groups) = hooks.get("SessionEnd") else {
+        return Ok(false);
+    };
+    let groups = groups.as_array().ok_or("`hooks.SessionEnd` is not an array")?;
+    Ok(groups.iter().any(|g| {
+        g.get("hooks")
+            .and_then(|h| h.as_array())
+            .is_some_and(|h| h.iter().any(|h| h.get("command").and_then(|c| c.as_str()).is_some_and(ours)))
+    }))
 }
 
-/// Remove `statusLine` if it is Nyx's.
-pub fn claude_remove(text: Option<&str>, ours: impl Fn(&str) -> bool) -> Result<Edit, String> {
+/// Set `statusLine` to run Nyx's script and add a SessionEnd hook that
+/// clears the segment, keeping every other key and hook. Also returns the
+/// status line that was replaced (with `force`), for `--remove` to restore.
+pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Result<(Edit, Option<serde_json::Value>), String> {
+    let mut map = parse_settings(text)?;
+    let current = map.get("statusLine").cloned();
+    let current_command = current.as_ref().and_then(|s| s.get("command")).and_then(|c| c.as_str());
+    let status_ours = current_command.is_some_and(nyx.ours_status);
+    if current.is_some() && !status_ours && !force {
+        let what = current_command.map_or_else(|| "another status line".to_string(), |c| format!("status line {c:?}"));
+        return Ok((
+            Edit::Refused(format!("skipped: settings.json already has {what}; use --force to replace it")),
+            None,
+        ));
+    }
+    let end_ours = match has_end_hook(&map, nyx.ours_end) {
+        Ok(found) => found,
+        Err(err) => return Ok((Edit::Refused(format!("skipped: {err}; add the hooks by hand")), None)),
+    };
+    if status_ours && end_ours {
+        return Ok((Edit::Unchanged("already set up".into()), None));
+    }
+    let mut what = Vec::new();
+    let mut replaced = None;
+    if !status_ours {
+        what.push(if current.is_some() { "replace statusLine" } else { "set statusLine" });
+        replaced = current;
+        map.insert(
+            "statusLine".into(),
+            serde_json::json!({ "type": "command", "command": nyx.status }),
+        );
+    }
+    if !end_ours {
+        what.push("add SessionEnd hook");
+        let hooks = map.entry("hooks").or_insert_with(|| serde_json::json!({}));
+        let groups = hooks
+            .as_object_mut()
+            .expect("checked above")
+            .entry("SessionEnd")
+            .or_insert_with(|| serde_json::json!([]));
+        groups
+            .as_array_mut()
+            .expect("checked above")
+            .push(serde_json::json!({ "hooks": [{ "type": "command", "command": nyx.end }] }));
+    }
+    Ok((Edit::Changed(settings_text(map)?, what.join(", ")), replaced))
+}
+
+/// Remove Nyx's status line, putting back `replaced` (the one `--force`
+/// replaced) if there is one, and Nyx's SessionEnd hook.
+pub fn claude_remove(text: Option<&str>, nyx: &ClaudeSetup, replaced: Option<&serde_json::Value>) -> Result<Edit, String> {
     if text.is_none() {
         return Ok(Edit::Unchanged("not set up".into()));
     }
     let mut map = parse_settings(text)?;
-    let Some(current) = map.get("statusLine") else {
-        return Ok(Edit::Unchanged("not set up".into()));
-    };
-    if !current.get("command").and_then(|c| c.as_str()).is_some_and(ours) {
-        return Ok(Edit::Unchanged("statusLine is not Nyx's; left alone".into()));
+    let mut what = Vec::new();
+    let status = map.get("statusLine").map(|s| s.get("command").and_then(|c| c.as_str()).is_some_and(nyx.ours_status));
+    match (status, replaced) {
+        (Some(true), Some(old)) => {
+            map.insert("statusLine".into(), old.clone());
+            what.push("restore the previous statusLine");
+        }
+        (Some(true), None) => {
+            map.shift_remove("statusLine");
+            what.push("remove statusLine");
+        }
+        _ => {}
     }
-    map.shift_remove("statusLine");
-    Ok(Edit::Changed(settings_text(map)?, "remove statusLine".into()))
+    if let Some(serde_json::Value::Object(hooks)) = map.get_mut("hooks") {
+        if let Some(serde_json::Value::Array(groups)) = hooks.get_mut("SessionEnd") {
+            let before = groups.clone();
+            for group in groups.iter_mut() {
+                if let Some(serde_json::Value::Array(list)) = group.get_mut("hooks") {
+                    list.retain(|h| !h.get("command").and_then(|c| c.as_str()).is_some_and(nyx.ours_end));
+                }
+            }
+            // Drop groups that held only Nyx's hook.
+            let emptied = |g: &serde_json::Value| g.get("hooks").and_then(|h| h.as_array()).is_some_and(|h| h.is_empty());
+            let mut index = 0;
+            groups.retain(|g| {
+                index += 1;
+                !(emptied(g) && !emptied(&before[index - 1]))
+            });
+            if *groups != before {
+                what.push("remove SessionEnd hook");
+            }
+            if groups.is_empty() {
+                hooks.shift_remove("SessionEnd");
+            }
+        }
+        if hooks.is_empty() && what.contains(&"remove SessionEnd hook") {
+            map.shift_remove("hooks");
+        }
+    }
+    if what.is_empty() {
+        let why = if status == Some(false) { "statusLine is not Nyx's; left alone" } else { "not set up" };
+        return Ok(Edit::Unchanged(why.into()));
+    }
+    Ok(Edit::Changed(settings_text(map)?, what.join(", ")))
 }
 
 fn codex(env: &Env, args: &Args) -> Step {
@@ -616,17 +912,19 @@ fn codex(env: &Env, args: &Args) -> Step {
         return Step::new(Target::Codex, format!("skipped: Codex not found ({} missing)", env.show(&env.codex)));
     }
     let path = env.codex.join("config.toml");
-    let edit = read(&path).map_err(|e| e.to_string()).and_then(|text| {
-        let command = env.script(CODEX_HOOK);
-        let ours = |c: &str| env.runs(c, &command);
-        let text = text.unwrap_or_default();
-        if args.remove {
-            codex_remove(&text, ours)
-        } else {
-            codex_install(&text, &command.display().to_string(), ours)
-        }
-    });
-    let mut step = step_for(Target::Codex, &path, env, edit);
+    let text = match read(&path) {
+        Ok(text) => text,
+        Err(err) => return Step::failed(Target::Codex, format!("{}: {err}", env.show(&path))),
+    };
+    let command = env.script(CODEX_HOOK);
+    let ours = |c: &str| env.runs(c, &command);
+    let current = text.as_deref().unwrap_or_default();
+    let edit = if args.remove {
+        codex_remove(current, ours)
+    } else {
+        codex_install(current, &command.display().to_string(), ours)
+    };
+    let mut step = step_for(Target::Codex, &path, env, text.as_deref(), edit);
     if !args.remove && !step.ops.is_empty() {
         step.note.push_str(" (Codex hooks must be on; see `codex features list`)");
     }
@@ -737,14 +1035,20 @@ pub fn codex_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, Str
 
 fn zsh(env: &Env, args: &Args) -> Step {
     let path = &env.zshrc;
-    let edit = read(path).map_err(|e| e.to_string()).map(|text| {
-        let text = text.unwrap_or_default();
-        if args.remove { zsh_remove(&text) } else { zsh_install(&text) }
-    });
-    let mut step = step_for(Target::Zsh, path, env, edit);
-    // Left empty: the file was setup's own.
+    let text = match read(path) {
+        Ok(text) => text,
+        Err(err) => return Step::failed(Target::Zsh, format!("{}: {err}", env.show(path))),
+    };
+    let current = text.as_deref().unwrap_or_default();
+    let edit = if args.remove { zsh_remove(current) } else { zsh_install(current) };
+    let mut step = step_for(Target::Zsh, path, env, text.as_deref(), Ok(edit));
+    // Left empty: the file was setup's own, unless it is a symlink (into a
+    // dotfiles repository, say): then the file it points to is emptied and
+    // the link kept.
+    let symlink = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     if let [Op::Write { bytes, .. }] = step.ops.as_slice()
         && bytes.iter().all(u8::is_ascii_whitespace)
+        && !symlink
     {
         step.ops = vec![Op::Remove { path: path.clone(), backup: true }];
     }
@@ -879,6 +1183,20 @@ mod tests {
     }
 
     const CMD: &str = "/h/.config/nyx/scripts/statusline-nyx.sh";
+    const END: &str = "/h/.config/nyx/scripts/nyx-segment.sh claude \"\"";
+
+    fn ours_end(c: &str) -> bool {
+        c == END
+    }
+
+    fn nyx() -> ClaudeSetup<'static> {
+        ClaudeSetup {
+            status: CMD,
+            end: END,
+            ours_status: &ours,
+            ours_end: &ours_end,
+        }
+    }
 
     /// Every file under `dir` with its contents, for before/after checks.
     fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -927,15 +1245,18 @@ mod tests {
 
     #[test]
     fn claude_settings_are_created_or_kept() {
-        let Ok(Edit::Changed(text, _)) = claude_install(None, CMD, ours, false) else {
+        let Ok(Edit::Changed(text, _)) = claude_install(None, &nyx(), false).map(|(e, _)| e) else {
             panic!()
         };
+        // The status line, and a SessionEnd hook that clears the segment.
         assert_eq!(
             text,
-            "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/h/.config/nyx/scripts/statusline-nyx.sh\"\n  }\n}\n"
+            "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/h/.config/nyx/scripts/statusline-nyx.sh\"\n  },\n  \
+             \"hooks\": {\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \
+             \"command\": \"/h/.config/nyx/scripts/nyx-segment.sh claude \\\"\\\"\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
         );
         let existing = r#"{"model": "opus", "env": {"A": "1"}, "permissions": {"allow": ["Bash(ls)"]}}"#;
-        let Ok(Edit::Changed(text, _)) = claude_install(Some(existing), CMD, ours, false) else {
+        let Ok(Edit::Changed(text, _)) = claude_install(Some(existing), &nyx(), false).map(|(e, _)| e) else {
             panic!()
         };
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -945,40 +1266,40 @@ mod tests {
         assert_eq!(value["statusLine"]["command"], CMD);
         // Key order is kept, the new key last.
         let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["model", "env", "permissions", "statusLine"]);
+        assert_eq!(keys, ["model", "env", "permissions", "statusLine", "hooks"]);
         // Again: nothing to do.
-        assert_eq!(claude_install(Some(&text), CMD, ours, false), Ok(Edit::Unchanged("already set up".into())));
-        assert!(claude_install(Some("{ not json"), CMD, ours, false).is_err());
-        assert!(claude_install(Some("[1]"), CMD, ours, false).is_err());
+        assert_eq!(claude_install(Some(&text), &nyx(), false).map(|(e, _)| e), Ok(Edit::Unchanged("already set up".into())));
+        assert!(claude_install(Some("{ not json"), &nyx(), false).map(|(e, _)| e).is_err());
+        assert!(claude_install(Some("[1]"), &nyx(), false).map(|(e, _)| e).is_err());
     }
 
     #[test]
     fn claude_other_status_line_needs_force() {
         let other = r#"{"statusLine": {"type": "command", "command": "~/bin/mine.sh"}, "theme": "dark"}"#;
-        let Ok(Edit::Refused(why)) = claude_install(Some(other), CMD, ours, false) else {
+        let Ok(Edit::Refused(why)) = claude_install(Some(other), &nyx(), false).map(|(e, _)| e) else {
             panic!()
         };
         assert!(why.contains("~/bin/mine.sh") && why.contains("--force"), "{why}");
-        let Ok(Edit::Changed(text, what)) = claude_install(Some(other), CMD, ours, true) else {
+        let Ok(Edit::Changed(text, what)) = claude_install(Some(other), &nyx(), true).map(|(e, _)| e) else {
             panic!()
         };
-        assert_eq!(what, "replace statusLine");
+        assert_eq!(what, "replace statusLine, add SessionEnd hook");
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["statusLine"]["command"], CMD);
         assert_eq!(value["theme"], "dark");
         // Removing leaves someone else's status line alone.
-        assert!(matches!(claude_remove(Some(other), ours), Ok(Edit::Unchanged(_))));
+        assert!(matches!(claude_remove(Some(other), &nyx(), None), Ok(Edit::Unchanged(_))));
     }
 
     #[test]
     fn claude_removal() {
         let with = format!(r#"{{"model": "opus", "statusLine": {{"type": "command", "command": "{CMD}"}}, "z": 1}}"#);
-        let Ok(Edit::Changed(text, _)) = claude_remove(Some(&with), ours) else {
+        let Ok(Edit::Changed(text, _)) = claude_remove(Some(&with), &nyx(), None) else {
             panic!()
         };
         assert_eq!(text, "{\n  \"model\": \"opus\",\n  \"z\": 1\n}\n");
-        assert!(matches!(claude_remove(Some(&text), ours), Ok(Edit::Unchanged(_))));
-        assert!(matches!(claude_remove(None, ours), Ok(Edit::Unchanged(_))));
+        assert!(matches!(claude_remove(Some(&text), &nyx(), None), Ok(Edit::Unchanged(_))));
+        assert!(matches!(claude_remove(None, &nyx(), None), Ok(Edit::Unchanged(_))));
     }
 
     const HOOK: &str = "/h/.config/nyx/scripts/codex-nyx-hook.sh";
@@ -1151,9 +1472,14 @@ command = "docs-mcp"
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         let line = env.script(STATUS_LINE).display().to_string();
+        // With the SessionEnd hook the README shows (written with `~`).
         std::fs::write(
             home.join(".claude/settings.json"),
-            format!("{{\n  \"statusLine\": {{\n    \"type\": \"command\",\n    \"command\": \"{line}\"\n  }}\n}}\n"),
+            format!(
+                "{{\n  \"statusLine\": {{\n    \"type\": \"command\",\n    \"command\": \"{line}\"\n  }},\n  \
+                 \"hooks\": {{ \"SessionEnd\": [ {{ \"hooks\": [ {{ \"type\": \"command\", \
+                 \"command\": \"~/.config/nyx/scripts/nyx-segment.sh claude ''\" }} ] }} ] }}\n}}\n"
+            ),
         )
         .unwrap();
         let hook = env.script(CODEX_HOOK).display().to_string();
@@ -1220,5 +1546,154 @@ command = "docs-mcp"
         let (_, out) = setup(&env, &["--remove", "path"]);
         assert!(out.contains("remove ~/.local/bin/nyx"), "{out}");
         assert!(std::fs::symlink_metadata(&link).is_err());
+    }
+
+    #[test]
+    fn forced_status_line_comes_back_on_remove() {
+        let (_s, env) = scratch("force-remove");
+        let home = env.home.clone();
+        let settings = home.join(".claude/settings.json");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let mine = r#"{"statusLine": {"type": "command", "command": "~/bin/mine.sh", "padding": 2}, "theme": "dark"}"#;
+        std::fs::write(&settings, mine).unwrap();
+        // Force and remove within the same second (same backup stamp).
+        let (code, out) = setup(&env, &["claude", "--force"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(std::fs::read_to_string(&settings).unwrap().contains("statusline-nyx.sh"));
+        let (code, out) = setup(&env, &["--remove", "claude"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("restore the previous statusLine"), "{out}");
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        let original: serde_json::Value = serde_json::from_str(mine).unwrap();
+        assert_eq!(value, original);
+        // The state is gone again, and both backups are kept, the first
+        // still holding the original file.
+        assert!(!env.state.exists());
+        let first = sibling(&settings, ".nyx-backup-20260101-000000");
+        assert_eq!(std::fs::read_to_string(first).unwrap(), mine);
+        assert!(sibling(&settings, ".nyx-backup-20260101-000000-2").exists());
+        // Removing again: nothing to do.
+        let (code, out) = setup(&env, &["--remove", "claude"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("statusLine is not Nyx's; left alone"), "{out}");
+    }
+
+    #[test]
+    fn backups_never_replace_earlier_ones() {
+        let (_s, env) = scratch("backups");
+        let file = env.home.join("f");
+        for n in 0..3 {
+            std::fs::write(&file, format!("v{n}")).unwrap();
+            backup(&file, "S").unwrap();
+        }
+        let read = |suffix: &str| std::fs::read_to_string(sibling(&file, suffix)).unwrap();
+        assert_eq!([read(".nyx-backup-S"), read(".nyx-backup-S-2"), read(".nyx-backup-S-3")], ["v0", "v1", "v2"]);
+    }
+
+    #[test]
+    fn session_end_hook_keeps_the_users_hooks() {
+        let theirs = r#"{"hooks": {"SessionEnd": [{"matcher": "clear", "hooks": [{"type": "command", "command": "say bye"}]}], "Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}}"#;
+        let Ok((Edit::Changed(text, what), None)) = claude_install(Some(theirs), &nyx(), false) else {
+            panic!()
+        };
+        assert_eq!(what, "set statusLine, add SessionEnd hook");
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let groups = value["hooks"]["SessionEnd"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["hooks"][0]["command"], "say bye");
+        assert_eq!(groups[1]["hooks"][0]["command"], END);
+        assert_eq!(value["hooks"]["Stop"][0]["hooks"][0]["command"], "x");
+        assert_eq!(claude_install(Some(&text), &nyx(), false).map(|(e, _)| e), Ok(Edit::Unchanged("already set up".into())));
+        let Ok(Edit::Changed(back, what)) = claude_remove(Some(&text), &nyx(), None) else { panic!() };
+        assert_eq!(what, "remove statusLine, remove SessionEnd hook");
+        let back: serde_json::Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(back, serde_json::from_str::<serde_json::Value>(theirs).unwrap());
+        // A hooks table Claude Code would not accept is not touched.
+        let odd = r#"{"hooks": {"SessionEnd": "x"}}"#;
+        assert!(matches!(claude_install(Some(odd), &nyx(), false), Ok((Edit::Refused(_), None))));
+    }
+
+    #[test]
+    fn dangling_symlinks_are_left_alone() {
+        let (_s, env) = scratch("dangling");
+        let home = env.home.clone();
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let links = [
+            (home.join(".claude/settings.json"), home.join("dotfiles/claude.json")),
+            (home.join(".codex/config.toml"), home.join("dotfiles/codex.toml")),
+            (env.zshrc.clone(), home.join("dotfiles/zshrc")),
+        ];
+        for (link, target) in &links {
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }
+        let (code, out) = setup(&env, &["claude", "codex", "zsh"]);
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(out.matches("which does not exist").count(), 3, "{out}");
+        for (link, target) in &links {
+            assert_eq!(&std::fs::read_link(link).unwrap(), target);
+            assert!(!target.exists());
+        }
+        // And at the moment of writing, too.
+        let op = Op::Write { path: links[0].0.clone(), bytes: b"{}".to_vec(), mode: None, before: None };
+        assert!(apply(&op, "S").unwrap_err().to_string().contains("does not exist"));
+        assert_eq!(std::fs::read_link(&links[0].0).unwrap(), links[0].1);
+    }
+
+    #[test]
+    fn removing_from_a_symlinked_zshrc_edits_the_real_file() {
+        let (_s, env) = scratch("zsh-link");
+        let home = env.home.clone();
+        let real = home.join("dotfiles/zshrc");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "").unwrap();
+        std::os::unix::fs::symlink(&real, &env.zshrc).unwrap();
+        assert_eq!(setup(&env, &["zsh"]).0, 0);
+        assert!(std::fs::read_to_string(&real).unwrap().contains(ZSH_BEGIN));
+        let (code, out) = setup(&env, &["--remove", "zsh"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(std::fs::read_link(&env.zshrc).unwrap(), real);
+        assert_eq!(std::fs::read_to_string(&real).unwrap().trim(), "");
+        // A plain file that held only the block is removed, as before.
+        std::fs::remove_file(&env.zshrc).unwrap();
+        assert_eq!(setup(&env, &["zsh"]).0, 0);
+        assert_eq!(setup(&env, &["--remove", "zsh"]).0, 0);
+        assert!(!env.zshrc.exists());
+    }
+
+    #[test]
+    fn unwritable_or_changed_files_are_left_untouched() {
+        let (_s, env) = scratch("unwritable");
+        let home = env.home.clone();
+        // Read-only: refused, at plan time and when applied.
+        std::fs::write(&env.zshrc, "export A=1\n").unwrap();
+        std::fs::set_permissions(&env.zshrc, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (code, out) = setup(&env, &["zsh"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("read-only"), "{out}");
+        assert_eq!(std::fs::read_to_string(&env.zshrc).unwrap(), "export A=1\n");
+        let op = Op::Write { path: env.zshrc.clone(), bytes: b"x".to_vec(), mode: None, before: Some(b"export A=1\n".to_vec()) };
+        assert!(apply(&op, "S").is_err());
+        assert_eq!(std::fs::read_to_string(&env.zshrc).unwrap(), "export A=1\n");
+        std::fs::set_permissions(&env.zshrc, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // A directory where a file belongs.
+        std::fs::create_dir_all(home.join(".claude/settings.json")).unwrap();
+        let (code, out) = setup(&env, &["claude"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(home.join(".claude/settings.json").is_dir());
+        let _ = std::fs::remove_file(env.script("nyx-segment.sh"));
+        std::fs::create_dir_all(env.script("nyx-segment.sh")).unwrap();
+        let (code, out) = setup(&env, &["scripts"]);
+        assert_eq!(code, 1, "{out}");
+        assert!(env.script("nyx-segment.sh").is_dir());
+
+        // Changed by someone else between reading and writing.
+        let op = Op::Write { path: env.zshrc.clone(), bytes: b"x".to_vec(), mode: None, before: Some(b"old".to_vec()) };
+        assert!(apply(&op, "S").unwrap_err().to_string().contains("changed while setup was running"));
+        assert_eq!(std::fs::read_to_string(&env.zshrc).unwrap(), "export A=1\n");
+        // No temporary files are left behind by any of it.
+        let left: Vec<_> = snapshot(&home).into_iter().filter(|(p, _)| p.to_string_lossy().contains("nyx-tmp")).collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 }
