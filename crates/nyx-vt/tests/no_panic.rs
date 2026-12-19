@@ -317,6 +317,9 @@ fn fragment(rng: &mut Rng, out: &mut Vec<u8>) {
                 b"MultipartFile=",
                 b"FilePart=",
                 b"Fil",
+                b"SetUserVar=nyx_status_a=",
+                b"SetUserVar==",
+                b"SetUserVar=\xff\x1b=",
             ]));
             out.extend_from_slice(b"inline=1:");
             for _ in 0..rng.below(300) {
@@ -760,6 +763,30 @@ fn pathological_inputs() {
     }
 }
 
+/// A flood of user variables between two drains stays bounded.
+#[test]
+fn user_var_flood_is_bounded() {
+    let mut t = Terminal::new(10, 4, Config::default());
+    let mut input = Vec::new();
+    for i in 0..5000 {
+        input.extend_from_slice(format!("\x1b]1337;SetUserVar=v{i}=aGk=\x07").as_bytes());
+        input.extend_from_slice(b"\x1b]1337;SetUserVar=same=aGk=\x07");
+    }
+    let big = "A".repeat(nyx_vt::USER_VAR_VALUE_MAX * 2);
+    input.extend_from_slice(format!("\x1b]1337;SetUserVar=big={big}\x07").as_bytes());
+    let long_name = "n".repeat(10_000);
+    input.extend_from_slice(format!("\x1b]1337;SetUserVar={long_name}=aGk=\x07").as_bytes());
+    t.advance(&input);
+    let events: Vec<_> = t.drain_events().collect();
+    assert!(events.len() <= nyx_vt::USER_VAR_PENDING_MAX);
+    assert!(events.iter().all(|e| match e {
+        nyx_vt::Event::UserVar { name, value } => {
+            name.len() <= nyx_vt::USER_VAR_NAME_MAX && value.len() <= nyx_vt::USER_VAR_VALUE_MAX
+        }
+        _ => false,
+    }));
+}
+
 // ----- split invariance -------------------------------------------------------
 
 /// A cell as (char, fg bits, bg bits, flags, side data).
@@ -855,6 +882,7 @@ const TRICKY: &[&[u8]] = &[
     b"\x1b_Ga=T,f=100;iVBORw0KGgo=\x1b\\img",
     b"\x1b]1337;File=inline=1:iVBORw0KGgo=\x07img",
     b"\x1b]1337;CurrentDir=/tmp/x\x1b\\",
+    b"\x1b]1337;SetUserVar=nyx_status_x=aGkKdGhlcmU=\x07\x1b]1337;SetUserVar=nyx_status_x=\x1b\\",
     b"\x1b]2;cancelled\x18text\x1b]2;sub\x1amore",
     b"\x1b[38;2;10;20;30;48:5:100;4:3mcolour\x1b[0m",
     b"\x1b[12;34;56;78;90;100;110;120;130;140;150;160;170;180;190;200;210m.",

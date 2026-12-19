@@ -645,7 +645,10 @@ fn osc133_semantic_marks() {
     );
     assert_eq!(
         events(&mut t),
-        vec![Event::CommandFinished { exit: Some(0) }]
+        vec![
+            Event::CommandStarted,
+            Event::CommandFinished { exit: Some(0) }
+        ]
     );
     assert_eq!(
         t.semantic_marks(),
@@ -680,6 +683,58 @@ fn osc133_semantic_marks() {
     // Unknown kinds are ignored.
     feed(&mut t, "\x1b]133;Z\x07");
     assert_eq!(t.semantic_marks().len(), 6);
+}
+
+#[test]
+fn user_vars() {
+    let mut t = term(20, 4);
+    // "hi there" and an empty value (clear), BEL and ST terminated.
+    feed(
+        &mut t,
+        "\x1b]1337;SetUserVar=a=aGkgdGhlcmU=\x07\x1b]1337;SetUserVar=b=\x1b\\",
+    );
+    assert_eq!(
+        events(&mut t),
+        vec![
+            Event::UserVar {
+                name: "a".into(),
+                value: "hi there".into()
+            },
+            Event::UserVar {
+                name: "b".into(),
+                value: String::new()
+            },
+        ]
+    );
+    // The newest value of a name replaces a pending one.
+    feed(
+        &mut t,
+        "\x1b]1337;SetUserVar=a=MQ==\x07\x1b]1337;SetUserVar=a=Mg==\x07",
+    );
+    assert_eq!(
+        events(&mut t),
+        vec![Event::UserVar {
+            name: "a".into(),
+            value: "2".into()
+        }]
+    );
+    // Bad base64, not UTF-8, no value, no name: ignored, and printed nothing.
+    feed(
+        &mut t,
+        "\x1b]1337;SetUserVar=a=!!\x07\x1b]1337;SetUserVar=a=/w==\x07\
+         \x1b]1337;SetUserVar=a\x07\x1b]1337;SetUserVar==aGk=\x07",
+    );
+    assert_eq!(events(&mut t), vec![]);
+    assert_eq!(t.cursor().col, 0);
+    // Too long a name or value.
+    let name = "n".repeat(nyx_vt::USER_VAR_NAME_MAX + 1);
+    feed(&mut t, &format!("\x1b]1337;SetUserVar={name}=aGk=\x07"));
+    let value = nyx_vt::base64::encode(&vec![b'x'; nyx_vt::USER_VAR_VALUE_MAX + 1]);
+    feed(&mut t, &format!("\x1b]1337;SetUserVar=a={value}\x07"));
+    assert_eq!(events(&mut t), vec![]);
+    let value = nyx_vt::base64::encode(&vec![b'x'; nyx_vt::USER_VAR_VALUE_MAX]);
+    feed(&mut t, &format!("\x1b]1337;SetUserVar=a={value}\x07"));
+    assert_eq!(events(&mut t).len(), 1);
 }
 
 #[test]

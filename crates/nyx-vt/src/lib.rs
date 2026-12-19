@@ -39,7 +39,9 @@ pub mod unicode;
 
 pub use cell::{Cell, CellExtra, Flags, Hyperlink, UnderlineStyle};
 pub use color::{Color, ColorKind, DynamicColor, Palette, Rgb};
-pub use event::{ClipboardKind, Event, Terminator};
+pub use event::{
+    ClipboardKind, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
+};
 pub use graphics::{
     DeleteTarget, GraphicsCommand, GraphicsContext, GraphicsHandler, GraphicsProtocol, Placement,
 };

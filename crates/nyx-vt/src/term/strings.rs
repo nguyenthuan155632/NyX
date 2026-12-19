@@ -2,7 +2,9 @@
 
 use crate::cell::Hyperlink;
 use crate::color::{DynamicColor, format_color_spec, parse_color_spec};
-use crate::event::{ClipboardKind, Event, Terminator};
+use crate::event::{
+    ClipboardKind, Event, Terminator, USER_VAR_NAME_MAX, USER_VAR_PENDING_MAX, USER_VAR_VALUE_MAX,
+};
 use crate::graphics::{GraphicsCommand, GraphicsContext, GraphicsProtocol, Placement};
 use crate::grid::SemanticMark;
 use crate::parser::{Actor, Sequence, StringKind, StringMode};
@@ -294,7 +296,55 @@ impl Terminal {
                 self.cwd = Some(dir.clone());
                 self.events.push(Event::CwdChanged(dir));
             }
+        } else if let Some(var) = rest.strip_prefix(b"SetUserVar=") {
+            self.set_user_var(var);
         }
+    }
+
+    /// `SetUserVar=<name>=<base64 value>`.
+    fn set_user_var(&mut self, var: &[u8]) {
+        let mut it = var.splitn(2, |&b| b == b'=');
+        let (Some(name), Some(value)) = (it.next(), it.next()) else {
+            return;
+        };
+        // Base64 grows the text by a third; check before decoding.
+        if name.is_empty()
+            || name.len() > USER_VAR_NAME_MAX
+            || value.len() > USER_VAR_VALUE_MAX.div_ceil(3) * 4 + 8
+        {
+            return;
+        }
+        let (Ok(name), Some(value)) = (std::str::from_utf8(name), crate::base64::decode(value))
+        else {
+            return;
+        };
+        let Ok(value) = String::from_utf8(value) else {
+            return;
+        };
+        if value.len() > USER_VAR_VALUE_MAX {
+            return;
+        }
+        // Keep only the newest value of a name, and only so many names,
+        // so a flood between two drains cannot grow the queue.
+        let pending = self
+            .events
+            .iter()
+            .position(|e| matches!(e, Event::UserVar { name: n, .. } if n == name));
+        if let Some(i) = pending {
+            self.events.remove(i);
+        } else if self
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::UserVar { .. }))
+            .count()
+            >= USER_VAR_PENDING_MAX
+        {
+            return;
+        }
+        self.events.push(Event::UserVar {
+            name: name.to_string(),
+            value,
+        });
     }
 
     // ----- OSC ----------------------------------------------------------
@@ -491,7 +541,10 @@ impl Terminal {
         let mark = match it.next() {
             Some(b"A") => SemanticMark::PromptStart,
             Some(b"B") => SemanticMark::InputStart,
-            Some(b"C") => SemanticMark::OutputStart,
+            Some(b"C") => {
+                self.events.push(Event::CommandStarted);
+                SemanticMark::OutputStart
+            }
             Some(b"D") => {
                 let exit = it
                     .next()

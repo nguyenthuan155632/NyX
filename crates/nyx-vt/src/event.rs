@@ -29,6 +29,14 @@ impl ClipboardKind {
     }
 }
 
+/// Longest user variable name kept, in bytes.
+pub const USER_VAR_NAME_MAX: usize = 64;
+/// Longest decoded user variable value kept, in bytes.
+pub const USER_VAR_VALUE_MAX: usize = 4096;
+/// Most user variable events waiting to be drained; more are dropped.
+/// A newer value replaces a pending one of the same name.
+pub const USER_VAR_PENDING_MAX: usize = 64;
+
 /// How the program ended a string request, so the reply can match.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Terminator {
@@ -81,8 +89,16 @@ pub enum Event {
     ColorsChanged,
     /// The alternate screen was entered or left.
     ScreenChanged { alternate: bool },
+    /// OSC 133;C: the shell started running a command.
+    CommandStarted,
     /// OSC 133;D: a command finished with this exit status.
     CommandFinished { exit: Option<i32> },
+    /// `OSC 1337 ; SetUserVar=<name>=<base64>`: a program set a user
+    /// variable (iTerm2, WezTerm). `value` is the decoded text; empty
+    /// clears it. Names over [`crate::USER_VAR_NAME_MAX`] bytes and values
+    /// over [`crate::USER_VAR_VALUE_MAX`] are dropped, as is a value that is
+    /// not base64 of UTF-8.
+    UserVar { name: String, value: String },
     /// Synchronized output (?2026) ended or timed out: redraw now.
     SyncEnded,
 }
