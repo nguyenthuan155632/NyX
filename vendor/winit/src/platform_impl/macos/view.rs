@@ -7,8 +7,8 @@ use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
-    NSTrackingRectTag, NSView, NSViewFrameDidChangeNotification,
+    NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventPhase, NSResponder,
+    NSTextInputClient, NSTrackingRectTag, NSView, NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSCopying,
@@ -44,22 +44,7 @@ impl Default for CursorState {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Copy, Default)]
-enum ImeState {
-    #[default]
-    /// The IME events are disabled, so only `ReceivedCharacter` is being sent to the user.
-    Disabled,
-
-    /// The ground state of enabled IME input. It means that both Preedit and regular keyboard
-    /// input could be start from it.
-    Ground,
-
-    /// The IME is in preedit.
-    Preedit,
-
-    /// The text was just committed, so the next input from the keyboard must be ignored.
-    Committed,
-}
+use super::ime_press::{ImeState, KeyPress};
 
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,9 +112,8 @@ pub struct ViewState {
     /// Can be set using `set_ime_allowed`
     ime_allowed: Cell<bool>,
 
-    /// True if the current key event should be forwarded
-    /// to the application, even during IME
-    forward_key_to_app: Cell<bool>,
+    /// The input method calls made by the key press being interpreted.
+    key_press: RefCell<Option<KeyPress>>,
 
     marked_text: RefCell<Retained<NSMutableAttributedString>>,
     accepts_first_mouse: bool,
@@ -406,12 +390,26 @@ declare_class!(
             };
 
             let is_control = string.chars().next().is_some_and(|c| c.is_control());
+            let has_marked_text = unsafe { self.hasMarkedText() };
 
-            // Commit only if we have marked text.
-            if unsafe { self.hasMarkedText() } && self.is_ime_enabled() && !is_control {
+            // During a key press, `key_down` delivers the text once the press is interpreted.
+            if let Some(press) = self.ivars().key_press.borrow_mut().as_mut() {
+                let mut state = self.ivars().ime_state.get();
+                press.insert(&mut state, string, has_marked_text);
+                self.ivars().ime_state.set(state);
+                return;
+            }
+
+            // Outside a key press (character viewer, dictation, a candidate
+            // clicked), every insertion is input method text and replaces the
+            // marked text.
+            if self.ivars().ime_allowed.get() && !is_control && !string.is_empty() {
+                *self.ivars().marked_text.borrow_mut() = NSMutableAttributedString::new();
                 self.queue_event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
                 self.queue_event(WindowEvent::Ime(Ime::Commit(string)));
-                self.ivars().ime_state.set(ImeState::Committed);
+                if self.is_ime_enabled() {
+                    self.ivars().ime_state.set(ImeState::Ground);
+                }
             }
         }
 
@@ -420,15 +418,14 @@ declare_class!(
         #[method(doCommandBySelector:)]
         fn do_command_by_selector(&self, _command: Sel) {
             trace_scope!("doCommandBySelector:");
-            // We shouldn't forward any character from just committed text, since we'll end up sending
-            // it twice with some IMEs like Korean one. We'll also always send `Enter` in that case,
-            // which is not desired given it was used to confirm IME input.
-            if self.ivars().ime_state.get() == ImeState::Committed {
+            if let Some(press) = self.ivars().key_press.borrow_mut().as_mut() {
+                let mut state = self.ivars().ime_state.get();
+                press.command(&mut state, unsafe { self.hasMarkedText() });
+                self.ivars().ime_state.set(state);
                 return;
             }
 
-            self.ivars().forward_key_to_app.set(true);
-
+            // Outside a key press there is no key to forward.
             if unsafe { self.hasMarkedText() } && self.ivars().ime_state.get() == ImeState::Preedit
             {
                 // Leave preedit so that we also report the key-up for this key.
@@ -454,7 +451,6 @@ declare_class!(
 
             // Get the characters from the event.
             let old_ime_state = self.ivars().ime_state.get();
-            self.ivars().forward_key_to_app.set(false);
             let event = replace_event(event, self.option_as_alt());
 
             // The `interpretKeyEvents` function might call
@@ -463,9 +459,12 @@ declare_class!(
             // we must send the `KeyboardInput` event during IME if it triggered
             // `doCommandBySelector`. (doCommandBySelector means that the keyboard input
             // is not handled by IME and should be handled by the application)
+            let mut press = KeyPress::new(old_ime_state);
             if self.ivars().ime_allowed.get() {
                 let events_for_nsview = NSArray::from_slice(&[&*event]);
+                *self.ivars().key_press.borrow_mut() = Some(press);
                 unsafe { self.interpretKeyEvents(&events_for_nsview) };
+                press = self.ivars().key_press.borrow_mut().take().unwrap_or_default();
 
                 // If the text was committed we must treat the next keyboard event as IME related.
                 if self.ivars().ime_state.get() == ImeState::Committed {
@@ -476,18 +475,25 @@ declare_class!(
 
             self.update_modifiers(&event, false);
 
-            let had_ime_input = match self.ivars().ime_state.get() {
-                ImeState::Committed => {
-                    // Allow normal input after the commit.
-                    self.ivars().ime_state.set(ImeState::Ground);
-                    true
-                }
-                ImeState::Preedit => true,
-                // `key_down` could result in preedit clear, so compare old and current state.
-                _ => old_ime_state != self.ivars().ime_state.get(),
-            };
+            let characters = unsafe { event.characters() }.map(|s| s.to_string()).unwrap_or_default();
+            let flags = unsafe { event.modifierFlags() };
+            let mut state = self.ivars().ime_state.get();
+            let delivery = press.finish(
+                &mut state,
+                &characters,
+                flags.contains(NSEventModifierFlags::NSEventModifierFlagControl),
+                flags.contains(NSEventModifierFlags::NSEventModifierFlagCommand),
+            );
+            self.ivars().ime_state.set(state);
 
-            if !had_ime_input || self.ivars().forward_key_to_app.get() {
+            if !delivery.commits.is_empty() {
+                self.queue_event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+                for text in delivery.commits {
+                    self.queue_event(WindowEvent::Ime(Ime::Commit(text)));
+                }
+            }
+
+            if delivery.key {
                 let key_event = create_key_event(&event, true, unsafe { event.isARepeat() });
                 self.queue_event(WindowEvent::KeyboardInput {
                     device_id: DEVICE_ID,
@@ -802,7 +808,7 @@ impl WinitView {
             ime_state: Default::default(),
             input_source: Default::default(),
             ime_allowed: Default::default(),
-            forward_key_to_app: Default::default(),
+            key_press: Default::default(),
             marked_text: Default::default(),
             accepts_first_mouse,
             _ns_window: WeakId::new(&window.retain()),

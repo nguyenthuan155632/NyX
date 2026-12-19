@@ -9,3 +9,25 @@ top of the import, so `git log -p -- vendor/winit` shows the whole patch.
 
 To move to a newer winit, re-import the release over `winit/`, re-apply those
 commits, and drop the patch once upstream handles the case itself.
+
+### The patch: text from input methods
+
+Upstream winit 0.30.13 turns `insertText:` into `Ime::Commit` only while
+there is marked text, then hides the key press. An input method that clears
+the marked text and inserts the word and the key that ended it (Vietnamese
+Telex and VNI with space, `[` for ư) lost that text, and a key passed on with
+`doCommandBySelector:` after a commit (Enter, Tab, arrows, Ctrl+C, Cmd
+shortcuts) was dropped.
+
+Patched, `keyDown:` records every `insertText:` and `doCommandBySelector:`
+made while the key is interpreted and decides afterwards
+(`src/platform_impl/macos/ime_press.rs`):
+
+- a hidden press sends all inserted text, in order, as `Ime::Commit`;
+- a press that only typed its own characters is sent as the key, as before;
+- a non-text key (Enter, Tab, arrows, Backspace, Escape, Ctrl or Cmd held)
+  passed on after a commit is sent after the commits.
+
+`insertText:` outside a key press (character viewer, dictation, a clicked
+candidate) is always a commit. The tests in `ime_press.rs` run as part of
+Nyx's tests (`src/input.rs` includes the file).
