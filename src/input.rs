@@ -129,10 +129,9 @@ pub fn mouse_report(
         return None;
     }
     let mods = if x10 { ModifiersState::empty() } else { mods };
-    let code = button
-        + 4 * mods.shift_key() as u8
-        + 8 * mods.alt_key() as u8
-        + 16 * mods.control_key() as u8;
+    let mod_bits =
+        4 * mods.shift_key() as u8 + 8 * mods.alt_key() as u8 + 16 * mods.control_key() as u8;
+    let code = button + mod_bits;
     if mode.contains(TermMode::SGR_MOUSE) {
         let end = if pressed { 'M' } else { 'm' };
         return Some(format!("\x1b[<{code};{};{}{end}", col + 1, row + 1).into_bytes());
@@ -141,7 +140,9 @@ pub fn mouse_report(
     if col >= 223 || row >= 223 {
         return None;
     }
-    let code = if pressed { code } else { 3 };
+    // A legacy release has no button number (3), but keeps the modifier
+    // bits, as xterm sends it.
+    let code = if pressed { code } else { 3 + mod_bits };
     Some(vec![0x1b, b'[', b'M', 32 + code, 33 + col as u8, 33 + row as u8])
 }
 
@@ -207,14 +208,26 @@ mod tests {
             mouse_report(0, true, 2, 3, shift, click),
             Some(b"\x1b[M$#$".to_vec())
         );
+        // The release keeps Shift (3 + 4), like xterm.
         assert_eq!(
             mouse_report(0, false, 2, 3, shift, click),
-            Some(b"\x1b[M##$".to_vec())
+            Some(b"\x1b[M'#$".to_vec())
         );
         let sgr = click | TermMode::SGR_MOUSE;
         assert_eq!(
             mouse_report(0, false, 2, 3, ModifiersState::empty(), sgr),
             Some(b"\x1b[<0;3;4m".to_vec())
+        );
+    }
+
+    /// xterm normal tracking (1000) keeps the modifier bits on a release:
+    /// Cb = 3 + shift(4) + meta(8) + ctrl(16).
+    #[test]
+    fn repro_legacy_release_keeps_modifiers() {
+        let click = TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(
+            mouse_report(0, false, 2, 3, ModifiersState::CONTROL, click),
+            Some(vec![0x1b, b'[', b'M', 32 + 3 + 16, 33 + 2, 33 + 3])
         );
     }
 }
