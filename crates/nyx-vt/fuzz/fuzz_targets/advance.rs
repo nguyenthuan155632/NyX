@@ -117,6 +117,7 @@ fuzz_target!(|data: &[u8]| {
         origin_reset_keeps_cursor: bit(10),
         locking_shift_is_global: bit(11),
         edits_keep_wide_halves: bit(12),
+        ..Quirks::default()
     };
     let config = Config {
         quirks,

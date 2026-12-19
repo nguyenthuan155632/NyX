@@ -3008,3 +3008,378 @@ fn resetting_any_mouse_tracking_mode_turns_tracking_off() {
     assert!(t.mode().contains(TermMode::MOUSE_MOTION));
     assert!(!t.mode().contains(TermMode::MOUSE_REPORT_CLICK));
 }
+
+// ----- wide characters --------------------------------------------------------
+
+#[test]
+fn rep_repeats_a_wide_character() {
+    let mut t = term(10, 3);
+    feed(&mut t, "中\x1b[2b");
+    assert_eq!(text(&t, 0), "中中中");
+}
+
+#[test]
+fn cpr_after_a_wide_character_wraps() {
+    let mut t = term(5, 4);
+    feed(&mut t, "abcd中");
+    assert_eq!(ask(&mut t, "\x1b[6n"), "\x1b[2;3R");
+}
+
+#[test]
+fn writing_over_the_second_half_of_a_wide_character() {
+    let mut t = term(10, 3);
+    feed(&mut t, "中\x1b[1;2Hx");
+    assert_eq!(text(&t, 0), " x");
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn ech_on_half_a_wide_character_erases_it() {
+    let mut t = term(10, 3);
+    feed(&mut t, "a中b\x1b[1;3H\x1b[X");
+    assert_eq!(text(&t, 0), "a  b");
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn combining_mark_after_a_wide_character_at_the_margin() {
+    let mut t = term(4, 3);
+    feed(&mut t, "ab中\u{301}");
+    assert_eq!(text(&t, 0), "ab中\u{301}");
+}
+
+#[test]
+fn wide_character_at_the_margin_without_autowrap_is_dropped() {
+    let mut t = term(5, 3);
+    feed(&mut t, "\x1b[?7labcd中x");
+    assert_eq!(text(&t, 0), "abcdx");
+    assert_wide_consistent(&t);
+}
+
+#[test]
+fn kitty_placeholders_take_one_cell_each() {
+    let mut t = term(10, 3);
+    feed(
+        &mut t,
+        "\x1b[38;5;42m\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{0305}\u{030D}\u{10EEEE}",
+    );
+    assert_eq!(cursor(&t), (3, 0));
+}
+
+/// Random text, edits and resizes never leave half of a wide character.
+#[test]
+fn random_edits_keep_wide_characters_whole() {
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut rnd = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let chars = [
+        "a",
+        "b",
+        "中",
+        "文",
+        "\u{301}",
+        "\u{FE0F}",
+        "\u{200D}",
+        "👍",
+        "🏽",
+        "❤",
+        "🇺",
+        "🇸",
+        "#",
+        " ",
+        "😀",
+        "\u{1F469}",
+        "\u{1F4BB}",
+        "\t",
+    ];
+    let seqs = [
+        "\x1b[@",
+        "\x1b[2@",
+        "\x1b[P",
+        "\x1b[3P",
+        "\x1b[X",
+        "\x1b[2X",
+        "\x1b[K",
+        "\x1b[1K",
+        "\x1b[2K",
+        "\x1b[J",
+        "\x1b[1J",
+        "\x1b[L",
+        "\x1b[M",
+        "\x1b[C",
+        "\x1b[D",
+        "\x1b[A",
+        "\x1b[B",
+        "\r",
+        "\n",
+        "\x08",
+        "\x1b[4h",
+        "\x1b[4l",
+        "\x1b[?7l",
+        "\x1b[?7h",
+        "\x1b[3b",
+        "\x1b[S",
+        "\x1b[T",
+        "\x1b[2;4r",
+        "\x1b[r",
+        "\x1bM",
+        "\x1b7",
+        "\x1b8",
+        "\x1b[?1049h",
+        "\x1b[?1049l",
+    ];
+    for case in 0..3000 {
+        let cols = rnd(12) as usize + 2;
+        let lines = rnd(5) as usize + 1;
+        let mut t = Terminal::new(
+            cols,
+            lines,
+            Config {
+                scrollback: 50,
+                ..Config::default()
+            },
+        );
+        let mut log = String::new();
+        for _ in 0..60 {
+            let s: String = match rnd(10) {
+                0..=4 => chars[rnd(chars.len() as u64) as usize].to_string(),
+                5..=7 => seqs[rnd(seqs.len() as u64) as usize].to_string(),
+                8 => format!(
+                    "\x1b[{};{}H",
+                    rnd(lines as u64 + 1) + 1,
+                    rnd(cols as u64 + 1) + 1
+                ),
+                _ => {
+                    let c = rnd(12) as usize + 2;
+                    let l = rnd(5) as usize + 1;
+                    t.resize(c, l);
+                    format!("<resize {c}x{l}>")
+                }
+            };
+            if !s.starts_with("<resize") {
+                feed(&mut t, &s);
+            }
+            log.push_str(&s.escape_debug().to_string());
+            let first = -(t.history_len() as i32);
+            for line in first..t.lines() as i32 {
+                let cells = t.row(line).unwrap().cells();
+                for x in 0..cells.len() {
+                    let f = cells[x].flags;
+                    let ok = (!f.contains(Flags::WIDE)
+                        || (x + 1 < cells.len()
+                            && cells[x + 1].flags.contains(Flags::WIDE_SPACER)))
+                        && (!f.contains(Flags::WIDE_SPACER)
+                            || (x > 0 && cells[x - 1].flags.contains(Flags::WIDE)));
+                    assert!(
+                        ok,
+                        "case {case} {cols}x{lines}: broken wide char at {line},{x}\n  input: {log}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ----- scroll regions ---------------------------------------------------------
+
+// A TUI that keeps its UI at the bottom and inserts history above it with a
+// region starting at the top: the lines leaving the region go to scrollback.
+#[test]
+fn region_at_top_pushes_inserted_history_into_scrollback() {
+    let mut t = term(20, 10);
+    feed(&mut t, "\x1b[7;1Hui1\x1b[8;1Hui2\x1b[9;1Hui3\x1b[10;1Hui4");
+    feed(&mut t, "\x1b[1;6r\x1b[6;1H\r\nhist1\r\nhist2\x1b[r");
+    assert_eq!(
+        &screen(&t)[4..10],
+        &["hist1", "hist2", "ui1", "ui2", "ui3", "ui4"]
+    );
+    assert_eq!(t.history_len(), 2);
+}
+
+// SU inside a region that does not start at the top leaves scrollback alone.
+#[test]
+fn su_in_a_lower_region_keeps_scrollback_empty() {
+    let mut t = term(5, 5);
+    feed(&mut t, "1\r\n2\r\n3\r\n4\r\n5\x1b[2;4r\x1b[S");
+    assert_eq!(screen(&t), vec!["1", "3", "4", "", "5"]);
+    assert_eq!(t.history_len(), 0);
+}
+
+#[test]
+fn decstr_resets_margins_and_cursor_keys() {
+    let mut t = term(10, 5);
+    feed(&mut t, "\x1b[2;4r\x1b[?1h\x1b[!p");
+    assert!(!t.mode().contains(TermMode::APP_CURSOR));
+    assert_eq!(ask(&mut t, "\x1bP$qr\x1b\\"), "\x1bP1$r1;5r\x1b\\");
+}
+
+#[test]
+fn osc_title_split_inside_a_utf8_character() {
+    let mut t = term(10, 5);
+    for b in "\x1b]2;héllo\x07".as_bytes().chunks(1) {
+        t.advance(b);
+    }
+    assert_eq!(t.title(), Some("héllo"));
+}
+
+// ----- resize -----------------------------------------------------------------
+
+// A prompt under a full screen of output survives shrinking and growing.
+#[test]
+fn shrink_and_grow_keeps_the_prompt() {
+    let mut t = term(20, 6);
+    for i in 0..10 {
+        feed(&mut t, &format!("out{i}\r\n"));
+    }
+    feed(&mut t, "$ ");
+    let before = screen(&t);
+    t.resize(20, 3);
+    t.resize(20, 6);
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), (2, 5));
+}
+
+#[test]
+fn reflow_narrower_and_back_restores_the_screen() {
+    let mut t = term(20, 6);
+    feed(&mut t, "abcdefghijklmnopqrstuvwxyz0123\r\n$ ");
+    let before = screen(&t);
+    let at = cursor(&t);
+    t.resize(10, 6);
+    t.resize(20, 6);
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), at);
+
+    let mut t = term(10, 4);
+    feed(&mut t, "ab中文字符xyz\r\n$ ");
+    t.resize(5, 6);
+    t.resize(10, 4);
+    assert_eq!(text(&t, 0), "ab中文字符");
+}
+
+// Resizing in the alternate screen reflows the main screen underneath; the
+// saved cursor follows its line.
+#[test]
+fn resize_in_alternate_screen_restores_main_cursor() {
+    let mut t = term(20, 10);
+    feed(&mut t, "out\r\n$ ls");
+    feed(&mut t, "\x1b[?1049h\x1b[Hvimstuff");
+    t.resize(12, 6);
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(text(&t, 1), "$ ls");
+    assert_eq!(cursor(&t), (4, 1));
+}
+
+/// Logical lines (soft wraps joined) of the whole buffer.
+fn logical_lines(t: &Terminal) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in -(t.history_len() as i32)..t.lines() as i32 {
+        let row = t.row(line).unwrap();
+        let s: String = row
+            .cells()
+            .iter()
+            .filter(|c| {
+                !c.flags
+                    .intersects(Flags::WIDE_SPACER | Flags::LEADING_SPACER)
+            })
+            .map(|c| c.ch)
+            .collect();
+        if row.is_wrapped() {
+            cur.push_str(&s);
+        } else {
+            cur.push_str(s.trim_end());
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    while out.last().is_some_and(|s| s.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+/// Random resizes never change the text of logical lines, and the cursor
+/// stays at the end of the last one.
+#[test]
+fn random_resizes_keep_logical_lines() {
+    let mut seed: u64 = 0x1234_5678;
+    let mut rnd = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for case in 0..400 {
+        let mut t = term_with(20, 8, |c| c.scrollback = 100_000);
+        let mut input = String::new();
+        for _ in 0..rnd(30) + 1 {
+            for _ in 0..rnd(50) {
+                input.push(if rnd(20) == 0 {
+                    '中'
+                } else {
+                    (b'a' + rnd(26) as u8) as char
+                });
+            }
+            input.push_str("\r\n");
+        }
+        input.push_str("$ ");
+        for _ in 0..rnd(40) + 1 {
+            input.push((b'a' + rnd(26) as u8) as char);
+        }
+        feed(&mut t, &input);
+        let mut expect = logical_lines(&t);
+        let mut sizes = vec![];
+        for _ in 0..rnd(4) + 1 {
+            let size = (rnd(40) as usize + 2, rnd(12) as usize + 1);
+            sizes.push(size);
+            t.resize(size.0, size.1);
+        }
+        feed(&mut t, "Z");
+        expect.last_mut().unwrap().push('Z');
+        assert_eq!(logical_lines(&t), expect, "case {case} sizes {sizes:?}");
+    }
+}
+
+// ----- selection and links ----------------------------------------------------
+
+#[test]
+fn selection_across_a_soft_wrap_has_no_newline() {
+    let mut t = term(10, 4);
+    feed(&mut t, "0123456789abcde\r\n");
+    t.start_selection(SelectionKind::Simple, Point::new(0, 0), Side::Left);
+    t.update_selection(Point::new(1, 9), Side::Right);
+    assert_eq!(t.selection_to_string().unwrap(), "0123456789abcde");
+    // A row filled exactly, then CRLF, is a hard line end.
+    let mut t = term(10, 4);
+    feed(&mut t, "0123456789\r\nabc");
+    t.start_selection(SelectionKind::Simple, Point::new(0, 0), Side::Left);
+    t.update_selection(Point::new(1, 9), Side::Right);
+    assert_eq!(t.selection_to_string().unwrap(), "0123456789\nabc");
+}
+
+#[test]
+fn selection_follows_its_text_into_scrollback() {
+    let mut t = term(10, 3);
+    feed(&mut t, "hello\r\nworld\r\n");
+    t.start_selection(SelectionKind::Simple, Point::new(0, 0), Side::Left);
+    t.update_selection(Point::new(0, 4), Side::Right);
+    feed(&mut t, "x\r\ny\r\nz\r\n");
+    assert_eq!(t.selection_to_string().as_deref(), Some("hello"));
+}
+
+#[test]
+fn detected_urls_keep_query_and_balanced_parens() {
+    let mut t = term(40, 3);
+    feed(&mut t, "see https://example.com/a?b=c&d=e now");
+    let l = t.link_at(Point::new(0, 10)).unwrap();
+    assert_eq!(l.uri, "https://example.com/a?b=c&d=e");
+    // A markdown link: the closing paren of the link is not part of it.
+    let mut t = term(60, 3);
+    feed(&mut t, "[docs](https://en.wikipedia.org/wiki/Foo_(bar)).");
+    let l = t.link_at(Point::new(0, 10)).unwrap();
+    assert_eq!(l.uri, "https://en.wikipedia.org/wiki/Foo_(bar)");
+}
