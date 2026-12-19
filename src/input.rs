@@ -54,7 +54,7 @@ pub fn encode_key(
     let out = match &event.logical_key {
         Key::Named(key) => match key {
             NamedKey::Enter => enter(shift, alt, ctrl).into(),
-            NamedKey::Escape => "\x1b".into(),
+            NamedKey::Escape => escape(alt).into(),
             NamedKey::Tab => tab(shift, alt).into(),
             NamedKey::Backspace if ctrl => esc("\x08"),
             NamedKey::Backspace => esc("\x7f"),
@@ -84,9 +84,38 @@ pub fn encode_key(
             NamedKey::F12 => tilde(24),
             _ => return None,
         },
+        // Ctrl + a symbol or digit sends its control byte by xterm's table,
+        // whatever text macOS makes of the key. Under Ctrl the logical key
+        // is the layout's character with Shift but not Ctrl or Option.
+        Key::Character(c) if ctrl && !mods.super_key() && ctrl_symbol(c).is_some() => {
+            esc(&ctrl_symbol(c).map(char::from)?.to_string())
+        }
         _ => esc(event.text_with_all_modifiers()?),
     };
     Some(out.into_bytes())
+}
+
+/// The control byte for Ctrl + a symbol or digit key, as xterm sends it:
+/// `@`, Space or `2` give NUL; `[` or `3` ESC; `\` or `4` FS; `]` or `5`
+/// GS; `^` or `6` RS; `_`, `-`, `/` or `7` US; `?` or `8` DEL. Letters and
+/// other keys are not here.
+fn ctrl_symbol(key: &str) -> Option<u8> {
+    Some(match key {
+        "@" | " " | "2" => 0x00,
+        "[" | "3" => 0x1b,
+        "\\" | "4" => 0x1c,
+        "]" | "5" => 0x1d,
+        "^" | "6" => 0x1e,
+        "_" | "-" | "/" | "7" => 0x1f,
+        "?" | "8" => 0x7f,
+        _ => return None,
+    })
+}
+
+/// What Esc sends: with Option as Alt it gets the ESC prefix like any
+/// other key (`ESC ESC`, as xterm's metaSendsEscape sends it).
+fn escape(alt: bool) -> &'static str {
+    if alt { "\x1b\x1b" } else { "\x1b" }
 }
 
 /// What Tab sends: Shift+Tab is back-tab (`ESC [ Z`); with Option as Alt
@@ -546,6 +575,34 @@ mod tests {
         assert_eq!(tab(false, true), "\x1b\t");
         assert_eq!(tab(true, false), "\x1b[Z");
         assert_eq!(tab(true, true), "\x1b[Z");
+    }
+
+    #[test]
+    fn option_esc_gets_the_esc_prefix() {
+        assert_eq!(escape(false), "\x1b");
+        assert_eq!(escape(true), "\x1b\x1b");
+    }
+
+    #[test]
+    fn ctrl_symbols_follow_xterm() {
+        for (keys, byte) in [
+            (&["@", " ", "2"][..], 0x00),
+            (&["[", "3"], 0x1b),
+            (&["\\", "4"], 0x1c),
+            (&["]", "5"], 0x1d),
+            (&["^", "6"], 0x1e),
+            (&["_", "-", "/", "7"], 0x1f),
+            (&["?", "8"], 0x7f),
+        ] {
+            for key in keys {
+                assert_eq!(ctrl_symbol(key), Some(byte), "{key:?}");
+            }
+        }
+        // Letters keep their usual bytes, and keys outside the table send
+        // their text.
+        for key in ["a", "A", "c", "1", "9", "0", "=", ";", "'", ",", "."] {
+            assert_eq!(ctrl_symbol(key), None, "{key:?}");
+        }
     }
 }
 

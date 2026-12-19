@@ -79,7 +79,8 @@ How these were measured, and how to run them yourself:
 - ⌥← / ⌥→ jump by word, ⌘← / ⌘→ to the ends of the line, ⌘⌫ clears it
 - ⌘↑ / ⌘↓ jump from prompt to prompt through your history
 - ⇧↩ or ⌘↩ adds a new line without sending, in Claude Code and similar tools
-- ⌘-click opens links
+- ⌘-click opens links, ⇧-click extends the selection
+- ⌘Q quits, and asks again while more than one pane is open or a program runs
 
 **A command palette**
 - ⌘K lists every command with its shortcut. Type a few letters, press Return.

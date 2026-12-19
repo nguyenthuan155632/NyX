@@ -5,6 +5,7 @@
 | ⌘K | Command palette |
 | ⌘T / ⌘N | New tab / new window |
 | ⌘W | Close pane, then tab, then window |
+| ⌘Q | Quit; with more than one pane open, or a program running, press it again to confirm |
 | ⌘D / ⌘⇧D | Split right / split down |
 | ⌘⌥ + arrows | Move focus between panes |
 | ⌘1 – ⌘8, ⌘9 | Go to tab / last tab |
@@ -25,6 +26,7 @@
 | ⌥⌫ / ⌥⌦ | Delete the word before / after |
 | ⌘← / ⌘→ | Start / end of the line |
 | ⌘⌫ / ⌘⌦ | Delete to the start / end of the line |
+| ⇧-click | Extend the selection to the click |
 
 The command palette lists every command.
 
