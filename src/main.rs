@@ -2721,8 +2721,6 @@ fn unbind_menu_quit() {
     }
 }
 
-/// Background blur radius of the window, in points. winit only offers on/off
-/// (a fixed radius of 80), so this makes the same private call with our radius.
 /// The action for a key pressed with Cmd, if any. An auto-repeat only
 /// repeats actions where that makes sense (see `Action::repeats`).
 fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
@@ -2739,6 +2737,8 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
     (!event.repeat || action.repeats()).then_some(action)
 }
 
+/// Background blur radius of the window, in points. winit only offers on/off
+/// (a fixed radius of 80), so this makes the same private call with our radius.
 fn set_blur_radius(window: &Window, radius: f32) {
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;
