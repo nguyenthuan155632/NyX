@@ -138,14 +138,24 @@ pub struct Quirks {
     /// that mode, so another one that is set stays on. (In xterm tracking
     /// is one setting: resetting any of these modes turns it off.)
     pub mouse_reset_keeps_other_modes: bool,
-    /// ICH, DCH, IL and DL leave the cursor and a pending wrap as they are.
-    /// (xterm clears a pending wrap on all four, and IL and DL move the
+    /// ICH, DCH, ECH, IL and DL leave the cursor and a pending wrap as they
+    /// are. (xterm clears a pending wrap on all five, and IL and DL move the
     /// cursor to the left margin, as DEC STD 070 says.)
     pub edits_keep_cursor: bool,
     /// HT with a pending wrap moves to the start of the next line and
     /// soft-wraps the row. (xterm's HT never wraps: the cursor and the
     /// pending wrap stay.)
     pub tab_wraps_at_margin: bool,
+    /// Each screen keeps its own cursor: leaving the alternate screen with
+    /// mode 47 or 1047 puts the cursor back where it was on the main
+    /// screen, and resetting 1049 on the main screen does nothing. (xterm
+    /// has one cursor for both screens, so 47 and 1047 leave it where it
+    /// was on the alternate screen, and resetting 1049 always does DECRC.)
+    pub alt_screen_keeps_own_cursor: bool,
+    /// REP repeats the last printed character even when controls or other
+    /// sequences came after it. (In xterm REP repeats only a graphic
+    /// character received just before it.)
+    pub rep_after_controls: bool,
 }
 
 /// Cursor shapes (DECSCUSR plus the hollow block hosts draw when unfocused).
@@ -346,6 +356,11 @@ pub struct Terminal {
     pub(crate) cursor_shape: Option<CursorShape>,
     pub(crate) cursor_blink: Option<bool>,
     pub(crate) last_char: Option<char>,
+    /// The last thing received was printed text, so REP has something to
+    /// repeat. Any control, escape sequence, CSI (REP included) or string
+    /// clears it, as in xterm, where REP repeats only a graphic character
+    /// that came just before it.
+    pub(crate) rep_ready: bool,
     pub(crate) selection: Option<Selection>,
     pub(crate) dirty: Vec<u64>,
     pub(crate) full_damage: bool,
@@ -405,6 +420,7 @@ impl Terminal {
             cursor_shape: None,
             cursor_blink: None,
             last_char: None,
+            rep_ready: false,
             selection: None,
             dirty: vec![0; lines.div_ceil(64)],
             full_damage: true,
@@ -524,13 +540,24 @@ impl Terminal {
                 // A pending wrap means the cursor logically sits just past
                 // the last column; reflow it from there.
                 let vx = if scr.cursor.pending_wrap { cx + 1 } else { cx };
-                let ((nx, ny, wrap), map, tail) =
-                    scr.grid.resize_reflow(cols, lines, (vx, cy), compat);
+                // The saved cursor is reflowed the same way (compatibility:
+                // only clamped).
+                let saved_at = scr.saved.as_ref().filter(|_| !compat).map(|s| {
+                    let x = s.cursor.x.min(old_cols - 1);
+                    (if s.cursor.pending_wrap { x + 1 } else { x }, s.cursor.y)
+                });
+                let ((nx, ny, wrap), map, tail, saved_to) =
+                    scr.grid.resize_reflow(cols, lines, (vx, cy), saved_at, compat);
                 scr.cursor.x = nx;
                 scr.cursor.y = ny;
                 scr.cursor.pending_wrap = wrap;
                 scr.placements.remap(&map);
-                if let (Some(saved), Some(abs)) = (scr.saved.as_mut(), saved_line) {
+                if let (Some(saved), Some((x, abs, wrap))) = (scr.saved.as_mut(), saved_to) {
+                    let top = scr.grid.scrolled();
+                    saved.cursor.x = x;
+                    saved.cursor.y = abs.saturating_sub(top).min(lines as u64 - 1) as usize;
+                    saved.cursor.pending_wrap = wrap;
+                } else if let (Some(saved), Some(abs)) = (scr.saved.as_mut(), saved_line) {
                     if !compat {
                         // The saved cursor stays with its line. Blank rows
                         // below the text are dropped by reflow and have no

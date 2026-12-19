@@ -1447,6 +1447,56 @@ fn alt_screen() {
     assert_eq!(screen(&t), ["", "", ""]);
 }
 
+// One cursor serves both screens: 47 and 1047 leave it where it was on the
+// alternate screen; only 1049 saves and restores it (xterm).
+#[test]
+fn alt_screen_cursor_without_1049() {
+    for mode in ["47", "1047"] {
+        let mut t = term(10, 6);
+        feed(&mut t, &format!("\x1b[3;3H\x1b[?{mode}h\x1b[6;7H\x1b[?{mode}l"));
+        assert!(!t.is_alt_screen());
+        assert_eq!(cursor(&t), (6, 5), "{mode}");
+        let mut t = term_with(10, 6, |c| c.quirks.alt_screen_keeps_own_cursor = true);
+        feed(&mut t, &format!("\x1b[3;3H\x1b[?{mode}h\x1b[6;7H\x1b[?{mode}l"));
+        assert_eq!(cursor(&t), (2, 2), "{mode}");
+    }
+    let mut t = term(10, 6);
+    feed(&mut t, "\x1b[3;3H\x1b[?1049h\x1b[6;7H\x1b[?1049l");
+    assert_eq!(cursor(&t), (2, 2));
+}
+
+// Resetting 1049 on the main screen still restores the cursor (DECRC).
+#[test]
+fn second_1049_reset_restores_cursor() {
+    let mut t = term(10, 6);
+    feed(&mut t, "\x1b[3;3H\x1b[?1049h\x1b[?1049l\x1b[5;5H\x1b[?1049l");
+    assert_eq!(cursor(&t), (2, 2));
+    let mut t = term_with(10, 6, |c| c.quirks.alt_screen_keeps_own_cursor = true);
+    feed(&mut t, "\x1b[3;3H\x1b[?1049h\x1b[?1049l\x1b[5;5H\x1b[?1049l");
+    assert_eq!(cursor(&t), (4, 4));
+}
+
+// REP repeats only a character printed right before it (xterm).
+#[test]
+fn rep_needs_a_character_right_before_it() {
+    for (input, want) in [
+        ("ab\x1b[2b", "abbb"),
+        ("a\r\x1b[3b", "a"),
+        ("a\x1b[2b\x1b[2b", "aaa"),
+        ("a\x1b[1m\x1b[2b", "a"),
+        ("a\x1b7\x1b[2b", "a"),
+        ("a\x1b]0;t\x07\x1b[2b", "a"),
+        ("a\x1b[2bb\x1b[b", "aaabb"),
+    ] {
+        let mut t = term(10, 2);
+        feed(&mut t, input);
+        assert_eq!(text(&t, 0), want, "{input:?}");
+    }
+    let mut t = term_with(10, 2, |c| c.quirks.rep_after_controls = true);
+    feed(&mut t, "a\r\x1b[3b");
+    assert_eq!(text(&t, 0), "aaa");
+}
+
 #[test]
 fn decaln_and_soft_reset() {
     let mut t = term(3, 2);
@@ -2920,6 +2970,97 @@ fn reflow_saved_cursor_below_taller_text() {
     assert_eq!(s[11], "S");
 }
 
+/// The saved cursor moves along its line when the line rewraps, not only to
+/// its new row.
+#[test]
+fn reflow_moves_saved_cursor_column() {
+    let mut t = term(10, 4);
+    feed(&mut t, "abcdefghijklm\x1b7");
+    t.resize(20, 4);
+    feed(&mut t, "\x1b8X");
+    assert_eq!(screen(&t), ["abcdefghijklmX", "", "", ""]);
+
+    // Narrower: the saved cursor in the middle of the text follows its
+    // character onto the next row.
+    let mut t = term(10, 4);
+    feed(&mut t, "abcdefghij\x1b[1;8H\x1b7\x1b[1;1H");
+    t.resize(4, 4);
+    feed(&mut t, "\x1b8X");
+    assert_eq!(screen(&t)[..3], ["abcd", "efgX", "ij"]);
+
+    // Saved with a pending wrap: the next character goes right after the
+    // text at the new width.
+    let mut t = term(5, 4);
+    feed(&mut t, "abcde\x1b7\r\n");
+    t.resize(8, 4);
+    feed(&mut t, "\x1b8X");
+    assert_eq!(text(&t, 0), "abcdeX");
+}
+
+/// Text printed at one width, the cursor saved somewhere in it, then a
+/// resize: DECRC puts the cursor where printing the same text up to the
+/// save at the new width leaves it.
+#[test]
+fn reflow_random_saved_cursor_matches_printing() {
+    // xorshift64: fixed seed, no dependency.
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut rnd = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut checked = 0;
+    for case in 0..3000 {
+        let (cols, new_cols) = (2 + rnd(11), 2 + rnd(11));
+        // Tall enough that nothing scrolls.
+        let lines = 80;
+        let mut chars = Vec::new();
+        for _ in 0..1 + rnd(4) {
+            for _ in 0..1 + rnd(14) {
+                chars.push(match rnd(5) {
+                    0 => '\u{4e00}',
+                    _ => 'a',
+                });
+            }
+            chars.push('\n');
+        }
+        let cut = rnd(chars.len());
+        let as_input = |cs: &[char]| cs.iter().collect::<String>().replace('\n', "\r\n");
+        let (head, rest) = chars.split_at(cut);
+        let mut t = term(cols, lines);
+        feed(&mut t, &format!("{}\x1b7{}", as_input(head), as_input(rest)));
+        t.resize(new_cols, lines);
+        feed(&mut t, "\x1b8");
+        let mut want = term(new_cols, lines);
+        feed(&mut want, &as_input(head));
+        // Where the next character goes: a pending wrap at the margin
+        // and the start of the next row are the same place.
+        let next = |c: nyx_vt::CursorState| {
+            if c.pending_wrap { (0, c.line + 1) } else { (c.col, c.line) }
+        };
+        let (got, exp) = (t.cursor(), want.cursor());
+        // Two places printing cannot match: a line that ends exactly at the
+        // margin of a row that the next line follows (printing waits with a
+        // pending wrap that reflow cannot give without writing over the
+        // next line), and a wide character that does not fit at the end of
+        // a row (the cursor goes to it, on the next row).
+        let at_line_end = rest.first() == Some(&'\n') && exp.pending_wrap;
+        let wide_next = rest.first() == Some(&'\u{4e00}') && exp.col + 1 == new_cols;
+        if at_line_end || wide_next {
+            continue;
+        }
+        checked += 1;
+        assert_eq!(
+            next(got),
+            next(exp),
+            "case {case}: {cols} -> {new_cols}, input {:?} saved at {cut}",
+            as_input(&chars)
+        );
+    }
+    assert!(checked > 2000, "only {checked} cases checked");
+}
+
 #[test]
 fn resize_to_one_cell_and_back() {
     let mut t = term(10, 4);
@@ -3314,6 +3455,17 @@ fn ich_and_dch_clear_pending_wrap() {
     let mut t = term(5, 3);
     feed(&mut t, "abcde\x1b[PY");
     assert_eq!(screen(&t), vec!["abcdY", "", ""]);
+}
+
+// ECH clears a pending wrap too (xterm ClearRight).
+#[test]
+fn ech_clears_pending_wrap() {
+    let mut t = term(10, 3);
+    feed(&mut t, "abcdefghij\x1b[XX");
+    assert_eq!(screen(&t), vec!["abcdefghiX", "", ""]);
+    let mut t = term_with(10, 3, |c| c.quirks.edits_keep_cursor = true);
+    feed(&mut t, "abcdefghij\x1b[XX");
+    assert_eq!(screen(&t), vec!["abcdefghi", "X", ""]);
 }
 
 // Inside the scroll region IL and DL move the cursor to the left margin

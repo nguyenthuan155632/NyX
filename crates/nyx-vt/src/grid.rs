@@ -665,11 +665,17 @@ impl Grid {
     /// old absolute line of the first one and the new absolute line it
     /// stands for, right below the kept rows and the cursor; the rows after
     /// it keep their distance from it.
+    ///
+    /// `saved` is a second point (col, screen line), the saved cursor, that
+    /// moves with its text like the cursor; the fourth value is where it
+    /// went (col, absolute line, pending wrap), or `None` when its row was
+    /// one of the dropped blank rows.
     pub(crate) fn resize_reflow(
         &mut self,
         cols: usize,
         lines: usize,
         cursor: (usize, usize),
+        saved: Option<(usize, usize)>,
         compat: bool,
     ) -> Reflowed {
         let cols = cols.max(1);
@@ -697,6 +703,8 @@ impl Grid {
         let mut old_rows = std::mem::take(&mut self.rows);
         let old_oldest = self.oldest_abs();
         let cursor_logical = self.history + cy;
+        let saved_logical = saved.map(|s| self.history + s.1.min(self.lines - 1));
+        let mut new_saved: Option<(usize, usize, bool)> = None;
         let old_top = self.history;
         let mut new_top = 0usize;
         let old_cols = self.cols;
@@ -796,18 +804,30 @@ impl Grid {
                     row.content_len()
                 };
                 let cursor_here = logical == cursor_logical;
+                let saved_x = saved.filter(|_| saved_logical == Some(logical)).map(|s| s.0);
                 for x in 0..len {
                     if cursor_here && x == cursor.0 {
-                        new_cursor = if row.cells[x].flags.contains(Flags::WIDE_SPACER) && w.x > 0 {
-                            // The spacer is re-created right after its wide
-                            // character, which was just pushed: the cursor
-                            // stays on that right half.
-                            (w.x - 1, w.out.len())
-                        } else {
-                            w.next_position(&row.cells[x])
-                        };
+                        new_cursor = w.place_on(row, x);
+                    }
+                    if saved_x == Some(x) {
+                        let (sx, sy) = w.place_on(row, x);
+                        new_saved = Some((sx, sy, false));
                     }
                     w.push(row, &row.cells[x]);
+                }
+                // Past the text the saved cursor goes where the cursor
+                // would; when the cursor would need a row of its own it
+                // stops at the last column instead.
+                if let Some(sx) = saved_x.filter(|&sx| sx >= len) {
+                    let off = w.x + (sx - len);
+                    let open = compat || j + 1 >= end || logical < j;
+                    new_saved = Some(if open && off == cols {
+                        (cols - 1, w.out.len(), true)
+                    } else if open || off < cols {
+                        (off % cols, w.out.len() + off / cols, false)
+                    } else {
+                        (cols - 1, w.out.len(), false)
+                    });
                 }
                 if cursor_here && cursor.0 >= len {
                     // The cursor is past the text: keep its distance from
@@ -937,18 +957,29 @@ impl Grid {
             }
         };
         let cy = new_cursor.1.saturating_sub(dropped + history);
+        let new_saved = new_saved.map(|(x, rel, pending)| {
+            let abs = new_oldest + (rel as u64).saturating_sub(dropped as u64);
+            (x.min(cols - 1), abs, pending)
+        });
         (
             (new_cursor.0.min(cols - 1), cy.min(lines - 1), pending),
             map,
             tail,
+            new_saved,
         )
     }
 }
 
 /// What [`Grid::resize_reflow`] returns: the cursor (col, line, pending
-/// wrap), the map from old to new absolute lines, and where the blank rows
-/// it dropped stand (old absolute line of the first one, new absolute line).
-pub(crate) type Reflowed = ((usize, usize, bool), Vec<(u64, u64)>, (u64, u64));
+/// wrap), the map from old to new absolute lines, where the blank rows it
+/// dropped stand (old absolute line of the first one, new absolute line),
+/// and the saved cursor (col, absolute line, pending wrap).
+pub(crate) type Reflowed = (
+    (usize, usize, bool),
+    Vec<(u64, u64)>,
+    (u64, u64),
+    Option<(usize, u64, bool)>,
+);
 
 /// A blank row of `cols` cells, reusing a spare row's storage if there is one.
 fn fresh_row(spare: &mut Vec<Row>, cols: usize) -> Row {
@@ -986,6 +1017,18 @@ impl<'a> Rewrapper<'a> {
     /// A full row, the line's first one included, sends it to the next row.
     fn position_abs(&self) -> u64 {
         self.out.len() as u64 + u64::from(self.x >= self.cols)
+    }
+
+    /// Where a cursor on cell `x` of `row` lands when that cell is pushed
+    /// next: (col, logical row).
+    fn place_on(&self, row: &Row, x: usize) -> (usize, usize) {
+        if row.cells[x].flags.contains(Flags::WIDE_SPACER) && self.x > 0 {
+            // The spacer is re-created right after its wide character,
+            // which was just pushed: the cursor stays on that right half.
+            (self.x - 1, self.out.len())
+        } else {
+            self.next_position(&row.cells[x])
+        }
     }
 
     /// Where `cell` will land if pushed next: (col, logical row).
@@ -1116,11 +1159,11 @@ mod tests {
         put(&mut g, 0, "abcd");
         g.row_mut(0).wrapped = true;
         put(&mut g, 1, "ef");
-        let (cur, _, _) = g.resize_reflow(6, 3, (2, 1), false);
+        let (cur, ..) = g.resize_reflow(6, 3, (2, 1), None, false);
         assert_eq!(text(&g, 0), "abcdef");
         assert!(!g.row(0).is_wrapped());
         assert_eq!(cur, (5, 0, true));
-        let (cur, _, _) = g.resize_reflow(3, 3, (cur.0, cur.1), false);
+        let (cur, ..) = g.resize_reflow(3, 3, (cur.0, cur.1), None, false);
         assert_eq!(text(&g, 0), "abc");
         assert_eq!(text(&g, 1), "def");
         assert!(g.row(0).is_wrapped());
@@ -1137,7 +1180,7 @@ mod tests {
         let old: std::collections::HashSet<*const Cell> = (0..g.history() + g.lines())
             .map(|i| g.row_logical(i).cells.as_ptr())
             .collect();
-        g.resize_reflow(8, 3, (0, 2), false);
+        g.resize_reflow(8, 3, (0, 2), None, false);
         let (rows, cols) = (g.history() + g.lines(), g.cols());
         let reused = (0..rows)
             .filter(|&i| old.contains(&g.row_logical(i).cells.as_ptr()))
@@ -1183,7 +1226,7 @@ mod tests {
     fn resize_to_one_by_one() {
         let mut g = Grid::new(10, 5, 10);
         put(&mut g, 4, "hello");
-        let (cur, _, _) = g.resize_reflow(1, 1, (3, 4), false);
+        let (cur, ..) = g.resize_reflow(1, 1, (3, 4), None, false);
         assert_eq!(g.cols(), 1);
         assert_eq!(g.lines(), 1);
         assert_eq!((cur.0, cur.1), (0, 0));
