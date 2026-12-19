@@ -37,7 +37,7 @@ pub fn shell_cwd(pid: u32) -> Option<PathBuf> {
 
 /// Name of the process group in the foreground of shell `pid`'s terminal,
 /// unless that is the shell (at its prompt).
-fn foreground_job(pid: u32) -> Option<String> {
+pub fn foreground_job(pid: u32) -> Option<String> {
     let pid = i32::try_from(pid).ok()?;
     let pgrp = nyx_pty::terminal_pgrp(pid)?;
     if pgrp == pid || pgrp <= 0 {
@@ -453,6 +453,34 @@ fn local_in(mounts: &[(PathBuf, bool)], dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Discard;
+
+    impl nyx_pty::Sink for Discard {
+        fn advance(&mut self, _bytes: &[u8]) {}
+    }
+
+    /// A job that prints nothing is found by asking the terminal, which is
+    /// what Cmd+Q relies on.
+    #[test]
+    fn quiet_foreground_job_is_found() {
+        let mut cmd = nyx_pty::Command::new("/bin/sh");
+        cmd.arg("-i");
+        let size = nyx_pty::WindowSize::with_cells(80, 24, 8, 16);
+        let pty = nyx_pty::Pty::spawn(&cmd, size, nyx_pty::Options::default()).unwrap();
+        let sink = std::sync::Arc::new(nyx_pty::TermLock::new(Discard));
+        pty.attach(sink, |_| {}).unwrap();
+        let shell = pty.shell_pid();
+        pty.write(&b"sleep 30\n"[..]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut job = None;
+        while job.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            job = foreground_job(shell);
+        }
+        assert_eq!(job.as_deref(), Some("sleep"));
+        pty.close(Duration::from_secs(2));
+    }
 
     #[test]
     fn git_status() {

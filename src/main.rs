@@ -1677,7 +1677,12 @@ impl App {
                 // Quitting ends every shell in every window. With more than
                 // one pane open, or a job running, ask for the key twice.
                 let now = Instant::now();
-                let busy = self.panes.len() > 1 || self.panes.values().any(|p| p.git.process.is_some());
+                // Ask each terminal now: the job the status bar last saw can
+                // be stale for a quiet one (`sleep 600`, an idle ssh).
+                let busy = self.panes.len() > 1
+                    || self.panes.values().any(|p| {
+                        p.commands.running() || git::foreground_job(p.pty.shell_pid()).is_some()
+                    });
                 if busy && !self.quit_flash.visible(now) {
                     self.quit_flash.show(now);
                     for win in self.windows.values() {
