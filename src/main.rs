@@ -1627,6 +1627,13 @@ impl App {
                 Key::Named(NamedKey::Space) => " ".into(),
                 _ => return,
             };
+            // Typed fast, the last letter of the word is still held when the
+            // next key ends it, and is released first. It is part of the
+            // word already: keep waiting for the key that ended it.
+            if held_word_key(&text) {
+                win.ime_swallowed_key = true;
+                return;
+            }
             if let Some(palette) = win.palette.as_mut() {
                 palette.push(&text);
                 win.window.request_redraw();
@@ -2475,6 +2482,12 @@ fn set_blur_radius(window: &Window, radius: f32) {
     }
 }
 
+/// Whether a key released right after an input method committed a word is
+/// one of the word's own keys rather than the key that ended it.
+fn held_word_key(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(char::is_alphabetic)
+}
+
 fn main() {
     startup::init();
     startup::mark("main");
@@ -2613,6 +2626,16 @@ mod tests {
 
     /// Text an input method is still composing filters the palette like
     /// typed text, and the commit replaces it without doubling it.
+    #[test]
+    fn letters_held_over_a_commit_do_not_end_the_word() {
+        for key in ["s", "x", "j", "g", "e", "S"] {
+            assert!(held_word_key(key), "{key}");
+        }
+        for key in [" ", "-", ".", ",", "1", "/", ""] {
+            assert!(!held_word_key(key), "{key:?}");
+        }
+    }
+
     #[test]
     fn palette_filters_by_ime_preedit() {
         let mut p = PaletteState::new();
