@@ -176,7 +176,8 @@ impl Placements {
     pub(crate) fn delete(&mut self, target: DeleteTarget, screen_top: u64) {
         let covers_line =
             |p: &Placement, abs: u64| abs >= p.line && abs < p.line + p.rows.max(1) as u64;
-        let covers_col = |p: &Placement, c: u16| c >= p.col && c < p.col + p.cols.max(1);
+        let covers_col =
+            |p: &Placement, c: u16| c >= p.col && (c as u32) < p.col as u32 + p.cols.max(1) as u32;
         self.list.retain(|p| match target {
             DeleteTarget::All => false,
             DeleteTarget::Image(id) => p.image_id != id,
