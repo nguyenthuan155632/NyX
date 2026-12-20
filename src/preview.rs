@@ -1149,11 +1149,14 @@ fn csv_doc(sample: &[u8], rest: impl Read, tab: bool, title: &str, look: &Look, 
     // The columns, once for every table of the page: widths, and numbers
     // to the right.
     body.push_str("<style>\n");
-    let all: usize = widths.iter().sum::<usize>() + number_width;
+    // One character of room in each column: the font's `ch` and the width
+    // its glyphs really take differ by a fraction, which would cut the
+    // longest cell.
+    let all: usize = widths.iter().sum::<usize>() + number_width + cols + 1;
     let _ = writeln!(body, ".grid {{ width: calc({all}ch + {}px); }}", (cols + 1) * 25);
-    let _ = writeln!(body, ".grid col:first-child {{ width: calc({number_width}ch + 25px); }}");
+    let _ = writeln!(body, ".grid col:first-child {{ width: calc({}ch + 25px); }}", number_width + 1);
     for (c, (w, n)) in widths.iter().zip(&numeric).enumerate() {
-        let _ = writeln!(body, ".grid col:nth-child({}) {{ width: calc({w}ch + 25px); }}", c + 2);
+        let _ = writeln!(body, ".grid col:nth-child({}) {{ width: calc({}ch + 25px); }}", c + 2, w + 1);
         if *n {
             let _ = writeln!(body, ".grid td:nth-child({0}), .grid th:nth-child({0}) {{ text-align: right; font-variant-numeric: tabular-nums; }}", c + 2);
         }
