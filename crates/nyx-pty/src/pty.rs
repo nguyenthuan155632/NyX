@@ -560,12 +560,44 @@ impl Pty {
         .flatten()
     }
 
+    /// The live processes of the foreground process group, at most 64,
+    /// each with the path of the executable it runs when that can be read
+    /// (`None` for one of another user that the system will not name).
+    /// Exited ones not yet reaped are left out. A shell without job control
+    /// (zsh with `NO_MONITOR`, `sh -c`) runs its commands in its own group,
+    /// so the shell can be one of them; a program run by another without
+    /// `exec` (`git` running `$GIT_EDITOR`, `sudo`, a wrapper script) is a
+    /// member next to the one that started it. Empty when unknown, and once
+    /// the child has been reaped.
+    pub fn foreground_members(&self) -> Vec<(u32, Option<std::path::PathBuf>)> {
+        reaper::while_unreaped(self.pid, || {
+            let Some(pgrp) = self.foreground_pgrp_unreaped() else {
+                return Vec::new();
+            };
+            procinfo::group_pids(pgrp)
+                .into_iter()
+                .filter(|&p| !procinfo::is_zombie(p))
+                .map(|p| (p as u32, procinfo::process_path(p)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Whether the shell itself is in the foreground (at its prompt), as
-    /// far as can be told: false when unknown, and once the child has been
-    /// reaped.
+    /// far as can be told: the shell is in the foreground group and no
+    /// other live process is (but the `login` wrapper, when there is one).
+    /// False when unknown, and once the child has been reaped.
     pub fn shell_in_foreground(&self) -> bool {
         reaper::while_unreaped(self.pid, || {
-            self.foreground_pgrp_unreaped() == Some(self.shell_pid_unreaped())
+            let shell = self.shell_pid_unreaped();
+            let Some(pgrp) = self.foreground_pgrp_unreaped() else {
+                return false;
+            };
+            let members: Vec<_> = procinfo::group_pids(pgrp)
+                .into_iter()
+                .filter(|&p| !procinfo::is_zombie(p))
+                .collect();
+            members.contains(&shell) && members.iter().all(|&p| p == shell || p == self.pid)
         })
         .unwrap_or(false)
     }

@@ -88,6 +88,12 @@ pub fn clean_name(text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// The first line of `text` with something on it: what pasting into a
+/// one-line field takes.
+pub fn first_line(text: &str) -> &str {
+    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")
+}
+
 /// Byte offset of the grapheme cluster boundary before `at` in `text`.
 pub fn prev_boundary(text: &str, at: usize) -> Option<usize> {
     text.grapheme_indices(true).map(|(i, _)| i).take_while(|&i| i < at).last()
@@ -163,6 +169,16 @@ impl Rename {
         let s = fit(&self.text, self.cursor, &s, MAX_NAME);
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
+        self.settle();
+    }
+
+    /// What was typed or deleted can join the text on both sides of the
+    /// caret into one character (a letter before a combining accent, a
+    /// joiner, the two halves of a flag): the caret goes after all of it.
+    fn settle(&mut self) {
+        if self.cursor < self.text.len() && !self.text.grapheme_indices(true).any(|(i, _)| i == self.cursor) {
+            self.cursor = next_boundary(&self.text, self.cursor).unwrap_or(self.text.len());
+        }
     }
 
     pub fn backspace(&mut self) {
@@ -172,6 +188,7 @@ impl Rename {
         if let Some(prev) = self.prev() {
             self.text.replace_range(prev..self.cursor, "");
             self.cursor = prev;
+            self.settle();
         }
     }
 
@@ -181,6 +198,7 @@ impl Rename {
         }
         if let Some(next) = self.next() {
             self.text.replace_range(self.cursor..next, "");
+            self.settle();
         }
     }
 
@@ -191,6 +209,7 @@ impl Rename {
         }
         self.text.replace_range(..self.cursor, "");
         self.cursor = 0;
+        self.settle();
     }
 
     pub fn left(&mut self) {
@@ -547,5 +566,81 @@ mod tests {
         assert_eq!(dir_name(Path::new("/a/b/"), Some(&home)), "b");
         // A name given as only spaces is no name.
         assert_eq!(clean_name("  \u{3000} "), None);
+    }
+
+    #[test]
+    fn pasting_takes_the_first_line_with_text() {
+        assert_eq!(first_line("api\nrest"), "api");
+        assert_eq!(first_line("\n\n  \r\nweb server\nmore"), "web server");
+        assert_eq!(first_line("\n \n"), "");
+        assert_eq!(first_line(""), "");
+        let mut r = Rename::new("", true);
+        r.insert(first_line("\nname\n"));
+        assert_eq!(r.text, "name");
+    }
+
+    /// The caret is always between two characters as seen. Typing a letter
+    /// before a combining accent, a joiner between two emoji or half a
+    /// flag before a flag joins what is typed with what follows into one
+    /// character; the caret goes after it, not inside it.
+    #[test]
+    fn caret_stays_on_cluster_boundaries_when_typing_joins_clusters() {
+        let boundaries = |t: &str| -> Vec<usize> {
+            let mut b: Vec<usize> = t.grapheme_indices(true).map(|(i, _)| i).collect();
+            b.push(t.len());
+            b
+        };
+        for (start, typed, text) in [
+            ("\u{301}", "e", "e\u{301}"),
+            ("\u{1F468}\u{1F469}", "\u{200D}", "\u{1F468}\u{200D}\u{1F469}"),
+            ("\u{1F1FB}\u{1F1F3}", "\u{1F1EF}", "\u{1F1EF}\u{1F1FB}\u{1F1F3}"),
+        ] {
+            let mut r = Rename::new(start, true);
+            r.home();
+            if typed == "\u{200D}" {
+                r.right();
+            }
+            r.insert(typed);
+            assert_eq!(r.text, text);
+            assert!(boundaries(&r.text).contains(&r.cursor), "{start:?} + {typed:?}: caret at byte {} of {:?}", r.cursor, r.text);
+        }
+        // ⌦ after the joined letter deletes what follows it, not the accent.
+        let mut r = Rename::new("\u{301}x", true);
+        r.home();
+        r.insert("e");
+        r.delete();
+        assert_eq!(r.text, "e\u{301}");
+    }
+
+    /// Random typing, moving and deleting with the pieces that join with
+    /// their neighbours (a lone accent, a joiner, a lone regional
+    /// indicator, a variation selector, a skin tone): the caret stays on a
+    /// boundary and the name within the cap.
+    #[test]
+    fn rename_with_joining_pieces_keeps_caret_on_boundaries() {
+        const BITS: &[&str] = &["a", "e", "\u{301}", "\u{200D}", "\u{1F468}", "\u{1F1FB}", "\u{FE0F}", "\u{1F3FD}", " ", "\n"];
+        let mut bad = None;
+        'seeds: for seed in 1..3000u64 {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut f = Rename::new("", true);
+            for _ in 0..40 {
+                match r.below(6) {
+                    0..=2 => {
+                        let s: String = (0..1 + r.below(2)).map(|_| BITS[r.below(BITS.len())]).collect();
+                        f.insert(&s);
+                    }
+                    3 => f.left(),
+                    4 => f.right(),
+                    _ => f.backspace(),
+                }
+                let ok = f.text.grapheme_indices(true).any(|(i, _)| i == f.cursor) || f.cursor == f.text.len();
+                assert!(f.text.graphemes(true).count() <= MAX_NAME);
+                if !ok {
+                    bad = Some((seed, f.text.clone(), f.cursor));
+                    break 'seeds;
+                }
+            }
+        }
+        assert_eq!(bad, None, "caret inside a cluster");
     }
 }

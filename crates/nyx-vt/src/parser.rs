@@ -28,6 +28,11 @@ const MAX_INTERMEDIATES: usize = 2;
 /// Default limit for a buffered OSC/DCS/APC string.
 pub const DEFAULT_MAX_STRING: usize = 8 << 20;
 
+/// Limit for the encoded payload of an OSC 52 clipboard store (base64,
+/// selection included): a large cut in an editor running in the terminal
+/// still reaches the clipboard. Other strings keep the general limit.
+pub const MAX_CLIPBOARD_STRING: usize = 256 << 20;
+
 /// Parameters of a CSI or DCS sequence.
 ///
 /// Parameters separated by `:` are sub-parameters of the one before them.
@@ -361,6 +366,8 @@ pub struct Parser {
     string_kind: StringKind,
     string_mode: Option<StringMode>,
     max_string: usize,
+    /// Limit for the string being read: `max_string`, or more for OSC 52.
+    string_limit: usize,
     /// Compatibility switch: drop ill-formed bytes 0x80..=0x9F silently.
     pub(crate) drop_stray_c1: bool,
     /// Compatibility switch: C1 controls (U+0080..=U+009F) do nothing.
@@ -387,12 +394,14 @@ impl Parser {
             string_kind: StringKind::Osc,
             string_mode: None,
             max_string: DEFAULT_MAX_STRING,
+            string_limit: DEFAULT_MAX_STRING,
             drop_stray_c1: false,
             ignore_c1: false,
         }
     }
 
-    /// Limit for buffered control strings; longer ones are dropped.
+    /// Limit for buffered control strings; longer ones are dropped. OSC 52
+    /// may be longer, up to [`MAX_CLIPBOARD_STRING`].
     pub fn set_max_string_len(&mut self, n: usize) {
         self.max_string = n.max(64);
     }
@@ -689,6 +698,7 @@ impl Parser {
         self.string.clear();
         self.string_kind = kind;
         self.string_mode = None;
+        self.string_limit = self.max_string;
     }
 
     /// Append payload, deciding the mode once enough is known.
@@ -700,10 +710,16 @@ impl Parser {
             Some(StringMode::Discard) => {}
             Some(StringMode::Stream) => actor.stream_data(self.string_kind, data),
             Some(StringMode::Buffer) => {
-                if self.string.len() + data.len() > self.max_string {
+                let need = self.string.len() + data.len();
+                if need > self.string_limit {
                     self.string_mode = Some(StringMode::Discard);
                     self.string = Vec::new();
                 } else {
+                    if need > self.string.capacity() {
+                        // Grown as the data comes, never past the limit.
+                        let cap = (self.string.capacity() * 2).clamp(need, self.string_limit);
+                        self.string.reserve_exact(cap - self.string.len());
+                    }
                     self.string.extend_from_slice(data);
                 }
             }
@@ -748,7 +764,10 @@ impl Parser {
             }
             StringMode::Discard => self.string.clear(),
             StringMode::Buffer => {
-                if self.string.len() > self.max_string {
+                if self.string_kind == StringKind::Osc && self.string.starts_with(b"52;") {
+                    self.string_limit = self.max_string.max(MAX_CLIPBOARD_STRING);
+                }
+                if self.string.len() > self.string_limit {
                     self.string_mode = Some(StringMode::Discard);
                     self.string.clear();
                 }
@@ -1263,6 +1282,58 @@ mod tests {
         s.extend_from_slice(b"\x07ok");
         p.advance(&mut log, &s);
         assert_eq!(log.out, ["P:ok"]);
+    }
+
+    /// An OSC 52 store of `encoded` bytes of payload, sent in 1 MiB reads.
+    fn clipboard_store(p: &mut Parser, log: &mut Log, encoded: usize) {
+        p.advance(log, b"\x1b]52;c;");
+        let chunk = vec![b'A'; 1 << 20];
+        let mut left = encoded;
+        while left > 0 {
+            let n = left.min(chunk.len());
+            p.advance(log, &chunk[..n]);
+            left -= n;
+        }
+        p.advance(log, b"\x07ok");
+    }
+
+    #[test]
+    fn clipboard_strings_may_be_longer_than_others() {
+        let mut p = Parser::new();
+        p.set_max_string_len(1 << 20);
+        // Other strings keep the general limit.
+        let mut log = Log::default();
+        let mut s = b"\x1b]2;".to_vec();
+        s.extend(std::iter::repeat_n(b'x', 2 << 20));
+        s.extend_from_slice(b"\x07ok");
+        p.advance(&mut log, &s);
+        assert_eq!(log.out, ["P:ok"]);
+        // OSC 52 of 20 MB comes through whole.
+        let mut log = Log::default();
+        clipboard_store(&mut p, &mut log, 20 << 20);
+        assert_eq!(log.out.len(), 2, "{:?}", log.out.last());
+        assert!(log.out[0].starts_with("O:52;c;AAAA"));
+        assert_eq!(log.out[0].len(), "O:52;c;".len() + (20 << 20) + ":true".len());
+        assert_eq!(log.out[1], "P:ok");
+    }
+
+    /// Takes a few seconds in a debug build: run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn clipboard_strings_past_the_limit_are_dropped() {
+        let mut p = Parser::new();
+        let mut log = Log::default();
+        p.advance(&mut log, b"\x1b]52;c;");
+        let chunk = vec![b'A'; 1 << 20];
+        let mut peak = 0;
+        for _ in 0..300 {
+            p.advance(&mut log, &chunk);
+            peak = peak.max(p.string.capacity());
+        }
+        p.advance(&mut log, b"\x07ok");
+        assert_eq!(log.out, ["P:ok"]);
+        assert!(peak <= MAX_CLIPBOARD_STRING, "buffered {peak} bytes");
+        assert_eq!(p.string.capacity(), 0);
     }
 
     #[test]

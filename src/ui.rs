@@ -7,6 +7,8 @@ use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb}
 
 mod sidebar;
 mod tabbar;
+#[cfg(test)]
+mod tabbar_layout_tests;
 pub use crate::groups::Kind;
 pub use sidebar::{SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
@@ -161,8 +163,12 @@ pub struct UiState<'a> {
     pub sidebar: Option<&'a SidebarView>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
-    /// First tab shown when there are more tabs than fit.
+    /// First tab shown when there are more tabs than fit, counted in the
+    /// active tab's group.
     pub tab_scroll: usize,
+    /// Move the strip so the active tab shows; else `tab_scroll` is kept
+    /// as far as the room allows, the active tab in view or not.
+    pub reveal_active: bool,
     /// The tab of each group (by `Kind::index`) that was active last,
     /// which its folded chip shows.
     pub recent: [Option<usize>; 2],
@@ -233,8 +239,9 @@ pub struct Layout {
     /// Slider tracks, for converting a mouse x to a value while dragging.
     pub fill_track: Rect,
     pub blur_track: Rect,
-    /// First tab shown; differs from `UiState::tab_scroll` after revealing
-    /// the active tab or when fewer tabs need scrolling.
+    /// First tab shown, counted in the active tab's group; differs from
+    /// `UiState::tab_scroll` after revealing the active tab or when fewer
+    /// tabs need scrolling.
     pub tab_scroll: usize,
     /// The caret of a tab being renamed, for the input method's window.
     pub caret: Option<Rect>,
@@ -453,7 +460,8 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
 
     // Right cluster from the right edge: glass, split, watermark, then the
     // ⌘P chip. In a narrow window the ones that would reach the tabs'
-    // start are left out, from the chip on.
+    // start are left out, from the chip on; so are more of them while the
+    // tabs left would not even show the active tab and "+N".
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
@@ -462,9 +470,16 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
+    let buttons = [glass, split, mark, chip];
     let fits = |r: &Rect| r.x >= TABS_X * s;
-    let shown = [glass, split, mark, chip].iter().take_while(|r| fits(r)).count();
-    let mut left = st.width;
+    let mut shown = buttons.iter().take_while(|r| fits(r)).count();
+    let tabs = tabbar::TabBar::new(ui, st);
+    let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
+    let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    while shown > 0 && plan.crowded(st.tabs.len()) {
+        shown -= 1;
+        plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    }
     if shown >= 4 {
         let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
             (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
@@ -474,28 +489,24 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         quad(&mut ui.under, chip, 8.0 * s, fill);
         label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
         ui.hits.push((chip, Hit::FinderButton));
-        left = chip.x;
     }
     if shown >= 3 {
         let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
         watermark_icon(ui, mark, c);
-        left = left.min(mark.x);
     }
     if shown >= 2 {
         let c = icon_button(ui, split, Hit::SplitButton, false);
         split_icon(&mut ui.under, split, s, c);
-        left = left.min(split.x);
     }
     if shown >= 1 {
         let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
         glass_icon(&mut ui.under, glass, s, c);
-        left = left.min(glass.x);
     }
     let side = Rect { x: SIDEBAR_X * s, ..glass };
     let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
     sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
-    tabbar::tab_bar(ui, st, cy, TABS_X * s, left - 14.0 * s)
+    tabs.draw(ui, &plan, cy, TABS_X * s)
 }
 
 fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
@@ -1625,6 +1636,7 @@ mod tests {
             sidebar: None,
             hover: Hit::None,
             tab_scroll: 0,
+            reveal_active: true,
             recent: [None; 2],
         }
     }

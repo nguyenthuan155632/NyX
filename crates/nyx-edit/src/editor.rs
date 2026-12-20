@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::doc::{Disk, Doc, Indent, Stamp};
+use crate::doc::{Disk, Doc, Indent, LineEnding, OpenError, Stamp};
 use crate::highlight::Highlighter;
 use crate::input::{Code, Event, Key, Mods, Mouse, MouseKind};
 use crate::lang::{self, Language};
-use crate::text::{self, Class};
+use crate::text::{self, Class, Marks};
 use crate::wrap::{self, Layout};
 
 /// What the editor is set up with.
@@ -26,6 +26,10 @@ pub struct Options {
     pub selection: [u8; 3],
     /// Wrap long lines; `None` decides by the language (prose wraps).
     pub wrap: Option<bool>,
+    /// Most bytes of base64 a copy may take on its way to the clipboard
+    /// (OSC 52); a larger copy or cut is refused, and a cut then deletes
+    /// nothing. `None`: no limit, where pbcopy takes it.
+    pub clipboard_limit: Option<usize>,
 }
 
 impl Default for Options {
@@ -34,8 +38,18 @@ impl Default for Options {
             tab_width: 4,
             selection: [0x26, 0x32, 0x4F],
             wrap: None,
+            clipboard_limit: Some(OSC52_LIMIT),
         }
     }
+}
+
+/// Most bytes of base64 NyX takes in one OSC 52, its clipboard limit
+/// (256 MiB encoded, about 192 MiB of text); it drops a larger one whole.
+pub const OSC52_LIMIT: usize = 256 << 20;
+
+/// Bytes of base64 for `n` bytes.
+pub fn base64_len(n: usize) -> usize {
+    n.div_ceil(3) * 4
 }
 
 /// Whether text in `lang` is prose, which wraps unless told otherwise.
@@ -84,6 +98,8 @@ struct Step {
     after: Sel,
     kind: Kind,
     id: u64,
+    /// A reload's line ending and byte order mark, before and after.
+    format: Option<[(LineEnding, bool); 2]>,
 }
 
 /// Bytes of text undo and redo keep, together; past it the oldest steps
@@ -121,15 +137,63 @@ pub enum DiskNote {
     Deleted,
 }
 
-/// Rows of wrapped lines, for one text version and width.
+/// Rows of wrapped lines and column marks of long lines. Edits made
+/// through `replace` move them along, so typing in a long line lays out
+/// only the rows near the edit again.
 #[derive(Default)]
-struct Wraps {
-    key: (u64, usize, usize),
-    lines: HashMap<usize, Arc<Layout>>,
+struct Lines {
+    /// The text version they are for; any other version starts over.
+    version: u64,
+    /// Text columns and tab width the rows are for.
+    key: (usize, usize),
+    wraps: HashMap<usize, Arc<Layout>>,
+    /// Tab width the marks are for.
+    tab: usize,
+    marks: HashMap<usize, Marks>,
 }
 
-/// Lines kept in `Wraps` before it starts over.
+impl Lines {
+    /// Lines [line, line + old) were replaced by `new` lines: in the text
+    /// now in `rope`, bytes `at..at + removed` of line `line` became
+    /// `inserted` bytes. `version` was the text's version before.
+    #[allow(clippy::too_many_arguments)]
+    fn edited(&mut self, rope: &Rope, version: u64, key: (usize, usize), line: usize, old: usize, new: usize, at: usize, removed: usize, inserted: usize) {
+        if self.version != version {
+            self.wraps.clear();
+            self.marks.clear();
+        }
+        self.version = version + 1;
+        if let Some(m) = self.marks.get_mut(&line) {
+            m.cut(at);
+        }
+        if old == 1 && new == 1 {
+            if self.key != key {
+                self.wraps.clear();
+            } else if let Some(l) = self.wraps.get(&line).cloned() {
+                let s = text::line_slice(rope, line);
+                self.wraps.insert(line, Arc::new(wrap::relayout(&l, s, at, removed, inserted, key.0, key.1)));
+            }
+            return;
+        }
+        fn shift<T>(map: &mut HashMap<usize, T>, line: usize, old: usize, new: usize, keep_first: bool) {
+            *map = map
+                .drain()
+                .filter(|(l, _)| *l < line || *l >= line + old || (keep_first && *l == line))
+                .map(|(l, v)| if l >= line + old { (l + new - old, v) } else { (l, v) })
+                .collect();
+        }
+        shift(&mut self.wraps, line, old, new, false);
+        // The first line keeps its marks before the edit.
+        shift(&mut self.marks, line, old, new, true);
+    }
+}
+
+/// Lines kept in `Lines` before it starts over.
 const MAX_WRAPS: usize = 4096;
+const MAX_MARKS: usize = 256;
+
+/// Lines longer than this keep column marks.
+const LONG_LINE: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -176,7 +240,7 @@ pub struct Editor {
     pub left: usize,
     /// Long lines wrap at the window's edge.
     pub wrap: bool,
-    wraps: RefCell<Wraps>,
+    lines: RefCell<Lines>,
     single: Arc<Layout>,
     /// Terminal size.
     pub width: usize,
@@ -205,6 +269,9 @@ pub struct Editor {
     drag: Option<(Unit, Range<usize>)>,
     /// What is wrong with the file on disk, shown until it is put right.
     pub disk_note: Option<DiskNote>,
+    /// The change on disk could not be read in: looked at again only once
+    /// the file changes again.
+    reload_failed: bool,
 }
 
 impl Editor {
@@ -223,7 +290,7 @@ impl Editor {
             top_row: 0,
             left: 0,
             wrap,
-            wraps: RefCell::default(),
+            lines: RefCell::default(),
             single: Arc::new(Layout::single()),
             width: 80,
             height: 24,
@@ -244,6 +311,7 @@ impl Editor {
             last_click: None,
             drag: None,
             disk_note: None,
+            reload_failed: false,
         }
     }
 
@@ -306,19 +374,62 @@ impl Editor {
 
     /// Screen column of char `pos` in its line (from the line's start).
     pub fn col_of(&self, pos: usize) -> usize {
+        let (line, byte) = self.line_byte(pos);
+        self.col_in(line, byte)
+    }
+
+    /// The line of char `pos` and its byte offset in that line.
+    fn line_byte(&self, pos: usize) -> (usize, usize) {
         let rope = &self.doc.rope;
         let line = rope.char_to_line(pos);
-        let text = text::line_text(rope, line);
-        let byte = text::char_to_byte(&text, pos - rope.line_to_char(line));
-        text::col_of_byte(&text, byte, self.tab())
+        (line, rope.char_to_byte(pos) - rope.line_to_byte(line))
+    }
+
+    /// Char index of byte offset `byte` in line `line`.
+    fn pos_of(&self, line: usize, byte: usize) -> usize {
+        let rope = &self.doc.rope;
+        rope.byte_to_char(rope.line_to_byte(line) + byte)
+    }
+
+    /// Runs `f` on the column marks of long line `line`.
+    fn with_marks<R>(&self, line: usize, f: impl FnOnce(&mut Marks, ropey::RopeSlice) -> R) -> R {
+        let mut lines = self.lines.borrow_mut();
+        let tab = self.tab();
+        if lines.version != self.version || lines.tab != tab || lines.marks.len() >= MAX_MARKS {
+            if lines.version != self.version {
+                lines.wraps.clear();
+            }
+            lines.version = self.version;
+            lines.tab = tab;
+            lines.marks.clear();
+        }
+        f(lines.marks.entry(line).or_default(), text::line_slice(&self.doc.rope, line))
+    }
+
+    /// Screen column of byte offset `byte` in line `line`.
+    pub fn col_in(&self, line: usize, byte: usize) -> usize {
+        let s = text::line_slice(&self.doc.rope, line);
+        if s.len_bytes() <= LONG_LINE {
+            return text::col_of_byte(&text::window(s, 0..s.len_bytes()), byte, self.tab());
+        }
+        let tab = self.tab();
+        self.with_marks(line, |m, s| m.col_of_byte(s, byte, tab))
+    }
+
+    /// Byte offset in line `line` at screen column `col`: the start of the
+    /// grapheme that covers it, or the line's end.
+    pub fn byte_at_col_in(&self, line: usize, col: usize) -> usize {
+        let s = text::line_slice(&self.doc.rope, line);
+        if s.len_bytes() <= LONG_LINE {
+            return text::byte_at_col(&text::window(s, 0..s.len_bytes()), col, self.tab());
+        }
+        let tab = self.tab();
+        self.with_marks(line, |m, s| m.byte_at_col(s, col, tab))
     }
 
     /// Char index in `line` at screen column `col`.
     fn pos_at_col(&self, line: usize, col: usize) -> usize {
-        let rope = &self.doc.rope;
-        let text = text::line_text(rope, line);
-        let byte = text::byte_at_col(&text, col, self.tab());
-        rope.line_to_char(line) + text::byte_to_char(&text, byte)
+        self.pos_of(line, self.byte_at_col_in(line, col))
     }
 
     pub fn set_message(&mut self, text: impl Into<String>, tone: Tone) {
@@ -337,16 +448,20 @@ impl Editor {
         if !self.wrap {
             return self.single.clone();
         }
-        let key = (self.version, self.text_cols(), self.tab());
-        let mut wraps = self.wraps.borrow_mut();
-        if wraps.key != key || wraps.lines.len() >= MAX_WRAPS {
-            wraps.key = key;
-            wraps.lines.clear();
+        let key = (self.text_cols(), self.tab());
+        let mut lines = self.lines.borrow_mut();
+        if lines.version != self.version || lines.key != key || lines.wraps.len() >= MAX_WRAPS {
+            if lines.version != self.version {
+                lines.marks.clear();
+            }
+            lines.version = self.version;
+            lines.key = key;
+            lines.wraps.clear();
         }
-        wraps
-            .lines
+        lines
+            .wraps
             .entry(line)
-            .or_insert_with(|| Arc::new(wrap::layout(&text::line_text(&self.doc.rope, line), key.1, key.2)))
+            .or_insert_with(|| Arc::new(wrap::layout_slice(text::line_slice(&self.doc.rope, line), key.0, key.1)))
             .clone()
     }
 
@@ -361,9 +476,8 @@ impl Editor {
         if !self.wrap {
             return (line, 0, self.col_of(pos));
         }
-        let text = text::line_text(rope, line);
         let byte = rope.char_to_byte(pos) - rope.line_to_byte(line);
-        let (row, x) = self.layout(line).x_of(&text, byte, self.tab());
+        let (row, x) = self.layout(line).x_of_slice(text::line_slice(rope, line), byte, self.tab());
         (line, row, x)
     }
 
@@ -372,11 +486,10 @@ impl Editor {
         if !self.wrap {
             return self.pos_at_col(line, x);
         }
-        let rope = &self.doc.rope;
-        let text = text::line_text(rope, line);
         let layout = self.layout(line);
-        let byte = layout.byte_at(&text, row.min(layout.rows() - 1), x, self.tab());
-        rope.byte_to_char(rope.line_to_byte(line) + byte)
+        let s = text::line_slice(&self.doc.rope, line);
+        let byte = layout.byte_at_slice(s, row.min(layout.rows() - 1), x, self.tab());
+        self.pos_of(line, byte)
     }
 
     /// The row `n` rows after (before, when negative) `at`, stopping at the
@@ -472,6 +585,10 @@ impl Editor {
                     Mode::Conflict { quit } => self.conflict_key(key, quit),
                 }
             }
+            Event::PasteTooLarge => self.set_message(
+                format!("Not pasted: larger than {} MB", crate::input::PASTE_MAX >> 20),
+                Tone::Error,
+            ),
             Event::Paste(text) => match &mut self.mode {
                 Mode::Edit => self.paste(&text),
                 Mode::Find => {
@@ -574,15 +691,11 @@ impl Editor {
         if pos == 0 {
             return 0;
         }
-        let rope = &self.doc.rope;
-        let line = rope.char_to_line(pos);
-        let start = rope.line_to_char(line);
-        if pos == start {
+        let (line, byte) = self.line_byte(pos);
+        if byte == 0 {
             return pos - 1;
         }
-        let text = text::line_text(rope, line);
-        let byte = text::char_to_byte(&text, pos - start);
-        start + text::byte_to_char(&text, text::prev_boundary(&text, byte))
+        self.pos_of(line, text::prev_boundary_in(text::line_slice(&self.doc.rope, line), byte))
     }
 
     fn right(&self, pos: usize) -> usize {
@@ -590,14 +703,12 @@ impl Editor {
         if pos >= rope.len_chars() {
             return rope.len_chars();
         }
-        let line = rope.char_to_line(pos);
-        let start = rope.line_to_char(line);
-        let text = text::line_text(rope, line);
-        let byte = text::char_to_byte(&text, pos - start);
-        if byte >= text.len() {
+        let (line, byte) = self.line_byte(pos);
+        let s = text::line_slice(rope, line);
+        if byte >= s.len_bytes() {
             return pos + 1;
         }
-        start + text::byte_to_char(&text, text::next_boundary(&text, byte))
+        self.pos_of(line, text::next_boundary_in(s, byte))
     }
 
     /// The start of the word before `pos` (Option+Left). Steps go by
@@ -607,17 +718,17 @@ impl Editor {
         let mut p = pos;
         let mut in_word = false;
         loop {
-            let line = rope.char_to_line(p);
+            let (line, mut byte) = self.line_byte(p);
             let start = rope.line_to_char(line);
-            let text = text::line_text(rope, line);
-            let mut byte = text::char_to_byte(&text, p - start);
-            for g in text[..byte].graphemes(true).rev() {
-                let word = text::grapheme_class(g) == Class::Word;
+            let s = text::line_slice(rope, line);
+            while byte > 0 {
+                let prev = text::prev_boundary_in(s, byte);
+                let word = text::grapheme_class(&text::window(s, prev..byte)) == Class::Word;
                 if in_word && !word {
-                    return start + text::byte_to_char(&text, byte);
+                    return self.pos_of(line, byte);
                 }
                 in_word |= word;
-                byte -= g.len();
+                byte = prev;
             }
             if in_word || start == 0 {
                 return start;
@@ -637,19 +748,18 @@ impl Editor {
             if p >= len {
                 return len;
             }
-            let line = rope.char_to_line(p);
-            let start = rope.line_to_char(line);
-            let text = text::line_text(rope, line);
-            let mut byte = text::char_to_byte(&text, p - start);
-            for g in text[byte..].graphemes(true) {
-                let word = text::grapheme_class(g) == Class::Word;
+            let (line, mut byte) = self.line_byte(p);
+            let s = text::line_slice(rope, line);
+            while byte < s.len_bytes() {
+                let next = text::next_boundary_in(s, byte);
+                let word = text::grapheme_class(&text::window(s, byte..next)) == Class::Word;
                 if in_word && !word {
-                    return start + text::byte_to_char(&text, byte);
+                    return self.pos_of(line, byte);
                 }
                 in_word |= word;
-                byte += g.len();
+                byte = next;
             }
-            let end = start + text.chars().count();
+            let end = text::line_end(rope, line);
             if in_word {
                 return end;
             }
@@ -662,13 +772,27 @@ impl Editor {
         let rope = &self.doc.rope;
         let line = rope.char_to_line(pos);
         let start = rope.line_to_char(line);
-        let text = text::line_text(rope, line);
-        let indent = text::indent_of(&text).chars().count();
-        if pos == start + indent || indent == text.chars().count() { start } else { start + indent }
+        let s = text::line_slice(rope, line);
+        let indent = s.chars().take_while(|c| BLANK.contains(c)).count();
+        if pos == start + indent || indent == s.len_chars() { start } else { start + indent }
     }
 
+    /// The end of `pos`'s line, before a CR that ends it (part of its
+    /// line break, in a file whose breaks are mostly LF).
     fn line_end_of(&self, pos: usize) -> usize {
-        text::line_end(&self.doc.rope, self.doc.rope.char_to_line(pos))
+        self.before_cr(text::line_end(&self.doc.rope, self.doc.rope.char_to_line(pos)))
+    }
+
+    /// `pos`, or the place before a CR that ends its line when `pos` is
+    /// that line's end.
+    fn before_cr(&self, pos: usize) -> usize {
+        let rope = &self.doc.rope;
+        let line = rope.char_to_line(pos);
+        if pos > rope.line_to_char(line) && pos == text::line_end(rope, line) && rope.char(pos - 1) == '\r' {
+            pos - 1
+        } else {
+            pos
+        }
     }
 
     /// Home: the start of a wrapped row, then of the line's text.
@@ -686,7 +810,7 @@ impl Editor {
     /// End: the end of a wrapped row, then of the line.
     fn end(&self, pos: usize) -> usize {
         let (line, row, _) = self.visual(pos);
-        let end = self.pos_at(line, row, usize::MAX);
+        let end = self.before_cr(self.pos_at(line, row, usize::MAX));
         if pos != end { end } else { self.line_end_of(pos) }
     }
 
@@ -698,14 +822,16 @@ impl Editor {
     }
 
     fn line_end_or_join(&self, pos: usize) -> usize {
+        let rope = &self.doc.rope;
         let end = self.line_end_of(pos);
-        if pos == end { (pos + 1).min(self.doc.rope.len_chars()) } else { end }
+        let full = text::line_end(rope, rope.char_to_line(pos));
+        if pos >= end { (full + 1).min(rope.len_chars()) } else { end }
     }
 
     /// The next (or previous) blank line, or the end of the text.
     fn paragraph(&self, pos: usize, down: bool) -> usize {
         let rope = &self.doc.rope;
-        let blank = |l: usize| text::line_text(rope, l).trim().is_empty();
+        let blank = |l: usize| text::line_slice(rope, l).chars().all(char::is_whitespace);
         let mut line = rope.char_to_line(pos);
         let last = rope.len_lines() - 1;
         if down {
@@ -828,11 +954,9 @@ impl Editor {
     /// Cells the grapheme at `pos`, on column `col`, takes; 0 at the end of
     /// a line.
     fn width_at(&self, pos: usize, col: usize) -> usize {
-        let rope = &self.doc.rope;
-        let line = rope.char_to_line(pos);
-        let text = text::line_text(rope, line);
-        let byte = text::char_to_byte(&text, pos - rope.line_to_char(line));
-        text[byte..].graphemes(true).next().map_or(0, |g| text::grapheme_width(g, col, self.tab()))
+        let (line, byte) = self.line_byte(pos);
+        let g = text::grapheme_at(text::line_slice(&self.doc.rope, line), byte);
+        if g.is_empty() { 0 } else { text::grapheme_width(&g, col, self.tab()) }
     }
 
     /// Scrolls the cursor's row into view about `1 / part` down the
@@ -866,11 +990,14 @@ impl Editor {
         // A drag holds positions in the old text.
         self.drag = None;
         let line = rope.char_to_line(range.start);
+        let at = rope.char_to_byte(range.start) - rope.line_to_byte(line);
         let old = removed.matches('\n').count() + 1;
         let new = text.matches('\n').count() + 1;
         rope.remove(range.clone());
         rope.insert(range.start, text);
         self.hl.edited(line, old, new);
+        let key = (self.text_cols(), self.tab());
+        self.lines.get_mut().edited(&self.doc.rope, self.version, key, line, old, new, at, removed.len(), text.len());
         self.version += 1;
         let inserted = text.chars().count();
         let map = |p: usize| {
@@ -911,7 +1038,7 @@ impl Editor {
         } else {
             let id = self.next_id;
             self.next_id += 1;
-            self.undo.push(Step { changes, before, after, kind, id });
+            self.undo.push(Step { changes, before, after, kind, id, format: None });
         }
         self.trim_history();
         self.group_break = kind == Kind::Other;
@@ -944,7 +1071,13 @@ impl Editor {
 
     /// A paste (or typing composed by an input method) is one undo step.
     fn paste(&mut self, text: &str) {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // A file with a NUL is binary to the editor: it would not open
+        // what it saved.
+        if text.contains('\0') {
+            text.retain(|c| c != '\0');
+            self.set_message("NUL characters left out of the paste", Tone::Info);
+        }
         self.group_break = true;
         let before = self.sel;
         let mut changes = Vec::new();
@@ -959,9 +1092,8 @@ impl Editor {
         let rope = &self.doc.rope;
         let start = self.sel.range().start;
         let line = rope.char_to_line(start);
-        let text = text::line_text(rope, line);
         let col = start - rope.line_to_char(line);
-        let indent: String = text::indent_of(&text).chars().take(col).collect();
+        let indent: String = text::line_slice(rope, line).chars().take_while(|c| BLANK.contains(c)).take(col).collect();
         self.group_break = true;
         self.type_text(&format!("\n{indent}"));
     }
@@ -1078,10 +1210,9 @@ impl Editor {
         let rope = &self.doc.rope;
         let line = rope.char_to_line(pos);
         let start = rope.line_to_char(line);
-        let text = text::line_text(rope, line);
         let col = pos - start;
         let from = match self.doc.indent {
-            Indent::Spaces(n) if col > 0 && text.chars().take(col).all(|c| c == ' ') => {
+            Indent::Spaces(n) if col > 0 && text::line_slice(rope, line).chars().take(col).all(|c| c == ' ') => {
                 pos - match col % n {
                     0 => n,
                     r => r,
@@ -1137,6 +1268,9 @@ impl Editor {
             self.replace(&mut scratch, c.at..end, &c.removed);
         }
         self.sel = step.before;
+        if let Some([(ending, bom), _]) = step.format {
+            (self.doc.ending, self.doc.bom) = (ending, bom);
+        }
         self.redo.push(step);
         self.after_history();
     }
@@ -1152,6 +1286,9 @@ impl Editor {
             self.replace(&mut scratch, c.at..end, &c.inserted);
         }
         self.sel = step.after;
+        if let Some([_, (ending, bom)]) = step.format {
+            (self.doc.ending, self.doc.bom) = (ending, bom);
+        }
         self.undo.push(step);
         self.after_history();
     }
@@ -1173,6 +1310,18 @@ impl Editor {
             self.sel.range()
         };
         if range.is_empty() {
+            return;
+        }
+        let bytes = rope.slice(range.clone()).len_bytes();
+        if let Some(limit) = self.opts.clipboard_limit
+            && base64_len(bytes) > limit
+        {
+            let what = if cut { "cut" } else { "copied" };
+            let most = limit / 4 * 3;
+            self.set_message(
+                format!("Not {what}: {} MB is more than the clipboard takes ({} MB)", bytes.div_ceil(1 << 20), most >> 20),
+                Tone::Error,
+            );
             return;
         }
         self.clipboard = Some(rope.slice(range.clone()).into());
@@ -1205,6 +1354,12 @@ impl Editor {
             Some(Disk::Changed(bytes, stamp)) => {
                 self.doc.based_on(&bytes, stamp);
                 self.write()
+            }
+            // Changed into a file too large to read: ask, edited or not.
+            Some(Disk::TooBig(_)) => {
+                self.disk_note = Some(DiskNote::Changed);
+                self.mode = Mode::Conflict { quit };
+                return false;
             }
             _ => self.write(),
         };
@@ -1249,6 +1404,7 @@ impl Editor {
                 let ok = match self.doc.read_now() {
                     Ok((bytes, stamp)) => self.reload(bytes, stamp),
                     Err(err) => {
+                        self.reload_failed = true;
                         self.set_message(format!("Cannot reload: {err}"), Tone::Error);
                         false
                     }
@@ -1270,15 +1426,26 @@ impl Editor {
     /// that has changed since the last look) and acts: a buffer without
     /// changes is reloaded, one with changes gets a notice.
     pub fn check_disk(&mut self) {
-        // The changes that held a reload back are undone: read it now.
-        if self.disk_note == Some(DiskNote::Changed) && !self.edited() {
+        // The changes that held a reload back are undone: read it now. A
+        // reload that failed is not tried again until the file changes.
+        if self.disk_note == Some(DiskNote::Changed) && !self.edited() && !self.reload_failed {
             self.doc.look_again();
         }
-        match self.doc.disk(true) {
-            None => {}
-            Some(Disk::Same) => self.disk_note = None,
-            Some(Disk::Gone) => self.disk_note = Some(DiskNote::Deleted),
-            Some(Disk::Changed(bytes, stamp)) => {
+        let Some(disk) = self.doc.disk(true) else {
+            return;
+        };
+        self.reload_failed = false;
+        match disk {
+            Disk::Same => self.disk_note = None,
+            Disk::Gone => self.disk_note = Some(DiskNote::Deleted),
+            Disk::TooBig(size) => {
+                self.disk_note = Some(DiskNote::Changed);
+                if !self.edited() {
+                    self.reload_failed = true;
+                    self.set_message(format!("Cannot reload: {}", OpenError::TooBig(size)), Tone::Error);
+                }
+            }
+            Disk::Changed(bytes, stamp) => {
                 if bytes == self.doc.encode() {
                     // Changed into what the buffer holds.
                     self.doc.based_on(&bytes, stamp);
@@ -1301,6 +1468,7 @@ impl Editor {
             Ok(doc) => doc,
             Err(err) => {
                 self.disk_note = Some(DiskNote::Changed);
+                self.reload_failed = true;
                 self.set_message(format!("Cannot reload: {err}"), Tone::Error);
                 return false;
             }
@@ -1329,7 +1497,24 @@ impl Editor {
         let mut changes = Vec::new();
         self.replace(&mut changes, from..to, &new[prefix..new.len() - suffix]);
         self.group_break = true;
+        let format = [(self.doc.ending, self.doc.bom), (fresh.ending, fresh.bom)];
+        let id = self.state_id();
         self.commit(changes, before, Kind::Other);
+        // Undo puts the old line ending and byte order mark back too; a
+        // change of only those is a step of its own.
+        if format[0] != format[1] {
+            if self.state_id() == id {
+                let id = self.next_id;
+                self.next_id += 1;
+                let sel = self.sel;
+                self.history -= self.redo.iter().map(step_bytes).sum::<usize>();
+                self.redo.clear();
+                self.undo.push(Step { changes: Vec::new(), before: sel, after: sel, kind: Kind::Other, id, format: None });
+            }
+            if let Some(step) = self.undo.last_mut() {
+                step.format = Some(format);
+            }
+        }
         self.saved_id = self.state_id();
         self.doc.ending = fresh.ending;
         self.doc.bom = fresh.bom;
@@ -1428,6 +1613,7 @@ impl Editor {
             for (line, t) in &filled {
                 let start = self.doc.rope.line_to_char(*line);
                 let indent = text::indent_of(t);
+                // A CR ending the line stays after the closing mark.
                 let body = t.trim_end_matches(BLANK);
                 let at = start + indent.chars().count();
                 if commented {
@@ -1490,29 +1676,25 @@ impl Editor {
             return;
         }
         let exact = query.chars().any(char::is_uppercase);
-        let hay: String = self.doc.rope.to_string();
-        let (hay, needle) = if exact { (hay, query) } else { (fold(&hay), fold(&query)) };
+        let needle = if exact { query } else { fold(&query) };
         let rope = &self.doc.rope;
         let qlen = needle.chars().count();
-        let mut line: Option<(usize, usize, std::borrow::Cow<str>)> = None;
-        for (byte, _) in hay.match_indices(&needle) {
-            if self.find.matches.len() == MAX_MATCHES {
-                self.find.capped = true;
-                break;
+        let (matches, capped) = (&mut self.find.matches, &mut self.find.capped);
+        each_match(rope, &needle, !exact, |byte| {
+            if matches.len() == MAX_MATCHES {
+                *capped = true;
+                return false;
             }
             // Whole graphemes only: not `e` of `e` and an accent, nor half a flag.
             let n = rope.byte_to_line(byte);
-            if line.as_ref().is_none_or(|l| l.0 != n) {
-                line = Some((n, rope.line_to_byte(n), text::line_text(rope, n)));
+            let s = text::line_slice(rope, n);
+            let from = byte - rope.line_to_byte(n);
+            if text::is_boundary_in(s, from) && text::is_boundary_in(s, from + needle.len()) {
+                let start = rope.byte_to_char(byte);
+                matches.push(start..start + qlen);
             }
-            let (_, at, t) = line.as_ref().unwrap();
-            let (from, to) = (byte - at, byte - at + needle.len());
-            if !grapheme_boundary(t, from) || !grapheme_boundary(t, to) {
-                continue;
-            }
-            let start = rope.byte_to_char(byte);
-            self.find.matches.push(start..start + qlen);
-        }
+            true
+        });
         if jump && !self.find.matches.is_empty() {
             let origin = self.find.origin;
             let i = self.find.matches.iter().position(|m| m.start >= origin).unwrap_or(0);
@@ -1640,28 +1822,31 @@ impl Editor {
 
     /// The run of graphemes of one class around `pos`, in its line.
     fn word_at(&self, pos: usize) -> Range<usize> {
-        let rope = &self.doc.rope;
-        let line = rope.char_to_line(pos);
-        let start = rope.line_to_char(line);
-        let text = text::line_text(rope, line);
-        let graphemes: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
-        if graphemes.is_empty() {
+        let (line, byte) = self.line_byte(pos);
+        let s = text::line_slice(&self.doc.rope, line);
+        let len = s.len_bytes();
+        if len == 0 {
             return pos..pos;
         }
-        let byte = text::char_to_byte(&text, pos - start);
         // The grapheme at `pos`, or the last one at the end of the line.
-        let at = graphemes.iter().rposition(|&(i, _)| i <= byte).unwrap_or(0);
-        let class = text::grapheme_class(graphemes[at].1);
-        let mut first = at;
-        while first > 0 && text::grapheme_class(graphemes[first - 1].1) == class {
-            first -= 1;
+        let mut from = if byte >= len || !text::is_boundary_in(s, byte) { text::prev_boundary_in(s, byte) } else { byte };
+        let mut to = text::next_boundary_in(s, from);
+        let class = text::grapheme_class(&text::window(s, from..to));
+        while from > 0 {
+            let prev = text::prev_boundary_in(s, from);
+            if text::grapheme_class(&text::window(s, prev..from)) != class {
+                break;
+            }
+            from = prev;
         }
-        let mut last = at;
-        while last + 1 < graphemes.len() && text::grapheme_class(graphemes[last + 1].1) == class {
-            last += 1;
+        while to < len {
+            let next = text::next_boundary_in(s, to);
+            if text::grapheme_class(&text::window(s, to..next)) != class {
+                break;
+            }
+            to = next;
         }
-        let (from, (end_at, end_g)) = (graphemes[first].0, graphemes[last]);
-        start + text::byte_to_char(&text, from)..start + text::byte_to_char(&text, end_at + end_g.len())
+        self.pos_of(line, from)..self.pos_of(line, to)
     }
 
     fn line_at(&self, pos: usize) -> Range<usize> {
@@ -1697,7 +1882,19 @@ impl Editor {
             MouseKind::WheelUp => self.scroll(-3),
             MouseKind::WheelDown => self.scroll(3),
             MouseKind::WheelLeft if !self.wrap => self.left = self.left.saturating_sub(4),
-            MouseKind::WheelRight if !self.wrap => self.left += 4,
+            MouseKind::WheelRight if !self.wrap => {
+                // No further than the widest line shown reaches (measured
+                // up to a length; a longer one by a bound on its width).
+                let rope = &self.doc.rope;
+                let last = (self.top + self.text_rows()).min(rope.len_lines());
+                let width = |l: usize| match text::line_len(rope, l) {
+                    n if n <= 4096 => self.col_of(text::line_end(rope, l)),
+                    n => n.saturating_mul(self.tab().max(2)),
+                };
+                let widest = (self.top..last).map(width).max().unwrap_or(0);
+                let most = widest.saturating_sub(self.text_cols() / 2);
+                self.left = (self.left + 4).min(most.max(self.left));
+            }
             MouseKind::Press if m.button == 0 => {
                 if m.row == 0 || m.row > rows {
                     return;
@@ -1755,7 +1952,8 @@ impl Editor {
 }
 
 /// Blanks around a line, as `text::indent_of` counts them.
-const BLANK: [char; 2] = [' ', '\t'];
+/// Blanks, and a CR that ends a line in a mostly-LF file.
+const BLANK: [char; 3] = [' ', '\t', '\r'];
 
 /// Whether `rest` starts with line comment `token`. A token that ends in a
 /// letter (`REM`) is a word: any case, followed by a blank or nothing.
@@ -1767,26 +1965,76 @@ fn starts_with_comment(rest: &str, token: &str) -> bool {
         && rest[token.len()..].chars().next().is_none_or(char::is_whitespace)
 }
 
-/// Whether byte `at` of `line` is between two graphemes (or at an end).
-fn grapheme_boundary(line: &str, at: usize) -> bool {
-    at >= line.len() || unicode_segmentation::GraphemeCursor::new(at, line.len(), true).is_boundary(line, 0).unwrap_or(true)
+/// Calls `found` with the byte offset of each match of `needle` in the
+/// text, in order and not overlapping, as `str::match_indices` over the
+/// whole text would (folded with `fold` when `fold_case`), until it returns
+/// false. The text is read in blocks of chunks, folded block by block; the
+/// end of a block that a match may still start in carries over to the next.
+fn each_match(rope: &Rope, needle: &str, fold_case: bool, mut found: impl FnMut(usize) -> bool) {
+    const BLOCK: usize = 64 * 1024;
+    let mut chunks = rope.chunks().peekable();
+    let mut buf = String::with_capacity(BLOCK + 4096);
+    // Where `buf` starts in the text, and where the next match may start.
+    let (mut buf_start, mut next) = (0, 0);
+    loop {
+        while buf.len() < BLOCK {
+            let Some(c) = chunks.next() else { break };
+            if fold_case {
+                push_folded(&mut buf, c);
+            } else {
+                buf.push_str(c);
+            }
+        }
+        let from = next.max(buf_start) - buf_start;
+        for (i, _) in buf[from..].match_indices(needle) {
+            let at = buf_start + from + i;
+            if !found(at) {
+                return;
+            }
+            next = at + needle.len();
+        }
+        if chunks.peek().is_none() {
+            return;
+        }
+        let mut cut = buf.len().saturating_sub(needle.len() - 1);
+        while !buf.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let cut = cut.max(next.saturating_sub(buf_start).min(buf.len()));
+        buf.drain(..cut);
+        buf_start += cut;
+    }
+}
+
+/// Appends `s` to `buf` folded as `fold` does.
+fn push_folded(buf: &mut String, s: &str) {
+    if s.is_ascii() {
+        let n = buf.len();
+        buf.push_str(s);
+        buf[n..].make_ascii_lowercase();
+    } else {
+        buf.extend(s.chars().map(fold_char));
+    }
+}
+
+/// Lowercase of `c` when it has the same UTF-8 length; else `c`.
+fn fold_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
+        _ => c,
+    }
 }
 
 /// Lowercase for a search that ignores case, keeping every byte offset: a
 /// character whose lowercase has another UTF-8 length stays as it is.
 pub fn fold(s: &str) -> String {
-    if s.is_ascii() {
-        return s.to_ascii_lowercase();
-    }
-    s.chars()
-        .map(|c| {
-            let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
-                _ => c,
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    push_folded(&mut out, s);
+    out
 }
 
 #[cfg(test)]

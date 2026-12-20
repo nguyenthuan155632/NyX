@@ -16,17 +16,31 @@ use std::time::{Duration, Instant};
 const GIT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the background worker found out about a shell.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct GitInfo {
     pub cwd: Option<PathBuf>,
     pub branch: Option<String>,
     pub changed: usize,
     /// Name of the foreground job, when it is not the shell itself.
     pub process: Option<String>,
+    /// When a program on another machine was seen in the foreground
+    /// ([`foreground_remote`]); not part of what is shown, so two infos
+    /// that differ only in it are equal.
+    pub remote_at: Option<Instant>,
     /// The changed files, relative to the repository's root (an untracked
     /// directory ends in `/`), for the sidebar. `None` when there are too
     /// many to be worth it.
     pub files: Option<Arc<Vec<(String, Change)>>>,
+}
+
+impl PartialEq for GitInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.cwd == other.cwd
+            && self.branch == other.branch
+            && self.changed == other.changed
+            && self.process == other.process
+            && self.files == other.files
+    }
 }
 
 /// How a file differs from the last commit.
@@ -64,6 +78,24 @@ pub fn foreground_job(pid: u32) -> Option<String> {
         return None;
     }
     Some(nyx_pty::group_name(pgrp).unwrap_or_default())
+}
+
+/// Whether a program on another machine (or in a container) runs in the
+/// foreground of shell `pid`'s terminal: any member of the foreground
+/// process group, so `ssh` run by a script counts too. Read from each
+/// member's arguments (`docker build` is local, `docker exec` is not); by
+/// name alone when they cannot be read (another user's process).
+pub fn foreground_remote(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let Some(pgrp) = nyx_pty::terminal_pgrp(pid).filter(|&g| g != pid && g > 0) else {
+        return false;
+    };
+    nyx_pty::group_pids(pgrp).into_iter().filter(|&p| p != pid).any(|p| match nyx_pty::process_args(p) {
+        Some(args) if !args.is_empty() => crate::paths::is_remote(&args),
+        _ => nyx_pty::process_name(p).is_some_and(|name| crate::paths::is_remote_name(&name)),
+    })
 }
 
 /// The records of `git status --porcelain=v1 -z -b`: the branch header (if
@@ -200,6 +232,7 @@ struct Running {
     pane: u64,
     cwd: PathBuf,
     process: Option<String>,
+    remote_at: Option<Instant>,
     untracked: bool,
     /// After this the worker stops waiting for the run (stuck in the kernel,
     /// say) and answers without it.
@@ -307,6 +340,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
             let pane = req.pane;
             let state = panes.entry(pane).or_default();
             let process = foreground_job(pid);
+            let remote_at = (process.is_some() && foreground_remote(pid)).then_some(now);
             let cwd = shell_cwd(pid);
             let paused = matches!((&cwd, &state.paused), (Some(c), Some((p, _, until))) if c == p && *until > now);
             let skip = cwd.as_deref().is_none_or(|c| paused || !is_local(c));
@@ -318,7 +352,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
                     (Some(c), Some((d, b, n))) if paused && c == d => (b.clone(), *n),
                     _ => (None, 0),
                 };
-                if !send(pane, GitInfo { cwd, branch, changed, process, files: None }) {
+                if !send(pane, GitInfo { cwd, branch, changed, process, remote_at, files: None }) {
                     return;
                 }
                 continue;
@@ -344,6 +378,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
                 pane,
                 cwd,
                 process,
+                remote_at,
                 untracked,
                 give_up: now + settings.timeout + Duration::from_secs(1),
             };
@@ -366,6 +401,7 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
         branch: None,
         changed: 0,
         process: r.process.clone(),
+        remote_at: r.remote_at,
         files: None,
     };
     match outcome {
@@ -846,6 +882,49 @@ mod tests {
         }
         assert_eq!(job.as_deref(), Some("sleep"));
         pty.close(Duration::from_secs(2));
+    }
+
+    /// A program on another machine is told from its arguments, also when
+    /// a script runs it.
+    #[test]
+    fn remote_program_in_front_is_found_by_its_arguments() {
+        let dir = std::env::temp_dir().join(format!("nyx-git-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["ssh", "docker"] {
+            std::os::unix::fs::symlink("/bin/sleep", dir.join(name)).unwrap();
+        }
+        let d = dir.display();
+        let lines = [
+            (format!("{d}/ssh 30\n"), true),
+            // `docker 30`: no subcommand that runs anything inside.
+            (format!("{d}/docker 30\n"), false),
+            // A script, the group's leader, running ssh.
+            (format!("/bin/sh -c '{d}/ssh 30; :'\n"), true),
+            ("/bin/sleep 30\n".to_string(), false),
+        ];
+        for (line, remote) in lines {
+            let mut cmd = nyx_pty::Command::new("/bin/sh");
+            cmd.arg("-i");
+            let size = nyx_pty::WindowSize::with_cells(80, 24, 8, 16);
+            let pty = nyx_pty::Pty::spawn(&cmd, size, nyx_pty::Options::default()).unwrap();
+            let sink = std::sync::Arc::new(nyx_pty::TermLock::new(Discard));
+            pty.attach(sink, |_| {}).unwrap();
+            let shell = pty.shell_pid();
+            pty.write(line.clone().into_bytes()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            // Until the job and all its members run.
+            while foreground_job(shell).is_none_or(|j| j != "sleep" && j != "ssh" && j != "docker") || foreground_remote(shell) != remote {
+                if Instant::now() > deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(foreground_remote(shell), remote, "{line}");
+            pty.close(Duration::from_secs(2));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!foreground_remote(std::process::id()));
     }
 
     /// A pipeline whose first command (the group's leader) is done still
@@ -1350,5 +1429,87 @@ mod tests {
         // SAFETY: plain system call on a NUL terminated path.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         assert_eq!(head_branch(&s.root), None);
+    }
+
+    fn git_out(dir: &Path, args: &[&str]) -> Vec<u8> {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        out.stdout
+    }
+
+    /// A real repository with a merge conflict in every unmerged state
+    /// git has, a rename in the index, an intent-to-add rename in the work
+    /// tree, a name with a newline and one that looks like a header: each
+    /// entry comes through once, under its new name.
+    #[test]
+    fn unmerged_renamed_and_odd_names_from_a_real_git() {
+        let dir = std::env::temp_dir().join(format!("nyx-git-unmerged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git_out(&dir, &["init", "-q"]);
+        for f in ["both", "ours_del", "theirs_del", "mv_me", "wt_mv"] {
+            std::fs::write(dir.join(f), format!("{f}\nline\nline\nline\n")).unwrap();
+        }
+        git_out(&dir, &["add", "."]);
+        git_out(&dir, &["commit", "-qm", "base"]);
+        git_out(&dir, &["checkout", "-qb", "other"]);
+        std::fs::write(dir.join("both"), "other\n").unwrap();
+        std::fs::write(dir.join("ours_del"), "other\n").unwrap();
+        std::fs::remove_file(dir.join("theirs_del")).unwrap();
+        std::fs::write(dir.join("added_both"), "other\n").unwrap();
+        git_out(&dir, &["add", "-A"]);
+        git_out(&dir, &["commit", "-qm", "other"]);
+        git_out(&dir, &["checkout", "-q", "main"]);
+        std::fs::write(dir.join("both"), "main\n").unwrap();
+        std::fs::remove_file(dir.join("ours_del")).unwrap();
+        std::fs::write(dir.join("theirs_del"), "main\n").unwrap();
+        std::fs::write(dir.join("added_both"), "main\n").unwrap();
+        git_out(&dir, &["add", "-A"]);
+        git_out(&dir, &["commit", "-qm", "main"]);
+        git_out(&dir, &["merge", "-q", "other"]);
+        git_out(&dir, &["mv", "mv_me", "## moved"]);
+        std::fs::rename(dir.join("wt_mv"), dir.join("wt_moved")).unwrap();
+        git_out(&dir, &["add", "-N", "wt_moved"]);
+        std::fs::write(dir.join("new\nline"), "").unwrap();
+        let out = git_out(&dir, &["status", "--porcelain=v1", "-z", "-b", "--untracked-files=normal"]);
+        let out = String::from_utf8_lossy(&out).into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files: Vec<(String, Change)> = changed_files(&out).unwrap().to_vec();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names, ["## moved", "added_both", "both", "new\nline", "ours_del", "theirs_del", "wt_moved"], "{out:?}");
+        assert_eq!(parse_git_status(&out), (Some("main".into()), 7), "{out:?}");
+    }
+
+    /// Any output cut anywhere, or made of random records, parses
+    /// without a panic and never yields more entries than records.
+    #[test]
+    fn truncated_and_random_status_output() {
+        let full = "## main...origin/main [ahead 1]\0R  new name\0old name\0 M a\0?? b\0UU c\0C  d\0e\0";
+        for cut in 0..=full.len() {
+            let s = &full[..cut];
+            let n = s.split('\0').filter(|r| !r.is_empty()).count();
+            assert!(parse_git_status(s).1 <= n);
+            let _ = changed_files(s);
+        }
+        let mut x: u64 = 0x1234_5678_9abc_def1;
+        let parts = ["## ", "R ", " R", "C ", "??", " M", "UU", "\0", "a", "é", " ", "\n", "->", "#"];
+        for _ in 0..50_000 {
+            let mut s = String::new();
+            for _ in 0..(x % 12) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                s.push_str(parts[(x % parts.len() as u64) as usize]);
+            }
+            let _ = parse_git_status(&s);
+            let _ = changed_files(&s);
+        }
     }
 }

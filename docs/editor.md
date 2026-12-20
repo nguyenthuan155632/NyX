@@ -33,7 +33,7 @@ wrap, and messages such as "Saved".
 | ⌘S | Save |
 | ⌘W | Close; with unsaved changes it asks: ↩ save, D discard, Esc cancel |
 | ⌘Z / ⌘⇧Z | Undo / redo (typing in a row undoes as one step; the oldest steps go once undo keeps more than 64 MB of text) |
-| ⌘C / ⌘X / ⌘V | Copy / cut / paste; with nothing selected, copy and cut take the whole line |
+| ⌘C / ⌘X / ⌘V | Copy / cut / paste; with nothing selected, copy and cut take the whole line (see "How NyX and the editor talk" for their size limit) |
 | ⌘A | Select all |
 | ⌘F | Find in the file |
 | ⌘G / ⌘⇧G | Next / previous match (also ↩ / ⇧↩ in the find field) |
@@ -98,9 +98,13 @@ In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W clos
 ## The file changed on disk
 
 The editor looks at the file about once a second (one `stat`), when its
-pane gets the focus back, and right before it saves (then it reads the
-file and compares its bytes, so a change that kept the file's size and
-time is caught too). A file changed in the last 300 ms is left for a later
+pane gets the focus back, and right before it saves. Before a save the
+`stat` is enough when it finds the file as the editor last read or saved
+it and the volume keeps change times to finer than a millisecond (APFS):
+any write since would have changed that time, which no program can set.
+On a volume that counts in seconds (HFS+, FAT) it reads the file and
+compares its bytes, so a change that kept the file's size and times is
+caught too. A file changed in the last 300 ms is left for a later
 look, so a file another program is still writing (emptied, then written
 again) is read once it is whole. When something else has changed the file
 (`git checkout`, a formatter, another editor):
@@ -115,6 +119,15 @@ again) is read once it is whole. When something else has changed the file
   changes reads the file at the next look.
 - A file deleted (or no longer readable) stays open with a note on the
   bottom line and counts as unsaved, so closing asks; ⌘S writes it again.
+  The note waits until the file has been gone for 300 ms, so a program
+  that saves by deleting the file and creating it again shows none.
+- A file changed into one the editor cannot open (binary, not UTF-8, or
+  over 512 MB, which is not read at all) gets "Cannot reload" once and the
+  "File changed on disk" note; it is not read again until it changes
+  again. ⌘S then asks, as above, before writing over it.
+
+Undoing a reload also brings back the line ending and byte order mark the
+file had before it.
 
 A file written again with the same bytes, or only touched, is not a
 change, nor is one changed into just what the buffer holds. The editor's
@@ -141,14 +154,21 @@ still asking.", with Quit (or Close) and Cancel: going ahead closes the
 editor without its answer, so what it has not saved is lost; Cancel goes
 back to waiting for the editor. That is the way out when the question
 can no longer be answered, say an editor killed while it asked on the
-other side of an ssh session. A pane that is back at its shell's prompt
-(the editor was killed at its question, or a file printed with `cat`
-turned the editor mode on) is not waited for: it is closed like a shell.
+other side of an ssh session. Asking for it again before the editor asks
+changes nothing: the close goes on as it was. A pane that is back at its
+shell's prompt (the editor was killed at its question, or a file printed
+with `cat` turned the editor mode on) is not waited for: it is closed like
+a shell. The shell counts as at its prompt only when nothing else runs in
+the foreground with it, so a shell without job control (zsh with
+`NO_MONITOR`, `sh -c` loops), whose commands run in its own process
+group, still has its editor waited for.
 
 Tabs, panes and windows opened while a close waits for an editor are not
 closed without being asked either: when the editors are done, the new
 panes go through the same steps (their editors are asked, their running
-programs confirmed) before the tab, window or NyX closes. A quit keeps
+programs confirmed) before the tab, window or NyX closes. So do panes that
+were idle when the close began and have started an editor or a program
+since; a program already confirmed is not asked about again. A quit keeps
 the session as it was when ⌘Q was first pressed; what was opened while
 it waited is not in it.
 
@@ -156,23 +176,39 @@ Held down, ⌘W, ⌘S, ⌘/ and the other ⌘ letter keys act once; the arrows,
 the delete keys and ⌘Z / ⌘⇧Z repeat.
 
 If the editor is ended anyway with unsaved changes (its pane's terminal
-closed, NyX crashed or was killed, `kill` sent it SIGTERM or SIGHUP), it
-writes them to a recovery copy next to the file, `.NAME.nyx-recover` (if
-that exists already, `.NAME.nyx-recover-2` and so on, up to 9; it never
-writes over the file itself or an older copy), readable by you only. The
-next time the file is opened, the bottom line says where the copy is. Look
-it over, take what you need and delete it: the editor does not delete it
-for you.
+closed, NyX crashed or was killed, `kill` sent it SIGTERM, SIGHUP, SIGINT,
+SIGQUIT, SIGUSR1 or SIGUSR2, SIGALRM, SIGVTALRM, SIGPROF or SIGXCPU) or
+the editor itself crashes, it writes them to a recovery copy next to the
+file, `.NAME.nyx-recover` (if that exists already, `.NAME.nyx-recover-2`
+and so on, up to 9; it never writes over the file itself or an older
+copy), readable by you only. A name too long for the file system (255
+bytes) is cut, with a hash of the whole name in it. Where no copy can be
+made next to the file (a directory you cannot write to, one that does not
+exist, or 9 copies there already) it goes to
+`~/Library/Application Support/Nyx/recover/` instead (the environment
+variable `NYX_RECOVER_DIR` names another directory), named after the file
+and a hash of its full path. A copy is written whole under a temporary
+name and then renamed, so a full disk leaves no partial copy. The next
+time the file is opened, the bottom line says where the copy is (its full
+path when it is not next to the file). Look it over, take what you need
+and delete it: the editor does not delete it for you. SIGKILL cannot be
+caught: it leaves no copy.
 
 ## After a restart
 
-With `restore_session` on (the default), a tab or pane that has a file
-open in the editor comes back with the editor on that file, at the line
+With `restore_session` on (the default), a tab or pane that NyX opened on
+a file in the editor comes back with the editor on that file, at the line
 and column the cursor was on, in the same split and with the same name.
-That holds for files opened from the finder, by ⌘-click, and with `nyx
-edit` typed at a prompt; each comes back as an editor pane that closes
-when the editor quits (the shell it was typed in is not restored under
-it). A file that is gone by then gives a shell in its directory instead.
+That holds for files opened from the finder, the sidebar and by ⌘-click;
+each comes back as an editor pane that closes when the editor quits, in
+the files group. A file that is gone by then gives a shell in its
+directory instead. A shell in which `nyx edit` was typed is a session,
+and comes back as one: a shell in the directory it was in, in the
+sessions group. The command is not run again in it (typing into a shell
+that is still starting is not safe with every shell and startup file);
+run `nyx edit` again, or open the file from the finder. Sessions saved by
+an older NyX, which did not tell the two apart, bring both back as
+editors.
 Unsaved changes are not brought back: quitting NyX asks about them first,
 and an editor that was killed leaves a recovery copy (above). A pane
 saved from NyX's own editor comes back in it even when `[finder] editor`
@@ -181,10 +217,15 @@ editor`) come back as shells in their directory, and so does `nyx edit`
 run on another machine (over ssh): NyX only takes the file to bring back
 from its own editor running on this Mac.
 
-A session file with a value that does not fit (edited by hand, say) loses
-only that value: a bad editor entry gives the pane a shell, a line or
-column that is not a number from 1 is the first one, and a bad sidebar
-or tab name is left out.
+A session file with a value that does not fit (edited by hand, say, or
+written by a newer NyX) loses only that value: a bad editor entry gives
+the pane a shell, a line or column that is not a number from 1 is the
+first one, an active tab or focused pane that is not a number from 0 is
+the first one, and a bad window frame, directory, sidebar or tab name is
+left out. A tab with a pane or split that does not read (an unknown kind,
+a split direction or ratio that does not fit) is left out, and the other
+tabs and windows come back. A file cut short keeps the tabs that are
+whole.
 
 ⌘Q keeps the session as it was when you pressed it: the editors that
 quit while NyX waits for their answers still come back.
@@ -195,24 +236,36 @@ quit while NyX waits for their answers still come back.
   opened, nor is a directory, a FIFO or a device.
 - Files up to 512 MB are opened. A larger one is refused before any of it
   is read, and one with a NUL byte in its first 8 KiB as soon as those are
-  read.
+  read. A paste leaves NUL bytes out (and says so), so the editor can open
+  what it saved; a paste over 512 MB is not taken.
 - Line endings are kept: a file with CRLF line endings is saved with CRLF,
   and a file that does not end with a line break is saved without one. A
   byte order mark is kept too. A file is CRLF when at least half its line
   breaks are; in an LF file a stray CR is a character of its line, shown
-  as `^M` and saved as it was.
+  as `^M` and saved as it was. A CR right before a line break counts as
+  part of the break for End, ⌘→, ⌘⌦ and block comments: typing at the end
+  of such a line keeps the CRLF whole.
 - Indentation is read from the file: tabs, or spaces with the width the file
   uses (4 when it cannot tell). Tab inserts the same. Tabs show 4 columns
   wide.
 - Saving writes a new file next to the old one and renames it over it, so a
-  crash never leaves half a file. The file keeps its permissions, extended
+  crash never leaves half a file; the directory is flushed after the
+  rename, so the save outlasts a power loss. A file name too long to take
+  the temporary file's suffix gets a shortened temporary name. The file keeps its permissions, extended
   attributes (Finder tags, quarantine) and ACL, and a symlink keeps
   pointing at the file it points to; a symlink to a file that does not
   exist yet makes that file.
 - A file that has other hard links, belongs to another user, or sits in a
   directory where no new file can be made is written in place instead, so
-  the links and the owner stay. That way is not atomic: a crash in the
-  middle of it can leave the file half written.
+  the links and the owner stay. That way is not atomic, so the editor
+  first makes room for the new text (the file grown to the larger of both
+  sizes): when the disk has no room for it the save fails and the file is
+  as it was. It also keeps the old text in memory while writing; a write
+  that fails midway anyway (a full copy-on-write volume, a quota) puts it
+  back. The message says which: "the file is as it was", or, when even
+  putting it back failed, "the file is partly written; its old text is in"
+  a recovery copy. Only a crash in the middle of the write can leave the
+  file half written.
 - A read-only file is not saved: the bottom line says there is no
   permission to write it.
 
@@ -230,8 +283,19 @@ Elixir, Erlang, Clojure, R, Julia, Diff and git files.
 The colours are NyX's: keywords violet, strings mint, numbers and constants
 orange, types yellow, functions blue, comments grey and italic. The text
 shows at once; colours follow a moment later, and in a long file the rest
-is coloured in the background. Files over 5 MB and lines over 5,000
-characters are shown without colours.
+is coloured in the background. A jump far into a file that is not coloured
+that far yet shows the text at once and its colours when the background
+gets there; typing never waits for it. Files over 5 MB and lines over 5,000
+characters are shown without colours, and so is a line a grammar takes too
+long to colour (over 25 ms, such as a long line of dense Perl regexes or of
+minified code). A long line whose colours take a few milliseconds is
+coloured again between keystrokes, not before each one, so its colours may
+lag a keystroke behind while you type in it.
+
+A line of any length, even one of several megabytes, costs only what is on
+screen to type in, move along or draw, wrapped or not. Find reads the file
+in blocks, so a search in a large file costs the same with or without
+accented letters.
 
 ## Another editor
 
@@ -263,7 +327,12 @@ and the alternate screen is in use, NyX sends the editor's ⌘ keys (⌘S, ⌘Z,
 the ⌘ and ⌥ arrows, ...) to the pane in the kitty keyboard protocol's form,
 `CSI code ; mods u` with ⌘ as the super modifier, and ⇧-click goes to the
 editor rather than to NyX's own selection. Copy and cut reach the clipboard
-through OSC 52. Everything else, ⌘V included, works as in any pane. With
+through OSC 52, which NyX takes up to 256 MiB of base64 (about 192 MB of
+text; other control strings stop at 8 MiB): a larger copy or cut is
+refused with a message, and the cut deletes nothing. Outside NyX the editor also hands the text to `pbcopy`, which has
+no limit. Everything else, ⌘V included, works as in any pane. A bracketed
+paste whose end never comes is taken as ended after 3 seconds without
+input, so the keys after it work again. With
 the finder, the search field or a tab's name being edited over the pane,
 the editor's ⌘ letter keys close that field and go to the editor.
 
@@ -285,9 +354,15 @@ For the session, the editor reports the file it has open in
 quits) and the cursor in `nyx_edit_pos` (`LINE:COL`, from 1, the column in
 characters), once the cursor has rested for half a second and as it quits.
 NyX takes these two only from its own editor: while the pane is in the
-editor mode, and the pane was opened on the editor or the program in
-front in it is NyX's own executable. They are forgotten when the editor
-mode ends, or a command starts or finishes.
+editor mode, and the pane was opened on the editor or one of the
+processes in front in it is NyX's own executable. That includes `nyx
+edit` run by another program rather than typed (git's `$GIT_EDITOR`,
+`crontab -e`, a wrapper script, a `( … )` subshell, `caffeinate`), and
+`sudo nyx edit`, which runs NyX's executable as root; a `nyx` from
+another build or install is not NyX's own. The answer is looked up again
+when the program in front changes and at most once a second. They are
+forgotten when the editor mode starts or ends, or a command starts or
+finishes.
 
 The editor also sets `nyx_edit_modified` to `1` while the file has
 unsaved changes, and clears it when they are saved, undone back to the

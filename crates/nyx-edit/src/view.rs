@@ -245,20 +245,23 @@ fn compose(ed: &mut Editor, dir: &str) -> Vec<String> {
     let mut rows = Vec::with_capacity(height);
     rows.push(title(ed, dir));
     let ready = ed.hl.ready();
+    ed.hl.begin_frame();
     ed.clamp_top();
     let mut at = Some((ed.top, ed.top_row));
     let mut line: Option<Line> = None;
-    for _ in 0..ed.text_rows() {
+    let text_rows = ed.text_rows();
+    for y in 0..text_rows {
         let Some((l, r)) = at else {
             rows.push(Row::new(width).finish(None));
             continue;
         };
         if line.as_ref().is_none_or(|x| x.line != l) {
-            line = Some(Line::new(ed, l, ready));
+            line = Some(Line::new(ed, l, ready, r, text_rows - y));
         }
         rows.push(text_row(ed, line.as_ref().unwrap(), r));
         at = ed.next_row((l, r));
     }
+    ed.hl.end_frame();
     rows.push(status(ed));
     rows
 }
@@ -383,19 +386,18 @@ fn status(ed: &Editor) -> String {
     row.finish(Some(bar))
 }
 
-/// Byte range of the chars `r` (clamped) within a line starting at char
-/// `start` with text `s`.
-fn byte_range(s: &str, start: usize, r: &std::ops::Range<usize>) -> std::ops::Range<usize> {
-    let len = s.chars().count();
-    let a = r.start.saturating_sub(start).min(len);
-    let b = r.end.saturating_sub(start).min(len);
-    text::char_to_byte(s, a)..text::char_to_byte(s, b)
-}
-
-/// What the rows of one line need, worked out once for them all.
+/// What the rows of one line need, worked out once for them all. Only
+/// the part of the line those rows show is read, so a long line costs
+/// what is on screen.
 struct Line {
     line: usize,
+    /// Bytes in the line.
+    len: usize,
+    /// The part shown, from byte `base` of the line, at column `base_col`
+    /// when not wrapping.
     text: String,
+    base: usize,
+    base_col: usize,
     layout: std::sync::Arc<crate::wrap::Layout>,
     spans: Vec<Span>,
     /// Bytes selected, and whether the selection runs on past the end.
@@ -405,25 +407,38 @@ struct Line {
 }
 
 impl Line {
-    fn new(ed: &mut Editor, line: usize, ready: bool) -> Line {
+    /// Line `line`, drawn from its row `row` for at most `rows` rows.
+    fn new(ed: &mut Editor, line: usize, ready: bool, row: usize, rows: usize) -> Line {
+        let layout = ed.layout(line);
         let rope = &ed.doc.rope;
-        let text = text::line_text(rope, line).into_owned();
+        let s = text::line_slice(rope, line);
+        let len = s.len_bytes();
+        let (base, end, base_col) = if ed.wrap {
+            let last = (row + rows).min(layout.rows());
+            (layout.starts[row.min(layout.rows() - 1)], layout.starts.get(last).copied().unwrap_or(len), 0)
+        } else {
+            // From the grapheme under the left edge to the one under the right.
+            let base = ed.byte_at_col_in(line, ed.left);
+            let right = ed.byte_at_col_in(line, ed.left + ed.text_cols());
+            (base, text::next_boundary_in(s, right), ed.col_in(line, base))
+        };
+        let text = text::window(s, base..end).into_owned();
         let start = rope.line_to_char(line);
-        let len = text.chars().count();
+        let chars = s.len_chars();
+        let byte = |c: usize| s.char_to_byte(c.saturating_sub(start).min(chars));
         let sel = ed.sel.range();
-        let selected = byte_range(&text, start, &sel);
-        let newline_selected = sel.start <= start + len && sel.end > start + len;
+        let selected = byte(sel.start)..byte(sel.end);
+        let newline_selected = sel.start <= start + chars && sel.end > start + chars;
         let mut matches = Vec::new();
         if ed.mode == Mode::Find {
-            let end = start + len;
-            let first = ed.find.matches.partition_point(|m| m.end <= start);
-            for m in ed.find.matches[first..].iter().take_while(|m| m.start <= end) {
-                matches.push(byte_range(&text, start, m));
+            let (from, to) = (start + s.byte_to_char(base), start + s.byte_to_char(end));
+            let first = ed.find.matches.partition_point(|m| m.end <= from);
+            for m in ed.find.matches[first..].iter().take_while(|m| m.start <= to) {
+                matches.push(byte(m.start)..byte(m.end));
             }
         }
         let spans = if ready { ed.hl.spans(rope, line).map(<[Span]>::to_vec).unwrap_or_default() } else { Vec::new() };
-        let layout = ed.layout(line);
-        Line { line, text, layout, spans, selected, newline_selected, matches }
+        Line { line, len, text, base, base_col, layout, spans, selected, newline_selected, matches }
     }
 }
 
@@ -445,8 +460,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     } else {
         row.spaces(Pen::default(), gutter);
     }
-    let s = &l.text;
-    let range = l.layout.range(r, s.len());
+    let range = l.layout.range(r, l.len);
     let last = r + 1 == l.layout.rows();
     let spans = &l.spans;
     let tab = ed.tab();
@@ -455,10 +469,13 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     let text_cols = ed.text_cols();
     let indent = l.layout.indent_of(r);
     row.spaces(Pen::default(), indent);
-    let mut span_at = spans.partition_point(|sp| sp.end <= range.start);
-    let mut col = indent;
-    for (i, g) in s[range.clone()].grapheme_indices(true) {
-        let i = range.start + i;
+    // The part of the row in the text read: all of it when wrapping.
+    let from = range.start.max(l.base);
+    let to = range.end.min(l.base + l.text.len()).max(from);
+    let mut span_at = spans.partition_point(|sp| sp.end <= from);
+    let mut col = if from == range.start { indent } else { l.base_col };
+    for (i, g) in l.text[from - l.base..to - l.base].grapheme_indices(true) {
+        let i = from + i;
         if col >= left + text_cols {
             break;
         }

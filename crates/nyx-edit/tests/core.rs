@@ -330,7 +330,8 @@ fn open_refuses_a_fifo_and_a_directory() {
 #[test]
 fn a_stray_carriage_return_is_text_and_kept() {
     // Mostly LF: the file is LF, and a CR before one line break is a
-    // character of its line (shown as ^M), which End goes past.
+    // character of its line (shown as ^M). End stops before it, as part of
+    // the line break; Right steps over it.
     let bytes = b"a\r\nb\nc\nd\n";
     let dir = scratch("cr");
     let path = dir.join("f.txt");
@@ -339,6 +340,8 @@ fn a_stray_carriage_return_is_text_and_kept() {
     assert_eq!(doc.ending, nyx_edit::doc::LineEnding::Lf);
     let mut ed = Editor::new(doc, Options::default());
     key(&mut ed, Code::End, Mods::NONE);
+    assert_eq!(ed.sel.head, 1);
+    key(&mut ed, Code::Right, Mods::NONE);
     assert_eq!(ed.sel.head, 2);
     key(&mut ed, Code::Backspace, Mods::NONE);
     assert_eq!(text(&ed), "a\nb\nc\nd\n");
@@ -456,6 +459,14 @@ fn closing_over_a_changed_file_asks_then_quits() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Looks at the disk once the file has been gone for longer than a save
+/// that deletes and creates it again takes.
+fn gone_a_while(ed: &mut Editor) {
+    ed.check_disk();
+    std::thread::sleep(nyx_edit::doc::SETTLE + std::time::Duration::from_millis(50));
+    ed.check_disk();
+}
+
 #[test]
 fn a_deleted_file_is_kept_and_saved_again() {
     let dir = scratch("reload-deleted");
@@ -463,7 +474,7 @@ fn a_deleted_file_is_kept_and_saved_again() {
     written(&path, "keep me\n");
     let mut ed = opened(&path);
     fs::remove_file(&path).unwrap();
-    ed.check_disk();
+    gone_a_while(&mut ed);
     assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
     assert_eq!(text(&ed), "keep me\n");
     assert!(ed.modified(), "closing asks, so the text is not lost");
@@ -472,7 +483,7 @@ fn a_deleted_file_is_kept_and_saved_again() {
     assert_eq!((ed.disk_note, ed.modified()), (None, false));
     // Put back by someone else as it was: the notice goes.
     fs::remove_file(&path).unwrap();
-    ed.check_disk();
+    gone_a_while(&mut ed);
     assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
     written(&path, "keep me\n");
     ed.message = None;

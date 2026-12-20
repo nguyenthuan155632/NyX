@@ -68,6 +68,15 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// Whether a stat that finds this stamp again shows the file as it
+    /// was: true when the change time counts in steps finer than a
+    /// millisecond, as on APFS, so any write after the stamp was taken has
+    /// a later one. With coarse steps (HFS+, FAT: a second or more) a write
+    /// in the same step keeps size, times and inode, and only reading tells.
+    fn fine(&self) -> bool {
+        self.ctime.1 % 1_000_000 != 0
+    }
+
     pub fn of(meta: &fs::Metadata) -> Stamp {
         Stamp {
             dev: meta.dev(),
@@ -109,8 +118,10 @@ impl Watch {
     /// be read: modified at least `SETTLE` ago, or found the same by looks
     /// at least that far apart (a clock that disagrees with the file's).
     fn settled(&mut self, meta: Option<&fs::Metadata>, now: Option<Stamp>) -> bool {
+        // A file that is gone waits too: a save that deletes and creates
+        // it again is not reported as deleted.
         let old = match meta {
-            None => true,
+            None => false,
             Some(meta) => meta
                 .modified()
                 .ok()
@@ -135,6 +146,8 @@ pub enum Disk {
     Same,
     /// Other bytes, as read, and the file's stamp then.
     Changed(Vec<u8>, Stamp),
+    /// Changed, and larger than `MAX_SIZE` (this many bytes): not read.
+    TooBig(u64),
     /// No file there any more, or it cannot be read.
     Gone,
 }
@@ -146,12 +159,25 @@ fn hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-/// Reads `path` and stats what was read, from the same open file.
+/// Reads `path` and stats what was read, from the same open file. A file
+/// larger than `MAX_SIZE` is not read: an error of kind `FileTooLarge`,
+/// whose text is `OpenError::TooBig`'s.
 fn read_stamped(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
     use std::io::Read;
+    let too_big = |size: u64| io::Error::new(io::ErrorKind::FileTooLarge, OpenError::TooBig(size).to_string());
+    #[cfg(test)]
+    tests::READS.with(|n| n.set(n.get() + 1));
     let mut file = fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let size = file.metadata()?.len();
+    if size > MAX_SIZE {
+        return Err(too_big(size));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    // It may have grown since.
+    (&mut file).take(MAX_SIZE + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SIZE {
+        return Err(too_big(bytes.len() as u64));
+    }
     let meta = file.metadata()?;
     Ok((bytes, Stamp::of(&meta)))
 }
@@ -307,8 +333,9 @@ impl Doc {
     /// copy of the old one so its permissions, extended attributes and ACL
     /// stay, then renamed over it. A symlink is followed, so the file it
     /// points to is replaced, not the link. A file with other hard links,
-    /// owned by someone else, or in a directory that takes no new file is
-    /// written in place instead.
+    /// owned by someone else, or in a directory that takes no new file (or
+    /// no temporary name) is written in place instead (see
+    /// `write_in_place`).
     pub fn save(&mut self) -> io::Result<()> {
         let target = resolve(&self.path);
         let bytes = self.encode();
@@ -316,19 +343,33 @@ impl Doc {
             Ok(meta) => {
                 // Opening for writing checks the permission without changing
                 // anything; a read-only file is not replaced behind its back.
-                let file = fs::OpenOptions::new().write(true).open(&target).map_err(|err| {
-                    if err.kind() == io::ErrorKind::PermissionDenied {
-                        io::Error::new(err.kind(), "no permission to write the file")
-                    } else {
-                        err
-                    }
-                })?;
+                // Read too, when allowed, to keep the old text while
+                // writing in place.
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&target)
+                    .or_else(|_| fs::OpenOptions::new().write(true).open(&target))
+                    .map_err(|err| {
+                        if err.kind() == io::ErrorKind::PermissionDenied {
+                            io::Error::new(err.kind(), "no permission to write the file")
+                        } else {
+                            err
+                        }
+                    })?;
                 let shared = meta.nlink() > 1 || meta.uid() != unsafe { libc::geteuid() };
                 if shared {
-                    write_in_place(file, &bytes)?
+                    write_in_place(&target, file, &bytes)?
                 } else {
                     match write_replacing(&target, Some(meta.permissions().mode()), &bytes) {
-                        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => write_in_place(file, &bytes)?,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidFilename
+                            ) =>
+                        {
+                            write_in_place(&target, file, &bytes)?
+                        }
                         result => result?,
                     }
                 }
@@ -347,7 +388,9 @@ impl Doc {
     /// With `news`, `None` when it looks as it did at the last look (only a
     /// stat: the file is read only when its stamp has changed), or when it
     /// changed too recently to be read whole; a later look acts on it.
-    /// Without, the file is always read and compared, whatever its stamp.
+    /// Without, the file is read and compared unless its stamp is the one
+    /// the buffer is based on and that stamp tells changes apart on its own
+    /// (`Stamp::fine`); a coarse one is always read.
     pub fn disk(&mut self, news: bool) -> Option<Disk> {
         let w = &mut self.watch;
         if !w.on {
@@ -364,8 +407,9 @@ impl Doc {
                 return None;
             }
         }
+        let unchanged = now == w.base && (news || w.base.is_some_and(|b| b.fine()));
         let read = match now {
-            Some(_) if !news || now != w.base => Some(read_stamped(&self.path)),
+            Some(_) if !unchanged => Some(read_stamped(&self.path)),
             _ => None,
         };
         if news && let Some(Ok((_, stamp))) = &read
@@ -381,6 +425,9 @@ impl Doc {
             None if now.is_some() => Disk::Same,
             None if w.base.is_none() => Disk::Same,
             None => Disk::Gone,
+            Some(Err(err)) if err.kind() == io::ErrorKind::FileTooLarge => {
+                Disk::TooBig(now.map_or(MAX_SIZE + 1, |s| s.size.max(MAX_SIZE + 1)))
+            }
             Some(Err(_)) => Disk::Gone,
             // Touched, or written with the same bytes.
             Some(Ok((bytes, stamp))) if w.base.is_some() && hash(&bytes) == w.hash => {
@@ -465,6 +512,7 @@ fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result
         }
         file.sync_all()?;
         fs::rename(&tmp, target)?;
+        sync_dir(&dir);
         // Stated through the open file, after the rename (which can change
         // its ctime): a file put there since is another inode.
         Ok(Stamp::of(&file.metadata()?))
@@ -475,33 +523,128 @@ fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result
     result
 }
 
-/// A new file `.NAME.nyx-PID.tmp` in `dir`, another name when that one is
-/// taken.
+/// Longest file name, in bytes, that file systems take.
+pub(crate) const NAME_MAX: usize = 255;
+
+/// `{lead}{name}{suffix}` as a file name of at most `NAME_MAX` bytes: when
+/// longer (or always, with `tag`), `name` is cut at a character boundary
+/// and `~` and a hash (`tag`, else of `name` whole) put after it, so names
+/// cut alike still differ.
+pub(crate) fn fit_name(lead: &str, name: &str, tag: Option<u64>, suffix: &str) -> String {
+    let whole = format!("{lead}{name}{suffix}");
+    if tag.is_none() && whole.len() <= NAME_MAX {
+        return whole;
+    }
+    let tag = format!("~{:016x}", tag.unwrap_or_else(|| stable_hash(name.as_bytes())));
+    let mut cut = NAME_MAX.saturating_sub(lead.len() + tag.len() + suffix.len()).min(name.len());
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{lead}{}{tag}{suffix}", &name[..cut])
+}
+
+/// A hash that stays the same from one run (and build) to the next: FNV-1a.
+pub(crate) fn stable_hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Flushes `dir`'s entries, so a file renamed into it stays after a power
+/// loss.
+pub(crate) fn sync_dir(dir: &Path) {
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
+/// A new file `.NAME.nyx-PID.tmp` in `dir` (NAME cut to fit `NAME_MAX`),
+/// another name when that one is taken; `.nyx-PID.tmp` where the file
+/// system takes shorter names still.
 fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
     let pid = std::process::id();
+    let mut short = false;
     let mut n = 0;
     loop {
-        let tmp = match n {
-            0 => dir.join(format!(".{name}.nyx-{pid}.tmp")),
-            n => dir.join(format!(".{name}.nyx-{pid}-{n}.tmp")),
+        let suffix = match n {
+            0 => format!(".nyx-{pid}.tmp"),
+            n => format!(".nyx-{pid}-{n}.tmp"),
         };
+        let tmp = dir.join(if short { suffix.clone() } else { fit_name(".", name, None, &suffix) });
         match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
             Ok(file) => return Ok((tmp, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(err) if err.kind() == io::ErrorKind::InvalidFilename && !short => short = true,
             Err(err) => return Err(err),
         }
     }
 }
 
-/// Overwrites the file open in `file` with `bytes`. Not atomic: a crash or
-/// a full disk midway leaves the file part old, part new. It is the way to
-/// keep hard links and the owner, and the only one when the directory
-/// takes no new file.
-fn write_in_place(mut file: fs::File, bytes: &[u8]) -> io::Result<Stamp> {
-    file.write_all(bytes)?;
-    file.set_len(bytes.len() as u64)?;
-    file.sync_all()?;
+/// Overwrites `target`, open in `file`, with `bytes`: the way to keep hard
+/// links and the owner, and the only one when the directory takes no new
+/// file. Not atomic, so the space is reserved first (the file grown to the
+/// larger of both sizes, a failure there leaving it as it was), and the
+/// old text is kept in memory while writing: a write that fails midway
+/// (a full disk on a copy-on-write volume, a quota) puts it back, or,
+/// when that fails too, keeps it as a recovery copy. The error says which.
+fn write_in_place(target: &Path, file: fs::File, bytes: &[u8]) -> io::Result<Stamp> {
+    use std::os::unix::fs::FileExt;
+    let old_len = file.metadata()?.len();
+    let new_len = bytes.len() as u64;
+    let old = (old_len <= MAX_SIZE)
+        .then(|| {
+            let mut old = vec![0; old_len as usize];
+            file.read_exact_at(&mut old, 0).ok().map(|_| old)
+        })
+        .flatten();
+    if let Err(err) = reserve(&file, old_len, new_len) {
+        let _ = file.set_len(old_len);
+        return Err(io::Error::new(err.kind(), format!("{err} (the file is as it was)")));
+    }
+    let written = file.write_all_at(bytes, 0).and_then(|_| file.set_len(new_len)).and_then(|_| file.sync_all());
+    if let Err(err) = written {
+        let state = match old {
+            Some(old) => {
+                let back = file.write_all_at(&old, 0).and_then(|_| file.set_len(old_len)).and_then(|_| file.sync_all());
+                match back {
+                    Ok(()) => "the file is as it was".to_string(),
+                    Err(_) => match crate::recover::keep(target, &old) {
+                        Ok(at) => format!("the file is partly written; its old text is in {}", at.display()),
+                        Err(_) => "the file is partly written and its old text could not be kept".to_string(),
+                    },
+                }
+            }
+            None => "the file is partly written".to_string(),
+        };
+        return Err(io::Error::new(err.kind(), format!("{err} ({state})")));
+    }
     Ok(Stamp::of(&file.metadata()?))
+}
+
+/// Makes room for `new_len` bytes in a file of `old_len`: the blocks
+/// allocated where the file system can (F_PREALLOCATE), then the length
+/// set. Only an allocation it cannot make is an error, not one it does
+/// not do.
+fn reserve(file: &fs::File, old_len: u64, new_len: u64) -> io::Result<()> {
+    if new_len <= old_len {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        let mut store = libc::fstore_t {
+            fst_flags: libc::F_ALLOCATEALL,
+            fst_posmode: libc::F_PEOFPOSMODE,
+            fst_offset: 0,
+            fst_length: (new_len - old_len) as libc::off_t,
+            fst_bytesalloc: 0,
+        };
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut store) } == -1 {
+            let err = io::Error::last_os_error();
+            if !matches!(err.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL | libc::ENOTTY)) {
+                return Err(err);
+            }
+        }
+    }
+    file.set_len(new_len)
 }
 
 fn memchr_count(bytes: &[u8], b: u8) -> usize {
@@ -549,6 +692,51 @@ pub fn detect_indent(rope: &Rope) -> Indent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Files read by `read_stamped` on this thread.
+        pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn reads() -> usize {
+        READS.with(|n| n.get())
+    }
+
+    /// ⌘S on a file whose stamp is the one saved, with a fine change time,
+    /// stats it only; a coarse one (seconds, as HFS+ counts) is read.
+    #[test]
+    fn a_save_reads_the_file_only_when_its_stamp_cannot_tell() {
+        let dir = scratch("cheap");
+        let path = dir.join("a.txt");
+        fs::write(&path, "one\n").unwrap();
+        let mut doc = Doc::open(&path).unwrap();
+        doc.save().unwrap();
+        let fine = doc.watch.base.unwrap().fine();
+        let before = reads();
+        assert_eq!(doc.disk(false), Some(Disk::Same));
+        assert_eq!(reads() - before, usize::from(!fine));
+        // As a coarse file system would stamp it.
+        if let Some(b) = doc.watch.base.as_mut() {
+            b.ctime.1 = 0;
+        }
+        let before = reads();
+        doc.disk(false);
+        assert_eq!(reads() - before, 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_are_cut_to_fit() {
+        let name = "a".repeat(300);
+        let fit = fit_name(".", &name, None, ".nyx-1.tmp");
+        assert_eq!(fit.len(), NAME_MAX);
+        assert!(fit.starts_with(".aaa") && fit.ends_with(".nyx-1.tmp"));
+        assert_ne!(fit, fit_name(".", &format!("{name}b"), None, ".nyx-1.tmp"));
+        assert_eq!(fit_name(".", "a.rs", None, ".tmp"), ".a.rs.tmp");
+        // Cut at a character boundary.
+        let fit = fit_name(".", &"é".repeat(200), None, ".x");
+        assert!(fit.len() <= NAME_MAX);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("nyx-edit-test-{}-{name}", std::process::id()));

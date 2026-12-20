@@ -66,6 +66,26 @@ pub fn regroup<T>(tabs: &mut Vec<T>, active: &mut usize, kind: impl Fn(&T) -> Ki
     true
 }
 
+/// The active tab once tab `closed` of `kinds` (each tab's group, before
+/// the close) is gone, by its index after the close; `active` is the index
+/// before. Closing the active tab moves to the next tab of its group, else
+/// the one before it in its group, else the next tab (the one before at
+/// the end). `None` when no tab is left.
+pub fn after_close(kinds: &[Kind], active: usize, closed: usize) -> Option<usize> {
+    let left = kinds.len().checked_sub(1).filter(|&n| n > 0 && closed < kinds.len())?;
+    if closed != active {
+        return Some(if closed < active { active - 1 } else { active.min(left - 1) });
+    }
+    let kind = kinds[closed];
+    if kinds.get(closed + 1) == Some(&kind) {
+        Some(closed)
+    } else if closed > 0 && kinds[closed - 1] == kind {
+        Some(closed - 1)
+    } else {
+        Some(closed.min(left - 1))
+    }
+}
+
 /// The tab of each group that was active last, by tab id, to come back to
 /// from that group's folded chip.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -153,6 +173,58 @@ mod tests {
         assert_eq!(r.pick(File, &moved), None);
         assert_eq!(r.pick(Session, &moved), Some(0));
         assert_eq!(r.pick(File, &[]), None);
+    }
+
+    #[test]
+    fn closing_the_active_tab_stays_in_its_group() {
+        use Kind::*;
+        let k = [Session, Session, File];
+        // The last session closed: the session before it, not the file.
+        assert_eq!(after_close(&k, 1, 1), Some(0));
+        // The first session: the next session.
+        assert_eq!(after_close(&k, 0, 0), Some(0));
+        // The only file: the last session.
+        assert_eq!(after_close(&k, 2, 2), Some(1));
+        let k = [Session, File, File, File];
+        assert_eq!(after_close(&k, 1, 1), Some(1));
+        assert_eq!(after_close(&k, 3, 3), Some(2));
+        // The only session: the first file.
+        assert_eq!(after_close(&k, 0, 0), Some(0));
+        // Another tab closed: the active tab stays active.
+        assert_eq!(after_close(&k, 2, 0), Some(1));
+        assert_eq!(after_close(&k, 2, 3), Some(2));
+        assert_eq!(after_close(&k, 0, 3), Some(0));
+        // The last tab, or a tab out of range.
+        assert_eq!(after_close(&[File], 0, 0), None);
+        assert_eq!(after_close(&[], 0, 0), None);
+        assert_eq!(after_close(&k, 0, 4), None);
+    }
+
+    /// Every close leaves an active tab that is the same tab when another
+    /// one closed, and one of the closed tab's group when it has others.
+    #[test]
+    fn after_close_matches_a_model() {
+        for seed in 1..300u64 {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let ns = r.below(5);
+            let nf = r.below(5);
+            if ns + nf < 2 {
+                continue;
+            }
+            let kinds: Vec<Kind> = (0..ns + nf).map(|i| if i < ns { Kind::Session } else { Kind::File }).collect();
+            let active = r.below(kinds.len());
+            let closed = r.below(kinds.len());
+            let next = after_close(&kinds, active, closed).expect("a tab left");
+            let mut after = kinds.clone();
+            after.remove(closed);
+            assert!(next < after.len(), "seed {seed}");
+            if closed != active {
+                let same = if closed < active { active - 1 } else { active };
+                assert_eq!(next, same, "seed {seed}");
+            } else if after.contains(&kinds[closed]) {
+                assert_eq!(after[next], kinds[closed], "seed {seed}");
+            }
+        }
     }
 
     struct Rng(u64);

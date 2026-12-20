@@ -104,11 +104,14 @@ pub struct Segment {
     pub text: String,
 }
 
-/// Make tab `index` the active tab of the window numbered `window`.
+/// The tab a `tab` request makes its window's active tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectTab {
-    pub window: i64,
-    pub index: usize,
+pub enum SelectTab {
+    /// Tab `index` of the window numbered `window`.
+    At { window: i64, index: usize },
+    /// The tab with this id (`nyx tabs`' sixth field), in any window: it
+    /// stays the same tab while tabs move.
+    Id(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +140,8 @@ pub struct TabEntry {
     pub title: String,
     /// `session` or `file` (see `groups::Kind::name`).
     pub kind: &'static str,
+    /// The tab's id, unique in the app while it runs.
+    pub id: u64,
 }
 
 /// The `tabs` answer for `tabs`, in the order given: a line per tab.
@@ -149,11 +154,12 @@ pub fn format_tabs(tabs: &[TabEntry]) -> String {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         out.push_str(&format!(
-            "{}\t{}\t{}\t{title}\t{}\n",
+            "{}\t{}\t{}\t{title}\t{}\t{}\n",
             tab.window,
             tab.index,
             u8::from(tab.selected),
-            tab.kind
+            tab.kind,
+            tab.id
         ));
     }
     out
@@ -169,24 +175,30 @@ pub fn wait_answer<T>(rx: &mpsc::Receiver<T>, limit: Duration) -> Result<T, Stri
     }
 }
 
-/// `nyx 1 tab <window> <index>` after its header.
+/// `nyx 1 tab <window> <index>` or `nyx 1 tab id <id>` after its header.
 fn decode_select_tab(args: &str) -> Result<SelectTab, String> {
     let (window, index) = args.split_once(' ').ok_or("no tab index")?;
-    let digits = |s: &str| !s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit());
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    if window == "id" {
+        return index.parse().ok().filter(|_| digits(index)).map(SelectTab::Id).ok_or_else(|| "bad tab id".into());
+    }
     if !digits(window) {
         return Err("bad window number".into());
     }
     if !digits(index) {
         return Err("bad tab index".into());
     }
-    Ok(SelectTab {
+    Ok(SelectTab::At {
         window: window.parse().map_err(|_| "bad window number")?,
         index: index.parse().map_err(|_| "bad tab index")?,
     })
 }
 
 pub fn encode_select_tab(select: SelectTab) -> Vec<u8> {
-    format!("{TAB_HEADER}{} {}\n", select.window, select.index).into_bytes()
+    match select {
+        SelectTab::At { window, index } => format!("{TAB_HEADER}{window} {index}\n").into_bytes(),
+        SelectTab::Id(id) => format!("{TAB_HEADER}id {id}\n").into_bytes(),
+    }
 }
 
 pub fn encode_tabs() -> Vec<u8> {
@@ -887,11 +899,16 @@ mod tests {
     fn tab_requests_round_trip() {
         assert_eq!(encode_tabs(), b"nyx 1 tabs\n");
         assert_eq!(decode_request(&encode_tabs()), Ok(Request::Tabs));
-        let select = SelectTab { window: 4521, index: 3 };
+        let select = SelectTab::At { window: 4521, index: 3 };
         assert_eq!(encode_select_tab(select), b"nyx 1 tab 4521 3\n");
         assert_eq!(decode_request(&encode_select_tab(select)), Ok(Request::SelectTab(select)));
-        let big = SelectTab { window: i64::MAX, index: 0 };
+        let big = SelectTab::At { window: i64::MAX, index: 0 };
         assert_eq!(decode_request(&encode_select_tab(big)), Ok(Request::SelectTab(big)));
+        for id in [0, 17, u64::MAX] {
+            let select = SelectTab::Id(id);
+            assert_eq!(encode_select_tab(select), format!("nyx 1 tab id {id}\n").as_bytes());
+            assert_eq!(decode_request(&encode_select_tab(select)), Ok(Request::SelectTab(select)));
+        }
         // The others still decode as before.
         let open = Open { dir: None, tab: true, preview: false };
         assert_eq!(decode_request(&encode(&open)), Ok(Request::Open(open)));
@@ -918,7 +935,16 @@ mod tests {
             b"nyx 1 tab 12 0\nx",
             b"nyx 1 tab 99999999999999999999 0\n",
             b"nyx 1 tab 12 99999999999999999999\n",
+            b"nyx 1 tab 12 999999999999999999999\n",
             b"nyx 1 tab \xff 0\n",
+            b"nyx 1 tab id\n",
+            b"nyx 1 tab id \n",
+            b"nyx 1 tab id x\n",
+            b"nyx 1 tab id -1\n",
+            b"nyx 1 tab id +1\n",
+            b"nyx 1 tab id 1 2\n",
+            b"nyx 1 tab id 18446744073709551616\n",
+            b"nyx 1 tab ID 1\n",
             b"nyx 2 tabs\n",
         ] {
             assert!(decode_request(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
@@ -933,6 +959,7 @@ mod tests {
             selected,
             title: title.into(),
             kind: if title.contains("main.rs") { "file" } else { "session" },
+            id: 100 + index as u64,
         };
         assert_eq!(format_tabs(&[]), "");
         let list = [
@@ -944,19 +971,20 @@ mod tests {
         ];
         assert_eq!(
             format_tabs(&list),
-            "4521\t0\t0\t~/work\tsession\n\
-             4521\t1\t1\tvim main.rs line two \tfile\n\
-             4521\t2\t0\tNyx\tsession\n\
-             88\t0\t1\t日本語 · ✨ café\tsession\n\
-             88\t1\t0\tbell esc [1mdel c1 \tsession\n"
+            "4521\t0\t0\t~/work\tsession\t100\n\
+             4521\t1\t1\tvim main.rs line two \tfile\t101\n\
+             4521\t2\t0\tNyx\tsession\t102\n\
+             88\t0\t1\t日本語 · ✨ café\tsession\t100\n\
+             88\t1\t0\tbell esc [1mdel c1 \tsession\t101\n"
         );
-        // Every line has exactly five fields, whatever the title, the
-        // first four where they always were.
+        // Every line has exactly six fields, whatever the title, the
+        // first five where they always were.
         for line in format_tabs(&list).lines() {
             let fields: Vec<&str> = line.split('\t').collect();
-            assert_eq!(fields.len(), 5, "{line:?}");
+            assert_eq!(fields.len(), 6, "{line:?}");
             assert!(fields[2] == "0" || fields[2] == "1");
             assert!(fields[4] == "session" || fields[4] == "file");
+            assert!(fields[5].parse::<u64>().is_ok());
         }
     }
 
@@ -987,8 +1015,8 @@ mod tests {
         let socket = socket_path(&dir);
         let event_loop = thread::spawn(move || {
             let list = format_tabs(&[
-                TabEntry { window: 7, index: 0, selected: true, title: "a\tb".into(), kind: "session" },
-                TabEntry { window: 9, index: 0, selected: false, title: "c".into(), kind: "file" },
+                TabEntry { window: 7, index: 0, selected: true, title: "a\tb".into(), kind: "session", id: 3 },
+                TabEntry { window: 9, index: 0, selected: false, title: "c".into(), kind: "file", id: 5 },
             ]);
             rx.recv().unwrap().send(Ok(list)).unwrap();
             rx.recv().unwrap().send(Ok(String::new())).unwrap();
@@ -997,10 +1025,10 @@ mod tests {
             let _late = rx.recv().unwrap();
             thread::sleep(Duration::from_millis(500));
         });
-        assert_eq!(ask(&socket, &encode_tabs()).unwrap(), "7\t0\t1\ta b\tsession\n9\t0\t0\tc\tfile\n");
-        let select = encode_select_tab(SelectTab { window: 9, index: 0 });
+        assert_eq!(ask(&socket, &encode_tabs()).unwrap(), "7\t0\t1\ta b\tsession\t3\n9\t0\t0\tc\tfile\t5\n");
+        let select = encode_select_tab(SelectTab::Id(5));
         assert_eq!(ask(&socket, &select).unwrap(), "");
-        let err = ask(&socket, &encode_select_tab(SelectTab { window: 5, index: 0 })).unwrap_err();
+        let err = ask(&socket, &encode_select_tab(SelectTab::At { window: 5, index: 0 })).unwrap_err();
         assert_eq!(err.to_string(), "no window 5");
         let start = Instant::now();
         let err = ask(&socket, &encode_tabs()).unwrap_err();

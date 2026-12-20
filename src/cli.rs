@@ -27,7 +27,7 @@ Usage:
   nyx preview FILE
   nyx segment KEY [TEXT]
   nyx tabs
-  nyx tab WINDOW INDEX
+  nyx tab WINDOW INDEX | --id ID
   nyx --help | --version
 
 Opening:
@@ -47,10 +47,11 @@ Commands:
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside NyX
   tabs     list the running app's tabs, a line each: window number, tab
-           index from 0, 1 for a window's active tab (else 0), title and
-           group (session or file), separated by tabs
-  tab      make tab INDEX the active tab of window WINDOW (as listed by
-           nyx tabs), without bringing the window to the front
+           index from 0, 1 for a window's active tab (else 0), title,
+           group (session or file) and tab id, separated by tabs
+  tab      make tab INDEX the active tab of window WINDOW, or the tab
+           with id ID (as listed by nyx tabs), without bringing the
+           window to the front
 
 Options:
   --window     open a new window (the default)
@@ -406,22 +407,29 @@ fn parse_segment(args: &[&OsString]) -> Result<Cli, String> {
 }
 
 fn parse_select_tab(args: &[&OsString]) -> Result<Cli, String> {
-    const USAGE: &str = "usage: nyx tab WINDOW INDEX";
-    let [window, index] = args else {
-        return Err(USAGE.into());
-    };
+    const USAGE: &str = "usage: nyx tab WINDOW INDEX\n       nyx tab --id ID";
     fn number<T: std::str::FromStr>(arg: &OsString) -> Option<T> {
         arg.to_str()
             .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse().ok())
     }
-    match (number(window), number(index)) {
-        (Some(window), Some(index)) => Ok(Cli::SelectTab(SelectTab { window, index })),
+    let [first, second] = args else {
+        return Err(USAGE.into());
+    };
+    if first.as_os_str() == "--id" {
+        return match number(second) {
+            Some(id) => Ok(Cli::SelectTab(SelectTab::Id(id))),
+            None => Err(format!("ID must be a number\n{USAGE}")),
+        };
+    }
+    match (number(first), number(second)) {
+        (Some(window), Some(index)) => Ok(Cli::SelectTab(SelectTab::At { window, index })),
         _ => Err(format!("WINDOW and INDEX must be numbers\n{USAGE}")),
     }
 }
 
-/// `nyx tabs` (`select` `None`) or `nyx tab WINDOW INDEX`: ask the running
+/// `nyx tabs` (`select` `None`) or `nyx tab WINDOW INDEX` / `nyx tab --id
+/// ID`: ask the running
 /// app, print what it answers. Never starts the app. Returns the exit
 /// status.
 pub fn tabs(select: Option<SelectTab>) -> i32 {
@@ -933,8 +941,9 @@ mod tests {
             assert_eq!(parse(&args(&["tabs"]), ctx), Ok(Cli::Tabs));
             assert_eq!(
                 parse(&args(&["tab", "4521", "2"]), ctx),
-                Ok(Cli::SelectTab(SelectTab { window: 4521, index: 2 }))
+                Ok(Cli::SelectTab(SelectTab::At { window: 4521, index: 2 }))
             );
+            assert_eq!(parse(&args(&["tab", "--id", "17"]), ctx), Ok(Cli::SelectTab(SelectTab::Id(17))));
         }
         for bad in [
             &["tabs", "x"][..],
@@ -946,6 +955,13 @@ mod tests {
             &["tab", "x", "2"],
             &["tab", "", "2"],
             &["tab", "99999999999999999999", "0"],
+            &["tab", "--id"],
+            &["tab", "--id", "x"],
+            &["tab", "--id", "-1"],
+            &["tab", "--id", ""],
+            &["tab", "--id", "1", "2"],
+            &["tab", "4521", "--id"],
+            &["tab", "--id", "99999999999999999999999"],
         ] {
             assert!(parse(&args(bad), SHELL).is_err(), "{bad:?}");
         }

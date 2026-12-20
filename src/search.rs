@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
-use ignore::WalkState;
 
 use crate::finder::Index;
 
@@ -117,20 +116,21 @@ impl Drop for Search {
 
 impl Search {
     /// Searches the files under `root` for `query` after a short wait, on
-    /// background threads: those of `files` when given (a complete
-    /// listing), else those a walk finds. `wake` is called when results
+    /// background threads: those of `files`, the finder's listing. `wake`
+    /// is called when results
     /// wait for `take`, and once more when the search is done. Fails at
     /// once when the query is not a valid pattern.
     pub fn start(
         root: PathBuf,
         query: &str,
         opts: Options,
-        files: Option<Arc<Index>>,
+        files: Arc<Index>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Search, String> {
         let matcher = matcher(query, opts)?;
         let shared = Arc::new(Shared::default());
         let search = Search { shared: shared.clone() };
+        let wake_now = wake.clone();
         let spawned = std::thread::Builder::new().name("nyx-search".into()).spawn(move || {
             let start = Instant::now();
             while start.elapsed() < DEBOUNCE {
@@ -139,13 +139,16 @@ impl Search {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            run(&root, &matcher, files.as_deref(), &shared, &wake);
+            run(&root, &matcher, &files, &shared, &wake);
             shared.done.store(true, Ordering::Release);
             shared.woken.store(true, Ordering::Release);
             wake();
         });
         if spawned.is_err() {
+            // Nothing will be searched: say so, or "searching…" stays.
             search.shared.done.store(true, Ordering::Release);
+            search.shared.woken.store(true, Ordering::Release);
+            wake_now();
         }
         Ok(search)
     }
@@ -176,55 +179,15 @@ impl Search {
     }
 }
 
-/// One walk thread's paths, added to the rest when it ends.
-struct Paths<'a> {
-    paths: Vec<String>,
-    to: &'a Mutex<Vec<String>>,
-}
-
-impl Drop for Paths<'_> {
-    fn drop(&mut self) {
-        self.to.lock().unwrap().append(&mut self.paths);
-    }
-}
-
-/// The files to search, sorted: `files`, or a walk of `root` that stops
-/// at the finder's `MAX_FILES`.
-fn file_list(root: &Path, files: Option<&Index>, cancel: &AtomicBool) -> Vec<String> {
-    let mut list: Vec<String> = match files {
-        Some(index) => (0..index.len()).map(|i| index.path(i).to_string()).collect(),
-        None => {
-            let found = Mutex::new(Vec::new());
-            let count = AtomicUsize::new(0);
-            crate::finder::walker(root).build_parallel().run(|| {
-                let mut mine = Paths { paths: Vec::new(), to: &found };
-                let count = &count;
-                Box::new(move |entry| {
-                    if cancel.load(Ordering::Relaxed) {
-                        return WalkState::Quit;
-                    }
-                    if let Ok(entry) = entry
-                        && entry.file_type().is_some_and(|t| t.is_file() || t.is_symlink())
-                        && let Some(rel) = entry.path().strip_prefix(root).ok().and_then(Path::to_str)
-                        && !rel.is_empty()
-                    {
-                        if count.fetch_add(1, Ordering::Relaxed) >= crate::finder::MAX_FILES {
-                            return WalkState::Quit;
-                        }
-                        mine.paths.push(rel.to_owned());
-                    }
-                    WalkState::Continue
-                })
-            });
-            found.into_inner().unwrap()
-        }
-    };
+/// The files to search, sorted.
+fn file_list(files: &Index) -> Vec<String> {
+    let mut list: Vec<String> = (0..files.len()).map(|i| files.path(i).to_string()).collect();
     list.sort_unstable();
     list
 }
 
-fn run(root: &Path, matcher: &RegexMatcher, files: Option<&Index>, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
-    let list = file_list(root, files, &shared.cancel);
+fn run(root: &Path, matcher: &RegexMatcher, files: &Index, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
+    let list = file_list(files);
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 12);
     std::thread::scope(|scope| {
@@ -428,9 +391,24 @@ mod tests {
         std::fs::write(p, text).unwrap();
     }
 
-    /// Runs a search to the end; the lines and whether it was capped. The
-    /// lines are checked to arrive in order on the way.
+    /// The finder's listing of `dir`.
+    fn listing(dir: &Path) -> Arc<Index> {
+        let scan = crate::finder::Scan::start(dir.to_path_buf(), Vec::new(), || {});
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !scan.done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(scan.done());
+        let mut index = Index::default();
+        scan.take(&mut index);
+        Arc::new(index)
+    }
+
+    /// Runs a search to the end, in `files` or else the listing of `dir`;
+    /// the lines and whether it was capped. The lines are checked to arrive
+    /// in order on the way.
     fn search_in(dir: &Path, query: &str, opts: Options, files: Option<Arc<Index>>) -> Result<(Vec<Line>, bool), String> {
+        let files = files.unwrap_or_else(|| listing(dir));
         let s = Search::start(dir.to_path_buf(), query, opts, files, Arc::new(|| {}))?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut out = Vec::new();
@@ -507,7 +485,7 @@ mod tests {
     fn bad_regex_is_an_error() {
         let dir = temp_dir("bad");
         for q in ["(", "[a-", "a{99999999}", "\\"] {
-            let err = Search::start(dir.clone(), q, Options { regex: true, ..Default::default() }, None, Arc::new(|| {}));
+            let err = Search::start(dir.clone(), q, Options { regex: true, ..Default::default() }, listing(&dir), Arc::new(|| {}));
             let err = err.err().expect(q);
             assert!(!err.is_empty() && !err.contains('\n'), "{err}");
         }
@@ -540,10 +518,10 @@ mod tests {
         for i in 0..200 {
             write(&dir, &format!("d{}/f{i}.txt", i % 10), &body);
         }
-        let s = Search::start(dir.clone(), "zzzz", Options::default(), None, Arc::new(|| {})).unwrap();
+        let s = Search::start(dir.clone(), "zzzz", Options::default(), listing(&dir), Arc::new(|| {})).unwrap();
         // Before the wait is over: nothing is searched at all.
         drop(s);
-        let s = Search::start(dir.clone(), "zzzz", Options::default(), None, Arc::new(|| {})).unwrap();
+        let s = Search::start(dir.clone(), "zzzz", Options::default(), listing(&dir), Arc::new(|| {})).unwrap();
         let shared = s.shared.clone();
         std::thread::sleep(DEBOUNCE + Duration::from_millis(10));
         let t = Instant::now();
@@ -598,8 +576,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Runs a search; None when it did not end within `secs`.
+    /// Runs a search, in `files` or else the listing of `dir`; None when it
+    /// did not end within `secs`.
     fn run_for(dir: &Path, query: &str, opts: Options, files: Option<Arc<Index>>, secs: u64) -> Option<Vec<Line>> {
+        let files = files.unwrap_or_else(|| listing(dir));
         let s = Search::start(dir.to_path_buf(), query, opts, files, Arc::new(|| {})).ok()?;
         let deadline = Instant::now() + Duration::from_secs(secs);
         let mut out = Vec::new();
@@ -789,8 +769,9 @@ mod tests {
         }
         let mut started = Vec::new();
         let mut s = None;
+        let files = listing(&dir);
         for k in 0..200 {
-            let next = Search::start(dir.clone(), &format!("needle{}", k % 7), Options::default(), None, Arc::new(|| {})).unwrap();
+            let next = Search::start(dir.clone(), &format!("needle{}", k % 7), Options::default(), files.clone(), Arc::new(|| {})).unwrap();
             started.push(next.shared.clone());
             s = Some(next);
             std::thread::sleep(Duration::from_millis(if k % 20 == 0 { 60 } else { 5 }));
@@ -816,14 +797,10 @@ mod tests {
         let dirs = std::env::var("NYX_SEARCH_DIRS").unwrap_or_else(|_| ".".into());
         let query = std::env::var("NYX_SEARCH_QUERY").unwrap_or_else(|_| "fn main".into());
         for dir in dirs.split(':') {
-            for listed in [false, true] {
-                let files = listed.then(|| {
-                    let mut index = Index::default();
-                    for p in file_list(Path::new(dir), None, &AtomicBool::new(false)) {
-                        index.push(&p);
-                    }
-                    Arc::new(index)
-                });
+            {
+                let t = Instant::now();
+                let files = listing(Path::new(dir));
+                let listed = t.elapsed();
                 let first = Arc::new(Mutex::new(None::<Instant>));
                 let wake = {
                     let first = first.clone();
@@ -842,8 +819,8 @@ mod tests {
                 let first = first.lock().unwrap().map(|t| t - start).unwrap_or(end);
                 let ms = |d: Duration| (d.saturating_sub(DEBOUNCE)).as_secs_f64() * 1000.0;
                 println!(
-                    "{dir} ({}): {} lines in {} files{}, first {:.1} ms, done {:.1} ms",
-                    if listed { "from the listing" } else { "walking" },
+                    "{dir} (listed in {:.1} ms): {} lines in {} files{}, first {:.1} ms, done {:.1} ms",
+                    listed.as_secs_f64() * 1000.0,
                     out.len(),
                     s.files(),
                     if s.capped() { " (capped)" } else { "" },

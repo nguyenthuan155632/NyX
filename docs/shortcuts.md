@@ -61,7 +61,9 @@ holding the active tab has a mint outline.
   It shows the file's type (RB, MD, RS…) and its name. Its first pane
   decides: a shell split beside the editor keeps it a file tab, and once
   the editor's pane is closed it becomes a session.
-- Every other tab is a **session**, `nyx edit` typed in a shell included.
+- Every other tab is a **session**, `nyx edit` typed in a shell included
+  (after a restart it comes back as its shell, see
+  [editor](editor.md#after-a-restart)).
   Its dot is mint, or orange when the last command in its focused pane
   failed (exit status other than 0); a new command, or one that succeeds,
   turns it mint again.
@@ -78,10 +80,17 @@ chip: its icon and count and its last active tab's title. Click it (or a
 tray's icon and count) to go back to that group's last tab. If the active
 group's tabs still do not fit, they get narrower, then the tray shows the
 tabs around the active one and "+N" for the others; click "+N" to go to the
-next one left out, or scroll over the tabs. In a very narrow window the
-chip loses its title, the trays their + and header, and at last only the
-active tab shows, with "+N" for all the rest; the buttons on the right go
-only after that.
+next one left out, or scroll over the tabs (a scroll can take the active
+tab out of view; switching tabs, renaming or resizing the window brings it
+back). The chip loses its title, and the trays their + and header, as soon
+as that shows one more tab; widening the window never shows fewer tabs.
+In a very narrow window only the active tab shows, with "+N" for all the
+rest; it loses its ✕, then a file's type tag. The buttons on the right go
+only after that, from ⌘P on, when even the active tab and "+N" do not fit.
+
+Closing the active tab moves to the next tab of its group, or the one
+before it when it was the group's last; only a group's last tab moves you
+to the other group.
 
 ## Tab titles
 
@@ -98,8 +107,10 @@ To give a tab a name of your own, double-click it or press ⌘⇧R: the title
 turns into a field with the text selected. Type the name (up to 64
 characters as seen: an emoji or a flag counts as one, and ←/→ and ⌫ move
 over it whole), then ↩ to keep it or Esc to leave the tab as it was; clicking
-elsewhere or switching tabs keeps it too. ←/→, ⌘←/⌘→ (or Home/End), ⌘A,
-⌘⌫ and ⌘V work as in any text field. Keep the field empty and press ↩ to go
+elsewhere, switching tabs or another shortcut (⌘T, ⌘D, ⌘1–⌘9, ⌘W, ⌘Q…,
+and over NyX's editor its ⌘S, ⌘W, ⌘F and ⌘G) keeps it too, and the
+shortcut runs. ←/→, ⌘←/⌘→ (or Home/End), ⌘A, ⌘⌫ and ⌘V work as in any
+text field; ⌘V takes the first line of the clipboard that is not blank. Keep the field empty and press ↩ to go
 back to the automatic title. Names are kept with the session.
 
 ## Over a preview
@@ -141,13 +152,24 @@ line). Recognised:
   (compilers, rustc's `--> src/main.rs:12:5`), also with the text glued
   to it (`grep -n` and `rg -n`'s `src/a.rs:12:let x`, Ruby's
   `from a.rb:12:in 'm'`): only the path and line are underlined
+- `path:text` with no line number (`grep -r`, `git grep` and `rg` without
+  `-n`: `src/main.rs:fn main()`) and pytest's `tests/a.py::test_one`: the
+  name before the colon, when the whole word is no file
 - `path(LINE)` and `path(LINE,COL)` (MSVC, TypeScript), when nothing but
   a `:`, a space or the end follows; `foo(1).txt` is a name
 - `File "path", line LINE` (Python tracebacks), `at f (path:LINE:COL)`
-  (Node stack frames)
+  (Node stack frames), `path line LINE` and `path: line LINE` (Perl,
+  ShellCheck, bash), `path: (LINE, COL)` (Kotlin), `./path LINE:COL`
+  (webpack)
+- `file://` URLs (`file:///Users/me/p/Main.kt:12:5`, from Kotlin, Gradle
+  and Vitest), as the path they name
 - `a/path` and `b/path` of `git diff` headers, without the prefix when
-  the path is not there with it; a relative path not in the directory is
-  looked for in the root of its git repository too
+  the path is not there with it. Those, and the names on the lines of a
+  diff or of `--stat`, are looked for in the root of their git repository
+  too, as git names them from there; other names only in the directory,
+  so a `git status` or `rm -v` in a subdirectory never opens a file of the
+  same name at the root. A repository at the home directory or above (a
+  dotfiles repository in `~`) does not count
 - paths in quotes, brackets or backticks, with spaces when quoted or
   escaped (`my\ file.txt`); a trailing `.`, `,`, `:` or `;` is left out
 
@@ -159,18 +181,30 @@ marks, from the pane's current directory. A path the terminal wrapped
 onto the next row counts whole, and combining accents (`é` written as `e`
 and `´`) are part of it.
 
-Paths are not links while `ssh`, `mosh`, `et`, `telnet`, `docker`,
-`kubectl`, `podman` or `nsenter` runs in the foreground, nor in the output
-of a command during which one did: those paths are on another machine.
-URLs still are.
+Paths are not links while a program that runs things on another machine
+or in a container is in the foreground, nor in the output of a command
+during which one was: those paths are not on this disk. URLs still are.
+Those programs are `ssh` (also run by a script, or through `sshpass`,
+`autossh`, `sudo` or `env`), `mosh`, `et`, `telnet`, `nsenter`, `tsh ssh`,
+`gcloud compute ssh`, `aws ssm start-session`, `vagrant ssh`, `colima ssh`,
+`multipass shell`, `limactl shell`, `lima`, `orb` and `orbctl shell`, and
+docker, podman, kubectl, `oc`, `lxc` and `incus` only to run something
+inside: `exec`, `attach`, `logs`, `rsh`, a `run` with `-i` or `-t` (and
+the same under `compose`). `docker build` or `kubectl apply -f x.yaml`
+name local files, which stay links. With the shell integration on the
+other machine too, the commands run there are remote as well, until `ssh`
+ends.
 
 Whether a path exists is looked up off the main thread, only while ⌘ is
 held, and once per line while the pointer stays on it, so a slow network
 volume never holds up the window. Paths on volumes that are not local
-are not looked up at all, and a volume where a lookup has not answered
-for 3 seconds is left alone until it does. A ⌘-click before the answer
-is in opens the path if the answer comes within 0.3 s; a ⌘ double-click
-opens it once. Without ⌘ nothing changes: dragging selects and programs
+are not looked up at all, also through a symbolic link (`~/nas` linking
+to `/Volumes/share`), and a volume where a lookup has not answered for 3
+seconds is left alone until it does; on the system's own volume, where
+your files are, only the path that hung is. A ⌘-click before the answer
+is in opens the path if the answer comes within 0.3 s, on the row clicked
+even when output scrolls the text meanwhile; a ⌘ double-click opens it
+once. Without ⌘ nothing changes: dragging selects and programs
 that use the mouse get it, as before; ⌘-click works in them too, and they
 never get the ⌘-click itself.
 

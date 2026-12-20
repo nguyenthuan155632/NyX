@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::doc::Doc;
-use crate::editor::{Editor, Options, Tone};
+use crate::editor::{Editor, OSC52_LIMIT, Options, Tone};
 use crate::highlight;
 use crate::input::Decoder;
 use crate::recover;
@@ -91,6 +91,17 @@ pub fn position(ed: &Editor) -> (usize, usize) {
 /// How often the file on disk is looked at (a stat).
 const DISK_LOOK: Duration = Duration::from_secs(1);
 
+/// How long a bracketed paste may go without bytes before it is taken as
+/// ended: one whose end marker never comes would hold every key after it.
+const PASTE_STALL: Duration = Duration::from_secs(3);
+
+/// Inside NyX, where OSC 52 is the only way to the clipboard.
+fn inside_nyx() -> bool {
+    std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "nyx")
+}
+
+const PBCOPY: &str = "/usr/bin/pbcopy";
+
 /// Edits a file on this process's terminal; returns the exit status.
 pub fn run(args: Args) -> i32 {
     let tty = |fd| unsafe { libc::isatty(fd) == 1 };
@@ -111,7 +122,12 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
             return 1;
         }
     };
-    let mut ed = Editor::new(doc, args.opts.clone());
+    let mut opts = args.opts.clone();
+    // Outside NyX pbcopy takes a copy of any size.
+    if !inside_nyx() && Path::new(PBCOPY).exists() {
+        opts.clipboard_limit = None;
+    }
+    let mut ed = Editor::new(doc, opts);
     if let Some(notice) = recover::notice(&args.path) {
         ed.set_message(notice, Tone::Info);
     }
@@ -138,9 +154,22 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
         let file = absolute(&args.path);
         let _ = write_all(output, user_var(FILE_VAR, file.as_os_str().as_bytes()).as_bytes());
     }
-    let code = event_loop(input, output, &mut ed, &mut screen, winch, signals);
-    restore();
-    code
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        event_loop(input, output, &mut ed, &mut screen, winch, signals)
+    }));
+    match run {
+        Ok(code) => {
+            restore();
+            code
+        }
+        Err(panic) => {
+            // The panic hook has put the terminal back; the unsaved changes
+            // go to a recovery copy before the panic goes on.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hung_up(&ed, 101)));
+            restore();
+            std::panic::resume_unwind(panic)
+        }
+    }
 }
 
 fn event_loop(
@@ -205,7 +234,9 @@ fn event_loop(
         // Wake to report the cursor once it has rested.
         let rest = (position(ed) != reported)
             .then(|| POS_REST.saturating_sub(moved.elapsed()).as_millis().max(1) as i32);
-        let timeout = if decoder.has_pending() {
+        let timeout = if decoder.in_paste() {
+            PASTE_STALL.saturating_sub(moved.elapsed()).as_millis() as i32 + 1
+        } else if decoder.has_pending() {
             25
         } else if loading {
             10
@@ -275,6 +306,11 @@ fn event_loop(
             continue;
         }
         if n == 0 {
+            if decoder.in_paste() && moved.elapsed() >= PASTE_STALL {
+                for event in decoder.end_paste() {
+                    ed.handle(event, now);
+                }
+            }
             if decoder.has_pending() {
                 for event in decoder.flush() {
                     ed.handle(event, now);
@@ -289,8 +325,8 @@ fn event_loop(
     }
 }
 
-/// The terminal went away or a signal ends the editor: unsaved changes go
-/// to a recovery copy next to the file (see `recover`); returns `code`.
+/// The terminal went away, a signal ends the editor or it panicked:
+/// unsaved changes go to a recovery copy (see `recover`); returns `code`.
 fn hung_up(ed: &Editor, code: i32) -> i32 {
     if ed.modified() {
         match recover::write(&ed.doc) {
@@ -309,17 +345,25 @@ pub fn window_title(ed: &Editor) -> String {
 }
 
 /// OSC 52 to the terminal; outside NyX also pbcopy, as not every terminal
-/// takes OSC 52.
+/// takes OSC 52 (nor one over `OSC52_LIMIT`, which is then left out). The
+/// editor refuses a copy NyX cannot take (`Options::clipboard_limit`).
 fn copy(text: &str, out: &mut Vec<u8>) {
-    out.extend_from_slice(b"\x1b]52;c;");
-    out.extend_from_slice(base64(text.as_bytes()).as_bytes());
-    out.push(0x07);
-    if std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "nyx") {
+    copy_for(text, out, inside_nyx());
+}
+
+/// `copy`, inside NyX or not as `nyx` says.
+pub fn copy_for(text: &str, out: &mut Vec<u8>, nyx: bool) {
+    if nyx || crate::editor::base64_len(text.len()) <= OSC52_LIMIT {
+        out.extend_from_slice(b"\x1b]52;c;");
+        out.extend_from_slice(base64(text.as_bytes()).as_bytes());
+        out.push(0x07);
+    }
+    if nyx {
         return;
     }
     use std::io::Write;
     use std::process::{Command, Stdio};
-    if let Ok(mut child) = Command::new("/usr/bin/pbcopy")
+    if let Ok(mut child) = Command::new(PBCOPY)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -452,8 +496,25 @@ extern "C" fn on_signal(sig: libc::c_int) {
     }
 }
 
-/// A pipe that gets the signal's number for every SIGWINCH, SIGHUP,
-/// SIGTERM and SIGQUIT; its read end. The event loop acts on them.
+/// Signals that end the editor unless handled: each keeps the unsaved
+/// changes in a recovery copy, then ends it.
+const ENDING: [libc::c_int; 10] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGUSR1,
+    libc::SIGUSR2,
+    libc::SIGALRM,
+    libc::SIGVTALRM,
+    libc::SIGPROF,
+    libc::SIGXCPU,
+];
+
+/// A pipe that gets the signal's number for every SIGWINCH and every
+/// `ENDING` signal; its read end. The event loop acts on them. SIGXFSZ is
+/// ignored: a write past the file size limit then fails, and the save says
+/// so, rather than ending the editor.
 fn signal_pipe() -> Option<RawFd> {
     let mut fds = [0; 2];
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
@@ -471,9 +532,10 @@ fn signal_pipe() -> Option<RawFd> {
         action.sa_sigaction = on_signal as *const () as usize;
         action.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut action.sa_mask);
-        for sig in [libc::SIGWINCH, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+        for sig in std::iter::once(libc::SIGWINCH).chain(ENDING) {
             libc::sigaction(sig, &action, std::ptr::null_mut());
         }
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
     }
     Some(fds[0])
 }

@@ -7,9 +7,200 @@
 //! runs to the next tab stop; a control character shows as `^X`.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
-use ropey::Rope;
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use ropey::{Rope, RopeSlice};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
+
+/// Line `line` without its line break, as a slice of the rope: nothing is
+/// copied, however long the line.
+pub fn line_slice(rope: &Rope, line: usize) -> RopeSlice<'_> {
+    let s = rope.line(line);
+    let n = s.len_bytes();
+    if n > 0 && s.byte(n - 1) == b'\n' { s.byte_slice(..n - 1) } else { s }
+}
+
+/// The char boundary at or before byte `byte` of `s`.
+pub fn floor_char(s: RopeSlice, byte: usize) -> usize {
+    let byte = byte.min(s.len_bytes());
+    s.char_to_byte(s.byte_to_char(byte))
+}
+
+/// Bytes `range` of `s` (ends on char boundaries), borrowed when they sit
+/// in one chunk of the rope.
+pub fn window<'a>(s: RopeSlice<'a>, range: Range<usize>) -> Cow<'a, str> {
+    s.byte_slice(range).into()
+}
+
+/// The grapheme boundary before byte `byte` of `s` (0 at the start).
+pub fn prev_boundary_in(s: RopeSlice, byte: usize) -> usize {
+    if byte == 0 {
+        return 0;
+    }
+    let (mut chunk, mut start, _, _) = s.chunk_at_byte(byte);
+    let mut cursor = GraphemeCursor::new(byte, s.len_bytes(), true);
+    loop {
+        match cursor.prev_boundary(chunk, start) {
+            Ok(b) => return b.unwrap_or(0),
+            Err(GraphemeIncomplete::PrevChunk) => {
+                (chunk, start, _, _) = s.chunk_at_byte(start - 1);
+            }
+            Err(GraphemeIncomplete::PreContext(n)) => {
+                let (c, cs, _, _) = s.chunk_at_byte(n - 1);
+                cursor.provide_context(&c[..n - cs], cs);
+            }
+            Err(_) => return 0,
+        }
+    }
+}
+
+/// The grapheme boundary after byte `byte` of `s` (its length at the end).
+pub fn next_boundary_in(s: RopeSlice, byte: usize) -> usize {
+    let len = s.len_bytes();
+    if byte >= len {
+        return len;
+    }
+    let (mut chunk, mut start, _, _) = s.chunk_at_byte(byte);
+    let mut cursor = GraphemeCursor::new(byte, len, true);
+    loop {
+        match cursor.next_boundary(chunk, start) {
+            Ok(b) => return b.unwrap_or(len),
+            Err(GraphemeIncomplete::NextChunk) => {
+                start += chunk.len();
+                (chunk, start, _, _) = s.chunk_at_byte(start);
+            }
+            Err(GraphemeIncomplete::PreContext(n)) => {
+                let (c, cs, _, _) = s.chunk_at_byte(n - 1);
+                cursor.provide_context(&c[..n - cs], cs);
+            }
+            Err(_) => return len,
+        }
+    }
+}
+
+/// Whether byte `byte` of `s` is between two graphemes (or at an end).
+pub fn is_boundary_in(s: RopeSlice, byte: usize) -> bool {
+    let len = s.len_bytes();
+    if byte == 0 || byte >= len {
+        return true;
+    }
+    let (chunk, start, _, _) = s.chunk_at_byte(byte);
+    let mut cursor = GraphemeCursor::new(byte, len, true);
+    loop {
+        match cursor.is_boundary(chunk, start) {
+            Ok(b) => return b,
+            Err(GraphemeIncomplete::PreContext(n)) => {
+                let (c, cs, _, _) = s.chunk_at_byte(n - 1);
+                cursor.provide_context(&c[..n - cs], cs);
+            }
+            Err(_) => return true,
+        }
+    }
+}
+
+/// The grapheme that starts at boundary `byte` of `s` (empty at the end).
+pub fn grapheme_at(s: RopeSlice<'_>, byte: usize) -> Cow<'_, str> {
+    window(s, byte..next_boundary_in(s, byte))
+}
+
+/// Bytes between two marks.
+const MARK_GAP: usize = 4096;
+
+/// Columns of a long line at grapheme boundaries about `MARK_GAP` bytes
+/// apart, so that a column costs a walk from the nearest mark rather than
+/// from the line's start. A mark only depends on the text before it.
+#[derive(Clone, Debug, Default)]
+pub struct Marks {
+    /// (byte, column), in order; the first is (0, 0).
+    at: Vec<(usize, usize)>,
+}
+
+impl Marks {
+    /// Forgets the marks at or after byte `byte`, where the line changed.
+    pub fn cut(&mut self, byte: usize) {
+        let n = self.at.partition_point(|m| m.0 < byte);
+        self.at.truncate(n);
+    }
+
+    /// Adds marks until `enough` holds for the last one or the line ends.
+    fn extend(&mut self, s: RopeSlice, tab: usize, enough: impl Fn((usize, usize)) -> bool) {
+        if self.at.is_empty() {
+            self.at.push((0, 0));
+        }
+        let len = s.len_bytes();
+        loop {
+            let (b, c) = *self.at.last().unwrap();
+            if b >= len || enough((b, c)) {
+                return;
+            }
+            let mut span = MARK_GAP * 2;
+            loop {
+                let end = floor_char(s, b + span);
+                let w = window(s, b..end);
+                let mut col = c;
+                let mut found = None;
+                for (i, g) in w.grapheme_indices(true) {
+                    // A boundary inside the window is one in the line.
+                    if i >= MARK_GAP {
+                        found = Some((b + i, col));
+                        break;
+                    }
+                    col += grapheme_width(g, col, tab);
+                }
+                if let Some(m) = found {
+                    self.at.push(m);
+                    break;
+                }
+                if end >= len {
+                    self.at.push((len, col));
+                    break;
+                }
+                span *= 2;
+            }
+        }
+    }
+
+    /// Screen column of byte offset `byte` in line `s`, as `col_of_byte`.
+    pub fn col_of_byte(&mut self, s: RopeSlice, byte: usize, tab: usize) -> usize {
+        let byte = byte.min(s.len_bytes());
+        self.extend(s, tab, |m| m.0 > byte);
+        let k = self.at.partition_point(|m| m.0 <= byte) - 1;
+        let (b, c) = self.at[k];
+        if b == byte {
+            return c;
+        }
+        // The grapheme that holds `byte` counts whole.
+        let end = if is_boundary_in(s, byte) { byte } else { next_boundary_in(s, byte) };
+        let mut col = c;
+        for (i, g) in window(s, b..end).grapheme_indices(true) {
+            if b + i >= byte {
+                break;
+            }
+            col += grapheme_width(g, col, tab);
+        }
+        col
+    }
+
+    /// Byte offset in line `s` at column `col`, as `byte_at_col`.
+    pub fn byte_at_col(&mut self, s: RopeSlice, col: usize, tab: usize) -> usize {
+        self.extend(s, tab, |m| m.1 > col);
+        // Every grapheme before a mark at or before `col` ends by `col`.
+        let k = self.at.partition_point(|m| m.1 <= col) - 1;
+        let (b, c) = self.at[k];
+        let Some(&(next, _)) = self.at.get(k + 1) else {
+            return b;
+        };
+        let mut at = c;
+        for (i, g) in window(s, b..next).grapheme_indices(true) {
+            let w = grapheme_width(g, at, tab);
+            if col < at + w {
+                return b + i;
+            }
+            at += w;
+        }
+        next
+    }
+}
 
 /// Line `line` without its line break.
 pub fn line_text(rope: &Rope, line: usize) -> Cow<'_, str> {
@@ -199,6 +390,57 @@ mod tests {
         assert_eq!(prev_boundary(s, s.len()), family_end);
         assert_eq!(prev_boundary(s, family_end), 3);
         assert_eq!(prev_boundary(s, 3), 0);
+    }
+
+    /// A line of every kind of grapheme, long enough for several marks,
+    /// as a rope of many chunks.
+    fn long_line(seed: u64) -> String {
+        let parts = ["a", "bc ", "\t", "日本", "e\u{301}", "👨\u{200d}👩\u{200d}👧", "🇻🇳", "\x1b", "❤\u{FE0F}", "x\u{301}\u{302}", " "];
+        let mut r = seed;
+        let mut s = String::new();
+        while s.len() < 3 * MARK_GAP + 777 {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            s.push_str(parts[(r % parts.len() as u64) as usize]);
+        }
+        s
+    }
+
+    #[test]
+    fn slices_and_marks_agree_with_whole_strings() {
+        for seed in 1..=4u64 {
+            let line = long_line(seed);
+            let rope = Rope::from_str(&format!("first\n{line}\nlast"));
+            let s = line_slice(&rope, 1);
+            assert_eq!(s.len_bytes(), line.len());
+            let bounds: Vec<usize> = line.grapheme_indices(true).map(|(i, _)| i).chain([line.len()]).collect();
+            let mut marks = Marks::default();
+            for (k, &b) in bounds.iter().enumerate() {
+                assert!(is_boundary_in(s, b));
+                if k > 0 {
+                    assert_eq!(prev_boundary_in(s, b), bounds[k - 1], "seed {seed} at {b}");
+                }
+                if k + 1 < bounds.len() {
+                    assert_eq!(next_boundary_in(s, b), bounds[k + 1], "seed {seed} at {b}");
+                }
+                if k % 7 == 0 {
+                    assert_eq!(marks.col_of_byte(s, b, 4), col_of_byte(&line, b, 4), "seed {seed} at {b}");
+                }
+            }
+            let width = line_width(&line, 4);
+            for col in (0..width + 3).step_by(5) {
+                assert_eq!(marks.byte_at_col(s, col, 4), byte_at_col(&line, col, 4), "seed {seed} col {col}");
+            }
+            // Bytes inside a grapheme, and after an edit forgets the marks past it.
+            for b in (0..line.len()).filter(|&b| line.is_char_boundary(b)).step_by(97) {
+                assert_eq!(marks.col_of_byte(s, b, 4), col_of_byte(&line, b, 4));
+            }
+            marks.cut(line.len() / 2);
+            for col in (0..width).step_by(37) {
+                assert_eq!(marks.byte_at_col(s, col, 4), byte_at_col(&line, col, 4));
+            }
+        }
     }
 
     #[test]

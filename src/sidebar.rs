@@ -41,6 +41,8 @@ const TYPE_AHEAD: Duration = Duration::from_millis(900);
 const MAX_ENTRIES: usize = 100_000;
 /// Most roots whose trees are kept, the current one included.
 const MAX_TREES: usize = 32;
+/// Most roots whose expanded folders are kept once their tree is dropped.
+const MAX_KEPT: usize = 256;
 
 /// Width the sidebar takes in a window `window` points wide: 0 when it is
 /// closed or the window is too narrow for it and the panes.
@@ -511,8 +513,12 @@ pub struct Sidebar {
     used: Vec<PathBuf>,
     root: Option<PathBuf>,
     /// Directory to project root, so following focus does not look at the
-    /// disk again.
+    /// disk again; forgotten at each refresh, so a `git init` above shows.
     roots: HashMap<PathBuf, PathBuf>,
+    /// The expanded folders and selection of roots whose trees were
+    /// dropped, to show them as they were when they come back (a project
+    /// still open in another tab, say).
+    kept: HashMap<PathBuf, (HashSet<PathBuf>, Option<PathBuf>)>,
     inbox: Arc<Mutex<Vec<Loaded>>>,
     wake: Wake,
     /// A refresh is reading.
@@ -537,6 +543,7 @@ impl Sidebar {
             used: Vec::new(),
             root: None,
             roots: HashMap::new(),
+            kept: HashMap::new(),
             inbox: Arc::default(),
             wake: Arc::new(wake),
             refreshing: Arc::default(),
@@ -562,13 +569,26 @@ impl Sidebar {
         };
         let root = self.root_of(dir);
         if self.root.as_ref() != Some(&root) {
-            self.trees.entry(root.clone()).or_insert_with(|| Tree::new(root.clone()));
+            if !self.trees.contains_key(&root) {
+                let mut tree = Tree::new(root.clone());
+                if let Some((expanded, selected)) = self.kept.remove(&root) {
+                    tree.expanded = expanded;
+                    tree.selected = selected;
+                }
+                self.trees.insert(root.clone(), tree);
+            }
             self.used.retain(|r| *r != root);
             self.used.push(root.clone());
-            // The least recently shown go; the current one is last.
+            // The least recently shown go, keeping what was expanded in
+            // them; the current one is last.
             while self.used.len() > MAX_TREES {
                 let old = self.used.remove(0);
-                self.trees.remove(&old);
+                if let Some(tree) = self.trees.remove(&old) {
+                    if self.kept.len() >= MAX_KEPT {
+                        self.kept.clear();
+                    }
+                    self.kept.insert(old, (tree.expanded, tree.selected));
+                }
             }
             self.repo = root.join(".git").exists();
             self.marks = Marks::default();
@@ -610,6 +630,9 @@ impl Sidebar {
 
     /// Read again the shown directories that changed since they were read.
     pub fn refresh(&mut self) {
+        // A repository made or removed above a directory moves its root:
+        // looked up again at the next `follow`.
+        self.roots.clear();
         if self.refreshing.load(Atomic::Relaxed) {
             return;
         }
@@ -1452,5 +1475,64 @@ mod tests {
         for name in ["new -> name", "a -> b", "q\"uote", "tab\tx"] {
             assert!(m.of(Path::new(name), false).is_some(), "{name:?} untinted; parsed as {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
         }
+    }
+
+    // ---------------------------------------------------------------- roots
+
+    /// `git init` in the parent of the shown directory: the directory now
+    /// belongs to that project. The root found before is looked up again
+    /// at the sidebar's next refresh (every `REFRESH`, or as soon as a
+    /// command changed files), not at every frame.
+    #[test]
+    fn git_init_in_a_parent_moves_the_root() {
+        let base = std::env::temp_dir().join(format!("nyx-sidebar-init-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("proj/src")).unwrap();
+        let mut sb = Sidebar::new(|| {});
+        sb.follow(Some(&base.join("proj/src")));
+        let before = sb.tree().map(|t| t.root.clone());
+        std::fs::create_dir_all(base.join("proj/.git")).unwrap();
+        // Frames before the refresh keep the root found.
+        sb.follow(Some(&base.join("proj/src")));
+        let cached = sb.tree().map(|t| t.root.clone());
+        sb.refresh();
+        sb.follow(Some(&base.join("proj/src")));
+        let after = sb.tree().map(|t| t.root.clone());
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(before, Some(base.join("proj/src")));
+        assert_eq!(cached, before);
+        assert_eq!(after, Some(base.join("proj")), "the root of the new repository");
+    }
+
+    /// Two tabs, one in each of two projects, the user going back and forth
+    /// between them, while a third tab `cd`s through many directories: the
+    /// tree of a project dropped with the least recently shown ones comes
+    /// back with its folders expanded as they were.
+    #[test]
+    fn a_project_open_in_a_tab_keeps_its_tree() {
+        let base = std::env::temp_dir().join(format!("nyx-sidebar-evict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for i in 0..40 {
+            std::fs::create_dir_all(base.join(format!("d{i}"))).unwrap();
+        }
+        std::fs::create_dir_all(base.join("app/.git")).unwrap();
+        std::fs::create_dir_all(base.join("app/src")).unwrap();
+        let mut sb = Sidebar::new(|| {});
+        sb.follow(Some(&base.join("app")));
+        let t = sb.tree_mut().unwrap();
+        t.apply(PathBuf::new(), lst(&[("src".into(), true)]));
+        t.toggle(0);
+        assert!(t.expanded.contains(Path::new("src")));
+        // The other tab: `cd` into 40 directories, one after another.
+        for i in 0..40 {
+            sb.follow(Some(&base.join(format!("d{i}"))));
+        }
+        let dropped = !sb.trees.contains_key(&base.join("app"));
+        // Back to the tab in app.
+        sb.follow(Some(&base.join("app")));
+        let kept = sb.tree().unwrap().expanded.contains(Path::new("src"));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(dropped, "more roots than MAX_TREES were shown");
+        assert!(kept, "app/src was expanded and app is still open in a tab");
     }
 }

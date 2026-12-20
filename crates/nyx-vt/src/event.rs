@@ -89,8 +89,10 @@ pub enum Event {
     ColorsChanged,
     /// The alternate screen was entered or left.
     ScreenChanged { alternate: bool },
-    /// OSC 133;C: the shell started running a command.
-    CommandStarted,
+    /// OSC 133;C: the shell started running a command, whose output starts
+    /// on absolute row `abs_row` (as [`crate::Terminal::abs_line`] counts
+    /// them, on the screen the mark came on).
+    CommandStarted { abs_row: u64 },
     /// OSC 133;D: a command finished with this exit status.
     CommandFinished { exit: Option<i32> },
     /// `OSC 1337 ; SetUserVar=<name>=<base64>`: a program set a user

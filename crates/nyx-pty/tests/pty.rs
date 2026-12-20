@@ -741,6 +741,69 @@ fn missing_directory_starts_in_home() {
     assert!(s.close(SECS(2)));
 }
 
+/// A shell without job control (zsh with NO_MONITOR, as elvish or `sh -c`
+/// loops) runs its commands in its own process group: a command running
+/// there is in front, so the shell is not at its prompt, and the command
+/// is one of the foreground group's members.
+#[test]
+fn a_shell_without_job_control_running_a_command_is_not_at_its_prompt() {
+    let mut cmd = Command::new("/bin/zsh");
+    cmd.args(["-f", "-i", "+m"]).cwd("/").env("PS1", "PROMPT> ");
+    let mut s = start(&cmd);
+    assert!(s.wait_for("PROMPT> ", SECS(5)), "{:?}", s.text());
+    assert!(s.pty().shell_in_foreground());
+    s.pty().write(b"sleep 30\r".to_vec()).unwrap();
+    let sleeping = |s: &Session| {
+        s.pty()
+            .foreground_members()
+            .iter()
+            .any(|(_, exe)| exe.as_deref() == Some(std::path::Path::new("/bin/sleep")))
+    };
+    let deadline = Instant::now() + SECS(3);
+    while !sleeping(&s) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(sleeping(&s), "{:?} {:?}", s.pty().foreground_members(), s.text());
+    // Still the shell's own group.
+    assert_eq!(s.pty().foreground_pgrp(), Some(s.pty().shell_pid()));
+    assert!(!s.pty().shell_in_foreground(), "a running `sleep` reads as the shell at its prompt");
+    let pid = s.pty().pid();
+    assert!(s.close(SECS(2)));
+    assert!(wait_gone(pid, SECS(3)));
+}
+
+/// A program run by a parent that does not `exec` it (git running
+/// `$GIT_EDITOR`, sudo, a wrapper script, `( ... )`) is a member of the
+/// foreground group next to the parent, which leads it: the members name
+/// the program, not only the leader.
+#[test]
+fn foreground_members_include_a_program_run_without_exec() {
+    let mut cmd = Command::new("/bin/zsh");
+    cmd.args(["-f", "-i"]).cwd("/").env("PS1", "PROMPT> ");
+    let mut s = start(&cmd);
+    assert!(s.wait_for("PROMPT> ", SECS(5)), "{:?}", s.text());
+    s.pty().write(b"/bin/sh -c '/bin/sleep 30; :'\r".to_vec()).unwrap();
+    let exes = |s: &Session| -> Vec<String> {
+        s.pty()
+            .foreground_members()
+            .into_iter()
+            .filter_map(|(_, exe)| Some(exe?.to_str()?.to_string()))
+            .collect()
+    };
+    let deadline = Instant::now() + SECS(3);
+    while !exes(&s).iter().any(|e| e == "/bin/sleep") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let found = exes(&s);
+    assert!(found.iter().any(|e| e == "/bin/sleep"), "{found:?}");
+    // /bin/sh runs bash on macOS: the leader is /bin/sh or /bin/bash.
+    assert!(found.iter().any(|e| e == "/bin/sh" || e == "/bin/bash"), "{found:?}");
+    assert!(!s.pty().shell_in_foreground());
+    let pid = s.pty().pid();
+    assert!(s.close(SECS(2)));
+    assert!(wait_gone(pid, SECS(3)));
+}
+
 /// The foreground job's name and directory, as the UI shows them, with an
 /// interactive shell (job control on) running a command.
 #[test]

@@ -47,6 +47,7 @@ pub use graphics::{
 };
 pub use grid::{Grid, Row, SemanticMark};
 pub use links::Link;
+pub use parser::{DEFAULT_MAX_STRING, MAX_CLIPBOARD_STRING};
 pub use modes::TermMode;
 pub use selection::{SelectionKind, SelectionRange, Side};
 pub use term::{

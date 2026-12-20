@@ -49,6 +49,10 @@ impl Actor for Terminal {
         self.rep_ready = false;
         match kind {
             StringKind::Osc if head == b"1337" => StringMode::Stream,
+            // Nothing to do with a clipboard string: not kept, however long.
+            StringKind::Osc if head == b"52" && !self.config.allow_clipboard_write && !self.config.allow_clipboard_read => {
+                StringMode::Discard
+            }
             StringKind::Osc => StringMode::Buffer,
             StringKind::Apc if head == b"G" && self.graphics.is_some() => StringMode::Stream,
             StringKind::Apc => StringMode::Discard,
@@ -561,7 +565,8 @@ impl Terminal {
                 // A command starts or ends: whatever editor ran before is
                 // gone (a shell integration may send only C and D).
                 self.mode.remove(TermMode::EDITOR);
-                self.events.push(Event::CommandStarted);
+                let abs_row = self.scr().grid.scrolled() + self.scr().cursor.y as u64;
+                self.events.push(Event::CommandStarted { abs_row });
                 SemanticMark::OutputStart
             }
             Some(b"D") => {

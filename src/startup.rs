@@ -156,32 +156,113 @@ fn at_arg(at: Option<(usize, Option<usize>)>) -> Option<String> {
     }
 }
 
-/// The program of the command line `editor`, without its directory.
-fn editor_name(editor: &str) -> &str {
-    let program = editor.split_whitespace().next().unwrap_or("");
-    Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or("")
+/// The program of the command line `editor`, without its directory: its
+/// first word, read as the shell reads it (quotes and backslashes, so a
+/// path with spaces), after any `NAME=value` and `env` with its options.
+fn editor_name(editor: &str) -> String {
+    let words = shell_words(editor);
+    let mut rest = words.iter().map(String::as_str).skip_while(|w| is_assignment(w)).peekable();
+    if rest.peek().is_some_and(|w| Path::new(w).file_name().is_some_and(|n| n == "env")) {
+        rest.next();
+        while rest.peek().is_some_and(|w| w.starts_with('-') || is_assignment(w)) {
+            // `-u NAME` and `-P DIR` take the next word too.
+            if rest.next().is_some_and(|w| w == "-u" || w == "-P" || w == "-S") {
+                rest.next();
+            }
+        }
+    }
+    let program = rest.next().unwrap_or("");
+    Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string()
+}
+
+/// `NAME=value`, as the shell takes a variable before a command.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+    })
+}
+
+/// The words of a simple shell command line: split at blanks, with single
+/// and double quotes and backslashes taken off. Enough to find a program's
+/// name; nothing is expanded.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' => words.extend(word.take()),
+            '\'' => word.get_or_insert_default().extend(chars.by_ref().take_while(|&c| c != '\'')),
+            '"' => {
+                let w = word.get_or_insert_default();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => w.extend(chars.next()),
+                        c => w.push(c),
+                    }
+                }
+            }
+            '\\' => word.get_or_insert_default().extend(chars.next()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 /// The editor counts columns in UTF-16 units (VS Code and its kin).
 fn counts_utf16(editor: &str) -> bool {
-    matches!(editor_name(editor), "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf")
+    matches!(editor_name(editor).as_str(), "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf")
 }
+
+/// Most of a file `utf16_column` reads, so a huge file or line does not
+/// hold up the UI.
+const COLUMN_READ: u64 = 8 << 20;
 
 /// Column `col` of line `line` of `path`, counted in characters, in UTF-16
 /// units, as VS Code and its kin count them; None when the line cannot be
-/// read.
+/// read, or lies past the first `COLUMN_READ` bytes.
 fn utf16_column(path: &Path, line: usize, col: usize) -> Option<usize> {
-    use std::io::BufRead;
+    use std::io::{BufRead, Read};
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;
     }
-    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-    let text = file.split(b'\n').nth(line.checked_sub(1)?)?.ok()?;
-    let text = String::from_utf8_lossy(&text);
+    let mut file = std::io::BufReader::new(std::fs::File::open(path).ok()?.take(COLUMN_READ));
+    let mut buf = Vec::new();
+    let mut read = 0;
+    for _ in 0..line.checked_sub(1)? {
+        buf.clear();
+        match file.read_until(b'\n', &mut buf).ok()? {
+            0 => return None,
+            n => read += n,
+        }
+    }
+    buf.clear();
+    let n = file.read_until(b'\n', &mut buf).ok()?;
+    if n == 0 {
+        return None;
+    }
+    // Cut short by the limit: the characters before the column may not
+    // all be there.
+    let cut = read + n == COLUMN_READ as usize && buf.last() != Some(&b'\n');
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+    }
+    let text = String::from_utf8_lossy(&buf);
     let text = if line == 1 { text.strip_prefix('\u{FEFF}').unwrap_or(&text) } else { &text };
-    let before: usize = text.chars().take(col.checked_sub(1)?).map(char::len_utf16).sum();
-    Some(before + 1)
+    let before = col.checked_sub(1)?;
+    let mut units = 0;
+    let mut chars = text.chars();
+    for _ in 0..before {
+        match chars.next() {
+            Some(c) => units += c.len_utf16(),
+            None if cut => return None,
+            None => break,
+        }
+    }
+    Some(units + 1)
 }
 
 /// What an external editor gets after its command line: the file, and for
@@ -197,6 +278,7 @@ fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> 
         return vec![file];
     };
     let name = editor_name(editor);
+    let name = name.as_str();
     let at = |sep: char| match col {
         Some(col) => format!("{line}{sep}{col}"),
         None => line.to_string(),
@@ -1092,5 +1174,97 @@ mod tests {
         assert!(has_scalable_metrics(&font, 0));
         font[12..16].copy_from_slice(b"bhed");
         assert!(!has_scalable_metrics(&font, 0));
+    }
+
+    /// On random lines (ASCII, accents,
+    /// CJK, astral emoji, tabs, a ZWJ sequence) with LF or CRLF endings and
+    /// a byte order mark, the UTF-16 column of every character column in
+    /// the line is the UTF-16 length of the characters before it, plus 1,
+    /// and the end of the file or a column of 0 give None.
+    #[test]
+    fn utf16_column_matches_the_characters_before() {
+        let dir = std::env::temp_dir().join(format!("nyx-utf16-column-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.txt");
+        let pieces = ["a", "Z", " ", "\t", "é", "e\u{301}", "中", "😀", "👩\u{200D}💻", "\u{FFFD}", "𝔸"];
+        let mut seed: u64 = 0xdead_beef_cafe_f00d;
+        let mut rnd = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for round in 0..60 {
+            let lines: Vec<String> =
+                (0..1 + rnd(4)).map(|_| (0..rnd(12)).map(|_| pieces[rnd(pieces.len())]).collect()).collect();
+            let eol = if round % 2 == 0 { "\n" } else { "\r\n" };
+            let bom = round % 3 == 0;
+            let mut text = String::new();
+            if bom {
+                text.push('\u{FEFF}');
+            }
+            for l in &lines {
+                text.push_str(l);
+                text.push_str(eol);
+            }
+            std::fs::write(&file, &text).unwrap();
+            for (i, l) in lines.iter().enumerate() {
+                let chars: Vec<char> = l.chars().collect();
+                for col in 1..=chars.len() + 1 {
+                    let want = chars[..col - 1].iter().map(|c| c.len_utf16()).sum::<usize>() + 1;
+                    assert_eq!(utf16_column(&file, i + 1, col), Some(want), "{text:?} line {} col {col}", i + 1);
+                }
+                assert_eq!(utf16_column(&file, i + 1, 0), None);
+            }
+            assert_eq!(utf16_column(&file, lines.len() + 2, 1), None, "{text:?}");
+            assert_eq!(utf16_column(&file, 0, 1), None);
+        }
+        // Not UTF-8 (Latin-1 "café"): one unit per bad byte, as a UTF-8
+        // decoder that replaces each one shows it.
+        std::fs::write(&file, b"caf\xe9 x\n").unwrap();
+        assert_eq!(utf16_column(&file, 1, 6), Some(6));
+        // A directory or FIFO is not read.
+        assert_eq!(utf16_column(&dir, 1, 1), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line past the read limit is not read; a line cut short by it gives
+    /// a column only when the characters before it were all read.
+    #[test]
+    fn utf16_column_reads_only_the_start_of_a_huge_file() {
+        let dir = std::env::temp_dir().join(format!("nyx-utf16-huge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.txt");
+        let limit = COLUMN_READ as usize;
+        let mut text = vec![b'x'; limit + 10];
+        text[3] = b'\n';
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(utf16_column(&file, 1, 3), Some(3));
+        assert_eq!(utf16_column(&file, 2, 5), Some(5));
+        assert_eq!(utf16_column(&file, 2, limit), None);
+        text[limit + 2] = b'\n';
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(utf16_column(&file, 3, 1), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_editor_is_known_by_its_program_name() {
+        for (line, name) in [
+            ("code --wait", "code"),
+            ("/usr/local/bin/code --wait", "code"),
+            ("env X=1 code -w", "code"),
+            ("/usr/bin/env -u TERM -i X=1 cursor", "cursor"),
+            ("EDITOR_X=1 hx", "hx"),
+            ("'/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code' --wait", "code"),
+            ("\"/Applications/My Apps/code\" -w", "code"),
+            ("/Applications/Sublime\\ Text.app/Contents/SharedSupport/bin/subl -w", "subl"),
+            ("", ""),
+            ("env", ""),
+        ] {
+            assert_eq!(editor_name(line), name, "{line}");
+        }
+        assert!(counts_utf16("env ELECTRON_RUN_AS_NODE= code --wait"));
+        assert_eq!(editor_args("env X=1 vim", "a.rs", Some((3, Some(2)))), ["+3", "a.rs"]);
     }
 }

@@ -11,10 +11,15 @@
 //!    smallest, then cut to the ones around the active tab and "+N";
 //! 3. the chip without its title;
 //! 4. the chip as its icon and count, no "+" buttons;
-//! 5. the active tray without its header, its tabs down to their chrome;
-//! 6. the active tab alone and "+N" for the rest.
+//! 5. the active tray without its header;
+//! 6. the active tab alone and "+N" for the rest, the tab without its
+//!    close button, then without its type tag.
 //!
-//! Only then do the buttons on the right give way (see `title_bar`).
+//! Steps 2 to 5 are tried together: the one showing the most tabs wins,
+//! the earliest on a tie, so the chip's title or a header only stays while
+//! dropping it would not show another tab, and more room never shows
+//! fewer tabs. Only then do the buttons on the right give way (see
+//! `title_bar`).
 
 use super::{
     BAR_BORDER, BAR_MINT, BAR_MUTED, BAR_RULE, BAR_TEXT, BRIGHT, DIM, FIELD_MAX, FIELD_MIN, Hit, NONE, ORANGE,
@@ -66,6 +71,8 @@ const RULE_MARGIN: f32 = 2.0;
 const RULE_H: f32 = 20.0;
 const MORE_PAD: f32 = 6.0;
 const MORE_SIZE: f32 = 11.0;
+/// Narrowest the active tab gets when alone without its tag.
+const ALONE_MIN: f32 = 30.0;
 
 const TRAY_FILL: Rgba = rgb(0x1B1D24, 0.9);
 /// The outline of the tray holding the active tab.
@@ -108,15 +115,15 @@ enum Part {
     Plus(Kind),
     Rule,
     /// The active tab alone, outside any tray, with its close button or
-    /// not, and "+N" for all the others.
-    Alone { tab: usize, w: f32, close: bool, more: Option<(usize, usize)> },
+    /// not, a file's type tag or not, and "+N" for all the others.
+    Alone { tab: usize, w: f32, close: bool, tag: bool, more: Option<(usize, usize)> },
 }
 
 /// The tabs that fit in a tray.
 struct Fit {
     tabs: Vec<(usize, f32)>,
     more: Option<(usize, usize)>,
-    /// The first tab shown when some are left out.
+    /// The first tab shown when some are left out, counted in the group.
     first: Option<usize>,
 }
 
@@ -185,17 +192,17 @@ impl Bar<'_> {
     }
 
     /// The tabs of group `idx` in `room` (tabs, gaps and any "+N"): all of
-    /// them, shrunk as far as `least` (or their chrome when `tight`) if
-    /// needed; else those around the active tab at their smallest, and
-    /// "+N". `None` when not even the active tab fits.
-    fn fit(&self, ui: &mut Ui, idx: &[usize], room: f32, tight: bool) -> Option<Fit> {
+    /// them, shrunk as far as `least` if needed; else those from the
+    /// scroll position (around the active tab when revealing it) at their
+    /// smallest, and "+N". `None` when not even the active tab fits.
+    fn fit(&self, ui: &mut Ui, idx: &[usize], room: f32) -> Option<Fit> {
         let k = idx.len();
         if k == 0 {
             return (room >= -0.5).then_some(Fit { tabs: Vec::new(), more: None, first: None });
         }
         let gap = TRAY_GAP * self.s;
         let natural: Vec<f32> = idx.iter().map(|&i| self.natural[i]).collect();
-        let least: Vec<f32> = idx.iter().map(|&i| if tight { self.chrome[i] } else { self.least[i] }).collect();
+        let least: Vec<f32> = idx.iter().map(|&i| self.least[i]).collect();
         let gaps = |m: usize| gap * m.saturating_sub(1) as f32;
         let spread = |a: usize, b: usize, budget: f32| -> Vec<(usize, f32)> {
             let cap = width_cap(&natural[a..b], &least[a..b], budget);
@@ -208,10 +215,14 @@ impl Bar<'_> {
         let more: Vec<f32> = (0..=k).map(|h| self.more_w(ui, h)).collect();
         let fits = |a: usize, b: usize| least[a..b].iter().sum::<f32>() + gaps(b - a) + more[k - (b - a)] <= room + 0.5;
         let active = idx.iter().position(|&i| self.st.tabs[i].active);
-        let mut first = idx.iter().position(|&i| i >= self.st.tab_scroll).unwrap_or(k - 1);
-        // The active tab always shows.
-        let anchor = active.unwrap_or(first);
-        first = first.min(anchor);
+        let scroll = self.st.tab_scroll.min(k - 1);
+        // The active tab shows when revealed (or when the scroll position
+        // has no room); else the strip starts where it was scrolled to.
+        let anchor = match active {
+            Some(a) if self.st.reveal_active || !fits(scroll, scroll + 1) => a,
+            _ => scroll,
+        };
+        let mut first = scroll.min(anchor);
         while first < anchor && !fits(first, anchor + 1) {
             first += 1;
         }
@@ -231,7 +242,7 @@ impl Bar<'_> {
         // "+N" brings the next tab left out, after the ones shown or else
         // before them.
         let target = if end < k { idx[end] } else { idx[first - 1] };
-        Some(Fit { tabs, more: Some((hidden, target)), first: Some(idx[first]) })
+        Some(Fit { tabs, more: Some((hidden, target)), first: Some(first) })
     }
 
     /// The parts at step `level` (1 to 4: steps 2 to 5 of the module's), in `room`; the
@@ -273,7 +284,7 @@ impl Bar<'_> {
         if header && !idx.is_empty() {
             fixed += TRAY_GAP * s;
         }
-        let fit = self.fit(ui, idx, room - fixed, level == 4)?;
+        let fit = self.fit(ui, idx, room - fixed)?;
         if let Part::Tray { tabs, more, .. } = &mut parts[at] {
             *tabs = fit.tabs;
             *more = fit.more;
@@ -290,16 +301,21 @@ impl Bar<'_> {
         };
         let more = (n > 1).then(|| ((n - 1), (a + 1) % n));
         let with = more.map_or(0.0, |(h, _)| self.more_w(ui, h));
-        // Its close button goes before "+N" does (⌘W still closes it).
+        // Its close button goes before "+N" does (⌘W still closes it), then
+        // a file's type tag.
         let bare = self.chrome[a] - (TEXT_GAP + CLOSE) * self.s;
-        for (more, room, close, least) in [
-            (more, room - with, true, self.chrome[a]),
-            (more, room - with, false, bare),
-            (None, room, true, self.chrome[a]),
-            (None, room, false, bare),
+        let file = self.st.tabs[a].kind == Kind::File;
+        let untagged = if file { ALONE_MIN * self.s } else { f32::INFINITY };
+        for (more, room, close, tag, least) in [
+            (more, room - with, true, true, self.chrome[a]),
+            (more, room - with, false, true, bare),
+            (more, room - with, false, false, untagged),
+            (None, room, true, true, self.chrome[a]),
+            (None, room, false, true, bare),
+            (None, room, false, false, untagged),
         ] {
             if room >= least {
-                return vec![Part::Alone { tab: a, w: self.natural[a].min(room), close, more }];
+                return vec![Part::Alone { tab: a, w: self.natural[a].min(room), close, tag, more }];
             }
         }
         Vec::new()
@@ -326,77 +342,125 @@ fn width_cap(natural: &[f32], least: &[f32], budget: f32) -> f32 {
     lo
 }
 
-/// Draws the tabs between `start` and `limit`, centred on `cy`; returns
-/// the first tab shown in a group that does not show them all.
-pub(super) fn tab_bar(ui: &mut Ui, st: &UiState, cy: f32, start: f32, limit: f32) -> usize {
-    let s = ui.s;
-    let mut groups = [Vec::new(), Vec::new()];
-    for (i, t) in st.tabs.iter().enumerate() {
-        groups[t.kind.index()].push(i);
-    }
-    let mut natural = Vec::with_capacity(st.tabs.len());
-    let mut least = Vec::with_capacity(st.tabs.len());
-    let mut chrome = Vec::with_capacity(st.tabs.len());
-    for t in st.tabs {
-        let c = match t.kind {
-            Kind::Session => (PAD_L + DOT + DOT_GAP + TEXT_GAP + CLOSE + PAD_R) * s,
-            Kind::File => (PAD_L + TAG_GAP + TEXT_GAP + CLOSE + PAD_R) * s + ui.width(&t.tag, Font::MonoBold, TAG_SIZE * s),
-        };
-        let (w, min) = match t.kind {
-            Kind::Session => (SESSION_W * s, SESSION_MIN * s),
-            Kind::File => (FILE_W * s, FILE_MIN * s),
-        };
-        // A tab being renamed is as wide as its text, but never narrower
-        // than `FIELD_MIN` nor wider than `FIELD_MAX`; past that the text
-        // scrolls.
-        let (w, min) = match &t.edit {
-            Some(e) => {
-                let field = (ui.width(&e.text, Font::UiMedium, TITLE_SIZE * s) + 12.0 * s).clamp(FIELD_MIN * s, FIELD_MAX * s);
-                ((c + field).max(w), c + FIELD_MIN * s)
-            }
-            None => (w.max(c), min.max(c)),
-        };
-        natural.push(w);
-        least.push(min.min(w));
-        chrome.push(c);
-    }
-    let bar = Bar { s, hair: ui.hair, st, natural, least, chrome, groups };
-    let room = limit - start;
-    let act = st.tabs.iter().find(|t| t.active).map_or(Kind::Session, |t| t.kind);
-    let both = !bar.groups[Kind::File.index()].is_empty();
+/// The tab bar's tabs, measured once, laid out in any room.
+pub(super) struct TabBar<'a> {
+    bar: Bar<'a>,
+    act: Kind,
+}
 
-    let mut all = vec![Part::Tray {
-        kind: Kind::Session,
-        header: true,
-        tabs: bar.groups[0].iter().map(|&i| (i, bar.natural[i])).collect(),
-        more: None,
-    }];
-    all.push(Part::Plus(Kind::Session));
-    if both {
-        all.push(Part::Rule);
-        all.push(Part::Tray {
-            kind: Kind::File,
+/// What the tab bar shows in some room.
+pub(super) struct Plan {
+    parts: Vec<Part>,
+    /// The first tab shown, counted in the active group, when it does not
+    /// show them all.
+    first: Option<usize>,
+}
+
+impl Plan {
+    /// The active tab shows without "+N" while other tabs are left out (or
+    /// not even the active tab shows): only the keyboard reaches the rest.
+    pub(super) fn crowded(&self, tabs: usize) -> bool {
+        match self.parts.as_slice() {
+            [] => tabs > 0,
+            [Part::Alone { more, .. }] => more.is_none() && tabs > 1,
+            _ => false,
+        }
+    }
+}
+
+impl<'a> TabBar<'a> {
+    pub(super) fn new(ui: &mut Ui, st: &'a UiState<'a>) -> Self {
+        let s = ui.s;
+        let mut groups = [Vec::new(), Vec::new()];
+        for (i, t) in st.tabs.iter().enumerate() {
+            groups[t.kind.index()].push(i);
+        }
+        let mut natural = Vec::with_capacity(st.tabs.len());
+        let mut least = Vec::with_capacity(st.tabs.len());
+        let mut chrome = Vec::with_capacity(st.tabs.len());
+        for t in st.tabs {
+            let c = match t.kind {
+                Kind::Session => (PAD_L + DOT + DOT_GAP + TEXT_GAP + CLOSE + PAD_R) * s,
+                Kind::File => (PAD_L + TAG_GAP + TEXT_GAP + CLOSE + PAD_R) * s + ui.width(&t.tag, Font::MonoBold, TAG_SIZE * s),
+            };
+            let (w, min) = match t.kind {
+                Kind::Session => (SESSION_W * s, SESSION_MIN * s),
+                Kind::File => (FILE_W * s, FILE_MIN * s),
+            };
+            // A tab being renamed is as wide as its text, but never narrower
+            // than `FIELD_MIN` nor wider than `FIELD_MAX`; past that the text
+            // scrolls.
+            let (w, min) = match &t.edit {
+                Some(e) => {
+                    let field = (ui.width(&e.text, Font::UiMedium, TITLE_SIZE * s) + 12.0 * s).clamp(FIELD_MIN * s, FIELD_MAX * s);
+                    ((c + field).max(w), c + FIELD_MIN * s)
+                }
+                None => (w.max(c), min.max(c)),
+            };
+            natural.push(w);
+            least.push(min.min(w));
+            chrome.push(c);
+        }
+        let bar = Bar { s, hair: ui.hair, st, natural, least, chrome, groups };
+        let act = st.tabs.iter().find(|t| t.active).map_or(Kind::Session, |t| t.kind);
+        TabBar { bar, act }
+    }
+
+    /// The parts that fit in `room`.
+    pub(super) fn plan(&self, ui: &mut Ui, room: f32) -> Plan {
+        let bar = &self.bar;
+        let both = !bar.groups[Kind::File.index()].is_empty();
+        let mut all = vec![Part::Tray {
+            kind: Kind::Session,
             header: true,
-            tabs: bar.groups[1].iter().map(|&i| (i, bar.natural[i])).collect(),
+            tabs: bar.groups[0].iter().map(|&i| (i, bar.natural[i])).collect(),
             more: None,
-        });
-        all.push(Part::Plus(Kind::File));
+        }];
+        all.push(Part::Plus(Kind::Session));
+        if both {
+            all.push(Part::Rule);
+            all.push(Part::Tray {
+                kind: Kind::File,
+                header: true,
+                tabs: bar.groups[1].iter().map(|&i| (i, bar.natural[i])).collect(),
+                more: None,
+            });
+            all.push(Part::Plus(Kind::File));
+        }
+        if bar.total(ui, &all) <= room + 0.5 {
+            return Plan { parts: all, first: None };
+        }
+        let shown = |parts: &[Part]| -> usize {
+            parts.iter().map(|p| if let Part::Tray { tabs, .. } = p { tabs.len() } else { 0 }).sum()
+        };
+        let mut best: Option<(Vec<Part>, Option<usize>)> = None;
+        for level in 1..=4 {
+            if let Some(next) = bar.folded(ui, level, room, self.act)
+                && best.as_ref().is_none_or(|b| shown(&next.0) > shown(&b.0))
+            {
+                // Every tab of the group shows: no later step shows more.
+                let all = next.1.is_none();
+                best = Some(next);
+                if all {
+                    break;
+                }
+            }
+        }
+        let (parts, first) = best.unwrap_or_else(|| (bar.alone(ui, room), None));
+        Plan { parts, first }
     }
-    let (parts, first) = if bar.total(ui, &all) <= room + 0.5 {
-        (all, None)
-    } else {
-        (1..=4)
-            .find_map(|level| bar.folded(ui, level, room, act))
-            .unwrap_or_else(|| (bar.alone(ui, room), None))
-    };
 
-    let mut x = start;
-    for part in &parts {
-        let w = bar.width(ui, part);
-        draw_part(ui, &bar, part, x, w, cy, act);
-        x += w + BAR_GAP * s;
+    /// Draws `plan` from `start`, centred on `cy`; returns the first tab
+    /// shown, counted in the active group.
+    pub(super) fn draw(&self, ui: &mut Ui, plan: &Plan, cy: f32, start: f32) -> usize {
+        let mut x = start;
+        for part in &plan.parts {
+            let w = self.bar.width(ui, part);
+            draw_part(ui, &self.bar, part, x, w, cy, self.act);
+            x += w + BAR_GAP * ui.s;
+        }
+        plan.first.unwrap_or(0)
     }
-    first.unwrap_or(0)
 }
 
 fn draw_part(ui: &mut Ui, bar: &Bar, part: &Part, x: f32, w: f32, cy: f32, act: Kind) {
@@ -419,7 +483,7 @@ fn draw_part(ui: &mut Ui, bar: &Bar, part: &Part, x: f32, w: f32, cy: f32, act: 
                 x += hw + TRAY_GAP * s;
             }
             for &(i, tw) in tabs {
-                draw_tab(ui, st, i, Rect::new(x, cy - TAB_H * s / 2.0, tw, TAB_H * s), true);
+                draw_tab(ui, st, i, Rect::new(x, cy - TAB_H * s / 2.0, tw, TAB_H * s), true, true);
                 x += tw + TRAY_GAP * s;
             }
             if let Some((hidden, target)) = more {
@@ -465,8 +529,8 @@ fn draw_part(ui: &mut Ui, bar: &Bar, part: &Part, x: f32, w: f32, cy: f32, act: 
             let r = Rect::new(x + RULE_MARGIN * s, cy - RULE_H * s / 2.0, ui.hair, RULE_H * s);
             quad(&mut ui.under, r, 0.0, BAR_RULE);
         }
-        Part::Alone { tab, w, close, more } => {
-            draw_tab(ui, st, *tab, Rect::new(x, cy - TAB_H * s / 2.0, *w, TAB_H * s), *close);
+        Part::Alone { tab, w, close, tag, more } => {
+            draw_tab(ui, st, *tab, Rect::new(x, cy - TAB_H * s / 2.0, *w, TAB_H * s), *close, *tag);
             if let Some((hidden, target)) = more {
                 more_label(ui, x + w, cy, *hidden, *target);
             }
@@ -506,10 +570,10 @@ fn more_label(ui: &mut Ui, x: f32, cy: f32, hidden: usize, target: usize) {
     ui.hits.push((r, hit));
 }
 
-/// One tab in `pill`: a session's status dot or a file's type tag, the
-/// title, the close button (or a file's unsaved dot in its place) unless
-/// `with_close` is false.
-fn draw_tab(ui: &mut Ui, st: &UiState, i: usize, pill: Rect, with_close: bool) {
+/// One tab in `pill`: a session's status dot or a file's type tag (unless
+/// `with_tag` is false), the title, the close button (or a file's unsaved
+/// dot in its place) unless `with_close` is false.
+fn draw_tab(ui: &mut Ui, st: &UiState, i: usize, pill: Rect, with_close: bool, with_tag: bool) {
     let s = ui.s;
     let tab = &st.tabs[i];
     let cy = pill.y + pill.h / 2.0;
@@ -531,6 +595,7 @@ fn draw_tab(ui: &mut Ui, st: &UiState, i: usize, pill: Rect, with_close: bool) {
             tx += (DOT + DOT_GAP) * s;
             Font::Mono
         }
+        Kind::File if !with_tag => Font::UiMedium,
         Kind::File => {
             let size = TAG_SIZE * s;
             let w = ui.width(&tab.tag, Font::MonoBold, size);

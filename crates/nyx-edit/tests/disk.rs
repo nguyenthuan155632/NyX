@@ -330,3 +330,129 @@ fn a_step_over_the_budget_drops_older_history() {
     key(&mut ed, Code::Char('b'), Mods::NONE);
     assert!(ed.history_bytes() < 1024);
 }
+
+/// `Doc::open` refuses a file over `MAX_SIZE` without reading it all; a
+/// file open in the editor that grows past it (a log being written) is not
+/// read either, but found changed and too large.
+#[test]
+fn a_file_grown_past_the_limit_is_not_read_whole() {
+    use nyx_edit::doc::{Disk, MAX_SIZE};
+    let dir = scratch("grown");
+    let path = dir.join("app.log");
+    fs::write(&path, "started\n").unwrap();
+    let mut doc = Doc::open(&path).unwrap();
+    // Sparse: no disk space taken.
+    fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_SIZE + 1).unwrap();
+    let found = doc.disk(false);
+    assert_eq!(found, Some(Disk::TooBig(MAX_SIZE + 1)));
+
+    // In the editor: a buffer without changes says it cannot reload, once;
+    // ⌘S asks before writing over the larger file.
+    fs::write(&path, "started\n").unwrap();
+    aged(&path, 5);
+    let mut ed = open(&path);
+    fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_SIZE + 1).unwrap();
+    aged(&path, 5);
+    ed.check_disk();
+    assert_eq!(ed.disk_note, Some(DiskNote::Changed));
+    let msg = ed.message.take().map(|m| m.0).unwrap_or_default();
+    assert_eq!(msg, "Cannot reload: too large to open (513 MB; the editor opens files up to 512 MB)");
+    ed.check_disk();
+    assert_eq!(ed.message, None);
+    key(&mut ed, Code::Char('x'), Mods::NONE);
+    key(&mut ed, Code::Char('s'), Mods::CMD);
+    assert_eq!(ed.mode, Mode::Conflict { quit: false });
+    assert_eq!(fs::metadata(&path).unwrap().len(), MAX_SIZE + 1);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file without unsaved changes in the buffer turns into one the editor
+/// cannot read (invalid UTF-8, a NUL): the reload fails once, with its
+/// message, and the file is not read, hashed and decoded again at every
+/// look (each second) while it stays so; a change after that is read.
+#[test]
+fn a_file_that_cannot_be_reloaded_is_not_read_again_at_every_look() {
+    for bad in [&b"caf\xe9\n"[..], b"\x7fELF\0\0\0binary"] {
+        let dir = scratch("unreadable");
+        let path = dir.join("data.txt");
+        fs::write(&path, "text\n").unwrap();
+        aged(&path, 5);
+        let mut ed = open(&path);
+        fs::write(&path, bad).unwrap();
+        aged(&path, 5);
+        ed.check_disk();
+        assert_eq!(ed.disk_note, Some(DiskNote::Changed));
+        assert!(ed.message.as_ref().is_some_and(|m| m.0.starts_with("Cannot reload")), "{:?}", ed.message);
+        ed.message = None;
+        // The next looks, the file as it was.
+        ed.check_disk();
+        ed.handle(Event::Focus(true), Instant::now());
+        assert_eq!(ed.message, None, "the unchanged file was read and decoded again");
+        // Edits made and undone: still not read again.
+        key(&mut ed, Code::Char('x'), Mods::NONE);
+        key(&mut ed, Code::Char('z'), Mods::CMD);
+        ed.message = None;
+        ed.check_disk();
+        assert_eq!(ed.message, None);
+        // Text again: read and reloaded.
+        fs::write(&path, "fixed\n").unwrap();
+        aged(&path, 4);
+        ed.check_disk();
+        assert_eq!(ed.doc.rope.to_string(), "fixed\n");
+        assert_eq!(ed.disk_note, None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Undoing a reload brings back the old line ending and byte order mark
+/// with the old text; redo the new ones.
+#[test]
+fn undoing_a_reload_brings_back_the_line_ending_and_bom() {
+    use nyx_edit::doc::LineEnding;
+    let dir = scratch("undo-format");
+    let path = dir.join("a.txt");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let mut ed = open(&path);
+    fs::write(&path, "\u{FEFF}one\r\nTWO\r\n").unwrap();
+    aged(&path, 1);
+    ed.check_disk();
+    assert_eq!((ed.doc.ending, ed.doc.bom), (LineEnding::Crlf, true));
+    key(&mut ed, Code::Char('z'), Mods::CMD);
+    assert_eq!(ed.doc.encode(), b"one\ntwo\n");
+    key(&mut ed, Code::Char('z'), Mods::CMD | Mods::SHIFT);
+    assert_eq!(ed.doc.encode(), "\u{FEFF}one\r\nTWO\r\n".as_bytes());
+    assert!(!ed.modified());
+    // Only the line ending changes: still a step to undo.
+    fs::write(&path, "\u{FEFF}one\nTWO\n").unwrap();
+    aged(&path, 1);
+    ed.check_disk();
+    assert_eq!(ed.doc.ending, LineEnding::Lf);
+    key(&mut ed, Code::Char('z'), Mods::CMD);
+    assert_eq!(ed.doc.encode(), "\u{FEFF}one\r\nTWO\r\n".as_bytes());
+    assert!(ed.modified());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A save that deletes the file and then creates it again is not shown as
+/// a deletion; a file that stays gone is, a moment later.
+#[test]
+fn a_file_deleted_and_created_again_is_not_shown_as_deleted() {
+    let dir = scratch("recreated");
+    let path = dir.join("a.txt");
+    fs::write(&path, "one\n").unwrap();
+    aged(&path, 5);
+    let mut ed = open(&path);
+    fs::remove_file(&path).unwrap();
+    ed.check_disk();
+    assert_eq!(ed.disk_note, None, "a file just gone may come back");
+    fs::write(&path, "one\n").unwrap();
+    aged(&path, 1);
+    ed.check_disk();
+    assert_eq!(ed.disk_note, None);
+    fs::remove_file(&path).unwrap();
+    ed.check_disk();
+    std::thread::sleep(nyx_edit::doc::SETTLE + Duration::from_millis(50));
+    ed.check_disk();
+    assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
+    fs::remove_dir_all(&dir).unwrap();
+}

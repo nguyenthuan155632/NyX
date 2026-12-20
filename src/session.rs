@@ -1,11 +1,13 @@
 //! Saved session: the windows, tabs, splits and working directories that
 //! were open, so the next start can bring them back. Running programs and
-//! scrollback are not saved, except NyX's own editor: a pane editing a
-//! file comes back editing it at the same place (unsaved changes are not
-//! kept).
+//! scrollback are not saved, except NyX's own editor in a pane NyX opened
+//! on a file: it comes back editing the file at the same place (unsaved
+//! changes are not kept). A shell in which `nyx edit` was typed comes back
+//! as a shell in its directory.
 //!
 //! Stored in ~/Library/Application Support/Nyx/session.toml. A missing,
-//! unreadable or older-format file is ignored.
+//! unreadable or older-format file is ignored. A value in it that does not
+//! fit costs only that value, or the tab or window it is in.
 
 use std::path::{Path, PathBuf};
 
@@ -16,9 +18,9 @@ use crate::panes::{Split, Tree, Walk};
 /// Format version; a file with any other version is ignored.
 pub const VERSION: u32 = 1;
 
-/// Smallest window restored, in points.
-const MIN_WIDTH: f64 = 200.0;
-const MIN_HEIGHT: f64 = 120.0;
+/// Smallest window restored, in points: the smallest a window gets.
+const MIN_WIDTH: f64 = crate::MIN_WINDOW.0;
+const MIN_HEIGHT: f64 = crate::MIN_WINDOW.1;
 /// How much of a window's top edge (where the title bar is) must be on a
 /// screen for its position to be kept, in points.
 const TITLE_BAR: f64 = 28.0;
@@ -27,21 +29,22 @@ const MIN_VISIBLE: f64 = 80.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub version: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub windows: Vec<WindowState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
     /// Outer position and inner size, in points.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
     pub frame: Option<Frame>,
     /// The sidebar: shown or not, and how wide.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
     pub sidebar: Option<SidebarState>,
     /// Index of the active tab.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "index")]
     pub active: usize,
+    #[serde(default, deserialize_with = "each")]
     pub tabs: Vec<TabState>,
 }
 
@@ -74,9 +77,11 @@ pub struct TabState {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub name: Option<String>,
     /// Index of the focused pane, in reading order.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "index")]
     pub focus: usize,
     /// The split tree in preorder: a split is followed by its two children.
+    /// Empty, so the tab is dropped, when one of them does not parse.
+    #[serde(default, deserialize_with = "nodes")]
     pub panes: Vec<Node>,
 }
 
@@ -88,10 +93,10 @@ pub enum Node {
         ratio: f32,
     },
     Pane {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
         cwd: Option<PathBuf>,
         /// The file NyX's editor had open in the pane.
-        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
         edit: Option<Edit>,
     },
 }
@@ -138,6 +143,46 @@ where
     Ok(T::deserialize(value).ok())
 }
 
+/// `lenient` for a value written as a table: one that is not (a list of
+/// the fields in order, say) is left out too.
+fn table<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.is_table().then(|| T::deserialize(value).ok()).flatten())
+}
+
+/// The entries of a list that fit; nothing when it is not a list.
+fn each<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = toml::Value::deserialize(d)?;
+    let toml::Value::Array(items) = value else {
+        return Ok(Vec::new());
+    };
+    Ok(items.into_iter().filter_map(|v| T::deserialize(v).ok()).collect())
+}
+
+/// A tab's nodes: all of them, or none when one does not fit (the tree
+/// cannot be rebuilt without it).
+fn nodes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Node>, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    let toml::Value::Array(items) = value else {
+        return Ok(Vec::new());
+    };
+    Ok(items.into_iter().map(Node::deserialize).collect::<Result<_, _>>().unwrap_or_default())
+}
+
+/// An index: 0 when it is not a number from 0 (clamped to the list later).
+fn index<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.as_integer().and_then(|n| usize::try_from(n).ok()).unwrap_or(0))
+}
+
 /// A line or column: from 1, and 1 when it is not a number.
 fn position<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
     let value = toml::Value::deserialize(d)?;
@@ -169,9 +214,12 @@ pub fn parse_pos(value: &str) -> Option<(usize, usize)> {
 
 impl Edit {
     /// What a pane saves of its editor: the file it reported, while the
-    /// editor runs (`editing`: the pane is in the editor mode).
-    pub fn of(editing: bool, file: Option<&Path>, pos: Option<(usize, usize)>) -> Option<Edit> {
-        let file = file.filter(|f| editing && f.is_absolute() && f.to_str().is_some())?;
+    /// editor runs (`editing`: the pane is in the editor mode), in a pane
+    /// NyX `opened` on the file. A shell in which `nyx edit` was typed
+    /// saves none: it comes back as a shell, a session's tab, rather than
+    /// as an editor on the file in the files group.
+    pub fn of(editing: bool, opened: bool, file: Option<&Path>, pos: Option<(usize, usize)>) -> Option<Edit> {
+        let file = file.filter(|f| editing && opened && f.is_absolute() && f.to_str().is_some())?;
         let (line, col) = pos.unwrap_or((1, 1));
         Some(Edit { file: file.to_path_buf(), line, col, preview: false, view: false })
     }
@@ -554,11 +602,14 @@ mod tests {
             "not toml [",
             "windows = []\n",
             "version = \"1\"\n",
-            &text[..text.len() / 2],
             &text.replace("kind = \"pane\"", "kind = \"window\""),
         ] {
             assert_eq!(Session::parse(bad), None, "{bad:?}");
         }
+        // Cut short: what is whole is kept, a tab cut in its panes is not.
+        let half = Session::parse(&text[..text.len() / 2]).unwrap();
+        assert_eq!(half.windows.len(), 1);
+        assert_eq!(half.windows[0].tabs, session().windows[0].tabs[..1]);
         // No windows: nothing to restore.
         assert_eq!(Session::parse("version = 1\n"), None);
     }
@@ -822,12 +873,14 @@ mod tests {
     #[test]
     fn what_a_pane_saves_of_its_editor() {
         let file = Path::new("/work/a.rs");
-        assert_eq!(Edit::of(true, Some(file), Some((3, 4))), Some(at("/work/a.rs", 3, 4)));
-        assert_eq!(Edit::of(true, Some(file), None), Some(at("/work/a.rs", 1, 1)));
+        assert_eq!(Edit::of(true, true, Some(file), Some((3, 4))), Some(at("/work/a.rs", 3, 4)));
+        assert_eq!(Edit::of(true, true, Some(file), None), Some(at("/work/a.rs", 1, 1)));
         // The editor has left (a shell again), or never said which file.
-        assert_eq!(Edit::of(false, Some(file), Some((3, 4))), None);
-        assert_eq!(Edit::of(true, None, Some((3, 4))), None);
-        assert_eq!(Edit::of(true, Some(Path::new("a.rs")), None), None);
+        assert_eq!(Edit::of(false, true, Some(file), Some((3, 4))), None);
+        assert_eq!(Edit::of(true, true, None, Some((3, 4))), None);
+        assert_eq!(Edit::of(true, true, Some(Path::new("a.rs")), None), None);
+        // Typed in a shell: the shell comes back.
+        assert_eq!(Edit::of(true, false, Some(file), Some((3, 4))), None);
         assert_eq!(parse_pos("12:5"), Some((12, 5)));
         for bad in ["", "12", "0:1", "1:0", "a:1", "1:+2", "-1:2", "1:2:3"] {
             assert_eq!(parse_pos(bad), None, "{bad:?}");
@@ -859,5 +912,204 @@ mod tests {
         s.forget_missing_files(|_| false);
         assert_eq!(s.windows[0].tabs[0].panes, [Node::Pane { cwd: Some("/w/x".into()), edit: None }]);
         assert_eq!(s.first_cwd(), Some("/w/x".into()));
+    }
+
+    /// A session with two tabs, the second one carrying `bad` in its pane
+    /// (or at tab level, see the callers).
+    fn two_tabs(window_extra: &str, tab_extra: &str, pane_extra: &str) -> String {
+        format!(
+            "version = 1\n[[windows]]\n{window_extra}\n\
+             [[windows.tabs]]\npanes = [{{ kind = \"pane\", cwd = \"/tmp\" }}]\n\
+             [[windows.tabs]]\n{tab_extra}\npanes = [{{ kind = \"pane\", cwd = \"/tmp\"{pane_extra} }}]\n"
+        )
+    }
+
+    /// A `frame` that does not fit (a hand edit, an older build that wrote
+    /// it as a list) loses only the window's place.
+    #[test]
+    fn a_bad_frame_costs_only_the_frame() {
+        for frame in ["frame = \"big\"", "frame = [0, 0, 800, 600]", "frame = { x = 0, y = 0, width = 800 }"] {
+            let s = Session::parse(&two_tabs(frame, "", "")).unwrap_or_else(|| panic!("whole session lost over {frame}"));
+            assert_eq!(s.windows[0].tabs.len(), 2);
+            assert_eq!(s.windows[0].frame, None);
+        }
+    }
+
+    /// The same for a pane's directory: a `cwd` that is not a string loses
+    /// only that pane's directory.
+    #[test]
+    fn a_bad_cwd_costs_only_the_cwd() {
+        let text = two_tabs("", "", "").replacen("cwd = \"/tmp\" }]\n", "cwd = 7 }]\n", 1);
+        let s = Session::parse(&text).expect("whole session lost over cwd = 7");
+        assert_eq!(s.windows[0].tabs.len(), 2);
+        assert_eq!(s.windows[0].tabs[0].panes, [Node::Pane { cwd: None, edit: None }]);
+    }
+
+    /// `active` and `focus` that are negative or not whole numbers are the
+    /// first tab and pane, as ones too big are clamped.
+    #[test]
+    fn a_bad_index_is_clamped_not_fatal() {
+        for (win, tab) in [("active = -1", ""), ("active = \"2\"", ""), ("", "focus = -1"), ("", "focus = 1.5")] {
+            let s = Session::parse(&two_tabs(win, tab, "")).unwrap_or_else(|| panic!("whole session lost over {win}{tab}"));
+            assert_eq!(s.windows[0].tabs.len(), 2);
+            assert_eq!((s.windows[0].active, s.windows[0].tabs[1].focus), (0, 0));
+        }
+    }
+
+    /// A tab with a node that does not parse (an unknown kind, a ratio
+    /// written as a string or left out, a split direction a newer build
+    /// added) is dropped like one whose tree does not fit; the other tabs
+    /// and windows stay. So does a tab or window that is not a table, or a
+    /// tab without panes.
+    #[test]
+    fn one_bad_node_costs_only_its_tab() {
+        let good = "[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/tmp\" }]\n";
+        for bad in [
+            "{ kind = \"browser\" }",
+            "{ kind = \"split\", split = \"right\", ratio = \"half\" }, { kind = \"pane\" }, { kind = \"pane\" }",
+            "{ kind = \"split\", split = \"diagonal\", ratio = 0.5 }, { kind = \"pane\" }, { kind = \"pane\" }",
+            "{ kind = \"split\", split = \"right\" }, { kind = \"pane\" }, { kind = \"pane\" }",
+        ] {
+            let text = format!("version = 1\n{good}[[windows]]\n[[windows.tabs]]\npanes = [{bad}]\n");
+            let s = Session::parse(&text).unwrap_or_else(|| panic!("the good window is lost over {bad}"));
+            assert_eq!(s.windows.len(), 1, "{bad}");
+            // In the same window as a good tab: that one stays.
+            let text = format!("version = 1\n{good}[[windows.tabs]]\npanes = [{bad}]\n");
+            let s = Session::parse(&text).unwrap_or_else(|| panic!("the good tab is lost over {bad}"));
+            assert_eq!(s.windows[0].tabs.len(), 1, "{bad}");
+        }
+        let text = format!("version = 1\n{good}[[windows.tabs]]\nname = \"no panes\"\n");
+        assert_eq!(Session::parse(&text).map(|s| s.windows[0].tabs.len()), Some(1));
+        for odd in ["windows = [7, { tabs = [{ panes = [{ kind = \"pane\" }] }] }]", "windows = [{ tabs = [\"x\", { panes = [{ kind = \"pane\" }] }] }]"] {
+            let s = Session::parse(&format!("version = 1\n{odd}\n")).expect(odd);
+            assert_eq!((s.windows.len(), s.windows[0].tabs.len()), (1, 1), "{odd}");
+        }
+    }
+
+    /// Whatever the file holds, `parse` does not panic, and what it returns
+    /// writes out and reads back the same.
+    /// Values of every type are put in every place of a full session.
+    #[test]
+    fn parse_never_panics_and_round_trips() {
+        let base = "version = 1\n[[windows]]\nactive = 1\nframe = { x = 10.0, y = 20.0, width = 800.0, height = 600.0 }\n\
+            sidebar = { open = true, width = 240.0 }\n[[windows.tabs]]\nname = \"a\"\nfocus = 1\n\
+            panes = [{ kind = \"split\", split = \"right\", ratio = 0.5 }, { kind = \"pane\", cwd = \"/tmp\" }, \
+            { kind = \"pane\", cwd = \"/tmp\", edit = { file = \"/tmp/a.rs\", line = 3, col = 4 } }]\n\
+            [[windows.tabs]]\npanes = [{ kind = \"pane\" }]\n";
+        let values = [
+            "0", "-1", "1", "9223372036854775807", "-9223372036854775808", "1.5", "nan", "inf", "-inf", "-0.0", "true",
+            "\"\"", "\"x\"", "\"/\"", "[]", "[1]", "{}", "{ a = 1 }", "1979-05-27T07:32:00Z", "\"right\"", "\"down\"",
+            "\"pane\"", "\"split\"",
+        ];
+        // Every `= value` in the base, replaced by every value in turn.
+        let spots: Vec<(usize, usize)> = {
+            let mut out = Vec::new();
+            let b = base.as_bytes();
+            let mut i = 0;
+            while let Some(off) = base[i..].find("= ") {
+                let start = i + off + 2;
+                // The value ends at `,`, ` }`, or the line's end, but a
+                // nested table or list is replaced as a whole.
+                let mut depth = 0i32;
+                let mut end = start;
+                let mut in_str = false;
+                while end < b.len() {
+                    let c = b[end];
+                    if in_str {
+                        if c == b'"' {
+                            in_str = false;
+                        }
+                    } else if c == b'"' {
+                        in_str = true;
+                    } else if c == b'{' || c == b'[' {
+                        depth += 1;
+                    } else if c == b'}' || c == b']' {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
+                    } else if (c == b',' || c == b'\n') && depth == 0 {
+                        break;
+                    }
+                    end += 1;
+                }
+                let value_end = base[start..end].trim_end().len() + start;
+                out.push((start, value_end));
+                i = start;
+            }
+            out
+        };
+        assert!(spots.len() > 15, "{spots:?}");
+        let mut parsed = 0;
+        for &(a, z) in &spots {
+            for v in values {
+                let text = format!("{}{}{}", &base[..a], v, &base[z..]);
+                let got = std::panic::catch_unwind(|| Session::parse(&text));
+                let got = got.unwrap_or_else(|_| panic!("parse panicked on:\n{text}"));
+                if let Some(s) = got {
+                    parsed += 1;
+                    let out = s.to_text().unwrap_or_else(|| panic!("cannot write back:\n{text}\n{s:?}"));
+                    let again = Session::parse(&out).unwrap_or_else(|| panic!("cannot read back:\n{out}"));
+                    // NaN never equals itself: compare the text.
+                    assert_eq!(again.to_text().as_deref(), Some(out.as_str()), "{text}");
+                }
+            }
+        }
+        assert!(parsed > 0);
+        // Random byte damage: no panic.
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..3000 {
+            let mut bytes = base.as_bytes().to_vec();
+            for _ in 0..1 + rnd(4) {
+                let i = rnd(bytes.len());
+                match rnd(3) {
+                    0 => {
+                        let set = b" =\"{}[],.0123456789-abcxyz\n";
+                        bytes[i] = set[rnd(set.len())];
+                    }
+                    1 => {
+                        bytes.remove(i);
+                    }
+                    _ => {
+                        let set = b"=\"{}[],0-9";
+                        bytes.insert(i, set[rnd(set.len())]);
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if std::panic::catch_unwind(|| Session::parse(&text)).is_err() {
+                panic!("parse panicked on:\n{text}");
+            }
+        }
+    }
+
+    /// A shell in which `nyx edit` was typed is a session: it comes back as
+    /// its shell, not as an editor on the file in the files group. A pane
+    /// NyX opened on the file comes back in the editor.
+    #[test]
+    fn a_shell_running_nyx_edit_reopens_as_a_session() {
+        let edit = |opened| Edit::of(true, opened, Some(Path::new("/w/a.rs")), Some((3, 1)));
+        let typed = TabState::capture(&Tree::new(1), 1, None, |_| (Some("/w".into()), edit(false)));
+        let opened = TabState::capture(&Tree::new(7), 7, None, |_| (Some("/w".into()), edit(true)));
+        let reopened = |t: &TabState| {
+            let first = t.panes.iter().find_map(|n| match n {
+                Node::Pane { edit, .. } => Some(edit.is_some()),
+                Node::Split { .. } => None,
+            });
+            crate::groups::kind(first)
+        };
+        assert_eq!(reopened(&opened), crate::groups::Kind::File);
+        assert_ne!(typed, opened);
+        assert_eq!(reopened(&typed), crate::groups::Kind::Session);
+        assert_eq!(typed.panes, [Node::Pane { cwd: Some("/w".into()), edit: None }]);
+        // Sessions saved before: a pane with a file still opens the editor.
+        let old = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/w\", edit = { file = \"/w/a.rs\", line = 3 } }]\n";
+        assert_eq!(reopened(&Session::parse(old).unwrap().windows[0].tabs[0]), crate::groups::Kind::File);
     }
 }

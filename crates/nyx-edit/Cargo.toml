@@ -21,3 +21,8 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-fan
 
 [dev-dependencies]
 libc = "0.2"
+
+[[bench]]
+name = "edit"
+path = "benches/edit/main.rs"
+harness = false

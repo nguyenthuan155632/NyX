@@ -185,15 +185,23 @@ fn typing_far_down_a_big_file_does_not_wait_for_colouring() {
     let mut out = Vec::new();
     screen.draw(&mut ed, &mut out);
     let mut worst = Duration::ZERO;
-    for c in "abcdefghij".chars() {
+    // Between keys the event loop colours in the background, a slice at a
+    // time, as NyX's does: each slice moves the coloured part on, but the
+    // frame still must not try to parse its way down to the view.
+    for (i, c) in "abcdefghijklmnopqrst".chars().enumerate() {
+        if i % 2 == 1 {
+            let rope = ed.doc.rope.clone();
+            ed.hl.work(&rope, Duration::from_millis(4));
+        }
         let t = Instant::now();
         key(&mut ed, Code::Char(c), Mods::NONE);
         out.clear();
         screen.draw(&mut ed, &mut out);
         worst = worst.max(t.elapsed());
     }
-    // Well under a millisecond on an M-series Mac in release; the bound
-    // leaves room for a loaded machine and debug builds.
+    // About a millisecond on an M-series Mac in release (one frame may
+    // spend `CATCH_UP`); the bound leaves room for a loaded machine and
+    // debug builds.
     let bound = if cfg!(debug_assertions) { 400 } else { 40 };
     assert!(worst < Duration::from_millis(bound), "a keystroke took {worst:?}");
 }

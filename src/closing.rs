@@ -74,6 +74,9 @@ pub struct Closing<T> {
     current: Option<(u64, Option<Instant>)>,
     /// Every pane of the target when the close began.
     panes: Vec<u64>,
+    /// The panes asked about: the editors, and those whose running
+    /// programs were confirmed. Sorted.
+    asked: Vec<u64>,
     /// The close was asked for again while an editor asks.
     insisted: bool,
 }
@@ -81,8 +84,19 @@ pub struct Closing<T> {
 impl<T> Closing<T> {
     /// Close `target` once `editors`, asked in this order, have exited.
     pub fn new(target: T, editors: Vec<u64>) -> Self {
-        let panes = editors.clone();
-        Closing { target, queue: editors.into(), current: None, panes, insisted: false }
+        let mut panes = editors.clone();
+        panes.sort_unstable();
+        panes.dedup();
+        let asked = panes.clone();
+        Closing { target, queue: editors.into(), current: None, panes, asked, insisted: false }
+    }
+
+    /// These panes' running programs were confirmed when the close began.
+    pub fn with_asked(mut self, panes: impl IntoIterator<Item = u64>) -> Self {
+        self.asked.extend(panes);
+        self.asked.sort_unstable();
+        self.asked.dedup();
+        self
     }
 
     /// The target had these panes when the close began (the editors are
@@ -98,6 +112,18 @@ impl<T> Closing<T> {
     /// began: opened while it waited, they have not been asked about.
     pub fn opened_since(&self, now: impl IntoIterator<Item = u64>) -> Vec<u64> {
         now.into_iter().filter(|id| self.panes.binary_search(id).is_err()).collect()
+    }
+
+    /// The panes asked about.
+    pub fn asked(&self) -> &[u64] {
+        &self.asked
+    }
+
+    /// The panes in `now` not asked about: opened while the close waited,
+    /// or idle when it began (a program or an editor may have started in
+    /// them since).
+    pub fn not_asked(&self, now: impl IntoIterator<Item = u64>) -> Vec<u64> {
+        now.into_iter().filter(|id| self.asked.binary_search(id).is_err()).collect()
     }
 
     /// The same close was asked for again. True if it waits on an editor's
@@ -324,6 +350,14 @@ mod tests {
         // The editors count among the panes even when not given again.
         let c = Closing::new((), vec![5]);
         assert_eq!(c.opened_since([5, 6]), [6]);
+    }
+
+    #[test]
+    fn panes_idle_when_the_close_began_are_asked_about_again() {
+        // Editor 3, a confirmed build in 2, 1 idle; 9 opened meanwhile.
+        let c = Closing::new((), vec![3]).with_panes([1, 2, 3]).with_asked([2]);
+        assert_eq!(c.not_asked([1, 2, 3, 9]), [1, 9]);
+        assert_eq!(c.opened_since([1, 2, 3, 9]), [9]);
     }
 
     #[test]

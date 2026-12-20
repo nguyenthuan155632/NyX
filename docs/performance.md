@@ -41,6 +41,49 @@ cargo bench --bench engine -- parse          # parser and grid only
 cargo bench --bench engine -- full           # through a real pty
 ```
 
+The [file finder](finder.md)'s match times on 500,000 made-up paths, the
+most it lists, for a few queries (ASCII and not), on all threads and on one:
+
+```sh
+cargo test --release --bin nyx finder_speed -- --ignored --nocapture
+```
+
+A test that feeds 300 MiB of OSC 52 to the parser, to check that a
+clipboard string past its 256 MiB limit is dropped without being kept, is
+left out of the normal run for its memory; run it with:
+
+```sh
+cargo test --release -p nyx-vt --lib -- --ignored clipboard
+```
+
+**The editor.** `crates/nyx-edit/tests/perf.rs` times pathological cases
+against budgets a person would notice as a hang: typing at the end of a
+5 MB line (wrapped and not), moving along it, ⌘↓ in a 4.5 MB JavaScript
+file before it is coloured, frames and typing there while the background
+colours it, lines that make a grammar slow, find in a 100 MB file and a
+50 MB paste. The budgets only hold in release builds, so the file is empty
+in a debug build:
+
+```sh
+cargo test --release -p nyx-edit --test perf -- --test-threads=1 --nocapture
+cargo test --release -p nyx-edit --test perf -- --ignored   # also ⌘S of 200 MB
+```
+
+`crates/nyx-edit/benches/edit` measures the editor itself: open, typing,
+scrolling, colouring, find, undo, save and wrap in process, and startup,
+keys, memory and CSV scrolling end to end on a pty. Its first lines list
+the modes:
+
+```sh
+cargo bench -p nyx-edit --bench edit -- inproc
+```
+
+The random tests run a few hundred cases by default; set `NYX_EDIT_SEEDS`
+for a longer run, for example
+`NYX_EDIT_SEEDS=30000 cargo test --release -p nyx-edit --test fuzz` (no
+event sequence panics) or `NYX_EDIT_SEEDS=60 cargo test --release -p
+nyx-edit --test undo_model`.
+
 ---
 
 [Back to the README](../README.md)

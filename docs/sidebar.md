@@ -10,7 +10,11 @@ The root is the git repository of the focused pane's directory, or that
 directory when it is not in one (a repository at your home directory, as
 dotfiles often are, counts only when you are at home itself). Focus a pane
 in another project and the tree follows; go back and the first one is as
-you left it, folders open and scrolled where they were.
+you left it, folders open and scrolled where they were. The trees of the 32
+projects shown last are kept whole; an older one is read again when you
+come back to it, with the same folders open and the same file selected.
+A repository made (`git init`) or removed above the directory moves the
+root at the sidebar's next look for changes (see below).
 
 Folders come first, then files, in a natural order that ignores case
 (`file2` before `file10`). What `.gitignore`, `.ignore` and your global git
@@ -32,7 +36,9 @@ read again: files created or deleted show up without anything closing.
 - Click a folder to open or close it; click a file to open it in NyX's
   [editor](editor.md) in a new tab. If a tab already has it open in the
   editor (also one started with `nyx edit` at a prompt, or a restored one,
-  and through a symlink), that tab is selected instead.
+  and through a symlink, a hard link, or a name spelled with other case or
+  accents the volume takes as the same file), that tab is selected
+  instead.
 - ⌘-click or middle-click a folder: a new tab with a shell in it.
 - Drag the sidebar's right edge to make it wider or narrower (160 points at
   least, half the window at most).

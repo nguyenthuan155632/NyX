@@ -70,6 +70,10 @@ struct Shared {
     capped: AtomicBool,
     /// A wake-up was sent and `take` has not run since.
     woken: AtomicBool,
+    /// Recent files put first, before the walk began.
+    seeds: Mutex<Vec<String>>,
+    /// Those of them the walk came to.
+    walked: Mutex<Vec<String>>,
 }
 
 /// A running scan of a directory. Dropping it stops the scan.
@@ -109,10 +113,11 @@ impl Drop for Batch {
 }
 
 impl Scan {
-    /// Lists the files under `root` on background threads. `wake` is
-    /// called when found paths are waiting for `take`, and once more when
-    /// the scan is done.
-    pub fn start(root: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Scan {
+    /// Lists the files under `root` on background threads. Those of
+    /// `recent` the walk would list come first, before the walk begins,
+    /// and are not listed again. `wake` is called when found paths are
+    /// waiting for `take`, and once more when the scan is done.
+    pub fn start(root: PathBuf, recent: Vec<String>, wake: impl Fn() + Send + Sync + 'static) -> Scan {
         let shared = Arc::new(Shared::default());
         let scan = Scan { shared: shared.clone() };
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
@@ -120,30 +125,47 @@ impl Scan {
             let wake = wake.clone();
             let shared = shared.clone();
             move || {
-                walk(&root, &shared, &wake);
+                let seeds = if recent.is_empty() { Vec::new() } else { listed_among(&root, &recent, &shared.cancel) };
+                if !seeds.is_empty() {
+                    shared.count.store(seeds.len(), Atomic::Relaxed);
+                    shared.found.lock().unwrap().extend(seeds.iter().cloned());
+                    *shared.seeds.lock().unwrap() = seeds.clone();
+                    if !shared.woken.swap(true, Atomic::AcqRel) {
+                        wake();
+                    }
+                }
+                let skip: HashSet<String> = seeds.into_iter().collect();
+                walk(&root, &shared, &wake, &skip);
                 shared.done.store(true, Atomic::Release);
                 shared.woken.store(true, Atomic::Release);
                 wake();
             }
         });
         if spawned.is_err() {
+            // Nothing will be listed: say so, or the finder waits forever.
             shared.done.store(true, Atomic::Release);
+            shared.woken.store(true, Atomic::Release);
+            wake();
         }
         scan
     }
 
-    /// Moves the paths found since the last call into `index`, but for
-    /// those in `skip` (already there), which leave `skip`; true when there
-    /// were any.
-    pub fn take(&self, index: &mut Index, skip: &mut HashSet<String>) -> bool {
+    /// Moves the paths found since the last call into `index`; true when
+    /// there were any.
+    pub fn take(&self, index: &mut Index) -> bool {
         self.shared.woken.store(false, Atomic::Release);
         let found = std::mem::take(&mut *self.shared.found.lock().unwrap());
         for path in &found {
-            if skip.is_empty() || !skip.remove(path) {
-                index.push(path);
-            }
+            index.push(path);
         }
         !found.is_empty()
+    }
+
+    /// Recent files put first that the walk did not come to: gone or
+    /// ignored since, unless the walk stopped at `MAX_FILES`.
+    fn unwalked(&self) -> HashSet<String> {
+        let walked = self.shared.walked.lock().unwrap();
+        self.shared.seeds.lock().unwrap().iter().filter(|p| !walked.contains(p)).cloned().collect()
     }
 
     /// The scan has ended; paths it found may still wait for `take`.
@@ -159,6 +181,11 @@ impl Scan {
 
 /// The walk the finder and the search in files make of `root`.
 pub fn walker(root: &Path) -> WalkBuilder {
+    walker_keeping(root, |_| true)
+}
+
+/// The same walk, going only into the entries `keep` takes.
+fn walker_keeping(root: &Path, keep: impl Fn(&ignore::DirEntry) -> bool + Send + Sync + 'static) -> WalkBuilder {
     // Scanning the home directory would go through ~/Library: hundreds of
     // thousands of files nobody opens in an editor, behind privacy prompts.
     let home = dirs::home_dir().is_some_and(|h| h == root);
@@ -174,12 +201,62 @@ pub fn walker(root: &Path) -> WalkBuilder {
         .follow_links(false)
         .filter_entry(move |e| {
             let name = e.file_name();
-            name != ".git" && !(home && e.depth() == 1 && name == "Library")
+            name != ".git" && !(home && e.depth() == 1 && name == "Library") && keep(e)
         });
     b
 }
 
-fn walk(root: &Path, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
+/// What the walk lists: regular files, and symlinks that lead to one; not
+/// FIFOs, sockets or devices, which could block whoever opens them. Its
+/// path relative to `root`, which must be UTF-8 to be opened by name
+/// again.
+fn listable<'a>(entry: &'a ignore::DirEntry, root: &Path) -> Option<&'a str> {
+    let kind = entry.file_type()?;
+    if !kind.is_file() && !(kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file())) {
+        return None;
+    }
+    entry.path().strip_prefix(root).ok().and_then(Path::to_str).filter(|rel| !rel.is_empty())
+}
+
+/// Those of `files` (relative to `root`) that the walk of `root` lists, in
+/// their order: it reads only the directories on their way.
+fn listed_among(root: &Path, files: &[String], cancel: &AtomicBool) -> Vec<String> {
+    let wanted: HashSet<String> = files.iter().cloned().collect();
+    let mut dirs: HashSet<String> = HashSet::new();
+    for f in files {
+        let mut p = f.as_str();
+        while let Some(i) = p.rfind('/') {
+            p = &p[..i];
+            if !dirs.insert(p.to_string()) {
+                break;
+            }
+        }
+    }
+    let base = root.to_path_buf();
+    let keep = move |e: &ignore::DirEntry| {
+        e.depth() == 0 || e.path().strip_prefix(&base).ok().and_then(Path::to_str).is_some_and(|rel| dirs.contains(rel) || wanted.contains(rel))
+    };
+    let mut listed = HashSet::new();
+    for entry in walker_keeping(root, keep).build() {
+        if cancel.load(Atomic::Relaxed) {
+            return Vec::new();
+        }
+        if let Ok(entry) = entry
+            && let Some(rel) = listable(&entry, root)
+        {
+            listed.insert(rel.to_string());
+        }
+    }
+    let mut out = Vec::new();
+    for f in files {
+        if listed.remove(f) {
+            out.push(f.clone());
+        }
+    }
+    out
+}
+
+fn walk(root: &Path, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>, skip: &HashSet<String>) {
     let walker = walker(root).build_parallel();
     walker.run(|| {
         let mut batch = Batch { paths: Vec::new(), shared: shared.clone(), wake: wake.clone() };
@@ -190,19 +267,12 @@ fn walk(root: &Path, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
             let Ok(entry) = entry else {
                 return WalkState::Continue;
             };
-            let Some(kind) = entry.file_type() else {
+            let Some(rel) = listable(&entry, root) else {
                 return WalkState::Continue;
             };
-            // Regular files, and symlinks that lead to one: not FIFOs,
-            // sockets or devices, which could block whoever opens them.
-            if !kind.is_file() && !(kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file())) {
-                return WalkState::Continue;
-            }
-            // Paths that are not UTF-8 could not be opened by name again.
-            let Some(rel) = entry.path().strip_prefix(root).ok().and_then(Path::to_str) else {
-                return WalkState::Continue;
-            };
-            if rel.is_empty() {
+            // Listed first already.
+            if !skip.is_empty() && skip.contains(rel) {
+                batch.shared.walked.lock().unwrap().push(rel.to_owned());
                 return WalkState::Continue;
             }
             batch.paths.push(rel.to_owned());
@@ -245,71 +315,144 @@ const NONE: i32 = i32::MIN / 2;
 /// A query, ready to match.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    /// Without spaces, in lowercase.
+    /// Without spaces, in lowercase, when the query is ASCII.
     bytes: Vec<u8>,
     /// The same as typed: an uppercase letter prefers its own case.
     typed: Vec<u8>,
+    /// Without spaces, in lowercase, when it is not.
+    chars: Vec<char>,
+    typed_chars: Vec<char>,
+    /// Some lowercase character of it is not ASCII: no ASCII path has it.
+    wide: bool,
     /// The query has a `/`: no preference for the file name.
     path: bool,
 }
 
 impl Query {
     pub fn new(text: &str) -> Query {
-        let typed: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-        let bytes = typed.iter().map(u8::to_ascii_lowercase).collect();
-        Query { bytes, typed, path: text.contains('/') }
+        let path = text.contains('/');
+        if text.is_ascii() {
+            let typed: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+            let bytes = typed.iter().map(u8::to_ascii_lowercase).collect();
+            return Query { bytes, typed, path, ..Query::default() };
+        }
+        let typed_chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let chars: Vec<char> = typed_chars.iter().map(|&c| c.fold()).collect();
+        let wide = !chars.iter().all(char::is_ascii);
+        Query { chars, typed_chars, wide, path, ..Query::default() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
+        self.bytes.is_empty() && self.chars.is_empty()
     }
 
-    fn eq(&self, q: u8, p: u8) -> bool {
-        q == p.to_ascii_lowercase()
+    /// Query characters, as matched.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.bytes.len() + self.chars.len()
+    }
+}
+
+/// What a path is matched in: bytes when the query is ASCII (an ASCII
+/// character only ever meets an ASCII byte, so matches stay on character
+/// boundaries), characters otherwise.
+trait Unit: Copy + PartialEq {
+    /// In lowercase.
+    fn fold(self) -> Self;
+    fn class(self) -> Class;
+    fn is_upper(self) -> bool;
+}
+
+impl Unit for u8 {
+    #[inline(always)]
+    fn fold(self) -> u8 {
+        self.to_ascii_lowercase()
     }
 
-    /// Extra for query character `i` on `p` when it was typed in uppercase
-    /// and `p` is that very letter.
-    fn cased(&self, i: usize, p: u8) -> i32 {
-        if p.is_ascii_uppercase() && self.typed[i] == p { BONUS_CASE } else { 0 }
+    #[inline(always)]
+    fn class(self) -> Class {
+        class(self)
     }
 
-    /// Smallest window `first..=last` of `path` that can hold the match,
-    /// or `None` when the query is not a subsequence of it.
-    fn window(&self, path: &[u8]) -> Option<(usize, usize)> {
-        let q = &self.bytes;
-        let mut i = 0;
-        let mut first = 0;
-        for (j, &p) in path.iter().enumerate() {
-            if self.eq(q[i], p) {
-                if i == 0 {
-                    first = j;
-                }
-                i += 1;
-                if i == q.len() {
-                    break;
-                }
+    #[inline(always)]
+    fn is_upper(self) -> bool {
+        self.is_ascii_uppercase()
+    }
+}
+
+impl Unit for char {
+    fn fold(self) -> char {
+        if self.is_ascii() {
+            return self.to_ascii_lowercase();
+        }
+        // Simple folding: a character whose lowercase is several (İ) stays.
+        let mut lower = self.to_lowercase();
+        match (lower.next(), lower.next()) {
+            (Some(c), None) => c,
+            _ => self,
+        }
+    }
+
+    fn class(self) -> Class {
+        if self.is_ascii() {
+            class(self as u8)
+        } else if self.is_uppercase() {
+            Class::Upper
+        } else if self.is_lowercase() {
+            Class::Lower
+        } else if self.is_whitespace() {
+            Class::Delimiter
+        } else {
+            Class::Other
+        }
+    }
+
+    fn is_upper(self) -> bool {
+        self.is_uppercase()
+    }
+}
+
+/// Extra for query character `i` on `p` when it was typed in uppercase
+/// and `p` is that very letter.
+#[inline(always)]
+fn cased<U: Unit>(typed: &[U], i: usize, p: U) -> i32 {
+    if p.is_upper() && typed[i] == p { BONUS_CASE } else { 0 }
+}
+
+/// Smallest window `first..=last` of `path` that can hold the match of
+/// `q`, or `None` when it is not a subsequence of it.
+fn window<U: Unit>(q: &[U], path: &[U]) -> Option<(usize, usize)> {
+    let mut i = 0;
+    let mut first = 0;
+    for (j, &p) in path.iter().enumerate() {
+        if q[i] == p.fold() {
+            if i == 0 {
+                first = j;
+            }
+            i += 1;
+            if i == q.len() {
+                break;
             }
         }
-        if i < q.len() {
-            return None;
-        }
-        // The last query character as far right as the rest allows.
-        let mut i = q.len();
-        let mut last = path.len();
-        for j in (first..path.len()).rev() {
-            if self.eq(q[i - 1], path[j]) {
-                if i == q.len() {
-                    last = j;
-                }
-                i -= 1;
-                if i == 0 {
-                    break;
-                }
+    }
+    if i < q.len() {
+        return None;
+    }
+    // The last query character as far right as the rest allows.
+    let mut i = q.len();
+    let mut last = path.len();
+    for j in (first..path.len()).rev() {
+        if q[i - 1] == path[j].fold() {
+            if i == q.len() {
+                last = j;
+            }
+            i -= 1;
+            if i == 0 {
+                break;
             }
         }
-        Some((first, last))
     }
+    Some((first, last))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -353,36 +496,66 @@ pub struct Scratch {
     chunk: Vec<i32>,
     /// Where each match came from, when positions are wanted.
     from: Vec<u32>,
+    /// The path's characters and their byte offsets, for a query that is
+    /// not ASCII.
+    chars: Vec<char>,
+    offsets: Vec<usize>,
 }
 
 /// Score of `query` against `path`, whose file name starts at `name`;
 /// `None` when it does not match. Higher is better.
 pub fn score(query: &Query, path: &str, name: usize, scratch: &mut Scratch) -> Option<i32> {
-    run::<false>(query, path.as_bytes(), name, scratch).map(|(s, _)| s)
+    matched::<false>(query, path, name, scratch).map(|(s, _)| s)
 }
 
-/// The byte offsets of `path` that the best match uses, for highlighting.
+/// The byte offsets of `path` that the best match uses, for highlighting:
+/// each the start of a character.
 pub fn positions(query: &Query, path: &str, name: usize) -> Vec<usize> {
     let mut scratch = Scratch::default();
-    run::<true>(query, path.as_bytes(), name, &mut scratch).map_or_else(Vec::new, |(_, p)| p)
+    matched::<true>(query, path, name, &mut scratch).map_or_else(Vec::new, |(_, p)| p)
 }
 
-/// The match as a table of query characters by path bytes inside the
-/// window that can hold it: `score[i][j]` is the best score with query
-/// character `i` at byte `j`.
-fn run<const TRACE: bool>(query: &Query, path: &[u8], name: usize, s: &mut Scratch) -> Option<(i32, Vec<usize>)> {
-    let q = &query.bytes;
-    if q.is_empty() {
+fn matched<const TRACE: bool>(query: &Query, path: &str, name: usize, s: &mut Scratch) -> Option<(i32, Vec<usize>)> {
+    if query.is_empty() {
         return Some((0, Vec::new()));
     }
-    let (first, last) = query.window(path)?;
+    if query.chars.is_empty() {
+        return run::<u8, TRACE>(&query.bytes, &query.typed, query.path, path.as_bytes(), name, s);
+    }
+    if query.wide && path.is_ascii() {
+        return None;
+    }
+    let (mut chars, mut offsets) = (std::mem::take(&mut s.chars), std::mem::take(&mut s.offsets));
+    chars.clear();
+    offsets.clear();
+    let mut name_at = None;
+    for (at, c) in path.char_indices() {
+        if at >= name && name_at.is_none() {
+            name_at = Some(chars.len());
+        }
+        chars.push(c);
+        offsets.push(at);
+    }
+    let name_at = name_at.unwrap_or(chars.len());
+    let found = run::<char, TRACE>(&query.chars, &query.typed_chars, query.path, &chars, name_at, s)
+        .map(|(score, pos)| (score, pos.into_iter().map(|k| offsets[k]).collect()));
+    s.chars = chars;
+    s.offsets = offsets;
+    found
+}
+
+/// The match as a table of query characters by path units inside the
+/// window that can hold it: `score[i][j]` is the best score with query
+/// character `i` at unit `j`. Positions are indices into `path`.
+fn run<U: Unit, const TRACE: bool>(q: &[U], typed: &[U], whole: bool, path: &[U], name: usize, s: &mut Scratch) -> Option<(i32, Vec<usize>)> {
+    let (first, last) = window(q, path)?;
     let w = last + 1 - first;
     let win = &path[first..=last];
     s.bonus.clear();
-    let mut prev = if first == 0 { Class::Slash } else { class(path[first - 1]) };
+    let mut prev = if first == 0 { Class::Slash } else { path[first - 1].class() };
     for (j, &b) in win.iter().enumerate() {
-        let cur = class(b);
-        let name_bonus = if !query.path && first + j >= name { BONUS_NAME } else { 0 };
+        let cur = b.class();
+        let name_bonus = if !whole && first + j >= name { BONUS_NAME } else { 0 };
         s.bonus.push(bonus(prev, cur) + name_bonus);
         prev = cur;
     }
@@ -397,8 +570,8 @@ fn run<const TRACE: bool>(query: &Query, path: &[u8], name: usize, s: &mut Scrat
     }
     // First row.
     for (j, &b) in win.iter().enumerate() {
-        if query.eq(q[0], b) {
-            s.score[j] = SCORE_MATCH + s.bonus[j] * FIRST_MULTIPLIER + query.cased(0, b);
+        if q[0] == b.fold() {
+            s.score[j] = SCORE_MATCH + s.bonus[j] * FIRST_MULTIPLIER + cased(typed, 0, b);
             s.chunk[j] = s.bonus[j];
         }
     }
@@ -418,10 +591,10 @@ fn run<const TRACE: bool>(query: &Query, path: &[u8], name: usize, s: &mut Scrat
                 }
             }
             s.score[cr + j] = NONE;
-            if j == 0 || !query.eq(qc, b) {
+            if j == 0 || qc != b.fold() {
                 continue;
             }
-            let hit = SCORE_MATCH + query.cased(i, b);
+            let hit = SCORE_MATCH + cased(typed, i, b);
             let b = s.bonus[j];
             let diag = s.score[pr + j - 1];
             let chunk = s.chunk[pr + j - 1];
@@ -582,6 +755,13 @@ fn recent_bonus(rank: usize) -> i32 {
     (8 - rank as i32 / 4).max(2)
 }
 
+/// `files` without repeats, first place kept, as many as `ranks` can
+/// count.
+fn unique(files: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    files.iter().filter(|f| seen.insert(f.as_str())).take(u8::MAX as usize - 1).cloned().collect()
+}
+
 /// The search in files of the finder.
 #[derive(Default)]
 struct Text {
@@ -612,9 +792,6 @@ pub struct Finder {
     scan: Option<Scan>,
     fresh: Option<Index>,
     capped: bool,
-    /// Recent files put at the head of the listing before the scan found
-    /// them, until it does.
-    seeded: HashSet<String>,
     /// Every match of `matched_for` among the first `matched_upto` paths.
     matches: Vec<Hit>,
     matched_for: Option<String>,
@@ -622,6 +799,9 @@ pub struct Finder {
     /// The best matches, in order.
     pub top: Vec<Hit>,
     pub selected: usize,
+    /// The selection was moved by hand: it stays on its file while the
+    /// list grows, instead of on the best match.
+    moved: bool,
     pub scroll: usize,
     /// Trackpad scrolling not yet worth a whole row, in pixels.
     pub scroll_px: f64,
@@ -641,9 +821,18 @@ impl Finder {
     /// Opens on `root`, showing `cached` (a listing of it from before, and
     /// whether it stopped at `MAX_FILES`) at once while a new scan brings
     /// it up to date.
+    #[cfg(test)]
     pub fn new(root: PathBuf, cached: Option<(Arc<Index>, bool)>, wake: impl Fn() + Send + Sync + 'static) -> Finder {
+        Finder::with_recent(root, cached, &[], wake)
+    }
+
+    /// The same, with the files opened from here before (see
+    /// `set_recent`). Without a cached listing, those the scan will list
+    /// lead at once, before it has found them: the scan checks them first.
+    pub fn with_recent(root: PathBuf, cached: Option<(Arc<Index>, bool)>, recent: &[String], wake: impl Fn() + Send + Sync + 'static) -> Finder {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let scan = Scan::start(root.clone(), {
+        let seeds = if cached.is_none() { unique(recent) } else { Vec::new() };
+        let scan = Scan::start(root.clone(), seeds, {
             let wake = wake.clone();
             move || wake()
         });
@@ -659,12 +848,12 @@ impl Finder {
             scan: Some(scan),
             fresh,
             capped,
-            seeded: HashSet::new(),
             matches: Vec::new(),
             matched_for: None,
             matched_upto: 0,
             top: Vec::new(),
             selected: 0,
+            moved: false,
             scroll: 0,
             scroll_px: 0.0,
             rev: 0,
@@ -673,24 +862,15 @@ impl Finder {
             grep: Text::default(),
             wake,
         };
-        f.refilter();
+        f.set_recent(recent);
         f
     }
 
     /// Files opened from here before, most recent first: they lead the
     /// list while the query is empty and rank a little higher otherwise.
+    /// A file listed twice keeps its first place.
     pub fn set_recent(&mut self, files: &[String]) {
-        self.recent = files.iter().take(u8::MAX as usize - 1).enumerate().map(|(i, f)| (f.clone(), i)).collect();
-        // Before the first scan has found anything, those that are still
-        // files lead at once; the scan does not list them again.
-        if self.fresh.is_none() && self.scan.is_some() && self.index.len() == 0 && self.seeded.is_empty() {
-            let index = Arc::make_mut(&mut self.index);
-            for f in files.iter().take(self.recent.len()) {
-                if std::fs::metadata(self.root.join(f)).is_ok_and(|m| m.is_file()) && self.seeded.insert(f.clone()) {
-                    index.push(f);
-                }
-            }
-        }
+        self.recent = unique(files).into_iter().enumerate().map(|(i, f)| (f, i)).collect();
         self.ranks.clear();
         self.matched_for = None;
         self.refilter();
@@ -760,6 +940,7 @@ impl Finder {
         }
         self.mode = mode;
         self.selected = 0;
+        self.moved = false;
         self.scroll = 0;
         self.scroll_px = 0.0;
         self.matched_for = None;
@@ -817,6 +998,7 @@ impl Finder {
         // Dropping the running search stops it.
         self.grep = Text { searched: Some(key), ..Text::default() };
         self.selected = 0;
+        self.moved = false;
         self.scroll = 0;
         self.rev += 1;
         if text.chars().count() < search::MIN_QUERY {
@@ -832,7 +1014,7 @@ impl Finder {
             }
             return;
         }
-        match search::Search::start(self.root.clone(), &text, self.options, Some(self.index.clone()), self.wake.clone()) {
+        match search::Search::start(self.root.clone(), &text, self.options, self.index.clone(), self.wake.clone()) {
             Ok(s) => self.grep.search = Some(s),
             Err(e) => self.grep.error = Some(e),
         }
@@ -890,12 +1072,16 @@ impl Finder {
         let done = scan.done();
         let grew = match self.fresh.as_mut() {
             Some(fresh) => {
-                scan.take(fresh, &mut HashSet::new());
+                scan.take(fresh);
                 false
             }
-            None => scan.take(Arc::make_mut(&mut self.index), &mut self.seeded),
+            None => scan.take(Arc::make_mut(&mut self.index)),
         };
         let capped = scan.capped();
+        // Recent files put first that the whole listing does not have are
+        // gone or ignored now: they go. A listing that stopped at its
+        // limit keeps them: they were checked as the walk lists files.
+        let unlisted = if done && !capped { scan.unwalked() } else { HashSet::new() };
         if grew {
             self.refilter();
         }
@@ -904,9 +1090,6 @@ impl Finder {
         }
         self.capped = capped;
         self.scan = None;
-        // Recent files put first that the whole listing does not have are
-        // ignored now: they go.
-        let unlisted = std::mem::take(&mut self.seeded);
         let fresh = match self.fresh.take() {
             Some(fresh) => Some(fresh),
             None if !unlisted.is_empty() && !capped => {
@@ -917,13 +1100,14 @@ impl Finder {
             None => None,
         };
         if let Some(fresh) = fresh {
-            let (path, selected, scroll) = (self.path(self.selected).map(str::to_string), self.selected, self.scroll);
+            let (path, selected, scroll, moved) = (self.path(self.selected).map(str::to_string), self.selected, self.scroll, self.moved);
             self.index = Arc::new(fresh);
             self.ranks.clear();
             self.matched_for = None;
             self.refilter();
-            if self.mode == Mode::Files {
+            if self.mode == Mode::Files && moved {
                 self.reselect(path, selected, scroll);
+                self.moved = true;
             }
         }
         if self.grep.waiting {
@@ -958,13 +1142,18 @@ impl Finder {
         let mut added = match_range(&query, &self.index, self.matched_upto.min(len)..len);
         self.boost(&mut added, empty);
         if same {
-            // Only new paths: merge their best with the best so far,
-            // keeping the selection on its file.
+            // Only new paths: merge their best with the best so far. A
+            // selection moved by hand stays on its file, else it stays on
+            // the best match.
             let (path, selected, scroll) = (self.path(self.selected).map(str::to_string), self.selected, self.scroll);
             self.matches.extend_from_slice(&added);
             added.extend_from_slice(&self.top);
             self.top = best(&self.index, &mut added, LIMIT);
-            self.reselect(path, selected, scroll);
+            if self.moved {
+                self.reselect(path, selected, scroll);
+            } else {
+                self.selected = 0;
+            }
         } else {
             let index = &*self.index;
             let narrower = self
@@ -983,6 +1172,7 @@ impl Finder {
             };
             self.top = best(index, &mut self.matches, LIMIT);
             self.selected = 0;
+            self.moved = false;
             self.scroll = 0;
         }
         self.matched_for = Some(text);
@@ -1010,6 +1200,7 @@ impl Finder {
             return;
         }
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
+        self.moved = true;
         self.reveal(rows);
     }
 
@@ -1035,6 +1226,7 @@ impl Finder {
         }
         let to = self.selected as isize + pages * rows.max(1) as isize;
         self.selected = to.clamp(0, n as isize - 1) as usize;
+        self.moved = true;
         self.reveal(rows);
     }
 
@@ -1165,10 +1357,10 @@ mod tests {
             let q = Query::new(query);
             let name = path.rfind('/').map_or(0, |i| i + 1);
             let pos = positions(&q, path, name);
-            assert_eq!(pos.len(), q.bytes.len(), "{query} {path}");
+            assert_eq!(pos.len(), q.len(), "{query} {path}");
             assert!(pos.windows(2).all(|w| w[0] < w[1]));
             for (k, &p) in pos.iter().enumerate() {
-                assert!(q.eq(q.bytes[k], path.as_bytes()[p]));
+                assert_eq!(q.bytes[k], path.as_bytes()[p].to_ascii_lowercase());
             }
         }
         assert!(positions(&Query::new("zz"), "src/main.rs", 4).is_empty());
@@ -1228,13 +1420,13 @@ mod tests {
     }
 
     fn scan_all(root: &Path) -> Vec<String> {
-        let scan = Scan::start(root.to_path_buf(), || {});
+        let scan = Scan::start(root.to_path_buf(), Vec::new(), || {});
         let deadline = Instant::now() + Duration::from_secs(10);
         while !scan.done() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
         let mut index = Index::default();
-        scan.take(&mut index, &mut HashSet::new());
+        scan.take(&mut index);
         let mut paths: Vec<String> = (0..index.len()).map(|i| index.path(i).to_string()).collect();
         paths.sort();
         paths
@@ -1506,11 +1698,17 @@ mod tests {
         std::fs::write(dir.join("zz/deep/last.rs"), "x").unwrap();
         std::fs::write(dir.join(".gitignore"), "ignored.rs\n").unwrap();
         std::fs::write(dir.join("ignored.rs"), "x").unwrap();
-        let mut f = Finder::new(dir.clone(), None, || {});
-        f.set_recent(&["zz/deep/last.rs".into(), "gone.rs".into(), "ignored.rs".into()]);
-        // Before the scan has found anything.
+        let recent = ["zz/deep/last.rs".into(), "gone.rs".into(), "ignored.rs".into()];
+        let mut f = Finder::with_recent(dir.clone(), None, &recent, || {});
+        // The first rows to arrive, before the walk has found anything:
+        // the recent files the walk lists, not the ignored one.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while f.total() == 0 && Instant::now() < deadline {
+            f.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(f.index().path(0), "zz/deep/last.rs");
         assert_eq!(f.target(0), Some(("zz/deep/last.rs".to_string(), None)));
-        assert_eq!(f.target(1), Some(("ignored.rs".to_string(), None)));
         let (listing, _) = finish(&mut f);
         let paths: Vec<&str> = (0..listing.len()).map(|i| listing.path(i)).collect();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1570,6 +1768,236 @@ mod tests {
         assert_eq!(f.text_files(), 50);
     }
 
+    #[test]
+    fn untouched_selection_stays_on_the_best_match_while_the_scan_streams() {
+        let dir = temp_dir("untouched");
+        std::fs::create_dir_all(dir.join("zz")).unwrap();
+        std::fs::write(dir.join("zz/mxaxixn.rs"), "x").unwrap();
+        std::fs::write(dir.join("main.rs"), "x").unwrap();
+        // The weak match is recent, so it is listed before the walk.
+        let mut f = Finder::with_recent(dir.clone(), None, &["zz/mxaxixn.rs".into()], || {});
+        f.push("main");
+        finish(&mut f);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(f.path(0), Some("main.rs"), "the better match ranks first");
+        assert_eq!(f.target(f.selected), Some(("main.rs".to_string(), None)), "Return opens the best match");
+    }
+
+    /// The same, step by step: paths arrive while a query is typed. The
+    /// selection stays on the best match until it is moved, then on its
+    /// file.
+    #[test]
+    fn the_selection_follows_its_file_only_once_moved() {
+        let mut f = Finder::new(PathBuf::from("/nonexistent-nyx-finder"), Some((Arc::new(Index::default()), false)), || {});
+        let arrive = |f: &mut Finder, p: &str| {
+            Arc::make_mut(&mut f.index).push(p);
+            f.refilter();
+        };
+        f.push("main");
+        arrive(&mut f, "zz/mxaxixn.rs");
+        assert_eq!(f.path(f.selected), Some("zz/mxaxixn.rs"));
+        arrive(&mut f, "main.rs");
+        assert_eq!((f.selected, f.path(0)), (0, Some("main.rs")));
+        f.step(1, 10);
+        assert_eq!(f.path(f.selected), Some("zz/mxaxixn.rs"));
+        arrive(&mut f, "src/main.rs");
+        assert_eq!(f.path(f.selected), Some("zz/mxaxixn.rs"));
+        // A new query starts over at the best match.
+        f.push(".");
+        arrive(&mut f, "main.c");
+        assert_eq!(f.selected, 0);
+    }
+
+    #[test]
+    fn a_recent_file_listed_twice_keeps_its_first_rank() {
+        let dir = temp_dir("dup-recent");
+        for n in ["a.rs", "b.rs", "c.rs"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        let mut f = listed(&dir);
+        f.set_recent(&["a.rs".into(), "b.rs".into(), "a.rs".into()]);
+        let order = rows(&f);
+        let mut g = Finder::with_recent(dir.clone(), None, &["a.rs".into(), "a.rs".into(), "b.rs".into()], || {});
+        let (listing, _) = finish(&mut g);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(order, ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(rows(&g), ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(listing.len(), 3, "listed once");
+    }
+
+    /// A recent file named in another case than on disk (the disk may
+    /// ignore case) is not listed beside the real one, and is forgotten.
+    #[test]
+    fn a_recent_file_in_another_case_is_not_listed_twice() {
+        let dir = temp_dir("case-recent");
+        std::fs::write(dir.join("readme.md"), "x").unwrap();
+        let mut f = Finder::with_recent(dir.clone(), None, &["README.md".into(), "readme.md".into()], || {});
+        let (listing, _) = finish(&mut f);
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths: Vec<&str> = (0..listing.len()).map(|i| listing.path(i)).collect();
+        assert_eq!(paths, ["readme.md"]);
+        assert_eq!(f.gone_recent(), ["README.md"]);
+    }
+
+    #[test]
+    fn a_non_ascii_query_does_not_match_across_characters() {
+        // "é" is C3 A9; "ã©" is C3 A3 C2 A9.
+        assert_eq!(sc("é", "ã©.txt"), None);
+        let q = Query::new("é");
+        let pos = positions(&q, "ã©.txt", 0);
+        assert!(pos.iter().all(|&p| "ã©.txt".is_char_boundary(p)), "{pos:?}");
+        // Matches and highlights fall on whole characters.
+        let path = "docs/ünïcode/résumé.md";
+        let name = path.rfind('/').unwrap() + 1;
+        let pos = positions(&Query::new("résumé"), path, name);
+        assert_eq!(pos.iter().map(|&p| &path[p..p + path[p..].chars().next().unwrap().len_utf8()]).collect::<String>(), "résumé");
+        assert!(pos.iter().all(|&p| p >= name));
+        let pos = positions(&Query::new("ü/r"), path, name);
+        assert_eq!(pos, [5, 14, 15]);
+        // An ASCII query on a path that is not ASCII.
+        assert_eq!(positions(&Query::new("rsm"), path, name), [15, 18, 24]);
+    }
+
+    #[test]
+    fn case_is_ignored_beyond_ascii() {
+        assert!(sc("école", "École.md").is_some());
+        assert!(sc("École", "école.md").is_some());
+        assert!(sc("ÜBER", "über.txt").is_some());
+        assert!(sc("straße", "STRASSE").is_none(), "simple folding only");
+        // The case typed counts a little more here too.
+        assert_eq!(ranked(&["école.md", "École.md"], "Éc"), ["École.md", "école.md"]);
+    }
+
+    /// After any run of typing, deleting and composing, the finder shows
+    /// exactly the best `LIMIT` of a from-scratch match of its listing
+    /// (recent bonus included), whether the listing came from a cache, a
+    /// first scan with recent files put first, or both.
+    #[test]
+    fn top_is_always_a_fresh_match_of_the_listing() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let names = ["main", "mod", "lib", "Read_me", "a-b", "x.y", "src", "Main", "dir", "ab", "Été", "été"];
+        let exts = ["rs", "md", "txt", ""];
+        for round in 0..6 {
+            let dir = temp_dir(&format!("prop-{round}"));
+            let mut made = Vec::new();
+            for _ in 0..(40 + rnd(400)) {
+                let depth = rnd(3);
+                let mut p = String::new();
+                for _ in 0..depth {
+                    p.push_str(names[rnd(names.len())]);
+                    p.push('/');
+                }
+                p.push_str(names[rnd(names.len())]);
+                let e = exts[rnd(exts.len())];
+                if !e.is_empty() {
+                    p.push('.');
+                    p.push_str(e);
+                }
+                if let Some(parent) = Path::new(&p).parent() {
+                    let _ = std::fs::create_dir_all(dir.join(parent));
+                }
+                if std::fs::write(dir.join(&p), "x").is_ok() {
+                    made.push(p);
+                }
+            }
+            std::fs::write(dir.join(".gitignore"), "*.txt\n").unwrap();
+            let mut recent: Vec<String> = Vec::new();
+            for _ in 0..rnd(12) {
+                let r = if rnd(3) == 0 { format!("gone{}.rs", rnd(5)) } else { made[rnd(made.len())].clone() };
+                recent.push(r);
+            }
+            let cached = if rnd(2) == 0 { Some(finish(&mut Finder::new(dir.clone(), None, || {}))) } else { None };
+            let mut f = Finder::with_recent(dir.clone(), cached, &recent, || {});
+            let unique = unique(&recent);
+            let alphabet: Vec<char> = "mainrsdlb/._ M-éxÉ".chars().collect();
+            for step in 0..120 {
+                match rnd(6) {
+                    0..=2 => f.push(&alphabet[rnd(alphabet.len())].to_string()),
+                    3 => f.pop(),
+                    4 => {
+                        f.preedit = alphabet[rnd(alphabet.len())].to_string();
+                        f.refilter();
+                    }
+                    _ => {
+                        f.preedit.clear();
+                        f.refilter();
+                    }
+                }
+                if step % 7 == 0 {
+                    f.poll();
+                }
+                let index = f.index();
+                let query = Query::new(&f.text());
+                let mut want = match_range(&query, index, 0..index.len());
+                for h in &mut want {
+                    if let Some(r) = unique.iter().position(|p| p == index.path(h.index as usize)) {
+                        h.score += if query.is_empty() { 1_000_000 - r as i32 } else { recent_bonus(r) };
+                    }
+                }
+                let want: Vec<&str> = best(index, &mut want, LIMIT).iter().map(|h| index.path(h.index as usize)).collect();
+                let got: Vec<&str> = f.top.iter().map(|h| index.path(h.index as usize)).collect();
+                assert_eq!(got, want, "round {round} step {step} query {:?}", f.text());
+                assert_eq!(f.matched(), match_range(&query, index, 0..index.len()).len());
+                assert!(f.top.is_empty() || f.selected < f.top.len());
+                if !f.moved {
+                    assert_eq!(f.selected, 0, "round {round} step {step}");
+                }
+            }
+            if f.scanning() {
+                finish(&mut f);
+            }
+            let paths: Vec<&str> = (0..f.index().len()).map(|i| f.index().path(i)).collect();
+            let set: HashSet<&str> = paths.iter().copied().collect();
+            assert_eq!(set.len(), paths.len(), "round {round}: a path listed twice");
+            assert!(paths.iter().all(|p| !p.ends_with(".txt") && !p.starts_with("gone")), "round {round}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A root that is a symlink to a directory is listed through the link
+    /// (a pane's directory reported by OSC 7 can be one), and its recent
+    /// files are not forgotten.
+    #[test]
+    fn a_symlinked_root_is_listed_and_keeps_its_recent_files() {
+        let real = temp_dir("real-root");
+        let link = real.with_file_name(format!("nyx-finder-link-root-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        std::fs::write(real.join("src/a.rs"), "x").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut f = Finder::with_recent(link.clone(), None, &["src/a.rs".into()], || {});
+        finish(&mut f);
+        let gone = f.gone_recent();
+        let total = f.total();
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&real);
+        assert_eq!(total, 1);
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    /// Text mode on a root that cannot be listed still ends its search:
+    /// "searching…" does not stay.
+    #[test]
+    fn text_search_ends_when_the_root_cannot_be_listed() {
+        let mut f = Finder::with_recent(PathBuf::from("/nonexistent-nyx-finder-root"), None, &["a.rs".into()], || {});
+        f.set_mode(Mode::Text);
+        f.push("needle");
+        assert!(f.searching());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while f.searching() && Instant::now() < deadline {
+            f.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!f.searching());
+        assert_eq!(f.len(), 0);
+    }
+
     /// Times of an empty-query refilter with 50 recent files on 500,000
     /// paths. Run with `cargo test --release boost_cost -- --ignored
     /// --nocapture`.
@@ -1596,8 +2024,9 @@ mod tests {
         }
     }
 
-    /// Match times on a made-up tree of 200,000 paths. Run with
-    /// `cargo test --release finder_speed -- --ignored --nocapture`.
+    /// Match times on a made-up tree of 500,000 paths, the most listed:
+    /// the median of 7 runs, on all threads and on one. Run with
+    /// `cargo test --release --bin nyx finder_speed -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn finder_speed() {
@@ -1606,34 +2035,37 @@ mod tests {
         let exts = ["rs", "md", "toml", "json", "ts", "png"];
         let mut index = Index::default();
         let mut k = 0usize;
-        while index.len() < 200_000 {
+        while index.len() < MAX_FILES {
             let d = dirs[k % dirs.len()];
             let w1 = words[(k / 7) % words.len()];
             let w2 = words[(k / 3) % words.len()];
             let e = exts[k % exts.len()];
-            index.push(&format!("{d}/{w1}_{}/{w2}{k}.{e}", k % 97));
+            // A few names that are not ASCII, as in real trees.
+            let accent = if k.is_multiple_of(50) { "_résumé" } else { "" };
+            index.push(&format!("{d}/{w1}_{}/{w2}{accent}{k}.{e}", k % 97));
             k += 1;
         }
-        for query in ["", "m", "main", "src/main", "rndr", "termcfg", "zzz", "ParserWindow"] {
+        let median = |mut t: Vec<f64>| {
+            t.sort_by(f64::total_cmp);
+            t[t.len() / 2]
+        };
+        for query in ["", "m", "main", "src/main", "rndr", "termcfg", "zzz", "ParserWindow", "résumé", "RÉSUMÉ"] {
             let q = Query::new(query);
-            let start = Instant::now();
-            let mut hits = match_range(&q, &index, 0..index.len());
-            let matched = start.elapsed();
-            let top = best(&index, &mut hits, LIMIT);
-            let total = start.elapsed();
-            let start = Instant::now();
-            let mut scratch = Scratch::default();
-            let one = (0..index.len()).filter(|&i| score(&q, index.path(i), index.name_start(i), &mut scratch).is_some()).count();
-            let single = start.elapsed();
-            assert_eq!(one, hits.len());
-            println!(
-                "{query:>14}: {:>7} matches, match {:>6.2} ms, with top {} {:>6.2} ms, one thread {:>6.2} ms",
-                hits.len(),
-                matched.as_secs_f64() * 1000.0,
-                top.len(),
-                total.as_secs_f64() * 1000.0,
-                single.as_secs_f64() * 1000.0
-            );
+            let (mut multi, mut single) = (Vec::new(), Vec::new());
+            let mut n = 0;
+            for _ in 0..7 {
+                let start = Instant::now();
+                let mut hits = match_range(&q, &index, 0..index.len());
+                best(&index, &mut hits, LIMIT);
+                multi.push(start.elapsed().as_secs_f64() * 1000.0);
+                n = hits.len();
+                let start = Instant::now();
+                let mut scratch = Scratch::default();
+                let one = (0..index.len()).filter(|&i| score(&q, index.path(i), index.name_start(i), &mut scratch).is_some()).count();
+                single.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert_eq!(one, n);
+            }
+            println!("{query:>14}: {n:>7} matches, with top {:>7.2} ms, one thread {:>7.2} ms", median(multi), median(single));
         }
     }
 }

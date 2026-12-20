@@ -70,6 +70,9 @@ impl Pty {
         cmd.args(["--exact", "child_editor", "--nocapture", "--test-threads=1", "-q"])
             .env(CHILD, file)
             .env("TERM_PROGRAM", "nyx")
+            // Copies that cannot go next to the file stay out of the
+            // user's own directory.
+            .env(nyx_edit::recover::DIR_VAR, std::env::temp_dir().join(format!("nyx-edit-process-{}-recover", std::process::id())))
             .stdin(io(self.slave))
             .stdout(io(self.slave))
             .stderr(io(self.slave));
@@ -414,4 +417,64 @@ fn a_drag_after_the_text_got_shorter_keeps_the_editor_running() {
     let _ = child.kill();
     let _ = child.wait();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Every signal that would end the editor unhandled (SIGINT from `kill
+/// -INT` or a supervisor, SIGUSR1, SIGALRM, ...) keeps the unsaved changes
+/// in a recovery copy and puts the terminal back, as SIGHUP does.
+#[test]
+fn ending_signals_keep_unsaved_changes_and_restore_the_terminal() {
+    for (sig, name) in [(libc::SIGINT, "int"), (libc::SIGUSR1, "usr1"), (libc::SIGALRM, "alrm")] {
+        let dir = dir(name);
+        let path = dir.join("a.txt");
+        let mut pty = Pty::new();
+        let mut child = modified(&mut pty, &path);
+        unsafe { libc::kill(child.id() as i32, sig) };
+        let status = pty.wait(&mut child);
+        assert_eq!(status.code(), Some(128 + sig), "signal {name}");
+        assert_eq!(std::fs::read_to_string(dir.join(".a.txt.nyx-recover")).ok().as_deref(), Some("hello one\n"), "signal {name}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+        pty.until("the terminal back", Pty::restored);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// A storm of resizes (SIGWINCH after SIGWINCH, sizes down to 1×1) while
+/// typing: the editor keeps running, and once the storm ends the screen is
+/// whole at the last size with all the typing in it.
+#[test]
+fn a_resize_storm_while_typing() {
+    let dir = dir("storm");
+    let path = dir.join("s.txt");
+    std::fs::write(&path, "first line\nsecond line\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the first paint", |p| p.has("first line"));
+    let mut seed = 7u64;
+    for i in 0..300 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let (cols, rows) = (1 + (seed % 70) as u16, 1 + ((seed >> 8) % 20) as u16);
+        let ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        unsafe { libc::ioctl(pty.master, libc::TIOCSWINSZ, &ws) };
+        if i % 10 == 0 {
+            pty.send(b"x");
+        }
+        pty.pump(1);
+    }
+    let ws = libc::winsize { ws_row: 10, ws_col: 60, ws_xpixel: 0, ws_ypixel: 0 };
+    unsafe { libc::ioctl(pty.master, libc::TIOCSWINSZ, &ws) };
+    pty.term.resize(60, 10);
+    pty.send(b"\x1b[97;9u"); // ⌘A: something to redraw
+    pty.send(b"\x1b"); // Esc
+    pty.until("the typing at the last size", |p| p.has(&format!("{}first line", "x".repeat(30))));
+    assert!(child.try_wait().unwrap().is_none(), "the editor died in the storm");
+    let screen = pty.screen();
+    let rows: Vec<&str> = screen.lines().collect();
+    assert_eq!(rows.len(), 10);
+    assert!(rows[9].contains("Ln 1"), "status row not on the last row:\n{screen}");
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::remove_dir_all(&dir).unwrap();
 }

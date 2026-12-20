@@ -36,9 +36,11 @@ not followed: not FIFOs, sockets or devices. At the home directory,
 when it is shown again from the last listing.
 
 The list runs on background threads and fills in as files are found; the
-footer shows "scanning…" until it is complete. Opening the finder again on
-the same directory shows the last listing at once while a new one replaces
-it in the background; when it does, the selection stays on the same file.
+footer shows "scanning…" until it is complete. While it fills in, the
+selection stays on the best match; once you move it, it stays on its file.
+Opening the finder again on the same directory shows the last listing at
+once while a new one replaces it in the background; when it does, a
+selection you moved stays on the same file.
 
 ## How it matches
 
@@ -47,9 +49,11 @@ necessarily next to each other: `fmain` finds `src/finder/main.rs`. Matches
 that start a file or directory name, follow `_`, `-` or `.`, start a
 camelCase word, or run together rank higher, and so do letters matched in the
 file name rather than its directories. A `/` in the query matches the path as
-a whole, without the preference for the name. Case is ignored, so
-`DatacheckScript` finds `datacheck_script.rb`; a file that has the letters in
-the case you typed ranks a little higher. Spaces are ignored. With an empty query the
+a whole, without the preference for the name. Case is ignored, also beyond
+ASCII (`école` finds `École.md`, letter by letter: `ß` does not find `SS`),
+so `DatacheckScript` finds `datacheck_script.rb`; a file that has the
+letters in the case you typed ranks a little higher. Accented letters only
+match themselves: `e` does not find `é`. Spaces are ignored. With an empty query the
 shortest paths come first. The matched letters are highlighted.
 
 The count on the right is matching files / files listed; the list shows the
@@ -61,11 +65,18 @@ NyX remembers the files you open from the finder (from either tab), for
 each directory it was opened on: the last 50, for the last 200 directories.
 With an empty query they come first, the last one at the top and marked
 "recent", so ⌘P then Return reopens the file you opened last, also before
-the first listing of a directory has found it. With a query
+the first listing of a directory has found it: the listing looks for the
+recent files first, on its background thread, and shows those it lists
+(not the ignored ones). With a query
 they rank a little higher: a recent file wins over one that matches as well
 or nearly as well, never over a clearly better match. A file that a finished
-listing no longer has is forgotten. The list is kept in
+listing no longer has is forgotten; a listing that stopped at 500,000 files
+forgets nothing. The list is kept in
 `~/Library/Application Support/Nyx/recent.json`; delete it to start over.
+Several NyX processes share it: each adds what it opened and forgot to the
+file as it is at that moment, so none drops what another added. A file
+written by another version of NyX is left as it is, and files opened
+meanwhile are not saved.
 
 ## Search in files
 

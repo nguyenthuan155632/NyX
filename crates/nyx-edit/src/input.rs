@@ -101,11 +101,16 @@ pub struct Mouse {
 pub enum Event {
     Key(Key),
     Paste(String),
+    /// A paste larger than `PASTE_MAX`, dropped.
+    PasteTooLarge,
     Mouse(Mouse),
     Focus(bool),
 }
 
 const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// Largest paste taken, in bytes: the largest file the editor opens.
+pub const PASTE_MAX: usize = crate::doc::MAX_SIZE as usize;
 
 /// Turns bytes into events, keeping an unfinished sequence for the next
 /// read.
@@ -114,6 +119,8 @@ pub struct Decoder {
     pending: Vec<u8>,
     /// Inside a bracketed paste: what it has brought so far.
     paste: Option<Vec<u8>>,
+    /// The paste went past `PASTE_MAX`: the rest is dropped up to its end.
+    paste_over: bool,
     /// A runaway CSI was dropped: its tail, up to the final byte, is
     /// dropped too when it arrives.
     skipping: bool,
@@ -129,19 +136,58 @@ impl Decoder {
         !self.pending.is_empty() && self.paste.is_none()
     }
 
+    /// Inside a bracketed paste, its end not seen yet.
+    pub fn in_paste(&self) -> bool {
+        self.paste.is_some()
+    }
+
+    /// Takes the paste as ended where it is (its end marker never came).
+    pub fn end_paste(&mut self) -> Vec<Event> {
+        let Some(paste) = self.paste.take() else {
+            return Vec::new();
+        };
+        // What is held may only be the start of the end marker.
+        self.pending.clear();
+        vec![self.paste_event(paste)]
+    }
+
+    fn paste_event(&mut self, paste: Vec<u8>) -> Event {
+        if std::mem::take(&mut self.paste_over) {
+            Event::PasteTooLarge
+        } else {
+            Event::Paste(String::from_utf8_lossy(&paste).into_owned())
+        }
+    }
+
+    /// Adds `bytes` to the paste, or drops it all once past `PASTE_MAX`.
+    fn add_to_paste(&mut self, from: usize, to: usize) {
+        let Some(paste) = self.paste.as_mut() else {
+            return;
+        };
+        if self.paste_over {
+            return;
+        }
+        if paste.len() + (to - from) > PASTE_MAX {
+            *paste = Vec::new();
+            self.paste_over = true;
+            return;
+        }
+        paste.extend_from_slice(&self.pending[from..to]);
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
         let mut at = 0;
         loop {
-            if let Some(paste) = self.paste.as_mut() {
+            if self.paste.is_some() {
                 let rest = &self.pending[at..];
                 match find(rest, PASTE_END) {
                     Some(end) => {
-                        paste.extend_from_slice(&rest[..end]);
-                        let text = String::from_utf8_lossy(paste).into_owned();
-                        self.paste = None;
-                        out.push(Event::Paste(text));
+                        self.add_to_paste(at, at + end);
+                        let paste = self.paste.take().unwrap_or_default();
+                        let event = self.paste_event(paste);
+                        out.push(event);
                         at += end + PASTE_END.len();
                         continue;
                     }
@@ -151,8 +197,9 @@ impl Decoder {
                             .rev()
                             .find(|&n| rest.len() >= n && PASTE_END.starts_with(&rest[rest.len() - n..]))
                             .unwrap_or(0);
-                        paste.extend_from_slice(&rest[..rest.len() - keep]);
-                        at = self.pending.len() - keep;
+                        let to = self.pending.len() - keep;
+                        self.add_to_paste(at, to);
+                        at = to;
                         break;
                     }
                 }
@@ -377,6 +424,18 @@ fn parse_csi(b: &[u8]) -> Parsed {
         return if b.len() > 64 { Parsed::Runaway(b.len()) } else { Parsed::Incomplete };
     };
     let len = i + 1;
+    if fin == 0x1b {
+        // Cut short by a new sequence: drop what came before it.
+        return Parsed::Event(i, None);
+    }
+    if fin == b'[' && i == 2 && private.is_none() {
+        // The Linux console's F1 to F5: ESC [ [ A to E.
+        return match b.get(3) {
+            None => Parsed::Incomplete,
+            Some(&c @ b'A'..=b'E') => Parsed::Event(4, key(Code::F(c - b'A' + 1), Mods::NONE)),
+            Some(_) => Parsed::Event(3, None),
+        };
+    }
     if !(0x40..=0x7e).contains(&fin) {
         return Parsed::Event(len, None);
     }
@@ -633,5 +692,25 @@ mod tests {
     fn unknown_sequences_are_dropped() {
         assert_eq!(keys(b"\x1b[?1;2cx"), vec![k(Code::Char('x'), Mods::NONE)]);
         assert_eq!(keys(b"\x1b[I\x1b[O"), vec![Event::Focus(true), Event::Focus(false)]);
+    }
+
+    #[test]
+    fn a_paste_whose_end_never_comes_is_ended_where_it_is() {
+        let mut d = Decoder::new();
+        assert!(d.feed(b"\x1b[200~half a paste\x1b[20").is_empty());
+        assert!(d.in_paste());
+        assert_eq!(d.end_paste(), vec![Event::Paste("half a paste".into())]);
+        assert!(!d.in_paste());
+        // Keys work again.
+        assert_eq!(d.feed(b"a"), vec![k(Code::Char('a'), Mods::NONE)]);
+        assert!(d.end_paste().is_empty());
+    }
+
+    #[test]
+    fn an_escape_cutting_a_csi_short_starts_anew() {
+        assert_eq!(keys(b"\x1b[\x1b[A"), vec![k(Code::Up, Mods::NONE)]);
+        assert_eq!(keys(b"\x1b[1;\x1b[B"), vec![k(Code::Down, Mods::NONE)]);
+        // The Linux console's F1 to F5.
+        assert_eq!(keys(b"\x1b[[A\x1b[[E"), vec![k(Code::F(1), Mods::NONE), k(Code::F(5), Mods::NONE)]);
     }
 }

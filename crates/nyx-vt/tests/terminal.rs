@@ -479,6 +479,29 @@ fn osc_color_set_and_reset() {
 }
 
 #[test]
+fn osc52_clipboard_takes_a_large_cut() {
+    // 20 MiB of base64, past the limit for other strings, in 1 MiB reads.
+    let mut t = term(80, 24);
+    t.advance(b"\x1b]52;c;");
+    let chunk = "QUFB".repeat(1 << 18);
+    for _ in 0..20 {
+        t.advance(chunk.as_bytes());
+    }
+    t.advance(b"\x07");
+    let got: Vec<usize> = events(&mut t)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ClipboardStore { text, .. } => {
+                assert!(text.bytes().all(|b| b == b'A'));
+                Some(text.len())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, [15 << 20]);
+}
+
+#[test]
 fn osc52_clipboard() {
     // Reads are refused by default.
     let mut t = term(80, 24);
@@ -749,7 +772,7 @@ fn osc133_semantic_marks() {
     assert_eq!(
         events(&mut t),
         vec![
-            Event::CommandStarted,
+            Event::CommandStarted { abs_row: 1 },
             Event::CommandFinished { exit: Some(0) }
         ]
     );
@@ -786,6 +809,25 @@ fn osc133_semantic_marks() {
     // Unknown kinds are ignored.
     feed(&mut t, "\x1b]133;Z\x07");
     assert_eq!(t.semantic_marks().len(), 6);
+}
+
+#[test]
+fn osc133_command_start_tells_its_absolute_row() {
+    let mut t = term(20, 3);
+    // Two whole commands in one read, the second once rows scrolled off.
+    feed(
+        &mut t,
+        "\x1b]133;C\x07a\r\nb\r\n\x1b]133;D;0\x07\r\nc\r\n\x1b]133;C\x07d\r\n",
+    );
+    let starts: Vec<u64> = events(&mut t)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::CommandStarted { abs_row } => Some(abs_row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, [0, 4]);
+    assert_eq!(t.abs_line(t.cursor().line as i32), 5);
 }
 
 /// A mark on a later row of a wrapped line survives a reflow: it goes to

@@ -23,8 +23,26 @@ use crate::lang::Language;
 pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 /// Lines longer than this are shown unstyled.
 pub const MAX_LINE_BYTES: usize = 5000;
-/// `spans` parses at most this many lines to reach the asked one; the rest is left to `work`.
-pub const MAX_CATCH_UP: usize = 2000;
+/// Time `spans` may spend in one frame parsing lines to reach the asked
+/// ones; the rest is left to `work`.
+pub const CATCH_UP: Duration = Duration::from_millis(4);
+/// Once `spans` gave up, it tries again when `work` has come this many
+/// lines from the asked line.
+pub const NEAR: usize = 500;
+/// During a frame, a line whose last parse took longer than this, or one
+/// longer than `PROBE` bytes not parsed yet, is left to `work`, between
+/// keystrokes; until then `spans` gives its colours from before.
+pub const DEFER_LINE: Duration = Duration::from_millis(4);
+/// A line whose parse took longer than `SLOW_LINE` twice in a row (the
+/// first parse of a grammar's rule also compiles its patterns) is shown
+/// unstyled. So is a line longer than `PROBE` bytes whose first `PROBE`
+/// bytes take so long that the whole line would take over `PROBE_LIMIT`:
+/// a rough guess, as some grammars cost more at the start of a line, but
+/// it spares the worst lines a first parse.
+pub const SLOW_LINE: Duration = Duration::from_millis(25);
+pub const PROBE: usize = 256;
+pub const PROBE_LIMIT: Duration = Duration::from_millis(150);
+const SLOW: u8 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
@@ -298,6 +316,13 @@ struct Entry {
     spans: Option<Vec<Span>>,
     /// `spans` were computed from `start` and the line's current text.
     ok: bool,
+    /// Parses in a row that took longer than `SLOW_LINE`; at `SLOW` the
+    /// line is shown unstyled and its start state passed on. Kept while
+    /// the line is edited.
+    slow: u8,
+    /// Its last parse took longer than `DEFER_LINE`. Kept while the line
+    /// is edited.
+    defer: bool,
 }
 
 /// Highlights one buffer.
@@ -313,8 +338,11 @@ pub struct Highlighter {
     engine: Option<Engine>,
     lines: Vec<Entry>,
     valid: usize,
-    /// `spans` gave up catching up from this `valid`; asking again from there is pointless.
-    gave_up_at: Option<usize>,
+    /// `spans` gave up catching up to this line (the nearest asked since);
+    /// it waits until `work` comes near it.
+    stalled: Option<usize>,
+    /// Inside a frame (`begin_frame`), when its time for catching up ends.
+    frame: Option<Option<Instant>>,
     dirty: Option<Range<usize>>,
     buf: String,
 }
@@ -345,7 +373,8 @@ impl Highlighter {
             engine: None,
             lines: Vec::new(),
             valid: 0,
-            gave_up_at: None,
+            stalled: None,
+            frame: None,
             dirty: None,
             buf: String::new(),
         }
@@ -399,15 +428,20 @@ impl Highlighter {
     /// Lines [line, line + old) were replaced by `new` lines. A change inside one line is `edited(l, 1, 1)`.
     pub fn edited(&mut self, line: usize, old: usize, new: usize) {
         // An edit below the coloured part changes nothing there: catching
-        // up from `valid` is as far off as before, so `spans` keeps not
-        // trying (each try parses MAX_CATCH_UP lines on the spot).
+        // up from `valid` is as far off as before, so `spans` keeps waiting.
         if line < self.valid {
-            self.gave_up_at = None;
+            self.stalled = None;
         }
         let len = self.lines.len();
         if line >= len {
             return;
         }
+        // A line edited in place keeps what is known of it, and its
+        // colours until it is parsed again.
+        let kept = (old == 1 && new == 1).then(|| {
+            let e = &mut self.lines[line];
+            (e.slow, e.defer, e.spans.take())
+        });
         let (mut old, mut new) = (old, new);
         if new == 0 {
             // The line after the removed ones takes their place: treat it as changed too.
@@ -420,6 +454,10 @@ impl Highlighter {
         self.lines
             .splice(line..line + old, (0..new).map(|_| Entry::default()));
         self.lines[line].start = start;
+        if let Some((slow, defer, spans)) = kept {
+            let e = &mut self.lines[line];
+            (e.slow, e.defer, e.spans) = (slow, defer, spans);
+        }
         self.valid = self.valid.min(line);
         if let Some(d) = self.dirty.take() {
             let map = |x: usize, inside: usize| {
@@ -436,8 +474,20 @@ impl Highlighter {
         }
     }
 
-    /// Spans for `line` of `rope`. None when not ready, not highlighting, or too far
-    /// from the highlighted part of the file (then `work` catches up).
+    /// The view starts drawing a frame: from here to `end_frame`, the calls
+    /// to `spans` share one `CATCH_UP` of time.
+    pub fn begin_frame(&mut self) {
+        self.frame = Some(None);
+    }
+
+    pub fn end_frame(&mut self) {
+        self.frame = None;
+    }
+
+    /// Spans for `line` of `rope`. When `line` is too far from the
+    /// highlighted part of the file to parse now, the spans it had before
+    /// (stale, or None) and `work` catches up. None when not ready or not
+    /// highlighting.
     pub fn spans(&mut self, rope: &Rope, line: usize) -> Option<&[Span]> {
         if !self.ready() {
             return None;
@@ -447,18 +497,28 @@ impl Highlighter {
             return None;
         }
         if line >= self.valid {
-            let far = line - self.valid > MAX_CATCH_UP;
-            if far && self.gave_up_at == Some(self.valid) {
-                return None;
+            if let Some(at) = self.stalled {
+                self.stalled = Some(at.min(line));
+                return self.lines[line].spans.as_deref();
             }
-            let mut parsed = 0;
+            let deadline = match self.frame {
+                Some(Some(d)) => d,
+                frame => {
+                    let d = Instant::now() + CATCH_UP;
+                    if frame.is_some() {
+                        self.frame = Some(Some(d));
+                    }
+                    d
+                }
+            };
             while self.valid <= line {
-                if parsed == MAX_CATCH_UP {
-                    self.gave_up_at = Some(self.valid);
-                    return None;
+                let e = &self.lines[self.valid];
+                let defer = self.frame.is_some() && (e.defer || (e.spans.is_none() && rope.line(self.valid).len_bytes() > PROBE));
+                if defer || Instant::now() >= deadline {
+                    self.stalled = Some(line);
+                    return self.lines[line].spans.as_deref();
                 }
                 self.step(rope, Some(line));
-                parsed += 1;
             }
         }
         self.lines[line].spans.as_deref()
@@ -477,6 +537,9 @@ impl Highlighter {
             if t.elapsed() >= budget {
                 break;
             }
+        }
+        if self.stalled.is_some_and(|at| self.valid + NEAR >= at) {
+            self.stalled = None;
         }
         self.valid < self.lines.len()
     }
@@ -533,28 +596,46 @@ impl Highlighter {
             .expect("start state of the first unknown line");
         let engine = self.engine.as_ref().expect("ready");
 
-        self.buf.clear();
-        for chunk in rope.line(i).chunks() {
-            self.buf.push_str(chunk);
-        }
-        if self.buf.ends_with('\n') {
-            self.buf.pop();
-            if self.buf.ends_with('\r') {
-                self.buf.pop();
-            }
-        }
-        let text_len = self.buf.len();
-        let (spans, end) = if text_len > MAX_LINE_BYTES {
-            (Vec::new(), start.clone())
+        let line = rope.line(i);
+        let slow = self.lines[i].slow;
+        let mut defer = false;
+        let (spans, end, slow) = if slow >= SLOW || line.len_bytes() > MAX_LINE_BYTES + 2 {
+            (Vec::new(), start.clone(), slow)
         } else {
+            self.buf.clear();
+            for chunk in line.chunks() {
+                self.buf.push_str(chunk);
+            }
+            if self.buf.ends_with('\n') {
+                self.buf.pop();
+                if self.buf.ends_with('\r') {
+                    self.buf.pop();
+                }
+            }
+            let text_len = self.buf.len();
             self.buf.push('\n');
-            highlight_line(engine, &start, &self.buf, text_len)
+            // Timed twice when slow, the first time maybe compiling.
+            let probe_slow = || too_slow(engine, &start, &self.buf, text_len) && too_slow(engine, &start, &self.buf, text_len);
+            if text_len > MAX_LINE_BYTES {
+                (Vec::new(), start.clone(), 0)
+            } else if text_len > PROBE && probe_slow() {
+                (Vec::new(), start.clone(), SLOW)
+            } else {
+                let t = cpu_time();
+                let (spans, end) = highlight_line(engine, &start, &self.buf, text_len);
+                let took = cpu_time().saturating_sub(t);
+                defer = took > DEFER_LINE;
+                let slow = if text_len > PROBE && took > SLOW_LINE { slow + 1 } else { 0 };
+                (spans, end, slow)
+            }
         };
 
         let entry = &mut self.lines[i];
         let changed = entry.spans.as_ref() != Some(&spans);
         entry.spans = Some(spans);
         entry.ok = true;
+        entry.slow = slow;
+        entry.defer = defer;
         if changed && asked != Some(i) {
             self.mark_dirty(i);
         }
@@ -630,6 +711,30 @@ pub fn highlight_text(lang: &'static Language, text: &str) -> Option<Vec<Vec<Spa
         state = end;
     }
     Some(out)
+}
+
+/// Whether parsing `line` (of `text_len` bytes and its "\n") would take
+/// longer than `PROBE_LIMIT`, judged by the time its first `PROBE` bytes take.
+fn too_slow(engine: &Engine, start: &Arc<State>, line: &str, text_len: usize) -> bool {
+    let mut cut = PROBE;
+    while !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut parse = start.0.clone();
+    let t = cpu_time();
+    let _ = parse.parse_line(&line[..cut], engine.set);
+    cpu_time().saturating_sub(t).as_secs_f64() * (text_len as f64 / cut as f64) > PROBE_LIMIT.as_secs_f64()
+}
+
+/// CPU time of this thread: what a parse costs, whatever else the machine
+/// is doing.
+fn cpu_time() -> Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid timespec to write to.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return Duration::ZERO;
+    }
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }
 
 /// Spans of one line (with its "\n") and the state after it.
@@ -911,12 +1016,20 @@ mod tests {
 
     #[test]
     fn catch_up_limit_then_work() {
-        let src = rust_source(3 * MAX_CATCH_UP);
+        // Far more than `CATCH_UP` lets `spans` parse.
+        let src = rust_source(20_000);
         let rope = Rope::from_str(&src);
         let mut h = ready(lang_of("a.rs"), rope.len_bytes());
         let far = rope.len_lines() - 5;
+        while h.highlighted_lines() < 10 {
+            h.work(&rope, Duration::from_millis(1));
+        }
         assert!(h.spans(&rope, far).is_none());
+        // Given up: no more tries until `work` comes near.
+        let t = Instant::now();
         assert!(h.spans(&rope, far + 1).is_none());
+        assert!(t.elapsed() < CATCH_UP);
+        // Lines already coloured still come.
         assert!(h.spans(&rope, 3).is_some());
         while h.work(&rope, Duration::from_millis(5)) {}
         let dirty = h.take_dirty().expect("work coloured lines");
@@ -1087,6 +1200,10 @@ mod tests {
             }
             let n = rope.len_lines();
             let top = rng.below(n);
+            let frame = rng.below(2) == 0;
+            if frame {
+                h.begin_frame();
+            }
             for l in top..(top + 30).min(n) {
                 match h.spans(&rope, l) {
                     Some(s) => {
@@ -1096,6 +1213,9 @@ mod tests {
                         painted.remove(&l);
                     }
                 }
+            }
+            if frame {
+                h.end_frame();
             }
             if rng.below(3) == 0 {
                 h.work(&rope, Duration::from_micros(rng.below(300) as u64));

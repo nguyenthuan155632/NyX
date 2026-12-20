@@ -47,30 +47,34 @@ Other programs can list the running app's tabs and switch between them:
 ```sh
 nyx tabs              # one line per tab
 nyx tab 4521 2        # make the third tab of window 4521 the active one
+nyx tab --id 17       # make the tab with id 17 the active one
 ```
 
 `nyx tabs` prints a line per tab, windows from front to back and each
 window's tabs in tab bar order (sessions, then files: see
-[tab groups](shortcuts.md#tab-groups)), with five fields separated by tab
+[tab groups](shortcuts.md#tab-groups)), with six fields separated by tab
 characters: the window's number (the `windowNumber` macOS gives it, which is
 also its CGWindowID, so window lists and screen capture find the same
 window), the tab's place in the tab bar from 0, `1` for the window's active
 tab or `0`, and the title the tab bar shows (its name, the file being
 edited or the directory, see [tab titles](shortcuts.md#tab-titles)), with
 tabs, newlines and other control characters turned into spaces, and the
-tab's group, `session` or `file`. The group came last, after the first
-four, so scripts that read those keep working. A window not on screen yet
-is not listed.
+tab's group, `session` or `file`, and the tab's id. The group and the id
+came last, after the first four, so scripts that read those keep working.
+A window not on screen yet is not listed.
 
 ```
-4521	0	0	nyx	session
-4521	1	1	main.rs	file
-88	0	1	~	session
+4521	0	0	nyx	session	3
+4521	1	1	main.rs	file	12
+88	0	1	~	session	7
 ```
 
 `nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it
-does not bring the window to the front. Neither command starts NyX; with no
-app running they fail.
+does not bring the window to the front. A tab's place can change between
+`nyx tabs` and `nyx tab` (a tab closed, or moved to the other group);
+`nyx tab --id ID` selects by the id from the sixth field instead, which
+stays with its tab until the tab closes and is never reused while NyX runs.
+Neither command starts NyX; with no app running they fail.
 
 The same requests go straight over `nyx.sock`, one per connection: write the
 request, shut down the writing side, read the answer to the end.
@@ -79,6 +83,7 @@ request, shut down the writing side, read the answer to the end.
 | --- | --- |
 | `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
+| `nyx 1 tab id <id>\n` | `ok\n` |
 
 Nothing may follow the request line. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
