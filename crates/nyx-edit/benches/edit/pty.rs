@@ -669,11 +669,12 @@ pub fn memory(dir: &Path, scratch: &Path, which: &Which, names: &[&str]) {
 }
 
 /// Wheel scrolling end to end: SGR wheel reports as NyX writes them (one
-/// report per line of scroll the app computes; the editor scrolls 3 rows
-/// per report).
+/// report per line of scroll the app computes; the editor here scrolls 3
+/// rows per report, as it does outside NyX, not NyX's 1, to stay
+/// comparable with earlier runs).
 pub fn csv(dir: &Path, scratch: &Path, names: &[&str]) {
     let mut t = Table::new(
-        "Wheel scrolling end to end on a pty (120x40; after the highlighter has finished)",
+        "Wheel scrolling end to end on a pty (120x40; one wheel report = 3 rows; after the highlighter has finished)",
         &[
             "input", "wrap", "one report → frame: median", "p99", "max", "bytes/frame", "300 reports in one write → settled",
             "frames drawn", "trackpad-like (60 × 3 reports, 8 ms apart): lag after last", "frames drawn",

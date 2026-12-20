@@ -3,7 +3,6 @@
 //! a buffer, as the event loop does for one read; the bytes the frame
 //! would write are counted too.
 
-use std::hash::Hasher;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -110,7 +109,7 @@ pub fn open(dir: &Path, names: &[&str], runs: usize) {
     let mut t = Table::new(
         "Open, in process (ms; median of runs)",
         &[
-            "input", "MB", "lines", "read", "utf8", "crlf+lf", "rope", "indent", "hash", "Doc::open", "Editor::new",
+            "input", "MB", "lines", "read", "utf8", "line ends", "rope (1 thread)", "indent", "hash", "Doc::open", "Editor::new",
             "1st frame", "1st coloured", "total→coloured",
         ],
     );
@@ -136,9 +135,11 @@ pub fn open(dir: &Path, names: &[&str], runs: usize) {
             let text = std::str::from_utf8(&bytes).unwrap();
             cols[1].push(t0.elapsed());
             let t0 = Instant::now();
-            let lf = bytes.iter().filter(|&&b| b == b'\n').count();
-            let crlf = text.matches("\r\n").count();
-            std::hint::black_box((lf, crlf));
+            // As `Doc::open`: counted only when there is a CR.
+            let ends = memchr::memchr(b'\r', &bytes).map(|_| {
+                (memchr::memmem::find_iter(&bytes, b"\r\n").count(), memchr::memchr_iter(b'\n', &bytes).count())
+            });
+            std::hint::black_box(ends);
             cols[2].push(t0.elapsed());
             let t0 = Instant::now();
             let rope = ropey::Rope::from_str(text);
@@ -148,9 +149,7 @@ pub fn open(dir: &Path, names: &[&str], runs: usize) {
             std::hint::black_box(nyx_edit::doc::detect_indent(&rope));
             cols[4].push(t0.elapsed());
             let t0 = Instant::now();
-            let mut h = std::hash::DefaultHasher::new();
-            h.write(&bytes);
-            std::hint::black_box(h.finish());
+            std::hint::black_box(xxhash_rust::xxh3::xxh3_64(&bytes));
             cols[5].push(t0.elapsed());
             drop(rope);
             drop(bytes);
@@ -297,7 +296,7 @@ pub fn scroll(dir: &Path, names: &[&str], n: usize) {
 pub fn highlight(dir: &Path, names: &[&str]) {
     let mut t = Table::new(
         "Highlighting, in process",
-        &["input", "lines", "jump to end: frame", "end coloured on jump?", "whole file (bg work)", "lines/s"],
+        &["input", "lines", "jump to end: frame", "end coloured on jump?", "whole file (bg work)", "lines/s", "cache bytes/line"],
     );
     for name in names {
         let path = data::ensure(dir, name);
@@ -314,6 +313,7 @@ pub fn highlight(dir: &Path, names: &[&str]) {
         while e.ed.hl.work(&e.ed.doc.rope, Duration::from_millis(4)) {}
         let all = t0.elapsed();
         let done = e.ed.hl.highlighted_lines();
+        let per_line = e.ed.hl.cache_bytes() as f64 / lines.max(1) as f64;
         t.row(vec![
             name.to_string(),
             lines.to_string(),
@@ -321,6 +321,7 @@ pub fn highlight(dir: &Path, names: &[&str]) {
             if coloured { "yes".into() } else { "no (plain until bg catches up)".into() },
             if done == 0 { "off".into() } else { format!("{:.0} ms", all.as_secs_f64() * 1e3) },
             if done == 0 { "-".into() } else { format!("{:.0}", done as f64 / all.as_secs_f64()) },
+            if done == 0 { "-".into() } else { format!("{per_line:.0} B") },
         ]);
     }
     t.print();
@@ -590,6 +591,22 @@ pub fn spin(dir: &Path, case: &str, name: &str, secs: u64) {
                 n += 1;
             }
         }
+        "wheel" | "wheel-wrap" => {
+            // Wheel reports down through the file, from the top again at
+            // the end; coloured all through first.
+            e.ed.set_wrap(case == "wheel-wrap");
+            e.colour_all();
+            let wheel = Mouse { kind: MouseKind::WheelDown, button: 0, col: 30, row: 10, mods: Mods::NONE };
+            while Instant::now() < until {
+                let top = e.ed.top;
+                e.step(Event::Mouse(wheel));
+                if e.ed.top == top {
+                    e.ed.top = 0;
+                    e.ed.top_row = 0;
+                }
+                n += 1;
+            }
+        }
         "type-longline-end" => {
             e.step(key(Code::End, Mods::NONE));
             while Instant::now() < until {
@@ -674,6 +691,21 @@ pub fn spin(dir: &Path, case: &str, name: &str, secs: u64) {
     eprintln!("{n} iterations");
 }
 
+/// SGR sequences (`ESC [ digits and ; m`) in `out`.
+fn sgr_count(out: &[u8]) -> usize {
+    let mut n = 0;
+    for (i, w) in out.windows(2).enumerate() {
+        if w == b"\x1b[" {
+            let rest = &out[i + 2..];
+            let end = rest.iter().position(|b| !(b.is_ascii_digit() || *b == b';'));
+            if end.is_some_and(|e| rest[e] == b'm') {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 /// Wheel scrolling through CSV files, and the same bytes as plain text and
 /// Rust of the same size, wrap off and on: each step is one wheel report
 /// (3 rows) and the frame after it.
@@ -719,7 +751,7 @@ pub fn csv(dir: &Path, names: &[&str]) {
             let t0 = Instant::now();
             for _ in 0..300 {
                 let r = e.step(Event::Mouse(wheel));
-                sgr += e.out.windows(4).filter(|w| *w == b"\x1b[0;").count();
+                sgr += sgr_count(&e.out);
                 s.push(r);
             }
             let total = t0.elapsed();

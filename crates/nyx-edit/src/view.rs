@@ -51,7 +51,8 @@ impl Pen {
     }
 }
 
-/// One row being composed.
+/// One row being composed. A row starts and ends with the default pen, so
+/// it draws the same wherever it is written.
 struct Row {
     s: String,
     pen: Pen,
@@ -59,34 +60,98 @@ struct Row {
     width: usize,
 }
 
+/// SGR for a colour: `38` or `48`, then the RGB.
+fn colour(s: &mut String, which: &str, c: Rgb) {
+    s.push_str(which);
+    s.push_str(";2");
+    for v in c {
+        s.push(';');
+        if v >= 100 {
+            s.push((b'0' + v / 100) as char);
+        }
+        if v >= 10 {
+            s.push((b'0' + v / 10 % 10) as char);
+        }
+        s.push((b'0' + v % 10) as char);
+    }
+}
+
+/// Cells taken by grapheme `g` at column `col`, plain ASCII first.
+fn cells(g: &str, col: usize, tab: usize) -> usize {
+    match g.as_bytes() {
+        [b' '..=b'~'] => 1,
+        _ => text::grapheme_width(g, col, tab),
+    }
+}
+
 impl Row {
     fn new(width: usize) -> Row {
-        Row { s: String::from("\x1b[0m"), pen: Pen::default(), cols: 0, width }
+        Row { s: String::new(), pen: Pen::default(), cols: 0, width }
     }
 
     fn room(&self) -> usize {
         self.width.saturating_sub(self.cols)
     }
 
+    /// Changes the pen with the shorter of a reset to `pen` and the
+    /// changes from the pen before.
     fn set(&mut self, pen: Pen) {
         if pen == self.pen {
             return;
         }
-        self.pen = pen;
-        self.s.push_str("\x1b[0");
+        let was = std::mem::replace(&mut self.pen, pen);
+        if pen == Pen::default() {
+            self.s.push_str("\x1b[m");
+            return;
+        }
+        // Both written, the longer taken out again.
+        let s = &mut self.s;
+        let start = s.len();
+        s.push_str("\x1b[0");
         if pen.bold {
-            self.s.push_str(";1");
+            s.push_str(";1");
         }
         if pen.italic {
-            self.s.push_str(";3");
+            s.push_str(";3");
         }
-        if let Some([r, g, b]) = pen.fg {
-            let _ = write!(self.s, ";38;2;{r};{g};{b}");
+        if let Some(c) = pen.fg {
+            s.push(';');
+            colour(s, "38", c);
         }
-        if let Some([r, g, b]) = pen.bg {
-            let _ = write!(self.s, ";48;2;{r};{g};{b}");
+        if let Some(c) = pen.bg {
+            s.push(';');
+            colour(s, "48", c);
         }
-        self.s.push('m');
+        s.push('m');
+        let mid = s.len();
+        s.push_str("\x1b[");
+        if pen.bold != was.bold {
+            s.push_str(if pen.bold { "1;" } else { "22;" });
+        }
+        if pen.italic != was.italic {
+            s.push_str(if pen.italic { "3;" } else { "23;" });
+        }
+        if pen.fg != was.fg {
+            match pen.fg {
+                Some(c) => colour(s, "38", c),
+                None => s.push_str("39"),
+            }
+            s.push(';');
+        }
+        if pen.bg != was.bg {
+            match pen.bg {
+                Some(c) => colour(s, "48", c),
+                None => s.push_str("49"),
+            }
+            s.push(';');
+        }
+        s.pop();
+        s.push('m');
+        if s.len() - mid < mid - start {
+            s.replace_range(start..mid, "");
+        } else {
+            s.truncate(mid);
+        }
     }
 
     /// Text of `width` cells, left out when it does not fit.
@@ -99,9 +164,16 @@ impl Row {
         self.cols += width;
     }
 
+    /// Blanks: only the background shows on them, so the pen in use stays
+    /// when its background is `pen`'s.
     fn spaces(&mut self, pen: Pen, n: usize) {
         let n = n.min(self.room());
-        self.set(pen);
+        if n == 0 {
+            return;
+        }
+        if self.pen.bg != pen.bg {
+            self.set(Pen { bg: pen.bg, ..self.pen });
+        }
         self.s.extend(std::iter::repeat_n(' ', n));
         self.cols += n;
     }
@@ -137,7 +209,7 @@ impl Row {
                 }
             }
         }
-        self.s.push_str("\x1b[0m");
+        self.set(Pen::default());
         self.s
     }
 }
@@ -179,15 +251,41 @@ impl Screen {
     /// nothing when it already shows it.
     pub fn draw(&mut self, ed: &mut Editor, out: &mut Vec<u8>) {
         let (width, height) = (ed.width, ed.height);
-        let mut body = String::new();
+        // Rows leave the default pen behind them; the frame starts from it.
+        let mut body = String::from("\x1b[m");
         if self.size != (width, height) {
             self.size = (width, height);
             self.rows.clear();
-            body.push_str("\x1b[0m\x1b[2J");
+            body.push_str("\x1b[2J");
         }
         let rows = compose(ed, &self.dir);
+        let mut wrote = body.len() > 3;
+        if self.rows.len() == rows.len()
+            && let Some(k) = shift(&self.rows, &rows, &Row::new(width).finish(None))
+        {
+            // The text rows move by `k` inside a scroll region (DECSTBM
+            // homes the cursor, set and reset alike); rows scrolled in are
+            // blank in the default background.
+            let n = rows.len();
+            let _ = write!(body, "\x1b[2;{}r", n - 1);
+            let text = &mut self.rows[1..n - 1];
+            if k > 0 {
+                let _ = write!(body, "\x1b[{k}S");
+                text.rotate_left(k as usize);
+            } else {
+                let _ = write!(body, "\x1b[{}T", -k);
+                text.rotate_right(-k as usize);
+            }
+            let blank = Row::new(width).finish(None);
+            let t = text.len();
+            let scrolled_in = if k > 0 { t - k as usize..t } else { 0..-k as usize };
+            for row in &mut text[scrolled_in] {
+                row.clone_from(&blank);
+            }
+            body.push_str("\x1b[r");
+            wrote = true;
+        }
         self.rows.resize(rows.len(), String::new());
-        let mut wrote = !body.is_empty();
         for (y, row) in rows.into_iter().enumerate() {
             if self.rows[y] != row {
                 let _ = write!(body, "\x1b[{};1H", y + 1);
@@ -202,12 +300,63 @@ impl Screen {
         }
         self.cursor = cursor;
         out.extend_from_slice(b"\x1b[?2026h\x1b[?25l");
-        out.extend_from_slice(body.as_bytes());
+        if wrote {
+            out.extend_from_slice(body.as_bytes());
+        }
         if let Some((x, y)) = cursor {
             out.extend_from_slice(format!("\x1b[{};{}H\x1b[?25h", y + 1, x + 1).as_bytes());
         }
         out.extend_from_slice(b"\x1b[?2026l");
     }
+}
+
+/// How far to scroll the text rows (between the title and the status
+/// line) of frame `old` so that writing the rows of `new` that still differ
+/// takes the fewest bytes: positive up, negative down, None to write rows
+/// in place. Rows scrolled in read as `blank`. The shift tried is the one
+/// most of the changed rows agree on.
+fn shift(old: &[String], new: &[String], blank: &str) -> Option<isize> {
+    let n = new.len();
+    if n < 4 || old.len() != n || (1..n - 1).filter(|&y| old[y] != new[y]).nth(1).is_none() {
+        return None;
+    }
+    let (old, new) = (&old[1..n - 1], &new[1..n - 1]);
+    let t = new.len() as isize;
+    // What writing row `y` costs, with the cursor move.
+    let write = |y: usize| new[y].len() + 8;
+    let cost = |k: isize| -> usize {
+        (0..new.len())
+            .filter(|&y| {
+                let from = y as isize + k;
+                let was = if (0..t).contains(&from) { old[from as usize].as_str() } else { blank };
+                was != new[y]
+            })
+            .map(write)
+            .sum()
+    };
+    let mut at = std::collections::HashMap::with_capacity(old.len());
+    for (y, row) in old.iter().enumerate() {
+        if row != blank {
+            at.insert(row.as_str(), y as isize);
+        }
+    }
+    let mut votes: Vec<(isize, usize)> = Vec::new();
+    for (y, row) in new.iter().enumerate() {
+        if *row == old[y] {
+            continue;
+        }
+        if let Some(&from) = at.get(row.as_str()) {
+            let k = from - y as isize;
+            match votes.iter_mut().find(|v| v.0 == k) {
+                Some(v) => v.1 += 1,
+                None => votes.push((k, 1)),
+            }
+        }
+    }
+    let &(k, _) = votes.iter().max_by_key(|v| (v.1, -v.0.abs()))?;
+    // The scroll region, the scroll and its reset.
+    let overhead = 24;
+    (cost(k) + overhead < cost(0)).then_some(k)
 }
 
 /// Where the terminal's cursor goes: at the insertion point (input methods
@@ -417,10 +566,17 @@ impl Line {
             let last = (row + rows).min(layout.rows());
             (layout.starts[row.min(layout.rows() - 1)], layout.starts.get(last).copied().unwrap_or(len), 0)
         } else {
-            // From the grapheme under the left edge to the one under the right.
-            let base = ed.byte_at_col_in(line, ed.left);
-            let right = ed.byte_at_col_in(line, ed.left + ed.text_cols());
-            (base, text::next_boundary_in(s, right), ed.col_in(line, base))
+            let right = ed.left + ed.text_cols();
+            // Far along a long line the walk would not get there.
+            let walk = len <= WALK_LIMIT || right <= WALK_LIMIT / 4;
+            walk.then(|| visible(s, ed.left, right, ed.tab())).flatten().unwrap_or_else(|| {
+                // Far along a long line: from the grapheme under the left
+                // edge to the one under the right, through the marks the
+                // editor keeps for long lines.
+                let base = ed.byte_at_col_in(line, ed.left);
+                let right = ed.byte_at_col_in(line, ed.left + ed.text_cols());
+                (base, text::next_boundary_in(s, right), ed.col_in(line, base))
+            })
         };
         let text = text::window(s, base..end).into_owned();
         let start = rope.line_to_char(line);
@@ -437,9 +593,52 @@ impl Line {
                 matches.push(byte(m.start)..byte(m.end));
             }
         }
-        let spans = if ready { ed.hl.spans(rope, line).map(<[Span]>::to_vec).unwrap_or_default() } else { Vec::new() };
+        // The spans over the part shown.
+        let spans = match if ready { ed.hl.spans(rope, line) } else { None } {
+            Some(all) => {
+                let from = all.partition_point(|sp| sp.end <= base);
+                let to = from + all[from..].partition_point(|sp| sp.start < end);
+                all[from..to].to_vec()
+            }
+            _ => Vec::new(),
+        };
         Line { line, len, text, base, base_col, layout, spans, selected, newline_selected, matches }
     }
+}
+
+/// How far into a line `visible` walks before leaving it to the marks.
+const WALK_LIMIT: usize = 16 * 1024;
+
+/// The part of line `s` (not wrapped) from the grapheme under column
+/// `left` to the one under column `right`: its first byte, the column that
+/// byte is at, and the byte after it. Only the line up to `right` is read;
+/// None when that is more than `WALK_LIMIT` bytes.
+fn visible(s: ropey::RopeSlice, left: usize, right: usize, tab: usize) -> Option<(usize, usize, usize)> {
+    let len = s.len_bytes();
+    let (mut from, mut col) = (0, 0);
+    let mut base = None;
+    while from < len {
+        if from >= WALK_LIMIT {
+            return None;
+        }
+        // A piece likely to reach `right`, ending between graphemes.
+        let guess = from + (2 * right.saturating_sub(col) + 64).min(4096);
+        let to = if guess >= len { len } else { text::next_boundary_in(s, text::floor_char(s, guess)) };
+        for (i, g) in text::window(s, from..to).grapheme_indices(true) {
+            let w = cells(g, col, tab);
+            if base.is_none() && left < col + w {
+                base = Some((from + i, col));
+            }
+            if right < col + w {
+                let (b, c) = base.unwrap_or((from + i, col));
+                return Some((b, from + i + g.len(), c));
+            }
+            col += w;
+        }
+        from = to;
+    }
+    let (b, c) = base.unwrap_or((len, col));
+    Some((b, len, c))
 }
 
 /// Row `r` of a line: the line number on its first row, then the text.
@@ -479,7 +678,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
         if col >= left + text_cols {
             break;
         }
-        let w = text::grapheme_width(g, col, tab);
+        let w = cells(g, col, tab);
         while span_at < spans.len() && spans[span_at].end <= i {
             span_at += 1;
         }
@@ -501,7 +700,7 @@ fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
             col += w;
             continue;
         }
-        if g == "\t" {
+        if g == "\t" || g == " " {
             row.spaces(pen, w);
         } else if let Some(glyph) = g.chars().next().and_then(text::control_glyph) {
             row.put(Pen { fg: Some(MUTED), ..pen }, glyph, w);
@@ -700,6 +899,70 @@ mod tests {
         ed.mode = Mode::Conflict { quit: false };
         t.draw(&mut ed);
         assert!(t.row(4).starts_with(" File changed on disk:  (O) overwrite"), "{:?}", t.row(4));
+    }
+
+    #[test]
+    fn the_part_shown_is_found_by_walking_as_by_whole_line() {
+        let pieces = ["a", "\t", "日", "e\u{301}", "\x01", "👍🏽", "🇯🇵", " ", "xyz", "\u{200b}"];
+        let mut seed = 7u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..300 {
+            let len = next(3000);
+            let line: String = (0..len).map(|_| pieces[next(pieces.len())]).collect();
+            let rope = ropey::Rope::from_str(&line);
+            let s = rope.slice(..);
+            let width = text::line_width(&line, 4);
+            for _ in 0..5 {
+                let left = next(width + 10);
+                let right = left + 1 + next(150);
+                let base = text::byte_at_col(&line, left, 4);
+                let end = text::next_boundary_in(s, text::byte_at_col(&line, right, 4));
+                let want = (base, end, text::col_of_byte(&line, base, 4));
+                assert_eq!(visible(s, left, right, 4), Some(want), "{line:?} {left}..{right}");
+            }
+        }
+    }
+
+    #[test]
+    fn pens_change_by_the_shorter_sequence() {
+        let mut row = Row::new(40);
+        let red = Pen::fg([255, 0, 0]);
+        row.put(red, "a", 1);
+        row.put(red.bold(), "b", 1);
+        row.put(Pen::default(), "c", 1);
+        // Blanks keep the pen in use; a background still changes.
+        row.put(red, "d", 1);
+        row.spaces(Pen::default(), 2);
+        row.spaces(Pen::default().on([1, 2, 3]), 1);
+        let s = row.finish(None);
+        assert_eq!(s, "\x1b[38;2;255;0;0ma\x1b[1mb\x1b[mc\x1b[38;2;255;0;0md  \x1b[48;2;1;2;3m \x1b[m\x1b[K");
+    }
+
+    #[test]
+    fn scrolling_moves_the_rows_and_writes_the_new_ones() {
+        let text: String = (0..50).map(|i| format!("line {i}\n")).collect();
+        let mut ed = editor("a.txt", &text, 30, 10);
+        let mut t = Term::new(30, 10);
+        t.draw(&mut ed);
+        let wheel = |kind| Event::Mouse(crate::input::Mouse { kind, button: 0, col: 5, row: 2, mods: Mods::NONE });
+        ed.handle(wheel(crate::input::MouseKind::WheelDown), Instant::now());
+        let top = ed.top;
+        assert!(top > 0);
+        let out = String::from_utf8(t.draw(&mut ed)).unwrap();
+        assert!(out.contains(&format!("\x1b[2;9r\x1b[{top}S\x1b[r")), "{out:?}");
+        // Only the rows scrolled in.
+        assert_eq!(out.matches(";1H").count(), top, "{out:?}");
+        assert_eq!(t.row(1), format!("  {:>2}  line {top}", top + 1));
+        assert_eq!(t.row(8), format!("  {:>2}  line {}", top + 8, top + 7));
+        ed.handle(wheel(crate::input::MouseKind::WheelUp), Instant::now());
+        let out = String::from_utf8(t.draw(&mut ed)).unwrap();
+        assert!(out.contains(&format!("\x1b[2;9r\x1b[{top}T\x1b[r")), "{out:?}");
+        assert_eq!(t.row(1), "   1  line 0");
     }
 
     #[test]

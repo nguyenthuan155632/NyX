@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ropey::Rope;
 
+use crate::mapped::Mapped;
 use crate::text;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,18 +153,16 @@ pub enum Disk {
     Gone,
 }
 
+/// A hash of a file's bytes, to tell the file from another version of it:
+/// XXH3, several times faster than SipHash over a large file.
 fn hash(bytes: &[u8]) -> u64 {
-    use std::hash::Hasher;
-    let mut h = std::hash::DefaultHasher::new();
-    h.write(bytes);
-    h.finish()
+    xxhash_rust::xxh3::xxh3_64(bytes)
 }
 
 /// Reads `path` and stats what was read, from the same open file. A file
 /// larger than `MAX_SIZE` is not read: an error of kind `FileTooLarge`,
 /// whose text is `OpenError::TooBig`'s.
-fn read_stamped(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
-    use std::io::Read;
+fn read_stamped(path: &Path) -> io::Result<(Mapped, Stamp)> {
     let too_big = |size: u64| io::Error::new(io::ErrorKind::FileTooLarge, OpenError::TooBig(size).to_string());
     #[cfg(test)]
     tests::READS.with(|n| n.set(n.get() + 1));
@@ -172,9 +171,9 @@ fn read_stamped(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
     if size > MAX_SIZE {
         return Err(too_big(size));
     }
-    let mut bytes = Vec::with_capacity(size as usize);
+    let mut bytes = Mapped::with_capacity(size as usize);
     // It may have grown since.
-    (&mut file).take(MAX_SIZE + 1).read_to_end(&mut bytes)?;
+    bytes.read_from(&mut file, MAX_SIZE + 1)?;
     if bytes.len() as u64 > MAX_SIZE {
         return Err(too_big(bytes.len() as u64));
     }
@@ -190,22 +189,20 @@ const SNIFF: u64 = 8192;
 
 /// Reads `path` to open it, and stats what was read: refused without
 /// reading it all when it is larger than `MAX_SIZE` or has a NUL early on.
-fn read_to_open(path: &Path) -> Result<(Vec<u8>, Stamp), OpenError> {
-    use std::io::Read;
+fn read_to_open(path: &Path) -> Result<(Mapped, Stamp), OpenError> {
     let mut file = fs::File::open(path).map_err(OpenError::Io)?;
     let size = file.metadata().map_err(OpenError::Io)?.len();
     if size > MAX_SIZE {
         return Err(OpenError::TooBig(size));
     }
-    let mut bytes = Vec::new();
-    (&mut file).take(SNIFF).read_to_end(&mut bytes).map_err(OpenError::Io)?;
+    let mut bytes = Mapped::with_capacity(size as usize);
+    bytes.read_from(&mut file, SNIFF).map_err(OpenError::Io)?;
     if bytes.contains(&0) {
         return Err(OpenError::NotText);
     }
-    bytes.reserve(size as usize - bytes.len().min(size as usize));
     // It may have grown since.
     let rest = MAX_SIZE + 1 - bytes.len() as u64;
-    (&mut file).take(rest).read_to_end(&mut bytes).map_err(OpenError::Io)?;
+    bytes.read_from(&mut file, rest).map_err(OpenError::Io)?;
     if bytes.len() as u64 > MAX_SIZE {
         return Err(OpenError::TooBig(bytes.len() as u64));
     }
@@ -266,34 +263,39 @@ impl Doc {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Doc::empty(path.to_path_buf())),
             _ => {}
         }
-        let (bytes, stamp) = read_to_open(path)?;
+        let (mut bytes, stamp) = read_to_open(path)?;
+        // Of the bytes as read: decoding takes the CRs out in place.
         let watch = Watch::at(Some(stamp), &bytes);
-        let mut doc = Doc::from_bytes(path.to_path_buf(), bytes)?;
+        let mut doc = Doc::decode(path.to_path_buf(), &mut bytes)?;
         doc.new_file = false;
         doc.watch = watch;
         Ok(doc)
     }
 
-    pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> Result<Doc, OpenError> {
+    pub fn from_bytes(path: PathBuf, mut bytes: Vec<u8>) -> Result<Doc, OpenError> {
+        Doc::decode(path, &mut bytes)
+    }
+
+    /// The document `bytes` hold, which are left changed: with the CRs of
+    /// a CRLF file taken out.
+    fn decode(path: PathBuf, bytes: &mut [u8]) -> Result<Doc, OpenError> {
         let size = bytes.len();
         // A NUL early on means binary, as git and grep decide.
         if bytes[..bytes.len().min(SNIFF as usize)].contains(&0) {
             return Err(OpenError::NotText);
         }
-        let mut text = String::from_utf8(bytes).map_err(|_| OpenError::NotText)?;
-        let bom = text.starts_with('\u{FEFF}');
-        if bom {
-            text.drain(..3);
-        }
-        // CRLF when most line breaks are; the rope then holds LF only and
-        // saving puts the CRs back.
-        let lf = memchr_count(text.as_bytes(), b'\n');
-        let crlf = text.matches("\r\n").count();
-        let ending = if crlf > 0 && crlf * 2 >= lf { LineEnding::Crlf } else { LineEnding::Lf };
-        if ending == LineEnding::Crlf {
-            text = text.replace("\r\n", "\n");
-        }
-        let rope = Rope::from_str(&text);
+        let bom = bytes.starts_with("\u{FEFF}".as_bytes());
+        let body = &mut bytes[if bom { 3 } else { 0 }..];
+        // The rope of a CRLF file holds LF only; saving puts the CRs back.
+        let ending = line_ending(body);
+        let len = match ending {
+            LineEnding::Crlf => strip_cr(body),
+            LineEnding::Lf => body.len(),
+        };
+        // Taking out the CR of CR LF pairs keeps UTF-8 valid or invalid
+        // as it was: an ASCII byte goes from between an ASCII byte and
+        // what was before it.
+        let rope = build_rope(&body[..len], PART).ok_or(OpenError::NotText)?;
         let indent = detect_indent(&rope);
         Ok(Doc {
             rope,
@@ -309,24 +311,42 @@ impl Doc {
 
     /// The bytes a save writes.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.rope.len_bytes() + 16);
+        let mut out = Vec::with_capacity(self.encoded_len());
+        self.encode_with(|b| out.extend_from_slice(b));
+        out
+    }
+
+    /// The bytes a save writes, in a buffer given back once dropped.
+    fn encode_mapped(&self) -> Mapped {
+        let mut out = Mapped::with_capacity(self.encoded_len());
+        self.encode_with(|b| out.extend_from_slice(b));
+        out
+    }
+
+    fn encoded_len(&self) -> usize {
+        let crs = if self.ending == LineEnding::Crlf { self.rope.len_lines() } else { 0 };
+        self.rope.len_bytes() + crs + 3
+    }
+
+    fn encode_with(&self, mut put: impl FnMut(&[u8])) {
         if self.bom {
-            out.extend_from_slice("\u{FEFF}".as_bytes());
+            put("\u{FEFF}".as_bytes());
         }
         for chunk in self.rope.chunks() {
+            let chunk = chunk.as_bytes();
             match self.ending {
-                LineEnding::Lf => out.extend_from_slice(chunk.as_bytes()),
+                LineEnding::Lf => put(chunk),
                 LineEnding::Crlf => {
-                    for b in chunk.bytes() {
-                        if b == b'\n' {
-                            out.push(b'\r');
-                        }
-                        out.push(b);
+                    let mut from = 0;
+                    for at in memchr::memchr_iter(b'\n', chunk) {
+                        put(&chunk[from..at]);
+                        put(b"\r\n");
+                        from = at + 1;
                     }
+                    put(&chunk[from..]);
                 }
             }
         }
-        out
     }
 
     /// Writes the file atomically: a temporary file next to it, made as a
@@ -338,7 +358,7 @@ impl Doc {
     /// `write_in_place`).
     pub fn save(&mut self) -> io::Result<()> {
         let target = resolve(&self.path);
-        let bytes = self.encode();
+        let bytes = self.encode_mapped();
         let stamp = match fs::metadata(&target) {
             Ok(meta) => {
                 // Opening for writing checks the permission without changing
@@ -437,7 +457,7 @@ impl Doc {
             }
             Some(Ok((bytes, stamp))) => {
                 w.seen = Some(Some(stamp));
-                Disk::Changed(bytes, stamp)
+                Disk::Changed(bytes.to_vec(), stamp)
             }
         })
     }
@@ -457,7 +477,7 @@ impl Doc {
 
     /// Reads the file as it is now.
     pub fn read_now(&self) -> io::Result<(Vec<u8>, Stamp)> {
-        read_stamped(&self.path)
+        read_stamped(&self.path).map(|(bytes, stamp)| (bytes.to_vec(), stamp))
     }
 
     pub fn file_name(&self) -> String {
@@ -591,7 +611,7 @@ fn write_in_place(target: &Path, file: fs::File, bytes: &[u8]) -> io::Result<Sta
     let new_len = bytes.len() as u64;
     let old = (old_len <= MAX_SIZE)
         .then(|| {
-            let mut old = vec![0; old_len as usize];
+            let mut old = Mapped::zeroed(old_len as usize);
             file.read_exact_at(&mut old, 0).ok().map(|_| old)
         })
         .flatten();
@@ -647,8 +667,75 @@ fn reserve(file: &fs::File, old_len: u64, new_len: u64) -> io::Result<()> {
     file.set_len(new_len)
 }
 
-fn memchr_count(bytes: &[u8], b: u8) -> usize {
-    bytes.iter().filter(|&&x| x == b).count()
+/// Bytes of text a thread builds a rope of, at least, when a large file
+/// is decoded in parts.
+const PART: usize = 4 << 20;
+
+/// The rope of `bytes`, `None` when they are not UTF-8. A large file is
+/// checked and built in parts of at least `part` bytes, on as many
+/// threads, and the parts joined.
+fn build_rope(bytes: &[u8], part: usize) -> Option<Rope> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let parts = (bytes.len() / part).clamp(1, threads);
+    if parts == 1 {
+        return std::str::from_utf8(bytes).ok().map(Rope::from_str);
+    }
+    // Cut before a byte that starts a character (or is not UTF-8): no
+    // sequence then runs across a cut, and the parts are UTF-8 exactly
+    // when the whole is.
+    let mut cuts = vec![0];
+    for i in 1..parts {
+        let mut at = (bytes.len() / parts * i).max(*cuts.last().unwrap());
+        while at < bytes.len() && bytes[at] & 0xC0 == 0x80 {
+            at += 1;
+        }
+        cuts.push(at);
+    }
+    cuts.push(bytes.len());
+    let ropes: Vec<Option<Rope>> = std::thread::scope(|s| {
+        let built: Vec<_> = cuts
+            .windows(2)
+            .map(|w| {
+                let part = &bytes[w[0]..w[1]];
+                s.spawn(move || std::str::from_utf8(part).ok().map(Rope::from_str))
+            })
+            .collect();
+        built.into_iter().map(|h| h.join().unwrap_or(None)).collect()
+    });
+    let mut ropes = ropes.into_iter();
+    let mut rope = ropes.next()??;
+    for part in ropes {
+        rope.append(part?);
+    }
+    Some(rope)
+}
+
+/// CRLF when most line breaks are.
+fn line_ending(bytes: &[u8]) -> LineEnding {
+    // Most files have no CR at all: nothing to count.
+    if memchr::memchr(b'\r', bytes).is_none() {
+        return LineEnding::Lf;
+    }
+    let crlf = memchr::memmem::find_iter(bytes, b"\r\n").count();
+    let lf = memchr::memchr_iter(b'\n', bytes).count();
+    if crlf > 0 && crlf * 2 >= lf { LineEnding::Crlf } else { LineEnding::Lf }
+}
+
+/// Takes the CR out of every CR LF in `bytes`, moving the rest up; the
+/// length left.
+fn strip_cr(bytes: &mut [u8]) -> usize {
+    let crlf = memchr::memmem::Finder::new(b"\r\n");
+    let (mut read, mut write) = (0, 0);
+    while let Some(i) = crlf.find(&bytes[read..]) {
+        let cr = read + i;
+        bytes.copy_within(read..cr, write);
+        write += cr - read;
+        // The LF starts the next run.
+        read = cr + 1;
+    }
+    let len = bytes.len();
+    bytes.copy_within(read..len, write);
+    write + len - read
 }
 
 /// Tabs when more indented lines start with a tab than with spaces; else
@@ -770,6 +857,161 @@ mod tests {
             }
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A xorshift generator for the tests below.
+    fn rng(seed: u64) -> impl FnMut() -> u64 {
+        let mut r = seed;
+        move || {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            r
+        }
+    }
+
+    #[test]
+    fn line_endings_are_counted_only_with_a_cr() {
+        assert_eq!(line_ending(b""), LineEnding::Lf);
+        assert_eq!(line_ending(b"a\nb\n"), LineEnding::Lf);
+        // A CR with no LF after it is text.
+        assert_eq!(line_ending(b"a\rb\rc\n"), LineEnding::Lf);
+        assert_eq!(line_ending(b"a\r\nb\n"), LineEnding::Crlf);
+        assert_eq!(line_ending(b"a\r\nb\nc\n"), LineEnding::Lf);
+        assert_eq!(line_ending(b"a\r\r\nb\r\n"), LineEnding::Crlf);
+        assert_eq!(line_ending(b"a\r\n"), LineEnding::Crlf);
+    }
+
+    /// Taking the CRs out in place gives what `str::replace` gives.
+    #[test]
+    fn crs_are_taken_out_in_place() {
+        let mut next = rng(7);
+        let parts: [&[u8]; 6] = [b"\r", b"\n", b"\r\n", b"ab", b"\r\r\n", "é".as_bytes()];
+        for _ in 0..500 {
+            let mut bytes = Vec::new();
+            for _ in 0..next() % 40 {
+                bytes.extend_from_slice(parts[(next() % 6) as usize]);
+            }
+            let want = String::from_utf8(bytes.clone()).unwrap().replace("\r\n", "\n");
+            let len = strip_cr(&mut bytes);
+            assert_eq!(&bytes[..len], want.as_bytes());
+        }
+    }
+
+    /// Built in parts, the rope is the one built whole, also with a
+    /// character of several bytes at every cut; bytes not UTF-8 in any
+    /// part, or a sequence cut short, are refused.
+    #[test]
+    fn a_rope_built_in_parts_is_the_whole_one() {
+        let mut next = rng(3);
+        let pieces = ["a", "\n", "日本", "é", "👨\u{200d}👩", "\r\n", "xyz "];
+        let mut text = String::new();
+        while text.len() < 50_000 {
+            text.push_str(pieces[(next() % pieces.len() as u64) as usize]);
+        }
+        for part in [1000, 4096, 9999, 50_000, 1 << 20] {
+            let rope = build_rope(text.as_bytes(), part).unwrap();
+            assert_eq!(rope, Rope::from_str(&text), "part {part}");
+            assert_eq!(rope.len_lines(), text.matches('\n').count() + 1);
+            // Edits work across the seams.
+            let mut edited = rope.clone();
+            let mut model = text.clone();
+            for k in 1..20 {
+                let at = edited.len_chars() * k / 20;
+                edited.insert(at, "x\ny");
+                model.insert_str(edited.char_to_byte(at), "x\ny");
+            }
+            edited.remove(10..edited.len_chars() - 10);
+            assert_eq!(edited.len_chars(), 20);
+            assert_eq!(edited.to_string(), {
+                let chars: Vec<char> = model.chars().collect();
+                chars[..10].iter().chain(&chars[chars.len() - 10..]).collect::<String>()
+            });
+        }
+        for at in [5, 20_000, text.len() - 1] {
+            let mut bad = text.clone().into_bytes();
+            bad[at] = 0xff;
+            assert_eq!(build_rope(&bad, 1000), None, "at {at}");
+        }
+        let cut = &text.as_bytes()[..text.len() - "👨\u{200d}👩".len() + 1];
+        if std::str::from_utf8(cut).is_err() {
+            assert_eq!(build_rope(cut, 1000), None);
+        }
+        assert_eq!(build_rope(b"", 1000), Some(Rope::new()));
+    }
+
+    /// A file large enough to be read in parts, CRLF, with a byte order
+    /// mark: read, saved and read again as it was.
+    #[test]
+    fn a_large_crlf_file_round_trips() {
+        let dir = scratch("large");
+        let path = dir.join("big.txt");
+        let mut text = String::from("\u{FEFF}");
+        let mut next = rng(11);
+        while text.len() < 2 * PART + 12_345 {
+            let n = next() % 80;
+            for _ in 0..n {
+                text.push(['a', 'é', '日', ' ', '\t', '\r'][(next() % 6) as usize]);
+            }
+            text.push_str("\r\n");
+        }
+        fs::write(&path, &text).unwrap();
+        let mut doc = Doc::open(&path).unwrap();
+        assert!(doc.bom);
+        assert_eq!(doc.ending, LineEnding::Crlf);
+        assert_eq!(doc.bytes, text.len());
+        assert_eq!(doc.rope, Rope::from_str(&text[3..].replace("\r\n", "\n")));
+        assert_eq!(doc.encode(), text.as_bytes());
+        doc.save().unwrap();
+        assert!(fs::read(&path).unwrap() == text.as_bytes());
+        assert_eq!(doc.disk(false), Some(Disk::Same));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The hash is of the bytes as read, not of the text decoded from them:
+    /// a CRLF file written again with the same bytes is the same, with
+    /// other bytes of the same size it has changed, coarse stamp or fine.
+    #[test]
+    fn the_same_bytes_are_the_same_file_and_others_are_not() {
+        let dir = scratch("hash");
+        let path = dir.join("a.txt");
+        for coarse in [false, true] {
+            fs::write(&path, "\u{FEFF}one\r\ntwo\r\n").unwrap();
+            let mut doc = Doc::open(&path).unwrap();
+            let stamp = |doc: &mut Doc| {
+                if coarse && let Some(b) = doc.watch.base.as_mut() {
+                    b.ctime.1 = 0;
+                }
+            };
+            stamp(&mut doc);
+            std::thread::sleep(Duration::from_millis(5));
+            fs::write(&path, "\u{FEFF}one\r\ntwo\r\n").unwrap();
+            assert_eq!(doc.disk(false), Some(Disk::Same), "coarse {coarse}");
+            stamp(&mut doc);
+            // Same size, same stamp where it is coarse.
+            let f = fs::File::options().write(true).open(&path).unwrap();
+            std::os::unix::fs::FileExt::write_all_at(&f, b"ONE", 3).unwrap();
+            drop(f);
+            match doc.disk(false) {
+                Some(Disk::Changed(bytes, _)) => assert_eq!(bytes, "\u{FEFF}ONE\r\ntwo\r\n".as_bytes()),
+                other => panic!("coarse {coarse}: {other:?}"),
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crlf_encodes_across_chunks() {
+        let line = "abc日本\tdef\n".repeat(20_000);
+        let mut doc = Doc::from_bytes("x".into(), line.replace('\n', "\r\n").into_bytes()).unwrap();
+        assert!(doc.rope.chunks().count() > 10);
+        assert_eq!(doc.encode(), line.replace('\n', "\r\n").as_bytes());
+        doc.rope.insert(5, "\n\n");
+        doc.rope.insert(doc.rope.len_chars(), "end");
+        let mut want = line.clone();
+        want.insert_str("abc日本".len(), "\n\n");
+        want.push_str("end");
+        assert_eq!(doc.encode(), want.replace('\n', "\r\n").as_bytes());
     }
 
     #[test]

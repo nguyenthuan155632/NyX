@@ -13,6 +13,7 @@ pub mod editor;
 pub mod highlight;
 pub mod input;
 pub mod lang;
+mod mapped;
 pub mod recover;
 pub mod text;
 pub mod tty;

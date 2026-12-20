@@ -435,6 +435,19 @@ pub fn mouse_report(
     Some(vec![0x1b, b'[', b'M', 32 + code, 33 + col as u8, 33 + row as u8])
 }
 
+/// `count` of the same report, one after another (wheel notches).
+pub fn mouse_reports(
+    button: u8,
+    pressed: bool,
+    count: usize,
+    cell: (usize, usize),
+    pixel: (usize, usize),
+    mods: ModifiersState,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
+    mouse_report(button, pressed, cell, pixel, mods, mode).map(|r| r.repeat(count))
+}
+
 /// Text to send for a paste.
 pub fn paste(text: &str, mode: TermMode) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
@@ -448,6 +461,24 @@ pub fn paste(text: &str, mode: TermMode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Three wheel notches down, as a mouse notch over a pane sends them:
+    /// the three reports as one string, for one write.
+    #[test]
+    fn wheel_reports_go_together() {
+        let none = ModifiersState::empty();
+        let sgr = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert_eq!(
+            mouse_reports(65, true, 3, (29, 9), (0, 0), none, sgr),
+            Some(b"\x1b[<65;30;10M\x1b[<65;30;10M\x1b[<65;30;10M".to_vec())
+        );
+        assert_eq!(
+            mouse_reports(64, true, 1, (0, 0), (0, 0), none, sgr),
+            mouse_report(64, true, (0, 0), (0, 0), none, sgr)
+        );
+        // Legacy encoding past cell 223 reports nothing, not empty bytes.
+        assert_eq!(mouse_reports(64, true, 2, (300, 0), (0, 0), none, TermMode::MOUSE_REPORT_CLICK), None);
+    }
 
     #[test]
     fn keypad_application_sequences() {

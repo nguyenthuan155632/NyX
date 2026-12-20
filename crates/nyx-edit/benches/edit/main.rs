@@ -51,7 +51,9 @@ use std::path::PathBuf;
 fn child() -> Option<i32> {
     let path = std::env::var_os(pty::CHILD)?;
     let wrap = std::env::var(pty::CHILD_WRAP).ok().map(|v| v == "1");
-    let opts = nyx_edit::Options { wrap, ..Default::default() };
+    // 3 rows per wheel report, as before NyX's own 1: the wheel modes
+    // stay comparable with earlier runs.
+    let opts = nyx_edit::Options { wrap, wheel_rows: Some(3), ..Default::default() };
     let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, opts };
     Some(nyx_edit::run(args))
 }

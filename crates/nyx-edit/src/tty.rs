@@ -127,6 +127,10 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
     if !inside_nyx() && Path::new(PBCOPY).exists() {
         opts.clipboard_limit = None;
     }
+    // NyX sends a wheel report per row of trackpad travel (three per notch).
+    if inside_nyx() {
+        opts.wheel_rows.get_or_insert(1);
+    }
     let mut ed = Editor::new(doc, opts);
     if let Some(notice) = recover::notice(&args.path) {
         ed.set_message(notice, Tone::Info);
@@ -196,9 +200,15 @@ fn event_loop(
     let mut moved = started;
     // When the file on disk was last looked at.
     let mut looked = Instant::now();
+    // The editor may show something else than the last frame: only then
+    // is a frame composed.
+    let mut dirty = true;
     loop {
         out.clear();
-        screen.draw(ed, &mut out);
+        if dirty {
+            screen.draw(ed, &mut out);
+            dirty = false;
+        }
         let pos = position(ed);
         let resting = Instant::now().duration_since(moved) >= POS_REST;
         if pos != reported && (resting || ed.quit) {
@@ -241,7 +251,9 @@ fn event_loop(
         } else if loading {
             10
         } else if ready && more {
-            0
+            // While the highlighter's thread parses, look for its lines
+            // every millisecond; input still wakes at once.
+            if ed.hl.waiting() { 1 } else { 0 }
         } else if !signals {
             50
         } else {
@@ -266,7 +278,9 @@ fn event_loop(
         let now = Instant::now();
         if now.duration_since(looked) >= DISK_LOOK {
             looked = now;
+            let before = shown_state(ed);
             ed.check_disk();
+            dirty |= shown_state(ed) != before;
         }
         let resized = if fds[1].revents & libc::POLLIN != 0 {
             let mut got = [0u8; 64];
@@ -284,6 +298,7 @@ fn event_loop(
             if (w, h) != (ed.width, ed.height) {
                 ed.resize(w, h);
                 screen.invalidate();
+                dirty = true;
             }
         }
         if fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 && fds[0].revents & libc::POLLIN == 0 {
@@ -301,28 +316,67 @@ fn event_loop(
             for event in decoder.feed(&buf[..got as usize]) {
                 ed.handle(event, now);
             }
-            moved = now;
+            // Whatever else is queued already goes in before the frame
+            // (several wheel reports make one scroll), for a while: a
+            // flood still shows a frame now and then.
+            let mut taken = got as usize;
+            while taken < DRAIN_BYTES && now.elapsed() < DRAIN_TIME {
+                let mut p = libc::pollfd { fd: input, events: libc::POLLIN, revents: 0 };
+                if unsafe { libc::poll(&mut p, 1, 0) } <= 0 || p.revents & libc::POLLIN == 0 {
+                    break;
+                }
+                let got = unsafe { libc::read(input, buf.as_mut_ptr().cast(), buf.len()) };
+                if got <= 0 {
+                    // Seen again by the next poll.
+                    break;
+                }
+                taken += got as usize;
+                let at = Instant::now();
+                for event in decoder.feed(&buf[..got as usize]) {
+                    ed.handle(event, at);
+                }
+            }
+            moved = Instant::now();
             more = true;
+            dirty = true;
             continue;
         }
         if n == 0 {
             if decoder.in_paste() && moved.elapsed() >= PASTE_STALL {
                 for event in decoder.end_paste() {
                     ed.handle(event, now);
+                    dirty = true;
                 }
             }
             if decoder.has_pending() {
                 for event in decoder.flush() {
                     ed.handle(event, now);
+                    dirty = true;
                 }
             }
             if colours && !ready {
                 ready = ed.hl.ready();
+                dirty |= ready;
             } else if ready && more {
-                more = ed.hl.work(&ed.doc.rope, Duration::from_millis(4));
+                // Lines before the first not yet coloured are done: only
+                // colouring at or before the last line in view shows, and
+                // only once the background has got further.
+                let done = ed.hl.highlighted_lines();
+                let in_view = done <= ed.top + ed.text_rows();
+                more = ed.hl.work(&ed.doc.rope, Duration::ZERO);
+                dirty |= in_view && ed.hl.highlighted_lines() != done;
             }
         }
     }
+}
+
+/// How much queued input is read in before a frame is drawn.
+const DRAIN_BYTES: usize = 1 << 20;
+const DRAIN_TIME: Duration = Duration::from_millis(4);
+
+/// What the 1-second look at the file on disk can change on screen.
+fn shown_state(ed: &Editor) -> (u64, Option<crate::editor::DiskNote>, Option<(String, Tone)>, bool, bool) {
+    (ed.version, ed.disk_note, ed.message.clone(), ed.modified(), ed.doc.new_file)
 }
 
 /// The terminal went away, a signal ends the editor or it panicked:

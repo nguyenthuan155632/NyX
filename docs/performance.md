@@ -84,6 +84,90 @@ for a longer run, for example
 event sequence panics) or `NYX_EDIT_SEEDS=60 cargo test --release -p
 nyx-edit --test undo_model`.
 
+## Editor
+
+**Method.** All numbers come from `cargo bench -p nyx-edit --bench edit`
+on an Apple M4 Pro (12 cores, macOS 26.6), with the generated inputs
+(`small` is a 300-line Rust file, `rs10m`/`rs100m` Rust-like sources of
+10 and 100 MB, `log50m` a 50 MB log, `csv5k` 5,000 rows × 12 columns,
+`csvwide` 2,000 rows with 5–50 KB lines). "In process" is
+`Editor::handle` plus drawing into a buffer; "on a pty" runs the editor as
+its own process on a 120×40 pseudo-terminal and times from the bytes
+written to the end of the frame read back. A wheel step is one report of
+3 rows (as outside NyX; inside NyX a report is one row). Before is
+423b324, after is the change that added this section; both were run on
+the same quiet machine.
+
+| | before | after |
+|---|---|---|
+| CSV wheel step, in process (csv5k, wrap off / on) | 110 / 76 µs | 76 / 67 µs |
+| bytes and SGR sequences per CSV step (csv5k) | 14 KB, 836 | 1018 B, 58 |
+| bytes per step, same file as .txt | 5426 B | 433 B |
+| wheel step on 5–50 KB lines (csvwide, wrap off): median / max | 228 / 754 µs | 82 / 97 µs |
+| one report → frame on a pty (csv5k / csvwide, wrap off) | 314 / 300 µs | 151 / 161 µs |
+| 300 reports in one write → settled (csv5k / csvwide) | 1.43 ms, 4 frames / 4.41 ms | 0.89 ms, 1 frame / 0.84 ms |
+| `Doc::open`, 100 MB / 50 MB log / 10 MB | 76.7 / 34.7 / 7.9 ms | 19.0 / 9.8 / 2.8 ms |
+| first line shown on a pty, 100 MB / 50 MB log / 10 MB | 105 / 57 / 20 ms | 47 / 24 / 11 ms |
+| RSS with 100 MB / 50 MB open | 216.7 / 109.8 MB (2.2×) | 116.8 / 59.8 MB (1.2×) |
+| RSS once a 1 MB Rust file is coloured | 64.9 MB | 23.5 MB |
+| highlighter cache per line | about 1.6 KB | 58 B |
+| Enter on a pty after a long line was typed (small, p99) | 51.5 ms | 0.13 ms |
+| 200 characters in one write on a pty (small, p99) | 40.9 ms | 3.0 ms |
+| ⌘S of 100 MB / 10 MB | 124 / 30 ms | 115 / 18 ms |
+
+What changed:
+
+- A view that moved by a few rows is scrolled by the terminal (a scroll
+  region between the title and status bars, then SU or SD) and only the
+  rows that came in are drawn. Colour changes send only what changed, and
+  blanks send no colour. A test draws every frame of random scrolling,
+  editing, finding and resizing both ways and checks the screens are equal
+  cell for cell.
+- Rows of long lines read only the part on screen.
+- The editor reads all input already waiting before it draws, so the
+  reports of one swipe make one frame, and it draws only when something it
+  shows changed.
+- In NyX a wheel report scrolls one row: a trackpad moves the text a row
+  for each row the fingers travel and a mouse notch (3 reports) 3 rows.
+  NyX sends all reports of one wheel event in one write.
+- Opening counts line endings only when the file has a `\r`, takes CRs out
+  in place, builds the rope from parts on several threads, and hashes with
+  XXH3. The bytes read, and the bytes a save writes, are mapped rather
+  than taken from malloc, which kept a freed file-sized block as a second
+  copy.
+- The highlighter keeps one copy of each distinct parse state and packs
+  its spans into 6 bytes; it colours in the background on a thread of its
+  own, and a frame leaves a long line it has not coloured to that thread
+  rather than parse it while a key waits.
+
+**Budgets** and where they stand:
+
+| budget | result |
+|---|---|
+| keystroke in an ordinary file, p99 end to end < 1 ms | met for Enter, Backspace, typing at the middle and end (0.06–0.28 ms); typing at the start of `small` measured 1.03 ms p99 (0.97 before), all of it the Rust grammar re-parsing the line |
+| scroll step < 0.5 ms and < 1.5 KB | in process 38–84 µs, 0.3–1 KB; on a pty the median is 85–172 µs, the p99 0.33–0.8 ms |
+| open 100 MB < 60 ms | 19 ms (`Doc::open`), 47 ms to the first line on a pty |
+| find < 10 ms per character (stretch) | met in small files; 10 MB: 2.4 ms for a rare query, 36 ms for a common one; 100 MB: 25–35 ms |
+
+CSV frames stay about 2.3× the bytes of the same text as .txt: each
+coloured field costs its colour and the change back. Only colouring CSV
+differently (fewer colours per line) would close that gap; at about 1 KB a
+step it is under the budget anyway.
+
+**Against other editors** (startup on a pty: spawn → first line of the
+file shown; RSS once settled; median of 3–5 runs, same machine)
+
+| file | nyx edit | vim | nvim | hx |
+|---|---|---|---|---|
+| 300-line Rust file | 8 ms | 33 ms | 53 ms | 96 ms |
+| 10 MB Rust-like source | 13 ms | 54 ms | 74 ms | 559 ms |
+| 50 MB log | 24 ms | 97 ms | 117 ms | 542 ms |
+| RSS with the 50 MB log | 60 MB | 64 MB | 77 MB | 459 MB |
+
+vim runs with `-u NONE` and syntax on, nvim with `--clean`, hx with an
+empty config. Measure again with
+`cargo bench -p nyx-edit --bench edit -- compare`.
+
 ---
 
 [Back to the README](../README.md)

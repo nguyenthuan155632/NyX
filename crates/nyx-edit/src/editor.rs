@@ -30,6 +30,10 @@ pub struct Options {
     /// (OSC 52); a larger copy or cut is refused, and a cut then deletes
     /// nothing. `None`: no limit, where pbcopy takes it.
     pub clipboard_limit: Option<usize>,
+    /// Text rows one wheel report scrolls; `None`: 3, what one notch of a
+    /// mouse wheel brings in most terminals. NyX sends a report per row
+    /// of trackpad travel and three per notch, so in it this is 1.
+    pub wheel_rows: Option<usize>,
 }
 
 impl Default for Options {
@@ -39,6 +43,7 @@ impl Default for Options {
             selection: [0x26, 0x32, 0x4F],
             wrap: None,
             clipboard_limit: Some(OSC52_LIMIT),
+            wheel_rows: None,
         }
     }
 }
@@ -1878,10 +1883,15 @@ impl Editor {
             }
         }
         let rows = self.text_rows();
+        // A report scrolls the same rows wherever it lands, and with wrap on
+        // they are rows on screen, however many a long line takes up.
+        let notch = self.opts.wheel_rows.unwrap_or(3).max(1);
+        // Sideways, 4 columns for 3 rows.
+        let cols = notch * 4 / 3;
         match m.kind {
-            MouseKind::WheelUp => self.scroll(-3),
-            MouseKind::WheelDown => self.scroll(3),
-            MouseKind::WheelLeft if !self.wrap => self.left = self.left.saturating_sub(4),
+            MouseKind::WheelUp => self.scroll(-(notch as isize)),
+            MouseKind::WheelDown => self.scroll(notch as isize),
+            MouseKind::WheelLeft if !self.wrap => self.left = self.left.saturating_sub(cols),
             MouseKind::WheelRight if !self.wrap => {
                 // No further than the widest line shown reaches (measured
                 // up to a length; a longer one by a bound on its width).
@@ -1893,7 +1903,7 @@ impl Editor {
                 };
                 let widest = (self.top..last).map(width).max().unwrap_or(0);
                 let most = widest.saturating_sub(self.text_cols() / 2);
-                self.left = (self.left + 4).min(most.max(self.left));
+                self.left = (self.left + cols).min(most.max(self.left));
             }
             MouseKind::Press if m.button == 0 => {
                 if m.row == 0 || m.row > rows {

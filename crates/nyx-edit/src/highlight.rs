@@ -3,14 +3,23 @@
 //! Each line keeps the parse state at its start and its spans. After an edit the
 //! lines from the edit on are parsed again, until the state at the start of a line
 //! equals the one cached there; the rest of the cache stays.
+//!
+//! Equal start states are kept once and spans packed small, so the cache
+//! costs tens of bytes a line. The lines a frame needs are parsed on the
+//! caller's thread; the rest of the file, and long lines, on a thread of the
+//! highlighter's own, so a slow parse never holds up a keystroke.
 
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use ropey::Rope;
+use ropey::{Rope, RopeSlice};
 use syntect::highlighting::{
     Color, FontStyle, HighlightState, Highlighter as ThemeHighlighter, RangedHighlightIterator,
     ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
@@ -303,17 +312,42 @@ type State = (ParseState, HighlightState);
 
 /// What is ready once the syntax set has loaded.
 struct Engine {
-    set: &'static SyntaxSet,
+    shared: &'static Shared,
+    syntax: &'static SyntaxReference,
     hl: ThemeHighlighter<'static>,
     initial: Arc<State>,
 }
 
+impl Engine {
+    fn new(shared: &'static Shared, syntax: &'static SyntaxReference) -> Engine {
+        let hl = ThemeHighlighter::new(&shared.theme);
+        let initial = Arc::new((ParseState::new(syntax), HighlightState::new(&hl, ScopeStack::new())));
+        Engine { shared, syntax, hl, initial }
+    }
+
+    fn set(&self) -> &'static SyntaxSet {
+        &self.shared.set
+    }
+}
+
+/// A span as the cache keeps it. Lines longer than `MAX_LINE_BYTES` have
+/// none, so offsets fit in 16 bits; the style is an index in `styles`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Packed {
+    start: u16,
+    end: u16,
+    style: u16,
+}
+
+const _: () = assert!(MAX_LINE_BYTES < u16::MAX as usize);
+
 #[derive(Default)]
 struct Entry {
-    /// Parse state at the start of the line.
+    /// Parse state at the start of the line. Equal states share one
+    /// allocation (see `intern`).
     start: Option<Arc<State>>,
     /// Spans last computed for the line; kept when stale, to tell whether colours changed.
-    spans: Option<Vec<Span>>,
+    spans: Option<Box<[Packed]>>,
     /// `spans` were computed from `start` and the line's current text.
     ok: bool,
     /// Parses in a row that took longer than `SLOW_LINE`; at `SLOW` the
@@ -325,11 +359,126 @@ struct Entry {
     defer: bool,
 }
 
+/// One line parsed: its spans, the state after it, and what the parse cost said.
+struct Parsed {
+    spans: Vec<Span>,
+    end: Arc<State>,
+    slow: u8,
+    defer: bool,
+}
+
+/// Lines a job for the parsing thread covers at most.
+const JOB_LINES: usize = 4096;
+/// The parsing thread sends what it has after this long, or this many lines.
+const PART: Duration = Duration::from_millis(2);
+const PART_LINES: usize = 512;
+
+/// Parse lines `from..` of `rope` from `start`, one `slow` count a line.
+struct Job {
+    round: u64,
+    rope: Rope,
+    from: usize,
+    start: Arc<State>,
+    slow: Vec<u8>,
+}
+
+/// Lines `from..` of a job, each with the state it was parsed from.
+struct Done {
+    round: u64,
+    from: usize,
+    parsed: Vec<(Arc<State>, Parsed)>,
+    /// The job's last part.
+    last: bool,
+}
+
+/// The thread that colours the file in the background, so that no parse
+/// keeps a keystroke waiting. Jobs of an old generation are dropped.
+struct Worker {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+    /// Generation of the current job; the thread stops a job once it changes.
+    round: Arc<AtomicU64>,
+    /// A job of the current generation has not sent its last part.
+    busy: bool,
+    /// The end of the lines the job covers.
+    end: usize,
+}
+
+impl Worker {
+    fn spawn(shared: &'static Shared, syntax: &'static SyntaxReference) -> Option<Worker> {
+        let (jobs, rx) = mpsc::channel::<Job>();
+        let (tx, done) = mpsc::channel::<Done>();
+        let round = Arc::new(AtomicU64::new(0));
+        let current = round.clone();
+        std::thread::Builder::new()
+            .name("highlight".into())
+            .spawn(move || serve(shared, syntax, rx, tx, current))
+            .ok()?;
+        Some(Worker { jobs, done, round, busy: false, end: 0 })
+    }
+
+    fn current(&self) -> u64 {
+        self.round.load(Ordering::Relaxed)
+    }
+
+    /// Drops the job under way, if any, and what it sent that is not taken in yet.
+    fn cancel(&mut self) {
+        self.round.fetch_add(1, Ordering::AcqRel);
+        self.busy = false;
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Stops the job under way; the thread ends once `jobs` is gone.
+        self.round.store(u64::MAX, Ordering::Release);
+    }
+}
+
+fn serve(shared: &'static Shared, syntax: &'static SyntaxReference, jobs: Receiver<Job>, done: Sender<Done>, round: Arc<AtomicU64>) {
+    let engine = Engine::new(shared, syntax);
+    let mut buf = String::new();
+    while let Ok(mut job) = jobs.recv() {
+        // Only the newest job matters.
+        while let Ok(newer) = jobs.try_recv() {
+            job = newer;
+        }
+        let current = || round.load(Ordering::Acquire) == job.round;
+        let n = job.slow.len().min(job.rope.len_lines().saturating_sub(job.from));
+        let mut state = job.start.clone();
+        let mut part = Vec::new();
+        let mut from = job.from;
+        let mut t = Instant::now();
+        let mut k = 0;
+        while k < n && current() {
+            let p = parse(&engine, &mut buf, &state, job.rope.line(job.from + k), job.slow[k]);
+            let next = p.end.clone();
+            part.push((state, p));
+            state = next;
+            k += 1;
+            if k == n || t.elapsed() >= PART || part.len() >= PART_LINES {
+                let last = k == n;
+                if done.send(Done { round: job.round, from, parsed: std::mem::take(&mut part), last }).is_err() {
+                    return;
+                }
+                from = job.from + k;
+                t = Instant::now();
+            }
+        }
+        if n == 0 && current() && done.send(Done { round: job.round, from, parsed: Vec::new(), last: true }).is_err() {
+            return;
+        }
+    }
+}
+
 /// Highlights one buffer.
 ///
 /// Cache invariants: lines below `valid` are correct; the start state of line `valid`
 /// is correct. Above `valid`, for two neighbouring lines where the first is `ok` and the
 /// second has a start state, that state is the end state of the first.
+///
+/// `spans` parses on the caller's thread, within a frame's time; `work`
+/// hands the rest to a thread of its own and takes in what it parsed.
 pub struct Highlighter {
     lang: &'static Language,
     enabled: bool,
@@ -345,6 +494,17 @@ pub struct Highlighter {
     frame: Option<Option<Instant>>,
     dirty: Option<Range<usize>>,
     buf: String,
+    /// The styles spans use; `Packed::style` indexes it.
+    styles: Vec<Style>,
+    /// The spans `spans` last handed out.
+    out: Vec<Span>,
+    /// Start states, by a hash of their scopes, so equal ones are kept once.
+    states: HashMap<u64, Vec<Arc<State>>>,
+    interned: usize,
+    prune_at: usize,
+    worker: Option<Worker>,
+    /// The parsing thread could not start (or went away): `work` parses here.
+    alone: bool,
 }
 
 impl Highlighter {
@@ -377,6 +537,13 @@ impl Highlighter {
             frame: None,
             dirty: None,
             buf: String::new(),
+            styles: Vec::new(),
+            out: Vec::new(),
+            states: HashMap::new(),
+            interned: 0,
+            prune_at: PRUNE_MIN,
+            worker: None,
+            alone: false,
         }
     }
 
@@ -403,16 +570,9 @@ impl Highlighter {
             self.enabled = false;
             return false;
         };
-        let hl = ThemeHighlighter::new(&shared.theme);
-        let initial = Arc::new((
-            ParseState::new(syntax),
-            HighlightState::new(&hl, ScopeStack::new()),
-        ));
-        self.engine = Some(Engine {
-            set: &shared.set,
-            hl,
-            initial,
-        });
+        let engine = Engine::new(shared, syntax);
+        self.intern(engine.initial.clone());
+        self.engine = Some(engine);
         true
     }
 
@@ -432,13 +592,18 @@ impl Highlighter {
         if line < self.valid {
             self.stalled = None;
         }
+        // The job under way stays good if it parses only lines above the edit.
+        if self.worker.as_ref().is_some_and(|w| line < w.end) {
+            self.cancel();
+        }
         let len = self.lines.len();
         if line >= len {
             return;
         }
-        // A line edited in place keeps what is known of it, and its
-        // colours until it is parsed again.
-        let kept = (old == 1 && new == 1).then(|| {
+        // The first edited line keeps what is known of it, and its colours
+        // until it is parsed again: they are still right for what is left
+        // of its start.
+        let kept = (old >= 1 && new >= 1).then(|| {
             let e = &mut self.lines[line];
             (e.slow, e.defer, e.spans.take())
         });
@@ -499,7 +664,7 @@ impl Highlighter {
         if line >= self.valid {
             if let Some(at) = self.stalled {
                 self.stalled = Some(at.min(line));
-                return self.lines[line].spans.as_deref();
+                return self.unpack(line);
             }
             let deadline = match self.frame {
                 Some(Some(d)) => d,
@@ -513,35 +678,79 @@ impl Highlighter {
             };
             while self.valid <= line {
                 let e = &self.lines[self.valid];
-                let defer = self.frame.is_some() && (e.defer || (e.spans.is_none() && rope.line(self.valid).len_bytes() > PROBE));
+                // In a frame a long line is left to the parsing thread: one
+                // that has colours keeps them meanwhile.
+                let long = rope.line(self.valid).len_bytes() > PROBE && (e.spans.is_none() || !self.alone);
+                let defer = self.frame.is_some() && (e.defer || long);
                 if defer || Instant::now() >= deadline {
                     self.stalled = Some(line);
-                    return self.lines[line].spans.as_deref();
+                    return self.unpack(line);
                 }
                 self.step(rope, Some(line));
             }
         }
-        self.lines[line].spans.as_deref()
+        self.unpack(line)
     }
 
-    /// Advances the cache towards the end of the file for at most `budget`.
-    /// True while there is more to do (also while the syntax set is still loading).
+    /// Advances the cache towards the end of the file, waiting at most
+    /// `budget` for it (zero: takes what is parsed and returns). True while
+    /// there is more to do (also while the syntax set is still loading).
     pub fn work(&mut self, rope: &Rope, budget: Duration) -> bool {
         if !self.ready() {
             return self.enabled;
         }
         self.sync_len(rope);
         let t = Instant::now();
-        while self.valid < self.lines.len() {
-            self.step(rope, None);
-            if t.elapsed() >= budget {
-                break;
+        if self.worker.is_none() && !self.alone && self.valid < self.lines.len() {
+            let engine = self.engine.as_ref().expect("ready");
+            self.worker = Worker::spawn(engine.shared, engine.syntax);
+            self.alone = self.worker.is_none();
+        }
+        if self.alone {
+            while self.valid < self.lines.len() {
+                self.step(rope, None);
+                if t.elapsed() >= budget {
+                    break;
+                }
+            }
+        } else {
+            loop {
+                while let Some(d) = self.worker.as_ref().and_then(|w| w.done.try_recv().ok()) {
+                    self.take(d);
+                }
+                if self.valid >= self.lines.len() {
+                    break;
+                }
+                if !self.worker.as_ref().is_some_and(|w| w.busy) {
+                    self.dispatch(rope);
+                }
+                let left = budget.saturating_sub(t.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                let Some(w) = &self.worker else { break };
+                match w.done.recv_timeout(left) {
+                    Ok(d) => self.take(d),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        // The thread is gone: parse here from now on.
+                        self.worker = None;
+                        self.alone = true;
+                        return self.work(rope, budget.saturating_sub(t.elapsed()));
+                    }
+                }
             }
         }
         if self.stalled.is_some_and(|at| self.valid + NEAR >= at) {
             self.stalled = None;
         }
         self.valid < self.lines.len()
+    }
+
+    /// The parsing thread is on a job: `work` will have more to take in
+    /// soon, but not at once.
+    pub fn waiting(&self) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.busy)
     }
 
     /// Lines whose colours changed since they were last handed out by `spans`, if any.
@@ -555,6 +764,71 @@ impl Highlighter {
     /// Number of lines known to be highlighted correctly from the top.
     pub fn highlighted_lines(&self) -> usize {
         self.valid
+    }
+
+    /// Bytes the cache holds, about: the lines, their spans and the
+    /// distinct start states.
+    pub fn cache_bytes(&self) -> usize {
+        let lines = self.lines.capacity() * std::mem::size_of::<Entry>();
+        let spans: usize = self
+            .lines
+            .iter()
+            .filter_map(|e| e.spans.as_ref())
+            .map(|s| s.len() * std::mem::size_of::<Packed>())
+            .sum();
+        let states: usize = self.states.values().flatten().map(|s| state_bytes(s)).sum();
+        lines + spans + states
+    }
+
+    /// The spans of `line`, unpacked into `out`.
+    fn unpack(&mut self, line: usize) -> Option<&[Span]> {
+        let packed = self.lines[line].spans.as_deref()?;
+        let styles = &self.styles;
+        self.out.clear();
+        self.out.extend(packed.iter().map(|p| Span {
+            start: p.start as usize,
+            end: p.end as usize,
+            style: styles[p.style as usize],
+        }));
+        Some(&self.out)
+    }
+
+    fn pack(&mut self, spans: &[Span]) -> Box<[Packed]> {
+        spans
+            .iter()
+            .map(|s| {
+                let style = match self.styles.iter().position(|x| *x == s.style) {
+                    Some(i) => i,
+                    None => {
+                        self.styles.push(s.style);
+                        self.styles.len() - 1
+                    }
+                };
+                Packed { start: s.start as u16, end: s.end as u16, style: style as u16 }
+            })
+            .collect()
+    }
+
+    /// The one kept state equal to `s`.
+    fn intern(&mut self, s: Arc<State>) -> Arc<State> {
+        let mut h = DefaultHasher::new();
+        s.1.path.as_slice().hash(&mut h);
+        let bucket = self.states.entry(h.finish()).or_default();
+        if let Some(found) = bucket.iter().find(|x| Arc::ptr_eq(x, &s) || ***x == *s) {
+            return found.clone();
+        }
+        bucket.push(s.clone());
+        self.interned += 1;
+        if self.interned >= self.prune_at {
+            // Drop the states no line starts with any more.
+            self.states.retain(|_, b| {
+                b.retain(|x| Arc::strong_count(x) > 1);
+                !b.is_empty()
+            });
+            self.interned = self.states.values().map(Vec::len).sum();
+            self.prune_at = (self.interned * 2).max(PRUNE_MIN);
+        }
+        s
     }
 
     fn mark_dirty(&mut self, line: usize) {
@@ -571,6 +845,7 @@ impl Highlighter {
         if n == len {
             return;
         }
+        self.cancel();
         if n < len {
             self.lines.truncate(n);
             self.valid = self.valid.min(n);
@@ -587,7 +862,63 @@ impl Highlighter {
         }
     }
 
-    /// Highlights line `valid` and moves `valid` on, jumping over lines that converge.
+    /// Sends the parsing thread the lines from `valid` on.
+    fn dispatch(&mut self, rope: &Rope) {
+        let from = self.valid;
+        let n = (self.lines.len() - from).min(JOB_LINES);
+        let slow = self.lines[from..from + n].iter().map(|e| e.slow).collect();
+        let start = self.lines[from].start.clone().expect("start state of the first unknown line");
+        let Some(w) = &mut self.worker else { return };
+        let job = Job { round: w.current(), rope: rope.clone(), from, start, slow };
+        if w.jobs.send(job).is_ok() {
+            w.busy = true;
+            w.end = from + n;
+        } else {
+            self.worker = None;
+            self.alone = true;
+        }
+    }
+
+    /// Takes in what the parsing thread sent, as far as it follows on from
+    /// `valid`; drops the job once it no longer does.
+    fn take(&mut self, d: Done) {
+        let Some(w) = &mut self.worker else { return };
+        if d.round != w.current() || !w.busy {
+            return;
+        }
+        if d.last {
+            w.busy = false;
+        }
+        let mut line = d.from;
+        for (start, p) in d.parsed {
+            if line < self.valid {
+                line += 1;
+                continue;
+            }
+            let follows = line == self.valid
+                && line < self.lines.len()
+                && self.lines[line].start.as_ref().is_some_and(|s| Arc::ptr_eq(s, &start) || **s == *start);
+            if !follows {
+                self.cancel();
+                return;
+            }
+            self.finish(p, None);
+            line += 1;
+            if self.valid != line {
+                // Converged, or at the end: the rest is known already.
+                self.cancel();
+                return;
+            }
+        }
+    }
+
+    fn cancel(&mut self) {
+        if let Some(w) = &mut self.worker {
+            w.cancel();
+        }
+    }
+
+    /// Highlights line `valid` here and moves `valid` on.
     fn step(&mut self, rope: &Rope, asked: Option<usize>) {
         let i = self.valid;
         let start = self.lines[i]
@@ -595,47 +926,22 @@ impl Highlighter {
             .clone()
             .expect("start state of the first unknown line");
         let engine = self.engine.as_ref().expect("ready");
+        let p = parse(engine, &mut self.buf, &start, rope.line(i), self.lines[i].slow);
+        self.finish(p, asked);
+    }
 
-        let line = rope.line(i);
-        let slow = self.lines[i].slow;
-        let mut defer = false;
-        let (spans, end, slow) = if slow >= SLOW || line.len_bytes() > MAX_LINE_BYTES + 2 {
-            (Vec::new(), start.clone(), slow)
-        } else {
-            self.buf.clear();
-            for chunk in line.chunks() {
-                self.buf.push_str(chunk);
-            }
-            if self.buf.ends_with('\n') {
-                self.buf.pop();
-                if self.buf.ends_with('\r') {
-                    self.buf.pop();
-                }
-            }
-            let text_len = self.buf.len();
-            self.buf.push('\n');
-            // Timed twice when slow, the first time maybe compiling.
-            let probe_slow = || too_slow(engine, &start, &self.buf, text_len) && too_slow(engine, &start, &self.buf, text_len);
-            if text_len > MAX_LINE_BYTES {
-                (Vec::new(), start.clone(), 0)
-            } else if text_len > PROBE && probe_slow() {
-                (Vec::new(), start.clone(), SLOW)
-            } else {
-                let t = cpu_time();
-                let (spans, end) = highlight_line(engine, &start, &self.buf, text_len);
-                let took = cpu_time().saturating_sub(t);
-                defer = took > DEFER_LINE;
-                let slow = if text_len > PROBE && took > SLOW_LINE { slow + 1 } else { 0 };
-                (spans, end, slow)
-            }
-        };
-
+    /// Stores what parsing line `valid` gave and moves `valid` on, jumping
+    /// over lines that converge.
+    fn finish(&mut self, p: Parsed, asked: Option<usize>) {
+        let i = self.valid;
+        let packed = self.pack(&p.spans);
+        let end = self.intern(p.end);
         let entry = &mut self.lines[i];
-        let changed = entry.spans.as_ref() != Some(&spans);
-        entry.spans = Some(spans);
+        let changed = entry.spans.as_deref() != Some(&packed[..]);
+        entry.spans = Some(packed);
         entry.ok = true;
-        entry.slow = slow;
-        entry.defer = defer;
+        entry.slow = p.slow;
+        entry.defer = p.defer;
         if changed && asked != Some(i) {
             self.mark_dirty(i);
         }
@@ -673,6 +979,50 @@ impl Highlighter {
     }
 }
 
+/// Interned states are pruned once there are this many, and then each time
+/// their number doubles.
+const PRUNE_MIN: usize = 4096;
+
+/// Bytes of a parse state, about: per level of scope, the scope, its
+/// context on the parse stack, its style and style cache.
+fn state_bytes(s: &State) -> usize {
+    std::mem::size_of::<State>() + s.1.path.as_slice().len() * 192
+}
+
+/// Parses `line` from `start`; `slow` is the line's count of slow parses.
+fn parse(engine: &Engine, buf: &mut String, start: &Arc<State>, line: RopeSlice, slow: u8) -> Parsed {
+    let plain = |slow| Parsed { spans: Vec::new(), end: start.clone(), slow, defer: false };
+    if slow >= SLOW || line.len_bytes() > MAX_LINE_BYTES + 2 {
+        return plain(slow);
+    }
+    buf.clear();
+    for chunk in line.chunks() {
+        buf.push_str(chunk);
+    }
+    if buf.ends_with('\n') {
+        buf.pop();
+        if buf.ends_with('\r') {
+            buf.pop();
+        }
+    }
+    let text_len = buf.len();
+    buf.push('\n');
+    let buf: &str = buf;
+    // Timed twice when slow, the first time maybe compiling.
+    let probe_slow = || too_slow(engine, start, buf, text_len) && too_slow(engine, start, buf, text_len);
+    if text_len > MAX_LINE_BYTES {
+        plain(0)
+    } else if text_len > PROBE && probe_slow() {
+        plain(SLOW)
+    } else {
+        let t = cpu_time();
+        let (spans, end) = highlight_line(engine, start, buf, text_len);
+        let took = cpu_time().saturating_sub(t);
+        let slow = if text_len > PROBE && took > SLOW_LINE { slow + 1 } else { 0 };
+        Parsed { spans, end, slow, defer: took > DEFER_LINE }
+    }
+}
+
 /// Spans of each line of `text`, parsed from the top; blocks while the syntax set
 /// loads. None when the language has no syntax or `text` is too large to highlight.
 /// Lines longer than `MAX_LINE_BYTES` get no spans.
@@ -683,16 +1033,7 @@ pub fn highlight_text(lang: &'static Language, text: &str) -> Option<Vec<Vec<Spa
     }
     let shared: &'static Shared = SHARED.get_or_init(load);
     let syntax = shared.set.find_syntax_by_name(name)?;
-    let hl = ThemeHighlighter::new(&shared.theme);
-    let initial = Arc::new((
-        ParseState::new(syntax),
-        HighlightState::new(&hl, ScopeStack::new()),
-    ));
-    let engine = Engine {
-        set: &shared.set,
-        hl,
-        initial,
-    };
+    let engine = Engine::new(shared, syntax);
     let mut state = engine.initial.clone();
     let mut buf = String::new();
     let mut out = Vec::new();
@@ -722,7 +1063,7 @@ fn too_slow(engine: &Engine, start: &Arc<State>, line: &str, text_len: usize) ->
     }
     let mut parse = start.0.clone();
     let t = cpu_time();
-    let _ = parse.parse_line(&line[..cut], engine.set);
+    let _ = parse.parse_line(&line[..cut], engine.set());
     cpu_time().saturating_sub(t).as_secs_f64() * (text_len as f64 / cut as f64) > PROBE_LIMIT.as_secs_f64()
 }
 
@@ -745,7 +1086,7 @@ fn highlight_line(
     text_len: usize,
 ) -> (Vec<Span>, Arc<State>) {
     let (mut parse, mut hstate) = (**start).clone();
-    let Ok(ops) = parse.parse_line(line, engine.set) else {
+    let Ok(ops) = parse.parse_line(line, engine.set()) else {
         return (Vec::new(), start.clone());
     };
     let mut spans: Vec<Span> = Vec::new();
@@ -1337,5 +1678,146 @@ mod tests {
         // One line parsed, then the state matched the cached one.
         assert_eq!(h.highlighted_lines(), rope.len_lines());
         assert_eq!(h.take_dirty(), None);
+    }
+
+    /// What a fresh highlighter gives for every line of `rope`.
+    fn fresh(file: &str, rope: &Rope) -> Vec<Vec<Span>> {
+        all_spans(lang_of(file), rope)
+    }
+
+    fn finish_work(h: &mut Highlighter, rope: &Rope) {
+        while h.work(rope, Duration::from_millis(20)) {}
+    }
+
+    fn assert_fresh(h: &mut Highlighter, file: &str, rope: &Rope) {
+        let want = fresh(file, rope);
+        assert_eq!(h.highlighted_lines(), rope.len_lines());
+        for (i, w) in want.iter().enumerate() {
+            assert_eq!(h.spans(rope, i).unwrap(), &w[..], "line {i}: {:?}", rope.line(i));
+        }
+    }
+
+    #[test]
+    fn cache_is_small_per_line() {
+        let src = rust_source(20_000);
+        let rope = Rope::from_str(&src);
+        let mut h = ready(lang_of("a.rs"), rope.len_bytes());
+        finish_work(&mut h, &rope);
+        let per_line = h.cache_bytes() / rope.len_lines();
+        // About 1.6 KB a line when every line kept its own state and spans as `Span`s.
+        assert!(per_line < 200, "{per_line} bytes a line");
+        // Lines that start alike share one state.
+        let distinct: usize = h.states.values().map(Vec::len).sum();
+        assert!(distinct < 100, "{distinct} states");
+    }
+
+    #[test]
+    fn work_does_not_wait_for_a_slow_line() {
+        // A long word costs the Rust grammar tens of milliseconds a parse.
+        let mut text = rust_source(50);
+        text.push_str(&format!("let {} = 1;\n", "abcdefghij".repeat(150)));
+        text.push_str(&rust_source(50));
+        let rope = Rope::from_str(&text);
+        let mut h = ready(lang_of("a.rs"), rope.len_bytes());
+        let mut worst = Duration::ZERO;
+        loop {
+            let t = Instant::now();
+            let more = h.work(&rope, Duration::ZERO);
+            worst = worst.max(t.elapsed());
+            if !more {
+                break;
+            }
+            if h.waiting() {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+        let bound = if cfg!(debug_assertions) { 20 } else { 2 };
+        assert!(worst < Duration::from_millis(bound), "work took {worst:?}");
+        assert_fresh(&mut h, "a.rs", &rope);
+    }
+
+    #[test]
+    fn edits_while_the_thread_parses_keep_colours_right() {
+        let src = rust_source(6000);
+        let mut rope = Rope::from_str(&src);
+        let mut h = ready(lang_of("a.rs"), rope.len_bytes());
+        let mut rng = Rng(77);
+        for round in 0..60 {
+            // A job under way, then an edit above it, inside it or below it.
+            h.work(&rope, Duration::from_micros(300));
+            let n = rope.len_lines();
+            let line = match round % 3 {
+                0 => rng.below(h.highlighted_lines().max(1)),
+                1 => (h.highlighted_lines() + rng.below(200)).min(n - 1),
+                _ => (h.highlighted_lines() + JOB_LINES + rng.below(500)).min(n - 1),
+            };
+            match rng.below(4) {
+                0 => {
+                    // Delete a run of lines across what the thread works on.
+                    let k = (1 + rng.below(300)).min(n - 1 - line);
+                    let (a, b) = (rope.line_to_char(line), rope.line_to_char(line + k));
+                    rope.remove(a..b);
+                    h.edited(line, k, 0);
+                }
+                1 => {
+                    let at = rope.line_to_char(line);
+                    rope.insert(at, "/* open\n");
+                    h.edited(line, 1, 2);
+                }
+                2 => {
+                    let at = rope.line_to_char(line);
+                    rope.insert(at, "*/");
+                    h.edited(line, 1, 1);
+                }
+                _ => {
+                    let at = rope.line_to_char(line);
+                    rope.insert(at, "\"");
+                    h.edited(line, 1, 1);
+                }
+            }
+            if rng.below(2) == 0 {
+                h.begin_frame();
+                for l in line.saturating_sub(5)..(line + 30).min(rope.len_lines()) {
+                    h.spans(&rope, l);
+                }
+                h.end_frame();
+            }
+        }
+        finish_work(&mut h, &rope);
+        assert_fresh(&mut h, "a.rs", &rope);
+    }
+
+    #[test]
+    fn enter_keeps_the_colours_of_a_long_line() {
+        let long = format!("    let s = \"{}\"; // note", "a b ".repeat(100));
+        let text = format!("fn f() {{\n{long}\n}}\n");
+        let mut rope = Rope::from_str(&text);
+        let mut h = ready(lang_of("a.rs"), rope.len_bytes());
+        finish_work(&mut h, &rope);
+        let before = h.spans(&rope, 1).unwrap().to_vec();
+        assert!(!before.is_empty());
+        // Enter at the end of the line.
+        let at = rope.line_to_char(1) + long.chars().count();
+        rope.insert(at, "\n");
+        h.edited(1, 1, 2);
+        h.begin_frame();
+        // Left to the thread; meanwhile the line shows what it had.
+        assert_eq!(h.spans(&rope, 1).unwrap(), &before[..]);
+        h.end_frame();
+        finish_work(&mut h, &rope);
+        assert_fresh(&mut h, "a.rs", &rope);
+    }
+
+    #[test]
+    fn packed_spans_round_trip() {
+        let text = markdown_source() + &python_source();
+        let rope = Rope::from_str(&text);
+        let mut h = ready(lang_of("a.md"), rope.len_bytes());
+        finish_work(&mut h, &rope);
+        assert_fresh(&mut h, "a.md", &rope);
+        let whole = highlight_text(lang_of("a.md"), &text).unwrap();
+        for (i, w) in whole.iter().enumerate() {
+            assert_eq!(h.spans(&rope, i).unwrap(), &w[..], "line {i}");
+        }
     }
 }

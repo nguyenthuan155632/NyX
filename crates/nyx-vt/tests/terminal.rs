@@ -1535,6 +1535,29 @@ fn scroll_regions_and_line_edits() {
     assert_eq!(screen(&t), ["", "0", "", "", ""]);
 }
 
+// An editor's scroll: margins between a title and a status line, SU / SD,
+// margins reset. Rows outside stay, rows scrolled in take the pen's
+// background, and setting or resetting the margins homes the cursor.
+#[test]
+fn scroll_region_between_bars() {
+    let mut t = term(6, 6);
+    feed(&mut t, "T\r\n1\r\n2\r\n3\r\n4\r\nS");
+    feed(&mut t, "\x1b[3;4H\x1b[2;5r");
+    assert_eq!(cursor(&t), (0, 0));
+    feed(&mut t, "\x1b[2S\x1b[r");
+    assert_eq!(cursor(&t), (0, 0));
+    assert_eq!(screen(&t), ["T", "3", "4", "", "", "S"]);
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(t.viewport_row(3).cells()[0].bg, nyx_vt::Color::DEFAULT);
+    feed(&mut t, "\x1b[48;2;1;2;3m\x1b[2;5r\x1b[T\x1b[m\x1b[r");
+    assert_eq!(screen(&t), ["T", "", "3", "4", "", "S"]);
+    assert_eq!(t.viewport_row(1).cells()[5].bg, nyx_vt::Color::rgb(1, 2, 3));
+    assert_eq!(t.viewport_row(4).cells()[0].bg, nyx_vt::Color::DEFAULT);
+    // More than the region holds clears it.
+    feed(&mut t, "\x1b[2;5r\x1b[9S\x1b[r");
+    assert_eq!(screen(&t), ["T", "", "", "", "", "S"]);
+}
+
 #[test]
 fn alt_screen() {
     let mut t = term(10, 3);

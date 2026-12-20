@@ -56,7 +56,10 @@ wrap, and messages such as "Saved".
 
 With the mouse: click to place the cursor, drag to select, double-click
 selects a word and triple-click a line, ⇧-click extends the selection, and
-the wheel scrolls.
+the wheel scrolls. In NyX a trackpad moves the text a row for each row the
+fingers travel, momentum included, and a notch of a mouse wheel scrolls 3
+rows; in other terminals each wheel report scrolls 3 rows (4 columns
+sideways, without wrapping).
 
 ## Long lines
 
@@ -80,8 +83,9 @@ wrap = "auto"            # prose wraps, code does not; or "on", "off"
 
 With wrapping on, ↑ and ↓ go by row, keeping the column; Home and ⌘← go to
 the start of the row, End and ⌘→ to its end (pressed again, to the line's);
-PageUp and PageDown and the wheel go by rows; the window's width decides
-where lines break, and a resize breaks them anew.
+PageUp and PageDown and the wheel go by rows on screen, so a line that
+wraps to many rows scrolls by as fast as short ones; the window's width
+decides where lines break, and a resize breaks them anew.
 
 Find ignores case unless the query has a capital letter. It counts the
 matches, marks them all, and wraps around at the end of the file. A match

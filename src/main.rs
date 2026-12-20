@@ -524,12 +524,18 @@ impl Pane {
     /// Report a mouse event at `cell`; `pos` is the pointer in window
     /// pixels, for the pixel reports of mode 1016.
     fn report(&self, button: u8, pressed: bool, cell: (usize, usize), pos: (f32, f32), mods: ModifiersState) {
+        self.report_n(button, pressed, 1, cell, pos, mods);
+    }
+
+    /// The same report `count` times, in one write: the program reads the
+    /// wheel reports of one event together and draws once for them.
+    fn report_n(&self, button: u8, pressed: bool, count: usize, cell: (usize, usize), pos: (f32, f32), mods: ModifiersState) {
         let mode = self.mode();
         let pixel = (
             report_pixel(pos.0, self.rect.x, self.grid.0, self.cell_px.0),
             report_pixel(pos.1, self.rect.y, self.grid.1, self.cell_px.1),
         );
-        if let Some(bytes) = input::mouse_report(button, pressed, cell, pixel, mods, mode) {
+        if let Some(bytes) = input::mouse_reports(button, pressed, count, cell, pixel, mods, mode) {
             self.write(bytes);
         }
     }
@@ -4895,11 +4901,8 @@ impl App {
                         -y.round() as i32
                     }
                     MouseScrollDelta::PixelDelta(p) => {
-                        finder.scroll_px -= p.y;
                         let row = ui::finder_row_height(win.window.scale_factor() as f32) as f64;
-                        let n = (finder.scroll_px / row).trunc();
-                        finder.scroll_px -= n * row;
-                        n as i32
+                        wheel_steps(&mut finder.scroll_px, -p.y, row)
                     }
                 };
                 let before = finder.scroll;
@@ -4922,11 +4925,8 @@ impl App {
                     -(y * 3.0).round() as isize
                 }
                 MouseScrollDelta::PixelDelta(p) => {
-                    tree.scroll_px -= p.y;
                     let row = ui::sidebar_row_height(s) as f64;
-                    let n = (tree.scroll_px / row).trunc();
-                    tree.scroll_px -= n * row;
-                    n as isize
+                    wheel_steps(&mut tree.scroll_px, -p.y, row) as isize
                 }
             };
             let before = tree.first;
@@ -4946,11 +4946,7 @@ impl App {
                 }
                 MouseScrollDelta::PixelDelta(p) => {
                     let d = if p.x.abs() > p.y.abs() { -p.x } else { -p.y };
-                    win.tab_scroll_px += d;
-                    let step = 40.0 * win.window.scale_factor();
-                    let n = (win.tab_scroll_px / step).trunc();
-                    win.tab_scroll_px -= n * step;
-                    n as i32
+                    wheel_steps(&mut win.tab_scroll_px, d, 40.0 * win.window.scale_factor())
                 }
             };
             if tabs != 0 {
@@ -4970,13 +4966,9 @@ impl App {
                 pane.scroll_px = 0.0;
                 (y * 3.0).round() as i32
             }
-            MouseScrollDelta::PixelDelta(p) => {
-                pane.scroll_px += p.y;
-                let cell_h = win.metrics.cell_h as f64;
-                let n = (pane.scroll_px / cell_h).trunc();
-                pane.scroll_px -= n * cell_h;
-                n as i32
-            }
+            // A trackpad: a line per cell height of travel, the swipe's
+            // momentum included (macOS sends it as more of these).
+            MouseScrollDelta::PixelDelta(p) => wheel_steps(&mut pane.scroll_px, p.y, win.metrics.cell_h as f64),
         };
         if lines == 0 {
             return;
@@ -4986,9 +4978,7 @@ impl App {
         if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
             let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
             let button = if lines > 0 { 64 } else { 65 };
-            for _ in 0..count {
-                pane.report(button, true, (col, row), (x, y), win.mods);
-            }
+            pane.report_n(button, true, count, (col, row), (x, y), win.mods);
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
             let prefix = if mode.contains(TermMode::APP_CURSOR) {
                 "\x1bO"
@@ -5582,6 +5572,24 @@ impl ApplicationHandler<UserEvent> for App {
             _ => {}
         }
     }
+}
+
+/// Whole `step`s in the pixel deltas added up in `acc`, which keeps the
+/// rest for the next delta. A delta the other way drops the rest first, so
+/// turning back scrolls after a full step, as going the first way did, and
+/// a swipe never scrolls the wrong way at its start.
+///
+/// The rest is not dropped when a gesture starts: winit reports the start
+/// of a swipe's momentum as a start too, and a swipe would then lose up to
+/// a step where the finger lifts.
+fn wheel_steps(acc: &mut f64, delta: f64, step: f64) -> i32 {
+    if delta * *acc < 0.0 {
+        *acc = 0.0;
+    }
+    *acc += delta;
+    let n = (*acc / step).trunc();
+    *acc -= n * step;
+    n as i32
 }
 
 /// The wheel delta over a pane while Shift is held. macOS turns Shift+wheel
@@ -6515,6 +6523,30 @@ mod tests {
         assert_eq!(report_pixel(91.0, 5.0, 10, 8), 79);
         assert_eq!(report_pixel(40.5, 5.0, 10, 8), 35);
         assert_eq!(report_pixel(9.0, 0.0, 0, 8), 0);
+    }
+
+    /// Pixel deltas make a step per full `step`, keep the rest across
+    /// deltas (momentum continues a swipe), and a turn back drops it.
+    #[test]
+    fn wheel_steps_count_whole_steps_and_restart_on_a_turn() {
+        let mut acc = 0.0;
+        assert_eq!(wheel_steps(&mut acc, 7.0, 10.0), 0);
+        assert_eq!(wheel_steps(&mut acc, 7.0, 10.0), 1);
+        assert_eq!(acc, 4.0);
+        assert_eq!(wheel_steps(&mut acc, 35.0, 10.0), 3);
+        assert_eq!(acc, 9.0);
+        // Back the other way: the 9 left over does not take 9 of the 10.
+        assert_eq!(wheel_steps(&mut acc, -9.0, 10.0), 0);
+        assert_eq!(wheel_steps(&mut acc, -1.0, 10.0), -1);
+        assert_eq!(acc, 0.0);
+        assert_eq!(wheel_steps(&mut acc, -25.0, 10.0), -2);
+        assert_eq!(wheel_steps(&mut acc, 4.0, 10.0), 0);
+        assert_eq!(acc, 4.0);
+        // Many small deltas add up to the same as one big one.
+        let mut acc = 0.0;
+        let n: i32 = (0..100).map(|_| wheel_steps(&mut acc, 1.5, 16.0)).sum();
+        assert_eq!(n, 9);
+        assert!((acc - 6.0).abs() < 1e-9);
     }
 
     /// A lookup wanted while one is in flight is sent once when it returns;
