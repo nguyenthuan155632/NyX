@@ -1160,6 +1160,9 @@ mod tests {
 
     fn all_spans(lang: &'static Language, rope: &Rope) -> Vec<Vec<Span>> {
         let mut h = ready(lang, rope.len_bytes());
+        // The whole file first: `spans` alone gives up on a line that takes
+        // longer than `CATCH_UP`, which a busy machine can make any line do.
+        while h.work(rope, Duration::from_millis(10)) {}
         (0..rope.len_lines())
             .map(|i| h.spans(rope, i).expect("in reach").to_vec())
             .collect()
