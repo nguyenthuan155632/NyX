@@ -504,10 +504,22 @@ fn changing_the_waker_keeps_queued_decodes() {
 /// waker set, which may call back into the store.
 #[test]
 fn a_decode_finished_without_a_waker_wakes_the_next_one() {
-    let mut t = T::new(80, 24);
-    t.images.set_waker(Some(Arc::new(|| {})));
-    t.feed(&apc("a=T,f=100,i=1", &png(1100, 1000, false)));
-    t.images.set_waker(None);
+    // On a busy machine the decode can be over, and taken, before `feed`
+    // returns: its reply is then there already and nothing is left to
+    // wake for. Tried again until one is still under way.
+    let png = png(1100, 1000, false);
+    let mut tries = 0;
+    let mut t = loop {
+        let mut t = T::new(80, 24);
+        t.images.set_waker(Some(Arc::new(|| {})));
+        t.feed(&apc("a=T,f=100,i=1", &png));
+        t.images.set_waker(None);
+        if t.replies().is_empty() {
+            break t;
+        }
+        tries += 1;
+        assert!(tries < 50, "every decode was over before feed returned");
+    };
     // The decode finishes meanwhile; nothing can be watched for that
     // without taking its result.
     std::thread::sleep(std::time::Duration::from_secs(3));
