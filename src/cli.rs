@@ -166,8 +166,8 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
 
 const EDIT_USAGE: &str = "usage: nyx edit FILE[:LINE[:COLUMN]]";
 
-/// `nyx edit [--] FILE[:LINE[:COLUMN]]`. A file whose name really ends in
-/// `:12` (`exists` says so) keeps it.
+/// `nyx edit [--] FILE[:LINE[:COLUMN]][:]`. A file whose name really ends
+/// in `:12` (`exists` says so) keeps it.
 fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
     let file = match args {
         [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
@@ -187,6 +187,11 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
         return Ok(plain);
     };
     let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
+    // `grep -n` and compilers print `FILE:LINE:` and `FILE:LINE:COLUMN:`.
+    let text = match text.strip_suffix(':') {
+        Some(t) if t.rsplit_once(':').is_some_and(|(name, n)| !name.is_empty() && number(n).is_some()) => t,
+        _ => text,
+    };
     let mut parts = text.rsplitn(3, ':');
     let last = parts.next().and_then(number);
     let middle = parts.next();
@@ -470,6 +475,11 @@ mod tests {
         assert_eq!(edit(&["src/a.rs:12:5"], none), e("src/a.rs", Some(12), Some(5)));
         assert_eq!(edit(&["a:b.rs"], none), e("a:b.rs", None, None));
         assert_eq!(edit(&[":12"], none), e(":12", None, None));
+        // With the colon after them that `grep -n` and compilers print.
+        assert_eq!(edit(&["src/a.rs:12:"], none), e("src/a.rs", Some(12), None));
+        assert_eq!(edit(&["src/a.rs:12:5:"], none), e("src/a.rs", Some(12), Some(5)));
+        assert_eq!(edit(&["notes:"], none), e("notes:", None, None));
+        assert_eq!(edit(&["a.rs:12:"], &|p: &Path| p == Path::new("a.rs:12:")), e("a.rs:12:", None, None));
         // A file really named so keeps its name.
         assert_eq!(edit(&["a.rs:12"], &|p: &Path| p == Path::new("a.rs:12")), e("a.rs:12", None, None));
         // `--` before a name that starts with a dash.

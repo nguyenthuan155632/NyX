@@ -398,7 +398,12 @@ impl Highlighter {
 
     /// Lines [line, line + old) were replaced by `new` lines. A change inside one line is `edited(l, 1, 1)`.
     pub fn edited(&mut self, line: usize, old: usize, new: usize) {
-        self.gave_up_at = None;
+        // An edit below the coloured part changes nothing there: catching
+        // up from `valid` is as far off as before, so `spans` keeps not
+        // trying (each try parses MAX_CATCH_UP lines on the spot).
+        if line < self.valid {
+            self.gave_up_at = None;
+        }
         let len = self.lines.len();
         if line >= len {
             return;

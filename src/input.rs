@@ -178,9 +178,18 @@ pub fn editing_key(key: &Key, mods: ModifiersState) -> Option<&'static [u8]> {
 /// line, comment and close.
 const EDITOR_CMD_KEYS: &[u8] = b"szcxafgl/w";
 
+/// Whether an editor (?5522) runs in a terminal in `mode`: the mode is set
+/// and the alternate screen, where an editor draws, is on.
+pub fn editor_mode(mode: TermMode) -> bool {
+    mode.contains(TermMode::EDITOR | TermMode::ALT_SCREEN)
+}
+
 /// What a key sends to a program that set `TermMode::EDITOR` (?5522), for
 /// the keys it takes from NyX; `None` when `mode` lacks it or the key is not
-/// one of them, so the key goes on as usual.
+/// one of them, so the key goes on as usual. The mode counts only on the
+/// alternate screen, where an editor runs: set anywhere else (by `cat` of a
+/// file holding the sequence, say) it would take ⌘W and the like from a
+/// shell.
 ///
 /// The bytes follow the kitty keyboard protocol, with the modifier
 /// parameter m = 1 + shift(1) + alt(2) + ctrl(4) + super(8):
@@ -196,7 +205,7 @@ const EDITOR_CMD_KEYS: &[u8] = b"szcxafgl/w";
 /// whatever `option_as_alt` says, like `editing_key`'s. Every other key,
 /// ⌘V, ⌘T and ⌘⌥ arrows among them, stays NyX's.
 pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: ModifiersState) -> Option<Vec<u8>> {
-    if !mode.contains(TermMode::EDITOR) {
+    if !editor_mode(mode) {
         return None;
     }
     let base = mods - ModifiersState::SHIFT;
@@ -225,6 +234,16 @@ pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: Modif
         _ => return None,
     };
     Some(seq.into_bytes())
+}
+
+/// Whether an auto-repeat of a key `editor_key` sends goes to the editor
+/// too: moves and deletes, and ⌘Z / ⌘⇧Z, do; other ⌘ character keys (⌘W,
+/// ⌘S, ⌘/ …) act once per press.
+pub fn editor_key_repeats(key: &Key, shortcut: Option<&str>) -> bool {
+    match key {
+        Key::Named(_) => true,
+        _ => shortcut.is_some_and(|s| s.eq_ignore_ascii_case("z")),
+    }
 }
 
 /// What Enter sends. Shift+Enter sends LF (what Ctrl+J types): Claude
@@ -537,7 +556,10 @@ mod tests {
         let alt = ModifiersState::ALT;
         let left = Key::Named(NamedKey::ArrowLeft);
         let all = TermMode(!TermMode::EDITOR.0);
-        for mode in [TermMode::default(), TermMode::ALT_SCREEN, all] {
+        // Set on the main screen it does nothing either: a file holding the
+        // sequence, printed by `cat`, takes no keys from the shell.
+        let all_but_alt = TermMode(!TermMode::ALT_SCREEN.0);
+        for mode in [TermMode::default(), TermMode::ALT_SCREEN, all, TermMode::EDITOR, all_but_alt] {
             assert_eq!(editor_key(mode, &ch("s"), Some("s"), cmd), None);
             assert_eq!(editor_key(mode, &ch("z"), Some("z"), cmd), None);
             assert_eq!(editor_key(mode, &left, None, cmd), None);
@@ -547,7 +569,19 @@ mod tests {
         // action (none).
         assert_eq!(editing_key(&left, cmd), Some(&b"\x01"[..]));
         assert_eq!(editing_key(&left, alt), Some(&b"\x1bb"[..]));
-        assert!(editor_key(TermMode::EDITOR, &left, None, cmd).is_some());
+        assert!(editor_key(TermMode::EDITOR | TermMode::ALT_SCREEN, &left, None, cmd).is_some());
+    }
+
+    #[test]
+    fn only_moves_deletes_and_undo_repeat_in_an_editor() {
+        for k in [NamedKey::ArrowLeft, NamedKey::ArrowDown, NamedKey::Backspace, NamedKey::Delete] {
+            assert!(editor_key_repeats(&Key::Named(k), None));
+        }
+        assert!(editor_key_repeats(&ch("z"), Some("z")));
+        assert!(editor_key_repeats(&ch("Z"), Some("Z")));
+        for s in ["w", "s", "a", "f", "l", "/", "c", "x", "g"] {
+            assert!(!editor_key_repeats(&ch(s), Some(s)), "{s}");
+        }
     }
 
     #[test]

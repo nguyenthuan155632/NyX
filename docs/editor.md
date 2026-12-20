@@ -9,6 +9,7 @@ file.
 ```sh
 nyx edit src/main.rs        # open a file
 nyx edit src/main.rs:120    # at line 120 (also FILE:LINE:COLUMN)
+nyx edit src/main.rs:120:   # as grep -n and compilers print it, colon and all
 nyx edit notes.md           # a file that does not exist is made on the first save
 ```
 
@@ -57,19 +58,55 @@ matches, marks them all, and wraps around at the end of the file.
 In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W closes,
 ⌃F finds, ⌃G goes to a line and ⌃Z / ⌃Y undo and redo.
 
+## Closing
+
+Closing the editor's tab or pane any other way than ⌘W goes through the
+editor too: the tab's close button, the window's close button and ⌘Q send
+the editor ⌘W instead of ending it, so an editor with unsaved changes asks
+its question (save, discard, cancel) and the tab is brought to the front
+to show it. The tab closes once the editor has quit. With several editors,
+each is asked in turn, and the window closes or NyX quits after the last;
+cancelling in any of them (Esc, or a save that fails) calls off the whole
+close. An editor without unsaved changes just quits. Other programs still
+running in the panes (a build, an ssh session) are asked about first, in
+NyX's usual question. An editor that neither quits nor asks within two
+seconds gets that usual question instead.
+
+Held down, ⌘W, ⌘S, ⌘/ and the other ⌘ letter keys act once; the arrows,
+the delete keys and ⌘Z / ⌘⇧Z repeat.
+
+If the editor is ended anyway with unsaved changes (its pane's terminal
+closed, NyX crashed or was killed, `kill` sent it SIGTERM or SIGHUP), it
+writes them to a recovery copy next to the file, `.NAME.nyx-recover` (if
+that exists already, `.NAME.nyx-recover-2` and so on, up to 9; it never
+writes over the file itself or an older copy), readable by you only. The
+next time the file is opened, the bottom line says where the copy is. Look
+it over, take what you need and delete it: the editor does not delete it
+for you.
+
 ## Files
 
 - Text is UTF-8. A file with NUL bytes or that is not valid UTF-8 is not
-  opened.
+  opened, nor is a directory, a FIFO or a device.
 - Line endings are kept: a file with CRLF line endings is saved with CRLF,
   and a file that does not end with a line break is saved without one. A
-  byte order mark is kept too.
+  byte order mark is kept too. A file is CRLF when at least half its line
+  breaks are; in an LF file a stray CR is a character of its line, shown
+  as `^M` and saved as it was.
 - Indentation is read from the file: tabs, or spaces with the width the file
   uses (4 when it cannot tell). Tab inserts the same. Tabs show 4 columns
   wide.
 - Saving writes a new file next to the old one and renames it over it, so a
-  crash never leaves half a file; the file keeps its permissions, and a
-  symlink keeps pointing at the file it points to.
+  crash never leaves half a file. The file keeps its permissions, extended
+  attributes (Finder tags, quarantine) and ACL, and a symlink keeps
+  pointing at the file it points to; a symlink to a file that does not
+  exist yet makes that file.
+- A file that has other hard links, belongs to another user, or sits in a
+  directory where no new file can be made is written in place instead, so
+  the links and the owner stay. That way is not atomic: a crash in the
+  middle of it can leave the file half written.
+- A read-only file is not saved: the bottom line says there is no
+  permission to write it.
 
 ## Languages
 
@@ -103,12 +140,26 @@ editor = "nvim"          # or "zed --wait", "code --wait", "hx"
 ## How NyX and the editor talk
 
 NyX acts on most ⌘ keys itself, so a program in a pane never sees them. The
-editor turns on private mode 5522 (`CSI ? 5522 h`) when it starts and off
-when it quits; while it is on, NyX sends the editor's ⌘ keys (⌘S, ⌘Z, ⌘C,
+editor turns on private mode 5522 (`CSI ? 5522 h`) when it starts, after it
+switches to the alternate screen, and off when it quits; while it is on
+and the alternate screen is in use, NyX sends the editor's ⌘ keys (⌘S, ⌘Z, ⌘C,
 the ⌘ and ⌥ arrows, ...) to the pane in the kitty keyboard protocol's form,
 `CSI code ; mods u` with ⌘ as the super modifier, and ⇧-click goes to the
 editor rather than to NyX's own selection. Copy and cut reach the clipboard
-through OSC 52. Everything else, ⌘V included, works as in any pane.
+through OSC 52. Everything else, ⌘V included, works as in any pane. With
+the finder, the search field or a tab's name being edited over the pane,
+the editor's ⌘ letter keys close that field and go to the editor.
+
+So that a program that was killed, or a file printed with `cat`, cannot
+leave the mode on in a shell, NyX's terminal also turns it off when the
+alternate screen is left, on a soft reset (DECSTR) and when the shell
+marks a new prompt (OSC 133;A); a pane whose program has ended never gets
+editor keys.
+
+While the editor asks whether to save before closing, it sets the user
+variable `nyx_edit_asking` (OSC 1337 SetUserVar) to `1`, and clears it if
+the question is cancelled. NyX, closing the pane, uses it to know the
+editor is waiting for an answer and when the close was called off.
 
 The editor sets the window title (OSC 2) to the file name, with "● " in
 front while there are unsaved changes, so the tab is named after the file,

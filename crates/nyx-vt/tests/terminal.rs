@@ -198,14 +198,27 @@ fn editor_mode() {
     feed(&mut t, "\x1b[?5522h");
     assert!(t.mode().contains(TermMode::EDITOR));
     assert_eq!(ask(&mut t, "\x1b[?5522$p"), "\x1b[?5522;1$y");
-    // Kept across screen switches.
+    // Kept when the alternate screen is entered.
     feed(&mut t, "\x1b[?1049h");
-    assert!(t.mode().contains(TermMode::EDITOR));
-    feed(&mut t, "\x1b[?1049l");
     assert!(t.mode().contains(TermMode::EDITOR));
     feed(&mut t, "\x1b[?5522l");
     assert!(!t.mode().contains(TermMode::EDITOR));
     assert_eq!(ask(&mut t, "\x1b[?5522$p"), "\x1b[?5522;2$y");
+    feed(&mut t, "\x1b[?1049l");
+    // Leaving the alternate screen clears it, however it is left: an
+    // editor killed before it could clear the mode leaves no trace.
+    for leave in ["\x1b[?1049l", "\x1b[?1047l", "\x1b[?47l"] {
+        let enter = leave.replace('l', "h");
+        feed(&mut t, &format!("{enter}\x1b[?5522h"));
+        assert!(t.mode().contains(TermMode::EDITOR));
+        feed(&mut t, leave);
+        assert!(!t.mode().contains(TermMode::EDITOR), "{leave:?}");
+    }
+    // So do a soft reset and a prompt mark.
+    feed(&mut t, "\x1b[?5522h\x1b[!p");
+    assert!(!t.mode().contains(TermMode::EDITOR));
+    feed(&mut t, "\x1b[?5522h\x1b]133;A\x07");
+    assert!(!t.mode().contains(TermMode::EDITOR));
     // RIS clears it.
     feed(&mut t, "\x1b[?5522h\x1bc");
     assert!(!t.mode().contains(TermMode::EDITOR));

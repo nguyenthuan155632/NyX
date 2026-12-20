@@ -1,0 +1,329 @@
+//! The editor as its own process on a pseudo-terminal, as NyX runs it:
+//! closing it the way NyX does, signals, and the recovery copy of unsaved
+//! changes.
+//!
+//! The editor runs in a child process: this test binary again, running
+//! only `child_editor`, which edits the file named in `NYX_EDIT_CHILD`.
+
+use std::os::fd::{FromRawFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+const CHILD: &str = "NYX_EDIT_CHILD";
+const CLOSE: &[u8] = b"\x1b[119;9u";
+
+/// Not a test on its own: the editor of the tests below, in a child.
+#[test]
+fn child_editor() {
+    let Some(path) = std::env::var_os(CHILD) else {
+        return;
+    };
+    let args = nyx_edit::tty::Args { path: path.into(), line: None, col: None, opts: Default::default() };
+    std::process::exit(nyx_edit::tty::run(args));
+}
+
+struct Pty {
+    master: RawFd,
+    slave: RawFd,
+    term: nyx_vt::Terminal,
+    /// Values of the editor's "asking" user variable, in order.
+    asking: Vec<String>,
+    /// The terminal's settings before the editor.
+    lflag: libc::tcflag_t,
+}
+
+impl Pty {
+    fn new() -> Pty {
+        let (mut master, mut slave) = (0, 0);
+        let mut ws = libc::winsize { ws_row: 10, ws_col: 60, ws_xpixel: 0, ws_ypixel: 0 };
+        let r = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) };
+        assert_eq!(r, 0);
+        unsafe {
+            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        let term = nyx_vt::Terminal::new(60, 10, nyx_vt::Config::default());
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        unsafe { libc::tcgetattr(slave, &mut t) };
+        t.c_lflag |= libc::ICANON | libc::ECHO | libc::ISIG;
+        unsafe { libc::tcsetattr(slave, libc::TCSANOW, &t) };
+        unsafe { libc::tcgetattr(slave, &mut t) };
+        Pty { master, slave, term, asking: Vec::new(), lflag: t.c_lflag }
+    }
+
+    /// The editor on `file`.
+    fn spawn(&self, file: &Path) -> Child {
+        self.spawn_in(file, false)
+    }
+
+    /// The editor on `file`; with `session`, in its own session with this
+    /// terminal as its controlling one, as a pane's program is. (Its
+    /// terminal's settings cannot be read back once such a session leader
+    /// has exited.)
+    fn spawn_in(&self, file: &Path, session: bool) -> Child {
+        let io = |fd: RawFd| unsafe { Stdio::from_raw_fd(libc::dup(fd)) };
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "child_editor", "--nocapture", "--test-threads=1", "-q"])
+            .env(CHILD, file)
+            .env("TERM_PROGRAM", "nyx")
+            .stdin(io(self.slave))
+            .stdout(io(self.slave))
+            .stderr(io(self.slave));
+        if session {
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::setsid();
+                    libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+                    Ok(())
+                });
+            }
+        }
+        cmd.spawn().unwrap()
+    }
+
+    fn send(&self, bytes: &[u8]) {
+        let n = unsafe { libc::write(self.master, bytes.as_ptr().cast(), bytes.len()) };
+        assert_eq!(n, bytes.len() as isize);
+    }
+
+    fn pump(&mut self, ms: u64) {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        let mut buf = [0u8; 65536];
+        while Instant::now() < deadline {
+            let mut p = libc::pollfd { fd: self.master, events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut p, 1, 20) } > 0 {
+                let n = unsafe { libc::read(self.master, buf.as_mut_ptr().cast(), buf.len()) };
+                if n <= 0 {
+                    return;
+                }
+                self.term.advance(&buf[..n as usize]);
+                for event in self.term.drain_events() {
+                    if let nyx_vt::Event::UserVar { name, value } = event
+                        && name == "nyx_edit_asking"
+                    {
+                        self.asking.push(value);
+                    }
+                }
+            }
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Pty) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what} (modes {:?}):\n{}", self.term.mode(), self.screen());
+            self.pump(20);
+        }
+    }
+
+    fn screen(&self) -> String {
+        (0..self.term.lines())
+            .map(|y| self.term.viewport_row(y).cells().iter().map(|c| c.ch).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn has(&self, text: &str) -> bool {
+        self.screen().contains(text)
+    }
+
+    /// Whether the terminal is back as it was: main screen, no editor mode,
+    /// no bracketed paste, the terminal's settings from before.
+    fn restored(&self) -> bool {
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        unsafe { libc::tcgetattr(self.slave, &mut t) };
+        let modes = nyx_vt::TermMode::ALT_SCREEN | nyx_vt::TermMode::EDITOR | nyx_vt::TermMode::BRACKETED_PASTE;
+        // PENDIN (input to be reprinted) is the kernel's own.
+        !self.term.mode().intersects(modes) && t.c_lflag & !libc::PENDIN == self.lflag
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.master);
+            libc::close(self.slave);
+        }
+    }
+}
+
+impl Pty {
+    /// Waits for the editor to exit, reading what it writes meanwhile (a
+    /// full terminal would hold it up).
+    fn wait(&mut self, child: &mut Child) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                self.pump(50);
+                return s;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("the editor is still running:\n{}", self.screen());
+            }
+            self.pump(20);
+        }
+    }
+}
+
+/// Waits for an editor whose terminal is gone.
+fn wait(child: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            return s;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("the editor is still running");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nyx-edit-process-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// An editor with "hello" typed into a file holding "one".
+fn modified(pty: &mut Pty, path: &Path) -> Child {
+    modified_in(pty, path, false)
+}
+
+fn modified_in(pty: &mut Pty, path: &Path, session: bool) -> Child {
+    std::fs::write(path, "one\n").unwrap();
+    let child = pty.spawn_in(path, session);
+    pty.until("the first paint", |p| p.has("one"));
+    pty.send(b"hello ");
+    pty.until("the typing", |p| p.has("hello one"));
+    child
+}
+
+#[test]
+fn the_close_key_asks_and_says_so_then_discard_save_and_cancel_work() {
+    let dir = dir("close");
+    let path = dir.join("a.txt");
+
+    // Unmodified: it just exits, without asking.
+    std::fs::write(&path, "one\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the first paint", |p| p.has("one"));
+    pty.send(CLOSE);
+    assert!(pty.wait(&mut child).success());
+    pty.pump(100);
+    assert!(pty.asking.iter().all(String::is_empty), "{:?}", pty.asking);
+    drop(pty);
+
+    // Modified: it asks and sets the variable; Esc cancels and clears it.
+    let mut pty = Pty::new();
+    let mut child = modified(&mut pty, &path);
+    pty.send(CLOSE);
+    pty.until("the question", |p| p.has("Save changes?") && p.asking.last().is_some_and(|v| v == "1"));
+    pty.send(b"\x1b");
+    pty.until("the question to go", |p| p.asking.last().is_some_and(String::is_empty));
+    assert!(child.try_wait().unwrap().is_none(), "cancelled, it still runs");
+    // Asked again, D discards: it exits without clearing the variable
+    // before leaving its screen, so NyX sees an exit, not a cancel.
+    pty.send(CLOSE);
+    pty.until("the question again", |p| p.asking.last().is_some_and(|v| v == "1"));
+    let before = pty.asking.len();
+    pty.send(b"d");
+    assert!(pty.wait(&mut child).success());
+    pty.until("the terminal back", Pty::restored);
+    assert_eq!(pty.asking.len(), before + 1, "cleared once, after leaving: {:?}", pty.asking);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    drop(pty);
+
+    // Modified, Enter saves and exits.
+    let mut pty = Pty::new();
+    let mut child = modified(&mut pty, &path);
+    pty.send(CLOSE);
+    pty.until("the question", |p| p.has("Save changes?"));
+    pty.send(b"\r");
+    assert!(pty.wait(&mut child).success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello one\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sighup_keeps_unsaved_changes_in_a_recovery_copy() {
+    let dir = dir("hup");
+    let path = dir.join("a.txt");
+    let mut pty = Pty::new();
+    let mut child = modified(&mut pty, &path);
+    unsafe { libc::kill(child.id() as i32, libc::SIGHUP) };
+    let status = pty.wait(&mut child);
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), None, "it ended itself");
+    assert_eq!(status.code(), Some(128 + libc::SIGHUP));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n", "the file is untouched");
+    assert_eq!(std::fs::read_to_string(dir.join(".a.txt.nyx-recover")).unwrap(), "hello one\n");
+    pty.until("the terminal back", Pty::restored);
+    drop(pty);
+
+    // The next open says where the copy is.
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the notice", |p| p.has(".a.txt.nyx-recover"));
+    // Unmodified now: hanging up writes no other copy.
+    unsafe { libc::kill(child.id() as i32, libc::SIGHUP) };
+    pty.wait(&mut child);
+    assert!(!dir.join(".a.txt.nyx-recover-2").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_its_terminal_keeps_unsaved_changes_in_a_recovery_copy() {
+    let dir = dir("close-pty");
+    let path = dir.join("b.txt");
+    let mut pty = Pty::new();
+    let mut child = modified_in(&mut pty, &path, true);
+    // The pane goes away: its terminal is closed under the editor.
+    drop(pty);
+    let status = wait(&mut child);
+    assert!(!status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    assert_eq!(std::fs::read_to_string(dir.join(".b.txt.nyx-recover")).unwrap(), "hello one\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sigterm_restores_the_terminal() {
+    let dir = dir("term");
+    let path = dir.join("c.txt");
+    std::fs::write(&path, "hello\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the first paint", |p| p.has("hello"));
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    assert_eq!(pty.wait(&mut child).code(), Some(128 + libc::SIGTERM));
+    pty.until("the terminal back", Pty::restored);
+    // Nothing was changed: no copy.
+    assert!(!dir.join(".c.txt.nyx-recover").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_drag_after_the_text_got_shorter_keeps_the_editor_running() {
+    let dir = dir("drag");
+    let path = dir.join("d.txt");
+    std::fs::write(&path, "hello world\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the first paint", |p| p.has("hello"));
+    pty.send(b"\x1b[<0;40;2M"); // press past the end of line 1, held
+    pty.send(b"\x1b[97;9u\x7f"); // ⌘A, Backspace
+    pty.send(b"\x1b[<32;3;2M"); // drag
+    pty.send(b"x");
+    pty.until("the typing", |p| p.screen().lines().nth(1).is_some_and(|l| l.contains('x')));
+    assert!(child.try_wait().unwrap().is_none(), "the editor died:\n{}", pty.screen());
+    pty.send(b"\x1b[0;40;2m");
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::remove_dir_all(dir).unwrap();
+}

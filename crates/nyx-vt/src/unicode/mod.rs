@@ -193,9 +193,97 @@ pub fn may_join_previous(c: char) -> bool {
     is_emoji_modifier(c) || is_regional_indicator(c)
 }
 
+/// Cells a grapheme cluster `s` takes when printed from an empty cell, as
+/// the terminal draws it: code point by code point (`width`), except that
+/// an emoji modifier after a pictograph, the second regional indicator of
+/// a flag and a pictograph after ZWJ after a pictograph join the cell
+/// before them and make it two cells wide, as U+FE0F does for a
+/// text-default pictograph, digit, `#` or `*` (a keycap). Zero-width code
+/// points before any cell take nothing. For editors that lay out text the
+/// way the terminal will.
+pub fn cluster_width(s: &str) -> usize {
+    const ZWJ: char = '\u{200D}';
+    const EMOJI_SELECTOR: char = '\u{FE0F}';
+    // The cell being filled: its character, the marks on it, its width.
+    let mut cell: Option<(char, Vec<char>, usize)> = None;
+    let mut done = 0;
+    let mut prev = None;
+    for c in s.chars() {
+        let after_zwj = prev == Some(ZWJ);
+        prev = Some(c);
+        let w = width(c) as usize;
+        if w == 0 {
+            if let Some((base, marks, width)) = cell.as_mut() {
+                marks.push(c);
+                if c == EMOJI_SELECTOR
+                    && *width == 1
+                    && marks.len() == 1
+                    && (is_extended_pictographic(*base) || matches!(*base, '0'..='9' | '#' | '*'))
+                {
+                    *width = 2;
+                }
+            }
+            continue;
+        }
+        if (after_zwj || may_join_previous(c))
+            && let Some((base, marks, width)) = cell.as_mut()
+        {
+            let tail = marks.last().copied().unwrap_or(*base);
+            let joins = if is_emoji_modifier(c) {
+                is_extended_pictographic(tail)
+            } else if is_regional_indicator(c) {
+                is_regional_indicator(*base) && marks.is_empty()
+            } else {
+                after_zwj && tail == ZWJ && is_extended_pictographic(c) && is_extended_pictographic(*base)
+            };
+            if joins {
+                marks.push(c);
+                *width = 2;
+                continue;
+            }
+        }
+        done += cell.take().map_or(0, |(_, _, w)| w);
+        cell = Some((c, Vec::new(), w));
+    }
+    done + cell.map_or(0, |(_, _, w)| w)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clusters_measure_as_printed() {
+        let cases: &[(&str, usize)] = &[
+            ("a", 1),
+            ("日", 2),
+            ("e\u{301}", 1),
+            ("👍", 2),
+            ("👍🏽", 2),
+            ("👨\u{200d}👩\u{200d}👧", 2),
+            ("❤\u{fe0f}", 2),
+            ("❤", 1),
+            ("🏳\u{fe0f}\u{200d}🌈", 2),
+            ("1\u{fe0f}\u{20e3}", 2),
+            ("1\u{20e3}", 1),
+            ("🇫🇷", 2),
+            ("\u{301}", 0),
+        ];
+        for &(s, w) in cases {
+            assert_eq!(cluster_width(s), w, "{s:?}");
+        }
+    }
+
+    /// The same as the terminal: print each cluster and see where the
+    /// cursor ends up.
+    #[test]
+    fn clusters_measure_as_the_terminal_prints_them() {
+        for s in ["👍🏽", "👨\u{200d}👩\u{200d}👧", "❤\u{fe0f}", "🏳\u{fe0f}\u{200d}🌈", "1\u{fe0f}\u{20e3}", "🇫🇷", "a\u{301}", "日"] {
+            let mut t = crate::Terminal::new(20, 2, crate::Config::default());
+            t.advance(s.as_bytes());
+            assert_eq!(t.cursor().col, cluster_width(s), "{s:?}");
+        }
+    }
 
     fn ch(cp: u32) -> char {
         char::from_u32(cp).unwrap()

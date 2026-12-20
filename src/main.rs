@@ -1,6 +1,7 @@
 mod actions;
 mod backdrop;
 mod cli;
+mod closing;
 mod config;
 mod confirm;
 mod emoji;
@@ -230,6 +231,8 @@ struct Pane {
     cwd: Option<PathBuf>,
     /// An editor that announced itself (?5522) runs in the pane.
     editing: bool,
+    /// That editor asks whether to save (see `closing::ASKING_VAR`).
+    asking: bool,
     /// Grid size (columns, lines), kept in sync with the terminal.
     grid: (usize, usize),
     /// Cell size in pixels last given to the PTY, with `grid`.
@@ -628,6 +631,20 @@ struct App {
     /// The finder's last full listing, for opening it again on the same
     /// directory at once.
     finder_cache: Option<(PathBuf, Arc<finder::Index>)>,
+    /// A close waiting for editors to answer (see `closing`), and when it
+    /// is due to be looked at again.
+    closing: Option<closing::Closing<CloseTarget>>,
+    closing_due: Option<Instant>,
+}
+
+/// What a close that waits for editors closes in the end.
+#[derive(Debug)]
+enum CloseTarget {
+    Pane(u64),
+    /// A tab, known by the panes it had (its index may change meanwhile).
+    Tab(WindowId, Vec<u64>),
+    Window(WindowId),
+    App,
 }
 
 /// Opening windows, tabs and panes, and closing them.
@@ -905,17 +922,19 @@ impl App {
             Ok(pty) => self.start_pane(window, id, grid, rect, pty)?,
             Err(err) => {
                 // Keep a pane to say so, held open by a program that waits.
-                eprintln!("nyx: cannot start shell: {err}");
+                let what = if editor.is_some() { "editor" } else { "shell" };
+                eprintln!("nyx: cannot start {what}: {err}");
                 let mut hold = nyx_pty::Command::new("/bin/sleep");
                 hold.arg("2147483647");
                 let pty = Pty::spawn(&hold, size, nyx_pty::Options::default()).map_err(|_| err.to_string())?;
                 let mut pane = self.start_pane(window, id, grid, rect, pty)?;
-                let hint = if self.config.shell.is_some() {
-                    "\nCheck `shell` in ~/.config/nyx/config.toml."
-                } else {
-                    ""
+                let hint = match editor {
+                    Some(startup::Editor::External) => "\nCheck `editor` under [finder] in ~/.config/nyx/config.toml.",
+                    Some(startup::Editor::Builtin) => "\nNyX's own program was not found where it was started from; restart NyX.",
+                    None if self.config.shell.is_some() => "\nCheck `shell` in ~/.config/nyx/config.toml.",
+                    None => "",
                 };
-                end_pane(&mut pane, &format!("nyx: cannot start the shell: {err}{hint}"));
+                end_pane(&mut pane, &format!("nyx: cannot start the {what}: {err}{hint}"));
                 pane
             }
         };
@@ -978,6 +997,7 @@ impl App {
             title_by_job: false,
             cwd: None,
             editing: false,
+            asking: false,
             grid,
             cell_px: (0, 0),
             rect,
@@ -1011,6 +1031,10 @@ impl App {
             .filter(|p| !p.ended)
             .filter_map(|p| match p.pty.live_shell_pid().and_then(git::foreground_job) {
                 Some(name) => Some(Some(name).filter(|n| !n.is_empty())),
+                // A pane whose own program is an editor (from the finder)
+                // rather than a shell: that program is the session leader,
+                // so it looks like a shell at its prompt above.
+                None if p.editor.is_some() => Some(p.pty.foreground_name().filter(|n| !n.is_empty())),
                 None => p.commands.running().then_some(None),
             })
             .collect()
@@ -1036,9 +1060,7 @@ impl App {
     /// ⌘W: close the pane, asking first if something runs in it.
     fn ask_close_pane(&mut self, event_loop: &ActiveEventLoop, id: u64) {
         let wid = self.panes.get(&id).map(|p| p.window);
-        if self.may_close(confirm::Scope::Pane, vec![id], wid) {
-            self.close_pane(event_loop, id);
-        }
+        self.begin_close(event_loop, confirm::Scope::Pane, CloseTarget::Pane(id), vec![id], wid);
     }
 
     /// The tab's close button: asks first if something runs in the tab.
@@ -1049,30 +1071,155 @@ impl App {
             .and_then(|w| w.tabs.get(index))
             .map(|t| t.tree.ids())
             .unwrap_or_default();
-        if self.may_close(confirm::Scope::Tab, ids, Some(wid)) {
-            self.close_tab(event_loop, wid, index);
-        }
+        let target = CloseTarget::Tab(wid, ids.clone());
+        self.begin_close(event_loop, confirm::Scope::Tab, target, ids, Some(wid));
     }
 
     /// The window's close button: asks first if something runs in it.
     fn ask_close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
-        if self.may_close(confirm::Scope::Window, self.window_panes(wid), Some(wid)) {
-            self.close_window(event_loop, wid);
-        }
+        let ids = self.window_panes(wid);
+        self.begin_close(event_loop, confirm::Scope::Window, CloseTarget::Window(wid), ids, Some(wid));
     }
 
     /// ⌘Q, and Quit from the menu, the Dock or the system: quits, asking
     /// first if something runs in any pane. Panes that only hold a shell at
     /// its prompt close without asking; the session brings them back.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
-        let front = self
-            .windows
-            .iter()
-            .max_by_key(|(_, w)| w.recency())
-            .map(|(&id, _)| id);
-        let ids = self.panes.keys().copied().collect();
-        if self.may_close(confirm::Scope::App, ids, front) {
-            event_loop.exit();
+        let front = self.front_window();
+        // Front window first, each window's tabs in order.
+        let mut wins: Vec<(&WindowId, &Win)> = self.windows.iter().collect();
+        wins.sort_by_key(|(_, w)| std::cmp::Reverse(w.recency()));
+        let ids = wins.iter().flat_map(|(wid, _)| self.window_panes(**wid)).collect();
+        self.begin_close(event_loop, confirm::Scope::App, CloseTarget::App, ids, front);
+    }
+
+    fn front_window(&self) -> Option<WindowId> {
+        self.windows.iter().max_by_key(|(_, w)| w.recency()).map(|(&id, _)| id)
+    }
+
+    /// Whether pane `id` runs an editor that can be sent its close key.
+    fn in_editor(&self, id: u64) -> bool {
+        self.panes.get(&id).is_some_and(|p| !p.ended && input::editor_mode(p.mode()))
+    }
+
+    /// Close `target` (the panes `ids`, all of `scope`). Programs other than
+    /// editors are asked about first, in one confirmation; then each editor
+    /// gets its close key and asks about its unsaved changes itself, and
+    /// the close goes on once all have exited (see `closing`).
+    fn begin_close(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        scope: confirm::Scope,
+        target: CloseTarget,
+        ids: Vec<u64>,
+        wid: Option<WindowId>,
+    ) {
+        // A new close replaces one still waiting.
+        self.closing = None;
+        self.closing_due = None;
+        let (mut editors, others): (Vec<u64>, Vec<u64>) = ids.into_iter().partition(|&id| self.in_editor(id));
+        if !self.may_close(scope, others, wid) {
+            return;
+        }
+        if editors.is_empty() {
+            self.finish_close(event_loop, target);
+            return;
+        }
+        // The editor in view goes first.
+        let shown = wid.and_then(|w| self.focused_pane(w));
+        editors.sort_by_key(|&id| Some(id) != shown);
+        self.closing = Some(closing::Closing::new(target, editors));
+        self.drive_closing(event_loop);
+    }
+
+    /// Move a close waiting for editors on, after something changed in one
+    /// of them or its time ran out.
+    fn drive_closing(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(mut pending) = self.closing.take() else {
+            return;
+        };
+        self.closing_due = None;
+        let now = Instant::now();
+        loop {
+            let step = pending.step(now, |id| match self.panes.get(&id) {
+                Some(p) => closing::EditorState {
+                    gone: p.ended || !input::editor_mode(p.mode()),
+                    asking: p.asking,
+                },
+                None => closing::EditorState { gone: true, asking: false },
+            });
+            match step {
+                closing::Step::Send(id) => {
+                    if let Some(pane) = self.panes.get(&id) {
+                        pane.term.lock().term.scroll_display(Scroll::Bottom);
+                        pane.write(closing::CLOSE_KEY);
+                    }
+                }
+                closing::Step::Reveal(id) => self.reveal_pane(id),
+                closing::Step::Wait(due) => {
+                    self.closing_due = due;
+                    self.closing = Some(pending);
+                    return;
+                }
+                closing::Step::Done => return self.finish_close(event_loop, pending.target),
+                closing::Step::Cancelled => return,
+                closing::Step::TimedOut => {
+                    // Ask the usual way about it and the editors after it.
+                    let (scope, wid) = match &pending.target {
+                        CloseTarget::Pane(id) => (confirm::Scope::Pane, self.panes.get(id).map(|p| p.window)),
+                        CloseTarget::Tab(wid, _) => (confirm::Scope::Tab, Some(*wid)),
+                        CloseTarget::Window(wid) => (confirm::Scope::Window, Some(*wid)),
+                        CloseTarget::App => (confirm::Scope::App, self.front_window()),
+                    };
+                    if self.may_close(scope, pending.remaining(), wid) {
+                        self.finish_close(event_loop, pending.target);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Bring pane `id` into view: its window in front, its tab selected,
+    /// the pane focused, so its editor's question is seen and answered.
+    fn reveal_pane(&mut self, id: u64) {
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(index) = win.tabs.iter().position(|t| t.tree.contains(id)) else {
+            return;
+        };
+        win.tabs[index].focus = id;
+        win.active = index;
+        win.window.focus_window();
+        self.after_focus(wid, before);
+        self.redraw(wid);
+    }
+
+    /// Close what a close was for, without asking again; what has gone
+    /// meanwhile is skipped.
+    fn finish_close(&mut self, event_loop: &ActiveEventLoop, target: CloseTarget) {
+        match target {
+            CloseTarget::Pane(id) => self.close_pane(event_loop, id),
+            CloseTarget::Tab(wid, ids) => {
+                let index = self
+                    .windows
+                    .get(&wid)
+                    .and_then(|w| w.tabs.iter().position(|t| ids.iter().any(|&id| t.tree.contains(id))));
+                if let Some(index) = index {
+                    self.close_tab(event_loop, wid, index);
+                }
+            }
+            CloseTarget::Window(wid) => {
+                if self.windows.contains_key(&wid) {
+                    self.close_window(event_loop, wid);
+                }
+            }
+            CloseTarget::App => event_loop.exit(),
         }
     }
 
@@ -1842,8 +1989,14 @@ impl App {
                     }
                     _ => self.close_pane(event_loop, id),
                 }
+                self.drive_closing(event_loop);
             }
-            nyx_pty::Event::Wakeup => self.pane_output(id),
+            nyx_pty::Event::Wakeup => {
+                self.pane_output(id);
+                if self.closing.as_ref().is_some_and(|c| c.current() == Some(id)) {
+                    self.drive_closing(event_loop);
+                }
+            }
         }
     }
 
@@ -1857,13 +2010,14 @@ impl App {
         // Collecting an empty drain does not allocate.
         let (events, editing): (Vec<nyx_vt::Event>, bool) = {
             let mut guard = pane.term.lock();
-            let editing = guard.term.mode().contains(TermMode::EDITOR);
+            let editing = input::editor_mode(guard.term.mode());
             (guard.term.drain_events().collect(), editing)
         };
         let unknown_cwd = pane.cwd.is_none();
         if pane.editing != editing {
             if let Some(pane) = self.panes.get_mut(&id) {
                 pane.editing = editing;
+                pane.asking &= editing;
             }
             self.tab_title_changed(id);
         }
@@ -1920,6 +2074,11 @@ impl App {
                         }
                     }
                     read_cwd = true;
+                }
+                nyx_vt::Event::UserVar { name, value } if name == closing::ASKING_VAR => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.asking = !value.is_empty();
+                    }
                 }
                 nyx_vt::Event::UserVar { name, value } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
@@ -2342,22 +2501,17 @@ impl App {
             self.close_find(wid);
         }
         // An editor that asked for them (?5522) gets ⌘S, ⌘Z, ⌘/⌥ arrows
-        // and the like as keys instead of NyX's actions.
-        if let Some(pane) = self.focused(wid)
-            && let Some(bytes) = input::editor_key(
-                pane.mode(),
-                &event.logical_key,
-                input::shortcut_key(&event).as_deref(),
-                mods,
-            )
+        // and the like as keys instead of NyX's actions. Not once its
+        // program has ended: ⌘W then closes the pane.
+        let shortcut = input::shortcut_key(&event);
+        if let Some(pane) = self.focused(wid).filter(|p| !p.ended)
+            && let Some(bytes) = input::editor_key(pane.mode(), &event.logical_key, shortcut.as_deref(), mods)
         {
-            {
-                let mut guard = pane.term.lock();
-                guard.term.scroll_display(Scroll::Bottom);
-                guard.term.clear_selection();
+            // Held down, ⌘W would close editor after editor and ⌘/ toggle
+            // back and forth: only moves, deletes and undo repeat.
+            if !event.repeat || input::editor_key_repeats(&event.logical_key, shortcut.as_deref()) {
+                self.send_to_editor(wid, bytes);
             }
-            pane.write(bytes);
-            self.redraw(wid);
             return;
         }
         // Cmd+Left, Cmd+Backspace and the like edit the line: they go to
@@ -2401,6 +2555,33 @@ impl App {
         }
     }
 
+    /// Send `bytes` from `editor_key` to the focused pane of `wid`.
+    fn send_to_editor(&mut self, wid: WindowId, bytes: Vec<u8>) {
+        if let Some(pane) = self.focused(wid) {
+            {
+                let mut guard = pane.term.lock();
+                guard.term.scroll_display(Scroll::Bottom);
+                guard.term.clear_selection();
+            }
+            pane.write(bytes);
+            self.redraw(wid);
+        }
+    }
+
+    /// What a ⌘ character key sends the editor in the focused pane of
+    /// `wid`, when that editor takes it: a field over the pane (the finder,
+    /// the search field, a tab's name) then closes and the key goes on to
+    /// the editor rather than to NyX's action. ⌘ with a named key (arrows,
+    /// Backspace) is left to the field, and so is a repeat.
+    fn editor_takes(&self, wid: WindowId, event: &KeyEvent) -> Option<Vec<u8>> {
+        let mods = self.windows.get(&wid)?.mods;
+        if event.repeat || !mods.super_key() || matches!(event.logical_key, Key::Named(_)) {
+            return None;
+        }
+        let pane = self.focused(wid).filter(|p| !p.ended)?;
+        input::editor_key(pane.mode(), &event.logical_key, input::shortcut_key(event).as_deref(), mods)
+    }
+
     /// Keys while the finder is open: they edit the query and move
     /// through the results. Cmd shortcuts other than paste close it and run
     /// as usual.
@@ -2408,6 +2589,11 @@ impl App {
         let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
             return;
         };
+        if let Some(bytes) = self.editor_takes(wid, event) {
+            self.close_finder(wid);
+            self.send_to_editor(wid, bytes);
+            return;
+        }
         if mods.super_key() {
             match cmd_action(event, mods) {
                 Some(Action::Paste) => {
@@ -2596,6 +2782,14 @@ impl App {
             return;
         };
         let key = &event.logical_key;
+        // ⌘A selects the name; the editor's other keys end the rename.
+        if input::shortcut_key(event).as_deref() != Some("a")
+            && let Some(bytes) = self.editor_takes(wid, event)
+        {
+            self.end_rename(wid, false);
+            self.send_to_editor(wid, bytes);
+            return;
+        }
         if mods.super_key() {
             match key {
                 Key::Named(NamedKey::ArrowLeft) => self.edit_rename(wid, tabs::Rename::home),
@@ -2864,6 +3058,11 @@ impl App {
             return;
         };
         let key = &event.logical_key;
+        if let Some(bytes) = self.editor_takes(wid, event) {
+            self.close_find(wid);
+            self.send_to_editor(wid, bytes);
+            return;
+        }
         if mods.super_key() {
             // Cmd+Backspace clears the query; the other line-editing keys
             // have nothing to edit here.
@@ -3612,6 +3811,12 @@ impl ApplicationHandler<UserEvent> for App {
             Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
             None => {}
         }
+        if self.closing_due.is_some_and(|at| at <= now) {
+            self.drive_closing(event_loop);
+        }
+        if let Some(at) = self.closing_due {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         match self.glass_flash.poll(now) {
             status::FlashPoll::Expired => {
                 for win in self.windows.values() {
@@ -3858,7 +4063,7 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
 /// (?5522): it gets Shift-clicks with the shift bit, to extend its own
 /// selection.
 fn shift_selects(mode: TermMode, mods: ModifiersState) -> bool {
-    mods.shift_key() && !mode.contains(TermMode::EDITOR)
+    mods.shift_key() && !input::editor_mode(mode)
 }
 
 /// Whether Shift+click at `click` keeps the selection's `start` (and moves
@@ -4107,6 +4312,8 @@ fn main() {
         _instance: None,
         reach,
         finder_cache: None,
+        closing: None,
+        closing_due: None,
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
@@ -4431,7 +4638,9 @@ mod tests {
         let mouse = TermMode::MOUSE_DRAG | TermMode::SGR_MOUSE;
         assert!(shift_selects(mouse, shift));
         assert!(!shift_selects(mouse, ModifiersState::empty()));
-        assert!(!shift_selects(mouse | TermMode::EDITOR, shift));
+        assert!(!shift_selects(mouse | TermMode::EDITOR | TermMode::ALT_SCREEN, shift));
+        // The mode left set on the main screen counts for nothing.
+        assert!(shift_selects(mouse | TermMode::EDITOR, shift));
         assert_eq!(
             input::mouse_report(0, true, (2, 3), (0, 0), shift, mouse | TermMode::EDITOR),
             Some(b"\x1b[<4;3;4M".to_vec())

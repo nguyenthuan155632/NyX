@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use ropey::Rope;
@@ -58,6 +58,8 @@ pub struct Doc {
 pub enum OpenError {
     NotText,
     Directory,
+    /// A FIFO, socket or device.
+    NotFile,
     Io(io::Error),
 }
 
@@ -66,6 +68,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::NotText => f.write_str("not a text file (binary, or not UTF-8)"),
             OpenError::Directory => f.write_str("is a directory"),
+            OpenError::NotFile => f.write_str("not a regular file"),
             OpenError::Io(err) => write!(f, "{err}"),
         }
     }
@@ -89,6 +92,8 @@ impl Doc {
     pub fn open(path: &Path) -> Result<Doc, OpenError> {
         match fs::metadata(path) {
             Ok(meta) if meta.is_dir() => return Err(OpenError::Directory),
+            // Reading a FIFO or a device would wait or never end.
+            Ok(meta) if !meta.is_file() => return Err(OpenError::NotFile),
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Doc::empty(path.to_path_buf())),
             _ => {}
         }
@@ -152,34 +157,39 @@ impl Doc {
         out
     }
 
-    /// Writes the file atomically: a temporary file next to it, renamed
-    /// over it, with the old file's permissions. A symlink is followed, so
-    /// the file it points to is replaced, not the link.
+    /// Writes the file atomically: a temporary file next to it, made as a
+    /// copy of the old one so its permissions, extended attributes and ACL
+    /// stay, then renamed over it. A symlink is followed, so the file it
+    /// points to is replaced, not the link. A file with other hard links,
+    /// owned by someone else, or in a directory that takes no new file is
+    /// written in place instead.
     pub fn save(&mut self) -> io::Result<()> {
-        let target = match fs::canonicalize(&self.path) {
-            Ok(real) => real,
-            Err(_) => self.path.clone(),
-        };
-        let dir = match target.parent() {
-            Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mode = fs::metadata(&target).ok().map(|m| m.permissions().mode());
-        let tmp = dir.join(format!(".{name}.nyx-{}.tmp", std::process::id()));
-        let result = (|| {
-            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-            file.write_all(&self.encode())?;
-            if let Some(mode) = mode {
-                file.set_permissions(fs::Permissions::from_mode(mode))?;
+        let target = resolve(&self.path);
+        let bytes = self.encode();
+        match fs::metadata(&target) {
+            Ok(meta) => {
+                // Opening for writing checks the permission without changing
+                // anything; a read-only file is not replaced behind its back.
+                let file = fs::OpenOptions::new().write(true).open(&target).map_err(|err| {
+                    if err.kind() == io::ErrorKind::PermissionDenied {
+                        io::Error::new(err.kind(), "no permission to write the file")
+                    } else {
+                        err
+                    }
+                })?;
+                let shared = meta.nlink() > 1 || meta.uid() != unsafe { libc::geteuid() };
+                if shared {
+                    write_in_place(file, &bytes)?;
+                } else {
+                    match write_replacing(&target, Some(meta.permissions().mode()), &bytes) {
+                        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => write_in_place(file, &bytes)?,
+                        result => result?,
+                    }
+                }
             }
-            file.sync_all()?;
-            fs::rename(&tmp, &target)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
+            Err(err) if err.kind() == io::ErrorKind::NotFound => write_replacing(&target, None, &bytes)?,
+            Err(err) => return Err(err),
         }
-        result?;
         self.new_file = false;
         Ok(())
     }
@@ -190,6 +200,85 @@ impl Doc {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.path.to_string_lossy().into_owned())
     }
+}
+
+/// The file `path` names: its symlinks followed, also to a file that does
+/// not exist yet.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = fs::canonicalize(path) {
+        return real;
+    }
+    let mut p = path.to_path_buf();
+    // A loop of links ends somewhere; the write then fails on it.
+    for _ in 0..40 {
+        let Ok(link) = fs::read_link(&p) else {
+            break;
+        };
+        p = match p.parent() {
+            Some(dir) => dir.join(link),
+            None => link,
+        };
+    }
+    p
+}
+
+/// Writes `bytes` to a new file next to `target` and renames it over
+/// `target`, with `mode` and, when `target` exists, its extended attributes
+/// and ACL.
+fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result<()> {
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (tmp, file) = temp_file(&dir, &name)?;
+    let result = (|| {
+        drop(file);
+        if mode.is_some() {
+            // Copies the attributes and ACL with the data, which is then
+            // replaced; without them the plain new file does.
+            let _ = fs::copy(target, &tmp);
+        }
+        let mut file = fs::OpenOptions::new().write(true).truncate(true).open(&tmp)?;
+        file.write_all(bytes)?;
+        if let Some(mode) = mode {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        file.sync_all()?;
+        fs::rename(&tmp, target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// A new file `.NAME.nyx-PID.tmp` in `dir`, another name when that one is
+/// taken.
+fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
+    let pid = std::process::id();
+    let mut n = 0;
+    loop {
+        let tmp = match n {
+            0 => dir.join(format!(".{name}.nyx-{pid}.tmp")),
+            n => dir.join(format!(".{name}.nyx-{pid}-{n}.tmp")),
+        };
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Overwrites the file open in `file` with `bytes`. Not atomic: a crash or
+/// a full disk midway leaves the file part old, part new. It is the way to
+/// keep hard links and the owner, and the only one when the directory
+/// takes no new file.
+fn write_in_place(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.set_len(bytes.len() as u64)?;
+    file.sync_all()
 }
 
 fn memchr_count(bytes: &[u8], b: u8) -> usize {

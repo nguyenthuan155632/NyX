@@ -7,6 +7,7 @@ use crate::event::{
 };
 use crate::graphics::{GraphicsCommand, GraphicsContext, GraphicsProtocol, Placement};
 use crate::grid::SemanticMark;
+use crate::modes::TermMode;
 use crate::parser::{Actor, Sequence, StringKind, StringMode};
 
 use super::{StreamTarget, Terminal};
@@ -550,7 +551,11 @@ impl Terminal {
     fn osc_semantic(&mut self, r: &[u8]) {
         let mut it = r.split(|&b| b == b';');
         let mark = match it.next() {
-            Some(b"A") => SemanticMark::PromptStart,
+            Some(b"A") => {
+                // The shell is back at its prompt: no editor runs.
+                self.mode.remove(TermMode::EDITOR);
+                SemanticMark::PromptStart
+            }
             Some(b"B") => SemanticMark::InputStart,
             Some(b"C") => {
                 self.events.push(Event::CommandStarted);

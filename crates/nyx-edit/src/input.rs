@@ -114,6 +114,9 @@ pub struct Decoder {
     pending: Vec<u8>,
     /// Inside a bracketed paste: what it has brought so far.
     paste: Option<Vec<u8>>,
+    /// A runaway CSI was dropped: its tail, up to the final byte, is
+    /// dropped too when it arrives.
+    skipping: bool,
 }
 
 impl Decoder {
@@ -154,6 +157,11 @@ impl Decoder {
                     }
                 }
             }
+            if self.skipping {
+                let (n, done) = skip_tail(&self.pending[at..]);
+                at += n;
+                self.skipping = !done;
+            }
             if at >= self.pending.len() {
                 break;
             }
@@ -163,6 +171,10 @@ impl Decoder {
                     if let Some(event) = event {
                         out.push(event);
                     }
+                }
+                Parsed::Runaway(n) => {
+                    at += n;
+                    self.skipping = true;
                 }
                 Parsed::PasteStart(n) => {
                     at += n;
@@ -184,7 +196,16 @@ impl Decoder {
         let bytes = std::mem::take(&mut self.pending);
         let mut out = Vec::new();
         let mut at = 0;
+        if self.skipping {
+            let (n, done) = skip_tail(&bytes);
+            at = n;
+            self.skipping = !done;
+        }
         while at < bytes.len() {
+            if bytes[at..] == [0x1b, 0x1b] {
+                out.push(Event::Key(Key::new(Code::Esc, Mods::ALT)));
+                break;
+            }
             if bytes[at] == 0x1b {
                 // The sequence never finished: Esc, then the rest as typed.
                 out.push(Event::Key(Key::plain(Code::Esc)));
@@ -196,10 +217,26 @@ impl Decoder {
                     at += n;
                     out.extend(event);
                 }
-                _ => break,
+                Parsed::Runaway(n) => {
+                    at += n;
+                    self.skipping = true;
+                }
+                // A character cut short: drop its first byte and go on.
+                Parsed::Incomplete | Parsed::PasteStart(_) => at += 1,
             }
         }
         out
+    }
+}
+
+/// Bytes at the start of `b` that belong to a dropped runaway CSI
+/// (parameters and intermediates, and the final byte that ends it), and
+/// whether it ended there.
+fn skip_tail(b: &[u8]) -> (usize, bool) {
+    match b.iter().position(|c| !(0x20..=0x3f).contains(c)) {
+        Some(i) if (0x40..=0x7e).contains(&b[i]) => (i + 1, true),
+        Some(i) => (i, true),
+        None => (b.len(), false),
     }
 }
 
@@ -211,6 +248,9 @@ enum Parsed {
     /// Bytes used, and the event (none for sequences that mean nothing here).
     Event(usize, Option<Event>),
     PasteStart(usize),
+    /// A CSI too long to be one this reads: these bytes are dropped, and
+    /// the rest of it up to its final byte when it comes.
+    Runaway(usize),
     Incomplete,
 }
 
@@ -246,6 +286,11 @@ fn parse_plain(b: &[u8], mods: Mods) -> Parsed {
                 // A stray continuation byte.
                 _ => return Parsed::Event(1, None),
             };
+            // A lead byte not followed by continuation bytes is dropped
+            // alone, so what follows it still counts.
+            if b[1..b.len().min(len)].iter().any(|&c| c & 0xc0 != 0x80) {
+                return Parsed::Event(1, None);
+            }
             if b.len() < len {
                 return Parsed::Incomplete;
             }
@@ -289,8 +334,10 @@ fn parse_escape(b: &[u8]) -> Parsed {
         b'f' => Parsed::Event(2, key(Code::Right, Mods::ALT)),
         b'd' => Parsed::Event(2, key(Code::Delete, Mods::ALT)),
         0x1b => {
-            // Esc Esc: Alt+Esc, or Esc and then a sequence.
+            // Esc Esc: Alt+Esc, or Esc and then a sequence; wait for the
+            // next byte to tell (`flush` takes it as Alt+Esc).
             match b.get(2) {
+                None => Parsed::Incomplete,
                 Some(b'[' | b'O') => Parsed::Event(1, key(Code::Esc, Mods::NONE)),
                 _ => Parsed::Event(2, key(Code::Esc, Mods::ALT)),
             }
@@ -327,7 +374,7 @@ fn parse_csi(b: &[u8]) -> Parsed {
     }
     let Some(&fin) = b.get(i) else {
         // A runaway sequence is dropped rather than held forever.
-        return if b.len() > 64 { Parsed::Event(b.len(), None) } else { Parsed::Incomplete };
+        return if b.len() > 64 { Parsed::Runaway(b.len()) } else { Parsed::Incomplete };
     };
     let len = i + 1;
     if !(0x40..=0x7e).contains(&fin) {
@@ -380,6 +427,9 @@ fn parse_csi(b: &[u8]) -> Parsed {
                 9 => Code::Tab,
                 127 | 8 => Code::Backspace,
                 27 => Code::Esc,
+                // Kitty's functional keys (keypad, media, lone modifiers)
+                // have private-use codes: not text.
+                0xE000..=0xF8FF => return Parsed::Event(len, None),
                 n => match char::from_u32(n) {
                     Some(c) if !c.is_control() => Code::Char(c),
                     _ => return Parsed::Event(len, None),
@@ -482,6 +532,17 @@ mod tests {
             k(Code::Delete, Mods::NONE)
         ]);
         assert_eq!(keys(b"\x1b[Z"), vec![k(Code::Tab, Mods::SHIFT)]);
+    }
+
+    /// Kitty's functional keys (keypad, media, a lone modifier) come with
+    /// private-use codes: they type nothing.
+    #[test]
+    fn kitty_functional_keys_are_not_text() {
+        assert_eq!(keys(b"\x1b[57441;2u"), vec![]);
+        assert_eq!(keys(b"\x1b[57399u"), vec![]);
+        assert_eq!(keys(b"\x1b[57441;2ux"), vec![k(Code::Char('x'), Mods::NONE)]);
+        // Other code points still are.
+        assert_eq!(keys(b"\x1b[233u"), vec![k(Code::Char('\u{e9}'), Mods::NONE)]);
     }
 
     #[test]

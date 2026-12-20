@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::doc::{Doc, Indent};
 use crate::highlight::Highlighter;
@@ -370,17 +371,31 @@ impl Editor {
         start + text::byte_to_char(&text, text::next_boundary(&text, byte))
     }
 
-    /// The start of the word before `pos` (Option+Left).
+    /// The start of the word before `pos` (Option+Left). Steps go by
+    /// grapheme, a cluster counting as its base character.
     fn word_left(&self, pos: usize) -> usize {
         let rope = &self.doc.rope;
         let mut p = pos;
-        while p > 0 && text::class(rope.char(p - 1)) != Class::Word {
-            p -= 1;
+        let mut in_word = false;
+        loop {
+            let line = rope.char_to_line(p);
+            let start = rope.line_to_char(line);
+            let text = text::line_text(rope, line);
+            let mut byte = text::char_to_byte(&text, p - start);
+            for g in text[..byte].graphemes(true).rev() {
+                let word = text::grapheme_class(g) == Class::Word;
+                if in_word && !word {
+                    return start + text::byte_to_char(&text, byte);
+                }
+                in_word |= word;
+                byte -= g.len();
+            }
+            if in_word || start == 0 {
+                return start;
+            }
+            // The line break before this line is a space.
+            p = start - 1;
         }
-        while p > 0 && text::class(rope.char(p - 1)) == Class::Word {
-            p -= 1;
-        }
-        p
     }
 
     /// The end of the word after `pos` (Option+Right).
@@ -388,13 +403,29 @@ impl Editor {
         let rope = &self.doc.rope;
         let len = rope.len_chars();
         let mut p = pos;
-        while p < len && text::class(rope.char(p)) != Class::Word {
-            p += 1;
+        let mut in_word = false;
+        loop {
+            if p >= len {
+                return len;
+            }
+            let line = rope.char_to_line(p);
+            let start = rope.line_to_char(line);
+            let text = text::line_text(rope, line);
+            let mut byte = text::char_to_byte(&text, p - start);
+            for g in text[byte..].graphemes(true) {
+                let word = text::grapheme_class(g) == Class::Word;
+                if in_word && !word {
+                    return start + text::byte_to_char(&text, byte);
+                }
+                in_word |= word;
+                byte += g.len();
+            }
+            let end = start + text.chars().count();
+            if in_word {
+                return end;
+            }
+            p = end + 1;
         }
-        while p < len && text::class(rope.char(p)) == Class::Word {
-            p += 1;
-        }
-        p
     }
 
     /// The first non-blank of the line, or its start when already there.
@@ -537,6 +568,11 @@ impl Editor {
     fn replace(&mut self, step: &mut Vec<Change>, range: Range<usize>, text: &str) {
         let rope = &mut self.doc.rope;
         let removed: String = rope.slice(range.clone()).into();
+        if removed == text {
+            return;
+        }
+        // A drag holds positions in the old text.
+        self.drag = None;
         let line = rope.char_to_line(range.start);
         let old = removed.matches('\n').count() + 1;
         let new = text.matches('\n').count() + 1;
@@ -639,7 +675,8 @@ impl Editor {
 
     fn tab_key(&mut self) {
         let lines = self.selected_lines();
-        if lines.len() > 1 {
+        let r = self.sel.range();
+        if lines.len() > 1 || self.doc.rope.slice(r).chars().any(|c| c == '\n') {
             return self.indent_lines(lines);
         }
         let unit = match self.doc.indent {
@@ -879,14 +916,14 @@ impl Editor {
         let filled: Vec<(usize, String)> = lines
             .clone()
             .map(|l| (l, text::line_text(rope, l).into_owned()))
-            .filter(|(_, t)| !t.trim().is_empty())
+            .filter(|(_, t)| !t.trim_matches(BLANK).is_empty())
             .collect();
         if filled.is_empty() {
             return;
         }
         let mut changes = Vec::new();
         if let Some(token) = self.lang.line_comment {
-            let commented = filled.iter().all(|(_, t)| t.trim_start().starts_with(token));
+            let commented = filled.iter().all(|(_, t)| starts_with_comment(&t[text::indent_of(t).len()..], token));
             if commented {
                 for (line, t) in &filled {
                     let indent = text::indent_of(t);
@@ -904,13 +941,18 @@ impl Editor {
                 }
             }
         } else if let Some((open, close)) = self.lang.block_comment {
-            let commented = filled
-                .iter()
-                .all(|(_, t)| t.trim().len() >= open.len() + close.len() && t.trim_start().starts_with(open) && t.trim_end().ends_with(close));
+            // Commented when the line is one comment: `/* a */ b /* c */` is not.
+            let commented = filled.iter().all(|(_, t)| {
+                let body = &t.trim_end_matches(BLANK)[text::indent_of(t).len()..];
+                body.len() >= open.len() + close.len()
+                    && body.starts_with(open)
+                    && body.ends_with(close)
+                    && !body[open.len()..body.len() - close.len()].contains(close)
+            });
             for (line, t) in &filled {
                 let start = self.doc.rope.line_to_char(*line);
                 let indent = text::indent_of(t);
-                let body = t.trim_end();
+                let body = t.trim_end_matches(BLANK);
                 let at = start + indent.chars().count();
                 if commented {
                     // The closing mark first, so the opening one's offset holds.
@@ -1116,26 +1158,30 @@ impl Editor {
         self.pos_at_col(line, col)
     }
 
+    /// The run of graphemes of one class around `pos`, in its line.
     fn word_at(&self, pos: usize) -> Range<usize> {
         let rope = &self.doc.rope;
-        let len = rope.len_chars();
-        let at = if pos < len && rope.char(pos) != '\n' {
-            pos
-        } else if pos > 0 && rope.char(pos - 1) != '\n' {
-            pos - 1
-        } else {
+        let line = rope.char_to_line(pos);
+        let start = rope.line_to_char(line);
+        let text = text::line_text(rope, line);
+        let graphemes: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
+        if graphemes.is_empty() {
             return pos..pos;
-        };
-        let class = text::class(rope.char(at));
-        let mut start = at;
-        while start > 0 && rope.char(start - 1) != '\n' && text::class(rope.char(start - 1)) == class {
-            start -= 1;
         }
-        let mut end = at + 1;
-        while end < len && rope.char(end) != '\n' && text::class(rope.char(end)) == class {
-            end += 1;
+        let byte = text::char_to_byte(&text, pos - start);
+        // The grapheme at `pos`, or the last one at the end of the line.
+        let at = graphemes.iter().rposition(|&(i, _)| i <= byte).unwrap_or(0);
+        let class = text::grapheme_class(graphemes[at].1);
+        let mut first = at;
+        while first > 0 && text::grapheme_class(graphemes[first - 1].1) == class {
+            first -= 1;
         }
-        start..end
+        let mut last = at;
+        while last + 1 < graphemes.len() && text::grapheme_class(graphemes[last + 1].1) == class {
+            last += 1;
+        }
+        let (from, (end_at, end_g)) = (graphemes[first].0, graphemes[last]);
+        start + text::byte_to_char(&text, from)..start + text::byte_to_char(&text, end_at + end_g.len())
     }
 
     fn line_at(&self, pos: usize) -> Range<usize> {
@@ -1203,6 +1249,8 @@ impl Editor {
                 let Some((unit, first)) = self.drag.clone() else {
                     return;
                 };
+                let len = self.doc.rope.len_chars();
+                let first = first.start.min(len)..first.end.min(len);
                 if m.row == 0 {
                     self.scroll(-1);
                 } else if m.row > rows {
@@ -1224,6 +1272,19 @@ impl Editor {
             _ => {}
         }
     }
+}
+
+/// Blanks around a line, as `text::indent_of` counts them.
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// Whether `rest` starts with line comment `token`. A token that ends in a
+/// letter (`REM`) is a word: any case, followed by a blank or nothing.
+fn starts_with_comment(rest: &str, token: &str) -> bool {
+    if !token.ends_with(|c: char| c.is_ascii_alphabetic()) {
+        return rest.starts_with(token);
+    }
+    rest.get(..token.len()).is_some_and(|t| t.eq_ignore_ascii_case(token))
+        && rest[token.len()..].chars().next().is_none_or(char::is_whitespace)
 }
 
 /// Lowercase for a search that ignores case, keeping every byte offset: a

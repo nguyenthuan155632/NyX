@@ -66,6 +66,19 @@ pub fn editor(cfg: &Config) -> Editor {
     if cfg.finder.editor.is_some() { Editor::External } else { Editor::Builtin }
 }
 
+/// The binary that runs `nyx edit`: this one as found at startup, or, when
+/// that path is gone (the app was moved, or replaced by one at another
+/// path), as the system names it now; else `nyx` on the PATH.
+fn builtin_editor_exe(remembered: Option<&Path>, current: Option<&Path>) -> PathBuf {
+    [remembered, current]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
+        .or(remembered)
+        .or(current)
+        .map_or_else(|| "nyx".into(), Path::to_path_buf)
+}
+
 /// The command for pane `pane` of a tab that edits `file` (a path relative
 /// to `root`, where the editor starts).
 ///
@@ -77,11 +90,7 @@ pub fn editor(cfg: &Config) -> Editor {
 pub fn edit_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane: u64) -> nyx_pty::Command {
     let cmd = match &cfg.finder.editor {
         None => {
-            let exe = reach
-                .exe
-                .clone()
-                .or_else(|| std::env::current_exe().ok())
-                .unwrap_or_else(|| "nyx".into());
+            let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
             let mut cmd = nyx_pty::Command::new(exe);
             cmd.args(["edit", "--", file]);
             cmd
@@ -762,6 +771,17 @@ mod tests {
         let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", &Reach::default(), 1);
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[args.len() - 2..], ["echo configured", "a.txt"]);
+    }
+
+    #[test]
+    fn the_editor_binary_is_one_that_exists() {
+        let here = std::env::current_exe().unwrap();
+        let gone = Path::new("/nonexistent/NyX.app/Contents/MacOS/nyx");
+        assert_eq!(builtin_editor_exe(Some(&here), Some(gone)), here);
+        assert_eq!(builtin_editor_exe(Some(gone), Some(&here)), here);
+        // Neither exists: the remembered one, to say what failed.
+        assert_eq!(builtin_editor_exe(Some(gone), None), gone);
+        assert_eq!(builtin_editor_exe(None, None), Path::new("nyx"));
     }
 
     #[test]

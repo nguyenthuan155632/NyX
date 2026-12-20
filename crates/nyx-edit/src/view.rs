@@ -65,7 +65,7 @@ impl Row {
     }
 
     fn room(&self) -> usize {
-        self.width - self.cols
+        self.width.saturating_sub(self.cols)
     }
 
     fn set(&mut self, pen: Pen) {
@@ -89,8 +89,11 @@ impl Row {
         self.s.push('m');
     }
 
-    /// Text of `width` cells; the caller makes sure it fits.
+    /// Text of `width` cells, left out when it does not fit.
     fn put(&mut self, pen: Pen, s: &str, width: usize) {
+        if width > self.room() {
+            return;
+        }
         self.set(pen);
         self.s.push_str(s);
         self.cols += width;
@@ -109,14 +112,11 @@ impl Row {
         let mut used = 0;
         self.set(pen);
         for g in s.graphemes(true) {
-            let w = text::grapheme_width(g, 0, 1);
+            let (shown, w) = bar_glyph(g);
             if used + w > max {
                 break;
             }
-            match g.chars().next().and_then(text::control_glyph) {
-                Some(glyph) => self.s.push_str(glyph),
-                None => self.s.push_str(g),
-            }
+            self.s.push_str(shown);
             used += w;
         }
         self.cols += used;
@@ -142,9 +142,18 @@ impl Row {
     }
 }
 
+/// What a bar draws for grapheme `g` and the cells it takes: a control
+/// character (a tab too, and CR LF as one) shows as its caret form.
+fn bar_glyph(g: &str) -> (&str, usize) {
+    match g.chars().next().and_then(text::control_glyph) {
+        Some(glyph) => (glyph, text::line_width(glyph, 1)),
+        None => (g, text::grapheme_width(g, 0, 1)),
+    }
+}
+
 /// Cells `s` takes on a bar.
 fn width_of(s: &str) -> usize {
-    text::line_width(s, 1)
+    s.graphemes(true).map(|g| bar_glyph(g).1).sum()
 }
 
 pub struct Screen {
@@ -219,10 +228,11 @@ fn cursor_cell(ed: &Editor) -> Option<(usize, usize)> {
             if col < ed.left || col >= ed.left + ed.text_cols() {
                 return None;
             }
-            Some((ed.gutter() + col - ed.left, 1 + line - ed.top))
+            let x = ed.gutter() + col - ed.left;
+            (x < ed.width).then_some((x, 1 + line - ed.top))
         }
-        Mode::Find => Some(((PROMPT_PAD + width_of(FIND) + width_of(&ed.find.query)).min(ed.width - 1), last)),
-        Mode::GoTo(text) => Some(((PROMPT_PAD + width_of(GOTO) + text.len()).min(ed.width - 1), last)),
+        Mode::Find => Some(((PROMPT_PAD + width_of(FIND) + width_of(&ed.find.query)).min(ed.width.saturating_sub(1)), last)),
+        Mode::GoTo(text) => Some(((PROMPT_PAD + width_of(GOTO) + text.len()).min(ed.width.saturating_sub(1)), last)),
         Mode::Close => None,
     }
 }
@@ -364,7 +374,9 @@ fn text_row(ed: &mut Editor, line: usize, ready: bool) -> String {
     let mut row = Row::new(ed.width);
     let gutter = ed.gutter();
     let rope = &ed.doc.rope;
-    if line >= rope.len_lines() {
+    // Without room for the line numbers and a column of text the rows
+    // stay blank; the bars still show.
+    if line >= rope.len_lines() || ed.width <= gutter {
         return row.finish(None);
     }
     let current = line == ed.cursor_line();

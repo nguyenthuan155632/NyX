@@ -4,13 +4,15 @@
 //! The parts: [`doc`] reads and writes files, [`text`] measures lines,
 //! [`editor`] holds the state and acts on events, [`input`] decodes what
 //! the terminal sends, [`view`] draws, [`highlight`] and [`lang`] colour
-//! the text, and [`tty`] runs it all on a terminal.
+//! the text, [`recover`] keeps unsaved changes when the editor is ended,
+//! and [`tty`] runs it all on a terminal.
 
 pub mod doc;
 pub mod editor;
 pub mod highlight;
 pub mod input;
 pub mod lang;
+pub mod recover;
 pub mod text;
 pub mod tty;
 pub mod view;

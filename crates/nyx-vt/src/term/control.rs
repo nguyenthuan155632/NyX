@@ -679,6 +679,10 @@ impl Terminal {
     /// screen; 1049 (`restore_cursor`) then does DECRC, even when the main
     /// screen is already in use (xterm).
     fn leave_alt(&mut self, restore_cursor: bool, clear: bool) {
+        // An editor (?5522) runs on the alternate screen only: leaving it
+        // ends the editor's claim on the host's keys, also when the editor
+        // was killed before it could clear the mode itself.
+        self.mode.remove(TermMode::EDITOR);
         let own_cursor = self.config.quirks.alt_screen_keeps_own_cursor;
         if self.active == 0 {
             if restore_cursor && !own_cursor {
@@ -751,7 +755,11 @@ impl Terminal {
     fn soft_reset(&mut self) {
         self.mode.insert(TermMode::SHOW_CURSOR);
         self.mode.remove(
-            TermMode::INSERT | TermMode::ORIGIN | TermMode::APP_CURSOR | TermMode::APP_KEYPAD,
+            TermMode::INSERT
+                | TermMode::ORIGIN
+                | TermMode::APP_CURSOR
+                | TermMode::APP_KEYPAD
+                | TermMode::EDITOR,
         );
         self.top = 0;
         self.bottom = self.lines;
@@ -994,7 +1002,9 @@ impl Terminal {
                 }
             }
             // NyX private: an editor wants the host's ⌘ keys (see
-            // TermMode::EDITOR). Cleared by RIS like every mode bit.
+            // TermMode::EDITOR). Cleared by RIS like every mode bit, and
+            // by DECSTR, leaving the alternate screen and a prompt mark
+            // (OSC 133;A), so a killed editor does not leave it set.
             5522 => self.mode.set(TermMode::EDITOR, on),
             _ => {}
         }

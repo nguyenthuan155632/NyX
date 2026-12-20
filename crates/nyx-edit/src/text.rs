@@ -1,15 +1,15 @@
 //! Lines, graphemes and columns.
 //!
 //! Positions in the buffer are char indexes into the rope. On screen a
-//! grapheme takes the sum of its code points' widths, as a terminal that
-//! measures code point by code point (NyX, xterm) lays it out; a tab runs
-//! to the next tab stop; a control character shows as `^X`.
+//! grapheme takes the cells NyX's terminal gives it (`nyx_vt::unicode`):
+//! its code points' widths, except that emoji sequences (skin tones, ZWJ
+//! sequences, flags, U+FE0F, keycaps) take one two-cell cluster; a tab
+//! runs to the next tab stop; a control character shows as `^X`.
 
 use std::borrow::Cow;
 
 use ropey::Rope;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
-use unicode_width::UnicodeWidthChar;
 
 /// Line `line` without its line break.
 pub fn line_text(rope: &Rope, line: usize) -> Cow<'_, str> {
@@ -56,7 +56,7 @@ pub fn control_glyph(c: char) -> Option<&'static str> {
 pub fn char_width(c: char) -> usize {
     match control_glyph(c) {
         Some(g) => g.chars().count(),
-        None => c.width().unwrap_or(0),
+        None => usize::from(nyx_vt::unicode::width(c)),
     }
 }
 
@@ -65,7 +65,10 @@ pub fn grapheme_width(g: &str, col: usize, tab: usize) -> usize {
     if g == "\t" {
         return tab - col % tab;
     }
-    g.chars().map(char_width).sum()
+    if g.chars().any(|c| control_glyph(c).is_some()) {
+        return g.chars().map(char_width).sum();
+    }
+    nyx_vt::unicode::cluster_width(g)
 }
 
 /// Screen column of byte offset `byte` in `line`.
@@ -140,6 +143,11 @@ pub fn class(c: char) -> Class {
     }
 }
 
+/// The class of a grapheme: that of its base character.
+pub fn grapheme_class(g: &str) -> Class {
+    g.chars().next().map_or(Class::Space, class)
+}
+
 /// Leading spaces and tabs of `line`.
 pub fn indent_of(line: &str) -> &str {
     let n = line.len() - line.trim_start_matches([' ', '\t']).len();
@@ -158,9 +166,11 @@ mod tests {
         assert_eq!(line_width("日本", 4), 4);
         // A combining mark adds nothing; it stays with its base.
         assert_eq!(line_width("e\u{301}x", 4), 2);
-        // An emoji is two cells, its presentation selector none.
+        // An emoji is two cells; the presentation selector makes a
+        // text-default one two cells too, as NyX's terminal draws it.
         assert_eq!(line_width("😀", 4), 2);
-        assert_eq!(line_width("\u{2764}\u{FE0F}", 4), 1);
+        assert_eq!(line_width("\u{2764}", 4), 1);
+        assert_eq!(line_width("\u{2764}\u{FE0F}", 4), 2);
         assert_eq!(line_width("a\x1bb", 4), 4);
     }
 

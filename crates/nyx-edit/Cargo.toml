@@ -15,10 +15,9 @@ libc = "0.2"
 # Only LF breaks lines: CR, NEL and the Unicode separators stay text.
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 unicode-segmentation = "1.12"
-unicode-width = "0.2"
+nyx-vt = { path = "../nyx-vt" }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
-nyx-vt = { path = "../nyx-vt" }
 libc = "0.2"

@@ -342,6 +342,11 @@ struct GenState {
     /// Resize runs stay on the main screen: alacritty resizes the inactive
     /// screen with its own rules for the cursor that are not modelled.
     no_alt: bool,
+    /// The alternate screen may be active (?1049h was the last of the two
+    /// generated). ED 3 is not generated then: nyx-vt clears the main
+    /// screen's scrollback for it like xterm, while alacritty clears only
+    /// the alternate grid's (empty) history.
+    alt: bool,
 }
 
 /// Move to column `x` (0-based) of the current line without CHA.
@@ -396,6 +401,8 @@ fn gen_seq(rng: &mut Rng, out: &mut Vec<u8>, cols: usize, lines: usize, st: &mut
                 // fit between the cursor and the margin.
                 let c = 1 + rng.below(cols);
                 format!("{}\x1b[{}P", col_at(c - 1), 1 + rng.below(cols - c + 1))
+            } else if op == "J" && p == "3" && st.alt {
+                "\x1b[2J".to_string()
             } else if op == "J" && p == "1" && st.origin {
                 "\x1b[0J".to_string()
             } else if op == "J" && p == "1" {
@@ -467,6 +474,9 @@ fn gen_seq(rng: &mut Rng, out: &mut Vec<u8>, cols: usize, lines: usize, st: &mut
             let hl = *rng.pick(&["h", "l"]);
             if m == "6" {
                 st.origin = hl == "h";
+            }
+            if m == "1049" {
+                st.alt = hl == "h";
             }
             format!("\x1b[?{m}{hl}")
         }

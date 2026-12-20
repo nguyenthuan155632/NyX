@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::doc::Doc;
-use crate::editor::{Editor, Options};
+use crate::editor::{Editor, Mode, Options, Tone};
 use crate::highlight;
 use crate::input::Decoder;
+use crate::recover;
 use crate::view::Screen;
 
 /// What `nyx edit` was asked to open.
@@ -29,9 +30,19 @@ pub struct Args {
 /// private mode 5522 and a blinking bar cursor; and back, the title taken
 /// off the stack again (XTWINOPS 23). Mode 5522 tells NyX an editor runs
 /// here that wants the Cmd keys NyX would otherwise act on (see
-/// `TermMode::EDITOR` in nyx-vt).
+/// `TermMode::EDITOR` in nyx-vt); it is set once on the alternate screen
+/// and cleared before leaving it (leaving clears it in NyX anyway). The
+/// `ASKING` variable is cleared last, once the mode is gone.
 const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b[23;2t";
+const LEAVE: &str =
+    "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b[23;2t";
+
+/// The user variable (OSC 1337 SetUserVar) set while the editor asks
+/// whether to save before closing, and cleared when it stops asking
+/// without quitting: NyX, closing the pane, waits for the answer, and
+/// gives up the close when the question is cancelled.
+const ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=MQ==\x07";
+const NOT_ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=\x07";
 
 /// Edits a file on this process's terminal; returns the exit status.
 pub fn run(args: Args) -> i32 {
@@ -54,6 +65,9 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
         }
     };
     let mut ed = Editor::new(doc, args.opts.clone());
+    if let Some(notice) = recover::notice(&args.path) {
+        ed.set_message(notice, Tone::Info);
+    }
     let saved = match raw_mode(input) {
         Ok(saved) => saved,
         Err(err) => {
@@ -63,7 +77,7 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
     };
     *RESTORE.lock().unwrap_or_else(|e| e.into_inner()) = Some((input, output, saved, std::thread::current().id()));
     install_panic_hook();
-    let winch = if signals { winch_pipe() } else { None };
+    let winch = if signals { signal_pipe() } else { None };
 
     let mut screen = Screen::new(dir_label(&args.path));
     let (w, h) = size(output);
@@ -93,6 +107,7 @@ fn event_loop(
     let mut ready = ed.hl.ready();
     let mut more = true;
     let mut shown_title = String::new();
+    let mut asking = false;
     loop {
         out.clear();
         screen.draw(ed, &mut out);
@@ -101,11 +116,16 @@ fn event_loop(
             out.extend_from_slice(format!("\x1b]2;{title}\x07").as_bytes());
             shown_title = title;
         }
+        // Quitting after the question leaves it set: the pane closes.
+        if !ed.quit && asking != (ed.mode == Mode::Close) {
+            asking = !asking;
+            out.extend_from_slice(if asking { ASKING } else { NOT_ASKING }.as_bytes());
+        }
         if let Some(text) = ed.clipboard.take() {
             copy(&text, &mut out);
         }
         if !out.is_empty() && write_all(output, &out).is_err() {
-            return 1;
+            return hung_up(ed, 1);
         }
         if ed.quit {
             return 0;
@@ -137,9 +157,11 @@ fn event_loop(
         }
         let now = Instant::now();
         let resized = if fds[1].revents & libc::POLLIN != 0 {
-            if let Some(fd) = winch {
-                let mut drain = [0u8; 64];
-                unsafe { libc::read(fd, drain.as_mut_ptr().cast(), drain.len()) };
+            let mut got = [0u8; 64];
+            let n = winch.map_or(0, |fd| unsafe { libc::read(fd, got.as_mut_ptr().cast(), got.len()) });
+            // Hung up or told to end: keep unsaved changes, then go.
+            if let Some(&sig) = got[..n.max(0) as usize].iter().find(|&&b| i32::from(b) != libc::SIGWINCH) {
+                return hung_up(ed, 128 + i32::from(sig));
             }
             true
         } else {
@@ -152,6 +174,9 @@ fn event_loop(
                 screen.invalidate();
             }
         }
+        if fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 && fds[0].revents & libc::POLLIN == 0 {
+            return hung_up(ed, 1);
+        }
         if fds[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
             let got = unsafe { libc::read(input, buf.as_mut_ptr().cast(), buf.len()) };
             if got <= 0 {
@@ -159,7 +184,7 @@ fn event_loop(
                     continue;
                 }
                 // The terminal went away.
-                return 1;
+                return hung_up(ed, 1);
             }
             for event in decoder.feed(&buf[..got as usize]) {
                 ed.handle(event, now);
@@ -180,6 +205,18 @@ fn event_loop(
             }
         }
     }
+}
+
+/// The terminal went away or a signal ends the editor: unsaved changes go
+/// to a recovery copy next to the file (see `recover`); returns `code`.
+fn hung_up(ed: &Editor, code: i32) -> i32 {
+    if ed.modified() {
+        match recover::write(&ed.doc) {
+            Ok(path) => eprintln!("nyx edit: unsaved changes kept in {}", path.display()),
+            Err(err) => eprintln!("nyx edit: cannot keep unsaved changes: {err}"),
+        }
+    }
+    code
 }
 
 /// The window title (OSC 2): the file's name, after a dot while it has
@@ -286,7 +323,8 @@ fn raw_mode(fd: RawFd) -> io::Result<libc::termios> {
     unsafe { libc::cfmakeraw(&mut raw) };
     raw.c_cc[libc::VMIN] = 1;
     raw.c_cc[libc::VTIME] = 0;
-    if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &raw) } != 0 {
+    // TCSANOW, not TCSAFLUSH: keys typed while the editor starts are kept.
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(saved)
@@ -322,18 +360,19 @@ fn install_panic_hook() {
     });
 }
 
-static WINCH_WRITE: AtomicI32 = AtomicI32::new(-1);
+static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn on_winch(_: libc::c_int) {
-    let fd = WINCH_WRITE.load(Ordering::Relaxed);
+extern "C" fn on_signal(sig: libc::c_int) {
+    let fd = SIGNAL_WRITE.load(Ordering::Relaxed);
     if fd >= 0 {
-        let b = 1u8;
+        let b = sig as u8;
         unsafe { libc::write(fd, (&b as *const u8).cast(), 1) };
     }
 }
 
-/// A pipe that gets a byte on every SIGWINCH; its read end.
-fn winch_pipe() -> Option<RawFd> {
+/// A pipe that gets the signal's number for every SIGWINCH, SIGHUP,
+/// SIGTERM and SIGQUIT; its read end. The event loop acts on them.
+fn signal_pipe() -> Option<RawFd> {
     let mut fds = [0; 2];
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
         return None;
@@ -344,13 +383,15 @@ fn winch_pipe() -> Option<RawFd> {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
         }
     }
-    WINCH_WRITE.store(fds[1], Ordering::Relaxed);
+    SIGNAL_WRITE.store(fds[1], Ordering::Relaxed);
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = on_winch as *const () as usize;
+        action.sa_sigaction = on_signal as *const () as usize;
         action.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut action.sa_mask);
-        libc::sigaction(libc::SIGWINCH, &action, std::ptr::null_mut());
+        for sig in [libc::SIGWINCH, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+            libc::sigaction(sig, &action, std::ptr::null_mut());
+        }
     }
     Some(fds[0])
 }
@@ -372,6 +413,11 @@ mod tests {
     fn announce_is_part_of_enter_and_leave() {
         assert!(ENTER.contains("\x1b[?5522h"));
         assert!(LEAVE.contains("\x1b[?5522l"));
+        // On the alternate screen only: set after entering it, cleared
+        // before leaving it; the question's variable cleared after both.
+        assert!(ENTER.find("?5522h") > ENTER.find("?1049h"));
+        assert!(LEAVE.find("?5522l") < LEAVE.find("?1049l"));
+        assert!(LEAVE.find(NOT_ASKING) > LEAVE.find("?1049l"));
         // The title is saved first and put back last.
         assert!(ENTER.starts_with("\x1b[22;2t"));
         assert!(LEAVE.ends_with("\x1b[23;2t"));
