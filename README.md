@@ -66,7 +66,7 @@ How these were measured, and how to run them yourself:
 - The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
 - Session restore: quit, relaunch, and your windows, tabs, splits and
-  directories are back
+  directories are back, with files open in NyX's editor at the same line
 
 **A terminal that handles everything you throw at it**
 - Truecolor, mouse support and full xterm compatibility: vim, tmux, htop and
@@ -81,6 +81,9 @@ How these were measured, and how to run them yourself:
 - ⌘↑ / ⌘↓ jump from prompt to prompt through your history
 - ⇧↩ or ⌘↩ adds a new line without sending, in Claude Code and similar tools
 - ⌘-click opens links, ⇧-click extends the selection
+- ⌘-click a file path in the output (`src/main.rs:12:5`, a traceback's
+  `File "x.py", line 3`, a `git diff` header) to open it in NyX's editor at
+  that line, or a directory to open a tab there
 - ⌘Q, ⌘W and the close buttons ask before ending a program that is still
   running, and name it
 

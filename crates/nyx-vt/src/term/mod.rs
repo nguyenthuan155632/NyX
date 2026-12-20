@@ -929,6 +929,12 @@ impl Terminal {
         crate::links::link_at(self, point)
     }
 
+    /// The logical (soft-wrapped) line around `point` as characters, each
+    /// with its cell, and the index of the one at `point`.
+    pub fn line_chars(&self, point: Point) -> Option<(Vec<(char, Point)>, usize)> {
+        crate::links::line_chars(self, point)
+    }
+
     // ----- helpers shared by the handler code ---------------------------
 
     pub(crate) fn reset_tabs(&mut self) {

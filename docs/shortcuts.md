@@ -30,6 +30,7 @@
 | ⌘← / ⌘→ | Start / end of the line |
 | ⌘⌫ / ⌘⌦ | Delete to the start / end of the line |
 | ⇧-click | Extend the selection to the click |
+| ⌘-click | Open the link, or the file or directory path, under the pointer (see below) |
 
 The search field (⌘F) sits at the top right of the pane it searches. It
 matches text ignoring case, across soft-wrapped lines, in the screen and
@@ -68,6 +69,35 @@ In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X 
 ⌘G ⌘⇧G ⌘L ⌘/ ⌘W, ⌘ and ⌥ with the arrows, ⌘⌫ ⌘⌦ and ⌥⌫ ⌥⌦ go to the editor
 instead of NyX, as do ⇧-click and ⇧-drag. ⌘V still pastes, and the other
 shortcuts above keep working.
+
+
+## ⌘-click
+
+Hold ⌘ and links under the pointer are underlined, with a pointing hand;
+click to open. Web and mail links (OSC 8 hyperlinks first, then URLs in
+the text) open in your browser or mail app. Otherwise a path to a file or
+directory that exists opens in a new tab: a file in NyX's editor (or the
+`[finder] editor`), at its line and column when the text gives them, a
+directory as a shell there. Recognised:
+
+- `path`, `./x`, `../x`, `~/x`, `/abs/x`, and bare names like `Makefile`
+  that exist in the pane's directory
+- `path:LINE`, `path:LINE:COL`, with or without a `:` and a message after
+  (compilers, `grep -n`, rustc's `--> src/main.rs:12:5`)
+- `path(LINE)` and `path(LINE,COL)` (MSVC, TypeScript)
+- `File "path", line LINE` (Python tracebacks), `at f (path:LINE:COL)`
+  (Node stack frames)
+- `a/path` and `b/path` of `git diff` headers, without the prefix when
+  the path is not there with it
+- paths in quotes, brackets or backticks, with spaces when quoted or
+  escaped (`my\ file.txt`); a trailing `.`, `,`, `:` or `;` is left out
+
+Relative paths are found from the pane's current directory, and a path
+the terminal wrapped onto the next row counts whole. Whether a path
+exists is looked up off the main thread, only while ⌘ is held, and once
+per line while the pointer stays on it, so a slow network volume never
+holds up the window. Without ⌘ nothing changes: dragging selects and
+programs that use the mouse get it, as before; ⌘-click works in them too.
 
 ---
 

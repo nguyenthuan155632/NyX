@@ -109,6 +109,53 @@ impl<T> Closing<T> {
     }
 }
 
+/// The session as it was when a quit began, before its editors were sent
+/// the close key: the editor panes that close while the quit waits, and
+/// the last window closing once they all have, must not take their tabs
+/// out of what the next start brings back. Saved when the quit completes,
+/// dropped when it is called off.
+#[derive(Debug)]
+pub struct QuitSession<S>(Option<S>);
+
+impl<S> Default for QuitSession<S> {
+    fn default() -> Self {
+        QuitSession(None)
+    }
+}
+
+impl<S> QuitSession<S> {
+    /// A quit begins: keep the session as it is now. A quit asked again
+    /// while one waits keeps the first one's.
+    pub fn begin(&mut self, now: impl FnOnce() -> S) {
+        if self.0.is_none() {
+            self.0 = Some(now());
+        }
+    }
+
+    /// The quit was called off; true if one was under way.
+    pub fn abandon(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+
+    /// A quit is under way: the last window closing saves the session
+    /// rather than clearing it.
+    pub fn pending(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The session to save: the one from the start of the quit while one
+    /// is under way, else `now()`.
+    pub fn to_save<'a>(&'a self, now: impl FnOnce() -> S) -> std::borrow::Cow<'a, S>
+    where
+        S: Clone,
+    {
+        match &self.0 {
+            Some(s) => std::borrow::Cow::Borrowed(s),
+            None => std::borrow::Cow::Owned(now()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +245,25 @@ mod tests {
             crate::input::editor_key(mode, &w, Some("w"), ModifiersState::SUPER).as_deref(),
             Some(CLOSE_KEY)
         );
+    }
+
+    #[test]
+    fn a_quit_saves_the_session_from_before_its_editors_closed() {
+        let mut q: QuitSession<Vec<&str>> = QuitSession::default();
+        // No quit: what is open now.
+        assert!(!q.pending());
+        assert_eq!(*q.to_save(|| vec!["shell"]), ["shell"]);
+        // ⌘Q with two editors open: they close one by one, the session
+        // saved meanwhile and at the end is the one from the start.
+        q.begin(|| vec!["shell", "editor a", "editor b"]);
+        assert!(q.pending());
+        assert_eq!(*q.to_save(|| vec!["shell", "editor b"]), ["shell", "editor a", "editor b"]);
+        // Asked again while it waits: the first one stays.
+        q.begin(|| vec!["shell"]);
+        assert_eq!(*q.to_save(Vec::new), ["shell", "editor a", "editor b"]);
+        // Called off (cancelled in an editor): back to what is open.
+        assert!(q.abandon());
+        assert!(!q.pending() && !q.abandon());
+        assert_eq!(*q.to_save(|| vec!["shell", "editor b"]), ["shell", "editor b"]);
     }
 }

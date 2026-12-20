@@ -164,11 +164,31 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     Ok(Cli::Open { dir, tab })
 }
 
-const EDIT_USAGE: &str = "usage: nyx edit FILE[:LINE[:COLUMN]]";
+const EDIT_USAGE: &str = "usage: nyx edit [+LINE[:COLUMN]] FILE[:LINE[:COLUMN]]";
 
 /// `nyx edit [--] FILE[:LINE[:COLUMN]][:]`. A file whose name really ends
-/// in `:12` (`exists` says so) keeps it.
+/// in `:12` (`exists` says so) keeps it. With `+LINE[:COLUMN]` first, as
+/// NyX opens files, the name is taken as it is.
 fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
+    if let Some(at) = args.first().and_then(|a| a.to_str()).and_then(|a| a.strip_prefix('+')) {
+        let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
+        let parsed = match at.split_once(':') {
+            Some((line, col)) => number(line).zip(number(col)).map(|(line, col)| (line, Some(col))),
+            None => number(at).map(|line| (line, None)),
+        };
+        let Some((line, col)) = parsed else {
+            return Err(format!("bad position +{at}\n{EDIT_USAGE}"));
+        };
+        let file = match &args[1..] {
+            [file] if !file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => *file,
+            [dash, file] if dash.as_os_str() == "--" => *file,
+            _ => return Err(EDIT_USAGE.into()),
+        };
+        if file.is_empty() {
+            return Err(EDIT_USAGE.into());
+        }
+        return Ok(Cli::Edit { path: file.into(), line: Some(line), col });
+    }
     let file = match args {
         [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
         [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
@@ -491,6 +511,25 @@ mod tests {
         // Through `parse`, from any context.
         assert_eq!(parse(&args(&["edit", "--", "x.txt"]), FINDER), e("x.txt", None, None));
         assert_eq!(parse(&args(&["edit", "x.txt:3"]), SHELL), e("x.txt", Some(3), None));
+    }
+
+    #[test]
+    fn edit_at_a_position_given_apart() {
+        let edit = |list: &[&str]| {
+            let a = args(list);
+            let refs: Vec<&OsString> = a.iter().collect();
+            parse_edit(&refs, |_: &Path| false)
+        };
+        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col });
+        assert_eq!(edit(&["+12", "a.rs"]), e("a.rs", Some(12), None));
+        assert_eq!(edit(&["+12:5", "--", "a.rs"]), e("a.rs", Some(12), Some(5)));
+        // The name is taken as it is: no position read from it.
+        assert_eq!(edit(&["+1", "--", "-a.rs:7"]), e("-a.rs:7", Some(1), None));
+        assert_eq!(edit(&["+1", "--", "+2"]), e("+2", Some(1), None));
+        for bad in [&["+", "a"][..], &["+x", "a"], &["+1:", "a"], &["+1:2:3", "a"], &["+1"], &["+1", "-a"], &["+1", "a", "b"], &["+1", "--", ""]] {
+            assert!(edit(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse(&args(&["edit", "+3:4", "--", "x.txt"]), SHELL), e("x.txt", Some(3), Some(4)));
     }
 
     #[test]

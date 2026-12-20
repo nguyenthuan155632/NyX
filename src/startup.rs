@@ -80,24 +80,35 @@ fn builtin_editor_exe(remembered: Option<&Path>, current: Option<&Path>) -> Path
 }
 
 /// The command for pane `pane` of a tab that edits `file` (a path relative
-/// to `root`, where the editor starts).
+/// to `root`, where the editor starts), at line and column `at` when given.
 ///
-/// By default that is NyX's own editor: this binary run as `nyx edit --
-/// FILE`, with no shell in between. With `[finder] editor` set, it is that
+/// By default that is NyX's own editor: this binary run as `nyx edit
+/// [+LINE[:COL]] -- FILE`, with no shell in between. With `[finder] editor` set, it is that
 /// command line, run through the user's login shell so the PATH and the
 /// variables its startup files set apply; the line is shell code, as for
 /// git, and is passed to the shell as an argument, not spliced into code.
-pub fn edit_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane: u64) -> nyx_pty::Command {
+pub fn edit_command(
+    cfg: &Config,
+    root: PathBuf,
+    file: &str,
+    at: Option<(usize, Option<usize>)>,
+    reach: &Reach,
+    pane: u64,
+) -> nyx_pty::Command {
     let cmd = match &cfg.finder.editor {
         None => {
             let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
             let mut cmd = nyx_pty::Command::new(exe);
-            cmd.args(["edit", "--", file]);
+            cmd.arg("edit");
+            if let Some(at) = at_arg(at) {
+                cmd.arg(at);
+            }
+            cmd.args(["--", file]);
             cmd
         }
         Some(editor) => {
             let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
-            let (program, args) = edit_argv(&shell, editor, file);
+            let (program, args) = edit_argv(&shell, editor, file, at);
             let mut cmd = nyx_pty::Command::new(program);
             cmd.login(nyx_pty::Login::Direct).args(args);
             cmd
@@ -116,24 +127,63 @@ printf '\033[1;31mnyx: cannot find the editor: %s\033[0m\nCheck [finder] editor 
 read -r _
 exit 127"#;
 
-/// Program and arguments that run `EDIT_SCRIPT` with the command line
-/// `editor` on `file` through `shell` (interactive, and made a login shell
-/// by the caller). The script, the command line and the file travel as
-/// arguments: nothing is spliced into shell code. A shell whose syntax is
-/// unknown is skipped for /bin/sh.
-fn edit_argv(shell: &str, editor: &str, file: &str) -> (String, Vec<String>) {
+/// `nyx edit`'s `+LINE[:COLUMN]`.
+fn at_arg(at: Option<(usize, Option<usize>)>) -> Option<String> {
+    match at? {
+        (line, Some(col)) => Some(format!("+{line}:{col}")),
+        (line, None) => Some(format!("+{line}")),
+    }
+}
+
+/// The arguments after the command line `editor` that open `file`, at
+/// line and column `at` for editors known to take one (`+LINE` for vi,
+/// nano, Emacs and the like; `FILE:LINE:COL` for VS Code and its kin,
+/// Sublime Text, Zed and Helix); the file alone for others.
+fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> Vec<String> {
     // A name starting with `-` would read as an option.
     let file = if file.starts_with('-') { format!("./{file}") } else { file.to_string() };
+    let Some((line, col)) = at else {
+        return vec![file];
+    };
+    let program = editor.split_whitespace().next().unwrap_or("");
+    let name = Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let at = |sep: char| match col {
+        Some(col) => format!("{line}{sep}{col}"),
+        None => line.to_string(),
+    };
+    match name {
+        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "micro" | "kak" | "joe" | "jed" | "ne" => {
+            vec![format!("+{line}"), file]
+        }
+        "nano" | "pico" => vec![format!("+{}", at(',')), file],
+        "emacs" | "emacsclient" => vec![format!("+{}", at(':')), file],
+        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
+            vec!["-g".into(), format!("{file}:{}", at(':'))]
+        }
+        "subl" | "zed" | "hx" | "helix" => vec![format!("{file}:{}", at(':'))],
+        _ => vec![file],
+    }
+}
+
+/// Program and arguments that run `EDIT_SCRIPT` with the command line
+/// `editor` on `file` (at `at`, see `editor_args`) through `shell`
+/// (interactive, and made a login shell by the caller). The script, the
+/// command line and the file travel as arguments: nothing is spliced into
+/// shell code. A shell whose syntax is unknown is skipped for /bin/sh.
+fn edit_argv(shell: &str, editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> (String, Vec<String>) {
+    let file = editor_args(editor, file, at);
     let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let outer = match name {
         "zsh" | "bash" | "sh" | "ksh" | "mksh" | "dash" | "yash" => r#"exec /bin/sh -c "$0" nyx-edit "$@""#,
         "fish" => "exec /bin/sh -c $argv[1] nyx-edit $argv[2..-1]",
         _ => {
-            let args = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into(), file];
+            let mut args = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into()];
+            args.extend(file);
             return ("/bin/sh".into(), args);
         }
     };
-    let args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into(), file];
+    let mut args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into()];
+    args.extend(file);
     (shell.to_string(), args)
 }
 
@@ -711,7 +761,11 @@ mod tests {
     /// `editor` as the configured command line. VISUAL and EDITOR are set
     /// to something else to show they decide nothing.
     fn edit_through(shell: &str, file: &str, editor: &str) -> std::process::Output {
-        let (program, args) = edit_argv(shell, editor, file);
+        edit_through_at(shell, file, None, editor)
+    }
+
+    fn edit_through_at(shell: &str, file: &str, at: Option<(usize, Option<usize>)>, editor: &str) -> std::process::Output {
+        let (program, args) = edit_argv(shell, editor, file, at);
         // Not interactive here: the test must not read the user's rc files.
         let args: Vec<&String> = args.iter().filter(|a| *a != "-i").collect();
         std::process::Command::new(program)
@@ -768,9 +822,45 @@ mod tests {
         let mut cfg = Config::default();
         cfg.finder.editor = Some("echo configured".into());
         assert_eq!(editor(&cfg), Editor::External);
-        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", &Reach::default(), 1);
+        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[args.len() - 2..], ["echo configured", "a.txt"]);
+    }
+
+    #[test]
+    fn edit_command_opens_at_a_line_and_column() {
+        let args = |cmd: nyx_pty::Command| -> Vec<String> {
+            cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let cfg = Config::default();
+        let reach = Reach::default();
+        let cmd = edit_command(&cfg, "/tmp".into(), "$(x) a.rs", Some((12, Some(5))), &reach, 1);
+        assert_eq!(args(cmd), ["edit", "+12:5", "--", "$(x) a.rs"]);
+        let cmd = edit_command(&cfg, "/tmp".into(), "-a.rs", Some((3, None)), &reach, 1);
+        assert_eq!(args(cmd), ["edit", "+3", "--", "-a.rs"]);
+        // Other editors: the way each takes a position, if known.
+        let e = |editor: &str, at| editor_args(editor, "a b.rs", at);
+        assert_eq!(e("vim", Some((12, Some(5)))), ["+12", "a b.rs"]);
+        assert_eq!(e("/usr/local/bin/nvim -p", Some((12, None))), ["+12", "a b.rs"]);
+        assert_eq!(e("nano", Some((12, Some(5)))), ["+12,5", "a b.rs"]);
+        assert_eq!(e("emacsclient -t", Some((12, Some(5)))), ["+12:5", "a b.rs"]);
+        assert_eq!(e("code --wait", Some((12, Some(5)))), ["-g", "a b.rs:12:5"]);
+        assert_eq!(e("subl -w", Some((12, None))), ["a b.rs:12"]);
+        assert_eq!(e("ed", Some((12, Some(5)))), ["a b.rs"]);
+        assert_eq!(e("vim", None), ["a b.rs"]);
+        assert_eq!(editor_args("code", "-x.rs", Some((1, None))), ["-g", "./-x.rs:1"]);
+        // Through the shell, hostile names stay one argument.
+        let dir = std::env::temp_dir().join(format!("nyx-startup-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = dir.join("code");
+        std::fs::write(&code, "#!/bin/sh\nprintf '<%s>\\n' \"$@\"\n").unwrap();
+        std::fs::set_permissions(&code, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for name in HOSTILE {
+            let out = edit_through_at("/bin/sh", name, Some((7, Some(2))), code.to_str().unwrap());
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("<-g>\n<{name}:7:2>\n"), "{out:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!Path::new("/tmp/nyx-pwned").exists());
     }
 
     #[test]
@@ -793,14 +883,14 @@ mod tests {
             exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()),
         };
         for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-"]) {
-            let cmd = edit_command(&cfg, "/tmp/root".into(), name, &reach, 1);
+            let cmd = edit_command(&cfg, "/tmp/root".into(), name, None, &reach, 1);
             assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["edit", "--", name]);
             assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
         }
         // Without the socket's binary, this one.
-        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", &Reach::default(), 1);
+        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
     }
 

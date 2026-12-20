@@ -30,6 +30,8 @@ struct Pty {
     term: nyx_vt::Terminal,
     /// Values of the editor's "asking" user variable, in order.
     asking: Vec<String>,
+    /// Every user variable set, in order.
+    vars: Vec<(String, String)>,
     /// The terminal's settings before the editor.
     lflag: libc::tcflag_t,
 }
@@ -50,7 +52,7 @@ impl Pty {
         t.c_lflag |= libc::ICANON | libc::ECHO | libc::ISIG;
         unsafe { libc::tcsetattr(slave, libc::TCSANOW, &t) };
         unsafe { libc::tcgetattr(slave, &mut t) };
-        Pty { master, slave, term, asking: Vec::new(), lflag: t.c_lflag }
+        Pty { master, slave, term, asking: Vec::new(), vars: Vec::new(), lflag: t.c_lflag }
     }
 
     /// The editor on `file`.
@@ -100,10 +102,11 @@ impl Pty {
                 }
                 self.term.advance(&buf[..n as usize]);
                 for event in self.term.drain_events() {
-                    if let nyx_vt::Event::UserVar { name, value } = event
-                        && name == "nyx_edit_asking"
-                    {
-                        self.asking.push(value);
+                    if let nyx_vt::Event::UserVar { name, value } = event {
+                        if name == "nyx_edit_asking" {
+                            self.asking.push(value.clone());
+                        }
+                        self.vars.push((name, value));
                     }
                 }
             }
@@ -248,6 +251,43 @@ fn the_close_key_asks_and_says_so_then_discard_save_and_cancel_work() {
     pty.send(b"\r");
     assert!(pty.wait(&mut child).success());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello one\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+impl Pty {
+    /// The values the editor gave user variable `name`, in order.
+    fn var(&self, name: &str) -> Vec<&str> {
+        self.vars.iter().filter(|(n, _)| n == name).map(|(_, v)| v.as_str()).collect()
+    }
+}
+
+#[test]
+fn the_file_and_the_cursor_are_reported_for_the_session() {
+    let dir = dir("report");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let file = std::fs::canonicalize(&path).unwrap();
+    let file = file.to_str().unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    // The file's absolute path at the start; the cursor once it rests.
+    pty.until("the file", |p| p.var("nyx_edit_file") == [file]);
+    pty.until("the cursor at rest", |p| p.var("nyx_edit_pos") == ["1:1"]);
+    // Moved: reported once it rests again, not on every key.
+    pty.send(b"\x1b[B\x1b[C\x1b[C");
+    pty.until("the cursor moved", |p| p.var("nyx_edit_pos").last() == Some(&"2:3"));
+    assert_eq!(pty.var("nyx_edit_pos"), ["1:1", "2:3"]);
+    // Moved and closed at once: reported as it quits, then the file is
+    // cleared.
+    pty.send(b"\x1b[B");
+    pty.send(CLOSE);
+    assert!(pty.wait(&mut child).success());
+    pty.until("the terminal back", Pty::restored);
+    assert_eq!(pty.var("nyx_edit_pos").last(), Some(&"3:3"));
+    assert_eq!(pty.var("nyx_edit_file"), [file, ""]);
+    let pos = pty.vars.iter().rposition(|(n, _)| n == "nyx_edit_pos").unwrap();
+    let cleared = pty.vars.iter().rposition(|(n, _)| n == "nyx_edit_file").unwrap();
+    assert!(pos < cleared);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

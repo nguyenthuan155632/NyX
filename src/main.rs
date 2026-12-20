@@ -11,6 +11,7 @@ mod git;
 mod input;
 mod instance;
 mod panes;
+mod paths;
 mod render;
 mod scene;
 mod session;
@@ -81,6 +82,8 @@ enum UserEvent {
     SelectTab(instance::SelectTab, mpsc::SyncSender<instance::Answer>),
     /// Quit from the menu, the Dock or the system (logout, restart).
     Quit,
+    /// Whether file paths under the pointer exist is known.
+    Paths,
 }
 
 /// Protocol code of a mouse button: 0 left, 1 middle, 2 right.
@@ -274,6 +277,11 @@ struct Pane {
     file: Option<String>,
     /// And where it is.
     path: Option<PathBuf>,
+    /// The file `nyx edit` in the pane reported it has open, and the
+    /// cursor in it (`session::FILE_VAR`, `POS_VAR`), to save in the
+    /// session.
+    edit_file: Option<PathBuf>,
+    edit_pos: Option<(usize, usize)>,
 }
 
 /// A program that ends sooner than this after starting keeps its pane open,
@@ -658,6 +666,10 @@ struct App {
     /// is due to be looked at again.
     closing: Option<closing::Closing<CloseTarget>>,
     closing_due: Option<Instant>,
+    /// The session from the start of a quit under way (see `closing`).
+    quit_session: closing::QuitSession<Session>,
+    /// Which file paths under the pointer exist (see `paths`).
+    paths: paths::Prober,
 }
 
 /// What a close that waits for editors closes in the end.
@@ -855,6 +867,17 @@ impl App {
     /// `cwd`) when given, else the shell. The editor is NyX's own unless
     /// `[finder] editor` names another (see `startup::edit_command`).
     fn add_tab_running(&mut self, wid: WindowId, cwd: Option<PathBuf>, edit: Option<&str>) -> Result<(), Box<dyn Error>> {
+        self.add_tab_at(wid, cwd, edit, None)
+    }
+
+    /// `add_tab_running`, the editor starting at a line (and column).
+    fn add_tab_at(
+        &mut self,
+        wid: WindowId,
+        cwd: Option<PathBuf>,
+        edit: Option<&str>,
+        at: Option<(usize, Option<usize>)>,
+    ) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
             return Ok(());
@@ -874,7 +897,7 @@ impl App {
             None => {
                 let id = self.next_pane;
                 self.next_pane += 1;
-                self.spawn_pane(wid, id, win.metrics, rect, cwd, edit)?
+                self.spawn_pane_at(wid, id, win.metrics, rect, cwd, edit, at)?
             }
         };
         let id = pane.id;
@@ -939,11 +962,26 @@ impl App {
         cwd: Option<PathBuf>,
         edit: Option<&str>,
     ) -> Result<Pane, Box<dyn Error>> {
+        self.spawn_pane_at(window, id, metrics, rect, cwd, edit, None)
+    }
+
+    /// `spawn_pane`, the editor starting at a line (and column).
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_pane_at(
+        &self,
+        window: WindowId,
+        id: u64,
+        metrics: CellMetrics,
+        rect: Rect,
+        cwd: Option<PathBuf>,
+        edit: Option<&str>,
+        at: Option<(usize, Option<usize>)>,
+    ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
         let editor = (edit.is_some() && cwd.is_some()).then(|| startup::editor(&self.config));
         let cwd_for_title = cwd.clone();
         let command = match (edit, &cwd) {
-            (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, &self.reach, id),
+            (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, at, &self.reach, id),
             _ => startup::command(&self.config, cwd, &self.reach, id),
         };
         let size = window_size(grid, metrics);
@@ -1048,6 +1086,8 @@ impl App {
             editor: None,
             file: None,
             path: None,
+            edit_file: None,
+            edit_pos: None,
         })
     }
 
@@ -1121,6 +1161,11 @@ impl App {
         let mut wins: Vec<(&WindowId, &Win)> = self.windows.iter().collect();
         wins.sort_by_key(|(_, w)| std::cmp::Reverse(w.recency()));
         let ids = wins.iter().flat_map(|(wid, _)| self.window_panes(**wid)).collect();
+        // The session to come back to is the one before the editors close.
+        if self.config.restore_session && !self.quit_session.pending() {
+            let now = self.snapshot();
+            self.quit_session.begin(|| now);
+        }
         self.begin_close(event_loop, confirm::Scope::App, CloseTarget::App, ids, front);
     }
 
@@ -1148,8 +1193,12 @@ impl App {
         // A new close replaces one still waiting.
         self.closing = None;
         self.closing_due = None;
+        if !matches!(target, CloseTarget::App) {
+            self.abandon_quit();
+        }
         let (mut editors, others): (Vec<u64>, Vec<u64>) = ids.into_iter().partition(|&id| self.in_editor(id));
         if !self.may_close(scope, others, wid) {
+            self.abandon_quit();
             return;
         }
         if editors.is_empty() {
@@ -1193,7 +1242,7 @@ impl App {
                     return;
                 }
                 closing::Step::Done => return self.finish_close(event_loop, pending.target),
-                closing::Step::Cancelled => return,
+                closing::Step::Cancelled => return self.abandon_quit(),
                 closing::Step::TimedOut => {
                     // Ask the usual way about it and the editors after it.
                     let (scope, wid) = match &pending.target {
@@ -1204,10 +1253,19 @@ impl App {
                     };
                     if self.may_close(scope, pending.remaining(), wid) {
                         self.finish_close(event_loop, pending.target);
+                    } else {
+                        self.abandon_quit();
                     }
                     return;
                 }
             }
+        }
+    }
+
+    /// A quit was called off: the session saves what is open again.
+    fn abandon_quit(&mut self) {
+        if self.quit_session.abandon() {
+            self.mark_session();
         }
     }
 
@@ -1310,7 +1368,12 @@ impl App {
             }
         }
         if self.windows.is_empty() {
-            self.clear_session();
+            // The editors of a quit closed every window: keep the session.
+            if self.quit_session.pending() {
+                self.save_session();
+            } else {
+                self.clear_session();
+            }
             event_loop.exit();
         } else {
             self.mark_session();
@@ -1351,7 +1414,11 @@ impl App {
                 tabs: win
                     .tabs
                     .iter()
-                    .map(|tab| TabState::capture(&tab.tree, tab.focus, tab.name.as_deref(), |id| self.pane_cwd(id)))
+                    .map(|tab| {
+                        TabState::capture(&tab.tree, tab.focus, tab.name.as_deref(), |id| {
+                            (self.pane_cwd(id), self.pane_edit(id))
+                        })
+                    })
                     .collect(),
             })
             .collect();
@@ -1361,11 +1428,11 @@ impl App {
     fn save_session(&mut self) {
         self.session_due = None;
         // With no window left there is nothing to keep; closing the last one
-        // has already cleared the file.
-        if !self.config.restore_session || self.windows.is_empty() {
+        // has already cleared the file (unless a quit's editors closed it).
+        if !self.config.restore_session || (self.windows.is_empty() && !self.quit_session.pending()) {
             return;
         }
-        let Some(text) = self.snapshot().to_text() else {
+        let Some(text) = self.quit_session.to_save(|| self.snapshot()).to_text() else {
             return;
         };
         if self.session_text.as_ref() == Some(&text) {
@@ -1375,6 +1442,13 @@ impl App {
             Ok(()) => self.session_text = Some(text),
             Err(err) => eprintln!("nyx: cannot save session: {err}"),
         }
+    }
+
+    /// The file pane `id`'s editor (`nyx edit`) has open, and where, while
+    /// it runs.
+    fn pane_edit(&self, id: u64) -> Option<session::Edit> {
+        let pane = self.panes.get(&id).filter(|p| !p.ended)?;
+        session::Edit::of(pane.editing, pane.edit_file.as_deref(), pane.edit_pos)
     }
 
     /// Every window was closed by hand: the next start opens a fresh window.
@@ -1451,19 +1525,24 @@ impl App {
         // The shell started early becomes the first pane.
         let mut early = self.prespawned.as_ref().map(|p| p.id);
         let mut next = self.next_pane;
-        let Some(restored) = saved.build(|| {
-            early.take().unwrap_or_else(|| {
+        let Some(restored) = saved.build(|editor| {
+            early.take_if(|_| !editor).unwrap_or_else(|| {
                 next += 1;
                 next - 1
             })
         }) else {
             return false;
         };
+        // It is only for the first tab's first shell (`Session::first_cwd`).
+        if early.is_some() {
+            self.prespawned = None;
+        }
         self.next_pane = next;
         let mut tree = restored.tree;
         let rects = tree.layout(content, PANE_GAP);
         let mut started = 0;
-        for (id, cwd) in restored.panes {
+        for (id, cwd, edit) in restored.panes {
+            let (cwd, edit) = session::plan(cwd, edit);
             let rect = rects
                 .iter()
                 .find(|(p, _)| *p == id)
@@ -1475,7 +1554,12 @@ impl App {
                     pane.force_resize(grid_of(metrics, rect), metrics);
                     Ok(pane)
                 }
-                None => self.spawn_pane(wid, id, metrics, rect, cwd, None),
+                None => match &edit {
+                    Some((file, line, col)) => {
+                        self.spawn_pane_at(wid, id, metrics, rect, cwd, Some(file), Some((*line, Some(*col))))
+                    }
+                    None => self.spawn_pane(wid, id, metrics, rect, cwd, None),
+                },
             };
             match pane {
                 Ok(pane) => {
@@ -2117,6 +2201,17 @@ impl App {
                         }
                     }
                     read_cwd = true;
+                }
+                nyx_vt::Event::UserVar { name, value } if name == session::FILE_VAR || name == session::POS_VAR => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        if name == session::FILE_VAR {
+                            pane.edit_file = Some(PathBuf::from(value)).filter(|f| f.is_absolute());
+                            pane.edit_pos = None;
+                        } else {
+                            pane.edit_pos = session::parse_pos(&value);
+                        }
+                        self.mark_session();
+                    }
                 }
                 nyx_vt::Event::UserVar { name, value } if name == closing::ASKING_VAR => {
                     if let Some(pane) = self.panes.get_mut(&id) {
@@ -2968,6 +3063,24 @@ impl App {
         }
     }
 
+    /// Open a path ⌘-clicked in a pane (whose directory is `cwd`) in a new
+    /// tab of window `wid`: a file in the editor, at its line and column,
+    /// a directory in a shell there.
+    fn open_path(&mut self, wid: WindowId, cwd: Option<PathBuf>, target: paths::Target) {
+        let opened = if target.dir {
+            self.add_tab(wid, Some(target.path.clone()))
+        } else {
+            let Some(file) = target.path.to_str() else {
+                return;
+            };
+            let root = cwd.or_else(|| target.path.parent().map(Path::to_path_buf));
+            self.add_tab_at(wid, root, Some(file), target.line.map(|line| (line, target.col)))
+        };
+        if let Err(err) = opened {
+            eprintln!("nyx: cannot open {}: {err}", target.path.display());
+        }
+    }
+
     /// Open result `row` of the finder in a new tab, in the editor.
     fn open_found(&mut self, wid: WindowId, row: usize) {
         let Some(finder) = self.windows.get(&wid).and_then(|w| w.finder.as_ref()) else {
@@ -3466,6 +3579,9 @@ impl App {
         } else {
             None
         };
+        if target.is_none() {
+            self.paths.forget();
+        }
         let mut found = false;
         let mut changed = false;
         for (id, _) in &win.rects {
@@ -3475,7 +3591,11 @@ impl App {
             let link = if Some(*id) == target {
                 let (col, row, _) = pane.mouse_cell(win.metrics, x, y);
                 let point = pane.grid_point(col, row);
-                openable_link(&pane.term.lock().term, point).map(|l| (l.start, l.end))
+                let term = &pane.term.lock().term;
+                openable_link(term, point).map(|l| (l.start, l.end)).or_else(|| {
+                    let cwd = pane.pty.shell_cwd().or_else(|| pane.git.cwd.clone());
+                    paths::link_at(&mut self.paths, term, point, cwd.as_deref()).map(|(_, start, end)| (start, end))
+                })
             } else {
                 None
             };
@@ -3858,6 +3978,14 @@ impl App {
                 pane.link_click = true;
                 return;
             }
+            // Else a file or directory named in the text.
+            let cwd = pane.pty.shell_cwd().or_else(|| pane.git.cwd.clone());
+            let found = paths::link_at(&mut self.paths, &pane.term.lock().term, point, cwd.as_deref());
+            if let Some((target, ..)) = found {
+                pane.link_click = true;
+                self.open_path(wid, cwd, target);
+                return;
+            }
         }
         if code == 0 && !pressed && std::mem::take(&mut pane.link_click) {
             return;
@@ -4108,6 +4236,12 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.try_send(self.select_numbered_tab(select).map(|()| String::new()));
             }
             UserEvent::Quit => self.quit(event_loop),
+            UserEvent::Paths => {
+                let ids: Vec<WindowId> = self.windows.keys().copied().collect();
+                for wid in ids {
+                    self.update_link_hover(wid);
+                }
+            }
             UserEvent::Finder(wid) => self.finder_found(wid),
             UserEvent::Sidebar(wid) => {
                 if let Some(win) = self.windows.get_mut(&wid)
@@ -4664,6 +4798,13 @@ fn main() {
         finder_cache: None,
         closing: None,
         closing_due: None,
+        quit_session: Default::default(),
+        paths: {
+            let proxy = event_loop.create_proxy();
+            paths::Prober::new(move || {
+                let _ = proxy.send_event(UserEvent::Paths);
+            })
+        },
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.

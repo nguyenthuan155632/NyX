@@ -84,6 +84,23 @@ next time the file is opened, the bottom line says where the copy is. Look
 it over, take what you need and delete it: the editor does not delete it
 for you.
 
+## After a restart
+
+With `restore_session` on (the default), a tab or pane that has a file
+open in the editor comes back with the editor on that file, at the line
+and column the cursor was on, in the same split and with the same name.
+That holds for files opened from the finder, by ⌘-click, and with `nyx
+edit` typed at a prompt; each comes back as an editor pane that closes
+when the editor quits (the shell it was typed in is not restored under
+it). A file that is gone by then gives a shell in its directory instead.
+Unsaved changes are not brought back: quitting NyX asks about them first,
+and an editor that was killed leaves a recovery copy (above). Panes
+running another editor (`[finder] editor`) come back as shells in their
+directory.
+
+⌘Q keeps the session as it was when you pressed it: the editors that
+quit while NyX waits for their answers still come back.
+
 ## Files
 
 - Text is UTF-8. A file with NUL bytes or that is not valid UTF-8 is not
@@ -160,6 +177,13 @@ While the editor asks whether to save before closing, it sets the user
 variable `nyx_edit_asking` (OSC 1337 SetUserVar) to `1`, and clears it if
 the question is cancelled. NyX, closing the pane, uses it to know the
 editor is waiting for an answer and when the close was called off.
+
+For the session, the editor reports the file it has open in
+`nyx_edit_file` (its absolute path, set when it starts and cleared when it
+quits) and the cursor in `nyx_edit_pos` (`LINE:COL`, from 1, the column in
+characters), once the cursor has rested for half a second and as it quits.
+`nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
+it.
 
 The editor sets the window title (OSC 2) to the file name, with "● " in
 front while there are unsaved changes, so the tab is named after the file,
