@@ -20,7 +20,8 @@ Finder or the Dock, NyX behaves as before; `open -a NyX --args DIR` opens
 DIR like `nyx DIR` (relative paths are taken from `/`).
 
 `nyx edit FILE[:LINE]` opens FILE in NyX's built-in [editor](editor.md) in
-this terminal, at LINE when given.
+this terminal, at LINE when given. `nyx edit +LINE[:COLUMN] -- FILE` does the
+same and takes FILE as it is, even when its name ends in `:12`.
 
 Only one NyX runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`

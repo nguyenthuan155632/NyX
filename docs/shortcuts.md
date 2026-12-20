@@ -3,6 +3,7 @@
 | Keys | Action |
 |---|---|
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
+| ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
 | ⌘T / ⌘N | New tab / new window |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |

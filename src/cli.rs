@@ -23,7 +23,7 @@ NyX, a GPU terminal for macOS
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
-  nyx edit FILE[:LINE]
+  nyx edit [+LINE[:COL]] FILE[:LINE]
   nyx segment KEY [TEXT]
   nyx tabs
   nyx tab WINDOW INDEX
@@ -164,11 +164,36 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     Ok(Cli::Open { dir, tab })
 }
 
-const EDIT_USAGE: &str = "usage: nyx edit FILE[:LINE[:COLUMN]]";
+const EDIT_USAGE: &str = "usage: nyx edit [+LINE[:COLUMN]] [--] FILE[:LINE[:COLUMN]]";
 
-/// `nyx edit [--] FILE[:LINE[:COLUMN]][:]`. A file whose name really ends
-/// in `:12` (`exists` says so) keeps it.
+/// `nyx edit [+LINE[:COLUMN]] [--] FILE[:LINE[:COLUMN]][:]`. A file whose
+/// name really ends in `:12` (`exists` says so) keeps it, and so does any
+/// name after `+LINE`.
 fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
+    let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
+    // `+LINE` or `+LINE:COLUMN` first, as vi takes it.
+    let at = args.first().filter(|_| args.len() > 1).and_then(|a| a.to_str()).and_then(|a| {
+        let (line, col) = a.strip_prefix('+')?.split_once(':').map_or((a.get(1..)?, None), |(l, c)| (l, Some(c)));
+        let col = match col {
+            Some(c) => Some(number(c)?),
+            None => None,
+        };
+        Some((number(line)?, col))
+    });
+    if let Some((line, col)) = at {
+        let file = match &args[1..] {
+            [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
+                return Err(format!("unknown option {}\n{EDIT_USAGE}", file.to_string_lossy()));
+            }
+            [file] => *file,
+            [dash, file] if dash.as_os_str() == "--" => *file,
+            _ => return Err(EDIT_USAGE.into()),
+        };
+        if file.is_empty() {
+            return Err(EDIT_USAGE.into());
+        }
+        return Ok(Cli::Edit { path: PathBuf::from(file), line: Some(line), col });
+    }
     let file = match args {
         [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
         [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
@@ -186,7 +211,6 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
     let Some(text) = file.to_str().filter(|_| !exists(&path)) else {
         return Ok(plain);
     };
-    let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
     // `grep -n` and compilers print `FILE:LINE:` and `FILE:LINE:COLUMN:`.
     let text = match text.strip_suffix(':') {
         Some(t) if t.rsplit_once(':').is_some_and(|(name, n)| !name.is_empty() && number(n).is_some()) => t,
@@ -488,6 +512,21 @@ mod tests {
         assert!(edit(&[], none).is_err());
         assert!(edit(&["a", "b"], none).is_err());
         assert_eq!(edit(&["--help"], none), Ok(Cli::Help(HELP)));
+        // `+LINE[:COLUMN]` first: the name after it is taken as it is.
+        assert_eq!(edit(&["+12", "a.rs"], none), e("a.rs", Some(12), None));
+        assert_eq!(edit(&["+12:5", "--", "a.rs"], none), e("a.rs", Some(12), Some(5)));
+        assert_eq!(edit(&["+12:5", "--", "a.rs:3"], none), e("a.rs:3", Some(12), Some(5)));
+        assert_eq!(edit(&["+1", "--", "-x.txt"], none), e("-x.txt", Some(1), None));
+        assert_eq!(edit(&["+1", "--", "+2"], none), e("+2", Some(1), None));
+        assert_eq!(edit(&["+1", "--", "--"], none), e("--", Some(1), None));
+        assert!(edit(&["+1", "-x.txt"], none).is_err());
+        assert!(edit(&["+1", "--"], none).is_err());
+        assert!(edit(&["+1", "a", "b"], none).is_err());
+        assert!(edit(&["+1", ""], none).is_err());
+        // Not a line: a file named so, as before.
+        assert_eq!(edit(&["+12"], none), e("+12", None, None));
+        assert!(edit(&["+x", "a.rs"], none).is_err());
+        assert!(edit(&["+1:x", "a.rs"], none).is_err());
         // Through `parse`, from any context.
         assert_eq!(parse(&args(&["edit", "--", "x.txt"]), FINDER), e("x.txt", None, None));
         assert_eq!(parse(&args(&["edit", "x.txt:3"]), SHELL), e("x.txt", Some(3), None));

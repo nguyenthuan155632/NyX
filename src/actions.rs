@@ -28,6 +28,8 @@ pub enum Action {
     ToggleWatermark,
     /// Open or close the file finder.
     ToggleFinder,
+    /// Open the finder searching the text of the files (or close it).
+    SearchFiles,
     Quit,
     /// Select the focused pane's scrollback and screen.
     SelectAll,
@@ -92,6 +94,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("g", false) => Action::FindNext,
         ("g", true) => Action::FindPrev,
         ("p", false) => Action::ToggleFinder,
+        ("f", true) => Action::SearchFiles,
         ("k", true) => Action::ClearScrollback,
         ("o", true) => Action::ToggleGlass,
         ("r", true) => Action::RenameTab,
@@ -148,7 +151,7 @@ mod tests {
         assert_eq!(shortcut("a", false), Some(Action::SelectAll));
         assert_eq!(shortcut("a", true), None);
         assert_eq!(shortcut("f", false), Some(Action::Find));
-        assert_eq!(shortcut("F", true), None);
+        assert_eq!(shortcut("F", true), Some(Action::SearchFiles));
         assert_eq!(shortcut("g", false), Some(Action::FindNext));
         assert_eq!(shortcut("G", true), Some(Action::FindPrev));
     }
@@ -205,6 +208,7 @@ mod tests {
             Action::SplitRight,
             Action::SplitDown,
             Action::ToggleFinder,
+            Action::SearchFiles,
             Action::ToggleGlass,
             Action::Paste,
             Action::ClearScrollback,

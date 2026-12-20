@@ -57,6 +57,19 @@ pub struct FinderItem {
     pub dir_hits: Vec<usize>,
     /// The extension, short and uppercase, for the badge.
     pub badge: String,
+    /// Opened from the finder before: marked with a clock.
+    pub recent: bool,
+}
+
+/// A matching line of the search in files.
+pub struct FinderLine {
+    /// The file, relative to the root.
+    pub path: String,
+    /// From 1.
+    pub line: usize,
+    /// The line as shown, and the bytes of it that match (sorted).
+    pub text: String,
+    pub hits: Vec<usize>,
 }
 
 /// The file finder (⌘P).
@@ -75,6 +88,20 @@ pub struct FinderView {
     pub scanning: bool,
     /// It stopped at its limit.
     pub capped: bool,
+    /// Searching the text of the files rather than their names.
+    pub text: bool,
+    /// Match case, whole word, regular expression.
+    pub options: [bool; 3],
+    /// The matching lines in view, the first being result `first`.
+    pub lines: Vec<FinderLine>,
+    /// Matching lines and files so far.
+    pub found: usize,
+    pub files: usize,
+    /// The search is running; it stopped at its limit.
+    pub searching: bool,
+    pub found_capped: bool,
+    /// Why the query is not a pattern.
+    pub error: Option<String>,
 }
 
 /// The search field of a pane (⌘F).
@@ -142,6 +169,10 @@ pub enum Hit {
     FinderItem(usize),
     /// Anywhere on the finder that is not a result (swallows the click).
     Finder,
+    /// The Files (false) and Text (true) tabs of the finder.
+    FinderMode(bool),
+    /// A toggle of the search in files: match case, whole word, regex.
+    FinderOption(u8),
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -1225,7 +1256,8 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     quad(&mut ui.over, c, 0.0, rgb(0x04060C, 0.46));
 
     // Rows shrink to fit short windows.
-    let shown = f.items.len().min(finder_rows(st.height, s));
+    let count = if f.text { f.lines.len() } else { f.items.len() };
+    let shown = count.min(finder_rows(st.height, s));
     let fixed = finder_chrome(s, hair);
     let rows = shown.max(1);
     let w = (FINDER_W * s).min(st.width - 32.0 * s).max(0.0);
@@ -1244,11 +1276,12 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     quad(&mut ui.over, esc, 6.0 * s, white(0.08));
     label(&mut ui.over, esc.x + 8.0 * s, cy, "esc", (Font::UiMedium, esc_size, MUTED), None);
     let qx = mx + 29.0 * s;
-    let qmax = (esc.x - 12.0 * s - qx).max(0.0);
+    let end = finder_header(ui, f, cy, esc.x - 10.0 * s, qx + 120.0 * s);
+    let qmax = (end - 12.0 * s - qx).max(0.0);
     let qsize = 15.0 * s;
     let mut caret = qx;
     if f.query.is_empty() {
-        let hint = "Open a file…";
+        let hint = if f.text { "Search in files…" } else { "Open a file…" };
         label(&mut ui.over, qx, cy, hint, (Font::Ui, qsize, MUTED), Some(qmax));
     } else {
         caret += ui.width(&f.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
@@ -1262,7 +1295,17 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     let mut y = sep + hair + 8.0 * s;
     let row_w = (panel.w - 16.0 * s).max(0.0);
     if shown == 0 {
-        let empty = if f.total > 0 {
+        let empty = if f.text {
+            if f.error.is_some() {
+                "The query is not a valid regular expression"
+            } else if f.query.chars().count() < 2 {
+                "Type two characters or more to search the files"
+            } else if f.searching {
+                "Searching…"
+            } else {
+                "No matches"
+            }
+        } else if f.total > 0 {
             "No matching files"
         } else if f.scanning {
             "Looking for files…"
@@ -1272,7 +1315,13 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         let style = (Font::Ui, 13.0 * s, MUTED);
         label(&mut ui.over, panel.x + 21.0 * s, y + ROW_H * s / 2.0, empty, style, None);
     }
-    for (k, item) in f.items.iter().take(shown).enumerate() {
+    if f.text {
+        for (k, line) in f.lines.iter().take(shown).enumerate() {
+            let row = Rect::new(panel.x + 8.0 * s, y + k as f32 * ROW_H * s, row_w, ROW_H * s);
+            finder_line(ui, row, f.first + k, f.selected, line);
+        }
+    }
+    for (k, item) in f.items.iter().take(if f.text { 0 } else { shown }).enumerate() {
         let i = f.first + k;
         let row = Rect::new(panel.x + 8.0 * s, y, row_w, ROW_H * s);
         y += ROW_H * s;
@@ -1293,7 +1342,14 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         label(&mut ui.over, bx, rcy, item.badge.as_str(), (Font::MonoBold, bsize, bcolor), Some(badge.w));
 
         let tx = badge.x + badge.w + 12.0 * s;
-        let max = row.x + row.w - 13.0 * s - tx;
+        let mut max = row.x + row.w - 13.0 * s - tx;
+        if item.recent {
+            let rsize = 10.5 * s;
+            let rw = ui.width("recent", Font::Ui, rsize);
+            let rx = row.x + row.w - 13.0 * s - rw;
+            label(&mut ui.over, rx, rcy, "recent", (Font::Ui, rsize, if sel { mint(0.85) } else { MUTED }), None);
+            max = (rx - 10.0 * s - tx).max(0.0);
+        }
         let tcolor = if sel { BRIGHT } else { ROW_TITLE };
         let name = (Font::UiMedium, 13.5 * s, tcolor);
         highlighted(ui, (tx, row.y + 15.5 * s), &item.name, &item.name_hits, name, MINT, max);
@@ -1306,17 +1362,26 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     let foot = sep + hair + (16.0 + rows as f32 * ROW_H) * s;
     quad(&mut ui.over, Rect::new(panel.x, foot, panel.w, hair), 0.0, white(0.09));
     let (fcy, fsize) = (foot + hair + 17.0 * s, 11.5 * s);
-    let mut count = format!("{} / {}", thousands(f.matched), thousands(f.total));
-    if f.scanning {
-        count.push_str(" · scanning…");
-    } else if f.capped {
-        count.push_str(&format!(" · stopped at {}", thousands(f.total)));
+    let x = panel.x + 18.0 * s;
+    if let Some(err) = f.error.as_deref().filter(|_| f.text) {
+        label(&mut ui.over, x, fcy, err, (Font::Ui, fsize, RED), Some((right - x).max(0.0)));
+        return;
     }
+    let count = if f.text {
+        finder_text_count(f)
+    } else {
+        let mut count = format!("{} / {}", thousands(f.matched), thousands(f.total));
+        if f.scanning {
+            count.push_str(" · scanning…");
+        } else if f.capped {
+            count.push_str(&format!(" · stopped at {}", thousands(f.total)));
+        }
+        count
+    };
     let cw = ui.width(&count, Font::Ui, fsize);
     let count_x = right - cw;
     label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), None);
-    let x = panel.x + 18.0 * s;
-    let hint = "↩ opens in a new tab";
+    let hint = if f.text { "↩ opens at the line" } else { "↩ opens in a new tab" };
     let hw = ui.width(hint, Font::Ui, fsize);
     let room = count_x - 16.0 * s - x;
     if room > 0.0 {
@@ -1327,6 +1392,112 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
             label(&mut ui.over, hx, fcy, hint, (Font::Ui, fsize, MUTED), None);
         }
     }
+}
+
+/// The count of the search in files: "1,204 matches in 31 files", "5,000+
+/// …" at the limit, "· searching…" while it runs; empty for a short query.
+fn finder_text_count(f: &FinderView) -> String {
+    if f.query.chars().count() < 2 {
+        return String::new();
+    }
+    let plus = if f.found_capped { "+" } else { "" };
+    let mut count = format!(
+        "{}{plus} {} in {} {}",
+        thousands(f.found),
+        if f.found == 1 { "match" } else { "matches" },
+        thousands(f.files),
+        if f.files == 1 { "file" } else { "files" }
+    );
+    if f.searching {
+        count.push_str(" · searching…");
+    }
+    count
+}
+
+/// The right of the finder's search row, ending at `end`: the toggles of
+/// text mode, then the Files and Text tabs. Returns where they start; they
+/// are left out when that would be left of `min`.
+fn finder_header(ui: &mut Ui, f: &FinderView, cy: f32, end: f32, min: f32) -> f32 {
+    let s = ui.s;
+    let size = 11.5 * s;
+    let h = 22.0 * s;
+    let pad = 9.0 * s;
+    let tabs = [("Files", false), ("Text", true)];
+    let tab_w: Vec<f32> = tabs.iter().map(|(t, _)| ui.width(t, Font::UiMedium, size) + 2.0 * pad).collect();
+    let opts = [("Aa", "⌥C"), ("ab", "⌥W"), (".*", "⌥R")];
+    let opt_w = 26.0 * s;
+    let mut need = tab_w.iter().sum::<f32>() + 4.0 * s;
+    if f.text {
+        need += 3.0 * (opt_w + 4.0 * s) + 8.0 * s;
+    }
+    let start = end - need;
+    if start < min {
+        return end + 10.0 * s;
+    }
+    let mut x = start;
+    if f.text {
+        for (k, (t, _)) in opts.iter().enumerate() {
+            let r = Rect::new(x, cy - h / 2.0, opt_w, h);
+            let on = f.options[k];
+            let hover = ui.hover == Hit::FinderOption(k as u8);
+            match (on, hover) {
+                (true, _) => framed(&mut ui.over, r, 6.0 * s, mint(0.18), mint(0.5), ui.hair),
+                (false, true) => quad(&mut ui.over, r, 6.0 * s, white(0.08)),
+                (false, false) => {}
+            }
+            let tw = ui.width(t, Font::MonoBold, size);
+            let color = if on { MINT } else { DIM };
+            label(&mut ui.over, r.x + (r.w - tw) / 2.0, cy, *t, (Font::MonoBold, size, color), None);
+            ui.hits.push((r, Hit::FinderOption(k as u8)));
+            x += opt_w + 4.0 * s;
+        }
+        x += 8.0 * s;
+    }
+    // The two tabs in one rounded track.
+    let track = Rect::new(x, cy - h / 2.0 - 2.0 * s, tab_w.iter().sum::<f32>() + 4.0 * s, h + 4.0 * s);
+    quad(&mut ui.over, track, 8.0 * s, white(0.06));
+    let mut tx = x + 2.0 * s;
+    for ((t, text), w) in tabs.iter().zip(&tab_w) {
+        let r = Rect::new(tx, cy - h / 2.0, *w, h);
+        let on = f.text == *text;
+        if on {
+            quad(&mut ui.over, r, 6.0 * s, white(0.14));
+        } else if ui.hover == Hit::FinderMode(*text) {
+            quad(&mut ui.over, r, 6.0 * s, white(0.07));
+        }
+        let color = if on { BRIGHT } else { MUTED };
+        label(&mut ui.over, r.x + pad, cy, *t, (Font::UiMedium, size, color), None);
+        ui.hits.push((r, Hit::FinderMode(*text)));
+        tx += w;
+    }
+    start
+}
+
+/// Row `i` of the search in files: the line number in the badge, the line
+/// with its matches lit, the file under it.
+fn finder_line(ui: &mut Ui, row: Rect, i: usize, selected: usize, line: &FinderLine) {
+    let (s, hair) = (ui.s, ui.hair);
+    let sel = i == selected;
+    if sel {
+        framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), hair);
+    } else if ui.hover == Hit::FinderItem(i) {
+        quad(&mut ui.over, row, 10.0 * s, white(0.05));
+    }
+    ui.hits.push((row, Hit::FinderItem(i)));
+    let rcy = row.y + row.h / 2.0;
+    let number = line.line.to_string();
+    let bsize = 10.0 * s;
+    let bw = ui.width(&number, Font::MonoBold, bsize);
+    let badge_w = (bw + 12.0 * s).max(30.0 * s);
+    let badge = Rect::new(row.x + 11.0 * s, rcy - 14.0 * s, badge_w, 28.0 * s);
+    let (bfill, bcolor) = if sel { (mint(0.22), MINT) } else { (white(0.08), STATUS) };
+    quad(&mut ui.over, badge, 8.0 * s, bfill);
+    label(&mut ui.over, badge.x + (badge.w - bw) / 2.0, rcy, number, (Font::MonoBold, bsize, bcolor), Some(badge.w));
+    let tx = badge.x + badge.w + 12.0 * s;
+    let max = (row.x + row.w - 13.0 * s - tx).max(0.0);
+    let tcolor = if sel { BRIGHT } else { ROW_TITLE };
+    highlighted(ui, (tx, row.y + 15.5 * s), &line.text, &line.hits, (Font::Mono, 12.5 * s, tcolor), MINT, max);
+    label(&mut ui.over, tx, row.y + 31.5 * s, line.path.as_str(), (Font::Ui, 11.5 * s, MUTED), Some(max));
 }
 
 /// The design's 17px magnifier, its top-left corner at (`x`, `y`).
@@ -1461,6 +1632,7 @@ mod tests {
                 dir: if i % 3 == 0 { String::new() } else { "src/ui".into() },
                 dir_hits: vec![0],
                 badge: "RS".into(),
+                recent: false,
             })
             .collect()
     }
@@ -1468,7 +1640,44 @@ mod tests {
     /// The finder showing `items` from result `first`.
     fn finder_view(query: &str, items: Vec<FinderItem>, first: usize, selected: usize) -> FinderView {
         let matched = first + items.len();
-        FinderView { query: query.into(), root: "~/src/nyx".into(), items, first, selected, matched, total: 40_312, scanning: false, capped: false }
+        FinderView {
+            query: query.into(),
+            root: "~/src/nyx".into(),
+            items,
+            first,
+            selected,
+            matched,
+            total: 40_312,
+            scanning: false,
+            capped: false,
+            text: false,
+            options: [false; 3],
+            lines: Vec::new(),
+            found: 0,
+            files: 0,
+            searching: false,
+            found_capped: false,
+            error: None,
+        }
+    }
+
+    /// The finder searching the files for `query`, showing `n` lines from
+    /// result `first`.
+    fn text_view(query: &str, n: usize, first: usize, selected: usize) -> FinderView {
+        let lines = (0..n)
+            .map(|i| FinderLine {
+                path: format!("src/file{}.rs", first + i),
+                line: 10 * (first + i) + 7,
+                text: "let needle = find(needle);".into(),
+                hits: (4..10).chain(18..24).collect(),
+            })
+            .collect();
+        let mut f = finder_view(query, Vec::new(), first, selected);
+        f.text = true;
+        f.lines = lines;
+        f.found = 1204;
+        f.files = 31;
+        f
     }
 
     fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiState<'a> {
@@ -1814,6 +2023,110 @@ mod tests {
     }
 
     #[test]
+    fn finder_text_mode_rows_tabs_and_toggles() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut f = text_view("needle", FINDER_ROWS, 2, 3);
+        f.options = [true, false, true];
+        let mut st = state(2000.0, 1400.0, &t, &status);
+        st.finder = Some(&f);
+        let l = build(&st, &mut Fake);
+        let all = labels(&l.over);
+        let texts: Vec<&str> = all.iter().map(|lb| lb.text.as_str()).collect();
+        // Path, line number, the line in runs with the matches lit.
+        assert!(texts.contains(&"src/file2.rs") && texts.contains(&"27"), "{texts:?}");
+        for run in ["let ", "needle", " = find(", ");"] {
+            assert!(texts.contains(&run), "{run} {texts:?}");
+        }
+        let row = rect_of(&l, Hit::FinderItem(2));
+        let lit: Vec<&&Label> = all.iter().filter(|lb| lb.text == "needle" && row.contains(lb.x + 1.0, lb.y)).collect();
+        assert_eq!(lit.len(), 2);
+        assert!(lit.iter().all(|lb| lb.color == MINT));
+        let plain = all.iter().find(|lb| lb.text == "let " && row.contains(lb.x + 1.0, lb.y)).unwrap();
+        assert!(plain.color != MINT && plain.x < lit[0].x && lit[0].x < lit[1].x);
+        // Rows hit like file rows.
+        for i in 2..2 + FINDER_ROWS {
+            let (x, y) = center(rect_of(&l, Hit::FinderItem(i)));
+            assert_eq!(l.hit(x, y), Hit::FinderItem(i));
+        }
+        // Footer: counts. Header: both tabs and the three toggles, inside
+        // the panel and clickable; the on ones lit.
+        assert!(texts.contains(&"1,204 matches in 31 files"), "{texts:?}");
+        assert!(texts.contains(&"Files") && texts.contains(&"Text"));
+        let panel = rect_of(&l, Hit::Finder);
+        for h in [Hit::FinderMode(false), Hit::FinderMode(true), Hit::FinderOption(0), Hit::FinderOption(1), Hit::FinderOption(2)] {
+            let r = rect_of(&l, h);
+            assert!(r.x >= panel.x && r.x + r.w <= panel.x + panel.w, "{h:?}");
+            let (x, y) = center(r);
+            assert_eq!(l.hit(x, y), h);
+        }
+        let color = |text: &str| all.iter().find(|lb| lb.text == text).unwrap().color;
+        assert_eq!(color("Aa"), MINT);
+        assert_eq!(color(".*"), MINT);
+        assert_ne!(color("ab"), MINT);
+        assert_eq!(color("Text"), BRIGHT);
+        assert_eq!(color("Files"), MUTED);
+        // Files mode: the tabs, no toggles.
+        let files = finder_view("x", items(2), 0, 0);
+        st.finder = Some(&files);
+        let l = build(&st, &mut Fake);
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderMode(true)));
+        assert!(!l.hits.iter().any(|(_, h)| matches!(h, Hit::FinderOption(_))));
+    }
+
+    #[test]
+    fn finder_text_mode_footer_and_empty_states() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let texts_of = |f: &FinderView| -> Vec<String> {
+            let mut st = state(2000.0, 1400.0, &t, &status);
+            st.finder = Some(f);
+            let l = build(&st, &mut Fake);
+            labels(&l.over).into_iter().map(|lb| lb.text.clone()).collect()
+        };
+        let mut f = text_view("needle", 3, 0, 0);
+        f.found = 5000;
+        f.files = 312;
+        f.found_capped = true;
+        assert!(texts_of(&f).contains(&"5,000+ matches in 312 files".into()));
+        f.found_capped = false;
+        f.found = 1;
+        f.files = 1;
+        f.searching = true;
+        assert!(texts_of(&f).contains(&"1 match in 1 file · searching…".into()));
+        // Empty states.
+        for (query, searching, text) in [("n", false, "Type two characters or more to search the files"), ("needle", true, "Searching…"), ("needle", false, "No matches")] {
+            let mut f = text_view(query, 0, 0, 0);
+            f.found = 0;
+            f.files = 0;
+            f.searching = searching;
+            assert!(texts_of(&f).contains(&text.into()), "{text}");
+        }
+        // A bad pattern: its error, in red, instead of counts.
+        let mut f = text_view("(", 0, 0, 0);
+        f.error = Some("unclosed group".into());
+        let mut st = state(2000.0, 1400.0, &t, &status);
+        st.finder = Some(&f);
+        let l = build(&st, &mut Fake);
+        let err = labels(&l.over).into_iter().find(|lb| lb.text == "unclosed group").expect("error shown");
+        assert_eq!(err.color, RED);
+        assert!(!labels(&l.over).iter().any(|lb| lb.text.contains("matches")));
+    }
+
+    #[test]
+    fn recent_files_are_marked() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut list = items(3);
+        list[0].recent = true;
+        let f = finder_view("", list, 0, 0);
+        let mut st = state(2000.0, 1400.0, &t, &status);
+        st.finder = Some(&f);
+        let l = build(&st, &mut Fake);
+        let marks: Vec<&Label> = labels(&l.over).into_iter().filter(|lb| lb.text == "recent").collect();
+        assert_eq!(marks.len(), 1);
+        let row = rect_of(&l, Hit::FinderItem(0));
+        assert!(row.contains(marks[0].x, marks[0].y));
+    }
+
+    #[test]
     fn thousands_separators() {
         assert_eq!(thousands(0), "0");
         assert_eq!(thousands(999), "999");
@@ -1898,6 +2211,13 @@ mod tests {
         full.items[1].dir = "é/ü/".repeat(50);
         full.items[1].dir_hits = vec![0, 3, 999];
         full.root = "/".repeat(400);
+        let mut text = text_view(&"x".repeat(200), 3, 0, 9);
+        text.lines[0].text = "é".repeat(300);
+        text.lines[0].hits = vec![0, 2, 999];
+        text.lines[1].line = usize::MAX;
+        text.lines[2].path = "p/".repeat(300);
+        let mut bad = text_view("((", 0, 0, 0);
+        bad.error = Some("x".repeat(500));
         let panes = [
             PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true },
             PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false },
@@ -1905,7 +2225,7 @@ mod tests {
         for n in [0, 1, 30] {
             let t = tabs(n);
             for (w, h) in [(200.0, 100.0), (1600.0, 1000.0), (0.0, 0.0)] {
-                for p in [&empty, &full] {
+                for p in [&empty, &full, &text, &bad] {
                     let mut st = state(w, h, &t, &status);
                     st.panes = &panes;
                     st.finder = Some(p);

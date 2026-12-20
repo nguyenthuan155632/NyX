@@ -87,7 +87,10 @@ How these were measured, and how to run them yourself:
 **A file finder**
 - ⌘P lists every file under the current directory, skipping what .gitignore
   ignores. Type a few letters of a path, press Return, and the file opens in
-  NyX's editor in a new tab. See [docs/finder.md](docs/finder.md).
+  NyX's editor in a new tab. Files you opened lately come first.
+- ⌘⇧F searches the text of those files with ripgrep's engine, with match
+  case, whole word and regex toggles; Return opens the file at the line.
+  See [docs/finder.md](docs/finder.md).
 
 **An editor of its own**
 - `nyx edit FILE` edits a file right in the pane, with syntax highlighting

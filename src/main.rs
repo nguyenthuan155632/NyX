@@ -11,8 +11,10 @@ mod git;
 mod input;
 mod instance;
 mod panes;
+mod recent;
 mod render;
 mod scene;
+mod search;
 mod session;
 mod setup;
 mod startup;
@@ -631,6 +633,11 @@ struct App {
     /// The finder's last full listing, for opening it again on the same
     /// directory at once.
     finder_cache: Option<(PathBuf, Arc<finder::Index>)>,
+    /// Files opened from the finder, loaded when it first opens.
+    recent: Option<recent::Recent>,
+    /// Line and column the next editor spawned opens its file at, set by
+    /// `open_found` around the spawn.
+    edit_at: Option<(usize, usize)>,
     /// A close waiting for editors to answer (see `closing`), and when it
     /// is due to be looked at again.
     closing: Option<closing::Closing<CloseTarget>>,
@@ -824,7 +831,7 @@ impl App {
 
     /// A tab in `cwd` that runs the editor on `edit` (a path relative to
     /// `cwd`) when given, else the shell. The editor is NyX's own unless
-    /// `[finder] editor` names another (see `startup::edit_command`).
+    /// `[finder] editor` names another (see `startup::edit_command_at`).
     fn add_tab_running(&mut self, wid: WindowId, cwd: Option<PathBuf>, edit: Option<&str>) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
@@ -914,7 +921,7 @@ impl App {
         let editor = (edit.is_some() && cwd.is_some()).then(|| startup::editor(&self.config));
         let cwd_for_title = cwd.clone();
         let command = match (edit, &cwd) {
-            (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, &self.reach, id),
+            (Some(file), Some(root)) => startup::edit_command_at(&self.config, root.clone(), file, self.edit_at, &self.reach, id),
             _ => startup::command(&self.config, cwd, &self.reach, id),
         };
         let size = window_size(grid, metrics);
@@ -2299,7 +2306,8 @@ impl App {
                 win.finder = None;
                 win.window.request_redraw();
             }
-            Action::ToggleFinder => self.toggle_finder(wid),
+            Action::ToggleFinder => self.toggle_finder(wid, finder::Mode::Files),
+            Action::SearchFiles => self.toggle_finder(wid, finder::Mode::Text),
             Action::RenameTab => self.start_rename(wid),
             Action::SelectAll => {
                 if let Some(pane) = self.focused(wid) {
@@ -2583,8 +2591,9 @@ impl App {
     }
 
     /// Keys while the finder is open: they edit the query and move
-    /// through the results. Cmd shortcuts other than paste close it and run
-    /// as usual.
+    /// through the results. Tab switches between files and text, as do ⌘P
+    /// and ⌘⇧F in the other mode; ⌥C ⌥W ⌥R flip the toggles of text
+    /// mode. Cmd shortcuts other than paste close it and run as usual.
     fn finder_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
         let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
             return;
@@ -2606,12 +2615,23 @@ impl App {
                         win.window.request_redraw();
                     }
                 }
-                // Cmd+P closes the finder; the others close it and run.
+                // Cmd+P and Cmd+Shift+F switch to their mode, or close the
+                // finder in it; the others close it and run.
+                Some(action @ (Action::ToggleFinder | Action::SearchFiles)) => {
+                    let mode = if action == Action::SearchFiles { finder::Mode::Text } else { finder::Mode::Files };
+                    if let Some(win) = self.windows.get_mut(&wid)
+                        && let Some(finder) = win.finder.as_mut()
+                        && finder.mode != mode
+                    {
+                        finder.set_mode(mode);
+                        win.window.request_redraw();
+                    } else {
+                        self.close_finder(wid);
+                    }
+                }
                 Some(action) => {
                     self.close_finder(wid);
-                    if action != Action::ToggleFinder {
-                        self.run(event_loop, wid, action);
-                    }
+                    self.run(event_loop, wid, action);
                 }
                 None => {}
             }
@@ -2625,11 +2645,30 @@ impl App {
             return;
         };
         let ctrl = mods.control_key();
+        // Option with C, W or R flips a toggle, in either mode; other
+        // Option characters are typed.
+        if mods.alt_key() && !ctrl {
+            let k = input::shortcut_key(event).map(|k| k.to_ascii_lowercase());
+            if let Some(k) = k.and_then(|k| ["c", "w", "r"].iter().position(|o| *o == k)) {
+                finder.toggle(|o| finder_option(o, k as u8));
+                win.window.request_redraw();
+                return;
+            }
+        }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 self.close_finder(wid);
                 return;
             }
+            Key::Named(NamedKey::Tab) => {
+                let mode = match finder.mode {
+                    finder::Mode::Files => finder::Mode::Text,
+                    finder::Mode::Text => finder::Mode::Files,
+                };
+                finder.set_mode(mode);
+            }
+            Key::Named(NamedKey::PageUp) => finder.page(-1, rows),
+            Key::Named(NamedKey::PageDown) => finder.page(1, rows),
             Key::Named(NamedKey::Enter) => {
                 let row = finder.selected;
                 self.open_found(wid, row);
@@ -2856,9 +2895,9 @@ fn rename_composing_ended(win: &mut Win) -> bool {
 
 /// The file finder (⌘P).
 impl App {
-    /// Open the finder on the focused pane's directory (home when it has
-    /// none), or close it.
-    fn toggle_finder(&mut self, wid: WindowId) {
+    /// Open the finder in `mode` on the focused pane's directory (home
+    /// when it has none), or close it.
+    fn toggle_finder(&mut self, wid: WindowId, mode: finder::Mode) {
         if self.windows.get(&wid).is_some_and(|w| w.finder.is_some()) {
             self.close_finder(wid);
             return;
@@ -2872,9 +2911,12 @@ impl App {
             .unwrap_or_else(|| PathBuf::from("/"));
         let cached = self.finder_cache.as_ref().filter(|(r, _)| *r == root).map(|(_, index)| index.clone());
         let proxy = self.proxy.clone();
-        let finder = finder::Finder::new(root, cached, move || {
+        let mut finder = finder::Finder::new(root, cached, move || {
             let _ = proxy.send_event(UserEvent::Finder(wid));
         });
+        let recent = self.recent.get_or_insert_with(recent::load);
+        finder.set_recent(&recent.files(&finder.root));
+        finder.set_mode(mode);
         if let Some(win) = self.windows.get_mut(&wid) {
             win.finder = Some(finder);
             win.glass_open = false;
@@ -2898,25 +2940,38 @@ impl App {
         let rev = finder.rev;
         if let Some(listing) = finder.poll() {
             self.finder_cache = Some((finder.root.clone(), listing));
+            // Recent files the listing no longer has are gone.
+            let gone = finder.gone_recent();
+            if let Some(recent) = self.recent.as_mut()
+                && recent.forget(&finder.root, &gone)
+            {
+                recent::store(recent);
+            }
         }
         if finder.rev != rev {
             self.redraw(wid);
         }
     }
 
-    /// Open result `row` of the finder in a new tab, in the editor.
+    /// Open result `row` of the finder in a new tab, in the editor: at the
+    /// line of the match in text mode. It becomes the most recent file.
     fn open_found(&mut self, wid: WindowId, row: usize) {
         let Some(finder) = self.windows.get(&wid).and_then(|w| w.finder.as_ref()) else {
             return;
         };
-        let Some(path) = finder.path(row).map(str::to_string) else {
+        let Some((path, at)) = finder.target(row) else {
             return;
         };
         let root = finder.root.clone();
         self.close_finder(wid);
+        let recent = self.recent.get_or_insert_with(recent::load);
+        recent.add(&root, &path);
+        recent::store(recent);
+        self.edit_at = at;
         if let Err(err) = self.add_tab_running(wid, Some(root), Some(&path)) {
             eprintln!("nyx: cannot open {path}: {err}");
         }
+        self.edit_at = None;
     }
 }
 
@@ -2925,27 +2980,49 @@ fn finder_view(f: &finder::Finder, rows: usize) -> ui::FinderView {
     let text = f.text();
     let query = finder::Query::new(&text);
     let index = f.index();
-    let items = f
-        .top
-        .iter()
-        .skip(f.scroll)
-        .take(rows)
-        .map(|hit| {
-            let i = hit.index as usize;
-            let path = index.path(i);
-            let at = index.name_start(i);
-            let hits = finder::positions(&query, path, at);
-            let name = &path[at..];
-            let dir = path[..at].trim_end_matches('/');
-            ui::FinderItem {
-                name: name.into(),
-                name_hits: hits.iter().filter(|&&p| p >= at).map(|p| p - at).collect(),
-                dir: dir.into(),
-                dir_hits: hits.iter().copied().filter(|&p| p < dir.len()).collect(),
-                badge: file_badge(name),
-            }
-        })
-        .collect();
+    let mut items: Vec<ui::FinderItem> = Vec::new();
+    let mut lines = Vec::new();
+    match f.mode {
+        finder::Mode::Files => {
+            items = f
+                .top
+                .iter()
+                .skip(f.scroll)
+                .take(rows)
+                .map(|hit| {
+                    let i = hit.index as usize;
+                    let path = index.path(i);
+                    let at = index.name_start(i);
+                    let hits = finder::positions(&query, path, at);
+                    let name = &path[at..];
+                    let dir = path[..at].trim_end_matches('/');
+                    ui::FinderItem {
+                        name: name.into(),
+                        name_hits: hits.iter().filter(|&&p| p >= at).map(|p| p - at).collect(),
+                        dir: dir.into(),
+                        dir_hits: hits.iter().copied().filter(|&p| p < dir.len()).collect(),
+                        badge: file_badge(name),
+                        recent: f.is_recent(path),
+                    }
+                })
+                .collect();
+        }
+        finder::Mode::Text => {
+            lines = f
+                .lines()
+                .iter()
+                .skip(f.scroll)
+                .take(rows)
+                .map(|l| ui::FinderLine {
+                    path: l.file.to_string(),
+                    line: l.line,
+                    hits: l.hits.iter().flat_map(|r| l.text[r.clone()].char_indices().map(move |(i, _)| r.start + i)).collect(),
+                    text: l.text.clone(),
+                })
+                .collect();
+        }
+    }
+    let o = f.options;
     ui::FinderView {
         query: text,
         root: tilde(&f.root),
@@ -2956,6 +3033,24 @@ fn finder_view(f: &finder::Finder, rows: usize) -> ui::FinderView {
         total: f.total(),
         scanning: f.scanning(),
         capped: f.capped(),
+        text: f.mode == finder::Mode::Text,
+        options: [o.case, o.word, o.regex],
+        lines,
+        found: f.lines().len(),
+        files: f.text_files(),
+        searching: f.searching(),
+        found_capped: f.text_capped(),
+        error: f.text_error().map(str::to_string),
+    }
+}
+
+/// Flips toggle `k` of the search in files: 0 match case, 1 whole word,
+/// 2 regular expression.
+fn finder_option(o: &mut search::Options, k: u8) {
+    match k {
+        0 => o.case = !o.case,
+        1 => o.word = !o.word,
+        _ => o.regex = !o.regex,
     }
 }
 
@@ -3376,7 +3471,7 @@ impl App {
             return true;
         };
         // A click outside an open finder or popover only closes it.
-        if win.finder.is_some() && !matches!(hit, Hit::FinderItem(_) | Hit::Finder) {
+        if win.finder.is_some() && !matches!(hit, Hit::FinderItem(_) | Hit::Finder | Hit::FinderMode(_) | Hit::FinderOption(_)) {
             self.close_finder(wid);
             return true;
         }
@@ -3442,6 +3537,18 @@ impl App {
             Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
             Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),
             Hit::FinderItem(row) => self.open_found(wid, row),
+            Hit::FinderMode(text) => {
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.set_mode(if text { finder::Mode::Text } else { finder::Mode::Files });
+                    win.window.request_redraw();
+                }
+            }
+            Hit::FinderOption(k) => {
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.toggle(|o| finder_option(o, k));
+                    win.window.request_redraw();
+                }
+            }
             Hit::FillSlider | Hit::BlurSlider => {
                 win.drag = Some(if hit == Hit::FillSlider {
                     Drag::Fill
@@ -4312,6 +4419,8 @@ fn main() {
         _instance: None,
         reach,
         finder_cache: None,
+        recent: None,
+        edit_at: None,
         closing: None,
         closing_due: None,
     };
