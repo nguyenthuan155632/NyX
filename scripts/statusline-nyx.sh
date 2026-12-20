@@ -1,9 +1,9 @@
 #!/bin/sh
-# Claude Code status line that also shows the session in Nyx's status bar.
+# Claude Code status line that also shows the session in NyX's status bar.
 #
 # Claude Code runs this with the session as JSON on stdin and shows what it
 # prints. The same text (model, context use, session cost and, when Claude
-# Code reports them, rate-limit use) goes to Nyx as the status segment
+# Code reports them, rate-limit use) goes to NyX as the status segment
 # `claude` of the pane Claude Code runs in.
 #
 # Enable it in ~/.claude/settings.json:

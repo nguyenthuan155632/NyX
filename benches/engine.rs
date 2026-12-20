@@ -5,7 +5,7 @@
 //! Modes:
 //!   parse   feed the file straight into a nyx-vt Terminal
 //!   full    `cat file` on a real PTY (nyx-pty) into a Terminal behind a
-//!           TermLock, as Nyx runs it; ends when the DSR reply after `cat`
+//!           TermLock, as NyX runs it; ends when the DSR reply after `cat`
 //!           is produced
 //!
 //! Options:

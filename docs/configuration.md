@@ -1,6 +1,6 @@
 # Configuration
 
-Nyx reads `~/.config/nyx/config.toml`. Every key is optional:
+NyX reads `~/.config/nyx/config.toml`. Every key is optional:
 
 ```toml
 font_family = "Menlo"
@@ -24,6 +24,7 @@ restore_session = true  # reopen the last session's windows, tabs and splits
 fill = 0.55           # 0.20 - 1.0
 blur = 36             # 0 - 60
 dim_inactive = true
+watermark = true      # the NyX mark behind the text
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -36,17 +37,23 @@ dim_inactive = true
 Fill and blur changed with the glass controls or a palette preset are written
 back to the `[glass]` table; the rest of the file is left as it is.
 
-A setting Nyx does not know, or a value of the wrong type, is skipped and the
+`watermark` is the NyX mark pressed into the background in the middle of the
+window, behind the text and any coloured cell backgrounds. The button with
+an N in the title bar, or "Glass: Toggle the NyX watermark" in the palette,
+turns it off and on for every window, and writes the choice here once it has
+been turned off.
+
+A setting NyX does not know, or a value of the wrong type, is skipped and the
 rest of the file still applies; what was skipped is shown in the first pane
-when Nyx starts. Only a file that is not valid TOML at all is ignored as a
+when NyX starts. Only a file that is not valid TOML at all is ignored as a
 whole.
 
 `shell` names a program on `PATH` or in the usual places (`/etc/paths`,
-`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, ...), since Nyx started
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, ...), since NyX started
 from the Dock has only the system's directories on its own `PATH`. Shells get
-`LANG` for the system's language and region (as in Terminal) when Nyx's own
+`LANG` for the system's language and region (as in Terminal) when NyX's own
 environment sets no locale, and none of the variables of the terminal, editor
-or coding agent Nyx was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
+or coding agent NyX was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
 `NVIM`, `SHLVL`, ...). Variables in `[env]` are always set as written.
 
 Ligatures come from the font: Menlo has none, while fonts such as
@@ -56,17 +63,17 @@ selection and copy are unchanged. Cells of different colours or styles, and
 the block cursor, are never joined. Set `ligatures = false` to draw each
 character on its own.
 
-`terminal_name` is what Nyx answers when a program asks for the terminal's
+`terminal_name` is what NyX answers when a program asks for the terminal's
 name and version (XTVERSION, `CSI > q`). Some programs choose features, such
 as inline images, by that name; set it only if you know what the program
 expects. It must be 1 to 64 printable ASCII characters, otherwise the default
 is used.
 
 `restore_session` brings back the windows, their size and position, tabs,
-splits and each pane's working directory when Nyx starts; a new shell starts
+splits and each pane's working directory when NyX starts; a new shell starts
 in each pane. The session is kept in
 `~/Library/Application Support/Nyx/session.toml`, saved shortly after each
-change and when Nyx quits. Closing every window yourself ends the session, so
+change and when NyX quits. Closing every window yourself ends the session, so
 the next start opens a single fresh window. A directory that no longer exists
 falls back to your home, and a window that was on a screen that is gone opens
 where macOS puts new windows.

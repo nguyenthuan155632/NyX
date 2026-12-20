@@ -1,5 +1,5 @@
 #!/bin/sh
-# Codex hook that shows the session in Nyx's status bar.
+# Codex hook that shows the session in NyX's status bar.
 #
 # Codex runs hooks with a JSON object on stdin that names the model and the
 # session's transcript (its rollout file). The rollout records token use and

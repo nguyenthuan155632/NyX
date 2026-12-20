@@ -1,29 +1,44 @@
 # Status bar
 
 <p align="center">
-  <img src="screenshots/splits.png" width="820" alt="The status bar under two panes: branch, last command, pane count and a Claude Code segment">
+  <img src="screenshots/splits.png" width="820" alt="The status bar under two panes: the NyX mark, branch, last command, pane count and a Claude Code segment with a usage gauge">
 </p>
 
-The bar under the panes shows what Nyx knows about the focused pane, and
-only what it knows (nothing is shown in place of a missing value):
+The bar floats over the bottom of the window. After the NyX mark it shows
+what NyX knows about the focused pane, and only what it knows (nothing is
+shown in place of a missing value):
 
-- the git branch, with `±N` for N changed files;
-- the program in the foreground, while it is not the shell itself;
+- the git branch, in a chip, with `±N` for N changed files;
+- the program in the foreground, while it is not the shell itself, as a dot
+  and its name (orange for `claude`, teal for `codex`, blue otherwise);
 - how the last command ended, e.g. `✓ 1.2s` or `✗ 127 · 3m 05s`, when the
   shell marks commands with OSC 133 (`C` when a command starts, `D;<exit>`
   when it ends);
 - the number of panes, when there is more than one;
-- segments set by programs (below), after Nyx's own items.
+- segments set by programs (below), after NyX's own items.
 
 On the right are the grid size and frame time; glass fill and blur appear
 for two seconds after you change them.
+
+A segment's parts are the pieces between ` · `. The first is its name; a
+part with a percentage, such as `7d 4%`, is drawn after the others as a
+gauge (name, bar, value) that turns orange from 75%.
+
+When the window is too narrow for all of it, the bar gives way in steps:
+
+1. the gauges lose their bars and keep name and value;
+2. long segment texts are cut with `…`, and those that would get too narrow
+   are left out, last first;
+3. the narrow bar: the mark, the branch and each segment's name on the left,
+   the percentages on the right; the program, the last command, the pane
+   count, the other parts of segments and the readouts are left out.
 
 Branch, changed files and the foreground program are refreshed at most once
 a second per pane, when the focused pane prints something.
 
 In a repository whose own config (`.git/config` and what it includes) names
 a program for `git status` to run, such as an fsmonitor hook or a clean
-filter, only the branch is shown: Nyx does not run `git status` there, so a
+filter, only the branch is shown: NyX does not run `git status` there, so a
 repository you merely `cd` into cannot run anything. Git LFS filters, and
 filters set the same way in your global config, do not count.
 
@@ -55,8 +70,7 @@ printf '\e]1337;SetUserVar=nyx_status_build=\a'
   Without OSC 133 they stay until cleared.
 - At most 8 segments per pane; keys up to 32 characters of `A-Z a-z 0-9 _ -`;
   text up to 80 characters, on one line (control characters and newlines
-  become spaces). Longer segments are cut with `…`, and those that would get
-  too narrow are left out, last key first.
+  become spaces).
 
 Write the sequence only to your own output, as part of what your program
 prints. Written to the pane's terminal from another process (a status line
@@ -71,33 +85,33 @@ nyx segment build               # clear
 
 It hands the segment to the app over the socket that `nyx DIR` uses
 (`nyx 1 segment <pane> <key>` and a newline, then the text), and never
-touches the terminal. Each shell Nyx starts has the variables it needs:
+touches the terminal. Each shell NyX starts has the variables it needs:
 
 - `NYX_PANE`: the pane, as `<app pid>:<pane id>`; requests for a pane of
-  another app (a shell that outlived its Nyx, in tmux say) are ignored;
+  another app (a shell that outlived its NyX, in tmux say) are ignored;
 - `NYX_SOCKET`: the app's socket;
 - `NYX_BIN`: the `nyx` binary of the running app, so scripts need not find
   it on `PATH`.
 
 Segments set this way follow the same rules as above (one set while a
 command runs goes when it ends). `nyx segment` needs neither `jq` nor
-`base64` and returns at once; outside Nyx, or when the app is not there, it
+`base64` and returns at once; outside NyX, or when the app is not there, it
 does nothing and exits 0, and it never starts the app.
 
-Nyx sets these variables only when it listens on the socket: the app in
-Nyx.app does, while a development build run outside the bundle does so only
-when no other Nyx is running (the one that runs owns the socket). In a
+NyX sets these variables only when it listens on the socket: the app in
+NyX.app does, while a development build run outside the bundle does so only
+when no other NyX is running (the one that runs owns the socket). In a
 shell without them, segments go through the terminal as before.
 
 [`scripts/nyx-segment.sh`](../scripts/nyx-segment.sh) `<key> [text]` does
 this for you (no text clears): with `NYX_PANE`, `NYX_SOCKET` and an
 executable `NYX_BIN` it runs `"$NYX_BIN" segment`. Without them (an older
-Nyx, or a development build that does not listen) it falls back to writing
+NyX, or a development build that does not listen) it falls back to writing
 the sequence to `/dev/tty`, or, when it runs without a controlling terminal
 (as the status line and hook commands of coding agents do), to the terminal
 of the nearest ancestor process that has one: the pane the agent runs in.
 That fallback can garble the output of a program redrawing in the pane at
-the same moment. Outside Nyx it does nothing. The samples below use it and
+the same moment. Outside NyX it does nothing. The samples below use it and
 need `jq`; `scripts/test-status-scripts.sh` checks them against the data in
 `scripts/fixtures/` (it sets `NYX_STATUS_TTY`, which makes the script write
 the sequence to that file).
@@ -118,7 +132,7 @@ It installs the three scripts (built into the app) in
 when a session ends) and adds the three Codex hooks to
 `~/.codex/config.toml`, changing nothing else in those files. Claude Code
 and Codex are skipped when their directory does not exist; name targets to
-do only some of it (`nyx setup claude`). Run it again after updating Nyx to
+do only some of it (`nyx setup claude`). Run it again after updating NyX to
 update the installed scripts.
 
 | Target | What it does |
@@ -133,7 +147,7 @@ update the installed scripts.
 |---|---|
 | `--dry-run` | print what would change, change nothing |
 | `--remove` | remove what setup added (all targets when none are named) |
-| `--force` | replace a status line, or a `nyx` in the bin directory, that is not Nyx's |
+| `--force` | replace a status line, or a `nyx` in the bin directory, that is not NyX's |
 | `--bin-dir DIR` | put the `nyx` link in DIR instead of `~/.local/bin` |
 
 Setup is safe to run again: what is already in place is left as it is. A
@@ -142,7 +156,7 @@ file it changes is first copied next to itself as
 in one step, only if nothing else changed it meanwhile; a symlinked file
 (dotfiles) is changed where the link points. A symlink to a missing file, a
 read-only file or a directory where a file belongs is reported and left
-alone. An existing status line other than Nyx's is kept unless you pass
+alone. An existing status line other than NyX's is kept unless you pass
 `--force`; setup then remembers it in `~/.config/nyx/setup-state.json`, and
 `--remove` puts it back. It warns when `jq`, which the
 scripts need, is not on `PATH`, and when the bin directory is not on `PATH`.

@@ -95,7 +95,7 @@ impl WindowSize {
     }
 }
 
-/// Tuning knobs; the defaults are what Nyx uses.
+/// Tuning knobs; the defaults are what NyX uses.
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Bytes buffered between the PTY and the sink. When full, reading

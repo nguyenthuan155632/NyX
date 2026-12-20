@@ -41,7 +41,7 @@ pub struct Config {
     /// `DEFAULT_TERMINAL_NAME`. Some programs decide which features to use
     /// from this reply.
     pub terminal_name: Option<String>,
-    /// Extra environment variables for every shell Nyx starts.
+    /// Extra environment variables for every shell NyX starts.
     pub env: std::collections::BTreeMap<String, String>,
     /// Reopen the windows, tabs, splits and directories of the last session.
     pub restore_session: bool,
@@ -94,6 +94,8 @@ pub struct Glass {
     pub blur: f32,
     /// Dim panes that do not have focus.
     pub dim_inactive: bool,
+    /// Show the NyX mark pressed into the background, behind the text.
+    pub watermark: bool,
 }
 
 impl Default for Config {
@@ -144,6 +146,7 @@ impl Default for Glass {
             fill: 0.55,
             blur: 36.0,
             dim_inactive: true,
+            watermark: true,
         }
     }
 }
@@ -163,6 +166,7 @@ impl Glass {
             fill: clamp(self.fill, &FILL_RANGE, def.fill),
             blur: clamp(self.blur, &BLUR_RANGE, def.blur),
             dim_inactive: self.dim_inactive,
+            watermark: self.watermark,
         }
     }
 }
@@ -444,8 +448,14 @@ fn save_glass_to(path: PathBuf, glass: Glass) -> Result<(), String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(err.to_string()),
     };
-    let Some(edited) = with_glass(&text, glass.fill, glass.blur) else {
-        return Err("[glass] is not a plain table; edit fill and blur by hand".into());
+    // The watermark is written once it is off, and from then on: a file
+    // that never mentioned it keeps saying nothing while it has the default.
+    let mentioned = text.parse::<toml::Table>().is_ok_and(|t| {
+        t.get("glass").and_then(|g| g.as_table()).is_some_and(|g| g.contains_key("watermark"))
+    });
+    let watermark = (mentioned || glass.watermark != Glass::default().watermark).then_some(glass.watermark);
+    let Some(edited) = with_glass_keys(&text, glass.fill, glass.blur, watermark) else {
+        return Err("[glass] is not a plain table; edit its settings by hand".into());
     };
     if edited == text {
         return Ok(());
@@ -487,13 +497,26 @@ fn normalize(mut table: toml::Table) -> toml::Table {
 /// `text` with `fill` and `blur` set in its `[glass]` table, changing as
 /// little as possible. `None` when that cannot be done safely, e.g. the
 /// table is written inline or with dotted keys.
+#[cfg(test)]
 fn with_glass(text: &str, fill: f32, blur: f32) -> Option<String> {
-    let values = [("fill", number(fill)), ("blur", number(blur))];
+    with_glass_keys(text, fill, blur, None)
+}
+
+/// `with_glass`, which also sets `watermark` when one is given.
+fn with_glass_keys(text: &str, fill: f32, blur: f32, watermark: Option<bool>) -> Option<String> {
+    let mut values = vec![("fill", number(fill)), ("blur", number(blur))];
+    if let Some(on) = watermark {
+        values.push(("watermark", on.to_string()));
+    }
     let mut expected: toml::Table = text.parse().ok()?;
     match expected.entry("glass").or_insert_with(|| toml::Table::new().into()) {
         toml::Value::Table(glass) => {
             for (key, value) in &values {
-                glass.insert(key.to_string(), toml::Value::Float(value.parse().ok()?));
+                let value = match value.parse::<bool>() {
+                    Ok(on) => toml::Value::Boolean(on),
+                    Err(_) => toml::Value::Float(value.parse().ok()?),
+                };
+                glass.insert(key.to_string(), value);
             }
         }
         _ => return None,
@@ -545,13 +568,17 @@ fn with_glass(text: &str, fill: f32, blur: f32) -> Option<String> {
 }
 
 /// `line` (`key = value  # comment`) with its value replaced; keeps the
-/// spacing and any comment. `None` if the value is not a plain number.
+/// spacing and any comment. `None` if the value is not a plain number, or
+/// `true` or `false`.
 fn replace_value(line: &str, value: &str) -> Option<String> {
     let eq = line.find('=')?;
     let rest = &line[eq + 1..];
     let start = rest.len() - rest.trim_start().len();
     let old = rest[start..].split('#').next()?.trim_end();
-    if old.is_empty() || !old.chars().all(|c| c.is_ascii_digit() || "+-._eE".contains(c)) {
+    let plain = old == "true"
+        || old == "false"
+        || (!old.is_empty() && old.chars().all(|c| c.is_ascii_digit() || "+-._eE".contains(c)));
+    if !plain {
         return None;
     }
     let tail = &rest[start + old.len()..];
@@ -606,7 +633,7 @@ mod tests {
     #[test]
     fn glass_is_saved_in_place() {
         // No [glass] table yet (only a commented-out one): one is appended.
-        let text = "# Nyx config.\nfont_size = 14.0\n\n# [glass]\n# fill = 0.55  # 0.20 - 1.0\n";
+        let text = "# NyX config.\nfont_size = 14.0\n\n# [glass]\n# fill = 0.55  # 0.20 - 1.0\n";
         let out = with_glass(text, 0.62, 40.0).unwrap();
         assert_eq!(out, format!("{text}\n[glass]\nfill = 0.62\nblur = 40\n"));
         assert_eq!(parse(&out).unwrap().glass.fill, 0.62);
@@ -635,6 +662,14 @@ mod tests {
         assert_eq!(with_glass("[glass]\nfill = \"x\"\n", 0.6, 1.0), None);
         assert_eq!(with_glass("not toml [", 0.6, 1.0), None);
         // CRLF files stay CRLF.
+        // The watermark is written when asked, and replaced where it is.
+        let out = with_glass_keys("[glass]\nfill = 0.5\n", 0.5, 2.0, Some(false)).unwrap();
+        assert_eq!(out, "[glass]\nfill = 0.5\nblur = 2\nwatermark = false\n");
+        let out = with_glass_keys(&out, 0.5, 2.0, Some(true)).unwrap();
+        assert_eq!(out, "[glass]\nfill = 0.5\nblur = 2\nwatermark = true\n");
+        assert!(parse(&out).unwrap().glass.watermark);
+        assert!(!parse("[glass]\nwatermark = false\n").unwrap().glass.watermark);
+        assert!(parse("").unwrap().glass.watermark);
         let out = with_glass("a = 1\r\n[glass]\r\nfill = 1\r\n", 0.5, 2.0).unwrap();
         assert_eq!(out, "a = 1\r\n[glass]\r\nfill = 0.5\r\nblur = 2\r\n");
     }
@@ -794,7 +829,7 @@ mod repro {
 
     /// One mistake anywhere used to throw the whole file away: the user's
     /// shell, font, colours and [env] all silently reverted to defaults (the
-    /// error went to stderr, which nobody sees when Nyx starts from the
+    /// error went to stderr, which nobody sees when NyX starts from the
     /// Dock). Now only the bad setting is skipped, and it is reported.
     #[test]
     fn one_bad_key_keeps_the_rest_of_the_config() {

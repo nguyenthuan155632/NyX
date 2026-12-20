@@ -1203,7 +1203,7 @@ mod tests {
         assert_eq!(prompt_target(&[], 0, true), None);
     }
 
-    /// A zsh session with Nyx's integration (OSC 133 C before a command,
+    /// A zsh session with NyX's integration (OSC 133 C before a command,
     /// D before each prompt), scrolled through with ⌘↑ / ⌘↓.
     #[test]
     fn prompt_offsets_follow_shell_marks() {

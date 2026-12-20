@@ -1,4 +1,4 @@
-//! End-to-end tests of the terminal pipeline as Nyx wires it: a real child on
+//! End-to-end tests of the terminal pipeline as NyX wires it: a real child on
 //! a real PTY (nyx-pty), its output fed to a nyx-vt `Terminal` through a sink
 //! that writes the terminal's replies back and applies resizes in stream
 //! order. Raw PTY behaviour (shutdown, hangup, exit ordering, paste) is

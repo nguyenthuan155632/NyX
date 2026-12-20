@@ -606,8 +606,8 @@ mod tests {
     }
 }
 
-/// The key press logic of Nyx's winit patch (`vendor/winit`), built here so
-/// its tests run with Nyx's: a path dependency's own tests do not.
+/// The key press logic of NyX's winit patch (`vendor/winit`), built here so
+/// its tests run with NyX's: a path dependency's own tests do not.
 #[cfg(test)]
 #[path = "../vendor/winit/src/platform_impl/macos/ime_press.rs"]
 mod winit_ime_press;

@@ -112,7 +112,7 @@ table) for tests and tools.
 ## How the app wires this in
 
 **Who owns what.** Each pane owns one `Images` next to its
-`nyx_vt::Terminal`, inside the same lock (Nyx's `PaneTerm`, in
+`nyx_vt::Terminal`, inside the same lock (NyX's `PaneTerm`, in
 `src/terminal.rs`). The handler installed in the terminal and the `Images` handle
 share one store through an internal `Arc<Mutex<_>>`; that mutex is only
 ever taken while the terminal lock is held, so it is never contended and

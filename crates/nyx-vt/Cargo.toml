@@ -3,7 +3,7 @@ name = "nyx-vt"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Terminal emulation core for Nyx: VT parser, grid, scrollback and terminal state. No I/O, no dependencies."
+description = "Terminal emulation core for NyX: VT parser, grid, scrollback and terminal state. No I/O, no dependencies."
 publish = false
 
 [lib]

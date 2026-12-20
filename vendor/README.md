@@ -4,7 +4,7 @@
 
 `winit/` is winit 0.30.13 exactly as published on crates.io (upstream commit
 e9809ef54b18499bb4f2cac945719ecc2a61061b), wired in with `[patch.crates-io]`
-in the top-level `Cargo.toml`. Nyx's changes are kept in separate commits on
+in the top-level `Cargo.toml`. NyX's changes are kept in separate commits on
 top of the import, so `git log -p -- vendor/winit` shows the whole patch.
 
 To move to a newer winit, re-import the release over `winit/`, re-apply those
@@ -32,11 +32,11 @@ made while the key is interpreted and decides afterwards
 
 `insertText:` outside a key press (character viewer, dictation, a clicked
 candidate) is always a commit. The tests in `ime_press.rs` run as part of
-Nyx's tests (`src/input.rs` includes the file).
+NyX's tests (`src/input.rs` includes the file).
 
 Disallowing input (`Window::set_ime_allowed(false)`) also asks the input
 method to discard its composition, so turning input off and on again ends a
-composition for good (Nyx does this when focus leaves a pane).
+composition for good (NyX does this when focus leaves a pane).
 
 ### The patch: asking before the app terminates
 
@@ -47,7 +47,7 @@ app without asking it. Patched, the application delegate implements
 (`src/platform_impl/macos/app_state.rs`, `event_loop.rs`,
 `src/platform/macos.rs`). The delegate handles pending user events at once
 and lets the app terminate only if it called `exit()`; with no handler it
-terminates as before. Nyx uses this to show its confirmation when a program
+terminates as before. NyX uses this to show its confirmation when a program
 is still running.
 
 A resize or a scale change that arrives while the app is inside its event

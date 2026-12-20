@@ -60,11 +60,11 @@ pub fn command(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> 
     cmd.term("xterm-256color");
     cmd.term_program(Some(("nyx", None)));
     // This CLI draws inline images only in terminals it knows by name, and
-    // only with its full-screen renderer. Nyx supports the protocol it uses,
+    // only with its full-screen renderer. NyX supports the protocol it uses,
     // so opt in. `[env]` in the config can override either.
     cmd.env("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1");
     cmd.env("CLAUDE_CODE_NO_FLICKER", "1");
-    // Not inherited from a Nyx this one was started in.
+    // Not inherited from a NyX this one was started in.
     for key in ["NYX_PANE", "NYX_SOCKET", "NYX_BIN"] {
         cmd.env_remove(key);
     }
@@ -417,7 +417,7 @@ fn warm_up(fs: &mut FontSystem, mono: &str, size: f32) {
         (
             ui_family,
             Weight::MEDIUM,
-            "Nyx zsh · 100×30 fill 55% blur 36px 0.00 ms",
+            "NyX zsh · 100×30 fill 55% blur 36px 0.00 ms",
         ),
         (ui_family, Weight::NORMAL, "×"),
     ];

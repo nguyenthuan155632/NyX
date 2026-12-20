@@ -705,7 +705,7 @@ fn replace_all(buf: &mut Vec<u8>, from: &[u8], to: &[u8]) {
 
 fn normalize_da(buf: &mut Vec<u8>) {
     replace_all(buf, b"\x1b[?62;22;52c", b"\x1b[?6c");
-    // Nyx answers DA2 with a fixed xterm patch level; alacritty_terminal
+    // NyX answers DA2 with a fixed xterm patch level; alacritty_terminal
     // 0.26.0 with its own version.
     replace_all(buf, b"\x1b[>1;277;0c", b"\x1b[>0;2600;1c");
 }

@@ -1,3 +1,4 @@
+mod backdrop;
 mod cli;
 mod config;
 mod confirm;
@@ -46,7 +47,7 @@ use session::{Frame, Placement, Session, TabState, WindowState};
 use terminal::{PaneTerm, SharedTerm};
 use ui::{Hit, Layout};
 
-const TITLE: &str = "Nyx";
+const TITLE: &str = "NyX";
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 /// Space between split panes. None: ui.rs draws the divider line inside the
 /// edge of the pane before it.
@@ -482,6 +483,7 @@ struct ChromeKey {
     /// Displayed query, items, selected, scroll.
     palette: Option<(String, Vec<usize>, usize, usize)>,
     glass: Option<(f32, f32)>,
+    watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
     hover: Hit,
@@ -653,10 +655,10 @@ struct App {
     session_text: Option<String>,
     /// Requests from the command line that wait for the GPU.
     pending_open: Vec<instance::Open>,
-    /// Makes this the one running Nyx and takes `nyx DIR` requests; the
+    /// Makes this the one running NyX and takes `nyx DIR` requests; the
     /// socket goes when the app does. The server comes first: tuple fields
     /// drop in order, so its socket file is removed while the lock is still
-    /// held, and a Nyx started meanwhile cannot bind a socket this one then
+    /// held, and a NyX started meanwhile cannot bind a socket this one then
     /// deletes.
     _instance: Option<(Option<instance::Server>, instance::Lock)>,
     /// What shells are told about reaching this app.
@@ -745,7 +747,6 @@ impl App {
             .with_title(TITLE)
             .with_theme(Some(winit::window::Theme::Dark))
             .with_transparent(true)
-            .with_blur(true)
             .with_titlebar_transparent(true)
             .with_fullsize_content_view(true)
             .with_title_hidden(true)
@@ -1548,6 +1549,7 @@ impl App {
                 )
             }),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
+            watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
                 let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
                 Some((*rect, f.text(), f.counter()))
@@ -1633,6 +1635,7 @@ impl App {
             palette: palette.as_ref(),
             glass: glass.as_ref(),
             find: find.as_ref(),
+            watermark: key.watermark,
             hover: key.hover,
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,
@@ -1690,6 +1693,7 @@ impl App {
         let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
         let scene = Scene {
             clear: [r, g, b, self.glass.fill],
+            back: &layout.back,
             under: &layout.under,
             panes,
             over: &layout.over,
@@ -2061,6 +2065,13 @@ impl App {
             Action::Glass { fill, blur } => {
                 self.set_glass(fill, blur);
                 self.save_glass();
+            }
+            Action::ToggleWatermark => {
+                self.glass.watermark = !self.glass.watermark;
+                self.save_glass();
+                for win in self.windows.values() {
+                    win.window.request_redraw();
+                }
             }
             Action::ToggleGlass => {
                 let focus = self.focused_pane(wid);
@@ -2878,6 +2889,7 @@ impl App {
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
             Hit::PaletteButton => self.run(event_loop, wid, Action::TogglePalette),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
+            Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
             Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),
             Hit::PaletteItem(index) => {
                 let action = win.palette.as_ref().and_then(|p| p.action(index));
@@ -3435,7 +3447,7 @@ fn set_icon(win: &mut Win, icon: CursorIcon) {
 }
 
 /// Takes Cmd+Q away from the application menu's Quit item, so the key comes
-/// to Nyx like its other shortcuts. Quit stays in the menu; both ask before
+/// to NyX like its other shortcuts. Quit stays in the menu; both ask before
 /// ending a running program (`App::quit`).
 fn unbind_menu_quit() {
     use objc2::rc::Retained;
@@ -3518,6 +3530,13 @@ fn char_action(key: &str, mods: ModifiersState) -> Option<Action> {
 /// and other apps through it, know the window by. Not positive before the
 /// window is first on screen. Call on the main thread.
 fn window_number(window: &Window) -> Option<isize> {
+    let window = content_view(window)?.window()?;
+    // SAFETY: on the main thread, as the caller promises.
+    Some(unsafe { window.windowNumber() })
+}
+
+/// The window's content view. Call on the main thread.
+fn content_view(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -3527,10 +3546,7 @@ fn window_number(window: &Window) -> Option<isize> {
     };
     // SAFETY: winit hands out a valid NSView pointer, and we are on the main
     // thread, as the caller promises.
-    unsafe {
-        let view = Retained::<NSView>::retain(handle.ns_view.as_ptr().cast())?;
-        Some(view.window()?.windowNumber())
-    }
+    unsafe { Retained::<NSView>::retain(handle.ns_view.as_ptr().cast()) }
 }
 
 /// The number a `tabs` request lists the window under: `None` until it has
@@ -3539,10 +3555,16 @@ fn listed_number(window: &Window) -> Option<i64> {
     window_number(window).filter(|&n| n > 0).map(|n| n as i64)
 }
 
-/// Background blur radius of the window, in points. winit only offers on/off
-/// (a fixed radius of 80), so this makes the same private call with our radius.
+/// Background blur radius of the window, in points: a layer of ours under the
+/// content (see `backdrop`). Where that cannot be had, the window server's
+/// blur: winit only offers it on/off (a fixed radius of 80), so this makes
+/// the same private call with our radius.
 fn set_blur_radius(window: &Window, radius: f32) {
     use std::ffi::c_void;
+
+    if content_view(window).is_some_and(|view| backdrop::set_radius(&view, radius)) {
+        return;
+    }
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -3567,8 +3589,8 @@ fn set_blur_radius(window: &Window, radius: f32) {
     }
 }
 
-/// Make this the one running Nyx. When another one runs, the app inside
-/// Nyx.app hands it `open` (a new window by default) and exits; a binary
+/// Make this the one running NyX. When another one runs, the app inside
+/// NyX.app hands it `open` (a new window by default) and exits; a binary
 /// outside the app (a development build) runs anyway but leaves the session
 /// alone, since the other one owns it. `None` when this process does not
 /// hold the lock.
@@ -3580,7 +3602,7 @@ fn claim_instance(
     match claim(instance::state_dir().as_deref(), ctx.bundled, open) {
         Claim::Owner(lock) => Some(lock),
         Claim::Delivered => std::process::exit(0),
-        // Whatever the reason (another Nyx, or a lock that cannot be taken),
+        // Whatever the reason (another NyX, or a lock that cannot be taken),
         // the session may belong to someone else: leave it alone.
         Claim::Guest(why) => {
             eprintln!("nyx: {why}; this one does not restore or save the session");
@@ -3593,7 +3615,7 @@ fn claim_instance(
 enum Claim {
     /// This process holds the lock: it owns the session and the socket.
     Owner(instance::Lock),
-    /// The running Nyx took the request; this process should exit.
+    /// The running NyX took the request; this process should exit.
     Delivered,
     /// Run without the lock, and so without the session; why.
     Guest(String),
@@ -3607,7 +3629,7 @@ fn claim(dir: Option<&Path>, bundled: bool, open: &Option<instance::Open>) -> Cl
     match instance::lock(dir) {
         Ok(Some(lock)) => return Claim::Owner(lock),
         Ok(None) => {}
-        Err(err) => return Claim::Guest(format!("cannot check for a running Nyx: {err}")),
+        Err(err) => return Claim::Guest(format!("cannot check for a running NyX: {err}")),
     }
     if bundled {
         let request = open.clone().unwrap_or(instance::Open { dir: None, tab: false });
@@ -3622,7 +3644,7 @@ fn claim(dir: Option<&Path>, bundled: bool, open: &Option<instance::Open>) -> Cl
             Err(err) => eprintln!("nyx: {err}"),
         }
     }
-    Claim::Guest("another Nyx is running".into())
+    Claim::Guest("another NyX is running".into())
 }
 
 fn main() {

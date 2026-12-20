@@ -69,7 +69,7 @@ impl Default for Config {
 /// Deliberate deviations from xterm that some hosts may want to emulate.
 ///
 /// All are off by default. They exist so behaviour that differs from the
-/// engine Nyx used before can be compared exactly in tests; each
+/// engine NyX used before can be compared exactly in tests; each
 /// one names the xterm behaviour that is the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quirks {

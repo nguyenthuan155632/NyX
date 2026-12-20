@@ -64,6 +64,8 @@ pub enum Font {
     Ui,
     /// Interface font, weight 500-600.
     UiMedium,
+    /// Interface font, weight 700.
+    UiBold,
     /// The configured terminal font.
     Mono,
     /// The configured terminal font, bold.
@@ -120,7 +122,8 @@ pub struct PaneView<'a> {
 
 /// Everything in one frame. Draw order:
 /// 1. clear the whole surface to `clear` (its alpha is the glass fill);
-/// 2. `under` quads, then terminal cell backgrounds, cursors and decorations;
+/// 2. `under` quads, then `back` labels, then terminal cell backgrounds,
+///    cursors and decorations;
 /// 3. `under` labels and terminal text;
 /// 4. IME compositions (`PaneView::preedit`), above every pane's text;
 /// 5. `over` quads; 6. `over` labels.
@@ -130,6 +133,8 @@ pub struct PaneView<'a> {
 /// default background the program changed fills the pane's `area` instead.
 pub struct Scene<'a> {
     pub clear: Rgba,
+    /// Labels behind the panes' cell backgrounds and text: the watermark.
+    pub back: &'a [Prim],
     pub under: &'a [Prim],
     pub panes: Vec<PaneView<'a>>,
     pub over: &'a [Prim],

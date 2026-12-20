@@ -1,0 +1,64 @@
+"$schema" = "https://starship.rs/config-schema.json"
+
+scan_timeout = 300
+command_timeout = 1000
+
+# Two lines, in the colours of NyX's status bar: the NyX mark (inside NyX
+# only), the directory, the git branch and, after a command that failed, its
+# exit code; the time on the right. Then the prompt character, mint, or
+# orange after a failure. The chips' round ends need a Nerd Font.
+format = """
+${env_var.NYX_PANE}\
+$directory\
+$git_branch\
+$status\
+$fill\
+$time\
+$line_break$character"""
+
+# Set by NyX in its shells, so the mark shows there and nowhere else.
+[env_var.NYX_PANE]
+format = "[](fg:#1f222b)[NyX](bold fg:#8d93a3 bg:#1f222b)[](fg:#1f222b) "
+
+[directory]
+style = "bold fg:#0d1712 bg:#7fd6b0"
+format = "[](fg:#7fd6b0)[$path]($style)[](fg:#7fd6b0) "
+truncation_length = 1
+truncation_symbol = "…/"
+
+[directory.substitutions]
+"Documents" = "󰈙 "
+"Downloads" = " "
+"Music" = " "
+"Pictures" = " "
+"Developer" = "󰲋 "
+"Desktop" = " "
+
+[git_branch]
+symbol = ""
+style = "fg:#f2a184 bg:#1f222b"
+format = "[](fg:#1f222b)[$symbol $branch]($style)[](fg:#1f222b) "
+truncation_length = 30
+truncation_symbol = "..."
+
+[status]
+disabled = false
+symbol = "✘"
+style = "bold fg:#ff9e64 bg:#2a2126"
+format = "[](fg:#2a2126)[$symbol $status]($style)[](fg:#2a2126) "
+
+[fill]
+symbol = " "
+
+[time]
+disabled = false
+time_format = "%R"
+style = "fg:#8d93a3"
+format = "[ $time]($style)"
+
+[line_break]
+disabled = false
+
+[character]
+success_symbol = "[❯](bold fg:#7fd6b0)"
+error_symbol = "[❯](bold fg:#ff9e64)"

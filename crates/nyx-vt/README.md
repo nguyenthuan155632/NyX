@@ -1,6 +1,6 @@
 # nyx-vt
 
-`nyx-vt` is the terminal emulation core of Nyx. It replaces the vendored
+`nyx-vt` is the terminal emulation core of NyX. It replaces the vendored
 `alacritty_terminal` and `vte`. It turns the byte stream a program writes
 into screen state: a grid of cells with scrollback, the cursor, modes,
 palette, title and selection. It also produces the events and reply bytes
@@ -257,7 +257,7 @@ Random sequences are checked with and without resizes. None of this needs
 external data.
 
 The `bench_*` tests replay the benchmark files `ascii.txt`, `color.txt`,
-`unicode.txt`, `seq.txt` and `cursor.txt` (Nyx's `benches/gen_data.py`
+`unicode.txt`, `seq.txt` and `cursor.txt` (NyX's `benches/gen_data.py`
 writes them). They are skipped unless `NYX_BENCH_DATA` names the directory
 holding them; debug builds use the first 256 KiB of each file.
 

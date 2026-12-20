@@ -9,20 +9,20 @@ nyx ~/work/project     # open a directory
 nyx --tab src          # as a tab in the front window instead
 ```
 
-Run as `/Applications/Nyx.app/Contents/MacOS/nyx setup path` the first time.
+Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
 `nyx [DIR]` opens a new window with the shell in DIR (the current directory
 when none is given; relative paths are taken from where you run it) and
-returns at once. If Nyx is running, the window opens there; otherwise Nyx
+returns at once. If NyX is running, the window opens there; otherwise NyX
 starts, restores the last session as usual and opens DIR on top of it. A
 path that is not a directory is an error and opens nothing. Started from
-Finder or the Dock, Nyx behaves as before; `open -a Nyx --args DIR` opens
+Finder or the Dock, NyX behaves as before; `open -a NyX --args DIR` opens
 DIR like `nyx DIR` (relative paths are taken from `/`).
 
-Only one Nyx runs at a time, so two of them never restore and overwrite the
+Only one NyX runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`
 and takes requests on `nyx.sock` next to it. A development build run while
 the app is open (`cargo run`) still starts, but without restoring or saving
-the session, as does a Nyx that cannot take the lock for any other reason.
+the session, as does a NyX that cannot take the lock for any other reason.
 
 ## Tabs
 
@@ -49,7 +49,7 @@ listed.
 ```
 
 `nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it
-does not bring the window to the front. Neither command starts Nyx; with no
+does not bring the window to the front. Neither command starts NyX; with no
 app running they fail.
 
 The same requests go straight over `nyx.sock`, one per connection: write the
@@ -62,8 +62,8 @@ request, shut down the writing side, read the answer to the end.
 
 Nothing may follow the request line. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
-and so is one the app cannot answer within two seconds (`error Nyx is
-busy`). A Nyx older than these requests answers both with `error unknown
+and so is one the app cannot answer within two seconds (`error NyX is
+busy`). A NyX older than these requests answers both with `error unknown
 request …`.
 
 ---

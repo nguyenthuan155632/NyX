@@ -28,6 +28,8 @@ pub enum Action {
         blur: f32,
     },
     ToggleGlass,
+    /// Show or hide the NyX mark behind the text.
+    ToggleWatermark,
     TogglePalette,
     Quit,
     /// Select the focused pane's scrollback and screen.
@@ -239,6 +241,13 @@ pub const COMMANDS: &[Command] = &[
         "Live sliders for every window",
         "⌘⇧O",
         Action::ToggleGlass,
+    ),
+    cmd(
+        "GL",
+        "Glass: Toggle the NyX watermark",
+        "The mark pressed into the background, behind the text",
+        "",
+        Action::ToggleWatermark,
     ),
     cmd(
         "TH",

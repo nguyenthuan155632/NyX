@@ -2,7 +2,7 @@
 # Checks the status segment scripts against the sample data in fixtures/.
 # Usage: scripts/test-status-scripts.sh   (needs jq)
 set -u
-# Run inside Nyx, these would send the test segments to a real pane.
+# Run inside NyX, these would send the test segments to a real pane.
 unset NYX_PANE NYX_SOCKET NYX_BIN
 dir=$(cd "$(dirname "$0")" && pwd)
 fx=$dir/fixtures
@@ -95,9 +95,9 @@ check "codex: session end clears" "$(cat "$NYX_STATUS_TTY")" "$(printf '\033]133
 "$dir/nyx-segment.sh" build "a b"
 check "nyx-segment" "$(segment)" "a b"
 
-# Outside Nyx nothing is written.
+# Outside NyX nothing is written.
 unset NYX_STATUS_TTY
 out=$(TERM_PROGRAM=other "$dir/nyx-segment.sh" build x 2>&1)
-check "outside Nyx" "$out" ""
+check "outside NyX" "$out" ""
 
 [ "$fails" -eq 0 ]

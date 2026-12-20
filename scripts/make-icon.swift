@@ -1,6 +1,6 @@
 #!/usr/bin/env swift
-// Draws the Nyx app icon and writes assets/Nyx.iconset, assets/icon-1024.png
-// and assets/Nyx.icns (via iconutil).
+// Draws the NyX app icon and writes assets/NyX.iconset, assets/icon-1024.png
+// and assets/NyX.icns (via iconutil).
 //
 // Usage: swift scripts/make-icon.swift   (run from the project root)
 
@@ -124,7 +124,7 @@ func writePNG(_ image: CGImage, to url: URL) {
 
 let fm = FileManager.default
 let assets = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("assets")
-let iconset = assets.appendingPathComponent("Nyx.iconset")
+let iconset = assets.appendingPathComponent("NyX.iconset")
 try? fm.removeItem(at: iconset)
 try! fm.createDirectory(at: iconset, withIntermediateDirectories: true)
 
@@ -138,8 +138,8 @@ for size in [16, 32, 128, 256, 512] {
 
 let iconutil = Process()
 iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-iconutil.arguments = ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("Nyx.icns").path]
+iconutil.arguments = ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("NyX.icns").path]
 try! iconutil.run()
 iconutil.waitUntilExit()
 guard iconutil.terminationStatus == 0 else { fatalError("iconutil failed") }
-print("wrote assets/icon-1024.png, assets/Nyx.iconset, assets/Nyx.icns")
+print("wrote assets/icon-1024.png, assets/NyX.iconset, assets/NyX.icns")

@@ -1,4 +1,4 @@
-//! Repro: Nyx started from Finder or the Dock has no LANG; its shells get
+//! Repro: NyX started from Finder or the Dock has no LANG; its shells get
 //! only `LC_CTYPE=UTF-8`, a locale name that exists on macOS alone. macOS's
 //! ssh sends LC_* (SendEnv LANG LC_*), Debian/Ubuntu sshd accepts it, and
 //! every login there warns "setlocale: LC_CTYPE: cannot change locale

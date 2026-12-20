@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 pub const HELP: &str = "\
-Set up Nyx's status bar integrations
+Set up NyX's status bar integrations
 
 Usage:
   nyx setup [TARGET...] [OPTIONS]
@@ -41,12 +41,12 @@ Claude Code and Codex are only configured when their directory exists.
 Options:
   --dry-run       show what would change, change nothing
   --remove        undo: remove what setup added
-  --force         replace a status line or `nyx` link that is not Nyx's
+  --force         replace a status line or `nyx` link that is not NyX's
   --bin-dir DIR   where `path` puts the link (default ~/.local/bin)
   -h, --help      show this help
 ";
 
-/// The scripts, built in so a copied Nyx.app is enough. `scripts/` is the
+/// The scripts, built in so a copied NyX.app is enough. `scripts/` is the
 /// source.
 pub const SCRIPTS: [(&str, &str); 3] = [
     ("nyx-segment.sh", include_str!("../scripts/nyx-segment.sh")),
@@ -687,7 +687,7 @@ fn state_op(env: &Env, before: Option<String>, map: serde_json::Map<String, serd
 /// Key of `Env::state` under which a replaced status line is kept.
 const REPLACED: &str = "replaced_claude_status_lines";
 
-/// What Nyx puts in Claude Code's settings, and how to recognise it.
+/// What NyX puts in Claude Code's settings, and how to recognise it.
 pub struct ClaudeSetup<'a> {
     /// The status line command.
     pub status: &'a str,
@@ -697,7 +697,7 @@ pub struct ClaudeSetup<'a> {
     pub ours_end: &'a dyn Fn(&str) -> bool,
 }
 
-/// Whether `command`, which runs Nyx's script, is the script's full path
+/// Whether `command`, which runs NyX's script, is the script's full path
 /// written without the quotes `wanted` (from `shell_word`) has.
 fn unquoted(command: &str, wanted: &str) -> bool {
     let command = command.trim();
@@ -751,7 +751,7 @@ fn claude(env: &Env, args: &Args) -> Step {
         let restored = matches!(&edit, Ok(Edit::Changed(..))) && replaced.is_some();
         let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit);
         // Forget the replaced status line once it is back (or when it can
-        // no longer be put back because Nyx's is gone).
+        // no longer be put back because NyX's is gone).
         let gone = restored || !step.failed && claude_status(text.as_deref()).is_none_or(|c| !ours_status(&c));
         if replaced.is_some() && gone && !step.failed {
             if let Some(serde_json::Value::Object(r)) = state.get_mut(REPLACED) {
@@ -827,7 +827,7 @@ fn has_end_hook(map: &serde_json::Map<String, serde_json::Value>, ours: &dyn Fn(
     }))
 }
 
-/// Set `statusLine` to run Nyx's script and add a SessionEnd hook that
+/// Set `statusLine` to run NyX's script and add a SessionEnd hook that
 /// clears the segment, keeping every other key and hook. Also returns the
 /// status line that was replaced (with `force`), for `--remove` to restore.
 pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Result<(Edit, Option<serde_json::Value>), String> {
@@ -835,7 +835,7 @@ pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Res
     let current = map.get("statusLine").cloned();
     let current_command = current.as_ref().and_then(|s| s.get("command")).and_then(|c| c.as_str());
     let status_ours = current_command.is_some_and(nyx.ours_status);
-    // Nyx's status line as older versions wrote it: the full path without
+    // NyX's status line as older versions wrote it: the full path without
     // quotes, which does not run when the path has a space.
     let stale = status_ours && current_command.is_some_and(|c| unquoted(c, nyx.status));
     if current.is_some() && !status_ours && !force {
@@ -882,8 +882,8 @@ pub fn claude_install(text: Option<&str>, nyx: &ClaudeSetup, force: bool) -> Res
     Ok((Edit::Changed(settings_text(map)?, what.join(", ")), replaced))
 }
 
-/// Remove Nyx's status line, putting back `replaced` (the one `--force`
-/// replaced) if there is one, and Nyx's SessionEnd hook.
+/// Remove NyX's status line, putting back `replaced` (the one `--force`
+/// replaced) if there is one, and NyX's SessionEnd hook.
 pub fn claude_remove(text: Option<&str>, nyx: &ClaudeSetup, replaced: Option<&serde_json::Value>) -> Result<Edit, String> {
     if text.is_none() {
         return Ok(Edit::Unchanged("not set up".into()));
@@ -910,7 +910,7 @@ pub fn claude_remove(text: Option<&str>, nyx: &ClaudeSetup, replaced: Option<&se
                     list.retain(|h| !h.get("command").and_then(|c| c.as_str()).is_some_and(nyx.ours_end));
                 }
             }
-            // Drop groups that held only Nyx's hook.
+            // Drop groups that held only NyX's hook.
             let emptied = |g: &serde_json::Value| g.get("hooks").and_then(|h| h.as_array()).is_some_and(|h| h.is_empty());
             let mut index = 0;
             groups.retain(|g| {
@@ -929,7 +929,7 @@ pub fn claude_remove(text: Option<&str>, nyx: &ClaudeSetup, replaced: Option<&se
         }
     }
     if what.is_empty() {
-        let why = if status == Some(false) { "statusLine is not Nyx's; left alone" } else { "not set up" };
+        let why = if status == Some(false) { "statusLine is not NyX's; left alone" } else { "not set up" };
         return Ok(Edit::Unchanged(why.into()));
     }
     Ok(Edit::Changed(settings_text(map)?, what.join(", ")))
@@ -1043,7 +1043,7 @@ pub fn codex_install(text: &str, command: &str, ours: impl Fn(&str) -> bool) -> 
     Ok(Edit::Changed(out, what.join(", ")))
 }
 
-/// Remove the hooks that run Nyx's command, and entries and tables left
+/// Remove the hooks that run NyX's command, and entries and tables left
 /// empty by that.
 pub fn codex_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, String> {
     if text.is_empty() {
@@ -1064,7 +1064,7 @@ pub fn codex_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, Str
                 inner.retain(|h| !h.get("command").and_then(|c| c.as_str()).is_some_and(&ours));
             }
         }
-        // Drop entries that held only Nyx's hook.
+        // Drop entries that held only NyX's hook.
         entries.retain(|e| !(e.len() == 1 && e.get("hooks").and_then(Item::as_array_of_tables).is_some_and(|h| h.is_empty())));
         let emptied = entries.is_empty();
         if entries.len() != before || emptied {
@@ -1149,7 +1149,7 @@ pub fn zsh_remove(text: &str) -> Edit {
     Edit::Changed(before + &text[end..], "remove OSC 133 command marks".into())
 }
 
-/// Whether `target` is a Nyx binary that setup may have linked to.
+/// Whether `target` is a NyX binary that setup may have linked to.
 fn is_nyx_binary(target: &Path, exe: Option<&Path>) -> bool {
     exe == Some(target) || crate::cli::bundle_of(target).is_some() && target.file_name() == Some(OsStr::new("nyx"))
 }
@@ -1165,7 +1165,7 @@ fn link(env: &Env, args: &Args) -> Step {
                 ops: vec![Op::Remove { path, backup: false }],
                 ..Step::new(Target::Path, format!("remove {shown}"))
             },
-            _ if current.is_some() => Step::new(Target::Path, format!("{shown} is not Nyx's link; left alone")),
+            _ if current.is_some() => Step::new(Target::Path, format!("{shown} is not NyX's link; left alone")),
             _ => Step::new(Target::Path, "not set up"),
         };
     }
@@ -1174,7 +1174,7 @@ fn link(env: &Env, args: &Args) -> Step {
     };
     let mut note = String::new();
     if crate::cli::bundle_of(&exe).is_none() {
-        note.push_str(&format!(" (note: {} is not inside Nyx.app)", exe.display()));
+        note.push_str(&format!(" (note: {} is not inside NyX.app)", exe.display()));
     }
     if !env.on_path(&env.bin_dir) {
         note.push_str(&format!(
@@ -1214,7 +1214,7 @@ mod tests {
         let home = home.canonicalize().unwrap();
         let mut env = Env::under(&home);
         env.stamp = "20260101-000000".into();
-        env.exe = Some(home.join("Nyx.app/Contents/MacOS/nyx"));
+        env.exe = Some(home.join("NyX.app/Contents/MacOS/nyx"));
         (Scratch(home), env)
     }
 
@@ -1626,7 +1626,7 @@ command = "docs-mcp"
         // Removing again: nothing to do.
         let (code, out) = setup(&env, &["--remove", "claude"]);
         assert_eq!(code, 0);
-        assert!(out.contains("statusLine is not Nyx's; left alone"), "{out}");
+        assert!(out.contains("statusLine is not NyX's; left alone"), "{out}");
     }
 
     #[test]

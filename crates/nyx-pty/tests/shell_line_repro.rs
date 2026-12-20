@@ -1,6 +1,6 @@
 //! Repro: the configured `shell` line is split on whitespace with no
 //! quoting, so a common setting such as starting tmux runs a broken command;
-//! the shell exits at once, its pane closes and, with one pane, Nyx quits.
+//! the shell exits at once, its pane closes and, with one pane, NyX quits.
 
 mod common;
 

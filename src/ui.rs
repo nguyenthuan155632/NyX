@@ -81,6 +81,8 @@ pub struct UiState<'a> {
     pub palette: Option<&'a PaletteView>,
     pub glass: Option<&'a GlassView>,
     pub find: Option<&'a FindView>,
+    /// Show the NyX mark behind the panes.
+    pub watermark: bool,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit.
@@ -103,6 +105,8 @@ pub enum Hit {
     NewTab,
     PaletteButton,
     SplitButton,
+    /// Shows or hides the watermark.
+    WatermarkButton,
     GlassButton,
     PaletteItem(usize),
     /// Anywhere on the palette that is not an item (swallows the click).
@@ -116,6 +120,8 @@ pub enum Hit {
 }
 
 pub struct Layout {
+    /// Drawn below the panes' cell backgrounds and text: the watermark.
+    pub back: Vec<Prim>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
     /// Drawn above everything: palette and glass popover.
@@ -146,7 +152,33 @@ pub const PALETTE_ROWS: usize = 6;
 
 // Design sizes below are CSS px; they are multiplied by the scale at use.
 const TITLE_H: f32 = 46.0;
-const STATUS_H: f32 = 34.0;
+/// The status bar and the margin under it, plus a little air above.
+const STATUS_H: f32 = BAR_H + BAR_MARGIN + 4.0;
+const BAR_H: f32 = 36.0;
+/// Between the status bar and the window's sides and bottom.
+const BAR_MARGIN: f32 = 12.0;
+const STATUS_SIZE: f32 = 13.0;
+const LOGO: &str = "NyX";
+const LOGO_SIZE: f32 = 15.0;
+const BRANCH_PAD: f32 = 11.0;
+const BRANCH_ICON: f32 = 14.0;
+const BRANCH_ICON_GAP: f32 = 7.0;
+const DOT: f32 = 7.0;
+const DOT_GAP: f32 = 8.0;
+const GAUGE_W: f32 = 56.0;
+const GAUGE_GAP: f32 = 9.0;
+/// From this percentage a gauge turns orange.
+const GAUGE_HOT: f32 = 75.0;
+const BAR_FILL: Rgba = rgb(0x1F222B, 0.92);
+const BAR_BORDER: Rgba = rgb(0x2C303B, 1.0);
+const BAR_RULE: Rgba = rgb(0x343845, 1.0);
+const BAR_TRACK: Rgba = rgb(0x333745, 1.0);
+const BAR_TEXT: Rgba = rgb(0xC9CDD8, 1.0);
+const BAR_MUTED: Rgba = rgb(0x8D93A3, 1.0);
+const BAR_MINT: Rgba = rgb(0x7FD6B0, 1.0);
+/// Text on the mint branch chip.
+const BAR_INK: Rgba = rgb(0x0D1712, 1.0);
+const ORANGE: Rgba = rgb(0xFF9E64, 1.0);
 /// Left of the tabs stays free for the native traffic lights
 /// (14 padding + three 12px lights + two 8px gaps + 14 gap).
 const TABS_X: f32 = 80.0;
@@ -160,10 +192,8 @@ const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
 const MIN_SEGMENT: f32 = 72.0;
-/// Padding inside a status chip, and the step from one chip's text to the
-/// next: twice the padding plus the gap between chips.
-const CHIP_PAD: f32 = 9.0;
-const STATUS_GAP: f32 = 2.0 * CHIP_PAD + 6.0;
+/// Between two items of the status bar.
+const STATUS_GAP: f32 = 14.0;
 
 const BRIGHT: Rgba = rgb(0xECEFF8, 1.0);
 const TEXT: Rgba = rgb(0xDDE3F0, 1.0);
@@ -176,7 +206,6 @@ const DIM: Rgba = rgb(0x9AA3B8, 1.0);
 const MUTED: Rgba = rgb(0x8A93AB, 1.0);
 const MINT: Rgba = rgb(0x6FE3B6, 1.0);
 const RED: Rgba = rgb(0xFF7A85, 1.0);
-const AMBER: Rgba = rgb(0xF2C36B, 1.0);
 const BLUE: Rgba = rgb(0x7FB2FF, 1.0);
 const VIOLET: Rgba = rgb(0xB79CFF, 1.0);
 const NONE: Rgba = [0.0; 4];
@@ -221,11 +250,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         hair: s.round().max(1.0),
         hover: state.hover,
         m: measure,
+        back: Vec::new(),
         under: Vec::with_capacity(48 + 4 * state.tabs.len() + 3 * state.panes.len()),
         over: Vec::new(),
         hits: Vec::with_capacity(8 + 2 * state.tabs.len()),
     };
     let tab_scroll = title_bar(&mut ui, state);
+    if state.watermark {
+        watermark(&mut ui, state);
+    }
     status_bar(&mut ui, state);
     pane_chrome(&mut ui, state);
     if let Some(f) = state.find {
@@ -238,7 +271,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         Some(g) => glass(&mut ui, state, g),
         None => (Rect::default(), Rect::default()),
     };
-    Layout { under: ui.under, over: ui.over, hits: ui.hits, fill_track, blur_track, tab_scroll }
+    Layout {
+        back: ui.back,
+        under: ui.under,
+        over: ui.over,
+        hits: ui.hits,
+        fill_track,
+        blur_track,
+        tab_scroll,
+    }
 }
 
 struct Ui<'a> {
@@ -247,6 +288,7 @@ struct Ui<'a> {
     hair: f32,
     hover: Hit,
     m: &'a mut dyn Measure,
+    back: Vec<Prim>,
     under: Vec<Prim>,
     over: Vec<Prim>,
     hits: Vec<(Rect, Hit)>,
@@ -293,14 +335,16 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     ui.hits.push((bar, Hit::TitleBar));
     let cy = bar.h / 2.0;
 
-    // Right cluster from the right edge: glass, split, then the ⌘K chip.
+    // Right cluster from the right edge: glass, split, watermark, then the
+    // ⌘K chip.
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
+    let mark = Rect { x: split.x - 36.0 * s, ..glass };
     let open = st.palette.is_some();
     let text = if open { "⌘K open" } else { "⌘K" };
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
-    let chip = Rect::new(split.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
+    let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
     let (fill, color) = match (open, ui.hover == Hit::PaletteButton) {
         (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
         (false, true) => (white(0.12), BRIGHT),
@@ -310,6 +354,8 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
     ui.hits.push((chip, Hit::PaletteButton));
 
+    let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
+    watermark_icon(ui, mark, c);
     let c = icon_button(ui, split, Hit::SplitButton, false);
     split_icon(&mut ui.under, split, s, c);
     let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
@@ -326,6 +372,38 @@ fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
     }
     quad(&mut ui.under, r, 8.0 * ui.s, white(if hov { 0.12 } else { 0.08 }));
     BRIGHT
+}
+
+/// The watermark button's icon: the mark's first letter in a rounded frame.
+fn watermark_icon(ui: &mut Ui, r: Rect, c: Rgba) {
+    let s = ui.s;
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let side = 14.0 * s;
+    framed(&mut ui.under, Rect::new(cx - side / 2.0, cy - side / 2.0, side, side), 3.6 * s, NONE, c, 1.4 * s);
+    let (letter, size) = (&LOGO[..1], 9.0 * s);
+    let w = ui.width(letter, Font::UiBold, size);
+    label(&mut ui.under, cx - w / 2.0, cy, letter, (Font::UiBold, size, c), None);
+}
+
+/// The NyX mark pressed into the background, in the middle of the area the
+/// panes share: dark letters with a dark edge above and a lit one below.
+/// Drawn behind the cells, so text and coloured backgrounds cover it.
+fn watermark(ui: &mut Ui, st: &UiState) {
+    let c = content_rect(st.width, st.height, ui.s);
+    // The design's 220px letters in a 1098 by 732 area; none in an area
+    // too small to hold them.
+    let size = (c.w * 0.2).min(c.h * 0.3).floor();
+    if size < 28.0 * ui.s {
+        return;
+    }
+    let w = ui.width(LOGO, Font::UiBold, size);
+    let (x, y) = (c.x + (c.w - w) / 2.0, c.y + c.h / 2.0);
+    let edge = (size * 0.012).max(ui.hair);
+    let style = |color| (Font::UiBold, size, color);
+    // Faint: the glass behind is already dark, and text has to read over it.
+    label(&mut ui.back, x, y + edge, LOGO, style(white(0.07)), None);
+    label(&mut ui.back, x, y - edge, LOGO, style(rgb(0x000000, 0.30)), None);
+    label(&mut ui.back, x, y, LOGO, style(rgb(0x121419, 0.28)), None);
 }
 
 /// The design's 16px "split right" icon: rounded frame with a vertical bar.
@@ -585,107 +663,392 @@ fn shrink_cap(widths: &[f32], budget: f32) -> f32 {
     f32::INFINITY
 }
 
-/// Status bar: facts about the focused pane on the left, then segments set
-/// by programs; readouts on the right. The left items share what room the
-/// right leaves, the longest cut first, so nothing overlaps.
-fn status_bar(ui: &mut Ui, st: &UiState) {
-    let s = ui.s;
-    let bar = Rect::new(0.0, st.height - STATUS_H * s, st.width, STATUS_H * s);
-    quad(&mut ui.under, bar, 0.0, rgb(0x060912, 0.42));
-    quad(&mut ui.under, Rect::new(0.0, bar.y, st.width, ui.hair), 0.0, white(0.08));
-    let (cy, size, gap, edge) = (bar.y + bar.h / 2.0, 11.5 * s, 18.0 * s, 18.0 * s);
-    let font = Font::UiMedium;
-    let info = st.status;
+/// One thing in the status bar.
+#[derive(Clone, Debug, PartialEq)]
+enum Item {
+    /// The NyX mark.
+    Logo,
+    /// A thin vertical line between groups.
+    Rule,
+    /// The git branch, in a solid chip behind a branch icon.
+    Branch(String),
+    /// The program in the foreground: a dot and its name, in its colour.
+    Agent(String, Rgba),
+    Text(String, Font, Rgba),
+    /// A percentage, as "7d ▭ 4%": name, bar (when there is room), value.
+    Gauge { name: String, value: String, pct: f32 },
+}
 
-    let mut right = Vec::new();
-    if let Some((fill, blur)) = info.glass {
-        right.push((format!("fill {:.0}%", fill * 100.0), STATUS));
-        right.push((format!("blur {blur:.0}px"), STATUS));
-    }
-    if info.cols > 0 && info.lines > 0 {
-        right.push((format!("{}×{}", info.cols, info.lines), STATUS));
-    }
-    right.push((format!("{:.2} ms", info.frame_ms), MINT));
-    let mut rx = st.width - edge + gap;
-    for (text, color) in right.into_iter().rev() {
-        let w = ui.width(&text, font, size);
-        if rx - gap - w < edge {
-            break;
+/// An item and where it stands when room runs out.
+#[derive(Clone, Debug)]
+struct Entry {
+    item: Item,
+    /// Part of a program's segment: cut or dropped before NyX's own items.
+    segment: bool,
+    /// Stays in the narrow bar.
+    narrow: bool,
+}
+
+const fn entry(item: Item, segment: bool, narrow: bool) -> Entry {
+    Entry { item, segment, narrow }
+}
+
+impl Item {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Item::Branch(t) | Item::Text(t, ..) => Some(t),
+            _ => None,
         }
-        rx -= gap + w;
-        label(&mut ui.under, rx, cy, text, (font, size, color), None);
     }
 
-    let mut left: Vec<(String, Rgba)> = Vec::new();
-    if let Some(b) = &info.branch {
-        let text = if info.changed > 0 { format!("{b}  ±{}", info.changed) } else { b.clone() };
-        left.push((text, MINT));
-    }
-    if let Some(p) = &info.process {
-        left.push((p.clone(), BLUE));
-    }
-    if let Some((text, failed)) = &info.command {
-        left.push((text.clone(), if *failed { RED } else { MINT }));
-    }
-    if info.pane_count > 1 {
-        left.push((format!("{} panes", info.pane_count), VIOLET));
-    }
-    // Each item sits in its own chip: text plus padding, a small gap between.
-    let (pad, chip_h) = (CHIP_PAD * s, 22.0 * s);
-    let step = STATUS_GAP * s;
-    let limit = rx - gap;
-    let mut x = 12.0 * s;
-    for (text, color, w) in fit(ui, left, limit - x - 2.0 * pad, 0.0) {
-        let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
-        // A coding agent's chip wears its own colour, solid, under white text.
-        let own = if info.process.as_deref() == Some(text.as_str()) { agent_fill(&text) } else { None };
-        let (fill, ink) = match own {
-            Some(fill) => (fill, white(1.0)),
-            None => (tint(color, 0.14), color),
-        };
-        quad(&mut ui.under, chip, 7.0 * s, fill);
-        label(&mut ui.under, x + pad, cy, text, (font, size, ink), Some(limit - x - pad));
-        x += w + step;
-    }
-    let segments = info.segments.iter().map(|t| (t.clone(), LABEL)).collect();
-    let fitted = fit(ui, segments, limit - x - 2.0 * pad, MIN_SEGMENT * s);
-    for (i, (text, _, w)) in fitted.into_iter().enumerate() {
-        let accent = SEGMENT_ACCENTS[i % SEGMENT_ACCENTS.len()];
-        let chip = Rect::new(x, cy - chip_h / 2.0, w + 2.0 * pad, chip_h);
-        quad(&mut ui.under, chip, 7.0 * s, tint(accent, 0.11));
-        // Right-to-left text is reordered when it is shaped, so parts placed
-        // by the width of the logical text before them would land in the
-        // wrong place: draw it whole, in one colour.
-        if has_rtl(&text) {
-            label(&mut ui.under, x + pad, cy, text, (font, size, LABEL), Some(limit - x - pad));
-            x += w + step;
-            continue;
+    fn set_text(&mut self, text: String) {
+        if let Item::Branch(t) | Item::Text(t, ..) = self {
+            *t = text;
         }
-        // Parts between " · " get their own colour; each starts where the
-        // text before it ends, so the chip is as wide as the whole text.
-        let mut at = 0;
-        for (n, part) in text.split(SEGMENT_SEP).enumerate() {
-            let px = x + pad + ui.width(&text[..at], font, size);
-            let color = part_color(n, part, accent);
-            label(&mut ui.under, px, cy, part, (font, size, color), Some(limit - px));
-            at += part.len();
-            if at < text.len() {
-                let dx = x + pad + ui.width(&text[..at], font, size);
-                label(&mut ui.under, dx, cy, SEGMENT_SEP, (font, size, MUTED), Some(limit - dx));
-                at += SEGMENT_SEP.len();
+    }
+
+    fn font(&self) -> Font {
+        match self {
+            Item::Logo => Font::UiBold,
+            Item::Branch(_) => Font::MonoBold,
+            Item::Text(_, font, _) => *font,
+            _ => Font::Mono,
+        }
+    }
+
+    /// Width of what is around the item's text.
+    fn chrome(&self, s: f32) -> f32 {
+        match self {
+            Item::Branch(_) => (2.0 * BRANCH_PAD + BRANCH_ICON + BRANCH_ICON_GAP) * s,
+            _ => 0.0,
+        }
+    }
+
+    fn width(&self, ui: &mut Ui, bars: bool) -> f32 {
+        let (s, size) = (ui.s, STATUS_SIZE * ui.s);
+        match self {
+            Item::Logo => ui.width(LOGO, Font::UiBold, LOGO_SIZE * s),
+            Item::Rule => ui.hair,
+            Item::Branch(t) => self.chrome(s) + ui.width(t, Font::MonoBold, size),
+            Item::Agent(t, _) => (DOT + DOT_GAP) * s + ui.width(t, Font::Mono, size),
+            Item::Text(t, font, _) => ui.width(t, *font, size),
+            Item::Gauge { name, value, .. } => {
+                let mut w = ui.width(value, Font::Mono, size);
+                if !name.is_empty() {
+                    w += ui.width(name, Font::Mono, size) + GAUGE_GAP * s;
+                }
+                if bars {
+                    w += (GAUGE_W + GAUGE_GAP) * s;
+                }
+                w
             }
         }
-        x += w + step;
     }
 }
 
-/// Chip colour of a coding agent running in the pane: orange for claude,
-/// teal for codex. Other programs keep the plain chip.
-fn agent_fill(process: &str) -> Option<Rgba> {
+/// Space before item `i` of `items`: tight around the rule between the mark
+/// and the branch chip, the same everywhere else.
+fn gap_before(items: &[Entry], i: usize, s: f32) -> f32 {
+    match i {
+        0 => 0.0,
+        1 if items[0].item == Item::Logo => 12.0 * s,
+        2 if items[0].item == Item::Logo && matches!(items[2].item, Item::Branch(_)) => 4.0 * s,
+        _ => STATUS_GAP * s,
+    }
+}
+
+fn total_width(ui: &mut Ui, items: &[Entry], bars: bool) -> f32 {
+    let mut w = 0.0;
+    for i in 0..items.len() {
+        w += gap_before(items, i, ui.s) + items[i].item.width(ui, bars);
+    }
+    w
+}
+
+/// The groups in one row, with a rule between those that have anything.
+fn join(groups: Vec<Vec<Entry>>) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for group in groups.into_iter().filter(|g| !g.is_empty()) {
+        if !out.is_empty() {
+            let (segment, narrow) = (group[0].segment, group.iter().any(|e| e.narrow));
+            out.push(entry(Item::Rule, segment, narrow));
+        }
+        out.extend(group);
+    }
+    out
+}
+
+/// A segment's part with a percentage, as a gauge: "7d 4%" is the name
+/// "7d" and the value "4%".
+fn gauge(part: &str) -> Option<Item> {
+    let pct = percent(part)?;
+    let end = part.find('%')?;
+    let head = &part[..end];
+    let start = head.len() - head.chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').count();
+    let name = part[..start].trim().to_string();
+    let value = format!("{}%{}", &part[start..end], &part[end + 1..]).trim().to_string();
+    Some(Item::Gauge { name, value, pct })
+}
+
+/// A program's segment as groups: its texts, then its gauges. The first
+/// part (its name) takes the accent. Text with right-to-left letters is
+/// reordered when it is shaped, so parts placed by the width of the logical
+/// text before them would land in the wrong place: such a segment is one
+/// item, in one colour.
+fn segment_groups(text: &str, accent: Rgba) -> [Vec<Entry>; 2] {
+    if has_rtl(text) {
+        let item = Item::Text(text.to_string(), Font::Mono, BAR_TEXT);
+        return [vec![entry(item, true, true)], Vec::new()];
+    }
+    let (mut texts, mut gauges) = (Vec::new(), Vec::new());
+    for (n, part) in text.split(SEGMENT_SEP).map(str::trim).filter(|p| !p.is_empty()).enumerate() {
+        match gauge(part) {
+            Some(g) => gauges.push(entry(g, true, true)),
+            None => {
+                let color = if n == 0 { accent } else { BAR_TEXT };
+                texts.push(entry(Item::Text(part.to_string(), Font::Mono, color), true, n == 0));
+            }
+        }
+    }
+    [texts, gauges]
+}
+
+/// Makes `items` fit in `room` by cutting the texts `flexible` allows with
+/// an ellipsis, the widest first. While that would leave one narrower than
+/// `min`, the last item goes instead, if `droppable` allows; false if it
+/// does not, with `items` as far as it got.
+fn squeeze(
+    ui: &mut Ui,
+    items: &mut Vec<Entry>,
+    room: f32,
+    min: f32,
+    flexible: fn(&Entry) -> bool,
+    droppable: fn(&Entry) -> bool,
+) -> bool {
+    let size = STATUS_SIZE * ui.s;
+    let cap = loop {
+        while items.last().is_some_and(|e| e.item == Item::Rule) {
+            items.pop();
+        }
+        if items.is_empty() {
+            return true;
+        }
+        let mut fixed = total_width(ui, items, false);
+        let mut texts = Vec::new();
+        for e in items.iter().filter(|e| flexible(e)) {
+            if let Some(t) = e.item.text() {
+                let w = ui.width(t, e.item.font(), size);
+                fixed -= w;
+                texts.push(w);
+            }
+        }
+        let cap = shrink_cap(&texts, room - fixed);
+        let fits = if texts.is_empty() { fixed <= room + 0.5 } else { room - fixed >= 0.0 };
+        if fits && (cap >= min || cap.is_infinite()) {
+            break cap;
+        }
+        if !items.last().is_some_and(droppable) {
+            return false;
+        }
+        items.pop();
+    };
+    for e in items.iter_mut().filter(|e| flexible(e)) {
+        let font = e.item.font();
+        if let Some(t) = e.item.text()
+            && ui.width(t, font, size) > cap
+        {
+            let cut = ellipsize(ui, t, font, size, cap);
+            e.item.set_text(cut);
+        }
+    }
+    true
+}
+
+/// Status bar: a rounded bar floating over the bottom of the window. From
+/// the left: the mark, facts about the focused pane (branch, foreground
+/// program, last command, panes), then the segments programs set, their
+/// percentages as gauges; readouts on the right. As room runs out the
+/// gauges lose their bars, then long segment texts are cut and the last
+/// dropped; when that is not enough the bar goes narrow: mark, branch and
+/// each segment's name on the left, the percentages on the right.
+fn status_bar(ui: &mut Ui, st: &UiState) {
+    let s = ui.s;
+    let margin = BAR_MARGIN * s;
+    let bar = Rect::new(
+        margin,
+        st.height - (BAR_H + BAR_MARGIN) * s,
+        (st.width - 2.0 * margin).max(0.0),
+        BAR_H * s,
+    );
+    framed(&mut ui.under, bar, 10.0 * s, BAR_FILL, BAR_BORDER, ui.hair);
+    let info = st.status;
+
+    let mut own = Vec::new();
+    if let Some(b) = &info.branch {
+        let text = if info.changed > 0 { format!("{b} ±{}", info.changed) } else { b.clone() };
+        own.push(entry(Item::Branch(text), false, true));
+    }
+    if let Some(p) = &info.process {
+        own.push(entry(Item::Agent(p.clone(), agent_color(p)), false, false));
+    }
+    if let Some((text, failed)) = &info.command {
+        let color = if *failed { RED } else { BAR_MINT };
+        own.push(entry(Item::Text(text.clone(), Font::Mono, color), false, false));
+    }
+    if info.pane_count > 1 {
+        let text = format!("{} panes", info.pane_count);
+        own.push(entry(Item::Text(text, Font::Mono, BAR_MUTED), false, false));
+    }
+    let mut groups = vec![vec![entry(Item::Logo, false, true)], own];
+    for (i, text) in info.segments.iter().enumerate() {
+        groups.extend(segment_groups(text, SEGMENT_ACCENTS[i % SEGMENT_ACCENTS.len()]));
+    }
+
+    let mut readouts = Vec::new();
+    if let Some((fill, blur)) = info.glass {
+        for text in [format!("fill {:.0}%", fill * 100.0), format!("blur {blur:.0}px")] {
+            readouts.push(entry(Item::Text(text, Font::Mono, BAR_MUTED), false, false));
+        }
+    }
+    if info.cols > 0 && info.lines > 0 {
+        let text = format!("{}×{}", info.cols, info.lines);
+        readouts.push(entry(Item::Text(text, Font::Mono, BAR_MUTED), false, false));
+    }
+    let text = format!("{:.2} ms", info.frame_ms);
+    readouts.push(entry(Item::Text(text, Font::Mono, BAR_MINT), false, false));
+
+    // Inside the bar: the mark's own inset on the left, the last readout's
+    // on the right, and at least a gap between the two sides.
+    let (x0, x1) = (bar.x + 14.0 * s, bar.x + bar.w - 16.0 * s);
+    let room = x1 - x0 - STATUS_GAP * s;
+    let right_w = total_width(ui, &readouts, false);
+    let (mut left, mut right, mut bars) = (join(groups.clone()), readouts, true);
+    let min = MIN_SEGMENT * s;
+    let is_gauge = |e: &Entry| matches!(e.item, Item::Gauge { .. });
+    if total_width(ui, &left, true) + right_w > room {
+        bars = false;
+        // A percentage is not given up for the room it takes here: the
+        // narrow bar keeps it.
+        let cut: fn(&Entry) -> bool = |e| e.segment;
+        let dropped: fn(&Entry) -> bool = |e| e.segment && !matches!(e.item, Item::Gauge { .. });
+        if !squeeze(ui, &mut left, room - right_w, min, cut, dropped) {
+            // Narrow: what must stay on the left, the percentages on the right.
+            let kept = |g: Vec<Entry>| g.into_iter().filter(|e| e.narrow).collect::<Vec<_>>();
+            let (gauges, rest): (Vec<Vec<Entry>>, Vec<Vec<Entry>>) =
+                groups.into_iter().map(kept).partition(|g| g.iter().any(is_gauge));
+            left = join(rest);
+            right = gauges.into_iter().flatten().collect();
+            // The right side gives way first, from its left end, then the left.
+            while !right.is_empty()
+                && total_width(ui, &right, false) + total_width(ui, &left[..1], false) > room
+            {
+                right.remove(0);
+            }
+            let left_room = room - total_width(ui, &right, false);
+            squeeze(ui, &mut left, left_room, min, |_| true, |_| true);
+        }
+    }
+
+    let cy = bar.y + bar.h / 2.0;
+    let mut x = x1 - total_width(ui, &right, bars);
+    if x >= x0 {
+        for i in 0..right.len() {
+            x += gap_before(&right, i, s);
+            x += draw_item(ui, &right[i].item, x, cy, bars, x1);
+        }
+    }
+    let limit = x1 - total_width(ui, &right, bars) - STATUS_GAP * s;
+    let mut x = x0;
+    for i in 0..left.len() {
+        x += gap_before(&left, i, s);
+        let w = left[i].item.width(ui, bars);
+        if x + w > limit + 0.5 {
+            break;
+        }
+        x += draw_item(ui, &left[i].item, x, cy, bars, limit);
+    }
+}
+
+/// Draws `item` with its left edge at `x`, centred on `cy`; returns its width.
+fn draw_item(ui: &mut Ui, item: &Item, x: f32, cy: f32, bars: bool, limit: f32) -> f32 {
+    let (s, size) = (ui.s, STATUS_SIZE * ui.s);
+    let w = item.width(ui, bars);
+    let max = Some(limit - x);
+    match item {
+        Item::Logo => {
+            // Pressed into the bar: dark letters, a dark edge above and a
+            // lit one below.
+            let style = |color| (Font::UiBold, LOGO_SIZE * s, color);
+            label(&mut ui.under, x, cy - ui.hair, LOGO, style(rgb(0x000000, 0.6)), max);
+            label(&mut ui.under, x, cy + ui.hair, LOGO, style(white(0.18)), max);
+            label(&mut ui.under, x, cy, LOGO, style(rgb(0x15171D, 1.0)), max);
+        }
+        Item::Rule => {
+            let h = 16.0 * s;
+            quad(&mut ui.under, Rect::new(x, cy - h / 2.0, ui.hair, h), 0.0, BAR_RULE);
+        }
+        Item::Branch(text) => {
+            let h = 26.0 * s;
+            quad(&mut ui.under, Rect::new(x, cy - h / 2.0, w, h), 7.0 * s, BAR_MINT);
+            let ix = x + BRANCH_PAD * s;
+            branch_icon(&mut ui.under, ix, cy - BRANCH_ICON * s / 2.0, s, BAR_INK);
+            let tx = ix + (BRANCH_ICON + BRANCH_ICON_GAP) * s;
+            label(&mut ui.under, tx, cy, text.as_str(), (Font::MonoBold, size, BAR_INK), max);
+        }
+        Item::Agent(text, color) => {
+            let d = DOT * s;
+            quad(&mut ui.under, Rect::new(x, cy - d / 2.0, d, d), d / 2.0, *color);
+            let tx = x + (DOT + DOT_GAP) * s;
+            label(&mut ui.under, tx, cy, text.as_str(), (Font::Mono, size, *color), max);
+        }
+        Item::Text(text, font, color) => {
+            label(&mut ui.under, x, cy, text.as_str(), (*font, size, *color), max);
+        }
+        Item::Gauge { name, value, pct } => {
+            let color = if *pct >= GAUGE_HOT { ORANGE } else { BAR_MINT };
+            let mut gx = x;
+            if !name.is_empty() {
+                label(&mut ui.under, gx, cy, name.as_str(), (Font::Mono, size, BAR_MUTED), max);
+                gx += ui.width(name, Font::Mono, size) + GAUGE_GAP * s;
+            }
+            if bars {
+                let (gw, gh) = (GAUGE_W * s, 6.0 * s);
+                let track = Rect::new(gx, cy - gh / 2.0, gw, gh);
+                quad(&mut ui.under, track, gh / 2.0, BAR_TRACK);
+                // Never so short that the rounded ends eat it.
+                let filled = (gw * pct.clamp(0.0, 100.0) / 100.0).max(3.0 * s).min(gw);
+                quad(&mut ui.under, Rect { w: filled, ..track }, gh / 2.0, color);
+                gx += gw + GAUGE_GAP * s;
+            }
+            label(&mut ui.under, gx, cy, value.as_str(), (Font::Mono, size, color), max);
+        }
+    }
+    w
+}
+
+/// The git branch pictogram, 14 design pixels square with its top-left
+/// corner at (`x`, `y`): a trunk between two commits, and a third commit
+/// joined to it from the side.
+fn branch_icon(out: &mut Vec<Prim>, x: f32, y: f32, s: f32, c: Rgba) {
+    // Drawn on a 24 unit grid, like the design's.
+    let u = BRANCH_ICON * s / 24.0;
+    let (line, d) = (2.4 * u, 7.4 * u);
+    let at = |cx: f32, cy: f32, w: f32, h: f32| Rect::new(x + cx * u - w / 2.0, y + cy * u - h / 2.0, w, h);
+    for (cx, cy) in [(6.0, 5.0), (6.0, 19.0), (18.0, 8.0)] {
+        framed(out, at(cx, cy, d, d), d / 2.0, NONE, c, line);
+    }
+    quad(out, at(6.0, 12.0, line, 9.0 * u), 0.0, c);
+    quad(out, at(18.0, 12.75, line, 4.5 * u), 0.0, c);
+    quad(out, at(12.0, 15.0, 12.0 * u + line, line), line / 2.0, c);
+}
+
+/// Colour of the foreground program's dot and name: a coding agent wears
+/// its own (orange for claude, teal for codex), other programs blue.
+fn agent_color(process: &str) -> Rgba {
     match process {
-        "claude" => Some(rgb(0xD97757, 1.0)),
-        "codex" => Some(rgb(0x10A37F, 1.0)),
-        _ => None,
+        "claude" => rgb(0xF2A184, 1.0),
+        "codex" => rgb(0x4FD1B0, 1.0),
+        _ => BLUE,
     }
 }
 
@@ -701,33 +1064,8 @@ fn has_rtl(text: &str) -> bool {
 
 /// Separator between the parts of a program's status segment.
 const SEGMENT_SEP: &str = " · ";
-/// Accent of the first, second, ... program segment.
-const SEGMENT_ACCENTS: [Rgba; 4] = [AMBER, BLUE, VIOLET, MINT];
-
-/// The colour as a faint chip background.
-fn tint(color: Rgba, alpha: f32) -> Rgba {
-    [color[0], color[1], color[2], alpha]
-}
-
-/// Colour of part `n` of a segment: the first part (its name) takes the
-/// accent, a percentage goes from green to red as it fills up, money is
-/// amber, the rest is plain.
-fn part_color(n: usize, part: &str, accent: Rgba) -> Rgba {
-    if let Some(pct) = percent(part) {
-        return match pct {
-            p if p >= 80.0 => RED,
-            p if p >= 50.0 => AMBER,
-            _ => MINT,
-        };
-    }
-    if n == 0 {
-        accent
-    } else if part.contains('$') {
-        AMBER
-    } else {
-        LABEL
-    }
-}
+/// Colour of the name of the first, second, ... program segment.
+const SEGMENT_ACCENTS: [Rgba; 4] = [rgb(0xF0C674, 1.0), BLUE, VIOLET, BAR_MINT];
 
 /// The number before a `%` in `part`, as in "ctx 51%" or "5h 6.5%".
 fn percent(part: &str) -> Option<f32> {
@@ -736,49 +1074,6 @@ fn percent(part: &str) -> Option<f32> {
         .rfind(|c: char| !c.is_ascii_digit() && c != '.')
         .map_or(0, |i| i + head[i..].chars().next().map_or(1, char::len_utf8));
     head[start..].parse().ok()
-}
-
-/// Status items laid out in `room`, with a gap after each but the last:
-/// the widest are cut with an ellipsis until all fit. While that would make
-/// any narrower than `min`, the last item is dropped instead. Returns the
-/// items with their widths; those that still do not fit are left out.
-fn fit(
-    ui: &mut Ui,
-    mut items: Vec<(String, Rgba)>,
-    room: f32,
-    min: f32,
-) -> Vec<(String, Rgba, f32)> {
-    let (font, size, gap) = (Font::UiMedium, 11.5 * ui.s, STATUS_GAP * ui.s);
-    let mut widths: Vec<f32> = items.iter().map(|(t, _)| ui.width(t, font, size)).collect();
-    let cap = loop {
-        if items.is_empty() {
-            return Vec::new();
-        }
-        let budget = room - gap * (items.len() - 1) as f32;
-        let cap = shrink_cap(&widths, budget);
-        if cap >= min {
-            break cap;
-        }
-        items.pop();
-        widths.pop();
-    };
-    let mut out = Vec::with_capacity(items.len());
-    let mut used = 0.0;
-    for ((text, color), w) in items.into_iter().zip(widths) {
-        let (text, w) = if w > cap {
-            let cut = ellipsize(ui, &text, font, size, cap);
-            let w = ui.width(&cut, font, size);
-            (cut, w)
-        } else {
-            (text, w)
-        };
-        if used + w > room + 0.5 {
-            break;
-        }
-        used += w + gap;
-        out.push((text, color, w));
-    }
-    out
 }
 
 fn pane_chrome(ui: &mut Ui, st: &UiState) {
@@ -1026,11 +1321,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agents_get_their_own_chip_colour() {
-        assert_eq!(agent_fill("claude"), Some(rgb(0xD97757, 1.0)));
-        assert_eq!(agent_fill("codex"), Some(rgb(0x10A37F, 1.0)));
-        assert_ne!(agent_fill("claude"), agent_fill("codex"));
-        assert_eq!(agent_fill("vim"), None);
+    fn agents_get_their_own_colour() {
+        assert_ne!(agent_color("claude"), agent_color("codex"));
+        assert_ne!(agent_color("claude"), agent_color("vim"));
+        assert_eq!(agent_color("vim"), agent_color("cargo"));
     }
 
     struct Fake;
@@ -1067,6 +1361,7 @@ mod tests {
             palette: None,
             glass: None,
             find: None,
+            watermark: true,
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
@@ -1085,7 +1380,7 @@ mod tests {
     fn content_sits_between_bars() {
         let r = content_rect(1600.0, 1000.0, 2.0);
         assert_eq!(r.y, 92.0);
-        assert_eq!(r.y + r.h, 1000.0 - 68.0);
+        assert_eq!(r.y + r.h, 1000.0 - STATUS_H * 2.0);
         assert_eq!(r.w, 1600.0);
         assert_eq!(content_rect(10.0, 10.0, 2.0).h, 0.0);
     }
@@ -1170,6 +1465,7 @@ mod tests {
             hair: 1.0,
             hover: Hit::None,
             m: &mut Fake,
+            back: Vec::new(),
             under: Vec::new(),
             over: Vec::new(),
             hits: Vec::new(),
@@ -1420,7 +1716,8 @@ mod tests {
         }
     }
 
-    /// Status bar labels as (x, right edge, text), left to right.
+    /// Status bar labels as (x, right edge, text), left to right. The mark
+    /// is three labels on top of each other; it is listed once.
     fn status_labels(l: &Layout, h: f32) -> Vec<(f32, f32, String)> {
         let mut out: Vec<(f32, f32, String)> = labels(&l.under)
             .into_iter()
@@ -1428,36 +1725,65 @@ mod tests {
             .map(|lb| (lb.x, lb.x + Fake.text_width(&lb.text, lb.font, lb.size), lb.text.clone()))
             .collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.dedup_by(|a, b| a.2 == LOGO && b.2 == LOGO);
         out
     }
 
+    fn status_texts(w: f32, status: &StatusInfo) -> Vec<String> {
+        let l = build(&state(w, 1000.0, &[], status), &mut Fake);
+        status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect()
+    }
+
+    /// Quads of the status bar that are `w` wide, at scale 2.
+    fn status_quads(l: &Layout, w: f32) -> Vec<&Quad> {
+        l.under
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Quad(q) if q.rect.y > 1000.0 - STATUS_H * 2.0 => Some(q),
+                _ => None,
+            })
+            .filter(|q| (q.rect.w - w).abs() < 0.01)
+            .collect()
+    }
+
     #[test]
-    fn segment_parts_are_coloured() {
+    fn segment_parts_become_texts_and_gauges() {
         assert_eq!(percent("ctx 51%"), Some(51.0));
         assert_eq!(percent("5h 6.5%"), Some(6.5));
         assert_eq!(percent("7d 100%"), Some(100.0));
         assert_eq!(percent("%"), None);
         assert_eq!(percent("Opus"), None);
-        assert_eq!(part_color(0, "Fable 5.2", AMBER), AMBER);
-        assert_eq!(part_color(1, "ctx 12%", AMBER), MINT);
-        assert_eq!(part_color(1, "ctx 51%", AMBER), AMBER);
-        assert_eq!(part_color(3, "7d 93%", BLUE), RED);
-        assert_eq!(part_color(2, "$16.91", BLUE), AMBER);
-        assert_eq!(part_color(2, "medium", BLUE), LABEL);
+        let g = |name: &str, value: &str, pct| {
+            Some(Item::Gauge { name: name.into(), value: value.into(), pct })
+        };
+        assert_eq!(gauge("7d 4%"), g("7d", "4%", 4.0));
+        assert_eq!(gauge("5h 6.5%"), g("5h", "6.5%", 6.5));
+        assert_eq!(gauge("82%"), g("", "82%", 82.0));
+        assert_eq!(gauge("ctx 51% used"), g("ctx", "51% used", 51.0));
+        assert_eq!(gauge("$16.91"), None);
 
-        // The parts and their separators are separate labels, in order,
-        // and together read as the segment's text.
+        // Texts first, then the gauges: name, bar, value.
         let status = StatusInfo {
             segments: vec!["Fable 5.2 · ctx 51% · $16.91 · 7d 85%".into()],
             ..StatusInfo::default()
         };
-        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
+        let l = build(&state(2400.0, 1000.0, &[], &status), &mut Fake);
         let items = status_labels(&l, 1000.0);
-        let text: String = items.iter().take(7).map(|i| i.2.as_str()).collect();
-        assert_eq!(text, "Fable 5.2 · ctx 51% · $16.91 · 7d 85%");
+        let texts: Vec<&str> = items.iter().map(|i| i.2.as_str()).collect();
+        assert_eq!(texts, [LOGO, "Fable 5.2", "$16.91", "ctx", "51%", "7d", "85%", "0.00 ms"]);
         for pair in items.windows(2) {
             assert!(pair[0].1 <= pair[1].0 + 0.5, "{pair:?}");
         }
+        let color = |text: &str| labels(&l.under).into_iter().find(|lb| lb.text == text).unwrap().color;
+        assert_eq!(color("Fable 5.2"), SEGMENT_ACCENTS[0]);
+        assert_eq!(color("$16.91"), BAR_TEXT);
+        assert_eq!(color("51%"), BAR_MINT);
+        assert_eq!(color("85%"), ORANGE);
+        // Two tracks, and a fill as long as each percentage.
+        let track = GAUGE_W * 2.0;
+        assert_eq!(status_quads(&l, track).len(), 2);
+        assert_eq!(status_quads(&l, track * 0.51).len(), 1);
+        assert_eq!(status_quads(&l, track * 0.85).len(), 1);
     }
 
     /// A segment with right-to-left text is one label: its parts cannot be
@@ -1472,12 +1798,71 @@ mod tests {
             segments: vec![segment.into(), "Fable · ctx 5%".into()],
             ..StatusInfo::default()
         };
-        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
-        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        let texts = status_texts(2400.0, &status);
         assert_eq!(texts.iter().filter(|t| t.as_str() == segment).count(), 1, "{texts:?}");
-        assert!(!texts.iter().any(|t| t == "עברית" || t == "ctx 51%"), "{texts:?}");
-        // Left-to-right segments still get their coloured parts.
-        assert!(texts.iter().any(|t| t == "Fable") && texts.iter().any(|t| t == "ctx 5%"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "עברית" || t == "51%"), "{texts:?}");
+        // Left-to-right segments still get their parts.
+        assert!(texts.iter().any(|t| t == "Fable") && texts.iter().any(|t| t == "5%"), "{texts:?}");
+    }
+
+    #[test]
+    fn watermark_sits_in_the_middle_and_can_be_hidden() {
+        let status = StatusInfo::default();
+        let mut st = state(1600.0, 1000.0, &[], &status);
+        let l = build(&st, &mut Fake);
+        let marks = labels(&l.back);
+        assert_eq!(marks.len(), 3);
+        assert!(marks.iter().all(|m| m.text == LOGO && m.font == Font::UiBold));
+        // Centred in the area the panes share, whichever way it is offset.
+        let c = content_rect(1600.0, 1000.0, 2.0);
+        let top = marks.last().unwrap();
+        let w = Fake.text_width(LOGO, top.font, top.size);
+        assert!((top.x + w / 2.0 - (c.x + c.w / 2.0)).abs() < 0.5);
+        assert!((top.y - (c.y + c.h / 2.0)).abs() < 0.5);
+        assert!(w < c.w && top.size < c.h);
+        // Its button is among the title bar's, left of the split button.
+        let (mark, split) = (rect_of(&l, Hit::WatermarkButton), rect_of(&l, Hit::SplitButton));
+        assert!(mark.x + mark.w <= split.x);
+        assert!(rect_of(&l, Hit::PaletteButton).x + rect_of(&l, Hit::PaletteButton).w <= mark.x);
+        // Off: nothing behind the panes, and the button stays.
+        st.watermark = false;
+        let l = build(&st, &mut Fake);
+        assert!(l.back.is_empty());
+        rect_of(&l, Hit::WatermarkButton);
+        // Too small an area holds no mark.
+        assert!(build(&state(200.0, 260.0, &[], &status), &mut Fake).back.is_empty());
+    }
+
+    #[test]
+    fn the_bar_gives_way_in_steps() {
+        let status = StatusInfo {
+            branch: Some("main".into()),
+            process: Some("claude".into()),
+            segments: vec!["Fable 5.2 · $0.00 · 7d 4%".into()],
+            cols: 100,
+            lines: 30,
+            frame_ms: 0.41,
+            ..StatusInfo::default()
+        };
+        let has_bar = |w: f32| {
+            let l = build(&state(w, 1000.0, &[], &status), &mut Fake);
+            !status_quads(&l, GAUGE_W * 2.0).is_empty()
+        };
+        let full = [LOGO, "main", "claude", "Fable 5.2", "$0.00", "7d", "4%", "100×30", "0.41 ms"];
+        // Everything, with the gauge's bar.
+        assert_eq!(status_texts(2000.0, &status), full);
+        assert!(has_bar(2000.0));
+        // The bar goes first.
+        assert_eq!(status_texts(1260.0, &status), full);
+        assert!(!has_bar(1260.0));
+        // Narrow: the program, the cost and the readouts go, and the
+        // percentage moves to the right.
+        let narrow = status_texts(1100.0, &status);
+        assert_eq!(narrow, [LOGO, "main", "Fable 5.2", "7d", "4%"]);
+        assert!(!has_bar(1100.0));
+        let l = build(&state(1100.0, 1000.0, &[], &status), &mut Fake);
+        let last = status_labels(&l, 1000.0).pop().unwrap();
+        assert!(last.1 > 1100.0 - 80.0, "{last:?}");
     }
 
     #[test]
@@ -1494,7 +1879,7 @@ mod tests {
             glass: Some((0.8, 24.0)),
             frame_ms: 1.25,
         };
-        for w in [3000.0, 1600.0, 900.0, 400.0, 120.0] {
+        for w in [6000.0, 3000.0, 1600.0, 900.0, 400.0, 120.0, 20.0] {
             for glass in [Some((0.8, 24.0)), None] {
                 status.glass = glass;
                 let l = build(&state(w, 1000.0, &[], &status), &mut Fake);
@@ -1502,31 +1887,27 @@ mod tests {
                 for pair in items.windows(2) {
                     assert!(pair[0].1 <= pair[1].0 + 0.5, "{w}: {pair:?}");
                 }
-                assert!(items.iter().all(|i| i.0 >= 0.0 && i.1 <= w + 0.5));
+                assert!(items.iter().all(|i| i.0 >= 0.0 && i.1 <= w + 0.5), "{w}: {items:?}");
                 let has_fill = items.iter().any(|i| i.2.starts_with("fill "));
                 assert!(!has_fill || glass.is_some());
             }
         }
-        // Nyx's own items stay whole; long segments are cut, and those
+        // NyX's own items stay whole; long segments are cut, and those
         // that would get too narrow are dropped from the last key.
         status.glass = Some((0.8, 24.0));
-        let l = build(&state(3000.0, 1000.0, &[], &status), &mut Fake);
-        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
+        let texts = status_texts(3000.0, &status);
         for t in ["cargo", "✓ 3.1s", "2 panes", "fill 80%", "blur 24px", "120×40", "1.25 ms"] {
             assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
         }
+        assert!(texts.iter().any(|t| t.starts_with("feature/") && t.ends_with("±12")), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("segment 0") && t.ends_with('…')));
         assert!(!texts.iter().any(|t| t.starts_with("segment 7")));
-        // Room comes back when the glass readouts hide.
-        status.glass = None;
-        let l = build(&state(1600.0, 1000.0, &[], &status), &mut Fake);
-        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
-        assert!(texts.iter().any(|t| t == "2 panes"), "{texts:?}");
+        // Narrow: the branch and the segments' names, cut to share the room.
+        let texts = status_texts(1600.0, &status);
+        assert!(texts.iter().any(|t| t.starts_with("feature/") && t.ends_with('…')), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("segment 0")), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "cargo" || t == "1.25 ms"), "{texts:?}");
         // Nothing to say: no placeholders.
-        let bare = StatusInfo::default();
-        let l = build(&state(1600.0, 1000.0, &[], &bare), &mut Fake);
-        let texts: Vec<String> = status_labels(&l, 1000.0).into_iter().map(|i| i.2).collect();
-        assert_eq!(texts, ["0.00 ms"]);
+        assert_eq!(status_texts(1600.0, &StatusInfo::default()), [LOGO, "0.00 ms"]);
     }
 }

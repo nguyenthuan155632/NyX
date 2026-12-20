@@ -1,6 +1,6 @@
-# How Nyx is built
+# How NyX is built
 
-Nyx is its own code from top to bottom: the escape-sequence parser, the
+NyX is its own code from top to bottom: the escape-sequence parser, the
 grid, the pty layer and the image protocols are three small crates in this
 repository. The engine has no dependencies and no `unsafe`. There is no
 plugin system, no scripting language and no settings UI to maintain.

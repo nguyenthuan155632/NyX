@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::*;
 use nyx_pty::Command;
 
-/// The environment `/usr/bin/env` sees, as Nyx's startup.rs configures it.
+/// The environment `/usr/bin/env` sees, as NyX's startup.rs configures it.
 fn child_env() -> String {
     let mut cmd = Command::new("/usr/bin/env");
     cmd.term("xterm-256color");
@@ -19,9 +19,9 @@ fn child_env() -> String {
     s.text()
 }
 
-/// Nyx started from an agent session (cargo run from Claude Code, or the
+/// NyX started from an agent session (cargo run from Claude Code, or the
 /// bundled binary run with stdin not a tty) hands the agent's variables to
-/// every shell: `claude` in a Nyx pane then refuses to start ("cannot be
+/// every shell: `claude` in a NyX pane then refuses to start ("cannot be
 /// launched inside another Claude Code session"), and `GIT_EDITOR=true`
 /// makes `git commit` abort with an empty message.
 #[test]

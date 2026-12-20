@@ -826,6 +826,7 @@ fn label_buffer(
     let attrs = match font {
         Font::Ui => ui,
         Font::UiMedium => ui.weight(Weight::MEDIUM),
+        Font::UiBold => ui.weight(Weight::BOLD),
         Font::Mono => Attrs::new().family(family(mono)),
         Font::MonoBold => Attrs::new().family(family(mono)).weight(Weight::BOLD),
     };
@@ -1535,6 +1536,10 @@ impl Surface {
         self.image_items.clear();
         let screen = [0.0, 0.0, self.config.width as f32, self.config.height as f32];
 
+        // First, so their glyphs lead the buffer and can be drawn on their
+        // own, under the cell backgrounds.
+        self.add_prims(gpu, scene.back, screen);
+        let back_items = self.items.len();
         self.add_prims(gpu, scene.under, screen);
         let pane_quads = self.quads.len();
         for pane in &scene.panes {
@@ -1576,8 +1581,11 @@ impl Surface {
                 _ => break,
             }
         }
-        let (mut preedit_glyphs, mut over_glyphs) = (None, None);
+        let (mut back_glyphs, mut preedit_glyphs, mut over_glyphs) = (None, None, None);
         for (i, item) in self.items.iter().enumerate() {
+            if i == back_items {
+                back_glyphs = Some(self.glyphs.len());
+            }
             if i == preedit_items {
                 preedit_glyphs = Some(self.glyphs.len());
             }
@@ -1598,6 +1606,7 @@ impl Surface {
             over_quads: quad(over_quads),
             backdrop_quads: quad(backdrop_quads),
             quads_end: quad(self.quads.len()),
+            back_glyphs: glyph(back_glyphs.unwrap_or(end)),
             preedit_glyphs: glyph(preedit_glyphs.unwrap_or(end)),
             over_glyphs: glyph(over_glyphs.unwrap_or(end)),
             glyphs_end: glyph(end),
@@ -1649,16 +1658,17 @@ impl Surface {
                 items: &self.image_items,
                 panes: &self.panes,
             };
-            // Pane backdrops, chrome, images under backgrounds, cell
+            // Pane backdrops, chrome, the watermark, images under backgrounds, cell
             // backgrounds, images under text, text, images over text. The
             // backdrops go first so the dividers and inactive-pane dimming,
             // which lie inside the pane areas, stay visible over them.
             draw_layer(&mut pass, gpu, quads, l.backdrop_quads..l.quads_end, None, 0..0);
             draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
+            draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.back_glyphs);
             images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
             draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowText);
-            draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.preedit_glyphs);
+            draw_layer(&mut pass, gpu, None, 0..0, glyphs, l.back_glyphs..l.preedit_glyphs);
             images.draw(&mut pass, gpu, ImageLayer::AboveText);
             draw_layer(
                 &mut pass,
@@ -1923,6 +1933,8 @@ struct Layers {
     /// the pane areas).
     backdrop_quads: u32,
     quads_end: u32,
+    /// Glyphs of `Scene::back`, drawn under the cell backgrounds.
+    back_glyphs: u32,
     preedit_glyphs: u32,
     over_glyphs: u32,
     glyphs_end: u32,
@@ -2754,6 +2766,7 @@ mod tests {
         let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
         Scene {
             clear: [r, g, b, 0.5],
+            back: &[],
             under: &[],
             panes: vec![PaneView { id: 1, term, rect, area, focused: true, preedit, link: None, find: None }],
             over: &[],
@@ -3315,7 +3328,7 @@ mod tests {
         let emoji = |faces: &[(String, String)], ch: &str| {
             faces.iter().find(|(t, _)| t == ch).unwrap().1.contains("Emoji")
         };
-        for font in [Font::UiMedium, Font::Ui, Font::Mono, Font::MonoBold] {
+        for font in [Font::UiMedium, Font::UiBold, Font::Ui, Font::Mono, Font::MonoBold] {
             let f = faces(&mut fs, "✳ Text ❤ ☀ 😀 ✳\u{FE0F}", font);
             assert!(!emoji(&f, "✳"), "{font:?} {f:?}");
             assert!(!emoji(&f, "❤"), "{font:?} {f:?}");

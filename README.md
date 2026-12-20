@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icon-1024.png" width="128" alt="Nyx icon: a terminal prompt inside a glowing solar eclipse">
+  <img src="assets/icon-1024.png" width="128" alt="NyX icon: a terminal prompt inside a glowing solar eclipse">
 </p>
 
-<h1 align="center">Nyx</h1>
+<h1 align="center">NyX</h1>
 
 <p align="center">
   <b>The fast terminal for macOS.</b><br>
@@ -11,21 +11,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/splits.png" width="820" alt="Nyx with two panes and the status bar showing the git branch, the last command and a Claude Code segment">
+  <img src="docs/screenshots/splits.png" width="820" alt="NyX with two panes, the matching prompt, and the status bar showing the git branch, the last command, the pane count and a Claude Code segment with a usage gauge">
 </p>
 
-## Why switch to Nyx
+## Why switch to NyX
 
-**Your prompt is ready before you are.** Nyx starts the shell before the
+**Your prompt is ready before you are.** NyX starts the shell before the
 window exists and draws the first frame before showing it. From launch to a
 working prompt takes 19 ms. Ghostty takes 204 ms on the same machine.
 
 **Output never makes you wait.** `cat` a 50 MB log, run a noisy build, scroll
-a huge diff: Nyx gets through it two to three times faster than Ghostty, in
+a huge diff: NyX gets through it two to three times faster than Ghostty, in
 less memory.
 
 **It costs nothing when you are not using it.** No polling, no blinking, no
-background work. An idle Nyx uses 0% CPU.
+background work. An idle NyX uses 0% CPU.
 
 **Everything is already there.** Tabs, splits, scrollback search, a command
 palette, session restore and inline images work out of the box. No
@@ -33,7 +33,7 @@ multiplexer to set up, no plugins to install, one short config file if you
 want to change something.
 
 **It shows what your coding agent is doing.** Claude Code and Codex put their
-model, context use, cost and rate limits in Nyx's status bar, next to your
+model, context use, cost and rate limits in NyX's status bar, next to your
 git branch. One command sets it up.
 
 **It looks like one thing.** A single translucent window whose tab bar,
@@ -44,7 +44,7 @@ live controls for how much of the desktop shows through.
 
 Apple M4 Pro, macOS 26, against Ghostty 1.3.1, same window size.
 
-| | Nyx | Ghostty | |
+| | NyX | Ghostty | |
 |---|---|---|---|
 | Launch to first prompt | **19 ms** | 204 ms | 10× faster |
 | 50 MB of plain text | **0.21 s** | 0.47 s | 2.2× faster |
@@ -63,6 +63,7 @@ How these were measured, and how to run them yourself:
 - Translucent glass background with live fill and blur controls (⌘⇧O) and
   four presets, from Clear to Opaque
 - Tabs in the title bar
+- The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
 - Session restore: quit, relaunch, and your windows, tabs, splits and
   directories are back
@@ -94,13 +95,16 @@ How these were measured, and how to run them yourself:
 **A status bar that knows things**
 - Git branch and changed files, the running program, how the last command
   ended and how long it took
+- Percentages from your tools, such as rate-limit use, drawn as gauges that
+  turn orange from 75%
+- A [prompt to match](docs/prompt.md), for Starship
 - Claude Code and Codex: model, context use, cost and rate limits, set up with
   `nyx setup`
 - Your own scripts can add segments with one command
 
-## Nyx and the others
+## NyX and the others
 
-| | Nyx | Other terminals |
+| | NyX | Other terminals |
 |---|---|---|
 | Launch to prompt | 19 ms | 204 ms (Ghostty) |
 | Heavy output | 1.8–2.9× faster than Ghostty | |
@@ -110,7 +114,7 @@ How these were measured, and how to run them yourself:
 | Glass window with live controls | built in | varies |
 | Configuration | one short file | large option surface |
 
-Nyx is for the Mac only, and it has no plugin system or scripting language.
+NyX is for the Mac only, and it has no plugin system or scripting language.
 If you need Linux or Windows builds, or a scripting API, a larger terminal is
 the better choice today.
 
@@ -119,9 +123,9 @@ the better choice today.
 Requires macOS 13 or later and a Rust toolchain.
 
 ```sh
-git clone https://github.com/nguyenthuan155632/Nyx.git
-cd Nyx
-scripts/bundle.sh --install    # builds Nyx.app and copies it to /Applications
+git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install    # builds NyX.app and copies it to /Applications
 ```
 
 The app is signed ad hoc, not notarised.
@@ -129,7 +133,7 @@ The app is signed ad hoc, not notarised.
 Then, if you like:
 
 ```sh
-/Applications/Nyx.app/Contents/MacOS/nyx setup path   # put `nyx` on your PATH
+/Applications/NyX.app/Contents/MacOS/nyx setup path   # put `nyx` on your PATH
 nyx setup                                             # Claude Code and Codex in the status bar
 nyx ~/work/project                                    # open a directory from any shell
 ```
@@ -141,21 +145,22 @@ nyx ~/work/project                                    # open a directory from an
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
+| [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
 | [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs |
 | [Performance](docs/performance.md) | The full benchmarks and how to reproduce them |
-| [How Nyx is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
+| [How NyX is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
 
 ## Licence
 
-Nyx is released under either of the [MIT licence](LICENSE-MIT) or the
+NyX is released under either of the [MIT licence](LICENSE-MIT) or the
 [Apache License 2.0](LICENSE-APACHE), at your choice.
 
-Unless you state otherwise, any contribution you submit for inclusion in Nyx
+Unless you state otherwise, any contribution you submit for inclusion in NyX
 is licensed the same way, without additional terms. The bundled copy of
 winit in `vendor/winit` keeps its own licence (Apache-2.0).
 
 ## Acknowledgements
 
-Nyx stands on [wgpu](https://wgpu.rs),
+NyX stands on [wgpu](https://wgpu.rs),
 [winit](https://github.com/rust-windowing/winit) and
 [cosmic-text](https://github.com/pop-os/cosmic-text).

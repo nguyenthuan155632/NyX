@@ -2,7 +2,7 @@
 //! when there is one), `nyx setup` installs the status bar integrations,
 //! `nyx tabs` and `nyx tab` list and select the running app's tabs.
 //! Decided at the top of `main`, before any window or GPU work; started with
-//! no arguments from Finder or the Dock, Nyx runs as it always has.
+//! no arguments from Finder or the Dock, NyX runs as it always has.
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -17,7 +17,7 @@ use crate::setup;
 pub const LAUNCH: &str = "--launch";
 
 pub const HELP: &str = "\
-Nyx, a GPU terminal for macOS
+NyX, a GPU terminal for macOS
 
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
@@ -28,14 +28,14 @@ Usage:
   nyx --help | --version
 
 Opening:
-  If Nyx is running, it opens a new window (or with --tab, a tab in its
+  If NyX is running, it opens a new window (or with --tab, a tab in its
   front window) with the shell in DIR, and this command returns at once.
-  Otherwise Nyx starts, restores the last session, and opens DIR on top.
+  Otherwise NyX starts, restores the last session, and opens DIR on top.
 
 Commands:
   setup    install the status bar integrations (nyx setup --help)
   segment  set (with no TEXT: clear) status segment KEY of the pane this
-           runs in; does nothing outside Nyx
+           runs in; does nothing outside NyX
   tabs     list the running app's tabs, a line each: window number, tab
            index from 0, 1 for a window's active tab (else 0) and title,
            separated by tabs
@@ -71,11 +71,11 @@ pub enum Cli {
 pub struct Context {
     /// Standard input is a terminal: run from a shell, not from Finder.
     pub tty: bool,
-    /// The binary is the one inside Nyx.app.
+    /// The binary is the one inside NyX.app.
     pub bundled: bool,
     /// Started by Launch Services (Finder, the Dock, `open -a`): its parent
     /// is launchd. To Launch Services this process already is the running
-    /// Nyx, so it must not hand anything to `open -a` again.
+    /// NyX, so it must not hand anything to `open -a` again.
     pub launched: bool,
 }
 
@@ -145,7 +145,7 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if launch {
         return Ok(Cli::App(Some(Open { dir, tab })));
     }
-    // `open -a Nyx --args DIR`: this is the app, with no shell to resolve
+    // `open -a NyX --args DIR`: this is the app, with no shell to resolve
     // DIR against (Launch Services starts apps in `/`). Asking `open -a` to
     // start the app would only reach this same process, without DIR.
     if ctx.bundled && ctx.launched && !ctx.tty {
@@ -214,7 +214,7 @@ pub fn tabs(select: Option<SelectTab>) -> i32 {
 
 /// `nyx segment KEY [TEXT]`: send the segment to the app this shell runs
 /// in, found from `NYX_PANE` and `NYX_SOCKET` (read through `env`). Runs on
-/// every status line refresh, so it is quick and quiet: outside Nyx, or
+/// every status line refresh, so it is quick and quiet: outside NyX, or
 /// with no app listening, it does nothing and succeeds. It never starts the
 /// app. Returns the exit status.
 pub fn segment(key: &str, text: &OsString, env: impl Fn(&str) -> Option<OsString>) -> i32 {
@@ -284,7 +284,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The Nyx.app this binary is in, if it is the app's own binary.
+/// The NyX.app this binary is in, if it is the app's own binary.
 pub fn bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     bundle_of(&exe)
@@ -342,7 +342,7 @@ pub fn launch_args(open: &Open) -> Vec<OsString> {
 }
 
 /// Start the app, detached from this terminal: through Launch Services
-/// when this binary is in Nyx.app, so it is a proper app with a Dock icon;
+/// when this binary is in NyX.app, so it is a proper app with a Dock icon;
 /// otherwise this binary in a new session.
 fn launch(open: &Open) -> std::io::Result<()> {
     if let Some(app) = bundle() {
@@ -355,7 +355,7 @@ fn launch(open: &Open) -> std::io::Result<()> {
         return if status.success() {
             Ok(())
         } else {
-            Err(std::io::Error::other(format!("cannot start Nyx: open exited with {status}")))
+            Err(std::io::Error::other(format!("cannot start NyX: open exited with {status}")))
         };
     }
     use std::os::unix::process::CommandExt;
@@ -373,7 +373,7 @@ fn launch(open: &Open) -> std::io::Result<()> {
     }
     cmd.spawn()
         .map(drop)
-        .map_err(|err| std::io::Error::other(format!("cannot start Nyx: {err}")))
+        .map_err(|err| std::io::Error::other(format!("cannot start NyX: {err}")))
 }
 
 #[cfg(test)]
@@ -425,7 +425,7 @@ mod tests {
         assert!(parse(&args(&["--bogus"]), SHELL).is_err());
     }
 
-    /// `open -a Nyx --args DIR` with Nyx not running: this process is the
+    /// `open -a NyX --args DIR` with NyX not running: this process is the
     /// app and must open DIR itself.
     #[test]
     fn repro_launch_services_dir_argument_runs_the_app() {
@@ -464,7 +464,7 @@ mod tests {
         }
     }
 
-    /// Outside Nyx, or with no app there, `nyx segment` does nothing,
+    /// Outside NyX, or with no app there, `nyx segment` does nothing,
     /// quickly, and succeeds; it never starts the app or creates anything.
     #[test]
     fn segment_without_an_app_does_nothing() {
@@ -503,7 +503,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Inside Nyx it reaches the app.
+    /// Inside NyX it reaches the app.
     #[test]
     fn segment_reaches_the_app() {
         use std::io::Read;
@@ -584,8 +584,18 @@ mod tests {
     #[test]
     fn bundle_paths() {
         assert_eq!(
+            bundle_of(Path::new("/Applications/NyX.app/Contents/MacOS/nyx")),
+            Some(PathBuf::from("/Applications/NyX.app"))
+        );
+        // Any bundle name counts, so an app installed as Nyx.app before the
+        // rename, or one renamed in Finder, is still the bundled app.
+        assert_eq!(
             bundle_of(Path::new("/Applications/Nyx.app/Contents/MacOS/nyx")),
             Some(PathBuf::from("/Applications/Nyx.app"))
+        );
+        assert_eq!(
+            bundle_of(Path::new("/Users/me/Apps/Terminal X.app/Contents/MacOS/nyx")),
+            Some(PathBuf::from("/Users/me/Apps/Terminal X.app"))
         );
         assert_eq!(bundle_of(Path::new("/work/nyx/target/release/nyx")), None);
         assert_eq!(bundle_of(Path::new("/nyx")), None);

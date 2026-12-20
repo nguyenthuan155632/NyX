@@ -69,7 +69,7 @@ fn parse_git_status(out: &str) -> (Option<String>, usize) {
     (branch, lines.filter(|l| !l.is_empty()).count())
 }
 
-/// How the worker runs git. `Settings::default()` is what Nyx uses; tests
+/// How the worker runs git. `Settings::default()` is what NyX uses; tests
 /// point `git` at a stand-in.
 #[derive(Clone, Debug)]
 struct Settings {
@@ -82,7 +82,7 @@ struct Settings {
     /// A run taking longer than this stops listing untracked files for the
     /// pane's directory, the costly part of `git status` in big trees.
     slow: Duration,
-    /// Extra environment for git; empty in Nyx, tests keep the user's own
+    /// Extra environment for git; empty in NyX, tests keep the user's own
     /// git config out of their scratch repositories with it.
     env: Vec<(String, String)>,
 }

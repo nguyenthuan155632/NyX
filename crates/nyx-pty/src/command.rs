@@ -237,11 +237,11 @@ impl Command {
 
     fn environment(&self, user: &User) -> BTreeMap<OsString, OsString> {
         let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-        // When Nyx itself was started from a terminal (or tmux), sizes and
+        // When NyX itself was started from a terminal (or tmux), sizes and
         // that terminal's identity would mislead programs and shell
         // integrations running in ours.
         //
-        // The same goes for the session of an editor or coding agent Nyx was
+        // The same goes for the session of an editor or coding agent NyX was
         // started from: `claude` refuses to start inside what looks like
         // another Claude Code session, and `GIT_EDITOR=true` makes `git
         // commit` give up. Variables set in `[env]` are applied after this.
@@ -290,7 +290,7 @@ impl Command {
     }
 }
 
-/// Variables that belong to the terminal, editor or agent session Nyx was
+/// Variables that belong to the terminal, editor or agent session NyX was
 /// started from, not to the user: none of them is right in a new shell.
 const SESSION_VARIABLES: &[&str] = &[
     // Sizes and the identity of another terminal.

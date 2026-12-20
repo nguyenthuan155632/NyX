@@ -1,4 +1,4 @@
-//! One Nyx per user: the running app holds a lock in its state directory
+//! One NyX per user: the running app holds a lock in its state directory
 //! (next to the saved session) and listens on a Unix socket there, so `nyx
 //! DIR` run in a shell asks it to open a window instead of starting a second
 //! app that would restore, and then overwrite, the same session.
@@ -38,7 +38,7 @@
 //!   window to the front or focus it. An unknown window or tab is an error.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
-//! or with `error Nyx is busy` when it has not within `ANSWER_WAIT`.
+//! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -62,8 +62,8 @@ const MAX_ANSWER: u64 = 1024 * 1024;
 /// up on the answer.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(2);
 /// The answer when the event loop is gone.
-pub const QUITTING: &str = "Nyx is quitting";
-const BUSY: &str = "Nyx is busy";
+pub const QUITTING: &str = "NyX is quitting";
+const BUSY: &str = "NyX is busy";
 /// Longest request accepted; a path is far shorter.
 const MAX_REQUEST: usize = 64 * 1024;
 /// Most bytes of segment text kept; the status bar shows far fewer
@@ -298,7 +298,7 @@ pub fn decode(bytes: &[u8]) -> Result<Open, String> {
     Ok(Open { dir, tab })
 }
 
-/// This process is the one Nyx; held for as long as the app runs.
+/// This process is the one NyX; held for as long as the app runs.
 pub struct Lock {
     _file: File,
     dir: PathBuf,
@@ -460,7 +460,7 @@ pub fn send(dir: &Path, open: &Open) -> io::Result<Sent> {
                 }
                 let deadline = *deadline.get_or_insert_with(|| Instant::now() + STARTING_WAIT);
                 if Instant::now() >= deadline {
-                    return Err(io::Error::other(format!("Nyx is running but does not answer ({err})")));
+                    return Err(io::Error::other(format!("NyX is running but does not answer ({err})")));
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -544,7 +544,7 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
 /// `tab` request) and return its answer. Never starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket)
-        .map_err(|err| io::Error::new(err.kind(), format!("Nyx is not running ({err})")))?;
+        .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;
     exchange(stream, request)
 }
 
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(sent.unwrap(), Sent::NotRunning);
     }
 
-    /// `nyx A; nyx B` (or both at once) with Nyx not running: one app is
+    /// `nyx A; nyx B` (or both at once) with NyX not running: one app is
     /// started, with A, and B reaches it over the socket rather than
     /// starting it again (which would lose B).
     #[test]
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), open);
         // The app refuses: the client reports why.
         let err = send(&dir, &Open { dir: None, tab: true }).unwrap_err();
-        assert_eq!(err.to_string(), "Nyx is quitting");
+        assert_eq!(err.to_string(), "NyX is quitting");
         // A bad request gets an error reply rather than a hang.
         let mut raw = UnixStream::connect(socket_path(&dir)).unwrap();
         raw.write_all(b"hello\n").unwrap();

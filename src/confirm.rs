@@ -27,7 +27,7 @@ const MAX_NAMES: usize = 4;
 /// `None` when nothing runs, so it closes without asking.
 pub fn prompt(scope: Scope, running: &[Option<String>]) -> Option<Prompt> {
     let (title, button, place) = match scope {
-        Scope::App => ("Quit Nyx?", "Quit", "a pane"),
+        Scope::App => ("Quit NyX?", "Quit", "a pane"),
         Scope::Window => ("Close this window?", "Close", "this window"),
         Scope::Tab => ("Close this tab?", "Close", "this tab"),
         Scope::Pane => ("Close this pane?", "Close", "this pane"),
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(p.button, "Close");
 
         let p = prompt(Scope::App, &names(&["claude"])).unwrap();
-        assert_eq!(p.title, "Quit Nyx?");
+        assert_eq!(p.title, "Quit NyX?");
         assert_eq!(p.text, "claude is running in a pane.");
         assert_eq!(p.button, "Quit");
 

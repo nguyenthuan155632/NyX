@@ -1,4 +1,4 @@
-//! `nyx-vt`: the terminal emulation core of Nyx.
+//! `nyx-vt`: the terminal emulation core of NyX.
 //!
 //! Bytes from the program go in through [`Terminal::advance`]; the screen
 //! state, events ([`Terminal::drain_events`]) and reply bytes

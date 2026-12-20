@@ -1,4 +1,4 @@
-//! Pseudo-terminal spawning and I/O for Nyx.
+//! Pseudo-terminal spawning and I/O for NyX.
 //!
 //! [`Pty::spawn`] opens a PTY, starts a [`Command`] on it as a session leader
 //! and starts reading its output into a bounded buffer. [`Pty::attach`] then
