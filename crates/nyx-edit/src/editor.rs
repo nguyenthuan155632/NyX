@@ -1,17 +1,21 @@
 //! The editor's state and what each key does to it. No terminal here:
 //! events go in, the state (and text to put on the clipboard) comes out.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::doc::{Doc, Indent};
+use crate::doc::{Disk, Doc, Indent, Stamp};
 use crate::highlight::Highlighter;
 use crate::input::{Code, Event, Key, Mods, Mouse, MouseKind};
 use crate::lang::{self, Language};
 use crate::text::{self, Class};
+use crate::wrap::{self, Layout};
 
 /// What the editor is set up with.
 #[derive(Clone, Debug)]
@@ -20,6 +24,8 @@ pub struct Options {
     pub tab_width: usize,
     /// Fill of selected text.
     pub selection: [u8; 3],
+    /// Wrap long lines; `None` decides by the language (prose wraps).
+    pub wrap: Option<bool>,
 }
 
 impl Default for Options {
@@ -27,8 +33,14 @@ impl Default for Options {
         Options {
             tab_width: 4,
             selection: [0x26, 0x32, 0x4F],
+            wrap: None,
         }
     }
+}
+
+/// Whether text in `lang` is prose, which wraps unless told otherwise.
+pub fn prose(lang: &Language) -> bool {
+    matches!(lang.name, "Plain Text" | "Markdown" | "reStructuredText")
 }
 
 /// The selection; collapsed (anchor == head) it is the cursor.
@@ -82,7 +94,29 @@ pub enum Mode {
     GoTo(String),
     /// Closing with unsaved changes: save, discard or cancel.
     Close,
+    /// Saving over a file that changed on disk: overwrite, reload or
+    /// cancel; then quit when the save came from closing.
+    Conflict { quit: bool },
 }
+
+/// The file on disk is not what the buffer is based on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskNote {
+    /// Changed while the buffer has unsaved changes.
+    Changed,
+    /// Deleted, or no longer readable.
+    Deleted,
+}
+
+/// Rows of wrapped lines, for one text version and width.
+#[derive(Default)]
+struct Wraps {
+    key: (u64, usize, usize),
+    lines: HashMap<usize, Arc<Layout>>,
+}
+
+/// Lines kept in `Wraps` before it starts over.
+const MAX_WRAPS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -122,9 +156,15 @@ pub struct Editor {
     pub sel: Sel,
     /// Column kept while moving up and down.
     goal: Option<usize>,
-    /// First line and first column shown.
+    /// First line and first column shown, and rows of the first line
+    /// scrolled past when wrapping.
     pub top: usize,
+    pub top_row: usize,
     pub left: usize,
+    /// Long lines wrap at the window's edge.
+    pub wrap: bool,
+    wraps: RefCell<Wraps>,
+    single: Arc<Layout>,
     /// Terminal size.
     pub width: usize,
     pub height: usize,
@@ -145,6 +185,8 @@ pub struct Editor {
     pub quit: bool,
     last_click: Option<(Instant, usize, u8)>,
     drag: Option<(Unit, Range<usize>)>,
+    /// What is wrong with the file on disk, shown until it is put right.
+    pub disk_note: Option<DiskNote>,
 }
 
 impl Editor {
@@ -152,6 +194,7 @@ impl Editor {
         let first = text::line_text(&doc.rope, 0).into_owned();
         let lang = lang::detect(&doc.path, &first);
         let hl = Highlighter::new(lang, doc.bytes);
+        let wrap = opts.wrap.unwrap_or_else(|| prose(lang));
         Editor {
             doc,
             lang,
@@ -159,7 +202,11 @@ impl Editor {
             sel: Sel::default(),
             goal: None,
             top: 0,
+            top_row: 0,
             left: 0,
+            wrap,
+            wraps: RefCell::default(),
+            single: Arc::new(Layout::single()),
             width: 80,
             height: 24,
             opts,
@@ -176,6 +223,7 @@ impl Editor {
             quit: false,
             last_click: None,
             drag: None,
+            disk_note: None,
         }
     }
 
@@ -183,7 +231,13 @@ impl Editor {
         &self.doc.rope
     }
 
+    /// Unsaved changes, or a file deleted on disk that a save makes again.
     pub fn modified(&self) -> bool {
+        self.edited() || self.disk_note == Some(DiskNote::Deleted)
+    }
+
+    /// The text differs from what was read or last saved.
+    fn edited(&self) -> bool {
         self.undo.last().map_or(0, |s| s.id) != self.saved_id
     }
 
@@ -194,7 +248,8 @@ impl Editor {
     pub fn resize(&mut self, width: usize, height: usize) {
         self.width = width.max(1);
         self.height = height.max(1);
-        self.top = self.top.min(self.max_top());
+        self.clamp_top();
+        (self.top, self.top_row) = (self.top, self.top_row).min(self.max_top());
         self.scroll_to_cursor();
     }
 
@@ -238,6 +293,139 @@ impl Editor {
         self.message = Some((text.into(), tone));
     }
 
+    /// The editor is asking whether to save before it quits.
+    pub fn asking(&self) -> bool {
+        matches!(self.mode, Mode::Close | Mode::Conflict { quit: true })
+    }
+
+    // ----- rows ----------------------------------------------------------------
+
+    /// The rows of `line`: one when not wrapping.
+    pub fn layout(&self, line: usize) -> Arc<Layout> {
+        if !self.wrap {
+            return self.single.clone();
+        }
+        let key = (self.version, self.text_cols(), self.tab());
+        let mut wraps = self.wraps.borrow_mut();
+        if wraps.key != key || wraps.lines.len() >= MAX_WRAPS {
+            wraps.key = key;
+            wraps.lines.clear();
+        }
+        wraps
+            .lines
+            .entry(line)
+            .or_insert_with(|| Arc::new(wrap::layout(&text::line_text(&self.doc.rope, line), key.1, key.2)))
+            .clone()
+    }
+
+    fn rows_of(&self, line: usize) -> usize {
+        if self.wrap { self.layout(line).rows() } else { 1 }
+    }
+
+    /// The line and row char `pos` shows on, and its column on that row.
+    pub fn visual(&self, pos: usize) -> (usize, usize, usize) {
+        let rope = &self.doc.rope;
+        let line = rope.char_to_line(pos);
+        if !self.wrap {
+            return (line, 0, self.col_of(pos));
+        }
+        let text = text::line_text(rope, line);
+        let byte = rope.char_to_byte(pos) - rope.line_to_byte(line);
+        let (row, x) = self.layout(line).x_of(&text, byte, self.tab());
+        (line, row, x)
+    }
+
+    /// The char on row `row` of `line` nearest to column `x`.
+    fn pos_at(&self, line: usize, row: usize, x: usize) -> usize {
+        if !self.wrap {
+            return self.pos_at_col(line, x);
+        }
+        let rope = &self.doc.rope;
+        let text = text::line_text(rope, line);
+        let layout = self.layout(line);
+        let byte = layout.byte_at(&text, row.min(layout.rows() - 1), x, self.tab());
+        rope.byte_to_char(rope.line_to_byte(line) + byte)
+    }
+
+    /// The row `n` rows after (before, when negative) `at`, stopping at the
+    /// ends of the text; and the rows actually moved.
+    fn step(&self, at: (usize, usize), n: isize) -> ((usize, usize), usize) {
+        let last = self.doc.rope.len_lines() - 1;
+        if !self.wrap {
+            let line = (at.0 as isize + n).clamp(0, last as isize) as usize;
+            return ((line, 0), line.abs_diff(at.0));
+        }
+        let (mut line, mut row) = at;
+        let mut moved = 0;
+        while moved < n.unsigned_abs() {
+            if n > 0 {
+                if row + 1 < self.rows_of(line) {
+                    row += 1;
+                } else if line < last {
+                    (line, row) = (line + 1, 0);
+                } else {
+                    break;
+                }
+            } else if row > 0 {
+                row -= 1;
+            } else if line > 0 {
+                line -= 1;
+                row = self.rows_of(line) - 1;
+            } else {
+                break;
+            }
+            moved += 1;
+        }
+        ((line, row), moved)
+    }
+
+    /// The line and row shown on text row `y` (from 0), if any.
+    pub fn row_at(&self, y: usize) -> Option<(usize, usize)> {
+        let (at, moved) = self.step((self.top, self.top_row), y as isize);
+        if moved < y || (!self.wrap && self.top + y >= self.doc.rope.len_lines()) {
+            return None;
+        }
+        Some(at)
+    }
+
+    /// The row after `at`, if there is one.
+    pub fn next_row(&self, at: (usize, usize)) -> Option<(usize, usize)> {
+        let (next, moved) = self.step(at, 1);
+        (moved == 1).then_some(next)
+    }
+
+    /// The text row (from 0) row `at` shows on, if it is in view.
+    pub fn screen_row(&self, at: (usize, usize)) -> Option<usize> {
+        let top = (self.top, self.top_row);
+        if at < top {
+            return None;
+        }
+        if !self.wrap {
+            return (at.0 - top.0 < self.text_rows()).then_some(at.0 - top.0);
+        }
+        let mut row = top;
+        for y in 0..self.text_rows() {
+            if row == at {
+                return Some(y);
+            }
+            let (next, moved) = self.step(row, 1);
+            if moved == 0 {
+                break;
+            }
+            row = next;
+        }
+        None
+    }
+
+    /// Turns wrapping on or off.
+    pub fn set_wrap(&mut self, on: bool) {
+        self.wrap = on;
+        self.left = 0;
+        self.top_row = 0;
+        self.goal = None;
+        self.scroll_to_cursor();
+    }
+
     // ----- events ----------------------------------------------------------
 
     pub fn handle(&mut self, event: Event, now: Instant) {
@@ -249,6 +437,7 @@ impl Editor {
                     Mode::Find => self.find_key(key),
                     Mode::GoTo(text) => self.goto_key(key, text),
                     Mode::Close => self.close_key(key),
+                    Mode::Conflict { quit } => self.conflict_key(key, quit),
                 }
             }
             Event::Paste(text) => match &mut self.mode {
@@ -261,10 +450,11 @@ impl Editor {
                 Mode::GoTo(query) => {
                     query.extend(text.chars().filter(|c| c.is_ascii_digit() || *c == ':'));
                 }
-                Mode::Close => {}
+                Mode::Close | Mode::Conflict { .. } => {}
             },
             Event::Mouse(mouse) => self.mouse(mouse, now),
-            Event::Focus(_) => {}
+            Event::Focus(true) => self.check_disk(),
+            Event::Focus(false) => {}
         }
     }
 
@@ -290,8 +480,8 @@ impl Editor {
             (Code::Right, Mods::NONE) => self.move_h(shift, |e, p| e.right(p), false),
             (Code::Left, Mods::ALT) => self.move_to(shift, |e, p| e.word_left(p)),
             (Code::Right, Mods::ALT) => self.move_to(shift, |e, p| e.word_right(p)),
-            (Code::Left, Mods::CMD) | (Code::Home, Mods::NONE) => self.move_to(shift, |e, p| e.smart_home(p)),
-            (Code::Right, Mods::CMD) | (Code::End, Mods::NONE) => self.move_to(shift, |e, p| e.line_end_of(p)),
+            (Code::Left, Mods::CMD) | (Code::Home, Mods::NONE) => self.move_to(shift, |e, p| e.home(p)),
+            (Code::Right, Mods::CMD) | (Code::End, Mods::NONE) => self.move_to(shift, |e, p| e.end(p)),
             (Code::Up, Mods::NONE) => self.move_v(shift, -1),
             (Code::Down, Mods::NONE) => self.move_v(shift, 1),
             (Code::Up, Mods::ALT) => self.move_to(shift, |e, p| e.paragraph(p, false)),
@@ -307,6 +497,11 @@ impl Editor {
                     self.sel = Sel::at(self.sel.head);
                 }
             }
+            // Option+Z, as NyX sends it with Option as Alt.
+            (Code::Char('z' | 'Z'), Mods::ALT) => {
+                self.set_wrap(!self.wrap);
+                self.set_message(if self.wrap { "Wrapping long lines" } else { "Not wrapping long lines" }, Tone::Info);
+            }
 
             // Commands: Cmd as NyX sends it, Ctrl for other terminals.
             (Code::Char(c), m) if m == Mods::CMD || m == Mods::CTRL => {
@@ -319,7 +514,7 @@ impl Editor {
     fn command(&mut self, c: char, shift: bool, cmd: bool) {
         match c {
             's' => {
-                self.save();
+                self.save_then(false);
             }
             'z' if shift => self.redo(),
             'z' => self.undo(),
@@ -442,6 +637,25 @@ impl Editor {
         text::line_end(&self.doc.rope, self.doc.rope.char_to_line(pos))
     }
 
+    /// Home: the start of a wrapped row, then of the line's text.
+    fn home(&self, pos: usize) -> usize {
+        let (line, row, _) = self.visual(pos);
+        if row > 0 {
+            let start = self.pos_at(line, row, 0);
+            if pos != start {
+                return start;
+            }
+        }
+        self.smart_home(pos)
+    }
+
+    /// End: the end of a wrapped row, then of the line.
+    fn end(&self, pos: usize) -> usize {
+        let (line, row, _) = self.visual(pos);
+        let end = self.pos_at(line, row, usize::MAX);
+        if pos != end { end } else { self.line_end_of(pos) }
+    }
+
     /// The line's start, or the end of the line before when already there.
     fn line_start_or_join(&self, pos: usize) -> usize {
         let rope = &self.doc.rope;
@@ -498,29 +712,31 @@ impl Editor {
         self.move_to(extend, to);
     }
 
+    /// Up and Down: by row, wrapped rows too, keeping the column.
     fn move_v(&mut self, extend: bool, dir: isize) {
-        let line = self.cursor_line();
-        let goal = self.goal.unwrap_or_else(|| self.col_of(self.sel.head));
+        let (line, row, x) = self.visual(self.sel.head);
+        let goal = self.goal.unwrap_or(x);
         let last = self.doc.rope.len_lines() - 1;
-        let head = if dir < 0 && line == 0 {
+        let head = if dir < 0 && line == 0 && row == 0 {
             0
-        } else if dir > 0 && line == last {
+        } else if dir > 0 && line == last && row + 1 == self.rows_of(last) {
             self.doc.rope.len_chars()
         } else {
-            self.pos_at_col((line as isize + dir) as usize, goal)
+            let ((line, row), _) = self.step((line, row), dir);
+            self.pos_at(line, row, goal)
         };
         self.place(head, extend);
         self.goal = Some(goal);
     }
 
     fn page(&mut self, extend: bool, dir: isize) {
-        let rows = self.text_rows().saturating_sub(1).max(1);
-        let line = self.cursor_line();
-        let last = self.doc.rope.len_lines() - 1;
-        let goal = self.goal.unwrap_or_else(|| self.col_of(self.sel.head));
-        let target = if dir < 0 { line.saturating_sub(rows) } else { (line + rows).min(last) };
-        self.top = if dir < 0 { self.top.saturating_sub(rows) } else { (self.top + rows).min(self.max_top()) };
-        let head = self.pos_at_col(target, goal);
+        let rows = self.text_rows().saturating_sub(1).max(1) as isize * dir;
+        let (line, row, x) = self.visual(self.sel.head);
+        let goal = self.goal.unwrap_or(x);
+        let (target, _) = self.step((line, row), rows);
+        let (top, _) = self.step((self.top, self.top_row), rows);
+        (self.top, self.top_row) = top.min(self.max_top());
+        let head = self.pos_at(target.0, target.1, goal);
         self.place(head, extend);
         self.goal = Some(goal);
     }
@@ -531,21 +747,39 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    fn max_top(&self) -> usize {
-        self.doc.rope.len_lines().saturating_sub(self.text_rows())
+    /// The furthest the view scrolls: the last row at the bottom.
+    fn max_top(&self) -> (usize, usize) {
+        let last = self.doc.rope.len_lines() - 1;
+        self.step((last, self.rows_of(last) - 1), 1 - self.text_rows() as isize).0
+    }
+
+    /// Keeps the first row shown within the text: edits and resizes
+    /// change the rows.
+    pub fn clamp_top(&mut self) {
+        let last = self.doc.rope.len_lines() - 1;
+        if self.top > last {
+            (self.top, self.top_row) = (last, usize::MAX);
+        }
+        self.top_row = self.top_row.min(self.rows_of(self.top) - 1);
     }
 
     /// Scrolls so the cursor is in view.
     pub fn scroll_to_cursor(&mut self) {
+        self.clamp_top();
         let rows = self.text_rows();
-        let line = self.cursor_line();
-        if line < self.top {
-            self.top = line;
-        } else if line >= self.top + rows {
-            self.top = line + 1 - rows;
+        let (line, row, col) = self.visual(self.sel.head);
+        let at = (line, row);
+        let top = (self.top, self.top_row);
+        if at < top {
+            (self.top, self.top_row) = at;
+        } else if at > self.step(top, rows as isize - 1).0 {
+            (self.top, self.top_row) = self.step(at, 1 - rows as isize).0;
+        }
+        if self.wrap {
+            self.left = 0;
+            return;
         }
         let cols = self.text_cols();
-        let col = self.col_of(self.sel.head);
         // Some room on either side when scrolling sideways.
         let margin = (cols / 6).min(8);
         if col < self.left {
@@ -555,10 +789,22 @@ impl Editor {
         }
     }
 
-    /// Scrolls by `lines` without moving the cursor.
-    pub fn scroll(&mut self, lines: isize) {
-        let top = self.top as isize + lines;
-        self.top = (top.max(0) as usize).min(self.max_top());
+    /// Scrolls the cursor's row into view about `1 / part` down the
+    /// window, unless it shows already.
+    fn reveal(&mut self, part: usize) {
+        let (line, row, _) = self.visual(self.sel.head);
+        if self.screen_row((line, row)).is_none() {
+            let up = (self.text_rows() / part) as isize;
+            (self.top, self.top_row) = self.step((line, row), -up).0.min(self.max_top());
+        }
+        self.scroll_to_cursor();
+    }
+
+    /// Scrolls by `rows` without moving the cursor.
+    pub fn scroll(&mut self, rows: isize) {
+        self.clamp_top();
+        let (top, _) = self.step((self.top, self.top_row), rows);
+        (self.top, self.top_row) = top.min(self.max_top());
     }
 
     // ----- editing -------------------------------------------------------------
@@ -869,11 +1115,39 @@ impl Editor {
         }
     }
 
+    /// Saves, unless the file changed on disk: then asks first. Whether the
+    /// file now holds the text.
     pub fn save(&mut self) -> bool {
+        self.save_then(false)
+    }
+
+    /// Saves, and with `quit` quits once saved (also after the question
+    /// about a file changed on disk).
+    fn save_then(&mut self, quit: bool) -> bool {
+        if let Some(Disk::Changed(bytes, stamp)) = self.doc.disk(false) {
+            if self.edited() {
+                self.mode = Mode::Conflict { quit };
+                return false;
+            }
+            // Nothing of ours to write over the newer file.
+            if !self.reload(bytes, stamp) {
+                return false;
+            }
+        } else if !self.write() {
+            return false;
+        }
+        if quit {
+            self.quit = true;
+        }
+        true
+    }
+
+    fn write(&mut self) -> bool {
         match self.doc.save() {
             Ok(()) => {
                 self.saved_id = self.undo.last().map_or(0, |s| s.id);
                 self.group_break = true;
+                self.disk_note = None;
                 self.set_message("Saved", Tone::Good);
                 true
             }
@@ -882,6 +1156,120 @@ impl Editor {
                 false
             }
         }
+    }
+
+    /// The file changed on disk and the buffer has changes: (O)verwrite,
+    /// (R)eload and lose them, or Esc.
+    fn conflict_key(&mut self, key: Key, quit: bool) {
+        let plain = key.mods.base() == Mods::NONE;
+        match key.code {
+            Code::Char('o' | 'O') if plain => {
+                self.mode = Mode::Edit;
+                if self.write() && quit {
+                    self.quit = true;
+                }
+            }
+            Code::Char('r' | 'R') if plain => {
+                self.mode = Mode::Edit;
+                let ok = match self.doc.read_now() {
+                    Ok((bytes, stamp)) => self.reload(bytes, stamp),
+                    Err(err) => {
+                        self.set_message(format!("Cannot reload: {err}"), Tone::Error);
+                        false
+                    }
+                };
+                if ok && quit {
+                    self.quit = true;
+                }
+            }
+            Code::Esc => self.mode = Mode::Edit,
+            _ => {}
+        }
+    }
+
+    /// Looks whether the file changed on disk (a stat; it is read only when
+    /// that has changed since the last look) and acts: a buffer without
+    /// changes is reloaded, one with changes gets a notice.
+    pub fn check_disk(&mut self) {
+        match self.doc.disk(true) {
+            None => {}
+            Some(Disk::Same) => self.disk_note = None,
+            Some(Disk::Gone) => self.disk_note = Some(DiskNote::Deleted),
+            Some(Disk::Changed(bytes, stamp)) => {
+                if self.edited() {
+                    self.disk_note = Some(DiskNote::Changed);
+                } else {
+                    self.reload(bytes, stamp);
+                }
+            }
+        }
+    }
+
+    /// Puts `bytes`, the file as read now, in the buffer as one undo step
+    /// (undo gives back what was there). The cursor keeps its line and
+    /// column, the view its place.
+    fn reload(&mut self, bytes: Vec<u8>, stamp: Stamp) -> bool {
+        let fresh = match Doc::from_bytes(self.doc.path.clone(), bytes.clone()) {
+            Ok(doc) => doc,
+            Err(err) => {
+                self.disk_note = Some(DiskNote::Changed);
+                self.set_message(format!("Cannot reload: {err}"), Tone::Error);
+                return false;
+            }
+        };
+        let rope = &self.doc.rope;
+        let line_col = |p: usize| {
+            let line = rope.char_to_line(p);
+            (line, p - rope.line_to_char(line))
+        };
+        let (head, anchor) = (line_col(self.sel.head), line_col(self.sel.anchor));
+        let view = (self.top, self.top_row, self.left);
+        let old: String = rope.to_string();
+        let new: String = fresh.rope.to_string();
+        // Only what differs: a small undo step, and colours kept elsewhere.
+        let prefix = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+        let prefix = (0..=prefix).rev().find(|&i| old.is_char_boundary(i) && new.is_char_boundary(i)).unwrap_or(0);
+        let room = old.len().min(new.len()) - prefix;
+        let suffix = old.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(a, b)| a == b).count();
+        let suffix = (0..=suffix)
+            .rev()
+            .find(|&i| old.is_char_boundary(old.len() - i) && new.is_char_boundary(new.len() - i))
+            .unwrap_or(0);
+        let from = text::byte_to_char(&old, prefix);
+        let to = from + old[prefix..old.len() - suffix].chars().count();
+        let before = self.sel;
+        let mut changes = Vec::new();
+        self.replace(&mut changes, from..to, &new[prefix..new.len() - suffix]);
+        self.group_break = true;
+        self.commit(changes, before, Kind::Other);
+        self.saved_id = self.undo.last().map_or(0, |s| s.id);
+        self.doc.ending = fresh.ending;
+        self.doc.bom = fresh.bom;
+        self.doc.indent = fresh.indent;
+        self.doc.bytes = fresh.bytes;
+        self.doc.based_on(&bytes, stamp);
+        let rope = &self.doc.rope;
+        let at = |(line, col): (usize, usize)| {
+            let line = line.min(rope.len_lines() - 1);
+            let pos = rope.line_to_char(line) + col.min(text::line_len(rope, line));
+            // Not inside a grapheme cluster.
+            let text = text::line_text(rope, line);
+            let start = rope.line_to_char(line);
+            let byte = text::char_to_byte(&text, pos - start);
+            let byte = text.grapheme_indices(true).map(|(i, _)| i).take_while(|&i| i <= byte).last().unwrap_or(0);
+            start + text::byte_to_char(&text, if pos - start >= text::line_len(rope, line) { text.len() } else { byte })
+        };
+        self.sel = Sel { anchor: at(anchor), head: at(head) };
+        (self.top, self.top_row, self.left) = view;
+        self.clamp_top();
+        self.goal = None;
+        self.drag = None;
+        self.disk_note = None;
+        if self.mode == Mode::Find {
+            self.search(false);
+        }
+        self.set_message("Reloaded", Tone::Good);
+        true
     }
 
     fn close(&mut self) {
@@ -896,9 +1284,7 @@ impl Editor {
         let save = key.code == Code::Enter || (key.code == Code::Char('s') && (key.mods.cmd() || key.mods.ctrl()));
         if save {
             self.mode = Mode::Edit;
-            if self.save() {
-                self.quit = true;
-            }
+            self.save_then(true);
         } else if matches!(key.code, Code::Char('d' | 'D')) && key.mods.base() == Mods::NONE {
             self.quit = true;
         } else if key.code == Code::Esc {
@@ -1040,12 +1426,7 @@ impl Editor {
         self.group_break = true;
         self.goal = None;
         // Centre a match that is off screen.
-        let line = self.cursor_line();
-        let rows = self.text_rows();
-        if line < self.top || line >= self.top + rows {
-            self.top = line.saturating_sub(rows / 2).min(self.max_top());
-        }
-        self.scroll_to_cursor();
+        self.reveal(2);
     }
 
     /// The next match after the selection (or the one before), wrapping.
@@ -1136,11 +1517,7 @@ impl Editor {
         self.sel = Sel::at(pos);
         self.group_break = true;
         self.goal = None;
-        let rows = self.text_rows();
-        if line < self.top || line >= self.top + rows {
-            self.top = line.saturating_sub(rows / 3).min(self.max_top());
-        }
-        self.scroll_to_cursor();
+        self.reveal(3);
     }
 
     // ----- mouse -------------------------------------------------------------------
@@ -1148,14 +1525,11 @@ impl Editor {
     /// The text position under a cell; rows above or below the text count
     /// as its first or last row.
     fn pos_at_cell(&self, col: usize, row: usize) -> usize {
-        let rope = &self.doc.rope;
-        let row = row.clamp(1, self.text_rows()) - 1;
-        let line = self.top + row;
-        if line >= rope.len_lines() {
-            return rope.len_chars();
-        }
+        let Some((line, row)) = self.row_at(row.clamp(1, self.text_rows()) - 1) else {
+            return self.doc.rope.len_chars();
+        };
         let col = col.saturating_sub(self.gutter()) + self.left;
-        self.pos_at_col(line, col)
+        self.pos_at(line, row, col)
     }
 
     /// The run of graphemes of one class around `pos`, in its line.
@@ -1206,7 +1580,7 @@ impl Editor {
         );
         if self.mode != Mode::Edit && !wheel {
             // A click in the text leaves the find or go-to field.
-            if m.kind == MouseKind::Press && m.row > 0 && m.row <= self.text_rows() && self.mode != Mode::Close {
+            if m.kind == MouseKind::Press && m.row > 0 && m.row <= self.text_rows() && !matches!(self.mode, Mode::Close | Mode::Conflict { .. }) {
                 self.mode = Mode::Edit;
             } else {
                 return;
@@ -1216,8 +1590,8 @@ impl Editor {
         match m.kind {
             MouseKind::WheelUp => self.scroll(-3),
             MouseKind::WheelDown => self.scroll(3),
-            MouseKind::WheelLeft => self.left = self.left.saturating_sub(4),
-            MouseKind::WheelRight => self.left += 4,
+            MouseKind::WheelLeft if !self.wrap => self.left = self.left.saturating_sub(4),
+            MouseKind::WheelRight if !self.wrap => self.left += 4,
             MouseKind::Press if m.button == 0 => {
                 if m.row == 0 || m.row > rows {
                     return;
@@ -1263,8 +1637,8 @@ impl Editor {
                 } else {
                     Sel { anchor: first.start, head: r.end.max(first.end) }
                 };
-                let line = self.cursor_line();
-                if line < self.top || line >= self.top + rows {
+                let (line, row, _) = self.visual(self.sel.head);
+                if self.screen_row((line, row)).is_none() {
                     self.scroll_to_cursor();
                 }
             }

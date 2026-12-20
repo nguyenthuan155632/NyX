@@ -23,7 +23,7 @@ NyX, a GPU terminal for macOS
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
-  nyx edit FILE[:LINE]
+  nyx edit [--wrap | --no-wrap] FILE[:LINE]
   nyx segment KEY [TEXT]
   nyx tabs
   nyx tab WINDOW INDEX
@@ -36,7 +36,9 @@ Opening:
 
 Commands:
   edit     edit FILE in this terminal with NyX's editor, at LINE when
-           given; a FILE that does not exist is made on the first save
+           given; a FILE that does not exist is made on the first save;
+           --wrap / --no-wrap wrap long lines or not (default: prose
+           wraps, code does not)
   setup    install the status bar integrations (nyx setup --help)
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside NyX
@@ -60,8 +62,8 @@ pub enum Cli {
     /// Ask the running app, or a new one, to open a directory.
     Open { dir: Option<PathBuf>, tab: bool },
     Setup(setup::Args),
-    /// Edit a file in this terminal.
-    Edit { path: PathBuf, line: Option<usize>, col: Option<usize> },
+    /// Edit a file in this terminal; `wrap` from `--wrap` / `--no-wrap`.
+    Edit { path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool> },
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
     /// List the running app's tabs.
@@ -164,11 +166,22 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     Ok(Cli::Open { dir, tab })
 }
 
-const EDIT_USAGE: &str = "usage: nyx edit FILE[:LINE[:COLUMN]]";
+const EDIT_USAGE: &str = "usage: nyx edit [--wrap | --no-wrap] FILE[:LINE[:COLUMN]]";
 
-/// `nyx edit [--] FILE[:LINE[:COLUMN]][:]`. A file whose name really ends
-/// in `:12` (`exists` says so) keeps it.
+/// `nyx edit [--wrap | --no-wrap] [--] FILE[:LINE[:COLUMN]][:]`. A file
+/// whose name really ends in `:12` (`exists` says so) keeps it.
 fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
+    let mut args = args;
+    let mut wrap = None;
+    while let [flag, rest @ ..] = args {
+        match flag.to_str() {
+            Some("--wrap") => wrap = Some(true),
+            Some("--no-wrap") => wrap = Some(false),
+            _ => break,
+        }
+        args = rest;
+    }
+    let edit = |path: PathBuf, line, col| Cli::Edit { path, line, col, wrap };
     let file = match args {
         [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
         [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
@@ -182,7 +195,7 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
     if file.is_empty() {
         return Err(EDIT_USAGE.into());
     }
-    let plain = Cli::Edit { path: path.clone(), line: None, col: None };
+    let plain = edit(path.clone(), None, None);
     let Some(text) = file.to_str().filter(|_| !exists(&path)) else {
         return Ok(plain);
     };
@@ -198,23 +211,25 @@ fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli,
     let rest = parts.next();
     Ok(match (rest, middle.and_then(number), last) {
         (Some(name), Some(line), Some(col)) if !name.is_empty() => {
-            Cli::Edit { path: name.into(), line: Some(line), col: Some(col) }
+            edit(name.into(), Some(line), Some(col))
         }
         _ => match text.rsplit_once(':') {
             Some((name, line)) if !name.is_empty() && number(line).is_some() => {
-                Cli::Edit { path: name.into(), line: number(line), col: None }
+                edit(name.into(), number(line), None)
             }
             _ => plain,
         },
     })
 }
 
-/// `nyx edit`: the editor on this terminal, with the colours of the config.
+/// `nyx edit`: the editor on this terminal, with the colours and the wrap
+/// setting of the config (`wrap`, from the command line, goes first).
 /// Returns the exit status.
-pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>) -> i32 {
+pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool>) -> i32 {
     let config = crate::config::load_quiet();
     let theme = config.colors.theme();
-    let opts = nyx_edit::Options { selection: theme.selection, ..Default::default() };
+    let wrap = wrap.or(config.editor.wrap.on());
+    let opts = nyx_edit::Options { selection: theme.selection, wrap, ..Default::default() };
     nyx_edit::run(nyx_edit::tty::Args { path, line, col, opts })
 }
 
@@ -469,7 +484,7 @@ mod tests {
             parse_edit(&refs, exists)
         };
         let none = &|_: &Path| false;
-        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col });
+        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col, wrap: None });
         assert_eq!(edit(&["a.rs"], none), e("a.rs", None, None));
         assert_eq!(edit(&["a.rs:12"], none), e("a.rs", Some(12), None));
         assert_eq!(edit(&["src/a.rs:12:5"], none), e("src/a.rs", Some(12), Some(5)));
@@ -491,6 +506,12 @@ mod tests {
         // Through `parse`, from any context.
         assert_eq!(parse(&args(&["edit", "--", "x.txt"]), FINDER), e("x.txt", None, None));
         assert_eq!(parse(&args(&["edit", "x.txt:3"]), SHELL), e("x.txt", Some(3), None));
+        // Wrapping, before the file.
+        let w = |p: &str, wrap| Ok(Cli::Edit { path: p.into(), line: Some(2), col: None, wrap });
+        assert_eq!(edit(&["--wrap", "a.md:2"], none), w("a.md", Some(true)));
+        assert_eq!(edit(&["--no-wrap", "--", "a.md:2"], none), w("a.md", Some(false)));
+        assert_eq!(edit(&["--wrap", "--no-wrap", "a.md:2"], none), w("a.md", Some(false)));
+        assert!(edit(&["--wrap"], none).is_err());
     }
 
     #[test]

@@ -4216,7 +4216,7 @@ fn main() {
         Ok(cli::Cli::Segment { key, text }) => {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
-        Ok(cli::Cli::Edit { path, line, col }) => std::process::exit(cli::edit(path, line, col)),
+        Ok(cli::Cli::Edit { path, line, col, wrap }) => std::process::exit(cli::edit(path, line, col, wrap)),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {

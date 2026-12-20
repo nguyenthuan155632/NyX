@@ -48,6 +48,7 @@ pub struct Config {
     pub colors: Colors,
     pub glass: Glass,
     pub finder: Finder,
+    pub editor: Editor,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -108,6 +109,34 @@ pub struct Finder {
     pub editor: Option<String>,
 }
 
+/// `nyx edit`, NyX's own editor.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Editor {
+    /// Wrap long lines: always, never, or for prose only (the default).
+    pub wrap: Wrap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Wrap {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl Wrap {
+    /// As the editor takes it: `None` leaves it to the file's language.
+    pub fn on(self) -> Option<bool> {
+        match self {
+            Wrap::Auto => None,
+            Wrap::On => Some(true),
+            Wrap::Off => Some(false),
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -127,6 +156,7 @@ impl Default for Config {
             colors: Colors::default(),
             glass: Glass::default(),
             finder: Finder::default(),
+            editor: Editor::default(),
             warnings: Vec::new(),
         }
     }
@@ -294,7 +324,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass" | "finder"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder" | "editor"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -734,6 +764,17 @@ mod tests {
         assert_eq!(cfg.glass.fill, 1.0);
         assert_eq!(cfg.glass.blur, 36.0);
         assert!(parse("[glass]\nopacity = 1\n").is_err());
+    }
+
+    #[test]
+    fn editor_wrap() {
+        assert_eq!(parse("").unwrap().editor.wrap.on(), None);
+        assert_eq!(parse("[editor]\nwrap = \"on\"\n").unwrap().editor.wrap.on(), Some(true));
+        assert_eq!(parse("[editor]\nwrap = \"off\"\n").unwrap().editor.wrap.on(), Some(false));
+        assert_eq!(parse("[editor]\nwrap = \"auto\"\n").unwrap().editor.wrap.on(), None);
+        let (cfg, warnings) = super::parse("cols = 90\n[editor]\nwrap = \"yes\"\n");
+        assert_eq!((cfg.cols, cfg.editor.wrap.on()), (90, None));
+        assert!(warnings[0].starts_with("editor.wrap"), "{warnings:?}");
     }
 
     #[test]

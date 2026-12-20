@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use crate::editor::{Editor, Mode, Tone};
+use crate::editor::{DiskNote, Editor, Mode, Tone};
 use crate::highlight::{Span, Style};
 use crate::text;
 use unicode_segmentation::UnicodeSegmentation;
@@ -219,21 +219,17 @@ fn cursor_cell(ed: &Editor) -> Option<(usize, usize)> {
     }
     match &ed.mode {
         Mode::Edit => {
-            let line = ed.cursor_line();
-            let rows = ed.text_rows();
-            if line < ed.top || line >= ed.top + rows {
-                return None;
-            }
-            let col = ed.col_of(ed.sel.head);
+            let (line, row, col) = ed.visual(ed.sel.head);
+            let y = ed.screen_row((line, row))?;
             if col < ed.left || col >= ed.left + ed.text_cols() {
                 return None;
             }
             let x = ed.gutter() + col - ed.left;
-            (x < ed.width).then_some((x, 1 + line - ed.top))
+            (x < ed.width).then_some((x, 1 + y))
         }
         Mode::Find => Some(((PROMPT_PAD + width_of(FIND) + width_of(&ed.find.query)).min(ed.width.saturating_sub(1)), last)),
         Mode::GoTo(text) => Some(((PROMPT_PAD + width_of(GOTO) + text.len()).min(ed.width.saturating_sub(1)), last)),
-        Mode::Close => None,
+        Mode::Close | Mode::Conflict { .. } => None,
     }
 }
 
@@ -249,8 +245,19 @@ fn compose(ed: &mut Editor, dir: &str) -> Vec<String> {
     let mut rows = Vec::with_capacity(height);
     rows.push(title(ed, dir));
     let ready = ed.hl.ready();
-    for y in 0..ed.text_rows() {
-        rows.push(text_row(ed, ed.top + y, ready));
+    ed.clamp_top();
+    let mut at = Some((ed.top, ed.top_row));
+    let mut line: Option<Line> = None;
+    for _ in 0..ed.text_rows() {
+        let Some((l, r)) = at else {
+            rows.push(Row::new(width).finish(None));
+            continue;
+        };
+        if line.as_ref().is_none_or(|x| x.line != l) {
+            line = Some(Line::new(ed, l, ready));
+        }
+        rows.push(text_row(ed, line.as_ref().unwrap(), r));
+        at = ed.next_row((l, r));
     }
     rows.push(status(ed));
     rows
@@ -324,6 +331,10 @@ fn status(ed: &Editor) -> String {
             row.text(Pen::fg(YELLOW).on(BAR), "Save changes?", usize::MAX);
             row.text(muted, "  (Enter) save · (D) discard · (Esc) cancel", usize::MAX);
         }
+        Mode::Conflict { .. } => {
+            row.text(Pen::fg(YELLOW).on(BAR), "File changed on disk:", usize::MAX);
+            row.text(muted, "  (O) overwrite · (R) reload and lose changes · (Esc) cancel", usize::MAX);
+        }
         Mode::Edit => {
             let rope = ed.rope();
             let line = ed.cursor_line();
@@ -339,6 +350,14 @@ fn status(ed: &Editor) -> String {
                 };
                 row.text(muted, &text, usize::MAX);
             }
+            if let Some(note) = ed.disk_note {
+                let text = match note {
+                    DiskNote::Changed => "File changed on disk",
+                    DiskNote::Deleted => "Deleted on disk",
+                };
+                row.spaces(bar, 3);
+                row.text(Pen::fg(YELLOW).on(BAR), text, usize::MAX);
+            }
             if let Some((text, tone)) = &ed.message {
                 let pen = match tone {
                     Tone::Info => bar,
@@ -350,6 +369,9 @@ fn status(ed: &Editor) -> String {
             }
             let encoding = if ed.doc.bom { "UTF-8 BOM" } else { "UTF-8" };
             right = format!("{}   {}   {encoding}", ed.doc.indent.label(), ed.doc.ending.name());
+            if ed.wrap {
+                right.insert_str(0, "Wrap   ");
+            }
         }
     }
     let w = width_of(&right) + PROMPT_PAD;
@@ -370,48 +392,73 @@ fn byte_range(s: &str, start: usize, r: &std::ops::Range<usize>) -> std::ops::Ra
     text::char_to_byte(s, a)..text::char_to_byte(s, b)
 }
 
-fn text_row(ed: &mut Editor, line: usize, ready: bool) -> String {
+/// What the rows of one line need, worked out once for them all.
+struct Line {
+    line: usize,
+    text: String,
+    layout: std::sync::Arc<crate::wrap::Layout>,
+    spans: Vec<Span>,
+    /// Bytes selected, and whether the selection runs on past the end.
+    selected: std::ops::Range<usize>,
+    newline_selected: bool,
+    matches: Vec<std::ops::Range<usize>>,
+}
+
+impl Line {
+    fn new(ed: &mut Editor, line: usize, ready: bool) -> Line {
+        let rope = &ed.doc.rope;
+        let text = text::line_text(rope, line).into_owned();
+        let start = rope.line_to_char(line);
+        let len = text.chars().count();
+        let sel = ed.sel.range();
+        let selected = byte_range(&text, start, &sel);
+        let newline_selected = sel.start <= start + len && sel.end > start + len;
+        let mut matches = Vec::new();
+        if ed.mode == Mode::Find {
+            let end = start + len;
+            let first = ed.find.matches.partition_point(|m| m.end <= start);
+            for m in ed.find.matches[first..].iter().take_while(|m| m.start <= end) {
+                matches.push(byte_range(&text, start, m));
+            }
+        }
+        let spans = if ready { ed.hl.spans(rope, line).map(<[Span]>::to_vec).unwrap_or_default() } else { Vec::new() };
+        let layout = ed.layout(line);
+        Line { line, text, layout, spans, selected, newline_selected, matches }
+    }
+}
+
+/// Row `r` of a line: the line number on its first row, then the text.
+fn text_row(ed: &Editor, l: &Line, r: usize) -> String {
     let mut row = Row::new(ed.width);
     let gutter = ed.gutter();
-    let rope = &ed.doc.rope;
     // Without room for the line numbers and a column of text the rows
     // stay blank; the bars still show.
-    if line >= rope.len_lines() || ed.width <= gutter {
+    if ed.width <= gutter {
         return row.finish(None);
     }
-    let current = line == ed.cursor_line();
-    let number = format!("{:>w$}", line + 1, w = gutter - 3);
-    row.spaces(Pen::default(), 1);
-    row.put(Pen::fg(if current { BAR_TEXT } else { NUMBER }), &number, number.len());
-    row.spaces(Pen::default(), 2);
-
-    let s = text::line_text(rope, line);
-    let start = rope.line_to_char(line);
-    let len = s.chars().count();
-    let sel = ed.sel.range();
-    let selected = byte_range(&s, start, &sel);
-    // The selection runs on past the end of the line.
-    let newline_selected = sel.start <= start + len && sel.end > start + len;
-    let mut matches: Vec<std::ops::Range<usize>> = Vec::new();
-    if ed.mode == Mode::Find {
-        let end = start + len;
-        let first = ed.find.matches.partition_point(|m| m.end <= start);
-        for m in ed.find.matches[first..].iter().take_while(|m| m.start <= end) {
-            matches.push(byte_range(&s, start, m));
-        }
-    }
-    let spans: Vec<Span> = if ready {
-        ed.hl.spans(rope, line).map(<[Span]>::to_vec).unwrap_or_default()
+    if r == 0 {
+        let current = l.line == ed.cursor_line();
+        let number = format!("{:>w$}", l.line + 1, w = gutter - 3);
+        row.spaces(Pen::default(), 1);
+        row.put(Pen::fg(if current { BAR_TEXT } else { NUMBER }), &number, number.len());
+        row.spaces(Pen::default(), 2);
     } else {
-        Vec::new()
-    };
+        row.spaces(Pen::default(), gutter);
+    }
+    let s = &l.text;
+    let range = l.layout.range(r, s.len());
+    let last = r + 1 == l.layout.rows();
+    let spans = &l.spans;
     let tab = ed.tab();
     let left = ed.left;
     let selection = ed.opts.selection;
     let text_cols = ed.text_cols();
-    let mut span_at = 0;
-    let mut col = 0;
-    for (i, g) in s.grapheme_indices(true) {
+    let indent = l.layout.indent_of(r);
+    row.spaces(Pen::default(), indent);
+    let mut span_at = spans.partition_point(|sp| sp.end <= range.start);
+    let mut col = indent;
+    for (i, g) in s[range.clone()].grapheme_indices(true) {
+        let i = range.start + i;
         if col >= left + text_cols {
             break;
         }
@@ -421,9 +468,9 @@ fn text_row(ed: &mut Editor, line: usize, ready: bool) -> String {
         }
         let style = spans.get(span_at).filter(|sp| sp.start <= i).map_or(Style::default(), |sp| sp.style);
         let mut pen = Pen { fg: style.fg, bg: None, bold: style.bold, italic: style.italic };
-        if selected.contains(&i) {
+        if l.selected.contains(&i) {
             pen.bg = Some(selection);
-        } else if matches.iter().any(|m| m.contains(&i)) {
+        } else if l.matches.iter().any(|m| m.contains(&i)) {
             pen.bg = Some(MATCH);
         }
         if col + w <= left {
@@ -446,7 +493,7 @@ fn text_row(ed: &mut Editor, line: usize, ready: bool) -> String {
         }
         col += w;
     }
-    if newline_selected && col >= left && col < left + text_cols {
+    if last && l.newline_selected && col >= left && col < left + text_cols {
         row.spaces(Pen { bg: Some(selection), ..Pen::default() }, 1);
     }
     row.finish(None)
@@ -523,7 +570,7 @@ mod tests {
         assert_eq!(t.row(4), "   4");
         let status = t.row(5);
         assert!(status.starts_with(" Ln 1, Col 1"), "{status:?}");
-        assert!(status.ends_with("Tabs   LF   UTF-8"), "{status:?}");
+        assert!(status.ends_with("Wrap   Tabs   LF   UTF-8"), "{status:?}");
         // The wide characters take two cells each.
         assert_eq!(t.cell(6, 2).ch, '日');
         assert!(t.cell(6, 2).flags.contains(nyx_vt::Flags::WIDE));
@@ -539,7 +586,7 @@ mod tests {
     #[test]
     fn scrolls_sideways_with_wide_characters() {
         let long = format!("{}日本語のテキスト end", "a".repeat(30));
-        let mut ed = editor("w.txt", &long, 30, 4);
+        let mut ed = editor("w.rs", &long, 30, 4);
         let mut t = Term::new(30, 4);
         key(&mut ed, Code::End, Mods::NONE);
         t.draw(&mut ed);
@@ -585,6 +632,57 @@ mod tests {
         assert!(t.row(4).ends_with("1 of 2"), "{:?}", t.row(4));
         // The other match has the match fill.
         assert_eq!(t.cell(14, 1).bg, nyx_vt::Color::rgb(0x4A, 0x3F, 0x22));
+    }
+
+    #[test]
+    fn wrapped_rows_are_drawn_under_their_line() {
+        // Ten text columns: nine for text.
+        let mut ed = editor("a.md", "aaaa bbbb cccc dddd\n  - item one two three\nend\n", 16, 9);
+        assert!(ed.wrap);
+        let mut t = Term::new(16, 9);
+        t.draw(&mut ed);
+        assert_eq!(t.row(1), "   1  aaaa bbbb");
+        // No number on the line's second row.
+        assert_eq!(t.row(2), "      cccc dddd");
+        assert_eq!(t.row(3), "   2    - item");
+        // Rows after the first keep the line's indentation.
+        assert_eq!(t.row(4), "        one two");
+        assert_eq!(t.row(5), "        three");
+        assert_eq!(t.row(6), "   3  end");
+        // The current line's number is bright on its first row.
+        assert_eq!(t.cell(3, 1).fg, nyx_vt::Color::rgb(0xC9, 0xCD, 0xD8));
+        assert_eq!(t.cell(3, 3).fg, nyx_vt::Color::rgb(0x5E, 0x64, 0x75));
+        // A selection across the break is drawn on both rows.
+        ed.go_to(1, Some(8));
+        key(&mut ed, Code::Down, Mods::SHIFT);
+        t.draw(&mut ed);
+        let sel = nyx_vt::Color::rgb(0x26, 0x32, 0x4F);
+        assert_eq!(t.cell(13, 1).bg, sel);
+        assert_eq!(t.cell(14, 1).bg, sel); // the blank at the row's end
+        assert_eq!(t.cell(6, 2).bg, sel);
+        assert_eq!(t.cell(12, 2).bg, sel);
+        assert_eq!(t.cell(13, 2).bg, nyx_vt::Color::DEFAULT);
+        let c = t.term.cursor();
+        assert_eq!((c.line, c.col), (2, 13));
+        // Find marks matches on any row.
+        key(&mut ed, Code::Esc, Mods::NONE);
+        key(&mut ed, Code::Char('f'), Mods::CMD);
+        ed.handle(Event::Paste("d".into()), Instant::now());
+        t.draw(&mut ed);
+        assert_eq!(t.cell(11, 2).bg, nyx_vt::Color::rgb(0x4A, 0x3F, 0x22));
+    }
+
+    #[test]
+    fn the_disk_notice_stays_beside_messages() {
+        let mut ed = editor("a.txt", "x\n", 60, 5);
+        let mut t = Term::new(60, 5);
+        ed.disk_note = Some(crate::editor::DiskNote::Changed);
+        ed.set_message("Nothing to undo", Tone::Info);
+        t.draw(&mut ed);
+        assert!(t.row(4).starts_with(" Ln 1, Col 1   File changed on disk   Nothing to undo"), "{:?}", t.row(4));
+        ed.mode = Mode::Conflict { quit: false };
+        t.draw(&mut ed);
+        assert!(t.row(4).starts_with(" File changed on disk:  (O) overwrite"), "{:?}", t.row(4));
     }
 
     #[test]

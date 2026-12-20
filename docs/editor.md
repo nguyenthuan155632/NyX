@@ -11,14 +11,15 @@ nyx edit src/main.rs        # open a file
 nyx edit src/main.rs:120    # at line 120 (also FILE:LINE:COLUMN)
 nyx edit src/main.rs:120:   # as grep -n and compilers print it, colon and all
 nyx edit notes.md           # a file that does not exist is made on the first save
+nyx edit --wrap main.rs     # wrap long lines (--no-wrap: do not)
 ```
 
 It runs in the terminal like any program, so it uses your font and the
 window's glass shows through the text. The top line shows the file name,
 its directory, a dot when there are unsaved changes, and the language; the
 bottom line shows the cursor's line and column, the selection, the
-indentation, the line endings and the encoding, and messages such as
-"Saved".
+indentation, the line endings and the encoding, "Wrap" while long lines
+wrap, and messages such as "Saved".
 
 ## Keys
 
@@ -35,12 +36,13 @@ indentation, the line endings and the encoding, and messages such as
 | ⌘/ | Comment the selected lines out, or back in |
 | Tab / ⇧Tab | Indent; with several lines selected, indent or outdent them all |
 | ↩ | A new line, indented like the one before |
-| ← → ↑ ↓ | Move by character and line |
+| ← → ↑ ↓ | Move by character and row (a wrapped line has several) |
 | ⌥← / ⌥→ | Move by word |
 | ⌥↑ / ⌥↓ | Move by paragraph |
-| ⌘← / ⌘→, Home / End | Start of the line's text (again: of the line) / end of the line |
+| ⌘← / ⌘→, Home / End | Start / end of the row; again: start of the line's text (again: of the line) / end of the line |
 | ⌘↑ / ⌘↓ | Start / end of the file |
 | PageUp / PageDown | Move a page |
+| ⌥Z | Wrap long lines, or stop wrapping them |
 | ⇧ + any of the moves | Extend the selection |
 | ⌫ / ⌦ | Delete the character before / after (in leading spaces, ⌫ goes back one indentation level) |
 | ⌥⌫ / ⌥⌦ | Delete the word before / after |
@@ -49,14 +51,56 @@ indentation, the line endings and the encoding, and messages such as
 
 With the mouse: click to place the cursor, drag to select, double-click
 selects a word and triple-click a line, ⇧-click extends the selection, and
-the wheel scrolls. Long lines do not wrap; the view scrolls sideways to
-follow the cursor.
+the wheel scrolls.
+
+## Long lines
+
+Prose wraps: in Markdown, reStructuredText, plain text and files of no
+language NyX knows, a line too long for the window goes on over as many
+rows as it needs, broken after a space (a word longer than a row breaks
+anywhere, never inside a character). The rows after the first start under
+the line's indentation, so lists and indented code stay readable, and only
+the first row has a line number. Code does not wrap: the view scrolls
+sideways to follow the cursor.
+
+⌥Z turns wrapping on or off for the file open (it needs Option to act as
+Alt, NyX's default; elsewhere ⌥Z may type a character). `nyx edit --wrap`
+and `--no-wrap` decide for a file from the start, and the
+[config](configuration.md) for every file:
+
+```toml
+[editor]
+wrap = "auto"            # prose wraps, code does not; or "on", "off"
+```
+
+With wrapping on, ↑ and ↓ go by row, keeping the column; Home and ⌘← go to
+the start of the row, End and ⌘→ to its end (pressed again, to the line's);
+PageUp and PageDown and the wheel go by rows; the window's width decides
+where lines break, and a resize breaks them anew.
 
 Find ignores case unless the query has a capital letter. It counts the
 matches, marks them all, and wraps around at the end of the file.
 
 In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W closes,
 ⌃F finds, ⌃G goes to a line and ⌃Z / ⌃Y undo and redo.
+
+## The file changed on disk
+
+The editor looks at the file about once a second (one `stat`), when its
+pane gets the focus back, and right before it saves. When something else
+has changed the file (`git checkout`, a formatter, another editor):
+
+- Without unsaved changes, the editor reads it again at once and says
+  "Reloaded"; the cursor keeps its line and column and the view its place.
+  The reload is one step of undo: ⌘Z gives back what was there before.
+- With unsaved changes, it leaves them alone and the bottom line says
+  "File changed on disk" until that is settled. ⌘S then asks: O writes
+  over the file, R reads it again and drops the changes, Esc does nothing.
+- A file deleted (or no longer readable) stays open with a note on the
+  bottom line and counts as unsaved, so closing asks; ⌘S writes it again.
+
+A file written again with the same bytes, or only touched, is not a
+change. The editor's own saves are not either.
 
 ## Closing
 
@@ -160,6 +204,9 @@ While the editor asks whether to save before closing, it sets the user
 variable `nyx_edit_asking` (OSC 1337 SetUserVar) to `1`, and clears it if
 the question is cancelled. NyX, closing the pane, uses it to know the
 editor is waiting for an answer and when the close was called off.
+
+The editor turns on focus reports (mode 1004) to look at the file on disk
+when its pane gets the focus back.
 
 The editor sets the window title (OSC 2) to the file name, with "● " in
 front while there are unsaved changes, so the tab is named after the file,
