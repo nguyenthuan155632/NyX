@@ -8,6 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,23 @@ pub struct GitInfo {
     pub changed: usize,
     /// Name of the foreground job, when it is not the shell itself.
     pub process: Option<String>,
+    /// The changed files, relative to the repository's root (an untracked
+    /// directory ends in `/`), for the sidebar. `None` when there are too
+    /// many to be worth it.
+    pub files: Option<Arc<Vec<(String, Change)>>>,
 }
+
+/// How a file differs from the last commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Modified,
+    Added,
+    Deleted,
+    Untracked,
+}
+
+/// Most changed files kept for the sidebar.
+const MAX_FILES: usize = 5_000;
 
 pub struct GitRequest {
     pub pane: u64,
@@ -67,6 +84,31 @@ fn parse_git_status(out: &str) -> (Option<String>, usize) {
             head[..end].to_string()
         });
     (branch, lines.filter(|l| !l.is_empty()).count())
+}
+
+/// The changed files listed by `git status --porcelain=v1` (run with
+/// `core.quotePath=false`), at most `MAX_FILES`.
+fn changed_files(out: &str) -> Option<Arc<Vec<(String, Change)>>> {
+    let mut files = Vec::new();
+    for line in out.lines().filter(|l| !l.starts_with("## ")) {
+        let (Some(xy), Some(path)) = (line.get(..2), line.get(3..)) else {
+            continue;
+        };
+        // A rename lists the old name, then the new one.
+        let path = path.rsplit_once(" -> ").map_or(path, |(_, new)| new);
+        let path = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(path);
+        let change = match xy {
+            "??" => Change::Untracked,
+            _ if xy.contains('A') => Change::Added,
+            _ if xy.contains('D') => Change::Deleted,
+            _ => Change::Modified,
+        };
+        if files.len() == MAX_FILES {
+            return None;
+        }
+        files.push((path.to_string(), change));
+    }
+    Some(Arc::new(files))
 }
 
 /// How the worker runs git. `Settings::default()` is what NyX uses; tests
@@ -124,7 +166,7 @@ struct PaneState {
 /// How a git query ended. `Done` carries the branch and changed file count,
 /// or `None` when there is no repository to report on.
 enum Outcome {
-    Done(Option<(Option<String>, usize)>, Duration),
+    Done(Option<(Option<String>, usize)>, Duration, Option<Arc<Vec<(String, Change)>>>),
     Failed,
     TimedOut,
 }
@@ -258,7 +300,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
                     (Some(c), Some((d, b, n))) if paused && c == d => (b.clone(), *n),
                     _ => (None, 0),
                 };
-                if !send(pane, GitInfo { cwd, branch, changed, process }) {
+                if !send(pane, GitInfo { cwd, branch, changed, process, files: None }) {
                     return;
                 }
                 continue;
@@ -306,9 +348,11 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
         branch: None,
         changed: 0,
         process: r.process.clone(),
+        files: None,
     };
     match outcome {
-        Outcome::Done(out, took) => {
+        Outcome::Done(out, took, files) => {
+            info.files = files;
             state.paused = None;
             if r.untracked && took > settings.slow {
                 state.slow = Some(r.cwd.clone());
@@ -361,8 +405,8 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
         },
     };
     match repo {
-        Repo::None => Outcome::Done(None, start.elapsed()),
-        Repo::Unsafe(git_dir) => Outcome::Done(Some((head_branch(&git_dir), 0)), start.elapsed()),
+        Repo::None => Outcome::Done(None, start.elapsed(), None),
+        Repo::Unsafe(git_dir) => Outcome::Done(Some((head_branch(&git_dir), 0)), start.elapsed(), None),
         Repo::Safe => {
             let mut cmd = git_command(settings, dir);
             cmd.args([
@@ -371,6 +415,9 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
                 "core.fsmonitor=false",
                 "-c",
                 "core.hooksPath=/dev/null",
+                // Names as they are, for the sidebar.
+                "-c",
+                "core.quotePath=false",
                 "status",
                 "--porcelain=v1",
                 "-b",
@@ -379,9 +426,10 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
             ]);
             match run(cmd, deadline) {
                 Run::Exited(true, out) => {
-                    Outcome::Done(Some(parse_git_status(&String::from_utf8_lossy(&out))), start.elapsed())
+                    let out = String::from_utf8_lossy(&out);
+                    Outcome::Done(Some(parse_git_status(&out)), start.elapsed(), changed_files(&out))
                 }
-                Run::Exited(false, _) => Outcome::Done(None, start.elapsed()),
+                Run::Exited(false, _) => Outcome::Done(None, start.elapsed(), None),
                 Run::Failed => Outcome::Failed,
                 Run::TimedOut => Outcome::TimedOut,
             }
@@ -819,6 +867,25 @@ mod tests {
         assert_eq!(parse_git_status(""), (None, 0));
     }
 
+    #[test]
+    fn changed_files_for_the_sidebar() {
+        let out = "## main\n M src/main.rs\nA  new.rs\n D gone.rs\nR  old.rs -> moved.rs\n?? notes/\n?? \"a\\\"b\"\n";
+        let files = changed_files(out).unwrap();
+        let want = [
+            ("src/main.rs", Change::Modified),
+            ("new.rs", Change::Added),
+            ("gone.rs", Change::Deleted),
+            ("moved.rs", Change::Modified),
+            ("notes/", Change::Untracked),
+            ("a\\\"b", Change::Untracked),
+        ];
+        assert_eq!(files.len(), want.len());
+        for ((p, c), (wp, wc)) in files.iter().zip(want) {
+            assert_eq!((p.as_str(), *c), (wp, wc));
+        }
+        assert!(changed_files(&" M x\n".repeat(MAX_FILES + 1)).is_none());
+    }
+
     /// A stand-in for git in a scratch directory: a shell script that finds
     /// a repository with an empty config, and for any other command logs its
     /// arguments to `log` and then runs `body`.
@@ -1011,7 +1078,7 @@ mod tests {
         /// Branch and changed count as the worker would find them.
         fn query(&self, dir: &Path, verdicts: &Verdicts) -> Option<(Option<String>, usize)> {
             match git_query(&self.settings, dir, true, verdicts) {
-                Outcome::Done(found, _) => found,
+                Outcome::Done(found, _, _) => found,
                 Outcome::Failed => panic!("git failed"),
                 Outcome::TimedOut => panic!("git timed out"),
             }

@@ -5,6 +5,9 @@
 
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
+mod sidebar;
+pub use sidebar::{SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabInfo {
     pub title: String,
@@ -112,6 +115,8 @@ pub struct UiState<'a> {
     pub find: Option<&'a FindView>,
     /// Show the NyX mark behind the panes.
     pub watermark: bool,
+    /// The file tree on the left, when shown; the panes are beside it.
+    pub sidebar: Option<&'a SidebarView>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit.
@@ -150,6 +155,14 @@ pub enum Hit {
     Find,
     /// The text field of a tab being renamed.
     Rename,
+    /// Shows or hides the sidebar.
+    SidebarButton,
+    /// A row of the sidebar, by its index in the whole tree.
+    SidebarRow(usize),
+    /// Anywhere on the sidebar that is not a row.
+    Sidebar,
+    /// The sidebar's right edge: dragging it sets the width.
+    SidebarEdge,
 }
 
 pub struct Layout {
@@ -214,9 +227,11 @@ const BAR_MINT: Rgba = rgb(0x7FD6B0, 1.0);
 /// Text on the mint branch chip.
 const BAR_INK: Rgba = rgb(0x0D1712, 1.0);
 const ORANGE: Rgba = rgb(0xFF9E64, 1.0);
-/// Left of the tabs stays free for the native traffic lights
-/// (14 padding + three 12px lights + two 8px gaps + 14 gap).
-const TABS_X: f32 = 80.0;
+/// Left of the sidebar button stays free for the native traffic lights
+/// (14 padding + three 12px lights + two 8px gaps + 14 gap); the tabs
+/// start after the button.
+const SIDEBAR_X: f32 = 80.0;
+const TABS_X: f32 = SIDEBAR_X + 30.0 + 8.0;
 const ROW_H: f32 = 46.0;
 const FINDER_W: f32 = 680.0;
 const GLASS_W: f32 = 330.0;
@@ -262,6 +277,11 @@ pub fn content_rect(width: f32, height: f32, scale: f32) -> Rect {
     Rect::new(0.0, top, width.max(0.0), (height - top - STATUS_H * scale).max(0.0))
 }
 
+/// The area the panes share: `content_rect` beside the sidebar.
+fn pane_area(st: &UiState, s: f32) -> Rect {
+    panes_rect(content_rect(st.width, st.height, s), st.sidebar.map_or(0.0, |v| v.width))
+}
+
 /// Finder search row, list padding, footer and borders.
 fn finder_chrome(s: f32, hair: f32) -> f32 {
     4.0 * hair + (58.0 + 16.0 + 34.0) * s
@@ -297,6 +317,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let watermark = state.watermark.then(|| watermark(state, s)).flatten();
     status_bar(&mut ui, state);
     pane_chrome(&mut ui, state);
+    if let Some(v) = state.sidebar {
+        sidebar::draw(&mut ui, state, v);
+    }
     if let Some(f) = state.find {
         find_field(&mut ui, f);
     }
@@ -397,6 +420,9 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     split_icon(&mut ui.under, split, s, c);
     let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
     glass_icon(&mut ui.under, glass, s, c);
+    let side = Rect { x: SIDEBAR_X * s, ..glass };
+    let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
+    sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
     tabs(ui, st, cy, chip.x - 14.0 * s)
 }
@@ -426,7 +452,7 @@ fn watermark_icon(ui: &mut Ui, r: Rect, c: Rgba) {
 /// panes share. Drawn behind the cells, so text and coloured backgrounds
 /// cover it.
 fn watermark(st: &UiState, s: f32) -> Option<Watermark> {
-    let c = content_rect(st.width, st.height, s);
+    let c = pane_area(st, s);
     // The design's 200px letters in a 1098 by 732 area; none in an area
     // too small to hold them.
     let size = (c.w * 0.182).min(c.h * 0.273).floor();
@@ -1158,7 +1184,7 @@ fn pane_chrome(ui: &mut Ui, st: &UiState) {
     if st.panes.len() < 2 {
         return;
     }
-    let c = content_rect(st.width, st.height, ui.s);
+    let c = pane_area(st, ui.s);
     let (right, bottom, line) = (c.x + c.w - 0.5, c.y + c.h - 0.5, white(0.10));
     for p in st.panes {
         let r = p.rect;
@@ -1484,6 +1510,7 @@ mod tests {
             glass: None,
             find: None,
             watermark: true,
+            sidebar: None,
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
@@ -1577,7 +1604,8 @@ mod tests {
         let mut t = tabs(4);
         t[2].title = "a very long title that cannot possibly fit in a narrow window".into();
         let status = StatusInfo::default();
-        let l = build(&state(1400.0, 800.0, &t, &status), &mut Fake);
+        // As wide as before the sidebar button took its 38px (scale 2).
+        let l = build(&state(1476.0, 800.0, &t, &status), &mut Fake);
         let cut = labels(&l.under).into_iter().find(|lb| lb.text.starts_with("a very")).unwrap();
         assert!(cut.text.ends_with('…'));
         assert!(Fake.text_width(&cut.text, cut.font, cut.size) <= cut.max_width.unwrap() + 0.5);

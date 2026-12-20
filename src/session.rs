@@ -34,10 +34,27 @@ pub struct WindowState {
     /// Outer position and inner size, in points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
+    /// The sidebar: shown or not, and how wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<SidebarState>,
     /// Index of the active tab.
     #[serde(default)]
     pub active: usize,
     pub tabs: Vec<TabState>,
+}
+
+/// A window's sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SidebarState {
+    #[serde(default)]
+    pub open: bool,
+    /// In points.
+    #[serde(default = "sidebar_width")]
+    pub width: f32,
+}
+
+fn sidebar_width() -> f32 {
+    crate::sidebar::DEFAULT_WIDTH
 }
 
 /// A rectangle in points: a window frame or a screen.
@@ -303,6 +320,7 @@ mod tests {
                     width: 900.0,
                     height: 600.0,
                 }),
+                sidebar: None,
                 active: 1,
                 tabs: vec![
                     TabState {
@@ -315,6 +333,7 @@ mod tests {
             },
             WindowState {
                 frame: None,
+                sidebar: None,
                 active: 0,
                 tabs: vec![tab()],
             },
@@ -330,6 +349,20 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_is_kept_per_window() {
+        let mut saved = session();
+        saved.windows[0].sidebar = Some(SidebarState { open: true, width: 312.0 });
+        let text = saved.to_text().unwrap();
+        let loaded = Session::parse(&text).unwrap();
+        assert_eq!(loaded.windows[0].sidebar, Some(SidebarState { open: true, width: 312.0 }));
+        assert_eq!(loaded.windows[1].sidebar, None);
+        // Parts left out take their defaults.
+        let part = text.replace("width = 312.0\n", "");
+        let loaded = Session::parse(&part).unwrap();
+        assert_eq!(loaded.windows[0].sidebar, Some(SidebarState { open: true, width: crate::sidebar::DEFAULT_WIDTH }));
+    }
+
+    #[test]
     fn tab_names_are_kept_and_optional() {
         let text = session().to_text().unwrap();
         let loaded = Session::parse(&text).unwrap();
@@ -341,6 +374,7 @@ mod tests {
         let old = "version = 1\n[[windows]]\n[[windows.tabs]]\nfocus = 0\npanes = [{ kind = \"pane\", cwd = \"/tmp\" }]\n";
         let loaded = Session::parse(old).unwrap();
         assert_eq!(loaded.windows[0].tabs[0].name, None);
+        assert_eq!(loaded.windows[0].sidebar, None);
         assert_eq!(loaded.first_cwd(), Some(PathBuf::from("/tmp")));
     }
 

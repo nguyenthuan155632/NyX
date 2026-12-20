@@ -15,6 +15,7 @@ mod render;
 mod scene;
 mod session;
 mod setup;
+mod sidebar;
 mod startup;
 mod status;
 mod tabs;
@@ -67,6 +68,8 @@ enum UserEvent {
     Images(u64),
     /// The finder's scan in this window found files, or finished.
     Finder(WindowId),
+    /// The sidebar of this window read directories.
+    Sidebar(WindowId),
     /// `nyx DIR` asked this app to open a window or tab.
     Open(instance::Open),
     /// `nyx segment` set a status segment of one of this app's panes.
@@ -269,6 +272,8 @@ struct Pane {
     editor: Option<startup::Editor>,
     /// The name of the file that editor opened.
     file: Option<String>,
+    /// And where it is.
+    path: Option<PathBuf>,
 }
 
 /// A program that ends sooner than this after starting keeps its pane open,
@@ -430,6 +435,8 @@ enum Drag {
         panes: Vec<u64>,
         divider: Divider,
     },
+    /// The sidebar's right edge.
+    Sidebar,
 }
 
 /// Everything the chrome layout depends on. The layout is rebuilt only when
@@ -449,6 +456,7 @@ struct ChromeKey {
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
+    sidebar: Option<ui::SidebarView>,
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,
@@ -498,6 +506,8 @@ struct Win {
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
     find: Option<find::FindState>,
+    /// The file tree on the left (⌘B).
+    sidebar: sidebar::Sidebar,
     drag: Option<Drag>,
     /// Pane that got the presses of the buttons held: it keeps receiving
     /// motion and their releases even when the mouse leaves it.
@@ -552,12 +562,25 @@ impl Win {
         self.window.scale_factor() as f32
     }
 
+    /// The area the panes share: beside the sidebar, between the bars.
     fn content(&self) -> Rect {
-        ui::content_rect(
+        let content = ui::content_rect(
             self.size.width as f32,
             self.size.height as f32,
             self.scale(),
-        )
+        );
+        ui::panes_rect(content, self.sidebar_px())
+    }
+
+    /// Width the sidebar takes, in pixels; 0 when it is not shown.
+    fn sidebar_px(&self) -> f32 {
+        let s = self.scale();
+        (sidebar::shown_width(self.sidebar.open, self.sidebar.width, self.size.width as f32 / s) * s).round()
+    }
+
+    /// The sidebar is shown and has the keys.
+    fn sidebar_keys(&self) -> bool {
+        self.sidebar.focused && self.sidebar_px() > 0.0
     }
 
     fn pos(&self) -> (f32, f32) {
@@ -793,6 +816,12 @@ impl App {
                 finder: None,
                 glass_open: false,
                 find: None,
+                sidebar: sidebar::Sidebar::new({
+                    let proxy = self.proxy.clone();
+                    move || {
+                        let _ = proxy.send_event(UserEvent::Sidebar(id));
+                    }
+                }),
                 drag: None,
                 captured: Capture::default(),
                 windowed_frame: None,
@@ -943,6 +972,7 @@ impl App {
         pane.file = edit.filter(|_| editor.is_some()).and_then(|f| {
             Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned())
         });
+        pane.path = edit.filter(|_| editor.is_some()).zip(cwd_for_title.as_ref()).map(|(f, root)| root.join(f));
         pane.cwd = cwd_for_title;
         pane.term
             .lock()
@@ -1017,6 +1047,7 @@ impl App {
             ended: false,
             editor: None,
             file: None,
+            path: None,
         })
     }
 
@@ -1315,6 +1346,7 @@ impl App {
             .iter()
             .map(|win| WindowState {
                 frame: win.saved_frame(),
+                sidebar: Some(session::SidebarState { open: win.sidebar.open, width: win.sidebar.width }),
                 active: win.active,
                 tabs: win
                     .tabs
@@ -1382,6 +1414,10 @@ impl App {
                     continue;
                 }
             };
+            if let (Some(saved), Some(win)) = (state.sidebar, self.windows.get_mut(&wid)) {
+                win.sidebar.open = saved.open;
+                win.sidebar.width = saved.width;
+            }
             let mut active = 0;
             for (index, tab) in state.tabs.iter().enumerate() {
                 if self.restore_tab(wid, tab) && index <= state.active {
@@ -1721,6 +1757,11 @@ impl App {
                 let (_, rect) = win.rects.iter().find(|(id, _)| *id == f.pane)?;
                 Some((*rect, f.text(), f.counter()))
             }),
+            sidebar: Some(win.sidebar_px()).filter(|&w| w > 0.0).map(|w| {
+                let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
+                let current = pane.filter(|p| p.editor.is_some() && !p.ended).and_then(|p| p.path.as_deref());
+                win.sidebar.view(rows, current, w)
+            }),
             hover: win.hover,
             tab_scroll: win.tab_scroll,
             reveal_active: win.reveal_active,
@@ -1777,6 +1818,7 @@ impl App {
             glass: glass.as_ref(),
             find: find.as_ref(),
             watermark: key.watermark,
+            sidebar: key.sidebar.as_ref(),
             hover: key.hover,
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,
@@ -1801,6 +1843,7 @@ impl App {
     fn draw(&mut self, wid: WindowId) {
         let start = Instant::now();
         self.refresh_find(wid);
+        self.sync_sidebar(wid);
         self.update_chrome(wid);
         let chrome = start.elapsed();
         let focus = self.focused_pane(wid);
@@ -2198,6 +2241,7 @@ impl App {
         // The job that set the title has ended.
         let job_ended = info.process.is_none() && std::mem::take(&mut pane.title_by_job);
         let cwd = info.cwd.clone();
+        let files_changed = pane.git.files != info.files;
         pane.git = info;
         let wid = pane.window;
         if moved {
@@ -2208,6 +2252,10 @@ impl App {
             self.tab_title_changed(id);
         }
         if self.focused_pane(wid) == Some(id) {
+            // Files came or went, likely: the sidebar looks at once.
+            if files_changed && let Some(win) = self.windows.get_mut(&wid) {
+                win.sidebar.refresh_at = Some(Instant::now());
+            }
             self.redraw(wid);
         }
     }
@@ -2301,6 +2349,8 @@ impl App {
             }
             Action::ToggleFinder => self.toggle_finder(wid),
             Action::RenameTab => self.start_rename(wid),
+            Action::ToggleSidebar => self.toggle_sidebar(wid),
+            Action::FocusSidebar => self.focus_sidebar(wid),
             Action::SelectAll => {
                 if let Some(pane) = self.focused(wid) {
                     let mut guard = pane.term.lock();
@@ -2458,6 +2508,7 @@ impl App {
                     || w.tabs.iter().any(|t| t.rename.is_some())
                     || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
                     || w.find.is_some()
+                    || w.sidebar_keys()
             })
             && !matches!(
                 event.logical_key,
@@ -2490,6 +2541,10 @@ impl App {
             let win = self.windows.get_mut(&wid).unwrap();
             win.glass_open = false;
             win.window.request_redraw();
+            return;
+        }
+        if win.sidebar_keys() {
+            self.sidebar_key(event_loop, wid, &event);
             return;
         }
         if let Some(find) = &win.find {
@@ -2654,6 +2709,8 @@ impl App {
             return;
         };
         let pane = focus.and_then(|id| self.panes.get_mut(&id));
+        let side = win.sidebar_keys();
+        let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
         let rename = win.tabs.iter_mut().find_map(|t| t.rename.as_mut());
         match ime {
             Ime::Preedit(text, _) => {
@@ -2662,6 +2719,9 @@ impl App {
                 } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit = text;
                     finder.refilter();
+                } else if side {
+                    // The tree takes only committed text.
+                    return;
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit = text;
                 } else if let Some(pane) = pane {
@@ -2678,6 +2738,10 @@ impl App {
                 } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit.clear();
                     finder.push(&text);
+                } else if side {
+                    if let Some(tree) = win.sidebar.tree_mut() {
+                        tree.type_ahead(&text, Instant::now(), rows);
+                    }
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
                     find.push(&text);
@@ -2976,6 +3040,210 @@ fn tilde(path: &Path) -> String {
     }
 }
 
+/// The sidebar (⌘B).
+impl App {
+    /// The sidebar follows the focused pane's project and git changes.
+    fn sync_sidebar(&mut self, wid: WindowId) {
+        let pane = self.focused(wid);
+        let cwd = pane.and_then(|p| p.cwd.clone().or_else(|| p.git.cwd.clone()));
+        let files = pane.and_then(|p| p.git.files.clone());
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        if win.sidebar_px() > 0.0 {
+            win.sidebar.follow(cwd.as_deref());
+            win.sidebar.set_git(files.as_ref());
+        }
+    }
+
+    fn toggle_sidebar(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        // Open but hidden in a narrow window counts as closed.
+        win.sidebar.open = win.sidebar_px() == 0.0;
+        if !win.sidebar.open {
+            win.sidebar.focused = false;
+        }
+        if win.sidebar.open && win.sidebar_px() == 0.0 {
+            // Too narrow for it: make the window room.
+            let s = win.scale();
+            let need = (sidebar::MIN_WIDTH + sidebar::MIN_PANES) * s;
+            let size = win.window.inner_size();
+            let _ = win.window.request_inner_size(PhysicalSize::new((need.ceil() as u32).max(size.width), size.height));
+        }
+        self.relayout(wid);
+        self.mark_session();
+        self.redraw(wid);
+    }
+
+    /// ⌘⇧E: the keys go to the sidebar (shown if it was not), or back to
+    /// the pane.
+    fn focus_sidebar(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        if win.sidebar_keys() {
+            let win = self.windows.get_mut(&wid).unwrap();
+            win.sidebar.focused = false;
+            win.window.request_redraw();
+            return;
+        }
+        if win.sidebar_px() == 0.0 {
+            self.toggle_sidebar(wid);
+        }
+        let focus = self.focused_pane(wid);
+        self.end_composition(wid, focus);
+        self.sync_sidebar(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
+        win.sidebar.focused = true;
+        if let Some(tree) = win.sidebar.tree_mut()
+            && tree.selected().is_none()
+        {
+            tree.step(1, rows);
+        }
+        win.window.request_redraw();
+    }
+
+    /// Keys while the sidebar has them: arrows move, → and ← open and
+    /// close directories, Enter opens, letters jump to a name, Esc gives
+    /// the keys back. ⌘ shortcuts run as usual.
+    fn sidebar_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let mods = win.mods;
+        if mods.super_key() {
+            if let Some(bytes) = self.editor_takes(wid, event) {
+                if let Some(win) = self.windows.get_mut(&wid) {
+                    win.sidebar.focused = false;
+                }
+                self.send_to_editor(wid, bytes);
+            } else if let Some(action) = cmd_action(event, mods) {
+                self.run(event_loop, wid, action);
+            }
+            return;
+        }
+        let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
+        let Some(tree) = win.sidebar.tree_mut() else {
+            if event.logical_key == Key::Named(NamedKey::Escape) {
+                win.sidebar.focused = false;
+                win.window.request_redraw();
+            }
+            return;
+        };
+        let page = rows.max(1) as isize;
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => win.sidebar.focused = false,
+            Key::Named(NamedKey::ArrowUp) => tree.step(-1, rows),
+            Key::Named(NamedKey::ArrowDown) => tree.step(1, rows),
+            Key::Named(NamedKey::PageUp) => tree.step(-page, rows),
+            Key::Named(NamedKey::PageDown) => tree.step(page, rows),
+            Key::Named(NamedKey::Home) => tree.step(isize::MIN / 2, rows),
+            Key::Named(NamedKey::End) => tree.step(isize::MAX / 2, rows),
+            Key::Named(NamedKey::ArrowRight) => {
+                tree.right(rows);
+                win.sidebar.load();
+            }
+            Key::Named(NamedKey::ArrowLeft) => tree.left(rows),
+            Key::Named(NamedKey::Enter) => {
+                if let Some(row) = tree.selected() {
+                    self.sidebar_open(wid, row);
+                }
+                return;
+            }
+            _ => match event.text.as_deref() {
+                Some(text) if !mods.control_key() && !text.chars().any(char::is_control) => {
+                    tree.type_ahead(text, Instant::now(), rows);
+                }
+                _ => return,
+            },
+        }
+        win.window.request_redraw();
+    }
+
+    /// A click on row `row`: selects it, and opens or closes a directory
+    /// (⌘-click: a shell in it) or opens a file.
+    fn sidebar_click(&mut self, wid: WindowId, row: usize) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let shell = win.mods.super_key();
+        let Some(tree) = win.sidebar.tree_mut() else {
+            return;
+        };
+        tree.select(row);
+        if shell && tree.rows().get(row).is_some_and(|r| r.dir) {
+            self.sidebar_shell(wid, row);
+            return;
+        }
+        if tree.rows().get(row).is_some_and(|r| r.dir) {
+            win.sidebar.focused = true;
+        }
+        self.sidebar_open(wid, row);
+    }
+
+    /// Open row `row`: a directory opens or closes; a file opens in the
+    /// editor in a new tab, or its tab is selected when an editor of NyX's
+    /// has it open already.
+    fn sidebar_open(&mut self, wid: WindowId, row: usize) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let Some(tree) = win.sidebar.tree_mut() else {
+            return;
+        };
+        let Some(r) = tree.rows().get(row) else {
+            return;
+        };
+        if r.dir {
+            tree.toggle(row);
+            win.sidebar.load();
+            win.window.request_redraw();
+            return;
+        }
+        let (root, rel) = (tree.root.clone(), r.path.clone());
+        let path = root.join(&rel);
+        win.sidebar.focused = false;
+        win.window.request_redraw();
+        let open = win.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let has = |id: &u64| self.panes.get(id).is_some_and(|p| p.editor.is_some() && !p.ended && p.path.as_ref() == Some(&path));
+            tab.tree.ids().into_iter().find(has).map(|id| (index, id))
+        });
+        if let Some((index, id)) = open {
+            self.select_tab(wid, index);
+            self.focus_pane(wid, id);
+            return;
+        }
+        let Some(rel) = rel.to_str() else {
+            return;
+        };
+        if let Err(err) = self.add_tab_running(wid, Some(root), Some(rel)) {
+            eprintln!("nyx: cannot open {rel}: {err}");
+        }
+    }
+
+    /// A new tab with a shell in the directory of row `row`.
+    fn sidebar_shell(&mut self, wid: WindowId, row: usize) {
+        let dir = self
+            .windows
+            .get(&wid)
+            .and_then(|w| w.sidebar.tree())
+            .and_then(|t| t.rows().get(row).filter(|r| r.dir).map(|r| t.root.join(&r.path)));
+        if let Some(dir) = dir {
+            if let Some(win) = self.windows.get_mut(&wid) {
+                win.sidebar.focused = false;
+            }
+            if let Err(err) = self.add_tab(wid, Some(dir)) {
+                eprintln!("nyx: cannot open tab: {err}");
+            }
+        }
+    }
+}
+
 /// The search field (⌘F), and scrolling and selecting in the focused pane.
 impl App {
     fn scroll_focused(&mut self, wid: WindowId, scroll: Scroll) {
@@ -3157,6 +3425,7 @@ impl App {
         }
         let over_pane = win.pane_at(x, y);
         let icon = match (hit, win.divider_at(x, y), over_pane) {
+            (Hit::SidebarEdge, _, _) => CursorIcon::ColResize,
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
             (Hit::None, None, Some(_)) | (Hit::Rename, _, _) => CursorIcon::Text,
@@ -3269,6 +3538,16 @@ impl App {
                 self.relayout(wid);
                 self.redraw(wid);
             }
+            Some(Drag::Sidebar) => {
+                let s = win.scale();
+                let width = sidebar::clamp_width(x / s, win.size.width as f32 / s).round();
+                if width != win.sidebar.width {
+                    win.sidebar.width = width;
+                    self.mark_session();
+                    self.relayout(wid);
+                    self.redraw(wid);
+                }
+            }
             None => {}
         }
     }
@@ -3326,6 +3605,17 @@ impl App {
                     return;
                 }
             }
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        // Middle click on a directory of the sidebar opens a shell there.
+        if button == MouseButton::Middle
+            && pressed
+            && let Hit::SidebarRow(row) = win.hit(x, y)
+        {
+            self.sidebar_shell(wid, row);
+            return;
         }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
@@ -3390,6 +3680,11 @@ impl App {
             win.window.request_redraw();
             return true;
         }
+        // A click anywhere else gives the keys back to the pane.
+        if win.sidebar.focused && !matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge) {
+            win.sidebar.focused = false;
+            win.window.request_redraw();
+        }
         match hit {
             Hit::None => match win.divider_at(x, y) {
                 Some(divider) => {
@@ -3450,6 +3745,17 @@ impl App {
                 });
                 self.drag_to(wid, x, y);
             }
+            Hit::SidebarButton => self.run(event_loop, wid, Action::ToggleSidebar),
+            Hit::Sidebar => {
+                let focus = self.focused_pane(wid);
+                self.end_composition(wid, focus);
+                if let Some(win) = self.windows.get_mut(&wid) {
+                    win.sidebar.focused = true;
+                    win.window.request_redraw();
+                }
+            }
+            Hit::SidebarRow(row) => self.sidebar_click(wid, row),
+            Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::Finder | Hit::Glass | Hit::Find | Hit::Rename => {}
         }
         true
@@ -3656,6 +3962,32 @@ impl App {
             }
             return;
         }
+        if matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge) {
+            let s = win.scale();
+            let rows = ui::sidebar_rows(win.size.height as f32, s);
+            let Some(tree) = win.sidebar.tree_mut() else {
+                return;
+            };
+            let lines = match delta {
+                MouseScrollDelta::LineDelta(_, y) => {
+                    tree.scroll_px = 0.0;
+                    -(y * 3.0).round() as isize
+                }
+                MouseScrollDelta::PixelDelta(p) => {
+                    tree.scroll_px -= p.y;
+                    let row = ui::sidebar_row_height(s) as f64;
+                    let n = (tree.scroll_px / row).trunc();
+                    tree.scroll_px -= n * row;
+                    n as isize
+                }
+            };
+            let before = tree.first;
+            tree.scroll_by(lines, rows);
+            if tree.first != before {
+                win.window.request_redraw();
+            }
+            return;
+        }
         if matches!(hit, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsLeft | Hit::TabsRight) {
             // Either wheel axis scrolls a tab strip that does not fit.
             let tabs = match delta {
@@ -3777,6 +4109,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Quit => self.quit(event_loop),
             UserEvent::Finder(wid) => self.finder_found(wid),
+            UserEvent::Sidebar(wid) => {
+                if let Some(win) = self.windows.get_mut(&wid)
+                    && win.sidebar.poll()
+                {
+                    win.window.request_redraw();
+                }
+            }
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -3804,6 +4143,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
                 None => {}
+            }
+            // A shown sidebar looks for changed directories now and then,
+            // while its window has the focus.
+            if win.focused && win.sidebar_px() > 0.0 {
+                let mut at = *win.sidebar.refresh_at.get_or_insert(now + sidebar::REFRESH);
+                if at <= now {
+                    win.sidebar.refresh();
+                    at = now + sidebar::REFRESH;
+                    win.sidebar.refresh_at = Some(at);
+                }
+                next = Some(next.map_or(at, |n| n.min(at)));
             }
         }
         match self.session_due {

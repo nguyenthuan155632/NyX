@@ -47,6 +47,10 @@ pub enum Action {
     FindPrev,
     /// Rename the active tab.
     RenameTab,
+    /// Show or hide the sidebar.
+    ToggleSidebar,
+    /// Give the keys to the sidebar (showing it), or back to the pane.
+    FocusSidebar,
 }
 
 impl Action {
@@ -95,6 +99,8 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("k", true) => Action::ClearScrollback,
         ("o", true) => Action::ToggleGlass,
         ("r", true) => Action::RenameTab,
+        ("b", false) => Action::ToggleSidebar,
+        ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
         ("0", _) => Action::FontReset,
@@ -151,6 +157,10 @@ mod tests {
         assert_eq!(shortcut("F", true), None);
         assert_eq!(shortcut("g", false), Some(Action::FindNext));
         assert_eq!(shortcut("G", true), Some(Action::FindPrev));
+        assert_eq!(shortcut("b", false), Some(Action::ToggleSidebar));
+        assert_eq!(shortcut("B", true), None);
+        assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));
+        assert_eq!(shortcut("e", false), None);
     }
 
     #[test]
@@ -214,6 +224,8 @@ mod tests {
             Action::ScrollBottom,
             Action::ToggleFullscreen,
             Action::Find,
+            Action::ToggleSidebar,
+            Action::FocusSidebar,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

@@ -89,6 +89,11 @@ How these were measured, and how to run them yourself:
   ignores. Type a few letters of a path, press Return, and the file opens in
   NyX's editor in a new tab. See [docs/finder.md](docs/finder.md).
 
+**A sidebar**
+- ⌘B shows the project's files on the left: the git root of the focused
+  pane, with changed files tinted and ignored ones left out. Click a file
+  to edit it in a new tab. See [docs/sidebar.md](docs/sidebar.md).
+
 **An editor of its own**
 - `nyx edit FILE` edits a file right in the pane, with syntax highlighting
   for popular languages and the Mac keys you expect (⌘S, ⌘Z, ⌘C, ⌘F). Files
@@ -151,6 +156,7 @@ nyx ~/work/project                                    # open a directory from an
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
+| [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
