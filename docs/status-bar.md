@@ -1,7 +1,7 @@
 # Status bar
 
 <p align="center">
-  <img src="screenshots/splits.png" width="820" alt="The status bar under two panes: the NyX mark, branch, last command, pane count and a Claude Code segment with a usage gauge">
+  <img src="screenshots/splits.png" width="820" alt="The status bar under two panes: the NyX mark, branch, pane count and a Claude Code segment with a usage gauge">
 </p>
 
 The bar floats over the bottom of the window. After the NyX mark it shows

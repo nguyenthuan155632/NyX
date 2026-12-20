@@ -7,11 +7,11 @@
 <p align="center">
   <b>The fast terminal for macOS.</b><br>
   Opens in 19 ms. Finishes heavy output two to three times sooner than Ghostty.<br>
-  Glass window, tabs, splits, search and a file finder, all built in.
+  Glass window, tabs, splits, a file finder, a sidebar and an editor, all built in.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/splits.png" width="820" alt="NyX with two panes, the matching prompt, and the status bar showing the git branch, the last command, the pane count and a Claude Code segment with a usage gauge">
+  <img src="docs/screenshots/splits.png" width="820" alt="NyX with two panes, the matching prompt, the sidebar, finder and watermark buttons in the title bar, and the status bar showing the git branch, the pane count and a Claude Code segment with a usage gauge">
 </p>
 
 ## Why switch to NyX
@@ -28,7 +28,8 @@ less memory.
 background work. An idle NyX uses 0% CPU.
 
 **Everything is already there.** Tabs, splits, scrollback search, a file
-finder, session restore and inline images work out of the box. No
+finder with text search, a project sidebar, an editor, session restore and
+inline images work out of the box. No
 multiplexer to set up, no plugins to install, one short config file if you
 want to change something.
 
@@ -103,11 +104,13 @@ How these were measured, and how to run them yourself:
 **An editor of its own**
 - `nyx edit FILE` edits a file right in the pane, with syntax highlighting
   for popular languages and the Mac keys you expect (⌘S, ⌘Z, ⌘C, ⌘F). Files
-  picked in the finder open in it. See [docs/editor.md](docs/editor.md).
+  picked in the finder, the sidebar or by ⌘-click open in it.
+- Long lines wrap in Markdown and plain text (⌥Z switches it for any file),
+  and a file changed by another program is reloaded, or asked about when
+  you have changes of your own. See [docs/editor.md](docs/editor.md).
 
 <p align="center">
-  <img src="docs/screenshots/palette.png" width="410" alt="Command palette">
-  <img src="docs/screenshots/glass.png" width="410" alt="Glass controls">
+  <img src="docs/screenshots/editor.png" width="820" alt="The sidebar with the project's files, changed ones tinted, next to a Rust file open in NyX's editor in its own tab">
 </p>
 
 **A status bar that knows things**
@@ -127,7 +130,7 @@ How these were measured, and how to run them yourself:
 | Launch to prompt | 19 ms | 204 ms (Ghostty) |
 | Heavy output | 1.8–2.9× faster than Ghostty | |
 | Idle CPU | 0% | varies |
-| Tabs, splits, search, file finder | built in | built in, or through a multiplexer |
+| Tabs, splits, search, file finder, sidebar, editor | built in | built in, through a multiplexer, or another app |
 | Coding-agent status in the bar | built in, one command | script it yourself, where a status bar exists |
 | Glass window with live controls | built in | varies |
 | Configuration | one short file | large option surface |
