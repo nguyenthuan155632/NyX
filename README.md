@@ -69,6 +69,10 @@ How these were measured, and how to run them yourself:
 - Session restore: quit, relaunch, and your windows, tabs, splits and
   directories are back, with files open in NyX's editor at the same line
 
+<p align="center">
+  <img src="docs/screenshots/glass.png" width="820" alt="The glass controls open under the title bar, with sliders for fill and blur">
+</p>
+
 **A terminal that handles everything you throw at it**
 - Truecolor, mouse support and full xterm compatibility: vim, tmux, htop and
   the rest just work
@@ -95,6 +99,11 @@ How these were measured, and how to run them yourself:
 - ⌘⇧F searches the text of those files with ripgrep's engine, with match
   case, whole word and regex toggles; Return opens the file at the line.
   See [docs/finder.md](docs/finder.md).
+
+<p align="center">
+  <img src="docs/screenshots/finder.png" width="410" alt="The file finder over two panes, listing the files that match a few typed letters">
+  <img src="docs/screenshots/search.png" width="410" alt="The finder in Text mode: lines that contain the query, each with its file and line number">
+</p>
 
 **A sidebar**
 - ⌘B shows the project's files on the left: the git root of the focused
