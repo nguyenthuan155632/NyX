@@ -28,7 +28,7 @@ use winit::window::Window;
 
 use crate::config::{Rgb, Theme};
 use crate::emoji::{self, Presentation};
-use crate::scene::{Font, FrameStats, Label, Measure, PaneView, Prim, Quad, Rgba, Scene};
+use crate::scene::{Font, FrameStats, Label, Measure, PaneView, Prim, Quad, Rgba, Scene, Watermark};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
@@ -1248,6 +1248,144 @@ fn shrink(p: &nyx_images::Pixels, max: u32) -> (u32, u32, Vec<u8>) {
     (w, h, out)
 }
 
+/// The watermark drawn once into a texture: the letters pressed into the
+/// surface, drawn pixel for pixel with the image pipeline.
+struct MarkPicture {
+    text: &'static str,
+    size: f32,
+    /// `None` when the letters have no ink.
+    texture: Option<MarkTexture>,
+}
+
+struct MarkTexture {
+    bind_group: wgpu::BindGroup,
+    w: u32,
+    h: u32,
+    /// Centre of the letters' ink in the picture.
+    ink: [f32; 2],
+    /// One image instance: where the picture is drawn, and the whole texture.
+    instance: wgpu::Buffer,
+    /// The rect last written to `instance`.
+    placed: Option<[f32; 4]>,
+}
+
+impl MarkPicture {
+    fn new(gpu: &mut Gpu, text: &'static str, size: f32) -> Self {
+        let texture = mark_mask(gpu, text, size).map(|(w, h, mask, ink)| {
+            let rgba = crate::watermark::deboss(&mask, w as usize, h as usize, size);
+            let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("watermark"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            gpu.queue.write_texture(
+                texture.as_image_copy(),
+                &rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: None,
+                },
+                extent,
+            );
+            let view = texture.create_view(&Default::default());
+            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("watermark"),
+                layout: &gpu.images.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&gpu.images.sampler),
+                    },
+                ],
+            });
+            let instance = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("watermark"),
+                size: IMAGE_BYTES as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            MarkTexture { bind_group, w, h, ink, instance, placed: None }
+        });
+        Self { text, size, texture }
+    }
+
+    /// Moves the picture to `rect`; writes to the GPU only when it moved.
+    fn place(&mut self, gpu: &Gpu, rect: [f32; 4]) {
+        let Some(tex) = &mut self.texture else { return };
+        if tex.placed != Some(rect) {
+            let mut data = Vec::with_capacity(IMAGE_BYTES);
+            put(&mut data, &rect);
+            put(&mut data, &[0.0, 0.0, 1.0, 1.0]);
+            gpu.queue.write_buffer(&tex.instance, 0, &data);
+            tex.placed = Some(rect);
+        }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass, gpu: &Gpu) {
+        let Some(tex) = &self.texture else { return };
+        if tex.placed.is_none() {
+            return;
+        }
+        pass.set_pipeline(&gpu.images.pipeline);
+        pass.set_vertex_buffer(0, tex.instance.slice(..));
+        pass.set_bind_group(1, &tex.bind_group, &[]);
+        pass.draw(0..4, 0..1);
+    }
+}
+
+/// The coverage of `text` in the bold interface font at `size`, with room
+/// around it for the pressed-in look: width, height, one byte a pixel, and
+/// the centre of the ink. `None` when the text has no ink.
+fn mark_mask(gpu: &mut Gpu, text: &str, size: f32) -> Option<(u32, u32, Vec<u8>, [f32; 2])> {
+    let ui = gpu.ui_family.as_deref();
+    let buf = label_buffer(&mut gpu.font_system, ui, None, text, Font::UiBold, size);
+    let mut glyphs = Vec::new();
+    for run in buf.layout_runs() {
+        let line_y = run.line_y.round() as i32;
+        for g in run.glyphs {
+            let p = g.physical((0.0, 0.0), 1.0);
+            let Some(image) = gpu.swash.get_image_uncached(&mut gpu.font_system, p.cache_key) else {
+                continue;
+            };
+            let (w, h) = (image.placement.width as i32, image.placement.height as i32);
+            if image.content != SwashContent::Mask || w == 0 || h == 0 || image.data.len() != (w * h) as usize {
+                continue;
+            }
+            let (x, y) = (p.x + image.placement.left, line_y + p.y - image.placement.top);
+            glyphs.push((x, y, w, h, image.data));
+        }
+    }
+    let x0 = glyphs.iter().map(|g| g.0).min()?;
+    let y0 = glyphs.iter().map(|g| g.1).min()?;
+    let x1 = glyphs.iter().map(|g| g.0 + g.2).max()?;
+    let y1 = glyphs.iter().map(|g| g.1 + g.3).max()?;
+    let pad = crate::watermark::margin(size) as i32;
+    let (w, h) = (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+    let mut mask = vec![0u8; (w * h) as usize];
+    for (gx, gy, gw, gh, data) in &glyphs {
+        for row in 0..*gh {
+            let dst = ((gy - y0 + pad + row) * w + gx - x0 + pad) as usize;
+            let src = &data[(row * gw) as usize..][..*gw as usize];
+            for (d, s) in mask[dst..dst + *gw as usize].iter_mut().zip(src) {
+                *d = (*d).max(*s);
+            }
+        }
+    }
+    let ink = [pad as f32 + (x1 - x0) as f32 / 2.0, pad as f32 + (y1 - y0) as f32 / 2.0];
+    Some((w as u32, h as u32, mask, ink))
+}
+
 /// One image instance of the frame: its texture is `(pane, uid)`.
 struct ImageItem {
     layer: ImageLayer,
@@ -1304,6 +1442,10 @@ pub struct Surface {
     items: Vec<TextItem>,
     images: Vec<u8>,
     image_items: Vec<ImageItem>,
+    /// The watermark's picture, kept until its text or size changes.
+    mark: Option<MarkPicture>,
+    /// Where this frame draws the watermark; `None` when it draws none.
+    mark_rect: Option<[f32; 4]>,
     panes: HashMap<u64, PaneCache>,
     labels: HashMap<u64, LabelEntry>,
     frame: u64,
@@ -1400,6 +1542,8 @@ impl Surface {
             items: Vec::new(),
             images: Vec::new(),
             image_items: Vec::new(),
+            mark: None,
+            mark_rect: None,
             panes: HashMap::new(),
             labels: HashMap::new(),
             frame: 0,
@@ -1536,10 +1680,7 @@ impl Surface {
         self.image_items.clear();
         let screen = [0.0, 0.0, self.config.width as f32, self.config.height as f32];
 
-        // First, so their glyphs lead the buffer and can be drawn on their
-        // own, under the cell backgrounds.
-        self.add_prims(gpu, scene.back, screen);
-        let back_items = self.items.len();
+        self.mark_rect = scene.watermark.and_then(|w| self.place_watermark(gpu, w));
         self.add_prims(gpu, scene.under, screen);
         let pane_quads = self.quads.len();
         for pane in &scene.panes {
@@ -1581,11 +1722,8 @@ impl Surface {
                 _ => break,
             }
         }
-        let (mut back_glyphs, mut preedit_glyphs, mut over_glyphs) = (None, None, None);
+        let (mut preedit_glyphs, mut over_glyphs) = (None, None);
         for (i, item) in self.items.iter().enumerate() {
-            if i == back_items {
-                back_glyphs = Some(self.glyphs.len());
-            }
             if i == preedit_items {
                 preedit_glyphs = Some(self.glyphs.len());
             }
@@ -1606,7 +1744,6 @@ impl Surface {
             over_quads: quad(over_quads),
             backdrop_quads: quad(backdrop_quads),
             quads_end: quad(self.quads.len()),
-            back_glyphs: glyph(back_glyphs.unwrap_or(end)),
             preedit_glyphs: glyph(preedit_glyphs.unwrap_or(end)),
             over_glyphs: glyph(over_glyphs.unwrap_or(end)),
             glyphs_end: glyph(end),
@@ -1627,6 +1764,9 @@ impl Surface {
         upload(gpu, &mut self.quad_buf, &self.quads, "quads");
         upload(gpu, &mut self.glyph_buf, &self.glyphs, "glyphs");
         upload(gpu, &mut self.image_buf, &self.images, "images");
+        if let (Some(rect), Some(mark)) = (self.mark_rect, &mut self.mark) {
+            mark.place(gpu, rect);
+        }
         let [r, g, b, a] = scene.clear.map(f64::from);
         let clear = if self.translucent {
             wgpu::Color { r: r * a, g: g * a, b: b * a, a }
@@ -1664,11 +1804,13 @@ impl Surface {
             // which lie inside the pane areas, stay visible over them.
             draw_layer(&mut pass, gpu, quads, l.backdrop_quads..l.quads_end, None, 0..0);
             draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
-            draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.back_glyphs);
+            if let (Some(_), Some(mark)) = (self.mark_rect, &self.mark) {
+                mark.draw(&mut pass, gpu);
+            }
             images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
             draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowText);
-            draw_layer(&mut pass, gpu, None, 0..0, glyphs, l.back_glyphs..l.preedit_glyphs);
+            draw_layer(&mut pass, gpu, None, 0..0, glyphs, 0..l.preedit_glyphs);
             images.draw(&mut pass, gpu, ImageLayer::AboveText);
             draw_layer(
                 &mut pass,
@@ -1697,6 +1839,18 @@ impl Surface {
                 Prim::Label(l) => self.add_label(gpu, l, screen),
             }
         }
+    }
+
+    /// Where the watermark's picture goes this frame, made first if its text
+    /// or size changed. `None` when the letters have no ink.
+    fn place_watermark(&mut self, gpu: &mut Gpu, w: Watermark) -> Option<[f32; 4]> {
+        if self.mark.as_ref().is_none_or(|m| m.text != w.text || m.size != w.size) {
+            self.mark = Some(MarkPicture::new(gpu, w.text, w.size));
+        }
+        let m = self.mark.as_ref()?;
+        let tex = m.texture.as_ref()?;
+        let (x, y) = ((w.x - tex.ink[0]).round(), (w.y - tex.ink[1]).round());
+        Some([x, y, tex.w as f32, tex.h as f32])
     }
 
     fn add_label(&mut self, gpu: &mut Gpu, l: &Label, screen: [f32; 4]) {
@@ -1933,8 +2087,6 @@ struct Layers {
     /// the pane areas).
     backdrop_quads: u32,
     quads_end: u32,
-    /// Glyphs of `Scene::back`, drawn under the cell backgrounds.
-    back_glyphs: u32,
     preedit_glyphs: u32,
     over_glyphs: u32,
     glyphs_end: u32,
@@ -2766,7 +2918,7 @@ mod tests {
         let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
         Scene {
             clear: [r, g, b, 0.5],
-            back: &[],
+            watermark: None,
             under: &[],
             panes: vec![PaneView { id: 1, term, rect, area, focused: true, preedit, link: None, find: None }],
             over: &[],

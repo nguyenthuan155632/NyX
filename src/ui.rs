@@ -3,7 +3,7 @@
 //! state. The public items below are the contract `main.rs` relies on; keep
 //! their signatures.
 
-use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, rgb};
+use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
 pub struct TabInfo {
     pub title: String,
@@ -120,8 +120,8 @@ pub enum Hit {
 }
 
 pub struct Layout {
-    /// Drawn below the panes' cell backgrounds and text: the watermark.
-    pub back: Vec<Prim>,
+    /// Drawn below the panes' cell backgrounds and text.
+    pub watermark: Option<Watermark>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
     /// Drawn above everything: palette and glass popover.
@@ -250,15 +250,12 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         hair: s.round().max(1.0),
         hover: state.hover,
         m: measure,
-        back: Vec::new(),
         under: Vec::with_capacity(48 + 4 * state.tabs.len() + 3 * state.panes.len()),
         over: Vec::new(),
         hits: Vec::with_capacity(8 + 2 * state.tabs.len()),
     };
     let tab_scroll = title_bar(&mut ui, state);
-    if state.watermark {
-        watermark(&mut ui, state);
-    }
+    let watermark = state.watermark.then(|| watermark(state, s)).flatten();
     status_bar(&mut ui, state);
     pane_chrome(&mut ui, state);
     if let Some(f) = state.find {
@@ -272,7 +269,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         None => (Rect::default(), Rect::default()),
     };
     Layout {
-        back: ui.back,
+        watermark,
         under: ui.under,
         over: ui.over,
         hits: ui.hits,
@@ -288,7 +285,6 @@ struct Ui<'a> {
     hair: f32,
     hover: Hit,
     m: &'a mut dyn Measure,
-    back: Vec<Prim>,
     under: Vec<Prim>,
     over: Vec<Prim>,
     hits: Vec<(Rect, Hit)>,
@@ -386,24 +382,18 @@ fn watermark_icon(ui: &mut Ui, r: Rect, c: Rgba) {
 }
 
 /// The NyX mark pressed into the background, in the middle of the area the
-/// panes share: dark letters with a dark edge above and a lit one below.
-/// Drawn behind the cells, so text and coloured backgrounds cover it.
-fn watermark(ui: &mut Ui, st: &UiState) {
-    let c = content_rect(st.width, st.height, ui.s);
-    // The design's 220px letters in a 1098 by 732 area; none in an area
+/// panes share. Drawn behind the cells, so text and coloured backgrounds
+/// cover it.
+fn watermark(st: &UiState, s: f32) -> Option<Watermark> {
+    let c = content_rect(st.width, st.height, s);
+    // The design's 200px letters in a 1098 by 732 area; none in an area
     // too small to hold them.
-    let size = (c.w * 0.2).min(c.h * 0.3).floor();
-    if size < 28.0 * ui.s {
-        return;
+    let size = (c.w * 0.182).min(c.h * 0.273).floor();
+    if size < 28.0 * s {
+        return None;
     }
-    let w = ui.width(LOGO, Font::UiBold, size);
-    let (x, y) = (c.x + (c.w - w) / 2.0, c.y + c.h / 2.0);
-    let edge = (size * 0.012).max(ui.hair);
-    let style = |color| (Font::UiBold, size, color);
-    // Faint: the glass behind is already dark, and text has to read over it.
-    label(&mut ui.back, x, y + edge, LOGO, style(white(0.07)), None);
-    label(&mut ui.back, x, y - edge, LOGO, style(rgb(0x000000, 0.30)), None);
-    label(&mut ui.back, x, y, LOGO, style(rgb(0x121419, 0.28)), None);
+    let (x, y) = ((c.x + c.w / 2.0).round(), (c.y + c.h / 2.0).round());
+    Some(Watermark { x, y, text: LOGO, size })
 }
 
 /// The design's 16px "split right" icon: rounded frame with a vertical bar.
@@ -1465,7 +1455,6 @@ mod tests {
             hair: 1.0,
             hover: Hit::None,
             m: &mut Fake,
-            back: Vec::new(),
             under: Vec::new(),
             over: Vec::new(),
             hits: Vec::new(),
@@ -1810,16 +1799,16 @@ mod tests {
         let status = StatusInfo::default();
         let mut st = state(1600.0, 1000.0, &[], &status);
         let l = build(&st, &mut Fake);
-        let marks = labels(&l.back);
-        assert_eq!(marks.len(), 3);
-        assert!(marks.iter().all(|m| m.text == LOGO && m.font == Font::UiBold));
-        // Centred in the area the panes share, whichever way it is offset.
+        let mark = l.watermark.expect("watermark");
+        assert_eq!(mark.text, LOGO);
+        // Centred in the area the panes share, on whole pixels.
         let c = content_rect(1600.0, 1000.0, 2.0);
-        let top = marks.last().unwrap();
-        let w = Fake.text_width(LOGO, top.font, top.size);
-        assert!((top.x + w / 2.0 - (c.x + c.w / 2.0)).abs() < 0.5);
-        assert!((top.y - (c.y + c.h / 2.0)).abs() < 0.5);
-        assert!(w < c.w && top.size < c.h);
+        assert!((mark.x - (c.x + c.w / 2.0)).abs() <= 0.5);
+        assert!((mark.y - (c.y + c.h / 2.0)).abs() <= 0.5);
+        assert_eq!((mark.x.fract(), mark.y.fract(), mark.size.fract()), (0.0, 0.0, 0.0));
+        // As in the design, 200px letters in a 1098 by 732 area.
+        assert_eq!(mark.size, (c.w * 0.182).min(c.h * 0.273).floor());
+        assert!(Fake.text_width(LOGO, Font::UiBold, mark.size) < c.w && mark.size < c.h);
         // Its button is among the title bar's, left of the split button.
         let (mark, split) = (rect_of(&l, Hit::WatermarkButton), rect_of(&l, Hit::SplitButton));
         assert!(mark.x + mark.w <= split.x);
@@ -1827,10 +1816,10 @@ mod tests {
         // Off: nothing behind the panes, and the button stays.
         st.watermark = false;
         let l = build(&st, &mut Fake);
-        assert!(l.back.is_empty());
+        assert_eq!(l.watermark, None);
         rect_of(&l, Hit::WatermarkButton);
         // Too small an area holds no mark.
-        assert!(build(&state(200.0, 260.0, &[], &status), &mut Fake).back.is_empty());
+        assert_eq!(build(&state(200.0, 260.0, &[], &status), &mut Fake).watermark, None);
     }
 
     #[test]

@@ -88,6 +88,18 @@ pub struct Label {
     pub max_width: Option<f32>,
 }
 
+/// The NyX mark pressed into the background behind the panes, drawn as
+/// one picture at its natural size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Watermark {
+    /// Centre of the letters' ink.
+    pub x: f32,
+    pub y: f32,
+    pub text: &'static str,
+    /// Font size in physical pixels, a whole number; the letters are bold.
+    pub size: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
     Quad(Quad),
@@ -122,7 +134,7 @@ pub struct PaneView<'a> {
 
 /// Everything in one frame. Draw order:
 /// 1. clear the whole surface to `clear` (its alpha is the glass fill);
-/// 2. `under` quads, then `back` labels, then terminal cell backgrounds,
+/// 2. `under` quads, then the `watermark`, then terminal cell backgrounds,
 ///    cursors and decorations;
 /// 3. `under` labels and terminal text;
 /// 4. IME compositions (`PaneView::preedit`), above every pane's text;
@@ -133,8 +145,8 @@ pub struct PaneView<'a> {
 /// default background the program changed fills the pane's `area` instead.
 pub struct Scene<'a> {
     pub clear: Rgba,
-    /// Labels behind the panes' cell backgrounds and text: the watermark.
-    pub back: &'a [Prim],
+    /// Drawn behind the panes' cell backgrounds and text.
+    pub watermark: Option<Watermark>,
     pub under: &'a [Prim],
     pub panes: Vec<PaneView<'a>>,
     pub over: &'a [Prim],

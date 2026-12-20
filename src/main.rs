@@ -17,6 +17,7 @@ mod startup;
 mod status;
 mod terminal;
 mod ui;
+mod watermark;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -1693,7 +1694,7 @@ impl App {
         let [r, g, b] = self.theme.bg.map(|v| v as f32 / 255.0);
         let scene = Scene {
             clear: [r, g, b, self.glass.fill],
-            back: &layout.back,
+            watermark: layout.watermark,
             under: &layout.under,
             panes,
             over: &layout.over,
