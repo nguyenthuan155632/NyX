@@ -1095,13 +1095,13 @@ mod tests {
     fn edit_command_runs_nyx_edit_by_default() {
         let cfg = Config::default();
         assert_eq!(editor(&cfg), Editor::Builtin);
-        let reach = Reach {
-            socket: None,
-            exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()),
-        };
+        // A binary that is there on any machine: one that is gone falls
+        // back to this process's own.
+        let exe = Path::new("/bin/ls");
+        let reach = Reach { socket: None, exe: Some(exe.into()) };
         for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-"]) {
             let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), name, None, &reach, 1);
-            assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
+            assert_eq!(cmd.get_program(), Some(exe.as_os_str()));
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["edit", "--", name]);
             assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
@@ -1114,10 +1114,11 @@ mod tests {
     #[test]
     fn view_command_runs_nyx_view() {
         let cfg = Config::default();
-        let reach = Reach { socket: None, exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()) };
+        let exe = Path::new("/bin/ls");
+        let reach = Reach { socket: None, exe: Some(exe.into()) };
         for name in HOSTILE.into_iter().chain(["-rf.png", "--", "a b#?.png"]) {
             let cmd = view_command(&cfg, "/tmp/root".into(), name, &reach, 1);
-            assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
+            assert_eq!(cmd.get_program(), Some(exe.as_os_str()));
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["view", "--", name]);
             assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
