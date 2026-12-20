@@ -59,6 +59,12 @@ pub enum Action {
     TogglePreview,
     /// Load the focused pane's preview again.
     Reload,
+    /// Show or hide the Git panel (it gets the keys when shown).
+    ToggleGit,
+    /// The Git panel over the whole width, or back beside the panes.
+    ExpandGit,
+    /// The Git panel's command field, when the panel is shown.
+    GitCommand,
 }
 
 impl Action {
@@ -105,7 +111,10 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("a", false) => Action::SelectAll,
         ("f", false) => Action::Find,
         ("g", false) => Action::FindNext,
-        ("g", true) => Action::FindPrev,
+        // The previous match while a search field is open (`in_search`).
+        ("g", true) => Action::ToggleGit,
+        ("\\" | "|", true) => Action::ExpandGit,
+        ("k", false) => Action::GitCommand,
         ("p", false) => Action::ToggleFinder,
         ("f", true) => Action::SearchFiles,
         ("h", true) => Action::ToggleHistory,
@@ -126,6 +135,15 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         },
     };
     Some(action)
+}
+
+/// The action of a shortcut while a pane's search field has the keys:
+/// ⇧⌘G stays the previous match there, as in every macOS search field.
+pub fn in_search(action: Action) -> Action {
+    match action {
+        Action::ToggleGit => Action::FindPrev,
+        other => other,
+    }
 }
 
 /// Action for Cmd + a named key (Cmd + Option + arrows move the focus, and
@@ -152,7 +170,7 @@ mod tests {
     fn shortcuts() {
         let shortcut = |key, shift| shortcut(key, shift, false);
         assert_eq!(shortcut("p", false), Some(Action::ToggleFinder));
-        assert_eq!(shortcut("k", false), None);
+        assert_eq!(shortcut("k", false), Some(Action::GitCommand));
         assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));
         assert_eq!(shortcut("d", true), Some(Action::SplitDown));
         assert_eq!(shortcut("1", false), Some(Action::SelectTab(0)));
@@ -171,7 +189,12 @@ mod tests {
         assert_eq!(shortcut("f", false), Some(Action::Find));
         assert_eq!(shortcut("F", true), Some(Action::SearchFiles));
         assert_eq!(shortcut("g", false), Some(Action::FindNext));
-        assert_eq!(shortcut("G", true), Some(Action::FindPrev));
+        assert_eq!(shortcut("G", true), Some(Action::ToggleGit));
+        assert_eq!(in_search(Action::ToggleGit), Action::FindPrev);
+        assert_eq!(in_search(Action::FindNext), Action::FindNext);
+        assert_eq!(shortcut("\\", true), Some(Action::ExpandGit));
+        assert_eq!(shortcut("|", true), Some(Action::ExpandGit));
+        assert_eq!(shortcut("\\", false), None);
         assert_eq!(shortcut("b", false), Some(Action::ToggleSidebar));
         assert_eq!(shortcut("B", true), None);
         assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));
@@ -248,6 +271,9 @@ mod tests {
             Action::FocusSidebar,
             Action::TogglePreview,
             Action::Reload,
+            Action::ToggleGit,
+            Action::ExpandGit,
+            Action::GitCommand,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

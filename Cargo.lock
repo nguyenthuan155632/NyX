@@ -1417,6 +1417,7 @@ dependencies = [
  "libc",
  "memmap2",
  "nyx-edit",
+ "nyx-git",
  "nyx-images",
  "nyx-pty",
  "nyx-vt",
@@ -1430,6 +1431,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "unicode-segmentation",
+ "unicode-width",
  "wgpu",
  "winit",
 ]
@@ -1446,6 +1448,15 @@ dependencies = [
  "two-face",
  "unicode-segmentation",
  "xxhash-rust",
+]
+
+[[package]]
+name = "nyx-git"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

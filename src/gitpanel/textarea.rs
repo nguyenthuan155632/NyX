@@ -1,0 +1,303 @@
+//! A multi-line text field of the Git panel (the commit message, later a
+//! review comment): ↩ makes a new line, the caret moves by whole
+//! characters and between lines by column, an input method composes at
+//! the caret. The field draws the lines around the caret (`view`).
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::tabs::{next_boundary, prev_boundary};
+
+/// Longest text kept, in bytes.
+const MAX: usize = 64 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextArea {
+    pub text: String,
+    /// Byte offset of the caret in `text`.
+    pub cursor: usize,
+    /// Everything is selected (⌘A): the next edit replaces it.
+    pub all: bool,
+    /// What an input method is composing, shown at the caret.
+    pub preedit: String,
+}
+
+/// The lines of a field as drawn: at most `rows` of them, the caret's
+/// among them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextAreaView {
+    /// The lines shown, the composition in the caret's.
+    pub lines: Vec<String>,
+    /// Index in `text`'s lines of the first one shown.
+    pub first: usize,
+    /// The caret: line among those shown and byte offset in it.
+    pub caret: (usize, usize),
+    /// The composition's byte range in the caret's line.
+    pub preedit: Option<(usize, usize)>,
+    pub all: bool,
+}
+
+impl TextArea {
+    fn take_all(&mut self) -> bool {
+        if !std::mem::take(&mut self.all) {
+            return false;
+        }
+        self.text.clear();
+        self.cursor = 0;
+        true
+    }
+
+    fn line_start(&self, at: usize) -> usize {
+        self.text[..at].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    fn line_end(&self, at: usize) -> usize {
+        self.text[at..].find('\n').map_or(self.text.len(), |i| at + i)
+    }
+
+    /// Characters from the start of the line to `at`.
+    fn column(&self, at: usize) -> usize {
+        self.text[self.line_start(at)..at].graphemes(true).count()
+    }
+
+    /// The offset `col` characters into the line starting at `start`, or
+    /// its end.
+    fn at_column(&self, start: usize, col: usize) -> usize {
+        let end = self.line_end(start);
+        self.text[start..end].grapheme_indices(true).nth(col).map_or(end, |(i, _)| start + i)
+    }
+
+    /// Type `s` at the caret (or in place of everything selected). Line
+    /// breaks are kept (`\r\n` becomes `\n`), tabs too; other control
+    /// characters are left out.
+    pub fn insert(&mut self, s: &str) {
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let s: String = s.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect();
+        if s.is_empty() {
+            return;
+        }
+        self.take_all();
+        let mut end = s.len().min(MAX.saturating_sub(self.text.len()));
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.text.insert_str(self.cursor, &s[..end]);
+        self.cursor += end;
+        if self.cursor < self.text.len() && !self.text.grapheme_indices(true).any(|(i, _)| i == self.cursor) {
+            self.cursor = next_boundary(&self.text, self.cursor).unwrap_or(self.text.len());
+        }
+    }
+
+    pub fn newline(&mut self) {
+        self.insert("\n");
+    }
+
+    pub fn backspace(&mut self) {
+        if !self.take_all()
+            && let Some(prev) = prev_boundary(&self.text, self.cursor)
+        {
+            self.text.replace_range(prev..self.cursor, "");
+            self.cursor = prev;
+        }
+    }
+
+    pub fn delete(&mut self) {
+        if !self.take_all()
+            && let Some(next) = next_boundary(&self.text, self.cursor)
+        {
+            self.text.replace_range(self.cursor..next, "");
+        }
+    }
+
+    /// ⌥⌫: the word before the caret, on its line.
+    pub fn delete_word(&mut self) {
+        if self.take_all() {
+            return;
+        }
+        let start = self.line_start(self.cursor);
+        let before = &self.text[start..self.cursor];
+        let word = |c: char| c.is_alphanumeric();
+        let keep = before.trim_end_matches(|c: char| !word(c)).trim_end_matches(word).len();
+        let from = if keep == before.len() && self.cursor > 0 { prev_boundary(&self.text, self.cursor).unwrap_or(0) } else { start + keep };
+        self.text.replace_range(from..self.cursor, "");
+        self.cursor = from;
+    }
+
+    /// ⌘⌫: from the start of the line to the caret (the line break before
+    /// it at the start of a line).
+    pub fn delete_to_line_start(&mut self) {
+        if self.take_all() {
+            return;
+        }
+        let start = self.line_start(self.cursor);
+        let from = if start == self.cursor { start.saturating_sub(1) } else { start };
+        self.text.replace_range(from..self.cursor, "");
+        self.cursor = from;
+    }
+
+    pub fn left(&mut self) {
+        if std::mem::take(&mut self.all) {
+            self.cursor = 0;
+            return;
+        }
+        self.cursor = prev_boundary(&self.text, self.cursor).unwrap_or(0);
+    }
+
+    pub fn right(&mut self) {
+        if std::mem::take(&mut self.all) {
+            self.cursor = self.text.len();
+            return;
+        }
+        self.cursor = next_boundary(&self.text, self.cursor).unwrap_or(self.text.len());
+    }
+
+    /// The line above, at the same column or its end; the start on the
+    /// first line.
+    pub fn up(&mut self) {
+        self.all = false;
+        let start = self.line_start(self.cursor);
+        if start == 0 {
+            self.cursor = 0;
+            return;
+        }
+        let col = self.column(self.cursor);
+        let above = self.line_start(start - 1);
+        self.cursor = self.at_column(above, col);
+    }
+
+    /// The line below, at the same column or its end; the end on the last.
+    pub fn down(&mut self) {
+        self.all = false;
+        let end = self.line_end(self.cursor);
+        if end == self.text.len() {
+            self.cursor = end;
+            return;
+        }
+        let col = self.column(self.cursor);
+        self.cursor = self.at_column(end + 1, col);
+    }
+
+    pub fn home(&mut self) {
+        self.all = false;
+        self.cursor = self.line_start(self.cursor);
+    }
+
+    pub fn end(&mut self) {
+        self.all = false;
+        self.cursor = self.line_end(self.cursor);
+    }
+
+    pub fn select_all(&mut self) {
+        self.all = !self.text.is_empty();
+    }
+
+    /// Nothing but white space.
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
+    /// The lines to draw, at most `rows`, with the caret's line in them.
+    pub fn view(&self, rows: usize) -> TextAreaView {
+        let rows = rows.max(1);
+        let mut lines: Vec<String> = self.text.split('\n').map(str::to_string).collect();
+        let caret_line = self.text[..self.cursor].matches('\n').count();
+        let col = self.cursor - self.line_start(self.cursor);
+        let mut preedit = None;
+        if !self.preedit.is_empty() {
+            lines[caret_line].insert_str(col, &self.preedit);
+            preedit = Some((col, col + self.preedit.len()));
+        }
+        // The caret's line as low as it can be while the rows are full.
+        let first = (caret_line + 1).saturating_sub(rows).min(lines.len().saturating_sub(rows));
+        let caret = (caret_line - first, col + self.preedit.len());
+        let shown = lines.into_iter().skip(first).take(rows).collect();
+        TextAreaView { lines: shown, first, caret, preedit, all: self.all }
+    }
+
+    /// Lines in the text.
+    pub fn line_count(&self) -> usize {
+        self.text.matches('\n').count() + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(text: &str) -> TextArea {
+        let mut a = TextArea::default();
+        a.insert(text);
+        a
+    }
+
+    #[test]
+    fn return_makes_lines() {
+        let mut a = area("Fix the ranker");
+        a.newline();
+        a.newline();
+        a.insert("Body\r\nmore\x07");
+        assert_eq!(a.text, "Fix the ranker\n\nBody\nmore");
+        assert_eq!(a.line_count(), 4);
+        a.backspace();
+        a.backspace();
+        a.backspace();
+        a.backspace();
+        a.backspace();
+        assert_eq!(a.text, "Fix the ranker\n\nBody");
+    }
+
+    /// Up and down keep the column, or go to a shorter line's end.
+    #[test]
+    fn up_and_down_by_column() {
+        let mut a = area("abcdef\nxy\n1234567");
+        assert_eq!(a.cursor, a.text.len());
+        a.up();
+        assert_eq!(&a.text[a.line_start(a.cursor)..a.cursor], "xy", "the short line's end");
+        a.up();
+        assert_eq!(a.cursor, 2, "column 2 of the first line");
+        a.up();
+        assert_eq!(a.cursor, 0);
+        a.end();
+        a.down();
+        a.down();
+        // The column is the one of the line left (2 on "xy"), not kept
+        // from before.
+        assert_eq!(&a.text[a.line_start(a.cursor)..a.cursor], "12");
+        a.down();
+        assert_eq!(a.cursor, a.text.len());
+        a.home();
+        assert_eq!(&a.text[a.cursor..], "1234567");
+    }
+
+    #[test]
+    fn deleting_words_and_lines() {
+        let mut a = area("first line\nsecond word");
+        a.delete_word();
+        assert_eq!(a.text, "first line\nsecond ");
+        a.delete_to_line_start();
+        assert_eq!(a.text, "first line\n");
+        a.delete_to_line_start();
+        assert_eq!(a.text, "first line", "at a line's start ⌘⌫ joins it to the one before");
+        a.select_all();
+        a.insert("new");
+        assert_eq!((a.text.as_str(), a.cursor), ("new", 3));
+        a.select_all();
+        a.backspace();
+        assert!(a.is_blank());
+    }
+
+    /// The view shows the caret's line, with the composition in it.
+    #[test]
+    fn the_view_follows_the_caret() {
+        let mut a = area("1\n2\n3\n4\n5\n6");
+        let v = a.view(3);
+        assert_eq!((v.first, v.lines.clone(), v.caret), (3, vec!["4".to_string(), "5".into(), "6".into()], (2, 1)));
+        a.cursor = 0;
+        let v = a.view(3);
+        assert_eq!((v.first, v.caret), (0, (0, 0)));
+        a.preedit = "한".into();
+        let v = a.view(3);
+        assert_eq!((v.lines[0].as_str(), v.preedit, v.caret), ("한1", Some((0, 3)), (0, 3)));
+        let v = TextArea::default().view(4);
+        assert_eq!((v.lines, v.caret), (vec![String::new()], (0, 0)));
+    }
+}

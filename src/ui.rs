@@ -5,12 +5,14 @@
 
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
+pub mod git;
 mod menu;
 mod sidebar;
 mod tabbar;
 #[cfg(test)]
 mod tabbar_layout_tests;
 pub use crate::groups::Kind;
+pub use git::GitView;
 pub use menu::{MenuView, area as menu_area};
 pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
@@ -192,6 +194,8 @@ pub struct UiState<'a> {
     pub watermark: bool,
     /// The file tree on the left, when shown; the panes are beside it.
     pub sidebar: Option<&'a SidebarView>,
+    /// The Git panel on the right, when shown.
+    pub git: Option<&'a GitView>,
     /// Element under the mouse, for hover highlights.
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit, counted in the
@@ -271,6 +275,29 @@ pub enum Hit {
     /// The "Preview" / "Source" chip of a pane, by its place in
     /// `UiState::panes`.
     PreviewChip(usize),
+    /// The "Git ⇧⌘G" chip: shows or hides the Git panel.
+    GitButton,
+    /// Anywhere on the Git panel that is not a control.
+    Git,
+    /// A section of the panel's rail.
+    GitSection(crate::gitpanel::Section),
+    /// The rail's "?": the shortcuts sheet.
+    GitHelp,
+    /// The header's expand button (⇧⌘\).
+    GitExpand,
+    /// The ⌘K field or the screen's filter.
+    GitField(crate::gitpanel::Field),
+    /// A row of the screen's list, by its index in the list.
+    GitRow(usize),
+    /// A button of the screen: of its notice by place, or the banner's
+    /// (`gitpanel::BANNER`).
+    GitAction(u8),
+    /// A control of the confirmation dialog.
+    GitDialog(crate::gitpanel::Control),
+    /// The shortcuts sheet (swallows the click).
+    GitSheet,
+    /// The dialog's scrim and card around its controls.
+    GitScrim,
 }
 
 pub struct Layout {
@@ -388,9 +415,12 @@ pub fn content_rect(width: f32, height: f32, scale: f32) -> Rect {
     Rect::new(0.0, top, width.max(0.0), (height - top - STATUS_H * scale).max(0.0))
 }
 
-/// The area the panes share: `content_rect` beside the sidebar.
+/// The area the panes share: `content_rect` beside the sidebar and the
+/// docked Git panel.
 fn pane_area(st: &UiState, s: f32) -> Rect {
-    panes_rect(content_rect(st.width, st.height, s), st.sidebar.map_or(0.0, |v| v.width))
+    let mut c = content_rect(st.width, st.height, s);
+    c.w = (c.w - st.git.map_or(0.0, |g| g.docked)).max(0.0);
+    panes_rect(c, st.sidebar.map_or(0.0, |v| v.width))
 }
 
 /// Finder search row, list padding, footer and borders.
@@ -437,7 +467,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     // text does not show through it.
     let menu = state.sidebar.and_then(|v| v.menu.as_ref());
     let covered = menu.map(|m| menu::rect(state, m, s));
-    let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r));
+    // So is what the Git panel covers when it lies over the panes.
+    let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
+    let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
     pane_chrome(&mut ui, state, &clear);
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
@@ -445,6 +477,11 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(f) = state.find.filter(|f| clear(find_field_rect(f.pane, s))) {
         find_field(&mut ui, f);
     }
+    let git_from = ui.over.len();
+    if let Some(g) = state.git {
+        git::draw(&mut ui, state, g);
+    }
+    let git_to = ui.over.len();
     if let Some(f) = state.finder {
         finder(&mut ui, state, f);
     }
@@ -458,6 +495,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(m) = menu {
         menu::draw(&mut ui, state, m);
     }
+    if git_to > git_from {
+        drop_covered_labels(&mut ui, git_from, git_to);
+    }
     Layout {
         watermark,
         under: ui.under,
@@ -468,6 +508,29 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         tab_scroll,
         caret: ui.caret,
     }
+}
+
+/// Labels of `ui.over[from..to]` (the overlaid Git panel) under the
+/// popovers drawn after it: every label is drawn after every quad, so
+/// theirs would show through them.
+fn drop_covered_labels(ui: &mut Ui, from: usize, to: usize) {
+    let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu)).map(|(r, _)| *r).collect();
+    if tops.is_empty() {
+        return;
+    }
+    let mut k = 0;
+    let m = &mut ui.m;
+    ui.over.retain(|p| {
+        let i = k;
+        k += 1;
+        let Prim::Label(l) = p else { return true };
+        if i < from || i >= to {
+            return true;
+        }
+        let w = m.text_width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+        let r = Rect::new(l.x, l.y - l.size / 2.0, w, l.size);
+        !tops.iter().any(|t| overlaps(t, &r))
+    });
 }
 
 struct Ui<'a> {
@@ -524,10 +587,11 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: glass, split, watermark, then the
-    // ⌘P and ⌘⇧H chips. The ⌘⇧H chip goes as soon as the tabs would
-    // show less beside it. In a narrow window the ones that would reach the tabs'
-    // start are left out, from the chip on; so are more of them while the
-    // tabs left would not even show the active tab and "+N".
+    // ⌘P, ⌘⇧H and Git chips. The Git and ⌘⇧H chips go, in that order, as
+    // soon as the tabs would show less beside them. In a narrow window the
+    // ones that would reach the tabs' start are left out, from the chip on;
+    // so are more of them while the tabs left would not even show the
+    // active tab and "+N".
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
@@ -541,24 +605,41 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let hist_text = if hist_open { "⌘⇧H open" } else { "⌘⇧H" };
     let hw = ui.width(hist_text, Font::UiMedium, size);
     let hist = Rect::new(chip.x - 6.0 * s - hw - 20.0 * s, chip.y, hw + 20.0 * s, chip.h);
-    let buttons = [glass, split, mark, chip, hist];
+    // The Git chip, left of that: the Git panel, lit while it is open.
+    let git_open = st.git.is_some();
+    let (git_word, git_keys) = ("Git", "⇧⌘G");
+    let (gw, gk) = (ui.width(git_word, Font::UiMedium, size), ui.width(git_keys, Font::UiMedium, size));
+    let gitw = gw + 6.0 * s + gk + 20.0 * s;
+    let git = Rect::new(hist.x - 6.0 * s - gitw, chip.y, gitw, chip.h);
+    let buttons = [glass, split, mark, chip, hist, git];
     let fits = |r: &Rect| r.x >= TABS_X * s;
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let tabs = tabbar::TabBar::new(ui, st);
     let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
     let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
-    // The ⌘⇧H chip never takes room from the tabs: it shows only in room
-    // they leave, when they look the same without it.
-    if shown == buttons.len() {
-        let without = tabs.plan(ui, left_of(shown - 1) - 14.0 * s - TABS_X * s);
-        if !plan.same(&without) {
+    // The ⌘⇧H and Git chips never take room from the tabs: they show only
+    // in room the tabs leave, when they look the same without them.
+    if shown > 4 {
+        let base = tabs.plan(ui, left_of(4) - 14.0 * s - TABS_X * s);
+        while shown > 4 && !plan.same(&base) {
             shown -= 1;
-            plan = without;
+            plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
         }
     }
     while shown > 0 && plan.crowded(st.tabs.len()) {
         shown -= 1;
         plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    }
+    if shown >= 6 {
+        let (fill, color, keys) = match (git_open, ui.hover == Hit::GitButton) {
+            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
+            (false, true) => (white(0.12), BRIGHT, CHIP),
+            (false, false) => (white(0.08), CHIP, MUTED),
+        };
+        quad(&mut ui.under, git, 8.0 * s, fill);
+        label(&mut ui.under, git.x + 10.0 * s, cy, git_word, (Font::UiMedium, size, color), None);
+        label(&mut ui.under, git.x + 10.0 * s + gw + 6.0 * s, cy, git_keys, (Font::UiMedium, size, keys), None);
+        ui.hits.push((git, Hit::GitButton));
     }
     if shown >= 5 {
         let (fill, color) = match (hist_open, ui.hover == Hit::HistoryButton) {
@@ -1860,6 +1941,7 @@ mod tests {
             find: None,
             watermark: true,
             sidebar: None,
+            git: None,
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
@@ -1905,6 +1987,63 @@ mod tests {
                 assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderButton) || w < 800, "width {w}");
             }
         }
+    }
+
+    /// The Git chip sits left of ⌘⇧H and goes first: it shows only while
+    /// the tabs are whole beside it, ⌘⇧H outlasts it and ⌘P outlasts both.
+    #[test]
+    fn git_chip_goes_first() {
+        let (t, status) = (tabs(3), StatusInfo::default());
+        let l = build(&state(2400.0, 1200.0, &t, &status), &mut Fake);
+        let (git, hist) = (rect_of(&l, Hit::GitButton), rect_of(&l, Hit::HistoryButton));
+        assert!(git.x + git.w <= hist.x);
+        let (x, y) = center(git);
+        assert_eq!(l.hit(x, y), Hit::GitButton);
+        let wide: Vec<Rect> = (0..3).map(|i| rect_of(&l, Hit::Tab(i))).collect();
+        let has = |l: &Layout, hit: Hit| l.hits.iter().any(|(_, h)| *h == hit);
+        let (mut saw_hist_alone, mut saw_finder_alone) = (false, false);
+        for w in (400..2400).step_by(10) {
+            let l = build(&state(w as f32, 1200.0, &t, &status), &mut Fake);
+            if has(&l, Hit::GitButton) {
+                assert!(has(&l, Hit::HistoryButton), "width {w}");
+                for (i, r) in wide.iter().enumerate() {
+                    assert_eq!(rect_of(&l, Hit::Tab(i)).w, r.w, "width {w}");
+                }
+            }
+            if has(&l, Hit::HistoryButton) {
+                assert!(has(&l, Hit::FinderButton), "width {w}");
+            }
+            saw_hist_alone |= has(&l, Hit::HistoryButton) && !has(&l, Hit::GitButton);
+            saw_finder_alone |= has(&l, Hit::FinderButton) && !has(&l, Hit::HistoryButton);
+        }
+        assert!(saw_hist_alone && saw_finder_alone, "each chip goes at its own width");
+        // Lit while the panel is open.
+        let v = git::GitView { width: 1280.0, docked: 1280.0, ..git::GitView::default() };
+        let mut st = state(3200.0, 1200.0, &t, &status);
+        let closed = build(&st, &mut Fake);
+        st.git = Some(&v);
+        let open = build(&st, &mut Fake);
+        let fill = |l: &Layout| {
+            let r = rect_of(l, Hit::GitButton);
+            l.under.iter().find_map(|p| if let Prim::Quad(q) = p && q.rect == r { Some(q.fill) } else { None }).unwrap()
+        };
+        assert_eq!(fill(&open), mint(0.16));
+        assert_eq!(fill(&closed), white(0.08));
+    }
+
+    /// The docked Git panel takes its width from the panes' area, and the
+    /// watermark moves to the middle of what is left.
+    #[test]
+    fn the_docked_panel_narrows_the_panes() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut st = state(2880.0, 1800.0, &t, &status);
+        let full = pane_area(&st, 2.0);
+        let v = git::GitView { width: 1280.0, docked: 1280.0, ..git::GitView::default() };
+        st.git = Some(&v);
+        assert_eq!(pane_area(&st, 2.0).w, full.w - 1280.0);
+        let over = git::GitView { width: 1040.0, docked: 0.0, mode: git::Mode::Overlay, ..git::GitView::default() };
+        st.git = Some(&over);
+        assert_eq!(pane_area(&st, 2.0).w, full.w, "overlaid, the panes keep their width");
     }
 
     /// A folded group does not hide the ⌘⇧H chip: one session active and

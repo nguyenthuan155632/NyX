@@ -1,0 +1,12 @@
+[package]
+name = "nyx-git"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Git working tree, history and branches for the NyX Git panel, read through the git CLI, and its pull requests through the GitHub CLI"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

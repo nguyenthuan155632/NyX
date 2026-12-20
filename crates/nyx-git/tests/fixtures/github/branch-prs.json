@@ -1,0 +1,54 @@
+{
+ "data": {
+  "search": {
+   "nodes": [
+    {
+     "number": 300,
+     "state": "CLOSED",
+     "isDraft": false,
+     "headRefName": "feat/history-palette",
+     "isCrossRepository": false,
+     "updatedAt": "2026-12-21T00:00:00Z",
+     "url": "https://github.com/nyx-term/nyx/pull/300"
+    },
+    {
+     "number": 418,
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "feat/history-palette",
+     "isCrossRepository": false,
+     "updatedAt": "2026-12-20T22:00:00Z",
+     "url": "https://github.com/nyx-term/nyx/pull/418"
+    },
+    {},
+    {
+     "number": 396,
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "fix/scrollback-clamp",
+     "isCrossRepository": false,
+     "updatedAt": "2026-12-18T00:00:00Z",
+     "url": "https://github.com/nyx-term/nyx/pull/396"
+    },
+    {
+     "number": 350,
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "main",
+     "isCrossRepository": true,
+     "updatedAt": "2026-12-10T00:00:00Z",
+     "url": "https://github.com/nyx-term/nyx/pull/350"
+    },
+    {
+     "number": 401,
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "chore/wgpu-24",
+     "isCrossRepository": false,
+     "updatedAt": "2026-12-14T00:00:00Z",
+     "url": "https://github.com/nyx-term/nyx/pull/401"
+    }
+   ]
+  }
+ }
+}

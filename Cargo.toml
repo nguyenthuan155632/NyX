@@ -18,6 +18,7 @@ grep-searcher = "0.1"
 libc = "0.2"
 memmap2 = "0.9"
 nyx-edit = { path = "crates/nyx-edit" }
+nyx-git = { path = "crates/nyx-git" }
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
 nyx-vt = { path = "crates/nyx-vt" }
@@ -31,6 +32,7 @@ sys-locale = "0.3"
 toml = "1.2.3"
 toml_edit = "0.25"
 unicode-segmentation = "1.12"
+unicode-width = "0.2"
 wgpu = "30"
 winit = "0.30"
 
@@ -43,7 +45,7 @@ name = "engine"
 harness = false
 
 [workspace]
-members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit"]
+members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git"]
 # Built on its own with cargo-fuzz; vendor holds patched dependencies.
 exclude = ["crates/nyx-vt/fuzz", "vendor"]
 

@@ -1,0 +1,165 @@
+//! The last pull request lists kept on disk, so the panel can show them
+//! offline ("Showing pull requests from 12 min ago"). The app picks the
+//! folder; one JSON file per repository and filter, written atomically.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use super::GitHub;
+use super::list::{PrFilter, PrPage};
+use crate::error::{Error, Result};
+
+/// The file format's version. A file of another version is ignored.
+const FORMAT: u32 = 1;
+
+/// A value with the time it was fetched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cached<T> {
+    /// The value.
+    pub value: T,
+    /// When it was fetched, in seconds since the Unix epoch.
+    pub fetched_at: i64,
+}
+
+/// What a cache file holds.
+#[derive(Serialize, Deserialize)]
+struct File<T> {
+    format: u32,
+    repo: String,
+    #[serde(flatten)]
+    cached: Cached<T>,
+}
+
+/// A file-name-safe form: letters, digits, `.`, `-` and `_` kept, anything
+/// else as `_`.
+fn safe(part: &str) -> String {
+    part.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect()
+}
+
+/// Writes `value` to `path` through a temporary file in the same folder
+/// and a rename, so a reader never sees half a file.
+fn save<T: Serialize + Clone>(path: &Path, repo: &str, cached: &Cached<T>) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| Error::Other("No folder for the cache".into()))?;
+    let fail = |e: std::io::Error| Error::Other(format!("Could not save {}: {e}", path.display()));
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    let file = File { format: FORMAT, repo: repo.to_string(), cached: cached.clone() };
+    let bytes = serde_json::to_vec(&file).map_err(|e| Error::Other(format!("Could not save {}: {e}", path.display())))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(&bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail(e));
+    }
+    Ok(())
+}
+
+/// Reads a cache file; `None` when it is missing, unreadable, of another
+/// format version, for another repository, or not valid.
+fn load<T: DeserializeOwned>(path: &Path, repo: &str) -> Option<Cached<T>> {
+    let bytes = std::fs::read(path).ok()?;
+    let file: File<T> = serde_json::from_slice(&bytes).ok()?;
+    (file.format == FORMAT && file.repo == repo).then_some(file.cached)
+}
+
+impl GitHub {
+    /// The file the list for `filter` is cached in, under `dir`.
+    pub fn cache_path(&self, dir: &Path, filter: PrFilter) -> PathBuf {
+        dir.join(format!("{}_{}_{}_{}.json", safe(&self.host), safe(&self.owner), safe(&self.name), filter.key()))
+    }
+
+    /// Saves the list for `filter` under `dir`, replacing the last one
+    /// atomically. The folder is created if needed.
+    pub fn save_list(&self, dir: &Path, filter: PrFilter, list: &Cached<PrPage>) -> Result<()> {
+        save(&self.cache_path(dir, filter), &self.repo_arg(), list)
+    }
+
+    /// The list for `filter` saved under `dir`; `None` when there is none
+    /// or the file is corrupt, of an older format, or for another
+    /// repository.
+    pub fn load_list(&self, dir: &Path, filter: PrFilter) -> Option<Cached<PrPage>> {
+        load(&self.cache_path(dir, filter), &self.repo_arg())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::list::tests::fixture;
+    use crate::github::list::{PrFilter, parse_page};
+
+    /// A temporary folder removed at the end of the test.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(name: &str) -> Temp {
+            let dir = std::env::temp_dir().join(format!("nyx-git-cache-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn list() -> Cached<PrPage> {
+        Cached { value: parse_page(&fixture("list-open.json"), PrFilter::Open).unwrap(), fetched_at: 1_800_000_000 }
+    }
+
+    #[test]
+    fn round_trip_per_repository_and_filter() {
+        let t = Temp::new("round-trip");
+        let gh = crate::github::tests::gh();
+        let dir = t.0.join("nested/folder");
+        assert_eq!(gh.load_list(&dir, PrFilter::Open), None);
+        gh.save_list(&dir, PrFilter::Open, &list()).unwrap();
+        assert_eq!(gh.load_list(&dir, PrFilter::Open), Some(list()));
+        assert_eq!(gh.load_list(&dir, PrFilter::Mine), None, "per filter");
+        let other = crate::github::GitHub::new("github.com", "someone", "else").unwrap();
+        assert_eq!(other.load_list(&dir, PrFilter::Open), None, "per repository");
+
+        let mut newer = list();
+        newer.value.prs.truncate(1);
+        newer.fetched_at += 60;
+        gh.save_list(&dir, PrFilter::Open, &newer).unwrap();
+        assert_eq!(gh.load_list(&dir, PrFilter::Open), Some(newer));
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["github.com_nyx-term_nyx_open.json"], "no temporary file is left behind");
+    }
+
+    #[test]
+    fn bad_files_read_as_nothing() {
+        let t = Temp::new("bad");
+        let gh = crate::github::tests::gh();
+        std::fs::create_dir_all(&t.0).unwrap();
+        let path = gh.cache_path(&t.0, PrFilter::Draft);
+        for content in ["", "{", "[]", r#"{"format":0,"repo":"github.com/nyx-term/nyx","value":{"prs":[],"total":0,"next":null},"fetched_at":1}"#, r#"{"format":1,"repo":"github.com/nyx-term/nyx","value":{"rows":[]},"fetched_at":1}"#] {
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(gh.load_list(&t.0, PrFilter::Draft), None, "{content}");
+        }
+        std::fs::write(&path, r#"{"format":1,"repo":"github.com/nyx-term/nyx","value":{"prs":[],"total":0,"next":null},"fetched_at":5}"#).unwrap();
+        assert_eq!(gh.load_list(&t.0, PrFilter::Draft), Some(Cached { value: PrPage { prs: vec![], total: 0, next: None }, fetched_at: 5 }));
+    }
+
+    #[test]
+    fn unwritable_folder_is_an_error() {
+        let gh = crate::github::tests::gh();
+        assert!(gh.save_list(Path::new("/dev/null/x"), PrFilter::Open, &list()).is_err());
+    }
+
+    #[test]
+    fn names_are_file_safe() {
+        assert_eq!(safe("ghe.example.com:8443"), "ghe.example.com_8443");
+        let gh = crate::github::GitHub::new("ghe.example.com:8443", "a", "b").unwrap();
+        assert_eq!(gh.cache_path(Path::new("/c"), PrFilter::ReviewRequested), Path::new("/c/ghe.example.com_8443_a_b_review-requested.json"));
+    }
+}

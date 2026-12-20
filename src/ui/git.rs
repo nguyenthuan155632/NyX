@@ -1,0 +1,1077 @@
+//! The Git panel (⇧⌘G) as drawn: docked on the right under the title bar,
+//! or over the panes in a narrow window or expanded. A header with the
+//! repository, its branch and the ⌘K field; the sections' rail; the
+//! current screen's body; a footer of key hints. Everything comes from a
+//! `GitView`, plain data `gitpanel` makes; the shared pieces are in
+//! `widgets`.
+
+pub mod cards;
+pub mod diff;
+pub mod widgets;
+
+pub use self::diff::DiffView;
+use self::widgets::{ButtonSize, DIM, DIM_RAISED, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, TEXT, TEXT_2, quad, text};
+use super::{Hit, Ui, UiState, content_rect};
+use crate::gitpanel::{
+    BANNER_H, Control, FILTER_H, FOOTER_H, FOOTNOTE_H, Field, GAP, HEADER_H, PAD, RAIL_W, ROW_GAP, SHEET_GAP, SHEET_GROUP, SHEET_HEAD, SHEET_ROW,
+    Section, tops,
+};
+use crate::scene::{Font, Prim, Rect};
+
+/// How the panel sits in the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Beside the panes, which are narrower for it.
+    #[default]
+    Docked,
+    /// Over the panes' right side: the window is too narrow to share.
+    Overlay,
+    /// Over the whole width (⇧⌘\).
+    Full,
+}
+
+/// Colours of text and icons, as the design names them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Text,
+    Text2,
+    Dim,
+    Mint,
+    Danger,
+    Orange,
+    Purple,
+    Amber,
+    Blue,
+}
+
+/// A run of text: plain, or in the mono font (paths, branches, SHAs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Span {
+    pub text: String,
+    pub mono: bool,
+    pub tone: Tone,
+}
+
+impl Span {
+    pub fn plain(text: &str) -> Span {
+        Span { text: text.into(), mono: false, tone: Tone::Text }
+    }
+
+    pub fn mono(text: &str) -> Span {
+        Span { text: text.into(), mono: true, tone: Tone::Text }
+    }
+
+    pub fn tone(self, tone: Tone) -> Span {
+        Span { tone, ..self }
+    }
+}
+
+/// The icons of the design, drawn with quads (`widgets::icon`).
+// Draft, Merge, Cross, Clock, Comment, ChevronRight, ChevronDown, Keyboard
+// and Pencil are drawn (and tested) for the Pull requests, Commits and
+// Branches screens to come; no view of the Overview uses them.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Icon {
+    #[default]
+    Commit,
+    Branch,
+    PullRequest,
+    Draft,
+    Merge,
+    Check,
+    Cross,
+    Clock,
+    Comment,
+    ChevronRight,
+    ChevronDown,
+    Expand,
+    Grid,
+    Keyboard,
+    Search,
+    Repo,
+    ArrowUp,
+    ArrowDown,
+    Fetch,
+    Offline,
+    Lock,
+    Warning,
+    Push,
+    Pull,
+    Pencil,
+}
+
+/// A file's state in the working tree, as a letter in a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Untracked,
+    Copied,
+    /// Changed kind (a file that became a symlink).
+    TypeChanged,
+    /// Unresolved conflicts.
+    Conflicted,
+}
+
+impl Status {
+    /// The letter box for a status from nyx-git.
+    pub fn of(s: nyx_git::FileStatus) -> Status {
+        use nyx_git::FileStatus as F;
+        match s {
+            F::Modified => Status::Modified,
+            F::Added => Status::Added,
+            F::Deleted => Status::Deleted,
+            F::Renamed => Status::Renamed,
+            F::Copied => Status::Copied,
+            F::TypeChanged => Status::TypeChanged,
+            F::Unmerged => Status::Conflicted,
+            F::Untracked => Status::Untracked,
+        }
+    }
+}
+
+/// One text field: its text with any composition in it, and where the
+/// caret, the selection and the composition are (byte offsets).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputView {
+    pub text: String,
+    pub caret: usize,
+    pub selection: Option<(usize, usize)>,
+    pub preedit: Option<(usize, usize)>,
+    pub focused: bool,
+    /// Shown while it is empty.
+    pub placeholder: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonKind {
+    #[default]
+    Default,
+    /// Mint: the action the screen is for.
+    Primary,
+    Danger,
+    /// No fill until hovered.
+    Ghost,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ButtonView {
+    pub label: String,
+    pub kind: ButtonKind,
+    pub icon: Option<Icon>,
+    /// The keycap after the label ("⌘↩").
+    pub keys: Option<String>,
+    /// Drawn dim; a click still reaches the screen, which says why.
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChipStyle {
+    /// On the panel's colour with a border.
+    #[default]
+    Plain,
+    /// Mint: the filter that is on, the current branch.
+    Selected,
+    /// A dashed outline: a draft, something not there yet.
+    Dashed,
+    /// A word in its tone with a border of it ("CI passing").
+    Word,
+    // For failing checks of pull requests, to come.
+    #[allow(dead_code)]
+    Danger,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChipView {
+    pub text: String,
+    pub style: ChipStyle,
+    pub icon: Option<Icon>,
+    pub tone: Tone,
+    /// A number after the text ("Open 12").
+    pub count: Option<String>,
+    /// A keycap after it: the chip is a filter and taller.
+    pub keys: Option<String>,
+    /// The text in the mono font (branch names).
+    pub mono: bool,
+}
+
+/// Something on a row's line after or beside its text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inline {
+    Text(Span),
+    /// A person's initials in a ringed circle.
+    // For the authors of commits and pull requests, to come.
+    #[allow(dead_code)]
+    Avatar(String),
+    Chip(ChipView),
+    /// "+N −M".
+    Counts(u32, u32),
+    /// An icon and a word in a tone ("✓ 3").
+    // For the check counts of pull requests, to come.
+    #[allow(dead_code)]
+    Icon(Icon, Tone, String),
+}
+
+/// What comes first on a one-line row.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Lead {
+    #[default]
+    None,
+    Status(Status),
+    // For the Branches screen's rows, to come.
+    #[allow(dead_code)]
+    Icon(Icon, Tone),
+}
+
+/// A 28pt row: a file, a branch, a commit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OneLine {
+    pub lead: Lead,
+    pub text: Vec<Span>,
+    /// Right-aligned.
+    pub right: Vec<Inline>,
+    /// Keys shown before `right` while the row is selected ("u unstage").
+    pub hints: Vec<Hint>,
+    /// The last span of `text` is kept whole and the ones before it are
+    /// cut first: a path's folder goes before its file name does.
+    pub keep_last: bool,
+}
+
+/// A 56pt row: a pull request, something that needs attention.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TwoLine {
+    pub icon: Icon,
+    pub tone: Tone,
+    pub title: String,
+    /// "#482", after the title.
+    pub number: Option<String>,
+    /// "2h", at the right.
+    pub age: Option<String>,
+    /// The second line.
+    pub sub: Vec<Inline>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowView {
+    One(OneLine),
+    // Two-line rows (pull requests, commits) come with those screens.
+    #[allow(dead_code)]
+    Two(TwoLine),
+    /// A section label inside the list ("STAGED 2"); the selection passes
+    /// over it.
+    Label { text: String, count: Option<usize> },
+    /// Something of its own height that is not an item (a card's head, a
+    /// form); the selection passes over it.
+    Block(BlockView),
+    /// A row drawn inside a card: the card's part behind it (over the gap
+    /// under it too, but for the card's last part), the row inset in it.
+    InCard { row: Box<RowView>, part: CardPart },
+}
+
+impl RowView {
+    /// Height in points.
+    pub fn height(&self) -> f32 {
+        match self {
+            RowView::One(_) => 28.0,
+            RowView::Two(_) => 56.0,
+            RowView::Label { .. } => 26.0,
+            RowView::Block(b) => b.height,
+            RowView::InCard { row, .. } => row.height(),
+        }
+    }
+
+    /// The selection can stop on it.
+    pub fn selectable(&self) -> bool {
+        match self {
+            RowView::One(_) | RowView::Two(_) => true,
+            RowView::Label { .. } | RowView::Block(_) => false,
+            RowView::InCard { row, .. } => row.selectable(),
+        }
+    }
+
+    /// The row inside a card, in it.
+    pub fn in_card(self, part: CardPart) -> RowView {
+        RowView::InCard { row: Box::new(self), part }
+    }
+}
+
+/// Which part of a card a row is: cards are drawn row by row, so a row
+/// cut by the list's edge takes its part of the card with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CardPart {
+    /// The rounded top, the card's padding over its first row.
+    Top,
+    #[default]
+    Middle,
+    /// The rounded bottom: nothing of the card under it.
+    Bottom,
+    /// A card in one row.
+    Whole,
+}
+
+impl CardPart {
+    pub fn top(self) -> bool {
+        matches!(self, CardPart::Top | CardPart::Whole)
+    }
+
+    pub fn bottom(self) -> bool {
+        matches!(self, CardPart::Bottom | CardPart::Whole)
+    }
+}
+
+/// A button and the index `Screen::action` gets for a click on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActionView {
+    pub button: ButtonView,
+    pub action: u8,
+}
+
+/// A block of a list: what it is, its height, the card it is part of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockView {
+    pub height: f32,
+    pub card: Option<CardPart>,
+    pub kind: Block,
+}
+
+/// What a block shows (each drawn by `cards`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    /// Room between cards.
+    Space,
+    /// The Overview's card of the current branch.
+    Branch(cards::BranchCard),
+    /// A card's title line: a title, a line beside it, buttons at the right.
+    Head(cards::CardHead),
+    /// A multi-line text field with its keys (the commit message).
+    Field(cards::FieldView),
+    /// An empty or error state inside a card.
+    Notice(NoticeView),
+}
+
+/// The empty and error states: an icon in a tile, a title, a line or two,
+/// buttons, and a note at the bottom.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoticeView {
+    pub icon: Icon,
+    pub tone: Tone,
+    pub title: String,
+    pub text: Vec<Span>,
+    pub actions: Vec<ButtonView>,
+    pub note: Vec<Span>,
+}
+
+/// The amber banner over content kept from before ("Offline.").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BannerView {
+    pub strong: String,
+    pub text: String,
+    pub action: Option<ButtonView>,
+}
+
+/// What a screen's body shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Body {
+    /// Skeleton rows under a line saying what is read.
+    Loading { text: String, icon: Icon },
+    Notice(NoticeView),
+    Rows(Vec<RowView>),
+    /// A long list of which only the rows near the view are made: every
+    /// row's height and whether the selection stops on it, and the rows
+    /// from `first` on.
+    Window(RowWindow),
+    /// A diff, scrolled by its screen (see `diff`).
+    Diff(DiffView),
+}
+
+/// Rows of a long list, made only around what shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowWindow {
+    pub heights: Vec<f32>,
+    pub stops: Vec<bool>,
+    /// Index of `rows[0]` in the list.
+    pub first: usize,
+    pub rows: Vec<RowView>,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Body::Rows(Vec::new())
+    }
+}
+
+/// A key hint of the footer: keycaps and a word.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hint {
+    pub keys: Vec<String>,
+    pub word: String,
+}
+
+impl Hint {
+    pub fn new(keys: &[&str], word: &str) -> Hint {
+        Hint { keys: keys.iter().map(|k| k.to_string()).collect(), word: word.into() }
+    }
+}
+
+/// What a `Screen` shows, as plain data.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenView {
+    /// The `/` field above the list, with this placeholder.
+    pub filter: Option<String>,
+    pub banner: Option<BannerView>,
+    pub body: Body,
+    /// The rows are kept from before: drawn faded.
+    pub stale: bool,
+    /// A line under the list.
+    pub footnote: Option<String>,
+    pub footer: Vec<Hint>,
+}
+
+/// Ahead, behind and the last fetch, as the header says them:
+/// "↑2 ahead ↓1 behind · fetched 2m ago", or a note in place of the counts
+/// ("no upstream", "detached at c41d0aa").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncView {
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub note: Option<String>,
+    /// "2m ago".
+    pub fetched: Option<String>,
+}
+
+/// A group of the shortcuts sheet: keys and what they do.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SheetGroup {
+    pub title: String,
+    pub rows: Vec<(Vec<String>, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SheetView {
+    /// Scrolled this far, in points.
+    pub top: f32,
+    pub groups: Vec<SheetGroup>,
+}
+
+/// A confirmation: what it does, what it costs, a box and options, Cancel
+/// (focused first) and the action.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DialogView {
+    pub title: Vec<Span>,
+    pub text: Vec<Span>,
+    pub check: Option<(String, bool)>,
+    pub radios: Vec<(String, Option<String>)>,
+    pub radio: usize,
+    pub cancel: ButtonView,
+    pub confirm: ButtonView,
+    pub focus: Control,
+}
+
+/// Everything the panel draws.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GitView {
+    /// The panel's width, and the part of it the panes give up, in pixels.
+    pub width: f32,
+    pub docked: f32,
+    pub mode: Mode,
+    /// It has the keys.
+    pub focused: bool,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub sync: Option<SyncView>,
+    pub expanded: bool,
+    pub command: InputView,
+    pub filter: Option<InputView>,
+    pub section: Section,
+    /// `g` was typed: the rail shows its letters.
+    pub pending: bool,
+    /// Pages open in this section: past 1 the header has a way back.
+    pub depth: usize,
+    pub footer: Vec<Hint>,
+    pub screen: ScreenView,
+    pub selected: Option<usize>,
+    /// The list scrolled this far, in points.
+    pub top: f32,
+    pub sheet: Option<SheetView>,
+    pub dialog: Option<DialogView>,
+}
+
+/// The panel's rect in a window of `st`'s size.
+pub fn rect(st: &UiState, v: &GitView) -> Rect {
+    let c = content_rect(st.width, st.height, st.scale.max(0.1));
+    let w = if v.mode == Mode::Full { c.w } else { v.width.min(c.w) };
+    Rect::new(c.x + c.w - w, c.y, w, c.h)
+}
+
+/// Where the parts of the panel go.
+pub struct Areas {
+    pub header: Rect,
+    pub rail: Rect,
+    pub body: Rect,
+    pub footer: Rect,
+    /// Inside the body: the filter, the banner, the list or notice, the
+    /// footnote (empty rects when there is none).
+    pub filter: Rect,
+    pub banner: Rect,
+    pub list: Rect,
+    pub footnote: Rect,
+}
+
+pub fn areas(panel: Rect, v: &ScreenView, s: f32) -> Areas {
+    let header = Rect::new(panel.x, panel.y, panel.w, (HEADER_H * s).min(panel.h));
+    let fh = (FOOTER_H * s).min((panel.h - header.h).max(0.0));
+    let footer = Rect::new(panel.x, panel.y + panel.h - fh, panel.w, fh);
+    let mid_y = header.y + header.h;
+    let mid_h = (footer.y - mid_y).max(0.0);
+    let rail = Rect::new(panel.x, mid_y, (RAIL_W * s).min(panel.w), mid_h);
+    let body = Rect::new(rail.x + rail.w, mid_y, (panel.w - rail.w).max(0.0), mid_h);
+    let inner = body.inset(PAD * s);
+    let mut y = inner.y;
+    let mut take = |h: f32, on: bool| {
+        if !on {
+            return Rect::new(inner.x, y, inner.w, 0.0);
+        }
+        let r = Rect::new(inner.x, y, inner.w, h * s);
+        y += (h + GAP) * s;
+        r
+    };
+    let filter = take(FILTER_H, v.filter.is_some());
+    let banner = take(BANNER_H, v.banner.is_some());
+    let below = if v.footnote.is_some() { FOOTNOTE_H * s } else { 0.0 };
+    let list = Rect::new(inner.x, y, inner.w, (inner.y + inner.h - below - y).max(0.0));
+    let footnote = Rect::new(inner.x, list.y + list.h, inner.w, below);
+    Areas { header, rail, body, footer, filter, banner, list, footnote }
+}
+
+/// Draw the panel: beside the panes in the layer under their text, or
+/// over them in the layer above everything.
+pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
+    let s = ui.s;
+    let panel = rect(st, v);
+    if panel.w <= 0.0 || panel.h <= 0.0 {
+        return;
+    }
+    let a = areas(panel, &v.screen, s);
+    let mut out = Vec::new();
+    let hair = ui.hair;
+    // Over the panes the panel is opaque; docked it lets the window's
+    // glass through as the bars do.
+    let fill = if v.mode == Mode::Docked { rgb_a(SURFACE_1, 0.96) } else { SURFACE_1 };
+    quad(&mut out, panel, 0.0, fill);
+    quad(&mut out, Rect::new(panel.x, panel.y, hair, panel.h), 0.0, widgets::BORDER);
+    ui.hits.push((panel, Hit::Git));
+    header(ui, &mut out, &a, v);
+    rail(ui, &mut out, &a, v);
+    body(ui, &mut out, &a, v);
+    footer(ui, &mut out, &a, v);
+    if let Some(sheet) = &v.sheet {
+        draw_sheet(ui, &mut out, a.body, sheet);
+    }
+    if let Some(d) = &v.dialog {
+        let hover = ui.hover;
+        widgets::dialog(ui, &mut out, panel, d, hover);
+    }
+    if v.focused && v.dialog.is_none() {
+        // The panel has the keys: a mint rule down its left edge.
+        quad(&mut out, Rect::new(panel.x, panel.y, 2.0 * s, panel.h), 0.0, rgb_a(MINT, 0.7));
+    }
+    if v.mode == Mode::Docked {
+        ui.under.extend(out);
+    } else {
+        ui.over.extend(out);
+    }
+}
+
+fn rgb_a(c: crate::scene::Rgba, a: f32) -> crate::scene::Rgba {
+    [c[0], c[1], c[2], a]
+}
+
+fn header(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
+    let (s, hair) = (ui.s, ui.hair);
+    let h = a.header;
+    quad(out, Rect::new(h.x, h.y + h.h - hair, h.w, hair), 0.0, widgets::BORDER);
+    let (x0, right) = (h.x + 14.0 * s, h.x + h.w - 14.0 * s);
+    let cy = h.y + 12.0 * s + 13.0 * s;
+    // The expand button at the right, with its keys.
+    let expand = ButtonView {
+        label: String::new(),
+        kind: ButtonKind::Ghost,
+        icon: Some(Icon::Expand),
+        keys: Some("⇧⌘\\".into()),
+        disabled: false,
+    };
+    let ew = widgets::button_width(ui, &expand, ButtonSize::Regular);
+    let mut end = right;
+    if ew < h.w / 3.0 {
+        let hov = ui.hover == Hit::GitExpand;
+        let r = widgets::button(ui, out, right - ew, cy, &expand, ButtonSize::Regular, hov || v.expanded);
+        let r = Rect { y: cy - 13.0 * s, h: 26.0 * s, ..r };
+        ui.hits.push((r, Hit::GitExpand));
+        end = r.x - 10.0 * s;
+    }
+    let mut x = x0;
+    widgets::icon(out, Icon::Repo, x, cy - 8.0 * s, 16.0 * s, DIM_RAISED);
+    x += 24.0 * s;
+    let name = if v.repo.is_empty() { "Git" } else { v.repo.as_str() };
+    x += widgets::text_cut(ui, out, x, cy, name, (Font::UiBold, 15.0 * s, TEXT), (end - x).max(0.0));
+    if let Some(b) = &v.branch {
+        let chip = ChipView { text: b.clone(), style: ChipStyle::Selected, icon: Some(Icon::Branch), mono: true, ..ChipView::default() };
+        let cw = widgets::chip_width(ui, &chip);
+        if x + 10.0 * s + cw <= end {
+            x = widgets::chip(ui, out, x + 10.0 * s, cy, &chip).x + cw;
+        }
+    }
+    if let Some(sync) = &v.sync {
+        sync_line(ui, out, x + 12.0 * s, cy, end, sync);
+    }
+    // The ⌘K field under them.
+    let field = Rect::new(x0, h.y + 48.0 * s, (right - x0).max(0.0), 32.0 * s);
+    widgets::input(ui, out, field, &v.command, Some("⌘K"));
+    ui.hits.push((field, Hit::GitField(Field::Command)));
+}
+
+/// A part of the sync line: an icon in a tone, the text and its tone.
+pub type SyncPart = (Option<(Icon, Tone)>, String, Tone);
+
+/// The parts of the header's sync line: an arrow icon (mint up, amber
+/// down) or none, the text, and its colour.
+pub fn sync_parts(sync: &SyncView) -> Vec<SyncPart> {
+    let mut parts = Vec::new();
+    if let Some(a) = sync.ahead {
+        parts.push((Some((Icon::ArrowUp, Tone::Mint)), format!("{a} ahead"), Tone::Text2));
+    }
+    if let Some(b) = sync.behind {
+        parts.push((Some((Icon::ArrowDown, Tone::Amber)), format!("{b} behind"), Tone::Text2));
+    }
+    if let Some(n) = &sync.note {
+        parts.push((None, n.clone(), Tone::Text2));
+    }
+    if let Some(f) = &sync.fetched {
+        let t = if parts.is_empty() { format!("fetched {f}") } else { format!("· fetched {f}") };
+        parts.push((None, t, Tone::Dim));
+    }
+    parts
+}
+
+/// "↑2 ahead ↓1 behind · fetched 2m ago" from `x`, up to `end`: what does
+/// not fit is left out from the end, whole.
+fn sync_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, end: f32, sync: &SyncView) {
+    let s = ui.s;
+    let size = 12.0 * s;
+    let mut at = x;
+    for (i, (icon, t, tone)) in sync_parts(sync).into_iter().enumerate() {
+        let gap = if i > 0 { 10.0 * s } else { 0.0 };
+        let iw = if icon.is_some() { 16.0 * s } else { 0.0 };
+        let tw = ui.width(&t, Font::Mono, size);
+        if at + gap + iw + tw > end {
+            break;
+        }
+        at += gap;
+        if let Some((i, c)) = icon {
+            widgets::icon(out, i, at, cy - 6.5 * s, 13.0 * s, widgets::tone(c));
+            at += iw;
+        }
+        text(out, at, cy, t, (Font::Mono, size, widgets::tone(tone)), None);
+        at += tw;
+    }
+}
+
+fn rail(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
+    let (s, hair) = (ui.s, ui.hair);
+    let r = a.rail;
+    quad(out, Rect::new(r.x + r.w - hair, r.y, hair, r.h), 0.0, widgets::BORDER);
+    let bx = r.x + (r.w - 44.0 * s) / 2.0;
+    let mut y = r.y + 10.0 * s;
+    for sec in Section::ALL {
+        if y + 48.0 * s > r.y + r.h - 46.0 * s {
+            break;
+        }
+        let b = Rect::new(bx, y, 44.0 * s, 48.0 * s);
+        let hit = Hit::GitSection(sec);
+        let on = v.section == sec;
+        if on {
+            widgets::framed(out, b, 9.0 * s, SELECTED, SELECTED_BORDER, hair);
+        } else if ui.hover == hit {
+            quad(out, b, 9.0 * s, widgets::HOVER);
+        }
+        let c = if on { MINT } else { DIM_RAISED };
+        widgets::icon(out, sec.icon(), b.x + 14.0 * s, b.y + 9.0 * s, 16.0 * s, c);
+        // The keys that go there; after a `g`, only the letter, brighter.
+        let (hint, hc) = if v.pending { (sec.key().to_string(), MINT) } else { (format!("g {}", sec.key()), if on { MINT } else { DIM }) };
+        let size = 10.0 * s;
+        let tw = ui.width(&hint, Font::Mono, size);
+        text(out, b.x + (b.w - tw) / 2.0, b.y + 36.0 * s, hint, (Font::Mono, size, hc), None);
+        ui.hits.push((b, hit));
+        y += 52.0 * s;
+    }
+    let help = Rect::new(bx, r.y + r.h - 10.0 * s - 36.0 * s, 44.0 * s, 36.0 * s);
+    if help.y >= r.y {
+        let on = v.sheet.is_some();
+        if on {
+            widgets::framed(out, help, 9.0 * s, SELECTED, SELECTED_BORDER, hair);
+        } else if ui.hover == Hit::GitHelp {
+            quad(out, help, 9.0 * s, widgets::HOVER);
+        }
+        let size = 13.0 * s;
+        let tw = ui.width("?", Font::MonoBold, size);
+        text(out, help.x + (help.w - tw) / 2.0, help.y + help.h / 2.0, "?", (Font::MonoBold, size, if on { MINT } else { DIM_RAISED }), None);
+        ui.hits.push((help, Hit::GitHelp));
+    }
+}
+
+fn footer(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
+    let (s, hair) = (ui.s, ui.hair);
+    let f = a.footer;
+    if f.h <= 0.0 {
+        return;
+    }
+    quad(out, Rect::new(f.x, f.y, f.w, hair), 0.0, widgets::BORDER);
+    let cy = f.y + f.h / 2.0;
+    let right = f.x + f.w - 14.0 * s;
+    let mut x = f.x + 14.0 * s;
+    let size = 12.0 * s;
+    for (i, h) in v.footer.iter().enumerate() {
+        let w = widgets::keycaps_width(ui, &h.keys) + 6.0 * s + ui.width(&h.word, Font::Ui, size);
+        let gap = if i > 0 { 16.0 * s } else { 0.0 };
+        // Hints that do not fit are left out whole.
+        if x + gap + w > right {
+            break;
+        }
+        x += gap;
+        x += widgets::keycaps(ui, out, x, cy, &h.keys, DIM_RAISED) + 6.0 * s;
+        text(out, x, cy, h.word.clone(), (Font::Ui, size, DIM), None);
+        x += ui.width(&h.word, Font::Ui, size);
+    }
+}
+
+fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
+    let s = ui.s;
+    let sv = &v.screen;
+    if let Some(f) = &v.filter
+        && a.filter.h > 0.0
+    {
+        widgets::input(ui, out, a.filter, f, Some("/"));
+        ui.hits.push((a.filter, Hit::GitField(Field::Filter)));
+    }
+    if let Some(b) = &sv.banner
+        && a.banner.h > 0.0
+    {
+        let hover = ui.hover;
+        widgets::banner(ui, out, a.banner, b, hover);
+    }
+    let list = a.list;
+    match &sv.body {
+        Body::Loading { text: t, icon } => {
+            let cy = list.y + 10.0 * s;
+            widgets::icon(out, *icon, list.x + 4.0 * s, cy - 7.0 * s, 14.0 * s, DIM);
+            widgets::text_cut(ui, out, list.x + 26.0 * s, cy, t, (Font::Ui, 12.5 * s, TEXT_2), list.w - 30.0 * s);
+            let mut y = list.y + 28.0 * s;
+            let mut k = 0;
+            while y + widgets::SKELETON_H * s <= list.y + list.h && k < 8 {
+                widgets::skeleton(out, Rect::new(list.x, y, list.w, widgets::SKELETON_H * s), k, s);
+                y += widgets::SKELETON_H * s;
+                k += 1;
+            }
+        }
+        Body::Notice(n) => {
+            let hover = ui.hover;
+            widgets::notice(ui, out, list, n, hover);
+        }
+        Body::Rows(rows) => {
+            let start = out.len();
+            let heights: Vec<f32> = rows.iter().map(RowView::height).collect();
+            let tops = tops(&heights);
+            for (i, row) in rows.iter().enumerate() {
+                list_row(ui, out, list, v, i, tops[i], row);
+            }
+            if sv.stale {
+                fade(&mut out[start..], 0.55);
+            }
+        }
+        Body::Window(w) => {
+            let start = out.len();
+            let tops = tops(&w.heights);
+            for (k, row) in w.rows.iter().enumerate() {
+                let i = w.first + k;
+                if let Some(&top) = tops.get(i) {
+                    list_row(ui, out, list, v, i, top, row);
+                }
+            }
+            if sv.stale {
+                fade(&mut out[start..], 0.55);
+            }
+        }
+        Body::Diff(d) => diff::draw(ui, out, list, d),
+    }
+    if let Some(note) = &sv.footnote
+        && a.footnote.h > 0.0
+    {
+        let lines = widgets::flow(ui, &[Span::plain(note).tone(Tone::Dim)], Font::Ui, 12.0 * s, a.footnote.w);
+        widgets::draw_flow(out, lines, a.footnote.x, a.footnote.y + 14.0 * s, 12.0 * s, 17.0 * s, false);
+    }
+}
+
+/// Row `i` of a list, `top` points from the list's start: drawn when it
+/// is whole in the list's rect (quads and labels cannot be clipped to it).
+fn list_row(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usize, top: f32, row: &RowView) {
+    let s = ui.s;
+    let (top, h) = ((top - v.top) * s, row.height() * s);
+    if top < -0.5 || top + h > list.h + 0.5 {
+        return;
+    }
+    let r = Rect::new(list.x, list.y + top, list.w, h);
+    let hit = Hit::GitRow(i);
+    let (sel, hov) = (v.selected == Some(i), ui.hover == hit);
+    draw_row(ui, out, r, row, sel, hov);
+    // The gap under a row is its own, so the pointer always finds one.
+    ui.hits.push((Rect { h: h + ROW_GAP * s, ..r }, hit));
+}
+
+fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool, hov: bool) {
+    let s = ui.s;
+    match row {
+        RowView::One(o) => widgets::one_line_row(ui, out, r, o, sel, hov),
+        RowView::Two(t) => widgets::two_line_row(ui, out, r, t, sel, hov),
+        RowView::Label { text, count } => widgets::label_row(ui, out, r, text, *count),
+        RowView::Block(b) => cards::block(ui, out, r, b),
+        RowView::InCard { row, part } => {
+            // The card reaches over the gap under the row, but for its end.
+            let gap = if part.bottom() { 0.0 } else { ROW_GAP * s };
+            widgets::card_part(ui, out, Rect { h: r.h + gap, ..r }, *part, 12.0 * s, widgets::SURFACE_2);
+            let inner = Rect::new(r.x + cards::CARD_PAD * s, r.y, (r.w - 2.0 * cards::CARD_PAD * s).max(0.0), r.h);
+            // Selection and hover inside the card are on its colour.
+            draw_row(ui, out, inner, row, sel, hov && !sel);
+        }
+    }
+}
+
+/// Make `prims` `alpha` as opaque as they are.
+fn fade(prims: &mut [Prim], alpha: f32) {
+    for p in prims {
+        match p {
+            Prim::Quad(q) => {
+                q.fill[3] *= alpha;
+                q.border[3] *= alpha;
+            }
+            Prim::Label(l) => l.color[3] *= alpha,
+        }
+    }
+}
+
+/// The shortcuts sheet over the body: a title, then a card per group of
+/// keycaps and what they do. Parts scrolled past the body are left out;
+/// a card cut by its edge is cut with it.
+fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
+    let (s, hair) = (ui.s, ui.hair);
+    quad(out, body, 0.0, SURFACE_1);
+    ui.hits.push((body, Hit::GitSheet));
+    let area = body.inset(PAD * s);
+    let (lo, hi) = (area.y, area.y + area.h);
+    let inside = |y: f32, h: f32| y >= lo - 0.5 && y + h <= hi + 0.5;
+    let mut y = area.y - sheet.top * s;
+    if inside(y, 40.0 * s) {
+        text(out, area.x, y + 14.0 * s, "Keyboard shortcuts", (Font::UiBold, 15.0 * s, TEXT), None);
+        let esc = vec!["Esc".to_string()];
+        let w = widgets::keycaps_width(ui, &esc);
+        widgets::keycaps(ui, out, area.x + area.w - w, y + 14.0 * s, &esc, DIM_RAISED);
+        text(out, area.x, y + 36.0 * s, "Single letters work while no field has focus.", (Font::Ui, 12.0 * s, DIM), Some(area.w));
+    }
+    y += SHEET_HEAD * s;
+    for (gi, g) in sheet.groups.iter().enumerate() {
+        if gi > 0 {
+            y += SHEET_GAP * s;
+        }
+        let h = (SHEET_GROUP + SHEET_ROW * g.rows.len() as f32) * s;
+        // The card, cut to the area.
+        let (top, bottom) = (y.max(lo), (y + h).min(hi));
+        if bottom > top {
+            widgets::framed(out, Rect::new(area.x, top, area.w, bottom - top), 12.0 * s, SURFACE_1, widgets::BORDER, hair);
+        }
+        let x = area.x + 16.0 * s;
+        if inside(y + 14.0 * s, 18.0 * s) {
+            text(out, x, y + 23.0 * s, g.title.clone(), (Font::UiBold, 13.0 * s, MINT), None);
+        }
+        let mut ry = y + 37.0 * s;
+        for (keys, what) in &g.rows {
+            if inside(ry, 28.0 * s) {
+                let cy = ry + 14.0 * s;
+                widgets::keycaps(ui, out, x, cy, keys, DIM_RAISED);
+                widgets::text_cut(ui, out, x + 84.0 * s, cy, what, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - 84.0 * s);
+            }
+            ry += SHEET_ROW * s;
+        }
+        y += h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Measure;
+    use crate::ui::{Layout, StatusInfo, TabInfo, build};
+
+    struct Fake;
+    impl Measure for Fake {
+        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+            text.chars().count() as f32 * size * 0.6
+        }
+    }
+
+    fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo, git: Option<&'a GitView>) -> UiState<'a> {
+        UiState {
+            width: w,
+            height: h,
+            scale: 2.0,
+            window_focused: true,
+            tabs,
+            status,
+            panes: &[],
+            finder: None,
+            history: None,
+            glass: None,
+            find: None,
+            watermark: false,
+            sidebar: None,
+            git,
+            hover: Hit::None,
+            tab_scroll: 0,
+            reveal_active: true,
+            recent: [None; 2],
+        }
+    }
+
+    fn rect_of(l: &Layout, hit: Hit) -> Rect {
+        l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{hit:?}"))
+    }
+
+    fn centre(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    /// A panel as `gitpanel` makes it for a 1440 × 900 window at 2×.
+    fn view(mode: Mode) -> GitView {
+        GitView {
+            width: 1280.0,
+            docked: if mode == Mode::Docked { 1280.0 } else { 0.0 },
+            mode,
+            focused: true,
+            repo: "nyx".into(),
+            branch: Some("main".into()),
+            sync: Some(SyncView { ahead: Some(2), behind: Some(1), note: None, fetched: Some("2m ago".into()) }),
+            command: InputView { placeholder: "Search".into(), ..InputView::default() },
+            section: Section::Commits,
+            footer: vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "open")],
+            screen: ScreenView {
+                filter: Some("Filter".into()),
+                body: Body::Rows(
+                    (0..40)
+                        .map(|i| if i % 4 == 0 { RowView::Two(TwoLine { title: format!("pull {i}"), ..TwoLine::default() }) } else { RowView::One(OneLine { text: vec![Span::plain("a")], ..OneLine::default() }) })
+                        .collect(),
+                ),
+                ..ScreenView::default()
+            },
+            filter: Some(InputView::default()),
+            selected: Some(1),
+            ..GitView::default()
+        }
+    }
+
+    #[test]
+    fn the_panel_docks_right_under_the_title_bar() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let v = view(Mode::Docked);
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let p = rect_of(&l, Hit::Git);
+        let c = content_rect(2880.0, 1800.0, 2.0);
+        assert_eq!((p.x, p.y, p.w, p.h), (2880.0 - 1280.0, c.y, 1280.0, c.h));
+        assert!(l.over.is_empty(), "docked, it is drawn under the panes' layer");
+        let v = view(Mode::Full);
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let p = rect_of(&l, Hit::Git);
+        assert_eq!((p.x, p.w), (0.0, 2880.0));
+        assert!(!l.over.is_empty());
+    }
+
+    /// Each rail button and header control is found under the pointer.
+    #[test]
+    fn the_rail_and_header_hit() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let v = view(Mode::Docked);
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let panel = rect_of(&l, Hit::Git);
+        let mut last = 0.0;
+        for sec in Section::ALL {
+            let r = rect_of(&l, Hit::GitSection(sec));
+            assert!(r.x >= panel.x && r.x + r.w <= panel.x + RAIL_W * 2.0, "{sec:?} in the rail");
+            assert!(r.y > last, "{sec:?} under the one before");
+            last = r.y;
+            let (x, y) = centre(r);
+            assert_eq!(l.hit(x, y), Hit::GitSection(sec));
+        }
+        let help = rect_of(&l, Hit::GitHelp);
+        assert!(help.y > last, "? at the bottom");
+        assert_eq!(l.hit(centre(help).0, centre(help).1), Hit::GitHelp);
+        for hit in [Hit::GitExpand, Hit::GitField(Field::Command), Hit::GitField(Field::Filter)] {
+            let r = rect_of(&l, hit);
+            let (x, y) = centre(r);
+            assert_eq!(l.hit(x, y), hit);
+        }
+        let expand = rect_of(&l, Hit::GitExpand);
+        let field = rect_of(&l, Hit::GitField(Field::Command));
+        assert!(expand.y + expand.h <= field.y, "the field is under the first row");
+        assert!(field.y + field.h <= panel.y + HEADER_H * 2.0);
+        // Between controls the panel takes the click.
+        assert_eq!(l.hit(panel.x + RAIL_W * 2.0 + 4.0, field.y - 2.0), Hit::Git);
+    }
+
+    /// Rows are where the list maths says, and only whole ones are drawn.
+    #[test]
+    fn rows_hit_where_they_are() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let mut v = view(Mode::Docked);
+        v.top = 30.0;
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let rows: Vec<(Rect, usize)> = l.hits.iter().filter_map(|(r, h)| if let Hit::GitRow(i) = h { Some((*r, *i)) } else { None }).collect();
+        let a = areas(rect_of(&l, Hit::Git), &v.screen, 2.0);
+        assert!(!rows.is_empty());
+        let heights: Vec<f32> = (0..40).map(|i| if i % 4 == 0 { 56.0 } else { 28.0 }).collect();
+        let t = tops(&heights);
+        for (r, i) in &rows {
+            assert_eq!(r.y, a.list.y + (t[*i] - 30.0) * 2.0, "row {i}");
+            assert!(r.y >= a.list.y && r.y + heights[*i] * 2.0 <= a.list.y + a.list.h + 0.5);
+        }
+        assert_eq!(rows[0].1, 1, "row 0 is scrolled past, row 1 starts below the top");
+        let (x, y) = centre(rows[0].0);
+        assert_eq!(l.hit(x, y), Hit::GitRow(1));
+    }
+
+    /// The overlaid panel hides what is under it and is under the finder.
+    #[test]
+    fn overlay_keeps_popovers_on_top() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let v = view(Mode::Overlay);
+        let l = build(&state(1998.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let p = rect_of(&l, Hit::Git);
+        assert_eq!(p.x, 1998.0 - 1280.0);
+        assert!(l.over.iter().any(|q| matches!(q, Prim::Label(_))));
+    }
+
+    #[test]
+    fn a_dialog_takes_the_panel() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let mut v = view(Mode::Docked);
+        v.dialog = Some(crate::gitpanel::screen::confirm_delete("d", "perf/glyph", "Loses one commit.", Some("origin/perf/glyph")).view());
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        let cancel = rect_of(&l, Hit::GitDialog(Control::Cancel));
+        let confirm = rect_of(&l, Hit::GitDialog(Control::Confirm));
+        assert!(cancel.x + cancel.w <= confirm.x, "Cancel, then the action, at the right");
+        let (x, y) = centre(rect_of(&l, Hit::GitSection(Section::Overview)));
+        assert_eq!(l.hit(x, y), Hit::GitScrim, "the rail is under the scrim");
+        let (x, y) = centre(rect_of(&l, Hit::GitDialog(Control::Check)));
+        assert_eq!(l.hit(x, y), Hit::GitDialog(Control::Check));
+    }
+}

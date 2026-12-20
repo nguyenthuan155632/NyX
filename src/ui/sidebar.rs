@@ -468,6 +468,7 @@ mod tests {
             find: None,
             watermark: true,
             sidebar: sb,
+            git: None,
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
@@ -979,7 +980,7 @@ mod tests {
                         }
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
-                            panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, hover: Hit::None,
+                            panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
                             tab_scroll: 0, reveal_active: true, recent: [None; 2],
                         };
                         let l = build(&st, &mut Fake);

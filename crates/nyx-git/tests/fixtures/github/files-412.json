@@ -1,0 +1,52 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "files": {
+     "totalCount": 43,
+     "pageInfo": {
+      "hasNextPage": true,
+      "endCursor": "MTAw"
+     },
+     "nodes": [
+      {
+       "path": "crates/nyx-term/src/csv/detect.rs",
+       "additions": 88,
+       "deletions": 0,
+       "changeType": "ADDED",
+       "viewerViewedState": "VIEWED"
+      },
+      {
+       "path": "crates/nyx-term/src/csv/layout.rs",
+       "additions": 131,
+       "deletions": 0,
+       "changeType": "ADDED",
+       "viewerViewedState": "VIEWED"
+      },
+      {
+       "path": "crates/nyx-term/src/grid/cell.rs",
+       "additions": 9,
+       "deletions": 3,
+       "changeType": "MODIFIED",
+       "viewerViewedState": "DISMISSED"
+      },
+      {
+       "path": "docs/csv.md",
+       "additions": 0,
+       "deletions": 0,
+       "changeType": "RENAMED",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "crates/nyx-term/src/old.rs",
+       "additions": 0,
+       "deletions": 5,
+       "changeType": "DELETED",
+       "viewerViewedState": "UNVIEWED"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

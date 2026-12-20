@@ -1,0 +1,19 @@
+{
+ "data": {
+  "open": {
+   "issueCount": 7
+  },
+  "mine": {
+   "issueCount": 2
+  },
+  "requested": {
+   "issueCount": 1
+  },
+  "draft": {
+   "issueCount": 1
+  },
+  "merged": {
+   "issueCount": 128
+  }
+ }
+}

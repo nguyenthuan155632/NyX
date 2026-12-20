@@ -8,6 +8,9 @@
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
 | ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
+| ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown (in the search field and NyX's editor: the previous match) |
+| ⇧⌘\ | The Git panel over the whole window, and back |
+| ⌘K | The Git panel's command field, while the panel is shown |
 | ⌘T / ⌘N | New tab / new window (with the sidebar's keys on a folder: a terminal tab there / a new file in it, see below) |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
@@ -22,7 +25,7 @@
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
 | ⌘A | Select all: the focused pane's scrollback and screen |
 | ⌘F | Search the focused pane's scrollback |
-| ⌘G / ⌘⇧G | Next match up / down (also ↩ / ⇧↩ in the search field) |
+| ⌘G / ⌘⇧G | Next match up / down while the search field is open (also ↩ / ⇧↩ in it); ⌘⇧G otherwise shows the Git panel |
 | ⌘= / ⌘− / ⌘0 | Font size: larger / smaller / reset |
 | ⌃⌘F | Full screen |
 | ⌘↑ / ⌘↓ | Previous / next shell prompt (needs OSC 133 marks) |
@@ -48,6 +51,21 @@ clears the highlights; so does moving the focus to another pane.
 use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
 them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
 each prompt.
+
+## In the Git panel
+
+While the [Git panel](git.md#keys) has the keys, single letters move and
+switch sections, and none reach the pane: `g` then `o`, `p`, `c` or `b`
+goes to Overview, Pull requests, Commits or Branches; `j` / `k` move; `g g`
+and ⇧G go to the first and last row; ↩ opens; Esc goes back, then gives the
+keys to the pane; `/` filters; `?` lists the keys; `r` reads the
+repository again. While one of its fields has the keys, letters type. ⌘
+shortcuts keep their meaning.
+
+In the Overview, `s` and `u` stage and unstage the selected file, ⇧S
+stages all, `c` opens the commit message field (where ↩ is a new line and
+⌘↩ commits), `p` pushes, ⇧P pulls, `f` fetches and ↩ shows the file's
+diff. A force push asks first and runs only with ⌥⌘P.
 
 ## In the sidebar
 

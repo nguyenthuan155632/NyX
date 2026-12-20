@@ -41,6 +41,9 @@ pub struct WindowState {
     /// The sidebar: shown or not, and how wide.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
     pub sidebar: Option<SidebarState>,
+    /// The Git panel: shown or not.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
+    pub git: Option<GitState>,
     /// Index of the active tab.
     #[serde(default, deserialize_with = "index")]
     pub active: usize,
@@ -56,6 +59,13 @@ pub struct SidebarState {
     /// In points.
     #[serde(default = "sidebar_width")]
     pub width: f32,
+}
+
+/// A window's Git panel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GitState {
+    #[serde(default)]
+    pub open: bool,
 }
 
 fn sidebar_width() -> f32 {
@@ -506,6 +516,7 @@ mod tests {
                     height: 600.0,
                 }),
                 sidebar: None,
+                git: None,
                 active: 1,
                 tabs: vec![
                     TabState {
@@ -519,6 +530,7 @@ mod tests {
             WindowState {
                 frame: None,
                 sidebar: None,
+                git: None,
                 active: 0,
                 tabs: vec![tab()],
             },
@@ -545,6 +557,19 @@ mod tests {
         let part = text.replace("width = 312.0\n", "");
         let loaded = Session::parse(&part).unwrap();
         assert_eq!(loaded.windows[0].sidebar, Some(SidebarState { open: true, width: crate::sidebar::DEFAULT_WIDTH }));
+    }
+
+    /// The Git panel is kept open per window, as the sidebar is.
+    #[test]
+    fn git_panel_is_kept_per_window() {
+        let mut saved = session();
+        saved.windows[1].git = Some(GitState { open: true });
+        let text = saved.to_text().unwrap();
+        let loaded = Session::parse(&text).unwrap();
+        assert_eq!((loaded.windows[0].git, loaded.windows[1].git), (None, Some(GitState { open: true })));
+        let bad = text.replace("[windows.git]\nopen = true\n", "git = \"open\"\n");
+        assert_ne!(bad, text);
+        assert_eq!(Session::parse(&bad).unwrap().windows[1].git, None);
     }
 
     #[test]
@@ -754,7 +779,7 @@ mod tests {
             1 => (Some("/w".into()), Some(shown.clone())),
             _ => (Some("/w".into()), Some(image.clone())),
         });
-        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![tab], sidebar: None }]);
+        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![tab], sidebar: None, git: None }]);
         let text = saved.to_text().unwrap();
         assert!(text.contains("preview = true") && text.contains("view = true"), "{text}");
         // A plain editor writes neither.
@@ -769,7 +794,7 @@ mod tests {
     }
 
     fn editing_tab_text() -> String {
-        Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None }]).to_text().unwrap()
+        Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None, git: None }]).to_text().unwrap()
     }
 
     /// A tab of a shell beside an editor, as saved.
@@ -784,7 +809,7 @@ mod tests {
 
     #[test]
     fn editor_panes_round_trip_with_their_file_and_place() {
-        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None }]);
+        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None, git: None }]);
         let text = saved.to_text().unwrap();
         assert!(text.contains("file = \"/work/src/a b.rs\""), "{text}");
         let loaded = Session::parse(&text).unwrap();
@@ -841,7 +866,7 @@ mod tests {
         assert!(split.is_file());
 
         let sorted = vec![shell("/a"), shell("/b"), file("/w/a.rs"), split.clone()];
-        let saved = Session::new(vec![WindowState { frame: None, active: 2, tabs: sorted.clone(), sidebar: None }]);
+        let saved = Session::new(vec![WindowState { frame: None, active: 2, tabs: sorted.clone(), sidebar: None, git: None }]);
         let loaded = Session::parse(&saved.to_text().unwrap()).unwrap();
         assert_eq!(loaded.windows[0].tabs, sorted);
 
@@ -889,7 +914,7 @@ mod tests {
 
     #[test]
     fn an_editor_comes_back_only_while_its_file_is_there() {
-        let mut s = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None }]);
+        let mut s = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None, git: None }]);
         // The file is there: the pane edits it again, at the same place.
         assert_eq!(s.first_cwd(), Some("/work".into()));
         let mut kept = s.clone();
@@ -905,6 +930,7 @@ mod tests {
             active: 0,
             tabs: vec![TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: None, edit: Some(at("/w/x/a.rs", 2, 1)) }] }],
             sidebar: None,
+            git: None,
         }]);
         assert_eq!(plan(None, Some(at("/w/x/a.rs", 2, 1))), (Some("/w/x".into()), Some(("/w/x/a.rs".into(), 2, 1))));
         // The early shell is not for an editor.
