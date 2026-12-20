@@ -715,9 +715,10 @@ fn a_broken_submodule_is_not_a_missing_repository() {
     let t = Temp::new("broken-sub");
     let (dir, repo) = with_moved_submodule(&t);
     std::fs::remove_dir_all(dir.join(".git/modules/s")).unwrap();
-    // git status: "fatal: not a git repository: s/../.git/modules/s".
+    // git status: "fatal: not a git repository: s/../.git/modules/s"; newer
+    // gits word it "gitfile does not point to a valid repository: s/.git".
     match repo.status() {
-        Err(Error::Other(m)) => assert!(m.contains("not a git repository") && m.contains("modules/s"), "{m}"),
+        Err(Error::Other(m)) => assert!(m.contains("repository") && m.contains("s/"), "{m}"),
         other => panic!("the real cause, not NotARepository: {other:?}"),
     }
 }

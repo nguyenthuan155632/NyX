@@ -1636,6 +1636,9 @@ mod tests {
             std::fs::write(dir.join(format!("f{i:02}.rs")), "x").unwrap();
         }
         let listing = finish(&mut Finder::new(dir.clone(), None, || {}));
+        // A file that sorts first arrives with the rescan: written before the
+        // rescan starts, so a fast scan cannot miss it.
+        std::fs::write(dir.join("f.rs"), "x").unwrap();
         let mut g = Finder::new(dir.clone(), Some(listing), || {});
         g.push("f");
         for _ in 0..5 {
@@ -1643,8 +1646,6 @@ mod tests {
         }
         assert_eq!(g.selected, 5);
         let chosen = g.target(g.selected).unwrap();
-        // A file that sorts first arrives with the rescan.
-        std::fs::write(dir.join("f.rs"), "x").unwrap();
         finish(&mut g);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(g.target(g.selected), Some(chosen));
