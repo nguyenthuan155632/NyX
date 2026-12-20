@@ -428,10 +428,13 @@ fn title(ed: &Editor, dir: &str) -> String {
     if ed.modified() {
         row.text(Pen::fg(MINT).on(BAR), " ●", room.saturating_sub(row.cols));
     }
-    if ed.doc.new_file {
+    // Whole or not at all, with the gap before the language.
+    if ed.doc.new_file && row.cols + width_of("  new file") + 2 <= room {
         row.text(muted, "  new file", room.saturating_sub(row.cols));
     }
-    let left = room.saturating_sub(row.cols + 2);
+    // Two spaces before the directory, and two after it before the
+    // language.
+    let left = room.saturating_sub(row.cols + 4);
     if !dir.is_empty() && left > 4 {
         row.spaces(bar, 2);
         // A long directory loses its start.
@@ -771,10 +774,25 @@ mod tests {
         ed.handle(Event::Key(Key::new(code, mods)), Instant::now());
     }
 
+    /// A long directory is cut at its start and keeps a gap before the
+    /// language, at any width.
+    #[test]
+    fn the_title_keeps_a_gap_before_the_language() {
+        for width in 20..=60 {
+            let mut ed = editor("empty", "", width, 4);
+            let mut t = Term { term: nyx_vt::Terminal::new(width, 4, nyx_vt::Config::default()), screen: Screen::new("~/work/a/rather/deep/folder/menu-test".into()) };
+            t.draw(&mut ed);
+            let title = t.row(0);
+            assert!(title.ends_with("Plain Text"), "{width}: {title:?}");
+            let before = title.trim_end_matches("Plain Text");
+            assert!(before.ends_with("  "), "{width}: {title:?}");
+        }
+    }
+
     #[test]
     fn draws_title_gutter_text_and_status() {
-        let mut ed = editor("notes.txt", "hello\n日本 wide\n\tx\n", 40, 6);
-        let mut t = Term::new(40, 6);
+        let mut ed = editor("notes.txt", "hello\n日本 wide\n\tx\n", 42, 6);
+        let mut t = Term::new(42, 6);
         t.draw(&mut ed);
         let title = t.row(0);
         assert!(title.starts_with(" notes.txt"), "{title:?}");

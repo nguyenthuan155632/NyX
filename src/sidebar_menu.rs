@@ -232,6 +232,20 @@ pub fn not_utf8(name: &str) -> String {
     format!("“{name}” is not named in UTF-8, so it can only be copied from here")
 }
 
+/// Why `item` is not done to `target`, said in the note before any
+/// question or field opens: a name not in UTF-8, or the root (or a folder
+/// it is in) seen through a symlinked folder. `Job::run` and the rename
+/// check the root again.
+pub fn refusal(target: &Target, item: Item) -> Option<String> {
+    if target.lossy && on_disk(item) {
+        return Some(not_utf8(&target.bare_name()));
+    }
+    if matches!(item, Item::Rename | Item::Trash) && target.kind != Kind::Root {
+        return not_the_root(&target.root, &target.rel).err();
+    }
+    None
+}
+
 /// The entries for `target`: those of its kind, or only the copies for a
 /// name that is not UTF-8.
 pub fn entries_for(target: &Target) -> Vec<Option<Item>> {
@@ -323,9 +337,10 @@ fn height_of(entry: &Option<Item>) -> f32 {
     if entry.is_some() { ITEM_H } else { SEP_H }
 }
 
-/// The room for the entries, in points, in a window `height` points tall
-/// that is too short for them all: they then scroll between two cue
-/// strips under the fixed header. `None` when they all fit.
+/// The room for the entries, in points, in an area `height` points tall
+/// (the window under its title bar and above the status bar) that is too
+/// short for them all: they then scroll between two cue strips under the
+/// fixed header. `None` when they all fit.
 pub fn body(entries: &[Option<Item>], height: f32) -> Option<f32> {
     let max = height - 2.0 * MARGIN;
     if size(entries).1 <= max {
@@ -351,14 +366,23 @@ pub fn last_top(entries: &[Option<Item>], room: f32) -> usize {
     (0..entries.len()).find(|&t| shown_end(entries, t, room) == entries.len()).unwrap_or(0)
 }
 
-/// `top` moved no further than needed for entry `i` to show.
+/// `top` moved no further than needed for entry `i` to show. With only
+/// separators before `i` it is 0, and with only separators after it the
+/// last top: the first item shows the menu as it opened, the last its end.
 pub fn scroll_to(entries: &[Option<Item>], top: usize, i: usize, room: f32) -> usize {
-    let mut top = top.min(last_top(entries, room));
+    let last = last_top(entries, room);
+    let mut top = top.min(last);
     if i < top {
         top = i;
     }
     while top < i && shown_end(entries, top, room) <= i {
         top += 1;
+    }
+    if entries[..i.min(entries.len())].iter().all(Option::is_none) {
+        return 0;
+    }
+    if entries.get(i + 1..).is_some_and(|rest| rest.iter().all(Option::is_none)) {
+        return last;
     }
     top
 }
@@ -1109,6 +1133,15 @@ mod tests {
         assert!(not_the_root(&root, &Path::new("up/proj/up/..").join(&above)).is_err());
         let trash = Job::Trash { root: root.clone(), rel: "up/proj".into() };
         assert!(trash.run().is_err());
+        // Refused when chosen, before the question or the field.
+        let target = |rel: &str| Target { root: root.clone(), rel: rel.into(), kind: Kind::Folder, lossy: false };
+        for item in [Item::Trash, Item::Rename] {
+            assert!(refusal(&target("up/proj"), item).is_some_and(|w| w.contains("root")), "{item:?}");
+            assert_eq!(refusal(&target("src"), item), None, "{item:?}");
+        }
+        for item in [Item::NewFile, Item::NewFolder, Item::CopyPath, Item::Reveal] {
+            assert_eq!(refusal(&target("up/proj"), item), None, "{item:?}");
+        }
         assert!(root.join("src/a.rs").exists());
     }
 

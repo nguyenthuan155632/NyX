@@ -11,7 +11,7 @@ mod tabbar;
 #[cfg(test)]
 mod tabbar_layout_tests;
 pub use crate::groups::Kind;
-pub use menu::MenuView;
+pub use menu::{MenuView, area as menu_area};
 pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -417,7 +417,12 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let mut ui = Ui {
         s,
         hair: s.round().max(1.0),
-        hover: state.hover,
+        // While the menu is open only its items light up under the pointer.
+        hover: match state.hover {
+            Hit::MenuItem(i) => Hit::MenuItem(i),
+            _ if state.sidebar.is_some_and(|v| v.menu.is_some()) => Hit::None,
+            hover => hover,
+        },
         m: measure,
         under: Vec::with_capacity(48 + 4 * state.tabs.len() + 3 * state.panes.len()),
         over: Vec::new(),

@@ -67,7 +67,8 @@ moving to another pane or tab also gives the keys back.
 
 ## Right-click
 
-Right-click a file or folder (or ⌃-click it) for its menu, at the pointer.
+Right-click a file or folder (or ⌃-click it) for its menu, at the pointer,
+kept between the title bar and the status bar.
 The row is selected and the sidebar gets the keys. A right-click on the
 sidebar's empty part, or on the project's name at its top, is the menu
 of the root folder, without Rename and Move to Trash. Right-clicks in the
@@ -93,13 +94,15 @@ click on an item or the keys it shows. Esc, or a click anywhere else,
 only closes the menu (a right-click on another row opens that row's).
 Other ⌘ shortcuts close it and run as usual, and opening the finder, the
 history, the search field, the glass controls or another tab closes it
-too. Nothing behind the menu scrolls while it is open, and a preview
-hides under it.
+too. Nothing behind the menu scrolls or lights up under the pointer while
+it is open, and a preview hides under it.
 
-In a window too short for the whole menu, the header stays and the items
-scroll under it: a dim chevron above or below says there are more that
-way. ↑ and ↓ scroll the highlighted item into view, and the wheel over
-the menu scrolls it (the highlight stays on an item in view).
+In a window too short for the whole menu (between the title bar and the
+status bar), the header stays and the items scroll under it: a dim
+chevron above or below says there are more that way. ↑ and ↓ scroll the
+highlighted item into view (going round to the first item shows the menu
+as it opened, to the last its end), and the wheel over the menu scrolls
+it (the highlight stays on an item in view).
 
 Open is what a click does. Copy Relative Path copies the path from the
 sidebar's root (`.` for the root itself). New Terminal Tab Here opens a
@@ -119,7 +122,8 @@ what they always do: ⌘T a new tab, ⌘N a new window.
 Rename…, New File… and New Folder… put a text field in the tree: on the
 row itself, or on a new row first in the folder (which opens). A rename
 starts with the name selected without its extension, as in the Finder
-(all of a folder's name, and of a dotfile like `.gitignore`).
+(all of a folder's name, and of a dotfile like `.gitignore`); while text
+is selected no caret is drawn, as the selection shows where typing goes.
 
 | Keys | Action |
 |---|---|
@@ -138,7 +142,8 @@ shows; what was being typed with an input method ends with it. On a deep
 row in a narrow sidebar the field slides left over the indent, so it
 always has room. An empty name, one with a `/`, `.` and `..`,
 and a name already used in the folder (a broken symlink too) are refused,
-with the reason under the field, which stays open; so is an error from the
+with the reason under the field (on as many lines as it takes), which
+stays open; so is an error from the
 disk. Changing only the case of a name works also on a volume that
 ignores case, as does a change of only the Unicode spelling; a name that
 is another hard link to the same file is refused as already there.
@@ -155,7 +160,9 @@ at the bottom says “name” is hidden by .gitignore.
 A symlink is renamed or moved to the Trash itself, never what it points
 to. Neither is done to the sidebar's root, or a folder it is in, reached
 through a symlinked folder inside it (such as `up/proj` with `up -> ..`):
-that is refused with a note.
+choosing Rename… or Move to Trash there (or F2, ⌘⌫) only shows a note at
+the bottom of the sidebar, with no field and no question. New File… and
+New Folder… inside such a folder work as anywhere.
 
 A name that is not UTF-8 on disk (some network shares and FAT disks have
 them) shows with a � in it, which is not the real name. On such a row,

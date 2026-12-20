@@ -38,19 +38,29 @@ const RADIUS: f32 = 11.0;
 const ICON: f32 = 15.0;
 
 /// Where the menu goes in a window of `st`'s size: placed at the pointer
-/// as `sidebar_menu::place` says, no taller than the window.
+/// as `sidebar_menu::place` says, under the title bar and above the
+/// status bar (`area`), no taller than that.
 pub(super) fn rect(st: &UiState, m: &MenuView, s: f32) -> Rect {
-    let (w, h) = sidebar_menu::size(&m.entries);
+    let bounds = area(st.width, st.height, s);
+    let (w, mut h) = sidebar_menu::size(&m.entries);
+    if let Some(room) = sidebar_menu::body(&m.entries, bounds.h / s) {
+        h = 2.0 * (BORDER + PAD) + HEADER_H + 2.0 * CUE_H + room;
+    }
     let (w, h) = (w * s, h * s);
-    let bounds = Rect::new(0.0, 0.0, st.width, st.height);
     let (x, y) = sidebar_menu::place(m.at, (w, h), bounds, MARGIN * s);
-    Rect::new(x, y, w, h.min(st.height - y - MARGIN * s).max(0.0))
+    Rect::new(x, y, w, h.min(bounds.y + bounds.h - y - MARGIN * s).max(0.0))
+}
+
+/// Where the menu may go, in pixels: the window between the title bar and
+/// the status bar.
+pub fn area(width: f32, height: f32, s: f32) -> Rect {
+    super::content_rect(width, height, s)
 }
 
 /// The entries shown, `top..end`, and the room for them in points, when
 /// they scroll: `None` when all show.
 fn scrolled(st: &UiState, m: &MenuView, s: f32) -> Option<(usize, usize, f32)> {
-    let room = sidebar_menu::body(&m.entries, st.height / s)?;
+    let room = sidebar_menu::body(&m.entries, area(st.width, st.height, s).h / s)?;
     let top = sidebar_menu::scroll_to(&m.entries, m.top, m.highlight, room);
     Some((top, sidebar_menu::shown_end(&m.entries, top, room), room))
 }

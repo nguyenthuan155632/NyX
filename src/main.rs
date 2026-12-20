@@ -4580,7 +4580,8 @@ impl App {
             return;
         };
         let mods = win.mods;
-        let height = win.size.height as f32 / win.scale();
+        let s = win.scale();
+        let height = ui::menu_area(win.size.width as f32, win.size.height as f32, s).h / s;
         let Some(menu) = win.sidebar.menu.as_mut() else {
             return;
         };
@@ -4637,8 +4638,9 @@ impl App {
         };
         win.sidebar.note = None;
         win.window.request_redraw();
-        if target.lossy && sidebar_menu::on_disk(item) {
-            win.sidebar.note = Some((sidebar_menu::not_utf8(&target.bare_name()), Instant::now() + sidebar::NOTE));
+        // Refused before any question or field opens.
+        if let Some(why) = sidebar_menu::refusal(&target, item) {
+            win.sidebar.note = Some((why, Instant::now() + sidebar::NOTE));
             return;
         }
         let path = target.path();
@@ -5716,7 +5718,7 @@ impl App {
                     }
                 };
                 let before = menu.top;
-                menu.scroll(steps as isize, win.size.height as f32 / s);
+                menu.scroll(steps as isize, ui::menu_area(win.size.width as f32, win.size.height as f32, s).h / s);
                 if menu.top != before {
                     win.window.request_redraw();
                 }

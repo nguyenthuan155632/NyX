@@ -278,22 +278,35 @@ fn field_row(ui: &mut Ui, r: Rect, row: &SidebarRow, f: &FieldView, area: Rect) 
     // The caret, inside the field whatever its width.
     let cx = x_of(ui, caret).min(field.x + field.w - 1.5 * s).max(field.x);
     let c = Rect::new(cx, cy - 7.5 * s, 1.5 * s, 15.0 * s);
-    quad(&mut ui.under, c, 0.0, MINT);
+    // A selection shows where typing goes; a caret on its end would sit on
+    // the next character ("leaf|txt"). The input method still gets it.
+    if !f.selection.is_some_and(|(a, b)| a < b) {
+        quad(&mut ui.under, c, 0.0, MINT);
+    }
     ui.caret = Some(c);
     if let Some(err) = &f.error {
-        // Under the field, or over it on the last rows.
-        let h = 22.0 * s;
-        let below = field.y + field.h + 2.0 * s;
-        let y = if below + h <= area.y + area.h { below } else { field.y - 2.0 * s - h };
+        // Under the field, or over it on the last rows, in as many lines
+        // as it takes (over the rows below).
         let bx = (fx - 2.0 * s).max(area.x + 2.0 * s);
-        let box_ = Rect::new(bx, y, (area.x + area.w - 6.0 * s - bx).max(0.0), h);
-        framed(&mut ui.over, box_, 5.0 * s, rgb(0x1F222B, 0.97), rgb(0xFF8A7A, 0.45), hair);
+        let bw = (area.x + area.w - 6.0 * s - bx).max(0.0);
         let tsize = 11.5 * s;
-        let room = (box_.w - 14.0 * s).max(0.0);
-        let text = ellipsize(ui, err, Font::Ui, tsize, room);
-        label(&mut ui.over, box_.x + 7.0 * s, y + h / 2.0, text, (Font::Ui, tsize, ERROR), Some(room));
+        let lh = 15.0 * s;
+        let room = (bw - 14.0 * s).max(0.0);
+        let lines = wrap(ui, err, Font::Ui, tsize, room, REASON_LINES);
+        let h = lines.len() as f32 * lh + 7.0 * s;
+        let below = field.y + field.h + 2.0 * s;
+        let y = if below + h <= area.y + area.h { below } else { (field.y - 2.0 * s - h).max(area.y) };
+        let box_ = Rect::new(bx, y, bw, h);
+        framed(&mut ui.over, box_, 5.0 * s, rgb(0x1F222B, 0.97), rgb(0xFF8A7A, 0.45), hair);
+        for (k, line) in lines.into_iter().enumerate() {
+            let ly = y + 3.5 * s + (k as f32 + 0.5) * lh;
+            label(&mut ui.over, box_.x + 7.0 * s, ly, line, (Font::Ui, tsize, ERROR), Some(room));
+        }
     }
 }
+
+/// The most lines a refused name's reason takes under the field.
+const REASON_LINES: usize = 8;
 
 /// The least width of the field, in points.
 const FIELD_MIN: f32 = 80.0;
@@ -314,7 +327,25 @@ fn scroll_start(text: &str, caret: usize, mut fits: impl FnMut(&str) -> bool) ->
 fn wrap(ui: &mut Ui, text: &str, font: Font, size: f32, max: f32, lines: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
+    // A word wider than a line (a long file name) is broken where it fits.
+    let mut words: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
+        let mut rest = word;
+        while ui.width(rest, font, size) > max {
+            let mut cut = crate::tabs::next_boundary(rest, 0).unwrap_or(rest.len());
+            while let Some(next) = crate::tabs::next_boundary(rest, cut).filter(|&n| ui.width(&rest[..n], font, size) <= max) {
+                cut = next;
+            }
+            if cut >= rest.len() {
+                break;
+            }
+            words.push(rest[..cut].to_string());
+            rest = &rest[cut..];
+        }
+        words.push(rest.to_string());
+    }
+    for word in &words {
+        let word = word.as_str();
         let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
         if line.is_empty() || ui.width(&next, font, size) <= max {
             line = next;
@@ -632,7 +663,9 @@ mod tests {
                         let l = build(&state(w, h, scale, &t, &status, Some(&v)), &mut Fake);
                         let what = format!("scale {scale}, {pw}x{ph}, at ({fx}, {fy}), {kind:?}");
                         let panel = l.hits.iter().find(|(_, h)| *h == Hit::Menu).map(|(r, _)| *r).expect("menu hit");
-                        if panel.x < -0.5 || panel.y < -0.5 || panel.x + panel.w > w + 0.5 || panel.y + panel.h > h + 0.5 {
+                        // Under the title bar and above the status bar.
+                        let a = menu_area(w, h, scale);
+                        if panel.x < -0.5 || panel.y < a.y - 0.5 || panel.x + panel.w > w + 0.5 || panel.y + panel.h > a.y + a.h + 0.5 {
                             bad.push(format!("{what}: panel {panel:?}"));
                         }
                         let rows: Vec<(Rect, usize)> = l.hits.iter().filter_map(|(r, h)| match h { Hit::MenuItem(i) => Some((*r, *i)), _ => None }).collect();
@@ -643,7 +676,7 @@ mod tests {
                             }
                             assert_eq!(l.hit(r.x + r.w / 2.0, r.y + r.h / 2.0), Hit::MenuItem(*i), "{what}");
                         }
-                        if ph >= size(&e).1 + 8.0 {
+                        if a.h / scale >= size(&e).1 + 8.0 {
                             assert_eq!(rows.len(), items, "{what}: every item shows");
                         } else {
                             assert!(rows.iter().any(|(_, i)| *i == first(&e)), "{what}: the highlight shows");
@@ -677,15 +710,35 @@ mod tests {
             for kind in [Kind::File, Kind::Folder, Kind::Root] {
                 for at in [(0.0, 0.0), (w * 0.5, h * 0.5), (w, h)] {
                     let target = Target { root: "/p".into(), rel: "a".into(), kind, lossy: false };
-                    let mut m = Menu::new(target, at);
+                    let a = menu_area(w, h, scale);
+                    let height = a.h / scale;
+                    let draw = |m: &Menu| {
+                        let mut v = view(240.0 * scale, 20, 0, 10);
+                        v.menu = Some(MenuView { kind, name: "a".into(), entries: m.entries.clone(), highlight: m.highlight, at, top: m.top });
+                        build(&state(w, h, scale, &t, &status, Some(&v)), &mut Fake)
+                    };
+                    let fresh = Menu::new(target.clone(), at);
+                    let mut m = fresh.clone();
                     let items = m.entries.iter().flatten().count();
+                    // Down all the way round: as it opened, no cue above.
+                    for _ in 0..items {
+                        m.step(1, height);
+                    }
+                    assert_eq!((m.highlight, m.top), (fresh.highlight, 0), "scale {scale}, {kind:?}");
+                    assert_eq!(draw(&m).over, draw(&fresh).over, "scale {scale}, {kind:?}: round to the first item");
+                    // Up from the first: the end, as if scrolled there.
+                    let mut end = fresh.clone();
+                    end.step(-1, height);
+                    let mut scrolled = fresh.clone();
+                    scrolled.scroll(100, height);
+                    scrolled.highlight = end.highlight;
+                    assert_eq!(end.top, scrolled.top, "scale {scale}, {kind:?}");
+                    assert_eq!(draw(&end).over, draw(&scrolled).over, "scale {scale}, {kind:?}: round to the last item");
                     let mut seen = std::collections::HashSet::new();
                     let mut cues = 0;
                     for delta in std::iter::repeat_n(1isize, items + 1).chain(std::iter::repeat_n(-1, items + 1)) {
-                        m.step(delta, 240.0);
-                        let mut v = view(240.0 * scale, 20, 0, 10);
-                        v.menu = Some(MenuView { kind, name: "a".into(), entries: m.entries.clone(), highlight: m.highlight, at, top: m.top });
-                        let l = build(&state(w, h, scale, &t, &status, Some(&v)), &mut Fake);
+                        m.step(delta, height);
+                        let l = draw(&m);
                         let what = format!("scale {scale}, {kind:?}, at {at:?}, highlight {}", m.highlight);
                         let hit = l.hits.iter().find(|(_, x)| *x == Hit::MenuItem(m.highlight)).map(|(r, _)| *r);
                         let r = hit.unwrap_or_else(|| panic!("{what}: highlight not drawn"));
@@ -695,7 +748,7 @@ mod tests {
                             if matches!(p, Prim::Quad(q) if q.fill[3] < 0.5 && q.border_width == 0.0) {
                                 continue; // the shadow
                             }
-                            assert!(x0 >= -0.5 && y0 >= -0.5 && x1 <= w + 0.5 && y1 <= h + 0.5, "{what}: {p:?}");
+                            assert!(x0 >= -0.5 && y0 >= a.y - 0.5 && x1 <= w + 0.5 && y1 <= a.y + a.h + 0.5, "{what}: {p:?}");
                         }
                         let panel = l.hits.iter().find(|(_, x)| *x == Hit::Menu).map(|(r, _)| *r).unwrap();
                         for (r, x) in &l.hits {
@@ -810,6 +863,84 @@ mod tests {
         assert!(!text[start..].starts_with('\u{301}'), "starts at {start}");
         assert_eq!(scroll_start(text, text.len(), |_| true), 0);
         assert_eq!(scroll_start(text, 3, |_| false), 3, "never past the caret");
+    }
+
+    /// Every reason a name is refused for shows whole under the field, at
+    /// the sidebar's least width: it wraps rather than being cut.
+    #[test]
+    fn reasons_wrap_at_the_least_width() {
+        use crate::sidebar_menu::check_name;
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut reasons: Vec<String> = ["", "a/b", "a\0b", "..", &"x".repeat(256)].iter().filter_map(|n| check_name(n).err()).collect();
+        assert_eq!(reasons.len(), 5);
+        reasons.push("“a-rather-long-file-name-for-a-sidebar.txt” already exists here".into());
+        reasons.push("That is the sidebar's root, or a folder it is in".into());
+        reasons.push(crate::sidebar_menu::reason(&std::io::Error::from_raw_os_error(libc::EACCES)));
+        for scale in [1.0f32, 2.0] {
+            for err in &reasons {
+                for (k, depth) in [(2usize, 0u16), (2, 6), (25, 3)] {
+                    let h = 800.0 * scale;
+                    let rows = sidebar_rows(h, scale);
+                    let mut v = view(crate::sidebar::MIN_WIDTH * scale, 40, 0, rows);
+                    let k = k.min(rows - 1);
+                    v.rows[k].edit = true;
+                    v.rows[k].depth = depth;
+                    v.field = Some(FieldView { text: "x".into(), caret: 1, selection: None, preedit: None, error: Some(err.clone()), dir: false });
+                    let l = build(&state(1600.0 * scale, h, scale, &t, &status, Some(&v)), &mut Fake);
+                    let what = format!("scale {scale}, row {k}, depth {depth}: {err}");
+                    let shown: Vec<&Label> = l.over.iter().filter_map(|p| match p { Prim::Label(lb) if lb.color == ERROR => Some(lb), _ => None }).collect();
+                    assert!(!shown.is_empty(), "{what}");
+                    let joined: String = shown.iter().map(|lb| lb.text.as_str()).collect::<Vec<_>>().join(" ");
+                    assert!(!joined.contains('…'), "{what}: cut as {joined:?}");
+                    assert_eq!(joined.replace(' ', ""), err.replace(' ', ""), "{what}");
+                    let c = content_rect(1600.0 * scale, h, scale);
+                    for lb in shown {
+                        let (x0, x1) = label_box(lb);
+                        assert!(x0 >= 0.0 && x1 <= v.width + 0.5 && lb.y > c.y && lb.y < c.y + c.h, "{what}: {lb:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// With the name's stem selected the caret is not drawn on its end
+    /// (it would cover the dot), though the input method still gets it.
+    #[test]
+    fn a_selection_hides_the_caret() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let caret_quads = |l: &Layout| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == MINT)).count();
+        let mut v = view(240.0, 40, 0, 30);
+        v.rows[2].edit = true;
+        v.field = Some(FieldView { text: "leaf.txt".into(), caret: 4, selection: Some((0, 4)), preedit: None, error: None, dir: false });
+        let l = build(&state(1600.0, 800.0, 1.0, &t, &status, Some(&v)), &mut Fake);
+        assert_eq!(caret_quads(&l), 0);
+        assert!(l.caret.is_some());
+        v.field.as_mut().unwrap().selection = None;
+        let l = build(&state(1600.0, 800.0, 1.0, &t, &status, Some(&v)), &mut Fake);
+        assert_eq!(caret_quads(&l), 1);
+    }
+
+    /// While the menu is open, only its items light up under the pointer.
+    #[test]
+    fn the_menu_takes_the_hover() {
+        use crate::sidebar_menu::{Kind, entries};
+        let (t, status) = (tabs(2), StatusInfo::default());
+        let mut v = view(240.0, 40, 0, 30);
+        let plain = build(&state(1600.0, 800.0, 1.0, &t, &status, Some(&v)), &mut Fake);
+        let mut st = state(1600.0, 800.0, 1.0, &t, &status, Some(&v));
+        st.hover = Hit::SidebarRow(3);
+        assert_ne!(build(&st, &mut Fake).under, plain.under, "a row lights up");
+        v.menu = Some(MenuView { kind: Kind::File, name: "a".into(), entries: entries(Kind::File), highlight: 1, at: (900.0, 300.0), top: 0 });
+        let open = build(&state(1600.0, 800.0, 1.0, &t, &status, Some(&v)), &mut Fake);
+        for hover in [Hit::SidebarRow(3), Hit::Tab(1), Hit::SidebarButton, Hit::FinderButton] {
+            let mut st = state(1600.0, 800.0, 1.0, &t, &status, Some(&v));
+            st.hover = hover;
+            let l = build(&st, &mut Fake);
+            assert_eq!((l.under, l.over), (open.under.clone(), open.over.clone()), "{hover:?}");
+        }
+        let mut st = state(1600.0, 800.0, 1.0, &t, &status, Some(&v));
+        st.hover = Hit::MenuItem(2);
+        assert_eq!(build(&st, &mut Fake).hits, open.hits);
     }
 
     /// The note at the bottom takes a click, so the row under it does not.
