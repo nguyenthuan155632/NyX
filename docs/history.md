@@ -8,6 +8,10 @@ Return yourself. ⌘⇧H again, Esc or a click outside closes it.
 The ⌘⇧H chip in the title bar, left of ⌘P, opens it too; it shows
 wherever the tabs leave room for it.
 
+<p align="center">
+  <img src="screenshots/history.png" width="820" alt="The command history over a shell: past commands, the newest first, each with how long ago it ran">
+</p>
+
 | Keys | Action |
 |---|---|
 | Typing | Filter the list (input methods work too) |

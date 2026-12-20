@@ -118,10 +118,17 @@ How these were measured, and how to run them yourself:
   narrow it, press Return, and the command is at the prompt, ready to edit.
   See [docs/history.md](docs/history.md).
 
+<p align="center">
+  <img src="docs/screenshots/history.png" width="820" alt="The command history over a shell: past commands, the newest first, each with how long ago it ran">
+</p>
+
 **A sidebar**
 - ⌘B shows the project's files on the left: the git root of the focused
   pane, with changed files tinted and ignored ones left out. Click a file
-  to edit it in a new tab. See [docs/sidebar.md](docs/sidebar.md).
+  to edit it in a new tab.
+- Right-click a file or a folder to rename it, move it to the Trash, copy
+  its path, reveal it in Finder, or make a new file, folder or terminal
+  tab there. See [docs/sidebar.md](docs/sidebar.md).
 
 **An editor of its own**
 - `nyx edit FILE` edits a file right in the pane, with syntax highlighting
@@ -137,6 +144,15 @@ How these were measured, and how to run them yourself:
   and its preview, and images open as previews. Previews follow the file as
   you save it, and load nothing from the network. See
   [docs/preview.md](docs/preview.md).
+
+<p align="center">
+  <img src="docs/screenshots/preview-markdown.png" width="410" alt="A Markdown file shown as a page, with a heading, a paragraph and a table">
+  <img src="docs/screenshots/preview-csv.png" width="410" alt="A CSV file shown as a table with numbered rows and numbers aligned to the right">
+</p>
+<p align="center">
+  <img src="docs/screenshots/preview-html.png" width="410" alt="An HTML report shown as a browser would show it, with cards and a table">
+  <img src="docs/screenshots/preview-image.png" width="410" alt="An image fitted to the pane, with its name, pixel size and file size under it">
+</p>
 
 **A status bar that knows things**
 - Git branch and changed files, the running program, how the last command

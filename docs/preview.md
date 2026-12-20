@@ -12,6 +12,15 @@ seen, right in the pane, in a tab of the files' group.
 
 Extensions are matched in any case (`README.MD`).
 
+<p align="center">
+  <img src="screenshots/preview-markdown.png" width="410" alt="A Markdown file shown as a page, with a heading, a paragraph and a table">
+  <img src="screenshots/preview-csv.png" width="410" alt="A CSV file shown as a table with numbered rows and numbers aligned to the right">
+</p>
+<p align="center">
+  <img src="screenshots/preview-html.png" width="410" alt="An HTML report shown as a browser would show it, with cards and a table">
+  <img src="screenshots/preview-image.png" width="410" alt="An image fitted to the pane, with its name, pixel size and file size under it">
+</p>
+
 Markdown and CSV files may be UTF-8 (with or without a byte order mark)
 or UTF-16, as Excel saves "Unicode text": a byte order mark says so, and
 a file without one is taken for UTF-16 when it is mostly ASCII with a NUL
