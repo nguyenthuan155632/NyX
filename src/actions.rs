@@ -1,0 +1,215 @@
+//! Commands: what the keyboard shortcuts and the title bar buttons run.
+
+use winit::keyboard::NamedKey;
+
+use crate::panes::Dir;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    NewTab,
+    NewWindow,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    NextTab,
+    PrevTab,
+    /// Zero-based tab index.
+    SelectTab(usize),
+    LastTab,
+    Focus(Dir),
+    ClearScrollback,
+    Copy,
+    Paste,
+    FontBigger,
+    FontSmaller,
+    FontReset,
+    ToggleGlass,
+    /// Show or hide the NyX mark behind the text.
+    ToggleWatermark,
+    /// Open or close the file finder.
+    ToggleFinder,
+    Quit,
+    /// Select the focused pane's scrollback and screen.
+    SelectAll,
+    ScrollTop,
+    ScrollBottom,
+    ScrollPageUp,
+    ScrollPageDown,
+    /// Show the previous / next shell prompt at the top of the view.
+    PromptPrev,
+    PromptNext,
+    ToggleFullscreen,
+    /// Open the search field of the focused pane.
+    Find,
+    /// The next match up (older) / down (newer); opens the search field
+    /// when it is closed.
+    FindNext,
+    FindPrev,
+}
+
+impl Action {
+    /// Whether holding the shortcut down repeats the action. Repeating makes
+    /// sense for stepping (font size, tabs, focus); for the rest, an
+    /// auto-repeat would open, close or quit many times over.
+    pub fn repeats(&self) -> bool {
+        matches!(
+            self,
+            Action::NextTab
+                | Action::PrevTab
+                | Action::Focus(_)
+                | Action::FontBigger
+                | Action::FontSmaller
+                | Action::ScrollPageUp
+                | Action::ScrollPageDown
+                | Action::PromptPrev
+                | Action::PromptNext
+                | Action::FindNext
+                | Action::FindPrev
+        )
+    }
+}
+
+/// Action for Cmd + `key` (the key without modifiers, lowercase letters).
+/// Ctrl makes a difference only for ⌃⌘F, full screen as in other macOS apps.
+pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
+    let key = key.to_lowercase();
+    if ctrl && key == "f" {
+        return Some(Action::ToggleFullscreen);
+    }
+    let action = match (key.as_str(), shift) {
+        ("t", _) => Action::NewTab,
+        ("n", _) => Action::NewWindow,
+        ("w", _) => Action::ClosePane,
+        ("q", _) => Action::Quit,
+        ("d", false) => Action::SplitRight,
+        ("d", true) => Action::SplitDown,
+        ("c", _) => Action::Copy,
+        ("v", _) => Action::Paste,
+        ("a", false) => Action::SelectAll,
+        ("f", false) => Action::Find,
+        ("g", false) => Action::FindNext,
+        ("g", true) => Action::FindPrev,
+        ("k", false) => Action::ToggleFinder,
+        ("k", true) => Action::ClearScrollback,
+        ("o", true) => Action::ToggleGlass,
+        ("=" | "+", _) => Action::FontBigger,
+        ("-" | "_", _) => Action::FontSmaller,
+        ("0", _) => Action::FontReset,
+        ("[" | "{", true) => Action::PrevTab,
+        ("]" | "}", true) => Action::NextTab,
+        ("9", _) => Action::LastTab,
+        (digit, _) => match digit.parse::<usize>() {
+            Ok(n @ 1..=8) => Action::SelectTab(n - 1),
+            _ => return None,
+        },
+    };
+    Some(action)
+}
+
+/// Action for Cmd + a named key (Cmd + Option + arrows move the focus, and
+/// Cmd + Left / Right / Backspace / Delete / Enter go to the shell; neither
+/// comes here). Shift makes no difference.
+pub fn named_shortcut(key: NamedKey, _shift: bool) -> Option<Action> {
+    let action = match key {
+        NamedKey::ArrowUp => Action::PromptPrev,
+        NamedKey::ArrowDown => Action::PromptNext,
+        NamedKey::Home => Action::ScrollTop,
+        NamedKey::End => Action::ScrollBottom,
+        NamedKey::PageUp => Action::ScrollPageUp,
+        NamedKey::PageDown => Action::ScrollPageDown,
+        _ => return None,
+    };
+    Some(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts() {
+        let shortcut = |key, shift| shortcut(key, shift, false);
+        assert_eq!(shortcut("k", false), Some(Action::ToggleFinder));
+        assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));
+        assert_eq!(shortcut("d", true), Some(Action::SplitDown));
+        assert_eq!(shortcut("1", false), Some(Action::SelectTab(0)));
+        assert_eq!(shortcut("8", false), Some(Action::SelectTab(7)));
+        assert_eq!(shortcut("9", false), Some(Action::LastTab));
+        assert_eq!(shortcut("]", true), Some(Action::NextTab));
+        assert_eq!(shortcut("]", false), None);
+        assert_eq!(shortcut("o", false), None);
+        assert_eq!(shortcut("x", false), None);
+        assert_eq!(shortcut("a", false), Some(Action::SelectAll));
+        assert_eq!(shortcut("a", true), None);
+        assert_eq!(shortcut("f", false), Some(Action::Find));
+        assert_eq!(shortcut("F", true), None);
+        assert_eq!(shortcut("g", false), Some(Action::FindNext));
+        assert_eq!(shortcut("G", true), Some(Action::FindPrev));
+    }
+
+    #[test]
+    fn ctrl_cmd_f_is_full_screen() {
+        assert_eq!(shortcut("f", false, true), Some(Action::ToggleFullscreen));
+        assert_eq!(shortcut("F", true, true), Some(Action::ToggleFullscreen));
+        // Ctrl changes nothing else.
+        assert_eq!(shortcut("t", false, true), Some(Action::NewTab));
+        assert_eq!(shortcut("g", false, true), Some(Action::FindNext));
+    }
+
+    #[test]
+    fn named_shortcuts() {
+        // Cmd+Enter types a new line: it is not a command.
+        assert_eq!(named_shortcut(NamedKey::Enter, false), None);
+        assert_eq!(named_shortcut(NamedKey::Enter, true), None);
+        for shift in [false, true] {
+            assert_eq!(named_shortcut(NamedKey::ArrowUp, shift), Some(Action::PromptPrev));
+            assert_eq!(named_shortcut(NamedKey::ArrowDown, shift), Some(Action::PromptNext));
+            assert_eq!(named_shortcut(NamedKey::Home, shift), Some(Action::ScrollTop));
+            assert_eq!(named_shortcut(NamedKey::End, shift), Some(Action::ScrollBottom));
+            assert_eq!(named_shortcut(NamedKey::PageUp, shift), Some(Action::ScrollPageUp));
+            assert_eq!(named_shortcut(NamedKey::PageDown, shift), Some(Action::ScrollPageDown));
+        }
+        // Left / Right edit the line, and other keys mean nothing with Cmd.
+        for key in [NamedKey::ArrowLeft, NamedKey::ArrowRight, NamedKey::Backspace, NamedKey::Tab, NamedKey::Escape] {
+            assert_eq!(named_shortcut(key, false), None, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn only_stepping_actions_repeat() {
+        for action in [Action::NextTab, Action::PrevTab, Action::FontBigger, Action::FontSmaller] {
+            assert!(action.repeats(), "{action:?}");
+        }
+        assert!(Action::Focus(Dir::Left).repeats());
+        for action in [
+            Action::ScrollPageUp,
+            Action::ScrollPageDown,
+            Action::PromptPrev,
+            Action::PromptNext,
+            Action::FindNext,
+            Action::FindPrev,
+        ] {
+            assert!(action.repeats(), "{action:?}");
+        }
+        for action in [
+            Action::Quit,
+            Action::ClosePane,
+            Action::NewTab,
+            Action::NewWindow,
+            Action::SplitRight,
+            Action::SplitDown,
+            Action::ToggleFinder,
+            Action::ToggleGlass,
+            Action::Paste,
+            Action::ClearScrollback,
+            Action::FontReset,
+            Action::SelectAll,
+            Action::ScrollTop,
+            Action::ScrollBottom,
+            Action::ToggleFullscreen,
+            Action::Find,
+        ] {
+            assert!(!action.repeats(), "{action:?}");
+        }
+    }
+}

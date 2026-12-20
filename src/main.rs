@@ -1,13 +1,14 @@
+mod actions;
 mod backdrop;
 mod cli;
 mod config;
 mod confirm;
 mod emoji;
 mod find;
+mod finder;
 mod git;
 mod input;
 mod instance;
-mod palette;
 mod panes;
 mod render;
 mod scene;
@@ -40,7 +41,7 @@ use winit::window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId}
 
 use git::{GitInfo, GitRequest};
 use config::{BLUR_RANGE, Config, FILL_RANGE, Glass, Theme};
-use palette::{Action, COMMANDS};
+use actions::Action;
 use panes::{Dir, Divider, Split, Tree};
 use render::{CellMetrics, Gpu, Surface};
 use scene::{PaneView, Rect, Scene};
@@ -62,6 +63,8 @@ enum UserEvent {
     Git(u64, GitInfo),
     /// Images finished decoding in the background for this pane.
     Images(u64),
+    /// The finder's scan in this window found files, or finished.
+    Finder(WindowId),
     /// `nyx DIR` asked this app to open a window or tab.
     Open(instance::Open),
     /// `nyx segment` set a status segment of one of this app's panes.
@@ -249,6 +252,8 @@ struct Pane {
     /// The program could not start, or ended right after starting: the pane
     /// stays to show why, and any key closes it.
     ended: bool,
+    /// It runs an editor opened from the finder rather than a shell.
+    editor: bool,
 }
 
 /// A program that ends sooner than this after starting keeps its pane open,
@@ -385,79 +390,6 @@ struct Tab {
     focus: u64,
 }
 
-struct PaletteState {
-    query: String,
-    /// IME composition, shown after the query.
-    preedit: String,
-    /// The text `items` was filtered with.
-    filtered_for: String,
-    /// Indexes into `COMMANDS`, best match first.
-    items: Vec<usize>,
-    selected: usize,
-    scroll: usize,
-    /// Trackpad scrolling not yet worth a whole row, in pixels.
-    scroll_px: f64,
-}
-
-impl PaletteState {
-    fn new() -> Self {
-        Self {
-            query: String::new(),
-            preedit: String::new(),
-            filtered_for: String::new(),
-            items: palette::filter(""),
-            selected: 0,
-            scroll: 0,
-            scroll_px: 0.0,
-        }
-    }
-
-    fn refilter(&mut self) {
-        // Text still being composed by an input method filters too, so the
-        // list follows typing with Telex and similar methods.
-        let query = format!("{}{}", self.query, self.preedit);
-        if query == self.filtered_for {
-            return;
-        }
-        self.items = palette::filter(&query);
-        self.filtered_for = query;
-        self.selected = 0;
-        self.scroll = 0;
-    }
-
-    fn push(&mut self, text: &str) {
-        self.query.extend(text.chars().filter(|c| !c.is_control()));
-        self.refilter();
-    }
-
-    /// Move the selection; `rows` is how many rows the list shows.
-    fn step(&mut self, delta: isize, rows: usize) {
-        let n = self.items.len() as isize;
-        if n == 0 {
-            return;
-        }
-        self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
-        self.reveal(rows);
-    }
-
-    /// Scroll so the selection is in view, without empty rows at the end.
-    fn reveal(&mut self, rows: usize) {
-        let max = self.items.len().saturating_sub(rows);
-        self.scroll = palette::scroll_to(self.selected, self.scroll, rows).min(max);
-    }
-
-    /// Scroll the list by whole rows (positive: towards the end); the
-    /// selection stays where it is.
-    fn scroll_by(&mut self, rows_delta: i32, rows: usize) {
-        let max = self.items.len().saturating_sub(rows) as i64;
-        self.scroll = (self.scroll as i64 + rows_delta as i64).clamp(0, max) as usize;
-    }
-
-    fn action(&self, index: usize) -> Option<Action> {
-        self.items.get(index).map(|&i| COMMANDS[i].action)
-    }
-}
-
 enum Drag {
     Fill,
     Blur,
@@ -481,8 +413,8 @@ struct ChromeKey {
     tabs: Vec<(String, bool)>,
     status: StatusKey,
     panes: Vec<(Rect, bool)>,
-    /// Displayed query, items, selected, scroll.
-    palette: Option<(String, Vec<usize>, usize, usize)>,
+    /// The finder: what its list shows (`Finder::rev`), selected, scroll.
+    finder: Option<(u64, usize, usize)>,
     glass: Option<(f32, f32)>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
@@ -531,10 +463,10 @@ struct Win {
     focused: bool,
     hover: Hit,
     icon: CursorIcon,
-    palette: Option<PaletteState>,
+    finder: Option<finder::Finder>,
     glass_open: bool,
     /// The open search field (⌘F) and its matches. Keys go to it while it
-    /// is open and the palette is not.
+    /// is open and the finder is not.
     find: Option<find::FindState>,
     drag: Option<Drag>,
     /// Pane that got the presses of the buttons held: it keeps receiving
@@ -664,6 +596,9 @@ struct App {
     _instance: Option<(Option<instance::Server>, instance::Lock)>,
     /// What shells are told about reaching this app.
     reach: startup::Reach,
+    /// The finder's last full listing, for opening it again on the same
+    /// directory at once.
+    finder_cache: Option<(PathBuf, Arc<finder::Index>)>,
 }
 
 /// Opening windows, tabs and panes, and closing them.
@@ -809,7 +744,7 @@ impl App {
                 focused: true,
                 hover: Hit::None,
                 icon: CursorIcon::Default,
-                palette: None,
+                finder: None,
                 glass_open: false,
                 find: None,
                 drag: None,
@@ -837,6 +772,12 @@ impl App {
     }
 
     fn add_tab(&mut self, wid: WindowId, cwd: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+        self.add_tab_running(wid, cwd, None)
+    }
+
+    /// A tab in `cwd` that runs the editor on `edit` (a path relative to
+    /// `cwd`) when given, else the shell.
+    fn add_tab_running(&mut self, wid: WindowId, cwd: Option<PathBuf>, edit: Option<&str>) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
             return Ok(());
@@ -844,7 +785,7 @@ impl App {
         let rect = win.content().inset(self.config.padding * win.scale());
         // The early shell only fits a tab for the directory it started in
         // (a `nyx DIR` that arrived during startup wants another one).
-        let early = self.prespawned.take();
+        let early = if edit.is_none() { self.prespawned.take() } else { None };
         let early = early.filter(|_| self.prespawned_cwd == cwd);
         let pane = match early {
             Some(mut pane) => {
@@ -856,7 +797,7 @@ impl App {
             None => {
                 let id = self.next_pane;
                 self.next_pane += 1;
-                self.spawn_pane(wid, id, win.metrics, rect, cwd)?
+                self.spawn_pane(wid, id, win.metrics, rect, cwd, edit)?
             }
         };
         let id = pane.id;
@@ -895,7 +836,7 @@ impl App {
         else {
             return;
         };
-        match self.spawn_pane(wid, id, metrics, rect.inset(pad), cwd) {
+        match self.spawn_pane(wid, id, metrics, rect.inset(pad), cwd, None) {
             Ok(pane) => {
                 self.panes.insert(id, pane);
                 if let Some(win) = self.windows.get_mut(&wid) {
@@ -919,9 +860,13 @@ impl App {
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,
+        edit: Option<&str>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
-        let command = startup::command(&self.config, cwd, &self.reach, id);
+        let command = match (edit, &cwd) {
+            (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, &self.reach, id),
+            _ => startup::command(&self.config, cwd, &self.reach, id),
+        };
         let size = window_size(grid, metrics);
         let mut pane = match Pty::spawn(&command, size, nyx_pty::Options::default()) {
             Ok(pty) => self.start_pane(window, id, grid, rect, pty)?,
@@ -942,6 +887,7 @@ impl App {
             }
         };
         pane.started = Instant::now();
+        pane.editor = edit.is_some();
         pane.term
             .lock()
             .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
@@ -1009,6 +955,7 @@ impl App {
             segments: status::Segments::default(),
             started: Instant::now(),
             ended: false,
+            editor: false,
         })
     }
 
@@ -1304,7 +1251,7 @@ impl App {
                     pane.force_resize(grid_of(metrics, rect), metrics);
                     Ok(pane)
                 }
-                None => self.spawn_pane(wid, id, metrics, rect, cwd),
+                None => self.spawn_pane(wid, id, metrics, rect, cwd, None),
             };
             match pane {
                 Ok(pane) => {
@@ -1452,7 +1399,7 @@ impl App {
     }
 
     /// Drop the text an input method is composing in pane `id` and the
-    /// palette and search field of window `wid`, and end the composition in the input method,
+    /// finder and search field of window `wid`, and end the composition in the input method,
     /// so it does not go on in whatever gets the keys next.
     fn end_composition(&mut self, wid: WindowId, id: Option<u64>) {
         let mut composing = false;
@@ -1462,11 +1409,11 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        if let Some(palette) = win.palette.as_mut()
-            && !palette.preedit.is_empty()
+        if let Some(finder) = win.finder.as_mut()
+            && !finder.preedit.is_empty()
         {
-            palette.preedit.clear();
-            palette.refilter();
+            finder.preedit.clear();
+            finder.refilter();
             composing = true;
         }
         if let Some(find) = win.find.as_mut() {
@@ -1541,14 +1488,7 @@ impl App {
                 .iter()
                 .map(|&(id, r)| (r, !dim || Some(id) == focus))
                 .collect(),
-            palette: win.palette.as_ref().map(|p| {
-                (
-                    format!("{}{}", p.query, p.preedit),
-                    p.items.clone(),
-                    p.selected,
-                    p.scroll,
-                )
-            }),
+            finder: win.finder.as_ref().map(|f| (f.rev, f.selected, f.scroll)),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
             watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
@@ -1599,26 +1539,8 @@ impl App {
             .iter()
             .map(|&(rect, focused)| ui::PaneChrome { rect, focused })
             .collect();
-        let palette = key
-            .palette
-            .as_ref()
-            .map(|(query, items, selected, scroll)| ui::PaletteView {
-                query: query.clone(),
-                items: items
-                    .iter()
-                    .map(|&i| {
-                        let c = &COMMANDS[i];
-                        ui::PaletteItem {
-                            badge: c.badge,
-                            title: c.title.into(),
-                            subtitle: c.subtitle.into(),
-                            shortcut: c.shortcut,
-                        }
-                    })
-                    .collect(),
-                selected: *selected,
-                scroll: *scroll,
-            });
+        let rows = ui::finder_rows(key.height, key.scale);
+        let finder = key.finder.and(win.finder.as_ref()).map(|f| finder_view(f, rows));
         let glass = key.glass.map(|(fill, blur)| ui::GlassView { fill, blur });
         let find = key.find.as_ref().map(|(pane, query, count)| ui::FindView {
             pane: *pane,
@@ -1633,7 +1555,7 @@ impl App {
             tabs: &tabs,
             status: &status,
             panes: &panes,
-            palette: palette.as_ref(),
+            finder: finder.as_ref(),
             glass: glass.as_ref(),
             find: find.as_ref(),
             watermark: key.watermark,
@@ -1666,7 +1588,7 @@ impl App {
         let Some((_, layout)) = &win.chrome else {
             return;
         };
-        // The chrome can move under a still mouse (a tab closed, the palette
+        // The chrome can move under a still mouse (a tab closed, the finder
         // scrolled); keep the hover highlight on what is under it now.
         if win.cursor_in && win.drag.is_none() {
             let (x, y) = win.pos();
@@ -1835,8 +1757,10 @@ impl App {
                     Some(pane) => Some(pane),
                     None => self.prespawned.as_mut().filter(|p| p.id == id),
                 };
+                // An editor quit cleanly closes its tab however soon.
+                let clean = status.is_some_and(|s| s.success());
                 match pane {
-                    Some(pane) if !pane.ended && pane.started.elapsed() < EARLY_EXIT => {
+                    Some(pane) if !pane.ended && pane.started.elapsed() < EARLY_EXIT && !(pane.editor && clean) => {
                         end_pane(pane, &exit_notice(status));
                         let wid = pane.window;
                         self.redraw(wid);
@@ -2063,10 +1987,6 @@ impl App {
                 self.font_size = self.config.font_size;
                 self.refresh_metrics(None);
             }
-            Action::Glass { fill, blur } => {
-                self.set_glass(fill, blur);
-                self.save_glass();
-            }
             Action::ToggleWatermark => {
                 self.glass.watermark = !self.glass.watermark;
                 self.save_glass();
@@ -2081,23 +2001,10 @@ impl App {
                     return;
                 };
                 win.glass_open = !win.glass_open;
-                win.palette = None;
+                win.finder = None;
                 win.window.request_redraw();
             }
-            Action::TogglePalette => {
-                // Composing goes to the pane or the palette, not across.
-                let focus = self.focused_pane(wid);
-                self.end_composition(wid, focus);
-                let Some(win) = self.windows.get_mut(&wid) else {
-                    return;
-                };
-                win.palette = match win.palette {
-                    Some(_) => None,
-                    None => Some(PaletteState::new()),
-                };
-                win.glass_open = false;
-                win.window.request_redraw();
-            }
+            Action::ToggleFinder => self.toggle_finder(wid),
             Action::SelectAll => {
                 if let Some(pane) = self.focused(wid) {
                     let mut guard = pane.term.lock();
@@ -2245,13 +2152,13 @@ impl App {
     /// ended a word, arrives as `Ime::Commit` (see `vendor/winit`).
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
         // A pane whose program ended early closes on any key but Cmd
-        // shortcuts and modifiers alone. While the palette or the search
+        // shortcuts and modifiers alone. While the finder or the search
         // field is open, keys drive that instead; the glass popover takes
         // only Escape, so other keys still close the pane.
         if event.state == ElementState::Pressed
             && !self.windows.get(&wid).is_some_and(|w| {
                 w.mods.super_key()
-                    || w.palette.is_some()
+                    || w.finder.is_some()
                     || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
                     || w.find.is_some()
             })
@@ -2274,8 +2181,8 @@ impl App {
             return;
         };
         let mods = win.mods;
-        if win.palette.is_some() {
-            self.palette_key(event_loop, wid, &event);
+        if win.finder.is_some() {
+            self.finder_key(event_loop, wid, &event);
             return;
         }
         if win.glass_open && event.logical_key == Key::Named(NamedKey::Escape) {
@@ -2331,9 +2238,10 @@ impl App {
         }
     }
 
-    /// Keys while the palette is open: they edit and drive the palette.
-    /// Cmd shortcuts other than paste close it and run as usual.
-    fn palette_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+    /// Keys while the finder is open: they edit the query and move
+    /// through the results. Cmd shortcuts other than paste close it and run
+    /// as usual.
+    fn finder_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
         let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
             return;
         };
@@ -2342,21 +2250,17 @@ impl App {
                 Some(Action::Paste) => {
                     let text = self.clipboard_text();
                     if let Some(win) = self.windows.get_mut(&wid)
-                        && let Some(palette) = win.palette.as_mut()
+                        && let Some(finder) = win.finder.as_mut()
                     {
                         // One line of it, as the search field takes.
-                        palette.push(text.lines().next().unwrap_or(""));
+                        finder.push(text.lines().next().unwrap_or(""));
                         win.window.request_redraw();
                     }
                 }
-                // Cmd+K closes the palette; the others close it and run.
+                // Cmd+K closes the finder; the others close it and run.
                 Some(action) => {
-                    self.end_composition(wid, None);
-                    if let Some(win) = self.windows.get_mut(&wid) {
-                        win.palette = None;
-                        win.window.request_redraw();
-                    }
-                    if action != Action::TogglePalette {
+                    self.close_finder(wid);
+                    if action != Action::ToggleFinder {
                         self.run(event_loop, wid, action);
                     }
                 }
@@ -2367,32 +2271,32 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let rows = ui::palette_rows(win.size.height as f32, win.scale());
-        let Some(palette) = win.palette.as_mut() else {
+        let rows = ui::finder_rows(win.size.height as f32, win.scale());
+        let Some(finder) = win.finder.as_mut() else {
             return;
         };
-        let mut run = None;
+        let ctrl = mods.control_key();
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => win.palette = None,
+            Key::Named(NamedKey::Escape) => {
+                self.close_finder(wid);
+                return;
+            }
             Key::Named(NamedKey::Enter) => {
-                run = palette.action(palette.selected);
-                win.palette = None;
+                let row = finder.selected;
+                self.open_found(wid, row);
+                return;
             }
-            Key::Named(NamedKey::ArrowUp) => palette.step(-1, rows),
-            Key::Named(NamedKey::ArrowDown) => palette.step(1, rows),
-            Key::Named(NamedKey::Backspace) => {
-                palette.query.pop();
-                palette.refilter();
-            }
+            Key::Named(NamedKey::ArrowUp) => finder.step(-1, rows),
+            Key::Named(NamedKey::ArrowDown) => finder.step(1, rows),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("p") => finder.step(-1, rows),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => finder.step(1, rows),
+            Key::Named(NamedKey::Backspace) => finder.pop(),
             _ => match &event.text {
-                Some(text) if !mods.control_key() => palette.push(text),
+                Some(text) if !ctrl => finder.push(text),
                 _ => return,
             },
         }
         win.window.request_redraw();
-        if let Some(action) = run {
-            self.run(event_loop, wid, action);
-        }
     }
 
     fn ime(&mut self, wid: WindowId, ime: Ime) {
@@ -2403,9 +2307,9 @@ impl App {
         let pane = focus.and_then(|id| self.panes.get_mut(&id));
         match ime {
             Ime::Preedit(text, _) => {
-                if let Some(palette) = win.palette.as_mut() {
-                    palette.preedit = text;
-                    palette.refilter();
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.preedit = text;
+                    finder.refilter();
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit = text;
                 } else if let Some(pane) = pane {
@@ -2416,9 +2320,9 @@ impl App {
                 self.update_ime_area(wid);
             }
             Ime::Commit(text) => {
-                if let Some(palette) = win.palette.as_mut() {
-                    palette.preedit.clear();
-                    palette.push(&text);
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.preedit.clear();
+                    finder.push(&text);
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
                     find.push(&text);
@@ -2439,9 +2343,9 @@ impl App {
             // The input method went away (switched, or input turned off):
             // nothing is composing any more.
             Ime::Disabled => {
-                if let Some(palette) = win.palette.as_mut() {
-                    palette.preedit.clear();
-                    palette.refilter();
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.preedit.clear();
+                    finder.refilter();
                 }
                 if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
@@ -2453,6 +2357,128 @@ impl App {
             Ime::Enabled => return,
         }
         self.redraw(wid);
+    }
+}
+
+/// The file finder (⌘K).
+impl App {
+    /// Open the finder on the focused pane's directory (home when it has
+    /// none), or close it.
+    fn toggle_finder(&mut self, wid: WindowId) {
+        if self.windows.get(&wid).is_some_and(|w| w.finder.is_some()) {
+            self.close_finder(wid);
+            return;
+        }
+        // Composing goes to the pane or the finder, not across.
+        let focus = self.focused_pane(wid);
+        self.end_composition(wid, focus);
+        let root = focus
+            .and_then(|id| self.pane_cwd(id))
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let cached = self.finder_cache.as_ref().filter(|(r, _)| *r == root).map(|(_, index)| index.clone());
+        let proxy = self.proxy.clone();
+        let finder = finder::Finder::new(root, cached, move || {
+            let _ = proxy.send_event(UserEvent::Finder(wid));
+        });
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.finder = Some(finder);
+            win.glass_open = false;
+            win.window.request_redraw();
+        }
+    }
+
+    fn close_finder(&mut self, wid: WindowId) {
+        self.end_composition(wid, None);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.finder = None;
+            win.window.request_redraw();
+        }
+    }
+
+    /// The finder's scan found files, or finished.
+    fn finder_found(&mut self, wid: WindowId) {
+        let Some(finder) = self.windows.get_mut(&wid).and_then(|w| w.finder.as_mut()) else {
+            return;
+        };
+        let rev = finder.rev;
+        if let Some(listing) = finder.poll() {
+            self.finder_cache = Some((finder.root.clone(), listing));
+        }
+        if finder.rev != rev {
+            self.redraw(wid);
+        }
+    }
+
+    /// Open result `row` of the finder in a new tab, in the editor.
+    fn open_found(&mut self, wid: WindowId, row: usize) {
+        let Some(finder) = self.windows.get(&wid).and_then(|w| w.finder.as_ref()) else {
+            return;
+        };
+        let Some(path) = finder.path(row).map(str::to_string) else {
+            return;
+        };
+        let root = finder.root.clone();
+        self.close_finder(wid);
+        if let Err(err) = self.add_tab_running(wid, Some(root), Some(&path)) {
+            eprintln!("nyx: cannot open {path}: {err}");
+        }
+    }
+}
+
+/// What the finder shows: the rows in view, with the bytes matched.
+fn finder_view(f: &finder::Finder, rows: usize) -> ui::FinderView {
+    let text = f.text();
+    let query = finder::Query::new(&text);
+    let index = f.index();
+    let items = f
+        .top
+        .iter()
+        .skip(f.scroll)
+        .take(rows)
+        .map(|hit| {
+            let i = hit.index as usize;
+            let path = index.path(i);
+            let at = index.name_start(i);
+            let hits = finder::positions(&query, path, at);
+            let name = &path[at..];
+            let dir = path[..at].trim_end_matches('/');
+            ui::FinderItem {
+                name: name.into(),
+                name_hits: hits.iter().filter(|&&p| p >= at).map(|p| p - at).collect(),
+                dir: dir.into(),
+                dir_hits: hits.iter().copied().filter(|&p| p < dir.len()).collect(),
+                badge: file_badge(name),
+            }
+        })
+        .collect();
+    ui::FinderView {
+        query: text,
+        root: tilde(&f.root),
+        items,
+        first: f.scroll,
+        selected: f.selected,
+        matched: f.matched(),
+        total: f.total(),
+        scanning: f.scanning(),
+        capped: f.capped(),
+    }
+}
+
+/// A file's extension for its badge, at most four letters, uppercase.
+fn file_badge(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() && ext.chars().count() <= 4 => ext.to_uppercase(),
+        _ => "·".into(),
+    }
+}
+
+/// `path` with the home directory written `~`.
+fn tilde(path: &Path) -> String {
+    match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -2814,7 +2840,7 @@ impl App {
             win.captured.press(code, under)
         } else {
             // A release goes only to the pane its press went to: a press the
-            // tabs, palette, popover, search field or a divider took has its
+            // tabs, finder, popover, search field or a divider took has its
             // release swallowed here, so the pane under the pointer never
             // gets an unpaired release.
             win.captured.release(code)
@@ -2840,10 +2866,9 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return true;
         };
-        // A click outside an open palette or popover only closes it.
-        if win.palette.is_some() && !matches!(hit, Hit::PaletteItem(_) | Hit::Palette) {
-            win.palette = None;
-            win.window.request_redraw();
+        // A click outside an open finder or popover only closes it.
+        if win.finder.is_some() && !matches!(hit, Hit::FinderItem(_) | Hit::Finder) {
+            self.close_finder(wid);
             return true;
         }
         if win.glass_open
@@ -2888,18 +2913,11 @@ impl App {
             }
             Hit::TabClose(index) => self.ask_close_tab(event_loop, wid, index),
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
-            Hit::PaletteButton => self.run(event_loop, wid, Action::TogglePalette),
+            Hit::FinderButton => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
             Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
             Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),
-            Hit::PaletteItem(index) => {
-                let action = win.palette.as_ref().and_then(|p| p.action(index));
-                win.palette = None;
-                win.window.request_redraw();
-                if let Some(action) = action {
-                    self.run(event_loop, wid, action);
-                }
-            }
+            Hit::FinderItem(row) => self.open_found(wid, row),
             Hit::FillSlider | Hit::BlurSlider => {
                 win.drag = Some(if hit == Hit::FillSlider {
                     Drag::Fill
@@ -2908,7 +2926,7 @@ impl App {
                 });
                 self.drag_to(wid, x, y);
             }
-            Hit::Palette | Hit::Glass | Hit::Find => {}
+            Hit::Finder | Hit::Glass | Hit::Find => {}
         }
         true
     }
@@ -3089,26 +3107,26 @@ impl App {
         };
         let (x, y) = win.pos();
         let hit = win.hit(x, y);
-        if let Some(palette) = win.palette.as_mut() {
-            // The palette is modal: the wheel scrolls its list or nothing.
-            if matches!(hit, Hit::Palette | Hit::PaletteItem(_)) {
-                let rows = ui::palette_rows(win.size.height as f32, win.window.scale_factor() as f32);
+        if let Some(finder) = win.finder.as_mut() {
+            // The finder is modal: the wheel scrolls its list or nothing.
+            if matches!(hit, Hit::Finder | Hit::FinderItem(_)) {
+                let rows = ui::finder_rows(win.size.height as f32, win.window.scale_factor() as f32);
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => {
-                        palette.scroll_px = 0.0;
+                        finder.scroll_px = 0.0;
                         -y.round() as i32
                     }
                     MouseScrollDelta::PixelDelta(p) => {
-                        palette.scroll_px -= p.y;
-                        let row = ui::palette_row_height(win.window.scale_factor() as f32) as f64;
-                        let n = (palette.scroll_px / row).trunc();
-                        palette.scroll_px -= n * row;
+                        finder.scroll_px -= p.y;
+                        let row = ui::finder_row_height(win.window.scale_factor() as f32) as f64;
+                        let n = (finder.scroll_px / row).trunc();
+                        finder.scroll_px -= n * row;
                         n as i32
                     }
                 };
-                let before = palette.scroll;
-                palette.scroll_by(lines, rows);
-                if palette.scroll != before {
+                let before = finder.scroll;
+                finder.scroll_by(lines, rows);
+                if finder.scroll != before {
                     win.window.request_redraw();
                 }
             }
@@ -3234,6 +3252,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.try_send(self.select_numbered_tab(select).map(|()| String::new()));
             }
             UserEvent::Quit => self.quit(event_loop),
+            UserEvent::Finder(wid) => self.finder_found(wid),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -3324,9 +3343,9 @@ impl ApplicationHandler<UserEvent> for App {
                 win.size = size;
                 win.reveal_active = true;
                 win.note_windowed_frame();
-                let rows = ui::palette_rows(size.height as f32, win.scale());
-                if let Some(palette) = win.palette.as_mut() {
-                    palette.reveal(rows);
+                let rows = ui::finder_rows(size.height as f32, win.scale());
+                if let Some(finder) = win.finder.as_mut() {
+                    finder.reveal(rows);
                 }
                 self.relayout(wid);
                 self.update_ime_area(wid);
@@ -3503,7 +3522,7 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             NamedKey::ArrowDown => Some(Action::Focus(Dir::Down)),
             _ => None,
         },
-        (Key::Named(key), false) => palette::named_shortcut(*key, mods.shift_key()),
+        (Key::Named(key), false) => actions::named_shortcut(*key, mods.shift_key()),
         _ => char_action(&input::shortcut_key(event)?, mods),
     }?;
     (!event.repeat || action.repeats()).then_some(action)
@@ -3524,7 +3543,7 @@ fn char_action(key: &str, mods: ModifiersState) -> Option<Action> {
     if mods.alt_key() {
         return None;
     }
-    palette::shortcut(key, mods.shift_key(), mods.control_key())
+    actions::shortcut(key, mods.shift_key(), mods.control_key())
 }
 
 /// The window's number (`NSWindow.windowNumber`): what the window server,
@@ -3753,6 +3772,7 @@ fn main() {
         pending_open: first_open.into_iter().collect(),
         _instance: None,
         reach,
+        finder_cache: None,
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
@@ -3923,23 +3943,6 @@ mod tests {
         assert_eq!(t.display_offset(), 4);
         assert_eq!(click(&t, 3, 0), Some(vec![url.into()]));
         assert_eq!(click(&t, 18, 1), Some(vec![url.into()]));
-    }
-
-    /// Text an input method is still composing filters the palette like
-    /// typed text, and the commit replaces it without doubling it.
-    #[test]
-    fn palette_filters_by_ime_preedit() {
-        let mut p = PaletteState::new();
-        let all = p.items.len();
-        p.preedit = "split d".into();
-        p.refilter();
-        assert!(p.items.len() < all);
-        assert_eq!(COMMANDS[p.items[0]].title, "Pane: Split down");
-        let composing = p.items.clone();
-        p.preedit.clear();
-        p.push("split d");
-        assert_eq!(p.query, "split d");
-        assert_eq!(p.items, composing);
     }
 
     /// The window opens with the configured grid at the real scale, whose

@@ -1,0 +1,55 @@
+# File finder
+
+⌘K, or the ⌘K button in the title bar, opens the finder on the focused
+pane's current directory (the home directory when that is unknown). It lists
+every file under it and narrows the list as you type. Return opens the
+selected file in your editor, in a new tab that starts in that directory; the
+tab closes when the editor exits. ⌘K again, Esc or a click outside closes the
+finder.
+
+| Keys | Action |
+|---|---|
+| Typing | Filter the list (input methods work too) |
+| ↑ / ↓, ⌃P / ⌃N | Move the selection |
+| ↩ or a click | Open the file in a new tab |
+| ⌫ | Delete the last character |
+| ⌘V | Paste the first line of the clipboard into the query |
+| Esc or ⌘K | Close |
+
+## What it lists
+
+Files under the directory, including hidden ones, but not what `.gitignore`,
+`.ignore` or git's global excludes ignore (inside a repository or not), and
+never `.git`. Symlinks are listed but not followed. At the home directory,
+`~/Library` is skipped. The listing stops at 500,000 files and says so.
+
+The list runs on background threads and fills in as files are found; the
+footer shows "scanning…" until it is complete. Opening the finder again on
+the same directory shows the last listing at once while a new one replaces
+it in the background.
+
+## How it matches
+
+The letters you type must appear in the path in that order, not
+necessarily next to each other: `fmain` finds `src/finder/main.rs`. Matches
+that start a file or directory name, follow `_`, `-` or `.`, start a
+camelCase word, or run together rank higher, and so do letters matched in the
+file name rather than its directories. A `/` in the query matches the path as
+a whole, without the preference for the name. Case is ignored unless the
+query has an uppercase letter. Spaces are ignored. With an empty query the
+shortest paths come first. The matched letters are highlighted.
+
+The count on the right is matching files / files listed; the list shows the
+best 300.
+
+## The editor
+
+The file opens in `VISUAL`, else `EDITOR`, else `vim`, taken from your login
+shell's environment: NyX runs your shell as a login shell with `-i -c`, so
+variables and `PATH` set in its startup files (`.zprofile`, `.zshrc`, ...)
+apply, as do variables from `[env]` in the config. The value may hold
+arguments, such as `code --wait`. When the editor cannot be found, the tab
+says so and closes on Return.
+
+A restored session brings such a tab back as an ordinary shell in the same
+directory.

@@ -34,13 +34,12 @@ watermark = true      # the NyX mark behind the text
 # palette    = ["#1C2233", "..."]   # 16 ANSI colours: 8 normal, then 8 bright
 ```
 
-Fill and blur changed with the glass controls or a palette preset are written
+Fill and blur changed with the glass controls are written
 back to the `[glass]` table; the rest of the file is left as it is.
 
 `watermark` is the NyX mark pressed into the background in the middle of the
 window, behind the text and any coloured cell backgrounds. The button with
-an N in the title bar, or "Glass: Toggle the NyX watermark" in the palette,
-turns it off and on for every window, and writes the choice here once it has
+an N in the title bar turns it off and on for every window, and writes the choice here once it has
 been turned off.
 
 A setting NyX does not know, or a value of the wrong type, is skipped and the
@@ -55,6 +54,10 @@ from the Dock has only the system's directories on its own `PATH`. Shells get
 environment sets no locale, and none of the variables of the terminal, editor
 or coding agent NyX was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
 `NVIM`, `SHLVL`, ...). Variables in `[env]` are always set as written.
+
+Files picked in the [finder](finder.md) (⌘K) open in `VISUAL`, else
+`EDITOR`, else `vim`, as your login shell sees them: set either in your shell's
+startup files or in `[env]`.
 
 Ligatures come from the font: Menlo has none, while fonts such as
 JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are

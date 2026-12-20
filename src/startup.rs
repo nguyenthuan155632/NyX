@@ -44,11 +44,55 @@ pub struct Reach {
 /// binary), which `scripts/nyx-segment.sh` uses to set status segments
 /// through the socket rather than the terminal.
 pub fn command(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> nyx_pty::Command {
-    let mut cmd = cfg
+    let cmd = cfg
         .shell
         .as_ref()
         .and_then(crate::config::Shell::command)
         .unwrap_or_else(nyx_pty::Command::shell);
+    environment(cmd, cfg, cwd, reach, pane)
+}
+
+/// The command for pane `pane` of a tab that edits `file` (a path relative
+/// to `root`, where the editor starts): `VISUAL`, else `EDITOR`, else vim,
+/// run through the user's login shell so the PATH and the variables its
+/// startup files set apply. The editor value is shell code, as for git.
+pub fn edit_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane: u64) -> nyx_pty::Command {
+    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
+    let (program, args) = edit_argv(&shell, file);
+    let mut cmd = nyx_pty::Command::new(program);
+    cmd.login(nyx_pty::Login::Direct).args(args);
+    environment(cmd, cfg, Some(root), reach, pane)
+}
+
+/// Finds the editor, runs it on the arguments and, when there is none,
+/// says so until Return is pressed.
+const EDIT_SCRIPT: &str = r#"e=${VISUAL:-${EDITOR:-vim}}
+eval "set -- $e \"\$@\""
+if command -v "$1" >/dev/null 2>&1; then exec "$@"; fi
+printf '\033[1;31mnyx: cannot find the editor: %s\033[0m\nSet VISUAL or EDITOR in your shell, or in [env] in ~/.config/nyx/config.toml.\n[press return to close]' "$e"
+read -r _
+exit 127"#;
+
+/// Program and arguments that run `EDIT_SCRIPT` on `file` through `shell`
+/// (interactive, and made a login shell by the caller). The script and the
+/// file travel as arguments: nothing is spliced into shell code. A shell
+/// whose syntax is unknown is skipped for /bin/sh.
+fn edit_argv(shell: &str, file: &str) -> (String, Vec<String>) {
+    // A name starting with `-` would read as an option.
+    let file = if file.starts_with('-') { format!("./{file}") } else { file.to_string() };
+    let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let outer = match name {
+        "zsh" | "bash" | "sh" | "ksh" | "mksh" | "dash" | "yash" => r#"exec /bin/sh -c "$0" nyx-edit "$@""#,
+        "fish" => "exec /bin/sh -c $argv[1] nyx-edit $argv[2..-1]",
+        _ => return ("/bin/sh".into(), vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), file]),
+    };
+    let args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), file];
+    (shell.to_string(), args)
+}
+
+/// Sets what every pane's program gets: directory, terminal, locale and
+/// variables.
+fn environment(mut cmd: nyx_pty::Command, cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> nyx_pty::Command {
     // Without LANG or LC_* in the environment (started from the Dock), the
     // shell gets LANG for the system's language and region.
     static LOCALE: OnceLock<Option<String>> = OnceLock::new();
@@ -615,6 +659,76 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the editor command's script the way zsh would, with an
+    /// "editor" that prints its arguments one per line.
+    fn edit_through(shell: &str, file: &str, editor: &str) -> String {
+        let (program, args) = edit_argv(shell, file);
+        // Not interactive here: the test must not read the user's rc files.
+        let args: Vec<&String> = args.iter().filter(|a| *a != "-i").collect();
+        let out = std::process::Command::new(program)
+            .args(args)
+            .env_remove("VISUAL")
+            .env("EDITOR", editor)
+            .env("ZDOTDIR", "/nonexistent")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn edit_command_passes_hostile_names_as_one_argument() {
+        let names = [
+            "plain.rs",
+            "with space.txt",
+            "quote\"double.md",
+            "quote'single.md",
+            "$(touch /tmp/nyx-pwned).txt",
+            "`id`.txt",
+            "semi;colon && rm -rf x.txt",
+            "glob*?.txt",
+            "back\\slash.txt",
+            "new\nline.txt",
+        ];
+        for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "/usr/local/bin/unknown-shell"] {
+            for name in names {
+                let out = edit_through(shell, name, "printf '<%s>\\n'");
+                assert_eq!(out, format!("<{name}>\n"), "{shell}");
+            }
+            // A leading dash is not an option.
+            let out = edit_through(shell, "-rf.txt", "printf '<%s>\\n'");
+            assert_eq!(out, "<./-rf.txt>\n", "{shell}");
+        }
+        assert!(!Path::new("/tmp/nyx-pwned").exists());
+    }
+
+    #[test]
+    fn edit_command_reports_a_missing_editor() {
+        let (program, args) = edit_argv("/bin/sh", "a.txt");
+        let out = std::process::Command::new(program)
+            .args(args)
+            .env_remove("VISUAL")
+            .env("EDITOR", "no-such-editor-nyx")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(127));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("cannot find the editor: no-such-editor-nyx"), "{text}");
+    }
+
+    #[test]
+    fn edit_command_prefers_visual() {
+        let (program, args) = edit_argv("/bin/sh", "a.txt");
+        let out = std::process::Command::new(program)
+            .args(args)
+            .env("VISUAL", "echo visual")
+            .env("EDITOR", "echo editor")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "visual a.txt\n");
+    }
 
     #[test]
     fn same_faces_as_font_system_new() {

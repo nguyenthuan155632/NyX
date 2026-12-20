@@ -2,7 +2,7 @@
 
 | Keys | Action |
 |---|---|
-| ⌘K | Command palette |
+| ⌘K | Find a file and open it in a new tab ([finder](finder.md)) |
 | ⌘T / ⌘N | New tab / new window |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
@@ -27,8 +27,6 @@
 | ⌘← / ⌘→ | Start / end of the line |
 | ⌘⌫ / ⌘⌦ | Delete to the start / end of the line |
 | ⇧-click | Extend the selection to the click |
-
-The command palette lists every command.
 
 The search field (⌘F) sits at the top right of the pane it searches. It
 matches text ignoring case, across soft-wrapped lines, in the screen and

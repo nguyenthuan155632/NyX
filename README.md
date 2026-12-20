@@ -7,7 +7,7 @@
 <p align="center">
   <b>The fast terminal for macOS.</b><br>
   Opens in 19 ms. Finishes heavy output two to three times sooner than Ghostty.<br>
-  Glass window, tabs, splits, search and a command palette, all built in.
+  Glass window, tabs, splits, search and a file finder, all built in.
 </p>
 
 <p align="center">
@@ -27,8 +27,8 @@ less memory.
 **It costs nothing when you are not using it.** No polling, no blinking, no
 background work. An idle NyX uses 0% CPU.
 
-**Everything is already there.** Tabs, splits, scrollback search, a command
-palette, session restore and inline images work out of the box. No
+**Everything is already there.** Tabs, splits, scrollback search, a file
+finder, session restore and inline images work out of the box. No
 multiplexer to set up, no plugins to install, one short config file if you
 want to change something.
 
@@ -60,8 +60,7 @@ How these were measured, and how to run them yourself:
 ## What you get
 
 **A window worth looking at**
-- Translucent glass background with live fill and blur controls (⌘⇧O) and
-  four presets, from Clear to Opaque
+- Translucent glass background with live fill and blur controls (⌘⇧O)
 - Tabs in the title bar
 - The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
@@ -73,7 +72,7 @@ How these were measured, and how to run them yourself:
   the rest just work
 - Colour emoji, wide characters and font ligatures, drawn correctly
 - Inline images, with the kitty and iTerm2 protocols
-- Input methods, including Vietnamese Telex, in panes and in the palette
+- Input methods, including Vietnamese Telex, in panes, search and the finder
 - 10,000 lines of scrollback, and search through all of it with ⌘F
 
 **The keys you already know**
@@ -84,8 +83,10 @@ How these were measured, and how to run them yourself:
 - ⌘Q, ⌘W and the close buttons ask before ending a program that is still
   running, and name it
 
-**A command palette**
-- ⌘K lists every command with its shortcut. Type a few letters, press Return.
+**A file finder**
+- ⌘K lists every file under the current directory, skipping what .gitignore
+  ignores. Type a few letters of a path, press Return, and the file opens in
+  your editor in a new tab. See [docs/finder.md](docs/finder.md).
 
 <p align="center">
   <img src="docs/screenshots/palette.png" width="410" alt="Command palette">
@@ -109,7 +110,7 @@ How these were measured, and how to run them yourself:
 | Launch to prompt | 19 ms | 204 ms (Ghostty) |
 | Heavy output | 1.8–2.9× faster than Ghostty | |
 | Idle CPU | 0% | varies |
-| Tabs, splits, search, palette | built in | built in, or through a multiplexer |
+| Tabs, splits, search, file finder | built in | built in, or through a multiplexer |
 | Coding-agent status in the bar | built in, one command | script it yourself, where a status bar exists |
 | Glass window with live controls | built in | varies |
 | Configuration | one short file | large option surface |
@@ -143,6 +144,7 @@ nyx ~/work/project                                    # open a directory from an
 | | |
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
+| [File finder](docs/finder.md) | ⌘K: what it lists, how it matches, which editor opens the file |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

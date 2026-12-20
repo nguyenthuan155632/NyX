@@ -9,6 +9,7 @@ autotests = false
 arboard = "3.7.0"
 block2 = "0.5"
 dirs = "7.0.0"
+ignore = "0.4"
 glyphon = "0.12"
 libc = "0.2"
 memmap2 = "0.9"

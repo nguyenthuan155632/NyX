@@ -214,7 +214,7 @@ fn keypad_application(code: KeyCode) -> Option<&'static str> {
     })
 }
 
-/// The key a Cmd shortcut is looked up by (see `palette::shortcut`).
+/// The key a Cmd shortcut is looked up by (see `actions::shortcut`).
 pub fn shortcut_key(event: &KeyEvent) -> Option<String> {
     shortcut_key_of(
         event.text_with_all_modifiers(),

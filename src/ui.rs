@@ -1,5 +1,5 @@
-//! Window chrome: title bar with tabs, status bar, pane dividers, command
-//! palette and glass popover. Pure layout: no GPU, no window, no terminal
+//! Window chrome: title bar with tabs, status bar, pane dividers, file
+//! finder and glass popover. Pure layout: no GPU, no window, no terminal
 //! state. The public items below are the contract `main.rs` relies on; keep
 //! their signatures.
 
@@ -31,21 +31,34 @@ pub struct StatusInfo {
     pub frame_ms: f32,
 }
 
-pub struct PaletteItem {
-    /// Two-letter category badge, e.g. "GL", "TH", "PN".
-    pub badge: &'static str,
-    pub title: String,
-    pub subtitle: String,
-    /// Shortcut hint, e.g. "⌘D"; empty for none.
-    pub shortcut: &'static str,
+pub struct FinderItem {
+    /// The file name, and the bytes of it the query matched.
+    pub name: String,
+    pub name_hits: Vec<usize>,
+    /// Its directory relative to the root ("" at the root), and the bytes
+    /// of it the query matched.
+    pub dir: String,
+    pub dir_hits: Vec<usize>,
+    /// The extension, short and uppercase, for the badge.
+    pub badge: String,
 }
 
-pub struct PaletteView {
+/// The file finder (⌘K).
+pub struct FinderView {
     pub query: String,
-    /// Already filtered; at most `PALETTE_ROWS` are shown starting at `scroll`.
-    pub items: Vec<PaletteItem>,
+    /// The directory searched, as shown ("~/src/nyx").
+    pub root: String,
+    /// The rows shown, at most `finder_rows`; the first is result `first`.
+    pub items: Vec<FinderItem>,
+    pub first: usize,
     pub selected: usize,
-    pub scroll: usize,
+    /// Paths that match, and paths listed.
+    pub matched: usize,
+    pub total: usize,
+    /// The listing is still going on.
+    pub scanning: bool,
+    /// It stopped at its limit.
+    pub capped: bool,
 }
 
 /// The search field of a pane (⌘F).
@@ -78,7 +91,7 @@ pub struct UiState<'a> {
     pub status: &'a StatusInfo,
     /// Pane areas inside `content_rect`, as computed by `main.rs`.
     pub panes: &'a [PaneChrome],
-    pub palette: Option<&'a PaletteView>,
+    pub finder: Option<&'a FinderView>,
     pub glass: Option<&'a GlassView>,
     pub find: Option<&'a FindView>,
     /// Show the NyX mark behind the panes.
@@ -103,14 +116,16 @@ pub enum Hit {
     TabsLeft,
     TabsRight,
     NewTab,
-    PaletteButton,
+    /// The ⌘K chip: opens the finder.
+    FinderButton,
     SplitButton,
     /// Shows or hides the watermark.
     WatermarkButton,
     GlassButton,
-    PaletteItem(usize),
-    /// Anywhere on the palette that is not an item (swallows the click).
-    Palette,
+    /// A result of the finder, by its place in the results.
+    FinderItem(usize),
+    /// Anywhere on the finder that is not a result (swallows the click).
+    Finder,
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -124,7 +139,7 @@ pub struct Layout {
     pub watermark: Option<Watermark>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
-    /// Drawn above everything: palette and glass popover.
+    /// Drawn above everything: finder and glass popover.
     pub over: Vec<Prim>,
     /// Hit regions, later entries on top.
     pub hits: Vec<(Rect, Hit)>,
@@ -146,9 +161,9 @@ impl Layout {
     }
 }
 
-/// Most rows shown in the palette list; short windows show fewer, see
-/// `palette_rows`.
-pub const PALETTE_ROWS: usize = 6;
+/// Most rows shown in the finder list; short windows show fewer, see
+/// `finder_rows`.
+pub const FINDER_ROWS: usize = 9;
 
 // Design sizes below are CSS px; they are multiplied by the scale at use.
 const TITLE_H: f32 = 46.0;
@@ -182,8 +197,8 @@ const ORANGE: Rgba = rgb(0xFF9E64, 1.0);
 /// Left of the tabs stays free for the native traffic lights
 /// (14 padding + three 12px lights + two 8px gaps + 14 gap).
 const TABS_X: f32 = 80.0;
-const ROW_H: f32 = 52.0;
-const PALETTE_W: f32 = 660.0;
+const ROW_H: f32 = 46.0;
+const FINDER_W: f32 = 680.0;
 const GLASS_W: f32 = 330.0;
 const GLASS_H: f32 = 196.0;
 const FIND_W: f32 = 320.0;
@@ -224,22 +239,22 @@ pub fn content_rect(width: f32, height: f32, scale: f32) -> Rect {
     Rect::new(0.0, top, width.max(0.0), (height - top - STATUS_H * scale).max(0.0))
 }
 
-/// Palette search row, list padding, footer and borders.
-fn palette_chrome(s: f32, hair: f32) -> f32 {
+/// Finder search row, list padding, footer and borders.
+fn finder_chrome(s: f32, hair: f32) -> f32 {
     4.0 * hair + (58.0 + 16.0 + 34.0) * s
 }
 
-/// Rows the palette list can show in a window of this height (physical
+/// Rows the finder list can show in a window of this height (physical
 /// pixels), at least one.
-pub fn palette_rows(height: f32, scale: f32) -> usize {
+pub fn finder_rows(height: f32, scale: f32) -> usize {
     let s = scale.max(0.1);
     let c = content_rect(0.0, height, s);
-    let fit = (c.h - 72.0 * s - palette_chrome(s, s.round().max(1.0))) / (ROW_H * s);
-    (fit.floor().max(1.0) as usize).min(PALETTE_ROWS)
+    let fit = (c.h - 72.0 * s - finder_chrome(s, s.round().max(1.0))) / (ROW_H * s);
+    (fit.floor().max(1.0) as usize).min(FINDER_ROWS)
 }
 
-/// Height of one palette row in physical pixels.
-pub fn palette_row_height(scale: f32) -> f32 {
+/// Height of one finder row in physical pixels.
+pub fn finder_row_height(scale: f32) -> f32 {
     ROW_H * scale.max(0.1)
 }
 
@@ -261,8 +276,8 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(f) = state.find {
         find_field(&mut ui, f);
     }
-    if let Some(p) = state.palette {
-        palette(&mut ui, state, p);
+    if let Some(f) = state.finder {
+        finder(&mut ui, state, f);
     }
     let (fill_track, blur_track) = match state.glass {
         Some(g) => glass(&mut ui, state, g),
@@ -336,19 +351,19 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
-    let open = st.palette.is_some();
+    let open = st.finder.is_some();
     let text = if open { "⌘K open" } else { "⌘K" };
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
-    let (fill, color) = match (open, ui.hover == Hit::PaletteButton) {
+    let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
         (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
         (false, true) => (white(0.12), BRIGHT),
         (false, false) => (white(0.08), CHIP),
     };
     quad(&mut ui.under, chip, 8.0 * s, fill);
     label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
-    ui.hits.push((chip, Hit::PaletteButton));
+    ui.hits.push((chip, Hit::FinderButton));
 
     let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
     watermark_icon(ui, mark, c);
@@ -1087,20 +1102,63 @@ fn pane_chrome(ui: &mut Ui, st: &UiState) {
     }
 }
 
-fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
+/// `n` with thousands separators: 40,312.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `text` from (`x`, `y`), with the bytes at `hits` (sorted) drawn in `hi`, cut at
+/// `max` wide. A label has one colour, so each run is a label of its own.
+fn highlighted(ui: &mut Ui, (x, y): (f32, f32), text: &str, hits: &[usize], style: Style, hi: Rgba, max: f32) {
+    let (font, size, color) = style;
+    if hits.is_empty() {
+        label(&mut ui.over, x, y, text, style, Some(max));
+        return;
+    }
+    let end = x + max.max(0.0);
+    let mut cx = x;
+    let mut start = 0;
+    let mut on = hits.first() == Some(&0);
+    let cut = |ui: &mut Ui, cx: &mut f32, run: &str, on: bool| {
+        if run.is_empty() || *cx >= end {
+            return;
+        }
+        let w = ui.width(run, font, size);
+        label(&mut ui.over, *cx, y, run, (font, size, if on { hi } else { color }), Some(end - *cx));
+        *cx += w;
+    };
+    for (i, _) in text.char_indices().skip(1) {
+        let hit = hits.binary_search(&i).is_ok();
+        if hit != on {
+            cut(ui, &mut cx, &text[start..i], on);
+            start = i;
+            on = hit;
+        }
+    }
+    cut(ui, &mut cx, &text[start..], on);
+}
+
+fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     let (s, hair) = (ui.s, ui.hair);
     let c = content_rect(st.width, st.height, s);
     quad(&mut ui.over, c, 0.0, rgb(0x04060C, 0.46));
 
-    let scroll = p.scroll.min(p.items.len());
     // Rows shrink to fit short windows.
-    let shown = (p.items.len() - scroll).min(palette_rows(st.height, s));
-    let fixed = palette_chrome(s, hair);
+    let shown = f.items.len().min(finder_rows(st.height, s));
+    let fixed = finder_chrome(s, hair);
     let rows = shown.max(1);
-    let w = (PALETTE_W * s).min(st.width - 32.0 * s).max(0.0);
+    let w = (FINDER_W * s).min(st.width - 32.0 * s).max(0.0);
     let panel = Rect::new((st.width - w) / 2.0, c.y + 56.0 * s, w, fixed + rows as f32 * ROW_H * s);
     framed(&mut ui.over, panel, 14.0 * s, rgb(0x121726, 0.86), white(0.16), hair);
-    ui.hits.push((panel, Hit::Palette));
+    ui.hits.push((panel, Hit::Finder));
     let right = panel.x + panel.w - 18.0 * s;
 
     // Search row: magnifier, query with caret, esc chip.
@@ -1116,12 +1174,12 @@ fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
     let qmax = (esc.x - 12.0 * s - qx).max(0.0);
     let qsize = 15.0 * s;
     let mut caret = qx;
-    if p.query.is_empty() {
-        let hint = "Run a command…";
+    if f.query.is_empty() {
+        let hint = "Open a file…";
         label(&mut ui.over, qx, cy, hint, (Font::Ui, qsize, MUTED), Some(qmax));
     } else {
-        caret += ui.width(&p.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
-        label(&mut ui.over, qx, cy, p.query.as_str(), (Font::Ui, qsize, BRIGHT), Some(qmax));
+        caret += ui.width(&f.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
+        label(&mut ui.over, qx, cy, f.query.as_str(), (Font::Ui, qsize, BRIGHT), Some(qmax));
     }
     quad(&mut ui.over, Rect::new(caret, cy - 9.0 * s, 1.5 * s, 18.0 * s), 0.0, MINT);
     let sep = panel.y + hair + 58.0 * s;
@@ -1131,76 +1189,70 @@ fn palette(ui: &mut Ui, st: &UiState, p: &PaletteView) {
     let mut y = sep + hair + 8.0 * s;
     let row_w = (panel.w - 16.0 * s).max(0.0);
     if shown == 0 {
+        let empty = if f.total > 0 {
+            "No matching files"
+        } else if f.scanning {
+            "Looking for files…"
+        } else {
+            "No files here"
+        };
         let style = (Font::Ui, 13.0 * s, MUTED);
-        label(
-            &mut ui.over,
-            panel.x + 21.0 * s,
-            y + ROW_H * s / 2.0,
-            "No matching commands",
-            style,
-            None,
-        );
+        label(&mut ui.over, panel.x + 21.0 * s, y + ROW_H * s / 2.0, empty, style, None);
     }
-    for (i, item) in p.items.iter().enumerate().skip(scroll).take(rows) {
+    for (k, item) in f.items.iter().take(shown).enumerate() {
+        let i = f.first + k;
         let row = Rect::new(panel.x + 8.0 * s, y, row_w, ROW_H * s);
         y += ROW_H * s;
-        let sel = i == p.selected;
+        let sel = i == f.selected;
         if sel {
             framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), hair);
-        } else if ui.hover == Hit::PaletteItem(i) {
+        } else if ui.hover == Hit::FinderItem(i) {
             quad(&mut ui.over, row, 10.0 * s, white(0.05));
         }
-        ui.hits.push((row, Hit::PaletteItem(i)));
+        ui.hits.push((row, Hit::FinderItem(i)));
         let rcy = row.y + row.h / 2.0;
-        let badge = Rect::new(row.x + 13.0 * s, rcy - 15.0 * s, 30.0 * s, 30.0 * s);
+        let badge = Rect::new(row.x + 11.0 * s, rcy - 14.0 * s, 30.0 * s, 28.0 * s);
         let (bfill, bcolor) = if sel { (mint(0.22), MINT) } else { (white(0.08), STATUS) };
         quad(&mut ui.over, badge, 8.0 * s, bfill);
-        let bsize = 10.5 * s;
-        let bw = ui.width(item.badge, Font::MonoBold, bsize);
+        let bsize = if item.badge.chars().count() > 3 { 8.5 } else { 10.0 } * s;
+        let bw = ui.width(&item.badge, Font::MonoBold, bsize);
         let bx = badge.x + (badge.w - bw) / 2.0;
-        label(&mut ui.over, bx, rcy, item.badge, (Font::MonoBold, bsize, bcolor), None);
+        label(&mut ui.over, bx, rcy, item.badge.as_str(), (Font::MonoBold, bsize, bcolor), Some(badge.w));
 
-        let tx = badge.x + badge.w + 13.0 * s;
-        let mut text_end = row.x + row.w - 13.0 * s;
-        if !item.shortcut.is_empty() {
-            let ksize = 11.5 * s;
-            let kw = ui.width(item.shortcut, Font::Mono, ksize);
-            text_end -= kw;
-            label(&mut ui.over, text_end, rcy, item.shortcut, (Font::Mono, ksize, STATUS), None);
-            text_end -= 13.0 * s;
-        }
-        let max = Some(text_end - tx);
+        let tx = badge.x + badge.w + 12.0 * s;
+        let max = row.x + row.w - 13.0 * s - tx;
         let tcolor = if sel { BRIGHT } else { ROW_TITLE };
-        label(
-            &mut ui.over,
-            tx,
-            row.y + 18.0 * s,
-            item.title.as_str(),
-            (Font::UiMedium, 13.5 * s, tcolor),
-            max,
-        );
+        let name = (Font::UiMedium, 13.5 * s, tcolor);
+        highlighted(ui, (tx, row.y + 15.5 * s), &item.name, &item.name_hits, name, MINT, max);
+        let dir = if item.dir.is_empty() { "." } else { item.dir.as_str() };
         let sub = (Font::Ui, 11.5 * s, MUTED);
-        label(&mut ui.over, tx, row.y + 35.0 * s, item.subtitle.as_str(), sub, max);
+        highlighted(ui, (tx, row.y + 31.5 * s), dir, &item.dir_hits, sub, mint(0.85), max);
     }
 
-    // Footer: key hints on the left, match count on the right.
+    // Footer: the root on the left, the count on the right.
     let foot = sep + hair + (16.0 + rows as f32 * ROW_H) * s;
     quad(&mut ui.over, Rect::new(panel.x, foot, panel.w, hair), 0.0, white(0.09));
     let (fcy, fsize) = (foot + hair + 17.0 * s, 11.5 * s);
-    let n = p.items.len();
-    let count = if n == 1 { "1 match".to_string() } else { format!("{n} matches") };
+    let mut count = format!("{} / {}", thousands(f.matched), thousands(f.total));
+    if f.scanning {
+        count.push_str(" · scanning…");
+    } else if f.capped {
+        count.push_str(&format!(" · stopped at {}", thousands(f.total)));
+    }
     let cw = ui.width(&count, Font::Ui, fsize);
     let count_x = right - cw;
     label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), None);
-    let mut x = panel.x + 18.0 * s;
-    for hint in ["↑↓ move", "↩ run"] {
-        let room = count_x - 16.0 * s - x;
-        if room <= 0.0 {
-            break;
+    let x = panel.x + 18.0 * s;
+    let hint = "↩ opens in a new tab";
+    let hw = ui.width(hint, Font::Ui, fsize);
+    let room = count_x - 16.0 * s - x;
+    if room > 0.0 {
+        label(&mut ui.over, x, fcy, f.root.as_str(), (Font::UiMedium, fsize, DIM), Some(room));
+        let rw = ui.width(&f.root, Font::UiMedium, fsize);
+        let hx = x + rw + 14.0 * s;
+        if hx + hw <= count_x - 16.0 * s {
+            label(&mut ui.over, hx, fcy, hint, (Font::Ui, fsize, MUTED), None);
         }
-        let w = ui.width(hint, Font::Ui, fsize);
-        label(&mut ui.over, x, fcy, hint, (Font::Ui, fsize, MUTED), Some(room));
-        x += w + 16.0 * s;
     }
 }
 
@@ -1277,7 +1329,7 @@ fn glass(ui: &mut Ui, st: &UiState, g: &GlassView) -> (Rect, Rect) {
     let blur = slider(ui, ix, iw, y, ("Blur", blur_value), g.blur / BLUR_MAX, Hit::BlurSlider);
     y += 49.0 * s + 8.6 * s;
     let lh = 17.25 * s;
-    let lines = ["Changes apply to every window right away.", "Presets live in the palette: ⌘K, then “theme”."];
+    let lines = ["Changes apply to every window right away,", "and are kept in ~/.config/nyx/config.toml."];
     for (k, line) in lines.into_iter().enumerate() {
         label(&mut ui.over, ix, y + k as f32 * lh, line, sub, Some(iw));
     }
@@ -1328,15 +1380,22 @@ mod tests {
         (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0 }).collect()
     }
 
-    fn items(n: usize) -> Vec<PaletteItem> {
+    fn items(n: usize) -> Vec<FinderItem> {
         (0..n)
-            .map(|i| PaletteItem {
-                badge: "GL",
-                title: format!("Glass: item {i}"),
-                subtitle: "subtitle".into(),
-                shortcut: if i % 2 == 0 { "⌘D" } else { "" },
+            .map(|i| FinderItem {
+                name: format!("file{i}.rs"),
+                name_hits: if i % 2 == 0 { vec![0, 1, 4] } else { Vec::new() },
+                dir: if i % 3 == 0 { String::new() } else { "src/ui".into() },
+                dir_hits: vec![0],
+                badge: "RS".into(),
             })
             .collect()
+    }
+
+    /// The finder showing `items` from result `first`.
+    fn finder_view(query: &str, items: Vec<FinderItem>, first: usize, selected: usize) -> FinderView {
+        let matched = first + items.len();
+        FinderView { query: query.into(), root: "~/src/nyx".into(), items, first, selected, matched, total: 40_312, scanning: false, capped: false }
     }
 
     fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiState<'a> {
@@ -1348,7 +1407,7 @@ mod tests {
             tabs,
             status,
             panes: &[],
-            palette: None,
+            finder: None,
             glass: None,
             find: None,
             watermark: true,
@@ -1386,7 +1445,7 @@ mod tests {
             let (x, y) = center(r);
             assert_eq!(l.hit(x, y), Hit::Tab(i));
         }
-        for h in [Hit::NewTab, Hit::PaletteButton, Hit::SplitButton, Hit::GlassButton] {
+        for h in [Hit::NewTab, Hit::FinderButton, Hit::SplitButton, Hit::GlassButton] {
             let (x, y) = center(rect_of(&l, h));
             assert_eq!(l.hit(x, y), h);
         }
@@ -1483,7 +1542,7 @@ mod tests {
                     st.hover = hover;
                     st.reveal_active = reveal;
                     let l = build(&st, &mut Fake);
-                    let chip = rect_of(&l, Hit::PaletteButton);
+                    let chip = rect_of(&l, Hit::FinderButton);
                     let what = format!("{n} tabs, width {w}, hover {hover:?}, reveal {reveal}");
                     // The active tab shows whenever its chrome alone fits
                     // between the strip's start and the gap before the chip
@@ -1545,10 +1604,10 @@ mod tests {
         assert_eq!(l.tab_scroll, shown[0]);
         // Arrows lead to the rest; everything stays left of the ⌘K chip.
         let left = rect_of(&l, Hit::TabsLeft);
-        let palette_btn = rect_of(&l, Hit::PaletteButton);
+        let finder_btn = rect_of(&l, Hit::FinderButton);
         for (r, h) in &l.hits {
             if matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsRight) {
-                assert!(r.x > left.x + left.w && r.x + r.w <= palette_btn.x, "{h:?}");
+                assert!(r.x > left.x + left.w && r.x + r.w <= finder_btn.x, "{h:?}");
             }
         }
         // Scrolled to the start without revealing: tab 0 shows, right arrow too.
@@ -1570,39 +1629,80 @@ mod tests {
     }
 
     #[test]
-    fn palette_rows_fit_short_windows() {
-        assert_eq!(palette_rows(1400.0, 2.0), PALETTE_ROWS);
-        let short = palette_rows(700.0, 2.0);
-        assert!((1..PALETTE_ROWS).contains(&short));
-        assert_eq!(palette_rows(10.0, 2.0), 1);
+    fn finder_rows_fit_short_windows() {
+        assert_eq!(finder_rows(1400.0, 2.0), FINDER_ROWS);
+        let short = finder_rows(700.0, 2.0);
+        assert!((1..FINDER_ROWS).contains(&short));
+        assert_eq!(finder_rows(10.0, 2.0), 1);
         // The panel shows exactly that many rows.
         let (t, status) = (tabs(1), StatusInfo::default());
-        let p = PaletteView { query: String::new(), items: items(10), selected: 0, scroll: 0 };
+        let f = finder_view("", items(10), 0, 0);
         let mut st = state(1600.0, 700.0, &t, &status);
-        st.palette = Some(&p);
+        st.finder = Some(&f);
         let l = build(&st, &mut Fake);
-        let n = l.hits.iter().filter(|(_, h)| matches!(h, Hit::PaletteItem(_))).count();
+        let n = l.hits.iter().filter(|(_, h)| matches!(h, Hit::FinderItem(_))).count();
         assert_eq!(n, short);
-        let panel = rect_of(&l, Hit::Palette);
+        let panel = rect_of(&l, Hit::Finder);
         assert!(panel.y + panel.h <= content_rect(1600.0, 700.0, 2.0).y + content_rect(1600.0, 700.0, 2.0).h);
     }
 
     #[test]
-    fn hits_palette_items() {
+    fn hits_finder_items() {
         let (t, status) = (tabs(1), StatusInfo::default());
-        let p = PaletteView { query: "gl".into(), items: items(10), selected: 3, scroll: 2 };
+        let f = finder_view("fi", items(FINDER_ROWS), 2, 3);
         let mut st = state(2000.0, 1400.0, &t, &status);
-        st.palette = Some(&p);
+        st.finder = Some(&f);
         let l = build(&st, &mut Fake);
-        for i in 2..2 + PALETTE_ROWS {
-            let (x, y) = center(rect_of(&l, Hit::PaletteItem(i)));
-            assert_eq!(l.hit(x, y), Hit::PaletteItem(i));
+        for i in 2..2 + FINDER_ROWS {
+            let (x, y) = center(rect_of(&l, Hit::FinderItem(i)));
+            assert_eq!(l.hit(x, y), Hit::FinderItem(i));
         }
         assert!(
-            !l.hits.iter().any(|(_, h)| *h == Hit::PaletteItem(1) || *h == Hit::PaletteItem(8))
+            !l.hits.iter().any(|(_, h)| *h == Hit::FinderItem(1) || *h == Hit::FinderItem(2 + FINDER_ROWS))
         );
-        let panel = rect_of(&l, Hit::Palette);
-        assert_eq!(l.hit(panel.x + 4.0, panel.y + 4.0), Hit::Palette);
+        let panel = rect_of(&l, Hit::Finder);
+        assert_eq!(l.hit(panel.x + 4.0, panel.y + 4.0), Hit::Finder);
+    }
+
+    #[test]
+    fn finder_shows_names_dirs_root_and_count() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let f = finder_view("f", items(2), 0, 0);
+        let mut st = state(2000.0, 1400.0, &t, &status);
+        st.finder = Some(&f);
+        let l = build(&st, &mut Fake);
+        let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
+        // file0.rs with bytes 0, 1 and 4 matched is four runs.
+        assert!(texts.contains(&"fi") && texts.contains(&"le") && texts.contains(&"0") && texts.contains(&".rs"), "{texts:?}");
+        assert!(texts.contains(&"."), "{texts:?}");
+        assert!(texts.contains(&"file1.rs") && texts.contains(&"s") && texts.contains(&"rc/ui"), "{texts:?}");
+        assert!(texts.contains(&"~/src/nyx") && texts.contains(&"2 / 40,312"), "{texts:?}");
+        // The runs of a name sit side by side.
+        let runs: Vec<&Label> = labels(&l.over).into_iter().filter(|lb| ["fi", "le", "0", ".rs"].contains(&lb.text.as_str())).collect();
+        assert_eq!(runs.len(), 4);
+        assert!(runs.windows(2).all(|w| w[0].x < w[1].x && w[0].y == w[1].y));
+        // Still listing, and the empty states.
+        for (scanning, total, text) in [(true, 0, "Looking for files…"), (false, 0, "No files here"), (true, 12, "No matching files")] {
+            let mut f = finder_view("", Vec::new(), 0, 0);
+            f.matched = 0;
+            f.scanning = scanning;
+            f.total = total;
+            let mut st = state(2000.0, 1400.0, &t, &status);
+            st.finder = Some(&f);
+            let l = build(&st, &mut Fake);
+            let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
+            assert!(texts.contains(&text), "{texts:?}");
+            assert_eq!(texts.iter().any(|t| t.ends_with("scanning…")), scanning, "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn thousands_separators() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(40312), "40,312");
+        assert_eq!(thousands(1234567), "1,234,567");
     }
 
     #[test]
@@ -1620,18 +1720,18 @@ mod tests {
         assert_eq!(l.hit(x, y), Hit::Find);
         let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
         assert!(texts.contains(&"needle") && texts.contains(&"3/12"), "{texts:?}");
-        // Empty: a hint, no count. The palette is drawn over it.
+        // Empty: a hint, no count. The finder is drawn over it.
         let empty = FindView { pane, query: String::new(), count: String::new() };
-        let p = PaletteView { query: String::new(), items: items(3), selected: 0, scroll: 0 };
+        let p = finder_view("", items(3), 0, 0);
         st.find = Some(&empty);
-        st.palette = Some(&p);
+        st.finder = Some(&p);
         let l = build(&st, &mut Fake);
         let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
         assert!(texts.contains(&"Find in scrollback"), "{texts:?}");
         let field = rect_of(&l, Hit::Find);
-        let panel = rect_of(&l, Hit::Palette);
+        let panel = rect_of(&l, Hit::Finder);
         let at = |h: Hit| l.hits.iter().position(|(_, x)| *x == h).unwrap();
-        assert!(at(Hit::Find) < at(Hit::Palette));
+        assert!(at(Hit::Find) < at(Hit::Finder));
         assert!(field.w > 0.0 && panel.w > 0.0);
         // A pane too narrow for it does not panic or spill out.
         let tiny = FindView { pane: Rect::new(0.0, 92.0, 10.0, 40.0), query: "x".repeat(80), count: "No matches".into() };
@@ -1674,8 +1774,13 @@ mod tests {
             frame_ms: f32::NAN,
         };
         let g = GlassView { fill: 0.1, blur: f32::NAN };
-        let empty = PaletteView { query: String::new(), items: Vec::new(), selected: 0, scroll: 5 };
-        let full = PaletteView { query: "x".repeat(200), items: items(3), selected: 9, scroll: 0 };
+        let empty = finder_view("", Vec::new(), 5, 0);
+        let mut full = finder_view(&"x".repeat(200), items(3), 0, 9);
+        full.items[0].name = "x".repeat(300);
+        full.items[0].name_hits = (0..300).step_by(2).collect();
+        full.items[1].dir = "é/ü/".repeat(50);
+        full.items[1].dir_hits = vec![0, 3, 999];
+        full.root = "/".repeat(400);
         let panes = [
             PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true },
             PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false },
@@ -1686,7 +1791,7 @@ mod tests {
                 for p in [&empty, &full] {
                     let mut st = state(w, h, &t, &status);
                     st.panes = &panes;
-                    st.palette = Some(p);
+                    st.finder = Some(p);
                     st.glass = Some(&g);
                     st.hover = Hit::Tab(n.saturating_sub(1));
                     let l = build(&st, &mut Fake);
@@ -1697,10 +1802,10 @@ mod tests {
         // 30 tabs on a wide window: the visible ones stay inside the title bar.
         let t = tabs(30);
         let l = build(&state(1600.0, 1000.0, &t, &status), &mut Fake);
-        let palette_btn = rect_of(&l, Hit::PaletteButton);
+        let finder_btn = rect_of(&l, Hit::FinderButton);
         for (r, h) in &l.hits {
             if matches!(h, Hit::Tab(_) | Hit::NewTab) {
-                assert!(r.x + r.w <= palette_btn.x);
+                assert!(r.x + r.w <= finder_btn.x);
             }
         }
     }
@@ -1812,7 +1917,7 @@ mod tests {
         // Its button is among the title bar's, left of the split button.
         let (mark, split) = (rect_of(&l, Hit::WatermarkButton), rect_of(&l, Hit::SplitButton));
         assert!(mark.x + mark.w <= split.x);
-        assert!(rect_of(&l, Hit::PaletteButton).x + rect_of(&l, Hit::PaletteButton).w <= mark.x);
+        assert!(rect_of(&l, Hit::FinderButton).x + rect_of(&l, Hit::FinderButton).w <= mark.x);
         // Off: nothing behind the panes, and the button stays.
         st.watermark = false;
         let l = build(&st, &mut Fake);
