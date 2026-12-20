@@ -26,7 +26,11 @@ impl Repo {
         let dir = dir.as_ref();
         // Two calls rather than one: the paths are printed one per line and a
         // folder name may itself contain a newline.
-        let top = Git::new(dir, true).args(["rev-parse", "--show-toplevel"]).run()?;
+        let top = Git::new(dir, true).args(["rev-parse", "--show-toplevel"]).run().map_err(|e| match e {
+            // A bare repository, or a folder inside a `.git`.
+            Error::Other(m) if m.contains("must be run in a work tree") => Error::NotARepository,
+            e => e,
+        })?;
         let root = bytes_to_path(line(&top));
         if root.as_os_str().is_empty() {
             return Err(Error::NotARepository);

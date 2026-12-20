@@ -34,24 +34,30 @@ impl Repo {
         self.push_branch(&branch, mode)
     }
 
-    /// Pushes a local branch to its upstream. A branch with no upstream is
-    /// pushed to a branch of the same name on `origin` (or the only remote)
-    /// and that becomes its upstream.
+    /// Pushes a local branch to where [`Repo::push_target`] says: its
+    /// upstream when that is a branch on a remote. A branch with no upstream
+    /// is pushed to a branch of the same name on `origin` (or the only
+    /// remote), which becomes its upstream. A branch whose upstream is
+    /// another local branch is pushed the same way, but keeps that upstream:
+    /// pushing never moves a local branch.
+    ///
+    /// [`PushMode::ForceWithLease`] expects the remote branch where
+    /// [`PushTarget::tracking`](crate::PushTarget::tracking) last saw it, or
+    /// absent when there is none, so it removes exactly the commits
+    /// [`Repo::remote_only_commits`] lists.
     pub fn push_branch(&self, branch: &str, mode: PushMode) -> Result<()> {
-        check_rev(branch)?;
+        let target = self.push_target(branch)?;
+        let dst = format!("refs/heads/{}", target.branch);
         let mut git = self.network().args(["push", "--quiet"]);
         git = match mode {
             PushMode::Normal => git,
-            PushMode::ForceWithLease => git.arg("--force-with-lease"),
+            PushMode::ForceWithLease => git.arg(format!("--force-with-lease={dst}:{}", target.tracking_sha.as_deref().unwrap_or(""))),
             PushMode::Force => git.arg("--force"),
         };
-        let local = format!("refs/heads/{branch}");
-        match self.upstream_of(branch)? {
-            Some(up) => git.args([up.remote, format!("{local}:{}", up.remote_ref)]),
-            None => git.args(["--set-upstream".to_string(), self.default_remote()?, format!("{local}:{local}")]),
+        if target.sets_upstream {
+            git = git.arg("--set-upstream");
         }
-        .run()
-        .map(drop)
+        git.args([target.remote, format!("refs/heads/{branch}:{dst}")]).run().map(drop)
     }
 
     /// Pulls the current branch from its upstream, fast-forward only.
@@ -75,17 +81,13 @@ impl Repo {
         }
     }
 
-    /// The commits on a branch's upstream that the local branch does not
-    /// have, as of the last fetch: what a force push would remove from the
-    /// remote. Newest first, at most 50. Empty without an upstream.
+    /// The commits on the remote branch a push of `branch` writes to (see
+    /// [`Repo::push_target`]) that the local branch does not have, as of the
+    /// last fetch: what a force push would remove from the remote. Newest
+    /// first, at most 50. Empty when that remote branch was never fetched.
     pub fn remote_only_commits(&self, branch: &str) -> Result<Vec<Commit>> {
-        check_rev(branch)?;
-        let Some(up) = self.upstream_of(branch)? else { return Ok(Vec::new()) };
-        // The remote-tracking branch may not exist: never fetched, or gone.
-        let exists = !up.tracking.is_empty() && self.read().args(["rev-parse", "--quiet", "--verify", "--end-of-options", &up.tracking]).output()?.status.success();
-        if !exists {
-            return Ok(Vec::new());
-        }
-        self.commits_between(&up.tracking, &format!("refs/heads/{branch}"), REMOTE_ONLY_LIMIT)
+        let target = self.push_target(branch)?;
+        let Some(sha) = target.tracking_sha else { return Ok(Vec::new()) };
+        self.commits_between(&sha, &format!("refs/heads/{branch}"), REMOTE_ONLY_LIMIT)
     }
 }

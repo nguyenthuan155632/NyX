@@ -20,10 +20,17 @@ pub enum Error {
     /// The remote refused our credentials, or needs credentials and could not
     /// prompt for them.
     Auth(String),
-    /// The remote refused the push: someone pushed first, the lease no longer
-    /// matches, or a hook or branch protection declined it. Also a local
-    /// branch delete that git refuses because the branch is not merged.
+    /// The remote refused the push because it has commits the pushed branch
+    /// does not (someone pushed first: "fetch first", "non-fast-forward"),
+    /// or a lease no longer matches ("stale info"). Only these: a force push
+    /// would get past them. Also a local branch delete that git refuses
+    /// because the branch is not merged.
     Rejected(String),
+    /// A push refused for any other reason, with git's message: a protected
+    /// branch, a declined pre-receive or pre-push hook, no write access to
+    /// the repository, a file the host does not take. A force push would be
+    /// refused the same way.
+    Refused(String),
     /// A pull or branch update cannot fast-forward because both sides have new
     /// commits. Merging or rebasing is up to the user.
     Diverged(String),
@@ -62,6 +69,7 @@ impl fmt::Display for Error {
             Error::Offline(m)
             | Error::Auth(m)
             | Error::Rejected(m)
+            | Error::Refused(m)
             | Error::Diverged(m)
             | Error::Conflict(m)
             | Error::InvalidName(m)
@@ -85,7 +93,11 @@ pub(crate) fn classify(stderr: &[u8]) -> Error {
     let lower = text.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
     let message = summarize(&text);
-    if has(&["not a git repository"]) {
+    // Only git's own discovery failure, "not a git repository (or any of the
+    // parent directories)" or "(or any parent up to mount point /)". A
+    // broken submodule says "not a git repository: <its git dir>" inside a
+    // repository that is fine; that one keeps its message.
+    if has(&["not a git repository (or any"]) {
         return Error::NotARepository;
     }
     // /usr/bin/git without the Command Line Tools is a stub that prints this.
@@ -107,7 +119,7 @@ pub(crate) fn classify(stderr: &[u8]) -> Error {
         "nodename nor servname provided",
         "connection reset by peer",
         "the remote end hung up unexpectedly",
-    ]) && !has(&["[rejected]", "authentication failed", "permission denied"])
+    ]) && !has(&["[rejected]", "[remote rejected]", "authentication failed", "permission denied"])
     {
         return Error::Offline(message);
     }
@@ -128,13 +140,23 @@ pub(crate) fn classify(stderr: &[u8]) -> Error {
     if has(&["not possible to fast-forward", "diverging branches can't be fast-forwarded"]) {
         return Error::Diverged(message);
     }
-    if has(&["(non-fast-forward)", "[rejected]", "(fetch first)", "(stale info)", "[remote rejected]", "failed to push some refs", "is not fully merged"]) {
-        // A fetch into a local branch that cannot fast-forward says
-        // "[rejected] ... (non-fast-forward)" too; that one is a divergence.
-        if lower.contains("(non-fast-forward)") && !lower.contains("failed to push") {
-            return Error::Diverged(message);
-        }
+    let push_failed = has(&["failed to push some refs"]);
+    // Refusals a force push gets past: the remote has commits we do not, or
+    // the lease no longer matches.
+    if has(&["(fetch first)", "(stale info)", "is not fully merged"]) || (push_failed && has(&["(non-fast-forward)"])) {
         return Error::Rejected(message);
+    }
+    // A fetch into a local branch that cannot fast-forward says
+    // "[rejected] ... (non-fast-forward)" too; that one is a divergence.
+    if has(&["(non-fast-forward)"]) {
+        return Error::Diverged(message);
+    }
+    // Any other failed push: "[remote rejected] (protected branch hook
+    // declined)", a pre-push hook that failed (git prints only its output and
+    // "failed to push some refs"), "Permission to o/r.git denied", a tag that
+    // already exists. The message is what the user needs to see.
+    if push_failed || has(&["[remote rejected]", "pre-receive hook declined"]) || (has(&["permission to "]) && has(&[" denied"])) {
+        return Error::Refused(message);
     }
     if has(&[
         "conflict",
@@ -203,6 +225,9 @@ mod tests {
     #[test]
     fn repository_and_missing_git() {
         assert_eq!(kind("fatal: not a git repository (or any of the parent directories): .git\n"), Error::NotARepository);
+        assert_eq!(kind("fatal: not a git repository (or any parent up to mount point /Volumes/x)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"), Error::NotARepository);
+        // A broken submodule inside a good repository is not "no repository".
+        assert_eq!(kind("fatal: not a git repository: s/../.git/modules/s\n"), Error::Other("not a git repository: s/../.git/modules/s".into()));
         assert_eq!(kind("xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n"), Error::GitMissing);
     }
 
@@ -233,6 +258,28 @@ mod tests {
         assert!(matches!(kind("error: the branch 'x' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D x'\n"), Error::Rejected(_)));
         assert!(matches!(kind("hint: Diverging branches can't be fast-forwarded, you need to either:\nfatal: Not possible to fast-forward, aborting.\n"), Error::Diverged(_)));
         assert!(matches!(kind("From ../remote\n ! [rejected]        main       -> topic  (non-fast-forward)\n"), Error::Diverged(_)));
+        let nff = "To ../remote\n ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs to '../remote'\n";
+        assert!(matches!(kind(nff), Error::Rejected(_)));
+    }
+
+    #[test]
+    fn other_push_refusals_are_not_rejections() {
+        // As git 2.50 prints them: a pre-push hook that exits 1, a pre-receive
+        // hook, GitHub's protected branch and size limit, and no write access.
+        let pre_push = "lint failed\nerror: failed to push some refs to '../remote.git'\n";
+        assert_eq!(kind(pre_push), Error::Refused("lint failed · failed to push some refs to '../remote.git'".into()));
+        let pre_receive = "remote: protected branch hook declined        \nTo ../remote.git\n ! [remote rejected] mine -> main (pre-receive hook declined)\nerror: failed to push some refs to '../remote.git'\n";
+        assert_eq!(kind(pre_receive), Error::Refused("protected branch hook declined · [remote rejected] mine -> main (pre-receive hook declined)".into()));
+        let github = "remote: error: GH006: Protected branch update failed for refs/heads/main.\nremote: error: Changes must be made through a pull request.\nTo github.com:a/b.git\n ! [remote rejected] main -> main (protected branch hook declined)\nerror: failed to push some refs to 'github.com:a/b.git'\n";
+        assert!(matches!(kind(github), Error::Refused(m) if m.contains("GH006")));
+        let large = "remote: error: File big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB\nTo github.com:a/b.git\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to 'github.com:a/b.git'\n";
+        assert!(matches!(kind(large), Error::Refused(_)));
+        let access = "ERROR: Permission to a/b.git denied to someone.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+        assert_eq!(kind(access), Error::Refused("Permission to a/b.git denied to someone. · Could not read from remote repository.".into()));
+        let tag = "To ../remote\n ! [rejected]        v1 -> v1 (already exists)\nerror: failed to push some refs to '../remote'\n";
+        assert!(matches!(kind(tag), Error::Refused(_)));
+        // A hook that mentions a conflict does not make the push a conflict.
+        assert!(matches!(kind("merge conflict markers found in a.txt\nerror: failed to push some refs to '../r'\n"), Error::Refused(_)));
     }
 
     #[test]

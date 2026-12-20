@@ -9,8 +9,9 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nyx_git::{Diff, DiffLimits, Error, FileChange, Group, Head, Operation, PushMode, Status};
+use nyx_git::{Diff, DiffLimits, Error, FileChange, Group, Head, Operation, PushMode, PushTarget, Status};
 
+use super::branches::{ForceAnswer, force_dialog, force_push, force_read, wait_for};
 use super::diffpane::DiffPane;
 use super::list::Page;
 use super::screen::{self, Command, Ctx, Reply, Screen};
@@ -49,7 +50,6 @@ pub enum Op {
     Fetch,
     Pull,
     Push,
-    ForcePush(PushMode),
     Stage,
     Unstage,
     StageAll,
@@ -61,7 +61,7 @@ impl Op {
         match self {
             Op::Fetch => "fetch",
             Op::Pull => "pull",
-            Op::Push | Op::ForcePush(_) => "push",
+            Op::Push => "push",
             Op::Stage => "stage",
             Op::Unstage => "unstage",
             Op::StageAll => "stage_all",
@@ -73,7 +73,7 @@ impl Op {
         Some(match tag {
             "fetch" => Op::Fetch,
             "pull" => Op::Pull,
-            "push" => Op::Push,
+            "push" | "force_push" => Op::Push,
             "stage" => Op::Stage,
             "unstage" => Op::Unstage,
             "stage_all" => Op::StageAll,
@@ -87,7 +87,7 @@ impl Op {
         match self {
             Op::Fetch => "Fetch",
             Op::Pull => "Pull",
-            Op::Push | Op::ForcePush(_) => "Push",
+            Op::Push => "Push",
             Op::Stage | Op::StageAll => "Stage",
             Op::Unstage => "Unstage",
             Op::Commit => "Commit",
@@ -107,7 +107,7 @@ pub struct Problem {
 /// The banner's words for `op` failing with `e`: short, human, and what
 /// still works.
 pub fn problem(op: Op, e: &Error) -> Problem {
-    let network = matches!(op, Op::Fetch | Op::Pull | Op::Push | Op::ForcePush(_));
+    let network = matches!(op, Op::Fetch | Op::Pull | Op::Push);
     let retry = network.then_some(op);
     let (strong, text) = match e {
         Error::Offline(_) => ("Offline.".to_string(), format!("{} needs the remote; the working tree still works.", op.name())),
@@ -225,7 +225,7 @@ pub struct Sync {
 /// Whether push, pull and fetch can run for `st`, given a remote or not
 /// and the job running on the remote lane.
 pub fn sync_state(st: &Status, has_remote: bool, running: Option<&str>) -> Sync {
-    let busy = running.map(|t| format!("Wait for the {t} to finish"));
+    let busy = running.map(wait_for);
     let mut push = Ok(());
     let mut pull = Ok(());
     let mut fetch = Ok(());
@@ -262,8 +262,9 @@ pub fn sync_state(st: &Status, has_remote: bool, running: Option<&str>) -> Sync 
     Sync { push, pull, fetch }
 }
 
-/// Whether a commit can be made, and why not.
-pub fn commit_state(st: &Status, running: Option<&str>) -> Result<(), String> {
+/// Whether a commit can be made, and why not; `committing` while one
+/// asked is not answered yet (it may wait behind a status read).
+pub fn commit_state(st: &Status, committing: bool) -> Result<(), String> {
     if let Some(op) = st.operation {
         return Err(in_progress(op));
     }
@@ -273,7 +274,7 @@ pub fn commit_state(st: &Status, running: Option<&str>) -> Result<(), String> {
     if st.staged.is_empty() {
         return Err("Nothing is staged: stage files with s or ⇧S first".into());
     }
-    if running == Some("commit") {
+    if committing {
         return Err("Committing…".into());
     }
     Ok(())
@@ -301,7 +302,7 @@ pub fn branch_card(st: &Status, has_remote: bool, running: Option<&str>) -> Bran
         Head::Detached { sha } => (sha[..sha.len().min(7)].to_string(), ChipView { text: "detached".into(), style: ChipStyle::Word, tone: Tone::Amber, ..ChipView::default() }),
     };
     let pull_label = if running == Some("pull") { "Pulling…" } else { "Pull" };
-    let push_label = if running == Some("push") { "Pushing…" } else { "Push" };
+    let push_label = if matches!(running, Some("push" | "force_push")) { "Pushing…" } else { "Push" };
     let buttons = vec![
         button(pull_label, ButtonKind::Default, Some(Icon::Pull), "⇧P", sync.pull.is_err(), ACT_PULL),
         button(push_label, ButtonKind::Primary, Some(Icon::Push), "p", sync.push.is_err(), ACT_PUSH),
@@ -328,7 +329,7 @@ pub fn branch_card(st: &Status, has_remote: bool, running: Option<&str>) -> Bran
     }
     match running {
         Some("fetch") => notes.push((Icon::Fetch, Tone::Dim, "Fetching…".into())),
-        Some("push") => notes.push((Icon::Push, Tone::Dim, "Pushing…".into())),
+        Some("push" | "force_push") => notes.push((Icon::Push, Tone::Dim, "Pushing…".into())),
         Some("pull") => notes.push((Icon::Pull, Tone::Dim, "Pulling…".into())),
         _ => {
             // Why the buttons are off, when it is not said above.
@@ -391,8 +392,21 @@ pub struct Overview {
     editing: bool,
     problem: Option<Problem>,
     detail: Detail,
-    /// The branch a push was refused for, while what it would lose is read.
-    force: Option<String>,
+    /// A force push being read or asked.
+    force: Option<Force>,
+    /// The branch the last push was for: a refusal offers its force push.
+    pushed: Option<String>,
+    /// A commit is asked and not answered yet.
+    committing: bool,
+}
+
+/// The force push a refused push offers.
+#[derive(Clone, Debug, PartialEq)]
+enum Force {
+    /// What a force push of the branch removes is being read.
+    Reading(String),
+    /// Asked: the branch and where it writes.
+    Asking { branch: String, target: PushTarget },
 }
 
 impl Overview {
@@ -465,9 +479,9 @@ impl Overview {
             }
             Item::Field => {
                 let rows = self.field_rows(ctx);
-                let state = commit_state(st, ctx.git.running(INDEX));
+                let state = commit_state(st, self.committing);
                 let blank = self.draft(ctx).is_none_or(TextArea::is_blank);
-                let label = if ctx.git.running(INDEX) == Some("commit") { "Committing…" } else { "Commit" };
+                let label = if self.committing { "Committing…" } else { "Commit" };
                 let note = match &state {
                     Err(why) => Some(why.clone()),
                     Ok(()) if blank => Some("Write a message to commit".into()),
@@ -548,7 +562,7 @@ impl Overview {
         };
         let sync = sync_state(st, ctx.git.has_remote, ctx.git.running(REMOTE));
         let actions = if waiting {
-            let label = if ctx.git.running(REMOTE) == Some("push") { "Pushing…" } else { "Push" };
+            let label = if matches!(ctx.git.running(REMOTE), Some("push" | "force_push")) { "Pushing…" } else { "Push" };
             vec![ButtonView { label: label.into(), kind: ButtonKind::Primary, icon: Some(Icon::Push), keys: Some("p".into()), disabled: sync.push.is_err() }]
         } else {
             Vec::new()
@@ -662,11 +676,20 @@ impl Overview {
     fn run(&mut self, op: Op, change: Option<FileChange>, ctx: &Ctx) -> Reply {
         self.problem = None;
         let tag = op.tag();
+        // Pull and push act on the branch the card names, even if HEAD
+        // moves before the job runs.
+        let card = Self::status(ctx).and_then(|s| s.head.branch().map(str::to_string));
         let job = match op {
             Op::Fetch => Job::on_repo(REMOTE, tag, |r| r.fetch()),
-            Op::Pull => Job::on_repo(REMOTE, tag, |r| r.pull()),
-            Op::Push => Job::on_repo(REMOTE, tag, |r| r.push(PushMode::Normal)),
-            Op::ForcePush(mode) => Job::on_repo(REMOTE, tag, move |r| r.push(mode)),
+            Op::Pull => {
+                let Some(b) = card else { return Reply::Handled };
+                Job::on_repo(REMOTE, tag, move |r| r.pull_branch(&b))
+            }
+            Op::Push => {
+                let Some(b) = card else { return Reply::Handled };
+                self.pushed = Some(b.clone());
+                Job::on_repo(REMOTE, tag, move |r| r.push_branch(&b, PushMode::Normal))
+            }
             Op::StageAll => Job::on_repo(INDEX, tag, |r| r.stage_all()),
             Op::Stage | Op::Unstage => {
                 let Some(f) = change else {
@@ -679,6 +702,7 @@ impl Overview {
             }
             Op::Commit => {
                 let message = self.draft(ctx).map(|d| d.text.clone()).unwrap_or_default();
+                self.committing = true;
                 Job::on_repo(INDEX, tag, move |r| r.commit(&message).map(drop))
             }
         };
@@ -693,7 +717,7 @@ impl Overview {
         };
         let s = sync_state(st, ctx.git.has_remote, ctx.git.running(REMOTE));
         let ok = match op {
-            Op::Push | Op::ForcePush(_) => s.push.is_ok(),
+            Op::Push => s.push.is_ok(),
             Op::Pull => s.pull.is_ok(),
             _ => s.fetch.is_ok(),
         };
@@ -704,7 +728,7 @@ impl Overview {
         let Some(st) = Self::status(ctx) else {
             return Reply::Handled;
         };
-        if commit_state(st, ctx.git.running(INDEX)).is_err() || self.draft(ctx).is_none_or(TextArea::is_blank) {
+        if commit_state(st, self.committing).is_err() || self.draft(ctx).is_none_or(TextArea::is_blank) {
             return Reply::Handled;
         }
         self.run(Op::Commit, None, ctx)
@@ -953,10 +977,12 @@ impl Screen for Overview {
     }
 
     fn confirmed(&mut self, tag: &str, _check: bool, radio: usize, _text: &str, ctx: &Ctx) -> Reply {
-        if tag == "force_push" {
-            self.force = None;
+        // The branch the dialog named, even if HEAD moved since.
+        if let ("force_push", Some(Force::Asking { branch, target })) = (tag, self.force.take()) {
+            self.problem = None;
             let mode = if radio == 0 { PushMode::ForceWithLease } else { PushMode::Force };
-            return self.run(Op::ForcePush(mode), None, ctx);
+            self.pushed = Some(branch.clone());
+            ctx.run(Job::on_repo(REMOTE, "force_push", force_push(branch, target, mode)).changing());
         }
         Reply::Handled
     }
@@ -977,14 +1003,37 @@ impl Screen for Overview {
                 Reply::Handled
             }
             "remote_only" => {
-                let branch = self.force.clone().unwrap_or_default();
-                let lost = done.take::<Vec<nyx_git::Commit>>().unwrap_or_default();
-                Reply::Confirm(screen::confirm_force_push("force_push", &branch, force_text(&lost)))
+                // Only the answer for the branch being read now.
+                let (branch, read) = match done.take::<ForceAnswer>() {
+                    Ok(a) => a,
+                    Err(e) => match &self.force {
+                        Some(Force::Reading(b)) => (b.clone(), Err(e)),
+                        _ => return Reply::Handled,
+                    },
+                };
+                if self.force != Some(Force::Reading(branch.clone())) {
+                    return Reply::Handled;
+                }
+                self.force = None;
+                match read {
+                    Ok((target, lost)) => {
+                        let d = force_dialog("force_push", &branch, &target, &lost, true);
+                        self.force = Some(Force::Asking { branch, target });
+                        Reply::Confirm(d)
+                    }
+                    Err(e) => {
+                        self.problem = Some(problem(Op::Push, &e));
+                        Reply::Handled
+                    }
+                }
             }
             tag => {
                 let Some(op) = Op::of_tag(tag) else {
                     return Reply::Handled;
                 };
+                if op == Op::Commit {
+                    self.committing = false;
+                }
                 match done.result {
                     Ok(_) => {
                         if op == Op::Commit {
@@ -994,18 +1043,26 @@ impl Screen for Overview {
                         }
                         Reply::Handled
                     }
+                    // The remote has commits the branch lacks: offer a force
+                    // push of the branch that was pushed, saying what it
+                    // would remove. Any other refusal (a hook, a protected
+                    // branch) a force push would meet too: a banner says it.
                     Err(Error::Rejected(_) | Error::Diverged(_)) if op == Op::Push => {
-                        // Refused: offer a force push, saying what it would
-                        // remove from the remote.
-                        let Some(branch) = Self::status(ctx).and_then(|s| s.head.branch().map(str::to_string)) else {
+                        let Some(branch) = self.pushed.clone() else {
                             return Reply::Handled;
                         };
-                        self.force = Some(branch.clone());
-                        ctx.run(Job::on_repo(READ, "remote_only", move |r| r.remote_only_commits(&branch)));
+                        self.force = Some(Force::Reading(branch.clone()));
+                        ctx.run(Job::on_repo(READ, "remote_only", force_read(branch)));
                         Reply::Handled
                     }
                     Err(e) => {
-                        self.problem = Some(problem(op, &e));
+                        let mut p = problem(op, &e);
+                        // Retry is a plain push: after a force push, only
+                        // when the remote was not reached.
+                        if tag == "force_push" && !matches!(e, Error::Offline(_) | Error::TimedOut | Error::Auth(_)) {
+                            p.retry = None;
+                        }
+                        self.problem = Some(p);
                         Reply::Handled
                     }
                 }
@@ -1029,6 +1086,8 @@ impl Screen for Overview {
         self.detail = Detail::default();
         self.problem = None;
         self.force = None;
+        self.pushed = None;
+        self.committing = false;
         self.field = false;
         self.end_field();
     }
@@ -1100,32 +1159,6 @@ impl Screen for Overview {
             k(&["f"], "Fetch"),
             k(&["r"], "Refresh, or retry"),
         ]
-    }
-}
-
-/// What a force push would remove from the remote, for the dialog.
-pub fn force_text(lost: &[nyx_git::Commit]) -> Vec<Span> {
-    match lost {
-        [] => vec![Span::plain("The remote has commits your branch does not (fetch to see them). A force push replaces the remote branch with yours.")],
-        [c] => vec![
-            Span::plain("The remote has 1 commit you don’t have: "),
-            Span::mono(&c.short_sha),
-            Span::plain(&format!(" by {}. A force push removes it from the remote.", c.author_name)),
-        ],
-        many => {
-            let mut v = vec![Span::plain(&format!("The remote has {} commits you don’t have: ", many.len()))];
-            for (i, c) in many.iter().take(3).enumerate() {
-                if i > 0 {
-                    v.push(Span::plain(", "));
-                }
-                v.push(Span::mono(&c.short_sha));
-            }
-            if many.len() > 3 {
-                v.push(Span::plain(&format!(" and {} more", many.len() - 3)));
-            }
-            v.push(Span::plain(". A force push removes them from the remote."));
-            v
-        }
     }
 }
 
@@ -1204,6 +1237,7 @@ mod tests {
     use crate::gitpanel::screen::Repo;
     use crate::gitpanel::worker::{self, Stamp, To};
     use crate::gitpanel::{Outcome, Panel, Section};
+    use crate::gitpanel::branches::tests::target;
     use nyx_git::{FileStatus, LineCounts, Upstream};
     use std::ffi::OsStr;
     use std::path::Path;
@@ -1358,15 +1392,21 @@ mod tests {
         assert_eq!(branch_card(&no_upstream, false, None).upstream, [Span::plain("No remote")]);
         let merging = Status { operation: Some(Operation::Merge), ..status() };
         assert!(sync_state(&merging, true, None).pull.unwrap_err().contains("merge is in progress"));
-        assert!(commit_state(&merging, None).unwrap_err().contains("merge is in progress"));
+        assert!(commit_state(&merging, false).unwrap_err().contains("merge is in progress"));
         assert!(branch_card(&merging, true, None).notes[0].2.contains("merge is in progress"));
-        assert!(commit_state(&st, None).is_ok());
-        assert!(commit_state(&Status { staged: Vec::new(), ..status() }, None).unwrap_err().contains("Nothing is staged"));
+        assert!(commit_state(&st, false).is_ok());
+        assert!(commit_state(&Status { staged: Vec::new(), ..status() }, false).unwrap_err().contains("Nothing is staged"));
         let busy = sync_state(&st, true, Some("push"));
         assert!(busy.pull.is_err() && busy.fetch.is_err());
         let card = branch_card(&st, true, Some("push"));
         assert!(card.buttons.iter().all(|b| b.button.disabled));
         assert_eq!(card.buttons[1].button.label, "Pushing…");
+        assert!(commit_state(&st, true).unwrap_err().contains("Committing"), "one asked and not answered");
+        // What runs on the remote lane, in words, never its tag.
+        let card = branch_card(&clean(), true, Some("delete_remote"));
+        assert_eq!(card.notes.last().map(|n| n.2.as_str()), Some("Wait for the remote branch to be deleted"));
+        let card = branch_card(&st, true, Some("force_push"));
+        assert_eq!((card.buttons[1].button.label.as_str(), card.notes.last().map(|n| n.2.as_str())), ("Pushing…", Some("Pushing…")));
     }
 
     #[test]
@@ -1563,6 +1603,8 @@ mod tests {
     #[test]
     fn a_refused_push_offers_a_force_push() {
         let mut p = panel(status(), true);
+        p.key(&ch("p"), NONE);
+        p.manual.tasks.lock().unwrap().clear();
         done(&mut p, REMOTE, "push", Err(Error::Rejected("non-fast-forward".into())));
         assert!(waiting(&p).contains(&("read", "remote_only")));
         assert!(view(&p).banner.is_none(), "a refused push asks, it is no failure");
@@ -1578,18 +1620,34 @@ mod tests {
             author_time: 0,
             refs: Vec::new(),
         }];
-        done(&mut p, READ, "remote_only", Ok(Box::new(lost)));
+        let older: ForceAnswer = ("main".into(), Ok((target("main", true), Vec::new())));
+        done(&mut p, READ, "remote_only", Ok(Box::new(older)));
+        assert!(p.view(1.0).dialog.is_none(), "an answer for another branch asks nothing");
+        let answer: ForceAnswer = ("feat/history-palette".into(), Ok((target("feat/history-palette", true), lost)));
+        done(&mut p, READ, "remote_only", Ok(Box::new(answer)));
         let d = p.view(1.0).dialog.expect("the force push dialog");
         assert!(d.text.iter().any(|s| s.text.contains("c41d0aa")));
+        assert!(d.text[0].text.starts_with("origin/feat/history-palette has 1 commit"), "{:?}", d.text);
         // Return alone never forces.
         p.key(&Key::Enter, NONE);
         assert!(waiting(&p).is_empty());
         let mut p2 = panel(status(), true);
+        p2.key(&ch("p"), NONE);
         done(&mut p2, REMOTE, "push", Err(Error::Diverged("x".into())));
-        done(&mut p2, READ, "remote_only", Ok(Box::new(Vec::<nyx_git::Commit>::new())));
+        let answer: ForceAnswer = ("feat/history-palette".into(), Ok((target("feat/history-palette", true), Vec::new())));
+        done(&mut p2, READ, "remote_only", Ok(Box::new(answer)));
         p2.manual.tasks.lock().unwrap().clear();
         assert_eq!(p2.key(&ch("p"), Mods { alt: true, ..CMD }), Outcome::Handled);
-        assert_eq!(waiting(&p2), [("remote", "push")]);
+        assert!(p2.hub.pending("remote", "force_push"), "after the push the test answered by hand");
+        // Refused for another reason (a hook, a protected branch): git's
+        // words in a banner, no force push offered.
+        let mut p = panel(status(), true);
+        p.key(&ch("p"), NONE);
+        p.manual.tasks.lock().unwrap().clear();
+        done(&mut p, REMOTE, "push", Err(Error::Refused("lint failed · failed to push some refs to '../remote.git'".into())));
+        assert!(!waiting(&p).contains(&("read", "remote_only")) && p.view(1.0).dialog.is_none());
+        let b = view(&p).banner.expect("why");
+        assert_eq!((b.strong.as_str(), b.text.as_str()), ("Push failed.", "lint failed · failed to push some refs to '../remote.git'"));
         // Other failures are a banner.
         let mut p = panel(status(), true);
         done(&mut p, REMOTE, "fetch", Err(Error::Offline("no route".into())));
@@ -1597,6 +1655,103 @@ mod tests {
         assert_eq!(b.strong, "Offline.");
         p.key(&ch("r"), NONE);
         assert!(waiting(&p).contains(&("remote", "fetch")), "r retries what failed");
+    }
+
+    fn real_overview(work: &Path) -> Panel {
+        let mut p = Panel::default();
+        p.set_window(1440.0, 900.0);
+        p.toggle();
+        p.follow(Some(work), None);
+        p.go(Section::Overview);
+        p.run_jobs();
+        p
+    }
+
+    /// A push refused for missing commits asks about branch A; HEAD moves
+    /// to B in a terminal before the dialog is confirmed: A is force
+    /// pushed, as the dialog said, and B is left alone.
+    #[test]
+    fn the_force_push_is_for_the_branch_the_dialog_names() {
+        use crate::gitpanel::branches::tests::{commit, dialog_words, git as g, quiet, real_repo, sha};
+        let (top, origin, work) = real_repo("ov-force");
+        let other = top.join("other");
+        g(&top, &["clone", "--quiet", origin.to_str().unwrap(), other.to_str().unwrap()]);
+        quiet(&other);
+        for b in ["a", "b"] {
+            g(&work, &["switch", "--quiet", "-c", b, "main"]);
+            g(&work, &["push", "--quiet", "-u", "origin", b]);
+            g(&other, &["fetch", "--quiet"]);
+            g(&other, &["switch", "--quiet", "-c", b, &format!("origin/{b}")]);
+            commit(&other, &format!("{b}.txt"), "theirs\n", &format!("Their {b}"));
+            g(&other, &["push", "--quiet", "origin", b]);
+            commit(&work, &format!("{b}.txt"), "mine\n", &format!("My {b}"));
+        }
+        g(&work, &["fetch", "--quiet", "origin"]);
+        g(&work, &["switch", "--quiet", "a"]);
+        let their_b = sha(&origin, "b");
+        let mut p = real_overview(&work);
+        p.key(&ch("p"), NONE);
+        p.run_jobs();
+        let (title, text) = dialog_words(&p);
+        assert_eq!(title, "Force push a?");
+        assert!(text.starts_with("origin/a has 1 commit you don’t have"), "{text}");
+        g(&work, &["switch", "--quiet", "b"]);
+        p.refresh();
+        p.run_jobs();
+        assert_eq!(p.env.git.status.as_ref().unwrap().head.branch(), Some("b"));
+        assert_eq!(dialog_words(&p).0, "Force push a?", "the dialog stays on a");
+        p.key(&ch("p"), Mods { alt: true, ..CMD });
+        p.run_jobs();
+        assert_eq!(sha(&origin, "a"), sha(&work, "a"), "a was force pushed");
+        assert_eq!(sha(&origin, "b"), their_b, "b keeps its commit");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// A pre-push hook that fails: its words in a banner, no force push
+    /// offered (it once asked to force past the hook).
+    #[test]
+    fn a_push_refused_by_a_hook_is_a_banner() {
+        use crate::gitpanel::branches::tests::{commit, git as g, real_repo};
+        let (top, _origin, work) = real_repo("ov-hook");
+        let hooks = top.join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-push"), "#!/bin/sh\necho lint failed >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(hooks.join("pre-push"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        g(&work, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
+        commit(&work, "b.txt", "b\n", "Second");
+        let mut p = real_overview(&work);
+        p.key(&ch("p"), NONE);
+        p.run_jobs();
+        assert!(p.view(1.0).dialog.is_none(), "no force push past a hook");
+        let b = view(&p).banner.expect("why");
+        assert_eq!(b.strong, "Push failed.");
+        assert!(b.text.contains("lint failed"), "{}", b.text);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// ⌘↩ twice while the first commit waits behind a status read: one
+    /// commit, and no "Commit failed." over it.
+    #[test]
+    fn a_commit_is_made_once() {
+        use crate::gitpanel::branches::tests::{git as g, real_repo};
+        let (top, _origin, work) = real_repo("ov-commit");
+        std::fs::write(work.join("b.txt"), "b\n").unwrap();
+        g(&work, &["add", "b.txt"]);
+        let mut p = real_overview(&work);
+        p.key(&ch("c"), NONE);
+        p.commit("Add b");
+        p.refresh();
+        p.key(&Key::Enter, CMD);
+        p.key(&Key::Enter, CMD);
+        let field = window(&p).rows.iter().find_map(|r| match r {
+            RowView::Block(BlockView { kind: Block::Field(f), .. }) => f.button.clone(),
+            _ => None,
+        });
+        assert_eq!(field.map(|b| (b.button.label, b.button.disabled)), Some(("Committing…".into(), true)));
+        p.run_jobs();
+        assert!(view(&p).banner.is_none(), "{:?}", view(&p).banner);
+        assert_eq!(g(&work, &["rev-list", "--count", "HEAD"]).trim(), "2");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     fn git(dir: &Path, args: &[&str]) {

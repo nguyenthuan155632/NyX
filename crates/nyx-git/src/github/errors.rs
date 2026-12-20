@@ -80,8 +80,10 @@ pub(crate) fn classify_graphql(errors: &[GraphqlError]) -> Error {
 ///
 /// - `data` without `errors`: success.
 /// - `errors` in a query whose `data` is there and whose errors are all
-///   `FORBIDDEN` (a field the account may not read, such as a branch
-///   protection rule): the partial data is used, with those fields null.
+///   `FORBIDDEN` or `INSUFFICIENT_SCOPES` (a field the account or its token
+///   may not read, such as a branch protection rule, or a team review
+///   request without `read:org`): the partial data is used, with those
+///   fields null.
 /// - Any other `errors`, and any error in a mutation: the classified error.
 /// - No JSON body (a network failure, a 401): stderr and the exit code.
 pub(crate) fn read_graphql(stdout: &[u8], stderr: &[u8], code: Option<i32>, mutation: bool) -> crate::Result<Value> {
@@ -102,7 +104,7 @@ pub(crate) fn read_graphql(stdout: &[u8], stderr: &[u8], code: Option<i32>, muta
     let data = body.remove("data").filter(|d| !d.is_null());
     match data {
         Some(data) if errors.is_empty() => Ok(data),
-        Some(data) if !mutation && errors.iter().all(|e| e.kind == "FORBIDDEN") => Ok(data),
+        Some(data) if !mutation && errors.iter().all(|e| e.kind == "FORBIDDEN" || e.kind == "INSUFFICIENT_SCOPES") => Ok(data),
         _ if !errors.is_empty() => Err(classify_graphql(&errors)),
         // A REST-style error body such as {"message": "Bad credentials"}.
         _ => Err(classify(stderr, code.filter(|&c| c != 0).or(Some(1)))),
@@ -159,6 +161,13 @@ mod tests {
         let partial = br#"{"data":{"repository":{"name":"nyx","rule":null}},"errors":[{"type":"FORBIDDEN","path":["repository","rule"],"message":"Resource not accessible by integration"}]}"#;
         assert_eq!(read_graphql(partial, b"", Some(1), false), Ok(serde_json::json!({ "repository": { "name": "nyx", "rule": null } })));
         assert!(matches!(read_graphql(partial, b"", Some(1), true), Err(Error::Auth(_))), "a mutation never takes partial data");
+
+        // A classic token without read:org, and a pull request with a team
+        // review request: the team is null, the list is still there.
+        let scopes = br#"{"data":{"search":{"nodes":[{"number":1,"reviewRequests":{"nodes":[{"requestedReviewer":null}]}}]}},"errors":[{"type":"INSUFFICIENT_SCOPES","locations":[{"line":9,"column":5}],"message":"Your token has not been granted the required scopes to execute this query. The 'slug' field requires one of the following scopes: ['read:org'], but your token has only been granted the: ['repo'] scopes."}]}"#;
+        assert_eq!(read_graphql(scopes, b"", Some(1), false), Ok(serde_json::json!({ "search": { "nodes": [{ "number": 1, "reviewRequests": { "nodes": [{ "requestedReviewer": null }] } }] } })));
+        let no_data = br#"{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"Your token has not been granted the required scopes."}]}"#;
+        assert!(matches!(read_graphql(no_data, b"", Some(1), false), Err(Error::Auth(_))), "without data it is still an error");
 
         let rate = br#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1000001."}]}"#;
         assert!(matches!(read_graphql(rate, b"", Some(1), false), Err(Error::RateLimited(_))));

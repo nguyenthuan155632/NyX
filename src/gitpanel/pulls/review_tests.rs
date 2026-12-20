@@ -11,7 +11,7 @@ use nyx_git::{Diff, DiffLimits, Error, FileStatus, parse_diff};
 use super::super::github::{Access, DIFF_LANE, LIST_LANE, PULL_LANE, WRITE_LANE};
 use super::super::review::{self, DISCARD, Draft, FOLD_ABOVE, SUBMIT_APPROVE, SUBMIT_CHANGES, file_url, place_threads, sha256, target};
 use super::super::{Key, Mods, Outcome, Panel};
-use super::tests::{cmd, detail, drop_tasks, give, key, opened, waiting};
+use super::tests::{back_to_list, cmd, detail, drop_tasks, give, key, opened, waiting};
 use crate::gitpanel::github::tests::{Temp, parsed};
 use crate::gitpanel::list::Page;
 use crate::ui::git::Body;
@@ -609,4 +609,239 @@ fn the_sheet_has_a_review_group_and_the_footer_its_keys() {
     }
     let words: Vec<String> = p.view(1.0).screen.footer.iter().map(|h| h.word.clone()).collect();
     assert_eq!(words, ["next/prev file", "next/prev change", "viewed", "comment on line", "unified/split", "filter files", "close review"]);
+}
+
+fn composer(p: &Panel) -> Option<crate::ui::git::review::Composer> {
+    rows(&review(p)).into_iter().find_map(|r| match r {
+        Row::Composer(c) => Some(c),
+        _ => None,
+    })
+}
+
+/// The row under the composer, and the composer: it is right under the
+/// line its draft is for.
+fn composer_under(p: &Panel) -> Option<(Row, crate::ui::git::review::Composer)> {
+    let rs = rows(&review(p));
+    let k = rs.iter().position(|r| matches!(r, Row::Composer(_)))?;
+    let Row::Composer(c) = rs[k].clone() else { unreachable!() };
+    Some((rs[k.checked_sub(1)?].clone(), c))
+}
+
+#[test]
+fn the_comment_box_stays_with_its_line_or_lets_the_keys_go() {
+    let t = Temp::new("rv-composer");
+    let mut d = detail(&t);
+    d.threads.clear();
+    let head = d.head_sha.clone();
+    let mut p = reviewing(&t, d);
+    to_file(&mut p, CELL);
+    key(&mut p, "j");
+    key(&mut p, "j");
+    p.key(&Key::Right, Mods::default());
+    key(&mut p, "c");
+    key(&mut p, "h");
+    let (above, c) = composer_under(&p).unwrap();
+    assert_eq!(c.title, "Comment on line 29 · new side");
+    assert!(matches!(above, Row::Pair { right: Some(ref h), .. } if h.number == Some(29)), "{above:?}");
+    // The diff read again (a push): the cursor is gone, the box is not;
+    // it is still under line 29 and still takes the keys.
+    give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(head.clone()), diff())));
+    assert!(p.editing());
+    let (above, _) = composer_under(&p).unwrap();
+    assert!(matches!(above, Row::Pair { right: Some(ref h), .. } if h.number == Some(29)), "{above:?}");
+    key(&mut p, "i");
+    assert_eq!(composer(&p).unwrap().field.area.lines, ["hi"]);
+    // Another file clicked in the tree: the box is out of sight, so the
+    // keys are not its own; `j` moves, it does not type.
+    let slot = tree(&review(&p)).iter().position(|r| r.ends_with("detect.rs [x]")).unwrap();
+    p.click_action(review::TREE + slot as u8);
+    assert!(!p.editing());
+    key(&mut p, "j");
+    // Back on the file, the box shows again with its draft, not focused.
+    to_file(&mut p, CELL);
+    let c = composer(&p).unwrap();
+    assert_eq!(c.field.area.lines, ["hi"]);
+    assert!(!c.field.focused);
+    // A click in it gives it the keys again.
+    p.click_action(review::FIELD);
+    assert!(p.editing());
+    // The diff read again without line 29: no box, and no keys taken.
+    let moved = DIFF.replace("@@ -28,4 +28,4 @@", "@@ -128,4 +128,4 @@");
+    give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(head), Arc::new(parse_diff(moved.as_bytes(), DiffLimits::default())))));
+    assert!(composer(&p).is_none());
+    assert!(!p.editing());
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert!(!waiting(&p).contains(&(WRITE_LANE, "rv-comment")), "⌘↩ sends no comment from a box out of sight");
+}
+
+#[test]
+fn a_reply_box_of_a_thread_resolved_away_lets_the_keys_go() {
+    let t = Temp::new("rv-reply-gone");
+    let mut p = reviewing(&t, threaded(&t));
+    to_file(&mut p, CELL);
+    for _ in 0..3 {
+        key(&mut p, "j");
+    }
+    key(&mut p, "r");
+    assert!(p.editing());
+    // Someone resolves it; the detail is read again.
+    let mut d = threaded(&t);
+    for th in &mut d.threads {
+        th.resolved = true;
+    }
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    assert!(!p.editing());
+}
+
+#[test]
+fn a_review_confirmed_after_a_push_is_not_submitted() {
+    let t = Temp::new("rv-pinned");
+    let mut d = detail(&t);
+    d.summary.viewer_is_author = false;
+    let mut p = reviewing(&t, d.clone());
+    drop_tasks(&mut p);
+    p.click_action(SUBMIT_APPROVE);
+    assert!(p.dialog.is_some());
+    // A push, read while the dialog is open.
+    let mut pushed = d.clone();
+    pushed.head_sha = "c0ffee0000000000000000000000000000000000".into();
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, pushed)));
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none());
+    assert!(!waiting(&p).contains(&(WRITE_LANE, "rv-submit")), "{:?}", waiting(&p));
+    assert_eq!(review(&p).banner.map(|b| b.strong), Some("Review not submitted.".into()));
+    // Asked again, for the head shown: submitted, once.
+    p.click_action(SUBMIT_APPROVE);
+    p.key(&Key::Enter, cmd());
+    assert!(waiting(&p).contains(&(WRITE_LANE, "rv-submit")), "{:?}", waiting(&p));
+    p.click_action(SUBMIT_APPROVE);
+    assert!(p.dialog.is_none(), "not asked again while it is on its way");
+}
+
+/// Runs the submit the panel started with a gh that answers `answer` and
+/// keeps what it was sent: the variables of the one call made.
+fn submitted(t: &Temp, p: &mut Panel, answer: &str) -> serde_json::Value {
+    let script = format!("#!/bin/sh\ncat >> '{d}/sent'\nprintf '%s' '{answer}'\n", d = t.0.display());
+    std::fs::write(t.0.join("gh"), script).unwrap();
+    let task = {
+        let mut ts = p.manual.tasks.lock().unwrap();
+        let i = ts.iter().position(|t| t.lane() == WRITE_LANE && t.tag() == "rv-submit").expect("a submit started");
+        ts.remove(i)
+    };
+    let (n, r) = task.run().take::<(u32, Result<(), Error>)>().unwrap();
+    assert_eq!((n, r), (418, Ok(())));
+    let sent: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.0.join("sent")).unwrap()).expect("one call, the mutation");
+    sent["variables"].clone()
+}
+
+#[test]
+fn a_review_is_submitted_on_the_head_the_dialog_showed() {
+    let t = Temp::new("rv-commit");
+    let mut d = detail(&t);
+    d.summary.viewer_is_author = false;
+    d.pending_review = None;
+    let (id, head) = (d.summary.id.clone(), d.head_sha.clone());
+    let mut p = reviewing(&t, d);
+    drop_tasks(&mut p);
+    p.click_action(SUBMIT_APPROVE);
+    p.key(&Key::Enter, cmd());
+    let sent = submitted(&t, &mut p, r#"{"data":{"addPullRequestReview":{"pullRequestReview":{"state":"APPROVED"}}}}"#);
+    assert_eq!(sent, serde_json::json!({ "input": { "pullRequestId": id, "commitOID": head, "event": "APPROVE" } }));
+}
+
+#[test]
+fn the_pending_review_the_dialog_named_is_the_one_submitted() {
+    let t = Temp::new("rv-submit-named");
+    let d = detail(&t);
+    let named = d.pending_review.clone().unwrap().id;
+    let mut p = reviewing(&t, d);
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, Mods { alt: true, ..Mods::default() });
+    p.key(&Key::Enter, Mods { alt: true, ..Mods::default() });
+    // Its id is sent as named, never read again from GitHub (the gh here
+    // would answer a read with nothing usable).
+    let sent = submitted(&t, &mut p, r#"{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}"#);
+    assert_eq!(sent, serde_json::json!({ "input": { "pullRequestReviewId": named, "event": "COMMENT" } }));
+}
+
+#[test]
+fn a_discard_is_of_the_pending_review_the_dialog_named() {
+    let t = Temp::new("rv-discard-pinned");
+    let mut p = reviewing(&t, detail(&t));
+    drop_tasks(&mut p);
+    p.click_action(DISCARD);
+    assert!(p.dialog.is_some());
+    // Submitted on the web and a new one started: another pending review.
+    let mut d = detail(&t);
+    d.pending_review.as_mut().unwrap().id = "PRR_other".into();
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    drop_tasks(&mut p);
+    p.key(&Key::Backspace, cmd());
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+    assert_eq!(review(&p).banner.map(|b| b.strong), Some("Not discarded.".into()));
+}
+
+#[test]
+fn a_reply_on_its_way_is_not_sent_again_after_another_review() {
+    let t = Temp::new("rv-inflight");
+    let mut p = reviewing(&t, threaded(&t));
+    to_file(&mut p, CELL);
+    for _ in 0..3 {
+        key(&mut p, "j");
+    }
+    key(&mut p, "r");
+    key(&mut p, "o");
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "rv-reply")]);
+    // Another reply of #418's, answered while #412's review shows.
+    let key_ = Draft::Reply { thread: "PRRT_elsewhere".into() };
+    // To #412's review and back to #418's, the reply still out.
+    back_to_list(&mut p);
+    key(&mut p, "j");
+    p.key(&Key::Enter, Mods::default());
+    let mut d = detail(&t);
+    d.summary.number = 412;
+    give(&mut p, PULL_LANE, "pr-detail", Ok((412u32, d)));
+    p.key(&Key::Char("R".into()), shift());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("412:review".into()));
+    // #418's failure is not said on #412's review.
+    give(&mut p, WRITE_LANE, "rv-reply", Ok((418u32, key_.clone(), Err::<(), Error>(Error::Other("boom".into())))));
+    assert_eq!(review(&p).banner, None);
+    back_to_list(&mut p);
+    key(&mut p, "k");
+    p.key(&Key::Enter, Mods::default());
+    let d = threaded(&t);
+    let head = d.head_sha.clone();
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    p.key(&Key::Char("R".into()), shift());
+    give(&mut p, PULL_LANE, "rv-files", Ok((418u32, Some(head.clone()), files())));
+    give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(head), diff())));
+    to_file(&mut p, CELL);
+    for _ in 0..3 {
+        key(&mut p, "j");
+    }
+    drop_tasks(&mut p);
+    key(&mut p, "r");
+    assert!(p.editing());
+    assert_eq!(composer_or_card_field(&p), ["o"], "the draft is kept");
+    p.key(&Key::Enter, cmd());
+    assert!(!waiting(&p).contains(&(WRITE_LANE, "rv-reply")), "{:?}", waiting(&p));
+}
+
+/// The lines of the reply field in a thread's card.
+fn composer_or_card_field(p: &Panel) -> Vec<String> {
+    rows(&review(p))
+        .into_iter()
+        .find_map(|r| match r {
+            Row::Thread(c) => c.parts.into_iter().find_map(|(_, l)| match l {
+                CardLine::Field(f) => Some(f.area.lines),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap_or_default()
 }

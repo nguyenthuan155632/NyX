@@ -51,6 +51,9 @@ struct Listing {
     page: PrPage,
     /// It is the page after the rows shown.
     more: bool,
+    /// The read of the first page it follows (`Pulls::reads`): a page
+    /// after the rows of an older read is dropped.
+    read: u64,
     fetched_at: i64,
     offline: Option<String>,
 }
@@ -63,6 +66,9 @@ pub struct Pulls {
     reading: [bool; 5],
     /// The next page of the shown list is being read.
     more: bool,
+    /// Each filter's first page reads so far: the next page asked after a
+    /// read is for that read's rows.
+    reads: [u64; 5],
     /// The last read of each list failed with this, and nothing older is
     /// shown in its place but what `lists` keeps.
     errors: [Option<Error>; 5],
@@ -280,11 +286,13 @@ impl Pulls {
         self.asked = Some(Instant::now());
         let f = self.filter.0;
         self.reading[index(f)] = true;
+        self.reads[index(f)] += 1;
+        let read = self.reads[index(f)];
         self.more = false;
         let cache = ctx.github.cache().map(std::path::Path::to_path_buf);
         let counts = gh.clone();
         ctx.run(Job::new(COUNTS_LANE, "prs-counts", move |_| counts.pr_counts()).coalesced());
-        ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, cache.as_deref())).coalesced());
+        ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, cache.as_deref(), read)).coalesced());
     }
 
     /// Read the shown list if it was never read, or not lately.
@@ -320,9 +328,10 @@ impl Pulls {
         }
         self.more = true;
         let f = self.filter.0;
+        let read = self.reads[index(f)];
         ctx.run(Job::new(LIST_LANE, "prs-more", move |_| {
             let page = gh.pull_requests(f, Some(&next))?;
-            Ok(Listing { filter: f, page, more: true, fetched_at: epoch(SystemTime::now()), offline: None })
+            Ok(Listing { filter: f, page, more: true, read, fetched_at: epoch(SystemTime::now()), offline: None })
         }));
     }
 
@@ -569,7 +578,7 @@ impl Pulls {
 
 /// The first page of filter `f`, cached in `cache` when read, and read
 /// from it when GitHub cannot be reached.
-fn read_list(gh: &GitHub, f: PrFilter, cache: Option<&std::path::Path>) -> Result<Listing, Error> {
+fn read_list(gh: &GitHub, f: PrFilter, cache: Option<&std::path::Path>, read: u64) -> Result<Listing, Error> {
     match gh.pull_requests(f, None) {
         Ok(page) => {
             let fetched_at = epoch(SystemTime::now());
@@ -577,10 +586,10 @@ fn read_list(gh: &GitHub, f: PrFilter, cache: Option<&std::path::Path>) -> Resul
                 // A cache that cannot be written is only a loss offline.
                 let _ = gh.save_list(dir, f, &Cached { value: page.clone(), fetched_at });
             }
-            Ok(Listing { filter: f, page, more: false, fetched_at, offline: None })
+            Ok(Listing { filter: f, page, more: false, read, fetched_at, offline: None })
         }
         Err(e @ (Error::Offline(_) | Error::TimedOut)) => match cache.and_then(|dir| gh.load_list(dir, f)) {
-            Some(c) => Ok(Listing { filter: f, page: c.value, more: false, fetched_at: c.fetched_at, offline: Some(e.to_string()) }),
+            Some(c) => Ok(Listing { filter: f, page: c.value, more: false, read, fetched_at: c.fetched_at, offline: Some(e.to_string()) }),
             None => Err(e),
         },
         Err(e) => Err(e),
@@ -635,7 +644,8 @@ impl Screen for Pulls {
                 reply
             }
             Page::Detail(_) => {
-                if !self.pull.editing() && !m.cmd && *key == Key::Char("c".into()) {
+                // A plain `c` only: ⌃C, ⌥C, ⌘C are not a checkout.
+                if !self.pull.editing() && !m.cmd && !m.ctrl && !m.alt && *key == Key::Char("c".into()) {
                     return match self.pull.number() {
                         Some(n) => self.checkout(n, ctx),
                         None => Reply::Handled,
@@ -711,6 +721,14 @@ impl Screen for Pulls {
                 let tag = d.tag;
                 let r = d.take::<Listing>();
                 if tag == "prs-more" {
+                    // A page after the rows of an older read is dropped (the
+                    // list was read again since it was asked); a newer one
+                    // may be on its way.
+                    if let Ok(l) = &r
+                        && l.read != self.reads[index(l.filter)]
+                    {
+                        return Reply::Handled;
+                    }
                     self.more = false;
                 } else if let Some(&f) = PrFilter::ALL.iter().find(|&&f| list_tag(f) == tag) {
                     self.reading[index(f)] = false;
@@ -724,7 +742,6 @@ impl Screen for Pulls {
                 let i = index(l.filter);
                 self.errors[i] = None;
                 if l.more {
-                    // A page after the rows of an older read is dropped.
                     if let Some(cur) = self.lists[i].as_mut() {
                         for pr in l.page.prs {
                             if !cur.prs.iter().any(|p| p.number == pr.number) {
@@ -748,7 +765,7 @@ impl Screen for Pulls {
                 Reply::Handled
             }
             t if t.starts_with("rv-") => {
-                let reply = self.review.done(d, ctx);
+                let reply = self.review.done(d, self.pull.detail_ref(), ctx);
                 self.follow_review(ctx);
                 reply
             }
@@ -783,8 +800,9 @@ impl Screen for Pulls {
 
     fn shown(&mut self, page: &Page, ctx: &Ctx) {
         self.seen = true;
-        // Signed in since, gh installed, back online: checked again.
-        if matches!(ctx.github.access, Access::NotSignedIn(_) | Access::GhMissing | Access::Offline(_) | Access::Failed(_)) {
+        // Signed in since, gh installed, back online: checked again; and a
+        // read of the store that failed is tried again (never by itself).
+        if matches!(ctx.github.access, Access::NotSignedIn(_) | Access::GhMissing | Access::Offline(_) | Access::Failed(_)) || ctx.github.error.is_some() {
             ctx.github.refresh();
         }
         self.sync_page(page, ctx);

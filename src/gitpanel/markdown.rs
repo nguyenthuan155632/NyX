@@ -224,11 +224,21 @@ pub const CODE_PAD: f32 = 10.0;
 /// Width of `text` at `size`, in points, by estimate: `mono` is the mono
 /// font's advance per point (`Ctx::mono`).
 pub fn width(text: &str, size: f32, mono: Option<f32>) -> f32 {
-    let cols: usize = text.chars().map(|c| c.width().unwrap_or(0)).sum();
-    match mono {
-        Some(adv) => cols as f32 * adv * size,
-        None => cols as f32 * UI_ADVANCE * size,
-    }
+    let cols: usize = text.chars().map(cols).sum();
+    cols as f32 * (mono.unwrap_or(UI_ADVANCE) * size)
+}
+
+/// Columns of `c`; counted in tests, which check wrapping measures each
+/// character a bounded number of times.
+fn cols(c: char) -> usize {
+    #[cfg(test)]
+    MEASURED.with(|m| m.set(m.get() + 1));
+    c.width().unwrap_or(0)
+}
+
+#[cfg(test)]
+thread_local! {
+    static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `spans` in lines at most `max` points wide at `size` (mono spans a
@@ -255,18 +265,24 @@ pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
                 }
                 continue;
             }
-            let mut rest = word.to_string();
+            // The word is measured once; what is left of it after each cut
+            // by the columns cut off, so a long word costs its length, not
+            // its length times its lines.
+            let unit = adv.unwrap_or(UI_ADVANCE) * at;
+            let mut left: usize = word.chars().map(cols).sum();
+            let mut start = 0;
             let mut lead = lead;
-            while !rest.is_empty() {
+            while start < word.len() {
+                let rest = &word[start..];
                 let gap = if lead && lines.last().unwrap().1 > 0.0 { space } else { 0.0 };
-                let w = width(&rest, at, adv) + pad;
+                let w = left as f32 * unit + pad;
                 let used = lines.last().unwrap().1;
                 if used + gap + w <= max {
                     let line = lines.last_mut().unwrap();
                     if gap > 0.0 {
                         add(&mut line.0, " ", sp);
                     }
-                    add(&mut line.0, &rest, sp);
+                    add(&mut line.0, rest, sp);
                     line.1 += gap + w;
                     break;
                 }
@@ -278,18 +294,22 @@ pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
                 // Longer than a line: as much as fits, the rest on the next.
                 let mut cut = 0;
                 let mut cw = pad;
+                let mut taken = 0;
                 for (i, c) in rest.char_indices() {
-                    let w = width(&c.to_string(), at, adv);
+                    let n = cols(c);
+                    let w = n as f32 * unit;
                     if cw + w > max && cut > 0 {
                         break;
                     }
                     cw += w;
+                    taken += n;
                     cut = i + c.len_utf8();
                 }
                 let line = lines.last_mut().unwrap();
                 add(&mut line.0, &rest[..cut], sp);
                 line.1 = cw;
-                rest = rest[cut..].to_string();
+                start += cut;
+                left -= taken;
                 lines.push((Vec::new(), 0.0));
                 lead = false;
             }
@@ -374,5 +394,24 @@ mod tests {
         assert!(lines.len() > 1);
         assert!(lines.iter().all(|l| width(l, 10.0, None) <= 56.0));
         assert_eq!(lines.concat(), "x".repeat(100));
+    }
+
+    /// A 65,000-character token (a bot's comment, a minified line) is
+    /// measured a bounded number of times per character, not once per
+    /// line it fills: wrapping it is linear.
+    #[test]
+    fn a_long_word_is_measured_in_one_pass() {
+        let word = "é".repeat(65_000);
+        MEASURED.with(|m| m.set(0));
+        let lines = wrap(&[Span::plain(&word)], 13.0, 300.0, 0.6);
+        let measured = MEASURED.with(|m| m.get());
+        assert!(lines.len() > 1000, "{}", lines.len());
+        assert!(measured <= 3 * 65_000, "{measured} characters measured for 65,000");
+        assert_eq!(lines.iter().flatten().map(|s| s.text.as_str()).collect::<String>(), word);
+        assert!(lines.iter().all(|l| l.iter().map(|s| width(&s.text, 13.0, None)).sum::<f32>() <= 300.0 + 0.01));
+        // In mono, and after other words on the line.
+        let spans = [Span::plain("see "), Span::mono(&"x".repeat(5_000))];
+        let lines = wrap(&spans, 13.0, 300.0, 0.6);
+        assert_eq!(lines.iter().flatten().map(|s| s.text.as_str()).collect::<String>().replace(' ', ""), format!("see{}", "x".repeat(5_000)));
     }
 }

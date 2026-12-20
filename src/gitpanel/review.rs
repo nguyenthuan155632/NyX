@@ -15,12 +15,12 @@
 //! pull request scrolls as a small one does.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use nyx_git::github::{FileViewed, GitHub, LineComment, PendingReview, PrFiles, PrState, PullRequest, PullRequestDetail, ReviewEvent, ReviewThread, Side, split_path};
+use nyx_git::github::{FileViewed, GitHub, LineComment, PendingReview, PrFiles, PrState, PullRequest, PullRequestDetail, ReviewEvent, ReviewTarget, ReviewThread, Side, split_path};
 use nyx_git::{Diff, DiffLimits, Error, FileDiff, LineKind};
 
 use super::dialog::{Confirm, Dialog};
@@ -162,6 +162,17 @@ impl Content {
     }
 }
 
+/// What a submit or discard dialog was opened on: that pull request at
+/// that head, with that pending review. The dialog is confirmed for those
+/// or for nothing.
+#[derive(Clone, Debug, PartialEq)]
+struct Asked {
+    tag: &'static str,
+    number: u32,
+    head: String,
+    pending: Option<String>,
+}
+
 /// The view, and what its slots of clicks stand for.
 struct Built {
     view: ReviewView,
@@ -199,7 +210,11 @@ pub struct Review {
     drafts: HashMap<Draft, TextArea>,
     composing: Option<Draft>,
     typing: bool,
-    sending: bool,
+    /// Comments and replies on their way, by draft: each once at a time.
+    /// Kept, like the drafts, across reviews of other pull requests.
+    sending: HashSet<Draft>,
+    /// Threads being resolved or reopened, by id (kept across reviews).
+    resolving: HashSet<String>,
     /// The pending review as the last comment left it, until the detail
     /// is read again.
     pending: Option<Option<PendingReview>>,
@@ -207,8 +222,11 @@ pub struct Review {
     /// A viewed mark on its way: its number and the mark before it.
     inflight: HashMap<String, (u64, FileViewed)>,
     failed: Option<(String, String)>,
-    /// A review is being submitted or discarded.
-    busy: Option<&'static str>,
+    /// A review being submitted or discarded, by pull request (kept across
+    /// reviews of other pull requests).
+    busy: HashMap<u32, &'static str>,
+    /// What the submit or discard dialog open was asked for.
+    asked: Option<Asked>,
     /// GitHub changed: the lists and "Needs your attention" read again.
     changed: bool,
     /// The pull request's detail (threads, pending review) reads again.
@@ -378,9 +396,11 @@ impl Review {
     pub fn open(&mut self, n: u32, at: Option<String>, detail: Option<&PullRequestDetail>, files: Option<&PrFiles>, ctx: &Ctx) {
         let head = detail.map(|d| d.head_sha.clone());
         if self.number != Some(n) {
-            let drafts = std::mem::take(&mut self.drafts);
+            // What is on its way stays known: back on that pull request a
+            // send, a resolve or a submit cannot go twice.
+            let (drafts, sending, resolving, busy) = (std::mem::take(&mut self.drafts), std::mem::take(&mut self.sending), std::mem::take(&mut self.resolving), std::mem::take(&mut self.busy));
             let mode = self.mode;
-            *self = Review { drafts, mode, ..Review::default() };
+            *self = Review { drafts, mode, sending, resolving, busy, ..Review::default() };
             self.number = Some(n);
         }
         self.failed = None;
@@ -432,6 +452,8 @@ impl Review {
             return;
         };
         self.pending = None;
+        // A thread replied to may be resolved away now.
+        self.settle(Some(d), ctx);
         match &self.head {
             None => self.head = Some(d.head_sha.clone()),
             Some(h) if *h != d.head_sha => {
@@ -594,7 +616,7 @@ impl Review {
                 }
                 Entry::Dir { dir, .. } => self.sel = Some(Sel::Dir(dir.clone())),
             }
-            }
+        }
     }
 
     /// Fold or unfold directory `dir`; the selection goes to it when it
@@ -710,14 +732,15 @@ impl Review {
 
     fn field(&self, key: &Draft, rows: usize, placeholder: &str, label: &str) -> FieldView {
         let blank = self.drafts.get(key).is_none_or(TextArea::is_blank);
-        let label = if self.sending { "Sending…" } else { label };
+        let sending = self.sending.contains(key);
+        let label = if sending { "Sending…" } else { label };
         FieldView {
             area: self.drafts.get(key).map(|d| d.view(rows)).unwrap_or_else(|| TextArea::default().view(rows)),
             placeholder: placeholder.into(),
             focused: self.typing,
             rows,
             action: FIELD,
-            button: Some(ActionView { button: ButtonView { disabled: blank || self.sending, ..button(label, Some("⌘↩"), ButtonKind::Primary) }, action: SEND }),
+            button: Some(ActionView { button: ButtonView { disabled: blank || sending, ..button(label, Some("⌘↩"), ButtonKind::Primary) }, action: SEND }),
             note: None,
             hints: vec![Hint::new(&["Esc"], "keep draft")],
         }
@@ -750,8 +773,9 @@ impl Review {
                 inserts.push(Insert { after: Some(layout.stops[stop].end), height: h, item: Item::Thread { index, column, stop: Some(stop) } });
             }
         }
+        // Under the line the draft is for, wherever the cursor went.
         if let Some(Draft::Line { side, .. }) = self.composing.as_ref().filter(|c| matches!(c, Draft::Line { .. }))
-            && let Some(k) = self.cursor_stop(&layout)
+            && let Some(k) = self.draft_stop(file, &layout)
         {
             let column = match (split, side) {
                 (false, _) => Column::Full,
@@ -784,6 +808,46 @@ impl Review {
         let mut c = Content { layout, inserts, above, after, total: 0.0 };
         c.total = c.next_y() + NEXT_H;
         c
+    }
+
+    /// The stop of the line the comment being written is for, when that
+    /// line is in the file shown.
+    fn draft_stop(&self, file: &FileDiff, layout: &Layout) -> Option<usize> {
+        let Some(Draft::Line { path, side, line, .. }) = &self.composing else {
+            return None;
+        };
+        if self.current.as_ref() != Some(path) {
+            return None;
+        }
+        file.hunks.iter().enumerate().find_map(|(hi, h)| {
+            let li = h.lines.iter().position(|l| match side {
+                Side::Right => l.kind != LineKind::Removed && l.new_line == Some(*line),
+                Side::Left => l.kind != LineKind::Added && l.old_line == Some(*line),
+            })?;
+            layout.stop_of(hi, li)
+        })
+    }
+
+    /// The field being written in still shows: the comment's line is in
+    /// the diff shown, the thread replied to is on the file shown and
+    /// open. Else the field lets the keys go (the draft is kept, and the
+    /// field shows again with its line), rather than take them while out
+    /// of sight: after the diff was read again, another file shown, the
+    /// thread resolved.
+    fn settle(&mut self, d: Option<&PullRequestDetail>, ctx: &Ctx) {
+        if !self.typing {
+            return;
+        }
+        let shows = match &self.composing {
+            None => return,
+            Some(Draft::Line { .. }) => self.laid(d, ctx).zip(self.file_diff()).is_some_and(|((c, _, _), f)| self.draft_stop(f, &c.layout).is_some()),
+            Some(Draft::Reply { thread }) => {
+                d.and_then(|d| d.threads.iter().find(|t| t.id == *thread)).is_some_and(|t| !t.resolved && self.current.as_ref() == Some(&t.path)) && self.file_diff().is_some()
+            }
+        };
+        if !shows {
+            self.typing = false;
+        }
     }
 
     fn cursor_stop(&self, layout: &Layout) -> Option<usize> {
@@ -995,14 +1059,18 @@ impl Review {
         Reply::Handled
     }
 
+    /// Resolve thread `t`, or reopen it; once while that is on its way.
     fn resolve(&mut self, t: &ReviewThread, ctx: &Ctx) -> Reply {
         let gh = match self.writer(ctx) {
             Ok(gh) => gh,
             Err(why) => return self.refuse("Not changed.", why),
         };
-        let (id, to) = (t.id.clone(), !t.resolved);
+        let (id, to, n) = (t.id.clone(), !t.resolved, self.number.unwrap_or_default());
+        if !self.resolving.insert(id.clone()) {
+            return Reply::Handled;
+        }
         self.failed = None;
-        ctx.run(Job::new(WRITE_LANE, "rv-resolve", move |_| gh.resolve_thread(&id, to)));
+        ctx.run(Job::new(WRITE_LANE, "rv-resolve", move |_| Ok::<_, Error>((n, id.clone(), gh.resolve_thread(&id, to)))));
         Reply::Handled
     }
 
@@ -1014,7 +1082,7 @@ impl Review {
         let Some(body) = self.drafts.get(&key).map(|a| a.text.trim().to_string()).filter(|t| !t.is_empty()) else {
             return Reply::Handled;
         };
-        if self.sending {
+        if self.sending.contains(&key) {
             return Reply::Handled;
         }
         let gh = match self.writer(ctx) {
@@ -1036,7 +1104,7 @@ impl Review {
                 Job::new(WRITE_LANE, "rv-reply", move |_| Ok::<_, Error>((n, k, gh.reply(&id, &body))))
             }
         };
-        self.sending = true;
+        self.sending.insert(key);
         self.failed = None;
         ctx.run(job);
         Reply::Handled
@@ -1091,10 +1159,10 @@ impl Review {
 
     /// The bar's submit and discard: refused with why, or asked first.
     fn ask(&mut self, what: u8, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
-        let Some(d) = d else {
+        let Some(d) = d.filter(|d| Some(d.summary.number) == self.number) else {
             return Reply::Handled;
         };
-        if self.busy.is_some() {
+        if self.busy.contains_key(&d.summary.number) {
             return Reply::Handled;
         }
         if let Err(why) = self.writer(ctx) {
@@ -1103,12 +1171,14 @@ impl Review {
         let pr = &d.summary;
         let number = format!("#{}", pr.number);
         let pending = self.pending_review(Some(d)).cloned();
+        let pin = |tag| Asked { tag, number: pr.number, head: d.head_sha.clone(), pending: pending.as_ref().map(|p| p.id.clone()) };
         if what == DISCARD {
-            let Some(p) = pending else {
+            let Some(p) = &pending else {
                 return self.refuse("Nothing to discard.", "There is no pending review on this pull request.");
             };
             let title = vec![Span::plain("Discard your pending review on "), Span::mono(&number), Span::plain("?")];
             let text = vec![Span::plain(&format!("{}. They are deleted from GitHub; this cannot be undone.", p.summary().replace("No comments yet", "It has no comments")))];
+            self.asked = Some(pin("rv-discard"));
             return Reply::Confirm(Dialog::new("rv-discard", title, text, "Discard", Confirm::CmdBackspace));
         }
         if pr.viewer_is_author && what != SUBMIT_COMMENT {
@@ -1125,11 +1195,18 @@ impl Review {
             _ => "No line comments go with it".into(),
         };
         let text = vec![Span::plain(&format!("“{}”. {with}; everyone on the pull request sees it.", pr.title))];
+        self.asked = Some(pin(tag));
         Reply::Confirm(Dialog::new(tag, title, text, label, shortcut).with_field("Summary (optional)").primary())
     }
 
+    /// A submit or discard dialog was confirmed: done for the pull
+    /// request, head and pending review it was opened on, or refused with
+    /// why when any of them changed under it (a push, a review read again).
     pub fn confirmed(&mut self, tag: &str, text: &str, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
-        let Some(d) = d else {
+        let Some(asked) = self.asked.take().filter(|a| a.tag == tag) else {
+            return Reply::Handled;
+        };
+        let Some(d) = d.filter(|d| Some(d.summary.number) == self.number && d.summary.number == asked.number) else {
             return Reply::Handled;
         };
         let gh = match self.writer(ctx) {
@@ -1137,14 +1214,23 @@ impl Review {
             Err(why) => return self.refuse("Not submitted.", why),
         };
         let n = d.summary.number;
+        if self.busy.contains_key(&n) {
+            return Reply::Handled;
+        }
+        let pending = self.pending_review(Some(d)).map(|p| p.id.clone());
         if tag == "rv-discard" {
-            let Some(id) = self.pending_review(Some(d)).map(|p| p.id.clone()) else {
-                return Reply::Handled;
+            let Some(id) = pending.filter(|id| asked.pending.as_ref() == Some(id)) else {
+                return self.refuse("Not discarded.", "Your pending review changed since you asked. Look at it again, then discard.");
             };
-            self.busy = Some("Discarding…");
+            self.busy.insert(n, "Discarding…");
             self.failed = None;
             ctx.run(Job::new(WRITE_LANE, "rv-discard", move |_| Ok::<_, Error>((n, gh.discard_review(&id)))));
             return Reply::Handled;
+        }
+        if d.head_sha != asked.head || pending != asked.pending {
+            self.reload = true;
+            let why = if d.head_sha != asked.head { format!("#{n} has new commits since you asked. Look them over, then submit again.") } else { "Your pending review changed since you asked. Look at it again, then submit.".to_string() };
+            return self.refuse("Review not submitted.", why);
         }
         let event = match tag {
             "rv-approve" => ReviewEvent::Approve,
@@ -1155,14 +1241,34 @@ impl Review {
         if d.summary.viewer_is_author && event != ReviewEvent::Comment {
             return Reply::Handled;
         }
-        let (pr_id, body) = (d.summary.id.clone(), text.trim().to_string());
-        self.busy = Some("Submitting…");
+        // On the head and the pending review the dialog was opened on, so
+        // GitHub cannot put it on a commit pushed since or on another
+        // pending review.
+        let (pr_id, body, head, pending) = (d.summary.id.clone(), text.trim().to_string(), asked.head, asked.pending);
+        self.busy.insert(n, "Submitting…");
         self.failed = None;
-        ctx.run(Job::new(WRITE_LANE, "rv-submit", move |_| Ok::<_, Error>((n, gh.submit_review(&pr_id, event, Some(&body))))));
+        ctx.run(Job::new(WRITE_LANE, "rv-submit", move |_| {
+            let shown = ReviewTarget { head: Some(head.as_str()).filter(|h| !h.is_empty()), pending: pending.as_deref() };
+            Ok::<_, Error>((n, gh.submit_review_as_shown(&pr_id, &shown, event, Some(&body))))
+        }));
         Reply::Handled
     }
 
-    pub fn done(&mut self, done: Done, ctx: &Ctx) -> Reply {
+    /// `d` if it is this review's pull request's: a comment, a viewed mark
+    /// or a resolve never goes to another one's.
+    fn own<'a>(&self, d: Option<&'a PullRequestDetail>) -> Option<&'a PullRequestDetail> {
+        d.filter(|d| Some(d.summary.number) == self.number)
+    }
+
+    /// An answer for the review; `d` is the detail shown.
+    pub fn done(&mut self, done: Done, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
+        let d = self.own(d);
+        let reply = self.answer(done, ctx);
+        self.settle(d, ctx);
+        reply
+    }
+
+    fn answer(&mut self, done: Done, ctx: &Ctx) -> Reply {
         match done.tag {
             "rv-files" => {
                 match done.take::<(u32, Option<String>, PrFiles)>() {
@@ -1220,70 +1326,86 @@ impl Review {
                 }
             }
             "rv-comment" => {
-                self.sending = false;
                 let Ok((n, key, r)) = done.take::<(u32, Draft, Result<PendingReview, Error>)>() else {
+                    // Not run: which one is not said; none is on its way now.
+                    self.sending.clear();
                     return Reply::Handled;
                 };
+                self.sending.remove(&key);
                 match r {
                     Ok(p) => {
-                        self.drafts.remove(&key);
-                        if self.composing.as_ref() == Some(&key) {
-                            self.composing = None;
-                            self.typing = false;
-                        }
+                        self.sent(&key);
                         if Some(n) == self.number {
                             self.pending = Some(Some(p));
                             self.reload = true;
                         }
                     }
-                    Err(e) => self.failed = Some(("Comment not added.".into(), format!("{e}. The draft is kept."))),
+                    Err(e) if Some(n) == self.number => self.failed = Some(("Comment not added.".into(), format!("{e}. The draft is kept."))),
+                    Err(_) => {}
                 }
             }
             "rv-reply" => {
-                self.sending = false;
                 let Ok((n, key, r)) = done.take::<(u32, Draft, Result<(), Error>)>() else {
+                    self.sending.clear();
                     return Reply::Handled;
                 };
+                self.sending.remove(&key);
                 match r {
                     Ok(()) => {
-                        self.drafts.remove(&key);
-                        if self.composing.as_ref() == Some(&key) {
-                            self.composing = None;
-                            self.typing = false;
-                        }
+                        self.sent(&key);
                         self.reload = Some(n) == self.number;
                     }
-                    Err(e) => self.failed = Some(("Reply not sent.".into(), format!("{e}. The draft is kept."))),
+                    Err(e) if Some(n) == self.number => self.failed = Some(("Reply not sent.".into(), format!("{e}. The draft is kept."))),
+                    Err(_) => {}
                 }
             }
-            "rv-resolve" => match done.take::<()>() {
-                Ok(()) => self.reload = true,
-                Err(e) => self.failed = Some(("Not changed.".into(), e.to_string())),
-            },
-            "rv-submit" | "rv-discard" => {
-                let tag = done.tag;
-                self.busy = None;
-                let Ok((n, r)) = done.take::<(u32, Result<(), Error>)>() else {
+            "rv-resolve" => {
+                let Ok((n, id, r)) = done.take::<(u32, String, Result<(), Error>)>() else {
+                    self.resolving.clear();
                     return Reply::Handled;
                 };
+                self.resolving.remove(&id);
+                match r {
+                    _ if Some(n) != self.number => {}
+                    Ok(()) => self.reload = true,
+                    Err(e) => self.failed = Some(("Not changed.".into(), e.to_string())),
+                }
+            }
+            "rv-submit" | "rv-discard" => {
+                let tag = done.tag;
+                let Ok((n, r)) = done.take::<(u32, Result<(), Error>)>() else {
+                    self.busy.clear();
+                    return Reply::Handled;
+                };
+                self.busy.remove(&n);
                 match r {
                     Ok(()) => {
                         if Some(n) == self.number {
                             self.pending = Some(None);
+                            self.reload = true;
                         }
                         self.changed = true;
-                        self.reload = true;
                     }
-                    Err(e) => {
+                    Err(e) if Some(n) == self.number => {
                         let what = if tag == "rv-discard" { "Not discarded." } else { "Review not submitted." };
                         self.failed = Some((what.into(), e.to_string()));
                     }
+                    Err(_) => {}
                 }
             }
             _ => return Reply::Ignored,
         }
         let _ = ctx;
         Reply::Handled
+    }
+
+    /// The draft `key` was sent: it goes, and its field closes if open.
+    fn sent(&mut self, key: &Draft) {
+        self.drafts.remove(key);
+        if self.composing.as_ref() == Some(key) {
+            self.composing = None;
+            self.typing = false;
+        }
     }
 
     // Keys ----------------------------------------------------------------------
@@ -1348,6 +1470,13 @@ impl Review {
     }
 
     pub fn key(&mut self, key: &Key, m: Mods, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
+        let d = self.own(d);
+        let reply = self.key_in(key, m, d, ctx);
+        self.settle(d, ctx);
+        reply
+    }
+
+    fn key_in(&mut self, key: &Key, m: Mods, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
         if self.filtering {
             return self.filter_key(key, m);
         }
@@ -1406,7 +1535,7 @@ impl Review {
                     self.scroll_by(if m.shift { -r } else { r }, d, ctx);
                 }
                 "G" => self.scroll_by(1e9, d, ctx),
-                "h" | "l" => return self.key(&if c == "h" { Key::Left } else { Key::Right }, Mods::default(), d, ctx),
+                "h" | "l" => return self.key_in(&if c == "h" { Key::Left } else { Key::Right }, Mods::default(), d, ctx),
                 "n" => self.step_file(1),
                 "p" => self.step_file(-1),
                 "]" => self.step_change(1, d, ctx),
@@ -1461,7 +1590,7 @@ impl Review {
     pub fn enter(&mut self) -> Reply {
         if let Some(Sel::Dir(dir)) = self.sel.clone() {
             self.toggle_dir(&dir);
-            }
+        }
         Reply::Handled
     }
 
@@ -1478,6 +1607,13 @@ impl Review {
     }
 
     pub fn action(&mut self, index: u8, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
+        let d = self.own(d);
+        let reply = self.action_in(index, d, ctx);
+        self.settle(d, ctx);
+        reply
+    }
+
+    fn action_in(&mut self, index: u8, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
         match index {
             CLOSE => Reply::Command(Command::Back),
             UNIFIED | SPLIT => {
@@ -1568,7 +1704,9 @@ impl Review {
     }
 
     pub fn scroll(&mut self, points: f32, d: Option<&PullRequestDetail>, ctx: &Ctx) -> bool {
+        let d = self.own(d);
         self.scroll_by(points, d, ctx);
+        self.settle(d, ctx);
         true
     }
 
@@ -1576,7 +1714,7 @@ impl Review {
         if self.filtering {
             self.filter.preedit.clear();
             self.filter.insert(crate::tabs::first_line(text));
-            } else if self.typing
+        } else if self.typing
             && let Some(k) = self.composing.clone()
         {
             let a = self.drafts.entry(k).or_default();
@@ -1653,7 +1791,7 @@ impl Review {
             Some(p) => format!("{} · only you can see it until you submit", p.summary()),
             None => "No pending review · c comments on a line; a review can also go without line comments".into(),
         };
-        let busy = self.busy;
+        let busy = self.number.and_then(|n| self.busy.get(&n).copied());
         let b = |label: &str, keys: &str, kind: ButtonKind, action: u8, disabled: bool| ActionView {
             button: ButtonView { disabled: disabled || off || busy.is_some(), ..button(busy.filter(|_| action == SUBMIT_APPROVE).unwrap_or(label), Some(keys), kind) },
             action,
@@ -1996,6 +2134,7 @@ impl Review {
     }
 
     pub fn view(&self, d: Option<&PullRequestDetail>, summary: Option<&PullRequest>, ctx: &Ctx) -> ScreenView {
+        let d = self.own(d);
         if let Some(body) = super::pulls::access_notice(&ctx.github.access, "Pull requests") {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }

@@ -3,7 +3,7 @@
 //! (no network), given to the screen as the worker would.
 
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use nyx_git::github::{Attention, BranchPr, CheckState, MergeState, Mergeable, PrCounts, PrFilter, PrPage, PullRequestDetail, ReviewState, merge_box};
 use nyx_git::{Head, Status};
@@ -99,7 +99,7 @@ pub(super) fn counts(_t: &Temp) -> PrCounts {
 }
 
 pub(super) fn listing(filter: PrFilter, page: PrPage, offline: Option<String>, fetched_at: i64) -> Listing {
-    Listing { filter, page, more: false, fetched_at, offline }
+    Listing { filter, page, more: false, read: 0, fetched_at, offline }
 }
 
 /// The panel on Pull requests with the open list and the counts read.
@@ -310,11 +310,11 @@ fn offline_shows_the_cached_list_with_a_banner() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let offline = handle(script);
-    let l = read_list(&offline, PrFilter::Open, Some(&cache.0)).unwrap();
+    let l = read_list(&offline, PrFilter::Open, Some(&cache.0), 1).unwrap();
     assert!(l.offline.is_some());
     assert_eq!(l.fetched_at, then);
     // Without a cache it is the error.
-    assert!(matches!(read_list(&offline, PrFilter::Open, None), Err(Error::Offline(_))));
+    assert!(matches!(read_list(&offline, PrFilter::Open, None, 1), Err(Error::Offline(_))));
     let mut p = panel(&t, "");
     p.go(Section::PullRequests);
     give(&mut p, LIST_LANE, "prs-open", Ok(l));
@@ -337,7 +337,7 @@ fn offline_from_the_start_reads_the_cache() {
     // The check found the repository but not GitHub: the handle is kept.
     let gh = p.env.github.handle().cloned().unwrap();
     p.env.github = super::super::github::Store::new(None);
-    p.env.github.done(answer(To::Panel, super::super::github::LANE, "gh-access", Ok(super::super::github::tests::checked(gh, Err(Error::Offline("no network".into()))))));
+    p.env.github.done(answer(To::Panel, super::super::github::LANE, "gh-access", Ok(super::super::github::tests::checked(gh, Err(Error::Offline("no network".into()))))), Instant::now());
     assert_eq!(p.env.github.access, Access::Offline("no network".into()));
     assert!(p.env.github.handle().is_none() && p.env.github.offline_handle().is_some());
     p.go(Section::PullRequests);
@@ -377,7 +377,7 @@ fn the_next_page_comes_as_the_selection_nears_the_end() {
         pr.number += 1000;
     }
     next.next = None;
-    give(&mut p, LIST_LANE, "prs-more", Ok(Listing { filter: PrFilter::Open, page: next, more: true, fetched_at: 0, offline: None }));
+    give(&mut p, LIST_LANE, "prs-more", Ok(Listing { filter: PrFilter::Open, page: next, more: true, read: 1, fetched_at: 0, offline: None }));
     assert_eq!(pr_rows(&p).len(), 10);
     assert!(!matches!(rows(&p).last(), Some(RowView::Pr(Line::More(_)))));
 }
@@ -663,7 +663,7 @@ fn plain_return_never_merges_and_blocked_never_asks() {
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-merge")]);
     // Its answer: the page, the list and GitHub are read again.
     drop_tasks(&mut p);
-    give(&mut p, WRITE_LANE, "pr-merge", Ok(()));
+    give(&mut p, WRITE_LANE, "pr-merge", Ok((418u32, Ok::<(), Error>(()))));
     let w = waiting(&p);
     assert!(w.contains(&(PULL_LANE, "pr-detail")) && w.contains(&(LIST_LANE, "prs-open")), "{w:?}");
 }
@@ -694,7 +694,7 @@ fn replies_send_only_with_cmd_return_and_keep_their_draft() {
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
     // Sent: the draft goes, the page is read again.
     drop_tasks(&mut p);
-    give(&mut p, WRITE_LANE, "pr-comment", Ok(()));
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((418u32, String::new(), Ok::<(), Error>(()))));
     assert!(!p.editing());
     assert!(page(&p).dock.is_some_and(|d| matches!(d, Dock::Merge(_))));
     assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
@@ -798,4 +798,278 @@ fn the_sheet_has_both_groups() {
     let pr = groups.iter().find(|g| g.title == "Pull request").unwrap();
     assert!(pr.rows.iter().any(|(k, w)| k == &["⌘↩".to_string()] && w.starts_with("Merge")));
     assert!(pr.rows.iter().any(|(k, _)| k == &["x".to_string()]));
+}
+
+/// The panel on #418's page, its detail mergeable.
+fn mergeable_page(t: &Temp) -> Panel {
+    let mut p = opened(t);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, mergeable(t))));
+    drop_tasks(&mut p);
+    p
+}
+
+fn banner(p: &Panel) -> Option<(String, String)> {
+    p.view(1.0).screen.banner.map(|b| (b.strong, b.text))
+}
+
+#[test]
+fn a_merge_is_of_the_head_and_method_the_dialog_showed() {
+    let t = Temp::new("merge-head");
+    let mut p = mergeable_page(&t);
+    let seen = mergeable(&t).head_sha;
+    p.key(&Key::Enter, cmd());
+    assert_eq!(p.dialog.as_ref().unwrap().tag, format!("merge:418:squash:{seen}"));
+    // The author pushes; the store's read brings the new head in while
+    // the dialog is open, and GitHub now prefers merge commits.
+    let mut pushed = mergeable(&t);
+    pushed.head_sha = "c0ffee0000000000000000000000000000000000".into();
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, pushed)));
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none());
+    // Not merged: said why, and the page read again.
+    assert!(!waiting(&p).contains(&(WRITE_LANE, "pr-merge")), "{:?}", waiting(&p));
+    let (strong, text) = banner(&p).unwrap();
+    assert_eq!(strong, "Not merged.");
+    assert!(text.contains("new commits") && text.contains("c0ffee0"), "{text}");
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    // Asked again: the dialog is for the head now shown, and merges it.
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert_eq!(p.dialog.as_ref().unwrap().tag, "merge:418:squash:c0ffee0000000000000000000000000000000000");
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-merge")]);
+    assert_eq!(banner(&p), None);
+    // On its way: the button says so and ⌘↩ asks nothing.
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!() };
+    assert!(m.button.button.disabled && m.button.button.label == "Merging…");
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none());
+}
+
+#[test]
+fn cmd_return_on_a_kept_draft_sends_it_and_never_asks_to_merge() {
+    let t = Temp::new("merge-draft");
+    let mut p = mergeable_page(&t);
+    key(&mut p, "r");
+    for c in ["o", "k"] {
+        key(&mut p, c);
+    }
+    // Esc keeps the draft: its box stays, with "Send ⌘↩", the merge box
+    // hidden.
+    p.key(&Key::Escape, Mods::default());
+    assert!(!p.editing());
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.field.button.as_ref().unwrap().button.keys.as_deref(), Some("⌘↩"));
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none(), "⌘↩ is the box's Send, not a merge");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
+    // Again while it is on its way (no answer yet): not sent twice, and
+    // still no merge.
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    p.click_action(super::pull::MERGE);
+    assert!(p.dialog.is_none());
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+}
+
+/// Esc until the list shows (out of a field, a review, a page).
+pub(super) fn back_to_list(p: &mut Panel) {
+    for _ in 0..4 {
+        if p.stacks[1].top().page == Page::List {
+            return;
+        }
+        p.key(&Key::Escape, Mods::default());
+    }
+    assert_eq!(p.stacks[1].top().page, Page::List);
+}
+
+/// The panel on #412's page (pr-418.json as #412), from #418's.
+fn to_412(p: &mut Panel, t: &Temp) {
+    back_to_list(p);
+    key(p, "j");
+    p.key(&Key::Enter, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("412".into()));
+    let mut d = mergeable(t);
+    d.summary.number = 412;
+    d.summary.id = "PR_412".into();
+    give(p, PULL_LANE, "pr-detail", Ok((412u32, d)));
+}
+
+fn reply_lines(p: &Panel) -> Vec<String> {
+    match page(p).dock {
+        Some(Dock::Reply(r)) => r.field.area.lines,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn drafts_sends_and_their_answers_belong_to_their_pull_request() {
+    let t = Temp::new("drafts");
+    let mut p = mergeable_page(&t);
+    // A draft on #418, sent; and one more kept.
+    key(&mut p, "r");
+    key(&mut p, "a");
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
+    // On #412 while it is on its way: its own empty draft, not #418's.
+    to_412(&mut p, &t);
+    key(&mut p, "r");
+    assert_eq!(reply_lines(&p).concat(), "");
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.title, "Comment on #412");
+    assert!(!r.field.button.unwrap().button.label.starts_with("Sending"), "#418's send is not #412's");
+    key(&mut p, "b");
+    // #418's answer: #412's field and draft stay as they are.
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((418u32, String::new(), Ok::<(), Error>(()))));
+    assert!(p.editing());
+    assert_eq!(reply_lines(&p).concat(), "b");
+    // A failure for #418 is not said on #412.
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((418u32, String::new(), Err::<(), Error>(Error::Other("boom".into())))));
+    assert_eq!(banner(&p), None);
+    assert_eq!(reply_lines(&p).concat(), "b");
+    // #412's own send goes once, however often ⌘↩ is pressed before its
+    // answer.
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    p.click_action(super::pull::SEND);
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+    // Its failure is said here, with the draft kept.
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((412u32, String::new(), Err::<(), Error>(Error::Other("boom".into())))));
+    assert_eq!(banner(&p).map(|b| b.0), Some("Not sent.".into()));
+    assert_eq!(reply_lines(&p).concat(), "b");
+}
+
+#[test]
+fn a_merge_of_one_pull_request_is_not_another_ones() {
+    let t = Temp::new("merging");
+    let mut p = mergeable_page(&t);
+    p.key(&Key::Enter, cmd());
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-merge")]);
+    to_412(&mut p, &t);
+    // #412 can be merged while #418's merge is out.
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!() };
+    assert_eq!(m.button.button.label, "Squash and merge");
+    assert!(!m.button.button.disabled);
+    // #418's failure is not #412's banner.
+    give(&mut p, WRITE_LANE, "pr-merge", Ok((418u32, Err::<(), Error>(Error::Other("Head branch was modified".into())))));
+    assert_eq!(banner(&p), None);
+}
+
+#[test]
+fn the_thread_selected_stays_selected_when_the_page_is_read_again() {
+    let t = Temp::new("stop-identity");
+    let mut p = opened(&t);
+    let on_thread = |p: &mut Panel| all_rows(p).iter().any(|r| r.selected && matches!(&r.kind, PullKind::Place { path, .. } if path.ends_with("rank.rs")));
+    for _ in 0..60 {
+        if on_thread(&mut p) {
+            break;
+        }
+        key(&mut p, "j");
+    }
+    assert!(on_thread(&mut p));
+    // A check added above it: the thread is the same, its index is not.
+    let mut d = detail(&t);
+    let mut extra = d.checks[0].clone();
+    extra.name = "Lint".into();
+    d.checks.insert(0, extra);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    assert!(on_thread(&mut p), "the selection followed the thread");
+    // `x` acts on it; twice while on its way is once.
+    drop_tasks(&mut p);
+    key(&mut p, "x");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-resolve")]);
+    drop_tasks(&mut p);
+    key(&mut p, "x");
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+    // A thread gone: nothing selected.
+    let mut d = detail(&t);
+    d.threads.clear();
+    d.timeline.retain(|i| !matches!(i, nyx_git::github::TimelineItem::Thread(_)));
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    assert!(all_rows(&mut p).iter().all(|r| !r.selected));
+}
+
+#[test]
+fn files_are_read_for_the_pull_request_shown() {
+    let t = Temp::new("files-number");
+    let mut p = opened(&t);
+    for _ in 0..3 {
+        key(&mut p, "]");
+    }
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")));
+    // #418's files never come; #412's Files tab reads #412's.
+    drop_tasks(&mut p);
+    to_412(&mut p, &t);
+    drop_tasks(&mut p);
+    for _ in 0..3 {
+        key(&mut p, "]");
+    }
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")), "{:?}", waiting(&p));
+    assert!(kinds(&p).iter().any(|k| matches!(k, PullKind::Note { text, .. } if text == "Reading the changed files…")));
+}
+
+#[test]
+fn only_a_plain_c_checks_out_from_the_page() {
+    let t = Temp::new("ctrl-c");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    for m in [Mods { ctrl: true, ..Mods::default() }, Mods { alt: true, ..Mods::default() }, cmd()] {
+        p.key(&Key::Char("c".into()), m);
+    }
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+    key(&mut p, "c");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-checkout")]);
+}
+
+#[test]
+fn a_next_page_of_an_older_read_is_dropped() {
+    let t = Temp::new("more-stale");
+    let mut p = listed(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-more")));
+    drop_tasks(&mut p);
+    // Read again (`r`) before the page came: the first page is new.
+    key(&mut p, "r");
+    give(&mut p, LIST_LANE, "prs-open", Ok(listing(PrFilter::Open, open_page(&t), None, epoch(SystemTime::now()))));
+    let mut next = open_page(&t);
+    for pr in &mut next.prs {
+        pr.number += 1000;
+    }
+    next.next = None;
+    give(&mut p, LIST_LANE, "prs-more", Ok(Listing { filter: PrFilter::Open, page: next, more: true, read: 1, fetched_at: 0, offline: None }));
+    assert_eq!(pr_rows(&p).len(), 5, "the old read's next page is not added");
+    // Nor its cursor kept (it had none): the new read's next page is still
+    // to come.
+    assert!(matches!(rows(&p).last(), Some(RowView::Pr(Line::More(_)))), "{:?}", rows(&p).last());
+}
+
+#[test]
+fn the_page_is_laid_out_once_not_on_every_view_and_key() {
+    let t = Temp::new("laid-once");
+    let mut p = opened(&t);
+    // A comment with a 65,000-character token, as bots write them.
+    let mut d = detail(&t);
+    d.body = format!("{}\n\nok", "x".repeat(65_000));
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    let _ = page(&p);
+    let before = super::pull::layouts();
+    for _ in 0..5 {
+        let _ = page(&p);
+        key(&mut p, "j");
+        key(&mut p, "k");
+        p.scroll(40.0);
+    }
+    assert_eq!(super::pull::layouts(), before, "nothing it shows changed");
+    // Another tab: laid out again, once.
+    key(&mut p, "]");
+    let _ = page(&p);
+    let _ = page(&p);
+    assert_eq!(super::pull::layouts(), before + 1);
 }

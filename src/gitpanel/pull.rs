@@ -11,7 +11,9 @@
 //! button, then a confirmation; never plain Return, and never while GitHub
 //! says it is blocked. Comments and replies are sent with ⌘↩ or a click.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
@@ -24,7 +26,7 @@ use super::dialog::{Confirm, Dialog};
 use super::github::{Access, PULL_LANE, WRITE_LANE};
 use super::markdown::{self, ParaKind, wrap, wrap_plain};
 use super::list::Page;
-use super::pulls::{access_notice, short_age, state_icon};
+use super::pulls::{access_notice, epoch, short_age, state_icon};
 use super::screen::{self, Command, Ctx, Reply};
 use super::textarea::TextArea;
 use super::worker::{Done, Job};
@@ -89,13 +91,26 @@ impl Tab {
 /// What `j` / `k` stop on and ↩ acts on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
-    /// A check: its page, when it has one.
-    Check(Option<String>),
+    /// A check: its name, and its page when it has one.
+    Check { name: String, url: Option<String> },
     /// A review thread: its id, whether it is resolved, the first author
     /// and its path, for a reply.
     Thread { id: String, resolved: bool, who: String, path: String },
     Commit(String),
     File(String),
+}
+
+impl Stop {
+    /// The same thing on the page, read again: a thread by its id (it may
+    /// have been resolved since), a check by its name.
+    fn same(&self, other: &Stop) -> bool {
+        match (self, other) {
+            (Stop::Check { name: a, .. }, Stop::Check { name: b, .. }) => a == b,
+            (Stop::Thread { id: a, .. }, Stop::Thread { id: b, .. }) => a == b,
+            (Stop::Commit(a), Stop::Commit(b)) | (Stop::File(a), Stop::File(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// What a reply goes to.
@@ -115,6 +130,48 @@ impl Target {
         }
     }
 }
+
+/// What a merge confirmation is for, carried in the dialog's tag: the pull
+/// request, the head and the method shown when it opened. The merge is of
+/// that head, that way, or none.
+#[derive(Clone, Debug, PartialEq)]
+struct MergeAsk {
+    number: u32,
+    head: String,
+    method: MergeMethod,
+}
+
+impl MergeAsk {
+    fn tag(&self) -> String {
+        let m = match self.method {
+            MergeMethod::Squash => "squash",
+            MergeMethod::Merge => "merge",
+            MergeMethod::Rebase => "rebase",
+        };
+        format!("merge:{}:{m}:{}", self.number, self.head)
+    }
+
+    fn parse(tag: &str) -> Option<MergeAsk> {
+        let mut it = tag.splitn(4, ':');
+        if it.next()? != "merge" {
+            return None;
+        }
+        let number = it.next()?.parse().ok()?;
+        let method = match it.next()? {
+            "squash" => MergeMethod::Squash,
+            "merge" => MergeMethod::Merge,
+            "rebase" => MergeMethod::Rebase,
+            _ => return None,
+        };
+        let head = it.next().filter(|h| !h.is_empty())?.to_string();
+        Some(MergeAsk { number, head, method })
+    }
+}
+
+/// What the page was laid out for: the detail, the tab, what else it
+/// shows (`Pull::rev`), the width, the mono advance and the minute (the
+/// ages in it).
+type LaidKey = (usize, Tab, u64, u32, u32, i64);
 
 /// The page laid out: its rows with their tops, and the stops.
 struct Laid {
@@ -142,8 +199,10 @@ pub struct Pull {
     /// The last read failed (what was read before still shows).
     error: Option<Error>,
     files: HashMap<u32, PrFiles>,
-    files_loading: bool,
-    files_error: Option<Error>,
+    /// The files of this pull request are being read.
+    files_loading: Option<u32>,
+    /// Reading the files of this pull request failed.
+    files_error: Option<(u32, Error)>,
     /// The review was asked for (↩ on a file, ⇧R): at this file, or at
     /// the first not viewed. Taken by `Pulls`, which holds the review.
     review: Option<Option<String>>,
@@ -153,18 +212,39 @@ pub struct Pull {
     method: Option<MergeMethod>,
     /// `m`: ←/→ change the method.
     merge_focus: bool,
-    merging: bool,
-    /// A merge, a comment or a resolve failed: why.
-    failed: Option<(String, String)>,
-    /// Drafts of replies, by target (`Target::key`).
-    drafts: HashMap<String, TextArea>,
+    /// The pull requests being merged.
+    merging: HashSet<u32>,
+    /// A merge, a comment or a resolve on this pull request failed: why.
+    failed: Option<(u32, String, String)>,
+    /// Drafts of replies, by pull request and target (`Target::key`).
+    drafts: HashMap<(u32, String), TextArea>,
     /// The reply being written, and whether its field has the keys.
     reply: Option<Target>,
     typing: bool,
-    sending: bool,
+    /// Comments and replies on their way, by pull request and target: one
+    /// at a time each.
+    sending: HashSet<(u32, String)>,
+    /// Threads being resolved or reopened, by id.
+    resolving: HashSet<String>,
     /// GitHub changed by an action here: the list reads again.
     changed: bool,
     asked: Option<Instant>,
+    /// Bumped when what the page shows changes other than its detail: the
+    /// files read, or not.
+    rev: u64,
+    /// The page as last laid out, and for what.
+    laid: RefCell<Option<(LaidKey, Rc<Laid>)>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a page was laid out on this thread (tests).
+#[cfg(test)]
+pub fn layouts() -> usize {
+    LAYOUTS.with(|n| n.get())
 }
 
 /// Check out pull request `number` with gh (in the list and on the page).
@@ -300,12 +380,13 @@ impl Pull {
             self.stop = None;
             self.method = None;
             self.merge_focus = false;
+            // The reply, the selection and the method were for the other
+            // one; its drafts, sends and merges stay its own (keyed by
+            // number), and so does why one of them failed.
             self.reply = None;
             self.typing = false;
-            self.failed = None;
             self.review = None;
             self.error = None;
-            self.files_error = None;
         }
         self.number = Some(number);
         self.summary = summary;
@@ -342,10 +423,12 @@ impl Pull {
         let (Some(n), Some(gh)) = (self.number, ctx.github.handle().cloned()) else {
             return;
         };
-        if self.files_loading {
+        // Being read for this one. A read for another is replaced: its
+        // answer, older than this ask, is dropped by the worker.
+        if self.files_loading == Some(n) {
             return;
         }
-        self.files_loading = true;
+        self.files_loading = Some(n);
         ctx.run(Job::new(PULL_LANE, "pr-files", move |_| gh.pull_request_files(n).map(|f| (n, f))).coalesced());
     }
 
@@ -358,13 +441,27 @@ impl Pull {
         self.reply.is_some() && self.typing
     }
 
+    /// The draft's key: this pull request and the reply's target.
+    fn draft_key(&self) -> Option<(u32, String)> {
+        Some((self.number?, self.reply.as_ref()?.key()))
+    }
+
     fn draft(&self) -> Option<&TextArea> {
-        self.reply.as_ref().and_then(|t| self.drafts.get(&t.key()))
+        self.draft_key().and_then(|k| self.drafts.get(&k))
     }
 
     fn draft_mut(&mut self) -> Option<&mut TextArea> {
-        let key = self.reply.as_ref()?.key();
+        let key = self.draft_key()?;
         Some(self.drafts.entry(key).or_default())
+    }
+
+    /// The reply being written is on its way.
+    fn sending_this(&self) -> bool {
+        self.draft_key().is_some_and(|k| self.sending.contains(&k))
+    }
+
+    fn merging_this(&self) -> bool {
+        self.number.is_some_and(|n| self.merging.contains(&n))
     }
 
     fn field_rows(&self) -> usize {
@@ -381,14 +478,15 @@ impl Pull {
                 Target::Comment => format!("Comment on #{}", self.number.unwrap_or_default()),
                 Target::Thread { who, path, .. } => format!("Reply to {who} on {}", path.rsplit('/').next().unwrap_or(path)),
             };
-            let label = if self.sending { "Sending…" } else { "Send" };
+            let sending = self.sending_this();
+            let label = if sending { "Sending…" } else { "Send" };
             let field = FieldView {
                 area: self.draft().map(|d| d.view(rows)).unwrap_or_else(|| TextArea::default().view(rows)),
                 placeholder: "Write a reply. ⌘↩ sends it; Esc keeps the draft.".into(),
                 focused: self.typing,
                 rows,
                 action: FIELD,
-                button: Some(ActionView { button: ButtonView { disabled: blank || self.sending, ..button(label, Some("⌘↩"), ButtonKind::Primary) }, action: SEND }),
+                button: Some(ActionView { button: ButtonView { disabled: blank || sending, ..button(label, Some("⌘↩"), ButtonKind::Primary) }, action: SEND }),
                 note: None,
                 hints: Vec::new(),
             };
@@ -413,8 +511,9 @@ impl Pull {
             })
             .collect();
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
-        let label = if self.merging { "Merging…".to_string() } else { chosen.label().to_string() };
-        let b = ButtonView { disabled: mb.blocked || !available || self.merging, ..button(&label, Some("⌘↩"), ButtonKind::Primary) };
+        let merging = self.merging_this();
+        let label = if merging { "Merging…".to_string() } else { chosen.label().to_string() };
+        let b = ButtonView { disabled: mb.blocked || !available || merging, ..button(&label, Some("⌘↩"), ButtonKind::Primary) };
         let message = if mb.message.is_empty() { "This branch can be merged.".to_string() } else { mb.message.clone() };
         // The sentence beside the button, after "Blocked." on its first line.
         let room = (ctx.width - 2.0 * 12.0 - 25.0 - 190.0).max(120.0);
@@ -440,7 +539,7 @@ impl Pull {
     }
 
     fn banner(&self, ctx: &Ctx) -> Option<BannerView> {
-        if let Some((strong, why)) = &self.failed {
+        if let Some((_, strong, why)) = self.failed.as_ref().filter(|f| Some(f.0) == self.number) {
             return Some(BannerView { strong: strong.clone(), text: why.clone(), action: None });
         }
         let loaded = self.number.and_then(|n| self.details.get(&n))?;
@@ -572,7 +671,7 @@ impl Pull {
                     self.checks_card(d, &mut st, &mut stops);
                 }
             }
-            Tab::Files => match (self.number.and_then(|n| self.files.get(&n)), &self.files_error) {
+            Tab::Files => match (self.number.and_then(|n| self.files.get(&n)), self.files_error.as_ref().filter(|e| Some(e.0) == self.number).map(|e| &e.1)) {
                 (Some(files), _) => {
                     for f in &files.files {
                         stops.push((Stop::File(f.path.clone()), st.rows.len()));
@@ -591,10 +690,8 @@ impl Pull {
                 }
             },
         }
-        // The stops' rows show they are selected.
-        if let Some((_, r)) = self.stop.and_then(|k| stops.get(k)) {
-            st.rows[*r].1.selected = true;
-        }
+        #[cfg(test)]
+        LAYOUTS.with(|n| n.set(n.get() + 1));
         let height = st.y;
         Laid { rows: st.rows, height, stops }
     }
@@ -604,7 +701,7 @@ impl Pull {
         st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: PullKind::Heading { title: "Checks".into(), note: d.checks_line() }, ..PullRow::default() });
         for c in &d.checks {
             let (icon, tone) = check_icon(c.state);
-            stops.push((Stop::Check(c.url.clone()), st.rows.len()));
+            stops.push((Stop::Check { name: c.name.clone(), url: c.url.clone() }, st.rows.len()));
             let hit = item_hit(stops.len() - 1);
             let kind = PullKind::Check { icon, tone, name: c.name.clone(), word: c.state.label().into(), note: check_note(c), details: c.url.is_some() };
             st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), hit, kind, ..PullRow::default() });
@@ -730,9 +827,21 @@ impl Pull {
         }
     }
 
-    /// The page as laid out, with the scroll and the stop kept in it.
-    fn laid(&self, ctx: &Ctx) -> Option<Laid> {
-        self.detail().map(|d| self.lay_out(d, ctx))
+    /// The page as laid out: made again only when the detail, the tab,
+    /// the files, the width or the minute changed, not on every view, key
+    /// and scroll.
+    fn laid(&self, ctx: &Ctx) -> Option<Rc<Laid>> {
+        let d = self.detail()?;
+        let key: LaidKey = (Arc::as_ptr(d) as usize, self.tab, self.rev, ctx.width.to_bits(), ctx.mono.to_bits(), epoch(ctx.now).div_euclid(60));
+        let mut slot = self.laid.borrow_mut();
+        if let Some((k, l)) = slot.as_ref()
+            && *k == key
+        {
+            return Some(Rc::clone(l));
+        }
+        let l = Rc::new(self.lay_out(d, ctx));
+        *slot = Some((key, Rc::clone(&l)));
+        Some(l)
     }
 
     pub fn view(&self, ctx: &Ctx, extra: Option<BannerView>) -> ScreenView {
@@ -751,7 +860,7 @@ impl Pull {
         if let Some(body) = access_notice(&ctx.github.access, "Pull requests") {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }
-        let Some(d) = self.detail() else {
+        let Some(laid) = self.laid(ctx) else {
             let n = self.number.unwrap_or_default();
             let body = match &self.error {
                 Some(Error::NotFound(_)) => screen::empty(
@@ -769,9 +878,16 @@ impl Pull {
         };
         let banner = extra.or_else(|| self.banner(ctx));
         let room = self.room(ctx, banner.is_some());
-        let laid = self.lay_out(d, ctx);
         let top = self.scroll.clamp(0.0, (laid.height - room).max(0.0));
-        let rows = laid.rows.into_iter().filter(|(y, r)| *y >= top - 0.5 && y + r.height <= top + room + 0.5).map(|(y, r)| (y - top, r)).collect();
+        // The stop's row shows it is selected.
+        let selected = self.stop.and_then(|k| laid.stops.get(k)).map(|s| s.1);
+        let rows = laid
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (y, r))| *y >= top - 0.5 && y + r.height <= top + room + 0.5)
+            .map(|(i, (y, r))| (y - top, PullRow { selected: Some(i) == selected, ..r.clone() }))
+            .collect();
         let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room });
         let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
         ScreenView { banner, body, footer, stale, ..ScreenView::default() }
@@ -860,7 +976,7 @@ impl Pull {
             return Reply::Handled;
         }
         match self.stop_at(ctx) {
-            Some(Stop::Check(Some(url))) => Reply::Command(Command::OpenUrl(url)),
+            Some(Stop::Check { url: Some(url), .. }) => Reply::Command(Command::OpenUrl(url)),
             Some(Stop::File(path)) => self.open_file(path),
             Some(Stop::Thread { id, who, path, .. }) => self.compose(Target::Thread { id, who, path }),
             _ => Reply::Handled,
@@ -908,11 +1024,12 @@ impl Pull {
         self.merge_focus = false;
         self.reply = Some(target);
         self.typing = true;
-        self.failed = None;
+        self.clear_failed();
         Reply::Handled
     }
 
-    /// Ask before merging; nothing while blocked.
+    /// Ask before merging; nothing while blocked. The dialog is for the
+    /// head and the method it shows (`MergeAsk`), whatever is read after.
     fn ask_merge(&mut self) -> Reply {
         let Some(d) = self.detail() else {
             return Reply::Handled;
@@ -920,9 +1037,11 @@ impl Pull {
         let mb = merge_box(d);
         let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
-        if !d.summary.state.is_open() || mb.blocked || !available || self.merging {
+        // The reply box hides the merge box: nothing to confirm from.
+        if !d.summary.state.is_open() || mb.blocked || !available || self.merging_this() || d.head_sha.is_empty() || self.reply.is_some() {
             return Reply::Handled;
         }
+        let ask = MergeAsk { number: d.summary.number, head: d.head_sha.clone(), method: chosen };
         let pr = &d.summary;
         let title = vec![Span::plain("Merge "), Span::mono(&format!("#{}", pr.number)), Span::plain("?")];
         let how = match chosen {
@@ -935,7 +1054,7 @@ impl Pull {
             Span::mono(&pr.base),
             Span::plain(" on GitHub. This cannot be undone from NyX."),
         ];
-        Reply::Confirm(Dialog::new("merge", title, text, chosen.label(), Confirm::CmdEnter))
+        Reply::Confirm(Dialog::new(&ask.tag(), title, text, chosen.label(), Confirm::CmdEnter))
     }
 
     fn method_step(&mut self, by: isize) {
@@ -952,21 +1071,33 @@ impl Pull {
         self.method = Some(mb.methods[(at + by).rem_euclid(n) as usize].method);
     }
 
+    /// Forget why something failed, if it was on this pull request.
+    fn clear_failed(&mut self) {
+        if self.failed.as_ref().is_some_and(|f| Some(f.0) == self.number) {
+            self.failed = None;
+        }
+    }
+
+    fn fail(&mut self, n: u32, strong: &str, why: String) {
+        self.failed = Some((n, strong.into(), why));
+    }
+
+    /// ⌘↩ or Send: the reply to this pull request's target, once; its
+    /// answer says which pull request and target it was for.
     fn send(&mut self, ctx: &Ctx) -> Reply {
-        let (Some(target), Some(gh), Some(d)) = (self.reply.clone(), ctx.github.handle().cloned(), self.detail().cloned()) else {
+        let (Some(target), Some(gh), Some(d), Some(key)) = (self.reply.clone(), ctx.github.handle().cloned(), self.detail().cloned(), self.draft_key()) else {
             return Reply::Handled;
         };
         let Some(body) = self.draft().map(|a| a.text.trim().to_string()).filter(|t| !t.is_empty()) else {
             return Reply::Handled;
         };
-        if self.sending {
+        if !self.sending.insert(key.clone()) {
             return Reply::Handled;
         }
-        self.sending = true;
-        self.failed = None;
+        self.clear_failed();
         let job = match target {
-            Target::Comment => Job::new(WRITE_LANE, "pr-comment", move |_| gh.comment(&d.summary.id, &body)),
-            Target::Thread { id, .. } => Job::new(WRITE_LANE, "pr-reply", move |_| gh.reply(&id, &body)),
+            Target::Comment => Job::new(WRITE_LANE, "pr-comment", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.comment(&d.summary.id, &body)))),
+            Target::Thread { id, .. } => Job::new(WRITE_LANE, "pr-reply", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.reply(&id, &body)))),
         };
         ctx.run(job);
         Reply::Handled
@@ -1038,8 +1169,13 @@ impl Pull {
             return self.field_key(key, m, ctx);
         }
         if m.cmd {
-            // ⌘↩ asks to merge; never plain Return.
-            return if *key == Key::Enter && !m.shift && !m.alt && !m.ctrl { self.ask_merge() } else { Reply::Ignored };
+            if *key != Key::Enter || m.shift || m.alt || m.ctrl {
+                return Reply::Ignored;
+            }
+            // While the reply box shows (its draft kept by Esc), ⌘↩ is its
+            // Send, as its button says: the merge box is not even on
+            // screen. Else ⌘↩ asks to merge; never plain Return.
+            return if self.reply.is_some() { self.send(ctx) } else { self.ask_merge() };
         }
         if m.alt || m.ctrl {
             return Reply::Ignored;
@@ -1103,7 +1239,7 @@ impl Pull {
                 }
                 "r" => {
                     if self.detail().is_none() {
-                        self.failed = None;
+                        self.clear_failed();
                         self.load(ctx);
                         return Reply::Handled;
                     }
@@ -1126,13 +1262,17 @@ impl Pull {
         }
     }
 
-    /// `x`: resolve the selected thread, or unresolve it.
+    /// `x`: resolve the selected thread, or unresolve it; once while it is
+    /// on its way.
     fn resolve(&mut self, ctx: &Ctx) -> Reply {
-        let (Some(Stop::Thread { id, resolved, .. }), Some(gh)) = (self.stop_at(ctx), ctx.github.handle().cloned()) else {
+        let (Some(Stop::Thread { id, resolved, .. }), Some(gh), Some(n)) = (self.stop_at(ctx), ctx.github.handle().cloned(), self.number) else {
             return Reply::Handled;
         };
-        self.failed = None;
-        ctx.run(Job::new(WRITE_LANE, "pr-resolve", move |_| gh.resolve_thread(&id, !resolved)));
+        if !self.resolving.insert(id.clone()) {
+            return Reply::Handled;
+        }
+        self.clear_failed();
+        ctx.run(Job::new(WRITE_LANE, "pr-resolve", move |_| Ok::<_, Error>((n, id.clone(), gh.resolve_thread(&id, !resolved)))));
         Reply::Handled
     }
 
@@ -1174,7 +1314,10 @@ impl Pull {
                 Reply::Handled
             }
             RETRY => {
-                self.files_error = None;
+                if self.files_error.as_ref().is_some_and(|e| Some(e.0) == self.number) {
+                    self.files_error = None;
+                    self.rev += 1;
+                }
                 self.load_files(ctx);
                 Reply::Handled
             }
@@ -1191,7 +1334,7 @@ impl Pull {
                     }
                 }
                 match self.stop_at(ctx) {
-                    Some(Stop::Check(Some(_)) | Stop::File(_)) => self.enter(ctx),
+                    Some(Stop::Check { url: Some(_), .. } | Stop::File(_)) => self.enter(ctx),
                     _ => Reply::Handled,
                 }
             }
@@ -1199,26 +1342,44 @@ impl Pull {
         }
     }
 
+    /// The merge dialog was confirmed: the pull request, head and method
+    /// it showed are merged, or nothing is. A head that moved under the
+    /// dialog (a push read since) is refused with a banner and read again:
+    /// GitHub would merge it, and those commits were never shown.
     pub fn confirmed(&mut self, tag: &str, ctx: &Ctx) -> Reply {
-        if tag != "merge" {
-            return Reply::Handled;
-        }
-        let (Some(d), Some(gh)) = (self.detail().cloned(), ctx.github.handle().cloned()) else {
+        let Some(ask) = MergeAsk::parse(tag) else {
             return Reply::Handled;
         };
-        let mb = merge_box(&d);
-        let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
-        // Checked again: the detail may have changed under the dialog.
-        if mb.blocked || !mb.methods.iter().any(|m| m.method == chosen && m.available) {
+        let n = ask.number;
+        if self.number != Some(n) || self.merging.contains(&n) {
             return Reply::Handled;
         }
-        self.merging = true;
-        self.failed = None;
+        let Some(gh) = ctx.github.handle().cloned() else {
+            self.fail(n, "Not merged.", "GitHub can't be reached from here now.".into());
+            return Reply::Handled;
+        };
+        let Some(d) = self.details.get(&n).map(|l| Arc::clone(&l.detail)) else {
+            return Reply::Handled;
+        };
+        if d.head_sha != ask.head {
+            let short: String = d.head_sha.chars().take(7).collect();
+            self.fail(n, "Not merged.", format!("#{n} has new commits since you asked (its head is {short} now). Look them over, then merge again."));
+            self.load(ctx);
+            return Reply::Handled;
+        }
+        let mb = merge_box(&d);
+        if mb.blocked || !mb.methods.iter().any(|m| m.method == ask.method && m.available) {
+            let why = if mb.message.is_empty() { format!("GitHub no longer allows {}.", ask.method.label().to_lowercase()) } else { mb.message.clone() };
+            self.fail(n, "Not merged.", why);
+            return Reply::Handled;
+        }
+        self.merging.insert(n);
+        self.clear_failed();
         self.merge_focus = false;
-        let mut opts = MergeOptions::new(chosen);
-        // GitHub refuses the merge if the branch moved since it was read.
-        opts.expected_head = Some(d.head_sha.clone());
-        ctx.run(Job::new(WRITE_LANE, "pr-merge", move |_| gh.merge(&d.summary.id, d.head_ref_id.as_deref(), &opts)).changing());
+        let mut opts = MergeOptions::new(ask.method);
+        // GitHub refuses the merge if the branch moved since the dialog.
+        opts.expected_head = Some(ask.head);
+        ctx.run(Job::new(WRITE_LANE, "pr-merge", move |_| Ok::<_, Error>((n, gh.merge(&d.summary.id, d.head_ref_id.as_deref(), &opts)))).changing());
         Reply::Handled
     }
 
@@ -1228,58 +1389,105 @@ impl Pull {
                 self.loading = false;
                 match d.take::<(u32, PullRequestDetail)>() {
                     Ok((n, detail)) => {
+                        // What was selected, found again by what it is: a
+                        // thread or check added above it moves its index.
+                        let before = if Some(n) == self.number { self.stop_at(ctx) } else { None };
                         self.details.insert(n, Loaded { detail: Arc::new(detail), at: SystemTime::now() });
+                        self.rev += 1;
                         if Some(n) == self.number {
                             self.error = None;
-                            // The stop may be gone (a thread resolved away).
-                            if let Some(laid) = self.laid(ctx)
-                                && self.stop.is_some_and(|k| k >= laid.stops.len())
-                            {
-                                self.stop = None;
-                            }
+                            self.stop = match (before, self.laid(ctx)) {
+                                (Some(s), Some(laid)) => laid.stops.iter().position(|(t, _)| t.same(&s)),
+                                _ => None,
+                            };
                         }
                     }
                     Err(e) => self.error = Some(e),
                 }
             }
             "pr-files" => {
-                self.files_loading = false;
+                self.rev += 1;
                 match d.take::<(u32, PrFiles)>() {
                     Ok((n, f)) => {
                         self.files.insert(n, f);
-                        self.files_error = None;
-                    }
-                    Err(e) => self.files_error = Some(e),
-                }
-            }
-            "pr-merge" => {
-                self.merging = false;
-                match d.take::<()>() {
-                    Ok(()) => {
-                        self.changed = true;
-                        self.method = None;
-                        self.load(ctx);
-                    }
-                    Err(e) => self.failed = Some(("Merge failed.".into(), e.to_string())),
-                }
-            }
-            "pr-comment" | "pr-reply" => {
-                self.sending = false;
-                match d.take::<()>() {
-                    Ok(()) => {
-                        if let Some(t) = self.reply.take() {
-                            self.drafts.remove(&t.key());
+                        if self.files_loading == Some(n) {
+                            self.files_loading = None;
                         }
-                        self.typing = false;
-                        self.changed = true;
-                        self.load(ctx);
+                        if self.files_error.as_ref().is_some_and(|e| e.0 == n) {
+                            self.files_error = None;
+                        }
                     }
-                    Err(e) => self.failed = Some(("Not sent.".into(), format!("{e}. The draft is kept."))),
+                    // The read out was for this number: a read for another
+                    // one asked after it is dropped by the worker.
+                    Err(e) => {
+                        if let Some(n) = self.files_loading.take() {
+                            self.files_error = Some((n, e));
+                        }
+                    }
                 }
             }
-            "pr-resolve" => match d.take::<()>() {
-                Ok(()) => self.load(ctx),
-                Err(e) => self.failed = Some(("Not changed.".into(), e.to_string())),
+            "pr-merge" => match d.take::<(u32, Result<(), Error>)>() {
+                Ok((n, r)) => {
+                    self.merging.remove(&n);
+                    match r {
+                        Ok(()) => {
+                            self.changed = true;
+                            if Some(n) == self.number {
+                                self.method = None;
+                                self.load(ctx);
+                            }
+                        }
+                        Err(e) => self.fail(n, "Merge failed.", e.to_string()),
+                    }
+                }
+                Err(e) => {
+                    // Not run: which one is not said; only one is ever out.
+                    let mine = self.merging_this();
+                    self.merging.clear();
+                    if let (true, Some(n)) = (mine, self.number) {
+                        self.fail(n, "Merge failed.", e.to_string());
+                    }
+                }
+            },
+            "pr-comment" | "pr-reply" => match d.take::<(u32, String, Result<(), Error>)>() {
+                Ok((n, target, r)) => {
+                    let key = (n, target);
+                    self.sending.remove(&key);
+                    match r {
+                        Ok(()) => {
+                            self.drafts.remove(&key);
+                            // The field closes only if it is that reply, on
+                            // that pull request.
+                            if self.draft_key().as_ref() == Some(&key) {
+                                self.reply = None;
+                                self.typing = false;
+                            }
+                            self.changed = true;
+                            if Some(n) == self.number {
+                                self.load(ctx);
+                            }
+                        }
+                        Err(e) => self.fail(n, "Not sent.", format!("{e}. The draft is kept.")),
+                    }
+                }
+                Err(e) => {
+                    let mine = self.sending_this();
+                    self.sending.clear();
+                    if let (true, Some(n)) = (mine, self.number) {
+                        self.fail(n, "Not sent.", format!("{e}. The draft is kept."));
+                    }
+                }
+            },
+            "pr-resolve" => match d.take::<(u32, String, Result<(), Error>)>() {
+                Ok((n, id, r)) => {
+                    self.resolving.remove(&id);
+                    match r {
+                        Ok(()) if Some(n) == self.number => self.load(ctx),
+                        Ok(()) => {}
+                        Err(e) => self.fail(n, "Not changed.", e.to_string()),
+                    }
+                }
+                Err(_) => self.resolving.clear(),
             },
             _ => return Reply::Ignored,
         }

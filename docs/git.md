@@ -53,8 +53,10 @@ When `git` cannot be run at all, the panel says so, with Retry.
 
 Outside a repository the panel says the directory is not one, with "git
 init": ⌘↩ or a click starts a repository there, and the panel shows it at
-once. NyX has no "open folder" action: to see another repository, `cd` to
-it in the pane.
+once. A repository made in the shell (`git init`, `git clone … .`) shows
+at the next read: when the shell is back at its prompt, the window comes
+back to the front, or on `r`. NyX has no "open folder" action: to see
+another repository, `cd` to it in the pane.
 
 ## Overview
 
@@ -108,7 +110,9 @@ into its new group; once the file has no changes left it says so.
 `c` (or Commit…) opens the commit message field under the card's title.
 Letters type into it, ↩ starts a new line, and ⌘↩ (or the Commit button)
 commits what is staged. While nothing is staged, or the message is empty,
-the button is off and says why. Esc leaves the field and keeps what you
+the button is off and says why; while a commit runs, even one still waiting
+behind a read of the repository, it says "Committing…" and is off. Esc
+leaves the field and keeps what you
 wrote: each repository keeps its own message until it is committed or NyX
 quits. ⌘A selects it all, ⌘V pastes, ⌥⌫ deletes a word and ⌘⌫ back to the
 start of the line; input methods compose in place.
@@ -119,14 +123,24 @@ start of the line; input methods compose in place.
 "Pushing…" or "Pulling…" and the card "Fetching…" while it runs, and the
 three are off until it ends. When it worked the counts update and nothing
 else is said. A branch without an upstream is pushed to the remote, which
-becomes its upstream, as the card says. Without any remote, Push and Pull
+becomes its upstream, as the card says. A branch whose upstream is another
+local branch is pushed to a branch of its own name on the remote and keeps
+its upstream: a push never moves a local branch. Pull and push are for the
+branch the card names, even if HEAD moves before they run. Without any
+remote, Push and Pull
 are off and the card says why; so they are on a detached HEAD and before
 the first commit.
 
 When the remote refuses a push because it has commits you do not, the
-panel asks whether to force push, listing the commits the remote would
-lose. "With lease" is chosen first: it stops when the remote changed since
-your last fetch. The force push runs only with ⌥⌘P or a click on it.
+panel asks whether to force push that branch, naming the remote branch it
+writes to (`origin/feat`) and listing the commits it would lose there as of
+your last fetch. "With lease" is chosen first: it stops when that remote
+branch changed since your last fetch. The force push runs only with ⌥⌘P or
+a click on it, and pushes the branch the dialog named even if HEAD moved
+meanwhile; if that branch is gone, or the remote branch moved since the
+dialog was shown, it says so and pushes nothing. A push refused for another
+reason (a failing pre-push hook, a protected branch, no write access) is
+not offered a force push: a banner, "Push failed.", gives git's words.
 
 A pull whose branches have both moved, no network, a refused login, a
 command that took too long and a conflict each get a short banner saying
@@ -154,9 +168,18 @@ avatar stays).
 `c` checks out the selected pull request's branch with `gh pr checkout`
 (a banner says when it runs, and why when it fails), `o` opens it on
 GitHub, `y` copies its link and ↩ opens it. `r` reads GitHub again.
+The panel opens only `https` pages on the repository's GitHub host (or
+one of its subdomains) in the browser; a link elsewhere, such as a
+check's page on an outside CI service, is not opened, and NyX's log says
+so (copy it with `y` where there is one). Text the panel copies or types
+at a prompt is one line without control characters.
 GitHub is read when the section shows, after the panel's own actions, on
-`r`, and every three minutes while the panel shows in the focused window;
-never while it is hidden. A slow GitHub never holds up the working tree.
+`r`, and every three minutes while the panel shows in the focused window,
+counted from when the last read finished (whoever asked for it, and never
+while one is out); never while it is hidden. A slow GitHub never holds up the working tree.
+A read that failed (offline, rate limited, timed out) is not retried by
+itself: only on `r` or Retry, when the section shows again, or at the next
+three-minute read.
 
 When GitHub cannot be reached, the last list read (kept on disk in
 `~/Library/Application Support/Nyx/github`) shows faded under "Offline.
@@ -188,8 +211,13 @@ their lines added and removed; ↩ on a file opens the review at that file.
 `j` / `k` scroll, stopping on what can be acted on: a check (↩ opens its
 page on GitHub), a thread, a commit, a file. `r` writes a comment, or a
 reply in the selected thread, in a field at the bottom: Return is a new
-line, ⌘↩ sends, Esc keeps the draft for the next `r`. `x` resolves the
-selected thread, or unresolves it.
+line, ⌘↩ sends, Esc keeps the draft for the next `r`. While the field
+shows, its draft kept, ⌘↩ is still its Send (the merge box is hidden
+under it). A draft belongs to its pull request and thread: another pull
+request starts its own, and a send still on its way (one at a time for
+each) is answered on the pull request it was for, never on the one shown
+since. `x` resolves the selected thread, or unresolves it. The selection
+stays on its thread or check when the page is read again.
 
 The merge box is pinned at the bottom of an open pull request: Squash and
 merge, Merge commit and Rebase and merge (one GitHub or the branch does not
@@ -198,8 +226,11 @@ allow is off, and says why), what blocks the merge ("Blocked." and why) or
 the method. Merging cannot be undone: it takes ⌘↩ or a click on the
 button, then a confirmation naming the pull request, the method and the
 base, which also takes ⌘↩ or a click. A plain Return never merges, and a
-blocked pull request cannot be merged from NyX. After a merge the page,
-the list and the working tree are read again.
+blocked pull request cannot be merged from NyX. The merge is of the head
+and the method the confirmation showed: when a push came in while it was
+open, NyX does not merge, says the pull request has new commits, and reads
+it again (and GitHub refuses the merge if the branch moves later still).
+After a merge the page, the list and the working tree are read again.
 
 ### Reviewing
 
@@ -246,7 +277,10 @@ and `x` resolves it (or unresolves it).
 
 `c` writes a comment on the cursor's line, in a field under it: Return is
 a new line, ⌘↩ adds it to your pending review and Esc keeps the draft for
-that line until NyX quits or the panel follows another repository. An added line is commented on the new side, a
+that line until NyX quits or the panel follows another repository. The
+field stays under its line when the diff is read again or scrolled; when
+its line is gone, or another file shows, it lets the keys go (the draft is
+kept and shows again with its line). An added line is commented on the new side, a
 removed one on the old side, an unchanged one on the new side (in a split
 diff, on the side the cursor is on). Where GitHub takes no comment (a
 binary file, a file without a diff) `c` says why.
@@ -261,7 +295,13 @@ any with a pending review: "Pending review · 1 comment on 1 file · only
 you can see it until you submit", Discard… (⌘⌫), Comment (⌥↩), Request
 changes (⇧⌘↩) and Approve (⌘↩). Each asks first, naming the action and the
 pull request, with an optional summary; Cancel has the focus, Return in the
-summary is a new line, and only the action's keys or a click submit.
+summary is a new line, and only the action's keys or a click submit. The
+review goes to the head and the pending review the dialog was opened on:
+when a push or another pending review came in meanwhile, nothing is
+submitted or discarded and a banner says why. GitHub is sent that pending
+review by name, never the one it has at that moment, and a review without
+one is made on that head, so a push landing as it is sent does not change
+what it is on.
 Approve and Request changes are off on your own pull request (GitHub does
 not allow them) and say so. Discard deletes your pending comments from
 GitHub after asking. After a review is submitted the pull request, the
@@ -348,18 +388,27 @@ is said above the field, which stays open.
 
 ⌫ asks before deleting, saying what is lost: "1 commit on this branch is
 not on any other branch. Deleting it loses that commit.", or that it is
-merged and loses nothing. When the branch has an upstream, "Also delete
-origin/…" deletes that too. The delete runs with ⌘⌫ or a click, never ↩;
+merged and loses nothing. When the branch's upstream is a branch on a
+remote, "Also delete origin/…" names that remote branch and deletes exactly
+it too; an upstream that is another local branch, or is gone, offers
+nothing. The delete runs with ⌘⌫ or a click, never ↩;
 a branch with commits on no other branch is deleted only after the dialog
 said so. On a remote branch, ⌫ deletes it from the remote, after asking.
 
-`p` pushes the selected branch (one without an upstream gets one), ⇧P
+`p` pushes the selected branch (one without an upstream gets one; one
+whose upstream is a local branch goes to a branch of its own name on the
+remote, and keeps that upstream), ⇧P
 pulls it (fast-forward only; a branch not checked out is moved without a
 checkout), and `f` fetches every remote and drops the remote branches
 deleted there. While one runs its button says so, and the three are off
-until it ends. ⌥⌘P force pushes after asking, listing the commits the
-remote would lose, "With lease" first; a push the remote refuses asks the
-same. Failures get a short banner, with Retry where trying again can help.
+until it ends. ⌥⌘P force pushes after asking, as in the Overview: the
+dialog names the remote branch written and the commits it would lose, "With
+lease" first, and the confirm pushes the branch it named wherever the
+selection went. A push refused because the remote has commits you do not
+asks the same; one refused for another reason gets a banner with git's
+words. Checkout, New branch and Rename run once at a time: a second ↩ or
+Create while one waits does nothing. Failures get a short banner, with
+Retry where trying again can help.
 
 After each action the list is read again, and it is whenever the status
 changes. The selection stays on its branch, follows a rename, and moves to
@@ -477,3 +526,10 @@ for a delete or discarding a pending review, ⌥⌘P for a force push, ⌘↩ fo
 a merge or an approval, ⇧⌘↩ to request changes and ⌥↩ for a review that
 comments. A plain ↩ on the action does nothing. A review's question has a
 field for its summary: Tab goes to it, and Return there is a new line.
+
+Holding a key down does not confirm: the keys that open a question are
+also the keys that answer it, so only a new press (or a click) runs the
+action, never the key still held from the press that asked, even when
+the question comes up a moment later after a read. Across the panel only
+moving and typing repeat while a key is held; a key that opens, sends,
+commits or switches acts once per press.

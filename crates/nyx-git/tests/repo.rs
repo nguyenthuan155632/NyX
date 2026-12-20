@@ -9,7 +9,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use nyx_git::{
-    DiffLimits, Error, FileStatus, Graph, Group, Head, LineKind, LogQuery, LogScope, Operation, PushMode, RefKind, Repo, Upstream,
+    DiffLimits, Error, FileStatus, Graph, Group, Head, LineKind, LogQuery, LogScope, Operation, PushMode, PushTarget, RefKind, Repo, Upstream,
 };
 
 /// A fixed time for commits made through the crate (2023-11-14).
@@ -138,6 +138,12 @@ fn open_init_and_not_a_repository() {
     std::fs::create_dir_all(plain.join("deep/er")).unwrap();
     let inner = Repo::open(plain.join("deep/er")).unwrap();
     assert_eq!(inner.root(), plain);
+
+    // A bare repository and the inside of `.git` have no working tree.
+    let bare = t.path("bare.git");
+    git(&t.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    assert_eq!(Repo::open(&bare).unwrap_err(), Error::NotARepository);
+    assert_eq!(Repo::open(plain.join(".git")).unwrap_err(), Error::NotARepository);
 
     let st = repo.status().unwrap();
     assert_eq!(st.head, Head::Branch { name: "main".into(), sha: None });
@@ -691,4 +697,172 @@ fn network_errors_and_time_limit() {
     assert_eq!(repo.push(PushMode::Normal), Err(Error::TimedOut));
     // Far below the 600 s the helper would have held the pipes open.
     assert!(start.elapsed() < Duration::from_secs(60));
+}
+
+/// A repository with a submodule `s` whose checkout moved one commit past
+/// the recorded one.
+fn with_moved_submodule(t: &Temp) -> (PathBuf, Repo) {
+    let (sub, _) = repo_with_commit(t, "sub");
+    let (dir, repo) = repo_with_commit(t, "super");
+    git(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.to_str().unwrap(), "s"]);
+    git(&dir, &["commit", "-q", "-m", "Add s"]);
+    commit_file(&dir.join("s"), "a.txt", "changed\n", "Move s", T0 + 10);
+    (dir, repo)
+}
+
+#[test]
+fn a_broken_submodule_is_not_a_missing_repository() {
+    let t = Temp::new("broken-sub");
+    let (dir, repo) = with_moved_submodule(&t);
+    std::fs::remove_dir_all(dir.join(".git/modules/s")).unwrap();
+    // git status: "fatal: not a git repository: s/../.git/modules/s".
+    match repo.status() {
+        Err(Error::Other(m)) => assert!(m.contains("not a git repository") && m.contains("modules/s"), "{m}"),
+        other => panic!("the real cause, not NotARepository: {other:?}"),
+    }
+}
+
+#[test]
+fn submodule_diffs_ignore_the_users_format() {
+    let t = Temp::new("sub-diff");
+    let (dir, repo) = with_moved_submodule(&t);
+    for format in ["short", "log", "diff"] {
+        git(&dir, &["config", "diff.submodule", format]);
+        let st = repo.status().unwrap();
+        let s = st.unstaged.iter().find(|f| f.path == p("s")).unwrap_or_else(|| panic!("{format}: {st:?}"));
+        let d = repo.file_diff(s, Group::Unstaged, DiffLimits::default()).unwrap();
+        assert_eq!(d.files.len(), 1, "{format}: one entry, not the submodule's own files");
+        assert_eq!(d.files[0].path(), Some(Path::new("s")), "{format}");
+        let texts: Vec<&str> = d.files[0].hunks.iter().flat_map(|h| &h.lines).map(|l| l.text.as_str()).collect();
+        assert_eq!(texts.len(), 2, "{format}: {texts:?}");
+        assert!(texts.iter().all(|l| l.starts_with("Subproject commit ")), "{format}: {texts:?}");
+    }
+}
+
+/// Makes hook `name` in the `hooks` folder run `script`.
+fn hook(hooks: &Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(hooks).unwrap();
+    let path = hooks.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Kills the processes whose pids hooks wrote to `file`, one per line.
+fn kill_left_behind(file: &Path) {
+    for pid in std::fs::read_to_string(file).unwrap_or_default().lines() {
+        let _ = Command::new("kill").arg(pid.trim()).status();
+    }
+}
+
+#[test]
+fn hooks_that_leave_a_process_behind_do_not_hold_up_the_call() {
+    let t = Temp::new("hook-bg");
+    let (remote, work, mut repo) = remote_and_clone(&t);
+    // The background process inherits git's stdout and stderr and holds them
+    // open for 20 s after git itself is done.
+    let pids = t.path("pids");
+    hook(&work.join(".git/hooks"), "post-commit", &format!("sleep 20 & echo $! >> '{}'", pids.display()));
+    hook(&work.join(".git/hooks"), "pre-push", &format!("sleep 20 & echo $! >> '{}'", pids.display()));
+    repo.set_network_timeout(Duration::from_secs(15));
+
+    let start = Instant::now();
+    write(&work, "n.txt", "n\n");
+    repo.stage(&[Path::new("n.txt")]).unwrap();
+    repo.commit("With a hook").unwrap();
+    // Far below the 20 s the process holds the pipes.
+    assert!(start.elapsed() < Duration::from_secs(8), "commit took {:?}", start.elapsed());
+
+    let start = Instant::now();
+    assert_eq!(repo.push(PushMode::Normal), Ok(()), "done when git is done, not timed out");
+    assert!(start.elapsed() < Duration::from_secs(8), "push took {:?}", start.elapsed());
+    assert_eq!(git(&remote, &["rev-parse", "main"]), git(&work, &["rev-parse", "HEAD"]));
+    kill_left_behind(&pids);
+}
+
+#[test]
+fn push_refusals_other_than_missing_commits() {
+    let t = Temp::new("refused");
+    let (remote, work, repo) = remote_and_clone(&t);
+    commit_file(&work, "n.txt", "n\n", "New", T0 + 10);
+
+    // A pre-push hook that fails: its message, and no force push offered.
+    hook(&work.join(".git/hooks"), "pre-push", "echo 'lint failed: 3 problems' >&2; exit 1");
+    match repo.push(PushMode::Normal) {
+        Err(Error::Refused(m)) => assert!(m.contains("lint failed: 3 problems"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    std::fs::remove_file(work.join(".git/hooks/pre-push")).unwrap();
+
+    // The remote's pre-receive hook (a protected branch) declines it.
+    hook(&remote.join("hooks"), "pre-receive", "echo 'GH006: Protected branch update failed for refs/heads/main.' >&2; exit 1");
+    match repo.push(PushMode::Normal) {
+        Err(Error::Refused(m)) => assert!(m.contains("GH006"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    // A force push is refused the same way, not as a lease or a race.
+    assert!(matches!(repo.push(PushMode::Force), Err(Error::Refused(_))));
+}
+
+#[test]
+fn push_targets_and_local_upstreams() {
+    let t = Temp::new("push-target");
+    let (remote, work, repo) = remote_and_clone(&t);
+    let other = t.path("other");
+    git(&t.0, &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    let main_before = git(&work, &["rev-parse", "main"]);
+
+    // A branch that tracks local main.
+    git(&work, &["branch", "-q", "--track", "feat", "main"]);
+    git(&work, &["switch", "-q", "feat"]);
+    let feat = commit_file(&work, "feat.txt", "f\n", "Feat", T0 + 10);
+    let b = repo.branches(T0).unwrap();
+    let row = b.local.iter().find(|x| x.name == "feat").unwrap();
+    assert_eq!(row.upstream.as_ref().map(|u| (u.name.as_str(), u.ahead)), Some(("main", 1)));
+    assert_eq!((row.upstream_remote.as_deref(), row.upstream_branch.as_deref()), (None, None));
+    let main_row = b.local.iter().find(|x| x.name == "main").unwrap();
+    assert_eq!((main_row.upstream_remote.as_deref(), main_row.upstream_branch.as_deref()), (Some("origin"), Some("main")));
+
+    let PushTarget { remote: to, branch: name, tracking, sets_upstream, .. } = repo.push_target("feat").unwrap();
+    assert_eq!((to.as_str(), name.as_str(), tracking, sets_upstream), ("origin", "feat", None, false));
+    for mode in [PushMode::Normal, PushMode::Force] {
+        repo.push(mode).unwrap();
+        assert_eq!(git(&work, &["rev-parse", "main"]), main_before, "{mode:?}: local main is never moved");
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/feat"]), feat, "{mode:?}: pushed under its own name");
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/main"]), main_before, "{mode:?}");
+        assert_eq!(git(&work, &["rev-parse", "--abbrev-ref", "feat@{upstream}"]), "main", "{mode:?}: its upstream is kept");
+    }
+
+    // No upstream, but the remote has a branch of that name with someone
+    // else's commit: a force push would remove it, and the lease expects it.
+    git(&other, &["switch", "-q", "-c", "fix"]);
+    let theirs = commit_file(&other, "o.txt", "o\n", "Their fix", T0 + 20);
+    git(&other, &["push", "-q", "origin", "fix"]);
+    repo.fetch().unwrap();
+    repo.create_branch("fix", Some("main"), true).unwrap();
+    commit_file(&work, "m.txt", "m\n", "My fix", T0 + 30);
+    let target = repo.push_target("fix").unwrap();
+    assert_eq!((target.remote.as_str(), target.branch.as_str(), target.tracking.as_deref(), target.sets_upstream), ("origin", "fix", Some("refs/remotes/origin/fix"), true));
+    let lost = repo.remote_only_commits("fix").unwrap();
+    assert_eq!(lost.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), [theirs.as_str()]);
+    assert!(matches!(repo.push(PushMode::Normal), Err(Error::Rejected(_))));
+
+    // The remote moves again after our fetch: the lease refuses.
+    commit_file(&other, "o.txt", "o2\n", "Their second", T0 + 40);
+    git(&other, &["push", "-q", "origin", "fix"]);
+    assert!(matches!(repo.push(PushMode::ForceWithLease), Err(Error::Rejected(_))));
+    repo.fetch().unwrap();
+    assert_eq!(repo.remote_only_commits("fix").unwrap().len(), 2);
+    repo.push(PushMode::ForceWithLease).unwrap();
+    assert_eq!(git(&remote, &["rev-parse", "refs/heads/fix"]), git(&work, &["rev-parse", "fix"]));
+    assert_eq!(git(&work, &["rev-parse", "--abbrev-ref", "fix@{upstream}"]), "origin/fix", "it became the upstream");
+
+    // Never fetched: the lease expects no branch there, and there is one.
+    git(&other, &["switch", "-q", "-c", "unseen"]);
+    commit_file(&other, "u.txt", "u\n", "Unseen", T0 + 50);
+    git(&other, &["push", "-q", "origin", "unseen"]);
+    repo.create_branch("unseen", Some("main"), false).unwrap();
+    assert_eq!(repo.push_target("unseen").unwrap().tracking, None);
+    assert!(repo.remote_only_commits("unseen").unwrap().is_empty());
+    assert!(matches!(repo.push_branch("unseen", PushMode::ForceWithLease), Err(Error::Rejected(_))));
 }

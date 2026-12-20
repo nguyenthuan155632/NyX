@@ -331,11 +331,20 @@ fn cut_front(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32) -> String {
         return t.to_string();
     }
     let chars: Vec<char> = t.chars().collect();
-    for start in 1..chars.len() {
-        let shown: String = std::iter::once('…').chain(chars[start..].iter().copied()).collect();
-        if ui.width(&shown, font, size) <= max {
-            return shown;
+    let shown = |start: usize| -> String { std::iter::once('…').chain(chars[start..].iter().copied()).collect() };
+    // The fewest characters cut that fit: a shorter end is never wider, so
+    // a binary search finds it in a few measures, not one per character.
+    let (mut lo, mut hi) = (1, chars.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if ui.width(&shown(mid), font, size) <= max {
+            hi = mid;
+        } else {
+            lo = mid + 1;
         }
+    }
+    if lo < chars.len() {
+        return shown(lo);
     }
     ellipsize(ui, t, font, size, max.max(0.0))
 }
@@ -1090,6 +1099,34 @@ mod tests {
             (x0, y0, x1, y1) = (x0.min(a), y0.min(b), x1.max(c), y1.max(d));
         }
         Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /// A long path cut at its start: the end that fits, found in a few
+    /// measures rather than one per character cut.
+    #[test]
+    fn a_path_is_cut_at_its_start_in_few_measures() {
+        struct Counting(usize);
+        impl Measure for Counting {
+            fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+                self.0 += 1;
+                text.chars().count() as f32 * size * 0.6
+            }
+        }
+        let path = format!("{}/rank.rs", "deeply/nested".repeat(100));
+        let mut m = Counting(0);
+        let mut u = Ui { s: 1.0, hair: 1.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+        // 6 points a character: room for 40 of them.
+        let shown = cut_front(&mut u, &path, Font::Mono, 10.0, 240.0);
+        // The most of the end that fits: one character more would not.
+        let more: String = std::iter::once('…').chain(path.chars().skip(path.chars().count() - shown.chars().count())).collect();
+        assert!(u.width(&shown, Font::Mono, 10.0) <= 240.0 && u.width(&more, Font::Mono, 10.0) > 240.0, "{shown}");
+        drop(u);
+        assert!(shown.starts_with('…') && shown.ends_with("/rank.rs") && shown.chars().count() > 30, "{shown}");
+        assert!(m.0 <= 16 + 2, "{} measures", m.0 - 2);
+        // Short enough: whole.
+        let mut f = Fake;
+        let mut u = ui(&mut f, 1.0);
+        assert_eq!(cut_front(&mut u, "a.rs", Font::Mono, 10.0, 400.0), "a.rs");
     }
 
     fn inside(b: Rect, r: Rect) -> bool {

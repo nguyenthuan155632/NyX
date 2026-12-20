@@ -424,9 +424,11 @@ fn operation(git_dir: &Path) -> Option<Operation> {
 }
 
 /// Options shared by every diff we parse or count: plain output whatever the
-/// user's diff configuration, with renames found.
+/// user's diff configuration, with renames found. A submodule is always one
+/// `Subproject commit` line per side (`diff.submodule` set to `log` or
+/// `diff` would print lines the parser drops, or the submodule's own files).
 pub(crate) const DIFF_OPTIONS: &[&str] =
-    &["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--find-renames"];
+    &["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--find-renames", "--submodule=short"];
 
 impl Repo {
     /// The overview: HEAD, upstream with ahead/behind, base branch, last

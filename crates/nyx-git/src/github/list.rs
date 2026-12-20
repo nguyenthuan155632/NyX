@@ -493,8 +493,11 @@ pub struct BranchPr {
     pub state: PrState,
     /// The head branch.
     pub branch: String,
-    /// The head branch is in a fork, so it is not this repository's branch
-    /// of the same name.
+    /// The head branch is in another repository than this one and the
+    /// checkout's other remotes on the host (a stranger's fork), so it is not
+    /// the checkout's branch of the same name. A pull request from a fork
+    /// that is one of the checkout's remotes (`origin` when `upstream` is
+    /// the repository, the usual fork workflow) is not from a fork here.
     pub from_fork: bool,
     /// Last update, in seconds since the Unix epoch.
     pub updated_at: i64,
@@ -509,9 +512,10 @@ impl BranchPr {
     }
 }
 
-/// The pull request of a branch of this repository: an open (or draft) one
-/// first, else the most recently updated. Pull requests from forks never
-/// match, since their head is another repository's branch.
+/// The pull request of a branch of the checkout: an open (or draft) one
+/// first, else the most recently updated. Pull requests from forks that are
+/// not the checkout's remotes never match, since their head is someone
+/// else's branch (see [`BranchPr::from_fork`]).
 pub fn find_branch_pr<'a>(prs: &'a [BranchPr], branch: &str) -> Option<&'a BranchPr> {
     prs.iter().filter(|p| p.branch == branch && !p.from_fork).max_by(|a, b| (a.state.is_open(), a.updated_at, a.number).cmp(&(b.state.is_open(), b.updated_at, b.number)))
 }
@@ -615,14 +619,14 @@ const ATTENTION_QUERY: &str = concat!(
 
 const BRANCH_PRS_QUERY: &str = "query($q: String!, $first: Int!) {
   search(query: $q, type: ISSUE, first: $first) {
-    nodes { ... on PullRequest { number state isDraft headRefName isCrossRepository updatedAt url } }
+    nodes { ... on PullRequest { number state isDraft headRefName isCrossRepository headRepository { name owner { login } } updatedAt url } }
   }
 }";
 
 const BRANCH_PR_QUERY: &str = "query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $branch, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { number state isDraft headRefName isCrossRepository updatedAt url }
+      nodes { number state isDraft headRefName isCrossRepository headRepository { name owner { login } } updatedAt url }
     }
   }
 }";
@@ -717,31 +721,51 @@ struct RawBranchPr {
     is_draft: bool,
     head_ref_name: String,
     is_cross_repository: bool,
+    head_repository: Option<RawHeadRepository>,
     updated_at: String,
     url: String,
 }
 
-fn branch_prs_from(nodes: Nodes<RawBranchPr>) -> Vec<BranchPr> {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawHeadRepository {
+    name: String,
+    owner: Option<RawLogin>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawLogin {
+    login: String,
+}
+
+/// `checkout_repos`: `owner/name` (lower case) of the checkout's remotes on
+/// the host; a pull request whose head is one of them is not from a fork.
+fn branch_prs_from(nodes: Nodes<RawBranchPr>, checkout_repos: &[String]) -> Vec<BranchPr> {
+    let own = |r: &RawBranchPr| {
+        // A deleted fork has no head repository: someone else's, then.
+        r.head_repository.as_ref().and_then(|h| Some(format!("{}/{}", h.owner.as_ref()?.login, h.name).to_ascii_lowercase())).is_some_and(|key| checkout_repos.contains(&key))
+    };
     nodes
         .items()
         .filter(|r| r.number != 0)
         .map(|r| BranchPr {
+            from_fork: r.is_cross_repository && !own(&r),
             number: r.number,
             state: PrState::from_raw(&r.state, r.is_draft),
             branch: r.head_ref_name,
-            from_fork: r.is_cross_repository,
             updated_at: parse_time(&r.updated_at).unwrap_or(0),
             url: r.url,
         })
         .collect()
 }
 
-pub(crate) fn parse_branch_prs(data: &Value) -> Result<Vec<BranchPr>> {
-    Ok(branch_prs_from(at(data, &["search"])?))
+pub(crate) fn parse_branch_prs(data: &Value, checkout_repos: &[String]) -> Result<Vec<BranchPr>> {
+    Ok(branch_prs_from(at(data, &["search"])?, checkout_repos))
 }
 
-pub(crate) fn parse_branch_pr(data: &Value, branch: &str) -> Result<Option<BranchPr>> {
-    let prs = branch_prs_from(at(data, &["repository", "pullRequests"])?);
+pub(crate) fn parse_branch_pr(data: &Value, branch: &str, checkout_repos: &[String]) -> Result<Option<BranchPr>> {
+    let prs = branch_prs_from(at(data, &["repository", "pullRequests"])?, checkout_repos);
     Ok(find_branch_pr(&prs, branch).cloned())
 }
 
@@ -767,13 +791,13 @@ impl GitHub {
     /// The 100 most recently updated pull requests, for showing each
     /// branch's with [`find_branch_pr`].
     pub fn branch_pull_requests(&self) -> Result<Vec<BranchPr>> {
-        parse_branch_prs(&self.graphql(&branch_prs_request(&self.owner, &self.name))?)
+        parse_branch_prs(&self.graphql(&branch_prs_request(&self.owner, &self.name))?, &self.checkout_repos)
     }
 
     /// The pull request of one branch of this repository (see
     /// [`find_branch_pr`]), however old.
     pub fn branch_pull_request(&self, branch: &str) -> Result<Option<BranchPr>> {
-        parse_branch_pr(&self.graphql(&branch_pr_request(&self.owner, &self.name, branch))?, branch)
+        parse_branch_pr(&self.graphql(&branch_pr_request(&self.owner, &self.name, branch))?, branch, &self.checkout_repos)
     }
 }
 
@@ -954,7 +978,7 @@ pub(crate) mod tests {
 
     #[test]
     fn branch_lookup() {
-        let prs = parse_branch_prs(&fixture("branch-prs.json")).unwrap();
+        let prs = parse_branch_prs(&fixture("branch-prs.json"), &[]).unwrap();
         assert_eq!(prs.len(), 5);
         assert_eq!(find_branch_pr(&prs, "feat/history-palette").map(BranchPr::label).as_deref(), Some("#418 open"), "the open one wins over an older closed one");
         assert_eq!(find_branch_pr(&prs, "fix/scrollback-clamp").map(BranchPr::label).as_deref(), Some("#396 merged"));
@@ -963,7 +987,25 @@ pub(crate) mod tests {
         let one = parse_branch_pr(&json!({ "repository": { "pullRequests": { "nodes": [
             { "number": 7, "state": "CLOSED", "isDraft": false, "headRefName": "x", "isCrossRepository": false, "updatedAt": "2026-01-02T00:00:00Z", "url": "u7" },
             { "number": 9, "state": "OPEN", "isDraft": true, "headRefName": "x", "isCrossRepository": false, "updatedAt": "2026-01-01T00:00:00Z", "url": "u9" }
-        ] } } }), "x").unwrap();
+        ] } } }), "x", &[]).unwrap();
         assert_eq!(one.map(|p| p.label()).as_deref(), Some("#9 draft"));
+    }
+
+    #[test]
+    fn pull_requests_from_the_checkouts_fork_are_its_branches() {
+        // upstream = nyx-term/nyx (the handle), origin = you-dev/nyx (the fork
+        // the branch is pushed to), and a stranger's fork with the same name.
+        let data = json!({ "repository": { "pullRequests": { "nodes": [
+            { "number": 5, "state": "OPEN", "isDraft": false, "headRefName": "feat/x", "isCrossRepository": true, "headRepository": { "name": "nyx", "owner": { "login": "stranger" } }, "updatedAt": "2026-01-03T00:00:00Z", "url": "u5" },
+            { "number": 4, "state": "OPEN", "isDraft": false, "headRefName": "feat/x", "isCrossRepository": true, "headRepository": { "name": "nyx", "owner": { "login": "You-Dev" } }, "updatedAt": "2026-01-02T00:00:00Z", "url": "u4" },
+            { "number": 3, "state": "CLOSED", "isDraft": false, "headRefName": "feat/x", "isCrossRepository": true, "headRepository": null, "updatedAt": "2026-01-04T00:00:00Z", "url": "u3" }
+        ] } } });
+        let checkout = ["nyx-term/nyx".to_string(), "you-dev/nyx".to_string()];
+        assert_eq!(parse_branch_pr(&data, "feat/x", &checkout).unwrap().map(|p| p.number), Some(4));
+        assert_eq!(parse_branch_pr(&data, "feat/x", &[]).unwrap(), None, "without a checkout every fork is someone else's");
+        let search = json!({ "search": { "nodes": data["repository"]["pullRequests"]["nodes"].clone() } });
+        let prs = parse_branch_prs(&search, &checkout).unwrap();
+        assert_eq!(prs.iter().map(|p| (p.number, p.from_fork)).collect::<Vec<_>>(), [(5, true), (4, false), (3, true)]);
+        assert_eq!(find_branch_pr(&prs, "feat/x").map(|p| p.number), Some(4));
     }
 }

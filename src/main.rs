@@ -3042,9 +3042,15 @@ impl App {
     }
 
     fn run(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
+        // The search field gets the keys: the Git panel lets go of them,
+        // or what is typed there would go to the panel.
+        let searched = action.searches() && self.focused_pane(wid).is_some();
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        if searched {
+            win.git.blur();
+        }
         let (count, active) = (win.tabs.len(), win.active);
         match action {
             Action::NewTab => {
@@ -4344,18 +4350,9 @@ impl App {
         };
         let mods = win.mods;
         let key = git_key_of(event, mods);
-        // Held down, keys that open, close or switch do it once; moving and
-        // typing repeat.
-        let once = match &key {
-            gitpanel::Key::Enter | gitpanel::Key::Escape | gitpanel::Key::Tab => true,
-            gitpanel::Key::Char(c) => win.git.field().is_none() && c != "j" && c != "k",
-            _ => false,
-        };
-        if event.repeat && once && !mods.super_key() {
-            return;
-        }
         let m = sidebar_menu::Mods { cmd: mods.super_key(), shift: mods.shift_key(), alt: mods.alt_key(), ctrl: mods.control_key() };
-        let out = win.git.key(&key, m);
+        // Held down, only moving and typing repeat (see `Panel::held`).
+        let out = if event.repeat { win.git.held(&key, m) } else { win.git.key(&key, m) };
         self.git_outcome(event_loop, wid, out, Some(event));
     }
 
@@ -4385,7 +4382,15 @@ impl App {
                     win.git.paste(&text);
                 }
             }
-            Outcome::OpenUrl(url) => open_link(&url),
+            // Only an https page on the repository's GitHub host; anything
+            // else is not opened (see `Panel::may_open`).
+            Outcome::OpenUrl(url) => {
+                if self.windows.get(&wid).is_some_and(|w| w.git.may_open(&url)) {
+                    open_link(&url);
+                } else {
+                    eprintln!("nyx: git panel: not opening {url:?}: not an https page on the repository's GitHub host");
+                }
+            }
             Outcome::Copy(text) => self.set_clipboard(text),
             // As the history palette puts a command at the prompt: pasted,
             // not run, in the pane that gets the keys back. A preview

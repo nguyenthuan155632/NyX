@@ -328,10 +328,8 @@ pub fn confirm_delete(tag: &str, branch: &str, lost: &str, remote: Option<&str>)
     }
 }
 
-/// Ask before a force push of `branch`, with or without a lease.
-pub fn confirm_force_push(tag: &str, branch: &str, text: Vec<Span>) -> Dialog {
-    Dialog::new(tag, vec![Span::plain("Force push "), Span::mono(branch), Span::plain("?")], text, "Force push", Confirm::AltCmdP).with_radios(
-        vec![("With lease".into(), Some("Stops if origin changed since your last fetch.".into())), ("Force".into(), None)],
-        0,
-    )
+/// Ask before a force push of `branch`, with or without a lease; `lease`
+/// says when the lease stops it, for the remote branch it writes.
+pub fn confirm_force_push(tag: &str, branch: &str, text: Vec<Span>, lease: &str) -> Dialog {
+    Dialog::new(tag, vec![Span::plain("Force push "), Span::mono(branch), Span::plain("?")], text, "Force push", Confirm::AltCmdP).with_radios(vec![("With lease".into(), Some(lease.into())), ("Force".into(), None)], 0)
 }

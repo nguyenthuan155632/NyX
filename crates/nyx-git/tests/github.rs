@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use nyx_git::github::{GitHub, MergeMethod, MergeOptions, PrFilter, ReviewEvent};
+use nyx_git::github::{GitHub, MergeMethod, MergeOptions, PrFilter, ReviewEvent, ReviewTarget};
 use nyx_git::{Error, Repo};
 
 /// A temporary folder removed at the end of the test.
@@ -103,6 +103,23 @@ fn submitting_without_a_pending_review_reviews_at_once() {
     gh.submit_review("PR_1", ReviewEvent::Approve, Some("  ")).unwrap();
     let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
     assert_eq!(sent["variables"], serde_json::json!({ "input": { "pullRequestId": "PR_1", "event": "APPROVE" } }), "a blank body is left out");
+}
+
+#[test]
+fn a_review_is_submitted_as_it_was_shown() {
+    let t = Temp::new("submit-shown");
+    // GitHub now has another pending review than the one shown: it is
+    // never read, let alone submitted.
+    let gh = handle(fake_gh(&t, r#"{"data":{"node":{"reviews":{"nodes":[{"id":"PRR_new","body":""}]}},"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}},"addPullRequestReview":{"pullRequestReview":{"state":"APPROVED"}}}}"#, "", 0, None));
+    let shown = ReviewTarget { head: Some("a3f9c21"), pending: Some("PRR_1") };
+    gh.submit_review_as_shown("PR_1", &shown, ReviewEvent::Comment, Some("Looks right")).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
+    assert_eq!(sent["variables"], serde_json::json!({ "input": { "pullRequestReviewId": "PRR_1", "event": "COMMENT", "body": "Looks right" } }));
+    assert!(sent["query"].as_str().unwrap().contains("submitPullRequestReview("));
+    // None was shown: a review at once, on the head shown.
+    gh.submit_review_as_shown("PR_1", &ReviewTarget { head: Some("a3f9c21"), pending: None }, ReviewEvent::Approve, Some(" ")).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
+    assert_eq!(sent["variables"], serde_json::json!({ "input": { "pullRequestId": "PR_1", "commitOID": "a3f9c21", "event": "APPROVE" } }));
 }
 
 #[test]

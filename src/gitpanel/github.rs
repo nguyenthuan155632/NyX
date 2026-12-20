@@ -7,7 +7,7 @@
 //! never holds up the status or a diff. The store reads again when the
 //! panel opens, on `r`, after the panel's own GitHub actions, and every
 //! few minutes while the panel shows in a focused window; never while it
-//! is hidden.
+//! is hidden. A read that failed is not retried by itself: only by those.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -113,7 +113,8 @@ pub struct Store {
     wanted: Cell<bool>,
     /// A read is out.
     reading: bool,
-    /// When the next read is due while the panel shows.
+    /// When the next periodic read is due while the panel shows: a while
+    /// after the last read finished.
     next: Option<Instant>,
     /// Never reads (a test's panel, until it says how to reach GitHub).
     idle: bool,
@@ -208,7 +209,7 @@ impl Store {
 
     /// The jobs to start now: the sign-in check when it was never made (or
     /// failed and a read is asked), else a read when one is asked.
-    pub fn jobs(&mut self, now: Instant) -> Vec<Job> {
+    pub fn jobs(&mut self) -> Vec<Job> {
         if self.idle {
             return Vec::new();
         }
@@ -240,18 +241,23 @@ impl Store {
             });
             return vec![job];
         }
-        let Some(gh) = self.handle().cloned().filter(|_| asked || self.attention.is_none()) else {
+        // Never read: read now. A read that failed is not retried on its
+        // own (offline, rate limited, a timeout would start gh again and
+        // again): only when asked (`r`, Retry, the section or the panel
+        // opened) or when the next periodic read is due (`due`).
+        let first = self.attention.is_none() && self.error.is_none();
+        let Some(gh) = self.handle().cloned().filter(|_| asked || first) else {
             return Vec::new();
         };
         self.wanted.set(false);
         self.reading = true;
         self.round += 1;
-        self.next = Some(now + EVERY);
         vec![Job::new(LANE, "gh-watch", move |_| Ok(Watched { attention: gh.needs_attention()?, branches: gh.branch_pull_requests()? })).coalesced()]
     }
 
-    /// The answer of one of the store's jobs; false when `d` is not one.
-    pub fn done(&mut self, d: Done) -> bool {
+    /// The answer of one of the store's jobs, come at `now`; false when
+    /// `d` is not one.
+    pub fn done(&mut self, d: Done, now: Instant) -> bool {
         match d.tag {
             "gh-access" => {
                 match d.take::<Checked>() {
@@ -275,6 +281,9 @@ impl Store {
             }
             "gh-watch" => {
                 self.reading = false;
+                // The next periodic read is a whole while after this one
+                // finished, however long it took or whoever asked for it.
+                self.next = Some(now + EVERY);
                 match d.take::<Watched>() {
                     Ok(w) => {
                         self.attention = Some(w.attention);
@@ -305,14 +314,16 @@ impl Store {
     }
 
     /// Every few minutes while the panel shows in a focused window
-    /// (`live`), a read is asked; when the next one is due. Nothing is
-    /// asked, and no deadline given, while it is not live.
+    /// (`live`), a read is asked, at most once per [`EVERY`] counted from
+    /// when the last read finished; when the next one is due. Nothing is
+    /// asked, and no deadline given, while it is not live or while a read
+    /// is out (its answer sets the next deadline).
     pub fn due(&mut self, now: Instant, live: bool) -> Option<Instant> {
-        if !live || self.access != Access::Ready {
+        if !live || self.access != Access::Ready || self.reading {
             return None;
         }
         let at = *self.next.get_or_insert(now + EVERY);
-        if at <= now && !self.reading {
+        if at <= now {
             self.refresh();
             self.next = Some(now + EVERY);
         }
@@ -410,24 +421,24 @@ pub mod tests {
     fn checks_once_and_again_only_after_a_failure() {
         let mut st = Store::new(None);
         let now = Instant::now();
-        let jobs = st.jobs(now);
+        let jobs = st.jobs();
         assert_eq!(jobs.iter().map(|j| j.tag).collect::<Vec<_>>(), ["gh-access"]);
         assert_eq!(st.access, Access::Checking);
         // Nothing more while it runs, asked or not.
         st.refresh();
-        assert!(st.jobs(now).is_empty());
-        st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotSignedIn("github.com".into()))));
+        assert!(st.jobs().is_empty());
+        st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotSignedIn("github.com".into()))), now);
         assert_eq!(st.access, Access::NotSignedIn("github.com".into()));
         // A failed check is made again only when a read is asked.
         st.wanted.set(false);
-        assert!(st.jobs(now).is_empty());
+        assert!(st.jobs().is_empty());
         st.refresh();
-        assert_eq!(st.jobs(now).len(), 1);
-        st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotFound("no GitHub remote".into()))));
+        assert_eq!(st.jobs().len(), 1);
+        st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotFound("no GitHub remote".into()))), now);
         assert_eq!(st.access, Access::NotGitHub);
         // Not on GitHub: never checked again, nothing read.
         st.refresh();
-        assert!(st.jobs(now).is_empty());
+        assert!(st.jobs().is_empty());
     }
 
     #[test]
@@ -444,26 +455,54 @@ pub mod tests {
         let mut st = Store::new(None);
         st.set_ready(handle(fake_gh(&t, "branch-prs.json")), "you-dev");
         let now = Instant::now();
-        let jobs = st.jobs(now);
+        let jobs = st.jobs();
         assert_eq!(jobs.iter().map(|j| (j.lane, j.tag)).collect::<Vec<_>>(), [(LANE, "gh-watch")]);
         assert!(st.busy());
         // Its answer, made from the fixtures.
         let branches = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
         let attention = parsed("attention.json", |gh| gh.needs_attention().unwrap());
-        st.done(answer(To::Panel, LANE, "gh-watch", Ok(Watched { attention, branches })));
+        st.done(answer(To::Panel, LANE, "gh-watch", Ok(Watched { attention, branches })), now);
         assert!(!st.busy());
         assert_eq!(st.branch_pr("feat/history-palette"), Some((418, PrState::Open)));
         assert_eq!(st.branch_pr("fix/scrollback-clamp"), Some((396, PrState::Merged)));
         assert_eq!(st.branch_pr("main"), None);
         assert_eq!(st.attention.as_ref().map(Vec::len), Some(3));
         // Offline: the error is kept, and so is what was read.
-        assert!(st.jobs(now).is_empty());
+        assert!(st.jobs().is_empty());
         st.refresh();
-        assert_eq!(st.jobs(now).len(), 1);
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))));
+        assert_eq!(st.jobs().len(), 1);
+        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
         assert_eq!(st.attention.as_ref().map(Vec::len), Some(3));
         assert!(matches!(st.error, Some(Error::Offline(_))));
         assert_eq!(st.access, Access::Ready);
+    }
+
+    #[test]
+    fn a_failed_first_read_waits_to_be_asked_again() {
+        let t = Temp::new("backoff");
+        let mut st = Store::new(None);
+        st.set_ready(handle(fake_gh(&t, "")), "you-dev");
+        let now = Instant::now();
+        assert_eq!(st.jobs().len(), 1);
+        // Offline, rate limited, timed out: nothing read yet, and still no
+        // read started again by itself, however often the panel asks.
+        for e in [Error::Offline("no network".into()), Error::RateLimited("slow down".into()), Error::TimedOut] {
+            st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(e)), now);
+            assert!(st.attention.is_none());
+            for _ in 0..3 {
+                assert!(st.jobs().is_empty(), "no read without being asked");
+            }
+            // `r`, Retry, the section opened: one read.
+            st.refresh();
+            assert_eq!(st.jobs().len(), 1);
+        }
+        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
+        assert!(st.jobs().is_empty());
+        // The periodic read asks again when it is due.
+        let at = st.due(now, true).unwrap();
+        assert!(st.jobs().is_empty());
+        st.due(at, true);
+        assert_eq!(st.jobs().len(), 1);
     }
 
     #[test]
@@ -483,6 +522,42 @@ pub mod tests {
         st.wanted.set(false);
         assert_eq!(st.due(at + EVERY * 2, false), None);
         assert!(!st.wanted.get());
+    }
+
+    #[test]
+    fn the_periodic_read_waits_a_whole_while_after_the_last_finished() {
+        let t = Temp::new("due-late");
+        let mut st = Store::new(None);
+        st.set_ready(handle(fake_gh(&t, "")), "you-dev");
+        let now = Instant::now();
+        assert_eq!(st.jobs().len(), 1);
+        // While the first read is out: no deadline, nothing asked, however
+        // late it runs.
+        for later in [now, now + EVERY, now + EVERY * 3] {
+            assert_eq!(st.due(later, true), None);
+            assert!(!st.wanted.get());
+        }
+        // It finishes late: the next is a whole while after that, not at
+        // once.
+        let finished = now + EVERY * 3 + Duration::from_secs(7);
+        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Ok(Watched { attention: Vec::new(), branches: Vec::new() })), finished);
+        assert_eq!(st.due(finished, true), Some(finished + EVERY));
+        assert!(!st.wanted.get() && st.jobs().is_empty());
+        // Due: asked once; out again; its answer pushes the next one on.
+        assert_eq!(st.due(finished + EVERY, true), Some(finished + EVERY * 2));
+        assert_eq!(st.jobs().len(), 1);
+        assert_eq!(st.due(finished + EVERY * 2, true), None);
+        let again = finished + EVERY * 2 + Duration::from_secs(1);
+        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), again);
+        assert_eq!(st.due(again, true), Some(again + EVERY));
+        assert!(st.jobs().is_empty());
+        // A read asked by hand (`r`) counts too.
+        st.refresh();
+        assert_eq!(st.jobs().len(), 1);
+        let by_hand = again + Duration::from_secs(60);
+        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Ok(Watched { attention: Vec::new(), branches: Vec::new() })), by_hand);
+        assert_eq!(st.due(again + EVERY, true), Some(by_hand + EVERY));
+        assert!(st.jobs().is_empty());
     }
 
     #[test]

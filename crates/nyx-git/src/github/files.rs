@@ -172,18 +172,34 @@ struct RawPatch {
 
 /// Builds a diff from REST's per-file patches: `gh api --paginate` prints
 /// one JSON array per page, back to back. A file without a patch is binary
-/// or too large for GitHub to show.
-pub(crate) fn parse_patches(bytes: &[u8], limits: DiffLimits) -> Result<Diff> {
+/// or too large for GitHub to show. The limits hold for the whole diff, as
+/// for one from git: the files' patches share the lines and the bytes.
+///
+/// `cut`: the output was cut at the byte limit, so the last page is
+/// incomplete; the pages before it are used and the diff is marked cut.
+pub(crate) fn parse_patches(bytes: &[u8], limits: DiffLimits, cut: bool) -> Result<Diff> {
     let mut diff = Diff::default();
     let mut lines = 0usize;
+    let mut used = 0usize;
     for page in serde_json::Deserializer::from_slice(bytes).into_iter::<Vec<RawPatch>>() {
-        let page = page.map_err(|e| Error::Other(format!("Could not read GitHub's file list: {e}")))?;
+        let page = match page {
+            Ok(page) => page,
+            Err(_) if cut => {
+                diff.truncated = true;
+                break;
+            }
+            Err(e) => return Err(Error::Other(format!("Could not read GitHub's file list: {e}"))),
+        };
         for f in page {
             let status = status_from(&f.status);
-            let budget = DiffLimits { max_lines: limits.max_lines.saturating_sub(lines), max_bytes: limits.max_bytes };
-            let mut file = match f.patch.as_deref() {
-                Some(patch) if !patch.is_empty() => parse_diff(patch.as_bytes(), budget).files.into_iter().next(),
-                _ => None,
+            let budget = DiffLimits { max_lines: limits.max_lines.saturating_sub(lines), max_bytes: limits.max_bytes.saturating_sub(used) };
+            // Past the byte budget the patch is cut at a line end.
+            let full = f.patch.as_deref().unwrap_or_default();
+            let kept = if full.len() > budget.max_bytes { full.as_bytes()[..budget.max_bytes].iter().rposition(|&b| b == b'\n').unwrap_or(0) } else { full.len() };
+            let cut_here = kept < full.len();
+            let mut file = match &full[..kept] {
+                "" => None,
+                patch => parse_diff(patch.as_bytes(), budget).files.into_iter().next(),
             }
             .unwrap_or(FileDiff {
                 old_path: None,
@@ -205,7 +221,9 @@ pub(crate) fn parse_patches(bytes: &[u8], limits: DiffLimits) -> Result<Diff> {
                 FileStatus::Renamed | FileStatus::Copied => Some(PathBuf::from(f.previous_filename.as_deref().unwrap_or(&f.filename))),
                 _ => Some(PathBuf::from(&f.filename)),
             };
+            file.truncated |= cut_here;
             lines += file.hunks.iter().map(|h| h.lines.len()).sum::<usize>();
+            used += kept;
             diff.truncated |= file.truncated;
             diff.files.push(file);
         }
@@ -245,8 +263,12 @@ impl GitHub {
         if !too_large(&err) {
             return Err(err);
         }
-        let out = self.run_ok(Invocation { args: patches_args(&self.host, &self.owner, &self.name, number), stdin: None }, self.read_timeout())?;
-        parse_patches(&out, limits)
+        // Up to 3000 files: read no more than the diff may hold.
+        let out = self.run(Invocation { args: patches_args(&self.host, &self.owner, &self.name, number), stdin: None }, self.read_timeout(), Some(limits.max_bytes))?;
+        if !out.status.success() && !out.truncated {
+            return Err(super::errors::classify(&out.stderr, out.status.code()));
+        }
+        parse_patches(&out.stdout, limits, out.truncated)
     }
 }
 
@@ -296,7 +318,7 @@ mod tests {
         let pages = br#"[{"sha":"1","filename":"crates/nyx-term/src/grid/reflow.rs","status":"modified","additions":2,"deletions":1,"changes":3,"patch":"@@ -41,3 +41,4 @@ impl Grid {\n-    pub fn reflow(&mut self, cols: u16) {\n+    pub fn reflow(&mut self, cols: u16, layout: &CsvLayout) {\n         for row in self.rows.iter_mut() {\n+            continue;"},
 {"sha":"2","filename":"docs/new.md","previous_filename":"docs/old.md","status":"renamed","additions":0,"deletions":0,"changes":0}]
 [{"sha":"3","filename":"assets/icon.png","status":"added","additions":0,"deletions":0,"changes":0},{"sha":"4","filename":"gone.rs","status":"removed","additions":0,"deletions":1,"changes":1,"patch":"@@ -1 +0,0 @@\n-fn gone() {}"},{"sha":"5","filename":"huge.json","status":"modified","additions":9000,"deletions":10,"changes":9010}]"#;
-        let diff = parse_patches(pages, DiffLimits::default()).unwrap();
+        let diff = parse_patches(pages, DiffLimits::default(), false).unwrap();
         assert_eq!(diff.files.len(), 5);
         let reflow = &diff.files[0];
         assert_eq!(reflow.path(), Some(std::path::Path::new("crates/nyx-term/src/grid/reflow.rs")));
@@ -311,16 +333,38 @@ mod tests {
         assert_eq!((deleted.status, deleted.new_path.as_deref(), deleted.removed), (FileStatus::Deleted, None, 1));
         assert!(diff.files[4].binary && diff.files[4].hunks.is_empty(), "no patch: shown as not displayable");
         assert_eq!(diff.files[4].added, 9000);
-        assert!(parse_patches(b"[{\"filename\": 3}]", DiffLimits::default()).is_err());
+        assert!(parse_patches(b"[{\"filename\": 3}]", DiffLimits::default(), false).is_err());
     }
 
     #[test]
     fn patches_respect_the_line_limit() {
         let patch = |name: &str| format!(r#"{{"filename":"{name}","status":"modified","additions":3,"deletions":0,"patch":"@@ -1,0 +1,3 @@\n+a\n+b\n+c"}}"#);
         let pages = format!("[{},{}]", patch("a.rs"), patch("b.rs"));
-        let diff = parse_patches(pages.as_bytes(), DiffLimits { max_lines: 4, max_bytes: 1 << 20 }).unwrap();
+        let diff = parse_patches(pages.as_bytes(), DiffLimits { max_lines: 4, max_bytes: 1 << 20 }, false).unwrap();
         assert_eq!(diff.files[0].hunks[0].lines.len(), 3);
         assert_eq!(diff.files[1].hunks[0].lines.len(), 1);
         assert!(diff.truncated && diff.files[1].truncated);
+    }
+
+    #[test]
+    fn patches_share_the_byte_limit() {
+        // Each patch is 24 bytes; a 30-byte limit holds the first one whole
+        // and the first line of the second.
+        let patch = |name: &str| format!(r#"{{"filename":"{name}","status":"modified","additions":3,"deletions":0,"patch":"@@ -1,0 +1,3 @@\n+a\n+b\n+c"}}"#);
+        let pages = format!("[{},{},{}]", patch("a.rs"), patch("b.rs"), patch("c.rs"));
+        let diff = parse_patches(pages.as_bytes(), DiffLimits { max_lines: 1000, max_bytes: 30 }, false).unwrap();
+        assert_eq!(diff.files.len(), 3, "every file is still listed");
+        assert_eq!(diff.files[0].hunks[0].lines.len(), 3);
+        assert!(diff.files[1].hunks.is_empty() && diff.files[1].truncated, "the hunk header alone shows no lines");
+        assert!(diff.files[2].hunks.is_empty() && diff.files[2].truncated, "nothing is left for the third");
+        assert!(diff.truncated);
+        assert!(!diff.files[0].truncated);
+
+        // Output cut at the byte limit mid-page: the whole pages are used.
+        let cut = format!("[{}]\n[{},{}", patch("a.rs"), patch("b.rs"), &patch("c.rs")[..20]);
+        let diff = parse_patches(cut.as_bytes(), DiffLimits::default(), true).unwrap();
+        assert_eq!(diff.files.len(), 1);
+        assert!(diff.truncated);
+        assert!(parse_patches(cut.as_bytes(), DiffLimits::default(), false).is_err(), "not cut: a broken answer");
     }
 }

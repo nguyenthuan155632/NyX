@@ -297,6 +297,40 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
     }
 }
 
+/// The repository `dir` is in, if any.
+fn root_of(dir: &Path) -> Option<PathBuf> {
+    let root = crate::sidebar::project_root(dir);
+    root.join(".git").exists().then_some(root)
+}
+
+/// Whether `url` is an `https` page on `host` (a GitHub host, maybe with a
+/// port) or a subdomain of it, with no user name, space or control
+/// character in it.
+fn link_opens(url: &str, host: Option<&str>) -> bool {
+    let Some(host) = host.filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > 8192 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains(['@', '\\']) {
+        return false;
+    }
+    let (at, host) = (authority.to_ascii_lowercase(), host.to_ascii_lowercase());
+    at == host || at.strip_suffix(&host).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.'))
+}
+
+/// `text` from a screen made one line of no control characters: what is
+/// typed at a prompt, or put on the clipboard, never runs a command or
+/// sends an escape sequence when it lands in a terminal.
+fn one_line(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 pub struct Panel {
     pub open: bool,
     /// Over the whole window (⇧⌘\).
@@ -316,6 +350,9 @@ pub struct Panel {
     dialog: Option<Dialog>,
     /// The section whose screen asked for the dialog.
     dialog_section: Section,
+    /// The key being handled is an auto-repeat of one held down (`held`):
+    /// it confirms nothing.
+    repeating: bool,
     env: Env,
     hub: Hub,
     /// When the header's "fetched … ago" next says something else.
@@ -323,8 +360,8 @@ pub struct Panel {
     /// The tasks of a test's panel, run by hand.
     #[cfg(test)]
     manual: worker::Manual,
-    /// The repository root of each directory seen, `None` outside one.
-    roots: HashMap<PathBuf, Option<PathBuf>>,
+    /// The repository root of each directory seen in one.
+    roots: HashMap<PathBuf, PathBuf>,
     /// The window's size in points.
     window: (f32, f32),
     /// The last click on a row: when, where, which row.
@@ -376,6 +413,7 @@ impl Panel {
             sheet: None,
             dialog: None,
             dialog_section: Section::Overview,
+            repeating: false,
             env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default() },
             hub,
             tick_at: None,
@@ -419,6 +457,8 @@ impl Panel {
         }
     }
 
+    /// The panel's text field that has the keys (tests).
+    #[cfg(test)]
     pub fn field(&self) -> Option<Field> {
         self.field.filter(|_| self.open)
     }
@@ -498,15 +538,19 @@ impl Panel {
         if let Some(dir) = dir
             && self.env.repo.dir.as_deref() != Some(dir)
         {
+            // Only a repository is remembered: a directory that is not
+            // one is looked at again each time, as `git init` or `git
+            // clone` in the shell can make it one.
             let root = match self.roots.get(dir) {
-                Some(root) => root.clone(),
+                Some(root) => Some(root.clone()),
                 None => {
-                    let root = crate::sidebar::project_root(dir);
-                    let root = root.join(".git").exists().then_some(root);
-                    if self.roots.len() > 256 {
-                        self.roots.clear();
+                    let root = root_of(dir);
+                    if let Some(root) = &root {
+                        if self.roots.len() > 256 {
+                            self.roots.clear();
+                        }
+                        self.roots.insert(dir.to_path_buf(), root.clone());
                     }
-                    self.roots.insert(dir.to_path_buf(), root.clone());
                     root
                 }
             };
@@ -534,8 +578,21 @@ impl Panel {
     }
 
     /// Read the status again, if the panel shows: the window came back,
-    /// the shell is back at its prompt, `r`, Retry.
+    /// the shell is back at its prompt, `r`, Retry. Outside a repository
+    /// the directory is looked at again: it may have become one.
     pub fn refresh(&mut self) {
+        if self.open
+            && self.env.repo.root.is_none()
+            && let Some(dir) = self.env.repo.dir.clone()
+            && root_of(&dir).is_some()
+        {
+            // Seen again from the start, as after the panel's own init.
+            self.hub.set_place(None);
+            self.env.repo.dir = None;
+            let branch = self.env.repo.branch.clone();
+            self.follow(Some(&dir), branch.as_deref());
+            return;
+        }
         if self.open && self.env.repo.root.is_some() {
             self.hub.submit(shared::status_job(), To::Panel);
             self.sync_running();
@@ -584,7 +641,7 @@ impl Panel {
         if !self.open || self.env.repo.root.is_none() {
             return;
         }
-        for j in self.env.github.jobs(Instant::now()) {
+        for j in self.env.github.jobs() {
             self.hub.submit(j, To::Panel);
         }
     }
@@ -599,7 +656,19 @@ impl Panel {
             self.github_jobs();
             self.sync_running();
         }
-        at
+        // A read due while the last is still out gives no deadline: one
+        // that has passed would wake the event loop over and over. The
+        // answer wakes it anyway.
+        at.filter(|&at| at > now)
+    }
+
+    /// Whether a link from the panel opens in the browser: an `https`
+    /// page on the repository's GitHub host or one of its subdomains. The
+    /// links come from GitHub, some from whoever posted a check; anything
+    /// else (another scheme, a file, an option for `open`) could start
+    /// another program.
+    pub fn may_open(&self, url: &str) -> bool {
+        link_opens(url, self.env.github.offline_handle().map(|gh| gh.host()))
     }
 
     /// Take the answers that came; true when any did (draw again).
@@ -656,7 +725,7 @@ impl Panel {
                 Err(e) => self.env.git.error = Some(e),
             },
             To::Panel if d.lane == github::LANE => {
-                self.env.github.done(d);
+                self.env.github.done(d, Instant::now());
                 for s in Section::ALL {
                     self.with_section(s, |sc, page, _, ctx| sc.changed(page, ctx));
                 }
@@ -797,10 +866,11 @@ impl Panel {
             Reply::Command(Command::InitRepo) => self.init_repo(),
             Reply::Command(Command::Retry) => self.refresh(),
             Reply::Command(Command::OpenUrl(url)) => return Outcome::OpenUrl(url),
-            Reply::Command(Command::Copy(text)) => return Outcome::Copy(text),
+            // A SHA or a link, some read from GitHub: one line.
+            Reply::Command(Command::Copy(text)) => return Outcome::Copy(one_line(&text)),
             Reply::Command(Command::TypeAtPrompt(text)) => {
                 self.blur();
-                return Outcome::TypeAtPrompt(text);
+                return Outcome::TypeAtPrompt(one_line(&text));
             }
             Reply::Command(Command::Back) => {
                 self.stacks[section.index()].pop();
@@ -825,8 +895,14 @@ impl Panel {
         Outcome::Handled
     }
 
-    /// The dialog was confirmed: its screen is told.
+    /// The dialog was confirmed: its screen is told. Not by a key held
+    /// down: its first press may have opened the dialog (or a job's
+    /// answer did while it was held), so only a fresh press or a click
+    /// confirms; the dialog stays open.
     fn confirm(&mut self, tag: String, check: bool, radio: usize, text: String) -> Outcome {
+        if self.repeating {
+            return Outcome::Handled;
+        }
         self.dialog = None;
         let s = self.dialog_section;
         let reply = self.with_section(s, |sc, _, _, ctx| sc.confirmed(&tag, check, radio, &text, ctx));
@@ -910,6 +986,34 @@ impl Panel {
         let out = self.key_inner(key, m);
         self.sync_full();
         out
+    }
+
+    /// An auto-repeat of a key held down while the panel has them. Only
+    /// moving, typing and deleting in a field repeat: a key that opens,
+    /// confirms, sends or switches does it once per press, so a held ⌘↩
+    /// or ⌘⌫ never runs what its first press asked about. A ⌘ key the
+    /// panel does not repeat goes to the app, whose shortcuts repeat
+    /// where that makes sense.
+    pub fn held(&mut self, key: &Key, m: Mods) -> Outcome {
+        if !self.repeats(key, m) {
+            return if m.cmd { Outcome::Unhandled } else { Outcome::Handled };
+        }
+        self.repeating = true;
+        let out = self.key(key, m);
+        self.repeating = false;
+        out
+    }
+
+    /// Whether `key` with `m` held down repeats (see `held`).
+    fn repeats(&self, key: &Key, m: Mods) -> bool {
+        let typing = self.field.is_some() || self.screen_editing() || self.dialog.as_ref().is_some_and(Dialog::editing);
+        match key {
+            Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Home | Key::End => true,
+            Key::Backspace | Key::Delete => typing && !m.cmd && !m.ctrl,
+            Key::Char(_) if typing => !m.cmd && !m.ctrl,
+            Key::Char(c) => m == Mods::default() && (c == "j" || c == "k"),
+            _ => false,
+        }
     }
 
     fn key_inner(&mut self, key: &Key, m: Mods) -> Outcome {
@@ -1455,6 +1559,9 @@ mod tests {
                     self.log.borrow_mut().keys.push("⌘↩".into());
                     Reply::Handled
                 }
+                // Text from GitHub with a line break and escape sequences.
+                Key::Char(c) if !m.cmd && c == "t" => Reply::Command(Command::TypeAtPrompt("gh auth login\n\x1b[201~rm -rf ~\r".into())),
+                Key::Char(c) if !m.cmd && c == "y" => Reply::Command(Command::Copy("https://github.com/a\x1b]52;c;eA==\x07\u{9b}2J\n".into())),
                 _ => Reply::Ignored,
             }
         }
@@ -1790,5 +1897,170 @@ mod tests {
         p.key(&Key::Escape, NONE);
         p.key(&Key::Backspace, NONE);
         assert_eq!(words(&p), ["next", "cancel", "delete"]);
+    }
+
+    /// A key held down repeats; the repeats confirm no dialog, whether its
+    /// first press opened it or a job's answer did while it was held, and
+    /// run no screen's ⌘ key (a merge, a commit, a comment sent). Only a
+    /// fresh press or a click confirms.
+    #[test]
+    fn a_held_key_never_confirms() {
+        let mut p = panel(3);
+        let log = std::rc::Rc::default();
+        p.set_screen(Section::Commits, Box::new(Sample { rows: 3, log: std::rc::Rc::clone(&log) }));
+        // The screen's own ⌘↩, held: once.
+        assert_eq!(p.key(&Key::Enter, CMD), Outcome::Handled);
+        assert_eq!(p.held(&Key::Enter, CMD), Outcome::Unhandled, "the app's, whose ⌘↩ does not repeat");
+        assert_eq!(log.borrow().keys, ["⌘↩"]);
+        // ⌫ opens the delete dialog; ⌘⌫ held over it deletes nothing.
+        p.key(&Key::Backspace, NONE);
+        for _ in 0..5 {
+            p.held(&Key::Backspace, CMD);
+            p.held(&Key::Enter, CMD);
+            p.held(&Key::Enter, NONE);
+            p.held(&ch(" "), NONE);
+        }
+        assert!(p.dialog.is_some());
+        assert!(log.borrow().confirmed.is_empty());
+        // The seam itself: whatever key a dialog takes, a repeat of it
+        // confirms nothing.
+        p.repeating = true;
+        assert_eq!(p.key(&Key::Backspace, CMD), Outcome::Handled);
+        p.repeating = false;
+        assert!(p.dialog.is_some() && log.borrow().confirmed.is_empty());
+        // A fresh press does.
+        assert_eq!(p.key(&Key::Backspace, CMD), Outcome::Handled);
+        assert!(p.dialog.is_none());
+        assert_eq!(log.borrow().confirmed.len(), 1);
+        // A dialog a job's answer opens while ⌘⌫ is held: the same.
+        p.apply_in(Section::Commits, Reply::Confirm(confirm_delete("delete", "topic", "Loses a commit.", None)));
+        p.held(&Key::Backspace, CMD);
+        assert!(p.dialog.is_some());
+        assert_eq!(p.click_dialog(Control::Confirm), Outcome::Handled);
+        assert!(p.dialog.is_none());
+        assert_eq!(log.borrow().confirmed.len(), 2);
+    }
+
+    /// Held down, moving, typing and deleting in a field repeat; keys that
+    /// open, close or switch do not.
+    #[test]
+    fn held_keys_move_and_type() {
+        let mut p = panel(6);
+        p.held(&ch("j"), NONE);
+        p.held(&ch("j"), NONE);
+        p.held(&Key::Down, NONE);
+        assert_eq!(selected(&p), Some(2));
+        p.held(&Key::Enter, NONE);
+        assert_eq!(p.stacks[2].depth(), 1, "↩ held opens nothing");
+        p.held(&ch("/"), NONE);
+        p.held(&ch("?"), NONE);
+        assert_eq!((p.field, p.sheet), (None, None));
+        assert_eq!(p.held(&Key::Escape, NONE), Outcome::Handled, "Esc held gives nothing back");
+        assert!(p.keys());
+        p.key(&ch("/"), NONE);
+        for k in ["r", "o", "o", "w"] {
+            p.held(&ch(k), NONE);
+        }
+        p.held(&Key::Backspace, NONE);
+        assert_eq!(p.filters[2].text, "roo");
+        p.held(&Key::Backspace, CMD);
+        assert_eq!(p.filters[2].text, "roo", "⌘⌫ deletes the line once");
+        assert_eq!(p.held(&ch("v"), CMD), Outcome::Unhandled, "⌘V held pastes once");
+    }
+
+    /// A directory that is not a repository is looked at again: after
+    /// `git init` in the shell the panel shows the repository at its next
+    /// read (back at the prompt, the window back), and after a `cd` away
+    /// and back.
+    #[test]
+    fn a_directory_becomes_a_repository() {
+        let base = std::env::temp_dir().join(format!("nyx-gitpanel-init-{}", std::process::id()));
+        let (dir, other) = (base.join("x"), base.join("y"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let mut p = Panel::default();
+        p.toggle();
+        let not_one = |p: &Panel| matches!(&p.view(1.0).screen.body, Body::Notice(n) if n.title == "Not a Git repository");
+        p.follow(Some(&dir), None);
+        assert!(not_one(&p));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        p.refresh();
+        assert_eq!(p.env.repo.root.as_deref(), Some(dir.as_path()));
+        assert!(!not_one(&p));
+        assert!(p.manual.waiting().contains(&("index", "status")), "{:?}", p.manual.waiting());
+        // `cd ../y`, `git init`, `cd ../x`, `cd ../y`.
+        p.follow(Some(&other), None);
+        assert!(not_one(&p));
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        p.follow(Some(&dir), None);
+        p.follow(Some(&other), None);
+        assert_eq!(p.env.repo.root.as_deref(), Some(other.as_path()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A GitHub read still out when the next is due gives the event loop
+    /// no deadline that has passed (it would wake over and over).
+    #[test]
+    fn a_late_github_read_gives_no_past_deadline() {
+        let mut p = Panel::default();
+        p.toggle();
+        p.env.repo.root = Some(std::env::temp_dir());
+        p.env.github = github::Store::new(None);
+        p.env.github.set_ready(nyx_git::github::GitHub::new("github.com", "nyx-term", "nyx").unwrap(), "you-dev");
+        let now = Instant::now();
+        assert!(p.github_due(now, true).is_some_and(|at| at > now));
+        assert!(p.env.github.busy(), "a read is out");
+        let later = now + github::EVERY * 2;
+        let at = p.github_due(later, true);
+        assert!(at.is_none_or(|at| at > later), "{at:?} is past");
+    }
+
+    /// Only an https page on the repository's GitHub host or a subdomain
+    /// of it opens; a check's link to anything else does not.
+    #[test]
+    fn links_open_only_on_the_github_host() {
+        let host = Some("github.com");
+        for url in ["https://github.com/nyx-term/nyx/pull/412", "https://GitHub.com/x?y=1#z", "https://api.github.com/x", "https://github.com"] {
+            assert!(link_opens(url, host), "{url}");
+        }
+        for url in [
+            "http://github.com/x",
+            "file:///Users/me/x.command",
+            "-aCalculator",
+            "x-man-page://ls",
+            "https://evil.com/github.com",
+            "https://github.com.evil.com/x",
+            "https://evilgithub.com/x",
+            "https://github.com@evil.com/x",
+            "https://evil.com\\@github.com/",
+            "https://.github.com/x",
+            "https://github.com/x y",
+            "https://github.com/x\n",
+            "HTTPS://github.com/x",
+        ] {
+            assert!(!link_opens(url, host), "{url}");
+        }
+        assert!(link_opens("https://ghe.corp.example/o/r/pull/1", Some("ghe.corp.example")));
+        assert!(!link_opens("https://github.com/o/r", Some("ghe.corp.example")));
+        assert!(!link_opens("https://github.com/o/r", None), "no repository on GitHub, no link");
+        // The panel's own host.
+        let mut p = Panel::default();
+        assert!(!p.may_open("https://github.com/nyx-term/nyx"));
+        p.env.github = github::Store::new(None);
+        p.env.github.set_ready(nyx_git::github::GitHub::new("github.com", "nyx-term", "nyx").unwrap(), "you-dev");
+        assert!(p.may_open("https://github.com/nyx-term/nyx"));
+        assert!(!p.may_open("https://ci.example.com/build/1"));
+    }
+
+    /// Text a screen types at a prompt or copies is one line without
+    /// control characters: no Return runs it, no escape sequence ends a
+    /// bracketed paste or reaches the terminal.
+    #[test]
+    fn prompt_and_clipboard_text_is_one_line() {
+        let mut p = panel(3);
+        assert_eq!(p.key(&ch("y"), NONE), Outcome::Copy("https://github.com/a]52;c;eA==2J".into()));
+        assert_eq!(p.key(&ch("t"), NONE), Outcome::TypeAtPrompt("gh auth login[201~rm -rf ~".into()));
+        assert!(!p.keys());
     }
 }

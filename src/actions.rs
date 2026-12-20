@@ -87,6 +87,13 @@ impl Action {
                 | Action::FindPrev
         )
     }
+
+    /// Whether the action works the focused pane's search field, which
+    /// then has the keys: a side panel that had them (the Git panel) lets
+    /// go, or what is typed for the search would go to it.
+    pub fn searches(&self) -> bool {
+        matches!(self, Action::Find | Action::FindNext | Action::FindPrev)
+    }
 }
 
 /// Action for Cmd + `key` (the key without modifiers, lowercase letters).
@@ -276,6 +283,18 @@ mod tests {
             Action::GitCommand,
         ] {
             assert!(!action.repeats(), "{action:?}");
+        }
+    }
+
+    /// ⌘F, ⌘G and ⇧⌘G in the search field take the keys from the Git
+    /// panel; other shortcuts leave them where they are.
+    #[test]
+    fn the_search_takes_the_keys() {
+        for action in [Action::Find, Action::FindNext, Action::FindPrev, in_search(Action::ToggleGit)] {
+            assert!(action.searches(), "{action:?}");
+        }
+        for action in [Action::ToggleGit, Action::GitCommand, Action::SearchFiles, Action::ToggleFinder, Action::NewTab, Action::Paste] {
+            assert!(!action.searches(), "{action:?}");
         }
     }
 }

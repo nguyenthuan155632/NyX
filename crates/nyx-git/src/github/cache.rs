@@ -47,8 +47,7 @@ fn save<T: Serialize + Clone>(path: &Path, repo: &str, cached: &Cached<T>) -> Re
     std::fs::create_dir_all(dir).map_err(fail)?;
     let file = File { format: FORMAT, repo: repo.to_string(), cached: cached.clone() };
     let bytes = serde_json::to_vec(&file).map_err(|e| Error::Other(format!("Could not save {}: {e}", path.display())))?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let tmp = temp_path(path);
     let written = std::fs::File::create(&tmp).and_then(|mut f| {
         f.write_all(&bytes)?;
         f.sync_all()
@@ -58,6 +57,16 @@ fn save<T: Serialize + Clone>(path: &Path, repo: &str, cached: &Cached<T>) -> Re
         return Err(fail(e));
     }
     Ok(())
+}
+
+/// A temporary file name next to `path`, different for every call: two
+/// threads saving the same list each write their own file, so the rename
+/// always publishes a whole one.
+fn temp_path(path: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
 }
 
 /// Reads a cache file; `None` when it is missing, unreadable, of another
@@ -148,6 +157,38 @@ mod tests {
         }
         std::fs::write(&path, r#"{"format":1,"repo":"github.com/nyx-term/nyx","value":{"prs":[],"total":0,"next":null},"fetched_at":5}"#).unwrap();
         assert_eq!(gh.load_list(&t.0, PrFilter::Draft), Some(Cached { value: PrPage { prs: vec![], total: 0, next: None }, fetched_at: 5 }));
+    }
+
+    #[test]
+    fn concurrent_saves_each_write_their_own_file() {
+        let path = Path::new("/c/github.com_a_b_open.json");
+        let (a, b) = (temp_path(path), temp_path(path));
+        assert_ne!(a, b, "one temporary file per save");
+        assert_eq!(a.parent(), path.parent(), "next to the file, for the rename");
+
+        let t = Temp::new("concurrent");
+        let gh = crate::github::tests::gh();
+        let lists: Vec<Cached<PrPage>> = (0..8)
+            .map(|i| {
+                let mut l = list();
+                l.value.prs.truncate(i % 3);
+                l.fetched_at += i as i64;
+                l
+            })
+            .collect();
+        std::thread::scope(|s| {
+            for l in &lists {
+                let (gh, dir) = (&gh, &t.0);
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        gh.save_list(dir, PrFilter::Open, l).unwrap();
+                    }
+                });
+            }
+        });
+        let loaded = gh.load_list(&t.0, PrFilter::Open).expect("a whole file");
+        assert!(lists.contains(&loaded));
+        assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 1, "no temporary file is left behind");
     }
 
     #[test]

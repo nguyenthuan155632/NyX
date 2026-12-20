@@ -134,6 +134,15 @@ impl PendingReview {
     }
 }
 
+/// What a review is submitted against: what its confirmation showed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReviewTarget<'a> {
+    /// The head commit the pull request was reviewed at, when known.
+    pub head: Option<&'a str>,
+    /// The viewer's pending review, by node id, if they were shown one.
+    pub pending: Option<&'a str>,
+}
+
 /// A pending review as GitHub sends it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -250,9 +259,14 @@ pub(crate) fn submit_request(review_id: &str, event: ReviewEvent, body: Option<&
     Request::mutation("mutation($input: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $input) { pullRequestReview { state } } }", json!({ "input": input }))
 }
 
-/// Reviews at once, with no pending review (an approval without comments).
-pub(crate) fn review_request(pr_id: &str, event: ReviewEvent, body: Option<&str>) -> Request {
+/// Reviews at once, with no pending review (an approval without comments),
+/// on `commit` when given: GitHub then puts the review on that commit even
+/// if more were pushed since.
+pub(crate) fn review_request(pr_id: &str, commit: Option<&str>, event: ReviewEvent, body: Option<&str>) -> Request {
     let mut input = json!({ "pullRequestId": pr_id, "event": event.graphql() });
+    if let Some(sha) = commit {
+        input["commitOID"] = json!(sha);
+    }
     if let Some(body) = body {
         input["body"] = json!(body);
     }
@@ -338,7 +352,22 @@ impl GitHub {
         let body = body.filter(|b| !b.trim().is_empty());
         let req = match self.pending_review(pr_id)? {
             Some(review) => submit_request(&review.id, event, body),
-            None => review_request(pr_id, event, body),
+            None => review_request(pr_id, None, event, body),
+        };
+        self.graphql(&req).map(drop)
+    }
+
+    /// Submits the viewer's review as they were shown it, never reading
+    /// the pending review again: `target.pending` is submitted by its id
+    /// (with its comments, which are on the commits they were written on),
+    /// or, when it is `None`, a review with just `body` is made on
+    /// `target.head`. GitHub refuses the first if that pending review is
+    /// gone, and the second if a pending review was started since.
+    pub fn submit_review_as_shown(&self, pr_id: &str, target: &ReviewTarget, event: ReviewEvent, body: Option<&str>) -> Result<()> {
+        let body = body.filter(|b| !b.trim().is_empty());
+        let req = match target.pending {
+            Some(id) => submit_request(id, event, body),
+            None => review_request(pr_id, target.head, event, body),
         };
         self.graphql(&req).map(drop)
     }
@@ -376,7 +405,7 @@ mod tests {
                 (comment_request("PR_1", text), "/input/body"),
                 (reply_request("PRRT_1", text), "/input/body"),
                 (submit_request("PRR_1", ReviewEvent::Comment, Some(text)), "/input/body"),
-                (review_request("PR_1", ReviewEvent::Approve, Some(text)), "/input/body"),
+                (review_request("PR_1", Some("a3f9c21"), ReviewEvent::Approve, Some(text)), "/input/body"),
                 (start_review_request("PR_1", &comment), "/input/threads/0/body"),
                 (add_thread_request("PRR_1", &comment), "/input/body"),
                 (merge_request("PR_1", &opts), "/input/commitHeadline"),
@@ -432,7 +461,8 @@ mod tests {
             json!({ "input": { "path": "crates/nyx-term/src/grid/reflow.rs", "line": 43, "side": "LEFT", "body": "Use UnicodeWidthStr::width", "pullRequestReviewId": "PRR_1" } })
         );
         assert_eq!(sent(&submit_request("PRR_1", ReviewEvent::RequestChanges, None)), json!({ "input": { "pullRequestReviewId": "PRR_1", "event": "REQUEST_CHANGES" } }));
-        assert_eq!(sent(&review_request("PR_1", ReviewEvent::Approve, None)), json!({ "input": { "pullRequestId": "PR_1", "event": "APPROVE" } }));
+        assert_eq!(sent(&review_request("PR_1", None, ReviewEvent::Approve, None)), json!({ "input": { "pullRequestId": "PR_1", "event": "APPROVE" } }));
+        assert_eq!(sent(&review_request("PR_1", Some("a3f9c21"), ReviewEvent::Comment, Some("ok"))), json!({ "input": { "pullRequestId": "PR_1", "event": "COMMENT", "commitOID": "a3f9c21", "body": "ok" } }));
         assert_eq!([ReviewEvent::Comment, ReviewEvent::Approve, ReviewEvent::RequestChanges].map(ReviewEvent::label), ["Comment", "Approve", "Request changes"]);
     }
 

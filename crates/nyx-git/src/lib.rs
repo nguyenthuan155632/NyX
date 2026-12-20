@@ -41,7 +41,7 @@ mod status;
 mod sync;
 mod words;
 
-pub use branch::{Branch, Branches, Remote, RemoteBranch, RemoteUrl, UniqueCommits, parse_remote_url};
+pub use branch::{Branch, Branches, PushTarget, Remote, RemoteBranch, RemoteUrl, UniqueCommits, parse_remote_url};
 pub use diff::{Diff, DiffLimits, DiffLine, FileDiff, Hunk, LineKind, SplitRow, parse_diff, split_rows};
 pub use error::{Error, Result};
 pub use graph::{Edge, Graph, GraphRow};

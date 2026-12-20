@@ -4,6 +4,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -202,6 +203,8 @@ pub(crate) enum Program {
     Git,
     /// The GitHub CLI, `gh`.
     Gh,
+    /// `ssh -G`, to resolve a host alias.
+    Ssh,
 }
 
 impl Program {
@@ -209,6 +212,7 @@ impl Program {
         match self {
             Program::Git => "git",
             Program::Gh => "gh",
+            Program::Ssh => "ssh",
         }
     }
 
@@ -216,54 +220,146 @@ impl Program {
         match self {
             Program::Git => Error::GitMissing,
             Program::Gh => Error::GhMissing,
+            Program::Ssh => Error::Other("ssh is not installed".into()),
         }
     }
 }
+
+/// The most stderr kept; git's messages are a few lines, and a background
+/// process a hook left behind could keep writing.
+const MAX_STDERR: usize = 1 << 20;
 
 /// Runs a prepared command to the end: feeds `stdin`, reads stdout (capped
 /// at `max_stdout`) and stderr, and after `timeout` kills the command's
 /// whole process group. The command must have been put in its own process
 /// group (`process_group(0)`) with piped stdout and stderr.
+///
+/// The call ends when the program exits, not when its pipes close: a hook
+/// may start a background process (a watcher, `nohup … &`) that inherits
+/// them and keeps them open for as long as it runs. Once the program has
+/// exited, everything it wrote is already in the pipes, so what is there is
+/// read and the rest is left to that process. The time limit runs from the
+/// start to the end of the call.
 pub(crate) fn run_process(cmd: &mut Command, stdin: Option<Vec<u8>>, timeout: Option<Duration>, max_stdout: Option<usize>, program: Program) -> Result<Output> {
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
+    let deadline = timeout.map(|t| Instant::now() + t);
     let mut child = spawn(cmd, program)?;
-    let stdin_thread = match (child.stdin.take(), stdin) {
-        (Some(mut pipe), Some(data)) => Some(thread::spawn(move || {
-            // The program may exit without reading it all (a hook failed);
-            // the broken pipe is then expected and the exit status tells.
+    if let (Some(mut pipe), Some(data)) = (child.stdin.take(), stdin) {
+        // The program may exit without reading it all (a hook failed); the
+        // broken pipe is then expected and the exit status tells. Not joined:
+        // a background process holding the pipe must not hold up the call.
+        thread::spawn(move || {
             let _ = pipe.write_all(&data);
-        })),
-        _ => None,
-    };
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let stdout_thread = thread::spawn(move || read_capped(stdout, max_stdout));
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let stderr_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
-
-    let status = match timeout {
-        None => child.wait().map_err(|e| io_error(e, program))?,
-        Some(timeout) => match wait_until(&mut child, Instant::now() + timeout, program)? {
-            Some(status) => status,
-            None => {
-                kill_group(&mut child);
-                let _ = stdout_thread.join();
-                let _ = stderr_thread.join();
-                return Err(Error::TimedOut);
-            }
-        },
-    };
-    let (stdout, truncated) = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
-    if let Some(t) = stdin_thread {
-        let _ = t.join();
+        });
     }
-    Ok(Output { status, stdout, stderr, truncated })
+    let mut out = Pipe::new(child.stdout.take().map(OwnedFd::from), max_stdout);
+    let mut err = Pipe::new(child.stderr.take().map(OwnedFd::from), Some(MAX_STDERR));
+    let mut status = None;
+    loop {
+        out.read();
+        err.read();
+        if status.is_none() {
+            status = child.try_wait().map_err(|e| io_error(e, program))?;
+        }
+        if status.is_some() {
+            // Exited: everything it wrote is in the pipes now. Read that, and
+            // leave whatever a process it left behind writes later.
+            out.read();
+            err.read();
+            break;
+        }
+        let now = Instant::now();
+        if deadline.is_some_and(|d| now >= d) {
+            kill_group(&mut child);
+            return Err(Error::TimedOut);
+        }
+        if out.fd.is_none() && err.fd.is_none() {
+            // Both pipes closed (or stdout cut at the cap): only the exit is
+            // left to wait for.
+            match deadline {
+                None => status = Some(child.wait().map_err(|e| io_error(e, program))?),
+                Some(d) => match wait_until(&mut child, d, program)? {
+                    Some(s) => status = Some(s),
+                    None => {
+                        kill_group(&mut child);
+                        return Err(Error::TimedOut);
+                    }
+                },
+            }
+            break;
+        }
+        let wait = deadline.map_or(POLL_STEP, |d| (d - now).min(POLL_STEP));
+        poll(&[&out, &err], wait);
+    }
+    let status = status.expect("the loop ends with an exit status");
+    Ok(Output { status, stdout: out.buf, stderr: err.buf, truncated: out.truncated })
+}
+
+/// How long one wait for output lasts before the exit status is checked
+/// again.
+const POLL_STEP: Duration = Duration::from_millis(20);
+
+/// One output pipe, read without blocking.
+struct Pipe {
+    /// Closed (`None`) at end of file or at the cap.
+    fd: Option<std::fs::File>,
+    buf: Vec<u8>,
+    max: Option<usize>,
+    truncated: bool,
+}
+
+impl Pipe {
+    fn new(fd: Option<OwnedFd>, max: Option<usize>) -> Pipe {
+        let fd = fd.map(|fd| {
+            // SAFETY: fcntl on a descriptor this function owns.
+            unsafe {
+                let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+                libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+            std::fs::File::from(fd)
+        });
+        Pipe { fd, buf: Vec::new(), max, truncated: false }
+    }
+
+    /// Reads everything available now. Past the cap the pipe is closed,
+    /// which stops git with SIGPIPE instead of reading a huge diff only to
+    /// throw it away.
+    fn read(&mut self) {
+        let Some(fd) = self.fd.as_mut() else { return };
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            match fd.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    if let Some(max) = self.max
+                        && self.buf.len() > max
+                    {
+                        self.buf.truncate(max);
+                        self.truncated = true;
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                Err(_) => break,
+            }
+        }
+        self.fd = None;
+    }
+}
+
+/// Waits until one of the open pipes has something to read (or is closed),
+/// at most `wait`.
+fn poll(pipes: &[&Pipe], wait: Duration) {
+    let mut fds: Vec<libc::pollfd> = pipes.iter().filter_map(|p| p.fd.as_ref()).map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+    let ms = wait.as_millis().clamp(1, 1000) as libc::c_int;
+    // SAFETY: `fds` is a valid array of `fds.len()` pollfd structs.
+    unsafe {
+        libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms);
+    }
 }
 
 fn spawn(cmd: &mut Command, program: Program) -> Result<Child> {
@@ -280,32 +376,6 @@ fn spawn(cmd: &mut Command, program: Program) -> Result<Child> {
 
 fn io_error(e: io::Error, program: Program) -> Error {
     Error::Other(format!("Could not run {}: {e}", program.name()))
-}
-
-/// Reads to the end, keeping at most `max` bytes. Past the cap the pipe is
-/// closed, which stops git with SIGPIPE instead of reading a huge diff only
-/// to throw it away.
-fn read_capped(mut pipe: ChildStdout, max: Option<usize>) -> (Vec<u8>, bool) {
-    let mut buf = Vec::new();
-    let Some(max) = max else {
-        let _ = pipe.read_to_end(&mut buf);
-        return (buf, false);
-    };
-    let mut chunk = [0u8; 64 * 1024];
-    loop {
-        match pipe.read(&mut chunk) {
-            Ok(0) => return (buf, false),
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > max {
-                    buf.truncate(max);
-                    return (buf, true);
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return (buf, false),
-        }
-    }
 }
 
 /// Waits for the child until `deadline`; `None` when it is still running.

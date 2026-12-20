@@ -20,8 +20,21 @@ pub struct Branch {
     pub sha: String,
     /// It is checked out.
     pub current: bool,
-    /// Its upstream with ahead/behind, if it has one.
+    /// Its upstream with ahead/behind, if it has one. That may be another
+    /// local branch (`git branch --track feat main`); see
+    /// [`upstream_remote`](Branch::upstream_remote).
     pub upstream: Option<Upstream>,
+    /// The remote the upstream is on (`%(upstream:remotename)`), such as
+    /// `origin`, when the upstream is a branch on a remote. `None` without
+    /// an upstream, and when the upstream is a local branch: then there is
+    /// no remote branch to delete with it, and
+    /// [`Repo::push_branch`](crate::Repo::push_branch) does not push to it.
+    pub upstream_remote: Option<String>,
+    /// The upstream's branch name on that remote, such as `main` or
+    /// `release/1.0` (the remote's name may itself hold a `/`, so this is
+    /// not the upstream's short name split at the first one). Set exactly
+    /// when [`upstream_remote`](Branch::upstream_remote) is.
+    pub upstream_branch: Option<String>,
     /// Subject of its last commit.
     pub subject: String,
     /// Commit time of its last commit, in seconds since the Unix epoch.
@@ -170,8 +183,8 @@ fn parse_track(track: &str, name: String) -> Upstream {
     up
 }
 
-/// Format for local branches: 7 fields.
-const LOCAL_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)%00";
+/// Format for local branches: 9 fields.
+const LOCAL_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)%00%(upstream:remotename)%00%(upstream:remoteref)%00";
 /// Format for remote branches: 5 fields.
 const REMOTE_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00";
 
@@ -183,14 +196,18 @@ fn records(bytes: &[u8], n: usize) -> Vec<Vec<String>> {
 /// Parses local branches; `merged` holds the full refnames merged into the
 /// base, `base` is the base branch's short name.
 pub(crate) fn parse_local(bytes: &[u8], merged: &HashSet<String>, base: Option<&str>, now: i64) -> Vec<Branch> {
-    let mut out: Vec<Branch> = records(bytes, 7)
+    let mut out: Vec<Branch> = records(bytes, 9)
         .into_iter()
         .filter_map(|r| {
             let name = r[0].strip_prefix("refs/heads/")?.to_string();
             let current = r[2] == "*";
             let time = r[5].trim().parse().unwrap_or(0);
             let upstream = (!r[3].is_empty()).then(|| parse_track(&r[4], r[3].clone()));
+            // A local upstream has the remote ".".
+            let on_remote = upstream.as_ref().and_then(|_| Some((r[7].as_str(), r[8].strip_prefix("refs/heads/")?))).filter(|(remote, _)| !remote.is_empty() && *remote != ".");
             Some(Branch {
+                upstream_remote: on_remote.map(|(remote, _)| remote.to_string()),
+                upstream_branch: on_remote.map(|(_, branch)| branch.to_string()),
                 merged: merged.contains(&r[0]) && Some(name.as_str()) != base,
                 stale: !current && now - time > STALE_AFTER,
                 sha: r[1].clone(),
@@ -263,6 +280,26 @@ pub(crate) fn parse_remotes(bytes: &[u8], urls: Vec<(String, String)>) -> Vec<Re
     }
     remotes.sort_by(|a, b| (a.name != "origin", &a.name).cmp(&(b.name != "origin", &b.name)));
     remotes
+}
+
+/// Where pushing a local branch writes, from [`Repo::push_target`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushTarget {
+    /// The remote pushed to, such as `origin`.
+    pub remote: String,
+    /// The branch written on that remote, such as `feat/x`.
+    pub branch: String,
+    /// The remote-tracking ref this repository has for that branch, such as
+    /// `refs/remotes/origin/feat/x`, when it exists: where the remote branch
+    /// was at the last fetch. A force push with lease expects it there, and
+    /// [`Repo::remote_only_commits`] compares with it. `None` when the
+    /// remote branch was never fetched (or does not exist): a lease then
+    /// expects the remote to have no such branch.
+    pub tracking: Option<String>,
+    /// The branch has no upstream and the push makes this its upstream.
+    pub sets_upstream: bool,
+    /// The SHA `tracking` points to.
+    pub(crate) tracking_sha: Option<String>,
 }
 
 /// A branch's upstream as configured: the remote, the branch's ref on the
@@ -343,6 +380,37 @@ impl Repo {
             .or(names.first())
             .map(|n| n.to_string())
             .ok_or_else(|| Error::Other("This repository has no remote to push to".into()))
+    }
+
+    /// Where [`Repo::push_branch`] writes `branch`, and what this repository
+    /// knows of that remote branch. The upstream when it is a branch on a
+    /// remote; else (no upstream, or an upstream that is another local
+    /// branch) a branch of the same name on `origin`, or the only remote.
+    pub fn push_target(&self, branch: &str) -> Result<PushTarget> {
+        check_rev(branch)?;
+        let (remote, dst, tracking, sets_upstream) = match self.upstream_of(branch)? {
+            Some(up) if up.remote != "." && up.remote_ref.starts_with("refs/heads/") => (up.remote, up.remote_ref, up.tracking, false),
+            up => {
+                let remote = self.default_remote()?;
+                let tracking = format!("refs/remotes/{remote}/{branch}");
+                // A local upstream stays: the user set it on purpose.
+                (remote, format!("refs/heads/{branch}"), tracking, up.is_none())
+            }
+        };
+        // The remote-tracking branch may not exist: never fetched, or gone.
+        let sha = if tracking.is_empty() {
+            None
+        } else {
+            let out = self.read().args(["rev-parse", "--quiet", "--verify", "--end-of-options", &format!("{tracking}^{{commit}}")]).output()?;
+            out.status.success().then(|| String::from_utf8_lossy(line(&out.stdout)).into_owned())
+        };
+        Ok(PushTarget {
+            branch: dst.strip_prefix("refs/heads/").unwrap_or(&dst).to_string(),
+            remote,
+            tracking: sha.as_ref().map(|_| tracking),
+            sets_upstream,
+            tracking_sha: sha,
+        })
     }
 
     /// The current branch's name, if HEAD is on one.
@@ -467,7 +535,13 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     fn local_record(name: &str, head: bool, upstream: &str, track: &str, time: i64, subject: &str) -> String {
-        format!("refs/heads/{name}\0{:040}\0{}\0{upstream}\0{track}\0{time}\0{subject}\0\n", 0, if head { "*" } else { " " })
+        // The upstream's remote and ref, as git prints them for these names.
+        let (remote, rref) = match upstream.split_once('/') {
+            _ if upstream.is_empty() => (String::new(), String::new()),
+            Some((remote, branch)) => (remote.to_string(), format!("refs/heads/{branch}")),
+            None => (".".to_string(), format!("refs/heads/{upstream}")),
+        };
+        format!("refs/heads/{name}\0{:040}\0{}\0{upstream}\0{track}\0{time}\0{subject}\0{remote}\0{rref}\0\n", 0, if head { "*" } else { " " })
     }
 
     #[test]
@@ -479,21 +553,27 @@ mod tests {
             local_record("feat/history-palette", true, "origin/feat/history-palette", "ahead 2, behind 1", NOW - 200 * DAY, "Rank history"),
             local_record("perf/glyph-atlas", false, "origin/perf/glyph-atlas", "ahead 1, behind 8", NOW - 2 * DAY, "Upload atlas"),
             local_record("fix/csv", false, "", "", NOW - DAY / 2, "Pin CSV columns"),
+            local_record("feat/on-main", false, "main", "ahead 1", NOW - 3 * DAY, "Tracks local main"),
         ]
         .concat();
         let merged: HashSet<String> = ["refs/heads/main", "refs/heads/fix/scrollback-clamp"].map(String::from).into();
         let branches = parse_local(out.as_bytes(), &merged, Some("main"), NOW);
         let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, ["feat/history-palette", "fix/csv", "main", "perf/glyph-atlas", "fix/scrollback-clamp", "spike/metal-direct"]);
+        assert_eq!(names, ["feat/history-palette", "fix/csv", "main", "perf/glyph-atlas", "feat/on-main", "fix/scrollback-clamp", "spike/metal-direct"]);
         let cur = &branches[0];
         assert!(cur.current && !cur.stale, "the current branch is never stale");
         assert_eq!(cur.upstream, Some(Upstream { name: "origin/feat/history-palette".into(), ahead: 2, behind: 1, gone: false }));
+        assert_eq!((cur.upstream_remote.as_deref(), cur.upstream_branch.as_deref()), (Some("origin"), Some("feat/history-palette")));
+        assert_eq!((branches[1].upstream_remote.as_deref(), branches[1].upstream_branch.as_deref()), (None, None), "no upstream");
+        let on_main = &branches[4];
+        assert_eq!(on_main.upstream.as_ref().map(|u| u.name.as_str()), Some("main"));
+        assert_eq!((on_main.upstream_remote.as_deref(), on_main.upstream_branch.as_deref()), (None, None), "a local upstream is on no remote");
         let main = &branches[2];
         assert!(!main.merged, "the base is not merged into itself");
         assert_eq!(main.subject, "Release 0.14.2");
-        let clamp = &branches[4];
+        let clamp = &branches[5];
         assert!(clamp.merged && !clamp.stale && clamp.upstream.as_ref().unwrap().gone);
-        let spike = &branches[5];
+        let spike = &branches[6];
         assert!(spike.stale && !spike.merged && spike.upstream.is_none());
     }
 

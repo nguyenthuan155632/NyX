@@ -13,11 +13,12 @@
 //! The selection stays on its branch by name; after a rename it follows
 //! the new name, after a delete it goes to the branch beside it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::UNIX_EPOCH;
 
-use nyx_git::{Branch, Branches as Data, Commit, Error, Head, PushMode, RemoteBranch, Status, UniqueCommits};
+use nyx_git::{Branch, Branches as Data, Commit, Error, Head, PushMode, PushTarget, RemoteBranch, Repo, Status, UniqueCommits};
 
+use super::dialog::Dialog;
 use super::input::Input;
 use super::list::Page;
 use super::screen::{self, Command, Ctx, Reply, Screen};
@@ -159,17 +160,62 @@ fn target_of(d: &Data, item: Item) -> Option<Target> {
     }
 }
 
-/// An upstream's short name (`origin/feat/x`) as its remote and branch,
-/// with the longest remote name of `d` that prefixes it.
-pub fn split_upstream(d: &Data, upstream: &str) -> (String, String) {
-    let known = d.remotes.iter().map(|r| r.name.as_str()).filter(|n| upstream.starts_with(&format!("{n}/"))).max_by_key(|n| n.len());
-    match known {
-        Some(r) => (r.to_string(), upstream[r.len() + 1..].to_string()),
-        None => match upstream.split_once('/') {
-            Some((r, b)) => (r.to_string(), b.to_string()),
-            None => ("origin".into(), upstream.to_string()),
-        },
+/// The branch on a remote that `b`'s upstream is, as (remote, branch):
+/// `None` without an upstream, when it is gone, and when it is another
+/// local branch.
+pub fn remote_upstream(b: &Branch) -> Option<(String, String)> {
+    b.upstream.as_ref().filter(|u| !u.gone)?;
+    Some((b.upstream_remote.clone()?, b.upstream_branch.clone()?))
+}
+
+/// Why an action waits for the job tagged `tag` on the remote lane, in
+/// words.
+pub fn wait_for(tag: &str) -> String {
+    match tag {
+        "fetch" => "Wait for the fetch to finish".into(),
+        "pull" => "Wait for the pull to finish".into(),
+        "push" => "Wait for the push to finish".into(),
+        "force_push" => "Wait for the force push to finish".into(),
+        "delete_remote" => "Wait for the remote branch to be deleted".into(),
+        _ => "Wait for the remote to finish what it is doing".into(),
     }
+}
+
+/// What a force push of a branch is asked from: where it writes, and what
+/// that remote branch has that the local one lacks.
+pub type ForceAnswer = (String, Result<(PushTarget, Vec<Commit>), Error>);
+
+/// Read what a force push of `branch` writes to and removes, for the
+/// dialog: the job's answer names the branch, so an older answer is told
+/// apart.
+pub fn force_read(branch: String) -> impl FnOnce(&Repo) -> Result<ForceAnswer, Error> + Send + 'static {
+    move |r| {
+        let read = r.push_target(&branch).and_then(|t| Ok((t, r.remote_only_commits(&branch)?)));
+        Ok((branch, read))
+    }
+}
+
+/// Force push `branch` as the dialog said: only if it still exists and
+/// would still go where the dialog said, with the remote branch where it
+/// was then (a fetch since may have brought commits it did not list).
+pub fn force_push(branch: String, target: PushTarget, mode: PushMode) -> impl FnOnce(&Repo) -> Result<(), Error> + Send + 'static {
+    move |r| {
+        if r.resolve(&format!("refs/heads/{branch}")).is_err() {
+            return Err(Error::Other(format!("{branch} no longer exists: nothing was pushed.")));
+        }
+        if r.push_target(&branch)? != target {
+            return Err(Error::Other(format!("{}/{} changed since you were asked: nothing was pushed. Ask again to see what a force push removes now.", target.remote, target.branch)));
+        }
+        r.push_branch(&branch, mode)
+    }
+}
+
+/// The force push dialog for `branch`, from where it writes and what it
+/// removes; `refused` when a push was just refused.
+pub fn force_dialog(tag: &str, branch: &str, target: &PushTarget, lost: &[Commit], refused: bool) -> Dialog {
+    let at = format!("{}/{}", target.remote, target.branch);
+    let lease = if target.tracking.is_some() { format!("Stops if {at} changed since your last fetch.") } else { format!("Stops if {at} exists: you have not fetched it.") };
+    screen::confirm_force_push(tag, branch, force_text(target, lost, refused), &lease)
 }
 
 /// What the bar's actions can do for the selected branch, and why not.
@@ -185,7 +231,7 @@ pub struct Actions {
 /// Why `t`'s actions are off, given the repository's status, whether it
 /// has a remote, and the job running on the remote lane.
 pub fn actions(t: &Target, d: &Data, st: Option<&Status>, has_remote: bool, running: Option<&str>) -> Actions {
-    let busy = running.map(|t| format!("Wait for the {} to finish", t.replace('_', " ")));
+    let busy = running.map(wait_for);
     let no_remote = || Err("This repository has no remote to push to or pull from".to_string());
     let mut a = match t {
         Target::Local(b) => {
@@ -207,9 +253,12 @@ pub fn actions(t: &Target, d: &Data, st: Option<&Status>, has_remote: bool, runn
         Target::Remote(r) => {
             // Its local namesake, if there is one.
             let local = d.local.iter().find(|l| l.name == r.branch);
+            // By the upstream's remote and branch, not its short name: both
+            // may hold `/`.
+            let tracks = |l: &Branch| l.upstream_remote.as_deref() == Some(r.remote.as_str()) && l.upstream_branch.as_deref() == Some(r.branch.as_str());
             let checkout = match local {
-                Some(l) if l.upstream.as_ref().is_some_and(|u| u.name == r.name()) && l.current => Err(format!("Already checked out as {}", l.name)),
-                Some(l) if l.upstream.as_ref().is_some_and(|u| u.name == r.name()) => Ok(()),
+                Some(l) if tracks(l) && l.current => Err(format!("Already checked out as {}", l.name)),
+                Some(l) if tracks(l) => Ok(()),
                 Some(l) => Err(format!("A local branch {} already exists and does not track it", l.name)),
                 None => Ok(()),
             };
@@ -238,7 +287,7 @@ pub fn fetch_state(has_remote: bool, running: Option<&str>) -> Result<(), String
         return Err("This repository has no remote to fetch from".into());
     }
     match running {
-        Some(t) => Err(format!("Wait for the {} to finish", t.replace('_', " "))),
+        Some(t) => Err(wait_for(t)),
         None => Ok(()),
     }
 }
@@ -344,25 +393,33 @@ pub fn delete_text(b: &Branch, u: UniqueCommits, base: Option<&str>) -> String {
         1 => "1 commit on this branch is not on any other branch. Deleting it loses that commit.".to_string(),
         n => format!("{n} commits on this branch are not on any other branch. Deleting it loses those commits."),
     };
-    if let Some(up) = b.upstream.as_ref().filter(|u| !u.gone)
+    if let Some((remote, branch)) = remote_upstream(b)
         && u.with_upstream > u.local_only
     {
-        t.push_str(&format!(" Deleting {} as well loses {}.", up.name, plural(u.with_upstream, "commit", "commits")));
+        t.push_str(&format!(" Deleting {remote}/{branch} as well loses {}.", plural(u.with_upstream, "commit", "commits")));
     }
     t
 }
 
-/// What a force push of a branch to `remote` would remove from it.
-pub fn force_text(remote: &str, lost: &[Commit]) -> Vec<Span> {
+/// What a force push to `target` would remove from it, as of the last
+/// fetch; `refused` when a push was just refused there.
+pub fn force_text(target: &PushTarget, lost: &[Commit], refused: bool) -> Vec<Span> {
+    let remote = &target.remote;
+    let at = format!("{remote}/{}", target.branch);
     match lost {
-        [] => vec![Span::plain(&format!("{remote} has no commits you don’t have, as of your last fetch. A force push replaces its branch with yours."))],
+        [] if target.tracking.is_none() && refused => {
+            vec![Span::plain(&format!("{remote} has a branch {} you have not fetched. A force push replaces it with yours; fetch first to see what it holds.", target.branch))]
+        }
+        [] if target.tracking.is_none() => vec![Span::plain(&format!("{remote} had no branch {} at your last fetch. A force push makes it yours.", target.branch))],
+        [] if refused => vec![Span::plain(&format!("{at} has commits you have not fetched. A force push replaces them with yours; fetch first to see them."))],
+        [] => vec![Span::plain(&format!("{at} has no commits you don’t have, as of your last fetch. A force push replaces it with yours."))],
         [c] => vec![
-            Span::plain(&format!("{remote} has 1 commit you don’t have: ")),
+            Span::plain(&format!("{at} has 1 commit you don’t have: ")),
             Span::mono(&c.short_sha),
             Span::plain(&format!(" by {}. A force push removes it from {remote}.", c.author_name)),
         ],
         many => {
-            let mut v = vec![Span::plain(&format!("{remote} has {} commits you don’t have: ", many.len()))];
+            let mut v = vec![Span::plain(&format!("{at} has {} commits you don’t have: ", many.len()))];
             for (i, c) in many.iter().take(3).enumerate() {
                 if i > 0 {
                     v.push(Span::plain(", "));
@@ -515,10 +572,14 @@ struct NameField {
 enum Asked {
     /// The commits deleting this branch loses are being counted.
     Counting(Branch),
+    /// `upstream`: the remote and branch the box deletes too.
     Delete { name: String, warned: bool, upstream: Option<(String, String)> },
     DeleteRemote { remote: String, branch: String },
-    /// What a force push of this branch removes is being read, then asked.
-    Force { branch: String },
+    /// What a force push of this branch removes is being read; `refused`
+    /// when a push of it was just refused.
+    Reading { branch: String, refused: bool },
+    /// A force push of `branch` to `target` is asked.
+    Force { branch: String, target: PushTarget },
 }
 
 #[derive(Default)]
@@ -531,8 +592,12 @@ pub struct Branches {
     note: Option<String>,
     field: Option<NameField>,
     asked: Option<Asked>,
-    /// A remote branch to delete after the local one is.
-    then_remote: Option<(String, String)>,
+    /// The remote branch to delete once a local one is, by the local
+    /// one's name.
+    then_remote: HashMap<String, (String, String)>,
+    /// Checkout, create and rename asked and not answered yet: they may
+    /// wait behind a status read, so the lane's running job does not say.
+    inflight: HashSet<&'static str>,
     /// The branch of the last pull or push: for Retry, and the force push
     /// a refused push offers.
     last: Option<String>,
@@ -653,7 +718,7 @@ impl Branches {
         let unborn = Self::status(ctx).is_some_and(|s| s.head.sha().is_none());
         vec![
             button(if running == Some("fetch") { "Fetching…" } else { "Fetch" }, ButtonKind::Ghost, Some(Icon::Fetch), "f", fetch.is_err(), ACT_FETCH),
-            button("New branch", ButtonKind::Primary, Some(Icon::Plus), "n", unborn || ctx.git.running(INDEX) == Some("create"), ACT_NEW),
+            button("New branch", ButtonKind::Primary, Some(Icon::Plus), "n", unborn || self.naming(), ACT_NEW),
         ]
     }
 
@@ -701,8 +766,8 @@ impl Branches {
         let line = self.line(ctx);
         if let Some(f) = &self.field {
             let (label, busy) = match f.kind {
-                FieldKind::New { .. } => ("Create", ctx.git.running(INDEX) == Some("create")),
-                FieldKind::Rename { .. } => ("Rename", ctx.git.running(INDEX) == Some("rename")),
+                FieldKind::New { .. } => ("Create", self.inflight.contains("create")),
+                FieldKind::Rename { .. } => ("Rename", self.inflight.contains("rename")),
             };
             let typed = f.input.text.trim();
             let taken = |n: &str| self.data.as_ref().is_some_and(|d| d.local.iter().any(|b| b.name == n));
@@ -721,11 +786,11 @@ impl Branches {
         let t = self.target(None, ctx)?;
         let a = self.actions(&t, ctx)?;
         let running = ctx.git.running(REMOTE);
-        let checkout = if ctx.git.running(INDEX) == Some("checkout") { "Checking out…" } else { "Checkout" };
+        let checkout = if self.inflight.contains("checkout") { "Checking out…" } else { "Checkout" };
         let pull = if running == Some("pull") { "Pulling…" } else { "Pull" };
         let push = if matches!(running, Some("push" | "force_push")) { "Pushing…" } else { "Push" };
         let buttons = vec![
-            button(checkout, ButtonKind::Default, None, "↩", a.checkout.is_err(), ACT_CHECKOUT),
+            button(checkout, ButtonKind::Default, None, "↩", a.checkout.is_err() || self.inflight.contains("checkout"), ACT_CHECKOUT),
             button("Rename", ButtonKind::Ghost, None, "r", a.rename.is_err(), ACT_RENAME),
             button(pull, ButtonKind::Ghost, None, "⇧P", a.pull.is_err(), ACT_PULL),
             button(push, ButtonKind::Ghost, None, "p", a.push.is_err(), ACT_PUSH),
@@ -808,8 +873,16 @@ impl Branches {
     /// more.
     fn run(&mut self, job: Job, ctx: &Ctx) -> Reply {
         self.problem = None;
+        if matches!(job.tag, "checkout" | "create" | "rename") {
+            self.inflight.insert(job.tag);
+        }
         ctx.run(job.changing());
         Reply::Handled
+    }
+
+    /// A branch is being made or renamed: the field's answer is awaited.
+    fn naming(&self) -> bool {
+        self.inflight.contains("create") || self.inflight.contains("rename")
     }
 
     fn fetch(&mut self, ctx: &Ctx) -> Reply {
@@ -830,6 +903,11 @@ impl Branches {
         let Some(a) = self.actions(&t, ctx) else { return Reply::Handled };
         if let Err(why) = a.checkout {
             return self.off(why);
+        }
+        if self.inflight.contains("checkout") {
+            // One at a time: a second, asked from the same list, could be
+            // refused over the first.
+            return Reply::Handled;
         }
         let tracked = |r: &RemoteBranch| self.data.as_ref().is_some_and(|d| d.local.iter().any(|l| l.name == r.branch));
         let job = match t {
@@ -868,9 +946,9 @@ impl Branches {
     }
 
     /// ⌥⌘P, or a push refused: read what a force push removes, then ask.
-    fn ask_force(&mut self, branch: String, ctx: &Ctx) -> Reply {
-        self.asked = Some(Asked::Force { branch: branch.clone() });
-        ctx.run(Job::on_repo(READ, "remote_only", move |r| r.remote_only_commits(&branch)));
+    fn ask_force(&mut self, branch: String, refused: bool, ctx: &Ctx) -> Reply {
+        self.asked = Some(Asked::Reading { branch: branch.clone(), refused });
+        ctx.run(Job::on_repo(READ, "remote_only", force_read(branch)));
         Reply::Handled
     }
 
@@ -884,7 +962,9 @@ impl Branches {
             Target::Local(b) => {
                 let name = b.name.clone();
                 self.asked = Some(Asked::Counting(b));
-                ctx.run(Job::on_repo(READ, "unique", move |r| r.unique_commits(&name)));
+                // The answer names its branch: one for an earlier ⌫ is
+                // told apart.
+                ctx.run(Job::on_repo(READ, "unique", move |r| Ok((name.clone(), r.unique_commits(&name)))));
                 Reply::Handled
             }
             Target::Remote(rb) => {
@@ -906,6 +986,10 @@ impl Branches {
     }
 
     fn open_field(&mut self, kind: FieldKind) -> Reply {
+        if self.naming() {
+            // The field's answer is still to come, and is for that field.
+            return Reply::Handled;
+        }
         let mut input = Input::default();
         if let FieldKind::Rename { old } = &kind {
             input.insert(old);
@@ -942,6 +1026,9 @@ impl Branches {
 
     /// Make or rename the branch the field names.
     fn submit(&mut self, ctx: &Ctx) -> Reply {
+        if self.naming() {
+            return Reply::Handled;
+        }
         let Some(f) = self.field.as_mut() else { return Reply::Handled };
         let name = f.input.text.trim().to_string();
         let taken = |n: &str| self.data.as_ref().is_some_and(|d| d.local.iter().any(|b| b.name == n));
@@ -956,9 +1043,6 @@ impl Branches {
             if !name.is_empty() {
                 f.error = Some(e);
             }
-            return Reply::Handled;
-        }
-        if matches!(ctx.git.running(INDEX), Some("create" | "rename")) {
             return Reply::Handled;
         }
         let job = match f.kind.clone() {
@@ -994,7 +1078,9 @@ impl Branches {
         }
         match key {
             Key::Escape => {
-                self.field = None;
+                if !self.naming() {
+                    self.field = None;
+                }
                 return Reply::Handled;
             }
             Key::Enter => return self.submit(ctx),
@@ -1074,7 +1160,7 @@ impl Screen for Branches {
             // ⌥⌘P: force push the branch, after saying what it removes.
             return match (key, t) {
                 (Key::Char(c), Some(Target::Local(b))) if m.alt && !m.shift && !m.ctrl && c.eq_ignore_ascii_case("p") => match self.actions(&Target::Local(b.clone()), ctx).map(|a| a.push) {
-                    Some(Ok(())) => self.ask_force(b.name, ctx),
+                    Some(Ok(())) => self.ask_force(b.name, false, ctx),
                     Some(Err(why)) => self.off(why),
                     None => Reply::Handled,
                 },
@@ -1125,7 +1211,9 @@ impl Screen for Branches {
             }
             ACT_SUBMIT => self.submit(ctx),
             ACT_CANCEL => {
-                self.field = None;
+                if !self.naming() {
+                    self.field = None;
+                }
                 Reply::Handled
             }
             _ => Reply::Ignored,
@@ -1139,12 +1227,18 @@ impl Screen for Branches {
                 if let Some(n) = self.neighbour(&id, ctx) {
                     self.moved.insert(id, n);
                 }
-                self.then_remote = upstream.filter(|_| check);
+                // Exactly the remote branch the box named, once this one
+                // is deleted.
+                match upstream.filter(|_| check) {
+                    Some(up) => self.then_remote.insert(name.clone(), up),
+                    None => self.then_remote.remove(&name),
+                };
                 // Forced only when the dialog said what is lost, or when
-                // nothing is: every commit on it is on another ref.
+                // nothing is: every commit on it is on another ref. The
+                // answer names the branch, for its remote branch.
                 let job = Job::on_repo(INDEX, "delete", move |r| {
                     let force = warned || r.unique_commits(&name)?.local_only == 0;
-                    r.delete_branch(&name, force)
+                    r.delete_branch(&name, force).map(|()| name)
                 });
                 self.run(job, ctx)
             }
@@ -1155,10 +1249,11 @@ impl Screen for Branches {
                 }
                 self.run(Job::on_repo(REMOTE, "delete_remote", move |r| r.delete_remote_branch(&remote, &branch)), ctx)
             }
-            ("force_push", Some(Asked::Force { branch })) => {
+            // The branch the dialog named, wherever the selection is now.
+            ("force_push", Some(Asked::Force { branch, target })) => {
                 let mode = if radio == 0 { PushMode::ForceWithLease } else { PushMode::Force };
                 self.last = Some(branch.clone());
-                self.run(Job::on_repo(REMOTE, "force_push", move |r| r.push_branch(&branch, mode)), ctx)
+                self.run(Job::on_repo(REMOTE, "force_push", force_push(branch, target, mode)), ctx)
             }
             _ => Reply::Handled,
         }
@@ -1178,16 +1273,31 @@ impl Screen for Branches {
                 Reply::Handled
             }
             "unique" => {
-                let Some(Asked::Counting(b)) = self.asked.take() else { return Reply::Handled };
-                match done.take::<UniqueCommits>() {
+                // Only the answer for the branch being counted now.
+                let (name, counted) = match done.take::<(String, Result<UniqueCommits, Error>)>() {
+                    Ok(a) => a,
+                    Err(e) => match &self.asked {
+                        Some(Asked::Counting(b)) => (b.name.clone(), Err(e)),
+                        _ => return Reply::Handled,
+                    },
+                };
+                let b = match self.asked.take() {
+                    Some(Asked::Counting(b)) if b.name == name => b,
+                    other => {
+                        self.asked = other;
+                        return Reply::Handled;
+                    }
+                };
+                match counted {
                     Ok(u) => {
-                        let d = self.data.as_ref();
-                        let base = d.and_then(|d| d.base.as_deref());
+                        let base = self.data.as_ref().and_then(|d| d.base.as_deref());
                         let text = delete_text(&b, u, base);
-                        let upstream = b.upstream.as_ref().filter(|u| !u.gone).map(|u| u.name.clone());
-                        let split = upstream.as_ref().zip(d).map(|(u, d)| split_upstream(d, u));
-                        self.asked = Some(Asked::Delete { name: b.name.clone(), warned: u.local_only > 0, upstream: split });
-                        Reply::Confirm(screen::confirm_delete("delete", &b.name, &text, upstream.as_deref()))
+                        // Only a branch on a remote: never one guessed from
+                        // a local upstream's name.
+                        let upstream = remote_upstream(&b);
+                        let label = upstream.as_ref().map(|(r, br)| format!("{r}/{br}"));
+                        self.asked = Some(Asked::Delete { name: b.name.clone(), warned: u.local_only > 0, upstream });
+                        Reply::Confirm(screen::confirm_delete("delete", &b.name, &text, label.as_deref()))
                     }
                     Err(e) => {
                         self.problem = Some(problem(Op::Delete, &e));
@@ -1196,27 +1306,43 @@ impl Screen for Branches {
                 }
             }
             "remote_only" => {
-                let Some(Asked::Force { branch }) = self.asked.take() else { return Reply::Handled };
-                let lost = done.take::<Vec<Commit>>().unwrap_or_default();
-                let remote = self
-                    .data
-                    .as_ref()
-                    .and_then(|d| {
-                        let up = d.local.iter().find(|b| b.name == branch)?.upstream.as_ref()?;
-                        Some(split_upstream(d, &up.name).0)
-                    })
-                    .unwrap_or_else(|| "The remote".into());
-                self.asked = Some(Asked::Force { branch: branch.clone() });
-                Reply::Confirm(screen::confirm_force_push("force_push", &branch, force_text(&remote, &lost)))
+                let (branch, read) = match done.take::<ForceAnswer>() {
+                    Ok(a) => a,
+                    Err(e) => match &self.asked {
+                        Some(Asked::Reading { branch, .. }) => (branch.clone(), Err(e)),
+                        _ => return Reply::Handled,
+                    },
+                };
+                let refused = match self.asked.take() {
+                    Some(Asked::Reading { branch: b, refused }) if b == branch => refused,
+                    other => {
+                        self.asked = other;
+                        return Reply::Handled;
+                    }
+                };
+                match read {
+                    Ok((target, lost)) => {
+                        let d = force_dialog("force_push", &branch, &target, &lost, refused);
+                        self.asked = Some(Asked::Force { branch, target });
+                        Reply::Confirm(d)
+                    }
+                    Err(e) => {
+                        // Not knowing what it removes, it is not asked.
+                        self.problem = Some(problem(Op::Push, &e));
+                        Reply::Handled
+                    }
+                }
             }
             _ => {
                 let Some(op) = Op::of_tag(tag) else { return Reply::Handled };
+                self.inflight.remove(tag);
                 match done.result {
-                    Ok(_) => {
+                    Ok(answer) => {
                         match op {
                             Op::Create | Op::Rename => self.field = None,
                             Op::Delete => {
-                                if let Some((remote, branch)) = self.then_remote.take() {
+                                let up = answer.downcast::<String>().ok().and_then(|name| self.then_remote.remove(&*name));
+                                if let Some((remote, branch)) = up {
                                     ctx.run(Job::on_repo(REMOTE, "delete_remote", move |r| r.delete_remote_branch(&remote, &branch)).changing());
                                 }
                             }
@@ -1224,16 +1350,15 @@ impl Screen for Branches {
                         }
                         Reply::Handled
                     }
-                    Err(Error::Rejected(_) | Error::Diverged(_)) if tag == "push" => {
-                        // Refused: offer a force push, saying what it would
-                        // remove from the remote.
-                        match self.last.clone() {
-                            Some(b) => self.ask_force(b, ctx),
-                            None => Reply::Handled,
-                        }
-                    }
+                    // The remote has commits the branch lacks: offer a force
+                    // push, saying what it would remove. Any other refusal
+                    // (a hook, a protected branch) a force push would meet
+                    // too: a banner says it.
+                    Err(Error::Rejected(_) | Error::Diverged(_)) if tag == "push" => match self.last.clone() {
+                        Some(b) => self.ask_force(b, true, ctx),
+                        None => Reply::Handled,
+                    },
                     Err(e) => {
-                        self.then_remote = None;
                         if matches!(op, Op::Create | Op::Rename)
                             && let Some(f) = self.field.as_mut()
                         {
@@ -1243,7 +1368,10 @@ impl Screen for Branches {
                             return Reply::Handled;
                         }
                         let mut p = problem(op, &e);
-                        if !matches!(e, Error::Diverged(_) | Error::Conflict(_) | Error::Rejected(_) | Error::InvalidName(_)) {
+                        // Retry is a plain push: after a force push, only
+                        // when the remote was not reached.
+                        let reached = tag == "force_push" && !matches!(e, Error::Offline(_) | Error::TimedOut | Error::Auth(_));
+                        if !reached && !matches!(e, Error::Diverged(_) | Error::Conflict(_) | Error::Rejected(_) | Error::InvalidName(_)) {
                             p.retry = match op {
                                 Op::Fetch => Some(Retry::Fetch),
                                 Op::Pull => self.last.clone().map(Retry::Pull),
@@ -1345,7 +1473,7 @@ impl Screen for Branches {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gitpanel::screen::Repo;
     use crate::gitpanel::shared::Loaded;
@@ -1375,7 +1503,58 @@ mod tests {
     }
 
     fn local(name: &str, current: bool, upstream: Option<Upstream>, ago: i64, subject: &str) -> Branch {
-        Branch { name: name.into(), sha: format!("{:040}", 1), current, upstream, subject: subject.into(), time: now() - ago, merged: false, stale: false }
+        // As git says it: an upstream named origin/… is on origin.
+        let on = upstream.as_ref().and_then(|u| u.name.strip_prefix("origin/")).map(str::to_string);
+        let upstream_remote = on.as_ref().map(|_| "origin".to_string());
+        Branch { name: name.into(), sha: format!("{:040}", 1), current, upstream, upstream_remote, upstream_branch: on, subject: subject.into(), time: now() - ago, merged: false, stale: false }
+    }
+
+    #[test]
+    fn the_lease_names_the_remote_branch_pushed_to() {
+        let mut t = target("feat/x", true);
+        t.remote = "upstream".into();
+        t.branch = "feat/x-remote".into();
+        let d = force_dialog("force_push", "feat/x", &t, &[], false);
+        assert_eq!(d.radios, [("With lease".to_string(), Some("Stops if upstream/feat/x-remote changed since your last fetch.".to_string())), ("Force".to_string(), None)]);
+        t.tracking = None;
+        let d = force_dialog("force_push", "feat/x", &t, &[], false);
+        assert_eq!(d.radios[0].1.as_deref(), Some("Stops if upstream/feat/x-remote exists: you have not fetched it."));
+        assert!(d.radios.iter().all(|(label, note)| !label.contains("origin") && !note.as_deref().unwrap_or("").contains("origin")));
+        // Whoever asks says which remote branch it is about.
+        let d = screen::confirm_force_push("t", "main", Vec::new(), "Stops if fork/main changed since your last fetch.");
+        assert_eq!(d.radios[0].1.as_deref(), Some("Stops if fork/main changed since your last fetch."));
+    }
+
+    /// Where a push of `branch` writes in a repository of its own with
+    /// `origin` as its remote, which has the branch as of the last fetch
+    /// when `fetched`.
+    pub(crate) fn target(branch: &str, fetched: bool) -> PushTarget {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("nyx-target-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "--quiet"]);
+        quiet(&dir);
+        git(&dir, &["remote", "add", "origin", "/nonexistent/origin.git"]);
+        if fetched {
+            commit(&dir, "a.txt", "a\n", "First");
+            git(&dir, &["update-ref", &format!("refs/remotes/origin/{branch}"), "HEAD"]);
+        }
+        let t = nyx_git::Repo::open(&dir).unwrap().push_target(branch).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        t
+    }
+
+    /// The answer of the counting job for `name`.
+    fn unique(name: &str, local_only: u32, with_upstream: u32) -> worker::Payload {
+        Box::new((name.to_string(), Ok::<_, Error>(UniqueCommits { local_only, with_upstream })))
+    }
+
+    /// The answer of the force push read for `branch`.
+    fn force_answer(branch: &str, lost: Vec<Commit>) -> worker::Payload {
+        let a: ForceAnswer = (branch.to_string(), Ok((target(branch, true), lost)));
+        Box::new(a)
     }
 
     fn remote(branch: &str, ago: i64, subject: &str) -> RemoteBranch {
@@ -1643,11 +1822,26 @@ mod tests {
             author_time: 0,
             refs: Vec::new(),
         };
-        let words: String = force_text("origin", std::slice::from_ref(&c)).into_iter().map(|s| s.text).collect();
-        assert_eq!(words, "origin has 1 commit you don’t have: c41d0aa by Zoë Ångström. A force push removes it from origin.");
-        let many: String = force_text("origin", &vec![c; 5]).into_iter().map(|s| s.text).collect();
-        assert!(many.contains("5 commits") && many.contains("and 2 more"));
-        assert_eq!(split_upstream(&d, "origin/feat/x"), ("origin".into(), "feat/x".into()));
+        let t = target("feat/x", true);
+        let words = |lost: &[Commit], refused: bool, t: &PushTarget| force_text(t, lost, refused).into_iter().map(|s| s.text).collect::<String>();
+        assert_eq!(words(std::slice::from_ref(&c), false, &t), "origin/feat/x has 1 commit you don’t have: c41d0aa by Zoë Ångström. A force push removes it from origin.");
+        let many = words(&vec![c; 5], false, &t);
+        assert!(many.starts_with("origin/feat/x has 5 commits") && many.contains("and 2 more"));
+        assert_eq!(words(&[], false, &t), "origin/feat/x has no commits you don’t have, as of your last fetch. A force push replaces it with yours.");
+        assert!(words(&[], true, &t).contains("has commits you have not fetched"), "refused with nothing known: never 'nothing lost'");
+        let never = target("feat/x", false);
+        assert!(words(&[], false, &never).starts_with("origin had no branch feat/x"));
+        assert!(words(&[], true, &never).starts_with("origin has a branch feat/x you have not fetched"));
+        // A local upstream is no branch on a remote: never offered, never
+        // said to lose anything.
+        let tracks_main = Branch { upstream_remote: None, upstream_branch: None, ..local("feat", false, up("main", 2, 0), 0, "") };
+        assert_eq!(remote_upstream(&tracks_main), None);
+        assert_eq!(delete_text(&tracks_main, u(2, 5), Some("main")), "2 commits on this branch are not on any other branch. Deleting it loses those commits.");
+        // A remote's branch of another name, by its own name.
+        let other = Branch { upstream_branch: Some("theirs".into()), ..local("mine", false, up("origin/theirs", 0, 0), 0, "") };
+        assert_eq!(remote_upstream(&other), Some(("origin".into(), "theirs".into())));
+        assert_eq!(wait_for("delete_remote"), "Wait for the remote branch to be deleted");
+        assert_eq!(wait_for("force_push"), "Wait for the force push to finish");
     }
 
     /// The dialogs ask first: plain Return never deletes or force pushes,
@@ -1659,7 +1853,7 @@ mod tests {
         p.key(&Key::Backspace, NONE);
         assert_eq!(waiting(&p), [("read", "unique")]);
         clear(&p);
-        deliver(&mut p, READ, "unique", Ok(Box::new(UniqueCommits { local_only: 1, with_upstream: 1 })));
+        deliver(&mut p, READ, "unique", Ok(unique("perf/glyph-atlas-batching", 1, 1)));
         let d = p.view(1.0).dialog.expect("the delete dialog");
         assert_eq!(d.text.iter().map(|s| s.text.as_str()).collect::<String>(), "1 commit on this branch is not on any other branch. Deleting it loses that commit.");
         assert_eq!(d.check, Some(("Also delete origin/perf/glyph-atlas-batching".into(), false)));
@@ -1673,7 +1867,7 @@ mod tests {
         let mut p = panel();
         select(&mut p, &local_id("spike/metal-direct"));
         p.key(&Key::Backspace, NONE);
-        deliver(&mut p, READ, "unique", Ok(Box::new(UniqueCommits { local_only: 4, with_upstream: 4 })));
+        deliver(&mut p, READ, "unique", Ok(unique("spike/metal-direct", 4, 4)));
         assert_eq!(p.view(1.0).dialog.unwrap().check, None);
         p.key(&Key::Enter, NONE);
         assert!(p.view(1.0).dialog.is_none(), "Return cancels");
@@ -1683,15 +1877,15 @@ mod tests {
         p.key(&ch("p"), ALT_CMD);
         assert_eq!(waiting(&p), [("read", "remote_only")]);
         clear(&p);
-        deliver(&mut p, READ, "remote_only", Ok(Box::new(Vec::<Commit>::new())));
+        deliver(&mut p, READ, "remote_only", Ok(force_answer("feat/history-palette", Vec::new())));
         let d = p.view(1.0).dialog.expect("the force push dialog");
-        assert_eq!(d.radios[0].0, "With lease");
+        assert_eq!(d.radios[0], ("With lease".into(), Some("Stops if origin/feat/history-palette changed since your last fetch.".into())));
         assert_eq!(d.radio, 0, "with lease first");
-        assert!(d.text[0].text.starts_with("origin has"));
+        assert!(d.text[0].text.starts_with("origin/feat/history-palette has"));
         p.key(&Key::Enter, NONE);
         assert!(waiting(&p).is_empty() && p.view(1.0).dialog.is_none());
         p.key(&ch("p"), ALT_CMD);
-        deliver(&mut p, READ, "remote_only", Ok(Box::new(Vec::<Commit>::new())));
+        deliver(&mut p, READ, "remote_only", Ok(force_answer("feat/history-palette", Vec::new())));
         clear(&p);
         p.key(&Key::Tab, NONE);
         p.key(&Key::Tab, NONE);
@@ -1832,7 +2026,7 @@ mod tests {
         // Deleted: on the branch after it.
         select(&mut p, &local_id("main"));
         p.key(&Key::Backspace, NONE);
-        deliver(&mut p, READ, "unique", Ok(Box::new(UniqueCommits::default())));
+        deliver(&mut p, READ, "unique", Ok(unique("main", 0, 0)));
         p.key(&Key::Backspace, CMD);
         d.local.retain(|b| b.name != "main");
         deliver(&mut p, LIST, "branches", Ok(Box::new(d.clone())));
@@ -1840,7 +2034,7 @@ mod tests {
         // The last local one: on the one before.
         select(&mut p, &local_id("spike/metal-direct"));
         p.key(&Key::Backspace, NONE);
-        deliver(&mut p, READ, "unique", Ok(Box::new(UniqueCommits::default())));
+        deliver(&mut p, READ, "unique", Ok(unique("spike/metal-direct", 0, 0)));
         p.key(&Key::Backspace, CMD);
         d.local.pop();
         deliver(&mut p, LIST, "branches", Ok(Box::new(d)));
@@ -1900,7 +2094,7 @@ mod tests {
 
     /// Git for building fixtures, without the user's global and system
     /// configuration.
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -1916,7 +2110,7 @@ mod tests {
 
     /// What the panel's own git runs need from the repository's config:
     /// who commits, and no signing or hooks of the user's.
-    fn quiet(dir: &Path) {
+    pub(crate) fn quiet(dir: &Path) {
         git(dir, &["config", "user.name", "Panel Test"]);
         git(dir, &["config", "user.email", "panel@example.invalid"]);
         git(dir, &["config", "commit.gpgsign", "false"]);
@@ -1924,7 +2118,7 @@ mod tests {
         git(dir, &["config", "core.hooksPath", dir.join("no-hooks").to_str().unwrap()]);
     }
 
-    fn commit(dir: &Path, file: &str, text: &str, msg: &str) {
+    pub(crate) fn commit(dir: &Path, file: &str, text: &str, msg: &str) {
         std::fs::write(dir.join(file), text).unwrap();
         git(dir, &["add", file]);
         git(dir, &["commit", "--quiet", "-m", msg]);
@@ -2077,6 +2271,252 @@ mod tests {
         assert_eq!(view(&p).banner, None);
         assert_eq!(row_named_all(&p, "feat/new").sync, SyncCell::Counts(0, 0));
         assert!(git(&origin, &["branch", "--list"]).contains("feat/new"));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// ⌫ on one branch, then on another before the first is counted: the
+    /// first answer opens nothing, the second asks about its own branch
+    /// with its own counts, and ⌘⌫ deletes it. The same for ⌥⌘P.
+    #[test]
+    fn an_answer_for_an_earlier_request_is_dropped() {
+        let mut p = panel();
+        select(&mut p, &local_id("main"));
+        p.key(&Key::Backspace, NONE);
+        select(&mut p, &local_id("perf/glyph-atlas-batching"));
+        p.key(&Key::Backspace, NONE);
+        clear(&p);
+        deliver(&mut p, READ, "unique", Ok(unique("main", 0, 0)));
+        assert!(p.view(1.0).dialog.is_none(), "main's count opens no dialog about another branch");
+        deliver(&mut p, READ, "unique", Ok(unique("perf/glyph-atlas-batching", 3, 3)));
+        let d = p.view(1.0).dialog.expect("the delete dialog");
+        assert_eq!(d.title.iter().map(|s| s.text.as_str()).collect::<String>(), "Delete perf/glyph-atlas-batching?");
+        assert!(d.text[0].text.starts_with("3 commits"), "{:?}", d.text);
+        p.key(&Key::Backspace, CMD);
+        assert_eq!(waiting(&p), [("index", "delete")], "the confirm deletes");
+        // A failed count for an earlier branch says nothing either.
+        let mut p = panel();
+        select(&mut p, &local_id("main"));
+        p.key(&Key::Backspace, NONE);
+        let failed: (String, Result<UniqueCommits, Error>) = ("fix/csv-columns".into(), Err(Error::Other("x".into())));
+        deliver(&mut p, READ, "unique", Ok(Box::new(failed)));
+        assert!(view(&p).banner.is_none());
+        // ⌥⌘P on main, then on another: main's answer is dropped.
+        let mut p = panel();
+        select(&mut p, &local_id("main"));
+        p.key(&ch("p"), ALT_CMD);
+        select(&mut p, &local_id("fix/csv-columns"));
+        p.key(&ch("p"), ALT_CMD);
+        deliver(&mut p, READ, "remote_only", Ok(force_answer("main", Vec::new())));
+        assert!(p.view(1.0).dialog.is_none());
+        deliver(&mut p, READ, "remote_only", Ok(force_answer("fix/csv-columns", Vec::new())));
+        let d = p.view(1.0).dialog.expect("the force push dialog");
+        assert_eq!(d.title.iter().map(|s| s.text.as_str()).collect::<String>(), "Force push fix/csv-columns?");
+        // A push refused for another reason than missing commits: a
+        // banner with git's words, no force push offered.
+        let mut p = panel();
+        select(&mut p, &local_id("main"));
+        p.key(&ch("p"), NONE);
+        clear(&p);
+        deliver(&mut p, REMOTE, "push", Err(Error::Refused("protected branch hook declined".into())));
+        assert!(!waiting(&p).contains(&("read", "remote_only")) && p.view(1.0).dialog.is_none());
+        let b = view(&p).banner.expect("why");
+        assert_eq!((b.strong.as_str(), b.text.as_str()), ("Push failed.", "protected branch hook declined"));
+        // Why the bar waits is said in words.
+        let mut p = panel();
+        p.env.git.running.insert(REMOTE, "delete_remote");
+        p.key(&ch("p"), NONE);
+        assert!(line_text(&p).contains("Wait for the remote branch to be deleted"), "{}", line_text(&p));
+    }
+
+    /// A repository in a folder of its own, with a bare origin and `main`
+    /// pushed to it, read by an open panel on Branches.
+    pub(crate) fn real_repo(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let top = std::env::temp_dir().join(format!("nyx-branches-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let top = top.canonicalize().unwrap();
+        let (origin, work) = (top.join("origin.git"), top.join("work"));
+        std::fs::create_dir_all(&work).unwrap();
+        git(&top, &["init", "--quiet", "--bare", origin.to_str().unwrap()]);
+        git(&origin, &["config", "core.hooksPath", origin.join("no-hooks").to_str().unwrap()]);
+        git(&work, &["init", "--quiet"]);
+        git(&work, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        quiet(&work);
+        commit(&work, "a.txt", "one\n", "First");
+        git(&work, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&work, &["push", "--quiet", "-u", "origin", "main"]);
+        (top, origin, work)
+    }
+
+    fn real_panel(work: &Path) -> Panel {
+        let mut p = Panel::default();
+        p.set_window(1440.0, 900.0);
+        p.toggle();
+        p.follow(Some(work), None);
+        p.go(Section::Branches);
+        p.run_jobs();
+        p
+    }
+
+    pub(crate) fn sha(dir: &Path, rev: &str) -> String {
+        git(dir, &["rev-parse", rev]).trim().to_string()
+    }
+
+    pub(crate) fn dialog_words(p: &Panel) -> (String, String) {
+        let d = p.view(1.0).dialog.expect("a dialog");
+        (d.title.iter().map(|s| s.text.as_str()).collect(), d.text.iter().map(|s| s.text.as_str()).collect())
+    }
+
+    /// A branch whose upstream is another local branch: its delete dialog
+    /// offers no remote branch (it once offered origin's `main`), Push
+    /// writes a branch of its own name on origin and leaves the local
+    /// upstream where it was, and the force push dialog names that.
+    #[test]
+    fn a_local_upstream_is_no_remote_branch() {
+        let (top, origin, work) = real_repo("local-up");
+        git(&origin, &["branch", "develop", "main"]);
+        git(&work, &["fetch", "--quiet", "origin"]);
+        git(&work, &["branch", "--track", "feat", "main"]);
+        git(&work, &["branch", "--track", "dev", "main"]);
+        git(&work, &["switch", "--quiet", "feat"]);
+        commit(&work, "b.txt", "b\n", "Feat work");
+        git(&work, &["switch", "--quiet", "main"]);
+        let mut p = real_panel(&work);
+        let main_before = sha(&work, "main");
+
+        // Delete: no box, and origin keeps its main.
+        select(&mut p, &local_id("feat"));
+        p.key(&Key::Backspace, NONE);
+        p.run_jobs();
+        assert_eq!(p.view(1.0).dialog.expect("the delete dialog").check, None, "no remote branch to offer");
+        p.key(&Key::Escape, NONE);
+
+        // Push: origin/feat made, local main where it was.
+        p.key(&ch("p"), NONE);
+        p.run_jobs();
+        assert_eq!(view(&p).banner, None);
+        assert_eq!(sha(&work, "main"), main_before, "a push never moves a local branch");
+        assert_eq!(sha(&origin, "feat"), sha(&work, "feat"));
+        assert_eq!(sha(&origin, "main"), main_before);
+        assert_eq!(git(&work, &["config", "branch.feat.merge"]).trim(), "refs/heads/main", "the local upstream stays");
+
+        // ⌥⌘P: the dialog names origin/feat.
+        p.key(&ch("p"), ALT_CMD);
+        p.run_jobs();
+        let (title, text) = dialog_words(&p);
+        assert_eq!(title, "Force push feat?");
+        assert!(text.starts_with("origin/feat has no commits"), "{text}");
+        p.key(&Key::Escape, NONE);
+
+        // The box deletes exactly the upstream's remote and branch: a
+        // local `mine` tracking origin's `develop`.
+        git(&work, &["branch", "--track", "mine", "origin/develop"]);
+        p.refresh();
+        p.run_jobs();
+        select(&mut p, &local_id("mine"));
+        p.key(&Key::Backspace, NONE);
+        p.run_jobs();
+        assert_eq!(p.view(1.0).dialog.unwrap().check, Some(("Also delete origin/develop".into(), false)));
+        p.key(&Key::Tab, Mods { shift: true, ..NONE });
+        p.key(&ch(" "), NONE);
+        p.key(&Key::Backspace, CMD);
+        p.run_jobs();
+        let left = git(&origin, &["branch", "--list"]);
+        assert!(!left.contains("develop") && left.contains("main") && left.contains("feat"), "{left}");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// A branch with no upstream while origin has a branch of its name
+    /// with a commit it lacks: the refused push's dialog lists that commit
+    /// (it once said nothing would be lost), and confirming force pushes
+    /// the branch it named although the selection moved.
+    #[test]
+    fn a_force_push_without_upstream_says_what_it_removes() {
+        let (top, origin, work) = real_repo("no-up");
+        // Someone else's commit on origin's fix.
+        let other = top.join("other");
+        git(&top, &["clone", "--quiet", origin.to_str().unwrap(), other.to_str().unwrap()]);
+        quiet(&other);
+        git(&other, &["switch", "--quiet", "-c", "fix"]);
+        commit(&other, "o.txt", "theirs\n", "Their fix");
+        git(&other, &["push", "--quiet", "origin", "fix"]);
+        git(&work, &["fetch", "--quiet", "origin"]);
+        git(&work, &["switch", "--quiet", "--no-track", "-c", "fix", "main"]);
+        commit(&work, "m.txt", "mine\n", "My fix");
+        let theirs = sha(&origin, "fix");
+        let mut p = real_panel(&work);
+
+        select(&mut p, &local_id("fix"));
+        p.key(&ch("p"), NONE);
+        p.run_jobs();
+        assert_eq!(view(&p).banner, None, "refused for missing commits: asked, not a failure");
+        let (title, text) = dialog_words(&p);
+        assert_eq!(title, "Force push fix?");
+        assert!(text.starts_with("origin/fix has 1 commit you don’t have: ") && text.contains(&theirs[..7]) && text.contains("Panel Test"), "{text}");
+        assert_eq!(sha(&origin, "fix"), theirs, "nothing pushed yet");
+        // The selection moves; the confirm still pushes fix, with lease.
+        select(&mut p, &local_id("main"));
+        p.key(&ch("p"), ALT_CMD);
+        p.run_jobs();
+        assert_eq!(view(&p).banner, None);
+        assert_eq!(sha(&origin, "fix"), sha(&work, "fix"));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// The branch named in the force push dialog is gone when it is
+    /// confirmed: said, and nothing pushed.
+    #[test]
+    fn a_force_push_of_a_branch_gone_pushes_nothing() {
+        let (top, origin, work) = real_repo("gone");
+        git(&work, &["branch", "doomed"]);
+        let mut p = real_panel(&work);
+        select(&mut p, &local_id("doomed"));
+        p.key(&ch("p"), ALT_CMD);
+        p.run_jobs();
+        assert_eq!(dialog_words(&p).0, "Force push doomed?");
+        git(&work, &["branch", "-D", "doomed"]);
+        p.key(&ch("p"), ALT_CMD);
+        p.run_jobs();
+        let b = view(&p).banner.expect("why nothing was pushed");
+        assert_eq!((b.strong.as_str(), b.text.as_str()), ("Push failed.", "doomed no longer exists: nothing was pushed."));
+        assert!(b.action.is_none(), "no Retry");
+        assert!(!git(&origin, &["branch", "--list"]).contains("doomed"));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// ↩ twice and Create twice while the first waits behind other work
+    /// on the lane: each runs once, so no false failure follows a success.
+    #[test]
+    fn checkout_and_create_run_once() {
+        let (top, origin, work) = real_repo("once");
+        git(&origin, &["branch", "remote-only", "main"]);
+        git(&work, &["fetch", "--quiet", "origin"]);
+        git(&work, &["branch", "side"]);
+        let mut p = real_panel(&work);
+        // A status read on the lane first, so what follows waits.
+        select(&mut p, &remote_id("origin", "remote-only"));
+        p.refresh();
+        p.key(&Key::Enter, NONE);
+        p.key(&Key::Enter, NONE);
+        assert_eq!(bar_buttons(&p)[0], ("Checking out…".into(), true));
+        p.run_jobs();
+        assert_eq!(view(&p).banner, None, "the checkout ran once");
+        assert_eq!(current(&p).as_deref(), Some("remote-only"));
+        // Create, twice, behind a status read.
+        select(&mut p, &local_id("main"));
+        p.refresh();
+        p.key(&ch("n"), NONE);
+        p.commit("feat/once");
+        p.key(&Key::Enter, NONE);
+        assert_eq!(bar_buttons(&p)[0], ("Creating…".into(), true));
+        p.key(&Key::Enter, NONE);
+        p.key(&Key::Escape, NONE);
+        assert!(p.editing(), "the field waits for its answer");
+        p.run_jobs();
+        assert_eq!(view(&p).banner, None, "the branch was made once");
+        assert_eq!(current(&p).as_deref(), Some("feat/once"));
+        assert_eq!(sha(&work, "feat/once"), sha(&work, "main"), "made from main");
+        assert!(!p.editing());
         let _ = std::fs::remove_dir_all(&top);
     }
 

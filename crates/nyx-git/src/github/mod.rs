@@ -49,7 +49,7 @@ use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::{Program, REPO_ENV, run_process};
 
-pub use actions::{LineComment, MergeOptions, PendingReview, ReviewEvent, Side};
+pub use actions::{LineComment, MergeOptions, PendingReview, ReviewEvent, ReviewTarget, Side};
 pub use cache::Cached;
 pub use detail::{
     Check, Label, MergeBox, MergeMethodOption, MergeState, Mergeable, PrComment, PrCommit, PullRequestDetail, Review, ReviewState, ReviewThread, Reviewer, TabCounts,
@@ -83,6 +83,10 @@ pub struct GitHub {
     root: Option<PathBuf>,
     /// The gh program; `None` when it was not found.
     program: Option<PathBuf>,
+    /// `owner/name` (lower case) of the checkout's remotes on this host:
+    /// this repository and the forks its branches are pushed to. A pull
+    /// request from one of them is from a branch of the checkout.
+    checkout_repos: Vec<String>,
     read_timeout: Duration,
     write_timeout: Duration,
 }
@@ -125,13 +129,26 @@ impl GitHub {
     /// host, owner and repository. Finds gh on `PATH` and in the usual
     /// install folders; when it is missing the handle is still made and its
     /// calls fail with [`Error::GhMissing`].
+    ///
+    /// Like gh, only remotes on a GitHub host count: `github.com`,
+    /// `*.ghe.com`, and the hosts gh is signed in to (its `hosts.yml`); an
+    /// SSH host alias counts for the host it resolves to (`ssh -G`).
+    /// [`Error::NotFound`] when no remote is on one.
     pub fn for_repo(repo: &Repo) -> Result<GitHub> {
         let out = repo.read().args(["config", "-z", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"]).output()?;
         // `config --get-regexp` exits with 1 when nothing matches.
         let remotes = locate::parse_remote_config(&out.stdout);
-        let picked = locate::pick_remote(&remotes).ok_or_else(|| Error::NotFound("This repository has no GitHub remote".into()))?;
-        let mut gh = GitHub::new(&picked.host, &picked.owner, &picked.repo)?;
+        let known = locate::gh_hosts();
+        let picked = locate::pick_remote(&remotes, &|host, url| locate::github_host(host, url, &known, &locate::ssh_hostname)).map_err(|others| {
+            Error::NotFound(if others.is_empty() {
+                "This repository has no GitHub remote".into()
+            } else {
+                format!("No remote is on a GitHub host gh knows ({})", others.join(", "))
+            })
+        })?;
+        let mut gh = GitHub::new(&picked.url.host, &picked.url.owner, &picked.url.repo)?;
         gh.root = Some(repo.root().to_path_buf());
+        gh.checkout_repos = picked.repos;
         Ok(gh)
     }
 
@@ -148,6 +165,7 @@ impl GitHub {
             name: name.to_string(),
             root: None,
             program: locate::locate_gh(),
+            checkout_repos: Vec::new(),
             read_timeout: READ_TIMEOUT,
             write_timeout: WRITE_TIMEOUT,
         })
@@ -288,7 +306,7 @@ fn check_host(host: &str) -> Result<()> {
 
 /// An owner or repository name: GitHub allows letters, digits, `-`, `_`
 /// and `.`; a leading `-` could also be read as a flag.
-fn check_repo_part(part: &str) -> Result<()> {
+pub(crate) fn check_repo_part(part: &str) -> Result<()> {
     let ok = !part.is_empty() && !part.starts_with('-') && part != "." && part != ".." && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if ok { Ok(()) } else { Err(Error::InvalidName(format!("Not a valid GitHub owner or repository name: {part:?}"))) }
 }
