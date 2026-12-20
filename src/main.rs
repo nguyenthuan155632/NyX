@@ -320,6 +320,8 @@ struct Shown {
     /// The last page made, to load into a view made again.
     page: Option<String>,
     zoom: f64,
+    /// The page being made, and whether to make it again once it is.
+    renders: previewing::Renders,
 }
 
 impl Pane {
@@ -4960,6 +4962,11 @@ impl App {
         let Some(pane) = win.pane_at(x, y).and_then(|id| self.panes.get_mut(&id)) else {
             return;
         };
+        // Around a preview (its chip's band, the padding) the wheel does
+        // nothing: the program under it is not shown.
+        if pane.preview.is_some() {
+            return;
+        }
         let delta = if win.mods.shift_key() { shift_wheel(delta) } else { delta };
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, y) => {
@@ -5037,7 +5044,7 @@ impl App {
             let Some(pane) = self.panes.get_mut(&id) else {
                 return;
             };
-            pane.preview = Some(Shown { kind, path, render: 0, stamp: None, page: None, zoom: 1.0 });
+            pane.preview = Some(Shown { kind, path, render: 0, stamp: None, page: None, zoom: 1.0, renders: Default::default() });
             pane.preedit.clear();
             pane.window
         };
@@ -5083,15 +5090,14 @@ impl App {
     }
 
     /// Make pane `id`'s page again from its file as it is now (on a
-    /// worker thread), or load the HTML file again.
+    /// worker thread), or load the HTML file again. One page is made at a
+    /// time: asked for while one is being made, that one is stopped and
+    /// this one follows it (see `previewing::Renders`).
     fn render_preview(&mut self, id: u64) {
-        self.renders += 1;
-        let render = self.renders;
         let look = self.look();
         let Some(shown) = self.panes.get_mut(&id).and_then(|p| p.preview.as_mut()) else {
             return;
         };
-        shown.render = render;
         shown.stamp = previewing::Stamp::of(&shown.path);
         let (kind, path) = (shown.kind, shown.path.clone());
         if !kind.generated() {
@@ -5100,22 +5106,34 @@ impl App {
             }
             return;
         }
+        let Some(stop) = shown.renders.ask() else {
+            return;
+        };
+        self.renders += 1;
+        let render = self.renders;
+        shown.render = render;
         let proxy = self.proxy.clone();
         let spawned = std::thread::Builder::new().name("nyx-preview".into()).spawn(move || {
             let pixels = (kind == preview::Kind::Image).then(|| webview::image_size(&path)).flatten();
-            let page = preview::page(&path, kind, &look, pixels);
+            let page = preview::page(&path, kind, &look, pixels, &stop);
             let _ = proxy.send_event(UserEvent::PreviewPage(id, render, page));
         });
         if let Err(err) = spawned {
+            shown.renders.done();
             eprintln!("nyx: cannot make the preview: {err}");
         }
     }
 
-    /// A page made for pane `id`: shown, if it is the latest one asked for.
+    /// A page made for pane `id`: shown, if it is the latest one asked for;
+    /// one asked for while it was made starts now instead.
     fn preview_page(&mut self, id: u64, render: u64, page: String) {
         let Some(shown) = self.panes.get_mut(&id).and_then(|p| p.preview.as_mut()).filter(|s| s.render == render) else {
             return;
         };
+        if !shown.renders.done() {
+            self.render_preview(id);
+            return;
+        }
         let dir = shown.path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
         if let Some(view) = self.views.get_mut(&id) {
             view.web.load_html(&page, &dir, view.loaded);

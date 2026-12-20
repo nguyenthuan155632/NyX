@@ -4,6 +4,8 @@
 //! Plain functions, so they can be tested without a window.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -154,6 +156,45 @@ pub fn next_look(any_shown: bool, last: Option<Instant>, now: Instant) -> Option
     any_shown.then(|| last.map_or(now + LOOK, |at| at + LOOK))
 }
 
+/// The renders of one preview's page: one at a time, the latest asked for
+/// wins. A render asked for while one runs stops that one (its flag is
+/// set) and starts when it ends. Dropped, it stops the one running.
+#[derive(Debug, Default)]
+pub struct Renders {
+    running: Option<Arc<AtomicBool>>,
+    again: bool,
+}
+
+impl Renders {
+    /// A render is asked for: its stop flag when it starts now, `None`
+    /// when it waits for the one running, which is told to stop.
+    pub fn ask(&mut self) -> Option<Arc<AtomicBool>> {
+        if let Some(running) = &self.running {
+            running.store(true, Ordering::Relaxed);
+            self.again = true;
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.running = Some(stop.clone());
+        Some(stop)
+    }
+
+    /// The running render ended: whether its page is the one to show
+    /// (false when another was asked for meanwhile: start that one).
+    pub fn done(&mut self) -> bool {
+        self.running = None;
+        !std::mem::take(&mut self.again)
+    }
+}
+
+impl Drop for Renders {
+    fn drop(&mut self) {
+        if let Some(running) = &self.running {
+            running.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +270,24 @@ mod tests {
         // ⌘S, ⌘Z, ⌘← (the editor's, not NyX's): nothing.
         assert_eq!(key_use(&Key::Character("s".into()), cmd, None), KeyUse::Swallow);
         assert_eq!(key_use(&named(NamedKey::ArrowLeft), cmd, None), KeyUse::Swallow);
+    }
+
+    #[test]
+    fn one_render_at_a_time_and_the_latest_wins() {
+        let mut r = Renders::default();
+        let first = r.ask().unwrap();
+        // Saves while it runs: it is told to stop, one more waits.
+        assert!(r.ask().is_none() && r.ask().is_none());
+        assert!(first.load(Ordering::Relaxed));
+        // Its page is not shown; the next starts, alone.
+        assert!(!r.done());
+        let second = r.ask().unwrap();
+        assert!(!second.load(Ordering::Relaxed));
+        assert!(r.done());
+        // Let go while one runs: that one stops.
+        let third = r.ask().unwrap();
+        drop(r);
+        assert!(third.load(Ordering::Relaxed));
     }
 
     #[test]
