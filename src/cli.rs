@@ -43,8 +43,8 @@ Commands:
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside NyX
   tabs     list the running app's tabs, a line each: window number, tab
-           index from 0, 1 for a window's active tab (else 0) and title,
-           separated by tabs
+           index from 0, 1 for a window's active tab (else 0), title and
+           group (session or file), separated by tabs
   tab      make tab INDEX the active tab of window WINDOW (as listed by
            nyx tabs), without bringing the window to the front
 

@@ -25,13 +25,15 @@
 //! - `nyx 1 tabs` and a newline, nothing after it: lists the tabs of every
 //!   window. The answer is `ok` and a newline, then a line per tab, windows
 //!   from front to back and each window's tabs in tab bar order:
-//!   `<window>\t<index>\t<selected>\t<title>\n`. `<window>` is the window's
+//!   `<window>\t<index>\t<selected>\t<title>\t<kind>\n`. `<window>` is the window's
 //!   number (`NSWindow.windowNumber`, the CGWindowID other apps see),
 //!   `<index>` the tab's place in the tab bar from 0, `<selected>` `1` for
 //!   the window's active tab and `0` for the others, and `<title>` the text
 //!   the tab bar shows for it (before any shortening), in UTF-8, with
-//!   control characters (tabs and newlines among them) turned into spaces.
-//!   A window not on screen yet is left out.
+//!   control characters (tabs and newlines among them) turned into spaces,
+//!   and `<kind>` the tab's group, `session` or `file` (a field added
+//!   after the first four, which keep their places). A window not on
+//!   screen yet is left out.
 //! - `nyx 1 tab <window> <index>` and a newline, nothing after it: makes tab
 //!   `<index>` the active tab of window `<window>` (numbers as `tabs` gives
 //!   them), as a click on it in the tab bar does. It does not bring the
@@ -129,6 +131,8 @@ pub struct TabEntry {
     pub selected: bool,
     /// As the tab bar shows it, not yet cleaned.
     pub title: String,
+    /// `session` or `file` (see `groups::Kind::name`).
+    pub kind: &'static str,
 }
 
 /// The `tabs` answer for `tabs`, in the order given: a line per tab.
@@ -141,10 +145,11 @@ pub fn format_tabs(tabs: &[TabEntry]) -> String {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         out.push_str(&format!(
-            "{}\t{}\t{}\t{title}\n",
+            "{}\t{}\t{}\t{title}\t{}\n",
             tab.window,
             tab.index,
-            u8::from(tab.selected)
+            u8::from(tab.selected),
+            tab.kind
         ));
     }
     out
@@ -904,7 +909,13 @@ mod tests {
 
     #[test]
     fn tab_lists_are_one_line_per_tab() {
-        let tab = |window, index, selected, title: &str| TabEntry { window, index, selected, title: title.into() };
+        let tab = |window, index, selected, title: &str| TabEntry {
+            window,
+            index,
+            selected,
+            title: title.into(),
+            kind: if title.contains("main.rs") { "file" } else { "session" },
+        };
         assert_eq!(format_tabs(&[]), "");
         let list = [
             tab(4521, 0, false, "~/work"),
@@ -915,15 +926,19 @@ mod tests {
         ];
         assert_eq!(
             format_tabs(&list),
-            "4521\t0\t0\t~/work\n\
-             4521\t1\t1\tvim main.rs line two \n\
-             4521\t2\t0\tNyx\n\
-             88\t0\t1\t日本語 · ✨ café\n\
-             88\t1\t0\tbell esc [1mdel c1 \n"
+            "4521\t0\t0\t~/work\tsession\n\
+             4521\t1\t1\tvim main.rs line two \tfile\n\
+             4521\t2\t0\tNyx\tsession\n\
+             88\t0\t1\t日本語 · ✨ café\tsession\n\
+             88\t1\t0\tbell esc [1mdel c1 \tsession\n"
         );
-        // Every line has exactly four fields, whatever the title.
+        // Every line has exactly five fields, whatever the title, the
+        // first four where they always were.
         for line in format_tabs(&list).lines() {
-            assert_eq!(line.split('\t').count(), 4, "{line:?}");
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 5, "{line:?}");
+            assert!(fields[2] == "0" || fields[2] == "1");
+            assert!(fields[4] == "session" || fields[4] == "file");
         }
     }
 
@@ -954,8 +969,8 @@ mod tests {
         let socket = socket_path(&dir);
         let event_loop = thread::spawn(move || {
             let list = format_tabs(&[
-                TabEntry { window: 7, index: 0, selected: true, title: "a\tb".into() },
-                TabEntry { window: 9, index: 0, selected: false, title: "c".into() },
+                TabEntry { window: 7, index: 0, selected: true, title: "a\tb".into(), kind: "session" },
+                TabEntry { window: 9, index: 0, selected: false, title: "c".into(), kind: "file" },
             ]);
             rx.recv().unwrap().send(Ok(list)).unwrap();
             rx.recv().unwrap().send(Ok(String::new())).unwrap();
@@ -964,7 +979,7 @@ mod tests {
             let _late = rx.recv().unwrap();
             thread::sleep(Duration::from_millis(500));
         });
-        assert_eq!(ask(&socket, &encode_tabs()).unwrap(), "7\t0\t1\ta b\n9\t0\t0\tc\n");
+        assert_eq!(ask(&socket, &encode_tabs()).unwrap(), "7\t0\t1\ta b\tsession\n9\t0\t0\tc\tfile\n");
         let select = encode_select_tab(SelectTab { window: 9, index: 0 });
         assert_eq!(ask(&socket, &select).unwrap(), "");
         let err = ask(&socket, &encode_select_tab(SelectTab { window: 5, index: 0 })).unwrap_err();

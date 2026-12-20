@@ -284,6 +284,14 @@ NyX takes these two only from its own editor: while the pane is in the
 editor mode, and the pane was opened on the editor or the program in
 front in it is NyX's own executable. They are forgotten when the editor
 mode ends, or a command starts or finishes.
+
+The editor also sets `nyx_edit_modified` to `1` while the file has
+unsaved changes, and clears it when they are saved, undone back to the
+saved text or lost to a reload from disk, and when the editor quits. It is
+sent only when that changes. NyX shows it as a dot on the file's tab, and
+takes it only from its own editor, as with the file and the cursor.
+An editor set as `[finder] editor` never shows that dot.
+
 `nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
 it.
 

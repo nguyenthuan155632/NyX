@@ -274,12 +274,12 @@ mod tests {
             sidebar: sb,
             hover: Hit::None,
             tab_scroll: 0,
-            reveal_active: true,
+            recent: [None; 2],
         }
     }
 
     fn tabs(n: usize) -> Vec<TabInfo> {
-        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, edit: None }).collect()
+        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, ..Default::default() }).collect()
     }
 
     fn right(p: &Prim) -> (f32, f32, f32, f32) {
@@ -449,14 +449,14 @@ mod tests {
             for w in (200..=900).step_by(10) {
                 for n in [1usize, 2, 5, 30] {
                     for rename in [false, true] {
-                        let mut tabs: Vec<TabInfo> = (0..n).map(|i| TabInfo { title: format!("tab {i} · a rather long title"), active: i == n - 1, edit: None }).collect();
+                        let mut tabs: Vec<TabInfo> = (0..n).map(|i| TabInfo { title: format!("tab {i} · a rather long title"), active: i == n - 1, ..Default::default() }).collect();
                         if rename {
                             tabs[n - 1].edit = Some(TabEdit { text: "x".repeat(60), caret: 60, selected: false, preedit: None });
                         }
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, glass: None, find: None, watermark: true, sidebar: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true,
+                            tab_scroll: 0, recent: [None; 2],
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();

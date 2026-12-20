@@ -42,19 +42,22 @@ nyx tab 4521 2        # make the third tab of window 4521 the active one
 ```
 
 `nyx tabs` prints a line per tab, windows from front to back and each
-window's tabs in tab bar order, with four fields separated by tab
+window's tabs in tab bar order (sessions, then files: see
+[tab groups](shortcuts.md#tab-groups)), with five fields separated by tab
 characters: the window's number (the `windowNumber` macOS gives it, which is
 also its CGWindowID, so window lists and screen capture find the same
 window), the tab's place in the tab bar from 0, `1` for the window's active
 tab or `0`, and the title the tab bar shows (its name, the file being
 edited or the directory, see [tab titles](shortcuts.md#tab-titles)), with
-tabs, newlines and other control characters turned into spaces. A window
-not on screen yet is not listed.
+tabs, newlines and other control characters turned into spaces, and the
+tab's group, `session` or `file`. The group came last, after the first
+four, so scripts that read those keep working. A window not on screen yet
+is not listed.
 
 ```
-4521	0	0	nyx
-4521	1	1	main.rs
-88	0	1	~
+4521	0	0	nyx	session
+4521	1	1	main.rs	file
+88	0	1	~	session
 ```
 
 `nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it

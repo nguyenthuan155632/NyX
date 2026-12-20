@@ -1,0 +1,226 @@
+//! Tab groups: every tab is a terminal session or a file. A window keeps
+//! one list of tabs, all its sessions first, then all its files, so the
+//! tab bar, ⌘1–9, `nyx tabs` and the saved session share one order.
+
+/// The group a tab is in.
+/// Sessions come first: they order before files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// A shell, or anything else that is not a file NyX opened.
+    #[default]
+    Session,
+    /// A file NyX opened in an editor (finder, sidebar, ⌘-click, or
+    /// restored from the session).
+    File,
+}
+
+impl Kind {
+    /// As `nyx tabs` prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Session => "session",
+            Kind::File => "file",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A tab's group from its panes in reading order, each true when NyX
+/// started an editor on a file in it: a file tab when the first one is.
+/// A split made beside the editor keeps the tab a file tab; once the
+/// editor's pane is gone it is a session.
+pub fn kind(editors: impl IntoIterator<Item = bool>) -> Kind {
+    match editors.into_iter().next() {
+        Some(true) => Kind::File,
+        _ => Kind::Session,
+    }
+}
+
+/// Puts the sessions before the files, each group keeping its order;
+/// `active` follows its tab. True if a tab moved.
+pub fn regroup<T>(tabs: &mut Vec<T>, active: &mut usize, kind: impl Fn(&T) -> Kind) -> bool {
+    let kinds: Vec<Kind> = tabs.iter().map(&kind).collect();
+    if kinds.windows(2).all(|w| w[0] <= w[1]) {
+        return false;
+    }
+    let mut order: Vec<usize> = (0..tabs.len()).collect();
+    order.sort_by_key(|&i| kinds[i]);
+    let mut taken: Vec<Option<T>> = tabs.drain(..).map(Some).collect();
+    for &i in &order {
+        if let Some(t) = taken[i].take() {
+            tabs.push(t);
+        }
+    }
+    if let Some(at) = order.iter().position(|&i| i == *active) {
+        *active = at;
+    }
+    true
+}
+
+/// The tab of each group that was active last, by tab id, to come back to
+/// from that group's folded chip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Recent {
+    last: [Option<u64>; 2],
+}
+
+impl Recent {
+    /// Tab `id`, of group `kind`, is active.
+    pub fn note(&mut self, kind: Kind, id: u64) {
+        self.last[kind.index()] = Some(id);
+    }
+
+    /// The index in `tabs` (id and group of each) of group `kind`'s tab
+    /// active last; when that one is gone or changed group, the group's
+    /// last tab. `None` for an empty group.
+    pub fn pick(&self, kind: Kind, tabs: &[(u64, Kind)]) -> Option<usize> {
+        self.last[kind.index()]
+            .and_then(|id| tabs.iter().position(|&t| t == (id, kind)))
+            .or_else(|| tabs.iter().rposition(|t| t.1 == kind))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_pane_decides() {
+        assert_eq!(kind([true]), Kind::File);
+        assert_eq!(kind([false]), Kind::Session);
+        // A shell split beside the editor: still the file's tab.
+        assert_eq!(kind([true, false]), Kind::File);
+        // The editor's pane closed, or a shell on the left: a session.
+        assert_eq!(kind([false, true]), Kind::Session);
+        assert_eq!(kind(std::iter::empty()), Kind::Session);
+        assert_eq!(Kind::Session.name(), "session");
+        assert_eq!(Kind::File.name(), "file");
+    }
+
+    #[test]
+    fn interleaved_tabs_are_sorted_stably() {
+        use Kind::*;
+        let mut tabs = vec![(0, File), (1, Session), (2, File), (3, Session), (4, Session)];
+        let mut active = 2;
+        assert!(regroup(&mut tabs, &mut active, |t| t.1));
+        assert_eq!(tabs.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 3, 4, 0, 2]);
+        assert_eq!(tabs[active].0, 2);
+        // Already in order: nothing moves.
+        assert!(!regroup(&mut tabs, &mut active, |t| t.1));
+        let mut empty: Vec<(u8, Kind)> = Vec::new();
+        let mut a = 0;
+        assert!(!regroup(&mut empty, &mut a, |t| t.1));
+    }
+
+    #[test]
+    fn recent_tab_per_group() {
+        use Kind::*;
+        let mut r = Recent::default();
+        let tabs = [(10, Session), (11, Session), (20, File), (21, File)];
+        // Nothing noted yet: the group's last tab.
+        assert_eq!(r.pick(Session, &tabs), Some(1));
+        assert_eq!(r.pick(File, &tabs), Some(3));
+        r.note(Session, 10);
+        r.note(File, 20);
+        r.note(File, 21);
+        r.note(File, 20);
+        assert_eq!(r.pick(Session, &tabs), Some(0));
+        assert_eq!(r.pick(File, &tabs), Some(2));
+        // Gone: the last of the group. Changed group: not this group's.
+        let fewer = [(11, Session), (21, File)];
+        assert_eq!(r.pick(Session, &fewer), Some(0));
+        let moved = [(10, Session), (11, Session), (20, Session)];
+        assert_eq!(r.pick(File, &moved), None);
+        assert_eq!(r.pick(Session, &moved), Some(0));
+        assert_eq!(r.pick(File, &[]), None);
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n.max(1) as u64) as usize
+        }
+    }
+
+    /// Adding, closing, selecting tabs and tabs changing group, the way
+    /// the app does it (push, then regroup), against a model that inserts
+    /// each tab where it belongs.
+    #[test]
+    fn order_matches_a_model() {
+        for seed in 1..500u64 {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut tabs: Vec<(u64, Kind)> = Vec::new();
+            let mut active = 0;
+            let mut model: Vec<(u64, Kind)> = Vec::new();
+            let mut model_active: Option<u64> = None;
+            let mut recent = Recent::default();
+            let mut next = 0;
+            for _ in 0..80 {
+                match r.below(5) {
+                    0 | 1 => {
+                        let kind = if r.below(2) == 0 { Kind::Session } else { Kind::File };
+                        tabs.push((next, kind));
+                        active = tabs.len() - 1;
+                        regroup(&mut tabs, &mut active, |t| t.1);
+                        let at = model.iter().rposition(|t| t.1 <= kind).map_or(0, |i| i + 1);
+                        model.insert(at, (next, kind));
+                        model_active = Some(next);
+                        next += 1;
+                    }
+                    2 if !tabs.is_empty() => {
+                        let i = r.below(tabs.len());
+                        let gone = tabs.remove(i).0;
+                        if i < active || active >= tabs.len() {
+                            active = active.saturating_sub(1);
+                        }
+                        let at = model.iter().position(|t| t.0 == gone).unwrap();
+                        model.remove(at);
+                        if model_active == Some(gone) {
+                            model_active = model.get(at.min(model.len().saturating_sub(1))).map(|t| t.0);
+                        }
+                    }
+                    3 if !tabs.is_empty() => {
+                        // A split tab loses its editor: a session now.
+                        let i = r.below(tabs.len());
+                        let id = tabs[i].0;
+                        tabs[i].1 = Kind::Session;
+                        regroup(&mut tabs, &mut active, |t| t.1);
+                        let at = model.iter().position(|t| t.0 == id).unwrap();
+                        let t = model.remove(at);
+                        if t.1 == Kind::File {
+                            let to = model.iter().rposition(|t| t.1 == Kind::Session).map_or(0, |i| i + 1);
+                            model.insert(to, (id, Kind::Session));
+                        } else {
+                            model.insert(at, t);
+                        }
+                    }
+                    _ if !tabs.is_empty() => {
+                        active = r.below(tabs.len());
+                        model_active = Some(tabs[active].0);
+                    }
+                    _ => {}
+                }
+                if let Some(t) = tabs.get(active) {
+                    recent.note(t.1, t.0);
+                }
+                assert_eq!(tabs, model, "seed {seed}");
+                assert!(tabs.windows(2).all(|w| w[0].1 <= w[1].1), "seed {seed}");
+                assert_eq!(tabs.get(active).map(|t| t.0), model_active, "seed {seed}");
+                for kind in [Kind::Session, Kind::File] {
+                    let pick = recent.pick(kind, &tabs);
+                    assert_eq!(pick.is_some(), tabs.iter().any(|t| t.1 == kind), "seed {seed}");
+                    assert!(pick.is_none_or(|i| tabs[i].1 == kind), "seed {seed}");
+                }
+                if let Some(t) = tabs.get(active) {
+                    assert_eq!(recent.pick(t.1, &tabs), Some(active), "seed {seed}");
+                }
+            }
+        }
+    }
+}

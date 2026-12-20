@@ -292,6 +292,54 @@ fn the_file_and_the_cursor_are_reported_for_the_session() {
 }
 
 #[test]
+fn unsaved_changes_are_reported_for_the_tab() {
+    const SAVE: &[u8] = b"\x1b[115;9u";
+    const UNDO: &[u8] = b"\x1b[122;9u";
+    let dir = dir("modified");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "one\n").unwrap();
+    let mut pty = Pty::new();
+    let mut child = pty.spawn(&path);
+    pty.until("the first paint", |p| p.has("one"));
+    pty.pump(100);
+    assert!(pty.var("nyx_edit_modified").is_empty(), "unmodified at the start");
+    // An edit sets it; more edits do not send it again.
+    pty.send(b"a");
+    pty.until("modified", |p| p.var("nyx_edit_modified") == ["1"]);
+    pty.send(b"b");
+    pty.until("the typing", |p| p.has("abone"));
+    pty.pump(100);
+    assert_eq!(pty.var("nyx_edit_modified"), ["1"]);
+    // Saved: cleared.
+    pty.send(SAVE);
+    pty.until("saved", |p| p.var("nyx_edit_modified") == ["1", ""]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "abone\n");
+    // Undone back to the saved text: cleared.
+    pty.send(b"c");
+    pty.until("modified again", |p| p.var("nyx_edit_modified") == ["1", "", "1"]);
+    pty.send(UNDO);
+    pty.until("undone", |p| p.var("nyx_edit_modified") == ["1", "", "1", ""]);
+    // Reloaded from disk, losing the changes: cleared.
+    pty.send(b"d");
+    pty.until("modified again", |p| p.var("nyx_edit_modified").len() == 5);
+    std::fs::write(&path, "theirs\n").unwrap();
+    pty.send(SAVE);
+    pty.until("the conflict", |p| p.has("File changed on disk"));
+    pty.send(b"r");
+    pty.until("reloaded", |p| p.has("theirs") && p.var("nyx_edit_modified").len() == 6);
+    // Modified as it quits: cleared on leaving.
+    pty.send(b"e");
+    pty.until("modified again", |p| p.var("nyx_edit_modified").len() == 7);
+    pty.send(CLOSE);
+    pty.until("the question", |p| p.has("Save changes?"));
+    pty.send(b"d");
+    assert!(pty.wait(&mut child).success());
+    pty.until("the terminal back", Pty::restored);
+    assert_eq!(pty.var("nyx_edit_modified"), ["1", "", "1", "", "1", "", "1", ""]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sighup_keeps_unsaved_changes_in_a_recovery_copy() {
     let dir = dir("hup");
     let path = dir.join("a.txt");

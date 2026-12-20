@@ -133,6 +133,16 @@ fn position<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
 /// (`LINE:COL`, when it rests and as it exits).
 pub const FILE_VAR: &str = "nyx_edit_file";
 pub const POS_VAR: &str = "nyx_edit_pos";
+/// And whether the file has unsaved changes (`1`, or empty), for the dot
+/// on its tab.
+pub const MODIFIED_VAR: &str = "nyx_edit_modified";
+
+/// Whether a pane's report of an editor variable (`FILE_VAR`, `POS_VAR`,
+/// `MODIFIED_VAR`) is taken: from NyX's own editor while its mode is on
+/// (`editing`, `own`); clearing one, from any program.
+pub fn edit_var_taken(value: &str, editing: bool, own: bool) -> bool {
+    value.is_empty() || (editing && own)
+}
 
 /// `LINE:COL` as `POS_VAR` gives it.
 pub fn parse_pos(value: &str) -> Option<(usize, usize)> {
@@ -694,6 +704,67 @@ mod tests {
         let short = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", edit = { file = \"/a.rs\" } }]\n";
         let loaded = Session::parse(short).unwrap();
         assert_eq!(loaded.windows[0].tabs[0].panes, [Node::Pane { cwd: None, edit: Some(at("/a.rs", 1, 1)) }]);
+    }
+
+    /// A saved window keeps its sessions before its files; one saved
+    /// before the groups, its tabs mixed, reopens sorted, each group in
+    /// its order, the active tab still active.
+    #[test]
+    fn tab_groups_round_trip_and_old_sessions_sort() {
+        trait IsFile {
+            fn is_file(&self) -> bool;
+        }
+        // A tab reopens as a file's when its first pane reopens in the
+        // editor, as `groups::kind` has it.
+        impl IsFile for TabState {
+            fn is_file(&self) -> bool {
+                let first = self.panes.iter().find_map(|n| match n {
+                    Node::Pane { edit, .. } => Some(edit.is_some()),
+                    Node::Split { .. } => None,
+                });
+                crate::groups::kind(first) == crate::groups::Kind::File
+            }
+        }
+        let shell = |dir: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some(dir.into()), edit: None }] };
+        let file = |f: &str| TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: Some("/w".into()), edit: Some(at(f, 1, 1)) }] };
+        assert!(!shell("/a").is_file());
+        assert!(file("/w/a.rs").is_file());
+        // A shell on the left of the editor: a session's tab. The
+        // editor on the left, a shell split beside it: still a file's.
+        assert!(editing_tab().panes.len() > 1 && !editing_tab().is_file());
+        let mut split = file("/w/b.rs");
+        split.panes.insert(0, Node::Split { split: SplitDir::Right, ratio: 0.5 });
+        split.panes.push(Node::Pane { cwd: None, edit: None });
+        assert!(split.is_file());
+
+        let sorted = vec![shell("/a"), shell("/b"), file("/w/a.rs"), split.clone()];
+        let saved = Session::new(vec![WindowState { frame: None, active: 2, tabs: sorted.clone(), sidebar: None }]);
+        let loaded = Session::parse(&saved.to_text().unwrap()).unwrap();
+        assert_eq!(loaded.windows[0].tabs, sorted);
+
+        let mut old = vec![file("/w/a.rs"), shell("/a"), split, shell("/b")];
+        let mut active = 2;
+        assert!(crate::groups::regroup(&mut old, &mut active, |t| if t.is_file() { crate::groups::Kind::File } else { crate::groups::Kind::Session }));
+        let cwd = |t: &TabState| match &t.panes[0] {
+            Node::Pane { cwd, edit } => edit.as_ref().map(|e| e.file.clone()).or(cwd.clone()),
+            Node::Split { .. } => None,
+        };
+        let order: Vec<_> = old.iter().map(cwd).collect();
+        assert_eq!(order, [Some("/a".into()), Some("/b".into()), Some("/w/a.rs".into()), None]);
+        assert_eq!(active, 3);
+    }
+
+    /// The editor's variables are taken from NyX's own editor in its
+    /// mode; anyone may clear them.
+    #[test]
+    fn editor_variables_trust_only_our_editor() {
+        assert!(edit_var_taken("1", true, true));
+        assert!(!edit_var_taken("1", true, false));
+        assert!(!edit_var_taken("1", false, true));
+        assert!(!edit_var_taken("/etc/passwd", false, false));
+        for (editing, own) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert!(edit_var_taken("", editing, own));
+        }
     }
 
     #[test]

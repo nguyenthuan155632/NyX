@@ -35,7 +35,7 @@ pub struct Args {
 /// and cleared before leaving it (leaving clears it in NyX anyway). The
 /// `ASKING` variable is cleared last, once the mode is gone.
 const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
+const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_modified=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
 
 /// The user variable (OSC 1337 SetUserVar) set while the editor asks
 /// whether to save before closing, and cleared when it stops asking
@@ -43,6 +43,18 @@ const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b
 /// gives up the close when the question is cancelled.
 const ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=MQ==\x07";
 const NOT_ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=\x07";
+
+/// The user variable set while the file has unsaved changes (as the title's
+/// dot), and cleared when it has none again: saved, undone back to the
+/// saved text, reloaded, or the editor leaving. NyX marks the tab with it.
+const MODIFIED: &str = "\x1b]1337;SetUserVar=nyx_edit_modified=MQ==\x07";
+const NOT_MODIFIED: &str = "\x1b]1337;SetUserVar=nyx_edit_modified=\x07";
+
+/// What to send for `MODIFIED`, if anything: only when `now` differs from
+/// what was `sent` last.
+fn modified_var(sent: bool, now: bool) -> Option<&'static str> {
+    (sent != now).then_some(if now { MODIFIED } else { NOT_MODIFIED })
+}
 
 /// The user variables that tell NyX the file open (its absolute path, set
 /// at the start and cleared on leaving) and the cursor (`LINE:COL`, from
@@ -148,6 +160,8 @@ fn event_loop(
     let mut more = true;
     let mut shown_title = String::new();
     let mut asking = false;
+    // NyX starts from not modified.
+    let mut modified = false;
     // The cursor as last reported, and when it last moved.
     let mut reported = (0, 0);
     let mut moved = started;
@@ -166,6 +180,10 @@ fn event_loop(
         if title != shown_title {
             out.extend_from_slice(format!("\x1b]2;{title}\x07").as_bytes());
             shown_title = title;
+        }
+        if let Some(var) = modified_var(modified, ed.modified()) {
+            out.extend_from_slice(var.as_bytes());
+            modified = !modified;
         }
         // Quitting after the question leaves it set: the pane closes.
         if !ed.quit && asking != ed.asking() {
@@ -482,6 +500,7 @@ mod tests {
         assert!(ENTER.find("?5522h") > ENTER.find("?1049h"));
         assert!(LEAVE.find("?5522l") < LEAVE.find("?1049l"));
         assert!(LEAVE.find(NOT_ASKING) > LEAVE.find("?1049l"));
+        assert!(LEAVE.find(NOT_MODIFIED) > LEAVE.find("?1049l"));
         // The title is saved first and put back last.
         assert!(ENTER.starts_with("\x1b[22;2t"));
         assert!(LEAVE.ends_with("\x1b[23;2t"));
@@ -494,5 +513,15 @@ mod tests {
         assert_eq!(window_title(&ed), "ab.rs");
         ed.handle(crate::input::Event::Paste("x".into()), Instant::now());
         assert_eq!(window_title(&ed), "● ab.rs");
+    }
+
+    #[test]
+    fn modified_is_sent_only_when_it_changes() {
+        assert_eq!(modified_var(false, false), None);
+        assert_eq!(modified_var(true, true), None);
+        assert_eq!(modified_var(false, true), Some(MODIFIED));
+        assert_eq!(modified_var(true, false), Some(NOT_MODIFIED));
+        assert_eq!(MODIFIED, user_var("nyx_edit_modified", b"1"));
+        assert_eq!(NOT_MODIFIED, user_var("nyx_edit_modified", b""));
     }
 }

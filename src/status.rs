@@ -155,6 +155,13 @@ impl Commands {
         self.started.is_some()
     }
 
+    /// The last command finished with a status other than 0; a command
+    /// started since, or one that succeeded, clears it. A session tab's
+    /// dot turns orange for it.
+    pub fn failed(&self) -> bool {
+        self.last.is_some_and(|l| l.failed())
+    }
+
     pub fn started(&mut self, now: Instant) {
         self.started = Some(now);
         self.last = None;
@@ -355,5 +362,30 @@ mod tests {
         assert_eq!(s.texts(), ["Opus · ctx 8%"]);
         feed(b"\x1b]1337;SetUserVar=nyx_status_claude=\x07", &mut s);
         assert!(s.texts().is_empty());
+    }
+
+    #[test]
+    fn a_failed_command_marks_the_tab_until_the_next() {
+        let t0 = Instant::now();
+        let mut c = Commands::default();
+        assert!(!c.failed());
+        c.started(t0);
+        c.finished(Some(1), t0);
+        assert!(c.failed());
+        // A new command clears it at once, before it ends.
+        c.started(t0);
+        assert!(!c.failed());
+        c.finished(Some(0), t0);
+        assert!(!c.failed());
+        c.started(t0);
+        c.finished(Some(127), t0);
+        assert!(c.failed());
+        // An empty command line (D without C) changes nothing.
+        c.finished(Some(0), t0);
+        assert!(c.failed());
+        // No status from the shell: not a failure.
+        c.started(t0);
+        c.finished(None, t0);
+        assert!(!c.failed());
     }
 }

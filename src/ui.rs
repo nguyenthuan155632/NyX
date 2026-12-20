@@ -6,14 +6,24 @@
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
 mod sidebar;
+mod tabbar;
+pub use crate::groups::Kind;
 pub use sidebar::{SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
     pub title: String,
     pub active: bool,
     /// The tab is being renamed: its title is a text field.
     pub edit: Option<TabEdit>,
+    /// Its group: a terminal session or a file.
+    pub kind: Kind,
+    /// A session whose last command, in its focused pane, failed.
+    pub failed: bool,
+    /// A file with unsaved changes.
+    pub modified: bool,
+    /// A file's type, short and uppercase ("RS", "MD").
+    pub tag: String,
 }
 
 /// The text field of a tab being renamed.
@@ -148,8 +158,9 @@ pub struct UiState<'a> {
     pub hover: Hit,
     /// First tab shown when there are more tabs than fit.
     pub tab_scroll: usize,
-    /// Scroll the tab strip so the active tab is in view.
-    pub reveal_active: bool,
+    /// The tab of each group (by `Kind::index`) that was active last,
+    /// which its folded chip shows.
+    pub recent: [Option<usize>; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -160,10 +171,16 @@ pub enum Hit {
     TitleBar,
     Tab(usize),
     TabClose(usize),
-    /// Arrows at the ends of a tab strip that does not fit.
-    TabsLeft,
-    TabsRight,
+    /// "+N" after the tabs of a tray that does not show them all: selects
+    /// the tab given, the next one left out.
+    TabsMore(usize),
+    /// A group's header in its tray, or its folded chip: selects the
+    /// group's tab that was active last.
+    Group(Kind),
+    /// The sessions' "+": a new terminal tab.
     NewTab,
+    /// The files' "+": opens the finder.
+    NewFile,
     /// The ⌘P chip: opens the finder.
     FinderButton,
     SplitButton,
@@ -470,7 +487,7 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
     sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
-    tabs(ui, st, cy, left - 14.0 * s)
+    tabbar::tab_bar(ui, st, cy, TABS_X * s, left - 14.0 * s)
 }
 
 fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
@@ -540,163 +557,6 @@ fn glass_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
     }
 }
 
-/// Tab pills, then the new-tab button, between `TABS_X` and `limit`.
-/// Returns the first tab shown.
-///
-/// A pill is the design's: 13px padding, the status dot on the active tab
-/// only, the title. Every pill also keeps room at its right end for the
-/// close button, so showing it on hover moves nothing. Titles shrink (with
-/// an ellipsis) until each is `MIN_TITLE` wide; past that the strip scrolls
-/// between two arrows.
-fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
-    const MIN_TITLE: f32 = 44.0;
-    let s = ui.s;
-    let (pad, gap, size, plus) = (13.0 * s, 6.0 * s, 12.0 * s, 28.0 * s);
-    let dot = 14.0 * s;
-    let (close, close_gap, close_pad) = (16.0 * s, 6.0 * s, 7.0 * s);
-    let arrow = 22.0 * s;
-    let start = TABS_X * s;
-    let n = st.tabs.len();
-
-    // A tab being renamed is as wide as its text, but never narrower than
-    // `FIELD_MIN` nor wider than `FIELD_MAX`; past that the text scrolls.
-    let (field_min, field_max) = (FIELD_MIN * s, FIELD_MAX * s);
-    let natural: Vec<f32> = st
-        .tabs
-        .iter()
-        .map(|t| match &t.edit {
-            Some(e) => (ui.m.text_width(&e.text, Font::UiMedium, size) + 12.0 * s).clamp(field_min, field_max),
-            None => ui.m.text_width(&t.title, Font::UiMedium, size),
-        })
-        .collect();
-    let floor = |i: usize| if st.tabs[i].edit.is_some() { field_min } else { 0.0 };
-    let chrome = |i: usize| {
-        let dot = if st.tabs[i].active { dot } else { 0.0 };
-        pad + dot + close_gap + close + close_pad
-    };
-    let fixed: f32 = (0..n).map(|i| chrome(i) + gap).sum();
-    let room = limit - start - plus;
-    let mut cap = shrink_cap(&natural, room - fixed);
-    let overflow = n > 1 && cap < MIN_TITLE * s;
-    let (first, end, strip) = if overflow {
-        cap = MIN_TITLE * s;
-        let outer = |i: usize| chrome(i) + natural[i].min(cap).max(floor(i)) + gap;
-        let room = room - 2.0 * (arrow + gap);
-        let fits = |a: usize, b: usize| (a..b).map(outer).sum::<f32>() <= room;
-        let mut first = st.tab_scroll.min(n - 1);
-        if let Some(active) = st.tabs.iter().position(|t| t.active).filter(|_| st.reveal_active) {
-            if active < first {
-                first = active;
-            }
-            while first < active && !fits(first, active + 1) {
-                first += 1;
-            }
-        }
-        // No empty room after the last tab while some are scrolled away.
-        while first > 0 && fits(first - 1, n) {
-            first -= 1;
-        }
-        let mut end = first + 1;
-        while end < n && fits(first, end + 1) {
-            end += 1;
-        }
-        (first, end, start + arrow + gap)
-    } else {
-        (0, n, start)
-    };
-    let active = st.tabs.iter().position(|t| t.active);
-    // A pill is worth more than the arrows: when not even the first pill's
-    // chrome fits between them, the active tab is shown alone, without
-    // arrows, its title as narrow as it has to be.
-    let arrows = overflow && strip + chrome(first) <= limit - (arrow + gap);
-    let (first, end, strip) = if overflow && !arrows {
-        let a = active.unwrap_or(0);
-        (a, a + 1, start)
-    } else {
-        (first, end, strip)
-    };
-
-    // An arrow turns mint when the active tab is scrolled away on its side.
-    if arrows && start + arrow <= limit {
-        let left = Rect::new(start, cy - arrow / 2.0, arrow, arrow);
-        let marked = active.is_some_and(|a| a < first);
-        tab_arrow(ui, left, "‹", Hit::TabsLeft, first > 0, marked);
-    }
-    // Nothing crosses `limit`, also in a window too narrow for one pill at
-    // its smallest: a pill's title shrinks to what is left before it (and
-    // the right arrow), and a pill whose chrome alone does not fit is left
-    // out with the ones after it.
-    let right_arrow = if arrows { arrow + gap } else { 0.0 };
-    let mut x = strip;
-    let mut end_shown = first;
-    for (i, (tab, &natural)) in st.tabs.iter().zip(&natural).enumerate().take(end).skip(first) {
-        let text_w = natural.min(cap).max(floor(i)).min(limit - right_arrow - x - chrome(i));
-        if text_w < 0.0 {
-            break;
-        }
-        end_shown = i + 1;
-        let w = chrome(i) + text_w;
-        let pill = Rect::new(x, cy - 15.0 * s, w, 30.0 * s);
-        let hovered = matches!(ui.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
-        let mut tx = pill.x + pad;
-        if tab.active {
-            let fill = white(if hovered { 0.13 } else { 0.10 });
-            framed(&mut ui.under, pill, 9.0 * s, fill, white(0.12), ui.hair);
-            let a = if st.window_focused { 1.0 } else { 0.45 };
-            quad(&mut ui.under, Rect::new(tx, cy - 3.0 * s, 6.0 * s, 6.0 * s), 3.0 * s, mint(a));
-            tx += dot;
-        } else if hovered {
-            quad(&mut ui.under, pill, 9.0 * s, white(0.05));
-        }
-        let color = match (tab.active, st.window_focused, hovered) {
-            (true, true, _) => BRIGHT,
-            (true, false, _) => DIM,
-            (false, _, true) => TEXT,
-            (false, _, false) => DIM,
-        };
-        ui.hits.push((pill, Hit::Tab(i)));
-        if let Some(edit) = &tab.edit {
-            tab_field(ui, edit, Rect::new(tx - 5.0 * s, cy - 11.0 * s, text_w + 10.0 * s, 22.0 * s), size);
-            x += w + gap;
-            continue;
-        }
-        let title = ellipsize(ui, &tab.title, Font::UiMedium, size, text_w);
-        label(&mut ui.under, tx, cy, title, (Font::UiMedium, size, color), Some(text_w));
-
-        let r = Rect::new(pill.x + pill.w - close_pad - close, cy - close / 2.0, close, close);
-        if hovered {
-            let on = ui.hover == Hit::TabClose(i);
-            if on {
-                quad(&mut ui.under, r, 5.0 * s, white(0.12));
-            }
-            close_icon(&mut ui.under, r, s, if on { BRIGHT } else { MUTED });
-        }
-        ui.hits.push((r, Hit::TabClose(i)));
-        x += w + gap;
-    }
-    let end = end_shown;
-    if arrows && x + arrow <= limit {
-        let right = Rect::new(x, cy - arrow / 2.0, arrow, arrow);
-        let marked = active.is_some_and(|a| a >= end);
-        tab_arrow(ui, right, "›", Hit::TabsRight, end < n, marked);
-        x += arrow + gap;
-    }
-
-    if x + plus <= limit {
-        let r = Rect::new(x, cy - plus / 2.0, plus, plus);
-        let hov = ui.hover == Hit::NewTab;
-        if hov {
-            quad(&mut ui.under, r, 8.0 * s, white(0.08));
-        }
-        let c = if hov { BRIGHT } else { DIM };
-        let (mx, arm) = (r.x + plus / 2.0, 4.5 * s);
-        quad(&mut ui.under, Rect::new(mx - arm, cy - 0.75 * s, 2.0 * arm, 1.5 * s), 0.75 * s, c);
-        quad(&mut ui.under, Rect::new(mx - 0.75 * s, cy - arm, 1.5 * s, 2.0 * arm), 0.75 * s, c);
-        ui.hits.push((r, Hit::NewTab));
-    }
-    first
-}
-
 /// The text field of a tab being renamed, in `field`: the text from where
 /// the caret stays in view, the selection or the composition marked, the
 /// caret.
@@ -727,27 +587,6 @@ fn tab_field(ui: &mut Ui, e: &TabEdit, field: Rect, size: f32) {
     let caret = Rect::new(cx, cy - 8.0 * s, 1.5 * s, 16.0 * s);
     quad(&mut ui.under, caret, 0.0, MINT);
     ui.caret = Some(caret);
-}
-
-/// Scroll arrow of an overflowing tab strip; inert at the end it points to.
-fn tab_arrow(ui: &mut Ui, r: Rect, glyph: &str, hit: Hit, enabled: bool, marked: bool) {
-    let s = ui.s;
-    let hov = enabled && ui.hover == hit;
-    if hov {
-        quad(&mut ui.under, r, 7.0 * s, white(0.08));
-    }
-    let color = match (enabled, marked, hov) {
-        (false, _, _) => rgb(0x8A93AB, 0.35),
-        (true, true, _) => MINT,
-        (true, false, true) => BRIGHT,
-        (true, false, false) => DIM,
-    };
-    let size = 16.0 * s;
-    let w = ui.width(glyph, Font::UiMedium, size);
-    label(&mut ui.under, r.x + (r.w - w) / 2.0, r.y + r.h / 2.0 - 1.0 * s, glyph, (Font::UiMedium, size, color), None);
-    if enabled {
-        ui.hits.push((r, hit));
-    }
 }
 
 /// An 8px "×" made of two diagonal strokes, centred in `r`.
@@ -1671,7 +1510,7 @@ mod tests {
     }
 
     fn tabs(n: usize) -> Vec<TabInfo> {
-        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, edit: None }).collect()
+        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, ..Default::default() }).collect()
     }
 
     fn items(n: usize) -> Vec<FinderItem> {
@@ -1746,7 +1585,7 @@ mod tests {
             sidebar: None,
             hover: Hit::None,
             tab_scroll: 0,
-            reveal_active: true,
+            recent: [None; 2],
         }
     }
 
@@ -1877,8 +1716,9 @@ mod tests {
         let mut t = tabs(4);
         t[2].title = "a very long title that cannot possibly fit in a narrow window".into();
         let status = StatusInfo::default();
-        // As wide as before the sidebar button took its 38px (scale 2).
-        let l = build(&state(1476.0, 800.0, &t, &status), &mut Fake);
+        // Wide enough for the tabs at their natural width, the long title
+        // still cut.
+        let l = build(&state(2000.0, 800.0, &t, &status), &mut Fake);
         let cut = labels(&l.under).into_iter().find(|lb| lb.text.starts_with("a very")).unwrap();
         assert!(cut.text.ends_with('…'));
         assert!(Fake.text_width(&cut.text, cut.font, cut.size) <= cut.max_width.unwrap() + 0.5);
@@ -1900,70 +1740,147 @@ mod tests {
         assert_eq!(ellipsize(&mut ui, "abcdef", Font::Ui, 10.0, 1.0), "…");
     }
 
-    /// In narrow windows the tab strip stops before the ⌘P chip: pills,
-    /// arrows and the new-tab button, as drawn and as hit.
+    /// `ns` sessions then `nf` files; the active one is session `active`
+    /// counted from 0, or file `active - ns`.
+    fn grouped(ns: usize, nf: usize, active: usize, long: bool) -> Vec<TabInfo> {
+        (0..ns + nf)
+            .map(|i| {
+                let file = i >= ns;
+                let title = match (file, long) {
+                    (false, false) => format!("~/src/s{i}"),
+                    (false, true) => format!("~/workspaces/project-{i}/a/long/path · nvim"),
+                    (true, false) => format!("f{i}.rs"),
+                    (true, true) => format!("a_rather_long_file_name_{i}.md"),
+                };
+                TabInfo {
+                    title,
+                    active: i == active,
+                    kind: if file { Kind::File } else { Kind::Session },
+                    tag: if file { "RS".into() } else { String::new() },
+                    failed: !file && i % 3 == 1,
+                    modified: file && i % 2 == 0,
+                    ..Default::default()
+                }
+            })
+            .collect()
+    }
+
+    fn tab_hits(l: &Layout) -> Vec<(usize, Rect)> {
+        l.hits.iter().filter_map(|(r, h)| if let Hit::Tab(i) = h { Some((*i, *r)) } else { None }).collect()
+    }
+
+    /// Tabs a title bar accounts for: those shown, those counted in a
+    /// "+N", and those in a folded chip (a group with a chip or header
+    /// and no tab shown).
+    fn reachable(l: &Layout, t: &[TabInfo]) -> usize {
+        let shown = tab_hits(l);
+        let more: usize = labels(&l.under)
+            .iter()
+            .filter(|lb| lb.y < TITLE_H * 4.0 && lb.text.starts_with('+') && lb.text.len() > 1)
+            .filter_map(|lb| lb.text[1..].parse::<usize>().ok())
+            .sum();
+        let folded: usize = [Kind::Session, Kind::File]
+            .into_iter()
+            .filter(|&k| l.hits.iter().any(|(_, h)| *h == Hit::Group(k)))
+            .filter(|&k| !shown.iter().any(|(i, _)| t[*i].kind == k))
+            .map(|k| t.iter().filter(|x| x.kind == k).count())
+            .sum();
+        shown.len() + more + folded
+    }
+
+    fn overlap(a: &Rect, b: &Rect) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    /// Both trays at any width and scale, with 0, 1 or many files, the
+    /// active tab in either group, a rename open or not: nothing in the
+    /// tab bar overlaps or reaches the buttons on the right, and from the
+    /// smallest window on the active tab shows whole and every tab can be
+    /// got to.
     #[test]
     fn tab_strip_stays_left_of_the_buttons() {
         let status = StatusInfo::default();
-        let long = |n: usize| -> Vec<TabInfo> {
-            (0..n)
-                .map(|i| TabInfo { title: format!("~/workspaces/project-{i}/a/long/path · nvim"), active: i == n - 1, edit: None })
-                .collect()
-        };
-        for (n, t) in [1, 2, 5].into_iter().flat_map(|n| [(n, tabs(n)), (n, long(n))]) {
-            for w in (100..=800).step_by(10) {
-                for (hover, reveal) in [(Hit::None, true), (Hit::None, false), (Hit::Tab(0), true), (Hit::TabClose(0), false)] {
-                    let mut st = state(w as f32, 800.0, &t, &status);
-                    st.hover = hover;
-                    st.reveal_active = reveal;
-                    let l = build(&st, &mut Fake);
-                    // The leftmost button of the right cluster (narrow
-                    // windows leave some out), else the right edge.
-                    let chip = [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
-                        .into_iter()
-                        .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| *r))
-                        .unwrap_or(Rect::new(w as f32, 0.0, 0.0, 0.0));
-                    let what = format!("{n} tabs, width {w}, hover {hover:?}, reveal {reveal}");
-                    // The active tab shows whenever its chrome alone fits
-                    // between the strip's start and the gap before the chip
-                    // (scale 2: padding, dot, close button and their gaps).
-                    let active = t.iter().position(|t| t.active).unwrap();
-                    let chrome = (13.0 + 14.0 + 6.0 + 16.0 + 7.0) * 2.0;
-                    let shown = l.hits.iter().any(|(_, h)| *h == Hit::Tab(active));
-                    if TABS_X * 2.0 + chrome <= chip.x - 14.0 * 2.0 {
-                        let pills = l.hits.iter().filter(|(_, h)| matches!(h, Hit::Tab(_))).count();
-                        assert!(shown || (!reveal && pills > 0), "{what}: no active tab, {pills} pills");
-                    }
-                    for (r, h) in &l.hits {
-                        if matches!(
-                            h,
-                            Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsLeft | Hit::TabsRight
-                        ) {
-                            assert!(r.x + r.w <= chip.x, "{what}: {h:?} at {r:?}, chip at {}", chip.x);
-                        }
-                    }
-                    // Everything drawn in the strip, from its start up to the chip.
-                    let strip = TABS_X * 2.0;
-                    for p in &l.under {
-                        let (x, right, y) = match p {
-                            Prim::Quad(q) => (q.rect.x, q.rect.x + q.rect.w, q.rect.y),
-                            Prim::Label(lb) => {
-                                let w = Fake.text_width(&lb.text, lb.font, lb.size);
-                                (lb.x, lb.x + lb.max_width.map_or(w, |m| m.min(w)), lb.y)
-                            }
-                        };
-                        // The title bar only, not the status bar below.
-                        if y >= TITLE_H * 2.0 {
+        let mut bad = Vec::new();
+        let configs: [(usize, usize); 9] = [(1, 0), (2, 0), (5, 0), (0, 1), (1, 1), (2, 5), (5, 2), (12, 12), (0, 6)];
+        for scale in [1.0f32, 2.0] {
+            for w in (200..=900).step_by(10) {
+                for &(ns, nf) in &configs {
+                    for active in [ns.saturating_sub(1), ns + nf - 1, ns] {
+                        if active >= ns + nf {
                             continue;
                         }
-                        if x >= strip && x < chip.x {
-                            assert!(right <= chip.x + 0.01, "{what}: drawn to {right}, chip at {}: {p:?}", chip.x);
+                        for (long, rename, hover) in [(false, false, Hit::None), (true, false, Hit::Tab(active)), (false, true, Hit::TabClose(0)), (true, true, Hit::Group(Kind::Session))] {
+                            let mut t = grouped(ns, nf, active, long);
+                            if rename {
+                                t[active].edit = Some(TabEdit { text: "x".repeat(60), caret: 60, selected: false, preedit: None });
+                            }
+                            let mut st = state(w as f32 * scale, 600.0 * scale, &t, &status);
+                            st.scale = scale;
+                            st.hover = hover;
+                            st.tab_scroll = ns / 2;
+                            let l = build(&st, &mut Fake);
+                            let what = format!("scale {scale} width {w}: {ns}+{nf} tabs, active {active}, long {long}, rename {rename}");
+                            let chip = [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
+                                .into_iter()
+                                .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| *r))
+                                .unwrap_or(Rect::new(st.width, 0.0, 0.0, 0.0));
+                            let start = TABS_X * scale;
+                            let strip: Vec<&(Rect, Hit)> = l
+                                .hits
+                                .iter()
+                                .filter(|(_, h)| matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsMore(_) | Hit::Group(_) | Hit::NewTab | Hit::NewFile | Hit::Rename))
+                                .collect();
+                            for (r, h) in &strip {
+                                if r.x < start - 0.01 || r.x + r.w > chip.x + 0.01 {
+                                    bad.push(format!("{what}: {h:?} at {r:?}, room {start}..{}", chip.x));
+                                }
+                            }
+                            // Tabs, close buttons and fields sit inside their tab; the
+                            // rest never share pixels.
+                            let tops: Vec<&&(Rect, Hit)> = strip.iter().filter(|(_, h)| !matches!(h, Hit::TabClose(_) | Hit::Rename)).collect();
+                            for (i, a) in tops.iter().enumerate() {
+                                for b in &tops[i + 1..] {
+                                    if overlap(&a.0, &b.0) {
+                                        bad.push(format!("{what}: {:?} and {:?} overlap", a.1, b.1));
+                                    }
+                                }
+                            }
+                            // Everything drawn in the bar from the tabs' start stops
+                            // before the buttons.
+                            for p in &l.under {
+                                let (x, right, y) = match p {
+                                    Prim::Quad(q) => (q.rect.x, q.rect.x + q.rect.w, q.rect.y),
+                                    Prim::Label(lb) => {
+                                        let tw = Fake.text_width(&lb.text, lb.font, lb.size);
+                                        (lb.x, lb.x + lb.max_width.map_or(tw, |m| m.min(tw)), lb.y)
+                                    }
+                                };
+                                if y < TITLE_H * scale && x >= start && x < chip.x && right > chip.x + 0.01 {
+                                    bad.push(format!("{what}: drawn to {right}, buttons at {}: {p:?}", chip.x));
+                                }
+                            }
+                            if w >= 360 {
+                                match tab_hits(&l).into_iter().find(|(i, _)| *i == active) {
+                                    Some((_, r)) => {
+                                        let min = if rename { 0.0 } else { 30.0 * scale };
+                                        if r.w < min || r.x < start || r.x + r.w > chip.x {
+                                            bad.push(format!("{what}: active tab cut, {r:?}"));
+                                        }
+                                    }
+                                    None => bad.push(format!("{what}: no active tab")),
+                                }
+                                let n = reachable(&l, &t);
+                                if n != t.len() {
+                                    bad.push(format!("{what}: {n} of {} tabs reachable", t.len()));
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        // A wide window still shows the whole title.
+        assert!(bad.is_empty(), "{} problems, e.g.\n{}", bad.len(), bad[..bad.len().min(10)].join("\n"));
+        // A wide window shows the whole title.
         let t = tabs(1);
         let l = build(&state(1600.0, 800.0, &t, &status), &mut Fake);
         assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
@@ -2012,47 +1929,128 @@ mod tests {
         assert!(l.caret.is_none());
     }
 
+    /// The group not in use folds into a chip once both do not fit; the
+    /// active group's tabs then end in "+N", which selects one left out.
+    #[test]
+    fn the_group_not_in_use_folds() {
+        let status = StatusInfo::default();
+        let kinds_shown = |l: &Layout, t: &[TabInfo]| -> [bool; 2] {
+            let shown = tab_hits(l);
+            [Kind::Session, Kind::File].map(|k| shown.iter().any(|(i, _)| t[*i].kind == k))
+        };
+        // Wide: both trays, each with its header and "+".
+        let t = grouped(2, 3, 4, false);
+        let l = build(&state(3000.0, 800.0, &t, &status), &mut Fake);
+        assert_eq!(kinds_shown(&l, &t), [true, true]);
+        assert_eq!(tab_hits(&l).len(), 5);
+        for h in [Hit::NewTab, Hit::NewFile, Hit::Group(Kind::Session), Hit::Group(Kind::File)] {
+            assert!(l.hits.iter().any(|(_, x)| *x == h), "{h:?}");
+        }
+        assert!(rect_of(&l, Hit::NewTab).x < rect_of(&l, Hit::Tab(2)).x, "sessions, then files");
+        // Narrower, working in a file: the sessions fold, without their "+".
+        let l = build(&state(1500.0, 800.0, &t, &status), &mut Fake);
+        assert_eq!(kinds_shown(&l, &t), [false, true]);
+        assert!(l.hits.iter().any(|(_, x)| *x == Hit::Group(Kind::Session)));
+        assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
+        assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
+        // The chip shows the sessions' last tab.
+        let mut st = state(1500.0, 800.0, &t, &status);
+        st.recent = [Some(0), Some(4)];
+        let l = build(&st, &mut Fake);
+        assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
+        st.recent = [Some(1), Some(4)];
+        let l = build(&st, &mut Fake);
+        assert!(labels(&l.under).iter().any(|lb| lb.text == t[1].title));
+        // Working in a terminal: the files fold.
+        let t = grouped(2, 3, 1, false);
+        let l = build(&state(1500.0, 800.0, &t, &status), &mut Fake);
+        assert_eq!(kinds_shown(&l, &t), [true, false]);
+        assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
+        assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
+        assert!(l.hits.iter().any(|(_, x)| *x == Hit::Group(Kind::File)));
+        // No files: no files tray, divider or "+".
+        let t = grouped(3, 0, 0, false);
+        let l = build(&state(3000.0, 800.0, &t, &status), &mut Fake);
+        assert!(!l.hits.iter().any(|(_, x)| matches!(x, Hit::NewFile | Hit::Group(Kind::File))));
+        assert!(l.hits.iter().any(|(_, x)| *x == Hit::Group(Kind::Session)));
+
+        // What folds depends on the tabs, the active one and the width, not
+        // on the titles: a title growing never folds or unfolds a group
+        // (tab widths do not follow their titles).
+        for w in (700..=3000).step_by(25) {
+            let short = grouped(3, 4, 5, false);
+            let long = grouped(3, 4, 5, true);
+            let a = build(&state(w as f32, 800.0, &short, &status), &mut Fake);
+            let b = build(&state(w as f32, 800.0, &long, &status), &mut Fake);
+            assert_eq!(kinds_shown(&a, &short), kinds_shown(&b, &long), "width {w}");
+        }
+    }
+
     #[test]
     fn every_tab_is_reachable() {
         let status = StatusInfo::default();
-        let t: Vec<TabInfo> = (0..12)
-            .map(|i| TabInfo { title: format!("server {i} · pnpm dev"), active: i == 9, edit: None })
-            .collect();
+        let t = grouped(12, 0, 9, false);
         let mut st = state(1300.0, 800.0, &t, &status);
         st.tab_scroll = 0;
-        st.reveal_active = true;
         let l = build(&st, &mut Fake);
-        let shown: Vec<usize> = l
-            .hits
-            .iter()
-            .filter_map(|(_, h)| if let Hit::Tab(i) = h { Some(*i) } else { None })
-            .collect();
+        let shown: Vec<usize> = tab_hits(&l).iter().map(|t| t.0).collect();
         assert!(shown.len() < 12 && shown.contains(&9), "{shown:?}");
         assert_eq!(l.tab_scroll, shown[0]);
-        // Arrows lead to the rest; everything stays left of the ⌘P chip.
-        let left = rect_of(&l, Hit::TabsLeft);
+        assert_eq!(reachable(&l, &t), 12);
+        // "+N" selects a tab left out.
+        let more = l.hits.iter().find_map(|(_, h)| if let Hit::TabsMore(i) = h { Some(*i) } else { None }).unwrap();
+        assert!(!shown.contains(&more));
         let finder_btn = rect_of(&l, Hit::FinderButton);
         for (r, h) in &l.hits {
-            if matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsRight) {
-                assert!(r.x > left.x + left.w && r.x + r.w <= finder_btn.x, "{h:?}");
+            if matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab | Hit::TabsMore(_)) {
+                assert!(r.x + r.w <= finder_btn.x, "{h:?}");
             }
         }
-        // Scrolled to the start without revealing: tab 0 shows, right arrow too.
-        st.reveal_active = false;
-        st.tab_scroll = 0;
+        // Scrolled to the start: tab 0 shows while the active one still
+        // does; scrolled too far, clamped so the active one shows.
+        let t = grouped(12, 0, 1, false);
+        let mut st = state(1300.0, 800.0, &t, &status);
         let l = build(&st, &mut Fake);
-        assert!(l.hits.iter().any(|(_, h)| *h == Hit::Tab(0)));
-        assert!(l.hits.iter().any(|(_, h)| *h == Hit::TabsRight));
-        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::TabsLeft));
-        // Scrolled too far: clamped so the last tab ends the strip.
+        assert!(tab_hits(&l).iter().any(|x| x.0 == 0) && tab_hits(&l).iter().any(|x| x.0 == 1));
         st.tab_scroll = 11;
         let l = build(&st, &mut Fake);
-        assert!(l.tab_scroll < 11 && l.hits.iter().any(|(_, h)| *h == Hit::Tab(11)));
-        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::TabsRight));
-        // A few tabs fit without arrows.
+        assert!(l.tab_scroll <= 1 && tab_hits(&l).iter().any(|x| x.0 == 1));
+        // A few tabs fit without "+N".
         let t = tabs(3);
         let l = build(&state(1300.0, 800.0, &t, &status), &mut Fake);
-        assert!(!l.hits.iter().any(|(_, h)| matches!(h, Hit::TabsLeft | Hit::TabsRight)));
+        assert!(!l.hits.iter().any(|(_, h)| matches!(h, Hit::TabsMore(_))));
+    }
+
+    /// A session's dot turns orange when its last command failed; a file
+    /// shows its type tag, and a dot for unsaved changes where its close
+    /// button goes until the pointer is over it.
+    #[test]
+    fn dots_and_tags() {
+        let status = StatusInfo::default();
+        let quads = |l: &Layout, color: Rgba| -> usize {
+            l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == color && q.rect.y < TITLE_H * 2.0)).count()
+        };
+        let mut t = grouped(2, 2, 0, false);
+        t[0].failed = false;
+        t[1].failed = true;
+        t[2].modified = true;
+        t[3].modified = false;
+        t[2].tag = "MD".into();
+        let mut st = state(3000.0, 800.0, &t, &status);
+        let l = build(&st, &mut Fake);
+        assert_eq!(quads(&l, tabbar::tag_color("XX")), 1, "one unsaved dot");
+        assert!(quads(&l, ORANGE) >= 1);
+        let md = labels(&l.under).into_iter().find(|lb| lb.text == "MD").unwrap();
+        assert_eq!(md.color, tabbar::tag_color("MD"));
+        assert_ne!(tabbar::tag_color("MD"), tabbar::tag_color("RB"));
+        // Hovered, the close button takes the dot's place.
+        st.hover = Hit::Tab(2);
+        let l = build(&st, &mut Fake);
+        assert_eq!(quads(&l, tabbar::tag_color("XX")), 0);
+        // Not failing any more: mint.
+        t[1].failed = false;
+        let l = build(&state(3000.0, 800.0, &t, &status), &mut Fake);
+        assert_eq!(quads(&l, ORANGE), 0);
     }
 
     #[test]

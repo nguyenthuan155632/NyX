@@ -62,8 +62,12 @@ How these were measured, and how to run them yourself:
 
 **A window worth looking at**
 - Translucent glass background with live fill and blur controls (⌘⇧O)
-- Tabs in the title bar, named after the file being edited or the current
-  directory; double-click a tab (or ⌘⇧R) to give it a name of your own
+- Tabs in the title bar, terminal sessions and files in two groups, each
+  in its own tray with its own +; the group you are not using folds into a
+  chip when room runs short. A session's dot is mint, or orange when its
+  last command failed; a file shows its type (RS, MD, RB…) and a grey dot
+  while it has unsaved changes. Tabs are named after the file or the current
+  directory; double-click one (or ⌘⇧R) to give it a name of your own
 - The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
 - Session restore: quit, relaunch, and your windows, tabs, splits and

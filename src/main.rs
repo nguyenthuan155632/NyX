@@ -8,6 +8,7 @@ mod emoji;
 mod find;
 mod finder;
 mod git;
+mod groups;
 mod input;
 mod instance;
 mod panes;
@@ -289,6 +290,9 @@ struct Pane {
     /// session.
     edit_file: Option<PathBuf>,
     edit_pos: Option<(usize, usize)>,
+    /// NyX's own editor in the pane reported unsaved changes
+    /// (`session::MODIFIED_VAR`), for the dot on a file's tab.
+    modified: bool,
     /// The editor in the pane is NyX's own (see `App::own_editor`), once
     /// known; forgotten when the editor mode ends.
     own_editor: Option<bool>,
@@ -378,6 +382,7 @@ fn forget_editor(pane: &mut Pane) {
     pane.asking = false;
     pane.edit_file = None;
     pane.edit_pos = None;
+    pane.modified = false;
     pane.own_editor = None;
 }
 
@@ -486,6 +491,8 @@ impl Pane {
 }
 
 struct Tab {
+    /// Unique in the app, to know the tab again after tabs move.
+    id: u64,
     tree: Tree,
     focus: u64,
     /// The name it was given; `None` names it after its focused pane.
@@ -496,7 +503,9 @@ struct Tab {
 
 impl Tab {
     fn new(tree: Tree, focus: u64) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Tab {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             tree,
             focus,
             name: None,
@@ -539,7 +548,7 @@ struct ChromeKey {
     sidebar: Option<ui::SidebarView>,
     hover: Hit,
     tab_scroll: usize,
-    reveal_active: bool,
+    recent: [Option<usize>; 2],
 }
 
 #[derive(PartialEq)]
@@ -562,12 +571,13 @@ struct Win {
     window: Arc<Window>,
     size: PhysicalSize<u32>,
     metrics: CellMetrics,
+    /// Sessions first, then files (see `groups`).
     tabs: Vec<Tab>,
     active: usize,
+    /// The tab of each group that was active last.
+    recent: groups::Recent,
     /// First tab shown when the tabs do not all fit.
     tab_scroll: usize,
-    /// Bring the active tab into view at the next layout.
-    reveal_active: bool,
     /// Trackpad scrolling over the tabs not yet worth a whole tab, in pixels.
     tab_scroll_px: f64,
     /// Outer rects of the active tab's panes.
@@ -893,8 +903,8 @@ impl App {
                 metrics,
                 tabs: Vec::new(),
                 active: 0,
+                recent: groups::Recent::default(),
                 tab_scroll: 0,
-                reveal_active: true,
                 tab_scroll_px: 0.0,
                 rects: Vec::new(),
                 chrome: None,
@@ -988,6 +998,8 @@ impl App {
         };
         win.tabs.push(Tab::new(Tree::new(id), id));
         win.active = win.tabs.len() - 1;
+        // A session goes after the other sessions, a file at the end.
+        self.regroup(wid);
         self.after_focus(wid, before);
         Ok(())
     }
@@ -1175,6 +1187,7 @@ impl App {
             path: None,
             edit_file: None,
             edit_pos: None,
+            modified: false,
             own_editor: None,
         })
     }
@@ -1525,6 +1538,8 @@ impl App {
             tab.focus = next;
         }
         self.drop_panes(wid, &[id]);
+        // The editor's pane of a file's tab gone: a session now.
+        self.regroup(wid);
         self.after_focus(wid, before);
     }
 
@@ -1696,6 +1711,8 @@ impl App {
                 continue;
             }
             win.active = active;
+            // A session saved before the groups may mix them.
+            self.regroup(wid);
             self.after_focus(wid, None);
             self.show_window(wid);
         }
@@ -1852,10 +1869,13 @@ impl App {
         {
             self.end_rename(wid, true);
         }
+        let active = self.windows.get(&wid).and_then(|w| w.tabs.get(w.active)).map(|t| (t.id, self.tab_kind(t)));
         if let Some(win) = self.windows.get_mut(&wid) {
             // A divider drag is left alone: `drag_to` ends it once its tab
             // or that tab's panes are no longer the ones it was grabbed in.
-            win.reveal_active = true;
+            if let Some((id, kind)) = active {
+                win.recent.note(kind, id);
+            }
         }
         self.mark_session();
         self.relayout(wid);
@@ -1897,6 +1917,12 @@ impl App {
     /// The title the tab strip, the window and `nyx tabs` show for a tab
     /// (see `tabs::title`).
     fn tab_title(&self, tab: &Tab) -> String {
+        // A file's tab: its name, or the file's.
+        if self.tab_kind(tab) == groups::Kind::File
+            && let Some(file) = tab.tree.ids().first().and_then(|id| self.panes.get(id)).and_then(|p| p.file.as_deref())
+        {
+            return tabs::title(&tabs::TitleParts { name: tab.name.as_deref(), editing: true, file: Some(file), ..Default::default() });
+        }
         let pane = self.panes.get(&tab.focus);
         tabs::title(&tabs::TitleParts {
             name: tab.name.as_deref(),
@@ -1907,6 +1933,39 @@ impl App {
             cwd: pane.and_then(|p| p.cwd.as_deref()),
             home: tabs::home(),
         })
+    }
+
+    /// A tab's group: a file's when its first pane is an editor NyX
+    /// started on a file (see `groups::kind`).
+    fn tab_kind(&self, tab: &Tab) -> groups::Kind {
+        groups::kind(tab.tree.ids().iter().map(|id| self.panes.get(id).is_some_and(|p| p.editor.is_some())))
+    }
+
+    /// Put the window's sessions before its files again, after a tab was
+    /// added or one changed group; the active tab stays active.
+    fn regroup(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let kinds: HashMap<u64, groups::Kind> = win.tabs.iter().map(|t| (t.id, self.tab_kind(t))).collect();
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let mut active = win.active;
+        if groups::regroup(&mut win.tabs, &mut active, |t| kinds[&t.id]) {
+            win.active = active;
+            // Indices of the tabs before the move mean nothing now.
+            win.last_tab_click = None;
+            if matches!(win.drag, Some(Drag::Divider { .. })) {
+                win.drag = None;
+            }
+        }
+    }
+
+    /// The tab of group `kind` that was active last, by index.
+    fn recent_tab(&self, win: &Win, kind: groups::Kind) -> Option<usize> {
+        let tabs: Vec<(u64, groups::Kind)> = win.tabs.iter().map(|t| (t.id, self.tab_kind(t))).collect();
+        win.recent.pick(kind, &tabs)
     }
 
     /// Native window title (Mission Control, Window menu) follows the active tab.
@@ -2003,10 +2062,19 @@ impl App {
                 .tabs
                 .iter()
                 .enumerate()
-                .map(|(i, t)| ui::TabInfo {
-                    title: self.tab_title(t),
-                    active: i == win.active,
-                    edit: t.rename.as_ref().map(tabs::Rename::view),
+                .map(|(i, t)| {
+                    let kind = self.tab_kind(t);
+                    let first = t.tree.ids().first().and_then(|id| self.panes.get(id));
+                    let file = kind == groups::Kind::File;
+                    ui::TabInfo {
+                        title: self.tab_title(t),
+                        active: i == win.active,
+                        edit: t.rename.as_ref().map(tabs::Rename::view),
+                        kind,
+                        failed: !file && self.panes.get(&t.focus).is_some_and(|p| p.commands.failed()),
+                        modified: file && first.is_some_and(|p| p.modified && !p.ended),
+                        tag: first.and_then(|p| p.file.as_deref()).filter(|_| file).map(file_badge).unwrap_or_default(),
+                    }
                 })
                 .collect(),
             status: StatusKey {
@@ -2049,7 +2117,7 @@ impl App {
             }),
             hover: win.hover,
             tab_scroll: win.tab_scroll,
-            reveal_active: win.reveal_active,
+            recent: [groups::Kind::Session, groups::Kind::File].map(|k| self.recent_tab(win, k)),
         }
     }
 
@@ -2106,7 +2174,7 @@ impl App {
             sidebar: key.sidebar.as_ref(),
             hover: key.hover,
             tab_scroll: key.tab_scroll,
-            reveal_active: key.reveal_active,
+            recent: key.recent,
         };
         let layout = ui::build(&state, gpu);
         if let Some(win) = self.windows.get_mut(&wid) {
@@ -2114,9 +2182,7 @@ impl App {
             // this does not count as a change at the next frame.
             let mut key = key;
             win.tab_scroll = layout.tab_scroll;
-            win.reveal_active = false;
             key.tab_scroll = win.tab_scroll;
-            key.reveal_active = false;
             let caret = layout.caret.is_some();
             win.chrome = Some((key, layout));
             if caret {
@@ -2412,10 +2478,23 @@ impl App {
                     }
                     read_cwd = true;
                 }
+                nyx_vt::Event::UserVar { name, value } if name == session::MODIFIED_VAR => {
+                    // As for the file: only NyX's own editor says it has
+                    // unsaved changes; any program may clear it.
+                    if !session::edit_var_taken(&value, editing, value.is_empty() || self.own_editor(id)) {
+                        continue;
+                    }
+                    if let Some(pane) = self.panes.get_mut(&id)
+                        && pane.modified != !value.is_empty()
+                    {
+                        pane.modified = !value.is_empty();
+                        self.redraw(wid);
+                    }
+                }
                 nyx_vt::Event::UserVar { name, value } if name == session::FILE_VAR || name == session::POS_VAR => {
                     // Only NyX's own editor says which file to open at the
                     // next start; any program may clear it.
-                    if !value.is_empty() && !(editing && self.own_editor(id)) {
+                    if !session::edit_var_taken(&value, editing, value.is_empty() || self.own_editor(id)) {
                         continue;
                     }
                     if let Some(pane) = self.panes.get_mut(&id) {
@@ -2724,7 +2803,6 @@ impl App {
             let to = (win.tab_scroll as i64 + delta as i64).clamp(0, max) as usize;
             if to != win.tab_scroll {
                 win.tab_scroll = to;
-                win.reveal_active = false;
                 win.window.request_redraw();
             }
         }
@@ -2736,8 +2814,7 @@ impl App {
             return;
         };
         if index == win.active {
-            // Already active, maybe scrolled out of the tab strip.
-            win.reveal_active = true;
+            // Already active.
             win.window.request_redraw();
             return;
         }
@@ -2765,6 +2842,7 @@ impl App {
                     index,
                     selected: index == win.active,
                     title: self.tab_title(tab),
+                    kind: self.tab_kind(tab).name(),
                 });
             }
         }
@@ -3163,7 +3241,6 @@ impl App {
             return;
         };
         win.glass_open = false;
-        win.reveal_active = true;
         win.tabs[win.active].rename = Some(rename);
         win.window.request_redraw();
     }
@@ -4238,12 +4315,16 @@ impl App {
                     self.start_rename(wid);
                 }
             }
-            Hit::TabsLeft | Hit::TabsRight => {
-                let delta = if hit == Hit::TabsLeft { -1 } else { 1 };
-                self.scroll_tabs(wid, delta);
-            }
+            Hit::TabsMore(index) => self.select_tab(wid, index),
+            Hit::Group(kind) => match self.windows.get(&wid).and_then(|w| self.recent_tab(w, kind)) {
+                Some(index) => self.select_tab(wid, index),
+                // No tab in the group: what its "+" does.
+                None if kind == groups::Kind::Session => self.run(event_loop, wid, Action::NewTab),
+                None => self.run(event_loop, wid, Action::ToggleFinder),
+            },
             Hit::TabClose(index) => self.ask_close_tab(event_loop, wid, index),
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
+            Hit::NewFile => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::FinderButton => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
             Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
@@ -4523,7 +4604,7 @@ impl App {
             }
             return;
         }
-        if matches!(hit, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsLeft | Hit::TabsRight) {
+        if matches!(hit, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsMore(_)) {
             // Either wheel axis scrolls a tab strip that does not fit.
             let tabs = match delta {
                 MouseScrollDelta::LineDelta(dx, dy) => {
@@ -4765,7 +4846,6 @@ impl ApplicationHandler<UserEvent> for App {
                     win.surface.resize(gpu, size.width, size.height);
                 }
                 win.size = size;
-                win.reveal_active = true;
                 win.note_windowed_frame();
                 let rows = ui::finder_rows(size.height as f32, win.scale());
                 if let Some(finder) = win.finder.as_mut() {

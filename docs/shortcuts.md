@@ -46,10 +46,46 @@ use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
 them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
 each prompt.
 
+## Tab groups
+
+The title bar keeps two groups of tabs, each in its own tray: terminal
+**sessions** on the left (a prompt icon and their count), then, after a
+divider, **files** (a page icon and their count). The files' tray shows
+only while the window has a file open. Each tray has its own +: a new
+terminal tab (as ⌘T) for sessions, the finder (as ⌘P) for files. The tray
+holding the active tab has a mint outline.
+
+- A **file** tab is one NyX opened on a file in its editor: from the
+  finder, the sidebar, a ⌘-click, or a session restored with a file open.
+  It shows the file's type (RB, MD, RS…) and its name. Its first pane
+  decides: a shell split beside the editor keeps it a file tab, and once
+  the editor's pane is closed it becomes a session.
+- Every other tab is a **session**, `nyx edit` typed in a shell included.
+  Its dot is mint, or orange when the last command in its focused pane
+  failed (exit status other than 0); a new command, or one that succeeds,
+  turns it mint again.
+- A grey dot on a file tab, where its ✕ goes, means unsaved changes in
+  NyX's editor. Point at it to close the tab instead.
+
+Sessions always come before files, in the tab bar and everywhere tabs are
+counted: ⌘1–⌘9, ⌘⇧[ and ⌘⇧], `nyx tabs` and `nyx tab`, and the saved
+session. A new session tab goes after the other sessions, a new file at
+the end. A session saved by an older NyX, its tabs mixed, reopens sorted.
+
+When both trays do not fit, the one without the active tab folds into a
+chip: its icon and count and its last active tab's title. Click it (or a
+tray's icon and count) to go back to that group's last tab. If the active
+group's tabs still do not fit, they get narrower, then the tray shows the
+tabs around the active one and "+N" for the others; click "+N" to go to the
+next one left out, or scroll over the tabs. In a very narrow window the
+chip loses its title, the trays their + and header, and at last only the
+active tab shows, with "+N" for all the rest; the buttons on the right go
+only after that.
+
 ## Tab titles
 
-A tab is named after its focused pane: the file being edited, in `nyx edit`
-or the editor the finder opened (with a ● while there are unsaved
+A tab is named after its focused pane: a file tab after its file;
+the file being edited in `nyx edit` (with a ● while there are unsaved
 changes); otherwise the shell's current directory, its last part only (`~`
 for your home, `/` for the root). It follows a `cd` at the next prompt.
 While a program the shell runs sets a title (vim, an ssh session), the tab
