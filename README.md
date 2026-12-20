@@ -113,6 +113,11 @@ How these were measured, and how to run them yourself:
   <img src="docs/screenshots/search.png" width="410" alt="The finder in Text mode: lines that contain the query, each with its file and line number">
 </p>
 
+**Command history**
+- ⌘⇧H lists your shell's past commands, newest first. Type a few words to
+  narrow it, press Return, and the command is at the prompt, ready to edit.
+  See [docs/history.md](docs/history.md).
+
 **A sidebar**
 - ⌘B shows the project's files on the left: the git root of the focused
   pane, with changed files tinted and ignored ones left out. Click a file
@@ -185,6 +190,7 @@ nyx ~/work/project                                    # open a directory from an
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
+| [Command history](docs/history.md) | ⌘⇧H: your shell's past commands, newest first, put back at the prompt |
 | [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |

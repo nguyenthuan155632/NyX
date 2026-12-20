@@ -88,6 +88,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         status,
         panes: &[],
         finder: None,
+        history: None,
         glass: None,
         find: None,
         watermark: true,

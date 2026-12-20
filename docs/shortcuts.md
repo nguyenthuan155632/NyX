@@ -6,6 +6,7 @@
 | ⌘B | Show or hide the [sidebar](sidebar.md) |
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
+| ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
 | ⌘T / ⌘N | New tab / new window |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
@@ -129,8 +130,8 @@ In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X 
 instead of NyX, as do ⇧-click and ⇧-drag. ⌘V still pastes, and the other
 shortcuts above keep working.
 
-While a field over the editor has the keys (the search field, the finder, a
-tab's name) or the sidebar does, only ⌘S, ⌘W, ⌘F and ⌘G close it and go on
+While a field over the editor has the keys (the search field, the finder,
+the history, a tab's name) or the sidebar does, only ⌘S, ⌘W, ⌘F and ⌘G close it and go on
 to the editor. ⌘A selects in the field where it can, and ⌘C, ⌘X and ⌘Z do
 nothing: they never cut, undo or select in the document behind it.
 

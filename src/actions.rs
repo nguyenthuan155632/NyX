@@ -30,6 +30,8 @@ pub enum Action {
     ToggleFinder,
     /// Open the finder searching the text of the files (or close it).
     SearchFiles,
+    /// Open or close the shell's command history.
+    ToggleHistory,
     Quit,
     /// Select the focused pane's scrollback and screen.
     SelectAll,
@@ -106,6 +108,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("g", true) => Action::FindPrev,
         ("p", false) => Action::ToggleFinder,
         ("f", true) => Action::SearchFiles,
+        ("h", true) => Action::ToggleHistory,
         ("k", true) => Action::ClearScrollback,
         ("o", true) => Action::ToggleGlass,
         ("r", true) => Action::RenameTab,
@@ -173,6 +176,9 @@ mod tests {
         assert_eq!(shortcut("B", true), None);
         assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));
         assert_eq!(shortcut("e", false), None);
+        assert_eq!(shortcut("H", true), Some(Action::ToggleHistory));
+        // ⌘H hides the app.
+        assert_eq!(shortcut("h", false), None);
     }
 
     #[test]
@@ -228,6 +234,7 @@ mod tests {
             Action::SplitDown,
             Action::ToggleFinder,
             Action::SearchFiles,
+            Action::ToggleHistory,
             Action::ToggleGlass,
             Action::Paste,
             Action::ClearScrollback,

@@ -9,6 +9,7 @@ mod find;
 mod finder;
 mod git;
 mod groups;
+mod history;
 mod input;
 mod instance;
 mod panes;
@@ -75,6 +76,8 @@ enum UserEvent {
     Images(u64),
     /// The finder's scan in this window found files, or finished.
     Finder(WindowId),
+    /// The history palette of this window read the history file.
+    History(WindowId),
     /// The sidebar of this window read directories.
     Sidebar(WindowId),
     /// `nyx DIR` asked this app to open a window or tab.
@@ -604,6 +607,8 @@ struct ChromeKey {
     panes: Vec<(Rect, bool, Option<bool>)>,
     /// The finder: what its list shows (`Finder::rev`), selected, scroll.
     finder: Option<(u64, usize, usize)>,
+    /// The history palette: the same.
+    history: Option<(u64, usize, usize)>,
     glass: Option<(f32, f32)>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
@@ -660,6 +665,8 @@ struct Win {
     hover: Hit,
     icon: CursorIcon,
     finder: Option<finder::Finder>,
+    /// The command history palette (⌘⇧H); open only while the finder is not.
+    history: Option<history::History>,
     glass_open: bool,
     /// The open search field (⌘F) and its matches. Keys go to it while it
     /// is open and the finder is not.
@@ -1052,6 +1059,7 @@ impl App {
                 hover: Hit::None,
                 icon: CursorIcon::Default,
                 finder: None,
+                history: None,
                 glass_open: false,
                 find: None,
                 sidebar: sidebar::Sidebar::new({
@@ -1685,19 +1693,22 @@ impl App {
     }
 
     /// The focused pane of `wid` gets the keys: the sidebar lets go of them
-    /// and the fields over the panes (search, finder, a tab's name) close,
-    /// so an editor's question there can be answered.
+    /// and the fields over the panes (search, finder, history, a tab's
+    /// name) close, so an editor's question there can be answered.
     fn give_keys_to_pane(&mut self, wid: WindowId) {
         if let Some(win) = self.windows.get_mut(&wid) {
             win.sidebar.focused = false;
             let rename = win.tabs.iter().any(|t| t.rename.is_some());
-            let (find, finder) = (win.find.is_some(), win.finder.is_some());
+            let (find, finder, history) = (win.find.is_some(), win.finder.is_some(), win.history.is_some());
             // The name typed is kept, as when clicking elsewhere.
             if rename {
                 self.end_rename(wid, true);
             }
             if finder {
                 self.close_finder(wid);
+            }
+            if history {
+                self.close_history(wid);
             }
             if find {
                 self.close_find(wid);
@@ -2224,7 +2235,7 @@ impl App {
     }
 
     /// Drop the text an input method is composing in pane `id` and the
-    /// finder and search field of window `wid`, and end the composition in the input method,
+    /// finder, history and search field of window `wid`, and end the composition in the input method,
     /// so it does not go on in whatever gets the keys next.
     fn end_composition(&mut self, wid: WindowId, id: Option<u64>) {
         let mut composing = false;
@@ -2239,6 +2250,13 @@ impl App {
         {
             finder.preedit.clear();
             finder.refilter();
+            composing = true;
+        }
+        if let Some(history) = win.history.as_mut()
+            && !history.preedit.is_empty()
+        {
+            history.preedit.clear();
+            history.refilter();
             composing = true;
         }
         if let Some(find) = win.find.as_mut() {
@@ -2350,6 +2368,7 @@ impl App {
                 })
                 .collect(),
             finder: win.finder.as_ref().map(|f| (f.rev, f.selected, f.scroll)),
+            history: win.history.as_ref().map(|h| (h.rev, h.selected, h.scroll)),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
             watermark: self.glass.watermark,
             find: win.find.as_ref().and_then(|f| {
@@ -2400,6 +2419,7 @@ impl App {
             .collect();
         let rows = ui::finder_rows(key.height, key.scale);
         let finder = key.finder.and(win.finder.as_ref()).map(|f| finder_view(f, rows));
+        let history = key.history.and(win.history.as_ref()).map(|h| history_view(h, rows));
         let glass = key.glass.map(|(fill, blur)| ui::GlassView { fill, blur });
         let find = key.find.as_ref().map(|(pane, query, count)| ui::FindView {
             pane: *pane,
@@ -2415,6 +2435,7 @@ impl App {
             status: &status,
             panes: &panes,
             finder: finder.as_ref(),
+            history: history.as_ref(),
             glass: glass.as_ref(),
             find: find.as_ref(),
             watermark: key.watermark,
@@ -2614,6 +2635,24 @@ impl App {
             return String::new();
         };
         clipboard.get_text().unwrap_or_default()
+    }
+
+    /// Paste `text` into the focused pane of `wid`, as ⌘V does: bracketed
+    /// when its program asked for it, at the bottom of its screen.
+    fn paste(&mut self, wid: WindowId, text: &str) {
+        if let Some(pane) = self.focused(wid)
+            && !text.is_empty()
+        {
+            let mode = {
+                let mut guard = pane.term.lock();
+                let term = &mut guard.term;
+                term.scroll_display(Scroll::Bottom);
+                term.clear_selection();
+                term.mode()
+            };
+            pane.write(input::paste(text, mode));
+            self.redraw(wid);
+        }
     }
 
     fn set_clipboard(&mut self, text: String) {
@@ -2978,19 +3017,7 @@ impl App {
             }
             Action::Paste => {
                 let text = self.clipboard_text();
-                if let Some(pane) = self.focused(wid)
-                    && !text.is_empty()
-                {
-                    let mode = {
-                        let mut guard = pane.term.lock();
-                        let term = &mut guard.term;
-                        term.scroll_display(Scroll::Bottom);
-                        term.clear_selection();
-                        term.mode()
-                    };
-                    pane.write(input::paste(&text, mode));
-                    self.redraw(wid);
-                }
+                self.paste(wid, &text);
             }
             Action::FontBigger => {
                 self.font_size = (self.font_size + 1.0).min(72.0);
@@ -3019,10 +3046,12 @@ impl App {
                 };
                 win.glass_open = !win.glass_open;
                 win.finder = None;
+                win.history = None;
                 win.window.request_redraw();
             }
             Action::ToggleFinder => self.toggle_finder(wid, finder::Mode::Files),
             Action::SearchFiles => self.toggle_finder(wid, finder::Mode::Text),
+            Action::ToggleHistory => self.toggle_history(wid),
             Action::RenameTab => self.start_rename(wid),
             Action::ToggleSidebar => self.toggle_sidebar(wid),
             Action::FocusSidebar => self.focus_sidebar(wid),
@@ -3203,13 +3232,14 @@ impl App {
     /// ended a word, arrives as `Ime::Commit` (see `vendor/winit`).
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
         // A pane whose program ended early closes on any key but Cmd
-        // shortcuts and modifiers alone. While the finder or the search
-        // field is open, keys drive that instead; the glass popover takes
+        // shortcuts and modifiers alone. While the finder, the history or
+        // the search field is open, keys drive that instead; the glass popover takes
         // only Escape, so other keys still close the pane.
         if event.state == ElementState::Pressed
             && !self.windows.get(&wid).is_some_and(|w| {
                 w.mods.super_key()
                     || w.finder.is_some()
+                    || w.history.is_some()
                     || w.tabs.iter().any(|t| t.rename.is_some())
                     || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
                     || w.find.is_some()
@@ -3240,6 +3270,10 @@ impl App {
         }
         if win.finder.is_some() {
             self.finder_key(event_loop, wid, &event);
+            return;
+        }
+        if win.history.is_some() {
+            self.history_key(event_loop, wid, &event);
             return;
         }
         if win.glass_open && event.logical_key == Key::Named(NamedKey::Escape) {
@@ -3475,6 +3509,9 @@ impl App {
                 } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit = text;
                     finder.refilter();
+                } else if let Some(history) = win.history.as_mut() {
+                    history.preedit = text;
+                    history.refilter();
                 } else if side {
                     // The tree takes only committed text.
                     return;
@@ -3494,6 +3531,9 @@ impl App {
                 } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit.clear();
                     finder.push(&text);
+                } else if let Some(history) = win.history.as_mut() {
+                    history.preedit.clear();
+                    history.push(&text);
                 } else if side {
                     if let Some(tree) = win.sidebar.tree_mut() {
                         tree.type_ahead(&text, Instant::now(), rows);
@@ -3525,6 +3565,12 @@ impl App {
                     finder.preedit.clear();
                     finder.refilter();
                 }
+                if let Some(history) = win.history.as_mut()
+                    && !history.preedit.is_empty()
+                {
+                    history.preedit.clear();
+                    history.refilter();
+                }
                 if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
                 }
@@ -3544,6 +3590,7 @@ impl App {
     fn start_rename(&mut self, wid: WindowId) {
         let focus = self.focused_pane(wid);
         self.close_finder(wid);
+        self.close_history(wid);
         self.end_composition(wid, focus);
         let Some(win) = self.windows.get(&wid) else {
             return;
@@ -3683,6 +3730,8 @@ impl App {
             self.close_finder(wid);
             return;
         }
+        // One field over the panes at a time.
+        self.close_history(wid);
         // Composing goes to the pane or the finder, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -3820,6 +3869,196 @@ impl App {
         if let Err(err) = self.open_file(wid, Some(root), &path, at, false) {
             eprintln!("nyx: cannot open {path}: {err}");
         }
+    }
+}
+
+/// The command history palette (⌘⇧H).
+impl App {
+    /// Open the shell's command history over the panes, or close it. The
+    /// finder closes: one field over the panes at a time.
+    fn toggle_history(&mut self, wid: WindowId) {
+        if self.windows.get(&wid).is_some_and(|w| w.history.is_some()) {
+            self.close_history(wid);
+            return;
+        }
+        if self.windows.get(&wid).is_some_and(|w| w.finder.is_some()) {
+            self.close_finder(wid);
+        }
+        // Composing goes to the pane or the palette, not across.
+        let focus = self.focused_pane(wid);
+        self.end_composition(wid, focus);
+        let configured = self
+            .config
+            .shell
+            .as_ref()
+            .and_then(config::Shell::command)
+            .and_then(|c| c.get_program().map(std::ffi::OsStr::to_os_string));
+        let env = history::Env::current(configured.as_deref());
+        let proxy = self.proxy.clone();
+        let history = history::History::open(&env, tilde, move || {
+            let _ = proxy.send_event(UserEvent::History(wid));
+        });
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.history = Some(history);
+            win.glass_open = false;
+            win.window.request_redraw();
+        }
+    }
+
+    fn close_history(&mut self, wid: WindowId) {
+        if !self.windows.get(&wid).is_some_and(|w| w.history.is_some()) {
+            return;
+        }
+        self.end_composition(wid, None);
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.history = None;
+            win.window.request_redraw();
+        }
+    }
+
+    /// The history file was read.
+    fn history_read(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let rows = ui::finder_rows(win.size.height as f32, win.scale());
+        let Some(history) = win.history.as_mut() else {
+            return;
+        };
+        if history.poll() {
+            history.reveal(rows);
+            self.redraw(wid);
+        }
+    }
+
+    /// Put command `row` of the history at the focused pane's prompt the
+    /// way ⌘V pastes it, without running it: it can be edited first. A
+    /// preview takes no paste, so nothing goes under one.
+    fn pick_history(&mut self, wid: WindowId, row: usize) {
+        let Some(command) = self.windows.get(&wid).and_then(|w| w.history.as_ref()).and_then(|h| h.entry(row)).map(|e| e.command.clone()) else {
+            return;
+        };
+        self.close_history(wid);
+        // Keys go to the pane the command went to.
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.sidebar.focused = false;
+        }
+        if self.focused(wid).is_some_and(|p| p.preview.is_some()) {
+            return;
+        }
+        self.paste(wid, &command);
+    }
+
+    /// Keys while the history is open: they edit the query and move
+    /// through the commands; Return puts the selected one at the prompt.
+    /// ⌘⇧H closes it; other ⌘ shortcuts but paste close it and run as
+    /// usual.
+    fn history_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+        let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
+            return;
+        };
+        if let Some(bytes) = self.editor_takes(wid, event) {
+            self.close_history(wid);
+            self.send_to_editor(wid, bytes);
+            return;
+        }
+        let key = &event.logical_key;
+        if mods.super_key() {
+            // ⌘⌫ clears the query, as in the search field; the other
+            // line-editing keys have nothing to edit here.
+            if input::editing_key(key, mods).is_some() {
+                if *key == Key::Named(NamedKey::Backspace)
+                    && let Some(win) = self.windows.get_mut(&wid)
+                    && let Some(history) = win.history.as_mut()
+                {
+                    history.clear();
+                    win.window.request_redraw();
+                }
+                return;
+            }
+            match cmd_action(event, mods) {
+                Some(Action::Paste) => {
+                    let text = self.clipboard_text();
+                    if let Some(win) = self.windows.get_mut(&wid)
+                        && let Some(history) = win.history.as_mut()
+                    {
+                        // One line of it, as the finder takes.
+                        history.push(tabs::first_line(&text));
+                        win.window.request_redraw();
+                    }
+                }
+                // Editing keys stay with the field, which has no selection.
+                Some(Action::SelectAll | Action::Copy) => {}
+                Some(Action::ToggleHistory) => self.close_history(wid),
+                Some(action) => {
+                    self.close_history(wid);
+                    self.run(event_loop, wid, action);
+                }
+                None => {}
+            }
+            return;
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let rows = ui::finder_rows(win.size.height as f32, win.scale());
+        let Some(history) = win.history.as_mut() else {
+            return;
+        };
+        let ctrl = mods.control_key();
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.close_history(wid);
+                return;
+            }
+            Key::Named(NamedKey::Enter) => {
+                let row = history.selected;
+                self.pick_history(wid, row);
+                return;
+            }
+            Key::Named(NamedKey::PageUp) => history.page(-1, rows),
+            Key::Named(NamedKey::PageDown) => history.page(1, rows),
+            Key::Named(NamedKey::ArrowUp) => history.step(-1, rows),
+            Key::Named(NamedKey::ArrowDown) => history.step(1, rows),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("p") => history.step(-1, rows),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => history.step(1, rows),
+            Key::Named(NamedKey::Backspace) if mods.alt_key() => history.pop_word(),
+            Key::Named(NamedKey::Backspace) => history.pop(),
+            _ => match &event.text {
+                Some(text) if !ctrl => history.push(text),
+                _ => return,
+            },
+        }
+        win.window.request_redraw();
+    }
+}
+
+/// What the history palette shows: the commands in view on one line each,
+/// with the bytes matched and how long ago they ran.
+fn history_view(h: &history::History, rows: usize) -> ui::HistoryView {
+    let text = h.text();
+    let terms = history::terms(&text);
+    let now = history::now();
+    let offset = history::local_offset(now);
+    let items = (h.scroll..h.len().min(h.scroll + rows))
+        .filter_map(|row| h.entry(row))
+        .map(|e| {
+            let ranges = history::matched(&e.command, &terms).unwrap_or_default();
+            let (command, hits) = history::one_line(&e.command, &ranges);
+            let age = e.time.map(|t| history::age(now, t, offset)).unwrap_or_default();
+            ui::HistoryItem { command, hits, age }
+        })
+        .collect();
+    ui::HistoryView {
+        query: text,
+        source: h.source.clone(),
+        items,
+        first: h.scroll,
+        selected: h.selected,
+        matched: h.len(),
+        total: h.total(),
+        loading: h.loading(),
+        note: h.note.clone(),
     }
 }
 
@@ -4592,6 +4831,10 @@ impl App {
             self.close_finder(wid);
             return true;
         }
+        if win.history.is_some() && !matches!(hit, Hit::HistoryItem(_) | Hit::History) {
+            self.close_history(wid);
+            return true;
+        }
         if win.glass_open
             && !matches!(
                 hit,
@@ -4669,6 +4912,7 @@ impl App {
             Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
             Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),
             Hit::FinderItem(row) => self.open_found(wid, row),
+            Hit::HistoryItem(row) => self.pick_history(wid, row),
             Hit::FinderMode(text) => {
                 if let Some(finder) = win.finder.as_mut() {
                     finder.set_mode(if text { finder::Mode::Text } else { finder::Mode::Files });
@@ -4700,7 +4944,7 @@ impl App {
             }
             Hit::SidebarRow(row) => self.sidebar_click(wid, row),
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
-            Hit::Finder | Hit::Glass | Hit::Find | Hit::Rename => {}
+            Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename => {}
         }
         true
     }
@@ -4910,6 +5154,28 @@ impl App {
                 let before = finder.scroll;
                 finder.scroll_by(lines, rows);
                 if finder.scroll != before {
+                    win.window.request_redraw();
+                }
+            }
+            return;
+        }
+        if let Some(history) = win.history.as_mut() {
+            // Modal too.
+            if matches!(hit, Hit::History | Hit::HistoryItem(_)) {
+                let rows = ui::finder_rows(win.size.height as f32, win.window.scale_factor() as f32);
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => {
+                        history.scroll_px = 0.0;
+                        -y.round() as i32
+                    }
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let row = ui::finder_row_height(win.window.scale_factor() as f32) as f64;
+                        wheel_steps(&mut history.scroll_px, -p.y, row)
+                    }
+                };
+                let before = history.scroll;
+                history.scroll_by(lines, rows);
+                if history.scroll != before {
                     win.window.request_redraw();
                 }
             }
@@ -5143,8 +5409,8 @@ impl App {
     }
 
     /// Put the views of window `wid`'s previews where their panes are, or
-    /// hide them: their tab is not the active one, or the finder or the
-    /// glass controls are open over the panes. A view is made when its
+    /// hide them: their tab is not the active one, or the finder, the
+    /// history or the glass controls are open over the panes. A view is made when its
     /// preview is first shown, and let go when the preview goes.
     fn sync_previews(&mut self, wid: WindowId) {
         let Some(win) = self.windows.get(&wid) else {
@@ -5171,7 +5437,7 @@ impl App {
         let Some(content) = content_view(&win.window) else {
             return;
         };
-        let open = previewing::shown(true, win.finder.is_some(), win.glass_open, win.occluded);
+        let open = previewing::shown(true, win.finder.is_some() || win.history.is_some(), win.glass_open, win.occluded);
         let scale = win.scale();
         let now = Instant::now();
         let frames: Vec<(u64, Option<webview::Frame>)> = previews
@@ -5409,6 +5675,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Finder(wid) => self.finder_found(wid),
+            UserEvent::History(wid) => self.history_read(wid),
             UserEvent::Sidebar(wid) => {
                 if let Some(win) = self.windows.get_mut(&wid)
                     && win.sidebar.poll()
@@ -5532,6 +5799,9 @@ impl ApplicationHandler<UserEvent> for App {
                 let rows = ui::finder_rows(size.height as f32, win.scale());
                 if let Some(finder) = win.finder.as_mut() {
                     finder.reveal(rows);
+                }
+                if let Some(history) = win.history.as_mut() {
+                    history.reveal(rows);
                 }
                 self.relayout(wid);
                 self.update_ime_area(wid);

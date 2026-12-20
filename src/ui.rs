@@ -121,6 +121,34 @@ pub struct FinderView {
     pub error: Option<String>,
 }
 
+/// A command of the history palette, on one line.
+pub struct HistoryItem {
+    /// The command as shown, and the bytes of it the query matched (the
+    /// start of each character, sorted).
+    pub command: String,
+    pub hits: Vec<usize>,
+    /// How long ago it ran ("5m", "12 Dec"); empty when unknown.
+    pub age: String,
+}
+
+/// The command history palette (⌘⇧H).
+pub struct HistoryView {
+    pub query: String,
+    /// The history file, as shown ("~/.zsh_history").
+    pub source: String,
+    /// The rows shown, at most `finder_rows`; the first is command `first`.
+    pub items: Vec<HistoryItem>,
+    pub first: usize,
+    pub selected: usize,
+    /// Commands that match, and commands in the history.
+    pub matched: usize,
+    pub total: usize,
+    /// The file is still being read.
+    pub loading: bool,
+    /// Why there are no commands.
+    pub note: Option<String>,
+}
+
 /// The search field of a pane (⌘F).
 pub struct FindView {
     /// Area of the pane searched; the field sits at its top right.
@@ -155,6 +183,7 @@ pub struct UiState<'a> {
     /// Pane areas inside `content_rect`, as computed by `main.rs`.
     pub panes: &'a [PaneChrome],
     pub finder: Option<&'a FinderView>,
+    pub history: Option<&'a HistoryView>,
     pub glass: Option<&'a GlassView>,
     pub find: Option<&'a FindView>,
     /// Show the NyX mark behind the panes.
@@ -206,6 +235,10 @@ pub enum Hit {
     FinderMode(bool),
     /// A toggle of the search in files: match case, whole word, regex.
     FinderOption(u8),
+    /// A command of the history palette, by its place in the list.
+    HistoryItem(usize),
+    /// Anywhere on the history palette that is not a command.
+    History,
     FillSlider,
     BlurSlider,
     /// Anywhere on the glass popover that is not a slider.
@@ -232,7 +265,7 @@ pub struct Layout {
     pub watermark: Option<Watermark>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
-    /// Drawn above everything: finder and glass popover.
+    /// Drawn above everything: finder, history and glass popover.
     pub over: Vec<Prim>,
     /// Hit regions, later entries on top.
     pub hits: Vec<(Rect, Hit)>,
@@ -388,6 +421,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     }
     if let Some(f) = state.finder {
         finder(&mut ui, state, f);
+    }
+    if let Some(h) = state.history {
+        history(&mut ui, state, h);
     }
     let (fill_track, blur_track) = match state.glass {
         Some(g) => glass(&mut ui, state, g),
@@ -1181,20 +1217,36 @@ fn highlighted(ui: &mut Ui, (x, y): (f32, f32), text: &str, hits: &[usize], styl
     cut(ui, &mut cx, &text[start..], on);
 }
 
-fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
+/// The frame of a palette over the panes (the finder, the history): where
+/// its parts went.
+struct Palette {
+    panel: Rect,
+    /// The right edge of its content.
+    right: f32,
+    /// The middle of the search row, and where the query starts.
+    cy: f32,
+    qx: f32,
+    /// The esc chip at the right of the search row.
+    esc: Rect,
+    /// The rule under the search row.
+    sep: f32,
+    /// Rows the panel has room for (at least one, for a note).
+    rows: usize,
+}
+
+/// Draws a palette with `shown` rows (fewer than `finder_rows`): the shade
+/// over the panes, the panel (`hit`), the magnifier, the esc chip and the
+/// rule under the search row.
+fn palette(ui: &mut Ui, st: &UiState, shown: usize, hit: Hit) -> Palette {
     let (s, hair) = (ui.s, ui.hair);
     let c = content_rect(st.width, st.height, s);
     quad(&mut ui.over, c, 0.0, rgb(0x04060C, 0.46));
-
-    // Rows shrink to fit short windows.
-    let count = if f.text { f.lines.len() } else { f.items.len() };
-    let shown = count.min(finder_rows(st.height, s));
     let fixed = finder_chrome(s, hair);
     let rows = shown.max(1);
     let w = (FINDER_W * s).min(st.width - 32.0 * s).max(0.0);
     let panel = Rect::new((st.width - w) / 2.0, c.y + 56.0 * s, w, fixed + rows as f32 * ROW_H * s);
     framed(&mut ui.over, panel, 14.0 * s, rgb(0x121726, 0.86), white(0.16), hair);
-    ui.hits.push((panel, Hit::Finder));
+    ui.hits.push((panel, hit));
     let right = panel.x + panel.w - 18.0 * s;
 
     // Search row: magnifier, query with caret, esc chip.
@@ -1206,24 +1258,100 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     let esc = Rect::new(right - esc_w, cy - 10.5 * s, esc_w, 21.0 * s);
     quad(&mut ui.over, esc, 6.0 * s, white(0.08));
     label(&mut ui.over, esc.x + 8.0 * s, cy, "esc", (Font::UiMedium, esc_size, MUTED), None);
-    let qx = mx + 29.0 * s;
-    let end = finder_header(ui, f, cy, esc.x - 10.0 * s, qx + 120.0 * s);
+    let sep = panel.y + hair + 58.0 * s;
+    quad(&mut ui.over, Rect::new(panel.x, sep, panel.w, hair), 0.0, white(0.09));
+    Palette { panel, right, cy, qx: mx + 29.0 * s, esc, sep, rows }
+}
+
+/// The query of a palette, or `hint` while it is empty, with the caret,
+/// ending at `end`.
+fn palette_query(ui: &mut Ui, p: &Palette, end: f32, query: &str, hint: &str) {
+    let s = ui.s;
+    let (qx, cy) = (p.qx, p.cy);
     let qmax = (end - 12.0 * s - qx).max(0.0);
     let qsize = 15.0 * s;
     let mut caret = qx;
-    if f.query.is_empty() {
-        let hint = if f.text { "Search in files…" } else { "Open a file…" };
+    if query.is_empty() {
         label(&mut ui.over, qx, cy, hint, (Font::Ui, qsize, MUTED), Some(qmax));
     } else {
-        caret += ui.width(&f.query, Font::Ui, qsize).min(qmax) + 1.0 * s;
-        label(&mut ui.over, qx, cy, f.query.as_str(), (Font::Ui, qsize, BRIGHT), Some(qmax));
+        caret += ui.width(query, Font::Ui, qsize).min(qmax) + 1.0 * s;
+        label(&mut ui.over, qx, cy, query, (Font::Ui, qsize, BRIGHT), Some(qmax));
     }
     quad(&mut ui.over, Rect::new(caret, cy - 9.0 * s, 1.5 * s, 18.0 * s), 0.0, MINT);
-    let sep = panel.y + hair + 58.0 * s;
-    quad(&mut ui.over, Rect::new(panel.x, sep, panel.w, hair), 0.0, white(0.09));
+}
+
+/// What an empty palette says, where its first row would be.
+fn palette_note(ui: &mut Ui, p: &Palette, text: &str) {
+    let s = ui.s;
+    let y = p.sep + ui.hair + 8.0 * s;
+    let x = p.panel.x + 21.0 * s;
+    label(&mut ui.over, x, y + ROW_H * s / 2.0, text, (Font::Ui, 13.0 * s, MUTED), Some((p.right - x).max(0.0)));
+}
+
+/// The background of a palette's row, selected or under the mouse (`hit`).
+fn palette_row(ui: &mut Ui, row: Rect, selected: bool, hit: Hit) {
+    let s = ui.s;
+    if selected {
+        framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), ui.hair);
+    } else if ui.hover == hit {
+        quad(&mut ui.over, row, 10.0 * s, white(0.05));
+    }
+    ui.hits.push((row, hit));
+}
+
+/// The rule over a palette's footer; the left of the footer, its middle
+/// and its text size.
+fn palette_footer(ui: &mut Ui, p: &Palette) -> (f32, f32, f32) {
+    let (s, hair) = (ui.s, ui.hair);
+    let foot = p.sep + hair + (16.0 + p.rows as f32 * ROW_H) * s;
+    quad(&mut ui.over, Rect::new(p.panel.x, foot, p.panel.w, hair), 0.0, white(0.09));
+    (p.panel.x + 18.0 * s, foot + hair + 17.0 * s, 11.5 * s)
+}
+
+/// The count at the right of a palette's footer, from `x` to `right`; it
+/// loses what follows `·`, then is cut, when it does not fit. Returns where
+/// it starts.
+fn palette_count(ui: &mut Ui, (x, right): (f32, f32), fcy: f32, fsize: f32, count: String) -> f32 {
+    let mut count = count;
+    if ui.width(&count, Font::Ui, fsize) > right - x
+        && let Some((short, _)) = count.split_once(" · ")
+    {
+        count = short.to_string();
+    }
+    let cw = ui.width(&count, Font::Ui, fsize).min((right - x).max(0.0));
+    let count_x = right - cw;
+    label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), Some(cw));
+    count_x
+}
+
+/// The left of a palette's footer, up to the count at `count_x`: where it
+/// looks (`place`), then `hint` when there is room.
+fn palette_place(ui: &mut Ui, (x, count_x): (f32, f32), fcy: f32, fsize: f32, place: &str, hint: &str) {
+    let s = ui.s;
+    let hw = ui.width(hint, Font::Ui, fsize);
+    let room = count_x - 16.0 * s - x;
+    if room > 0.0 {
+        label(&mut ui.over, x, fcy, place, (Font::UiMedium, fsize, DIM), Some(room));
+        let hx = if place.is_empty() { x } else { x + ui.width(place, Font::UiMedium, fsize) + 14.0 * s };
+        if hx + hw <= count_x - 16.0 * s {
+            label(&mut ui.over, hx, fcy, hint, (Font::Ui, fsize, MUTED), None);
+        }
+    }
+}
+
+fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
+    let s = ui.s;
+    // Rows shrink to fit short windows.
+    let count = if f.text { f.lines.len() } else { f.items.len() };
+    let shown = count.min(finder_rows(st.height, s));
+    let p = palette(ui, st, shown, Hit::Finder);
+    let (panel, right, cy, sep) = (p.panel, p.right, p.cy, p.sep);
+    let end = finder_header(ui, f, cy, p.esc.x - 10.0 * s, p.qx + 120.0 * s);
+    let hint = if f.text { "Search in files…" } else { "Open a file…" };
+    palette_query(ui, &p, end, &f.query, hint);
 
     // Rows.
-    let mut y = sep + hair + 8.0 * s;
+    let mut y = sep + ui.hair + 8.0 * s;
     let row_w = (panel.w - 16.0 * s).max(0.0);
     if shown == 0 {
         let empty = if f.text {
@@ -1243,8 +1371,7 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         } else {
             "No files here"
         };
-        let style = (Font::Ui, 13.0 * s, MUTED);
-        label(&mut ui.over, panel.x + 21.0 * s, y + ROW_H * s / 2.0, empty, style, None);
+        palette_note(ui, &p, empty);
     }
     if f.text {
         for (k, line) in f.lines.iter().take(shown).enumerate() {
@@ -1257,12 +1384,7 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         let row = Rect::new(panel.x + 8.0 * s, y, row_w, ROW_H * s);
         y += ROW_H * s;
         let sel = i == f.selected;
-        if sel {
-            framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), hair);
-        } else if ui.hover == Hit::FinderItem(i) {
-            quad(&mut ui.over, row, 10.0 * s, white(0.05));
-        }
-        ui.hits.push((row, Hit::FinderItem(i)));
+        palette_row(ui, row, sel, Hit::FinderItem(i));
         let rcy = row.y + row.h / 2.0;
         let badge = Rect::new(row.x + 11.0 * s, rcy - 14.0 * s, 30.0 * s, 28.0 * s);
         let (bfill, bcolor) = if sel { (mint(0.22), MINT) } else { (white(0.08), STATUS) };
@@ -1290,10 +1412,7 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
     }
 
     // Footer: the root on the left, the count on the right.
-    let foot = sep + hair + (16.0 + rows as f32 * ROW_H) * s;
-    quad(&mut ui.over, Rect::new(panel.x, foot, panel.w, hair), 0.0, white(0.09));
-    let (fcy, fsize) = (foot + hair + 17.0 * s, 11.5 * s);
-    let x = panel.x + 18.0 * s;
+    let (x, fcy, fsize) = palette_footer(ui, &p);
     if let Some(err) = f.error.as_deref().filter(|_| f.text) {
         label(&mut ui.over, x, fcy, err, (Font::Ui, fsize, RED), Some((right - x).max(0.0)));
         return;
@@ -1309,26 +1428,75 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         }
         count
     };
-    // In a narrow panel the count loses what follows `·`, then is cut.
-    let mut count = count;
-    if ui.width(&count, Font::Ui, fsize) > right - x
-        && let Some((short, _)) = count.split_once(" · ")
-    {
-        count = short.to_string();
-    }
-    let cw = ui.width(&count, Font::Ui, fsize).min((right - x).max(0.0));
-    let count_x = right - cw;
-    label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), Some(cw));
+    let count_x = palette_count(ui, (x, right), fcy, fsize, count);
     let hint = if f.text { "↩ opens at the line" } else { "↩ opens in a new tab" };
-    let hw = ui.width(hint, Font::Ui, fsize);
-    let room = count_x - 16.0 * s - x;
-    if room > 0.0 {
-        label(&mut ui.over, x, fcy, f.root.as_str(), (Font::UiMedium, fsize, DIM), Some(room));
-        let rw = ui.width(&f.root, Font::UiMedium, fsize);
-        let hx = x + rw + 14.0 * s;
-        if hx + hw <= count_x - 16.0 * s {
-            label(&mut ui.over, hx, fcy, hint, (Font::Ui, fsize, MUTED), None);
+    palette_place(ui, (x, count_x), fcy, fsize, &f.root, hint);
+}
+
+/// The history palette: the commands newest first, each on one line with
+/// how long ago it ran at the right.
+fn history(ui: &mut Ui, st: &UiState, h: &HistoryView) {
+    let s = ui.s;
+    let shown = h.items.len().min(finder_rows(st.height, s));
+    let p = palette(ui, st, shown, Hit::History);
+    palette_query(ui, &p, p.esc.x - 10.0 * s, &h.query, "Search the command history…");
+
+    let y = p.sep + ui.hair + 8.0 * s;
+    let row_w = (p.panel.w - 16.0 * s).max(0.0);
+    if shown == 0 {
+        let empty = match &h.note {
+            Some(note) => note.as_str(),
+            None if h.loading => "Reading the history…",
+            None if h.total > 0 => "No matching commands",
+            None => "The history is empty",
+        };
+        palette_note(ui, &p, empty);
+    }
+    for (k, item) in h.items.iter().take(shown).enumerate() {
+        let i = h.first + k;
+        let row = Rect::new(p.panel.x + 8.0 * s, y + k as f32 * ROW_H * s, row_w, ROW_H * s);
+        let sel = i == h.selected;
+        palette_row(ui, row, sel, Hit::HistoryItem(i));
+        let rcy = row.y + row.h / 2.0;
+        let tx = row.x + 14.0 * s;
+        let end = row.x + row.w - 13.0 * s;
+        let mut max = (end - tx).max(0.0);
+        if !item.age.is_empty() {
+            let asize = 11.5 * s;
+            let aw = ui.width(&item.age, Font::Ui, asize);
+            let ax = end - aw;
+            if ax - 12.0 * s > tx {
+                let color = if sel { mint(0.85) } else { MUTED };
+                label(&mut ui.over, ax, rcy, item.age.as_str(), (Font::Ui, asize, color), Some(aw));
+                max = ax - 12.0 * s - tx;
+            }
         }
+        let size = 13.0 * s;
+        let text = ellipsize(ui, &item.command, Font::Mono, size, max);
+        // Marks past the cut go with it.
+        let kept = if text == item.command { text.len() } else { text.len() - "…".len() };
+        let hits: Vec<usize> = item.hits.iter().copied().filter(|&b| b < kept).collect();
+        let color = if sel { BRIGHT } else { ROW_TITLE };
+        highlighted(ui, (tx, rcy), &text, &hits, (Font::Mono, size, color), MINT, max);
+    }
+
+    // Footer: the file on the left, the count on the right.
+    let (x, fcy, fsize) = palette_footer(ui, &p);
+    let count = history_count(h);
+    let count_x = palette_count(ui, (x, p.right), fcy, fsize, count);
+    palette_place(ui, (x, count_x), fcy, fsize, &h.source, "↩ puts it at the prompt");
+}
+
+/// The count of the history palette: "1,234 commands", "12 of 1,234", or
+/// "reading…" before the file is in.
+fn history_count(h: &HistoryView) -> String {
+    let n = |k: usize| format!("{} {}", thousands(k), if k == 1 { "command" } else { "commands" });
+    if h.loading {
+        "reading…".into()
+    } else if h.query.trim().is_empty() {
+        n(h.total)
+    } else {
+        format!("{} of {}", thousands(h.matched), n(h.total))
     }
 }
 
@@ -1416,14 +1584,9 @@ fn finder_header(ui: &mut Ui, f: &FinderView, cy: f32, end: f32, min: f32) -> f3
 /// Row `i` of the search in files: the line number in the badge, the line
 /// with its matches lit, the file under it.
 fn finder_line(ui: &mut Ui, row: Rect, i: usize, selected: usize, line: &FinderLine) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     let sel = i == selected;
-    if sel {
-        framed(&mut ui.over, row, 10.0 * s, mint(0.14), mint(0.34), hair);
-    } else if ui.hover == Hit::FinderItem(i) {
-        quad(&mut ui.over, row, 10.0 * s, white(0.05));
-    }
-    ui.hits.push((row, Hit::FinderItem(i)));
+    palette_row(ui, row, sel, Hit::FinderItem(i));
     let rcy = row.y + row.h / 2.0;
     let number = line.line.to_string();
     let bsize = 10.0 * s;
@@ -1630,6 +1793,7 @@ mod tests {
             status,
             panes: &[],
             finder: None,
+            history: None,
             glass: None,
             find: None,
             watermark: true,
@@ -1720,6 +1884,84 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} labels outside the panel, e.g.\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+    }
+
+    fn history_view(n: usize, selected: usize) -> HistoryView {
+        let ages = ["now", "5m", "3h", "2d", "12 Dec", "29 Feb 2024"];
+        HistoryView {
+            query: "git st".into(),
+            source: "~/.config/some/long/place/for/the/history/.zsh_history".into(),
+            items: (0..n)
+                .map(|i| {
+                    let long = "git status --short && cargo test --workspace -- --nocapture ↵ echo done".repeat(1 + i % 2);
+                    let command = if i % 3 == 0 { "git status".to_string() } else { long };
+                    HistoryItem { hits: vec![0, 1, 2, 4, 5], command, age: ages[i % ages.len()].to_string() }
+                })
+                .collect(),
+            first: 0,
+            selected,
+            matched: 12_345,
+            total: 1_234_567,
+            loading: false,
+            note: None,
+        }
+    }
+
+    /// Every label of the history palette stays inside its panel, at any
+    /// width and scale: the commands, their ages, the footer.
+    #[test]
+    fn history_labels_stay_in_the_panel() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut bad = Vec::new();
+        for scale in [1.0f32, 2.0, 3.0] {
+            for w in (400..=2400).step_by(100) {
+                let w = w as f32 * scale / 2.0;
+                for case in 0..3 {
+                    let mut h = history_view(if case == 2 { 0 } else { 6 }, 1);
+                    if case == 1 {
+                        h.query.clear();
+                    }
+                    if case == 2 {
+                        h.note = Some("No history at ~/.local/share/fish/fish_history".into());
+                    }
+                    let mut st = state(w, 1400.0 * scale / 2.0, &t, &status);
+                    st.scale = scale;
+                    st.history = Some(&h);
+                    let l = build(&st, &mut Fake);
+                    let panel = rect_of(&l, Hit::History);
+                    let mut fake = Fake;
+                    for lb in labels(&l.over) {
+                        if lb.y < panel.y || lb.y > panel.y + panel.h {
+                            continue;
+                        }
+                        let width = fake.text_width(&lb.text, lb.font, lb.size).min(lb.max_width.unwrap_or(f32::INFINITY));
+                        if lb.x < panel.x - 0.5 || lb.x + width > panel.x + panel.w + 0.5 {
+                            bad.push(format!("scale {scale} width {w} case {case}: {:?} at {:.0}..{:.0}", lb.text, lb.x, lb.x + width));
+                        }
+                    }
+                    if case == 0 {
+                        // Rows are hit where they are drawn, and long
+                        // commands end in an ellipsis.
+                        let (x, y) = center(rect_of(&l, Hit::HistoryItem(1)));
+                        assert_eq!(l.hit(x, y), Hit::HistoryItem(1));
+                        assert!(labels(&l.over).iter().any(|lb| lb.text.ends_with('…')), "scale {scale} width {w}");
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} labels outside the panel, e.g.\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+    }
+
+    #[test]
+    fn history_counts() {
+        let mut h = history_view(1, 0);
+        assert_eq!(history_count(&h), "12,345 of 1,234,567 commands");
+        h.query.clear();
+        assert_eq!(history_count(&h), "1,234,567 commands");
+        h.total = 1;
+        assert_eq!(history_count(&h), "1 command");
+        h.loading = true;
+        assert_eq!(history_count(&h), "reading…");
     }
 
     fn labels(prims: &[Prim]) -> Vec<&Label> {
