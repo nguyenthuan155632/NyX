@@ -10,6 +10,7 @@ file.
 nyx edit src/main.rs        # open a file
 nyx edit src/main.rs:120    # at line 120 (also FILE:LINE:COLUMN)
 nyx edit src/main.rs:120:   # as grep -n and compilers print it, colon and all
+nyx edit +120:5 -- a.rs:2   # line 120, column 5 of a file named "a.rs:2"
 nyx edit notes.md           # a file that does not exist is made on the first save
 ```
 
@@ -152,7 +153,14 @@ To open files from the finder in another editor, set it in the
 editor = "nvim"          # or "zed --wait", "code --wait", "hx"
 ```
 
-`nyx edit` itself is not affected.
+`nyx edit` itself is not affected. A match from the finder's search in
+files, or a `FILE:LINE:COL` path ⌘-clicked in a pane, opens at its line in
+vi, vim, nvim, mvim, gvim, mg, joe, jed, pico (`+LINE`), nano, ne
+(`+LINE,COL`), emacs, emacsclient, micro, kak (`+LINE:COL`), Helix, Zed,
+Sublime Text (`FILE:LINE:COL`) and VS Code, VSCodium, Cursor, Windsurf
+(`--goto FILE:LINE:COL`); other editors get the file alone. A file name
+that starts with `-` or `+` is given as `./NAME`, so it is not read as an
+option or a command.
 
 ## How NyX and the editor talk
 

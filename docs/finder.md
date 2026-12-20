@@ -7,14 +7,22 @@ selected file in NyX's [editor](editor.md), in a new tab that starts in that
 directory; the tab closes when the editor exits. ⌘P again, Esc or a click
 outside closes the finder.
 
+⌘⇧F opens it to [search the text](#search-in-files) of those files instead.
+The two tabs at the top right, Files and Text, show which it does; Tab
+switches between them and keeps the query.
+
 | Keys | Action |
 |---|---|
-| Typing | Filter the list (input methods work too) |
+| Typing | Filter the list, or search (input methods work too) |
 | ↑ / ↓, ⌃P / ⌃N | Move the selection |
-| ↩ or a click | Open the file in a new tab |
+| PageUp / PageDown | Move it a page |
+| ↩ or a click | Open the file in a new tab (in Text, at the line) |
+| Tab | Switch between Files and Text |
+| ⌘P / ⌘⇧F | Switch to Files / Text, or close when already there |
+| ⌥C / ⌥W / ⌥R | Text: match case / whole words / regular expression |
 | ⌫ | Delete the last character |
 | ⌘V | Paste the first line of the clipboard into the query |
-| Esc or ⌘P | Close |
+| Esc | Close |
 
 ## What it lists
 
@@ -43,6 +51,47 @@ shortest paths come first. The matched letters are highlighted.
 The count on the right is matching files / files listed; the list shows the
 best 300.
 
+## Recent files
+
+NyX remembers the files you open from the finder (from either tab), for
+each directory it was opened on: the last 50, for the last 200 directories.
+With an empty query they come first, the last one at the top and marked
+"recent", so ⌘P then Return reopens the file you opened last. With a query
+they rank a little higher: a recent file wins over one that matches as well
+or nearly as well, never over a clearly better match. A file that a finished
+listing no longer has is forgotten. The list is kept in
+`~/Library/Application Support/Nyx/recent.json`; delete it to start over.
+
+## Search in files
+
+In the Text tab (⌘⇧F, or Tab in the finder) the query is searched for in the
+contents of the files the finder lists, with ripgrep's libraries. Each row
+is a matching line: its number on the left, the line with the matches
+highlighted (cut around the first one when long, without its indentation),
+and the file under it. Rows are in path order, then line order, and only
+ever added at the end while the search runs, so the selection stays put.
+Return or a click opens the file at that line and column.
+
+The query is plain text, and the search ignores case unless the query has an
+uppercase letter. The toggles next to the tabs change that, by click or key:
+
+| Toggle | Key | |
+|---|---|---|
+| Aa | ⌥C | Match case exactly |
+| ab | ⌥W | Whole words only |
+| .* | ⌥R | The query is a regular expression (Rust syntax, as ripgrep's) |
+
+A regular expression that does not parse shows why in red in the footer.
+Nothing is searched for under two characters. Binary files (those with a NUL
+byte) and files over 16 MB are skipped. The search stops at 5,000 matching
+lines and says so ("5,000+ matches in 312 files"); the footer shows the
+counts and "searching…" while it runs.
+
+The search runs on background threads, starts 40 ms after the last key and
+is stopped by the next one. It searches the finder's listing when that is
+complete (opening the finder again on the same directory, or once it says no
+more "scanning…"), else it lists the files itself the same way.
+
 ## The editor
 
 The file opens in NyX's built-in editor, `nyx edit` (see
@@ -54,7 +103,11 @@ To use another editor, set `editor` in the `[finder]` table of the
 `-i -c`, so variables and `PATH` set in its startup files (`.zprofile`,
 `.zshrc`, ...) apply, as do variables from `[env]` in the config; the file
 is added as the last argument. `VISUAL` and `EDITOR` are not used. When the
-command cannot be found, the tab says so and closes on Return.
+command cannot be found, the tab says so and closes on Return. A match from
+the Text tab opens at its line in the editors that take one on the command
+line (vi, vim, nvim, nano, emacs, micro, kak, Helix, Zed, Sublime Text, VS
+Code, Cursor and more, see [editor.md](editor.md)); others get the file
+alone.
 
 A restored session brings such a tab back as an ordinary shell in the same
 directory.

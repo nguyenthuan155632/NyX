@@ -108,7 +108,7 @@ pub fn edit_command(
         }
         Some(editor) => {
             let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
-            let (program, args) = edit_argv(&shell, editor, file, at);
+            let (program, args) = edit_argv(&shell, editor, &editor_args(editor, file, at));
             let mut cmd = nyx_pty::Command::new(program);
             cmd.login(nyx_pty::Login::Direct).args(args);
             cmd
@@ -135,13 +135,14 @@ fn at_arg(at: Option<(usize, Option<usize>)>) -> Option<String> {
     }
 }
 
-/// The arguments after the command line `editor` that open `file`, at
-/// line and column `at` for editors known to take one (`+LINE` for vi,
-/// nano, Emacs and the like; `FILE:LINE:COL` for VS Code and its kin,
-/// Sublime Text, Zed and Helix); the file alone for others.
+/// What an external editor gets after its command line: the file, and for
+/// editors known to take one, the line (and column, when given and the
+/// editor takes one) in their own form; the file alone for others. Each
+/// is its own argument.
 fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> Vec<String> {
-    // A name starting with `-` would read as an option.
-    let file = if file.starts_with('-') { format!("./{file}") } else { file.to_string() };
+    // A name starting with `-` would read as an option, one with `+` as a
+    // command (vi, emacs).
+    let file = if file.starts_with(['-', '+']) { format!("./{file}") } else { file.to_string() };
     let Some((line, col)) = at else {
         return vec![file];
     };
@@ -152,39 +153,36 @@ fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> 
         None => line.to_string(),
     };
     match name {
-        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "micro" | "kak" | "joe" | "jed" | "ne" => {
-            vec![format!("+{line}"), file]
-        }
-        "nano" | "pico" => vec![format!("+{}", at(',')), file],
-        "emacs" | "emacsclient" => vec![format!("+{}", at(':')), file],
+        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "joe" | "jed" | "pico" => vec![format!("+{line}"), file],
+        "nano" | "ne" => vec![format!("+{}", at(',')), file],
+        "emacs" | "emacsclient" | "micro" | "kak" => vec![format!("+{}", at(':')), file],
+        "hx" | "helix" | "zed" | "subl" => vec![format!("{file}:{}", at(':'))],
         "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
-            vec!["-g".into(), format!("{file}:{}", at(':'))]
+            vec!["--goto".into(), format!("{file}:{}", at(':'))]
         }
-        "subl" | "zed" | "hx" | "helix" => vec![format!("{file}:{}", at(':'))],
         _ => vec![file],
     }
 }
 
 /// Program and arguments that run `EDIT_SCRIPT` with the command line
-/// `editor` on `file` (at `at`, see `editor_args`) through `shell`
+/// `editor` on `args` (the file, see `editor_args`) through `shell`
 /// (interactive, and made a login shell by the caller). The script, the
-/// command line and the file travel as arguments: nothing is spliced into
-/// shell code. A shell whose syntax is unknown is skipped for /bin/sh.
-fn edit_argv(shell: &str, editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> (String, Vec<String>) {
-    let file = editor_args(editor, file, at);
+/// command line and the arguments travel as arguments: nothing is spliced
+/// into shell code. A shell whose syntax is unknown is skipped for /bin/sh.
+fn edit_argv(shell: &str, editor: &str, args: &[String]) -> (String, Vec<String>) {
     let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let outer = match name {
         "zsh" | "bash" | "sh" | "ksh" | "mksh" | "dash" | "yash" => r#"exec /bin/sh -c "$0" nyx-edit "$@""#,
         "fish" => "exec /bin/sh -c $argv[1] nyx-edit $argv[2..-1]",
         _ => {
-            let mut args = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into()];
-            args.extend(file);
-            return ("/bin/sh".into(), args);
+            let mut all = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into()];
+            all.extend_from_slice(args);
+            return ("/bin/sh".into(), all);
         }
     };
-    let mut args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into()];
-    args.extend(file);
-    (shell.to_string(), args)
+    let mut all = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into()];
+    all.extend_from_slice(args);
+    (shell.to_string(), all)
 }
 
 /// Sets what every pane's program gets: directory, terminal, locale and
@@ -765,7 +763,7 @@ mod tests {
     }
 
     fn edit_through_at(shell: &str, file: &str, at: Option<(usize, Option<usize>)>, editor: &str) -> std::process::Output {
-        let (program, args) = edit_argv(shell, editor, file, at);
+        let (program, args) = edit_argv(shell, editor, &editor_args(editor, file, at));
         // Not interactive here: the test must not read the user's rc files.
         let args: Vec<&String> = args.iter().filter(|a| *a != "-i").collect();
         std::process::Command::new(program)
@@ -807,6 +805,63 @@ mod tests {
     }
 
     #[test]
+    fn external_editors_get_the_line_in_their_own_form() {
+        let at = Some((12, Some(5)));
+        let args = |editor: &str, file: &str| editor_args(editor, file, at);
+        assert_eq!(args("nvim", "a.rs"), ["+12", "a.rs"]);
+        assert_eq!(args("/opt/homebrew/bin/vim -p", "a.rs"), ["+12", "a.rs"]);
+        assert_eq!(args("nano", "a.rs"), ["+12,5", "a.rs"]);
+        assert_eq!(args("emacs -nw", "a.rs"), ["+12:5", "a.rs"]);
+        assert_eq!(args("hx", "a.rs"), ["a.rs:12:5"]);
+        assert_eq!(args("zed --wait", "a.rs"), ["a.rs:12:5"]);
+        assert_eq!(args("code --wait", "a.rs"), ["--goto", "a.rs:12:5"]);
+        assert_eq!(args("micro", "a.rs"), ["+12:5", "a.rs"]);
+        assert_eq!(args("kak", "a.rs"), ["+12:5", "a.rs"]);
+        assert_eq!(args("subl -w", "a.rs"), ["a.rs:12:5"]);
+        assert_eq!(args("/usr/local/bin/cursor", "a.rs"), ["--goto", "a.rs:12:5"]);
+        assert_eq!(args("pico", "a.rs"), ["+12", "a.rs"]);
+        // Without a column, the line alone in each form.
+        assert_eq!(editor_args("nano", "a.rs", Some((12, None))), ["+12", "a.rs"]);
+        assert_eq!(editor_args("kak", "a.rs", Some((12, None))), ["+12", "a.rs"]);
+        assert_eq!(editor_args("hx", "+a.rs", Some((12, None))), ["./+a.rs:12"]);
+        // Unknown editors get the file alone, and so does every editor
+        // without a line.
+        assert_eq!(args("ed", "a.rs"), ["a.rs"]);
+        assert_eq!(args("myeditor", "a.rs"), ["a.rs"]);
+        assert_eq!(editor_args("nvim", "a.rs", None), ["a.rs"]);
+        // Names that read as options or commands.
+        assert_eq!(args("vim", "-rf.txt"), ["+12", "./-rf.txt"]);
+        assert_eq!(args("vim", "+qa!"), ["+12", "./+qa!"]);
+        assert_eq!(editor_args("vim", "+qa!", None), ["./+qa!"]);
+        assert_eq!(args("zed", "-x"), ["./-x:12:5"]);
+        // Through the shell, hostile names stay one argument.
+        for shell in ["/bin/zsh", "/bin/sh"] {
+            for name in HOSTILE.into_iter().chain(["a.rs:12"]) {
+                let out = edit_through_at(shell, name, at, "printf '<%s>\\n'");
+                assert_eq!(String::from_utf8_lossy(&out.stdout), format!("<{name}>\n"), "{shell}");
+            }
+            let (program, args) = edit_argv(shell, "vim", &editor_args("vim", "$(touch /tmp/nyx-pwned)", at));
+            assert_eq!(program, shell);
+            assert_eq!(args[args.len() - 2..], ["+12", "$(touch /tmp/nyx-pwned)"]);
+        }
+        assert!(!Path::new("/tmp/nyx-pwned").exists());
+    }
+
+    #[test]
+    fn the_builtin_editor_gets_the_line_as_an_option() {
+        let cfg = Config::default();
+        let reach = Reach { socket: None, exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()) };
+        for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-", "a.rs:12", "+3"]) {
+            let cmd = edit_command(&cfg, "/tmp/root".into(), name, Some((7, Some(2))), &reach, 1);
+            let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
+            assert_eq!(args, ["edit", "+7:2", "--", name]);
+        }
+        let cmd = edit_command(&cfg, "/tmp/root".into(), "a.rs", None, &reach, 1);
+        let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, ["edit", "--", "a.rs"]);
+    }
+
+    #[test]
     fn edit_command_reports_a_missing_editor() {
         let out = edit_through("/bin/sh", "a.txt", "no-such-editor-nyx --wait");
         assert_eq!(out.status.code(), Some(127));
@@ -844,11 +899,11 @@ mod tests {
         assert_eq!(e("/usr/local/bin/nvim -p", Some((12, None))), ["+12", "a b.rs"]);
         assert_eq!(e("nano", Some((12, Some(5)))), ["+12,5", "a b.rs"]);
         assert_eq!(e("emacsclient -t", Some((12, Some(5)))), ["+12:5", "a b.rs"]);
-        assert_eq!(e("code --wait", Some((12, Some(5)))), ["-g", "a b.rs:12:5"]);
+        assert_eq!(e("code --wait", Some((12, Some(5)))), ["--goto", "a b.rs:12:5"]);
         assert_eq!(e("subl -w", Some((12, None))), ["a b.rs:12"]);
         assert_eq!(e("ed", Some((12, Some(5)))), ["a b.rs"]);
         assert_eq!(e("vim", None), ["a b.rs"]);
-        assert_eq!(editor_args("code", "-x.rs", Some((1, None))), ["-g", "./-x.rs:1"]);
+        assert_eq!(editor_args("code", "-x.rs", Some((1, None))), ["--goto", "./-x.rs:1"]);
         // Through the shell, hostile names stay one argument.
         let dir = std::env::temp_dir().join(format!("nyx-startup-code-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -857,7 +912,7 @@ mod tests {
         std::fs::set_permissions(&code, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         for name in HOSTILE {
             let out = edit_through_at("/bin/sh", name, Some((7, Some(2))), code.to_str().unwrap());
-            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("<-g>\n<{name}:7:2>\n"), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("<--goto>\n<{name}:7:2>\n"), "{out:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();
         assert!(!Path::new("/tmp/nyx-pwned").exists());

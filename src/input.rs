@@ -226,7 +226,8 @@ pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: Modif
             let &[b] = c.as_bytes() else {
                 return None;
             };
-            if !EDITOR_CMD_KEYS.contains(&b) {
+            // ⌘⇧F is NyX's search in files, not the editor's find.
+            if !EDITOR_CMD_KEYS.contains(&b) || (b == b'f' && mods.shift_key()) {
                 return None;
             }
             format!("\x1b[{b};{m}u")
@@ -508,6 +509,11 @@ mod tests {
         let key = |k: &Key, s: Option<&str>, mods| editor_key(on, k, s, mods).map(|b| String::from_utf8(b).unwrap());
         for (s, code) in [("s", 115), ("z", 122), ("c", 99), ("x", 120), ("a", 97), ("f", 102), ("g", 103), ("l", 108), ("/", 47), ("w", 119)] {
             assert_eq!(key(&ch(s), Some(s), cmd), Some(format!("\x1b[{code};9u")), "{s}");
+            if s == "f" {
+                // ⌘⇧F searches the files instead.
+                assert_eq!(key(&ch("F"), Some("F"), cmd | shift), None);
+                continue;
+            }
             // With Shift the shortcut key may be the capital.
             let up = s.to_ascii_uppercase();
             assert_eq!(key(&ch(&up), Some(&up), cmd | shift), Some(format!("\x1b[{code};10u")), "{s}");

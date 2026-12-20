@@ -383,7 +383,9 @@ mod tests {
         let open = build(&state(1600.0, 1000.0, 2.0, &t, &status, Some(&v)), &mut Fake);
         assert!(open.under.len() > plain.under.len());
         // Finder and popover hits stay above the sidebar's.
-        let f = FinderView { query: String::new(), root: "~".into(), items: Vec::new(), first: 0, selected: 0, matched: 0, total: 0, scanning: false, capped: false };
+        let f = FinderView { query: String::new(), root: "~".into(), items: Vec::new(), first: 0, selected: 0, matched: 0, total: 0, scanning: false, capped: false,
+            text: false, options: [false; 3], lines: Vec::new(), found: 0, files: 0, searching: false, found_capped: false, error: None,
+        };
         let mut st = state(1600.0, 1000.0, 2.0, &t, &status, Some(&v));
         st.finder = Some(&f);
         let l = build(&st, &mut Fake);
