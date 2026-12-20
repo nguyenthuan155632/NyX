@@ -1,6 +1,8 @@
 //! Saved session: the windows, tabs, splits and working directories that
 //! were open, so the next start can bring them back. Running programs and
-//! scrollback are not saved.
+//! scrollback are not saved, except NyX's own editor: a pane editing a
+//! file comes back editing it at the same place (unsaved changes are not
+//! kept).
 //!
 //! Stored in ~/Library/Application Support/Nyx/session.toml. A missing,
 //! unreadable or older-format file is ignored.
@@ -71,7 +73,63 @@ pub enum Node {
     Pane {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<PathBuf>,
+        /// The file NyX's editor had open in the pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<Edit>,
     },
+}
+
+/// A file open in NyX's editor and the cursor in it, line and column
+/// from 1 (the column in characters).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub file: PathBuf,
+    #[serde(default = "first")]
+    pub line: usize,
+    #[serde(default = "first")]
+    pub col: usize,
+}
+
+fn first() -> usize {
+    1
+}
+
+/// The user variables (OSC 1337 SetUserVar) `nyx edit` reports its file
+/// with (an absolute path, cleared when it exits) and its cursor
+/// (`LINE:COL`, when it rests and as it exits).
+pub const FILE_VAR: &str = "nyx_edit_file";
+pub const POS_VAR: &str = "nyx_edit_pos";
+
+/// `LINE:COL` as `POS_VAR` gives it.
+pub fn parse_pos(value: &str) -> Option<(usize, usize)> {
+    let (line, col) = value.split_once(':')?;
+    let number = |s: &str| s.parse::<usize>().ok().filter(|&n| n > 0 && s.bytes().all(|b| b.is_ascii_digit()));
+    Some((number(line)?, number(col)?))
+}
+
+impl Edit {
+    /// What a pane saves of its editor: the file it reported, while the
+    /// editor runs (`editing`: the pane is in the editor mode).
+    pub fn of(editing: bool, file: Option<&Path>, pos: Option<(usize, usize)>) -> Option<Edit> {
+        let file = file.filter(|f| editing && f.is_absolute() && f.to_str().is_some())?;
+        let (line, col) = pos.unwrap_or((1, 1));
+        Some(Edit { file: file.to_path_buf(), line, col })
+    }
+}
+
+/// How a saved pane starts: in `cwd`, and when it had a file open in the
+/// editor (still there, see `forget_missing_files`), editing it again:
+/// the file as text and the line and column. An editor's pane without a
+/// directory starts in the file's.
+pub fn plan(cwd: Option<PathBuf>, edit: Option<Edit>) -> (Option<PathBuf>, Option<(String, usize, usize)>) {
+    let Some(edit) = edit else {
+        return (cwd, None);
+    };
+    let dir = cwd.or_else(|| edit.file.parent().map(Path::to_path_buf));
+    match edit.file.to_str() {
+        Some(file) => (dir, Some((file.to_string(), edit.line, edit.col))),
+        None => (dir, None),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,22 +142,33 @@ pub enum SplitDir {
 /// A tab rebuilt from its saved state, with fresh pane ids.
 pub struct Restored {
     pub tree: Tree,
-    /// Every pane in reading order, with the directory to start it in.
-    pub panes: Vec<(u64, Option<PathBuf>)>,
+    /// Every pane in reading order, with the directory to start it in and
+    /// the file its editor had open.
+    pub panes: Vec<(u64, Option<PathBuf>, Option<Edit>)>,
     pub focus: u64,
 }
 
 impl TabState {
-    /// Saved form of a tab; `cwd` gives each pane's working directory.
-    pub fn capture(tree: &Tree, focus: u64, name: Option<&str>, mut cwd: impl FnMut(u64) -> Option<PathBuf>) -> Self {
+    /// Saved form of a tab; `pane` gives each pane's working directory and
+    /// the file its editor has open.
+    pub fn capture(
+        tree: &Tree,
+        focus: u64,
+        name: Option<&str>,
+        mut pane: impl FnMut(u64) -> (Option<PathBuf>, Option<Edit>),
+    ) -> Self {
         let panes = tree
             .walk()
             .into_iter()
             .map(|item| match item {
-                Walk::Leaf(id) => Node::Pane {
-                    // Only paths TOML can hold as text.
-                    cwd: cwd(id).filter(|p| p.to_str().is_some()),
-                },
+                Walk::Leaf(id) => {
+                    let (cwd, edit) = pane(id);
+                    Node::Pane {
+                        // Only paths TOML can hold as text.
+                        cwd: cwd.filter(|p| p.to_str().is_some()),
+                        edit: edit.filter(|e| e.file.to_str().is_some()),
+                    }
+                }
                 Walk::Split(split, ratio) => Node::Split {
                     split: match split {
                         Split::Right => SplitDir::Right,
@@ -116,17 +185,18 @@ impl TabState {
         }
     }
 
-    /// The tab's tree with pane ids from `next_id`. `None` when the saved
-    /// nodes do not form a tree.
-    pub fn build(&self, mut next_id: impl FnMut() -> u64) -> Option<Restored> {
+    /// The tab's tree with pane ids from `next_id`, which is told whether
+    /// the pane is an editor's. `None` when the saved nodes do not form a
+    /// tree.
+    pub fn build(&self, mut next_id: impl FnMut(bool) -> u64) -> Option<Restored> {
         let mut panes = Vec::new();
         let items: Vec<Walk> = self
             .panes
             .iter()
             .map(|node| match node {
-                Node::Pane { cwd } => {
-                    let id = next_id();
-                    panes.push((id, cwd.clone()));
+                Node::Pane { cwd, edit } => {
+                    let id = next_id(edit.is_some());
+                    panes.push((id, cwd.clone(), edit.clone()));
                     Walk::Leaf(id)
                 }
                 Node::Split { split, ratio } => Walk::Split(
@@ -174,7 +244,7 @@ impl Session {
         }
         let mut session: Session = toml::from_str(text).ok()?;
         for win in &mut session.windows {
-            win.tabs.retain(|tab| tab.build(|| 0).is_some());
+            win.tabs.retain(|tab| tab.build(|_| 0).is_some());
             win.active = win.active.min(win.tabs.len().saturating_sub(1));
             for tab in &mut win.tabs {
                 let count = tab.panes.iter().filter(|n| matches!(n, Node::Pane { .. })).count();
@@ -195,19 +265,36 @@ impl Session {
     pub fn forget_missing_dirs(&mut self, is_dir: impl Fn(&Path) -> bool) {
         for tab in self.windows.iter_mut().flat_map(|w| w.tabs.iter_mut()) {
             for node in &mut tab.panes {
-                if let Node::Pane { cwd } = node {
+                if let Node::Pane { cwd, .. } = node {
                     cwd.take_if(|dir| !is_dir(dir));
                 }
             }
         }
     }
 
-    /// Directory of the first pane that will be restored.
+    /// Forget files for which `is_file` is false; those panes start a
+    /// shell in their directory instead of the editor.
+    pub fn forget_missing_files(&mut self, is_file: impl Fn(&Path) -> bool) {
+        for tab in self.windows.iter_mut().flat_map(|w| w.tabs.iter_mut()) {
+            for node in &mut tab.panes {
+                if let Node::Pane { cwd, edit } = node
+                    && let Some(gone) = edit.take_if(|e| !is_file(&e.file))
+                    && cwd.is_none()
+                {
+                    *cwd = gone.file.parent().map(Path::to_path_buf);
+                }
+            }
+        }
+    }
+
+    /// Directory of the first shell that will be restored: the first pane
+    /// of the first tab, or, when it is an editor's, the first pane after
+    /// it that is not (the shell started early is for that one).
     pub fn first_cwd(&self) -> Option<PathBuf> {
         let tab = self.windows.first()?.tabs.first()?;
         tab.panes.iter().find_map(|node| match node {
-            Node::Pane { cwd } => Some(cwd.clone()),
-            Node::Split { .. } => None,
+            Node::Pane { cwd, edit: None } => Some(cwd.clone()),
+            Node::Pane { .. } | Node::Split { .. } => None,
         })?
     }
 }
@@ -250,6 +337,7 @@ pub fn load() -> Option<Session> {
     let text = std::fs::read_to_string(path()?).ok()?;
     let mut session = Session::parse(&text)?;
     session.forget_missing_dirs(|dir| keep_dir(dir, crate::git::is_local, Path::is_dir));
+    session.forget_missing_files(|file| keep_dir(file, crate::git::is_local, Path::is_file));
     Some(session)
 }
 
@@ -291,7 +379,7 @@ mod tests {
         tree.split(2, 3, Split::Down);
         tree.set_ratio(&[], 0.3);
         tree.set_ratio(&[true], 0.75);
-        TabState::capture(&tree, 3, None, |id| Some(PathBuf::from(format!("/work/{id}"))))
+        TabState::capture(&tree, 3, None, |id| (Some(PathBuf::from(format!("/work/{id}"))), None))
     }
 
     fn session() -> Session {
@@ -308,7 +396,7 @@ mod tests {
                     TabState {
                         name: Some("build \"x\" 日本".into()),
                         focus: 0,
-                        panes: vec![Node::Pane { cwd: None }],
+                        panes: vec![Node::Pane { cwd: None, edit: None }],
                     },
                     tab(),
                 ],
@@ -352,7 +440,7 @@ mod tests {
         assert_eq!(win.active, 1);
         let mut next = 10;
         let restored = win.tabs[1]
-            .build(|| {
+            .build(|_| {
                 next += 1;
                 next
             })
@@ -369,7 +457,7 @@ mod tests {
                 Walk::Leaf(13),
             ]
         );
-        let dirs: Vec<_> = restored.panes.iter().map(|(_, d)| d.clone().unwrap()).collect();
+        let dirs: Vec<_> = restored.panes.iter().map(|(_, d, _)| d.clone().unwrap()).collect();
         assert_eq!(dirs, ["/work/1", "/work/2", "/work/3"].map(PathBuf::from));
         assert_eq!(loaded.first_cwd(), None);
         assert_eq!(Session::new(vec![loaded.windows[1].clone()]).first_cwd(), Some("/work/1".into()));
@@ -417,8 +505,8 @@ mod tests {
     fn missing_directories_fall_back() {
         let mut s = session();
         s.forget_missing_dirs(|dir| dir != Path::new("/work/2"));
-        let built = s.windows[1].tabs[0].build(|| 1).unwrap();
-        let dirs: Vec<_> = built.panes.into_iter().map(|(_, d)| d).collect();
+        let built = s.windows[1].tabs[0].build(|_| 1).unwrap();
+        let dirs: Vec<_> = built.panes.into_iter().map(|(_, d, _)| d).collect();
         assert_eq!(dirs, [Some("/work/1".into()), None, Some("/work/3".into())]);
     }
 
@@ -469,5 +557,87 @@ mod tests {
         assert!(keep_dir(Path::new("/work/here"), local, stat));
         assert!(!keep_dir(Path::new("/work/gone"), local, stat));
         assert!(keep_dir(Path::new("/Volumes/share/project"), local, stat));
+    }
+
+    fn at(file: &str, line: usize, col: usize) -> Edit {
+        Edit { file: file.into(), line, col }
+    }
+
+    /// A tab of a shell beside an editor, as saved.
+    fn editing_tab() -> TabState {
+        let mut tree = Tree::new(1);
+        tree.split(1, 2, Split::Right);
+        TabState::capture(&tree, 2, Some("notes"), |id| match id {
+            2 => (Some("/work".into()), Some(at("/work/src/a b.rs", 12, 5))),
+            _ => (Some("/work".into()), None),
+        })
+    }
+
+    #[test]
+    fn editor_panes_round_trip_with_their_file_and_place() {
+        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()] }]);
+        let text = saved.to_text().unwrap();
+        assert!(text.contains("file = \"/work/src/a b.rs\""), "{text}");
+        let loaded = Session::parse(&text).unwrap();
+        assert_eq!(loaded, saved);
+        let mut editors = Vec::new();
+        let built = loaded.windows[0].tabs[0]
+            .build(|editor| {
+                editors.push(editor);
+                editors.len() as u64
+            })
+            .unwrap();
+        assert_eq!(editors, [false, true]);
+        assert_eq!(built.panes[0], (1, Some("/work".into()), None));
+        assert_eq!(built.panes[1], (2, Some("/work".into()), Some(at("/work/src/a b.rs", 12, 5))));
+        // Files from before editors were saved load as shells; a position
+        // left out is the start.
+        let old = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/tmp\" }]\n";
+        let loaded = Session::parse(old).unwrap();
+        assert_eq!(loaded.windows[0].tabs[0].panes, [Node::Pane { cwd: Some("/tmp".into()), edit: None }]);
+        let short = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", edit = { file = \"/a.rs\" } }]\n";
+        let loaded = Session::parse(short).unwrap();
+        assert_eq!(loaded.windows[0].tabs[0].panes, [Node::Pane { cwd: None, edit: Some(at("/a.rs", 1, 1)) }]);
+    }
+
+    #[test]
+    fn what_a_pane_saves_of_its_editor() {
+        let file = Path::new("/work/a.rs");
+        assert_eq!(Edit::of(true, Some(file), Some((3, 4))), Some(at("/work/a.rs", 3, 4)));
+        assert_eq!(Edit::of(true, Some(file), None), Some(at("/work/a.rs", 1, 1)));
+        // The editor has left (a shell again), or never said which file.
+        assert_eq!(Edit::of(false, Some(file), Some((3, 4))), None);
+        assert_eq!(Edit::of(true, None, Some((3, 4))), None);
+        assert_eq!(Edit::of(true, Some(Path::new("a.rs")), None), None);
+        assert_eq!(parse_pos("12:5"), Some((12, 5)));
+        for bad in ["", "12", "0:1", "1:0", "a:1", "1:+2", "-1:2", "1:2:3"] {
+            assert_eq!(parse_pos(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_editor_comes_back_only_while_its_file_is_there() {
+        let mut s = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()] }]);
+        // The file is there: the pane edits it again, at the same place.
+        assert_eq!(s.first_cwd(), Some("/work".into()));
+        let mut kept = s.clone();
+        kept.forget_missing_files(|f| f == Path::new("/work/src/a b.rs"));
+        let Node::Pane { cwd, edit } = kept.windows[0].tabs[0].panes[2].clone() else { panic!() };
+        assert_eq!(plan(cwd, edit), (Some("/work".into()), Some(("/work/src/a b.rs".into(), 12, 5))));
+        // Gone: a shell in the pane's directory, or else the file's.
+        s.forget_missing_files(|_| false);
+        let Node::Pane { cwd, edit } = s.windows[0].tabs[0].panes[2].clone() else { panic!() };
+        assert_eq!(plan(cwd, edit), (Some("/work".into()), None));
+        let mut s = Session::new(vec![WindowState {
+            frame: None,
+            active: 0,
+            tabs: vec![TabState { name: None, focus: 0, panes: vec![Node::Pane { cwd: None, edit: Some(at("/w/x/a.rs", 2, 1)) }] }],
+        }]);
+        assert_eq!(plan(None, Some(at("/w/x/a.rs", 2, 1))), (Some("/w/x".into()), Some(("/w/x/a.rs".into(), 2, 1))));
+        // The early shell is not for an editor.
+        assert_eq!(s.first_cwd(), None);
+        s.forget_missing_files(|_| false);
+        assert_eq!(s.windows[0].tabs[0].panes, [Node::Pane { cwd: Some("/w/x".into()), edit: None }]);
+        assert_eq!(s.first_cwd(), Some("/w/x".into()));
     }
 }

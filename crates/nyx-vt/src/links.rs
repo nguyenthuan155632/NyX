@@ -102,10 +102,12 @@ fn is_url_char(c: char) -> bool {
         ))
 }
 
-fn url_at(term: &Terminal, p: Point) -> Option<Link> {
+/// The logical (soft-wrapped) line around `p` as characters, each with
+/// its cell, at most `MAX_ROWS` rows either way; and the index of the
+/// character at `p` (a wide character's second cell counts as it).
+pub(crate) fn line_chars(term: &Terminal, p: Point) -> Option<(Vec<(char, Point)>, usize)> {
     let first = line_start(term, p.line).max(p.line - MAX_ROWS);
     let last = line_end(term, p.line).min(p.line + MAX_ROWS);
-    // The logical line as characters, each with its cell.
     let mut chars: Vec<(char, Point)> = Vec::new();
     for line in first..=last {
         let row = term.row(line)?;
@@ -127,6 +129,11 @@ fn url_at(term: &Terminal, p: Point) -> Option<Link> {
                     .cell(p)
                     .is_some_and(|c| c.flags.contains(Flags::WIDE_SPACER)))
     })?;
+    Some((chars, target))
+}
+
+fn url_at(term: &Terminal, p: Point) -> Option<Link> {
+    let (chars, target) = line_chars(term, p)?;
     let text: Vec<char> = chars.iter().map(|c| c.0).collect();
     let mut i = 0;
     while i < text.len() {

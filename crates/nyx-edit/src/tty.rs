@@ -34,8 +34,7 @@ pub struct Args {
 /// and cleared before leaving it (leaving clears it in NyX anyway). The
 /// `ASKING` variable is cleared last, once the mode is gone.
 const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str =
-    "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b[23;2t";
+const LEAVE: &str = "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
 
 /// The user variable (OSC 1337 SetUserVar) set while the editor asks
 /// whether to save before closing, and cleared when it stops asking
@@ -43,6 +42,38 @@ const LEAVE: &str =
 /// gives up the close when the question is cancelled.
 const ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=MQ==\x07";
 const NOT_ASKING: &str = "\x1b]1337;SetUserVar=nyx_edit_asking=\x07";
+
+/// The user variables that tell NyX the file open (its absolute path, set
+/// at the start and cleared on leaving) and the cursor (`LINE:COL`, from
+/// 1, the column in characters), so the session can open it again there.
+/// The cursor is reported once it has rested for `POS_REST`, and as the
+/// editor quits.
+const FILE_VAR: &str = "nyx_edit_file";
+const POS_VAR: &str = "nyx_edit_pos";
+const POS_REST: Duration = Duration::from_millis(500);
+
+/// OSC 1337 SetUserVar for `name`, its value in base64.
+fn user_var(name: &str, value: &[u8]) -> String {
+    format!("\x1b]1337;SetUserVar={name}={}\x07", base64(value))
+}
+
+/// The file's absolute path, as reported in `FILE_VAR`.
+fn absolute(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        }
+    })
+}
+
+/// The cursor as `POS_VAR` reports it.
+pub fn position(ed: &Editor) -> (usize, usize) {
+    let rope = &ed.doc.rope;
+    let line = rope.char_to_line(ed.sel.head);
+    (line + 1, ed.sel.head - rope.line_to_char(line) + 1)
+}
 
 /// Edits a file on this process's terminal; returns the exit status.
 pub fn run(args: Args) -> i32 {
@@ -86,6 +117,11 @@ pub fn run_on(input: RawFd, output: RawFd, args: Args, signals: bool) -> i32 {
         ed.go_to(line, args.col);
     }
     let _ = write_all(output, ENTER.as_bytes());
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let file = absolute(&args.path);
+        let _ = write_all(output, user_var(FILE_VAR, file.as_os_str().as_bytes()).as_bytes());
+    }
     let code = event_loop(input, output, &mut ed, &mut screen, winch, signals);
     restore();
     code
@@ -108,9 +144,18 @@ fn event_loop(
     let mut more = true;
     let mut shown_title = String::new();
     let mut asking = false;
+    // The cursor as last reported, and when it last moved.
+    let mut reported = (0, 0);
+    let mut moved = started;
     loop {
         out.clear();
         screen.draw(ed, &mut out);
+        let pos = position(ed);
+        let resting = Instant::now().duration_since(moved) >= POS_REST;
+        if pos != reported && (resting || ed.quit) {
+            out.extend_from_slice(user_var(POS_VAR, format!("{}:{}", pos.0, pos.1).as_bytes()).as_bytes());
+            reported = pos;
+        }
         let title = window_title(ed);
         if title != shown_title {
             out.extend_from_slice(format!("\x1b]2;{title}\x07").as_bytes());
@@ -133,6 +178,9 @@ fn event_loop(
         // Wait for input; meanwhile finish an Esc, watch for the syntax
         // set to load, or colour more of the file.
         let loading = colours && !ready && started.elapsed() < Duration::from_secs(10);
+        // Wake to report the cursor once it has rested.
+        let rest = (position(ed) != reported)
+            .then(|| POS_REST.saturating_sub(moved.elapsed()).as_millis().max(1) as i32);
         let timeout = if decoder.has_pending() {
             25
         } else if loading {
@@ -143,6 +191,10 @@ fn event_loop(
             50
         } else {
             -1
+        };
+        let timeout = match rest {
+            Some(rest) if timeout < 0 || rest < timeout => rest,
+            _ => timeout,
         };
         let mut fds = [
             libc::pollfd { fd: input, events: libc::POLLIN, revents: 0 },
@@ -189,6 +241,7 @@ fn event_loop(
             for event in decoder.feed(&buf[..got as usize]) {
                 ed.handle(event, now);
             }
+            moved = now;
             more = true;
             continue;
         }
