@@ -354,9 +354,17 @@ pub(super) struct Plan {
     /// The first tab shown, counted in the active group, when it does not
     /// show them all.
     first: Option<usize>,
+    /// Every tab shows at its full width, with both trays' headers and "+".
+    whole: bool,
 }
 
 impl Plan {
+    /// Nothing is folded, narrowed or left out.
+    pub(super) fn whole(&self) -> bool {
+        self.whole
+    }
+
+
     /// The active tab shows without "+N" while other tabs are left out (or
     /// not even the active tab shows): only the keyboard reaches the rest.
     pub(super) fn crowded(&self, tabs: usize) -> bool {
@@ -428,7 +436,7 @@ impl<'a> TabBar<'a> {
             all.push(Part::Plus(Kind::File));
         }
         if bar.total(ui, &all) <= room + 0.5 {
-            return Plan { parts: all, first: None };
+            return Plan { parts: all, first: None, whole: true };
         }
         let shown = |parts: &[Part]| -> usize {
             parts.iter().map(|p| if let Part::Tray { tabs, .. } = p { tabs.len() } else { 0 }).sum()
@@ -447,7 +455,7 @@ impl<'a> TabBar<'a> {
             }
         }
         let (parts, first) = best.unwrap_or_else(|| (bar.alone(ui, room), None));
-        Plan { parts, first }
+        Plan { parts, first, whole: false }
     }
 
     /// Draws `plan` from `start`, centred on `cy`; returns the first tab

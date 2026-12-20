@@ -5,6 +5,9 @@ top. Type to narrow the list; Return puts the selected command at the
 focused pane's prompt without running it, so you can change it and press
 Return yourself. ⌘⇧H again, Esc or a click outside closes it.
 
+The ⌘⇧H chip in the title bar, left of ⌘P, opens it too; it shows while
+every tab fits whole beside it.
+
 | Keys | Action |
 |---|---|
 | Typing | Filter the list (input methods work too) |

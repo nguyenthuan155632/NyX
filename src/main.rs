@@ -4908,6 +4908,7 @@ impl App {
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
             Hit::NewFile => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::FinderButton => self.run(event_loop, wid, Action::ToggleFinder),
+            Hit::HistoryButton => self.run(event_loop, wid, Action::ToggleHistory),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
             Hit::WatermarkButton => self.run(event_loop, wid, Action::ToggleWatermark),
             Hit::GlassButton => self.run(event_loop, wid, Action::ToggleGlass),

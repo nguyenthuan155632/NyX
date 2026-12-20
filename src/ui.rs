@@ -223,6 +223,8 @@ pub enum Hit {
     NewFile,
     /// The ⌘P chip: opens the finder.
     FinderButton,
+    /// The ⌘⇧H chip: opens the command history.
+    HistoryButton,
     SplitButton,
     /// Shows or hides the watermark.
     WatermarkButton,
@@ -495,7 +497,8 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: glass, split, watermark, then the
-    // ⌘P chip. In a narrow window the ones that would reach the tabs'
+    // ⌘P and ⌘⇧H chips. The ⌘⇧H chip goes as soon as the tabs would
+    // not all show whole beside it. In a narrow window the ones that would reach the tabs'
     // start are left out, from the chip on; so are more of them while the
     // tabs left would not even show the active tab and "+N".
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
@@ -506,15 +509,36 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
-    let buttons = [glass, split, mark, chip];
+    // The ⌘⇧H chip, left of it: the command history.
+    let hist_open = st.history.is_some();
+    let hist_text = if hist_open { "⌘⇧H open" } else { "⌘⇧H" };
+    let hw = ui.width(hist_text, Font::UiMedium, size);
+    let hist = Rect::new(chip.x - 6.0 * s - hw - 20.0 * s, chip.y, hw + 20.0 * s, chip.h);
+    let buttons = [glass, split, mark, chip, hist];
     let fits = |r: &Rect| r.x >= TABS_X * s;
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let tabs = tabbar::TabBar::new(ui, st);
     let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
     let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    // The ⌘⇧H chip never takes room from the tabs: it shows only while
+    // they all show whole beside it.
+    if shown == buttons.len() && !plan.whole() {
+        shown -= 1;
+        plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    }
     while shown > 0 && plan.crowded(st.tabs.len()) {
         shown -= 1;
         plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    }
+    if shown >= 5 {
+        let (fill, color) = match (hist_open, ui.hover == Hit::HistoryButton) {
+            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
+            (false, true) => (white(0.12), BRIGHT),
+            (false, false) => (white(0.08), CHIP),
+        };
+        quad(&mut ui.under, hist, 8.0 * s, fill);
+        label(&mut ui.under, hist.x + 10.0 * s, cy, hist_text, (Font::UiMedium, size, color), None);
+        ui.hits.push((hist, Hit::HistoryButton));
     }
     if shown >= 4 {
         let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
@@ -1822,6 +1846,29 @@ mod tests {
         assert_eq!(content_rect(10.0, 10.0, 2.0).h, 0.0);
     }
 
+    /// The ⌘⇧H chip sits left of ⌘P, and goes before any tab is narrowed.
+    #[test]
+    fn history_chip_shows_while_the_tabs_fit() {
+        let (t, status) = (tabs(3), StatusInfo::default());
+        let l = build(&state(2000.0, 1200.0, &t, &status), &mut Fake);
+        let (hist, finder) = (rect_of(&l, Hit::HistoryButton), rect_of(&l, Hit::FinderButton));
+        assert!(hist.x + hist.w <= finder.x);
+        let (x, y) = center(hist);
+        assert_eq!(l.hit(x, y), Hit::HistoryButton);
+        let wide: Vec<Rect> = (0..3).map(|i| rect_of(&l, Hit::Tab(i))).collect();
+        // Narrower windows: the chip is there only while the tabs are whole.
+        for w in (400..2000).step_by(20) {
+            let l = build(&state(w as f32, 1200.0, &t, &status), &mut Fake);
+            if l.hits.iter().any(|(_, h)| *h == Hit::HistoryButton) {
+                for (i, r) in wide.iter().enumerate() {
+                    assert_eq!(rect_of(&l, Hit::Tab(i)).w, r.w, "width {w}");
+                }
+            } else {
+                assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderButton) || w < 800, "width {w}");
+            }
+        }
+    }
+
     #[test]
     fn hits_tabs_and_buttons() {
         let (t, status) = (tabs(3), StatusInfo::default());
@@ -2114,7 +2161,7 @@ mod tests {
                             st.tab_scroll = ns / 2;
                             let l = build(&st, &mut Fake);
                             let what = format!("scale {scale} width {w}: {ns}+{nf} tabs, active {active}, long {long}, rename {rename}");
-                            let chip = [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
+                            let chip = [Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
                                 .into_iter()
                                 .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| *r))
                                 .unwrap_or(Rect::new(st.width, 0.0, 0.0, 0.0));
