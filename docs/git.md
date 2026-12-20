@@ -10,7 +10,8 @@ The panel is 640 points wide, 520 in a window narrower than 1180 points. In
 a window narrower than 1000 points it lies over the panes' right side
 instead of taking room from them. ⇧⌘\ (or the button at the top right of
 the panel) spreads it over the whole window and back; the panes keep their
-size under it.
+size under it. A pull request's [review](#reviewing) spreads it by itself,
+and closing the review gives back the width it had.
 
 ## What it shows
 
@@ -81,8 +82,9 @@ added and removed (or "binary"). A file with conflicts is marked
 "conflict". A long folder is cut with "…" so the name always shows; a name
 that is not UTF-8 shows with "�" for what cannot be read, and is still
 staged and diffed under its real name. Only the rows in view are made, so
-a tree with thousands of changed files stays quick. With nothing to commit the card says "Working tree
-clean", with Push when commits are waiting to be pushed.
+a tree with thousands of changed files stays quick. With nothing to commit
+the card says "Working tree clean", with Push when commits are waiting to
+be pushed.
 
 `j` / `k` move over the files (the selected one shows `s stage` or `u
 unstage`, and `↩ diff`), `s` stages the selected file and `u` unstages it,
@@ -170,9 +172,9 @@ GitHub remote says so; everything else in the panel works without GitHub.
 
 ### A pull request
 
-↩ on a row opens its page: ← Pull requests (Esc), Checkout (`c`) and
-GitHub (`o`) at the top, the title and number, its state and "you want to
-merge 4 commits into main from feat/history-palette", then the tabs
+↩ on a row opens its page: ← Pull requests (Esc), Review (⇧R), Checkout
+(`c`) and GitHub (`o`) at the top, the title and number, its state and "you
+want to merge 4 commits into main from feat/history-palette", then the tabs
 Conversation, Commits, Checks and Files (`[` and `]` move between them).
 
 Conversation has the description (its markdown as text, with inline code
@@ -181,7 +183,7 @@ and their summary, the reviewers and their review, the labels, and the
 timeline: pushes with their commits, reviews, comments and review threads
 with their file, line and code. A resolved thread shows its place only.
 Commits lists the commits, Checks the checks, Files the changed files with
-their lines added and removed; ↩ on a file shows its diff (Esc goes back).
+their lines added and removed; ↩ on a file opens the review at that file.
 
 `j` / `k` scroll, stopping on what can be acted on: a check (↩ opens its
 page on GitHub), a thread, a commit, a file. `r` writes a comment, or a
@@ -198,6 +200,79 @@ button, then a confirmation naming the pull request, the method and the
 base, which also takes ⌘↩ or a click. A plain Return never merges, and a
 blocked pull request cannot be merged from NyX. After a merge the page,
 the list and the working tree are read again.
+
+### Reviewing
+
+⇧R (or Review) opens the pull request's review at the first file you have
+not viewed; ↩ on a file in Files opens it at that file. The panel spreads
+over the whole window for it; Esc or "Close review" goes back to the pull
+request's page and gives back the width the panel had. The bar at the top
+has the number and title, Unified | Split (`d`), and "43 files · 12 viewed
+· +612 −98".
+
+On the left are the changed files by directory, a directory inside the one
+above it named by the rest of its path. Each file has its status letter,
+its name, the lines added and removed and a box ticked when you have viewed
+it; a click on the box marks it without leaving the file shown. A
+directory with more than 12 changed files starts folded into one row
+("snapshots 36 · 9 viewed"); ↩ or a click on a directory's row folds or
+unfolds it. Above the files, "12 of 43 viewed" with a bar, and the filter
+(`t`): it keeps the files whose path has what you type, with every
+directory unfolded; ↑ / ↓ move, ↩ goes to the file and Esc leaves the
+field. `n` and `p` go to the next and previous file; a folded directory is
+one stop, its files skipped until it is unfolded.
+
+The file's diff is on the right, under its status, folder and name, its
+lines added and removed, Comment (`c`) and Viewed (`v`). Split shows the
+old file on the left and the new one on the right, a line beside the line
+it replaced; a long line wraps and the other side keeps its row, so the
+two stay level. Where the diff has less than 1000 points of width it is
+unified, and Split is dim. Hunk headers are blue and changed words
+brighter, as in the working tree's diff. `j` / `k` move a cursor (an
+outline) from line to line and scroll with it, ← / → (or `h` / `l`) put it
+on the old or the new side of a split row, `]` and `[` go to the next and
+previous change, Space, PageUp / PageDown, Home / End and the wheel scroll.
+The end of a file shows the next file (`n`, or a click); the last one says
+so. A binary file, a rename without changes and a file GitHub sent no
+diff for say so; one past where NyX stops reading (20,000 lines or 8 MB)
+says the diff is cut, and `o` opens the file on GitHub.
+
+Review threads show under their line (in a split diff, on their side):
+each comment's author, age and text, inline code in mono, "Pending" on
+yours not yet submitted, then Reply… and Resolve. A resolved thread is one
+line, with Unresolve. Threads whose line is no longer in the diff are at
+the top of the file under "Outdated". On a line with a thread, `r` replies
+and `x` resolves it (or unresolves it).
+
+`c` writes a comment on the cursor's line, in a field under it: Return is
+a new line, ⌘↩ adds it to your pending review and Esc keeps the draft for
+that line until NyX quits or the panel follows another repository. An added line is commented on the new side, a
+removed one on the old side, an unchanged one on the new side (in a split
+diff, on the side the cursor is on). Where GitHub takes no comment (a
+binary file, a file without a diff) `c` says why.
+
+`v` marks the file viewed, or not viewed. The mark shows at once and goes
+to GitHub in the background; if GitHub refuses it, it comes back with a
+banner saying why. Marking a file viewed goes on to the next file not
+viewed, unfolding its directory, round to the first when it was the last.
+
+The pending-review bar is at the bottom of an open pull request, and of
+any with a pending review: "Pending review · 1 comment on 1 file · only
+you can see it until you submit", Discard… (⌘⌫), Comment (⌥↩), Request
+changes (⇧⌘↩) and Approve (⌘↩). Each asks first, naming the action and the
+pull request, with an optional summary; Cancel has the focus, Return in the
+summary is a new line, and only the action's keys or a click submit.
+Approve and Request changes are off on your own pull request (GitHub does
+not allow them) and say so. Discard deletes your pending comments from
+GitHub after asking. After a review is submitted the pull request, the
+list and "Needs your attention" are read again; what GitHub refuses (a
+closed pull request, for one) shows in a banner with GitHub's reason.
+
+The files and the diff are read once for each head of the pull request, and
+again when a push moves it. Only the rows in view are made and each file's
+layout is kept, so a pull request with 40 files and 20,000 lines scrolls as
+a small one does. Offline, what was read still shows, faded, under a banner;
+comments, viewed marks and reviews are off and say why.
 
 ## Commits
 
@@ -310,7 +385,7 @@ reaches the panel. ⌘ shortcuts work in both.
 | `?` | The list of keys; Esc or `?` closes it, `j` / `k` and the wheel scroll it |
 | ⌘K | The command field |
 | ⇧⌘\ | Over the whole window, and back |
-| `r` | Read the repository again, or retry what failed |
+| `r` | Read the repository again, or retry what failed (in Branches it renames; on a pull request it replies) |
 
 In the Overview:
 
@@ -360,12 +435,32 @@ On a pull request:
 |---|---|
 | `j` / `k` | Scroll, stopping on checks, threads, commits and files |
 | `[` / `]` | Previous / next tab |
-| ↩ | Open the check's page, the file's diff, or reply in the thread |
+| ↩ | Open the check's page, review the file, or reply in the thread |
+| ⇧R | Review the changes |
 | `m` | The merge box (← / → choose how) |
 | ⌘↩ | Merge (asks first; in the reply field: send) |
 | `r` | Comment, or reply in the selected thread |
 | `x` | Resolve or unresolve the selected thread |
 | `c` / `o` / `y` | Check out / open on GitHub / copy the link |
+
+In a review:
+
+| Keys | Action |
+|---|---|
+| `n` / `p` | Next / previous file |
+| `]` / `[` | Next / previous change |
+| `j` / `k` | Next / previous line |
+| ← / → | Old / new side of a split diff |
+| `v` | Mark the file viewed, or not viewed |
+| `c` | Comment on the line |
+| `r` / `x` | Reply to / resolve the line's thread |
+| `d` | Unified / split |
+| `t` | Filter files |
+| ↩ | Fold or unfold the selected directory |
+| `o` | Open the file on GitHub |
+| ⌘↩ / ⇧⌘↩ / ⌥↩ | Approve / request changes / comment (each asks first) |
+| ⌘⌫ | Discard the pending review (asks first) |
+| Esc | Close the review |
 
 While the command field or a filter has the keys, letters type into it:
 ←, →, ⌘← and ⌘→ move, ⌥⌫ deletes a word and ⌘⌫ the line, ⌘A selects it
@@ -374,8 +469,11 @@ place. In a filter ↑ and ↓ move in the list and ↩ goes to it.
 
 ## Confirmations
 
-An action that loses work asks first, over the panel. Cancel has the focus
-to begin with, so ↩ or Space cancels; Tab and ⇧Tab move between the
-controls, Space ticks a box and ↑ / ↓ choose between options. The action
-itself runs only with its keys, ⌘⌫ for a delete, ⌥⌘P for a force push and
-⌘↩ for a merge, or a click on it: a plain ↩ on it does nothing.
+An action that loses work or that others will see asks first, over the
+panel. Cancel has the focus to begin with, so ↩ or Space cancels; Tab and
+⇧Tab move between the controls, Space ticks a box and ↑ / ↓ choose between
+options. The action itself runs only with its keys, or a click on it: ⌘⌫
+for a delete or discarding a pending review, ⌥⌘P for a force push, ⌘↩ for
+a merge or an approval, ⇧⌘↩ to request changes and ⌥↩ for a review that
+comments. A plain ↩ on the action does nothing. A review's question has a
+field for its summary: Tab goes to it, and Return there is a new line.

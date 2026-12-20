@@ -217,6 +217,65 @@ impl TextArea {
     pub fn line_count(&self) -> usize {
         self.text.matches('\n').count() + 1
     }
+
+    /// The editing keys of a multi-line field: Return is a new line, the
+    /// arrows and ⌘ / ⌃ keys move and delete as in the commit message.
+    /// What the caller acts on (⌘↩, Esc) is never taken here.
+    pub fn key(&mut self, key: &super::Key, m: super::Mods) -> Edit {
+        use super::Key;
+        if m.cmd {
+            let only = !m.shift && !m.alt && !m.ctrl;
+            match key {
+                Key::Left => self.home(),
+                Key::Right => self.end(),
+                Key::Up => {
+                    self.cursor = 0;
+                    self.all = false;
+                }
+                Key::Down => {
+                    self.cursor = self.text.len();
+                    self.all = false;
+                }
+                Key::Backspace => self.delete_to_line_start(),
+                Key::Char(c) if only && c.eq_ignore_ascii_case("a") => self.select_all(),
+                Key::Char(c) if only && c.eq_ignore_ascii_case("v") => return Edit::Paste,
+                // Editing keys stay with the field: they never reach a pane.
+                Key::Char(c) if only && ["c", "x", "z"].iter().any(|k| c.eq_ignore_ascii_case(k)) => {}
+                _ => return Edit::Ignored,
+            }
+            return Edit::Handled;
+        }
+        match key {
+            Key::Enter if !m.alt && !m.ctrl => self.newline(),
+            Key::Left => self.left(),
+            Key::Right => self.right(),
+            Key::Up => self.up(),
+            Key::Down => self.down(),
+            Key::Home => self.home(),
+            Key::End => self.end(),
+            Key::Backspace if m.alt => self.delete_word(),
+            Key::Backspace => self.backspace(),
+            Key::Delete => self.delete(),
+            Key::Char(c) if m.ctrl && c.eq_ignore_ascii_case("a") => self.home(),
+            Key::Char(c) if m.ctrl && c.eq_ignore_ascii_case("e") => self.end(),
+            Key::Char(c) if m.ctrl && c.eq_ignore_ascii_case("u") => self.delete_to_line_start(),
+            Key::Char(_) if m.ctrl => {}
+            Key::Char(c) => self.insert(c),
+            Key::Escape | Key::Tab | Key::Enter => return Edit::Ignored,
+            _ => {}
+        }
+        Edit::Handled
+    }
+}
+
+/// What `TextArea::key` did with a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Handled,
+    /// ⌘V: the clipboard's text comes with `insert`.
+    Paste,
+    /// Not an editing key.
+    Ignored,
 }
 
 #[cfg(test)]

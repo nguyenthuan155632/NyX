@@ -154,7 +154,7 @@ impl ListState {
     /// The row at `y` points from the top of the list's view, if any (not
     /// the gap between two rows).
     // The UI hits rows by their rects (`Hit::GitRow`); only tests ask it.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn row_at(&self, y: f32, heights: &[f32]) -> Option<usize> {
         let y = y + self.top;
         let tops = tops(heights);
@@ -165,7 +165,7 @@ impl ListState {
     /// The rows in view, with where each starts from the top of the view
     /// (negative for one cut at the top).
     // The UI draws the rows whole in view by itself; only tests ask it.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn visible(&self, heights: &[f32], view: f32) -> Vec<(usize, f32)> {
         tops(heights)
             .into_iter()

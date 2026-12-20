@@ -30,6 +30,7 @@ mod markdown;
 pub mod overview;
 pub mod pull;
 pub mod pulls;
+pub mod review;
 pub mod screen;
 pub mod shared;
 pub mod textarea;
@@ -328,6 +329,9 @@ pub struct Panel {
     window: (f32, f32),
     /// The last click on a row: when, where, which row.
     last_click: Option<(Instant, Section, usize, usize)>,
+    /// A page that wants the whole window shows (`Screen::full`): the
+    /// panel's `expanded` from before it, to go back to.
+    full_restore: Option<bool>,
 }
 
 impl Default for Panel {
@@ -380,13 +384,12 @@ impl Panel {
             roots: HashMap::new(),
             window: (WIDTH * 2.0, 900.0),
             last_click: None,
+            full_restore: None,
         }
     }
 
-    /// Put `screen` in place of the section's current one: how a section
-    /// gets its real screen.
-    // The Overview is put in by `with_hub`; only tests put others in yet.
-    #[allow(dead_code)]
+    /// Put `screen` in place of the section's current one (tests).
+    #[cfg(test)]
     pub fn set_screen(&mut self, section: Section, screen: Box<dyn Screen>) {
         self.screens[section.index()] = screen;
         self.stacks[section.index()] = Stack::default();
@@ -399,7 +402,7 @@ impl Panel {
 
     /// A text field of the panel has the keys (and an input method's caret).
     pub fn editing(&self) -> bool {
-        self.keys() && (self.field.is_some() || self.screen_editing())
+        self.keys() && (self.field.is_some() || self.screen_editing() || self.dialog.as_ref().is_some_and(Dialog::editing))
     }
 
     /// A field of the current screen has the keys.
@@ -443,10 +446,15 @@ impl Panel {
             self.leave_field();
             self.pending = false;
         }
+        self.sync_full();
     }
 
     pub fn toggle_expanded(&mut self) {
         self.expanded = !self.expanded;
+        // Narrowed by hand over a review: it stays as chosen after it.
+        if self.full_restore.is_some() && !self.expanded {
+            self.full_restore = Some(false);
+        }
     }
 
     /// The keys go back to the panes; the panel stays as it is.
@@ -470,6 +478,10 @@ impl Panel {
     /// Drop what an input method is composing; whether there was any.
     pub fn end_composition(&mut self) -> bool {
         let mut had = !self.command.preedit.is_empty() || self.filters.iter().any(|f| !f.preedit.is_empty());
+        if let Some((a, _)) = self.dialog.as_mut().and_then(|d| d.field.as_deref_mut()) {
+            had |= !a.preedit.is_empty();
+            a.preedit.clear();
+        }
         self.command.preedit.clear();
         for f in &mut self.filters {
             f.preedit.clear();
@@ -511,6 +523,7 @@ impl Panel {
                 for s in &mut self.screens {
                     s.forget();
                 }
+                self.sync_full();
                 self.sync_running();
                 if self.open {
                     self.reload();
@@ -657,6 +670,7 @@ impl Panel {
                 let reply = self.with_section(s, |sc, _, _, ctx| sc.done(d, ctx));
                 self.restore(kept);
                 self.apply_in(s, reply);
+                self.sync_full();
             }
         }
         if reread {
@@ -812,11 +826,31 @@ impl Panel {
     }
 
     /// The dialog was confirmed: its screen is told.
-    fn confirm(&mut self, tag: String, check: bool, radio: usize) -> Outcome {
+    fn confirm(&mut self, tag: String, check: bool, radio: usize, text: String) -> Outcome {
         self.dialog = None;
         let s = self.dialog_section;
-        let reply = self.with_section(s, |sc, _, _, ctx| sc.confirmed(&tag, check, radio, ctx));
+        let reply = self.with_section(s, |sc, _, _, ctx| sc.confirmed(&tag, check, radio, &text, ctx));
         self.apply_in(s, reply)
+    }
+
+    /// The page shown wants the whole window (a pull request's review):
+    /// the panel spreads over it while that page shows, and goes back to
+    /// the width it had when it is left (Esc, another section, another
+    /// repository).
+    fn sync_full(&mut self) {
+        let i = self.section.index();
+        let want = self.open && self.screens[i].full(&self.stacks[i].top().page);
+        match (want, self.full_restore) {
+            (true, None) => {
+                self.full_restore = Some(self.expanded);
+                self.expanded = true;
+            }
+            (false, Some(before)) => {
+                self.full_restore = None;
+                self.expanded = before;
+            }
+            _ => {}
+        }
     }
 
     /// Go to `section`, as `g` and its letter or a click on the rail do.
@@ -828,6 +862,7 @@ impl Panel {
         if other && self.open {
             self.with_section(section, |sc, page, _, ctx| sc.shown(page, ctx));
         }
+        self.sync_full();
     }
 
     /// Open the selected row (↩).
@@ -872,17 +907,24 @@ impl Panel {
 
     /// A key while the panel has them.
     pub fn key(&mut self, key: &Key, m: Mods) -> Outcome {
+        let out = self.key_inner(key, m);
+        self.sync_full();
+        out
+    }
+
+    fn key_inner(&mut self, key: &Key, m: Mods) -> Outcome {
         let plain_cmd = m.cmd && !m.shift && !m.alt && !m.ctrl;
         // A dialog takes every key but the app's ⌘ shortcuts.
         if let Some(d) = self.dialog.as_mut() {
             return match d.key(key, m) {
-                DialogReply::Open if m.cmd => Outcome::Unhandled,
+                DialogReply::Open if m.cmd && !d.editing() => Outcome::Unhandled,
                 DialogReply::Open => Outcome::Handled,
+                DialogReply::Paste => Outcome::Paste,
                 DialogReply::Cancelled => {
                     self.dialog = None;
                     Outcome::Handled
                 }
-                DialogReply::Confirmed { tag, check, radio } => self.confirm(tag, check, radio),
+                DialogReply::Confirmed { tag, check, radio, text } => self.confirm(tag, check, radio, text),
             };
         }
         if plain_cmd && key.is("k") {
@@ -951,7 +993,7 @@ impl Panel {
             Key::PageUp => self.on_list(-1, |l, h, v| l.page(-1, h, v)),
             Key::Home => self.on_list(1, ListState::first),
             Key::End => self.on_list(-1, ListState::last),
-            Key::Enter => return self.open_selected(),
+            Key::Enter if plain => return self.open_selected(),
             Key::Char(c) if plain && c == "/" => {
                 if self.screen_view().filter.is_some() {
                     self.field = Some(Field::Filter);
@@ -1079,7 +1121,9 @@ impl Panel {
     /// The clipboard's text for the field that asked (`Outcome::Paste`):
     /// its first line in a one-line field, all of it in a screen's.
     pub fn paste(&mut self, text: &str) {
-        if let Some(field) = self.field {
+        if let Some(d) = self.dialog.as_mut().filter(|d| d.editing()) {
+            d.insert(text);
+        } else if let Some(field) = self.field {
             self.input(field).insert(crate::tabs::first_line(text));
             self.edited(field);
         } else if self.screen_editing() {
@@ -1089,6 +1133,12 @@ impl Panel {
 
     /// What an input method is composing; false when no field takes it.
     pub fn preedit(&mut self, text: String) -> bool {
+        if self.keys()
+            && let Some(d) = self.dialog.as_mut().filter(|d| d.editing())
+        {
+            d.preedit(text);
+            return true;
+        }
         match self.field.filter(|_| self.keys()) {
             Some(field) => {
                 self.input(field).preedit = text;
@@ -1105,6 +1155,12 @@ impl Panel {
     /// Text an input method committed: typed into the field, or taken key
     /// by key as the letters of the panel.
     pub fn commit(&mut self, text: &str) -> Outcome {
+        if self.keys()
+            && let Some(d) = self.dialog.as_mut().filter(|d| d.editing())
+        {
+            d.insert(text);
+            return Outcome::Handled;
+        }
         if let Some(field) = self.field.filter(|_| self.keys()) {
             let input = self.input(field);
             input.preedit.clear();
@@ -1157,6 +1213,12 @@ impl Panel {
     /// A click on row `row` of the list at `now`: it is selected, and the
     /// second click of a double-click opens it.
     pub fn click_row(&mut self, row: usize, now: Instant) -> Outcome {
+        let out = self.click_row_inner(row, now);
+        self.sync_full();
+        out
+    }
+
+    fn click_row_inner(&mut self, row: usize, now: Instant) -> Outcome {
         self.click();
         if !stops(&self.screen_view()).get(row).copied().unwrap_or(true) {
             return Outcome::Handled;
@@ -1176,7 +1238,9 @@ impl Panel {
     pub fn click_action(&mut self, index: u8) -> Outcome {
         self.click();
         let reply = self.with_screen(|s, page, _, ctx| s.action(page, index, ctx));
-        self.apply(reply)
+        let out = self.apply(reply);
+        self.sync_full();
+        out
     }
 
     /// A click on a control of the dialog.
@@ -1185,14 +1249,16 @@ impl Panel {
         let Some(d) = self.dialog.as_mut() else {
             return Outcome::Handled;
         };
-        match d.press(control) {
-            DialogReply::Open => Outcome::Handled,
+        let out = match d.press(control) {
+            DialogReply::Open | DialogReply::Paste => Outcome::Handled,
             DialogReply::Cancelled => {
                 self.dialog = None;
                 Outcome::Handled
             }
-            DialogReply::Confirmed { tag, check, radio } => self.confirm(tag, check, radio),
-        }
+            DialogReply::Confirmed { tag, check, radio, text } => self.confirm(tag, check, radio, text),
+        };
+        self.sync_full();
+        out
     }
 
     /// The wheel over the panel: `points` down the list, or the sheet.
@@ -1323,7 +1389,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::git::{OneLine, RowView, Span, TwoLine};
+    use crate::ui::git::{OneLine, RowView, Span, pr};
     use screen::{confirm_delete, list_hints};
 
     const NONE: Mods = Mods { cmd: false, shift: false, alt: false, ctrl: false };
@@ -1363,7 +1429,7 @@ mod tests {
                     .enumerate()
                     .map(|(i, t)| {
                         if i % 3 == 0 {
-                            RowView::Two(TwoLine { title: t, ..TwoLine::default() })
+                            RowView::Pr(pr::Line::Row(pr::Row { title: t, ..pr::Row::default() }))
                         } else {
                             RowView::One(OneLine { text: vec![Span::plain(&t)], ..OneLine::default() })
                         }
@@ -1393,7 +1459,7 @@ mod tests {
             }
         }
 
-        fn confirmed(&mut self, tag: &str, check: bool, radio: usize, _ctx: &Ctx) -> Reply {
+        fn confirmed(&mut self, tag: &str, check: bool, radio: usize, _text: &str, _ctx: &Ctx) -> Reply {
             self.log.borrow_mut().confirmed.push((tag.into(), check, radio));
             Reply::Handled
         }

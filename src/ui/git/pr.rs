@@ -889,7 +889,7 @@ fn tab_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, tabs: &[(String, Option<u3
 
 /// A line of text laid out by the screen: plain spans in the UI font,
 /// mono ones as inline code on a dark ground, cut at `right`.
-fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[Span], (size, bold): (f32, bool)) {
+pub(in crate::ui) fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[Span], (size, bold): (f32, bool)) {
     let (s, hair) = (ui.s, ui.hair);
     let plain = if bold { Font::UiBold } else { Font::Ui };
     let mut at = x;

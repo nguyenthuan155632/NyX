@@ -19,7 +19,7 @@ use crate::ui::git::{Block, RowView};
 
 const PR: To = To::Screen(Section::PullRequests);
 
-fn status() -> Status {
+pub(super) fn status() -> Status {
     Status {
         head: Head::Branch { name: "feat/history-palette".into(), sha: Some("7be0d14".into()) },
         upstream: None,
@@ -34,7 +34,7 @@ fn status() -> Status {
 
 /// An open, focused panel on a repository (not read from disk), signed in
 /// to GitHub through a gh that answers `fixture`.
-fn panel(t: &Temp, fixture: &str) -> Panel {
+pub(super) fn panel(t: &Temp, fixture: &str) -> Panel {
     let mut p = Panel::default();
     p.set_window(1440.0, 900.0);
     let root = PathBuf::from("/nonexistent/nyx-pulls-test");
@@ -50,7 +50,7 @@ fn panel(t: &Temp, fixture: &str) -> Panel {
 
 /// The answer to the job `lane`/`tag` the hub started, as the worker would
 /// give it: the lane is free after it, and a stale one is dropped.
-fn give<T: std::any::Any + Send>(p: &mut Panel, lane: &'static str, tag: &'static str, v: Result<T, Error>) {
+pub(super) fn give<T: std::any::Any + Send>(p: &mut Panel, lane: &'static str, tag: &'static str, v: Result<T, Error>) {
     let task = {
         let mut ts = p.manual.tasks.lock().unwrap();
         ts.iter().position(|t| t.lane() == lane && t.tag() == tag).map(|i| ts.remove(i))
@@ -69,7 +69,7 @@ fn give<T: std::any::Any + Send>(p: &mut Panel, lane: &'static str, tag: &'stati
 }
 
 /// Forget the jobs started (never run), their lanes freed.
-fn drop_tasks(p: &mut Panel) {
+pub(super) fn drop_tasks(p: &mut Panel) {
     loop {
         let tasks: Vec<_> = std::mem::take(&mut *p.manual.tasks.lock().unwrap());
         if tasks.is_empty() {
@@ -81,29 +81,29 @@ fn drop_tasks(p: &mut Panel) {
     }
 }
 
-fn key(p: &mut Panel, k: &str) -> Outcome {
+pub(super) fn key(p: &mut Panel, k: &str) -> Outcome {
     p.key(&Key::Char(k.into()), Mods::default())
 }
 
-fn cmd() -> Mods {
+pub(super) fn cmd() -> Mods {
     Mods { cmd: true, ..Mods::default() }
 }
 
 /// The open list, read from the fixture.
-fn open_page(_t: &Temp) -> PrPage {
+pub(super) fn open_page(_t: &Temp) -> PrPage {
     parsed("list-open.json", |gh| gh.pull_requests(PrFilter::Open, None).unwrap())
 }
 
-fn counts(_t: &Temp) -> PrCounts {
+pub(super) fn counts(_t: &Temp) -> PrCounts {
     parsed("counts.json", |gh| gh.pr_counts().unwrap())
 }
 
-fn listing(filter: PrFilter, page: PrPage, offline: Option<String>, fetched_at: i64) -> Listing {
+pub(super) fn listing(filter: PrFilter, page: PrPage, offline: Option<String>, fetched_at: i64) -> Listing {
     Listing { filter, page, more: false, fetched_at, offline }
 }
 
 /// The panel on Pull requests with the open list and the counts read.
-fn listed(t: &Temp) -> Panel {
+pub(super) fn listed(t: &Temp) -> Panel {
     let mut p = panel(t, "");
     p.go(Section::PullRequests);
     let now = epoch(SystemTime::now());
@@ -138,7 +138,7 @@ fn head(p: &Panel) -> Head2 {
 
 type Head2 = crate::ui::git::pr::Head;
 
-fn waiting(p: &Panel) -> Vec<(&'static str, &'static str)> {
+pub(super) fn waiting(p: &Panel) -> Vec<(&'static str, &'static str)> {
     p.manual.waiting()
 }
 
@@ -409,12 +409,12 @@ fn stale_answers_are_dropped() {
 }
 
 /// pr-418.json read by the fake gh.
-fn detail(_t: &Temp) -> PullRequestDetail {
+pub(super) fn detail(_t: &Temp) -> PullRequestDetail {
     parsed("pr-418.json", |gh| gh.pull_request(418).unwrap())
 }
 
 /// The page of #418, its detail read.
-fn opened(t: &Temp) -> Panel {
+pub(super) fn opened(t: &Temp) -> Panel {
     let mut p = listed(t);
     key(&mut p, "j");
     drop_tasks(&mut p);
@@ -425,7 +425,7 @@ fn opened(t: &Temp) -> Panel {
     p
 }
 
-fn page(p: &Panel) -> crate::ui::git::pr::PullView {
+pub(super) fn page(p: &Panel) -> crate::ui::git::pr::PullView {
     match p.view(1.0).screen.body {
         Body::Pull(v) => v,
         other => panic!("{other:?}"),
@@ -449,7 +449,7 @@ fn the_page_shows_the_pull_request() {
     let t = Temp::new("detail");
     let p = opened(&t);
     let ks = kinds(&p);
-    assert!(matches!(&ks[0], PullKind::Top { back, buttons } if back.button.label == "← Pull requests" && buttons.len() == 2));
+    assert!(matches!(&ks[0], PullKind::Top { back, buttons } if back.button.label == "← Pull requests" && buttons.iter().map(|b| b.button.label.as_str()).collect::<Vec<_>>() == ["Review", "Checkout", "GitHub"]));
     assert!(ks.iter().any(|k| matches!(k, PullKind::Title { number: Some(n), .. } if n == "#418")));
     let PullKind::State { chip, text, .. } = ks.iter().find(|k| matches!(k, PullKind::State { .. })).unwrap() else { unreachable!() };
     assert_eq!(chip.text, "Open");
@@ -581,7 +581,7 @@ fn j_and_k_stop_on_checks_and_threads_and_enter_opens_a_check() {
 }
 
 #[test]
-fn files_list_and_a_files_diff() {
+fn files_list_and_a_files_review() {
     let t = Temp::new("files");
     let mut p = opened(&t);
     key(&mut p, "]");
@@ -594,10 +594,11 @@ fn files_list_and_a_files_diff() {
     key(&mut p, "j");
     drop_tasks(&mut p);
     p.key(&Key::Enter, Mods::default());
-    // The file's page, its diff being read.
-    assert_eq!(p.stacks[1].top().page, Page::Detail(format!("418:{first}")));
-    assert!(waiting(&p).contains(&(PULL_LANE, "pr-diff")));
-    assert!(matches!(p.view(1.0).screen.body, Body::Loading { .. }));
+    // The review, at that file, its diff being read.
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418:review".into()));
+    assert!(waiting(&p).contains(&(super::super::github::DIFF_LANE, "rv-diff")));
+    let Body::Review(v) = p.view(1.0).screen.body else { panic!() };
+    assert!(matches!(v.diff, crate::ui::git::review::DiffPart::Loading(_)), "the diff is being read");
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
 }

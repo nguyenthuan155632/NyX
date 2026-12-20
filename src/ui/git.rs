@@ -12,6 +12,8 @@ pub mod commits;
 pub mod diff;
 pub mod graph;
 pub mod pr;
+pub mod review;
+pub mod split;
 pub mod widgets;
 
 pub use self::diff::DiffView;
@@ -73,10 +75,6 @@ impl Span {
 }
 
 /// The icons of the design, drawn with quads (`widgets::icon`).
-// Draft, Merge, Cross, Clock, Comment, ChevronRight, ChevronDown, Keyboard
-// and Pencil are drawn (and tested) for the Pull requests, Commits and
-// Branches screens to come; no view of the Overview uses them.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Icon {
     #[default]
@@ -93,7 +91,6 @@ pub enum Icon {
     ChevronDown,
     Expand,
     Grid,
-    Keyboard,
     Search,
     Repo,
     ArrowUp,
@@ -187,7 +184,6 @@ pub enum ChipStyle {
     /// A word in its tone with a border of it ("CI passing").
     Word,
     // For failing checks of pull requests, to come.
-    #[allow(dead_code)]
     Danger,
 }
 
@@ -209,17 +205,9 @@ pub struct ChipView {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
     Text(Span),
-    /// A person's initials in a ringed circle.
-    // For the authors of commits and pull requests, to come.
-    #[allow(dead_code)]
-    Avatar(String),
     Chip(ChipView),
     /// "+N −M".
     Counts(u32, u32),
-    /// An icon and a word in a tone ("✓ 3").
-    // For the check counts of pull requests, to come.
-    #[allow(dead_code)]
-    Icon(Icon, Tone, String),
 }
 
 /// What comes first on a one-line row.
@@ -228,9 +216,6 @@ pub enum Lead {
     #[default]
     None,
     Status(Status),
-    // For the Branches screen's rows, to come.
-    #[allow(dead_code)]
-    Icon(Icon, Tone),
 }
 
 /// A 28pt row: a file, a branch, a commit.
@@ -247,26 +232,9 @@ pub struct OneLine {
     pub keep_last: bool,
 }
 
-/// A 56pt row: a pull request, something that needs attention.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TwoLine {
-    pub icon: Icon,
-    pub tone: Tone,
-    pub title: String,
-    /// "#482", after the title.
-    pub number: Option<String>,
-    /// "2h", at the right.
-    pub age: Option<String>,
-    /// The second line.
-    pub sub: Vec<Inline>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowView {
     One(OneLine),
-    // Two-line rows (pull requests, commits) come with those screens.
-    #[allow(dead_code)]
-    Two(TwoLine),
     /// A section label inside the list ("STAGED 2"); the selection passes
     /// over it.
     Label { text: String, count: Option<usize> },
@@ -287,7 +255,6 @@ impl RowView {
     pub fn height(&self) -> f32 {
         match self {
             RowView::One(_) => 28.0,
-            RowView::Two(_) => 56.0,
             RowView::Label { .. } => 26.0,
             RowView::Block(b) => b.height,
             RowView::InCard { row, .. } => row.height(),
@@ -299,7 +266,7 @@ impl RowView {
     /// The selection can stop on it.
     pub fn selectable(&self) -> bool {
         match self {
-            RowView::One(_) | RowView::Two(_) => true,
+            RowView::One(_) => true,
             RowView::Label { .. } | RowView::Block(_) => false,
             RowView::InCard { row, .. } => row.selectable(),
             RowView::Branch(l) => l.selectable(),
@@ -404,6 +371,8 @@ pub enum Body {
     Pull(pr::PullView),
     /// The Commits screen: its list with the graph, the detail under it.
     Commits(Box<commits::CommitsView>),
+    /// A pull request's review, over the whole body (see `review`).
+    Review(Box<review::ReviewView>),
 }
 
 /// Rows of a long list, made only around what shows.
@@ -488,6 +457,8 @@ pub struct DialogView {
     pub check: Option<(String, bool)>,
     pub radios: Vec<(String, Option<String>)>,
     pub radio: usize,
+    /// A multi-line field above the buttons (a review's summary).
+    pub field: Option<cards::FieldView>,
     pub cancel: ButtonView,
     pub confirm: ButtonView,
     pub focus: Control,
@@ -843,6 +814,7 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
         Body::Diff(d) => diff::draw(ui, out, list, d),
         Body::Pull(p) => pr::draw_pull(ui, out, list, p),
         Body::Commits(c) => commits::draw(ui, out, list, v, c),
+        Body::Review(r) => review::draw(ui, out, a.body, r, a.body.w / s + RAIL_W),
     }
     if let Some(note) = &sv.footnote
         && a.footnote.h > 0.0
@@ -878,7 +850,6 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
     let s = ui.s;
     match row {
         RowView::One(o) => widgets::one_line_row(ui, out, r, o, sel, hov),
-        RowView::Two(t) => widgets::two_line_row(ui, out, r, t, sel, hov),
         RowView::Label { text, count } => widgets::label_row(ui, out, r, text, *count),
         RowView::Block(b) => cards::block(ui, out, r, b),
         RowView::InCard { row, part } => {
@@ -1014,7 +985,7 @@ mod tests {
                 filter: Some("Filter".into()),
                 body: Body::Rows(
                     (0..40)
-                        .map(|i| if i % 4 == 0 { RowView::Two(TwoLine { title: format!("pull {i}"), ..TwoLine::default() }) } else { RowView::One(OneLine { text: vec![Span::plain("a")], ..OneLine::default() }) })
+                        .map(|i| if i % 4 == 0 { RowView::Pr(pr::Line::Row(pr::Row { title: format!("pull {i}"), ..pr::Row::default() })) } else { RowView::One(OneLine { text: vec![Span::plain("a")], ..OneLine::default() }) })
                         .collect(),
                 ),
                 ..ScreenView::default()
@@ -1092,6 +1063,44 @@ mod tests {
         assert_eq!(rows[0].1, 1, "row 0 is scrolled past, row 1 starts below the top");
         let (x, y) = centre(rows[0].0);
         assert_eq!(l.hit(x, y), Hit::GitRow(1));
+    }
+
+    /// A review over the whole window: its controls take their clicks, and
+    /// the diff's rows stay in its box above the pending-review bar.
+    #[test]
+    fn a_review_is_drawn_over_the_whole_body() {
+        use review::{BarView, DiffArea, DiffPart, Half, HeadView, ReviewView, Row, TreeKind, TreeRow, TreeView};
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let mut v = view(Mode::Full);
+        v.width = 1440.0;
+        v.filter = None;
+        let half = |n: u32, k: diff::Kind| Some(Half { kind: k, number: Some(n), first: true, text: "let x = 1;".into(), marks: vec![(4, 5)] });
+        let mut rows = vec![(0.0, Row::Hunk("@@ -1,2 +1,2 @@".into()))];
+        for i in 0..60 {
+            rows.push((26.0 + 20.0 * i as f32, Row::Pair { left: half(i, diff::Kind::Removed), right: half(i, diff::Kind::Added), cursor: None, hit: Some(160 + i as u8) }));
+        }
+        let rv = ReviewView {
+            head: HeadView { close: ActionView { button: ButtonView { label: "Close review".into(), keys: Some("Esc".into()), ..ButtonView::default() }, action: 0 }, number: "#418".into(), title: "Palette".into(), split: true, modes: (1, 2), ..HeadView::default() },
+            tree: TreeView {
+                rows: vec![(0.0, TreeRow { kind: TreeKind::File { status: Status::Modified, name: "cell.rs".into(), indent: 0.0, added: 2, removed: 1, viewed: false }, selected: true, hit: Some(40), box_hit: Some(100) })],
+                filter_hit: 3,
+                ..TreeView::default()
+            },
+            diff: DiffPart::Diff(DiffArea { split: true, rows, ..DiffArea::default() }),
+            bar: Some(BarView { pending: true, text: "1 comment on 1 file".into(), buttons: vec![ActionView { button: ButtonView { label: "Approve".into(), keys: Some("⌘↩".into()), ..ButtonView::default() }, action: 9 }] }),
+            ..ReviewView::default()
+        };
+        v.screen = ScreenView { body: Body::Review(Box::new(rv)), ..ScreenView::default() };
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        for hit in [Hit::GitAction(0), Hit::GitAction(1), Hit::GitAction(2), Hit::GitAction(3), Hit::GitAction(40), Hit::GitAction(100), Hit::GitAction(9), Hit::GitAction(160)] {
+            let r = rect_of(&l, hit);
+            let (x, y) = centre(r);
+            assert_eq!(l.hit(x, y), hit);
+        }
+        let bar = rect_of(&l, Hit::GitAction(9));
+        let lines: Vec<Rect> = l.hits.iter().filter_map(|(r, h)| matches!(h, Hit::GitAction(160..=254)).then_some(*r)).collect();
+        assert!(lines.len() > 5 && lines.len() < 60, "only the rows in view: {}", lines.len());
+        assert!(lines.iter().all(|r| r.y + r.h <= bar.y - 10.0), "above the bar");
     }
 
     /// The overlaid panel hides what is under it and is under the finder.

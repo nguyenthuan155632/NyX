@@ -55,14 +55,9 @@ impl Repo {
 pub struct Ctx<'a> {
     pub repo: &'a Repo,
     /// What the screen's `/` field holds.
-    // The Overview has no filter, and lays out the same at both widths:
-    // `filter`, `narrow` and `now` are for the list screens to come
-    // (pull requests, commits, branches); only tests read them yet.
-    #[allow(dead_code)]
     pub filter: &'a str,
     /// The panel is at its narrow width (below 1180 points of window):
     /// rows drop their less needed columns.
-    #[allow(dead_code)]
     pub narrow: bool,
     /// The repository's status and what runs, shared by every screen.
     pub git: &'a Shared,
@@ -82,7 +77,6 @@ pub struct Ctx<'a> {
     /// for laying out text by columns before drawing it.
     pub mono: f32,
     /// When the call is made, for "2h ago".
-    #[allow(dead_code)]
     pub now: SystemTime,
     /// GitHub: sign-in, "Needs your attention", each branch's pull
     /// request (`github::Store::branch_pr`).
@@ -125,10 +119,7 @@ pub enum Reply {
     Ignored,
     /// Done, draw again.
     Handled,
-    /// Open a page over the current one (list to detail). The Overview
-    /// opens its pages with `Screen::open`; no screen pushes one from a
-    /// key yet.
-    #[allow(dead_code)]
+    /// Open a page over the current one (a pull request's review).
     Push(Page),
     /// Ask first; the answer comes back to `Screen::confirmed`.
     Confirm(Dialog),
@@ -166,8 +157,9 @@ pub trait Screen {
         Reply::Ignored
     }
 
-    /// The dialog tagged `tag` this screen asked for was confirmed.
-    fn confirmed(&mut self, _tag: &str, _check: bool, _radio: usize, _ctx: &Ctx) -> Reply {
+    /// The dialog tagged `tag` this screen asked for was confirmed, with
+    /// its box, its option and what its field holds.
+    fn confirmed(&mut self, _tag: &str, _check: bool, _radio: usize, _text: &str, _ctx: &Ctx) -> Reply {
         Reply::Handled
     }
 
@@ -249,6 +241,12 @@ pub trait Screen {
     fn more_shortcuts(&self) -> Vec<(String, Shortcuts)> {
         Vec::new()
     }
+
+    /// `page` takes the whole window while it shows (a pull request's
+    /// review): the panel expands for it and goes back after.
+    fn full(&self, _page: &Page) -> bool {
+        false
+    }
 }
 
 /// Rows of the shortcuts sheet: keys and what they do.
@@ -257,62 +255,13 @@ pub type Shortcuts = Vec<(Vec<String>, String)>;
 /// The index `Screen::action` gets for the banner's button.
 pub const BANNER: u8 = u8::MAX;
 
-/// A screen before its data is wired: it waits for the repository, or
-/// says the directory is not one.
-// Every section has its screen now; kept for a section to come.
-#[allow(dead_code)]
-pub struct Placeholder {
-    pub section: Section,
-}
-
-#[allow(dead_code)]
-impl Placeholder {
-    fn waiting(&self) -> &'static str {
-        match self.section {
-            Section::Overview => "Reading the working tree…",
-            Section::PullRequests => "Fetching pull requests…",
-            Section::Commits => "Reading commits…",
-            Section::Branches => "Reading branches…",
-        }
-    }
-}
-
-impl Screen for Placeholder {
-    fn view(&self, _page: &Page, ctx: &Ctx) -> ScreenView {
-        let body = match (&ctx.repo.dir, &ctx.repo.root) {
-            (Some(_), None) => not_a_repo(&ctx.repo.shown_dir()),
-            _ => loading(self.waiting(), self.section.icon()),
-        };
-        ScreenView { body, footer: section_hints(), ..ScreenView::default() }
-    }
-
-    fn key(&mut self, _page: &Page, _row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
-        if ctx.repo.dir.is_none() || ctx.repo.root.is_some() || !m.cmd || m.shift || m.alt || m.ctrl {
-            return Reply::Ignored;
-        }
-        match key {
-            Key::Enter => Reply::Command(Command::InitRepo),
-            _ => Reply::Ignored,
-        }
-    }
-
-    fn action(&mut self, _page: &Page, index: u8, ctx: &Ctx) -> Reply {
-        match (index, ctx.repo.root.is_none() && ctx.repo.dir.is_some()) {
-            (0, true) => Reply::Command(Command::InitRepo),
-            _ => Reply::Ignored,
-        }
-    }
-}
-
 /// The footer of a screen with no list of its own yet.
 pub fn section_hints() -> Vec<Hint> {
     vec![Hint::new(&["g"], "go to section"), Hint::new(&["⌘K"], "command"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "terminal")]
 }
 
-/// The footer of a list: move, open, filter, shortcuts.
-// For the list screens to come (pull requests, commits, branches): only
-// tests call it yet.
-#[allow(dead_code)]
+/// The footer of a list: move, open, filter, shortcuts (tests).
+#[cfg(test)]
 pub fn list_hints() -> Vec<Hint> {
     vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "open"), Hint::new(&["/"], "filter"), Hint::new(&["?"], "shortcuts")]
 }
@@ -361,25 +310,7 @@ pub fn read_failed(why: &str) -> Body {
     empty(Icon::Warning, Tone::Danger, "Could not read the repository", vec![Span::plain(why)], actions)
 }
 
-/// Not signed in to the forge: what needs it, what works without, and how.
-// For the Pull requests screen, which has no data yet.
-#[allow(dead_code)]
-pub fn not_signed_in(what: &str) -> Body {
-    let text = vec![Span::plain(&format!("{what} come from GitHub. Commits and branches work without signing in."))];
-    let actions = vec![ButtonView { label: "Sign in with GitHub".into(), kind: ButtonKind::Primary, icon: None, keys: Some("↩".into()), disabled: false }];
-    Body::Notice(NoticeView {
-        icon: Icon::Lock,
-        tone: Tone::Text2,
-        title: format!("Sign in to see {}", what.to_lowercase()),
-        text,
-        actions,
-        note: vec![Span::plain("or reuse "), Span::mono("gh auth token")],
-    })
-}
-
 /// The amber banner over cached content: offline since `age`.
-// For the Pull requests screen, which has no data yet.
-#[allow(dead_code)]
 pub fn offline(what: &str, age: &str) -> BannerView {
     BannerView {
         strong: "Offline.".into(),
@@ -389,8 +320,6 @@ pub fn offline(what: &str, age: &str) -> BannerView {
 }
 
 /// Ask before deleting `branch`; `lost` says what goes with it.
-// For the Branches screen, which has no data yet; tests call it.
-#[allow(dead_code)]
 pub fn confirm_delete(tag: &str, branch: &str, lost: &str, remote: Option<&str>) -> Dialog {
     let d = Dialog::new(tag, vec![Span::plain("Delete "), Span::mono(branch), Span::plain("?")], vec![Span::plain(lost)], "Delete", Confirm::CmdBackspace);
     match remote {

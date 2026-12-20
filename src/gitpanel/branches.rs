@@ -536,28 +536,20 @@ pub struct Branches {
     /// The branch of the last pull or push: for Retry, and the force push
     /// a refused push offers.
     last: Option<String>,
-    /// Pull requests by head branch name.
-    prs: HashMap<String, (u32, PrMark)>,
     /// Where the selection goes from a branch renamed or deleted: its id
     /// to the id of the new name, or of the branch beside it.
     moved: HashMap<String, String>,
 }
 
 impl Branches {
-    /// Pull requests by the name of their head branch, with a finer mark
-    /// than GitHub's state (checks passing, failing, running): a branch
-    /// named here shows this in its row's slot, before what
-    /// `ctx.github.branch_pr` says. Call it again with a new map when
-    /// they change.
-    #[allow(dead_code)]
-    pub fn set_pull_requests(&mut self, prs: HashMap<String, (u32, PrMark)>) {
-        self.prs = prs;
-    }
-
-    /// The pull request of a branch (its name without the remote): the
-    /// one set, else GitHub's open or latest one.
+    /// The pull request of a branch (its name without the remote):
+    /// GitHub's open or latest one. An open one's checks show when the
+    /// store has read them (the pull requests that need you carry them;
+    /// the branch list does not), else its state.
     fn pr(&self, branch: &str, ctx: &Ctx) -> Option<(u32, PrMark)> {
-        self.prs.get(branch).copied().or_else(|| ctx.github.branch_pr(branch).map(|(n, st)| (n, PrMark::of(st))))
+        let (n, st) = ctx.github.branch_pr(branch)?;
+        let checks = ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).and_then(|a| a.pr.checks.state);
+        Some((n, PrMark::with_checks(st, checks)))
     }
 
     fn status<'a>(ctx: &'a Ctx) -> Option<&'a Status> {
@@ -1140,7 +1132,7 @@ impl Screen for Branches {
         }
     }
 
-    fn confirmed(&mut self, tag: &str, check: bool, radio: usize, ctx: &Ctx) -> Reply {
+    fn confirmed(&mut self, tag: &str, check: bool, radio: usize, _text: &str, ctx: &Ctx) -> Reply {
         match (tag, self.asked.take()) {
             ("delete", Some(Asked::Delete { name, warned, upstream })) => {
                 let id = local_id(&name);
@@ -1554,19 +1546,27 @@ mod tests {
     }
 
     /// Below 1180 points of window the subject column goes; the pull
-    /// request slot fills through the setter.
+    /// request slot shows GitHub's pull request of the branch, with its
+    /// checks when the store has them.
     #[test]
     fn narrow_rows_and_the_pull_request_slot() {
+        use nyx_git::github::{BranchPr, CheckState, PrState};
         let mut p = panel_with(data(), on("feat/history-palette"), 1100.0);
         assert_eq!(row_named(&p, "main").subject, None);
-        let mut b = Branches::default();
-        b.set_pull_requests(HashMap::from([("feat/history-palette".to_string(), (418, PrMark::Failing))]));
-        p.set_screen(Section::Branches, Box::new(b));
-        deliver(&mut p, LIST, "branches", Ok(Box::new(data())));
+        let pr = BranchPr { number: 418, state: PrState::Open, branch: "feat/history-palette".into(), from_fork: false, updated_at: 0, url: String::new() };
+        p.env.github.branch_prs = vec![pr];
+        assert_eq!(row_named(&p, "feat/history-palette").pr, Some((418, PrMark::Open)));
+        let mut attention: Vec<nyx_git::github::Attention> = crate::gitpanel::github::tests::parsed("attention.json", |gh| gh.needs_attention().unwrap());
+        attention.retain(|a| a.pr.number == 418);
+        assert_eq!(attention[0].pr.checks.state, Some(CheckState::Failed));
+        p.env.github.attention = Some(attention);
         assert_eq!(row_named(&p, "feat/history-palette").pr, Some((418, PrMark::Failing)));
         assert_eq!(row_named(&p, "origin/feat/history-palette").pr, Some((418, PrMark::Failing)));
         assert_eq!(row_named(&p, "main").pr, None);
         assert_eq!(PrMark::Merged.icon(), (Icon::Merge, Tone::Purple));
+        assert_eq!(PrMark::with_checks(PrState::Merged, Some(CheckState::Failed)), PrMark::Merged);
+        assert_eq!(PrMark::with_checks(PrState::Open, Some(CheckState::Pending)), PrMark::Pending);
+        assert_eq!(PrMark::with_checks(PrState::Open, Some(CheckState::Passed)), PrMark::Passing);
     }
 
     #[test]

@@ -80,11 +80,34 @@ In Pull requests, `1` to `5` pick Open, Mine, Review requested, Draft or
 Merged, ↩ opens the pull request, `c` checks out its branch, `o` opens it
 on GitHub, `y` copies its link and `r` reads GitHub again. On a pull
 request, `j` / `k` scroll and stop on checks, threads, commits and files,
-`[` and `]` change tabs, ↩ opens a check's page or a file's diff, `r`
-writes a comment or a reply (⌘↩ sends it, Esc keeps the draft), `x`
-resolves a thread, and `m` goes to the merge box (← / → choose how). ⌘↩
-merges after asking, and the question takes ⌘↩ too; a plain ↩ never
-merges.
+`[` and `]` change tabs, ↩ opens a check's page, reviews a file or replies
+in a thread, ⇧R opens the review, `r` writes a comment or a reply (⌘↩
+sends it, Esc keeps the draft), `x` resolves a thread, and `m` goes to the
+merge box (← / → choose how). ⌘↩ merges after asking, and the question
+takes ⌘↩ too; a plain ↩ never merges.
+
+In a [review](git.md#reviewing), which spreads the panel over the window:
+
+| Keys | Action |
+|---|---|
+| `n` / `p` | Next / previous file |
+| `]` / `[` | Next / previous change |
+| `j` / `k` | Next / previous line |
+| ← / → | The old or the new side of a split diff |
+| `v` | Mark the file viewed, or not viewed |
+| `c` | Comment on the line (⌘↩ adds it to your pending review) |
+| `r` / `x` | Reply to / resolve the line's thread |
+| `d` | Unified / split |
+| `t` | Filter files |
+| ↩ | Fold or unfold the selected directory |
+| `o` | Open the file on GitHub |
+| ⌘↩ | Approve (asks first) |
+| ⇧⌘↩ | Request changes (asks first) |
+| ⌥↩ | Comment (asks first) |
+| ⌘⌫ | Discard the pending review (asks first) |
+| Esc | Close the review |
+
+A plain ↩ never submits or discards a review.
 
 ## In the sidebar
 

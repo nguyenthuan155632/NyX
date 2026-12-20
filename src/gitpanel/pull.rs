@@ -18,9 +18,8 @@ use std::time::{Instant, SystemTime};
 use nyx_git::github::{
     Check, CheckState, GitHub, MergeMethod, MergeOptions, PrFiles, PrState, PullRequest, PullRequestDetail, ReviewState, ReviewThread, TimelineItem, merge_box,
 };
-use nyx_git::{Diff, DiffLimits, Error, LineKind};
+use nyx_git::{Error, LineKind};
 
-use super::diffpane::DiffPane;
 use super::dialog::{Confirm, Dialog};
 use super::github::{Access, PULL_LANE, WRITE_LANE};
 use super::markdown::{self, ParaKind, wrap, wrap_plain};
@@ -39,6 +38,7 @@ use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, CardP
 pub const BACK: u8 = 0;
 pub const CHECKOUT: u8 = 1;
 pub const GITHUB: u8 = 2;
+pub const REVIEW: u8 = 3;
 /// The tabs, from this on.
 pub const TAB: u8 = 4;
 /// The merge methods, from this on.
@@ -144,12 +144,9 @@ pub struct Pull {
     files: HashMap<u32, PrFiles>,
     files_loading: bool,
     files_error: Option<Error>,
-    /// The diff of the pull request, for the page of a file.
-    diff: Option<(u32, Arc<Diff>)>,
-    diff_loading: bool,
-    diff_error: Option<Error>,
-    /// The page of a file: its path and its diff.
-    file: Option<(String, DiffPane)>,
+    /// The review was asked for (↩ on a file, ⇧R): at this file, or at
+    /// the first not viewed. Taken by `Pulls`, which holds the review.
+    review: Option<Option<String>>,
     tab: Tab,
     scroll: f32,
     stop: Option<usize>,
@@ -306,10 +303,9 @@ impl Pull {
             self.reply = None;
             self.typing = false;
             self.failed = None;
-            self.file = None;
+            self.review = None;
             self.error = None;
             self.files_error = None;
-            self.diff_error = None;
         }
         self.number = Some(number);
         self.summary = summary;
@@ -325,6 +321,13 @@ impl Pull {
         ctx.run(Job::new(PULL_LANE, "pr-detail", move |_| gh.pull_request(n).map(|d| (n, d))).coalesced());
         if self.tab == Tab::Files {
             self.load_files(ctx);
+        }
+    }
+
+    /// Read again now (the review wrote to GitHub).
+    pub fn reload(&mut self, ctx: &Ctx) {
+        if self.number.is_some() {
+            self.load(ctx);
         }
     }
 
@@ -462,6 +465,7 @@ impl Pull {
         let top = PullKind::Top {
             back: ActionView { button: ButtonView { icon: None, ..button("← Pull requests", Some("Esc"), ButtonKind::Ghost) }, action: BACK },
             buttons: vec![
+                ActionView { button: button("Review", Some("⇧R"), ButtonKind::Default), action: REVIEW },
                 ActionView { button: button("Checkout", Some("c"), ButtonKind::Default), action: CHECKOUT },
                 ActionView { button: button("GitHub", Some("o"), ButtonKind::Default), action: GITHUB },
             ],
@@ -731,35 +735,6 @@ impl Pull {
         self.detail().map(|d| self.lay_out(d, ctx))
     }
 
-    /// The page of a changed file (`open_file`): its diff.
-    pub fn file_view(&self, ctx: &Ctx, extra: Option<BannerView>) -> ScreenView {
-        let footer = vec![Hint::new(&["j", "k"], "scroll"), Hint::new(&["Esc"], "back to the pull request")];
-        let banner = extra.or_else(|| self.diff_error.as_ref().map(|e| BannerView { strong: "Diff not read.".into(), text: e.to_string(), action: None }));
-        let room = (ctx.room - if banner.is_some() { BANNER_H + GAP } else { 0.0 }).max(0.0);
-        let body = match &self.file {
-            Some((_, pane)) if !self.diff_loading => pane.body(ctx.width, room, ctx.mono),
-            Some((path, _)) => screen::loading(&format!("Reading the changes to {path}…"), Icon::Commit),
-            None => screen::loading("Reading the changes…", Icon::Commit),
-        };
-        ScreenView { banner, body, footer, ..ScreenView::default() }
-    }
-
-    /// Keys of a file's page: its diff scrolls.
-    pub fn file_key(&mut self, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
-        let taken = self.file.as_mut().is_some_and(|(_, pane)| pane.key(key, m, ctx.width, ctx.room, ctx.mono));
-        if taken { Reply::Handled } else { Reply::Ignored }
-    }
-
-    pub fn file_scroll(&mut self, points: f32, ctx: &Ctx) -> bool {
-        match self.file.as_mut() {
-            Some((_, pane)) => {
-                pane.scroll(points, ctx.width, ctx.room, ctx.mono);
-                true
-            }
-            None => false,
-        }
-    }
-
     pub fn view(&self, ctx: &Ctx, extra: Option<BannerView>) -> ScreenView {
         let footer = if self.editing() {
             vec![Hint::new(&["⌘↩"], "send"), Hint::new(&["Esc"], "keep draft")]
@@ -886,41 +861,43 @@ impl Pull {
         }
         match self.stop_at(ctx) {
             Some(Stop::Check(Some(url))) => Reply::Command(Command::OpenUrl(url)),
-            Some(Stop::File(path)) => self.open_file(path, ctx),
+            Some(Stop::File(path)) => self.open_file(path),
             Some(Stop::Thread { id, who, path, .. }) => self.compose(Target::Thread { id, who, path }),
             _ => Reply::Handled,
         }
     }
 
-    /// ↩ on a changed file.
-    ///
-    /// REVIEW HOOK: this is where "open review at this file" goes. Until
-    /// the Review screen exists, the file's diff opens here, read with
-    /// `pull_request_diff`; the Review screen replaces this body with a
-    /// `Reply` that opens it at `path`.
-    fn open_file(&mut self, path: String, ctx: &Ctx) -> Reply {
+    /// ↩ on a changed file: the review, at that file.
+    fn open_file(&mut self, path: String) -> Reply {
+        self.open_review(Some(path))
+    }
+
+    /// The review of this pull request, over the whole window.
+    fn open_review(&mut self, at: Option<String>) -> Reply {
         let Some(n) = self.number else {
             return Reply::Handled;
         };
-        self.file = Some((path.clone(), DiffPane::new(Arc::new(self.file_diff(&path).unwrap_or_default()))));
-        if self.diff.as_ref().is_none_or(|(m, _)| *m != n)
-            && !self.diff_loading
-            && let Some(gh) = ctx.github.handle().cloned()
-        {
-            self.diff_loading = true;
-            ctx.run(Job::new(PULL_LANE, "pr-diff", move |_| gh.pull_request_diff(n, DiffLimits::default()).map(|d| (n, Arc::new(d)))).coalesced());
-        }
-        Reply::Push(Page::Detail(format!("{n}:{path}")))
+        self.review = Some(at);
+        self.typing = false;
+        Reply::Push(Page::Detail(format!("{n}:review")))
     }
 
-    /// The part of the pull request's diff that is `path`.
-    fn file_diff(&self, path: &str) -> Option<Diff> {
-        let (n, diff) = self.diff.as_ref()?;
-        if Some(*n) != self.number {
-            return None;
-        }
-        let file = diff.files.iter().find(|f| f.path().is_some_and(|p| p.to_string_lossy() == path))?;
-        Some(Diff { files: vec![file.clone()], truncated: diff.truncated })
+    /// The review asked for, once.
+    pub fn take_review(&mut self) -> Option<Option<String>> {
+        self.review.take()
+    }
+
+    /// The detail read, its row while it loads, the files read.
+    pub fn detail_ref(&self) -> Option<&PullRequestDetail> {
+        self.detail().map(|d| &**d)
+    }
+
+    pub fn summary(&self) -> Option<&PullRequest> {
+        self.pr()
+    }
+
+    pub fn files_of(&self) -> Option<&PrFiles> {
+        self.number.and_then(|n| self.files.get(&n))
     }
 
     /// Write a reply to `target`: its draft comes back if there is one.
@@ -1067,6 +1044,9 @@ impl Pull {
         if m.alt || m.ctrl {
             return Reply::Ignored;
         }
+        if *key == Key::Char("R".into()) {
+            return self.open_review(None);
+        }
         let room = || self.room(ctx, self.banner(ctx).is_some());
         match key {
             Key::Left | Key::Right | Key::Tab if self.merge_focus => {
@@ -1169,6 +1149,7 @@ impl Pull {
         }
         match index {
             BACK => Reply::Command(Command::Back),
+            REVIEW => self.open_review(None),
             GITHUB => match self.pr() {
                 Some(p) => Reply::Command(Command::OpenUrl(p.url.clone())),
                 None => Reply::Handled,
@@ -1271,25 +1252,6 @@ impl Pull {
                     Err(e) => self.files_error = Some(e),
                 }
             }
-            "pr-diff" => {
-                self.diff_loading = false;
-                match d.take::<(u32, Arc<Diff>)>() {
-                    Ok((n, diff)) => {
-                        self.diff = Some((n, diff));
-                        self.diff_error = None;
-                        if let Some(path) = self.file.as_ref().map(|f| f.0.clone())
-                            && let Some(fd) = self.file_diff(&path)
-                            && let Some((_, pane)) = self.file.as_mut()
-                        {
-                            pane.set(Arc::new(fd));
-                        }
-                    }
-                    Err(e) => {
-                        self.failed = Some(("Diff not read.".into(), e.to_string()));
-                        self.diff_error = Some(e);
-                    }
-                }
-            }
             "pr-merge" => {
                 self.merging = false;
                 match d.take::<()>() {
@@ -1379,7 +1341,8 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
     vec![
         k(&["j", "k"], "Scroll, stopping on checks, threads, commits and files"),
         k(&["[", "]"], "Previous / next tab"),
-        k(&["↩"], "Open the check's page, the file, or reply in the thread"),
+        k(&["↩"], "Open the check's page, review the file, or reply in the thread"),
+        k(&["⇧R"], "Review the changes"),
         k(&["m"], "Go to merge box  (← → choose how)"),
         k(&["⌘↩"], "Merge (asks first)"),
         k(&["r"], "Reply  (⌘↩ sends, Esc keeps the draft)"),

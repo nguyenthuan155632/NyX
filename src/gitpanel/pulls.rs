@@ -14,6 +14,7 @@ use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, Pr
 use super::github::{Access, COUNTS_LANE, LIST_LANE};
 use super::list::Page;
 use super::pull::{self, Pull};
+use super::review::{self, Review};
 use super::screen::{self, BANNER, Command, Ctx, Reply, Screen};
 use super::shared::ago;
 use super::worker::{Done, Job};
@@ -77,6 +78,8 @@ pub struct Pulls {
     checkout_failed: Option<String>,
     /// The page of one pull request.
     pull: Pull,
+    /// The review of the pull request open (`N:review`).
+    review: Review,
 }
 
 /// The filter shown, `Open` at first.
@@ -527,11 +530,39 @@ impl Pulls {
     fn sync_page(&mut self, page: &Page, ctx: &Ctx) {
         if let Page::Detail(id) = page
             && let Ok(n) = id.split(':').next().unwrap_or_default().parse::<u32>()
-            && self.pull.number() != Some(n)
         {
-            let summary = self.lists.iter().flatten().flat_map(|l| l.prs.iter()).find(|p| p.number == n).cloned();
-            let summary = summary.or_else(|| ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).map(|a| a.pr.clone()));
-            self.pull.open(n, summary, ctx);
+            if self.pull.number() != Some(n) {
+                let summary = self.lists.iter().flatten().flat_map(|l| l.prs.iter()).find(|p| p.number == n).cloned();
+                let summary = summary.or_else(|| ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).map(|a| a.pr.clone()));
+                self.pull.open(n, summary, ctx);
+            }
+            if is_review(id) && self.review.number() != Some(n) {
+                self.review.open(n, None, self.pull.detail_ref(), self.pull.files_of(), ctx);
+            }
+        }
+    }
+
+    /// The pull request's page asked for its review: open it.
+    fn take_review(&mut self, ctx: &Ctx) {
+        if let Some(at) = self.pull.take_review()
+            && let Some(n) = self.pull.number()
+        {
+            self.review.open(n, at, self.pull.detail_ref(), self.pull.files_of(), ctx);
+        }
+    }
+
+    /// The review wrote to GitHub: the pull request's detail reads again
+    /// (threads, the pending review), and after a review was submitted the
+    /// lists and the store too.
+    fn follow_review(&mut self, ctx: &Ctx) {
+        if self.review.take_reload() {
+            self.pull.reload(ctx);
+        }
+        if self.review.take_changed() {
+            ctx.github.refresh();
+            if ctx.github.access == Access::Ready {
+                self.load(ctx);
+            }
         }
     }
 }
@@ -560,9 +591,10 @@ impl Screen for Pulls {
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         match page {
             Page::List => self.list_view(ctx),
-            Page::Detail(id) => {
+            Page::Detail(id) if is_review(id) => self.review.view(self.pull.detail_ref(), self.pull.summary(), ctx),
+            Page::Detail(_) => {
                 let extra = self.banner(ctx).filter(|_| self.checkout.is_some() || self.checkout_failed.is_some());
-                if is_file(id) { self.pull.file_view(ctx, extra) } else { self.pull.view(ctx, extra) }
+                self.pull.view(ctx, extra)
             }
         }
     }
@@ -579,8 +611,12 @@ impl Screen for Pulls {
 
     fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
         match page {
-            Page::Detail(id) if is_file(id) => Reply::Handled,
-            Page::Detail(_) => self.pull.enter(ctx),
+            Page::Detail(id) if is_review(id) => self.review.enter(),
+            Page::Detail(_) => {
+                let reply = self.pull.enter(ctx);
+                self.take_review(ctx);
+                reply
+            }
             // Signed out, ↩ is the notice's button.
             Page::List if matches!(ctx.github.access, Access::NotSignedIn(_)) && ctx.repo.root.is_some() => {
                 let _ = row;
@@ -593,7 +629,11 @@ impl Screen for Pulls {
     fn key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
         match page {
             Page::List => self.list_key(row, key, m, ctx),
-            Page::Detail(id) if is_file(id) => self.pull.file_key(key, m, ctx),
+            Page::Detail(id) if is_review(id) => {
+                let reply = self.review.key(key, m, self.pull.detail_ref(), ctx);
+                self.follow_review(ctx);
+                reply
+            }
             Page::Detail(_) => {
                 if !self.pull.editing() && !m.cmd && *key == Key::Char("c".into()) {
                     return match self.pull.number() {
@@ -601,15 +641,19 @@ impl Screen for Pulls {
                         None => Reply::Handled,
                     };
                 }
-                self.pull.key(key, m, ctx)
+                let reply = self.pull.key(key, m, ctx);
+                self.take_review(ctx);
+                reply
             }
         }
     }
 
     fn action(&mut self, page: &Page, index: u8, ctx: &Ctx) -> Reply {
         if let Page::Detail(id) = page {
-            if is_file(id) {
-                return Reply::Handled;
+            if is_review(id) {
+                let reply = self.review.action(index, self.pull.detail_ref(), ctx);
+                self.follow_review(ctx);
+                return reply;
             }
             if index == pull::CHECKOUT {
                 return match self.pull.number() {
@@ -617,7 +661,9 @@ impl Screen for Pulls {
                     None => Reply::Handled,
                 };
             }
-            return self.pull.action(index, ctx);
+            let reply = self.pull.action(index, ctx);
+            self.take_review(ctx);
+            return reply;
         }
         match index {
             BANNER => {
@@ -644,7 +690,12 @@ impl Screen for Pulls {
         }
     }
 
-    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, ctx: &Ctx) -> Reply {
+    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, text: &str, ctx: &Ctx) -> Reply {
+        if tag.starts_with("rv-") {
+            let reply = self.review.confirmed(tag, text, self.pull.detail_ref(), ctx);
+            self.follow_review(ctx);
+            return reply;
+        }
         self.pull.confirmed(tag, ctx)
     }
 
@@ -696,8 +747,17 @@ impl Screen for Pulls {
                 ctx.github.refresh();
                 Reply::Handled
             }
+            t if t.starts_with("rv-") => {
+                let reply = self.review.done(d, ctx);
+                self.follow_review(ctx);
+                reply
+            }
             _ => {
+                let detail = d.tag == "pr-detail";
                 let reply = self.pull.done(d, ctx);
+                if detail {
+                    self.review.on_detail(self.pull.detail_ref(), ctx);
+                }
                 if self.pull.take_changed() {
                     // Merged, commented: the lists and the store too.
                     ctx.github.refresh();
@@ -763,30 +823,47 @@ impl Screen for Pulls {
 
     fn scroll(&mut self, page: &Page, points: f32, ctx: &Ctx) -> bool {
         match page {
-            Page::Detail(id) if is_file(id) => self.pull.file_scroll(points, ctx),
+            Page::Detail(id) if is_review(id) => self.review.scroll(points, self.pull.detail_ref(), ctx),
             Page::Detail(_) => self.pull.scroll(points, ctx),
             Page::List => false,
         }
     }
 
     fn editing(&self, page: &Page) -> bool {
-        matches!(page, Page::Detail(_)) && self.pull.editing()
+        match page {
+            Page::Detail(id) if is_review(id) => self.review.editing(),
+            Page::Detail(_) => self.pull.editing(),
+            Page::List => false,
+        }
     }
 
     fn insert(&mut self, text: &str, ctx: &Ctx) {
-        self.pull.insert(text, ctx);
+        if self.review.editing() {
+            self.review.insert(text);
+        } else {
+            self.pull.insert(text, ctx);
+        }
     }
 
     fn preedit(&mut self, text: String, ctx: &Ctx) {
-        self.pull.preedit(text, ctx);
+        if self.review.editing() {
+            self.review.preedit(text);
+        } else {
+            self.pull.preedit(text, ctx);
+        }
     }
 
     fn end_composition(&mut self) -> bool {
-        self.pull.end_composition()
+        self.review.end_composition() | self.pull.end_composition()
     }
 
     fn leave_field(&mut self) {
+        self.review.leave_field();
         self.pull.leave_field();
+    }
+
+    fn full(&self, page: &Page) -> bool {
+        matches!(page, Page::Detail(id) if is_review(id))
     }
 
     fn shortcuts(&self) -> Vec<(Vec<String>, String)> {
@@ -801,14 +878,16 @@ impl Screen for Pulls {
     }
 
     fn more_shortcuts(&self) -> Vec<(String, screen::Shortcuts)> {
-        vec![("Pull request".into(), pull::shortcuts())]
+        vec![("Pull request".into(), pull::shortcuts()), ("Review".into(), review::shortcuts())]
     }
 }
 
-/// The page of a changed file of a pull request ("418:src/a.rs").
-fn is_file(id: &str) -> bool {
-    id.contains(':')
+/// The review of a pull request ("418:review").
+fn is_review(id: &str) -> bool {
+    id.ends_with(":review")
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod review_tests;

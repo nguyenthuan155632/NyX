@@ -27,7 +27,6 @@ const PAD: f32 = 10.0;
 /// a word's worth of state that never relies on colour alone (each has its
 /// own icon).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // the checks' marks come with `Branches::set_pull_requests`
 pub enum PrMark {
     /// Open, checks passing (✓, mint).
     Passing,
@@ -54,6 +53,18 @@ impl PrMark {
             PrState::Draft => PrMark::Draft,
             PrState::Merged => PrMark::Merged,
             PrState::Closed => PrMark::Closed,
+        }
+    }
+
+    /// GitHub's state, and for an open pull request its checks when known
+    /// (skipped ones say nothing).
+    pub fn with_checks(state: nyx_git::github::PrState, checks: Option<nyx_git::github::CheckState>) -> PrMark {
+        use nyx_git::github::{CheckState, PrState};
+        match (state, checks) {
+            (PrState::Open, Some(CheckState::Passed)) => PrMark::Passing,
+            (PrState::Open, Some(CheckState::Failed)) => PrMark::Failing,
+            (PrState::Open, Some(CheckState::Pending)) => PrMark::Pending,
+            _ => PrMark::of(state),
         }
     }
 

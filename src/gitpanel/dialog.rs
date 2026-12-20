@@ -1,22 +1,28 @@
 //! A confirmation over the Git panel, for what cannot be undone (delete a
-//! branch, force push). Focus starts on Cancel and Tab moves through the
-//! controls; the destructive action never runs on a plain Return, only on
-//! its modifier shortcut (⌘⌫, ⌥⌘P) or a click.
+//! branch, force push, merge, submit a review). Focus starts on Cancel and
+//! Tab moves through the controls; the action never runs on a plain
+//! Return, only on its modifier shortcut (⌘⌫, ⌥⌘P, ⌘↩, ⇧⌘↩, ⌥↩) or a
+//! click. A dialog can hold a multi-line field (a review's summary): Return
+//! there is a new line.
 
+use super::textarea::{Edit, TextArea};
 use super::{Key, Mods};
+use crate::ui::git::cards::FieldView;
 use crate::ui::git::{ButtonKind, ButtonView, DialogView, Span};
 
 /// The modifier shortcut that confirms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     /// ⌘⌫, for deletes.
-    // Only `confirm_delete` makes it, for the Branches screen to come.
-    #[allow(dead_code)]
     CmdBackspace,
     /// ⌥⌘P, for a force push.
     AltCmdP,
-    /// ⌘↩, for merging a pull request.
+    /// ⌘↩, for merging a pull request and approving one.
     CmdEnter,
+    /// ⇧⌘↩, for requesting changes.
+    ShiftCmdEnter,
+    /// ⌥↩, for a review that only comments.
+    AltEnter,
 }
 
 impl Confirm {
@@ -25,6 +31,8 @@ impl Confirm {
             Confirm::CmdBackspace => "⌘⌫",
             Confirm::AltCmdP => "⌥⌘P",
             Confirm::CmdEnter => "⌘↩",
+            Confirm::ShiftCmdEnter => "⇧⌘↩",
+            Confirm::AltEnter => "⌥↩",
         }
     }
 
@@ -34,6 +42,8 @@ impl Confirm {
             Confirm::CmdBackspace => *key == Key::Backspace && only(true, false),
             Confirm::AltCmdP => matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("p")) && only(true, true),
             Confirm::CmdEnter => *key == Key::Enter && only(true, false),
+            Confirm::ShiftCmdEnter => *key == Key::Enter && m == Mods { cmd: true, shift: true, alt: false, ctrl: false },
+            Confirm::AltEnter => *key == Key::Enter && only(false, true),
         }
     }
 }
@@ -43,6 +53,8 @@ impl Confirm {
 pub enum Control {
     Check,
     Radio(usize),
+    /// The text field.
+    Field,
     Cancel,
     Confirm,
 }
@@ -53,8 +65,11 @@ pub enum Reply {
     /// Still open, maybe changed.
     Open,
     Cancelled,
-    /// Confirmed, with the box ticked or not and the option chosen.
-    Confirmed { tag: String, check: bool, radio: usize },
+    /// Confirmed, with the box ticked or not, the option chosen and what
+    /// the field holds.
+    Confirmed { tag: String, check: bool, radio: usize, text: String },
+    /// ⌘V in the field: the clipboard's text comes with `insert`.
+    Paste,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,21 +84,40 @@ pub struct Dialog {
     /// A pair of options (label, line under it), one chosen.
     pub radios: Vec<(String, Option<String>)>,
     pub radio: usize,
+    /// A multi-line field and its placeholder.
+    pub field: Option<Box<(TextArea, String)>>,
     pub confirm: String,
     pub shortcut: Confirm,
+    /// The action is not destructive: drawn as the primary button.
+    pub primary: bool,
     /// Index in `controls` of the focused one.
     pub focus: usize,
 }
 
+/// Lines of room in a dialog's field.
+pub const FIELD_ROWS: usize = 4;
+
 impl Dialog {
     pub fn new(tag: &str, title: Vec<Span>, text: Vec<Span>, confirm: &str, shortcut: Confirm) -> Self {
-        let mut d = Dialog { tag: tag.into(), title, text, check: None, radios: Vec::new(), radio: 0, confirm: confirm.into(), shortcut, focus: 0 };
+        let mut d = Dialog { tag: tag.into(), title, text, check: None, radios: Vec::new(), radio: 0, field: None, confirm: confirm.into(), shortcut, primary: false, focus: 0 };
         d.focus = d.index(Control::Cancel);
         d
     }
 
-    // Only `confirm_delete` asks it, for the Branches screen to come.
-    #[allow(dead_code)]
+    /// A field for optional text (`placeholder` while empty), above the
+    /// buttons; the focus stays on Cancel.
+    pub fn with_field(mut self, placeholder: &str) -> Self {
+        self.field = Some(Box::new((TextArea::default(), placeholder.into())));
+        self.focus = self.index(Control::Cancel);
+        self
+    }
+
+    /// The action is drawn as the primary button rather than a danger one.
+    pub fn primary(mut self) -> Self {
+        self.primary = true;
+        self
+    }
+
     pub fn with_check(mut self, label: &str, on: bool) -> Self {
         self.check = Some((label.into(), on));
         self.focus = self.index(Control::Cancel);
@@ -104,6 +138,9 @@ impl Dialog {
             c.push(Control::Check);
         }
         c.extend((0..self.radios.len()).map(Control::Radio));
+        if self.field.is_some() {
+            c.push(Control::Field);
+        }
         c.extend([Control::Cancel, Control::Confirm]);
         c
     }
@@ -118,7 +155,32 @@ impl Dialog {
     }
 
     fn confirmed(&self) -> Reply {
-        Reply::Confirmed { tag: self.tag.clone(), check: self.check.as_ref().is_some_and(|c| c.1), radio: self.radio }
+        let text = self.field.as_ref().map(|f| f.0.text.clone()).unwrap_or_default();
+        Reply::Confirmed { tag: self.tag.clone(), check: self.check.as_ref().is_some_and(|c| c.1), radio: self.radio, text }
+    }
+
+    /// The field has the keys: text goes into it.
+    pub fn editing(&self) -> bool {
+        self.field.is_some() && self.focused() == Control::Field
+    }
+
+    /// Text typed, pasted or committed by an input method in the field.
+    pub fn insert(&mut self, text: &str) {
+        if self.editing()
+            && let Some((a, _)) = self.field.as_deref_mut()
+        {
+            a.preedit.clear();
+            a.insert(text);
+        }
+    }
+
+    /// What an input method is composing in the field.
+    pub fn preedit(&mut self, text: String) {
+        if self.editing()
+            && let Some((a, _)) = self.field.as_deref_mut()
+        {
+            a.preedit = text;
+        }
     }
 
     /// Act on `control` as a click or Space does.
@@ -137,6 +199,7 @@ impl Dialog {
                 self.radio = i.min(self.radios.len().saturating_sub(1));
                 Reply::Open
             }
+            Control::Field => Reply::Open,
             Control::Cancel => Reply::Cancelled,
             Control::Confirm => self.confirmed(),
         }
@@ -147,6 +210,16 @@ impl Dialog {
             return self.confirmed();
         }
         let n = self.controls().len();
+        if self.editing()
+            && !matches!(key, Key::Escape | Key::Tab)
+            && let Some((a, _)) = self.field.as_deref_mut()
+        {
+            // Return is a new line here: only the shortcut confirms.
+            return match a.key(key, m) {
+                Edit::Paste => Reply::Paste,
+                Edit::Handled | Edit::Ignored => Reply::Open,
+            };
+        }
         match key {
             Key::Escape => Reply::Cancelled,
             Key::Tab if m.shift => {
@@ -179,8 +252,21 @@ impl Dialog {
             check: self.check.clone(),
             radios: self.radios.clone(),
             radio: self.radio,
+            field: self.field.as_deref().map(|(a, placeholder)| FieldView {
+                area: a.view(FIELD_ROWS),
+                placeholder: placeholder.clone(),
+                focused: self.editing(),
+                rows: FIELD_ROWS,
+                ..FieldView::default()
+            }),
             cancel: ButtonView { label: "Cancel".into(), kind: ButtonKind::Default, icon: None, keys: Some("Esc".into()), disabled: false },
-            confirm: ButtonView { label: self.confirm.clone(), kind: ButtonKind::Danger, icon: None, keys: Some(self.shortcut.keys().into()), disabled: false },
+            confirm: ButtonView {
+                label: self.confirm.clone(),
+                kind: if self.primary { ButtonKind::Primary } else { ButtonKind::Danger },
+                icon: None,
+                keys: Some(self.shortcut.keys().into()),
+                disabled: false,
+            },
             focus: self.focused(),
         }
     }
@@ -230,12 +316,12 @@ mod tests {
         assert_eq!(d.key(&Key::Char(" ".into()), NONE), Reply::Open);
         assert_eq!(d.key(&Key::Backspace, NONE), Reply::Open, "⌫ alone");
         assert_eq!(d.key(&Key::Backspace, Mods { alt: true, ..CMD }), Reply::Open, "⌥⌘⌫ is not it");
-        assert_eq!(d.key(&Key::Backspace, CMD), Reply::Confirmed { tag: "delete".into(), check: false, radio: 0 });
-        assert_eq!(d.press(Control::Confirm), Reply::Confirmed { tag: "delete".into(), check: false, radio: 0 });
+        assert_eq!(d.key(&Key::Backspace, CMD), Reply::Confirmed { tag: "delete".into(), check: false, radio: 0, text: String::new() });
+        assert_eq!(d.press(Control::Confirm), Reply::Confirmed { tag: "delete".into(), check: false, radio: 0, text: String::new() });
         let mut f = force();
         assert_eq!(f.key(&Key::Char("p".into()), CMD), Reply::Open, "⌘P alone");
         assert_eq!(f.key(&Key::Backspace, CMD), Reply::Open, "another dialog's shortcut");
-        assert_eq!(f.key(&Key::Char("p".into()), Mods { alt: true, ..CMD }), Reply::Confirmed { tag: "force".into(), check: false, radio: 0 });
+        assert_eq!(f.key(&Key::Char("p".into()), Mods { alt: true, ..CMD }), Reply::Confirmed { tag: "force".into(), check: false, radio: 0, text: String::new() });
     }
 
     #[test]
@@ -253,7 +339,7 @@ mod tests {
         d.key(&Key::Tab, Mods { shift: true, ..NONE });
         assert_eq!(d.focused(), Control::Check);
         d.key(&Key::Char(" ".into()), NONE);
-        assert_eq!(d.key(&Key::Backspace, CMD), Reply::Confirmed { tag: "delete".into(), check: true, radio: 0 });
+        assert_eq!(d.key(&Key::Backspace, CMD), Reply::Confirmed { tag: "delete".into(), check: true, radio: 0, text: String::new() });
         let mut f = force();
         f.key(&Key::Tab, NONE);
         f.key(&Key::Tab, NONE);
@@ -263,6 +349,44 @@ mod tests {
         f.key(&Key::Down, NONE);
         assert_eq!(f.radio, 0, "round to the first");
         f.press(Control::Radio(1));
-        assert_eq!(f.press(Control::Confirm), Reply::Confirmed { tag: "force".into(), check: false, radio: 1 });
+        assert_eq!(f.press(Control::Confirm), Reply::Confirmed { tag: "force".into(), check: false, radio: 1, text: String::new() });
+    }
+
+    /// A review's dialog: a summary field, focus on Cancel, Return a new
+    /// line in the field, only the shortcut (or a click) submits.
+    #[test]
+    fn a_field_takes_text_and_return_never_submits() {
+        let mut d = Dialog::new("approve", vec![Span::plain("Approve #412?")], Vec::new(), "Approve", Confirm::CmdEnter).with_field("Summary (optional)").primary();
+        assert_eq!(d.controls(), [Control::Field, Control::Cancel, Control::Confirm]);
+        assert_eq!(d.focused(), Control::Cancel);
+        assert!(!d.editing());
+        // Letters on Cancel go nowhere; Return cancels there.
+        assert_eq!(d.key(&Key::Char("x".into()), NONE), Reply::Open);
+        d.key(&Key::Tab, Mods { shift: true, ..NONE });
+        assert!(d.editing());
+        d.insert("Looks good");
+        assert_eq!(d.key(&Key::Enter, NONE), Reply::Open, "Return is a new line");
+        d.key(&Key::Char("!".into()), NONE);
+        assert_eq!(d.field.as_ref().unwrap().0.text, "Looks good\n!");
+        assert_eq!(d.key(&Key::Char("v".into()), CMD), Reply::Paste);
+        assert_eq!(d.key(&Key::Enter, Mods { alt: true, ..NONE }), Reply::Open, "another review's shortcut");
+        assert_eq!(d.key(&Key::Enter, CMD), Reply::Confirmed { tag: "approve".into(), check: false, radio: 0, text: "Looks good\n!".into() });
+        let v = d.view();
+        assert_eq!(v.confirm.kind, ButtonKind::Primary);
+        assert!(v.field.is_some_and(|f| f.focused));
+        // Tab to the action, then Return: nothing.
+        d.key(&Key::Tab, NONE);
+        d.key(&Key::Tab, NONE);
+        assert_eq!(d.focused(), Control::Confirm);
+        assert_eq!(d.key(&Key::Enter, NONE), Reply::Open);
+        // Another review's shortcut on Cancel cancels; it never submits.
+        let mut c = Dialog::new("comment", Vec::new(), Vec::new(), "Comment", Confirm::AltEnter);
+        assert_eq!(c.key(&Key::Enter, CMD), Reply::Cancelled);
+        let mut c = Dialog::new("comment", Vec::new(), Vec::new(), "Comment", Confirm::AltEnter);
+        assert!(matches!(c.key(&Key::Enter, Mods { alt: true, ..NONE }), Reply::Confirmed { .. }));
+        let mut r = Dialog::new("changes", Vec::new(), Vec::new(), "Request changes", Confirm::ShiftCmdEnter);
+        assert_eq!(r.key(&Key::Enter, CMD), Reply::Cancelled);
+        let mut r = Dialog::new("changes", Vec::new(), Vec::new(), "Request changes", Confirm::ShiftCmdEnter);
+        assert!(matches!(r.key(&Key::Enter, Mods { shift: true, ..CMD }), Reply::Confirmed { .. }));
     }
 }

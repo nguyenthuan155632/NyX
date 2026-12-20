@@ -10,9 +10,8 @@
 //! drawn. `layout` does that once per diff and width (screens keep it,
 //! see `gitpanel::diffpane`); `DiffLayout::view` picks the rows in view.
 //!
-//! Unified only for now. The split mode pairs lines with
-//! `nyx_git::split_rows`; its layout goes beside `layout` when a screen
-//! wants it.
+//! This is the unified view of whole diffs. A pull request's review lays
+//! one file out unified or split, with its threads, in `split`.
 
 use std::ops::Range;
 
@@ -199,7 +198,9 @@ pub struct DiffLayout {
     pub total: f32,
 }
 
-fn notes(f: &FileDiff) -> Vec<Note> {
+/// What a file's diff says besides its lines: a rename, a mode change,
+/// binary, a nested repository, nothing changed.
+pub fn notes(f: &FileDiff) -> Vec<Note> {
     let mut v = Vec::new();
     if matches!(f.status, FileStatus::Renamed | FileStatus::Copied)
         && let Some(old) = &f.old_path
@@ -343,8 +344,9 @@ fn file_row(f: &FileDiff) -> DiffRowKind {
 }
 
 /// Context, added or removed, as drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
+    #[default]
     Context,
     Added,
     Removed,

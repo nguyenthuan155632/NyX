@@ -6,7 +6,6 @@
 
 use super::{
     BannerView, ButtonKind, ButtonView, ChipStyle, ChipView, DialogView, Icon, Inline, InputView, Lead, NoticeView, OneLine, Span, Status, Tone,
-    TwoLine,
 };
 use crate::gitpanel::{BANNER, Control};
 use crate::scene::{Font, Label, Prim, Quad, Rect, Rgba, rgb};
@@ -545,12 +544,6 @@ fn inlines(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, items:
                 let font = span_font(sp, false);
                 at += text_cut(ui, out, at, cy, &sp.text, (font, size, span_color(sp, selected, hover)), room);
             }
-            Inline::Avatar(name) => {
-                if room < 16.0 * s {
-                    break;
-                }
-                at += avatar(ui, out, at, cy, name);
-            }
             Inline::Chip(c) => {
                 if chip_width(ui, c) > room {
                     break;
@@ -563,16 +556,6 @@ fn inlines(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, items:
                     break;
                 }
                 at += draw_counts(ui, out, at + w - 6.0 * s * (counts(*a, *r).len() == 1) as u8 as f32, cy, *a, *r);
-            }
-            Inline::Icon(ic, t, word) => {
-                let c = tone(*t);
-                let w = 18.0 * s + ui.width(word, Font::Ui, size);
-                if w > room {
-                    break;
-                }
-                icon(out, *ic, at, cy - 7.0 * s, 14.0 * s, c);
-                text(out, at + 18.0 * s, cy, word.clone(), (Font::Ui, size, c), None);
-                at += w;
             }
         }
     }
@@ -587,13 +570,11 @@ fn inlines_width(ui: &mut Ui, items: &[Inline]) -> f32 {
     for item in items {
         w += match item {
             Inline::Text(sp) => ui.width(&sp.text, span_font(sp, false), size),
-            Inline::Avatar(_) => 16.0 * s,
             Inline::Chip(c) => chip_width(ui, c),
             Inline::Counts(a, r) => {
                 let parts = counts(*a, *r);
                 parts.iter().map(|(t, _)| ui.width(t, Font::Mono, size)).sum::<f32>() + 6.0 * s * parts.len().saturating_sub(1) as f32
             }
-            Inline::Icon(_, _, word) => 18.0 * s + ui.width(word, Font::Ui, size),
         };
     }
     w
@@ -611,10 +592,6 @@ pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row
         Lead::Status(st) => {
             status_box(ui, out, x, cy, st);
             x += 28.0 * s;
-        }
-        Lead::Icon(i, t) => {
-            icon(out, i, x, cy - 7.0 * s, 14.0 * s, tone(t));
-            x += 24.0 * s;
         }
     }
     let right = r.x + r.w - 8.0 * s;
@@ -677,32 +654,6 @@ fn hints_width(ui: &mut Ui, hs: &[super::Hint]) -> f32 {
         w += keycaps_width(ui, &h.keys) + 6.0 * s + ui.width(&h.word, Font::Ui, 12.0 * s);
     }
     w
-}
-
-/// A two-line row (56pt): icon, title, number and age on the first line;
-/// under the title, its details (avatar, author, branch, chips…).
-pub(in crate::ui) fn two_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &TwoLine, selected: bool, hover: bool) {
-    let s = ui.s;
-    row_fill(ui, out, r, selected, hover);
-    let x = r.x + 10.0 * s;
-    let right = r.x + r.w - 10.0 * s;
-    let (cy1, cy2) = (r.y + r.h / 2.0 - 10.5 * s, r.y + r.h / 2.0 + 10.5 * s);
-    icon(out, row.icon, x, cy1 - 8.0 * s, 16.0 * s, tone(row.tone));
-    let tx = x + 24.0 * s;
-    let mut end = right;
-    if let Some(age) = &row.age {
-        let size = 12.0 * s;
-        let w = ui.width(age, Font::Ui, size);
-        text(out, right - w, cy1, age.clone(), (Font::Ui, size, dim_on(selected, hover)), None);
-        end = right - w.max(26.0 * s) - 10.0 * s;
-    }
-    let number_w = row.number.as_ref().map_or(0.0, |n| ui.width(n, Font::Mono, 12.0 * s) + 8.0 * s);
-    let room = (end - tx - number_w).max(0.0);
-    let tw = text_cut(ui, out, tx, cy1, &row.title, (Font::UiMedium, 13.5 * s, TEXT), room);
-    if let Some(n) = &row.number {
-        text(out, tx + tw + 8.0 * s, cy1, n.clone(), (Font::Mono, 12.0 * s, dim_on(selected, hover)), None);
-    }
-    inlines(ui, out, tx, cy2, right, &row.sub, (selected, hover));
 }
 
 /// A label row inside a list: the section label and its count.
@@ -950,6 +901,11 @@ pub fn radio(out: &mut Vec<Prim>, x: f32, cy: f32, on: bool, s: f32) {
     }
 }
 
+/// Height of a dialog's field, in points.
+fn field_h(f: &super::cards::FieldView) -> f32 {
+    f.rows.max(1) as f32 * super::cards::FIELD_LINE + 14.0
+}
+
 /// Room the dialog takes at width `w`: its padding, title, text, box,
 /// options and buttons, in pixels.
 fn dialog_layout(ui: &mut Ui, d: &DialogView, w: f32) -> (Lines, Lines, f32) {
@@ -969,6 +925,9 @@ fn dialog_layout(ui: &mut Ui, d: &DialogView, w: f32) -> (Lines, Lines, f32) {
         for (i, (_, sub)) in d.radios.iter().enumerate() {
             h += if i > 0 { 8.0 * s } else { 0.0 } + 18.0 * s + if sub.is_some() { 18.0 * s } else { 0.0 };
         }
+    }
+    if let Some(f) = &d.field {
+        h += 12.0 * s + field_h(f) * s;
     }
     h += 12.0 * s + 28.0 * s + 16.0 * s;
     (title, body, h)
@@ -1031,6 +990,12 @@ pub(in crate::ui) fn dialog(ui: &mut Ui, out: &mut Vec<Prim>, panel: Rect, d: &D
             }
             y += rh;
         }
+    }
+    if let Some(f) = &d.field {
+        y += 12.0 * s;
+        let fr = Rect::new(x, y, inner, field_h(f) * s);
+        super::cards::field_box(ui, out, fr, f, Hit::GitDialog(Control::Field));
+        y += fr.h;
     }
     y += 12.0 * s;
     let cy = y + 14.0 * s;
@@ -1127,13 +1092,6 @@ pub fn icon(out: &mut Vec<Prim>, i: Icon, x: f32, y: f32, size: f32, c: Rgba) {
             for (gx, gy) in [(4.0, 4.0), (13.0, 4.0), (4.0, 13.0), (13.0, 13.0)] {
                 p.rect(gx, gy, 7.0, 7.0, 1.5);
             }
-        }
-        Icon::Keyboard => {
-            p.rect(3.0, 7.0, 18.0, 10.0, 2.0);
-            for kx in [7.0, 11.0, 15.0] {
-                p.line(&[(kx, 11.0), (kx + 1.0, 11.0)]);
-            }
-            p.line(&[(8.0, 14.0), (16.0, 14.0)]);
         }
         Icon::Search => {
             p.circle(10.5, 10.5, 6.0);
@@ -1412,7 +1370,7 @@ mod tests {
     fn icons_stay_in_their_square() {
         use Icon::*;
         for i in [
-            Branch, PullRequest, Draft, Merge, Commit, Check, Cross, Clock, Comment, ChevronRight, ChevronDown, Expand, Grid, Keyboard, Search, Repo, ArrowUp,
+            Branch, PullRequest, Draft, Merge, Commit, Check, Cross, Clock, Comment, ChevronRight, ChevronDown, Expand, Grid, Search, Repo, ArrowUp,
             ArrowDown, Fetch, Offline, Lock, Warning, Push, Pull, Pencil,
         ] {
             let mut out = Vec::new();

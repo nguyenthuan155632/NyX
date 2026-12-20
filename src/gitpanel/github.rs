@@ -26,6 +26,9 @@ pub const LIST_LANE: &str = "github-list";
 pub const COUNTS_LANE: &str = "github-counts";
 /// The lane of a pull request's detail, files and diff.
 pub const PULL_LANE: &str = "github-pull";
+/// The lane of a pull request's whole diff, for its review: read beside
+/// the detail and the files, not after them.
+pub const DIFF_LANE: &str = "github-diff";
 /// The lane of what changes GitHub or the checkout: merge, comment,
 /// reply, resolve, checkout. One at a time.
 pub const WRITE_LANE: &str = "github-write";

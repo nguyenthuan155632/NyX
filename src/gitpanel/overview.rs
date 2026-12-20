@@ -952,7 +952,7 @@ impl Screen for Overview {
         }
     }
 
-    fn confirmed(&mut self, tag: &str, _check: bool, radio: usize, ctx: &Ctx) -> Reply {
+    fn confirmed(&mut self, tag: &str, _check: bool, radio: usize, _text: &str, ctx: &Ctx) -> Reply {
         if tag == "force_push" {
             self.force = None;
             let mode = if radio == 0 { PushMode::ForceWithLease } else { PushMode::Force };

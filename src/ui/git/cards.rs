@@ -214,11 +214,30 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &CardHead) {
 }
 
 fn field(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FieldView) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     let rows = f.rows.max(1);
     let fr = Rect::new(r.x, r.y + 4.0 * s, r.w, (rows as f32 * FIELD_LINE + 14.0) * s);
+    field_box(ui, out, fr, f, Hit::GitAction(f.action));
+    // The button line.
+    let cy = fr.y + fr.h + (8.0 + 14.0) * s;
+    let mut start = r.x + r.w;
+    if let Some(b) = &f.button {
+        start = buttons(ui, out, r.x + r.w, cy, std::slice::from_ref(b), r.x) + 8.0 * s;
+    }
+    let mut x = r.x;
+    if let Some(n) = &f.note {
+        x += text_cut(ui, out, x, cy, n, (Font::Ui, 12.0 * s, DIM_RAISED), (start - 10.0 * s - x).max(0.0)) + 14.0 * s;
+    }
+    field_hints(ui, out, x, cy, start, &f.hints);
+}
+
+/// The text box of a field in `fr` (its lines, caret, selection and
+/// composition), which a click on hits as `hit`.
+pub(in crate::ui) fn field_box(ui: &mut Ui, out: &mut Vec<Prim>, fr: Rect, f: &FieldView, hit: Hit) {
+    let (s, hair) = (ui.s, ui.hair);
+    let rows = f.rows.max(1);
     framed(out, fr, 8.0 * s, WINDOW, if f.focused { SELECTED_BORDER } else { BORDER }, hair);
-    ui.hits.push((fr, Hit::GitAction(f.action)));
+    ui.hits.push((fr, hit));
     let size = 12.5 * s;
     let (x0, room) = (fr.x + 10.0 * s, (fr.w - 20.0 * s).max(0.0));
     let line_cy = |k: usize| fr.y + 7.0 * s + (k as f32 + 0.5) * FIELD_LINE * s;
@@ -263,19 +282,14 @@ fn field(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FieldView) {
             }
         }
     }
-    // The button line.
-    let cy = fr.y + fr.h + (8.0 + 14.0) * s;
-    let mut start = r.x + r.w;
-    if let Some(b) = &f.button {
-        start = buttons(ui, out, r.x + r.w, cy, std::slice::from_ref(b), r.x) + 8.0 * s;
-    }
-    let mut x = r.x;
-    if let Some(n) = &f.note {
-        x += text_cut(ui, out, x, cy, n, (Font::Ui, 12.0 * s, DIM_RAISED), (start - 10.0 * s - x).max(0.0)) + 14.0 * s;
-    }
-    for h in &f.hints {
+}
+
+/// Key hints from `x`, up to `end`: those that do not fit are left out.
+fn field_hints(ui: &mut Ui, out: &mut Vec<Prim>, mut x: f32, cy: f32, end: f32, hints: &[Hint]) {
+    let s = ui.s;
+    for h in hints {
         let w = widgets::keycaps_width(ui, &h.keys) + 6.0 * s + ui.width(&h.word, Font::Ui, 12.0 * s);
-        if x + w > start - 10.0 * s {
+        if x + w > end - 10.0 * s {
             break;
         }
         x += widgets::keycaps(ui, out, x, cy, &h.keys, DIM_RAISED) + 6.0 * s;
