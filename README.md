@@ -74,6 +74,10 @@ How these were measured, and how to run them yourself:
   directories are back, with files open in NyX's editor at the same line
 
 <p align="center">
+  <img src="docs/screenshots/editor.png" width="820" alt="The title bar with two tab groups, two terminal sessions on the left and three files on the right, above the sidebar and a Rust file open in NyX's editor">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/glass.png" width="820" alt="The glass controls open under the title bar, with sliders for fill and blur">
 </p>
 
@@ -121,10 +125,6 @@ How these were measured, and how to run them yourself:
 - Long lines wrap in Markdown and plain text (⌥Z switches it for any file),
   and a file changed by another program is reloaded, or asked about when
   you have changes of your own. See [docs/editor.md](docs/editor.md).
-
-<p align="center">
-  <img src="docs/screenshots/editor.png" width="820" alt="The sidebar with the project's files, changed ones tinted, next to a Rust file open in NyX's editor in its own tab">
-</p>
 
 **A status bar that knows things**
 - Git branch and changed files, the running program, how the last command
