@@ -12,7 +12,9 @@
 //! Requests:
 //!
 //! - `nyx 1 open window` (or `tab`) and a newline, then the directory's
-//!   bytes up to the end, nothing for the default directory.
+//!   bytes up to the end, nothing for the default directory. `nyx 1 open
+//!   preview` and a newline, then a file's absolute path: a tab showing
+//!   the file's preview (`nyx preview`).
 //! - `nyx 1 segment <pane> <key>` and a newline, then the segment's text up
 //!   to the end, nothing to clear it: sets a status segment of a pane, like
 //!   `OSC 1337 SetUserVar=nyx_status_<key>` written by a program in it, but
@@ -80,11 +82,13 @@ const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const STARTING_WAIT: Duration = Duration::from_secs(5);
 
 /// Open a window, or a tab, with the shell in `dir` (the default directory
-/// when `None`).
+/// when `None`); with `preview`, a file tab in the front window showing
+/// the preview of the file `dir` names (`nyx preview`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     pub dir: Option<PathBuf>,
     pub tab: bool,
+    pub preview: bool,
 }
 
 /// Set (or, with empty text, clear) status segment `key` of a pane.
@@ -275,7 +279,12 @@ pub fn socket_path(dir: &Path) -> PathBuf {
 }
 
 pub fn encode(open: &Open) -> Vec<u8> {
-    let mut out = format!("{HEADER}{}\n", if open.tab { "tab" } else { "window" }).into_bytes();
+    let how = match (open.preview, open.tab) {
+        (true, _) => "preview",
+        (false, true) => "tab",
+        (false, false) => "window",
+    };
+    let mut out = format!("{HEADER}{how}\n").into_bytes();
     if let Some(dir) = &open.dir {
         out.extend_from_slice(dir.as_os_str().as_bytes());
     }
@@ -285,9 +294,10 @@ pub fn encode(open: &Open) -> Vec<u8> {
 pub fn decode(bytes: &[u8]) -> Result<Open, String> {
     let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
     let line = std::str::from_utf8(&bytes[..newline]).map_err(|_| "request line is not text")?;
-    let tab = match line.strip_prefix(HEADER) {
-        Some("window") => false,
-        Some("tab") => true,
+    let (tab, preview) = match line.strip_prefix(HEADER) {
+        Some("window") => (false, false),
+        Some("tab") => (true, false),
+        Some("preview") => (true, true),
         _ => return Err(format!("unknown request {line:?}")),
     };
     let rest = &bytes[newline + 1..];
@@ -300,7 +310,10 @@ pub fn decode(bytes: &[u8]) -> Result<Open, String> {
         }
         Some(dir)
     };
-    Ok(Open { dir, tab })
+    if preview && dir.is_none() {
+        return Err("no file to preview".into());
+    }
+    Ok(Open { dir, tab, preview })
 }
 
 /// This process is the one NyX; held for as long as the app runs.
@@ -577,14 +590,19 @@ mod tests {
     #[test]
     fn requests_round_trip() {
         for open in [
-            Open { dir: Some("/Users/me/work".into()), tab: false },
-            Open { dir: Some("/tmp/with\nnewline and spaces".into()), tab: true },
-            Open { dir: None, tab: false },
-            Open { dir: None, tab: true },
+            Open { dir: Some("/Users/me/work".into()), tab: false, preview: false },
+            Open { dir: Some("/tmp/with\nnewline and spaces".into()), tab: true, preview: false },
+            Open { dir: None, tab: false, preview: false },
+            Open { dir: None, tab: true, preview: false },
+            Open { dir: Some("/w/a b#?.md".into()), tab: true, preview: true },
         ] {
             assert_eq!(decode(&encode(&open)), Ok(open));
         }
-        assert_eq!(encode(&Open { dir: Some("/a".into()), tab: true }), b"nyx 1 open tab\n/a");
+        let preview = Open { dir: Some("/w/x.png".into()), tab: true, preview: true };
+        assert_eq!(encode(&preview), b"nyx 1 open preview\n/w/x.png");
+        assert!(decode(b"nyx 1 open preview\n").is_err());
+        assert!(decode(b"nyx 1 open preview\nrelative.md").is_err());
+        assert_eq!(encode(&Open { dir: Some("/a".into()), tab: true, preview: false }), b"nyx 1 open tab\n/a");
     }
 
     #[test]
@@ -617,7 +635,7 @@ mod tests {
         let bytes = encode_segment("1:2", "k", b"two\nlines \xff").unwrap();
         assert_eq!(decode_request(&bytes), Ok(segment(1, 2, "k", "two\nlines \u{fffd}")));
         // Open requests still decode as before.
-        let open = Open { dir: Some("/a".into()), tab: true };
+        let open = Open { dir: Some("/a".into()), tab: true, preview: false };
         assert_eq!(decode_request(&encode(&open)), Ok(Request::Open(open)));
         assert_eq!(pane_ref(5), format!("{}:5", std::process::id()));
     }
@@ -742,7 +760,7 @@ mod tests {
         std::fs::set_permissions(lock_path(&dir), std::fs::Permissions::from_mode(0o444)).unwrap();
         // Released at once, so the `send` below finds nobody running.
         let taken = lock(&dir).map(|l| l.is_some());
-        let sent = send(&dir, &Open { dir: None, tab: false });
+        let sent = send(&dir, &Open { dir: None, tab: false, preview: false });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(taken, Ok(true)), "lock: {taken:?}");
         assert_eq!(sent.unwrap(), Sent::NotRunning);
@@ -761,7 +779,7 @@ mod tests {
         let launches = Arc::new(Mutex::new(0));
         let client = |name: &str| {
             let (dir, tx, app, launches) = (dir.clone(), tx.clone(), app.clone(), launches.clone());
-            let open = Open { dir: Some(PathBuf::from(format!("/{name}"))), tab: false };
+            let open = Open { dir: Some(PathBuf::from(format!("/{name}"))), tab: false, preview: false };
             thread::spawn(move || {
                 let launch_open = open.clone();
                 let app_dir = dir.clone();
@@ -819,7 +837,7 @@ mod tests {
     fn nothing_running() {
         let _no_forks = no_forks();
         let dir = scratch("none");
-        let open = Open { dir: None, tab: false };
+        let open = Open { dir: None, tab: false, preview: false };
         assert_eq!(send(&dir, &open).unwrap(), Sent::NotRunning);
         // A socket file nobody listens on and nobody locks: left by a crash.
         drop(UnixListener::bind(socket_path(&dir)).unwrap());
@@ -847,11 +865,11 @@ mod tests {
                 if tab { Err(QUITTING.into()) } else { Ok(String::new()) }
             })
             .unwrap();
-        let open = Open { dir: Some("/tmp/x y".into()), tab: false };
+        let open = Open { dir: Some("/tmp/x y".into()), tab: false, preview: false };
         assert_eq!(send(&dir, &open).unwrap(), Sent::Delivered);
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), open);
         // The app refuses: the client reports why.
-        let err = send(&dir, &Open { dir: None, tab: true }).unwrap_err();
+        let err = send(&dir, &Open { dir: None, tab: true, preview: false }).unwrap_err();
         assert_eq!(err.to_string(), "NyX is quitting");
         // A bad request gets an error reply rather than a hang.
         let mut raw = UnixStream::connect(socket_path(&dir)).unwrap();
@@ -875,7 +893,7 @@ mod tests {
         let big = SelectTab { window: i64::MAX, index: 0 };
         assert_eq!(decode_request(&encode_select_tab(big)), Ok(Request::SelectTab(big)));
         // The others still decode as before.
-        let open = Open { dir: None, tab: true };
+        let open = Open { dir: None, tab: true, preview: false };
         assert_eq!(decode_request(&encode(&open)), Ok(Request::Open(open)));
     }
 

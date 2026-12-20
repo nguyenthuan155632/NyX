@@ -32,6 +32,10 @@ watermark = true      # the NyX mark behind the text
 # [editor]
 # wrap = "auto"       # long lines in `nyx edit`: "auto" (prose wraps), "on", "off"
 
+# [preview]
+# open = "source"     # Markdown, HTML, CSV from the finder, sidebar, ⌘-click: "source" or "preview"
+# network = false     # let HTML files load from the network
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -66,6 +70,13 @@ Files picked in the [finder](finder.md) (⌘P) open in NyX's own
 line (`"nvim"`, `"zed --wait"`), run through your login shell with the file
 added as the last argument; an empty value means NyX's editor. `VISUAL` and
 `EDITOR` do not change it.
+
+`open` in `[preview]` says how Markdown, HTML and CSV files picked in the
+finder or the sidebar, or ⌘-clicked, open: `"source"` in the editor, or
+`"preview"` as a [preview](preview.md) (a file opened at a line still opens
+in the editor). Images always open as previews. `network = true` lets HTML
+files load images, scripts and styles from the network; the previews NyX
+makes of Markdown, CSV and images never do.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

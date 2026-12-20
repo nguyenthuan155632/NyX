@@ -126,6 +126,13 @@ How these were measured, and how to run them yourself:
   and a file changed by another program is reloaded, or asked about when
   you have changes of your own. See [docs/editor.md](docs/editor.md).
 
+**Previews**
+- Markdown, images, HTML and CSV shown as they are meant to be seen, in the
+  pane: ⌘⇧V or the chip at the top right switches a file between its source
+  and its preview, and images open as previews. Previews follow the file as
+  you save it, and load nothing from the network. See
+  [docs/preview.md](docs/preview.md).
+
 **A status bar that knows things**
 - Git branch and changed files, the running program, how the last command
   ended and how long it took
@@ -180,6 +187,7 @@ nyx ~/work/project                                    # open a directory from an
 | [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
 | [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
+| [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

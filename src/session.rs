@@ -97,7 +97,7 @@ pub enum Node {
 }
 
 /// A file open in NyX's editor and the cursor in it, line and column
-/// from 1 (the column in characters).
+/// from 1 (the column in characters); or an image NyX showed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edit {
     pub file: PathBuf,
@@ -105,10 +105,26 @@ pub struct Edit {
     pub line: usize,
     #[serde(default = "first", deserialize_with = "position")]
     pub col: usize,
+    /// The file's preview was shown over the editor.
+    #[serde(default, skip_serializing_if = "no", deserialize_with = "flag")]
+    pub preview: bool,
+    /// An image shown by `nyx view` (always as a preview), not an editor.
+    #[serde(default, skip_serializing_if = "no", deserialize_with = "flag")]
+    pub view: bool,
 }
 
 fn first() -> usize {
     1
+}
+
+fn no(flag: &bool) -> bool {
+    !flag
+}
+
+/// A flag: false when it is not `true`.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.as_bool().unwrap_or(false))
 }
 
 /// An optional value that does not fit is left out, rather than making the
@@ -157,7 +173,13 @@ impl Edit {
     pub fn of(editing: bool, file: Option<&Path>, pos: Option<(usize, usize)>) -> Option<Edit> {
         let file = file.filter(|f| editing && f.is_absolute() && f.to_str().is_some())?;
         let (line, col) = pos.unwrap_or((1, 1));
-        Some(Edit { file: file.to_path_buf(), line, col })
+        Some(Edit { file: file.to_path_buf(), line, col, preview: false, view: false })
+    }
+
+    /// What a pane holding `nyx view` on `file` saves.
+    pub fn view(file: &Path) -> Option<Edit> {
+        let file = Some(file).filter(|f| f.is_absolute() && f.to_str().is_some())?;
+        Some(Edit { file: file.to_path_buf(), line: 1, col: 1, preview: true, view: true })
     }
 }
 
@@ -666,7 +688,37 @@ mod tests {
     }
 
     fn at(file: &str, line: usize, col: usize) -> Edit {
-        Edit { file: file.into(), line, col }
+        Edit { file: file.into(), line, col, preview: false, view: false }
+    }
+
+    #[test]
+    fn previews_and_images_round_trip_and_read_leniently() {
+        let mut tree = Tree::new(1);
+        tree.split(1, 2, Split::Right);
+        let shown = Edit { preview: true, ..at("/w/README.md", 3, 1) };
+        let image = Edit::view(Path::new("/w/a b#.png")).unwrap();
+        assert!(image.view && image.preview);
+        assert_eq!(Edit::view(Path::new("a.png")), None);
+        let tab = TabState::capture(&tree, 1, None, |id| match id {
+            1 => (Some("/w".into()), Some(shown.clone())),
+            _ => (Some("/w".into()), Some(image.clone())),
+        });
+        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![tab], sidebar: None }]);
+        let text = saved.to_text().unwrap();
+        assert!(text.contains("preview = true") && text.contains("view = true"), "{text}");
+        // A plain editor writes neither.
+        assert!(!editing_tab_text().contains("preview") && !editing_tab_text().contains("view ="));
+        assert_eq!(Session::parse(&text).unwrap(), saved);
+        // Values that do not fit are false; the rest of the pane stays.
+        for bad in ["preview = 1", "preview = \"yes\"", "view = [true]", "view = {}"] {
+            let text = format!("version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{{ kind = \"pane\", edit = {{ file = \"/a.md\", {bad} }} }}]\n");
+            let loaded = Session::parse(&text).expect(bad);
+            assert_eq!(loaded.windows[0].tabs[0].panes, [Node::Pane { cwd: None, edit: Some(at("/a.md", 1, 1)) }], "{bad}");
+        }
+    }
+
+    fn editing_tab_text() -> String {
+        Session::new(vec![WindowState { frame: None, active: 0, tabs: vec![editing_tab()], sidebar: None }]).to_text().unwrap()
     }
 
     /// A tab of a shell beside an editor, as saved.

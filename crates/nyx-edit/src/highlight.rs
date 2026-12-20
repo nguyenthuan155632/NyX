@@ -592,6 +592,46 @@ impl Highlighter {
     }
 }
 
+/// Spans of each line of `text`, parsed from the top; blocks while the syntax set
+/// loads. None when the language has no syntax or `text` is too large to highlight.
+/// Lines longer than `MAX_LINE_BYTES` get no spans.
+pub fn highlight_text(lang: &'static Language, text: &str) -> Option<Vec<Vec<Span>>> {
+    let name = lang.syntax?;
+    if text.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let shared: &'static Shared = SHARED.get_or_init(load);
+    let syntax = shared.set.find_syntax_by_name(name)?;
+    let hl = ThemeHighlighter::new(&shared.theme);
+    let initial = Arc::new((
+        ParseState::new(syntax),
+        HighlightState::new(&hl, ScopeStack::new()),
+    ));
+    let engine = Engine {
+        set: &shared.set,
+        hl,
+        initial,
+    };
+    let mut state = engine.initial.clone();
+    let mut buf = String::new();
+    let mut out = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.len() > MAX_LINE_BYTES {
+            out.push(Vec::new());
+            continue;
+        }
+        buf.clear();
+        buf.push_str(line);
+        buf.push('\n');
+        let (spans, end) = highlight_line(&engine, &state, &buf, line.len());
+        out.push(spans);
+        state = end;
+    }
+    Some(out)
+}
+
 /// Spans of one line (with its "\n") and the state after it.
 fn highlight_line(
     engine: &Engine,
@@ -1135,6 +1175,32 @@ mod tests {
         for (i, want) in fresh.iter().enumerate() {
             assert_eq!(h.spans(&rope, i).unwrap(), &want[..], "line {i}");
         }
+    }
+
+    #[test]
+    fn whole_text() {
+        let rust = lang_of("a.rs");
+        let text = "fn main() {\r\n    let s = \"/*\";\n}\n";
+        let lines = highlight_text(rust, text).unwrap();
+        assert_eq!(lines.len(), 3);
+        // The same spans the incremental highlighter gives.
+        let rope = Rope::from_str(&text.replace("\r\n", "\n"));
+        let want = all_spans(rust, &rope);
+        assert_eq!(&lines[..], &want[..3]);
+        let kw = &lines[0][0];
+        assert_eq!((kw.start, kw.end), (0, 2));
+        assert!(kw.style.fg.is_some());
+        // The string does not open a comment for the next line.
+        assert!(lines[2].iter().all(|s| s.end <= 1));
+        // Long lines get no spans; the next line still does.
+        let long = format!("let x = \"{}\";\nfn f() {{}}", "a".repeat(MAX_LINE_BYTES));
+        let lines = highlight_text(rust, &long).unwrap();
+        assert!(lines[0].is_empty());
+        assert!(!lines[1].is_empty());
+        assert_eq!(highlight_text(rust, "").unwrap().len(), 0);
+        assert!(highlight_text(&PLAIN, "fn main() {}").is_none());
+        let big = "a".repeat(MAX_FILE_BYTES + 1);
+        assert!(highlight_text(rust, &big).is_none());
     }
 
     #[test]

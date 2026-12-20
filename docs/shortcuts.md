@@ -17,6 +17,7 @@
 | ⌘⇧O | Glass controls |
 | ⌘⇧K | Clear scrollback |
 | ⌘C / ⌘V | Copy / paste |
+| ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
 | ⌘A | Select all: the focused pane's scrollback and screen |
 | ⌘F | Search the focused pane's scrollback |
 | ⌘G / ⌘⇧G | Next match up / down (also ↩ / ⇧↩ in the search field) |
@@ -100,6 +101,15 @@ over it whole), then ↩ to keep it or Esc to leave the tab as it was; clicking
 elsewhere or switching tabs keeps it too. ←/→, ⌘←/⌘→ (or Home/End), ⌘A,
 ⌘⌫ and ⌘V work as in any text field. Keep the field empty and press ↩ to go
 back to the automatic title. Names are kept with the session.
+
+## Over a preview
+
+While the focused pane shows a [preview](preview.md), ↑ ↓, PageUp PageDown,
+Space ⇧Space, Home End and ⌘↑ ⌘↓ scroll it, ⌘C ⌘A copy and select in it,
+⌘= ⌘− ⌘0 zoom it instead of changing the font, ⌘R loads the file again,
+and Esc or ⌘⇧V go back to the source. No key reaches the editor under it:
+⌘F, ⌘V, ⌘S, ⌘Z and typing do nothing. The window and tab shortcuts work as
+usual.
 
 ## In the editor
 

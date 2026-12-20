@@ -8,6 +8,7 @@ nyx                    # open the current directory
 nyx ~/work/project     # open a directory
 nyx --tab src          # as a tab in the front window instead
 nyx edit FILE[:LINE]   # edit a file in this terminal
+nyx preview FILE       # show a file as a preview in a new tab
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -25,6 +26,13 @@ same with the place given apart, and takes FILE as it is, even when its
 name ends in `:12`. `--wrap` or `--no-wrap` before FILE (with or without
 `+LINE`) wraps long lines or not, over `[editor] wrap` in the
 [config](configuration.md).
+
+`nyx preview FILE` opens a Markdown, image, HTML or CSV file as a
+[preview](preview.md) in a new tab of the front window, and returns at once
+(NyX starts first if it is not running). When the file is open in a tab
+already, that tab is selected and shows the preview. Other files are an
+error. The pane under an image's preview runs `nyx view FILE`, which only
+names the image and waits for q.
 
 Only one NyX runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`

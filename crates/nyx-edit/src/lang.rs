@@ -943,6 +943,57 @@ pub fn by_display_name(name: &str) -> Option<&'static Language> {
         })
 }
 
+/// Fence words that are neither a name, an extension nor an interpreter.
+const FENCE_ALIASES: &[(&str, &str)] = &[
+    ("shell", "sh"),
+    ("console", "sh"),
+    ("shellsession", "sh"),
+    ("shellscript", "sh"),
+    ("golang", "go"),
+    ("csharp", "cs"),
+    ("objc", "m"),
+    ("objective-c", "m"),
+    ("docker", "dockerfile"),
+    ("make", "mk"),
+    ("terraform", "tf"),
+    ("protobuf", "proto"),
+    ("text", ""),
+];
+
+/// The language of a fenced code block from its info string ("rust",
+/// "```{.python}", "js,ignore"): by name, then as an extension, then as an
+/// interpreter. Only languages that highlight.
+pub fn for_fence(info: &str) -> Option<&'static Language> {
+    let info = info.trim_start();
+    let info = info
+        .strip_prefix("{.")
+        .or_else(|| info.strip_prefix('{'))
+        .or_else(|| info.strip_prefix('.'))
+        .unwrap_or(info);
+    let word = info
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '}')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if word.is_empty() {
+        return None;
+    }
+    let word = FENCE_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == word)
+        .map_or(word.as_str(), |(_, ext)| ext);
+    if word.is_empty() {
+        return None;
+    }
+    by_display_name(word)
+        .or_else(|| by_extension(&format!("x.{word}")))
+        .or_else(|| {
+            let prog = word.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+            LANGUAGES.iter().find(|l| l.interpreters.contains(&prog))
+        })
+        .filter(|l| l.syntax.is_some())
+}
+
 fn name_matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.len() > prefix.len() && name.starts_with(prefix),
@@ -1039,6 +1090,72 @@ mod tests {
 
     fn sb(line: &str) -> &'static str {
         detect(Path::new("script"), line).name
+    }
+
+    #[test]
+    fn fences() {
+        let f = |info: &str| for_fence(info).map(|l| l.name);
+        let cases = [
+            ("rust", "Rust"),
+            ("rs", "Rust"),
+            ("Rust", "Rust"),
+            ("py", "Python"),
+            ("python", "Python"),
+            ("python3", "Python"),
+            ("js", "JavaScript"),
+            ("javascript", "JavaScript"),
+            ("ts", "TypeScript"),
+            ("typescript", "TypeScript"),
+            ("tsx", "TSX"),
+            ("sh", "Shell"),
+            ("bash", "Shell"),
+            ("zsh", "Shell"),
+            ("shell", "Shell"),
+            ("console", "Shell"),
+            ("c++", "C++"),
+            ("cpp", "C++"),
+            ("c", "C"),
+            ("yml", "YAML"),
+            ("yaml", "YAML"),
+            ("json", "JSON"),
+            ("toml", "TOML"),
+            ("diff", "Diff"),
+            ("patch", "Diff"),
+            ("html", "HTML"),
+            ("css", "CSS"),
+            ("go", "Go"),
+            ("golang", "Go"),
+            ("rb", "Ruby"),
+            ("ruby", "Ruby"),
+            ("swift", "Swift"),
+            ("sql", "SQL"),
+            ("csharp", "C#"),
+            ("c#", "C#"),
+            ("node", "JavaScript"),
+            ("markdown", "Markdown"),
+            // Attributes and the rest of the line.
+            ("rust,ignore", "Rust"),
+            ("rust no_run", "Rust"),
+            ("{.python}", "Python"),
+            ("{.python .numberLines}", "Python"),
+            (".rb", "Ruby"),
+            ("  RUST  ", "Rust"),
+        ];
+        for (info, want) in cases {
+            assert_eq!(f(info), Some(want), "{info:?}");
+        }
+        for info in [
+            "",
+            " ",
+            "text",
+            "txt",
+            "plaintext",
+            "nonsense",
+            "{}",
+            "\"><script>",
+        ] {
+            assert_eq!(f(info), None, "{info:?}");
+        }
     }
 
     #[test]

@@ -53,6 +53,10 @@ pub enum Action {
     ToggleSidebar,
     /// Give the keys to the sidebar (showing it), or back to the pane.
     FocusSidebar,
+    /// Show the focused pane's file as a preview, or its source again.
+    TogglePreview,
+    /// Load the focused pane's preview again.
+    Reload,
 }
 
 impl Action {
@@ -92,7 +96,10 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("d", false) => Action::SplitRight,
         ("d", true) => Action::SplitDown,
         ("c", _) => Action::Copy,
-        ("v", _) => Action::Paste,
+        ("v", false) => Action::Paste,
+        // VS Code's key for a Markdown preview.
+        ("v", true) => Action::TogglePreview,
+        ("r", false) => Action::Reload,
         ("a", false) => Action::SelectAll,
         ("f", false) => Action::Find,
         ("g", false) => Action::FindNext,
@@ -152,7 +159,9 @@ mod tests {
         assert_eq!(shortcut("]", false), None);
         assert_eq!(shortcut("o", false), None);
         assert_eq!(shortcut("R", true), Some(Action::RenameTab));
-        assert_eq!(shortcut("r", false), None);
+        assert_eq!(shortcut("r", false), Some(Action::Reload));
+        assert_eq!(shortcut("v", false), Some(Action::Paste));
+        assert_eq!(shortcut("V", true), Some(Action::TogglePreview));
         assert_eq!(shortcut("x", false), None);
         assert_eq!(shortcut("a", false), Some(Action::SelectAll));
         assert_eq!(shortcut("a", true), None);
@@ -230,6 +239,8 @@ mod tests {
             Action::Find,
             Action::ToggleSidebar,
             Action::FocusSidebar,
+            Action::TogglePreview,
+            Action::Reload,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

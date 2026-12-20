@@ -59,6 +59,9 @@ pub enum Editor {
     Builtin,
     /// The command in `[finder] editor`.
     External,
+    /// `nyx view`, which holds the pane of an image NyX shows as a
+    /// preview; there is no text to edit.
+    View,
 }
 
 /// The editor `edit_command` runs with this config.
@@ -122,6 +125,16 @@ pub fn edit_command(
             cmd
         }
     };
+    environment(cmd, cfg, Some(root), reach, pane)
+}
+
+/// The command for pane `pane` of a tab that shows image `file` (a path
+/// relative to `root`): this binary run as `nyx view -- FILE`, which waits
+/// under the preview NyX puts over the pane.
+pub fn view_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane: u64) -> nyx_pty::Command {
+    let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
+    let mut cmd = nyx_pty::Command::new(exe);
+    cmd.args(["view", "--", file]);
     environment(cmd, cfg, Some(root), reach, pane)
 }
 
@@ -1014,6 +1027,19 @@ mod tests {
         // Without the socket's binary, this one.
         let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
+    }
+
+    #[test]
+    fn view_command_runs_nyx_view() {
+        let cfg = Config::default();
+        let reach = Reach { socket: None, exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()) };
+        for name in HOSTILE.into_iter().chain(["-rf.png", "--", "a b#?.png"]) {
+            let cmd = view_command(&cfg, "/tmp/root".into(), name, &reach, 1);
+            assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
+            let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
+            assert_eq!(args, ["view", "--", name]);
+            assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
+        }
     }
 
     #[test]

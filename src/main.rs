@@ -13,6 +13,8 @@ mod input;
 mod instance;
 mod panes;
 mod paths;
+mod preview;
+mod previewing;
 mod recent;
 mod render;
 mod scene;
@@ -26,6 +28,7 @@ mod tabs;
 mod terminal;
 mod ui;
 mod watermark;
+mod webview;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -87,6 +90,10 @@ enum UserEvent {
     Quit,
     /// Whether file paths under the pointer exist is known.
     Paths,
+    /// Something happened in a preview's web view (see `webview::Event`).
+    Preview,
+    /// The page for pane `.0`'s preview, made for its render `.1`.
+    PreviewPage(u64, u64, String),
 }
 
 /// Protocol code of a mouse button: 0 left, 1 middle, 2 right.
@@ -296,9 +303,33 @@ struct Pane {
     /// The editor in the pane is NyX's own (see `App::own_editor`), once
     /// known; forgotten when the editor mode ends.
     own_editor: Option<bool>,
+    /// The pane shows its file as a preview (see `App::start_preview`).
+    preview: Option<Shown>,
+}
+
+/// A pane's file shown as a preview.
+struct Shown {
+    kind: preview::Kind,
+    /// The file, as NyX opened it (`Pane::path`), never as a program in
+    /// the pane named it.
+    path: PathBuf,
+    /// The render asked for last; a page made for an older one is dropped.
+    render: u64,
+    /// The file as it was when it was last rendered.
+    stamp: Option<previewing::Stamp>,
+    /// The last page made, to load into a view made again.
+    page: Option<String>,
+    zoom: f64,
 }
 
 impl Pane {
+    /// What the pane's file is, when NyX opened the pane on a file it can
+    /// preview: in its editor, or `nyx view` on an image.
+    fn previewable(&self) -> Option<(preview::Kind, &Path)> {
+        let path = self.path.as_deref().filter(|_| self.editor.is_some() && !self.ended)?;
+        Some((preview::Kind::of(path)?, path))
+    }
+
     /// The file this pane's editor has open: what NyX's own editor reported
     /// (`nyx edit` typed at a prompt, or a restored editor), else the file
     /// NyX started an editor on. `None` when no editor runs in it.
@@ -538,7 +569,7 @@ struct ChromeKey {
     focused: bool,
     tabs: Vec<ui::TabInfo>,
     status: StatusKey,
-    panes: Vec<(Rect, bool)>,
+    panes: Vec<(Rect, bool, Option<bool>)>,
     /// The finder: what its list shows (`Finder::rev`), selected, scroll.
     finder: Option<(u64, usize, usize)>,
     glass: Option<(f32, f32)>,
@@ -621,6 +652,8 @@ struct Win {
     /// the one focused most recently, and the session keeps windows in
     /// that order, so they reopen stacked as they were.
     focused_at: Instant,
+    /// The window is out of sight (another covers it, minimized).
+    occluded: bool,
 }
 
 impl Win {
@@ -756,6 +789,23 @@ struct App {
     paths: paths::Prober,
     /// A ⌘-click on a path whose lookup had not answered yet.
     link_wait: Option<LinkWait>,
+    /// The web views of the panes that show previews, made when first
+    /// shown (see `previewing::MAX_VIEWS`).
+    views: HashMap<u64, View>,
+    /// When the shown previews' files were last looked at.
+    preview_looked: Option<Instant>,
+    /// Counts renders, so a page made for an older one is dropped.
+    renders: u64,
+}
+
+/// A preview's web view.
+struct View {
+    web: webview::WebView,
+    window: WindowId,
+    /// When it was last on screen.
+    shown_at: Instant,
+    /// A page has been loaded into it.
+    loaded: bool,
 }
 
 /// What a close that waits for editors closes in the end.
@@ -798,6 +848,11 @@ impl App {
     /// Open what `nyx DIR` asked for, and bring it to the front: a tab in
     /// the front window, or a new window when asked or when there is none.
     fn open_request(&mut self, event_loop: &ActiveEventLoop, open: instance::Open) {
+        if open.preview
+            && let Some(file) = open.dir.clone()
+        {
+            return self.open_preview(event_loop, &file);
+        }
         let front = self
             .windows
             .iter()
@@ -818,6 +873,37 @@ impl App {
             }
         };
         if let Some(win) = wid.and_then(|id| self.windows.get(&id)) {
+            win.window.focus_window();
+        }
+        self.mark_session();
+    }
+
+    /// `nyx preview FILE`: the file in a new tab of the front window, as a
+    /// preview. With no window open, one opens in the file's directory
+    /// first.
+    fn open_preview(&mut self, event_loop: &ActiveEventLoop, file: &Path) {
+        let root = file.parent().map(Path::to_path_buf);
+        if self.front_window().is_none() {
+            self.open_window(event_loop, root.clone());
+        }
+        let Some(wid) = self.front_window() else {
+            return;
+        };
+        if !self.select_open_file(wid, file) {
+            let Some(text) = file.to_str() else {
+                return;
+            };
+            if let Err(err) = self.open_file(wid, root, text, None, true) {
+                eprintln!("nyx: cannot open {}: {err}", file.display());
+            }
+        }
+        // Open in its source already: shown as a preview.
+        if let Some(id) = self.focused_pane(wid)
+            && self.panes.get(&id).and_then(Pane::editor_file).is_some_and(|f| same_file(f, file))
+        {
+            self.start_preview(id);
+        }
+        if let Some(win) = self.windows.get(&wid) {
             win.window.focus_window();
         }
         self.mark_session();
@@ -934,6 +1020,7 @@ impl App {
                 frame_shown_at: Instant::now(),
                 sync_redraw: None,
                 focused_at: Instant::now(),
+                occluded: false,
             },
         );
         Ok(Some(id))
@@ -957,15 +1044,42 @@ impl App {
     /// `cwd`) when given, else the shell. The editor is NyX's own unless
     /// `[finder] editor` names another (see `startup::edit_command`).
     fn add_tab_running(&mut self, wid: WindowId, cwd: Option<PathBuf>, edit: Option<&str>) -> Result<(), Box<dyn Error>> {
+        let edit = edit.map(|file| (file, startup::editor(&self.config)));
         self.add_tab_at(wid, cwd, edit, None)
     }
 
-    /// `add_tab_running`, the editor starting at a line (and column).
+    /// A tab in `root` for the file `file` (relative to `root`, or
+    /// absolute), opened from the finder, the sidebar, a ⌘-click or `nyx
+    /// preview`: an image shows as a preview (`nyx view` under it); another
+    /// file goes to the editor, at its line when given, and shows as a
+    /// preview when it can be and `preview` (or `[preview] open`) says so,
+    /// unless a line was asked for.
+    fn open_file(
+        &mut self,
+        wid: WindowId,
+        root: Option<PathBuf>,
+        file: &str,
+        at: Option<(usize, Option<usize>)>,
+        preview: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let kind = preview::Kind::of(Path::new(file));
+        let editor = if kind == Some(preview::Kind::Image) { startup::Editor::View } else { startup::editor(&self.config) };
+        let show = kind == Some(preview::Kind::Image)
+            || kind.is_some() && at.is_none() && (preview || self.config.preview.open == config::PreviewOpen::Preview);
+        self.add_tab_at(wid, root, Some((file, editor)), at)?;
+        if show && let Some(id) = self.focused_pane(wid) {
+            self.start_preview(id);
+        }
+        Ok(())
+    }
+
+    /// `add_tab_running`, the editor given and starting at a line (and
+    /// column).
     fn add_tab_at(
         &mut self,
         wid: WindowId,
         cwd: Option<PathBuf>,
-        edit: Option<&str>,
+        edit: Option<(&str, startup::Editor)>,
         at: Option<(usize, Option<usize>)>,
     ) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
@@ -987,7 +1101,6 @@ impl App {
             None => {
                 let id = self.next_pane;
                 self.next_pane += 1;
-                let edit = edit.map(|file| (file, startup::editor(&self.config)));
                 self.spawn_pane_at(wid, id, win.metrics, rect, cwd, edit, at)?
             }
         };
@@ -1076,6 +1189,9 @@ impl App {
         let edit = edit.map(|(file, _)| file);
         let cwd_for_title = cwd.clone();
         let command = match (edit, &cwd, editor) {
+            (Some(file), Some(root), Some(startup::Editor::View)) => {
+                startup::view_command(&self.config, root.clone(), file, &self.reach, id)
+            }
             (Some(file), Some(root), Some(editor)) => {
                 startup::edit_command(&self.config, editor, root.clone(), file, at, &self.reach, id)
             }
@@ -1086,7 +1202,11 @@ impl App {
             Ok(pty) => self.start_pane(window, id, grid, rect, pty)?,
             Err(err) => {
                 // Keep a pane to say so, held open by a program that waits.
-                let what = if editor.is_some() { "editor" } else { "shell" };
+                let what = match editor {
+                    Some(startup::Editor::View) => "preview",
+                    Some(_) => "editor",
+                    None => "shell",
+                };
                 eprintln!("nyx: cannot start {what}: {err}");
                 let mut hold = nyx_pty::Command::new("/bin/sleep");
                 hold.arg("2147483647");
@@ -1094,7 +1214,9 @@ impl App {
                 let mut pane = self.start_pane(window, id, grid, rect, pty)?;
                 let hint = match editor {
                     Some(startup::Editor::External) => "\nCheck `editor` under [finder] in ~/.config/nyx/config.toml.",
-                    Some(startup::Editor::Builtin) => "\nNyX's own program was not found where it was started from; restart NyX.",
+                    Some(startup::Editor::Builtin | startup::Editor::View) => {
+                        "\nNyX's own program was not found where it was started from; restart NyX."
+                    }
                     None if self.config.shell.is_some() => "\nCheck `shell` in ~/.config/nyx/config.toml.",
                     None => "",
                 };
@@ -1189,6 +1311,7 @@ impl App {
             edit_pos: None,
             modified: false,
             own_editor: None,
+            preview: None,
         })
     }
 
@@ -1200,7 +1323,8 @@ impl App {
     fn running(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Option<String>> {
         ids.into_iter()
             .filter_map(|id| self.panes.get(&id))
-            .filter(|p| !p.ended)
+            // `nyx view` holds nothing to lose.
+            .filter(|p| !p.ended && p.editor != Some(startup::Editor::View))
             .filter_map(|p| match p.pty.live_shell_pid().and_then(git::foreground_job) {
                 Some(name) => Some(Some(name).filter(|n| !n.is_empty())),
                 // A pane whose own program is an editor (from the finder)
@@ -1404,6 +1528,9 @@ impl App {
             });
             match step {
                 closing::Step::Send(id) => {
+                    // The editor's question about unsaved changes shows in
+                    // its pane, not under a preview.
+                    self.stop_preview(id);
                     if let Some(wid) = self.panes.get(&id).map(|p| p.window)
                         && self.focused_pane(wid) == Some(id)
                     {
@@ -1414,7 +1541,10 @@ impl App {
                         pane.write(closing::CLOSE_KEY);
                     }
                 }
-                closing::Step::Reveal(id) => self.reveal_pane(id),
+                closing::Step::Reveal(id) => {
+                    self.stop_preview(id);
+                    self.reveal_pane(id);
+                }
                 closing::Step::Wait(due) => {
                     self.closing_due = due;
                     self.closing = Some(pending);
@@ -1569,6 +1699,7 @@ impl App {
             for tab in &win.tabs {
                 for id in tab.tree.ids() {
                     self.panes.remove(&id);
+                    self.views.remove(&id);
                 }
             }
         }
@@ -1589,6 +1720,7 @@ impl App {
         let mut win = self.windows.get_mut(&wid);
         for &id in ids {
             self.panes.remove(&id);
+            self.views.remove(&id);
             if let Some(win) = win.as_mut() {
                 win.surface.forget_pane(id);
                 win.captured.forget(id);
@@ -1653,7 +1785,11 @@ impl App {
     /// it runs.
     fn pane_edit(&self, id: u64) -> Option<session::Edit> {
         let pane = self.panes.get(&id).filter(|p| !p.ended)?;
-        session::Edit::of(pane.editing, pane.edit_file.as_deref(), pane.edit_pos)
+        if pane.editor == Some(startup::Editor::View) {
+            return session::Edit::view(pane.path.as_deref()?);
+        }
+        let edit = session::Edit::of(pane.editing, pane.edit_file.as_deref(), pane.edit_pos)?;
+        Some(session::Edit { preview: pane.preview.is_some(), ..edit })
     }
 
     /// Every window was closed by hand: the next start opens a fresh window.
@@ -1748,7 +1884,9 @@ impl App {
         let mut tree = restored.tree;
         let rects = tree.layout(content, PANE_GAP);
         let mut started = 0;
+        let mut previews = Vec::new();
         for (id, cwd, edit) in restored.panes {
+            let (view, preview) = edit.as_ref().map_or((false, false), |e| (e.view, e.preview));
             let (cwd, edit) = session::plan(cwd, edit);
             let rect = rects
                 .iter()
@@ -1764,6 +1902,9 @@ impl App {
                 None => match &edit {
                     // Saved from NyX's own editor: back in it, whatever
                     // `[finder] editor` says now.
+                    Some((file, _, _)) if view && preview::Kind::of(Path::new(file)) == Some(preview::Kind::Image) => {
+                        self.spawn_pane_at(wid, id, metrics, rect, cwd, Some((file.as_str(), startup::Editor::View)), None)
+                    }
                     Some((file, line, col)) => {
                         let edit = Some((file.as_str(), startup::Editor::Builtin));
                         self.spawn_pane_at(wid, id, metrics, rect, cwd, edit, Some((*line, Some(*col))))
@@ -1775,6 +1916,9 @@ impl App {
                 Ok(pane) => {
                     self.panes.insert(id, pane);
                     started += 1;
+                    if preview || view {
+                        previews.push(id);
+                    }
                 }
                 Err(err) => {
                     eprintln!("nyx: cannot open pane: {err}");
@@ -1784,6 +1928,9 @@ impl App {
         }
         if started == 0 {
             return false;
+        }
+        for id in previews {
+            self.start_preview(id);
         }
         let ids = tree.ids();
         let focus = if ids.contains(&restored.focus) { restored.focus } else { ids[0] };
@@ -1938,7 +2085,7 @@ impl App {
     /// A tab's group: a file's when its first pane is an editor NyX
     /// started on a file (see `groups::kind`).
     fn tab_kind(&self, tab: &Tab) -> groups::Kind {
-        groups::kind(tab.tree.ids().iter().map(|id| self.panes.get(id).is_some_and(|p| p.editor.is_some())))
+        groups::kind(tab.tree.ids().iter().map(|id| groups::opens_file(self.panes.get(id).and_then(|p| p.editor))))
     }
 
     /// Put the window's sessions before its files again, after a tab was
@@ -2074,6 +2221,7 @@ impl App {
                         failed: !file && self.panes.get(&t.focus).is_some_and(|p| p.commands.failed()),
                         modified: file && first.is_some_and(|p| p.modified && !p.ended),
                         tag: first.and_then(|p| p.file.as_deref()).filter(|_| file).map(file_badge).unwrap_or_default(),
+                        previewing: file && first.is_some_and(|p| p.preview.is_some()),
                     }
                 })
                 .collect(),
@@ -2101,7 +2249,13 @@ impl App {
             panes: win
                 .rects
                 .iter()
-                .map(|&(id, r)| (r, !dim || Some(id) == focus))
+                .map(|&(id, r)| {
+                    let pane = self.panes.get(&id);
+                    // Only a file with a source to go back to has the chip.
+                    let chip = pane
+                        .and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some()));
+                    (r, !dim || Some(id) == focus, chip)
+                })
                 .collect(),
             finder: win.finder.as_ref().map(|f| (f.rev, f.selected, f.scroll)),
             glass: win.glass_open.then_some((self.glass.fill, self.glass.blur)),
@@ -2149,7 +2303,7 @@ impl App {
         let panes: Vec<ui::PaneChrome> = key
             .panes
             .iter()
-            .map(|&(rect, focused)| ui::PaneChrome { rect, focused })
+            .map(|&(rect, focused, chip)| ui::PaneChrome { rect, focused, chip })
             .collect();
         let rows = ui::finder_rows(key.height, key.scale);
         let finder = key.finder.and(win.finder.as_ref()).map(|f| finder_view(f, rows));
@@ -2214,10 +2368,14 @@ impl App {
                 win.window.request_redraw();
             }
         }
+        // The page of a preview is drawn over its pane by WebKit, and the
+        // generated ones are see-through: the text under it is not drawn.
+        let covered = !webview::failed();
         let panes = win
             .rects
             .iter()
             .filter_map(|(id, area)| self.panes.get(id).map(|p| (p, *area)))
+            .filter(|(p, _)| !(covered && p.preview.is_some()))
             .map(|(p, area)| PaneView {
                 id: p.id,
                 term: &p.term,
@@ -2243,6 +2401,10 @@ impl App {
         };
         let stats = win.surface.draw(gpu, &scene);
         win.sync_redraw = stats.sync_deadline;
+        self.sync_previews(wid);
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         // CPU time to build and encode the frame, smoothed a little. Shown at
         // the next redraw that happens anyway; never a reason to redraw.
         if stats.presented {
@@ -2488,6 +2650,10 @@ impl App {
                         && pane.modified != !value.is_empty()
                     {
                         pane.modified = !value.is_empty();
+                        // Saved: a preview shows what was saved.
+                        if !pane.modified && pane.preview.is_some() {
+                            self.render_preview(id);
+                        }
                         self.redraw(wid);
                     }
                 }
@@ -2792,6 +2958,13 @@ impl App {
                     self.find_step(wid, action == Action::FindNext);
                 }
             }
+            Action::TogglePreview => {
+                if let Some(id) = self.focused_pane(wid) {
+                    self.toggle_preview(id);
+                }
+            }
+            // Only a preview reloads (see `preview_key`).
+            Action::Reload => {}
         }
     }
 
@@ -2947,6 +3120,11 @@ impl App {
             }
             // Its pane went away: the keys go where they would without it.
             self.close_find(wid);
+        }
+        // A preview takes the keys; none reaches the program under it.
+        if let Some(id) = self.focused(wid).filter(|p| p.preview.is_some()).map(|p| p.id) {
+            self.preview_key(event_loop, wid, id, &event, mods);
+            return;
         }
         // An editor that asked for them (?5522) gets ⌘S, ⌘Z, ⌘/⌥ arrows
         // and the like as keys instead of NyX's actions. Not once its
@@ -3146,7 +3324,8 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let pane = focus.and_then(|id| self.panes.get_mut(&id));
+        // Nothing typed reaches an editor under its preview.
+        let pane = focus.and_then(|id| self.panes.get_mut(&id)).filter(|p| p.preview.is_none());
         let side = win.sidebar_keys();
         let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
         let rename = win.tabs.iter_mut().find_map(|t| t.rename.as_mut());
@@ -3461,7 +3640,7 @@ impl App {
                 return;
             };
             let root = cwd.or_else(|| target.path.parent().map(Path::to_path_buf));
-            self.add_tab_at(wid, root, Some(file), target.line.map(|line| (line, target.col)))
+            self.open_file(wid, root, file, target.line.map(|line| (line, target.col)), false)
         };
         if let Err(err) = opened {
             eprintln!("nyx: cannot open {}: {err}", target.path.display());
@@ -3491,7 +3670,7 @@ impl App {
             return;
         }
         let at = at.map(|(line, col)| (line, Some(col)));
-        if let Err(err) = self.add_tab_at(wid, Some(root), Some(&path), at) {
+        if let Err(err) = self.open_file(wid, Some(root), &path, at, false) {
             eprintln!("nyx: cannot open {path}: {err}");
         }
     }
@@ -3773,7 +3952,7 @@ impl App {
         let Some(rel) = rel.to_str() else {
             return;
         };
-        if let Err(err) = self.add_tab_running(wid, Some(root), Some(rel)) {
+        if let Err(err) = self.open_file(wid, Some(root), rel, None, false) {
             eprintln!("nyx: cannot open {rel}: {err}");
         }
     }
@@ -4239,6 +4418,11 @@ impl App {
         if pressed {
             self.focus_pane(wid, id);
         }
+        // Around a preview (its chip's band, the padding) a click only
+        // focuses the pane.
+        if self.panes.get(&id).is_some_and(|p| p.preview.is_some()) {
+            return;
+        }
         self.pane_button(wid, id, pressed, button);
     }
 
@@ -4286,6 +4470,12 @@ impl App {
                 }
                 None => return false,
             },
+            Hit::PreviewChip(index) => {
+                if let Some(&(id, _)) = win.rects.get(index) {
+                    self.focus_pane(wid, id);
+                    self.toggle_preview(id);
+                }
+            }
             Hit::TitleBar => {
                 let now = Instant::now();
                 if win
@@ -4674,6 +4864,341 @@ impl App {
     }
 }
 
+/// Previews: a pane's file shown as a page over it (see `preview`,
+/// `previewing` and `webview`).
+impl App {
+    /// What generated pages look like: the theme's colours and font.
+    fn look(&self) -> preview::Look {
+        let t = &self.theme;
+        let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 2) / 5) as u8;
+        let mut palette = [[0; 3]; 16];
+        palette.copy_from_slice(&t.table[..16]);
+        preview::Look {
+            fg: t.fg,
+            bg: t.bg,
+            dim: [mix(t.fg[0], t.bg[0]), mix(t.fg[1], t.bg[1]), mix(t.fg[2], t.bg[2])],
+            accent: [0x6F, 0xE3, 0xB6],
+            palette,
+            mono: self.config.font_family.clone(),
+            mono_size: self.config.font_size,
+        }
+    }
+
+    /// Show pane `id`'s file as a preview. WebKit is loaded the first time.
+    fn start_preview(&mut self, id: u64) {
+        let Some((kind, path)) = self.panes.get(&id).and_then(|p| p.previewable()).map(|(k, p)| (k, p.to_path_buf())) else {
+            return;
+        };
+        if self.panes.get(&id).is_some_and(|p| p.preview.is_some()) {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        webview::set_waker(move || {
+            let _ = proxy.send_event(UserEvent::Preview);
+        });
+        webview::ready();
+        if webview::failed() {
+            eprintln!("nyx: previews need WebKit, which could not be loaded");
+            return;
+        }
+        let wid = {
+            let Some(pane) = self.panes.get_mut(&id) else {
+                return;
+            };
+            pane.preview = Some(Shown { kind, path, render: 0, stamp: None, page: None, zoom: 1.0 });
+            pane.preedit.clear();
+            pane.window
+        };
+        // The scrollback search is not for a preview.
+        if self.windows.get(&wid).and_then(|w| w.find.as_ref()).is_some_and(|f| f.pane == id) {
+            self.close_find(wid);
+        }
+        self.render_preview(id);
+        self.mark_session();
+        self.redraw(wid);
+    }
+
+    /// Back to the file's source: the preview of pane `id` goes, its view
+    /// with it.
+    fn stop_preview(&mut self, id: u64) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        if pane.preview.take().is_none() {
+            return;
+        }
+        let wid = pane.window;
+        self.views.remove(&id);
+        self.mark_session();
+        self.redraw(wid);
+    }
+
+    /// ⌘⇧V and the chip: the preview of pane `id` on or off. An image
+    /// has no source to go back to.
+    fn toggle_preview(&mut self, id: u64) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        match pane.previewable() {
+            Some((kind, _)) if pane.preview.is_some() => {
+                if kind.has_source() {
+                    self.stop_preview(id);
+                }
+            }
+            Some(_) => self.start_preview(id),
+            None => {}
+        }
+    }
+
+    /// Make pane `id`'s page again from its file as it is now (on a
+    /// worker thread), or load the HTML file again.
+    fn render_preview(&mut self, id: u64) {
+        self.renders += 1;
+        let render = self.renders;
+        let look = self.look();
+        let Some(shown) = self.panes.get_mut(&id).and_then(|p| p.preview.as_mut()) else {
+            return;
+        };
+        shown.render = render;
+        shown.stamp = previewing::Stamp::of(&shown.path);
+        let (kind, path) = (shown.kind, shown.path.clone());
+        if !kind.generated() {
+            if let Some(view) = self.views.get(&id).filter(|v| v.loaded) {
+                view.web.reload();
+            }
+            return;
+        }
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new().name("nyx-preview".into()).spawn(move || {
+            let pixels = (kind == preview::Kind::Image).then(|| webview::image_size(&path)).flatten();
+            let page = preview::page(&path, kind, &look, pixels);
+            let _ = proxy.send_event(UserEvent::PreviewPage(id, render, page));
+        });
+        if let Err(err) = spawned {
+            eprintln!("nyx: cannot make the preview: {err}");
+        }
+    }
+
+    /// A page made for pane `id`: shown, if it is the latest one asked for.
+    fn preview_page(&mut self, id: u64, render: u64, page: String) {
+        let Some(shown) = self.panes.get_mut(&id).and_then(|p| p.preview.as_mut()).filter(|s| s.render == render) else {
+            return;
+        };
+        let dir = shown.path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+        if let Some(view) = self.views.get_mut(&id) {
+            view.web.load_html(&page, &dir, view.loaded);
+            view.loaded = true;
+        }
+        shown.page = Some(page);
+    }
+
+    /// Put the views of window `wid`'s previews where their panes are, or
+    /// hide them: their tab is not the active one, or the finder or the
+    /// glass controls are open over the panes. A view is made when its
+    /// preview is first shown, and let go when the preview goes.
+    fn sync_previews(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let previews: Vec<u64> = win
+            .tabs
+            .iter()
+            .flat_map(|t| t.tree.ids())
+            .filter(|id| self.panes.get(id).is_some_and(|p| p.preview.is_some()))
+            .collect();
+        if previews.is_empty() && !self.views.values().any(|v| v.window == wid) {
+            return;
+        }
+        // A pane whose program ended has nothing to preview.
+        let ended: Vec<u64> =
+            previews.iter().copied().filter(|id| self.panes.get(id).is_some_and(|p| p.previewable().is_none())).collect();
+        for id in ended {
+            self.stop_preview(id);
+        }
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let Some(content) = content_view(&win.window) else {
+            return;
+        };
+        let open = previewing::shown(true, win.finder.is_some(), win.glass_open, win.occluded);
+        let scale = win.scale();
+        let now = Instant::now();
+        let frames: Vec<(u64, Option<webview::Frame>)> = previews
+            .iter()
+            .filter_map(|&id| {
+                let pane = self.panes.get(&id).filter(|p| p.preview.is_some())?;
+                let outer = win.rects.iter().find(|(p, _)| *p == id).map(|(_, r)| *r);
+                Some((id, outer.filter(|_| open).and_then(|outer| previewing::view_frame(outer, pane.rect, scale))))
+            })
+            .collect();
+        for (id, frame) in frames {
+            if frame.is_some() && !self.views.contains_key(&id) && !self.make_view(wid, id, &content) {
+                continue;
+            }
+            if let Some(view) = self.views.get_mut(&id) {
+                view.web.place(&content, frame);
+                if frame.is_some() {
+                    view.shown_at = now;
+                }
+            }
+        }
+        // Views of panes no longer previewing.
+        let panes = &self.panes;
+        self.views.retain(|id, _| panes.get(id).is_some_and(|p| p.preview.is_some()));
+    }
+
+    /// A view for pane `id`'s preview, over window `wid`'s `content`,
+    /// with its page loaded. False when it cannot be made yet.
+    fn make_view(&mut self, wid: WindowId, id: u64, content: &objc2_app_kit::NSView) -> bool {
+        if !webview::ready() {
+            return false;
+        }
+        let kept: Vec<(u64, Instant, bool)> = self.views.iter().map(|(&id, v)| (id, v.shown_at, v.web.visible())).collect();
+        if let Some(old) = previewing::evict(&kept) {
+            self.views.remove(&old);
+        }
+        let Some(shown) = self.panes.get(&id).and_then(|p| p.preview.as_ref()) else {
+            return false;
+        };
+        let root = shown.path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+        let generated = shown.kind.generated();
+        let Some(web) = webview::WebView::new(content, id, &root, generated, self.config.preview.network) else {
+            return false;
+        };
+        if shown.zoom != 1.0 {
+            web.set_zoom(shown.zoom);
+        }
+        let loaded = match &shown.page {
+            Some(page) if generated => {
+                web.load_html(page, &root, false);
+                true
+            }
+            None if generated => false,
+            _ => {
+                web.load_file(&shown.path, &root);
+                true
+            }
+        };
+        self.views.insert(id, View { web, window: wid, shown_at: Instant::now(), loaded });
+        true
+    }
+
+    /// A key while pane `id`, focused, shows its preview.
+    fn preview_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, event: &KeyEvent, mods: ModifiersState) {
+        let action = if mods.super_key() { cmd_action(event, mods) } else { None };
+        fn view(app: &App, id: u64) -> Option<&webview::WebView> {
+            app.views.get(&id).map(|v| &v.web)
+        }
+        match previewing::key_use(&event.logical_key, mods, action) {
+            previewing::KeyUse::Scroll(how) => {
+                if let Some(web) = view(self, id) {
+                    web.scroll(how);
+                }
+            }
+            previewing::KeyUse::Copy => {
+                if let Some(web) = view(self, id) {
+                    web.copy();
+                }
+            }
+            previewing::KeyUse::SelectAll => {
+                if let Some(web) = view(self, id) {
+                    web.select_all();
+                }
+            }
+            previewing::KeyUse::Zoom(dir) => {
+                let Some(shown) = self.panes.get_mut(&id).and_then(|p| p.preview.as_mut()) else {
+                    return;
+                };
+                shown.zoom = previewing::zoom_step(shown.zoom, dir);
+                let zoom = shown.zoom;
+                if let Some(web) = view(self, id) {
+                    web.set_zoom(zoom);
+                }
+            }
+            previewing::KeyUse::Reload => self.render_preview(id),
+            // An image has no source to go back to.
+            previewing::KeyUse::Leave => self.toggle_preview(id),
+            previewing::KeyUse::Run(action) => self.run(event_loop, wid, action),
+            previewing::KeyUse::Swallow => {}
+        }
+    }
+
+    /// What happened in the web views.
+    fn preview_events(&mut self) {
+        for event in webview::take_events() {
+            match event {
+                webview::Event::Clicked(id) => {
+                    if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+                        self.give_keys_to_pane(wid);
+                        self.focus_pane(wid, id);
+                        self.redraw(wid);
+                    }
+                }
+                webview::Event::OpenLink(url) => open_link(&url),
+                webview::Event::OpenFile(path) => {
+                    let Some(wid) = self.front_window() else {
+                        continue;
+                    };
+                    if self.select_open_file(wid, &path) {
+                        continue;
+                    }
+                    let (root, file) = (path.parent().map(Path::to_path_buf), path.to_str());
+                    if let Some(file) = file
+                        && let Err(err) = self.open_file(wid, root, file, None, false)
+                    {
+                        eprintln!("nyx: cannot open {}: {err}", path.display());
+                    }
+                }
+                webview::Event::Settled => {
+                    if webview::failed() {
+                        let ids: Vec<u64> = self.panes.iter().filter(|(_, p)| p.preview.is_some()).map(|(&id, _)| id).collect();
+                        for id in ids {
+                            self.stop_preview(id);
+                        }
+                    }
+                    for win in self.windows.values() {
+                        win.window.request_redraw();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Looks at the files of the previews on screen in a focused window,
+    /// once a second, and shows them again when they changed. When the
+    /// next look is due; `None` while no preview is on screen, so nothing
+    /// wakes NyX then.
+    fn preview_look(&mut self, now: Instant) -> Option<Instant> {
+        let shown: Vec<u64> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.web.visible() && self.windows.get(&v.window).is_some_and(|w| w.focused))
+            .map(|(&id, _)| id)
+            .collect();
+        let Some(at) = previewing::next_look(!shown.is_empty(), self.preview_looked, now) else {
+            self.preview_looked = None;
+            return None;
+        };
+        if at > now {
+            self.preview_looked.get_or_insert(now);
+            return Some(at);
+        }
+        self.preview_looked = Some(now);
+        for id in shown {
+            let changed = self
+                .panes
+                .get(&id)
+                .and_then(|p| p.preview.as_ref())
+                .is_some_and(|s| previewing::Stamp::of(&s.path) != s.stamp);
+            if changed {
+                self.render_preview(id);
+            }
+        }
+        Some(now + previewing::LOOK)
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         startup::mark_once("resumed");
@@ -4741,6 +5266,8 @@ impl ApplicationHandler<UserEvent> for App {
                     win.window.request_redraw();
                 }
             }
+            UserEvent::Preview => self.preview_events(),
+            UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -4790,6 +5317,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.drive_closing(event_loop);
         }
         if let Some(at) = self.closing_due {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
+        // The files of the previews shown are looked at now and then.
+        if let Some(at) = self.preview_look(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         match self.glass_flash.poll(now) {
@@ -4885,6 +5416,9 @@ impl ApplicationHandler<UserEvent> for App {
                 win.focused = focused;
                 if focused {
                     win.focused_at = Instant::now();
+                    // A window with the focus is in sight, whatever the last
+                    // occlusion event said: its previews show again.
+                    win.occluded = false;
                 }
                 win.window.request_redraw();
                 if let Some(pane) = self.focused(wid) {
@@ -4894,7 +5428,14 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             }
-            WindowEvent::Occluded(false) => win.window.request_redraw(),
+            WindowEvent::Occluded(occluded) => {
+                win.occluded = occluded;
+                if !occluded {
+                    win.window.request_redraw();
+                } else {
+                    self.sync_previews(wid);
+                }
+            }
             _ => {}
         }
     }
@@ -5196,7 +5737,7 @@ fn claim(dir: Option<&Path>, bundled: bool, open: &Option<instance::Open>) -> Cl
         Err(err) => return Claim::Guest(format!("cannot check for a running NyX: {err}")),
     }
     if bundled {
-        let request = open.clone().unwrap_or(instance::Open { dir: None, tab: false });
+        let request = open.clone().unwrap_or(instance::Open { dir: None, tab: false, preview: false });
         match instance::send(dir, &request) {
             Ok(instance::Sent::Delivered) => return Claim::Delivered,
             // It quit in the meantime: take its place.
@@ -5223,6 +5764,8 @@ fn main() {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
         Ok(cli::Cli::Edit { path, line, col, wrap }) => std::process::exit(cli::edit(path, line, col, wrap)),
+        Ok(cli::Cli::Preview(file)) => std::process::exit(cli::preview(&file)),
+        Ok(cli::Cli::View(file)) => std::process::exit(cli::view(file)),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
@@ -5329,6 +5872,9 @@ fn main() {
             })
         },
         link_wait: None,
+        views: HashMap::new(),
+        preview_looked: None,
+        renders: 0,
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.

@@ -24,6 +24,8 @@ pub struct TabInfo {
     pub modified: bool,
     /// A file's type, short and uppercase ("RS", "MD").
     pub tag: String,
+    /// The file shows as a preview: its tag is drawn filled.
+    pub previewing: bool,
 }
 
 /// The text field of a tab being renamed.
@@ -135,6 +137,9 @@ pub struct GlassView {
 pub struct PaneChrome {
     pub rect: Rect,
     pub focused: bool,
+    /// The pane's file can be previewed: the chip at its top right, which
+    /// says "Source" while the preview shows (true), else "Preview".
+    pub chip: Option<bool>,
 }
 
 pub struct UiState<'a> {
@@ -211,6 +216,9 @@ pub enum Hit {
     Sidebar,
     /// The sidebar's right edge: dragging it sets the width.
     SidebarEdge,
+    /// The "Preview" / "Source" chip of a pane, by its place in
+    /// `UiState::panes`.
+    PreviewChip(usize),
 }
 
 pub struct Layout {
@@ -1066,6 +1074,11 @@ fn percent(part: &str) -> Option<f32> {
 }
 
 fn pane_chrome(ui: &mut Ui, st: &UiState) {
+    for (i, p) in st.panes.iter().enumerate() {
+        if let Some(on) = p.chip {
+            preview_chip(ui, p.rect, on, i);
+        }
+    }
     if st.panes.len() < 2 {
         return;
     }
@@ -1084,6 +1097,33 @@ fn pane_chrome(ui: &mut Ui, st: &UiState) {
             quad(&mut ui.under, Rect::new(r.x, r.y + r.h - ui.hair, r.w, ui.hair), 0.0, line);
         }
     }
+}
+
+/// Width of the preview chip's text area, in CSS px: room for "Preview"
+/// and "Source" alike.
+pub const CHIP_W: f32 = 66.0;
+
+/// The chip at the top right of a pane (outer rect `pane`) whose file can
+/// be previewed: "Source" while the preview shows (`on`), else "Preview".
+fn preview_chip(ui: &mut Ui, pane: Rect, on: bool, i: usize) {
+    let s = ui.s;
+    let r = crate::previewing::chip_rect(pane, s, CHIP_W);
+    if r.w < 30.0 * s {
+        return;
+    }
+    let hov = ui.hover == Hit::PreviewChip(i);
+    let (fill, border, color) = match (on, hov) {
+        (true, false) => (mint(0.16), mint(0.45), MINT),
+        (true, true) => (mint(0.24), mint(0.6), MINT),
+        (false, false) => (rgb(0x121726, 0.82), white(0.14), CHIP),
+        (false, true) => (rgb(0x1A2033, 0.9), white(0.22), BRIGHT),
+    };
+    framed(&mut ui.over, r, r.h / 2.0, fill, border, ui.hair);
+    let text = if on { "Source" } else { "Preview" };
+    let size = 11.0 * s;
+    let tw = ui.width(text, Font::UiMedium, size);
+    label(&mut ui.over, r.x + (r.w - tw) / 2.0, r.y + r.h / 2.0, text, (Font::UiMedium, size, color), Some(r.w));
+    ui.hits.push((r, Hit::PreviewChip(i)));
 }
 
 /// `n` with thousands separators: 40,312.
@@ -2235,6 +2275,30 @@ mod tests {
     }
 
     #[test]
+    fn preview_chip_in_the_pane_corner() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let panes = [
+            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(false) },
+            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None },
+            PaneChrome { rect: Rect::new(0.0, 592.0, 1600.0, 300.0), focused: false, chip: Some(true) },
+        ];
+        let mut st = state(1600.0, 1000.0, &t, &status);
+        st.panes = &panes;
+        let l = build(&st, &mut Fake);
+        let chip = rect_of(&l, Hit::PreviewChip(0));
+        let p = panes[0].rect;
+        assert!(chip.x > p.x + p.w / 2.0 && chip.x + chip.w < p.x + p.w && chip.y > p.y && chip.y + chip.h < p.y + p.h / 4.0);
+        assert_eq!(l.hit(center(chip).0, center(chip).1), Hit::PreviewChip(0));
+        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::PreviewChip(1)));
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::PreviewChip(2)));
+        let texts: Vec<&str> = labels(&l.over).into_iter().map(|lb| lb.text.as_str()).collect();
+        assert!(texts.contains(&"Preview") && texts.contains(&"Source"), "{texts:?}");
+        // A single pane has its chip too.
+        st.panes = &panes[..1];
+        assert!(build(&st, &mut Fake).hits.iter().any(|(_, h)| *h == Hit::PreviewChip(0)));
+    }
+
+    #[test]
     fn find_field_sits_in_its_pane() {
         let (t, status) = (tabs(1), StatusInfo::default());
         let pane = Rect::new(800.0, 92.0, 800.0, 840.0);
@@ -2318,8 +2382,8 @@ mod tests {
         let mut bad = text_view("((", 0, 0, 0);
         bad.error = Some("x".repeat(500));
         let panes = [
-            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true },
-            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false },
+            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(true) },
+            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None },
         ];
         for n in [0, 1, 30] {
             let t = tabs(n);

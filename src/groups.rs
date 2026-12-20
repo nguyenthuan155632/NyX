@@ -9,8 +9,8 @@ pub enum Kind {
     /// A shell, or anything else that is not a file NyX opened.
     #[default]
     Session,
-    /// A file NyX opened in an editor (finder, sidebar, ⌘-click, or
-    /// restored from the session).
+    /// A file NyX opened in an editor or shows as a preview (finder,
+    /// sidebar, ⌘-click, `nyx preview`, or restored from the session).
     File,
 }
 
@@ -37,6 +37,12 @@ pub fn kind(editors: impl IntoIterator<Item = bool>) -> Kind {
         Some(true) => Kind::File,
         _ => Kind::Session,
     }
+}
+
+/// Whether a pane NyX started counts as a file's for `kind`: it runs an
+/// editor on a file, or `nyx view` on an image (a preview with no source).
+pub fn opens_file(editor: Option<crate::startup::Editor>) -> bool {
+    editor.is_some()
 }
 
 /// Puts the sessions before the files, each group keeping its order;
@@ -98,6 +104,17 @@ mod tests {
         assert_eq!(kind(std::iter::empty()), Kind::Session);
         assert_eq!(Kind::Session.name(), "session");
         assert_eq!(Kind::File.name(), "file");
+    }
+
+    #[test]
+    fn image_views_are_files() {
+        use crate::startup::Editor;
+        for editor in [Editor::Builtin, Editor::External, Editor::View] {
+            assert!(opens_file(Some(editor)), "{editor:?}");
+            assert_eq!(kind([opens_file(Some(editor)), opens_file(None)]), Kind::File);
+        }
+        assert!(!opens_file(None));
+        assert_eq!(kind([opens_file(None), opens_file(Some(Editor::View))]), Kind::Session);
     }
 
     #[test]

@@ -24,6 +24,7 @@ Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
   nyx edit [--wrap | --no-wrap] [+LINE[:COL]] [--] FILE[:LINE[:COL]]
+  nyx preview FILE
   nyx segment KEY [TEXT]
   nyx tabs
   nyx tab WINDOW INDEX
@@ -39,6 +40,9 @@ Commands:
            given; a FILE that does not exist is made on the first save;
            --wrap / --no-wrap wrap long lines or not (default: prose
            wraps, code does not)
+  preview  show FILE (Markdown, an image, HTML or CSV) as a preview in a
+           new tab of the running app's front window, starting NyX if it
+           is not running
   setup    install the status bar integrations (nyx setup --help)
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside NyX
@@ -64,6 +68,10 @@ pub enum Cli {
     Setup(setup::Args),
     /// Edit a file in this terminal; `wrap` from `--wrap` / `--no-wrap`.
     Edit { path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option<bool> },
+    /// Show a file's preview in the running app (or a new one).
+    Preview(PathBuf),
+    /// Internal: hold the pane of an image NyX shows as a preview.
+    View(PathBuf),
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
     /// List the running app's tabs.
@@ -123,6 +131,22 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if first.as_os_str() == "edit" {
         return parse_edit(&args[1..], |p| p.exists());
     }
+    if first.as_os_str() == "preview" || first.as_os_str() == "view" {
+        let preview = first.as_os_str() == "preview";
+        let usage = if preview { "usage: nyx preview FILE" } else { "usage: nyx view FILE" };
+        let file = match &args[1..] {
+            [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
+            [file] if file.to_str().is_some_and(|f| f.starts_with('-')) => return Err(format!("unknown option {}\n{usage}", file.to_string_lossy())),
+            [file] => *file,
+            [dash, file] if dash.as_os_str() == "--" => *file,
+            _ => return Err(usage.into()),
+        };
+        if file.is_empty() {
+            return Err(usage.into());
+        }
+        let file = PathBuf::from(file);
+        return Ok(if preview { Cli::Preview(file) } else { Cli::View(file) });
+    }
     if first.as_os_str() == "tabs" {
         return match &args[1..] {
             [] => Ok(Cli::Tabs),
@@ -134,6 +158,7 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     let launch = first.as_os_str() == LAUNCH;
     let mut tab = false;
+    let mut preview = false;
     let mut dir: Option<PathBuf> = None;
     let mut options = true;
     for arg in &args[usize::from(launch)..] {
@@ -143,6 +168,8 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
                 "--" => options = false,
                 "--tab" => tab = true,
                 "--window" => tab = false,
+                // Only from `launch_args`: DIR is a file to preview.
+                "--preview" if launch => preview = true,
                 "-h" | "--help" => return Ok(Cli::Help(HELP)),
                 "-V" | "--version" => return Ok(Cli::Version),
                 _ => return Err(format!("unknown option {text}")),
@@ -154,14 +181,18 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
         }
     }
     if launch {
-        return Ok(Cli::App(Some(Open { dir, tab })));
+        if preview && dir.is_none() {
+            return Err("no file to preview".into());
+        }
+        let tab = tab || preview;
+        return Ok(Cli::App(Some(Open { dir, tab, preview })));
     }
     // `open -a NyX --args DIR`: this is the app, with no shell to resolve
     // DIR against (Launch Services starts apps in `/`). Asking `open -a` to
     // start the app would only reach this same process, without DIR.
     if ctx.bundled && ctx.launched && !ctx.tty {
         let dir = dir.map(|d| normalize(Path::new("/"), &d));
-        return Ok(Cli::App(Some(Open { dir, tab })));
+        return Ok(Cli::App(Some(Open { dir, tab, preview: false })));
     }
     Ok(Cli::Open { dir, tab })
 }
@@ -262,6 +293,99 @@ pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>, wrap: Option
     let wrap = wrap.or(config.editor.wrap.on());
     let opts = nyx_edit::Options { selection: theme.selection, wrap, ..Default::default() };
     nyx_edit::run(nyx_edit::tty::Args { path, line, col, opts })
+}
+
+/// `nyx view FILE`: what the pane of an image shows under its preview,
+/// or instead of it when the preview cannot be shown: the file's name,
+/// type and size. Waits for q, Ctrl-C or the end of input. Returns the
+/// exit status.
+pub fn view(file: PathBuf) -> i32 {
+    use std::io::{Read, Write};
+    let name = file.file_name().map_or_else(|| file.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+    let size = std::fs::metadata(&file).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let mut out = std::io::stdout();
+    let _ = out.write_all(view_text(&name, size).as_bytes());
+    let _ = out.flush();
+    let raw = RawMode::new();
+    let mut input = std::io::stdin();
+    let mut byte = [0u8; 1];
+    loop {
+        match input.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) if matches!(byte[0], b'q' | b'Q' | 0x03 | 0x04) => break,
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    drop(raw);
+    let _ = out.write_all(b"\x1b[?25h");
+    0
+}
+
+/// The text `nyx view` shows for a file named `name` of `size` bytes
+/// (`None` when it cannot be read): control characters in the name are
+/// shown as `?`, so a name cannot drive the terminal.
+fn view_text(name: &str, size: Option<u64>) -> String {
+    let shown: String = name.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    let kind = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => format!("{} image", ext.to_uppercase()),
+        _ => "Image".into(),
+    };
+    let kind: String = kind.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    let size = match size {
+        Some(n) => file_size(n),
+        None => "cannot be read".into(),
+    };
+    format!("\x1b[?25l\r\n  \x1b[1m{shown}\x1b[0m\r\n  {kind} · {size}\r\n\r\n  \x1b[2mThe preview shows over this pane. q or ⌘W closes it.\x1b[0m\r\n")
+}
+
+/// A file size as people read it: 512 bytes, 820 KB, 1.2 MB.
+fn file_size(n: u64) -> String {
+    const KB: f64 = 1000.0;
+    let f = n as f64;
+    if n < 1000 {
+        format!("{n} bytes")
+    } else if f < KB * KB {
+        format!("{:.0} KB", f / KB)
+    } else if f < KB * KB * KB {
+        format!("{:.1} MB", f / (KB * KB))
+    } else {
+        format!("{:.1} GB", f / (KB * KB * KB))
+    }
+}
+
+/// The terminal in raw mode, without echo, until dropped.
+struct RawMode(Option<libc::termios>);
+
+impl RawMode {
+    fn new() -> RawMode {
+        // SAFETY: termios calls on standard input with a zeroed struct the
+        // call fills in.
+        unsafe {
+            let mut old: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut old) != 0 {
+                return RawMode(None);
+            }
+            let mut raw = old;
+            libc::cfmakeraw(&mut raw);
+            if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
+                return RawMode(None);
+            }
+            RawMode(Some(old))
+        }
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        if let Some(old) = self.0 {
+            // SAFETY: puts back what `tcgetattr` gave.
+            unsafe {
+                libc::tcsetattr(0, libc::TCSANOW, &old);
+            }
+        }
+    }
 }
 
 const SEGMENT_USAGE: &str = "usage: nyx segment KEY [TEXT]";
@@ -420,7 +544,40 @@ pub fn open(dir: Option<&Path>, tab: bool) -> i32 {
             return 1;
         }
     };
-    let request = Open { dir: Some(dir), tab };
+    deliver(Open { dir: Some(dir), tab, preview: false })
+}
+
+/// `nyx preview FILE`: hand the file to the running app to show its
+/// preview in a new tab, or start the app with it. Returns the exit
+/// status.
+pub fn preview(file: &Path) -> i32 {
+    let resolved = current_dir().map(|cwd| normalize(&cwd, file));
+    let file = match resolved.and_then(|f| previewable(&f, file).map(|()| f)) {
+        Ok(file) => file,
+        Err(err) => {
+            eprintln!("nyx: {err}");
+            return 1;
+        }
+    };
+    deliver(Open { dir: Some(file), tab: true, preview: true })
+}
+
+/// Whether NyX can preview `path` (`given` is how it was named).
+fn previewable(path: &Path, given: &Path) -> Result<(), String> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{}: not a file", given.display())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(format!("{}: no such file", given.display())),
+        Err(err) => return Err(format!("{}: {err}", given.display())),
+    }
+    match crate::preview::Kind::of(path) {
+        Some(_) => Ok(()),
+        None => Err(format!("{}: NyX previews Markdown, images, HTML and CSV files only", given.display())),
+    }
+}
+
+/// Hand `request` to the running app, or start the app with it.
+fn deliver(request: Open) -> i32 {
     let Some(state) = instance::state_dir() else {
         eprintln!("nyx: no application support directory");
         return 1;
@@ -443,7 +600,11 @@ pub fn open(dir: Option<&Path>, tab: bool) -> i32 {
 
 /// Arguments that make a new app open `open` after restoring the session.
 pub fn launch_args(open: &Open) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec![LAUNCH.into(), if open.tab { "--tab" } else { "--window" }.into(), "--".into()];
+    let mut args: Vec<OsString> = vec![LAUNCH.into(), if open.tab { "--tab" } else { "--window" }.into()];
+    if open.preview {
+        args.push("--preview".into());
+    }
+    args.push("--".into());
     if let Some(dir) = &open.dir {
         args.push(dir.into());
     }
@@ -500,7 +661,7 @@ mod tests {
     const SCRIPT: Context = Context { tty: false, bundled: true, launched: false };
 
     fn app(dir: Option<&str>, tab: bool) -> Cli {
-        Cli::App(Some(Open { dir: dir.map(PathBuf::from), tab }))
+        Cli::App(Some(Open { dir: dir.map(PathBuf::from), tab, preview: false }))
     }
 
     fn open(dir: Option<&str>, tab: bool) -> Cli {
@@ -629,12 +790,55 @@ mod tests {
     #[test]
     fn launch_round_trips() {
         for request in [
-            Open { dir: Some("/tmp/a b".into()), tab: true },
-            Open { dir: Some("/-x".into()), tab: false },
-            Open { dir: None, tab: false },
+            Open { dir: Some("/tmp/a b".into()), tab: true, preview: false },
+            Open { dir: Some("/-x".into()), tab: false, preview: false },
+            Open { dir: None, tab: false, preview: false },
+            Open { dir: Some("/w/a b.md".into()), tab: true, preview: true },
         ] {
             assert_eq!(parse(&launch_args(&request), FINDER), Ok(Cli::App(Some(request))));
         }
+        // Only the app's own launch takes `--preview`, and only with a file.
+        assert!(parse(&args(&["--preview", "a.md"]), SHELL).is_err());
+        assert!(parse(&args(&[LAUNCH, "--preview"]), FINDER).is_err());
+    }
+
+    #[test]
+    fn view_text_names_the_file_safely() {
+        let text = view_text("cat.PNG", Some(1_234_567));
+        assert!(text.contains("cat.PNG") && text.contains("PNG image · 1.2 MB") && text.contains("q or ⌘W"), "{text}");
+        let text = view_text("evil\x1b]0;x\x07.png", None);
+        assert!(!text.contains("\x1b]") && !text.contains('\x07') && text.contains("cannot be read"), "{text:?}");
+        assert_eq!(file_size(512), "512 bytes");
+        assert_eq!(file_size(820_000), "820 KB");
+        assert_eq!(file_size(3_400_000_000), "3.4 GB");
+    }
+
+    #[test]
+    fn preview_and_view_take_one_file() {
+        for ctx in [SHELL, FINDER, DEV] {
+            assert_eq!(parse(&args(&["preview", "a.md"]), ctx), Ok(Cli::Preview("a.md".into())));
+            assert_eq!(parse(&args(&["preview", "--", "-a.md"]), ctx), Ok(Cli::Preview("-a.md".into())));
+            assert_eq!(parse(&args(&["view", "--", "x y.png"]), ctx), Ok(Cli::View("x y.png".into())));
+            assert_eq!(parse(&args(&["preview", "--help"]), ctx), Ok(Cli::Help(HELP)));
+        }
+        for bad in [&["preview"][..], &["preview", "a", "b"], &["preview", "-x"], &["preview", ""], &["view"], &["view", "--", ""]] {
+            assert!(parse(&args(bad), SHELL).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_previewable_files_are_sent() {
+        let dir = std::env::temp_dir().join(format!("nyx-prev-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("a.MD");
+        std::fs::write(&md, "# hi").unwrap();
+        let rs = dir.join("a.rs");
+        std::fs::write(&rs, "fn main() {}").unwrap();
+        assert_eq!(previewable(&md, Path::new("a.MD")), Ok(()));
+        assert!(previewable(&rs, Path::new("a.rs")).unwrap_err().contains("previews Markdown"));
+        assert!(previewable(&dir, Path::new("d")).unwrap_err().contains("not a file"));
+        assert!(previewable(&dir.join("gone.md"), Path::new("gone.md")).unwrap_err().contains("no such file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

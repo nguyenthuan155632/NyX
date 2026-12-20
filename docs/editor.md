@@ -15,6 +15,10 @@ nyx edit notes.md           # a file that does not exist is made on the first sa
 nyx edit --wrap main.rs     # wrap long lines (--no-wrap: do not)
 ```
 
+Markdown, HTML and CSV files can also be seen as a
+[preview](preview.md): ⌘⇧V or the chip at the top right of the pane
+switches between the source and the preview.
+
 It runs in the terminal like any program, so it uses your font and the
 window's glass shows through the text. The top line shows the file name,
 its directory, a dot when there are unsaved changes, and the language; the

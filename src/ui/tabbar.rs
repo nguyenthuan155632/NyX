@@ -534,7 +534,13 @@ fn draw_tab(ui: &mut Ui, st: &UiState, i: usize, pill: Rect, with_close: bool) {
         Kind::File => {
             let size = TAG_SIZE * s;
             let w = ui.width(&tab.tag, Font::MonoBold, size);
-            label(&mut ui.under, tx, cy, tab.tag.as_str(), (Font::MonoBold, size, tag_color(&tab.tag)), None);
+            let color = tag_color(&tab.tag);
+            if tab.previewing {
+                // A preview: the tag on a pill of its colour.
+                let pill = Rect::new(tx - 3.0 * s, cy - 8.0 * s, w + 6.0 * s, 16.0 * s);
+                quad(&mut ui.under, pill, 4.0 * s, [color[0], color[1], color[2], 0.22]);
+            }
+            label(&mut ui.under, tx, cy, tab.tag.as_str(), (Font::MonoBold, size, color), None);
             tx += w + TAG_GAP * s;
             Font::UiMedium
         }

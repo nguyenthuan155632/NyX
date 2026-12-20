@@ -8,6 +8,7 @@ autotests = false
 [dependencies]
 arboard = "3.7.0"
 block2 = "0.5"
+csv = "1.4"
 dirs = "7.0.0"
 ignore = "0.4"
 glyphon = "0.12"
@@ -23,6 +24,7 @@ nyx-vt = { path = "crates/nyx-vt" }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
 pollster = "1.0.3"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sys-locale = "0.3"

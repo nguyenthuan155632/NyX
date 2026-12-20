@@ -49,6 +49,7 @@ pub struct Config {
     pub glass: Glass,
     pub finder: Finder,
     pub editor: Editor,
+    pub preview: Preview,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -117,6 +118,27 @@ pub struct Editor {
     pub wrap: Wrap,
 }
 
+/// Previews of Markdown, images, HTML and CSV (see `preview`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preview {
+    /// What a Markdown, HTML or CSV file opened from the finder, the
+    /// sidebar or a ⌘-click shows first.
+    pub open: PreviewOpen,
+    /// Let previewed HTML files load from the network (other previews
+    /// never do).
+    pub network: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewOpen {
+    /// The file's text, in the editor.
+    #[default]
+    Source,
+    Preview,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Wrap {
@@ -157,6 +179,7 @@ impl Default for Config {
             glass: Glass::default(),
             finder: Finder::default(),
             editor: Editor::default(),
+            preview: Preview::default(),
             warnings: Vec::new(),
         }
     }
@@ -324,7 +347,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass" | "finder" | "editor"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder" | "editor" | "preview"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -775,6 +798,22 @@ mod tests {
         let (cfg, warnings) = super::parse("cols = 90\n[editor]\nwrap = \"yes\"\n");
         assert_eq!((cfg.cols, cfg.editor.wrap.on()), (90, None));
         assert!(warnings[0].starts_with("editor.wrap"), "{warnings:?}");
+    }
+
+    #[test]
+    fn preview_table() {
+        let cfg = parse("").unwrap();
+        assert_eq!(cfg.preview, Preview { open: PreviewOpen::Source, network: false });
+        let cfg = parse("[preview]\nopen = \"preview\"\nnetwork = true\n").unwrap();
+        assert_eq!(cfg.preview, Preview { open: PreviewOpen::Preview, network: true });
+        assert_eq!(parse("[preview]\nopen = \"source\"\n").unwrap().preview.open, PreviewOpen::Source);
+        // A bad value costs only that value.
+        let (cfg, warnings) = super::parse("cols = 90\n[preview]\nopen = \"both\"\nnetwork = true\n");
+        assert_eq!((cfg.cols, cfg.preview.open, cfg.preview.network), (90, PreviewOpen::Source, true));
+        assert!(warnings[0].starts_with("preview.open"), "{warnings:?}");
+        let (cfg, warnings) = super::parse("[preview]\nnetwork = \"yes\"\n");
+        assert!(!cfg.preview.network);
+        assert!(warnings[0].starts_with("preview.network"), "{warnings:?}");
     }
 
     #[test]
