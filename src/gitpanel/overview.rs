@@ -134,6 +134,12 @@ pub enum Item {
     File(Group, usize),
     Clean,
     End,
+    /// "Needs your attention": its title, its rows, its end, the room
+    /// under it (`items_with`).
+    AttentionHead,
+    Attention(usize),
+    AttentionEnd,
+    AttentionGap,
 }
 
 fn files(st: &Status, g: Group) -> &[FileChange] {
@@ -413,7 +419,7 @@ impl Overview {
     /// The file of row `row` of the list.
     fn file_at(&self, row: usize, ctx: &Ctx) -> Option<(Group, FileChange)> {
         let st = Self::status(ctx)?;
-        match items(st, self.field).get(row)? {
+        match items_with(st, self.field, attention(ctx).len()).get(row)? {
             Item::File(g, i) => files(st, *g).get(*i).map(|f| (*g, f.clone())),
             _ => None,
         }
@@ -421,13 +427,17 @@ impl Overview {
 
     fn height(&self, item: Item, st: &Status, ctx: &Ctx) -> f32 {
         match item {
-            Item::Branch => branch_card(st, ctx.git.has_remote, ctx.git.running(REMOTE)).height() + CARD_GAP,
+            Item::Branch => branch_card_in(st, ctx).height() + CARD_GAP,
             Item::Head => HEAD_H,
             Item::Field => FieldView::height(self.field_rows(ctx)),
             Item::Label(_) => 26.0,
             Item::File(..) => 28.0,
             Item::Clean => CLEAN_H,
             Item::End => END_H,
+            Item::AttentionHead => HEAD_H,
+            Item::Attention(_) => crate::ui::git::pr::ATTENTION_H,
+            Item::AttentionEnd => END_H,
+            Item::AttentionGap => CARD_GAP,
         }
     }
 
@@ -435,7 +445,7 @@ impl Overview {
         let block = |kind: Block, height: f32, card: Option<CardPart>| RowView::Block(BlockView { height, card, kind });
         match item {
             Item::Branch => {
-                let card = branch_card(st, ctx.git.has_remote, ctx.git.running(REMOTE));
+                let card = branch_card_in(st, ctx);
                 let h = card.height() + CARD_GAP;
                 block(Block::Branch(card), h, None)
             }
@@ -494,6 +504,17 @@ impl Overview {
             },
             Item::Clean => block(Block::Notice(self.clean(st, ctx)), CLEAN_H, Some(CardPart::Middle)),
             Item::End => block(Block::Space, END_H, Some(CardPart::Bottom)),
+            Item::AttentionHead => {
+                let n = attention(ctx).len();
+                let head = CardHead { title: "Needs your attention".into(), sub: format!("{n} · ↩ open"), buttons: Vec::new() };
+                block(Block::Head(head), HEAD_H, Some(CardPart::Top))
+            }
+            Item::Attention(i) => match attention(ctx).get(i) {
+                Some(a) => RowView::Pr(crate::ui::git::pr::Line::Attention(attention_row(a, ctx))).in_card(CardPart::Middle),
+                None => block(Block::Space, crate::ui::git::pr::ATTENTION_H, Some(CardPart::Middle)),
+            },
+            Item::AttentionEnd => block(Block::Space, END_H, Some(CardPart::Bottom)),
+            Item::AttentionGap => block(Block::Space, CARD_GAP, None),
         }
     }
 
@@ -582,9 +603,9 @@ impl Overview {
 
     /// The rows near the view, with every row's height.
     fn window(&self, st: &Status, ctx: &Ctx, v: &ScreenView) -> RowWindow {
-        let all = items(st, self.field);
+        let all = items_with(st, self.field, attention(ctx).len());
         let heights: Vec<f32> = all.iter().map(|&i| self.height(i, st, ctx)).collect();
-        let stops: Vec<bool> = all.iter().map(|i| matches!(i, Item::File(..))).collect();
+        let stops: Vec<bool> = all.iter().map(|i| matches!(i, Item::File(..) | Item::Attention(_))).collect();
         let room = (ctx.room - super::above_list(v)).max(0.0);
         let tops = super::tops(&heights);
         // A view's worth either side, so a step or a page has its rows.
@@ -819,6 +840,18 @@ impl Screen for Overview {
         }
     }
 
+    fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        // A row of "Needs your attention" opens its pull request.
+        let item = Self::status(ctx).zip(row).and_then(|(st, r)| items_with(st, self.field, attention(ctx).len()).get(r).copied());
+        match (page, item) {
+            (Page::List, Some(Item::Attention(i))) if !self.editing => match attention(ctx).get(i) {
+                Some(a) => Reply::Command(Command::Show(super::Section::PullRequests, Page::Detail(a.pr.number.to_string()))),
+                None => Reply::Handled,
+            },
+            _ => Reply::Ignored,
+        }
+    }
+
     fn open(&mut self, page: &Page, row: usize, ctx: &Ctx) -> Option<Page> {
         if *page != Page::List {
             return None;
@@ -1010,7 +1043,7 @@ impl Screen for Overview {
         }
         let (group, path) = parse_id(id)?;
         let st = Self::status(ctx)?;
-        let all = items(st, self.field);
+        let all = items_with(st, self.field, attention(ctx).len());
         // Only in its group: a file staged leaves the selection where it
         // was, on the next file, so `s` again stages that one.
         all.iter().position(|it| matches!(it, Item::File(g, i) if *g == group && files(st, *g).get(*i).is_some_and(|f| f.path == path)))
@@ -1094,6 +1127,74 @@ pub fn force_text(lost: &[nyx_git::Commit]) -> Vec<Span> {
             v
         }
     }
+}
+
+/// The rows for `st` with "Needs your attention" under the branch's
+/// card when `attention` pull requests need the viewer.
+pub fn items_with(st: &Status, field: bool, attention: usize) -> Vec<Item> {
+    let mut v = items(st, field);
+    if attention > 0 {
+        let card = std::iter::once(Item::AttentionHead).chain((0..attention).map(Item::Attention)).chain([Item::AttentionEnd, Item::AttentionGap]);
+        v.splice(1..1, card);
+    }
+    v
+}
+
+/// What needs the viewer on GitHub, once read (kept while offline).
+fn attention<'a>(ctx: &'a Ctx) -> &'a [nyx_git::github::Attention] {
+    match ctx.github.access {
+        super::github::Access::Ready => ctx.github.attention.as_deref().unwrap_or_default(),
+        _ => &[],
+    }
+}
+
+/// A row of "Needs your attention": why, as an icon and a chip.
+fn attention_row(a: &nyx_git::github::Attention, ctx: &Ctx) -> crate::ui::git::pr::AttentionRow {
+    use crate::ui::git::{ChipStyle, ChipView};
+    use nyx_git::github::AttentionReason as R;
+    let (icon, tone, style) = match a.reason {
+        R::ReviewRequested => (Icon::Comment, Tone::Blue, ChipStyle::Plain),
+        R::CheckFailed(_) => (Icon::Cross, Tone::Danger, ChipStyle::Danger),
+        R::ChangesRequested(_) => (Icon::Pencil, Tone::Orange, ChipStyle::Plain),
+    };
+    let pr = &a.pr;
+    crate::ui::git::pr::AttentionRow {
+        icon,
+        tone,
+        title: pr.title.clone(),
+        number: format!("#{}", pr.number),
+        age: super::pulls::short_age(pr.updated_at, ctx.now),
+        author: if pr.viewer_is_author { "you".into() } else { pr.author.display_name().into() },
+        reason: ChipView { text: a.text(), style, icon: Some(icon), tone, ..ChipView::default() },
+    }
+}
+
+/// The branch's card with what GitHub says of the branch: its pull
+/// request ("#418 open") and its failing checks.
+fn branch_card_in(st: &Status, ctx: &Ctx) -> BranchCard {
+    use crate::ui::git::{ChipStyle, ChipView};
+    let mut card = branch_card(st, ctx.git.has_remote, ctx.git.running(REMOTE));
+    let Head::Branch { name, .. } = &st.head else {
+        return card;
+    };
+    let Some(bp) = ctx.github.branch_pull_request(name).filter(|_| ctx.github.access == super::github::Access::Ready) else {
+        return card;
+    };
+    let (icon, tone) = super::pulls::state_icon(bp.state);
+    card.github.push(ChipView { text: bp.label(), style: ChipStyle::Plain, icon: Some(icon), tone, mono: true, ..ChipView::default() });
+    let failing = attention(ctx).iter().find_map(|a| match &a.reason {
+        nyx_git::github::AttentionReason::CheckFailed(names) if a.pr.number == bp.number => Some(names.clone()),
+        _ => None,
+    });
+    if let Some(names) = failing {
+        let text = match names.as_slice() {
+            [one] => format!("{one} failing"),
+            [] => "A check failing".into(),
+            more => format!("{} checks failing", more.len()),
+        };
+        card.github.push(ChipView { text, style: ChipStyle::Danger, icon: Some(Icon::Cross), tone: Tone::Danger, ..ChipView::default() });
+    }
+    card
 }
 
 #[cfg(test)]

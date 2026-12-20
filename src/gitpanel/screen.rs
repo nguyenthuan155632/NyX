@@ -71,6 +71,9 @@ pub struct Ctx<'a> {
     /// How far the list of the page shown is scrolled, in points (the
     /// selected row comes with the calls that need it).
     pub top: f32,
+    /// The selected row of the page shown, for a view that shows what
+    /// the selection can do (the Branches screen's action bar).
+    pub selected: Option<usize>,
     /// The body's room inside its padding, in points: what a list, a
     /// banner and a diff share.
     pub width: f32,
@@ -81,6 +84,9 @@ pub struct Ctx<'a> {
     /// When the call is made, for "2h ago".
     #[allow(dead_code)]
     pub now: SystemTime,
+    /// GitHub: sign-in, "Needs your attention", each branch's pull
+    /// request (`github::Store::branch_pr`).
+    pub github: &'a super::github::Store,
 }
 
 impl Ctx<'_> {
@@ -99,6 +105,17 @@ pub enum Command {
     InitRepo,
     /// Read the status again (`r`, Retry).
     Retry,
+    /// Open a web page in the browser (a pull request, a check's log).
+    OpenUrl(String),
+    /// Put text on the clipboard (a link).
+    Copy(String),
+    /// Type a command at the focused pane's prompt without running it
+    /// (`gh auth login`); the keys go back to the panes.
+    TypeAtPrompt(String),
+    /// Show `page` of another section (a pull request from the Overview).
+    Show(Section, Page),
+    /// Back to the page under this one, as Esc goes (a ← button).
+    Back,
 }
 
 /// What a screen did with a key, a row or a button.
@@ -119,6 +136,9 @@ pub enum Reply {
     /// ⌘V in a field of the screen: the clipboard's text comes with
     /// `Screen::insert`.
     Paste,
+    /// Select this row of the section's list (its first page): a list
+    /// read on the worker picks its row when the rows come.
+    Select(usize),
 }
 
 /// One section of the panel. Only `view` is required: the rest default to
@@ -205,21 +225,47 @@ pub trait Screen {
     /// The field lets go of the keys (a click elsewhere, the panel hidden).
     fn leave_field(&mut self) {}
 
+    /// ↩ before the panel opens the selected row: a page whose rows are
+    /// not pages to open (a check's log, a merge box) takes it here.
+    fn enter(&mut self, _page: &Page, _row: Option<usize>, _ctx: &Ctx) -> Reply {
+        Reply::Ignored
+    }
+
+    /// The selection of `page`'s list moved (to `row`): a list read in
+    /// pages asks for the next one as the selection nears its end.
+    fn moved(&mut self, _page: &Page, _row: Option<usize>, _ctx: &Ctx) {}
+
+    /// The section came into view (gone to, or the panel opened on it):
+    /// what it reads only while seen is read now.
+    fn shown(&mut self, _page: &Page, _ctx: &Ctx) {}
+
     /// This screen's group of the shortcuts sheet: keys and what they do.
     fn shortcuts(&self) -> Vec<(Vec<String>, String)> {
         Vec::new()
     }
+
+    /// Groups of the sheet after this screen's own (a page's keys under
+    /// its title): each a title and its rows.
+    fn more_shortcuts(&self) -> Vec<(String, Shortcuts)> {
+        Vec::new()
+    }
 }
+
+/// Rows of the shortcuts sheet: keys and what they do.
+pub type Shortcuts = Vec<(Vec<String>, String)>;
 
 /// The index `Screen::action` gets for the banner's button.
 pub const BANNER: u8 = u8::MAX;
 
 /// A screen before its data is wired: it waits for the repository, or
 /// says the directory is not one.
+// Every section has its screen now; kept for a section to come.
+#[allow(dead_code)]
 pub struct Placeholder {
     pub section: Section,
 }
 
+#[allow(dead_code)]
 impl Placeholder {
     fn waiting(&self) -> &'static str {
         match self.section {

@@ -15,6 +15,8 @@ pub enum Confirm {
     CmdBackspace,
     /// ⌥⌘P, for a force push.
     AltCmdP,
+    /// ⌘↩, for merging a pull request.
+    CmdEnter,
 }
 
 impl Confirm {
@@ -22,6 +24,7 @@ impl Confirm {
         match self {
             Confirm::CmdBackspace => "⌘⌫",
             Confirm::AltCmdP => "⌥⌘P",
+            Confirm::CmdEnter => "⌘↩",
         }
     }
 
@@ -30,6 +33,7 @@ impl Confirm {
         match self {
             Confirm::CmdBackspace => *key == Key::Backspace && only(true, false),
             Confirm::AltCmdP => matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("p")) && only(true, true),
+            Confirm::CmdEnter => *key == Key::Enter && only(true, false),
         }
     }
 }

@@ -19,11 +19,17 @@
 //! with files changed, after anything the panel did, and on `r`. Nothing
 //! runs while it is hidden.
 
+pub mod branches;
+pub mod commits;
 pub mod dialog;
 pub mod diffpane;
+pub mod github;
 mod input;
 pub mod list;
+mod markdown;
 pub mod overview;
+pub mod pull;
+pub mod pulls;
 pub mod screen;
 pub mod shared;
 pub mod textarea;
@@ -37,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub use dialog::{Control, Dialog, Reply as DialogReply};
 use input::Input;
 pub use list::{ListState, Page, ROW_GAP, Stack, tops};
-pub use screen::{BANNER, Command, Ctx, Placeholder, Repo, Reply, Screen};
+pub use screen::{BANNER, Command, Ctx, Repo, Reply, Screen};
 use shared::{Loaded, Shared};
 use worker::{Done, Hub, Job, To};
 
@@ -117,7 +123,9 @@ pub fn above_list(view: &ScreenView) -> f32 {
 
 /// Height of the list of `view` in a window `window` points tall.
 pub fn list_height(window: f32, view: &ScreenView) -> f32 {
-    let below = view.footnote.as_ref().map_or(0.0, |_| FOOTNOTE_H);
+    let below = view.footnote.as_ref().map_or(0.0, |_| FOOTNOTE_H) + view.bar.as_ref().map_or(0.0, |b| b.height());
+    // The Commits screen's detail is under its list.
+    let below = below + if let Body::Commits(c) = &view.body { c.below } else { 0.0 };
     (body_height(window) - 2.0 * PAD - above_list(view) - below).max(0.0)
 }
 
@@ -126,6 +134,7 @@ pub fn heights(view: &ScreenView) -> Vec<f32> {
     match &view.body {
         Body::Rows(rows) => rows.iter().map(|r| r.height()).collect(),
         Body::Window(w) => w.heights.clone(),
+        Body::Commits(c) => c.heights.clone(),
         _ => Vec::new(),
     }
 }
@@ -135,6 +144,7 @@ pub fn stops(view: &ScreenView) -> Vec<bool> {
     match &view.body {
         Body::Rows(rows) => rows.iter().map(|r| r.selectable()).collect(),
         Body::Window(w) => w.stops.clone(),
+        Body::Commits(c) => c.stops.clone(),
         _ => Vec::new(),
     }
 }
@@ -142,7 +152,7 @@ pub fn stops(view: &ScreenView) -> Vec<bool> {
 /// The body is a list the panel moves in (else keys and the wheel go to
 /// the screen: a diff scrolls itself).
 pub fn has_list(view: &ScreenView) -> bool {
-    matches!(view.body, Body::Rows(_) | Body::Window(_))
+    matches!(view.body, Body::Rows(_) | Body::Window(_)) || matches!(&view.body, Body::Commits(c) if c.list_keys)
 }
 
 /// Height of the shortcuts sheet's content.
@@ -247,6 +257,13 @@ pub enum Outcome {
     ToPanes,
     /// ⌘V in a field: the clipboard's text goes in with `paste`.
     Paste,
+    /// Open this web page in the browser.
+    OpenUrl(String),
+    /// Put this text on the clipboard.
+    Copy(String),
+    /// Type this at the focused pane's prompt without running it; the
+    /// keys go back to the panes.
+    TypeAtPrompt(String),
 }
 
 /// What the screens are given besides their own state.
@@ -257,6 +274,8 @@ struct Env {
     jobs: RefCell<Vec<Job>>,
     /// The mono font's advance per point of size.
     mono: f32,
+    /// GitHub, as every screen shares it.
+    github: github::Store,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -268,10 +287,12 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         git: &env.git,
         jobs: &env.jobs,
         top: list.top,
+        selected: list.selected,
         width: size.0,
         room: size.1,
         mono: env.mono,
         now: SystemTime::now(),
+        github: &env.github,
     }
 }
 
@@ -313,7 +334,10 @@ impl Default for Panel {
     /// A panel whose jobs wait until run by hand (tests).
     fn default() -> Self {
         let (hub, _manual) = Hub::manual();
-        Panel::with_hub(hub, _manual)
+        let mut p = Panel::with_hub(hub, _manual);
+        // A test's panel reaches GitHub only when the test says how.
+        p.env.github = github::Store::idle();
+        p
     }
 }
 
@@ -329,7 +353,9 @@ impl Panel {
             .iter()
             .map(|&section| match section {
                 Section::Overview => Box::new(overview::Overview::default()) as Box<dyn Screen>,
-                _ => Box::new(Placeholder { section }) as Box<dyn Screen>,
+                Section::Branches => Box::new(branches::Branches::default()) as Box<dyn Screen>,
+                Section::Commits => Box::new(commits::Commits::default()) as Box<dyn Screen>,
+                Section::PullRequests => Box::new(pulls::Pulls::default()) as Box<dyn Screen>,
             })
             .collect();
         Panel {
@@ -346,7 +372,7 @@ impl Panel {
             sheet: None,
             dialog: None,
             dialog_section: Section::Overview,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6 },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default() },
             hub,
             tick_at: None,
             #[cfg(test)]
@@ -481,6 +507,7 @@ impl Panel {
                 self.stacks = Default::default();
                 self.dialog = None;
                 self.last_click = None;
+                self.env.github.forget();
                 for s in &mut self.screens {
                     s.forget();
                 }
@@ -507,9 +534,11 @@ impl Panel {
     fn reload(&mut self) {
         self.refresh();
         if self.open {
+            self.env.github.refresh();
             for s in Section::ALL {
                 self.with_section(s, |sc, page, _, ctx| sc.reload(page, ctx));
             }
+            self.with_section(self.section, |sc, page, _, ctx| sc.shown(page, ctx));
         }
     }
 
@@ -533,7 +562,31 @@ impl Panel {
         for j in jobs {
             self.hub.submit(j, To::Screen(section));
         }
+        self.github_jobs();
         self.sync_running();
+    }
+
+    /// Start what the GitHub store asks for, while the panel shows.
+    fn github_jobs(&mut self) {
+        if !self.open || self.env.repo.root.is_none() {
+            return;
+        }
+        for j in self.env.github.jobs(Instant::now()) {
+            self.hub.submit(j, To::Panel);
+        }
+    }
+
+    /// The GitHub store's next read, every few minutes while the panel
+    /// shows in a window that has the focus (`focused`): when it is due,
+    /// as a deadline for the event loop.
+    pub fn github_due(&mut self, now: Instant, focused: bool) -> Option<Instant> {
+        let live = focused && self.open && self.env.repo.root.is_some();
+        let at = self.env.github.due(now, live);
+        if live {
+            self.github_jobs();
+            self.sync_running();
+        }
+        at
     }
 
     /// Take the answers that came; true when any did (draw again).
@@ -589,9 +642,20 @@ impl Panel {
                 }
                 Err(e) => self.env.git.error = Some(e),
             },
+            To::Panel if d.lane == github::LANE => {
+                self.env.github.done(d);
+                for s in Section::ALL {
+                    self.with_section(s, |sc, page, _, ctx| sc.changed(page, ctx));
+                }
+                self.github_jobs();
+            }
             To::Panel => {}
             To::Screen(s) => {
+                // An answer can change the rows: the selections stay on
+                // their items, as across a status read.
+                let kept = self.remember();
                 let reply = self.with_section(s, |sc, _, _, ctx| sc.done(d, ctx));
+                self.restore(kept);
                 self.apply_in(s, reply);
             }
         }
@@ -680,6 +744,7 @@ impl Panel {
         let list = &mut self.stacks[self.section.index()].top_mut().list;
         f(list, &h, room);
         list.settle(dir, &stops, &h, room);
+        self.with_screen(|s, page, row, ctx| s.moved(page, row, ctx));
     }
 
     /// The current screen with its page, selected row and context.
@@ -717,7 +782,31 @@ impl Panel {
             }
             Reply::Command(Command::InitRepo) => self.init_repo(),
             Reply::Command(Command::Retry) => self.refresh(),
+            Reply::Command(Command::OpenUrl(url)) => return Outcome::OpenUrl(url),
+            Reply::Command(Command::Copy(text)) => return Outcome::Copy(text),
+            Reply::Command(Command::TypeAtPrompt(text)) => {
+                self.blur();
+                return Outcome::TypeAtPrompt(text);
+            }
+            Reply::Command(Command::Back) => {
+                self.stacks[section.index()].pop();
+            }
+            Reply::Command(Command::Show(to, page)) => {
+                self.go(to);
+                if self.stacks[to.index()].top().page != page {
+                    self.stacks[to.index()] = Stack::default();
+                    self.stacks[to.index()].push(page);
+                    self.with_section(to, |sc, page, _, ctx| sc.shown(page, ctx));
+                }
+            }
             Reply::Paste => return Outcome::Paste,
+            Reply::Select(row) => {
+                let i = section.index();
+                self.stacks[i].frames_mut()[0].list.selected = Some(row);
+                if section == self.section && self.stacks[i].depth() == 1 {
+                    self.on_list(1, |l, h, v| l.reveal(h, v));
+                }
+            }
         }
         Outcome::Handled
     }
@@ -732,13 +821,22 @@ impl Panel {
 
     /// Go to `section`, as `g` and its letter or a click on the rail do.
     pub fn go(&mut self, section: Section) {
+        let other = self.section != section;
         self.section = section;
         self.pending = false;
         self.leave_field();
+        if other && self.open {
+            self.with_section(section, |sc, page, _, ctx| sc.shown(page, ctx));
+        }
     }
 
     /// Open the selected row (↩).
     fn open_selected(&mut self) -> Outcome {
+        // A page that is not a list of pages to open takes ↩ itself.
+        let reply = self.with_screen(|s, page, row, ctx| s.enter(page, row, ctx));
+        if reply != Reply::Ignored {
+            return self.apply(reply);
+        }
         let Some(row) = self.stacks[self.section.index()].top().list.selected else {
             return Outcome::Handled;
         };
@@ -1149,6 +1247,9 @@ impl Panel {
             let rows = self.screens[s.index()].shortcuts();
             if !rows.is_empty() {
                 groups.push(SheetGroup { title: s.title().into(), rows });
+            }
+            for (title, rows) in self.screens[s.index()].more_shortcuts() {
+                groups.push(SheetGroup { title, rows });
             }
         }
         groups

@@ -1,0 +1,814 @@
+//! The Pull requests section: the repository's pull requests on GitHub by
+//! filter (Open, Mine, Review requested, Draft, Merged), filtered further
+//! by the `/` field, read a page at a time; ↩ opens one (`pull`).
+//!
+//! Lists come through `gh`. Each first page is cached on disk, and shown
+//! with a banner when GitHub cannot be reached. Without `gh`, signed out,
+//! or off GitHub, the section says so and what to do.
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use nyx_git::Error;
+use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, filter_prs};
+
+use super::github::{Access, COUNTS_LANE, LIST_LANE};
+use super::list::Page;
+use super::pull::{self, Pull};
+use super::screen::{self, BANNER, Command, Ctx, Reply, Screen};
+use super::shared::ago;
+use super::worker::{Done, Job};
+use super::{Key, Mods};
+use crate::ui::git::pr::{Cell, FilterChip, Head, Line, Row};
+use crate::ui::git::{BannerView, Block, BlockView, Body, ButtonKind, ButtonView, Hint, Icon, NoticeView, RowView, ScreenView, Span, Tone};
+
+/// The index `action` gets for a click on filter chip `k`.
+pub const CHIP: u8 = 10;
+/// A list's first page is read again after this long when the section
+/// shows again (or the store read GitHub again).
+const FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+/// Rows left under the selection when the next page is asked for.
+const AHEAD: usize = 6;
+/// From this many changed files a row says how many.
+const LARGE: u32 = 20;
+
+/// A list as read: its rows, how many there are in all, the cursor of the
+/// next page, when it was read, and why it is old (offline).
+#[derive(Clone, Debug, Default)]
+struct Listed {
+    prs: Vec<PullRequest>,
+    total: u32,
+    next: Option<String>,
+    /// Seconds since the epoch.
+    fetched_at: i64,
+    /// GitHub could not be reached: the rows are the cached ones.
+    offline: Option<String>,
+}
+
+/// The answer of a list read.
+struct Listing {
+    filter: PrFilter,
+    page: PrPage,
+    /// It is the page after the rows shown.
+    more: bool,
+    fetched_at: i64,
+    offline: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Pulls {
+    filter: Filter,
+    lists: [Option<Listed>; 5],
+    /// A read of each filter's list is out.
+    reading: [bool; 5],
+    /// The next page of the shown list is being read.
+    more: bool,
+    /// The last read of each list failed with this, and nothing older is
+    /// shown in its place but what `lists` keeps.
+    errors: [Option<Error>; 5],
+    counts: Option<PrCounts>,
+    /// The section was shown in this repository: its lists are read.
+    seen: bool,
+    /// The store's round the lists were last read for.
+    round: u64,
+    /// When the shown list was last asked for.
+    asked: Option<Instant>,
+    /// A checkout runs (of this number), or failed (why).
+    checkout: Option<u32>,
+    checkout_failed: Option<String>,
+    /// The page of one pull request.
+    pull: Pull,
+}
+
+/// The filter shown, `Open` at first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Filter(PrFilter);
+
+impl Default for Filter {
+    fn default() -> Self {
+        Filter(PrFilter::Open)
+    }
+}
+
+fn index(f: PrFilter) -> usize {
+    PrFilter::ALL.iter().position(|&x| x == f).unwrap_or(0)
+}
+
+fn list_tag(f: PrFilter) -> &'static str {
+    match f {
+        PrFilter::Open => "prs-open",
+        PrFilter::Mine => "prs-mine",
+        PrFilter::ReviewRequested => "prs-review",
+        PrFilter::Draft => "prs-draft",
+        PrFilter::Merged => "prs-merged",
+    }
+}
+
+/// Seconds since the epoch.
+pub fn epoch(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// "2h", "3d", "now": how old something of `then` (seconds since the
+/// epoch) is, short.
+pub fn short_age(then: i64, now: SystemTime) -> String {
+    let secs = (epoch(now) - then).max(0) as u64;
+    match ago(secs).strip_suffix(" ago") {
+        Some(a) => a.to_string(),
+        None => "now".into(),
+    }
+}
+
+/// The icon and tone of a pull request's state.
+pub fn state_icon(state: PrState) -> (Icon, Tone) {
+    match state {
+        PrState::Open => (Icon::PullRequest, Tone::Mint),
+        PrState::Draft => (Icon::Draft, Tone::Dim),
+        PrState::Merged => (Icon::Merge, Tone::Purple),
+        PrState::Closed => (Icon::PullRequest, Tone::Danger),
+    }
+}
+
+/// The checks column: passed of all, with the icon and tone of how they
+/// stand; a dim dash without checks.
+pub fn checks_cell(pr: &PullRequest) -> Cell {
+    let c = &pr.checks;
+    let (icon, tone) = match c.state {
+        None => return Cell { icon: None, tone: Tone::Dim, text: "—".into(), mono: true },
+        Some(CheckState::Passed) | Some(CheckState::Skipped) => (Icon::Check, Tone::Mint),
+        Some(CheckState::Failed) => (Icon::Cross, Tone::Danger),
+        Some(CheckState::Pending) => (Icon::Clock, Tone::Amber),
+    };
+    Cell { icon: Some(icon), tone, text: format!("{}/{}", c.passed, c.total), mono: true }
+}
+
+/// The review column.
+pub fn review_cell(pr: &PullRequest) -> Cell {
+    if pr.state == PrState::Draft {
+        return Cell { icon: Some(Icon::Draft), tone: Tone::Dim, text: "Draft".into(), mono: false };
+    }
+    let (icon, tone) = match pr.review {
+        ReviewSummary::YourReview => (Some(Icon::Comment), Tone::Blue),
+        ReviewSummary::Approved => (Some(Icon::Check), Tone::Mint),
+        ReviewSummary::ChangesRequested => (Some(Icon::Pencil), Tone::Orange),
+        ReviewSummary::Pending => (Some(Icon::Clock), Tone::Dim),
+        ReviewSummary::None => (None, Tone::Dim),
+    };
+    Cell { icon, tone, text: pr.review.label().into(), mono: false }
+}
+
+/// The row of `pr`: the comment count goes when the panel is narrow, the
+/// author's name too when the body is narrower still (the avatar stays).
+pub fn row(pr: &PullRequest, ctx: &Ctx) -> Row {
+    let (icon, tone) = state_icon(pr.state);
+    let name = pr.author.display_name().to_string();
+    Row {
+        icon,
+        tone,
+        title: pr.title.clone(),
+        number: format!("#{}", pr.number),
+        age: short_age(pr.updated_at, ctx.now),
+        draft: pr.state == PrState::Draft,
+        avatar: name.clone(),
+        author: (!ctx.narrow || ctx.width >= 470.0).then_some(name),
+        branches: pr.branches(),
+        files: (pr.changed_files >= LARGE).then(|| format!("{} files", pr.changed_files)),
+        checks: checks_cell(pr),
+        review: review_cell(pr),
+        comments: (!ctx.narrow).then(|| Cell { icon: Some(Icon::Comment), tone: Tone::Dim, text: pr.comments.to_string(), mono: true }),
+    }
+}
+
+/// What a filter shows when it has nothing: a title and a line.
+fn nothing(f: PrFilter, repo: &str) -> (String, String) {
+    match f {
+        PrFilter::Open => ("No open pull requests".into(), format!("Pull requests opened on {repo} show up here.")),
+        PrFilter::Mine => ("No pull requests of yours".into(), "Pull requests you open show up here.".into()),
+        PrFilter::ReviewRequested => ("No reviews requested".into(), "Pull requests that ask for your review show up here.".into()),
+        PrFilter::Draft => ("No draft pull requests".into(), format!("Drafts that anyone opens on {repo} show up here.")),
+        PrFilter::Merged => ("No merged pull requests".into(), "Merged pull requests show up here.".into()),
+    }
+}
+
+fn retry() -> ButtonView {
+    ButtonView { label: "Retry".into(), kind: ButtonKind::Default, icon: None, keys: Some("r".into()), disabled: false }
+}
+
+/// The section's notice when GitHub cannot be used, if it cannot.
+pub fn access_notice(access: &Access, what: &str) -> Option<Body> {
+    let lower = what.to_lowercase();
+    match access {
+        Access::Unknown | Access::Checking | Access::Ready | Access::Offline(_) => None,
+        Access::NotGitHub => Some(screen::empty(
+            Icon::Repo,
+            Tone::Text2,
+            "Not on GitHub",
+            vec![Span::plain(&format!("No remote of this repository is on GitHub, so it has no {lower} to show. Commits and branches work as they are."))],
+            Vec::new(),
+        )),
+        Access::GhMissing => Some(Body::Notice(NoticeView {
+            icon: Icon::Warning,
+            tone: Tone::Amber,
+            title: "The GitHub CLI is not installed".into(),
+            text: vec![
+                Span::plain(&format!("NyX reads {lower} through the ")),
+                Span::mono("gh"),
+                Span::plain(" command. Install it with "),
+                Span::mono("brew install gh"),
+                Span::plain(", sign in with "),
+                Span::mono("gh auth login"),
+                Span::plain(", then retry. Commits and branches work without it."),
+            ],
+            actions: vec![retry()],
+            note: Vec::new(),
+        })),
+        Access::NotSignedIn(_) => Some(not_signed_in(what)),
+        Access::Failed(why) => Some(screen::empty(Icon::Warning, Tone::Danger, "Could not reach GitHub", vec![Span::plain(why)], vec![retry()])),
+    }
+}
+
+/// Signed out of GitHub: the button puts `gh auth login` at the terminal's
+/// prompt, to run there.
+pub fn not_signed_in(what: &str) -> Body {
+    let text = vec![
+        Span::plain(&format!("{what} and reviews come from GitHub through the ")),
+        Span::mono("gh"),
+        Span::plain(" command, which is not signed in. Commits and branches work without signing in."),
+    ];
+    let actions = vec![ButtonView { label: "Sign in with gh auth login".into(), kind: ButtonKind::Primary, icon: None, keys: Some("↩".into()), disabled: false }];
+    Body::Notice(NoticeView {
+        icon: Icon::Lock,
+        tone: Tone::Text2,
+        title: format!("Sign in to see {}", what.to_lowercase()),
+        text,
+        actions,
+        note: vec![Span::plain("Puts "), Span::mono("gh auth login"), Span::plain(" at the terminal's prompt; it runs when you press Return there.")],
+    })
+}
+
+/// GitHub answers, or its lists can come from the cache.
+fn reachable(ctx: &Ctx) -> bool {
+    ctx.github.offline_handle().is_some()
+}
+
+/// The command the sign-in button types.
+pub const SIGN_IN: &str = "gh auth login";
+
+impl Pulls {
+    fn current(&self) -> Option<&Listed> {
+        self.lists[index(self.filter.0)].as_ref()
+    }
+
+    /// The rows the `/` field lets through.
+    fn visible<'a>(&'a self, ctx: &Ctx) -> Vec<&'a PullRequest> {
+        self.current().map(|l| filter_prs(&l.prs, ctx.filter.trim())).unwrap_or_default()
+    }
+
+    /// The pull request of list row `row` (row 0 is the chips).
+    fn at(&self, row: usize, ctx: &Ctx) -> Option<&PullRequest> {
+        row.checked_sub(1).and_then(|i| self.visible(ctx).get(i).copied())
+    }
+
+    /// Read the counts and the shown list's first page.
+    fn load(&mut self, ctx: &Ctx) {
+        let Some(gh) = ctx.github.offline_handle().cloned() else {
+            return;
+        };
+        self.round = ctx.github.round;
+        self.asked = Some(Instant::now());
+        let f = self.filter.0;
+        self.reading[index(f)] = true;
+        self.more = false;
+        let cache = ctx.github.cache().map(std::path::Path::to_path_buf);
+        let counts = gh.clone();
+        ctx.run(Job::new(COUNTS_LANE, "prs-counts", move |_| counts.pr_counts()).coalesced());
+        ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, cache.as_deref())).coalesced());
+    }
+
+    /// Read the shown list if it was never read, or not lately.
+    fn load_if_old(&mut self, ctx: &Ctx) {
+        let old = self.asked.is_none_or(|t| t.elapsed() > FRESH) || self.current().is_none();
+        if reachable(ctx) && old && !self.reading[index(self.filter.0)] {
+            self.load(ctx);
+        }
+    }
+
+    fn set_filter(&mut self, f: PrFilter, ctx: &Ctx) {
+        if self.filter.0 == f {
+            return;
+        }
+        self.filter = Filter(f);
+        self.more = false;
+        if reachable(ctx) && (self.current().is_none() || self.asked.is_none_or(|t| t.elapsed() > FRESH)) {
+            self.load(ctx);
+        }
+    }
+
+    /// The next page, when the selection nears the end of what was read.
+    fn more(&mut self, row: Option<usize>, ctx: &Ctx) {
+        let n = self.visible(ctx).len();
+        let Some(next) = self.current().and_then(|l| l.next.clone()) else {
+            return;
+        };
+        let Some(gh) = ctx.github.handle().cloned() else {
+            return;
+        };
+        if self.more || row.is_none_or(|r| r + AHEAD < n + 1) || !ctx.filter.trim().is_empty() {
+            return;
+        }
+        self.more = true;
+        let f = self.filter.0;
+        ctx.run(Job::new(LIST_LANE, "prs-more", move |_| {
+            let page = gh.pull_requests(f, Some(&next))?;
+            Ok(Listing { filter: f, page, more: true, fetched_at: epoch(SystemTime::now()), offline: None })
+        }));
+    }
+
+    fn banner(&self, ctx: &Ctx) -> Option<BannerView> {
+        if let Some(n) = self.checkout {
+            return Some(BannerView { strong: "Checking out".into(), text: format!("#{n}…"), action: None });
+        }
+        if let Some(why) = &self.checkout_failed {
+            return Some(BannerView { strong: "Checkout failed.".into(), text: why.clone(), action: None });
+        }
+        let l = self.current()?;
+        if l.offline.is_some() {
+            let age = ago((epoch(ctx.now) - l.fetched_at).max(0) as u64);
+            let age = if age == "just now" { "a moment ago".to_string() } else { age };
+            return Some(screen::offline("pull requests", &age));
+        }
+        match &self.errors[index(self.filter.0)] {
+            Some(Error::RateLimited(m)) => Some(BannerView { strong: "Rate limited.".into(), text: m.clone(), action: Some(retry()) }),
+            Some(e) => Some(BannerView { strong: "Not updated.".into(), text: e.to_string(), action: Some(retry()) }),
+            None => None,
+        }
+    }
+
+    fn head(&self, ctx: &Ctx) -> Head {
+        let chips = PrFilter::ALL
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| FilterChip {
+                label: f.label().into(),
+                count: self.counts.filter(|_| !ctx.narrow).map(|c| c.get(f)),
+                key: (k + 1).to_string(),
+                selected: f == self.filter.0,
+                action: CHIP + k as u8,
+            })
+            .collect();
+        let mut meta = Vec::new();
+        if let Some(l) = self.current() {
+            let age = ago((epoch(ctx.now) - l.fetched_at).max(0) as u64);
+            meta.push(Span::plain(&format!("Updated {age} · ")).tone(Tone::Dim));
+            let what = match self.filter.0 {
+                PrFilter::Merged => "merged",
+                PrFilter::Draft => "drafts",
+                PrFilter::ReviewRequested => "for your review",
+                PrFilter::Mine => "yours",
+                PrFilter::Open => "open",
+            };
+            meta.push(Span::plain(&format!("{} {what} · ", l.total)).tone(Tone::Dim));
+        }
+        if let Some(name) = ctx.github.name_with_owner() {
+            meta.push(Span::mono(&name).tone(Tone::Dim));
+            meta.push(Span::plain(" on GitHub").tone(Tone::Dim));
+        }
+        Head { chips, meta }
+    }
+
+    fn list_view(&self, ctx: &Ctx) -> ScreenView {
+        let footer = vec![
+            Hint::new(&["j", "k"], "move"),
+            Hint::new(&["↩"], "open"),
+            Hint::new(&["c"], "checkout"),
+            Hint::new(&["o"], "open on GitHub"),
+            Hint::new(&["1–5"], "filters"),
+            Hint::new(&["/"], "filter"),
+        ];
+        let base = ScreenView { footer: footer.clone(), ..ScreenView::default() };
+        if ctx.repo.root.is_none() {
+            let body = match &ctx.repo.dir {
+                Some(_) => screen::not_a_repo(&ctx.repo.shown_dir()),
+                None => screen::loading("Fetching pull requests from GitHub…", Icon::PullRequest),
+            };
+            return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
+        }
+        let access = &ctx.github.access;
+        let cached = self.current().is_some();
+        if let Some(body) = access_notice(access, "Pull requests") {
+            return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
+        }
+        let i = index(self.filter.0);
+        // Another filter was read: its chips stay while this one loads.
+        if !cached && self.errors[i].is_none() && self.reading[i] && self.lists.iter().any(Option::is_some) {
+            let what = format!("Fetching {} pull requests…", self.filter.0.label().to_lowercase());
+            let rows = vec![RowView::Pr(Line::Head(self.head(ctx))), RowView::Pr(Line::More(what))];
+            return ScreenView { filter: Some("Filter by title, author, branch or #number".into()), body: Body::Rows(rows), ..base };
+        }
+        if !cached {
+            let body = match (access, &self.errors[i]) {
+                (Access::Offline(why), _) | (_, Some(Error::Offline(why))) => {
+                    screen::empty(Icon::Offline, Tone::Amber, "GitHub can't be reached", vec![Span::plain(&format!("{why}. Commits, branches and the working tree still work."))], vec![
+                        retry(),
+                    ])
+                }
+                (_, Some(Error::RateLimited(m))) => screen::empty(Icon::Clock, Tone::Amber, "GitHub's rate limit was reached", vec![Span::plain(m)], vec![retry()]),
+                (_, Some(e)) => screen::empty(Icon::Warning, Tone::Danger, "Could not read pull requests", vec![Span::plain(&e.to_string())], vec![retry()]),
+                _ => screen::loading("Fetching pull requests from GitHub…", Icon::PullRequest),
+            };
+            return ScreenView { body, ..base };
+        }
+        let mut rows = vec![RowView::Pr(Line::Head(self.head(ctx)))];
+        let shown = self.visible(ctx);
+        for pr in &shown {
+            rows.push(RowView::Pr(Line::Row(row(pr, ctx))));
+        }
+        if shown.is_empty() {
+            let filtering = !ctx.filter.trim().is_empty();
+            let repo = ctx.github.info.as_ref().map_or_else(|| ctx.repo.name(), |i| i.name_with_owner.rsplit('/').next().unwrap_or_default().to_string());
+            let (title, text) = if filtering {
+                ("Nothing matches".to_string(), format!("No {} pull request matches “{}”.", self.filter.0.label().to_lowercase(), ctx.filter.trim()))
+            } else {
+                nothing(self.filter.0, &repo)
+            };
+            let actions = match self.filter.0 {
+                PrFilter::Open => Vec::new(),
+                _ if filtering => Vec::new(),
+                _ => vec![ButtonView { label: "Show open".into(), kind: ButtonKind::Default, icon: None, keys: Some("1".into()), disabled: false }],
+            };
+            let n = NoticeView { icon: Icon::PullRequest, tone: Tone::Text2, title, text: vec![Span::plain(&text)], actions, note: Vec::new() };
+            rows.push(RowView::Block(BlockView { height: 220.0, card: None, kind: Block::Notice(n) }));
+        } else if self.current().is_some_and(|l| l.next.is_some()) && ctx.filter.trim().is_empty() {
+            let text = if self.more { "Loading more…" } else { "More below" };
+            rows.push(RowView::Pr(Line::More(text.into())));
+        }
+        let l = self.current();
+        let offline = l.is_some_and(|l| l.offline.is_some());
+        ScreenView {
+            filter: Some("Filter by title, author, branch or #number".into()),
+            banner: self.banner(ctx),
+            body: Body::Rows(rows),
+            stale: offline,
+            footnote: offline.then(|| "Commits, branches and the working tree still work. Push, pull and merge wait until you’re back online.".into()),
+            ..base
+        }
+    }
+
+    fn checkout(&mut self, number: u32, ctx: &Ctx) -> Reply {
+        let Some(gh) = ctx.github.handle().cloned() else {
+            return Reply::Handled;
+        };
+        if self.checkout.is_some() {
+            return Reply::Handled;
+        }
+        self.checkout = Some(number);
+        self.checkout_failed = None;
+        ctx.run(pull::checkout_job(gh, number));
+        Reply::Handled
+    }
+
+    /// `r`: GitHub again, and what this section shows.
+    fn refresh(&mut self, ctx: &Ctx) {
+        ctx.github.refresh();
+        self.checkout_failed = None;
+        if ctx.github.access == Access::Ready {
+            self.load(ctx);
+        }
+    }
+
+    fn list_key(&mut self, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        if m.cmd || m.ctrl || m.alt {
+            return Reply::Ignored;
+        }
+        let Key::Char(c) = key else {
+            return Reply::Ignored;
+        };
+        let signed_out = matches!(ctx.github.access, Access::NotSignedIn(_));
+        match c.as_str() {
+            "r" => {
+                self.refresh(ctx);
+                Reply::Handled
+            }
+            d if d.len() == 1 && ("1"..="5").contains(&d) => {
+                let k = d.parse::<usize>().unwrap_or(1) - 1;
+                self.set_filter(PrFilter::ALL[k], ctx);
+                Reply::Handled
+            }
+            _ if signed_out => Reply::Ignored,
+            "c" | "o" | "y" => {
+                let Some(pr) = row.and_then(|r| self.at(r, ctx)) else {
+                    return Reply::Handled;
+                };
+                let (n, url) = (pr.number, pr.url.clone());
+                match c.as_str() {
+                    "c" => self.checkout(n, ctx),
+                    "o" => Reply::Command(Command::OpenUrl(url)),
+                    _ => Reply::Command(Command::Copy(url)),
+                }
+            }
+            _ => Reply::Ignored,
+        }
+    }
+
+    /// The store or a list moved on: read what shows again if the section
+    /// was seen and its lists are old.
+    fn follow_store(&mut self, page: &Page, ctx: &Ctx) {
+        if !self.seen || !reachable(ctx) || ctx.github.round == self.round {
+            return;
+        }
+        self.round = ctx.github.round;
+        self.load_if_old(ctx);
+        if let Page::Detail(_) = page {
+            self.pull.load_if_old(ctx);
+        }
+    }
+
+    /// Show the page of `page` when it is another pull request than the
+    /// one loaded (from the Overview).
+    fn sync_page(&mut self, page: &Page, ctx: &Ctx) {
+        if let Page::Detail(id) = page
+            && let Ok(n) = id.split(':').next().unwrap_or_default().parse::<u32>()
+            && self.pull.number() != Some(n)
+        {
+            let summary = self.lists.iter().flatten().flat_map(|l| l.prs.iter()).find(|p| p.number == n).cloned();
+            let summary = summary.or_else(|| ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).map(|a| a.pr.clone()));
+            self.pull.open(n, summary, ctx);
+        }
+    }
+}
+
+/// The first page of filter `f`, cached in `cache` when read, and read
+/// from it when GitHub cannot be reached.
+fn read_list(gh: &GitHub, f: PrFilter, cache: Option<&std::path::Path>) -> Result<Listing, Error> {
+    match gh.pull_requests(f, None) {
+        Ok(page) => {
+            let fetched_at = epoch(SystemTime::now());
+            if let Some(dir) = cache {
+                // A cache that cannot be written is only a loss offline.
+                let _ = gh.save_list(dir, f, &Cached { value: page.clone(), fetched_at });
+            }
+            Ok(Listing { filter: f, page, more: false, fetched_at, offline: None })
+        }
+        Err(e @ (Error::Offline(_) | Error::TimedOut)) => match cache.and_then(|dir| gh.load_list(dir, f)) {
+            Some(c) => Ok(Listing { filter: f, page: c.value, more: false, fetched_at: c.fetched_at, offline: Some(e.to_string()) }),
+            None => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+impl Screen for Pulls {
+    fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
+        match page {
+            Page::List => self.list_view(ctx),
+            Page::Detail(id) => {
+                let extra = self.banner(ctx).filter(|_| self.checkout.is_some() || self.checkout_failed.is_some());
+                if is_file(id) { self.pull.file_view(ctx, extra) } else { self.pull.view(ctx, extra) }
+            }
+        }
+    }
+
+    fn open(&mut self, page: &Page, row: usize, ctx: &Ctx) -> Option<Page> {
+        if *page != Page::List {
+            return None;
+        }
+        let pr = self.at(row, ctx)?.clone();
+        let n = pr.number;
+        self.pull.open(n, Some(pr), ctx);
+        Some(Page::Detail(n.to_string()))
+    }
+
+    fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        match page {
+            Page::Detail(id) if is_file(id) => Reply::Handled,
+            Page::Detail(_) => self.pull.enter(ctx),
+            // Signed out, ↩ is the notice's button.
+            Page::List if matches!(ctx.github.access, Access::NotSignedIn(_)) && ctx.repo.root.is_some() => {
+                let _ = row;
+                Reply::Command(Command::TypeAtPrompt(SIGN_IN.into()))
+            }
+            Page::List => Reply::Ignored,
+        }
+    }
+
+    fn key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        match page {
+            Page::List => self.list_key(row, key, m, ctx),
+            Page::Detail(id) if is_file(id) => self.pull.file_key(key, m, ctx),
+            Page::Detail(_) => {
+                if !self.pull.editing() && !m.cmd && *key == Key::Char("c".into()) {
+                    return match self.pull.number() {
+                        Some(n) => self.checkout(n, ctx),
+                        None => Reply::Handled,
+                    };
+                }
+                self.pull.key(key, m, ctx)
+            }
+        }
+    }
+
+    fn action(&mut self, page: &Page, index: u8, ctx: &Ctx) -> Reply {
+        if let Page::Detail(id) = page {
+            if is_file(id) {
+                return Reply::Handled;
+            }
+            if index == pull::CHECKOUT {
+                return match self.pull.number() {
+                    Some(n) => self.checkout(n, ctx),
+                    None => Reply::Handled,
+                };
+            }
+            return self.pull.action(index, ctx);
+        }
+        match index {
+            BANNER => {
+                self.refresh(ctx);
+                Reply::Handled
+            }
+            i if (CHIP..CHIP + 5).contains(&i) => {
+                self.set_filter(PrFilter::ALL[(i - CHIP) as usize], ctx);
+                Reply::Handled
+            }
+            0 => match &ctx.github.access {
+                Access::NotSignedIn(_) => Reply::Command(Command::TypeAtPrompt(SIGN_IN.into())),
+                _ if ctx.repo.root.is_none() && ctx.repo.dir.is_some() => Reply::Command(Command::InitRepo),
+                _ if self.current().is_some() && self.visible(ctx).is_empty() && ctx.filter.trim().is_empty() => {
+                    self.set_filter(PrFilter::Open, ctx);
+                    Reply::Handled
+                }
+                _ => {
+                    self.refresh(ctx);
+                    Reply::Handled
+                }
+            },
+            _ => Reply::Ignored,
+        }
+    }
+
+    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, ctx: &Ctx) -> Reply {
+        self.pull.confirmed(tag, ctx)
+    }
+
+    fn done(&mut self, d: Done, ctx: &Ctx) -> Reply {
+        match d.tag {
+            "prs-counts" => {
+                if let Ok(c) = d.take::<PrCounts>() {
+                    self.counts = Some(c);
+                }
+                Reply::Handled
+            }
+            "prs-open" | "prs-mine" | "prs-review" | "prs-draft" | "prs-merged" | "prs-more" => {
+                let tag = d.tag;
+                let r = d.take::<Listing>();
+                if tag == "prs-more" {
+                    self.more = false;
+                } else if let Some(&f) = PrFilter::ALL.iter().find(|&&f| list_tag(f) == tag) {
+                    self.reading[index(f)] = false;
+                    if let Err(e) = &r {
+                        self.errors[index(f)] = Some(e.clone());
+                    }
+                }
+                let Ok(l) = r else {
+                    return Reply::Handled;
+                };
+                let i = index(l.filter);
+                self.errors[i] = None;
+                if l.more {
+                    // A page after the rows of an older read is dropped.
+                    if let Some(cur) = self.lists[i].as_mut() {
+                        for pr in l.page.prs {
+                            if !cur.prs.iter().any(|p| p.number == pr.number) {
+                                cur.prs.push(pr);
+                            }
+                        }
+                        cur.next = l.page.next;
+                        cur.total = l.page.total;
+                    }
+                } else {
+                    self.lists[i] = Some(Listed { prs: l.page.prs, total: l.page.total, next: l.page.next, fetched_at: l.fetched_at, offline: l.offline });
+                }
+                Reply::Handled
+            }
+            "pr-checkout" => {
+                self.checkout = None;
+                if let Err(e) = d.take::<()>() {
+                    self.checkout_failed = Some(e.to_string());
+                }
+                ctx.github.refresh();
+                Reply::Handled
+            }
+            _ => {
+                let reply = self.pull.done(d, ctx);
+                if self.pull.take_changed() {
+                    // Merged, commented: the lists and the store too.
+                    ctx.github.refresh();
+                    if ctx.github.access == Access::Ready {
+                        self.load(ctx);
+                    }
+                }
+                reply
+            }
+        }
+    }
+
+    fn reload(&mut self, page: &Page, ctx: &Ctx) {
+        // Read again when shown; the panel opened on this section reads
+        // at once (`shown`).
+        self.asked = None;
+        let _ = (page, ctx);
+    }
+
+    fn changed(&mut self, page: &Page, ctx: &Ctx) {
+        self.follow_store(page, ctx);
+    }
+
+    fn shown(&mut self, page: &Page, ctx: &Ctx) {
+        self.seen = true;
+        // Signed in since, gh installed, back online: checked again.
+        if matches!(ctx.github.access, Access::NotSignedIn(_) | Access::GhMissing | Access::Offline(_) | Access::Failed(_)) {
+            ctx.github.refresh();
+        }
+        self.sync_page(page, ctx);
+        if reachable(ctx) {
+            self.round = ctx.github.round;
+            self.load_if_old(ctx);
+            if let Page::Detail(_) = page {
+                self.pull.load_if_old(ctx);
+            }
+        }
+    }
+
+    fn moved(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) {
+        if *page == Page::List {
+            self.more(row, ctx);
+        }
+    }
+
+    fn forget(&mut self) {
+        *self = Pulls::default();
+    }
+
+    fn row_id(&self, page: &Page, row: usize, ctx: &Ctx) -> Option<String> {
+        match page {
+            Page::List => self.at(row, ctx).map(|p| p.number.to_string()),
+            Page::Detail(_) => None,
+        }
+    }
+
+    fn row_of(&self, page: &Page, id: &str, ctx: &Ctx) -> Option<usize> {
+        match page {
+            Page::List => self.visible(ctx).iter().position(|p| p.number.to_string() == id).map(|i| i + 1),
+            Page::Detail(_) => None,
+        }
+    }
+
+    fn scroll(&mut self, page: &Page, points: f32, ctx: &Ctx) -> bool {
+        match page {
+            Page::Detail(id) if is_file(id) => self.pull.file_scroll(points, ctx),
+            Page::Detail(_) => self.pull.scroll(points, ctx),
+            Page::List => false,
+        }
+    }
+
+    fn editing(&self, page: &Page) -> bool {
+        matches!(page, Page::Detail(_)) && self.pull.editing()
+    }
+
+    fn insert(&mut self, text: &str, ctx: &Ctx) {
+        self.pull.insert(text, ctx);
+    }
+
+    fn preedit(&mut self, text: String, ctx: &Ctx) {
+        self.pull.preedit(text, ctx);
+    }
+
+    fn end_composition(&mut self) -> bool {
+        self.pull.end_composition()
+    }
+
+    fn leave_field(&mut self) {
+        self.pull.leave_field();
+    }
+
+    fn shortcuts(&self) -> Vec<(Vec<String>, String)> {
+        let k = |keys: &[&str], what: &str| (keys.iter().map(|s| s.to_string()).collect(), what.to_string());
+        vec![
+            k(&["1–5"], "Switch filter"),
+            k(&["c"], "Check out branch"),
+            k(&["o"], "Open on GitHub"),
+            k(&["y"], "Copy link"),
+            k(&["r"], "Read again from GitHub"),
+        ]
+    }
+
+    fn more_shortcuts(&self) -> Vec<(String, screen::Shortcuts)> {
+        vec![("Pull request".into(), pull::shortcuts())]
+    }
+}
+
+/// The page of a changed file of a pull request ("418:src/a.rs").
+fn is_file(id: &str) -> bool {
+    id.contains(':')
+}
+
+#[cfg(test)]
+mod tests;

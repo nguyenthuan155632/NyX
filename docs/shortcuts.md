@@ -67,6 +67,25 @@ stages all, `c` opens the commit message field (where ↩ is a new line and
 ⌘↩ commits), `p` pushes, ⇧P pulls, `f` fetches and ↩ shows the file's
 diff. A force push asks first and runs only with ⌥⌘P.
 
+In Commits, ↩ gives the selected commit's diff the keys (`j` / `k` scroll
+it, Esc goes back to the list), `y` copies its SHA, `b` and `t` make a
+branch or a tag at it, and `a` switches between all branches and the
+current one.
+
+In Branches, ↩ checks out the selected branch, `n` makes a new one from it
+and checks it out, `r` renames it, ⌫ deletes it after asking (with ⌘⌫), `p`
+pushes it, ⇧P pulls it and `f` fetches. ⌥⌘P force pushes after asking.
+
+In Pull requests, `1` to `5` pick Open, Mine, Review requested, Draft or
+Merged, ↩ opens the pull request, `c` checks out its branch, `o` opens it
+on GitHub, `y` copies its link and `r` reads GitHub again. On a pull
+request, `j` / `k` scroll and stop on checks, threads, commits and files,
+`[` and `]` change tabs, ↩ opens a check's page or a file's diff, `r`
+writes a comment or a reply (⌘↩ sends it, Esc keeps the draft), `x`
+resolves a thread, and `m` goes to the merge box (← / → choose how). ⌘↩
+merges after asking, and the question takes ⌘↩ too; a plain ↩ never
+merges.
+
 ## In the sidebar
 
 While the [sidebar](sidebar.md#keys-without-the-menu) has the keys and a

@@ -4385,6 +4385,17 @@ impl App {
                     win.git.paste(&text);
                 }
             }
+            Outcome::OpenUrl(url) => open_link(&url),
+            Outcome::Copy(text) => self.set_clipboard(text),
+            // As the history palette puts a command at the prompt: pasted,
+            // not run, in the pane that gets the keys back. A preview
+            // takes no paste.
+            Outcome::TypeAtPrompt(text) => {
+                self.give_keys_to_pane(wid);
+                if !self.focused(wid).is_some_and(|p| p.preview.is_some()) {
+                    self.paste(wid, &text);
+                }
+            }
         }
         self.update_ime_area(wid);
         self.redraw(wid);
@@ -6594,6 +6605,11 @@ impl ApplicationHandler<UserEvent> for App {
                 win.window.request_redraw();
             }
             if let Some(at) = at {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+            // GitHub is read again now and then while the panel shows in
+            // the focused window.
+            if let Some(at) = win.git.github_due(now, win.focused) {
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
             // A note of the sidebar goes after a while.

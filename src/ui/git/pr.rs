@@ -1,0 +1,1425 @@
+//! Pull requests: the rows of the Pull requests list and of "Needs your
+//! attention", the filter chips, and the page of one pull request with its
+//! merge box. The views are plain data `gitpanel::pulls` and
+//! `gitpanel::pull` make; every height is decided there, so the screens can
+//! move and scroll by them.
+
+use super::cards::{self, CARD_PAD, FieldView};
+use super::diff::{ADDED, Kind, REMOVED};
+use super::widgets::{
+    self, BORDER, ButtonSize, DANGER, DIM, DIM_RAISED, DIM_SELECTED, HOVER, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, SURFACE_2, TEXT, TEXT_2, WINDOW, chip,
+    chip_width, framed, icon, quad, text, text_cut, tone,
+};
+use super::{ActionView, Block, BlockView, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Icon, Span, Tone};
+use crate::scene::{Font, Prim, Rect, Rgba};
+use crate::ui::{Hit, Ui, ellipsize};
+
+/// Height of a pull request's row.
+pub const ROW_H: f32 = 56.0;
+/// Height of a row of "Needs your attention".
+pub const ATTENTION_H: f32 = 50.0;
+/// Height of the filter chips and the line under them.
+pub const HEAD_H: f32 = 28.0 + 8.0 + 18.0;
+/// Height of the row that says more is being read.
+pub const MORE_H: f32 = 28.0;
+/// Width of the right-hand columns of a row: checks, review, comments.
+pub const CHECKS_W: f32 = 52.0;
+pub const REVIEW_W: f32 = 128.0;
+pub const COMMENTS_W: f32 = 34.0;
+/// Widest an author's name gets on a row.
+pub const AUTHOR_W: f32 = 118.0;
+
+/// A line of the Pull requests list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    /// The filter chips, and "Updated 2m ago · 7 open · owner/repo on
+    /// GitHub" under them.
+    Head(Head),
+    /// A pull request.
+    Row(Row),
+    /// A row of "Needs your attention" (in the Overview's card).
+    Attention(AttentionRow),
+    /// The end of the rows read so far: "Loading more…".
+    More(String),
+}
+
+impl Line {
+    pub fn height(&self) -> f32 {
+        match self {
+            Line::Head(_) => HEAD_H,
+            Line::Row(_) => ROW_H,
+            Line::Attention(_) => ATTENTION_H,
+            Line::More(_) => MORE_H,
+        }
+    }
+
+    pub fn selectable(&self) -> bool {
+        matches!(self, Line::Row(_) | Line::Attention(_))
+    }
+}
+
+/// One filter chip: its label, its count (left out when narrow), its digit
+/// key, and whether it is the one shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FilterChip {
+    pub label: String,
+    pub count: Option<u32>,
+    pub key: String,
+    pub selected: bool,
+    /// The index `Screen::action` gets for a click on it.
+    pub action: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Head {
+    pub chips: Vec<FilterChip>,
+    /// "Updated 2m ago · 7 open · nyx-term/nyx on GitHub" (the repository
+    /// in mono).
+    pub meta: Vec<Span>,
+}
+
+/// A right-hand column of a row: an icon and a text in a tone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cell {
+    pub icon: Option<Icon>,
+    pub tone: Tone,
+    pub text: String,
+    /// The text in the mono font ("1/2", "6").
+    pub mono: bool,
+}
+
+/// A pull request's row: its state icon, title, number and age; then its
+/// author, branches, size and columns for checks, review and comments.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub icon: Icon,
+    pub tone: Tone,
+    pub title: String,
+    /// "#418".
+    pub number: String,
+    /// "2h".
+    pub age: String,
+    /// A dashed "Draft" chip after the title.
+    pub draft: bool,
+    /// The author's name for the avatar, and shown after it unless
+    /// `None` (left out when narrow).
+    pub avatar: String,
+    pub author: Option<String>,
+    /// "feat/history-palette → main", in mono; cut at its end when long.
+    pub branches: String,
+    /// "43 files", for large ones.
+    pub files: Option<String>,
+    /// Checks ("1/2" with ✕ in danger; "—" dim when there are none).
+    pub checks: Cell,
+    /// "Review pending", "Your review", …
+    pub review: Cell,
+    /// The comment count, `None` when narrow.
+    pub comments: Option<Cell>,
+}
+
+/// A row of "Needs your attention": why the pull request needs you, as a
+/// chip with an icon, under its title.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttentionRow {
+    pub icon: Icon,
+    pub tone: Tone,
+    pub title: String,
+    pub number: String,
+    pub age: String,
+    pub author: String,
+    pub reason: ChipView,
+}
+
+/// The page of one pull request: rows laid out by the screen, of which
+/// only those whole in view come, each with where it starts from the top
+/// of the body; and the merge box or the reply field pinned at the bottom.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PullView {
+    pub rows: Vec<(f32, PullRow)>,
+    /// Pinned under the rows.
+    pub dock: Option<Dock>,
+    /// The height of the rows' part of the body (above the dock).
+    pub room: f32,
+}
+
+/// What is pinned at the bottom of a pull request's page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dock {
+    Merge(MergeView),
+    /// A reply being written (the field and its Send button).
+    Reply(ReplyView),
+}
+
+impl Dock {
+    pub fn height(&self) -> f32 {
+        match self {
+            Dock::Merge(m) => m.height,
+            Dock::Reply(r) => r.height(),
+        }
+    }
+}
+
+/// A reply being written: what to, and the field.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReplyView {
+    /// "Comment on #418", "Reply to Kenji Mori on rank.rs".
+    pub title: String,
+    pub field: FieldView,
+}
+
+impl ReplyView {
+    pub fn height(&self) -> f32 {
+        24.0 + FieldView::height(self.field.rows) + 2.0 * 12.0
+    }
+}
+
+/// The merge box: the three methods, what blocks merging or that it is
+/// ready, and the button.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MergeView {
+    pub methods: Vec<MethodView>,
+    /// Blocked (danger, ✕) or ready (mint, ✓).
+    pub blocked: bool,
+    /// The sentence after "Blocked." or "Ready.", in lines as laid out.
+    pub message: Vec<String>,
+    /// "Squash and merge ⌘↩"; disabled while blocked.
+    pub button: ActionView,
+    /// `m` put the keys on it: ←/→ change the method.
+    pub focused: bool,
+    pub height: f32,
+}
+
+/// A method of the segmented control.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MethodView {
+    pub label: String,
+    pub selected: bool,
+    pub available: bool,
+    /// Why it is off ("Off: branch has a merge commit").
+    pub reason: Option<String>,
+    /// The index `Screen::action` gets for a click on it.
+    pub action: u8,
+}
+
+/// Height of the method buttons of the merge box.
+pub const METHOD_H: f32 = 46.0;
+/// Height of a line of the merge box's sentence.
+pub const MESSAGE_LINE: f32 = 18.0;
+
+impl MergeView {
+    /// The box's height with `lines` lines of message, padding included.
+    pub fn height_for(lines: usize) -> f32 {
+        2.0 * 12.0 + METHOD_H + 10.0 + (lines.max(1) as f32 * MESSAGE_LINE).max(28.0)
+    }
+}
+
+/// The left rail of the timeline: a dot with an icon on the first row of
+/// an item, the line down the rows after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Rail {
+    #[default]
+    None,
+    Dot(Icon, Tone),
+    Line,
+}
+
+/// Width taken by the timeline's rail, gap included.
+pub const RAIL_W: f32 = 34.0;
+
+/// One row of a pull request's page. `height` is decided by the screen;
+/// `indent` is from the left of the body (or of the card's padding), and
+/// a click on a row with `hit` goes to `Screen::action` with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PullRow {
+    pub height: f32,
+    pub indent: f32,
+    pub card: Option<CardPart>,
+    pub rail: Rail,
+    pub hit: Option<u8>,
+    pub selected: bool,
+    pub kind: PullKind,
+}
+
+/// What a row of a pull request's page shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum PullKind {
+    /// Room.
+    #[default]
+    Space,
+    /// "← Pull requests Esc" left, buttons right ("Checkout c", "GitHub o").
+    Top { back: ActionView, buttons: Vec<ActionView> },
+    /// A line of the title, 18pt semibold; the last one ends with the
+    /// number in mono ("#418").
+    Title { text: String, number: Option<String> },
+    /// The state chip, the author's avatar, and "you want to merge 4
+    /// commits into main from feat/history-palette".
+    State { chip: ChipView, avatar: String, text: Vec<Span> },
+    /// The tabs: label, count, selected, the index for a click; "[ ] tabs"
+    /// at the right.
+    Tabs(Vec<(String, Option<u32>, bool, u8)>),
+    /// A line of text, laid out by the screen. Mono spans are inline code
+    /// (drawn on a code background).
+    Text { spans: Vec<Span>, size: f32, bold: bool },
+    /// A card's title and a dim note after it ("Checks  1 failing, 1
+    /// passed").
+    Heading { title: String, note: String },
+    /// A check: its icon, name, the word in its tone, the note
+    /// ("after 1m 48s · error…"), and "Details ↩" while it has a page.
+    Check { icon: Icon, tone: Tone, name: String, word: String, note: String, details: bool },
+    /// A labelled line in a card ("Reviewers", "Labels"): the label on the
+    /// first row only, then the items.
+    Field { label: Option<String>, items: Vec<FieldItem> },
+    /// A timeline item's headline: an avatar or not, what happened, its
+    /// age at the right.
+    Event { avatar: Option<String>, text: Vec<Span>, age: String },
+    /// A commit: short SHA (mono, dim) and subject.
+    Commit { sha: String, subject: String, age: Option<String> },
+    /// A review thread's place: the path in mono and "line 18", and
+    /// "Resolved" / "Outdated" chips.
+    Place { path: String, line: String, chips: Vec<ChipView> },
+    /// A line of a thread's code, as a diff line: its number and text.
+    /// `first` and `last` round the box's corners.
+    Code { number: String, text: String, kind: Kind, first: bool, last: bool },
+    /// A changed file: status letter in its tone, the path, its counts.
+    File { letter: String, tone: Tone, path: String, added: u32, removed: u32 },
+    /// A line of state inside the page ("Loading the pull request…", an
+    /// error), with an icon and a button.
+    Note { icon: Icon, tone: Tone, text: String, button: Option<ActionView> },
+}
+
+/// An item of a `Field` row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldItem {
+    /// A person: avatar, name, and their state as an icon and a word.
+    Person { name: String, icon: Icon, tone: Tone, word: String },
+    /// A label: an outlined chip in the label's colour.
+    Label { name: String, tone: Tone },
+}
+
+const NONE: Rgba = [0.0; 4];
+/// Room between the items of a row's second line, and its padding.
+const GAP: f32 = 10.0;
+const PAD: f32 = 10.0;
+
+// Shared bits -----------------------------------------------------------------
+
+/// A row's background: selected (mint fill and inner border), hovered,
+/// or nothing.
+fn row_fill(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, selected: bool, hover: bool) {
+    let (s, hair) = (ui.s, ui.hair);
+    if selected {
+        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
+    } else if hover {
+        quad(out, r, 7.0 * s, HOVER);
+    }
+}
+
+/// Dim text where it is drawn: raised on a hover, lighter on a selection.
+fn dim_on(selected: bool, hover: bool) -> Rgba {
+    if selected {
+        DIM_SELECTED
+    } else if hover {
+        DIM_RAISED
+    } else {
+        DIM
+    }
+}
+
+/// `t` cut at its start with "…" to `max`, so a path keeps its file name.
+fn cut_front(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32) -> String {
+    if ui.width(t, font, size) <= max {
+        return t.to_string();
+    }
+    let chars: Vec<char> = t.chars().collect();
+    for start in 1..chars.len() {
+        let shown: String = std::iter::once('…').chain(chars[start..].iter().copied()).collect();
+        if ui.width(&shown, font, size) <= max {
+            return shown;
+        }
+    }
+    ellipsize(ui, t, font, size, max.max(0.0))
+}
+
+/// `t` cut at its start to `max`, drawn at (`x`, `cy`); its width.
+fn text_cut_front(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, t: &str, style: widgets::Style, max: f32) -> f32 {
+    let (font, size, _) = style;
+    let max = max.max(0.0);
+    let shown = cut_front(ui, t, font, size, max);
+    let w = ui.width(&shown, font, size).min(max);
+    text(out, x, cy, shown, style, Some(max));
+    w
+}
+
+/// Spans from `x` up to `right`, plain ones in `plain`, mono ones in the
+/// mono font, each in its tone; the last that does not fit is cut. Where
+/// they end.
+fn spans(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[Span], (size, plain): (f32, Font)) -> f32 {
+    let s = ui.s;
+    let mut at = x;
+    for sp in sps {
+        let room = right - at;
+        if room <= 4.0 * s {
+            break;
+        }
+        let font = if sp.mono { Font::Mono } else { plain };
+        at += text_cut(ui, out, at, cy, &sp.text, (font, size, tone(sp.tone)), room);
+    }
+    at
+}
+
+/// A button whose clicks go to `Screen::action`; its rect.
+fn action(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, b: &ButtonView, act: u8, size: ButtonSize) -> Rect {
+    let hit = Hit::GitAction(act);
+    let hov = ui.hover == hit;
+    let r = widgets::button(ui, out, x, cy, b, size, hov);
+    ui.hits.push((r, hit));
+    r
+}
+
+// The list ------------------------------------------------------------------
+
+/// Draw line `l` of the list in `r`.
+pub(in crate::ui) fn draw_line(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, l: &Line, selected: bool, hover: bool) {
+    match l {
+        Line::Head(h) => head(ui, out, r, h),
+        Line::Row(row) => pr_row(ui, out, r, row, selected, hover),
+        Line::Attention(a) => attention(ui, out, r, a, selected, hover),
+        Line::More(t) => {
+            let s = ui.s;
+            let cy = r.y + r.h / 2.0;
+            let x = r.x + PAD * s;
+            icon(out, Icon::Clock, x, cy - 7.0 * s, 14.0 * s, DIM);
+            text_cut(ui, out, x + 22.0 * s, cy, t, (Font::Ui, 12.5 * s, DIM), r.x + r.w - x - 22.0 * s);
+        }
+    }
+}
+
+const FILTER_H: f32 = 28.0;
+const FILTER_SIZE: f32 = 12.5;
+const FILTER_GAP: f32 = 6.0;
+
+/// Width of a filter chip, with its count or not.
+fn filter_width(ui: &mut Ui, c: &FilterChip, count: bool) -> f32 {
+    let s = ui.s;
+    let mut w = 11.0 * s + ui.width(&c.label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
+    if let Some(n) = c.count.filter(|_| count) {
+        w += 6.0 * s + ui.width(&n.to_string(), Font::Mono, 11.0 * s);
+    }
+    w + 6.0 * s + widgets::keycap_width(ui, &c.key)
+}
+
+/// The filter chips, then the line under them.
+fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
+    let (s, hair) = (ui.s, ui.hair);
+    let cy = r.y + FILTER_H * s / 2.0;
+    let right = r.x + r.w;
+    let gaps = FILTER_GAP * s * h.chips.len().saturating_sub(1) as f32;
+    let full = h.chips.iter().map(|c| filter_width(ui, c, true)).sum::<f32>() + gaps;
+    // Counts go first when the chips are too wide, then the last chips.
+    let counts = full <= r.w;
+    let mut x = r.x;
+    for c in &h.chips {
+        let w = filter_width(ui, c, counts);
+        if x + w > right + 0.01 {
+            break;
+        }
+        let hit = Hit::GitAction(c.action);
+        let rect = Rect::new(x, cy - FILTER_H * s / 2.0, w, FILTER_H * s);
+        let (fill, border, color, nc) = if c.selected {
+            (SELECTED, SELECTED_BORDER, MINT, MINT)
+        } else {
+            (if ui.hover == hit { HOVER } else { NONE }, BORDER, TEXT_2, DIM)
+        };
+        framed(out, rect, FILTER_H * s / 2.0, fill, border, hair);
+        let mut at = x + 11.0 * s;
+        text(out, at, cy, c.label.clone(), (Font::UiMedium, FILTER_SIZE * s, color), None);
+        at += ui.width(&c.label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
+        if let Some(n) = c.count.filter(|_| counts) {
+            let t = n.to_string();
+            text(out, at, cy, t.clone(), (Font::Mono, 11.0 * s, nc), None);
+            at += ui.width(&t, Font::Mono, 11.0 * s) + 6.0 * s;
+        }
+        widgets::keycap(ui, out, at, cy, &c.key, DIM);
+        ui.hits.push((rect, hit));
+        x += w + FILTER_GAP * s;
+    }
+    let my = r.y + (FILTER_H + 8.0 + 9.0) * s;
+    let x = r.x + PAD * s;
+    let size = 12.0 * s;
+    let mut at = x;
+    for sp in &h.meta {
+        let room = right - PAD * s - at;
+        if room <= 4.0 * s {
+            break;
+        }
+        let font = if sp.mono { Font::Mono } else { Font::Ui };
+        at += text_cut(ui, out, at, my, &sp.text, (font, size, tone(sp.tone)), room);
+    }
+}
+
+/// The dashed "Draft" chip after a draft's title.
+fn draft_chip() -> ChipView {
+    ChipView { text: "Draft".into(), style: ChipStyle::Dashed, tone: Tone::Dim, ..ChipView::default() }
+}
+
+/// A right-hand column of a row, `w` wide from `x`: its icon, then its
+/// text cut to the column.
+fn cell(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, c: &Cell, (icon_size, w): (f32, f32), dim: Rgba) {
+    let s = ui.s;
+    let color = if c.tone == Tone::Dim { dim } else { tone(c.tone) };
+    let mut at = x;
+    if let Some(i) = c.icon {
+        icon(out, i, at, cy - icon_size * s / 2.0, icon_size * s, color);
+        at += (icon_size + 4.0) * s;
+    }
+    let font = if c.mono { Font::Mono } else { Font::Ui };
+    if x + w - at > 4.0 * s {
+        text_cut(ui, out, at, cy, &c.text, (font, 12.0 * s, color), x + w - at);
+    }
+}
+
+/// A pull request: state icon, title, draft chip, number and age; under
+/// the title its author, branches, size, checks, review and comments.
+fn pr_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool, hover: bool) {
+    let s = ui.s;
+    row_fill(ui, out, r, selected, hover);
+    let dim = dim_on(selected, hover);
+    let x = r.x + PAD * s;
+    let right = r.x + r.w - PAD * s;
+    let (cy1, cy2) = (r.y + r.h / 2.0 - 10.5 * s, r.y + r.h / 2.0 + 10.5 * s);
+    icon(out, row.icon, x, cy1 - 8.0 * s, 16.0 * s, tone(row.tone));
+    let tx = x + 24.0 * s;
+    // The first line: age in its column, then the title and what follows it.
+    let mut end = right;
+    if !row.age.is_empty() {
+        let w = ui.width(&row.age, Font::Ui, 12.0 * s);
+        if right - w > tx {
+            text(out, right - w, cy1, row.age.clone(), (Font::Ui, 12.0 * s, dim), None);
+        }
+        end = right - w.max(26.0 * s) - 8.0 * s;
+    }
+    let chip = draft_chip();
+    let draft_w = if row.draft { chip_width(ui, &chip) + 8.0 * s } else { 0.0 };
+    let number_w = if row.number.is_empty() { 0.0 } else { ui.width(&row.number, Font::Mono, 12.0 * s) + 8.0 * s };
+    let room = (end - tx - draft_w - number_w).max(0.0);
+    let mut at = tx + text_cut(ui, out, tx, cy1, &row.title, (Font::UiMedium, 13.5 * s, TEXT), room);
+    if row.draft && at + draft_w <= end {
+        widgets::chip(ui, out, at + 8.0 * s, cy1, &chip);
+        at += draft_w;
+    }
+    if number_w > 0.0 && at + number_w <= end + 0.01 {
+        text(out, at + 8.0 * s, cy1, row.number.clone(), (Font::Mono, 12.0 * s, dim), None);
+    }
+    // The second line: fixed columns from the right, while they fit.
+    let left = tx + 16.0 * s + GAP * s;
+    let mut end = right;
+    let fits = |w: f32, end: &mut f32| {
+        if *end - w < left {
+            return None;
+        }
+        *end -= w;
+        let at = *end;
+        *end -= GAP * s;
+        Some(at)
+    };
+    if let Some(c) = &row.comments
+        && let Some(at) = fits(COMMENTS_W * s, &mut end)
+    {
+        cell(ui, out, at, cy2, c, (13.0, COMMENTS_W * s), dim);
+    }
+    let mut columns = true;
+    match fits(REVIEW_W * s, &mut end) {
+        Some(at) => cell(ui, out, at, cy2, &row.review, (14.0, REVIEW_W * s), dim),
+        None => columns = false,
+    }
+    if columns {
+        match fits(CHECKS_W * s, &mut end) {
+            Some(at) => cell(ui, out, at, cy2, &row.checks, (14.0, CHECKS_W * s), dim),
+            None => columns = false,
+        }
+    }
+    if columns && let Some(f) = &row.files {
+        let w = ui.width(f, Font::Mono, 12.0 * s);
+        if let Some(at) = fits(w, &mut end) {
+            text(out, at, cy2, f.clone(), (Font::Mono, 12.0 * s, dim), None);
+        }
+    }
+    let mut at = tx;
+    if end - at >= 16.0 * s {
+        at += widgets::avatar(ui, out, at, cy2, &row.avatar) + GAP * s;
+    }
+    if let Some(a) = &row.author
+        && end - at > 8.0 * s
+    {
+        at += text_cut(ui, out, at, cy2, a, (Font::Ui, 12.0 * s, TEXT_2), (end - at).min(AUTHOR_W * s)) + GAP * s;
+    }
+    if end - at > 8.0 * s {
+        text_cut(ui, out, at, cy2, &row.branches, (Font::Mono, 12.0 * s, dim), end - at);
+    }
+}
+
+/// A row of "Needs your attention": icon, title and number, age; under
+/// them the author and the reason's chip.
+fn attention(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, a: &AttentionRow, selected: bool, hover: bool) {
+    let s = ui.s;
+    row_fill(ui, out, r, selected, hover);
+    let x = r.x + PAD * s;
+    let right = r.x + r.w - PAD * s;
+    let (cy1, cy2) = (r.y + r.h / 2.0 - 10.0 * s, r.y + r.h / 2.0 + 10.0 * s);
+    icon(out, a.icon, x, cy1 - 8.0 * s, 16.0 * s, tone(a.tone));
+    let tx = x + 24.0 * s;
+    let dim = if selected { DIM_SELECTED } else { DIM };
+    let mut end = right;
+    if !a.age.is_empty() {
+        let w = ui.width(&a.age, Font::Ui, 12.0 * s);
+        if right - w > tx {
+            text(out, right - w, cy1, a.age.clone(), (Font::Ui, 12.0 * s, dim), None);
+        }
+        end = right - w.max(26.0 * s) - 8.0 * s;
+    }
+    let number_w = if a.number.is_empty() { 0.0 } else { ui.width(&a.number, Font::Mono, 12.0 * s) + 8.0 * s };
+    let tw = text_cut(ui, out, tx, cy1, &a.title, (Font::UiMedium, 13.0 * s, TEXT), (end - tx - number_w).max(0.0));
+    if number_w > 0.0 && tx + tw + number_w <= end + 0.01 {
+        let c = if selected { DIM_SELECTED } else { DIM_RAISED };
+        text(out, tx + tw + 8.0 * s, cy1, a.number.clone(), (Font::Mono, 12.0 * s, c), None);
+    }
+    let mut at = tx;
+    if right - at >= 16.0 * s {
+        at += widgets::avatar(ui, out, at, cy2, &a.author) + 8.0 * s;
+    }
+    let cw = if a.reason.text.is_empty() { 0.0 } else { chip_width(ui, &a.reason) };
+    let room = right - at - if cw > 0.0 { cw + 8.0 * s } else { 0.0 };
+    if room > 8.0 * s {
+        at += text_cut(ui, out, at, cy2, &a.author, (Font::Ui, 12.0 * s, TEXT_2), room.min(AUTHOR_W * s)) + 8.0 * s;
+    }
+    if cw > 0.0 && at + cw <= right + 0.01 {
+        chip(ui, out, at, cy2, &a.reason);
+    }
+}
+
+// The page ------------------------------------------------------------------
+
+/// Draw a pull request's page in `body` (the list's rect).
+pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: &PullView) {
+    let s = ui.s;
+    let dock_h = v.dock.as_ref().map_or(0.0, |d| d.height() * s);
+    // Rows stay above the dock, and in the body.
+    let mut bottom = body.y + body.h;
+    if v.dock.is_some() {
+        bottom -= dock_h;
+        if v.room > 0.0 {
+            bottom = bottom.max(body.y + v.room * s).min(body.y + body.h - dock_h);
+        }
+    }
+    for (y, row) in &v.rows {
+        let (top, h) = (body.y + y * s, row.height * s);
+        if top < body.y - 0.5 || top + h > bottom + 0.5 || h <= 0.0 {
+            continue;
+        }
+        let full = Rect::new(body.x, top, body.w, h);
+        let mut r = full;
+        if let Some(part) = row.card {
+            widgets::card_part(ui, out, full, part, 12.0 * s, SURFACE_2);
+            r = Rect::new(r.x + CARD_PAD * s, r.y, (r.w - 2.0 * CARD_PAD * s).max(0.0), r.h);
+        }
+        let indent = (row.indent * s).min(r.w);
+        r = Rect::new(r.x + indent, r.y, r.w - indent, r.h);
+        pull_row(ui, out, r, row);
+    }
+    if let Some(d) = &v.dock {
+        let r = Rect::new(body.x, body.y + body.h - dock_h, body.w, dock_h);
+        match d {
+            Dock::Merge(m) => merge(ui, out, r, m),
+            Dock::Reply(rv) => reply(ui, out, r, rv),
+        }
+    }
+}
+
+/// One row of the page in `r` (indent and card padding taken off).
+fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
+    let (s, hair) = (ui.s, ui.hair);
+    let hit = row.hit.map(Hit::GitAction);
+    let hov = hit.is_some_and(|h| ui.hover == h);
+    if row.selected {
+        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
+    } else if hov {
+        quad(out, r, 7.0 * s, HOVER);
+    }
+    // The row's hit goes first, so buttons on it take their own clicks.
+    if let Some(h) = hit {
+        ui.hits.push((r, h));
+    }
+    let mut c = r;
+    match row.rail {
+        Rail::None => {}
+        Rail::Dot(i, t) => {
+            let d = 24.0 * s;
+            let dy = r.y + ((r.h.min(28.0 * s) - d) / 2.0).max(0.0);
+            let below = dy + d;
+            if r.y + r.h > below {
+                quad(out, Rect::new(r.x + 12.0 * s - hair / 2.0, below, hair, r.y + r.h - below), 0.0, BORDER);
+            }
+            framed(out, Rect::new(r.x, dy, d, d), d / 2.0, SURFACE_1, BORDER, hair);
+            icon(out, i, r.x + 5.5 * s, dy + 5.5 * s, 13.0 * s, tone(t));
+        }
+        Rail::Line => quad(out, Rect::new(r.x + 12.0 * s - hair / 2.0, r.y, hair, r.h), 0.0, BORDER),
+    }
+    if row.rail != Rail::None {
+        let w = (RAIL_W * s).min(c.w);
+        c = Rect::new(c.x + w, c.y, c.w - w, c.h);
+    }
+    let cy = c.y + c.h / 2.0;
+    let right = c.x + c.w;
+    match &row.kind {
+        PullKind::Space => {}
+        PullKind::Top { back, buttons } => {
+            let b = ButtonView { kind: ButtonKind::Ghost, ..back.button.clone() };
+            let br = action(ui, out, c.x, cy, &b, back.action, ButtonSize::Regular);
+            let mut x = right;
+            for a in buttons.iter().rev() {
+                let w = widgets::button_width(ui, &a.button, ButtonSize::Regular);
+                if x - w < br.x + br.w + 8.0 * s {
+                    break;
+                }
+                x -= w;
+                action(ui, out, x, cy, &a.button, a.action, ButtonSize::Regular);
+                x -= 8.0 * s;
+            }
+        }
+        PullKind::Title { text: t, number } => {
+            let nw = number.as_ref().map_or(0.0, |n| ui.width(n, Font::Mono, 15.0 * s) + 8.0 * s);
+            let tw = text_cut(ui, out, c.x, cy, t, (Font::UiBold, 18.0 * s, TEXT), (c.w - nw).max(0.0));
+            if let Some(n) = number
+                && c.x + tw + nw <= right + 0.01
+            {
+                text(out, c.x + tw + 8.0 * s, cy, n.clone(), (Font::Mono, 15.0 * s, DIM), None);
+            }
+        }
+        PullKind::State { chip: ch, avatar, text: t } => {
+            let mut at = c.x;
+            let cw = chip_width(ui, ch);
+            if at + cw <= right {
+                chip(ui, out, at, cy, ch);
+                at += cw + 8.0 * s;
+            }
+            if at + 16.0 * s <= right {
+                at += widgets::avatar(ui, out, at, cy, avatar) + 8.0 * s;
+            }
+            spans(ui, out, at, cy, right, t, (12.5 * s, Font::Ui));
+        }
+        PullKind::Tabs(tabs) => tab_row(ui, out, c, tabs),
+        PullKind::Text { spans: sps, size, bold } => text_line(ui, out, c.x, cy, right, sps, (*size, *bold)),
+        PullKind::Heading { title, note } => {
+            let tw = text_cut(ui, out, c.x, cy, title, (Font::UiBold, 13.0 * s, TEXT), c.w);
+            let at = c.x + tw + 8.0 * s;
+            if right - at > 8.0 * s {
+                text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), right - at);
+            }
+        }
+        PullKind::Check { icon: i, tone: t, name, word, note, details } => {
+            let color = tone(*t);
+            icon(out, *i, c.x, cy - 7.5 * s, 15.0 * s, color);
+            let mut end = right;
+            if *details {
+                let b = ButtonView { label: "Details".into(), kind: ButtonKind::Ghost, keys: Some("↩".into()), ..ButtonView::default() };
+                let w = widgets::button_width(ui, &b, ButtonSize::Toolbar);
+                if end - w > c.x + 80.0 * s {
+                    // The row's hit is the button's too.
+                    widgets::button(ui, out, end - w, cy, &b, ButtonSize::Toolbar, hov);
+                    end -= w + 10.0 * s;
+                }
+            }
+            let mut at = c.x + 23.0 * s;
+            let ww = ui.width(word, Font::UiMedium, 12.5 * s);
+            let room = (end - at - if word.is_empty() { 0.0 } else { ww + 8.0 * s }).max(0.0);
+            at += text_cut(ui, out, at, cy, name, (Font::UiMedium, 13.0 * s, TEXT), room) + 8.0 * s;
+            if !word.is_empty() && end - at > 4.0 * s {
+                at += text_cut(ui, out, at, cy, word, (Font::UiMedium, 12.5 * s, color), end - at) + 8.0 * s;
+            }
+            if !note.is_empty() && end - at > 8.0 * s {
+                text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), end - at);
+            }
+        }
+        PullKind::Field { label, items } => field_row(ui, out, c, label.as_deref(), items),
+        PullKind::Event { avatar, text: t, age } => {
+            let mut at = c.x;
+            if let Some(a) = avatar
+                && at + 16.0 * s <= right
+            {
+                at += widgets::avatar(ui, out, at, cy, a) + 8.0 * s;
+            }
+            let mut end = right;
+            if !age.is_empty() {
+                let w = ui.width(age, Font::Ui, 12.0 * s);
+                if end - w > at {
+                    text(out, end - w, cy, age.clone(), (Font::Ui, 12.0 * s, DIM), None);
+                    end -= w + 10.0 * s;
+                }
+            }
+            spans(ui, out, at, cy, end, t, (12.5 * s, Font::UiMedium));
+        }
+        PullKind::Commit { sha, subject, age } => {
+            let sw = text_cut(ui, out, c.x, cy, sha, (Font::Mono, 12.0 * s, DIM), c.w);
+            let at = c.x + sw + 10.0 * s;
+            let mut end = right;
+            if let Some(a) = age {
+                let w = ui.width(a, Font::Ui, 12.0 * s);
+                if end - w > at {
+                    text(out, end - w, cy, a.clone(), (Font::Ui, 12.0 * s, DIM), None);
+                    end -= w + 10.0 * s;
+                }
+            }
+            if end - at > 8.0 * s {
+                text_cut(ui, out, at, cy, subject, (Font::Ui, 12.5 * s, TEXT), end - at);
+            }
+        }
+        PullKind::Place { path, line, chips } => {
+            let lw = if line.is_empty() { 0.0 } else { ui.width(line, Font::Ui, 12.0 * s) + 8.0 * s };
+            let widths: Vec<f32> = chips.iter().map(|ch| chip_width(ui, ch)).collect();
+            let cw = widths.iter().map(|w| w + 8.0 * s).sum::<f32>();
+            // The path keeps at least a few characters, before the chips do.
+            let room = (c.w - lw - cw).max((c.w - lw).min(120.0 * s)).max(0.0);
+            let mut at = c.x + text_cut_front(ui, out, c.x, cy, path, (Font::Mono, 12.0 * s, TEXT_2), room);
+            if lw > 0.0 && at + lw <= right + 0.01 {
+                text(out, at + 8.0 * s, cy, line.clone(), (Font::Ui, 12.0 * s, DIM), None);
+                at += lw;
+            }
+            for (ch, w) in chips.iter().zip(widths) {
+                if at + 8.0 * s + w > right + 0.01 {
+                    break;
+                }
+                chip(ui, out, at + 8.0 * s, cy, ch);
+                at += 8.0 * s + w;
+            }
+        }
+        PullKind::Code { number, text: t, kind, first, last } => {
+            let fill = match kind {
+                Kind::Context => WINDOW,
+                Kind::Added => ADDED,
+                Kind::Removed => REMOVED,
+            };
+            let part = match (first, last) {
+                (true, true) => CardPart::Whole,
+                (true, false) => CardPart::Top,
+                (false, true) => CardPart::Bottom,
+                (false, false) => CardPart::Middle,
+            };
+            widgets::card_part(ui, out, c, part, 8.0 * s, fill);
+            let dim = if *kind == Kind::Context { DIM } else { DIM_RAISED };
+            let size = 12.0 * s;
+            let col = 36.0 * s;
+            if !number.is_empty() {
+                let nw = ui.width(number, Font::Mono, size).min(col - 4.0 * s);
+                text_cut(ui, out, c.x + col - 6.0 * s - nw, cy, number, (Font::Mono, size, dim), nw.max(0.0));
+            }
+            let at = c.x + col + 6.0 * s;
+            if right - 8.0 * s - at > 4.0 * s {
+                text_cut(ui, out, at, cy, t, (Font::Mono, size, TEXT), right - 8.0 * s - at);
+            }
+        }
+        PullKind::File { letter, tone: t, path, added, removed } => {
+            let color = tone(*t);
+            let side = 16.0 * s;
+            framed(out, Rect::new(c.x, cy - side / 2.0, side, side), 4.0 * s, NONE, color, hair);
+            let lw = ui.width(letter, Font::MonoBold, 11.0 * s);
+            text(out, c.x + (side - lw) / 2.0, cy, letter.clone(), (Font::MonoBold, 11.0 * s, color), None);
+            let at = c.x + 24.0 * s;
+            let cw = widgets::draw_counts(ui, out, right, cy, *added, *removed);
+            if right - cw - 10.0 * s - at > 8.0 * s {
+                text_cut_front(ui, out, at, cy, path, (Font::Mono, 12.5 * s, TEXT), right - cw - 10.0 * s - at);
+            }
+        }
+        PullKind::Note { icon: i, tone: t, text: note, button } => {
+            icon(out, *i, c.x, cy - 7.0 * s, 14.0 * s, tone(*t));
+            let at = c.x + 22.0 * s;
+            let mut end = right;
+            if let Some(b) = button {
+                let size = if c.h >= 28.0 * s { ButtonSize::Regular } else { ButtonSize::Toolbar };
+                let w = widgets::button_width(ui, &b.button, size);
+                if end - w > at + 40.0 * s {
+                    action(ui, out, end - w, cy, &b.button, b.action, size);
+                    end -= w + 10.0 * s;
+                }
+            }
+            if end - at > 8.0 * s {
+                text_cut(ui, out, at, cy, note, (Font::Ui, 12.5 * s, TEXT_2), end - at);
+            }
+        }
+    }
+}
+
+/// The tabs: label and count each, a mint bar under the selected one, a
+/// line under them all, and "[ ] tabs" at the right while it fits.
+fn tab_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, tabs: &[(String, Option<u32>, bool, u8)]) {
+    let (s, hair) = (ui.s, ui.hair);
+    let bottom = r.y + r.h;
+    quad(out, Rect::new(r.x, bottom - hair, r.w, hair), 0.0, BORDER);
+    let cy = r.y + r.h / 2.0 - 1.0 * s;
+    let right = r.x + r.w;
+    let widths: Vec<f32> = tabs
+        .iter()
+        .map(|(label, count, _, _)| ui.width(label, Font::UiMedium, 13.0 * s) + count.map_or(0.0, |n| 6.0 * s + ui.width(&n.to_string(), Font::Mono, 11.0 * s)))
+        .collect();
+    let total = widths.iter().sum::<f32>() + 20.0 * s * widths.len().saturating_sub(1) as f32;
+    let keys = ["[".to_string(), "]".to_string()];
+    let hint_w = widgets::keycaps_width(ui, &keys) + 6.0 * s + ui.width("tabs", Font::Ui, 12.0 * s);
+    if total + 20.0 * s + hint_w <= r.w {
+        let x = right - hint_w;
+        let at = x + widgets::keycaps(ui, out, x, cy, &keys, DIM) + 6.0 * s;
+        text(out, at, cy, "tabs", (Font::Ui, 12.0 * s, DIM), None);
+    }
+    let mut x = r.x;
+    for ((label, count, selected, act), w) in tabs.iter().zip(widths) {
+        if x + w > right + 0.01 {
+            break;
+        }
+        let color = if *selected { TEXT } else { DIM_RAISED };
+        text(out, x, cy, label.clone(), (Font::UiMedium, 13.0 * s, color), None);
+        if let Some(n) = count {
+            let lw = ui.width(label, Font::UiMedium, 13.0 * s);
+            text(out, x + lw + 6.0 * s, cy, n.to_string(), (Font::Mono, 11.0 * s, DIM), None);
+        }
+        if *selected {
+            quad(out, Rect::new(x, bottom - 2.0 * s, w, 2.0 * s), 0.0, MINT);
+        }
+        ui.hits.push((Rect::new(x, r.y, w, r.h), Hit::GitAction(*act)));
+        x += w + 20.0 * s;
+    }
+}
+
+/// A line of text laid out by the screen: plain spans in the UI font,
+/// mono ones as inline code on a dark ground, cut at `right`.
+fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[Span], (size, bold): (f32, bool)) {
+    let (s, hair) = (ui.s, ui.hair);
+    let plain = if bold { Font::UiBold } else { Font::Ui };
+    let mut at = x;
+    for sp in sps {
+        let room = right - at;
+        if room <= 4.0 * s {
+            break;
+        }
+        if sp.mono {
+            let size = (size - 1.0) * s;
+            let pad = 5.0 * s;
+            if room <= 2.0 * pad + 4.0 * s {
+                break;
+            }
+            let shown = ellipsize(ui, &sp.text, Font::Mono, size, room - 2.0 * pad);
+            let w = ui.width(&shown, Font::Mono, size).min(room - 2.0 * pad);
+            let h = size + 5.0 * s;
+            framed(out, Rect::new(at, cy - h / 2.0, w + 2.0 * pad, h), 5.0 * s, WINDOW, BORDER, hair);
+            text(out, at + pad, cy, shown, (Font::Mono, size, tone(sp.tone)), Some(room - 2.0 * pad));
+            at += w + 2.0 * pad;
+        } else {
+            at += text_cut(ui, out, at, cy, &sp.text, (plain, size * s, tone(sp.tone)), room);
+        }
+    }
+}
+
+/// A labelled line of a card: the label's column, then people and labels.
+fn field_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: Option<&str>, items: &[FieldItem]) {
+    let (s, hair) = (ui.s, ui.hair);
+    let cy = r.y + r.h / 2.0;
+    let right = r.x + r.w;
+    let col = (72.0 * s).min(r.w);
+    if let Some(l) = label {
+        text_cut(ui, out, r.x, cy, l, (Font::Ui, 12.0 * s, DIM), col - 8.0 * s);
+    }
+    let mut at = r.x + col;
+    for (k, item) in items.iter().enumerate() {
+        if k > 0 {
+            at += 16.0 * s;
+        }
+        match item {
+            FieldItem::Person { name, icon: i, tone: t, word } => {
+                let nw = ui.width(name, Font::Ui, 12.5 * s);
+                let ww = if word.is_empty() { 0.0 } else { 6.0 * s + 14.0 * s + 4.0 * s + ui.width(word, Font::Ui, 12.0 * s) };
+                if at + 16.0 * s + 6.0 * s + nw + ww > right + 0.01 {
+                    break;
+                }
+                at += widgets::avatar(ui, out, at, cy, name) + 6.0 * s;
+                text(out, at, cy, name.clone(), (Font::Ui, 12.5 * s, TEXT_2), None);
+                at += nw;
+                if !word.is_empty() {
+                    let color = tone(*t);
+                    icon(out, *i, at + 6.0 * s, cy - 7.0 * s, 14.0 * s, color);
+                    text(out, at + 24.0 * s, cy, word.clone(), (Font::Ui, 12.0 * s, color), None);
+                    at += ww;
+                }
+            }
+            FieldItem::Label { name, tone: t } => {
+                let tw = ui.width(name, Font::UiMedium, 11.0 * s);
+                let w = tw + 18.0 * s;
+                if at + w > right + 0.01 {
+                    break;
+                }
+                let color = tone(*t);
+                let mut border = color;
+                border[3] *= 0.55;
+                let h = 20.0 * s;
+                framed(out, Rect::new(at, cy - h / 2.0, w, h), h / 2.0, NONE, border, hair);
+                text(out, at + 9.0 * s, cy, name.clone(), (Font::UiMedium, 11.0 * s, color), None);
+                at += w;
+            }
+        }
+    }
+}
+
+// The dock ------------------------------------------------------------------
+
+/// The merge box in `r`: the methods side by side, what blocks merging or
+/// that it is ready, and the button.
+fn merge(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
+    let (s, hair) = (ui.s, ui.hair);
+    widgets::hard_shadow(out, r, 12.0 * s, s);
+    framed(out, r, 12.0 * s, SURFACE_2, BORDER, hair);
+    let pad = 12.0 * s;
+    let x = r.x + pad;
+    let inner = (r.w - 2.0 * pad).max(0.0);
+    let y = r.y + pad;
+    let n = m.methods.len();
+    if n > 0 {
+        let gap = 6.0 * s;
+        let bw = ((inner - gap * (n - 1) as f32) / n as f32).max(0.0);
+        for (k, mv) in m.methods.iter().enumerate() {
+            let br = Rect::new(x + k as f32 * (bw + gap), y, bw, METHOD_H * s);
+            let hit = Hit::GitAction(mv.action);
+            let hov = ui.hover == hit;
+            let (fill, border, color) = if mv.selected {
+                (SELECTED, SELECTED_BORDER, MINT)
+            } else if mv.available {
+                (if hov { HOVER } else { NONE }, BORDER, TEXT_2)
+            } else {
+                (NONE, BORDER, DIM_RAISED)
+            };
+            framed(out, br, 8.0 * s, fill, border, hair);
+            let reason = mv.reason.as_ref().filter(|_| !mv.available);
+            let ccy = br.y + br.h / 2.0;
+            let lcy = if reason.is_some() { ccy - 8.0 * s } else { ccy };
+            // The icon and label, centred; cut when the button is narrow.
+            let room = (bw - 20.0 * s - 20.0 * s).max(0.0);
+            let label = ellipsize(ui, &mv.label, Font::UiMedium, 12.5 * s, room);
+            let lw = ui.width(&label, Font::UiMedium, 12.5 * s).min(room);
+            let lx = br.x + (bw - lw - 20.0 * s) / 2.0;
+            if room > 0.0 {
+                icon(out, Icon::Merge, lx, lcy - 7.0 * s, 14.0 * s, color);
+                text(out, lx + 20.0 * s, lcy, label, (Font::UiMedium, 12.5 * s, color), Some(room));
+            }
+            if let Some(why) = reason {
+                let room = (bw - 20.0 * s).max(0.0);
+                let shown = ellipsize(ui, why, Font::Ui, 11.5 * s, room);
+                let ww = ui.width(&shown, Font::Ui, 11.5 * s).min(room);
+                text(out, br.x + (bw - ww) / 2.0, ccy + 9.0 * s, shown, (Font::Ui, 11.5 * s, DIM_RAISED), Some(room));
+            }
+            ui.hits.push((br, hit));
+            if m.focused && mv.selected {
+                widgets::focus_ring(out, br, 8.0 * s, s);
+            }
+        }
+    }
+    // What blocks merging, or that it is ready, and the button.
+    let ty = y + (METHOD_H + 10.0) * s;
+    let bcy = ty + 14.0 * s;
+    let bw = widgets::button_width(ui, &m.button.button, ButtonSize::Regular);
+    let mut right = r.x + r.w - pad;
+    if right - bw > x + 60.0 * s {
+        action(ui, out, right - bw, bcy, &m.button.button, m.button.action, ButtonSize::Regular);
+        right -= bw + 12.0 * s;
+    }
+    let lines = m.message.len().max(1);
+    let cy0 = if lines == 1 { bcy } else { ty + MESSAGE_LINE * s / 2.0 };
+    let (ic, color, word) = if m.blocked { (Icon::Cross, DANGER, "Blocked.") } else { (Icon::Check, MINT, "Ready.") };
+    icon(out, ic, x, cy0 - 7.5 * s, 15.0 * s, color);
+    let mx = x + 25.0 * s;
+    let size = 12.5 * s;
+    if right - mx <= 8.0 * s {
+        return;
+    }
+    let ww = text_cut(ui, out, mx, cy0, word, (Font::UiBold, size, color), right - mx);
+    for (k, line) in m.message.iter().enumerate() {
+        let lx = if k == 0 { mx + ww + ui.width(" ", Font::Ui, size) } else { mx };
+        let cy = cy0 + k as f32 * MESSAGE_LINE * s;
+        if right - lx > 8.0 * s && cy + MESSAGE_LINE * s / 2.0 <= r.y + r.h + 0.5 {
+            text_cut(ui, out, lx, cy, line, (Font::Ui, size, TEXT), right - lx);
+        }
+    }
+}
+
+/// The reply being written: a card with what it is to, and the field.
+fn reply(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rv: &ReplyView) {
+    let (s, hair) = (ui.s, ui.hair);
+    widgets::hard_shadow(out, r, 12.0 * s, s);
+    framed(out, r, 12.0 * s, SURFACE_2, BORDER, hair);
+    let pad = 12.0 * s;
+    let x = r.x + pad;
+    let w = (r.w - 2.0 * pad).max(0.0);
+    text_cut(ui, out, x, r.y + pad + 12.0 * s, &rv.title, (Font::UiBold, 13.0 * s, TEXT), w);
+    let height = FieldView::height(rv.field.rows);
+    let fr = Rect::new(x, r.y + pad + 24.0 * s, w, height * s);
+    cards::block(ui, out, fr, &BlockView { height, card: None, kind: Block::Field(rv.field.clone()) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Measure;
+
+    struct Fake;
+    impl Measure for Fake {
+        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+            text.chars().count() as f32 * size * 0.6
+        }
+    }
+
+    fn ui(m: &mut Fake, s: f32) -> Ui<'_> {
+        Ui { s, hair: s.round().max(1.0), hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }
+    }
+
+    /// Every primitive's box: quads whole, labels as wide as measured (cut
+    /// to their most) and from their centre line.
+    fn bounds(out: &[Prim]) -> Rect {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in out {
+            let (a, b, c, d) = match p {
+                Prim::Quad(q) => (q.rect.x, q.rect.y, q.rect.x + q.rect.w, q.rect.y + q.rect.h),
+                Prim::Label(l) => {
+                    let w = Fake.text_width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+                    (l.x, l.y - l.size / 2.0, l.x + w, l.y + l.size / 2.0)
+                }
+            };
+            (x0, y0, x1, y1) = (x0.min(a), y0.min(b), x1.max(c), y1.max(d));
+        }
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    fn inside(b: Rect, r: Rect) -> bool {
+        b.x >= r.x - 0.6 && b.y >= r.y - 0.6 && b.x + b.w <= r.x + r.w + 0.6 && b.y + b.h <= r.y + r.h + 0.6
+    }
+
+    fn labels(out: &[Prim]) -> Vec<String> {
+        out.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.clone()) } else { None }).collect()
+    }
+
+    fn actions(u: &Ui) -> Vec<u8> {
+        u.hits.iter().filter_map(|(_, h)| if let Hit::GitAction(a) = h { Some(*a) } else { None }).collect()
+    }
+
+    fn row() -> Row {
+        Row {
+            icon: Icon::PullRequest,
+            tone: Tone::Mint,
+            title: "Add fuzzy history palette (⌃R) with per-directory ranking".into(),
+            number: "#418".into(),
+            age: "2h".into(),
+            draft: false,
+            avatar: "you".into(),
+            author: Some("you".into()),
+            branches: "feat/history-palette → main".into(),
+            files: Some("43 files".into()),
+            checks: Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1/2".into(), mono: true },
+            review: Cell { icon: Some(Icon::Clock), tone: Tone::Dim, text: "Review pending".into(), mono: false },
+            comments: Some(Cell { icon: Some(Icon::Comment), tone: Tone::Dim, text: "6".into(), mono: true }),
+        }
+    }
+
+    #[test]
+    fn rows_stay_in_their_rect() {
+        let attention = AttentionRow {
+            icon: Icon::Cross,
+            tone: Tone::Danger,
+            title: "Move PTY reads off the main thread".into(),
+            number: "#409".into(),
+            age: "3h".into(),
+            author: "Kenji Mori".into(),
+            reason: ChipView { text: "Checks failing".into(), style: ChipStyle::Word, tone: Tone::Danger, ..ChipView::default() },
+        };
+        let head = Head {
+            chips: (0..5).map(|k| FilterChip { label: format!("Filter {k}"), count: Some(k * 7), key: (k + 1).to_string(), selected: k == 0, action: k as u8 }).collect(),
+            meta: vec![Span::plain("Updated 2m ago · 7 open · ").tone(Tone::Dim), Span::mono("nyx-term/nyx on GitHub").tone(Tone::Dim)],
+        };
+        let lines = [
+            Line::Row(row()),
+            Line::Row(Row { draft: true, comments: None, author: None, ..row() }),
+            Line::Attention(attention),
+            Line::Head(head),
+            Line::More("Loading more…".into()),
+        ];
+        for s in [1.0, 2.0] {
+            for w in [120.0, 260.0, 420.0, 900.0] {
+                for l in &lines {
+                    for (sel, hov) in [(false, false), (true, false), (false, true)] {
+                        let mut m = Fake;
+                        let mut u = ui(&mut m, s);
+                        let mut out = Vec::new();
+                        let r = Rect::new(30.0, 40.0, w * s, l.height() * s);
+                        draw_line(&mut u, &mut out, r, l, sel, hov);
+                        assert!(!out.is_empty());
+                        let b = bounds(&out);
+                        assert!(inside(b, r), "{w} at {s}: {b:?} out of {r:?} for {l:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_leaves_out_what_it_lacks() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let r = Rect::new(0.0, 0.0, 900.0, ROW_H);
+        let mut out = Vec::new();
+        draw_line(&mut u, &mut out, r, &Line::Row(row()), false, false);
+        let all = labels(&out);
+        for t in ["6", "1/2", "Review pending", "43 files", "you", "#418", "2h"] {
+            assert!(all.iter().any(|l| l == t), "{t} in {all:?}");
+        }
+        assert!(!all.iter().any(|l| l == "Draft"));
+        let mut out = Vec::new();
+        draw_line(&mut u, &mut out, r, &Line::Row(Row { comments: None, author: None, draft: true, ..row() }), false, false);
+        let all = labels(&out);
+        assert!(!all.iter().any(|l| l == "6"), "no comments column: {all:?}");
+        assert!(!all.iter().any(|l| l == "you"), "no author: {all:?}");
+        assert!(all.iter().any(|l| l == "Draft"), "a draft says so: {all:?}");
+        assert!(all.iter().any(|l| l == "Y"), "the avatar stays");
+    }
+
+    #[test]
+    fn filter_chips_hit_their_actions() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let head = Head {
+            chips: (0..3).map(|k| FilterChip { label: "Open".into(), count: Some(3), key: (k + 1).to_string(), selected: k == 1, action: 10 + k as u8 }).collect(),
+            meta: vec![],
+        };
+        let mut out = Vec::new();
+        draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, HEAD_H), &Line::Head(head.clone()), false, false);
+        assert_eq!(actions(&u), [10, 11, 12]);
+        // Too narrow for all: counts go, then the last chips.
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 150.0, HEAD_H), &Line::Head(head), false, false);
+        assert!(!labels(&out).iter().any(|l| l == "3"));
+        assert!(actions(&u).len() < 3);
+    }
+
+    fn page(rows: Vec<PullRow>) -> PullView {
+        let mut y = 0.0;
+        let rows = rows
+            .into_iter()
+            .map(|r| {
+                let at = y;
+                y += r.height;
+                (at, r)
+            })
+            .collect();
+        PullView { rows, dock: None, room: y }
+    }
+
+    fn act(label: &str, action: u8) -> ActionView {
+        ActionView { button: ButtonView { label: label.into(), ..ButtonView::default() }, action }
+    }
+
+    fn all_kinds() -> Vec<PullRow> {
+        let row = |height: f32, kind: PullKind| PullRow { height, kind, ..PullRow::default() };
+        vec![
+            row(40.0, PullKind::Top { back: act("Pull requests", 1), buttons: vec![act("Checkout", 2), act("GitHub", 3)] }),
+            row(24.0, PullKind::Title { text: "Add fuzzy history palette (⌃R) with per-directory ranking".into(), number: Some("#418".into()) }),
+            row(
+                28.0,
+                PullKind::State {
+                    chip: ChipView { text: "Open".into(), style: ChipStyle::Word, tone: Tone::Mint, icon: Some(Icon::PullRequest), ..ChipView::default() },
+                    avatar: "you".into(),
+                    text: vec![Span::plain("you want to merge 4 commits into "), Span::mono("main")],
+                },
+            ),
+            row(36.0, PullKind::Tabs(vec![("Conversation".into(), None, true, 4), ("Commits".into(), Some(4), false, 5), ("Files".into(), Some(12), false, 6)])),
+            row(
+                20.0,
+                PullKind::Text { spans: vec![Span::plain("Ranks by "), Span::mono("frecency"), Span::plain(" per directory and more words")], size: 13.0, bold: false },
+            ),
+            PullRow { card: Some(CardPart::Top), ..row(40.0, PullKind::Heading { title: "Checks".into(), note: "1 failing, 1 passed".into() }) },
+            PullRow {
+                card: Some(CardPart::Middle),
+                hit: Some(7),
+                ..row(
+                    32.0,
+                    PullKind::Check {
+                        icon: Icon::Cross,
+                        tone: Tone::Danger,
+                        name: "Build NyX.app".into(),
+                        word: "failing".into(),
+                        note: "after 1m 48s · error[E0308]".into(),
+                        details: true,
+                    },
+                )
+            },
+            PullRow {
+                card: Some(CardPart::Bottom),
+                ..row(
+                    32.0,
+                    PullKind::Field {
+                        label: Some("Reviewers".into()),
+                        items: vec![
+                            FieldItem::Person { name: "Kenji Mori".into(), icon: Icon::Clock, tone: Tone::Amber, word: "pending".into() },
+                            FieldItem::Label { name: "enhancement".into(), tone: Tone::Blue },
+                        ],
+                    },
+                )
+            },
+            PullRow {
+                rail: Rail::Dot(Icon::Commit, Tone::Dim),
+                ..row(30.0, PullKind::Event { avatar: Some("you".into()), text: vec![Span::plain("you pushed 2 commits")], age: "2h".into() })
+            },
+            PullRow {
+                rail: Rail::Line,
+                indent: 34.0,
+                ..row(24.0, PullKind::Commit { sha: "c41d0aa".into(), subject: "Rank by frecency".into(), age: Some("2h".into()) })
+            },
+            row(
+                28.0,
+                PullKind::Place { path: "src/history/rank.rs".into(), line: "line 18".into(), chips: vec![ChipView { text: "Outdated".into(), ..ChipView::default() }] },
+            ),
+            row(20.0, PullKind::Code { number: "18".into(), text: "let score = hits * decay;".into(), kind: Kind::Context, first: true, last: false }),
+            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits / age;".into(), kind: Kind::Removed, first: false, last: false }),
+            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits * decay(age);".into(), kind: Kind::Added, first: false, last: true }),
+            PullRow {
+                selected: true,
+                ..row(28.0, PullKind::File { letter: "M".into(), tone: Tone::Orange, path: "src/history/palette/rank.rs".into(), added: 38, removed: 6 })
+            },
+            row(
+                28.0,
+                PullKind::Note { icon: Icon::Warning, tone: Tone::Danger, text: "Could not read the pull request".into(), button: Some(act("Retry", 9)) },
+            ),
+            row(12.0, PullKind::Space),
+        ]
+    }
+
+    #[test]
+    fn page_rows_stay_in_the_body() {
+        for s in [1.0, 2.0] {
+            for w in [160.0, 340.0, 800.0] {
+                let mut m = Fake;
+                let mut u = ui(&mut m, s);
+                let mut out = Vec::new();
+                let v = page(all_kinds());
+                let body = Rect::new(20.0, 50.0, w * s, (v.room + 10.0) * s);
+                draw_pull(&mut u, &mut out, body, &v);
+                let b = bounds(&out);
+                assert!(inside(b, body), "{w} at {s}: {b:?} out of {body:?}");
+                for (r, _) in &u.hits {
+                    assert!(inside(*r, body), "hit {r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rows_out_of_the_body_are_not_drawn() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let v = page(all_kinds());
+        let body = Rect::new(0.0, 0.0, 600.0, 100.0);
+        draw_pull(&mut u, &mut out, body, &v);
+        assert!(inside(bounds(&out), body));
+    }
+
+    #[test]
+    fn page_buttons_hit_their_actions() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let v = page(all_kinds());
+        draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 800.0, 600.0), &v);
+        let a = actions(&u);
+        for want in [1, 2, 3, 4, 5, 6, 7, 9] {
+            assert!(a.contains(&want), "{want} in {a:?}");
+        }
+        // The check's Details button is the row's hit, not one of its own.
+        assert_eq!(a.iter().filter(|&&x| x == 7).count(), 1);
+        // Buttons on a row come after it, so they take the click.
+        assert!(a.iter().position(|&x| x == 1) < a.iter().position(|&x| x == 2));
+    }
+
+    #[test]
+    fn code_rows_fill_by_kind() {
+        let fills = |kind: Kind| {
+            let mut m = Fake;
+            let mut u = ui(&mut m, 1.0);
+            let mut out = Vec::new();
+            let code = PullKind::Code { number: "1".into(), text: "x".into(), kind, first: false, last: false };
+            let v = page(vec![PullRow { height: 20.0, kind: code, ..PullRow::default() }]);
+            draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 400.0, 100.0), &v);
+            out.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q.fill) } else { None }).collect::<Vec<_>>()
+        };
+        assert!(fills(Kind::Added).contains(&ADDED));
+        assert!(fills(Kind::Removed).contains(&REMOVED));
+        let context = fills(Kind::Context);
+        assert!(!context.contains(&ADDED) && !context.contains(&REMOVED));
+    }
+
+    fn merge_view(focused: bool) -> MergeView {
+        let method = |label: &str, selected: bool, available: bool, action: u8| MethodView {
+            label: label.into(),
+            selected,
+            available,
+            reason: (!available).then(|| "Off: branch has a merge commit".into()),
+            action,
+        };
+        MergeView {
+            methods: vec![
+                method("Merge commit", false, true, 20),
+                method("Squash and merge", true, true, 21),
+                method("Rebase and merge", false, false, 22),
+            ],
+            blocked: true,
+            message: vec!["Build NyX.app is failing, and".into(), "Kenji Mori’s review is still pending.".into()],
+            button: ActionView {
+                button: ButtonView { label: "Squash and merge".into(), keys: Some("⌘↩".into()), disabled: true, ..ButtonView::default() },
+                action: 23,
+            },
+            focused,
+            height: MergeView::height_for(2),
+        }
+    }
+
+    #[test]
+    fn the_merge_box_hits_its_methods_and_button() {
+        for focused in [false, true] {
+            let mut m = Fake;
+            let mut u = ui(&mut m, 2.0);
+            let mut out = Vec::new();
+            let v = PullView { rows: vec![], dock: Some(Dock::Merge(merge_view(focused))), room: 100.0 };
+            let body = Rect::new(0.0, 0.0, 1200.0, 900.0);
+            draw_pull(&mut u, &mut out, body, &v);
+            assert_eq!(actions(&u), [20, 21, 22, 23]);
+            let all = labels(&out);
+            assert!(all.iter().any(|l| l == "Blocked."));
+            assert!(all.iter().any(|l| l.starts_with("Off:")), "{all:?}");
+            // The dock sits at the bottom of the body.
+            let method = u.hits[0].0;
+            let h = MergeView::height_for(2) * 2.0;
+            assert!((method.y - (900.0 - h + 24.0)).abs() < 0.01, "{method:?}");
+            let mint_rings = out.iter().filter(|p| matches!(p, Prim::Quad(q) if q.border == MINT && q.border_width == 4.0)).count();
+            assert_eq!(mint_rings, focused as usize);
+        }
+    }
+
+    #[test]
+    fn the_reply_dock_draws_its_field() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let field = FieldView { rows: 3, action: 30, button: Some(act("Comment", 31)), placeholder: "Leave a comment".into(), ..FieldView::default() };
+        let rv = ReplyView { title: "Comment on #418".into(), field };
+        let h = rv.height();
+        let v = PullView { rows: vec![], dock: Some(Dock::Reply(rv)), room: 100.0 };
+        let body = Rect::new(0.0, 0.0, 500.0, 400.0);
+        draw_pull(&mut u, &mut out, body, &v);
+        let a = actions(&u);
+        assert!(a.contains(&30) && a.contains(&31), "{a:?}");
+        assert!(labels(&out).iter().any(|l| l == "Comment on #418"));
+        let field = u.hits.iter().find(|(_, h)| *h == Hit::GitAction(30)).unwrap().0;
+        assert!(field.y >= 400.0 - h && field.y + field.h <= 400.0);
+    }
+}

@@ -5,8 +5,13 @@
 //! `GitView`, plain data `gitpanel` makes; the shared pieces are in
 //! `widgets`.
 
+pub mod bar;
+pub mod branchrow;
 pub mod cards;
+pub mod commits;
 pub mod diff;
+pub mod graph;
+pub mod pr;
 pub mod widgets;
 
 pub use self::diff::DiffView;
@@ -100,6 +105,7 @@ pub enum Icon {
     Push,
     Pull,
     Pencil,
+    Plus,
 }
 
 /// A file's state in the working tree, as a letter in a box.
@@ -270,6 +276,10 @@ pub enum RowView {
     /// A row drawn inside a card: the card's part behind it (over the gap
     /// under it too, but for the card's last part), the row inset in it.
     InCard { row: Box<RowView>, part: CardPart },
+    /// A line of the Branches list: a branch in its columns, a label.
+    Branch(branchrow::Line),
+    /// A line of the Pull requests list, or of "Needs your attention".
+    Pr(pr::Line),
 }
 
 impl RowView {
@@ -281,6 +291,8 @@ impl RowView {
             RowView::Label { .. } => 26.0,
             RowView::Block(b) => b.height,
             RowView::InCard { row, .. } => row.height(),
+            RowView::Branch(l) => l.height(),
+            RowView::Pr(l) => l.height(),
         }
     }
 
@@ -290,6 +302,8 @@ impl RowView {
             RowView::One(_) | RowView::Two(_) => true,
             RowView::Label { .. } | RowView::Block(_) => false,
             RowView::InCard { row, .. } => row.selectable(),
+            RowView::Branch(l) => l.selectable(),
+            RowView::Pr(l) => l.selectable(),
         }
     }
 
@@ -386,6 +400,10 @@ pub enum Body {
     Window(RowWindow),
     /// A diff, scrolled by its screen (see `diff`).
     Diff(DiffView),
+    /// A pull request's page, laid out and scrolled by its screen.
+    Pull(pr::PullView),
+    /// The Commits screen: its list with the graph, the detail under it.
+    Commits(Box<commits::CommitsView>),
 }
 
 /// Rows of a long list, made only around what shows.
@@ -428,6 +446,10 @@ pub struct ScreenView {
     pub stale: bool,
     /// A line under the list.
     pub footnote: Option<String>,
+    /// Buttons at the right of the filter field.
+    pub tools: Vec<ActionView>,
+    /// Pinned under the list: a line and the selected item's actions.
+    pub bar: Option<bar::BarView>,
     pub footer: Vec<Hint>,
 }
 
@@ -519,6 +541,7 @@ pub struct Areas {
     pub banner: Rect,
     pub list: Rect,
     pub footnote: Rect,
+    pub bar: Rect,
 }
 
 pub fn areas(panel: Rect, v: &ScreenView, s: f32) -> Areas {
@@ -541,10 +564,12 @@ pub fn areas(panel: Rect, v: &ScreenView, s: f32) -> Areas {
     };
     let filter = take(FILTER_H, v.filter.is_some());
     let banner = take(BANNER_H, v.banner.is_some());
+    let bar_h = v.bar.as_ref().map_or(0.0, |b| b.height() * s);
     let below = if v.footnote.is_some() { FOOTNOTE_H * s } else { 0.0 };
-    let list = Rect::new(inner.x, y, inner.w, (inner.y + inner.h - below - y).max(0.0));
+    let list = Rect::new(inner.x, y, inner.w, (inner.y + inner.h - below - bar_h - y).max(0.0));
     let footnote = Rect::new(inner.x, list.y + list.h, inner.w, below);
-    Areas { header, rail, body, footer, filter, banner, list, footnote }
+    let bar = Rect::new(inner.x, footnote.y + footnote.h, inner.w, bar_h);
+    Areas { header, rail, body, footer, filter, banner, list, footnote, bar }
 }
 
 /// Draw the panel: beside the panes in the layer under their text, or
@@ -751,11 +776,21 @@ fn footer(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
 fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
     let s = ui.s;
     let sv = &v.screen;
+    let mut filter = a.filter;
+    if !sv.tools.is_empty() && a.filter.h > 0.0 {
+        let hover = ui.hover;
+        filter.w = (bar::tools(ui, out, a.filter, &sv.tools, hover) - 8.0 * s - a.filter.x).max(0.0);
+    }
+    if let Body::Commits(c) = &sv.body
+        && a.filter.h > 0.0
+    {
+        filter = commits::toolbar(ui, out, filter, c);
+    }
     if let Some(f) = &v.filter
         && a.filter.h > 0.0
     {
-        widgets::input(ui, out, a.filter, f, Some("/"));
-        ui.hits.push((a.filter, Hit::GitField(Field::Filter)));
+        widgets::input(ui, out, filter, f, Some("/"));
+        ui.hits.push((filter, Hit::GitField(Field::Filter)));
     }
     if let Some(b) = &sv.banner
         && a.banner.h > 0.0
@@ -806,12 +841,20 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
             }
         }
         Body::Diff(d) => diff::draw(ui, out, list, d),
+        Body::Pull(p) => pr::draw_pull(ui, out, list, p),
+        Body::Commits(c) => commits::draw(ui, out, list, v, c),
     }
     if let Some(note) = &sv.footnote
         && a.footnote.h > 0.0
     {
         let lines = widgets::flow(ui, &[Span::plain(note).tone(Tone::Dim)], Font::Ui, 12.0 * s, a.footnote.w);
         widgets::draw_flow(out, lines, a.footnote.x, a.footnote.y + 14.0 * s, 12.0 * s, 17.0 * s, false);
+    }
+    if let Some(b) = &sv.bar
+        && a.bar.h > 0.0
+    {
+        let hover = ui.hover;
+        bar::draw(ui, out, a.bar, b, hover);
     }
 }
 
@@ -846,6 +889,8 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
             // Selection and hover inside the card are on its colour.
             draw_row(ui, out, inner, row, sel, hov && !sel);
         }
+        RowView::Branch(l) => branchrow::draw(ui, out, r, l, sel, hov),
+        RowView::Pr(l) => pr::draw_line(ui, out, r, l, sel, hov),
     }
 }
 

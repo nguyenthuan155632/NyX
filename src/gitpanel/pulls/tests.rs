@@ -1,0 +1,800 @@
+//! The Pull requests section and a pull request's page, through the
+//! panel: answers made from nyx-git's GitHub fixtures with a fake `gh`
+//! (no network), given to the screen as the worker would.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use nyx_git::github::{Attention, BranchPr, CheckState, MergeState, Mergeable, PrCounts, PrFilter, PrPage, PullRequestDetail, ReviewState, merge_box};
+use nyx_git::{Head, Status};
+
+use super::super::github::tests::{Temp, answer, fake_gh, handle, parsed};
+use super::super::github::{Access, LIST_LANE, PULL_LANE, WRITE_LANE};
+use super::super::shared::Loaded;
+use super::super::worker::To;
+use super::super::{Field, Outcome, Panel, Repo, Section};
+use super::*;
+use crate::ui::git::pr::{Dock, FieldItem, PullKind, PullRow};
+use crate::ui::git::{Block, RowView};
+
+const PR: To = To::Screen(Section::PullRequests);
+
+fn status() -> Status {
+    Status {
+        head: Head::Branch { name: "feat/history-palette".into(), sha: Some("7be0d14".into()) },
+        upstream: None,
+        base: Some("main".into()),
+        last_fetch: None,
+        operation: None,
+        staged: Vec::new(),
+        unstaged: Vec::new(),
+        untracked: Vec::new(),
+    }
+}
+
+/// An open, focused panel on a repository (not read from disk), signed in
+/// to GitHub through a gh that answers `fixture`.
+fn panel(t: &Temp, fixture: &str) -> Panel {
+    let mut p = Panel::default();
+    p.set_window(1440.0, 900.0);
+    let root = PathBuf::from("/nonexistent/nyx-pulls-test");
+    p.env.repo = Repo { dir: Some(root.clone()), root: Some(root.clone()), branch: None };
+    p.hub.set_place(Some(root));
+    p.open = true;
+    p.focused = true;
+    p.env.git.loaded(Ok(Loaded { status: status(), has_remote: true }));
+    p.env.github = super::super::github::Store::new(None);
+    p.env.github.set_ready(handle(fake_gh(t, fixture)), "you-dev");
+    p
+}
+
+/// The answer to the job `lane`/`tag` the hub started, as the worker would
+/// give it: the lane is free after it, and a stale one is dropped.
+fn give<T: std::any::Any + Send>(p: &mut Panel, lane: &'static str, tag: &'static str, v: Result<T, Error>) {
+    let task = {
+        let mut ts = p.manual.tasks.lock().unwrap();
+        ts.iter().position(|t| t.lane() == lane && t.tag() == tag).map(|i| ts.remove(i))
+    };
+    let mut d = answer(PR, lane, tag, v);
+    match task {
+        Some(t) => {
+            d.stamp = t.stamp;
+            d.to = t.to;
+            if let Some(d) = p.hub.receive(d) {
+                p.deliver(d);
+            }
+        }
+        None => p.deliver(d),
+    }
+}
+
+/// Forget the jobs started (never run), their lanes freed.
+fn drop_tasks(p: &mut Panel) {
+    loop {
+        let tasks: Vec<_> = std::mem::take(&mut *p.manual.tasks.lock().unwrap());
+        if tasks.is_empty() {
+            return;
+        }
+        for t in tasks {
+            let _ = p.hub.receive(t.failed(Error::Other("not run".into())));
+        }
+    }
+}
+
+fn key(p: &mut Panel, k: &str) -> Outcome {
+    p.key(&Key::Char(k.into()), Mods::default())
+}
+
+fn cmd() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
+}
+
+/// The open list, read from the fixture.
+fn open_page(_t: &Temp) -> PrPage {
+    parsed("list-open.json", |gh| gh.pull_requests(PrFilter::Open, None).unwrap())
+}
+
+fn counts(_t: &Temp) -> PrCounts {
+    parsed("counts.json", |gh| gh.pr_counts().unwrap())
+}
+
+fn listing(filter: PrFilter, page: PrPage, offline: Option<String>, fetched_at: i64) -> Listing {
+    Listing { filter, page, more: false, fetched_at, offline }
+}
+
+/// The panel on Pull requests with the open list and the counts read.
+fn listed(t: &Temp) -> Panel {
+    let mut p = panel(t, "");
+    p.go(Section::PullRequests);
+    let now = epoch(SystemTime::now());
+    give(&mut p, super::super::github::COUNTS_LANE, "prs-counts", Ok(counts(t)));
+    give(&mut p, LIST_LANE, "prs-open", Ok(listing(PrFilter::Open, open_page(t), None, now - 120)));
+    p
+}
+
+fn rows(p: &Panel) -> Vec<RowView> {
+    match p.view(1.0).screen.body {
+        Body::Rows(r) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn pr_rows(p: &Panel) -> Vec<Row> {
+    rows(p)
+        .into_iter()
+        .filter_map(|r| match r {
+            RowView::Pr(Line::Row(r)) => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
+fn head(p: &Panel) -> Head2 {
+    match rows(p).into_iter().next() {
+        Some(RowView::Pr(Line::Head(h))) => h,
+        other => panic!("{other:?}"),
+    }
+}
+
+type Head2 = crate::ui::git::pr::Head;
+
+fn waiting(p: &Panel) -> Vec<(&'static str, &'static str)> {
+    p.manual.waiting()
+}
+
+#[test]
+fn going_to_the_section_reads_its_list_once() {
+    let t = Temp::new("go");
+    let mut p = panel(&t, "");
+    assert!(waiting(&p).iter().all(|(lane, _)| *lane != LIST_LANE));
+    p.go(Section::PullRequests);
+    let w = waiting(&p);
+    assert!(w.contains(&(super::super::github::COUNTS_LANE, "prs-counts")) && w.contains(&(LIST_LANE, "prs-open")), "{w:?}");
+    // Before the answer: the skeleton and what is read.
+    assert_eq!(p.view(1.0).screen.body, Body::Loading { text: "Fetching pull requests from GitHub…".into(), icon: Icon::PullRequest });
+    // Back and forth soon after: not read again.
+    drop_tasks(&mut p);
+    p.go(Section::Overview);
+    p.go(Section::PullRequests);
+    assert!(!waiting(&p).contains(&(LIST_LANE, "prs-open")));
+}
+
+#[test]
+fn rows_say_state_checks_review_and_comments() {
+    let t = Temp::new("rows");
+    let p = listed(&t);
+    let rs = pr_rows(&p);
+    assert_eq!(rs.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["#418", "#412", "#409", "#407", "#405"]);
+    let r = &rs[0];
+    assert_eq!(r.title, "Add fuzzy history palette (⌃R) with per-directory ranking");
+    assert_eq!((r.icon, r.tone), (Icon::PullRequest, Tone::Mint));
+    assert_eq!(r.branches, "feat/history-palette → main");
+    assert_eq!(r.checks, Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1/2".into(), mono: true });
+    assert_eq!(r.review.text, "Review pending");
+    assert_eq!(r.comments.as_ref().map(|c| c.text.as_str()), Some("6"));
+    assert_eq!(r.files, None);
+    assert_eq!(r.author.as_deref(), Some("You Dev"));
+    // Large ones say how many files; your review is blue.
+    assert_eq!(rs[1].files.as_deref(), Some("43 files"));
+    assert_eq!((rs[1].review.text.as_str(), rs[1].review.tone), ("Your review", Tone::Blue));
+    // Checks still running are amber; a draft has its chip and no checks.
+    assert_eq!(rs[2].checks.tone, Tone::Amber);
+    assert!(rs[3].draft);
+    assert_eq!(rs[3].checks.text, "—");
+    assert_eq!(rs[3].review.text, "Draft");
+    assert_eq!(rs[4].review.tone, Tone::Orange);
+    // The chips with their counts and keys, and the line under them.
+    let h = head(&p);
+    assert_eq!(h.chips.iter().map(|c| (c.label.as_str(), c.count, c.key.as_str(), c.selected)).collect::<Vec<_>>(), [
+        ("Open", Some(7), "1", true),
+        ("Mine", Some(2), "2", false),
+        ("Review requested", Some(1), "3", false),
+        ("Draft", Some(1), "4", false),
+        ("Merged", Some(128), "5", false),
+    ]);
+    let meta: String = h.meta.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(meta, "Updated 2m ago · 7 open · nyx-term/nyx on GitHub");
+    // More to read: the last row says so.
+    assert_eq!(rows(&p).last(), Some(&RowView::Pr(Line::More("More below".into()))));
+}
+
+#[test]
+fn narrow_drops_comments_then_the_authors_name() {
+    let t = Temp::new("narrow");
+    let mut p = listed(&t);
+    p.set_window(1100.0, 900.0);
+    let r = &pr_rows(&p)[0];
+    assert_eq!(r.comments, None);
+    assert_eq!(r.author, None);
+    // The avatar stays, and so do the checks and the review.
+    assert_eq!(r.avatar, "You Dev");
+    assert_eq!(r.review.text, "Review pending");
+    // Counts on the chips go too.
+    assert!(head(&p).chips.iter().all(|c| c.count.is_none()));
+}
+
+#[test]
+fn digits_and_chips_switch_filters() {
+    let t = Temp::new("chips");
+    let mut p = listed(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "4");
+    assert!(head(&p).chips[3].selected);
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-draft")));
+    // Nothing there: the filter's own empty state, and a way back.
+    let empty = PrPage { prs: Vec::new(), total: 0, next: None };
+    give(&mut p, LIST_LANE, "prs-draft", Ok(listing(PrFilter::Draft, empty, None, epoch(SystemTime::now()))));
+    let rs = rows(&p);
+    let Some(RowView::Block(BlockView { kind: Block::Notice(n), .. })) = rs.get(1) else { panic!("{rs:?}") };
+    assert_eq!(n.title, "No draft pull requests");
+    assert_eq!(n.actions[0].label, "Show open");
+    assert_eq!(p.click_action(0), Outcome::Handled);
+    assert!(head(&p).chips[0].selected);
+    // A click on a chip, as on its key.
+    p.click_action(CHIP + 4);
+    assert!(head(&p).chips[4].selected);
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-merged")));
+}
+
+#[test]
+fn the_filter_field_filters_what_was_read() {
+    let t = Temp::new("filter");
+    let mut p = listed(&t);
+    assert_eq!(p.view(1.0).screen.filter.as_deref(), Some("Filter by title, author, branch or #number"));
+    key(&mut p, "/");
+    assert_eq!(p.field(), Some(Field::Filter));
+    p.commit("palette");
+    assert_eq!(pr_rows(&p).iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["#418"]);
+    // A filter that matches nothing says so, without reading GitHub.
+    drop_tasks(&mut p);
+    p.commit("zzz");
+    let rs = rows(&p);
+    assert!(matches!(&rs[1], RowView::Block(BlockView { kind: Block::Notice(n), .. }) if n.title == "Nothing matches"));
+    assert!(waiting(&p).is_empty());
+}
+
+#[test]
+fn keys_on_a_row_open_copy_and_check_out() {
+    let t = Temp::new("keys");
+    let mut p = listed(&t);
+    key(&mut p, "j");
+    assert_eq!(p.stacks[1].top().list.selected, Some(1));
+    assert_eq!(key(&mut p, "o"), Outcome::OpenUrl("https://github.com/nyx-term/nyx/pull/418".into()));
+    assert_eq!(key(&mut p, "y"), Outcome::Copy("https://github.com/nyx-term/nyx/pull/418".into()));
+    drop_tasks(&mut p);
+    key(&mut p, "c");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-checkout")]);
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.text), Some("#418…".into()));
+    // Never run here; its failure is a banner.
+    drop_tasks(&mut p);
+    give::<()>(&mut p, WRITE_LANE, "pr-checkout", Err(Error::Conflict("Your local changes would be overwritten".into())));
+    let b = p.view(1.0).screen.banner.unwrap();
+    assert_eq!((b.strong.as_str(), b.text.as_str()), ("Checkout failed.", "Your local changes would be overwritten"));
+}
+
+#[test]
+fn signed_out_gh_missing_and_off_github() {
+    let t = Temp::new("access");
+    let mut p = panel(&t, "");
+    p.go(Section::PullRequests);
+    p.env.github.access = Access::NotSignedIn("github.com".into());
+    let Body::Notice(n) = p.view(1.0).screen.body else { panic!() };
+    assert_eq!(n.title, "Sign in to see pull requests");
+    assert_eq!(n.actions[0].label, "Sign in with gh auth login");
+    // ↩ types the command at the prompt, not run, and the keys go back.
+    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::TypeAtPrompt("gh auth login".into()));
+    assert!(!p.focused);
+    p.focused = true;
+    assert_eq!(p.click_action(0), Outcome::TypeAtPrompt("gh auth login".into()));
+    p.focused = true;
+    p.env.github.access = Access::GhMissing;
+    let Body::Notice(n) = p.view(1.0).screen.body else { panic!() };
+    assert_eq!(n.title, "The GitHub CLI is not installed");
+    assert!(n.text.iter().any(|s| s.mono && s.text == "brew install gh"));
+    p.env.github.access = Access::NotGitHub;
+    let Body::Notice(n) = p.view(1.0).screen.body else { panic!() };
+    assert_eq!(n.title, "Not on GitHub");
+    assert!(n.actions.is_empty());
+}
+
+#[test]
+fn offline_shows_the_cached_list_with_a_banner() {
+    let t = Temp::new("offline");
+    let cache = Temp::new("cache");
+    let gh = handle(fake_gh(&t, ""));
+    let then = epoch(SystemTime::now()) - 12 * 60;
+    gh.save_list(&cache.0, PrFilter::Open, &Cached { value: open_page(&t), fetched_at: then }).unwrap();
+    // A gh that cannot reach GitHub.
+    let script = t.0.join("gh-offline");
+    std::fs::write(&script, "#!/bin/sh\necho 'error connecting to api.github.com' >&2\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let offline = handle(script);
+    let l = read_list(&offline, PrFilter::Open, Some(&cache.0)).unwrap();
+    assert!(l.offline.is_some());
+    assert_eq!(l.fetched_at, then);
+    // Without a cache it is the error.
+    assert!(matches!(read_list(&offline, PrFilter::Open, None), Err(Error::Offline(_))));
+    let mut p = panel(&t, "");
+    p.go(Section::PullRequests);
+    give(&mut p, LIST_LANE, "prs-open", Ok(l));
+    let v = p.view(1.0).screen;
+    let b = v.banner.unwrap();
+    assert_eq!((b.strong.as_str(), b.text.as_str()), ("Offline.", "Showing pull requests from 12m ago."));
+    assert!(v.stale);
+    assert!(v.footnote.unwrap().starts_with("Commits, branches and the working tree still work."));
+    assert_eq!(pr_rows(&p).len(), 5);
+    // Retry reads again.
+    drop_tasks(&mut p);
+    p.click_action(BANNER);
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-open")));
+}
+
+#[test]
+fn offline_from_the_start_reads_the_cache() {
+    let t = Temp::new("offline-start");
+    let mut p = panel(&t, "");
+    // The check found the repository but not GitHub: the handle is kept.
+    let gh = p.env.github.handle().cloned().unwrap();
+    p.env.github = super::super::github::Store::new(None);
+    p.env.github.done(answer(To::Panel, super::super::github::LANE, "gh-access", Ok(super::super::github::tests::checked(gh, Err(Error::Offline("no network".into()))))));
+    assert_eq!(p.env.github.access, Access::Offline("no network".into()));
+    assert!(p.env.github.handle().is_none() && p.env.github.offline_handle().is_some());
+    p.go(Section::PullRequests);
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-open")));
+}
+
+#[test]
+fn errors_without_rows_and_rate_limits() {
+    let t = Temp::new("errors");
+    let mut p = panel(&t, "");
+    p.go(Section::PullRequests);
+    give::<Listing>(&mut p, LIST_LANE, "prs-open", Err(Error::RateLimited("API rate limit exceeded; resets at 14:05".into())));
+    let Body::Notice(n) = p.view(1.0).screen.body else { panic!() };
+    assert_eq!(n.title, "GitHub's rate limit was reached");
+    assert_eq!(n.text[0].text, "API rate limit exceeded; resets at 14:05");
+    // With rows: a banner over them.
+    give(&mut p, LIST_LANE, "prs-open", Ok(listing(PrFilter::Open, open_page(&t), None, epoch(SystemTime::now()))));
+    give::<Listing>(&mut p, LIST_LANE, "prs-open", Err(Error::RateLimited("API rate limit exceeded".into())));
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Rate limited.".into()));
+    assert_eq!(pr_rows(&p).len(), 5);
+}
+
+#[test]
+fn the_next_page_comes_as_the_selection_nears_the_end() {
+    let t = Temp::new("more");
+    let mut p = listed(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-more")), "the list is short: its end is near at once");
+    assert_eq!(rows(&p).last(), Some(&RowView::Pr(Line::More("Loading more…".into()))));
+    // Asked once.
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    assert!(waiting(&p).is_empty());
+    let mut next = open_page(&t);
+    for pr in &mut next.prs {
+        pr.number += 1000;
+    }
+    next.next = None;
+    give(&mut p, LIST_LANE, "prs-more", Ok(Listing { filter: PrFilter::Open, page: next, more: true, fetched_at: 0, offline: None }));
+    assert_eq!(pr_rows(&p).len(), 10);
+    assert!(!matches!(rows(&p).last(), Some(RowView::Pr(Line::More(_)))));
+}
+
+#[test]
+fn stale_answers_are_dropped() {
+    let t = Temp::new("stale");
+    let mut p = panel(&t, "");
+    p.go(Section::PullRequests);
+    drop_tasks(&mut p);
+    // Asked twice: the first answer, older than the last ask, is dropped.
+    key(&mut p, "r");
+    key(&mut p, "r");
+    let mut fresh = Vec::new();
+    loop {
+        let answers: Vec<_> = std::mem::take(&mut *p.manual.tasks.lock().unwrap()).into_iter().map(|t| t.failed(Error::Other("not run".into()))).collect();
+        if answers.is_empty() {
+            break;
+        }
+        fresh.extend(answers.into_iter().filter_map(|d| p.hub.receive(d)).map(|d| d.tag).filter(|t| *t == "prs-open"));
+    }
+    assert_eq!(fresh, ["prs-open"]);
+    // Another repository: nothing of the old one comes.
+    key(&mut p, "r");
+    let answers: Vec<_> = std::mem::take(&mut *p.manual.tasks.lock().unwrap()).into_iter().map(|t| t.failed(Error::Other("not run".into()))).collect();
+    assert!(!answers.is_empty());
+    p.hub.set_place(Some(PathBuf::from("/nonexistent/other")));
+    assert!(answers.into_iter().all(|d| p.hub.receive(d).is_none()));
+}
+
+/// pr-418.json read by the fake gh.
+fn detail(_t: &Temp) -> PullRequestDetail {
+    parsed("pr-418.json", |gh| gh.pull_request(418).unwrap())
+}
+
+/// The page of #418, its detail read.
+fn opened(t: &Temp) -> Panel {
+    let mut p = listed(t);
+    key(&mut p, "j");
+    drop_tasks(&mut p);
+    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::Handled);
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, detail(t))));
+    p
+}
+
+fn page(p: &Panel) -> crate::ui::git::pr::PullView {
+    match p.view(1.0).screen.body {
+        Body::Pull(v) => v,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn kinds(p: &Panel) -> Vec<PullKind> {
+    page(p).rows.into_iter().map(|(_, r)| r.kind).collect()
+}
+
+/// Every row of the page: the window is tall enough for all of them.
+fn all_rows(p: &mut Panel) -> Vec<PullRow> {
+    p.set_window(1440.0, 20_000.0);
+    let rows = page(p).rows.into_iter().map(|(_, r)| r).collect();
+    p.set_window(1440.0, 900.0);
+    rows
+}
+
+#[test]
+fn the_page_shows_the_pull_request() {
+    let t = Temp::new("detail");
+    let p = opened(&t);
+    let ks = kinds(&p);
+    assert!(matches!(&ks[0], PullKind::Top { back, buttons } if back.button.label == "← Pull requests" && buttons.len() == 2));
+    assert!(ks.iter().any(|k| matches!(k, PullKind::Title { number: Some(n), .. } if n == "#418")));
+    let PullKind::State { chip, text, .. } = ks.iter().find(|k| matches!(k, PullKind::State { .. })).unwrap() else { unreachable!() };
+    assert_eq!(chip.text, "Open");
+    assert_eq!(text.iter().map(|s| s.text.as_str()).collect::<String>(), "you want to merge 4 commits into main from feat/history-palette");
+    let PullKind::Tabs(tabs) = ks.iter().find(|k| matches!(k, PullKind::Tabs(_))).unwrap() else { unreachable!() };
+    assert_eq!(tabs.iter().map(|t| (t.0.as_str(), t.1, t.2)).collect::<Vec<_>>(), [
+        ("Conversation", None, true),
+        ("Commits", Some(4), false),
+        ("Checks", Some(2), false),
+        ("Files", Some(9), false)
+    ]);
+    // The merge box: blocked, why, and the button off.
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!() };
+    assert!(m.blocked);
+    assert_eq!(m.message.join(" "), "Build NyX.app is failing, and Kenji Mori’s review is still pending (2 approvals required).");
+    assert_eq!(m.button.button.label, "Squash and merge");
+    assert_eq!(m.button.button.keys.as_deref(), Some("⌘↩"));
+    assert!(m.button.button.disabled);
+    assert_eq!(m.methods.iter().map(|x| (x.label.as_str(), x.selected, x.available)).collect::<Vec<_>>(), [
+        ("Squash and merge", true, true),
+        ("Merge commit", false, true),
+        ("Rebase and merge", false, false)
+    ]);
+    assert_eq!(m.methods[2].reason.as_deref(), Some("Off: cannot be rebased cleanly"));
+}
+
+#[test]
+fn the_conversation_has_checks_reviewers_labels_and_threads() {
+    let t = Temp::new("conversation");
+    let mut p = opened(&t);
+    let all = all_rows(&mut p);
+    let text = |r: &PullRow| match &r.kind {
+        PullKind::Text { spans, .. } => spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+        _ => String::new(),
+    };
+    // The description, with its inline code in mono.
+    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Text { spans, .. } if spans.iter().any(|s| s.mono && s.text == "cargo test -p nyx-ui"))));
+    assert!(all.iter().all(|r| !text(r).contains('`')));
+    let checks: Vec<(String, String, String, bool)> = all
+        .iter()
+        .filter_map(|r| match &r.kind {
+            PullKind::Check { name, word, note, details, .. } => Some((name.clone(), word.clone(), note.clone(), *details)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(checks[0], ("Build NyX.app".into(), "Failed".into(), "after 1m 48s · error[E0432]: unresolved import `nyx_ui::palette::Ranker`".into(), true));
+    assert_eq!(checks[1].2, "in 3m 12s · 214 tests");
+    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Heading { note, .. } if note == "1 failing, 1 passed")));
+    let people: Vec<(String, String)> = all
+        .iter()
+        .flat_map(|r| match &r.kind {
+            PullKind::Field { items, .. } => items.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|i| match i {
+            FieldItem::Person { name, word, .. } => Some((name, word)),
+            FieldItem::Label { .. } => None,
+        })
+        .collect();
+    assert_eq!(people, [("Zoë Ångström".to_string(), "Approved".to_string()), ("Kenji Mori".to_string(), "Review pending".to_string())]);
+    let labels = all.iter().find_map(|r| match &r.kind {
+        PullKind::Field { label: Some(l), items } if l == "Labels" => Some(items.len()),
+        _ => None,
+    });
+    assert_eq!(labels, Some(3));
+    // The timeline: pushes with their commits, the review, the thread
+    // with its place and code.
+    let events: Vec<String> = all
+        .iter()
+        .filter_map(|r| match &r.kind {
+            PullKind::Event { text, .. } => Some(text.iter().map(|s| s.text.as_str()).collect()),
+            _ => None,
+        })
+        .collect();
+    assert!(events.iter().any(|e| e == "you pushed 2 commits"), "{events:?}");
+    assert!(events.iter().any(|e| e == "Zoë Ångström approved"), "{events:?}");
+    assert!(all.iter().any(|r| text(r) == "Ranking reads well. One question about the bonus weight inline."));
+    let place = all.iter().find_map(|r| match &r.kind {
+        PullKind::Place { path, line, .. } => Some((path.clone(), line.clone())),
+        _ => None,
+    });
+    assert_eq!(place, Some(("crates/nyx-ui/src/palette/rank.rs".into(), "line 18".into())));
+    let code: Vec<String> = all
+        .iter()
+        .filter_map(|r| match &r.kind {
+            PullKind::Code { number, .. } => Some(number.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["15", "16", "17", "18"]);
+    // The resolved thread shows its place only.
+    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Place { chips, .. } if chips.iter().any(|c| c.text == "Resolved"))));
+    // Rows never overlap the dock: all of them fit the room.
+    let v = page(&p);
+    assert!(v.rows.iter().all(|(y, r)| *y >= 0.0 && y + r.height <= v.room + 0.5));
+}
+
+#[test]
+fn j_and_k_stop_on_checks_and_threads_and_enter_opens_a_check() {
+    let t = Temp::new("stops");
+    let mut p = opened(&t);
+    let selected = |p: &Panel| page(p).rows.into_iter().find(|(_, r)| r.selected).map(|(_, r)| r.kind);
+    // Down until the first check is selected.
+    for _ in 0..30 {
+        if selected(&p).is_some() {
+            break;
+        }
+        key(&mut p, "j");
+    }
+    assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "Build NyX.app"));
+    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::OpenUrl("https://github.com/nyx-term/nyx/actions/runs/1/job/11".into()));
+    key(&mut p, "j");
+    assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "Test"));
+    key(&mut p, "k");
+    assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "Build NyX.app"));
+    // `]` goes to Commits, where commits are the stops.
+    key(&mut p, "]");
+    assert!(matches!(&kinds(&p)[..], [.., PullKind::Commit { .. }]));
+    key(&mut p, "j");
+    assert!(matches!(selected(&p), Some(PullKind::Commit { .. })));
+    // `[` back; Files reads the files.
+    drop_tasks(&mut p);
+    key(&mut p, "]");
+    key(&mut p, "]");
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")));
+    // Esc goes back to the list.
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::List);
+}
+
+#[test]
+fn files_list_and_a_files_diff() {
+    let t = Temp::new("files");
+    let mut p = opened(&t);
+    key(&mut p, "]");
+    key(&mut p, "]");
+    key(&mut p, "]");
+    let files = parsed("files-412.json", |gh| gh.pull_request_files(412).unwrap());
+    let first = files.files[0].path.clone();
+    give(&mut p, PULL_LANE, "pr-files", Ok((418u32, files)));
+    assert!(kinds(&p).iter().any(|k| matches!(k, PullKind::File { path, .. } if *path == first)));
+    key(&mut p, "j");
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, Mods::default());
+    // The file's page, its diff being read.
+    assert_eq!(p.stacks[1].top().page, Page::Detail(format!("418:{first}")));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-diff")));
+    assert!(matches!(p.view(1.0).screen.body, Body::Loading { .. }));
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+}
+
+/// #418 as if it could be merged.
+fn mergeable(t: &Temp) -> PullRequestDetail {
+    let mut d = detail(t);
+    for c in &mut d.checks {
+        c.state = CheckState::Passed;
+    }
+    for r in &mut d.reviewers {
+        r.state = ReviewState::Approved;
+    }
+    d.summary.checks.failed = 0;
+    d.summary.checks.passed = d.summary.checks.total;
+    d.summary.checks.state = Some(CheckState::Passed);
+    d.merge_state = MergeState::Clean;
+    d.mergeable = Mergeable::Mergeable;
+    d.required_approvals = None;
+    d
+}
+
+#[test]
+fn plain_return_never_merges_and_blocked_never_asks() {
+    let t = Temp::new("blocked");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    // Blocked: ⌘↩, `m` then ⌘↩, and a click on the button do nothing.
+    p.key(&Key::Enter, cmd());
+    key(&mut p, "m");
+    p.key(&Key::Enter, cmd());
+    p.click_action(super::pull::MERGE);
+    assert!(p.dialog.is_none());
+    assert!(waiting(&p).is_empty());
+    // Mergeable: plain Return still never merges.
+    let d = mergeable(&t);
+    assert!(!merge_box(&d).blocked, "{:?}", merge_box(&d));
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none());
+    // ⌘↩ asks, naming the pull request, the method and the base; Return
+    // on the dialog presses Cancel.
+    p.key(&Key::Enter, cmd());
+    let dv = p.dialog.as_ref().unwrap().view();
+    assert_eq!(dv.title.iter().map(|s| s.text.as_str()).collect::<String>(), "Merge #418?");
+    let text: String = dv.text.iter().map(|s| s.text.as_str()).collect();
+    assert!(text.contains("squashed") && text.contains("main"), "{text}");
+    assert_eq!(dv.confirm.label, "Squash and merge");
+    assert_eq!(dv.confirm.keys.as_deref(), Some("⌘↩"));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none());
+    assert!(waiting(&p).is_empty());
+    // ← → change the method in the box (`m` put the keys there above);
+    // then ⌘↩ twice merges that way.
+    p.key(&Key::Right, Mods::default());
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!() };
+    assert!(m.focused && m.methods[1].selected);
+    assert_eq!(m.button.button.label, "Merge commit");
+    p.key(&Key::Enter, cmd());
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-merge")]);
+    // Its answer: the page, the list and GitHub are read again.
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-merge", Ok(()));
+    let w = waiting(&p);
+    assert!(w.contains(&(PULL_LANE, "pr-detail")) && w.contains(&(LIST_LANE, "prs-open")), "{w:?}");
+}
+
+#[test]
+fn replies_send_only_with_cmd_return_and_keep_their_draft() {
+    let t = Temp::new("reply");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "r");
+    assert!(p.editing());
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.title, "Comment on #418");
+    for c in ["o", "k"] {
+        key(&mut p, c);
+    }
+    // Return is a new line.
+    p.key(&Key::Enter, Mods::default());
+    assert!(waiting(&p).is_empty());
+    // Esc keeps the draft; `r` brings it back.
+    p.key(&Key::Escape, Mods::default());
+    assert!(!p.editing());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    key(&mut p, "r");
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.field.area.lines, ["ok", ""]);
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
+    // Sent: the draft goes, the page is read again.
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-comment", Ok(()));
+    assert!(!p.editing());
+    assert!(page(&p).dock.is_some_and(|d| matches!(d, Dock::Merge(_))));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+}
+
+#[test]
+fn a_thread_is_replied_to_and_resolved() {
+    let t = Temp::new("thread");
+    let mut p = opened(&t);
+    // To the open thread.
+    for _ in 0..60 {
+        if page(&p).rows.iter().any(|(_, r)| r.selected && matches!(&r.kind, PullKind::Place { path, .. } if path.ends_with("rank.rs"))) {
+            break;
+        }
+        key(&mut p, "j");
+    }
+    drop_tasks(&mut p);
+    key(&mut p, "x");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-resolve")]);
+    key(&mut p, "r");
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.title, "Reply to Zoë Ångström on rank.rs");
+}
+
+#[test]
+fn not_found_and_offline_detail() {
+    let t = Temp::new("gone");
+    let mut p = listed(&t);
+    key(&mut p, "j");
+    p.key(&Key::Enter, Mods::default());
+    give::<(u32, PullRequestDetail)>(&mut p, PULL_LANE, "pr-detail", Err(Error::NotFound("Could not resolve to a PullRequest".into())));
+    let Body::Notice(n) = p.view(1.0).screen.body else { panic!() };
+    assert_eq!(n.title, "#418 was not found");
+    // Its button goes back.
+    p.click_action(0);
+    assert_eq!(p.stacks[1].top().page, Page::List);
+    // Read once, then offline: the page stays, with a banner.
+    key(&mut p, "j");
+    let mut p = opened(&t);
+    give::<(u32, PullRequestDetail)>(&mut p, PULL_LANE, "pr-detail", Err(Error::Offline("error connecting to api.github.com".into())));
+    let v = p.view(1.0).screen;
+    assert_eq!(v.banner.map(|b| b.strong), Some("Offline.".into()));
+    assert!(matches!(v.body, Body::Pull(_)));
+}
+
+#[test]
+fn attention_card_and_branch_chips_on_the_overview() {
+    let t = Temp::new("attention");
+    let mut p = panel(&t, "");
+    let attention: Vec<Attention> = parsed("attention.json", |gh| gh.needs_attention().unwrap());
+    let branches: Vec<BranchPr> = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
+    p.env.github.attention = Some(attention);
+    p.env.github.branch_prs = branches;
+    let st = p.env.git.status.clone().unwrap();
+    let all = super::super::overview::items_with(&st, false, 3);
+    use super::super::overview::Item;
+    assert_eq!(all[..6], [Item::Branch, Item::AttentionHead, Item::Attention(0), Item::Attention(1), Item::Attention(2), Item::AttentionEnd]);
+    let Body::Window(w) = p.view(1.0).screen.body else { panic!() };
+    let card = w.rows.iter().find_map(|r| match r {
+        RowView::Block(BlockView { kind: Block::Branch(c), .. }) => Some(c.clone()),
+        _ => None,
+    });
+    let chips: Vec<String> = card.unwrap().github.iter().map(|c| c.text.clone()).collect();
+    assert_eq!(chips, ["#418 open", "Build NyX.app failing"]);
+    let reasons: Vec<(String, Tone, String)> = w
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            RowView::InCard { row, .. } => match &**row {
+                RowView::Pr(Line::Attention(a)) => Some((a.number.clone(), a.tone, a.reason.text.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasons, [
+        ("#418".to_string(), Tone::Danger, "Build NyX.app failed".to_string()),
+        ("#412".to_string(), Tone::Blue, "Your review requested".to_string()),
+        ("#405".to_string(), Tone::Orange, "Changes requested by Kenji Mori".to_string())
+    ]);
+    // ↩ on a row opens its pull request in Pull requests.
+    key(&mut p, "j");
+    assert_eq!(p.stacks[0].top().list.selected, Some(2));
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, Mods::default());
+    assert_eq!(p.section, Section::PullRequests);
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    // Signed out: no card.
+    p.env.github.access = Access::NotSignedIn(String::new());
+    assert_eq!(super::super::overview::items_with(&st, false, 0).len(), super::super::overview::items(&st, false).len());
+    let _ = Duration::ZERO;
+}
+
+#[test]
+fn the_sheet_has_both_groups() {
+    let p = Panel::default();
+    let groups = p.sheet_groups();
+    let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+    assert!(titles.contains(&"Pull requests") && titles.contains(&"Pull request"), "{titles:?}");
+    let pr = groups.iter().find(|g| g.title == "Pull request").unwrap();
+    assert!(pr.rows.iter().any(|(k, w)| k == &["⌘↩".to_string()] && w.starts_with("Merge")));
+    assert!(pr.rows.iter().any(|(k, _)| k == &["x".to_string()]));
+}

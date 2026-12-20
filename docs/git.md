@@ -31,8 +31,9 @@ commits yet", and "… is gone" when the upstream branch was deleted from
 the remote. "Fetched" is the time of the last fetch, from whatever fetched
 (the panel, the terminal, an editor); it keeps up as the minutes go by.
 
-The Overview reads the repository. Pull requests, Commits and Branches do
-not yet: each says it is waiting for it, or, outside a repository, that the
+The Overview, Commits and Branches read the repository. Pull requests
+read GitHub, through the [GitHub CLI](https://cli.github.com) (`gh`):
+NyX keeps no token of its own. Outside a repository each section says the
 directory is not one. The footer says which keys work where you are.
 
 ### When it reads the repository
@@ -61,7 +62,16 @@ The top card is the branch: its name with "current" (or the commit and
 upstream with the upstream's name, and the base branch the repository
 compares with (its default branch). A merge, rebase, cherry-pick, revert or
 bisect in progress is said on the card, with how to go on in the terminal;
-commit and pull wait until it ends.
+commit and pull wait until it ends. When the branch has a pull request on
+GitHub, the card's base line says so ("#418 open") and names a check that
+fails on it ("Build NyX.app failing").
+
+Signed in to GitHub, "Needs your attention" comes next: open pull requests
+waiting for your review (a blue comment icon), yours with a failing check
+(a red ✕) and yours with changes requested (orange), each with its title,
+number, author, the reason and its age. `j` / `k` stop on them as on files,
+and ↩ opens the pull request in Pull requests. Signed out, or with nothing
+to do, the card is left out.
 
 The working tree card below says how many files are staged, unstaged and
 untracked, with Stage all (⇧S) and Commit… (`c`), then lists the files in
@@ -121,6 +131,166 @@ command that took too long and a conflict each get a short banner saying
 so. Where trying again can help the banner has Retry, and `r` runs it
 again; otherwise `r` reads the repository again.
 
+## Pull requests
+
+The repository's pull requests on GitHub, most recently updated first,
+read through `gh` a page at a time: the next page comes as the selection
+nears the end. Chips at the top pick Open, Mine, Review requested, Draft or
+Merged (keys `1` to `5`) with their counts; under them, when the list was
+read and how many it has. `/` filters what was read by title, author,
+branch or `#number`.
+
+Each row has the state's icon (open mint, draft dashed, merged purple,
+closed red), the title, the number and how long ago it changed; under it
+the author, `head → base`, the number of files when there are many, the
+checks passed of all (✓ mint, ✕ red, a clock amber while they run, "—"
+without checks), the review ("Review pending", "Your review", "Approved",
+"Changes requested", "No reviews", "Draft") and the comment count. At the
+narrow width the comment count goes first, then the author's name (the
+avatar stays).
+
+`c` checks out the selected pull request's branch with `gh pr checkout`
+(a banner says when it runs, and why when it fails), `o` opens it on
+GitHub, `y` copies its link and ↩ opens it. `r` reads GitHub again.
+GitHub is read when the section shows, after the panel's own actions, on
+`r`, and every three minutes while the panel shows in the focused window;
+never while it is hidden. A slow GitHub never holds up the working tree.
+
+When GitHub cannot be reached, the last list read (kept on disk in
+`~/Library/Application Support/Nyx/github`) shows faded under "Offline.
+Showing pull requests from 12m ago." with Retry; commits, branches and the
+working tree still work. A rate limit says so, with GitHub's message and
+Retry.
+
+Without `gh`, the section says to install it (`brew install gh`). Signed
+out, "Sign in with gh auth login" (or ↩) types `gh auth login` at the
+focused pane's prompt without running it and gives the pane the keys:
+Return there runs it. Retry (`r`) checks again. A repository with no
+GitHub remote says so; everything else in the panel works without GitHub.
+
+### A pull request
+
+↩ on a row opens its page: ← Pull requests (Esc), Checkout (`c`) and
+GitHub (`o`) at the top, the title and number, its state and "you want to
+merge 4 commits into main from feat/history-palette", then the tabs
+Conversation, Commits, Checks and Files (`[` and `]` move between them).
+
+Conversation has the description (its markdown as text, with inline code
+in mono; images and HTML are left out), the checks with how long they took
+and their summary, the reviewers and their review, the labels, and the
+timeline: pushes with their commits, reviews, comments and review threads
+with their file, line and code. A resolved thread shows its place only.
+Commits lists the commits, Checks the checks, Files the changed files with
+their lines added and removed; ↩ on a file shows its diff (Esc goes back).
+
+`j` / `k` scroll, stopping on what can be acted on: a check (↩ opens its
+page on GitHub), a thread, a commit, a file. `r` writes a comment, or a
+reply in the selected thread, in a field at the bottom: Return is a new
+line, ⌘↩ sends, Esc keeps the draft for the next `r`. `x` resolves the
+selected thread, or unresolves it.
+
+The merge box is pinned at the bottom of an open pull request: Squash and
+merge, Merge commit and Rebase and merge (one GitHub or the branch does not
+allow is off, and says why), what blocks the merge ("Blocked." and why) or
+"Ready.", and the button. `m` gives the box the keys, ← / → or Tab choose
+the method. Merging cannot be undone: it takes ⌘↩ or a click on the
+button, then a confirmation naming the pull request, the method and the
+base, which also takes ⌘↩ or a click. A plain Return never merges, and a
+blocked pull request cannot be merged from NyX. After a merge the page,
+the list and the working tree are read again.
+
+## Commits
+
+The history, newest first, with its graph on the left: each branch a
+straight line in its own colour (the base branch's blue, the current one's
+mint), a commit a dot, a merge a square, HEAD a ring. Where a line joins
+another it turns at 45° and runs on straight. Before a commit's message
+are its refs: HEAD, the current branch, other branches, remote branches
+and tags; those that do not fit are counted as "+2". At the right are the
+author, the short SHA and how long ago it was made.
+
+The button left of the filter says which history shows: the current
+branch's, or "All branches" (`a` switches). The filter (`/`) keeps the
+commits whose message, author or SHA has what you type, without the graph.
+The history is read a page at a time as you move or scroll toward its end,
+so a long one opens as fast as a short one.
+
+Under the list is the selected commit: its subject, Copy SHA (`y`) and
+Branch here (`b`), who made it and when, its SHA and parent, the files it
+changed with their lines added and removed, then its diff. A click on a
+file scrolls the diff to it. A merge is shown against its first parent,
+and says so; the first commit says "root commit". The list keeps about
+two fifths of the height, in whole rows; in a window too short for both,
+the list takes it all.
+
+↩ gives the diff the keys: `j` / `k` and the wheel scroll it, and the list
+stays in view with its selection. Esc gives the keys back to the list.
+
+`y` copies the commit's full SHA and the footer says so. `b` asks for the
+name of a new branch at the commit and `t` for a new tag; ↩ makes it, Esc
+cancels. The branch is not checked out. A name git does not accept is
+refused under the field, which stays open.
+
+The history is read again when HEAD or its upstream moves (a commit, a
+push, a pull, a checkout, a fetch) and on `r`; the selection stays on its
+commit. A branch or tag made elsewhere shows after `r`.
+
+## Branches
+
+Local branches first, then each remote's, each section with its count; a
+remote's says where it is ("origin · github.com/owner/repo"). The current
+branch comes first, then the others by their last commit, merged and stale
+ones last. A row has the branch's name (cut with "…" when long), what it
+is, how far it is from its upstream (↑ ahead in mint, ↓ behind in amber,
+"—" without one, "gone" when the remote deleted it), its last commit's
+subject and how long ago it was made, and its pull request's number when
+GitHub has one. "current" is the branch checked out; "merged" is in the
+base branch, so deleting it loses nothing; "stale" has had no commit for 3
+months. Each has its own word and icon, merged and stale rows are dim, and
+a stale one's word is in a dashed outline. In the narrow panel the subject
+is left out. On a detached HEAD no branch is current and "detached at" and
+the commit show above the list. The filter (`/`) keeps the branches whose
+name has what you type.
+
+Under the list are what the words mean and a bar with the selected
+branch's actions (the current branch's while none is selected): Checkout
+(↩), Rename (`r`), Pull (⇧P), Push (`p`) and Delete (⌫). One that cannot
+run is off, and its key or a click says why in place of the legend: the
+current branch is already checked out and cannot be deleted, a branch
+without an upstream has nothing to pull (Push sets one), and a remote
+branch is not renamed, pulled or pushed here. Fetch (`f`) and New branch
+(`n`) are beside the filter; without a remote, Fetch is off and says so.
+
+↩ checks the branch out. When git would overwrite your changes it refuses,
+the banner says which files, and nothing changes. On a remote branch, ↩
+makes a local branch that tracks it, or checks out the one that already
+does.
+
+`n` asks for a new branch's name under the list; ↩ makes it from the
+selected branch's tip and checks it out, Esc cancels. `r` renames: the
+field starts with the old name, all selected. A name git does not accept
+is said above the field, which stays open.
+
+⌫ asks before deleting, saying what is lost: "1 commit on this branch is
+not on any other branch. Deleting it loses that commit.", or that it is
+merged and loses nothing. When the branch has an upstream, "Also delete
+origin/…" deletes that too. The delete runs with ⌘⌫ or a click, never ↩;
+a branch with commits on no other branch is deleted only after the dialog
+said so. On a remote branch, ⌫ deletes it from the remote, after asking.
+
+`p` pushes the selected branch (one without an upstream gets one), ⇧P
+pulls it (fast-forward only; a branch not checked out is moved without a
+checkout), and `f` fetches every remote and drops the remote branches
+deleted there. While one runs its button says so, and the three are off
+until it ends. ⌥⌘P force pushes after asking, listing the commits the
+remote would lose, "With lease" first; a push the remote refuses asks the
+same. Failures get a short banner, with Retry where trying again can help.
+
+After each action the list is read again, and it is whenever the status
+changes. The selection stays on its branch, follows a rename, and moves to
+the next branch when one is deleted. In Branches `r` renames: the list
+keeps up by itself, and `f` brings what the remote has.
+
 ## Keys
 
 Showing the panel gives it the keys; a click in it does too. Esc at its top
@@ -153,6 +323,50 @@ In the Overview:
 | `p` / ⇧P / `f` | Push / pull / fetch |
 | ↩ | The selected file's diff |
 
+In Commits:
+
+| Keys | Action |
+|---|---|
+| ↩ | Give the diff the keys (Esc: back to the list) |
+| `y` | Copy the commit's SHA |
+| `b` / `t` | A new branch / tag at the commit |
+| `a` | All branches, or the current one |
+
+In Branches:
+
+| Keys | Action |
+|---|---|
+| ↩ | Check out the selected branch |
+| `n` | New branch from the selected one |
+| `r` | Rename the selected branch |
+| ⌫ | Delete the selected branch (asks first) |
+| `p` / ⇧P | Push / pull the selected branch |
+| ⌥⌘P | Force push the selected branch (asks first) |
+| `f` | Fetch |
+
+In Pull requests:
+
+| Keys | Action |
+|---|---|
+| `1`–`5` | Open / Mine / Review requested / Draft / Merged |
+| ↩ | Open the pull request |
+| `c` | Check out its branch (`gh pr checkout`) |
+| `o` / `y` | Open it on GitHub / copy its link |
+| `r` | Read GitHub again |
+
+On a pull request:
+
+| Keys | Action |
+|---|---|
+| `j` / `k` | Scroll, stopping on checks, threads, commits and files |
+| `[` / `]` | Previous / next tab |
+| ↩ | Open the check's page, the file's diff, or reply in the thread |
+| `m` | The merge box (← / → choose how) |
+| ⌘↩ | Merge (asks first; in the reply field: send) |
+| `r` | Comment, or reply in the selected thread |
+| `x` | Resolve or unresolve the selected thread |
+| `c` / `o` / `y` | Check out / open on GitHub / copy the link |
+
 While the command field or a filter has the keys, letters type into it:
 ←, →, ⌘← and ⌘→ move, ⌥⌫ deletes a word and ⌘⌫ the line, ⌘A selects it
 all and ⌘V pastes the clipboard's first line. Input methods compose in
@@ -163,5 +377,5 @@ place. In a filter ↑ and ↓ move in the list and ↩ goes to it.
 An action that loses work asks first, over the panel. Cancel has the focus
 to begin with, so ↩ or Space cancels; Tab and ⇧Tab move between the
 controls, Space ticks a box and ↑ / ↓ choose between options. The action
-itself runs only with its keys, ⌘⌫ for a delete and ⌥⌘P for a force push,
-or a click on it: a plain ↩ on it does nothing.
+itself runs only with its keys, ⌘⌫ for a delete, ⌥⌘P for a force push and
+⌘↩ for a merge, or a click on it: a plain ↩ on it does nothing.
