@@ -5,12 +5,14 @@
 
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
+mod menu;
 mod sidebar;
 mod tabbar;
 #[cfg(test)]
 mod tabbar_layout_tests;
 pub use crate::groups::Kind;
-pub use sidebar::{SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
+pub use menu::MenuView;
+pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
@@ -257,6 +259,15 @@ pub enum Hit {
     Sidebar,
     /// The sidebar's right edge: dragging it sets the width.
     SidebarEdge,
+    /// The inline field naming a new or renamed entry, on its row.
+    SidebarField,
+    /// The note at the bottom of the sidebar.
+    SidebarNote,
+    /// An item of the sidebar's right-click menu, by its place in
+    /// `MenuView::entries`.
+    MenuItem(usize),
+    /// Anywhere on that menu that is not an item.
+    Menu,
     /// The "Preview" / "Source" chip of a pane, by its place in
     /// `UiState::panes`.
     PreviewChip(usize),
@@ -267,7 +278,8 @@ pub struct Layout {
     pub watermark: Option<Watermark>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
-    /// Drawn above everything: finder, history and glass popover.
+    /// Drawn above everything: finder, history, glass popover and the
+    /// sidebar's menu.
     pub over: Vec<Prim>,
     /// Hit regions, later entries on top.
     pub hits: Vec<(Rect, Hit)>,
@@ -278,7 +290,8 @@ pub struct Layout {
     /// `UiState::tab_scroll` after revealing the active tab or when fewer
     /// tabs need scrolling.
     pub tab_scroll: usize,
-    /// The caret of a tab being renamed, for the input method's window.
+    /// The caret of a tab being renamed or of the sidebar's field, for
+    /// the input method's window.
     pub caret: Option<Rect>,
 }
 
@@ -414,11 +427,17 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let tab_scroll = title_bar(&mut ui, state);
     let watermark = state.watermark.then(|| watermark(state, s)).flatten();
     status_bar(&mut ui, state);
-    pane_chrome(&mut ui, state);
+    // Labels are drawn after every quad of their layer: what the menu
+    // covers of the other things over the panes is left out, so their
+    // text does not show through it.
+    let menu = state.sidebar.and_then(|v| v.menu.as_ref());
+    let covered = menu.map(|m| menu::rect(state, m, s));
+    let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r));
+    pane_chrome(&mut ui, state, &clear);
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
-    if let Some(f) = state.find {
+    if let Some(f) = state.find.filter(|f| clear(find_field_rect(f.pane, s))) {
         find_field(&mut ui, f);
     }
     if let Some(f) = state.finder {
@@ -431,6 +450,9 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         Some(g) => glass(&mut ui, state, g),
         None => (Rect::default(), Rect::default()),
     };
+    if let Some(m) = menu {
+        menu::draw(&mut ui, state, m);
+    }
     Layout {
         watermark,
         under: ui.under,
@@ -1147,9 +1169,17 @@ fn percent(part: &str) -> Option<f32> {
     head[start..].parse().ok()
 }
 
-fn pane_chrome(ui: &mut Ui, st: &UiState) {
+/// Whether two rects share pixels.
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Dividers, dimming and preview chips; a chip `clear` refuses is left out.
+fn pane_chrome(ui: &mut Ui, st: &UiState, clear: &dyn Fn(Rect) -> bool) {
     for (i, p) in st.panes.iter().enumerate() {
-        if let Some(on) = p.chip {
+        if let Some(on) = p.chip
+            && clear(crate::previewing::chip_rect(p.rect, ui.s, CHIP_W))
+        {
             preview_chip(ui, p.rect, on, i);
         }
     }

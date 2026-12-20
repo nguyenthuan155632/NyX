@@ -1,5 +1,6 @@
 //! Asking before closing panes that still run something: quitting, closing
-//! a window or a tab, closing a pane.
+//! a window or a tab, closing a pane. Also before moving a file of the
+//! sidebar to the Trash.
 
 /// What is about to be closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,12 +66,38 @@ pub fn still_asking(scope: Scope) -> Prompt {
     }
 }
 
+/// The question before moving `name` to the Trash.
+pub fn trash(name: &str) -> Prompt {
+    Prompt {
+        title: "Move to the Trash?",
+        text: format!("Move “{name}” to the Trash? It can be put back from there."),
+        button: "Move to Trash",
+    }
+}
+
 /// Shows `prompt` as a sheet on `window` (or, without one, on its own) and
-/// waits for the answer: true to go ahead.
+/// waits for the answer: true to go ahead. Return goes ahead, Escape
+/// cancels.
 ///
 /// It runs a modal loop inside the event handler. winit delivers no events
 /// meanwhile (they wait until it returns), so nothing re-enters the app.
 pub fn ask(prompt: &Prompt, window: Option<&winit::window::Window>) -> bool {
+    ask_with(prompt, window, false)
+}
+
+/// `ask`, with no default button: Return does nothing, Esc cancels, and
+/// only a click on the other button goes ahead.
+pub fn ask_safe(prompt: &Prompt, window: Option<&winit::window::Window>) -> bool {
+    ask_with(prompt, window, true)
+}
+
+/// The key equivalents of the go and Cancel buttons. Cancel is always Esc;
+/// the go button is Return, but for a safe question, where it has none.
+fn keys(safe: bool) -> (&'static str, &'static str) {
+    (if safe { "" } else { "\r" }, "\u{1b}")
+}
+
+fn ask_with(prompt: &Prompt, window: Option<&winit::window::Window>, safe: bool) -> bool {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -104,8 +131,9 @@ pub fn ask(prompt: &Prompt, window: Option<&winit::window::Window>) -> bool {
             msg_send_id![&alert, addButtonWithTitle: &*ns_string(prompt.button)];
         let cancel: Retained<AnyObject> =
             msg_send_id![&alert, addButtonWithTitle: &*ns_string("Cancel")];
-        let _: () = msg_send![&go, setKeyEquivalent: &*ns_string("\r")];
-        let _: () = msg_send![&cancel, setKeyEquivalent: &*ns_string("\u{1b}")];
+        let (go_key, cancel_key) = keys(safe);
+        let _: () = msg_send![&go, setKeyEquivalent: &*ns_string(go_key)];
+        let _: () = msg_send![&cancel, setKeyEquivalent: &*ns_string(cancel_key)];
 
         let parent = window.and_then(|w| {
             let RawWindowHandle::AppKit(handle) = w.window_handle().ok()?.as_raw() else {
@@ -156,6 +184,20 @@ mod tests {
         assert_eq!((p.title, p.text.as_str(), p.button), ("An editor is still asking.", "Quit anyway? What it has not saved is lost.", "Quit"));
         let p = still_asking(Scope::Tab);
         assert_eq!((p.text.as_str(), p.button), ("Close anyway? What it has not saved is lost.", "Close"));
+    }
+
+    #[test]
+    fn the_trash_question_names_the_file() {
+        let p = trash("main.rs");
+        assert_eq!(p.text, "Move “main.rs” to the Trash? It can be put back from there.");
+        assert_eq!(p.button, "Move to Trash");
+    }
+
+    #[test]
+    fn escape_cancels_and_return_does_not_trash() {
+        // A safe question: the go button has no key, Cancel is Esc.
+        assert_eq!(keys(true), ("", "\u{1b}"));
+        assert_eq!(keys(false), ("\r", "\u{1b}"));
     }
 
     #[test]

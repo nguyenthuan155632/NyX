@@ -23,6 +23,7 @@ use std::time::{Duration, Instant, SystemTime};
 use ignore::WalkBuilder;
 
 use crate::git::Change;
+use crate::sidebar_menu::{Field, FieldKind, Menu};
 use crate::ui;
 
 /// Width in points when first opened, narrowest and widest it can be
@@ -120,6 +121,8 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 pub struct Entry {
     pub name: String,
     pub dir: bool,
+    /// The name on disk is not UTF-8: `name` is not quite it.
+    pub lossy: bool,
 }
 
 /// What is in one directory, sorted: directories first.
@@ -139,19 +142,7 @@ fn mtime(dir: &Path) -> Option<SystemTime> {
 pub fn read_listing(root: &Path, rel: &Path) -> Listing {
     let dir = root.join(rel);
     let stamp = mtime(&dir);
-    let walker = WalkBuilder::new(&dir)
-        .max_depth(Some(1))
-        .hidden(false)
-        .parents(true)
-        .ignore(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        // .gitignore applies outside git repositories too, as in the finder.
-        .require_git(false)
-        .follow_links(false)
-        .filter_entry(|e| e.file_name() != ".git")
-        .build();
+    let walker = walker(&dir).filter_entry(|e| e.file_name() != ".git").build();
     let mut entries = Vec::new();
     for entry in walker.flatten() {
         if entry.depth() == 0 {
@@ -162,13 +153,39 @@ pub fn read_listing(root: &Path, rel: &Path) -> Listing {
         };
         // A symlink to a directory opens like one.
         let dir = kind.is_dir() || (kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()));
-        entries.push(Entry { name: entry.file_name().to_string_lossy().into_owned(), dir });
+        let lossy = entry.file_name().to_str().is_none();
+        entries.push(Entry { name: entry.file_name().to_string_lossy().into_owned(), dir, lossy });
         if entries.len() >= MAX_ENTRIES {
             break;
         }
     }
     entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
     Listing { entries, mtime: stamp }
+}
+
+/// Whether a listing of directory `rel` under `root` has `name`: the
+/// ignore rules may leave it out. Reads the directory.
+pub fn shows(root: &Path, rel: &Path, name: &str) -> bool {
+    let want = std::ffi::OsString::from(name);
+    let at_top = want.clone();
+    let walker = walker(&root.join(rel)).filter_entry(move |e| e.depth() == 0 || e.file_name() == at_top).build();
+    name != ".git" && walker.flatten().any(|e| e.depth() == 1 && e.file_name() == want)
+}
+
+/// A walk of `dir`'s entries as the sidebar lists them.
+fn walker(dir: &Path) -> WalkBuilder {
+    let mut walk = WalkBuilder::new(dir);
+    walk.max_depth(Some(1))
+        .hidden(false)
+        .parents(true)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        // .gitignore applies outside git repositories too, as in the finder.
+        .require_git(false)
+        .follow_links(false);
+    walk
 }
 
 /// One line of the tree as shown.
@@ -182,6 +199,8 @@ pub struct Row {
     pub expanded: bool,
     /// Expanded, and its listing is still being read.
     pub loading: bool,
+    /// Its name, or a folder's it is in, is not UTF-8 on disk.
+    pub lossy: bool,
 }
 
 /// The tree of one root: what was read, what is expanded, the rows shown.
@@ -204,6 +223,9 @@ pub struct Tree {
     visible: usize,
     typed: String,
     typed_at: Option<Instant>,
+    /// How many times the sidebar changed each directory's listing itself:
+    /// a read asked for before the last change is out of date.
+    changes: HashMap<PathBuf, u64>,
 }
 
 impl Tree {
@@ -221,7 +243,24 @@ impl Tree {
             visible: 1,
             typed: String::new(),
             typed_at: None,
+            changes: HashMap::new(),
         }
+    }
+
+    /// The count of the sidebar's own changes to `dir`'s listing.
+    pub fn changes_of(&self, dir: &Path) -> u64 {
+        self.changes.get(dir).copied().unwrap_or(0)
+    }
+
+    /// A listing of `dir` read for change count `stamp` arrived: older than
+    /// the sidebar's last change to it, it is dropped (it may not have the
+    /// change yet).
+    pub fn apply_read(&mut self, dir: PathBuf, listing: Listing, stamp: u64) -> bool {
+        if stamp < self.changes_of(&dir) {
+            self.pending.remove(&dir);
+            return false;
+        }
+        self.apply(dir, listing)
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -330,21 +369,22 @@ impl Tree {
     fn rebuild(&mut self) {
         let mut rows = Vec::with_capacity(self.rows.len());
         // Depth-first, without recursion: a stack of (directory, depth, next).
-        let mut stack: Vec<(PathBuf, u16, usize)> = vec![(PathBuf::new(), 0, 0)];
-        while let Some((dir, depth, next)) = stack.pop() {
+        let mut stack: Vec<(PathBuf, u16, usize, bool)> = vec![(PathBuf::new(), 0, 0, false)];
+        while let Some((dir, depth, next, lossy)) = stack.pop() {
             let Some(listing) = self.dirs.get(&dir) else {
                 continue;
             };
             let Some(entry) = listing.entries.get(next) else {
                 continue;
             };
-            stack.push((dir.clone(), depth, next + 1));
+            stack.push((dir.clone(), depth, next + 1, lossy));
             let path = dir.join(&entry.name);
             let expanded = entry.dir && self.expanded.contains(&path);
             let loading = expanded && !self.dirs.contains_key(&path);
-            rows.push(Row { path: path.clone(), name: entry.name.clone(), depth, dir: entry.dir, expanded, loading });
+            let lossy = lossy || entry.lossy;
+            rows.push(Row { path: path.clone(), name: entry.name.clone(), depth, dir: entry.dir, expanded, loading, lossy });
             if expanded && !loading {
-                stack.push((path, depth + 1, 0));
+                stack.push((path, depth + 1, 0, lossy));
             }
         }
         let old = self.sel;
@@ -490,6 +530,55 @@ impl Tree {
         }
         self.first = self.first.min(self.rows.len().saturating_sub(visible));
     }
+
+    /// The row of `rel`, when it shows.
+    pub fn index_of(&self, rel: &Path) -> Option<usize> {
+        self.rows.iter().position(|r| r.path == rel)
+    }
+
+    /// Select `rel`, now if it shows, else once its folder's listing has
+    /// it (as after a create or rename, before the folder is read again).
+    pub fn select_path(&mut self, rel: &Path, visible: usize) {
+        self.selected = Some(rel.to_path_buf());
+        self.sel = self.index_of(rel);
+        self.reveal(visible);
+    }
+
+    /// Expand folder `dir` (the root always is).
+    pub fn expand(&mut self, dir: &Path) {
+        if !dir.as_os_str().is_empty() && self.expanded.insert(dir.to_path_buf()) {
+            self.rebuild();
+        }
+    }
+
+    /// Change the listing of `dir` as an operation in it did, until it is
+    /// read again: what the sidebar did shows at once. Nothing when it was
+    /// not read.
+    pub fn change_listing(&mut self, dir: &Path, change: impl FnOnce(&mut Vec<Entry>)) {
+        let Some(old) = self.dirs.get(dir) else {
+            return;
+        };
+        let mut entries = old.entries.clone();
+        change(&mut entries);
+        entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
+        entries.dedup_by(|a, b| a.name == b.name);
+        *self.changes.entry(dir.to_path_buf()).or_default() += 1;
+        // No time: the next refresh reads it whatever its time.
+        self.apply(dir.to_path_buf(), Listing { entries, mtime: None });
+    }
+
+    /// `from` was renamed to `to`: what was read, expanded and selected in
+    /// it goes with it. Call before its folder's listing has the new name
+    /// (`change_listing`), which shows the rows again.
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        let re = |p: &Path| p.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) });
+        self.dirs = std::mem::take(&mut self.dirs).into_iter().map(|(d, l)| (re(&d).unwrap_or(d), l)).collect();
+        self.expanded = std::mem::take(&mut self.expanded).into_iter().map(|d| re(&d).unwrap_or(d)).collect();
+        self.changes = std::mem::take(&mut self.changes).into_iter().map(|(d, g)| (re(&d).unwrap_or(d), g)).collect();
+        if let Some(sel) = self.selected.as_ref().and_then(|p| re(p)) {
+            self.selected = Some(sel);
+        }
+    }
 }
 
 /// A listing read in the background.
@@ -497,7 +586,13 @@ struct Loaded {
     root: PathBuf,
     dir: PathBuf,
     listing: Listing,
+    /// The tree's change count of `dir` when the read was asked for.
+    stamp: u64,
 }
+
+/// A directory to read: relative to the root, its known time (`Some`:
+/// read only if it changed), the tree's change count of it.
+type Read = (PathBuf, Option<Option<SystemTime>>, u64);
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -530,7 +625,16 @@ pub struct Sidebar {
     marks_of: Option<Arc<Vec<(String, Change)>>>,
     /// The root is a repository's (git's paths are relative to it).
     repo: bool,
+    /// The right-click menu, while it is open.
+    pub menu: Option<Menu>,
+    /// The inline field naming a new or renamed entry.
+    pub edit: Option<Field>,
+    /// Why something the menu did failed, and until when it shows.
+    pub note: Option<(String, Instant)>,
 }
+
+/// How long a note shows.
+pub const NOTE: Duration = Duration::from_secs(8);
 
 impl Sidebar {
     /// `wake` is called from a background thread when listings are ready.
@@ -551,6 +655,9 @@ impl Sidebar {
             marks: Marks::default(),
             marks_of: None,
             repo: false,
+            menu: None,
+            edit: None,
+            note: None,
         }
     }
 
@@ -591,6 +698,10 @@ impl Sidebar {
                 }
             }
             self.repo = root.join(".git").exists();
+            // What was asked of the last root is not asked of this one; the
+            // field goes through the window (`App::sync_sidebar`), which ends
+            // its composition.
+            self.menu = None;
             self.marks = Marks::default();
             self.marks_of = None;
             self.root = Some(root);
@@ -625,7 +736,15 @@ impl Sidebar {
             return;
         }
         let root = tree.root.clone();
-        self.spawn(root, want.into_iter().map(|d| (d, None)).collect(), None);
+        let reads = want.into_iter().map(|d| (tree.changes_of(&d), d)).map(|(g, d)| (d, None, g)).collect();
+        self.spawn(root, reads, None);
+    }
+
+    /// Read directory `dir` of the shown root again now, whatever its time.
+    pub fn reread(&self, dir: &Path) {
+        if let Some(tree) = self.tree() {
+            self.spawn(tree.root.clone(), vec![(dir.to_path_buf(), None, tree.changes_of(dir))], None);
+        }
     }
 
     /// Read again the shown directories that changed since they were read.
@@ -643,18 +762,19 @@ impl Sidebar {
         if dirs.is_empty() {
             return;
         }
+        let reads = dirs.into_iter().map(|(d, t)| (tree.changes_of(&d), d, t)).map(|(g, d, t)| (d, Some(t), g)).collect();
         self.refreshing.store(true, Atomic::Relaxed);
         let busy = self.refreshing.clone();
-        self.spawn(root, dirs.into_iter().map(|(d, t)| (d, Some(t))).collect(), Some(busy));
+        self.spawn(root, reads, Some(busy));
     }
 
     /// Reads `dirs` under `root` on a thread of its own. A directory with a
     /// known time (`Some`) is read only if its time changed.
-    fn spawn(&self, root: PathBuf, dirs: Vec<(PathBuf, Option<Option<SystemTime>>)>, busy: Option<Arc<AtomicBool>>) {
+    fn spawn(&self, root: PathBuf, dirs: Vec<Read>, busy: Option<Arc<AtomicBool>>) {
         let (inbox, wake) = (self.inbox.clone(), self.wake.clone());
         let done = busy.clone();
         let run = move || {
-            for (dir, known) in dirs {
+            for (dir, known, stamp) in dirs {
                 if let Some(known) = known
                     && known.is_some()
                     && mtime(&root.join(&dir)) == known
@@ -663,7 +783,7 @@ impl Sidebar {
                 }
                 let listing = read_listing(&root, &dir);
                 if let Ok(mut inbox) = inbox.lock() {
-                    inbox.push(Loaded { root: root.clone(), dir, listing });
+                    inbox.push(Loaded { root: root.clone(), dir, listing, stamp });
                 }
                 wake();
             }
@@ -687,7 +807,7 @@ impl Sidebar {
         let mut changed = false;
         for l in loaded {
             if let Some(tree) = self.trees.get_mut(&l.root) {
-                changed |= tree.apply(l.dir, l.listing) && self.root.as_ref() == Some(&l.root);
+                changed |= tree.apply_read(l.dir, l.listing, l.stamp) && self.root.as_ref() == Some(&l.root);
             }
         }
         // Directories that were expanded inside one just read.
@@ -726,8 +846,33 @@ impl Sidebar {
 
     /// What `ui` draws: `rows` rows from the first in view; `current` is
     /// the file open in the focused pane's editor; `width` in pixels.
+    /// The field is open, but what it names is no longer in the tree
+    /// shown: the entry renamed, or the folder a new one goes in, is gone,
+    /// or another root shows.
+    pub fn field_lost(&self) -> bool {
+        let Some(f) = &self.edit else {
+            return false;
+        };
+        let Some(tree) = self.tree().filter(|t| t.root == f.root) else {
+            return true;
+        };
+        match &f.kind {
+            FieldKind::New { parent, .. } => !parent.as_os_str().is_empty() && tree.index_of(parent).is_none(),
+            FieldKind::Rename { rel, .. } => tree.index_of(rel).is_none(),
+        }
+    }
+
     pub fn view(&self, rows: usize, current: Option<&Path>, width: f32) -> ui::SidebarView {
         let name = |p: &Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let note = self.note.as_ref().map(|(n, _)| n.clone());
+        let menu = self.menu.as_ref().map(|m| ui::MenuView {
+            kind: m.target.kind,
+            name: m.target.name(),
+            entries: m.entries.clone(),
+            highlight: m.highlight,
+            at: m.at,
+            top: m.top,
+        });
         let Some(tree) = self.tree() else {
             return ui::SidebarView {
                 width,
@@ -737,31 +882,75 @@ impl Sidebar {
                 total: 0,
                 focused: self.focused,
                 loading: false,
+                field: None,
+                menu,
+                note,
             };
         };
         let current = current.and_then(|c| c.strip_prefix(&tree.root).ok());
-        // A taller window than when it was last scrolled: the last page full.
-        let first = tree.first.min(tree.rows.len().saturating_sub(rows.max(1)));
-        let items = tree
-            .rows
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(rows)
-            .map(|(i, r)| ui::SidebarRow {
-                index: i,
-                name: r.name.clone(),
-                depth: r.depth,
-                dir: r.dir,
-                expanded: r.expanded,
-                loading: r.loading,
-                selected: tree.sel == Some(i),
-                current: current == Some(r.path.as_path()),
-                tint: match self.marks.of(&r.path, r.dir) {
-                    Some(Change::Untracked | Change::Added) => ui::Tint::Added,
-                    Some(Change::Modified | Change::Deleted) => ui::Tint::Modified,
-                    None => ui::Tint::None,
-                },
+        // The field: on the row renamed, or on a new row as the first entry
+        // of its folder (`new`, the place of that row among the rows).
+        let field = self.edit.as_ref().filter(|f| f.root == tree.root);
+        let (new, at, depth) = match field.map(|f| &f.kind) {
+            Some(FieldKind::New { parent, .. }) if parent.as_os_str().is_empty() => (Some(0), Some(0), 0),
+            Some(FieldKind::New { parent, .. }) => match tree.index_of(parent) {
+                Some(p) => (Some(p + 1), Some(p + 1), tree.rows[p].depth + 1),
+                None => (None, None, 0),
+            },
+            Some(FieldKind::Rename { rel, .. }) => (None, tree.index_of(rel), 0),
+            None => (None, None, 0),
+        };
+        let field = field.filter(|_| at.is_some());
+        let total = tree.rows.len() + new.is_some() as usize;
+        // A taller window than when it was last scrolled: the last page
+        // full. The field is always in view.
+        let mut first = tree.first.min(total.saturating_sub(rows.max(1)));
+        // Scrolled to the end of the tree: the new row does not push its
+        // last row out of view.
+        if new.is_some() && tree.first >= tree.rows.len().saturating_sub(rows.max(1)) {
+            first = total.saturating_sub(rows.max(1));
+        }
+        if let Some(at) = at {
+            if at < first {
+                first = at;
+            } else if at >= first + rows.max(1) {
+                first = at + 1 - rows.max(1);
+            }
+        }
+        let items = (first..total.min(first + rows))
+            .map(|j| {
+                if Some(j) == new {
+                    return ui::SidebarRow {
+                        index: usize::MAX,
+                        name: String::new(),
+                        depth,
+                        dir: field.is_some_and(Field::dir),
+                        expanded: false,
+                        loading: false,
+                        selected: false,
+                        current: false,
+                        tint: ui::Tint::None,
+                        edit: true,
+                    };
+                }
+                let i = j - new.is_some_and(|n| n <= j) as usize;
+                let r = &tree.rows[i];
+                ui::SidebarRow {
+                    index: i,
+                    name: r.name.clone(),
+                    depth: r.depth,
+                    dir: r.dir,
+                    expanded: r.expanded,
+                    loading: r.loading,
+                    selected: tree.sel == Some(i),
+                    current: current == Some(r.path.as_path()),
+                    tint: match self.marks.of(&r.path, r.dir) {
+                        Some(Change::Untracked | Change::Added) => ui::Tint::Added,
+                        Some(Change::Modified | Change::Deleted) => ui::Tint::Modified,
+                        None => ui::Tint::None,
+                    },
+                    edit: new.is_none() && Some(j) == at,
+                }
             })
             .collect();
         ui::SidebarView {
@@ -769,9 +958,12 @@ impl Sidebar {
             root: name(&tree.root),
             rows: items,
             first,
-            total: tree.rows.len(),
+            total,
             focused: self.focused,
             loading: !tree.loaded(),
+            field: field.map(Field::view),
+            menu,
+            note,
         }
     }
 }
@@ -822,7 +1014,7 @@ mod tests {
     fn listing(names: &[&str]) -> Listing {
         let mut entries: Vec<Entry> = names
             .iter()
-            .map(|n| Entry { name: n.trim_end_matches('/').into(), dir: n.ends_with('/') })
+            .map(|n| Entry { name: n.trim_end_matches('/').into(), dir: n.ends_with('/'), lossy: false })
             .collect();
         entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
         Listing { entries, mtime: None }
@@ -1006,6 +1198,182 @@ mod tests {
         assert_eq!(t.rows()[t.selected().unwrap()].name, "main.rs");
     }
 
+    fn with_tree(t: Tree) -> Sidebar {
+        Sidebar { root: Some(t.root.clone()), trees: HashMap::from([(t.root.clone(), t)]), ..Sidebar::new(|| {}) }
+    }
+
+    /// A new entry's field is a row of its own, first in its folder; a
+    /// rename's is on the row; both stay in view.
+    #[test]
+    fn the_field_has_a_row_in_view() {
+        let mut t = sample();
+        t.toggle(1);
+        t.apply("src".into(), listing(&["main.rs", "ui/"]));
+        let mut sb = with_tree(t);
+        sb.edit = Some(Field::new_entry("/p".into(), "src".into(), false));
+        let v = sb.view(10, None, 400.0);
+        let shown: Vec<(String, bool, u16)> = v.rows.iter().map(|r| (r.name.clone(), r.edit, r.depth)).collect();
+        assert_eq!(shown[1], ("src".into(), false, 0));
+        assert_eq!(shown[2], (String::new(), true, 1));
+        assert_eq!(shown[3].0, "ui");
+        assert_eq!(v.total, 7);
+        assert_eq!(v.rows[3].index, 2, "rows after it keep their index");
+        assert!(v.field.is_some());
+        // At the root: the very first row.
+        sb.edit = Some(Field::new_entry("/p".into(), PathBuf::new(), true));
+        let v = sb.view(10, None, 400.0);
+        assert!(v.rows[0].edit && v.rows[0].dir && v.rows[1].name == "docs");
+        // A rename: on its row, scrolled into view.
+        sb.edit = Some(Field::rename("/p".into(), "README.md".into(), false));
+        let v = sb.view(2, None, 400.0);
+        assert_eq!(v.rows.iter().map(|r| (r.name.as_str(), r.edit)).collect::<Vec<_>>(), [("Cargo.toml", false), ("README.md", true)]);
+        // Another root's field is not shown.
+        sb.edit = Some(Field::rename("/q".into(), "README.md".into(), false));
+        let v = sb.view(10, None, 400.0);
+        assert!(v.field.is_none() && v.rows.iter().all(|r| !r.edit));
+    }
+
+    /// A create or rename shows at once, selected, before the folder is
+    /// read again; a renamed folder keeps what was open in it.
+    #[test]
+    fn changes_show_before_the_folder_is_read_again() {
+        let mut t = sample();
+        t.toggle(1);
+        t.apply("src".into(), listing(&["main.rs", "ui/"]));
+        t.toggle(2);
+        t.apply("src/ui".into(), listing(&["a.rs"]));
+        t.select(3);
+        t.change_listing(Path::new("src"), |e| e.push(Entry { name: "lib.rs".into(), dir: false, lossy: false }));
+        t.select_path(Path::new("src/lib.rs"), 10);
+        assert_eq!(names(&t), ["docs", "src", "  ui", "    a.rs", "  lib.rs", "  main.rs", "Cargo.toml", "README.md"]);
+        assert_eq!(t.rows()[t.selected().unwrap()].name, "lib.rs");
+        // src renamed to core: ui stays open in it.
+        t.moved(Path::new("src"), Path::new("core"));
+        t.change_listing(Path::new(""), |e| e.iter_mut().filter(|e| e.name == "src").for_each(|e| e.name = "core".into()));
+        t.select_path(Path::new("core"), 10);
+        let shown = names(&t);
+        assert_eq!(shown, ["core", "  ui", "    a.rs", "  lib.rs", "  main.rs", "docs", "Cargo.toml", "README.md"]);
+        assert_eq!(t.selected(), Some(0));
+        // The next refresh reads it whatever its time.
+        assert!(t.shown_dirs().iter().any(|(d, at)| d.as_os_str().is_empty() && at.is_none()));
+        // Gone to the Trash: the row goes, the selection stays near.
+        t.select(3);
+        t.change_listing(Path::new("core"), |e| e.retain(|e| e.name != "lib.rs"));
+        assert_eq!(t.rows().len(), 7);
+        assert!(t.selected().is_some());
+    }
+
+    /// A listing read before the sidebar's own last change to that folder
+    /// is out of date: a renamed folder keeps what was open in it.
+    #[test]
+    fn an_older_listing_does_not_undo_a_change() {
+        let mut t = sample();
+        t.toggle(1);
+        t.apply("src".into(), listing(&["ui/"]));
+        t.toggle(1 + 1);
+        t.apply("src/ui".into(), listing(&["a.rs"]));
+        let asked = t.changes_of(Path::new(""));
+        t.moved(Path::new("src"), Path::new("core"));
+        t.change_listing(Path::new(""), |e| e.iter_mut().filter(|e| e.name == "src").for_each(|e| e.name = "core".into()));
+        // The read asked for before the rename arrives: it has `src`.
+        assert!(!t.apply_read(PathBuf::new(), listing(&["docs/", "src/", "Cargo.toml", "README.md"]), asked));
+        assert_eq!(names(&t), ["core", "  ui", "    a.rs", "docs", "Cargo.toml", "README.md"]);
+        // One asked for after it is taken.
+        let now = t.changes_of(Path::new(""));
+        assert!(t.apply_read(PathBuf::new(), listing(&["docs/", "core/", "Cargo.toml", "README.md", "new.md"]), now));
+        assert_eq!(names(&t), ["core", "  ui", "    a.rs", "docs", "Cargo.toml", "new.md", "README.md"]);
+    }
+
+    /// With a new entry's row in the tree, scrolling still reaches the
+    /// tree's last row.
+    #[test]
+    fn the_new_row_does_not_hide_the_last_row() {
+        let mut t = sample();
+        t.toggle(1);
+        t.apply("src".into(), listing(&["main.rs", "ui/"]));
+        // docs, src, ui, main.rs, Cargo.toml, README.md: 4 in view, at the end.
+        let total = t.rows().len();
+        t.first = total - 4;
+        let mut sb = with_tree(t);
+        sb.edit = Some(Field::new_entry("/p".into(), "src/ui".into(), false));
+        let v = sb.view(4, None, 400.0);
+        assert_eq!(v.total, total + 1);
+        let shown: Vec<(&str, bool)> = v.rows.iter().map(|r| (r.name.as_str(), r.edit)).collect();
+        assert_eq!(shown, [("", true), ("main.rs", false), ("Cargo.toml", false), ("README.md", false)]);
+        // A field far above is brought into view all the same.
+        sb.edit = Some(Field::new_entry("/p".into(), "docs".into(), false));
+        let v = sb.view(4, None, 400.0);
+        assert!(v.rows.iter().any(|r| r.edit));
+    }
+
+    /// The field goes once what it names is no longer in the tree.
+    #[test]
+    fn the_field_is_lost_with_its_row() {
+        let mut t = sample();
+        t.toggle(1);
+        t.apply("src".into(), listing(&["main.rs"]));
+        let mut sb = with_tree(t);
+        assert!(!sb.field_lost());
+        sb.edit = Some(Field::rename("/p".into(), "src/main.rs".into(), false));
+        assert!(!sb.field_lost());
+        sb.tree_mut().unwrap().apply("src".into(), listing(&["lib.rs"]));
+        assert!(sb.field_lost(), "renamed away from under it");
+        sb.edit = Some(Field::new_entry("/p".into(), "src".into(), true));
+        assert!(!sb.field_lost());
+        sb.tree_mut().unwrap().apply(PathBuf::new(), listing(&["docs/", "README.md"]));
+        assert!(sb.field_lost(), "its folder is gone");
+        sb.edit = Some(Field::new_entry("/p".into(), PathBuf::new(), false));
+        assert!(!sb.field_lost(), "the root is always there");
+        sb.edit = Some(Field::new_entry("/q".into(), PathBuf::new(), false));
+        assert!(sb.field_lost(), "another root");
+    }
+
+    /// A row whose name, or a folder's above it, is not UTF-8 is marked.
+    #[test]
+    fn names_not_in_utf8_are_marked() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = Temp::new("lossy");
+        let odd = std::ffi::OsStr::from_bytes(b"a\xFF");
+        t.file("plain.rs", "");
+        let root = match std::fs::create_dir(t.0.join(odd)) {
+            // APFS takes only UTF-8 names; other volumes (shares, FAT) take any.
+            Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => {
+                let entry = |name: &str, dir, lossy| Entry { name: name.into(), dir, lossy };
+                Listing { entries: vec![entry("a\u{FFFD}", true, true), entry("plain.rs", false, false)], mtime: None }
+            }
+            made => {
+                made.unwrap();
+                let root = read_listing(&t.0, Path::new(""));
+                let marks: Vec<(String, bool)> = root.entries.iter().map(|e| (e.name.clone(), e.lossy)).collect();
+                assert_eq!(marks, [("a\u{FFFD}".to_string(), true), ("plain.rs".to_string(), false)]);
+                root
+            }
+        };
+        let mut tree = Tree::new(t.0.clone());
+        tree.apply(PathBuf::new(), root);
+        tree.toggle(0);
+        tree.apply("a\u{FFFD}".into(), Listing { entries: vec![Entry { name: "in.rs".into(), dir: false, lossy: false }], mtime: None });
+        let rows: Vec<(String, bool)> = tree.rows().iter().map(|r| (r.name.clone(), r.lossy)).collect();
+        assert_eq!(rows, [("a\u{FFFD}".into(), true), ("in.rs".into(), true), ("plain.rs".into(), false)]);
+    }
+
+    /// Whether a name would show is asked of the same ignore rules.
+    #[test]
+    fn a_hidden_name_is_known_before_it_is_listed() {
+        let t = Temp::new("shows");
+        std::fs::create_dir_all(t.0.join(".git")).unwrap();
+        t.file(".gitignore", "*.log\nout/\n");
+        t.file("src/a.log", "");
+        t.file("src/a.rs", "");
+        std::fs::create_dir_all(t.0.join("src/out")).unwrap();
+        assert!(!shows(&t.0, Path::new("src"), "a.log"));
+        assert!(!shows(&t.0, Path::new("src"), "out"));
+        assert!(shows(&t.0, Path::new("src"), "a.rs"));
+        assert!(!shows(&t.0, Path::new(""), ".git"));
+        assert!(!shows(&t.0, Path::new("src"), "missing.rs"));
+        assert!(shows(&t.0, Path::new(""), ".gitignore"));
+    }
+
     struct Temp(PathBuf);
     impl Temp {
         fn new(name: &str) -> Self {
@@ -1146,7 +1514,7 @@ mod tests {
     }
 
     fn lst(entries: &[(String, bool)]) -> Listing {
-        let mut entries: Vec<Entry> = entries.iter().map(|(n, d)| Entry { name: n.clone(), dir: *d }).collect();
+        let mut entries: Vec<Entry> = entries.iter().map(|(n, d)| Entry { name: n.clone(), dir: *d, lossy: false }).collect();
         entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
         Listing { entries, mtime: None }
     }

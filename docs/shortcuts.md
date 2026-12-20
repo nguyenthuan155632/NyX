@@ -5,9 +5,10 @@
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
 | ⌘B | Show or hide the [sidebar](sidebar.md) |
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
+| Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
 | ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
-| ⌘T / ⌘N | New tab / new window |
+| ⌘T / ⌘N | New tab / new window (with the sidebar's keys on a folder: a terminal tab there / a new file in it, see below) |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
 | ⌘D / ⌘⇧D | Split right / split down |
@@ -47,6 +48,24 @@ clears the highlights; so does moving the focus to another pane.
 use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
 them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
 each prompt.
+
+## In the sidebar
+
+While the [sidebar](sidebar.md#keys-without-the-menu) has the keys and a
+row is selected, these act on that row; elsewhere the keys keep their
+meaning above.
+
+| Keys | Action |
+|---|---|
+| F2 | Rename |
+| ⌘⌫ | Move to the Trash (asks first) |
+| ⌥⌘R | Reveal in the Finder |
+| ⌥⌘C / ⇧⌥⌘C | Copy the path / the path from the sidebar's root |
+| ⌘N / ⇧⌘N | New file / new folder in the selected folder, or beside the selected file |
+| ⌘T | On a folder: a terminal tab there (on a file, a new tab as usual) |
+
+With the menu open, ↩ runs the highlighted item and the keys an item
+shows run it.
 
 ## Tab groups
 
