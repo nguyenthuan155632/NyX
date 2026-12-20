@@ -285,7 +285,9 @@ fn same_as_new_editor(ed: &mut Editor, t: &mut Term, what: &str) {
     while ed.hl.work(&ed.doc.rope, std::time::Duration::from_millis(50)) {}
     t.draw(ed);
     fresh.sel = ed.sel;
+    fresh.wrap = ed.wrap;
     fresh.top = ed.top;
+    fresh.top_row = ed.top_row;
     fresh.left = ed.left;
     fresh.mode = ed.mode.clone();
     fresh.find.query = ed.find.query.clone();
@@ -297,6 +299,13 @@ fn same_as_new_editor(ed: &mut Editor, t: &mut Term, what: &str) {
     let (a, b) = (t.dump(), f.dump());
     for y in 1..a.len().saturating_sub(1) {
         assert_eq!(a[y], b[y], "{what}: text row {y} differs from a new editor's:\n inc  {:?}\n new  {:?}", t.row(y), f.row(y));
+    }
+}
+
+/// Back to the run's wrapping, most of the time, after a toggle.
+fn return_wrap(ed: &mut Editor, wrap: bool, rng: &mut Rng) {
+    if rng.below(3) != 0 && ed.wrap != wrap {
+        key(ed, Code::Char('z'), Mods::ALT);
     }
 }
 
@@ -319,17 +328,30 @@ impl Rng {
 
 #[test]
 fn incremental_equals_full_redraw() {
+    fuzz_redraw(false);
+}
+
+#[test]
+fn incremental_equals_full_redraw_wrapped() {
+    fuzz_redraw(true);
+}
+
+fn fuzz_redraw(wrap: bool) {
     let pieces = [
         "a", "日", "😀", "e\u{301}", "\t", "\n", " ", "x", "\x1b", "\u{7f}", "\u{9b}", "\u{200b}", "ab",
         "/*", "*/", "\"", "fn ", "\n\n\n\n\n\n\n\n\n\n",
+        "a sentence of a few words long enough to wrap in a narrow window ",
+        "    indented words that wrap under their indentation, 日本語のテキスト",
+        "Averyveryverylongwordthatdoesnotfitonanyrowatallandbreaksbetweengraphemes",
     ];
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(12);
     for seed in 1..=seeds {
         let mut rng = Rng(seed * 0x9E37_79B9);
         let (mut w, mut h) = (30 + rng.below(20), 6 + rng.below(8));
         let n = [8, 95, 997, 99][seed as usize % 4];
-        let text: String = (0..n).map(|i| format!("line {i} 日本 {}\n", "x".repeat(i % 37))).collect();
+        let text: String = (0..n).map(|i| format!("line {i} 日本 {}\n", "x".repeat(i % 37 * (1 + i % 3)))).collect();
         let mut ed = editor(FUZZ_FILE, &text, w, h);
+        ed.set_wrap(wrap);
         ed.hl.wait_ready();
         let mut t = Term::new(w, h);
         t.draw(&mut ed);
@@ -366,7 +388,7 @@ fn incremental_equals_full_redraw() {
                 5 => {
                     let c = [Code::Left, Code::Right, Code::Up, Code::Down, Code::End, Code::Home, Code::PageDown, Code::PageUp]
                         [rng.below(8)];
-                    let m = if rng.below(3) == 0 { Mods::SHIFT } else { Mods::NONE };
+                    let m = [Mods::NONE, Mods::NONE, Mods::SHIFT, Mods::CMD, Mods::ALT][rng.below(5)];
                     key(&mut ed, c, m);
                     format!("{c:?} {m:?}")
                 }
@@ -404,6 +426,11 @@ fn incremental_equals_full_redraw() {
                 }
                 10 => {
                     key(&mut ed, Code::Esc, Mods::NONE);
+                    // Now and then wrapping toggled, as ⌥Z does.
+                    if rng.below(6) == 0 {
+                        key(&mut ed, Code::Char('z'), Mods::ALT);
+                        return_wrap(&mut ed, wrap, &mut rng);
+                    }
                     "esc".into()
                 }
                 11 => {

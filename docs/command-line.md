@@ -22,7 +22,9 @@ DIR like `nyx DIR` (relative paths are taken from `/`).
 `nyx edit FILE[:LINE]` opens FILE in NyX's built-in [editor](editor.md) in
 this terminal, at LINE when given. `nyx edit +LINE[:COL] [--] FILE` does the
 same with the place given apart, and takes FILE as it is, even when its
-name ends in `:12`.
+name ends in `:12`. `--wrap` or `--no-wrap` before FILE (with or without
+`+LINE`) wraps long lines or not, over `[editor] wrap` in the
+[config](configuration.md).
 
 Only one NyX runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`

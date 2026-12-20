@@ -54,6 +54,9 @@ impl Pty {
     }
 }
 
+/// One editor at a time: the terminal to put back is the process's.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn open(cols: u16, rows: u16) -> (RawFd, RawFd) {
     let (mut master, mut slave) = (0, 0);
     let mut ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
@@ -64,6 +67,7 @@ fn open(cols: u16, rows: u16) -> (RawFd, RawFd) {
 
 #[test]
 fn edits_saves_and_quits_on_a_pty() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("nyx-edit-pty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -118,6 +122,50 @@ fn edits_saves_and_quits_on_a_pty() {
     assert_eq!(pty.term.title(), Some("shell"), "the title from before is back");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {\n    mut // pasted\nlet s = \"日本\";\n}\n");
 
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The file rewritten on disk while the editor runs: the screen follows,
+/// then, with unsaved changes, a notice and the question on Cmd+S.
+#[test]
+fn follows_the_file_on_disk() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("nyx-edit-pty-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join("notes.md");
+    std::fs::write(&path, "first version\n").unwrap();
+
+    let (master, slave) = open(60, 12);
+    let args = Args { path: path.clone(), line: None, col: None, opts: Default::default() };
+    let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
+    let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
+    pty.until("the first paint", |p| p.has("first version"));
+    assert!(pty.term.mode().contains(nyx_vt::TermMode::FOCUS_IN_OUT), "focus reports are on");
+
+    std::fs::write(&path, "second version, from another program\n").unwrap();
+    pty.until("the reload", |p| p.has("second version") && p.has("Reloaded"));
+
+    // Unsaved changes: the buffer stays, a notice shows.
+    pty.send(b"!");
+    pty.until("the typing", |p| p.has("!second"));
+    std::fs::write(&path, "third version\n").unwrap();
+    // Focus coming back looks at once.
+    pty.send(b"\x1b[I");
+    pty.until("the notice", |p| p.has("File changed on disk"));
+    assert!(pty.has("!second version"));
+    pty.send(b"\x1b[115;9u");
+    pty.until("the question", |p| p.has("(O) overwrite"));
+    pty.send(b"o");
+    pty.until("the save", |p| p.has("Saved"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "!second version, from another program\n");
+
+    pty.send(b"\x1b[119;9u");
+    assert_eq!(editor.join().unwrap(), 0);
     unsafe {
         libc::close(master);
         libc::close(slave);

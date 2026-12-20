@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::doc::Doc;
-use crate::editor::{Editor, Mode, Options, Tone};
+use crate::editor::{Editor, Options, Tone};
 use crate::highlight;
 use crate::input::Decoder;
 use crate::recover;
@@ -27,14 +27,15 @@ pub struct Args {
 
 /// The window title saved on the terminal's title stack (XTWINOPS 22),
 /// alternate screen, mouse reports (button motion, SGR), bracketed paste,
+/// focus reports (to look at the file on disk when the pane gets focus),
 /// private mode 5522 and a blinking bar cursor; and back, the title taken
 /// off the stack again (XTWINOPS 23). Mode 5522 tells NyX an editor runs
 /// here that wants the Cmd keys NyX would otherwise act on (see
 /// `TermMode::EDITOR` in nyx-vt); it is set once on the alternate screen
 /// and cleared before leaving it (leaving clears it in NyX anyway). The
 /// `ASKING` variable is cleared last, once the mode is gone.
-const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
+const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?5522h\x1b[5 q";
+const LEAVE: &str = "\x1b[?5522l\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b]1337;SetUserVar=nyx_edit_asking=\x07\x1b]1337;SetUserVar=nyx_edit_file=\x07\x1b[23;2t";
 
 /// The user variable (OSC 1337 SetUserVar) set while the editor asks
 /// whether to save before closing, and cleared when it stops asking
@@ -74,6 +75,9 @@ pub fn position(ed: &Editor) -> (usize, usize) {
     let line = rope.char_to_line(ed.sel.head);
     (line + 1, ed.sel.head - rope.line_to_char(line) + 1)
 }
+
+/// How often the file on disk is looked at (a stat).
+const DISK_LOOK: Duration = Duration::from_secs(1);
 
 /// Edits a file on this process's terminal; returns the exit status.
 pub fn run(args: Args) -> i32 {
@@ -147,6 +151,8 @@ fn event_loop(
     // The cursor as last reported, and when it last moved.
     let mut reported = (0, 0);
     let mut moved = started;
+    // When the file on disk was last looked at.
+    let mut looked = Instant::now();
     loop {
         out.clear();
         screen.draw(ed, &mut out);
@@ -162,7 +168,7 @@ fn event_loop(
             shown_title = title;
         }
         // Quitting after the question leaves it set: the pane closes.
-        if !ed.quit && asking != (ed.mode == Mode::Close) {
+        if !ed.quit && asking != ed.asking() {
             asking = !asking;
             out.extend_from_slice(if asking { ASKING } else { NOT_ASKING }.as_bytes());
         }
@@ -190,7 +196,8 @@ fn event_loop(
         } else if !signals {
             50
         } else {
-            -1
+            // Once a second, to look at the file on disk.
+            DISK_LOOK.saturating_sub(looked.elapsed()).as_millis() as i32 + 1
         };
         let timeout = match rest {
             Some(rest) if timeout < 0 || rest < timeout => rest,
@@ -208,6 +215,10 @@ fn event_loop(
             return 1;
         }
         let now = Instant::now();
+        if now.duration_since(looked) >= DISK_LOOK {
+            looked = now;
+            ed.check_disk();
+        }
         let resized = if fds[1].revents & libc::POLLIN != 0 {
             let mut got = [0u8; 64];
             let n = winch.map_or(0, |fd| unsafe { libc::read(fd, got.as_mut_ptr().cast(), got.len()) });

@@ -393,6 +393,7 @@ fn mouse_clicks_drags_and_wheel() {
 #[test]
 fn horizontal_scroll_follows_the_cursor() {
     let mut ed = editor("a.txt", &"x".repeat(300));
+    ed.set_wrap(false);
     ed.resize(40, 10);
     key(&mut ed, Code::End, Mods::NONE);
     let cols = ed.text_cols();
@@ -455,4 +456,181 @@ fn undo_redo_round_trip_random_edits() {
         key(&mut ed, Code::Char('z'), CMD | SHIFT);
     }
     assert_eq!(text(&ed), end);
+}
+
+// ----- wrapping ------------------------------------------------------------------
+
+/// An editor wrapping at 10 text columns (9 for text, one for the cursor).
+fn wrapped(text: &str) -> Editor {
+    let doc = Doc::from_bytes("a.md".into(), text.as_bytes().to_vec()).unwrap();
+    let mut ed = Editor::new(doc, Options::default());
+    ed.resize(16, 10);
+    assert!(ed.wrap && ed.text_cols() == 10);
+    ed
+}
+
+#[test]
+fn prose_wraps_and_code_does_not() {
+    let make = |name: &str, wrap: Option<bool>| {
+        let doc = Doc::from_bytes(name.into(), b"x".to_vec()).unwrap();
+        Editor::new(doc, Options { wrap, ..Options::default() }).wrap
+    };
+    assert!(make("notes.md", None));
+    assert!(make("notes.txt", None));
+    assert!(make("README", None));
+    assert!(!make("main.rs", None));
+    assert!(!make("notes.md", Some(false)));
+    assert!(make("main.rs", Some(true)));
+    // Option+Z toggles, as NyX sends it with Option as Alt.
+    let mut ed = editor("main.rs", "x");
+    bytes(&mut ed, b"\x1bz");
+    assert!(ed.wrap);
+    bytes(&mut ed, b"\x1bz");
+    assert!(!ed.wrap);
+}
+
+#[test]
+fn up_and_down_move_by_wrapped_row() {
+    // Rows: "aaaa bbbb " and "cccc dddd".
+    let mut ed = wrapped("aaaa bbbb cccc dddd\nshort\n");
+    assert_eq!(ed.layout(0).starts, [0, 10]);
+    key(&mut ed, Code::Right, Mods::NONE);
+    key(&mut ed, Code::Right, Mods::NONE);
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (0, 12));
+    assert_eq!(ed.visual(ed.sel.head), (0, 1, 2));
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (1, 2));
+    key(&mut ed, Code::Up, Mods::NONE);
+    assert_eq!(at(&ed), (0, 12));
+    key(&mut ed, Code::Up, Mods::NONE);
+    assert_eq!(at(&ed), (0, 2));
+    // The column is kept across a shorter row.
+    let mut ed = wrapped("aaaa bbbb cc\nxxxxxxx\n");
+    key(&mut ed, Code::End, Mods::NONE); // end of the first row, before its blank
+    assert_eq!(at(&ed), (0, 9));
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (0, 12));
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (1, 7));
+    // Shift extends across rows.
+    key(&mut ed, Code::Up, SHIFT);
+    assert_eq!(ed.sel, Sel { anchor: 20, head: 12 });
+}
+
+#[test]
+fn home_and_end_go_to_the_row_then_the_line() {
+    let mut ed = wrapped("  aaaa bbbb cccc dddd\n");
+    // Rows: "  aaaa ", "  bbbb ", "  cccc ", "  dddd" (continuation rows keep
+    // the indentation).
+    assert_eq!(ed.layout(0).starts, [0, 7, 12, 17]);
+    ed.go_to(1, Some(15)); // in "cccc"
+    assert_eq!(ed.visual(ed.sel.head).1, 2);
+    key(&mut ed, Code::Home, Mods::NONE);
+    assert_eq!(at(&ed), (0, 12));
+    key(&mut ed, Code::Home, Mods::NONE);
+    assert_eq!(at(&ed), (0, 2));
+    key(&mut ed, Code::Home, Mods::NONE);
+    assert_eq!(at(&ed), (0, 0));
+    ed.go_to(1, Some(9));
+    key(&mut ed, Code::Right, CMD);
+    assert_eq!(at(&ed), (0, 11)); // before the row's blank
+    key(&mut ed, Code::Right, CMD);
+    assert_eq!(at(&ed), (0, 21));
+    key(&mut ed, Code::Left, CMD | SHIFT);
+    assert_eq!(at(&ed), (0, 17));
+    assert_eq!(ed.sel.range(), 17..21);
+}
+
+#[test]
+fn clicks_land_on_wrapped_rows() {
+    let mut ed = wrapped("aaaa bbbb cccc dddd\nshort\n");
+    let g = ed.gutter() + 1;
+    // Text row 2 is the line's second row.
+    bytes(&mut ed, format!("\x1b[<0;{};3M\x1b[<0;{};3m", g + 3, g + 3).as_bytes());
+    assert_eq!(at(&ed), (0, 13));
+    // Past the end of a row that is not the last: before its blank.
+    bytes(&mut ed, format!("\x1b[<0;{};2M\x1b[<0;{};2m", g + 9, g + 9).as_bytes());
+    assert_eq!(at(&ed), (0, 9));
+    // Row 3 is the next line.
+    bytes(&mut ed, format!("\x1b[<0;{};4M\x1b[<0;{};4m", g + 2, g + 2).as_bytes());
+    assert_eq!(at(&ed), (1, 2));
+    // A drag from the first row to the second line.
+    bytes(&mut ed, format!("\x1b[<0;{};2M\x1b[<32;{};4M\x1b[<0;{};4m", g + 1, g + 3, g + 3).as_bytes());
+    assert_eq!(ed.sel, Sel { anchor: 1, head: 23 });
+}
+
+#[test]
+fn a_long_wrapped_line_scrolls_by_rows() {
+    // 5,000 characters: 500 rows of "word word".
+    let mut ed = wrapped(&format!("{}\nend\n", "word ".repeat(1000).trim_end()));
+    assert_eq!(ed.layout(0).rows(), 500);
+    key(&mut ed, Code::Down, CMD);
+    assert_eq!(ed.cursor_line(), 2);
+    // The last rows show: the end of the long line, "end" and the empty last line.
+    assert_eq!((ed.top, ed.top_row), (0, 494));
+    // The wheel scrolls up through the line, a row at a time.
+    bytes(&mut ed, b"\x1b[<64;5;5M");
+    assert_eq!((ed.top, ed.top_row), (0, 491));
+    for _ in 0..200 {
+        bytes(&mut ed, b"\x1b[<64;5;5M");
+    }
+    assert_eq!((ed.top, ed.top_row), (0, 0));
+    // Down goes through every row of it.
+    ed.go_to(1, None);
+    for _ in 0..499 {
+        key(&mut ed, Code::Down, Mods::NONE);
+    }
+    assert_eq!(ed.visual(ed.sel.head).1, 499);
+    let (line, row, _) = ed.visual(ed.sel.head);
+    assert_eq!(ed.screen_row((line, row)), Some(7));
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (1, 0));
+    // A page up from there: seven rows.
+    key(&mut ed, Code::PageUp, Mods::NONE);
+    assert_eq!(ed.visual(ed.sel.head), (0, 493, 0));
+    // Typing keeps the cursor in view.
+    typed(&mut ed, "xyz");
+    let (line, row, _) = ed.visual(ed.sel.head);
+    assert!(ed.screen_row((line, row)).is_some());
+}
+
+#[test]
+fn jumping_around_a_big_wrapped_file_is_quick() {
+    let line = "A paragraph of prose that wraps over several rows when the window is narrow enough.\n";
+    let doc = Doc::from_bytes("a.md".into(), line.repeat(100_000).into_bytes()).unwrap();
+    let mut ed = Editor::new(doc, Options::default());
+    ed.resize(40, 30);
+    let t = Instant::now();
+    key(&mut ed, Code::Down, CMD);
+    ed.go_to(50_000, None);
+    key(&mut ed, Code::PageDown, Mods::NONE);
+    key(&mut ed, Code::Up, CMD);
+    ed.go_to(100_000, Some(30));
+    let took = t.elapsed();
+    let (l, row, _) = ed.visual(ed.sel.head);
+    assert_eq!(l, 99_999);
+    assert!(ed.screen_row((l, row)).is_some());
+    let bound = if cfg!(debug_assertions) { 2000 } else { 100 };
+    assert!(took < Duration::from_millis(bound), "{took:?}");
+}
+
+#[test]
+fn turning_wrap_off_and_on_keeps_the_cursor_in_view() {
+    let mut ed = wrapped(&format!("{}\n", "word ".repeat(100)));
+    key(&mut ed, Code::Down, CMD);
+    key(&mut ed, Code::Up, Mods::NONE);
+    key(&mut ed, Code::Left, Mods::NONE);
+    bytes(&mut ed, b"\x1bz");
+    assert!(!ed.wrap);
+    assert_eq!((ed.top_row, ed.cursor_line()), (0, 0));
+    assert!(ed.left > 0);
+    bytes(&mut ed, b"\x1bz");
+    assert_eq!(ed.left, 0);
+    let (line, row, _) = ed.visual(ed.sel.head);
+    assert!(ed.screen_row((line, row)).is_some());
+    // Resizing wraps again.
+    ed.resize(30, 10);
+    let (line, row, x) = ed.visual(ed.sel.head);
+    assert!(ed.screen_row((line, row)).is_some() && x < ed.text_cols());
 }

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use nyx_edit::doc::Doc;
-use nyx_edit::editor::{Editor, Options};
+use nyx_edit::editor::{DiskNote, Editor, Mode, Options};
 use nyx_edit::input::{Code, Event, Key, Mods, Mouse, MouseKind};
 
 fn editor(name: &str, text: &str) -> Editor {
@@ -347,4 +347,211 @@ fn a_stray_carriage_return_is_text_and_kept() {
     let back = fs::read(&path).unwrap();
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(back, bytes);
+}
+
+// ---- The file changed on disk ------------------------------------------------
+
+fn opened(path: &std::path::Path) -> Editor {
+    let mut ed = Editor::new(Doc::open(path).unwrap(), Options::default());
+    ed.resize(80, 24);
+    ed
+}
+
+fn message(ed: &Editor) -> Option<&str> {
+    ed.message.as_ref().map(|m| m.0.as_str())
+}
+
+#[test]
+fn a_clean_buffer_reloads_silently_keeping_the_cursor() {
+    let dir = scratch("reload-clean");
+    let path = dir.join("a.rs");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut ed = opened(&path);
+    ed.go_to(2, Some(3));
+    ed.check_disk();
+    assert_eq!(message(&ed), None, "nothing changed yet");
+    fs::write(&path, "zero\none\nTWO!\nthree\n").unwrap();
+    ed.check_disk();
+    assert_eq!(text(&ed), "zero\none\nTWO!\nthree\n");
+    assert_eq!(message(&ed), Some("Reloaded"));
+    assert_eq!(ed.disk_note, None);
+    assert!(!ed.modified());
+    // Same line and column.
+    assert_eq!(ed.sel.head, ed.doc.rope.line_to_char(1) + 2);
+    // Undo gives back what was there, which is then unsaved.
+    key(&mut ed, Code::Char('z'), Mods::CMD);
+    assert_eq!(text(&ed), "one\ntwo\nthree\n");
+    assert!(ed.modified());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_buffer_with_changes_gets_a_notice_and_save_asks() {
+    let dir = scratch("reload-dirty");
+    let path = dir.join("a.txt");
+    fs::write(&path, "mine\n").unwrap();
+    let mut ed = opened(&path);
+    typed(&mut ed, "x");
+    fs::write(&path, "theirs, longer\n").unwrap();
+    ed.check_disk();
+    assert_eq!(text(&ed), "xmine\n", "the buffer is left alone");
+    assert_eq!(ed.disk_note, Some(DiskNote::Changed));
+    // Looking again finds nothing new; the notice stays through keys.
+    ed.check_disk();
+    key(&mut ed, Code::Right, Mods::NONE);
+    assert_eq!(ed.disk_note, Some(DiskNote::Changed));
+    // Cmd+S asks; Esc cancels and writes nothing.
+    key(&mut ed, Code::Char('s'), Mods::CMD);
+    assert_eq!(ed.mode, Mode::Conflict { quit: false });
+    key(&mut ed, Code::Esc, Mods::NONE);
+    assert_eq!(ed.mode, Mode::Edit);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, longer\n");
+    // O overwrites.
+    key(&mut ed, Code::Char('s'), Mods::CMD);
+    key(&mut ed, Code::Char('o'), Mods::NONE);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "xmine\n");
+    assert_eq!((ed.disk_note, ed.modified()), (None, false));
+    // R reloads and loses the changes.
+    typed(&mut ed, "y");
+    fs::write(&path, "theirs again\n").unwrap();
+    key(&mut ed, Code::Char('s'), Mods::CMD);
+    assert_eq!(ed.mode, Mode::Conflict { quit: false });
+    key(&mut ed, Code::Char('r'), Mods::NONE);
+    assert_eq!(text(&ed), "theirs again\n");
+    assert_eq!((ed.disk_note, ed.modified(), ed.mode.clone()), (None, false, Mode::Edit));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_over_a_changed_file_asks_then_quits() {
+    let dir = scratch("reload-close");
+    let path = dir.join("a.txt");
+    fs::write(&path, "mine\n").unwrap();
+    let mut ed = opened(&path);
+    typed(&mut ed, "x");
+    fs::write(&path, "theirs, longer\n").unwrap();
+    key(&mut ed, Code::Char('w'), Mods::CMD);
+    assert_eq!(ed.mode, Mode::Close);
+    key(&mut ed, Code::Enter, Mods::NONE);
+    assert_eq!(ed.mode, Mode::Conflict { quit: true });
+    assert!(ed.asking() && !ed.quit);
+    key(&mut ed, Code::Char('o'), Mods::NONE);
+    assert!(ed.quit);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "xmine\n");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_deleted_file_is_kept_and_saved_again() {
+    let dir = scratch("reload-deleted");
+    let path = dir.join("a.txt");
+    fs::write(&path, "keep me\n").unwrap();
+    let mut ed = opened(&path);
+    fs::remove_file(&path).unwrap();
+    ed.check_disk();
+    assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
+    assert_eq!(text(&ed), "keep me\n");
+    assert!(ed.modified(), "closing asks, so the text is not lost");
+    assert!(ed.save());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "keep me\n");
+    assert_eq!((ed.disk_note, ed.modified()), (None, false));
+    // Put back by someone else as it was: the notice goes.
+    fs::remove_file(&path).unwrap();
+    ed.check_disk();
+    assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
+    fs::write(&path, "keep me\n").unwrap();
+    ed.message = None;
+    ed.check_disk();
+    assert_eq!((ed.disk_note, ed.modified(), message(&ed)), (None, false, None));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn our_own_saves_are_not_changes_on_disk() {
+    let dir = scratch("reload-own");
+    let path = dir.join("a.txt");
+    fs::write(&path, "a\n").unwrap();
+    // Atomic: the file is replaced, a new inode.
+    let mut ed = opened(&path);
+    typed(&mut ed, "x");
+    assert!(ed.save());
+    ed.message = None;
+    ed.check_disk();
+    assert_eq!((message(&ed), ed.disk_note), (None, None));
+    typed(&mut ed, "y");
+    assert!(ed.save());
+    key(&mut ed, Code::Char('s'), Mods::CMD);
+    assert_eq!(ed.mode, Mode::Edit);
+    // In place: a file with another hard link.
+    let other = dir.join("b.txt");
+    fs::hard_link(&path, &other).unwrap();
+    let mut ed = opened(&path);
+    typed(&mut ed, "z");
+    assert!(ed.save());
+    assert_eq!(fs::read_to_string(&other).unwrap(), "zxya\n");
+    ed.message = None;
+    ed.check_disk();
+    typed(&mut ed, "w");
+    assert!(ed.save(), "no question after our own in-place save");
+    assert_eq!((ed.disk_note, ed.mode.clone()), (None, Mode::Edit));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_touch_with_the_same_bytes_does_not_reload() {
+    let dir = scratch("reload-touch");
+    let path = dir.join("a.txt");
+    fs::write(&path, "same\n").unwrap();
+    let mut ed = opened(&path);
+    key(&mut ed, Code::Char('z'), Mods::CMD); // "Nothing to undo", then cleared
+    ed.message = None;
+    // Written again with the same bytes, as a formatter with nothing to do.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    fs::write(&path, "same\n").unwrap();
+    let f = fs::File::options().write(true).open(&path).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    ed.check_disk();
+    assert_eq!((message(&ed), ed.disk_note), (None, None));
+    // With changes too: no notice.
+    typed(&mut ed, "x");
+    fs::write(&path, "same\n").unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9)).unwrap();
+    ed.check_disk();
+    assert_eq!(ed.disk_note, None);
+    assert!(ed.save());
+    assert_eq!(ed.mode, Mode::Edit);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_new_file_made_elsewhere_is_read_in() {
+    let dir = scratch("reload-new");
+    let path = dir.join("new.txt");
+    let mut ed = opened(&path);
+    ed.check_disk();
+    assert_eq!(message(&ed), None);
+    fs::write(&path, "made by someone else\n").unwrap();
+    ed.check_disk();
+    assert_eq!(text(&ed), "made by someone else\n");
+    assert!(!ed.doc.new_file);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// With long lines wrapped, the cursor reported for the session is still
+/// the text's line and column, not the row on screen.
+#[test]
+fn the_reported_position_is_the_text_one_when_wrapped() {
+    let doc = Doc::from_bytes("a.md".into(), format!("{}\nend\n", "word ".repeat(40)).into_bytes()).unwrap();
+    let mut ed = Editor::new(doc, Options { wrap: Some(true), ..Options::default() });
+    ed.resize(30, 10);
+    assert!(ed.wrap);
+    key(&mut ed, Code::Down, Mods::NONE);
+    let (line, col) = nyx_edit::tty::position(&ed);
+    assert_eq!(line, 1, "a row down a wrapped line stays on line 1");
+    assert!(col > 1, "{col}");
+    // Far into the line, rows below its first: still line 1.
+    ed.go_to(1, Some(150));
+    assert_eq!(nyx_edit::tty::position(&ed), (1, 150));
+    ed.go_to(2, Some(2));
+    assert_eq!(nyx_edit::tty::position(&ed), (2, 2));
 }

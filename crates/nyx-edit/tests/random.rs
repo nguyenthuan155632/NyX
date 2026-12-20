@@ -1,6 +1,7 @@
 //! Random events on the editing core: undo and redo give back the text
 //! exactly, the modified flag follows the text, the selection stays in the
-//! text and the cursor on grapheme boundaries.
+//! text and the cursor on grapheme boundaries; with long lines wrapped and
+//! not.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ const TEXTS: &[&str] = &[
     "a\r\nb\r\n\r\nc",
     "  // c1\n    // c2\n\n  code\n",
     "नमस्ते दुनिया 👍🏽 ok\n",
+    "  - a list item long enough to wrap twice in a window this narrow, 日本語のテキスト\tand a tab\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
 ];
 
 struct Rng(u64);
@@ -30,11 +32,17 @@ impl Rng {
     }
 }
 
-fn editor(name: &str, text: &str) -> Editor {
+fn editor(name: &str, text: &str, wrap: bool) -> Editor {
     let doc = Doc::from_bytes(name.into(), text.as_bytes().to_vec()).unwrap();
-    let mut ed = Editor::new(doc, Options::default());
+    let mut ed = Editor::new(doc, Options { wrap: Some(wrap), ..Options::default() });
     ed.resize(40, 10);
     ed
+}
+
+/// The cursor is on a row in view (when the window has rows for text).
+fn cursor_in_view(ed: &Editor) -> bool {
+    let (line, row, _) = ed.visual(ed.sel.head);
+    ed.screen_row((line, row)).is_some()
 }
 
 fn text(ed: &Editor) -> String {
@@ -92,6 +100,11 @@ fn random_event(r: &mut Rng, ed: &Editor) -> Event {
     }
 }
 
+enum Kind {
+    Move,
+    Other,
+}
+
 fn undo_all(ed: &mut Editor) {
     for _ in 0..100_000 {
         ed.handle(Event::Key(Key::new(Code::Char('z'), Mods::CMD)), Instant::now());
@@ -118,15 +131,31 @@ fn random_edits_undo_and_redo_round_trip() {
         for seed in 1..40u64 {
             let mut r = Rng(seed * 7919 + ti as u64);
             let name = ["a.rs", "a.css", "a.py", "a.txt", "a.html"][r.n(5)];
-            let mut ed = editor(name, t);
+            let mut ed = editor(name, t, seed % 2 == 0);
             let original = text(&ed);
             let mut now = Instant::now();
             for _ in 0..300 {
                 let e = random_event(&mut r, &ed);
+                // Moves always bring the cursor into view.
+                let e_kind = match e {
+                    Event::Key(Key { code, mods })
+                        if mods.base() == Mods::NONE
+                            && matches!(
+                                code,
+                                Code::Left | Code::Right | Code::Up | Code::Down | Code::Home | Code::End | Code::PageUp | Code::PageDown
+                            ) =>
+                    {
+                        Kind::Move
+                    }
+                    _ => Kind::Other,
+                };
                 now += Duration::from_millis(r.n(600) as u64);
                 ed.handle(e, now);
                 let len = ed.doc.rope.len_chars();
                 assert!(ed.sel.anchor <= len && ed.sel.head <= len, "selection out of range");
+                if matches!(e_kind, Kind::Move) {
+                    assert!(cursor_in_view(&ed), "seed {seed} text {ti}: the cursor is out of view");
+                }
             }
             redo_all(&mut ed);
             let fin = text(&ed);
@@ -149,7 +178,7 @@ fn modified_flag_follows_saves() {
         let mut r = Rng(seed * 104729);
         let path = dir.join("f.rs");
         fs::write(&path, TEXTS[0]).unwrap();
-        let mut ed = Editor::new(Doc::open(&path).unwrap(), Options::default());
+        let mut ed = Editor::new(Doc::open(&path).unwrap(), Options { wrap: Some(seed % 2 == 0), ..Options::default() });
         ed.resize(40, 10);
         let mut saved = text(&ed);
         for _ in 0..200 {
@@ -184,9 +213,9 @@ fn moves_keep_the_cursor_on_grapheme_boundaries() {
         (Code::PageDown, Mods::NONE),
     ];
     let mut bad = Vec::new();
-    for t in TEXTS {
+    for (t, wrap) in TEXTS.iter().flat_map(|t| [(t, false), (t, true)]) {
         let mut r = Rng(99);
-        let mut ed = editor("a.txt", t);
+        let mut ed = editor("a.txt", t, wrap);
         for _ in 0..2000 {
             let (c, m) = moves[r.n(moves.len())];
             ed.handle(Event::Key(Key::new(c, m)), Instant::now());
@@ -199,6 +228,7 @@ fn moves_keep_the_cursor_on_grapheme_boundaries() {
             if !ok {
                 bad.push(format!("{c:?}+{m:?} in {lt:?} at char {col}"));
             }
+            assert!(cursor_in_view(&ed), "{c:?}+{m:?}: the cursor is out of view (wrap {wrap})");
         }
     }
     bad.dedup();

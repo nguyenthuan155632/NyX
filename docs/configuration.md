@@ -29,6 +29,9 @@ watermark = true      # the NyX mark behind the text
 # [finder]
 # editor = "nvim"     # what ⌘P opens files in; NyX's own editor when unset
 
+# [editor]
+# wrap = "auto"       # long lines in `nyx edit`: "auto" (prose wraps), "on", "off"
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -63,6 +66,10 @@ Files picked in the [finder](finder.md) (⌘P) open in NyX's own
 line (`"nvim"`, `"zed --wait"`), run through your login shell with the file
 added as the last argument; an empty value means NyX's editor. `VISUAL` and
 `EDITOR` do not change it.
+
+`wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
+wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`
+every file. `nyx edit --wrap` / `--no-wrap` and ⌥Z in the editor go over it.
 
 Ligatures come from the font: Menlo has none, while fonts such as
 JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are

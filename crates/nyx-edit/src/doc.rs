@@ -1,5 +1,6 @@
 //! A file's text and how it is written back: line endings, byte order
-//! mark, indentation and the atomic save.
+//! mark, indentation and the atomic save; and whether the file has changed
+//! on disk since.
 
 use std::fs;
 use std::io::{self, Write};
@@ -51,6 +52,72 @@ pub struct Doc {
     pub new_file: bool,
     /// Size of the file as read, for the highlighter's limit.
     pub bytes: usize,
+    /// The file on disk as it was read or last saved.
+    pub watch: Watch,
+}
+
+/// What tells one version of a file from another without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+}
+
+impl Stamp {
+    pub fn of(meta: &fs::Metadata) -> Stamp {
+        Stamp { dev: meta.dev(), ino: meta.ino(), size: meta.size(), mtime: (meta.mtime(), meta.mtime_nsec()) }
+    }
+}
+
+/// The file the buffer was read from or last saved as, to notice when
+/// something else changes it.
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    /// Off for a document not read from a file (until it is saved).
+    on: bool,
+    /// The file as read or saved (`None`: there was none), and a hash of
+    /// its bytes.
+    base: Option<Stamp>,
+    hash: u64,
+    /// What the last look found (`None`: no file), so a change is read
+    /// once and not at every look.
+    seen: Option<Option<Stamp>>,
+}
+
+impl Watch {
+    fn at(stamp: Option<Stamp>, bytes: &[u8]) -> Watch {
+        Watch { on: true, base: stamp, hash: hash(bytes), seen: Some(stamp) }
+    }
+}
+
+/// The file on disk compared with the one the buffer is based on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Disk {
+    /// The same bytes (also when only touched).
+    Same,
+    /// Other bytes, as read, and the file's stamp then.
+    Changed(Vec<u8>, Stamp),
+    /// No file there any more, or it cannot be read.
+    Gone,
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::hash::DefaultHasher::new();
+    h.write(bytes);
+    h.finish()
+}
+
+/// Reads `path` and stats what was read, from the same open file.
+fn read_stamped(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let meta = file.metadata()?;
+    Ok((bytes, Stamp::of(&meta)))
 }
 
 /// Why a file cannot be opened.
@@ -85,6 +152,7 @@ impl Doc {
             indent: Indent::Spaces(4),
             new_file: true,
             bytes: 0,
+            watch: Watch { on: true, ..Watch::default() },
         }
     }
 
@@ -97,9 +165,11 @@ impl Doc {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Doc::empty(path.to_path_buf())),
             _ => {}
         }
-        let bytes = fs::read(path).map_err(OpenError::Io)?;
+        let (bytes, stamp) = read_stamped(path).map_err(OpenError::Io)?;
+        let watch = Watch::at(Some(stamp), &bytes);
         let mut doc = Doc::from_bytes(path.to_path_buf(), bytes)?;
         doc.new_file = false;
+        doc.watch = watch;
         Ok(doc)
     }
 
@@ -132,6 +202,7 @@ impl Doc {
             indent,
             new_file: true,
             bytes: size,
+            watch: Watch::default(),
         })
     }
 
@@ -166,7 +237,7 @@ impl Doc {
     pub fn save(&mut self) -> io::Result<()> {
         let target = resolve(&self.path);
         let bytes = self.encode();
-        match fs::metadata(&target) {
+        let stamp = match fs::metadata(&target) {
             Ok(meta) => {
                 // Opening for writing checks the permission without changing
                 // anything; a read-only file is not replaced behind its back.
@@ -179,7 +250,7 @@ impl Doc {
                 })?;
                 let shared = meta.nlink() > 1 || meta.uid() != unsafe { libc::geteuid() };
                 if shared {
-                    write_in_place(file, &bytes)?;
+                    write_in_place(file, &bytes)?
                 } else {
                     match write_replacing(&target, Some(meta.permissions().mode()), &bytes) {
                         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => write_in_place(file, &bytes)?,
@@ -189,9 +260,56 @@ impl Doc {
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => write_replacing(&target, None, &bytes)?,
             Err(err) => return Err(err),
-        }
+        };
         self.new_file = false;
+        // Our own write is not a change on disk.
+        self.watch = Watch::at(Some(stamp), &bytes);
         Ok(())
+    }
+
+    /// The file on disk now, against what the buffer is based on. With
+    /// `news`, `None` when it looks as it did at the last look: only a
+    /// stat, the file is read only when its stamp has changed.
+    pub fn disk(&mut self, news: bool) -> Option<Disk> {
+        let w = &mut self.watch;
+        if !w.on {
+            return (!news).then_some(Disk::Same);
+        }
+        let now = fs::metadata(&self.path).ok().filter(fs::Metadata::is_file).map(|m| Stamp::of(&m));
+        if news && w.seen == Some(now) {
+            return None;
+        }
+        w.seen = Some(now);
+        Some(match now {
+            None if w.base.is_none() => Disk::Same,
+            None => Disk::Gone,
+            Some(_) if now == w.base => Disk::Same,
+            Some(_) => match read_stamped(&self.path) {
+                Err(_) => Disk::Gone,
+                // Touched, or written with the same bytes.
+                Ok((bytes, stamp)) if w.base.is_some() && hash(&bytes) == w.hash => {
+                    w.base = Some(stamp);
+                    w.seen = Some(Some(stamp));
+                    Disk::Same
+                }
+                Ok((bytes, stamp)) => {
+                    w.seen = Some(Some(stamp));
+                    Disk::Changed(bytes, stamp)
+                }
+            },
+        })
+    }
+
+    /// The file is now `bytes` with `stamp`, as read: what the buffer is
+    /// based on from here.
+    pub fn based_on(&mut self, bytes: &[u8], stamp: Stamp) {
+        self.watch = Watch::at(Some(stamp), bytes);
+        self.new_file = false;
+    }
+
+    /// Reads the file as it is now.
+    pub fn read_now(&self) -> io::Result<(Vec<u8>, Stamp)> {
+        read_stamped(&self.path)
     }
 
     pub fn file_name(&self) -> String {
@@ -225,7 +343,7 @@ fn resolve(path: &Path) -> PathBuf {
 /// Writes `bytes` to a new file next to `target` and renames it over
 /// `target`, with `mode` and, when `target` exists, its extended attributes
 /// and ACL.
-fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result<()> {
+fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result<Stamp> {
     let dir = match target.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
         _ => PathBuf::from("."),
@@ -245,7 +363,10 @@ fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result
             file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
         file.sync_all()?;
-        fs::rename(&tmp, target)
+        // The renamed file keeps the inode and times it has now.
+        let stamp = Stamp::of(&file.metadata()?);
+        fs::rename(&tmp, target)?;
+        Ok(stamp)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -275,10 +396,11 @@ fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
 /// a full disk midway leaves the file part old, part new. It is the way to
 /// keep hard links and the owner, and the only one when the directory
 /// takes no new file.
-fn write_in_place(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
+fn write_in_place(mut file: fs::File, bytes: &[u8]) -> io::Result<Stamp> {
     file.write_all(bytes)?;
     file.set_len(bytes.len() as u64)?;
-    file.sync_all()
+    file.sync_all()?;
+    Ok(Stamp::of(&file.metadata()?))
 }
 
 fn memchr_count(bytes: &[u8], b: u8) -> usize {
