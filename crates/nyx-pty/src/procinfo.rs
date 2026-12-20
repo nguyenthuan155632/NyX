@@ -25,6 +25,9 @@ pub fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
     (n > 0 && path.is_absolute()).then_some(path)
 }
 
+/// A buffer smaller than this is one tried first, which may be too small.
+const SMALL_ARGS_LIMIT: usize = 64 << 10;
+
 /// Most arguments read by [`process_args`].
 const MAX_ARGS: usize = 64;
 
@@ -74,7 +77,10 @@ fn procargs(pid: libc::pid_t, size: usize) -> Option<Vec<String>> {
             0,
         )
     } == 0;
-    if !ok {
+    // A buffer filled to the end may hold only part of the arguments and
+    // the environment (the kernel then gives their end, not their start).
+    // (The largest buffer there is holds them all, however full.)
+    if !ok || (len >= size && size < SMALL_ARGS_LIMIT) {
         return None;
     }
     parse_procargs(buf.get(..len)?)
