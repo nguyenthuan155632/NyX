@@ -26,6 +26,9 @@ blur = 36             # 0 - 60
 dim_inactive = true
 watermark = true      # the NyX mark behind the text
 
+# [finder]
+# editor = "nvim"     # what ⌘K opens files in; NyX's own editor when unset
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -55,9 +58,11 @@ environment sets no locale, and none of the variables of the terminal, editor
 or coding agent NyX was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
 `NVIM`, `SHLVL`, ...). Variables in `[env]` are always set as written.
 
-Files picked in the [finder](finder.md) (⌘K) open in `VISUAL`, else
-`EDITOR`, else `vim`, as your login shell sees them: set either in your shell's
-startup files or in `[env]`.
+Files picked in the [finder](finder.md) (⌘K) open in NyX's own
+[editor](editor.md). `editor` in `[finder]` names another one as a command
+line (`"nvim"`, `"zed --wait"`), run through your login shell with the file
+added as the last argument; an empty value means NyX's editor. `VISUAL` and
+`EDITOR` do not change it.
 
 Ligatures come from the font: Menlo has none, while fonts such as
 JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are

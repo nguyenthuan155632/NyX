@@ -252,8 +252,9 @@ struct Pane {
     /// The program could not start, or ended right after starting: the pane
     /// stays to show why, and any key closes it.
     ended: bool,
-    /// It runs an editor opened from the finder rather than a shell.
-    editor: bool,
+    /// The editor it runs, for a file opened from the finder, rather than
+    /// a shell.
+    editor: Option<startup::Editor>,
 }
 
 /// A program that ends sooner than this after starting keeps its pane open,
@@ -776,7 +777,8 @@ impl App {
     }
 
     /// A tab in `cwd` that runs the editor on `edit` (a path relative to
-    /// `cwd`) when given, else the shell.
+    /// `cwd`) when given, else the shell. The editor is NyX's own unless
+    /// `[finder] editor` names another (see `startup::edit_command`).
     fn add_tab_running(&mut self, wid: WindowId, cwd: Option<PathBuf>, edit: Option<&str>) -> Result<(), Box<dyn Error>> {
         let before = self.focused_pane(wid);
         let Some(win) = self.windows.get(&wid) else {
@@ -853,6 +855,9 @@ impl App {
         }
     }
 
+    /// A pane running pane `id`'s shell in `cwd`, or, with `edit` (a path
+    /// relative to `cwd`), the editor on that file: NyX's own `nyx edit`
+    /// unless `[finder] editor` names another.
     fn spawn_pane(
         &self,
         window: WindowId,
@@ -863,6 +868,7 @@ impl App {
         edit: Option<&str>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
+        let editor = (edit.is_some() && cwd.is_some()).then(|| startup::editor(&self.config));
         let command = match (edit, &cwd) {
             (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, &self.reach, id),
             _ => startup::command(&self.config, cwd, &self.reach, id),
@@ -887,7 +893,7 @@ impl App {
             }
         };
         pane.started = Instant::now();
-        pane.editor = edit.is_some();
+        pane.editor = editor;
         pane.term
             .lock()
             .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
@@ -955,7 +961,7 @@ impl App {
             segments: status::Segments::default(),
             started: Instant::now(),
             ended: false,
-            editor: false,
+            editor: None,
         })
     }
 
@@ -1760,7 +1766,7 @@ impl App {
                 // An editor quit cleanly closes its tab however soon.
                 let clean = status.is_some_and(|s| s.success());
                 match pane {
-                    Some(pane) if !pane.ended && pane.started.elapsed() < EARLY_EXIT && !(pane.editor && clean) => {
+                    Some(pane) if !pane.ended && pane.started.elapsed() < EARLY_EXIT && !(pane.editor.is_some() && clean) => {
                         end_pane(pane, &exit_notice(status));
                         let wid = pane.window;
                         self.redraw(wid);
@@ -2199,6 +2205,25 @@ impl App {
             // Its pane went away: the keys go where they would without it.
             self.close_find(wid);
         }
+        // An editor that asked for them (?5522) gets ⌘S, ⌘Z, ⌘/⌥ arrows
+        // and the like as keys instead of NyX's actions.
+        if let Some(pane) = self.focused(wid)
+            && let Some(bytes) = input::editor_key(
+                pane.mode(),
+                &event.logical_key,
+                input::shortcut_key(&event).as_deref(),
+                mods,
+            )
+        {
+            {
+                let mut guard = pane.term.lock();
+                guard.term.scroll_display(Scroll::Bottom);
+                guard.term.clear_selection();
+            }
+            pane.write(bytes);
+            self.redraw(wid);
+            return;
+        }
         // Cmd+Left, Cmd+Backspace and the like edit the line: they go to
         // the shell through `encode_key` below, not to a command.
         if mods.super_key() && input::editing_key(&event.logical_key, mods).is_none() {
@@ -2212,7 +2237,9 @@ impl App {
             return;
         };
         let mode = pane.mode();
-        if mods.shift_key() && !mode.contains(TermMode::ALT_SCREEN) {
+        // Shift+PageUp/Home/End scroll back, but not in a full-screen program
+        // or an editor (?5522), which take them as keys.
+        if mods.shift_key() && !mode.intersects(TermMode::ALT_SCREEN | TermMode::EDITOR) {
             let scroll = match event.logical_key {
                 Key::Named(NamedKey::PageUp) => Some(Scroll::PageUp),
                 Key::Named(NamedKey::PageDown) => Some(Scroll::PageDown),
@@ -2943,7 +2970,7 @@ impl App {
         let to_app = match (pane.mouse_buttons.first(), pane.selecting) {
             (Some(_), _) => true,
             (None, true) => false,
-            (None, false) => !win.mods.shift_key(),
+            (None, false) => !shift_selects(mode, win.mods),
         };
         if to_app && mode.intersects(TermMode::MOUSE_MODE) {
             // Pixel reports (1016) move with every pixel, cell reports
@@ -3047,7 +3074,7 @@ impl App {
             }
             return;
         }
-        if mode.intersects(TermMode::MOUSE_MODE) && !win.mods.shift_key() {
+        if mode.intersects(TermMode::MOUSE_MODE) && !shift_selects(mode, win.mods) {
             pane.mouse_buttons.insert(code);
             pane.last_report_cell = Some((col, row));
             pane.report(code, true, (col, row), (x, y), win.mods);
@@ -3528,6 +3555,14 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
     (!event.repeat || action.repeats()).then_some(action)
 }
 
+/// Whether Shift makes a click or drag select text in a pane whose program
+/// wants the mouse, rather than go to the program. Not in an editor
+/// (?5522): it gets Shift-clicks with the shift bit, to extend its own
+/// selection.
+fn shift_selects(mode: TermMode, mods: ModifiersState) -> bool {
+    mods.shift_key() && !mode.contains(TermMode::EDITOR)
+}
+
 /// Whether Shift+click at `click` keeps the selection's `start` (and moves
 /// its end), rather than keeping its `end`: the end farther from the click,
 /// in text order, stays put.
@@ -3678,6 +3713,7 @@ fn main() {
         Ok(cli::Cli::Segment { key, text }) => {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
+        Ok(cli::Cli::Edit { path, line, col }) => std::process::exit(cli::edit(path, line, col)),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
@@ -4087,6 +4123,21 @@ mod tests {
         assert_eq!(c.release(RIGHT), None);
         assert_eq!(c.release(LEFT), None);
         assert_eq!(c.press(RIGHT, Some(3)), Some(3));
+    }
+
+    /// Shift makes the mouse select in a program that wants the mouse, but
+    /// an editor (?5522) gets Shift-clicks with the shift bit.
+    #[test]
+    fn shift_click_goes_to_an_editor() {
+        let shift = ModifiersState::SHIFT;
+        let mouse = TermMode::MOUSE_DRAG | TermMode::SGR_MOUSE;
+        assert!(shift_selects(mouse, shift));
+        assert!(!shift_selects(mouse, ModifiersState::empty()));
+        assert!(!shift_selects(mouse | TermMode::EDITOR, shift));
+        assert_eq!(
+            input::mouse_report(0, true, (2, 3), (0, 0), shift, mouse | TermMode::EDITOR),
+            Some(b"\x1b[<4;3;4M".to_vec())
+        );
     }
 
     /// Only a button whose press was reported has its release reported,

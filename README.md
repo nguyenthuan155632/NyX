@@ -86,7 +86,12 @@ How these were measured, and how to run them yourself:
 **A file finder**
 - ⌘K lists every file under the current directory, skipping what .gitignore
   ignores. Type a few letters of a path, press Return, and the file opens in
-  your editor in a new tab. See [docs/finder.md](docs/finder.md).
+  NyX's editor in a new tab. See [docs/finder.md](docs/finder.md).
+
+**An editor of its own**
+- `nyx edit FILE` edits a file right in the pane, with syntax highlighting
+  for popular languages and the Mac keys you expect (⌘S, ⌘Z, ⌘C, ⌘F). Files
+  picked in the finder open in it. See [docs/editor.md](docs/editor.md).
 
 <p align="center">
   <img src="docs/screenshots/palette.png" width="410" alt="Command palette">
@@ -145,6 +150,7 @@ nyx ~/work/project                                    # open a directory from an
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [File finder](docs/finder.md) | ⌘K: what it lists, how it matches, which editor opens the file |
+| [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

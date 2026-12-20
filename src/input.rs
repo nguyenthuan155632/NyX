@@ -173,6 +173,60 @@ pub fn editing_key(key: &Key, mods: ModifiersState) -> Option<&'static [u8]> {
     Some(seq)
 }
 
+/// The ⌘ character keys an editor (`TermMode::EDITOR`, ?5522) gets instead
+/// of NyX: save, undo, copy, cut, select all, find, find next, select
+/// line, comment and close.
+const EDITOR_CMD_KEYS: &[u8] = b"szcxafgl/w";
+
+/// What a key sends to a program that set `TermMode::EDITOR` (?5522), for
+/// the keys it takes from NyX; `None` when `mode` lacks it or the key is not
+/// one of them, so the key goes on as usual.
+///
+/// The bytes follow the kitty keyboard protocol, with the modifier
+/// parameter m = 1 + shift(1) + alt(2) + ctrl(4) + super(8):
+///
+/// | Keys | Bytes |
+/// |---|---|
+/// | ⌘ + `s z c x a f g l / w` (Shift too) | `CSI code ; m u` (⌘S `CSI 115;9u`) |
+/// | ⌘ or ⌥ + arrows (Shift too) | `CSI 1 ; m A/B/C/D` (⌘← `CSI 1;9D`) |
+/// | ⌘ or ⌥ + Backspace | `CSI 127 ; m u` |
+/// | ⌘ or ⌥ + Delete | `CSI 3 ; m ~` |
+///
+/// `shortcut` is the key as `shortcut_key` finds it. The ⌥ keys hold
+/// whatever `option_as_alt` says, like `editing_key`'s. Every other key,
+/// ⌘V, ⌘T and ⌘⌥ arrows among them, stays NyX's.
+pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: ModifiersState) -> Option<Vec<u8>> {
+    if !mode.contains(TermMode::EDITOR) {
+        return None;
+    }
+    let base = mods - ModifiersState::SHIFT;
+    if base != ModifiersState::SUPER && base != ModifiersState::ALT {
+        return None;
+    }
+    let m = 1 + mods.shift_key() as u8 + 2 * mods.alt_key() as u8 + 8 * mods.super_key() as u8;
+    let seq = match key {
+        Key::Named(NamedKey::ArrowUp) => format!("\x1b[1;{m}A"),
+        Key::Named(NamedKey::ArrowDown) => format!("\x1b[1;{m}B"),
+        Key::Named(NamedKey::ArrowRight) => format!("\x1b[1;{m}C"),
+        Key::Named(NamedKey::ArrowLeft) => format!("\x1b[1;{m}D"),
+        Key::Named(NamedKey::Backspace) => format!("\x1b[127;{m}u"),
+        Key::Named(NamedKey::Delete) => format!("\x1b[3;{m}~"),
+        Key::Named(_) => return None,
+        _ if base == ModifiersState::SUPER => {
+            let c = shortcut?.to_ascii_lowercase();
+            let &[b] = c.as_bytes() else {
+                return None;
+            };
+            if !EDITOR_CMD_KEYS.contains(&b) {
+                return None;
+            }
+            format!("\x1b[{b};{m}u")
+        }
+        _ => return None,
+    };
+    Some(seq.into_bytes())
+}
+
 /// What Enter sends. Shift+Enter sends LF (what Ctrl+J types): Claude
 /// Code, Codex and similar tell it from Enter and start a new line instead
 /// of submitting, while shells and editors take it as Enter, so a command
@@ -423,6 +477,77 @@ mod tests {
         assert_eq!(key(NamedKey::ArrowLeft, alt | ModifiersState::CONTROL), None);
         assert_eq!(key(NamedKey::ArrowLeft, alt | cmd), None);
         assert_eq!(editing_key(&ch("b"), alt), None);
+    }
+
+    #[test]
+    fn editor_keys() {
+        let on = TermMode::EDITOR | TermMode::ALT_SCREEN;
+        let cmd = ModifiersState::SUPER;
+        let shift = ModifiersState::SHIFT;
+        let alt = ModifiersState::ALT;
+        let named = Key::Named;
+        let key = |k: &Key, s: Option<&str>, mods| editor_key(on, k, s, mods).map(|b| String::from_utf8(b).unwrap());
+        for (s, code) in [("s", 115), ("z", 122), ("c", 99), ("x", 120), ("a", 97), ("f", 102), ("g", 103), ("l", 108), ("/", 47), ("w", 119)] {
+            assert_eq!(key(&ch(s), Some(s), cmd), Some(format!("\x1b[{code};9u")), "{s}");
+            // With Shift the shortcut key may be the capital.
+            let up = s.to_ascii_uppercase();
+            assert_eq!(key(&ch(&up), Some(&up), cmd | shift), Some(format!("\x1b[{code};10u")), "{s}");
+        }
+        assert_eq!(key(&ch("s"), Some("s"), cmd).as_deref(), Some("\x1b[115;9u"));
+        assert_eq!(key(&ch("Z"), Some("Z"), cmd | shift).as_deref(), Some("\x1b[122;10u"));
+        assert_eq!(key(&ch("/"), Some("/"), cmd).as_deref(), Some("\x1b[47;9u"));
+        assert_eq!(key(&ch("G"), Some("G"), cmd | shift).as_deref(), Some("\x1b[103;10u"));
+        // The shortcut key decides, not the layout's character.
+        assert_eq!(key(&ch("ы"), Some("s"), cmd).as_deref(), Some("\x1b[115;9u"));
+        for (k, c) in [(NamedKey::ArrowUp, 'A'), (NamedKey::ArrowDown, 'B'), (NamedKey::ArrowRight, 'C'), (NamedKey::ArrowLeft, 'D')] {
+            assert_eq!(key(&named(k), None, cmd), Some(format!("\x1b[1;9{c}")));
+            assert_eq!(key(&named(k), None, cmd | shift), Some(format!("\x1b[1;10{c}")));
+            assert_eq!(key(&named(k), None, alt), Some(format!("\x1b[1;3{c}")));
+            assert_eq!(key(&named(k), None, alt | shift), Some(format!("\x1b[1;4{c}")));
+        }
+        assert_eq!(key(&named(NamedKey::ArrowLeft), None, cmd).as_deref(), Some("\x1b[1;9D"));
+        assert_eq!(key(&named(NamedKey::ArrowRight), None, cmd | shift).as_deref(), Some("\x1b[1;10C"));
+        assert_eq!(key(&named(NamedKey::Backspace), None, cmd).as_deref(), Some("\x1b[127;9u"));
+        assert_eq!(key(&named(NamedKey::Delete), None, cmd).as_deref(), Some("\x1b[3;9~"));
+        assert_eq!(key(&named(NamedKey::Backspace), None, alt).as_deref(), Some("\x1b[127;3u"));
+        assert_eq!(key(&named(NamedKey::Delete), None, alt).as_deref(), Some("\x1b[3;3~"));
+
+        // NyX keeps the rest: paste, tabs, windows, the finder, font size,
+        // ⌘⌥ arrows (pane focus), ⌘Enter, and keys without ⌘ or ⌥.
+        for s in ["v", "t", "n", "k", "d", "q", "1", "=", "-", "K", "o"] {
+            assert_eq!(key(&ch(s), Some(s), cmd), None, "{s}");
+        }
+        assert_eq!(key(&ch("k"), Some("k"), cmd | shift), None);
+        assert_eq!(key(&named(NamedKey::ArrowLeft), None, cmd | alt), None);
+        assert_eq!(key(&named(NamedKey::Enter), None, cmd), None);
+        assert_eq!(key(&named(NamedKey::ArrowLeft), None, ModifiersState::empty()), None);
+        assert_eq!(key(&named(NamedKey::ArrowLeft), None, shift), None);
+        assert_eq!(key(&named(NamedKey::ArrowLeft), None, ModifiersState::CONTROL), None);
+        assert_eq!(key(&ch("s"), Some("s"), cmd | ModifiersState::CONTROL), None);
+        assert_eq!(key(&ch("s"), Some("s"), alt), None);
+        assert_eq!(key(&ch("s"), Some("s"), ModifiersState::empty()), None);
+        assert_eq!(key(&ch("s"), None, cmd), None);
+    }
+
+    /// Only the pane's mode decides: without ?5522, even in a full-screen
+    /// program, every key keeps what it did before.
+    #[test]
+    fn editor_keys_need_the_mode() {
+        let cmd = ModifiersState::SUPER;
+        let alt = ModifiersState::ALT;
+        let left = Key::Named(NamedKey::ArrowLeft);
+        let all = TermMode(!TermMode::EDITOR.0);
+        for mode in [TermMode::default(), TermMode::ALT_SCREEN, all] {
+            assert_eq!(editor_key(mode, &ch("s"), Some("s"), cmd), None);
+            assert_eq!(editor_key(mode, &ch("z"), Some("z"), cmd), None);
+            assert_eq!(editor_key(mode, &left, None, cmd), None);
+            assert_eq!(editor_key(mode, &left, None, alt), None);
+        }
+        // So ⌘← and ⌥← edit the shell's line as before, and ⌘S runs NyX's
+        // action (none).
+        assert_eq!(editing_key(&left, cmd), Some(&b"\x01"[..]));
+        assert_eq!(editing_key(&left, alt), Some(&b"\x1bb"[..]));
+        assert!(editor_key(TermMode::EDITOR, &left, None, cmd).is_some());
     }
 
     #[test]

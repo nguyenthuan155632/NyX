@@ -1,6 +1,7 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
 //! when there is one), `nyx setup` installs the status bar integrations,
-//! `nyx tabs` and `nyx tab` list and select the running app's tabs.
+//! `nyx tabs` and `nyx tab` list and select the running app's tabs, `nyx
+//! edit` runs the editor in this terminal.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
 
@@ -22,6 +23,7 @@ NyX, a GPU terminal for macOS
 Usage:
   nyx [--window | --tab] [DIR]   open DIR (default: the current directory)
   nyx setup [TARGET...] [OPTIONS]
+  nyx edit FILE[:LINE]
   nyx segment KEY [TEXT]
   nyx tabs
   nyx tab WINDOW INDEX
@@ -33,6 +35,8 @@ Opening:
   Otherwise NyX starts, restores the last session, and opens DIR on top.
 
 Commands:
+  edit     edit FILE in this terminal with NyX's editor, at LINE when
+           given; a FILE that does not exist is made on the first save
   setup    install the status bar integrations (nyx setup --help)
   segment  set (with no TEXT: clear) status segment KEY of the pane this
            runs in; does nothing outside NyX
@@ -56,6 +60,8 @@ pub enum Cli {
     /// Ask the running app, or a new one, to open a directory.
     Open { dir: Option<PathBuf>, tab: bool },
     Setup(setup::Args),
+    /// Edit a file in this terminal.
+    Edit { path: PathBuf, line: Option<usize>, col: Option<usize> },
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
     /// List the running app's tabs.
@@ -112,6 +118,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     if first.as_os_str() == "segment" {
         return parse_segment(&args[1..]);
     }
+    if first.as_os_str() == "edit" {
+        return parse_edit(&args[1..], |p| p.exists());
+    }
     if first.as_os_str() == "tabs" {
         return match &args[1..] {
             [] => Ok(Cli::Tabs),
@@ -153,6 +162,55 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
         return Ok(Cli::App(Some(Open { dir, tab })));
     }
     Ok(Cli::Open { dir, tab })
+}
+
+const EDIT_USAGE: &str = "usage: nyx edit FILE[:LINE[:COLUMN]]";
+
+/// `nyx edit [--] FILE[:LINE[:COLUMN]]`. A file whose name really ends in
+/// `:12` (`exists` says so) keeps it.
+fn parse_edit(args: &[&OsString], exists: impl Fn(&Path) -> bool) -> Result<Cli, String> {
+    let file = match args {
+        [file] if file.as_os_str() == "-h" || file.as_os_str() == "--help" => return Ok(Cli::Help(HELP)),
+        [file] if file.to_str().is_some_and(|f| f.starts_with('-') && f != "-") => {
+            return Err(format!("unknown option {}\n{EDIT_USAGE}", file.to_string_lossy()));
+        }
+        [file] => *file,
+        [dash, file] if dash.as_os_str() == "--" => *file,
+        _ => return Err(EDIT_USAGE.into()),
+    };
+    let path = PathBuf::from(file);
+    if file.is_empty() {
+        return Err(EDIT_USAGE.into());
+    }
+    let plain = Cli::Edit { path: path.clone(), line: None, col: None };
+    let Some(text) = file.to_str().filter(|_| !exists(&path)) else {
+        return Ok(plain);
+    };
+    let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
+    let mut parts = text.rsplitn(3, ':');
+    let last = parts.next().and_then(number);
+    let middle = parts.next();
+    let rest = parts.next();
+    Ok(match (rest, middle.and_then(number), last) {
+        (Some(name), Some(line), Some(col)) if !name.is_empty() => {
+            Cli::Edit { path: name.into(), line: Some(line), col: Some(col) }
+        }
+        _ => match text.rsplit_once(':') {
+            Some((name, line)) if !name.is_empty() && number(line).is_some() => {
+                Cli::Edit { path: name.into(), line: number(line), col: None }
+            }
+            _ => plain,
+        },
+    })
+}
+
+/// `nyx edit`: the editor on this terminal, with the colours of the config.
+/// Returns the exit status.
+pub fn edit(path: PathBuf, line: Option<usize>, col: Option<usize>) -> i32 {
+    let config = crate::config::load_quiet();
+    let theme = config.colors.theme();
+    let opts = nyx_edit::Options { selection: theme.selection, ..Default::default() };
+    nyx_edit::run(nyx_edit::tty::Args { path, line, col, opts })
 }
 
 const SEGMENT_USAGE: &str = "usage: nyx segment KEY [TEXT]";
@@ -396,6 +454,33 @@ mod tests {
 
     fn open(dir: Option<&str>, tab: bool) -> Cli {
         Cli::Open { dir: dir.map(PathBuf::from), tab }
+    }
+
+    #[test]
+    fn edit_files_and_lines() {
+        let edit = |list: &[&str], exists: &dyn Fn(&Path) -> bool| {
+            let a = args(list);
+            let refs: Vec<&OsString> = a.iter().collect();
+            parse_edit(&refs, exists)
+        };
+        let none = &|_: &Path| false;
+        let e = |p: &str, line: Option<usize>, col: Option<usize>| Ok(Cli::Edit { path: p.into(), line, col });
+        assert_eq!(edit(&["a.rs"], none), e("a.rs", None, None));
+        assert_eq!(edit(&["a.rs:12"], none), e("a.rs", Some(12), None));
+        assert_eq!(edit(&["src/a.rs:12:5"], none), e("src/a.rs", Some(12), Some(5)));
+        assert_eq!(edit(&["a:b.rs"], none), e("a:b.rs", None, None));
+        assert_eq!(edit(&[":12"], none), e(":12", None, None));
+        // A file really named so keeps its name.
+        assert_eq!(edit(&["a.rs:12"], &|p: &Path| p == Path::new("a.rs:12")), e("a.rs:12", None, None));
+        // `--` before a name that starts with a dash.
+        assert_eq!(edit(&["--", "-x.txt"], none), e("-x.txt", None, None));
+        assert!(edit(&["-x.txt"], none).is_err());
+        assert!(edit(&[], none).is_err());
+        assert!(edit(&["a", "b"], none).is_err());
+        assert_eq!(edit(&["--help"], none), Ok(Cli::Help(HELP)));
+        // Through `parse`, from any context.
+        assert_eq!(parse(&args(&["edit", "--", "x.txt"]), FINDER), e("x.txt", None, None));
+        assert_eq!(parse(&args(&["edit", "x.txt:3"]), SHELL), e("x.txt", Some(3), None));
     }
 
     #[test]

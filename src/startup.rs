@@ -52,41 +52,79 @@ pub fn command(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> 
     environment(cmd, cfg, cwd, reach, pane)
 }
 
+/// What a tab opened on a file runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Editor {
+    /// NyX's own editor, `nyx edit`.
+    Builtin,
+    /// The command in `[finder] editor`.
+    External,
+}
+
+/// The editor `edit_command` runs with this config.
+pub fn editor(cfg: &Config) -> Editor {
+    if cfg.finder.editor.is_some() { Editor::External } else { Editor::Builtin }
+}
+
 /// The command for pane `pane` of a tab that edits `file` (a path relative
-/// to `root`, where the editor starts): `VISUAL`, else `EDITOR`, else vim,
-/// run through the user's login shell so the PATH and the variables its
-/// startup files set apply. The editor value is shell code, as for git.
+/// to `root`, where the editor starts).
+///
+/// By default that is NyX's own editor: this binary run as `nyx edit --
+/// FILE`, with no shell in between. With `[finder] editor` set, it is that
+/// command line, run through the user's login shell so the PATH and the
+/// variables its startup files set apply; the line is shell code, as for
+/// git, and is passed to the shell as an argument, not spliced into code.
 pub fn edit_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane: u64) -> nyx_pty::Command {
-    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
-    let (program, args) = edit_argv(&shell, file);
-    let mut cmd = nyx_pty::Command::new(program);
-    cmd.login(nyx_pty::Login::Direct).args(args);
+    let cmd = match &cfg.finder.editor {
+        None => {
+            let exe = reach
+                .exe
+                .clone()
+                .or_else(|| std::env::current_exe().ok())
+                .unwrap_or_else(|| "nyx".into());
+            let mut cmd = nyx_pty::Command::new(exe);
+            cmd.args(["edit", "--", file]);
+            cmd
+        }
+        Some(editor) => {
+            let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
+            let (program, args) = edit_argv(&shell, editor, file);
+            let mut cmd = nyx_pty::Command::new(program);
+            cmd.login(nyx_pty::Login::Direct).args(args);
+            cmd
+        }
+    };
     environment(cmd, cfg, Some(root), reach, pane)
 }
 
-/// Finds the editor, runs it on the arguments and, when there is none,
-/// says so until Return is pressed.
-const EDIT_SCRIPT: &str = r#"e=${VISUAL:-${EDITOR:-vim}}
+/// Runs the editor command line in `$1` on the other arguments and, when
+/// it cannot be found, says so until Return is pressed.
+const EDIT_SCRIPT: &str = r#"e=$1
+shift
 eval "set -- $e \"\$@\""
 if command -v "$1" >/dev/null 2>&1; then exec "$@"; fi
-printf '\033[1;31mnyx: cannot find the editor: %s\033[0m\nSet VISUAL or EDITOR in your shell, or in [env] in ~/.config/nyx/config.toml.\n[press return to close]' "$e"
+printf '\033[1;31mnyx: cannot find the editor: %s\033[0m\nCheck [finder] editor in ~/.config/nyx/config.toml, or remove it to use the built-in editor.\n[press return to close]' "$e"
 read -r _
 exit 127"#;
 
-/// Program and arguments that run `EDIT_SCRIPT` on `file` through `shell`
-/// (interactive, and made a login shell by the caller). The script and the
-/// file travel as arguments: nothing is spliced into shell code. A shell
-/// whose syntax is unknown is skipped for /bin/sh.
-fn edit_argv(shell: &str, file: &str) -> (String, Vec<String>) {
+/// Program and arguments that run `EDIT_SCRIPT` with the command line
+/// `editor` on `file` through `shell` (interactive, and made a login shell
+/// by the caller). The script, the command line and the file travel as
+/// arguments: nothing is spliced into shell code. A shell whose syntax is
+/// unknown is skipped for /bin/sh.
+fn edit_argv(shell: &str, editor: &str, file: &str) -> (String, Vec<String>) {
     // A name starting with `-` would read as an option.
     let file = if file.starts_with('-') { format!("./{file}") } else { file.to_string() };
     let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let outer = match name {
         "zsh" | "bash" | "sh" | "ksh" | "mksh" | "dash" | "yash" => r#"exec /bin/sh -c "$0" nyx-edit "$@""#,
         "fish" => "exec /bin/sh -c $argv[1] nyx-edit $argv[2..-1]",
-        _ => return ("/bin/sh".into(), vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), file]),
+        _ => {
+            let args = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into(), file];
+            return ("/bin/sh".into(), args);
+        }
     };
-    let args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), file];
+    let args = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into(), file];
     (shell.to_string(), args)
 }
 
@@ -660,74 +698,90 @@ where
 mod tests {
     use super::*;
 
-    /// Runs the editor command's script the way zsh would, with an
-    /// "editor" that prints its arguments one per line.
-    fn edit_through(shell: &str, file: &str, editor: &str) -> String {
-        let (program, args) = edit_argv(shell, file);
+    /// Runs the editor command's script the way the shell would, with
+    /// `editor` as the configured command line. VISUAL and EDITOR are set
+    /// to something else to show they decide nothing.
+    fn edit_through(shell: &str, file: &str, editor: &str) -> std::process::Output {
+        let (program, args) = edit_argv(shell, editor, file);
         // Not interactive here: the test must not read the user's rc files.
         let args: Vec<&String> = args.iter().filter(|a| *a != "-i").collect();
-        let out = std::process::Command::new(program)
+        std::process::Command::new(program)
             .args(args)
-            .env_remove("VISUAL")
-            .env("EDITOR", editor)
+            .env("VISUAL", "echo visual")
+            .env("EDITOR", "echo editor")
             .env("ZDOTDIR", "/nonexistent")
+            .stdin(std::process::Stdio::null())
             .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
+            .unwrap()
     }
+
+    const HOSTILE: [&str; 10] = [
+        "plain.rs",
+        "with space.txt",
+        "quote\"double.md",
+        "quote'single.md",
+        "$(touch /tmp/nyx-pwned).txt",
+        "`id`.txt",
+        "semi;colon && rm -rf x.txt",
+        "glob*?.txt",
+        "back\\slash.txt",
+        "new\nline.txt",
+    ];
 
     #[test]
     fn edit_command_passes_hostile_names_as_one_argument() {
-        let names = [
-            "plain.rs",
-            "with space.txt",
-            "quote\"double.md",
-            "quote'single.md",
-            "$(touch /tmp/nyx-pwned).txt",
-            "`id`.txt",
-            "semi;colon && rm -rf x.txt",
-            "glob*?.txt",
-            "back\\slash.txt",
-            "new\nline.txt",
-        ];
         for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "/usr/local/bin/unknown-shell"] {
-            for name in names {
+            for name in HOSTILE {
                 let out = edit_through(shell, name, "printf '<%s>\\n'");
-                assert_eq!(out, format!("<{name}>\n"), "{shell}");
+                assert!(out.status.success(), "{out:?}");
+                assert_eq!(String::from_utf8_lossy(&out.stdout), format!("<{name}>\n"), "{shell}");
             }
             // A leading dash is not an option.
             let out = edit_through(shell, "-rf.txt", "printf '<%s>\\n'");
-            assert_eq!(out, "<./-rf.txt>\n", "{shell}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "<./-rf.txt>\n", "{shell}");
         }
         assert!(!Path::new("/tmp/nyx-pwned").exists());
     }
 
     #[test]
     fn edit_command_reports_a_missing_editor() {
-        let (program, args) = edit_argv("/bin/sh", "a.txt");
-        let out = std::process::Command::new(program)
-            .args(args)
-            .env_remove("VISUAL")
-            .env("EDITOR", "no-such-editor-nyx")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
+        let out = edit_through("/bin/sh", "a.txt", "no-such-editor-nyx --wait");
         assert_eq!(out.status.code(), Some(127));
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains("cannot find the editor: no-such-editor-nyx"), "{text}");
+        assert!(text.contains("cannot find the editor: no-such-editor-nyx --wait"), "{text}");
+        assert!(text.contains("[finder] editor"), "{text}");
     }
 
     #[test]
-    fn edit_command_prefers_visual() {
-        let (program, args) = edit_argv("/bin/sh", "a.txt");
-        let out = std::process::Command::new(program)
-            .args(args)
-            .env("VISUAL", "echo visual")
-            .env("EDITOR", "echo editor")
-            .output()
-            .unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "visual a.txt\n");
+    fn edit_command_runs_the_configured_editor_only() {
+        let out = edit_through("/bin/sh", "a.txt", "echo configured");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "configured a.txt\n");
+        let mut cfg = Config::default();
+        cfg.finder.editor = Some("echo configured".into());
+        assert_eq!(editor(&cfg), Editor::External);
+        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", &Reach::default(), 1);
+        let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[args.len() - 2..], ["echo configured", "a.txt"]);
+    }
+
+    #[test]
+    fn edit_command_runs_nyx_edit_by_default() {
+        let cfg = Config::default();
+        assert_eq!(editor(&cfg), Editor::Builtin);
+        let reach = Reach {
+            socket: None,
+            exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()),
+        };
+        for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-"]) {
+            let cmd = edit_command(&cfg, "/tmp/root".into(), name, &reach, 1);
+            assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
+            let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
+            assert_eq!(args, ["edit", "--", name]);
+            assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
+        }
+        // Without the socket's binary, this one.
+        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", &Reach::default(), 1);
+        assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
     }
 
     #[test]

@@ -53,6 +53,11 @@ impl TermMode {
     pub const IN_BAND_RESIZE: TermMode = TermMode(1 << 20);
     /// DECSCNM (?5): reverse video for the whole screen.
     pub const REVERSE_VIDEO: TermMode = TermMode(1 << 21);
+    /// ?5522, NyX private: an editor that wants NyX's ⌘ keys runs here.
+    /// While set, the host sends ⌘S, ⌘Z, ⌘C, ⌘/⌥ arrows and the like to
+    /// the program as kitty-style key sequences instead of running its own
+    /// actions. The number was picked to collide with no known private mode.
+    pub const EDITOR: TermMode = TermMode(1 << 22);
     /// ?1036/1039 style: Alt sends ESC (state only, for the host's encoder).
     pub const ALT_SENDS_ESC: TermMode = TermMode(1 << 23);
 

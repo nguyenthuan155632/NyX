@@ -41,6 +41,13 @@ use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
 them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
 each prompt.
 
+## In the editor
+
+In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X ⌘A ⌘F
+⌘G ⌘⇧G ⌘L ⌘/ ⌘W, ⌘ and ⌥ with the arrows, ⌘⌫ ⌘⌦ and ⌥⌫ ⌥⌦ go to the editor
+instead of NyX, as do ⇧-click and ⇧-drag. ⌘V still pastes, and the other
+shortcuts above keep working.
+
 ---
 
 [Back to the README](../README.md)

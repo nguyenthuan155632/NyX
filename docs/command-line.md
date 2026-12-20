@@ -7,6 +7,7 @@ nyx setup path         # once: link `nyx` into ~/.local/bin
 nyx                    # open the current directory
 nyx ~/work/project     # open a directory
 nyx --tab src          # as a tab in the front window instead
+nyx edit FILE[:LINE]   # edit a file in this terminal
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -17,6 +18,9 @@ starts, restores the last session as usual and opens DIR on top of it. A
 path that is not a directory is an error and opens nothing. Started from
 Finder or the Dock, NyX behaves as before; `open -a NyX --args DIR` opens
 DIR like `nyx DIR` (relative paths are taken from `/`).
+
+`nyx edit FILE[:LINE]` opens FILE in NyX's built-in [editor](editor.md) in
+this terminal, at LINE when given.
 
 Only one NyX runs at a time, so two of them never restore and overwrite the
 same session: the app holds `nyx.lock` in `~/Library/Application Support/Nyx`

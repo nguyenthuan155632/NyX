@@ -122,6 +122,21 @@ impl Command {
         self
     }
 
+    /// The program, `None` for the user's shell.
+    pub fn get_program(&self) -> Option<&OsStr> {
+        self.program.as_deref()
+    }
+
+    /// The arguments given so far.
+    pub fn get_args(&self) -> &[OsString] {
+        &self.args
+    }
+
+    /// The working directory, if set.
+    pub fn get_cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
     /// How the program is made a login shell. For an explicit program,
     /// `Direct` and `Wrapper` run that program as the login shell.
     pub fn login(&mut self, login: Login) -> &mut Self {

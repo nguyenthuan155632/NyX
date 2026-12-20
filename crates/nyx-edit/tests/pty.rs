@@ -1,0 +1,120 @@
+//! The editor on a real pseudo-terminal: keys in as NyX sends them, the
+//! screen read back through nyx-vt's terminal model.
+
+use std::os::fd::RawFd;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nyx_edit::tty::{self, Args};
+
+struct Pty {
+    master: RawFd,
+    term: nyx_vt::Terminal,
+}
+
+impl Pty {
+    fn send(&self, bytes: &[u8]) {
+        let n = unsafe { libc::write(self.master, bytes.as_ptr().cast(), bytes.len()) };
+        assert_eq!(n, bytes.len() as isize);
+    }
+
+    /// Reads what the editor writes until `done` holds for the screen.
+    fn until(&mut self, what: &str, done: impl Fn(&Pty) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut buf = [0u8; 65536];
+        while !done(self) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}; screen:\n{}", self.screen());
+            let mut p = libc::pollfd { fd: self.master, events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut p, 1, 50) } > 0 {
+                let n = unsafe { libc::read(self.master, buf.as_mut_ptr().cast(), buf.len()) };
+                if n > 0 {
+                    self.term.advance(&buf[..n as usize]);
+                }
+            }
+        }
+    }
+
+    fn row(&self, y: usize) -> String {
+        let mut s = String::new();
+        for cell in self.term.viewport_row(y).cells() {
+            if !cell.flags.contains(nyx_vt::Flags::WIDE_SPACER) {
+                s.push(cell.ch);
+            }
+        }
+        s.trim_end().to_string()
+    }
+
+    fn screen(&self) -> String {
+        (0..self.term.lines()).map(|y| self.row(y)).collect::<Vec<_>>().join("\n")
+    }
+
+    fn has(&self, text: &str) -> bool {
+        self.screen().contains(text)
+    }
+}
+
+fn open(cols: u16, rows: u16) -> (RawFd, RawFd) {
+    let (mut master, mut slave) = (0, 0);
+    let mut ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    let r = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) };
+    assert_eq!(r, 0);
+    (master, slave)
+}
+
+#[test]
+fn edits_saves_and_quits_on_a_pty() {
+    let dir = std::env::temp_dir().join(format!("nyx-edit-pty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join("main.rs");
+    std::fs::write(&path, "fn main() {\n    let s = \"日本\";\n}\n").unwrap();
+
+    let (master, slave) = open(60, 12);
+    let args = Args { path: path.clone(), line: Some(2), col: Some(5), opts: Default::default() };
+    let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
+    let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
+
+    pty.until("the first paint", |p| p.has("Ln 2, Col 5"));
+    assert!(pty.term.mode().contains(nyx_vt::TermMode::EDITOR), "the editor announces itself");
+    assert!(pty.term.mode().contains(nyx_vt::TermMode::ALT_SCREEN));
+    assert!(pty.term.mode().contains(nyx_vt::TermMode::BRACKETED_PASTE));
+    assert!(pty.row(0).contains("main.rs") && pty.row(0).ends_with("Rust"), "{}", pty.row(0));
+    assert_eq!(pty.row(2), "   2      let s = \"日本\";");
+    let c = pty.term.cursor();
+    assert_eq!((c.line, c.col), (2, 10));
+    assert_eq!(c.shape, nyx_vt::CursorShape::Beam);
+
+    // Colours arrive once the syntax set has loaded: `let` is violet.
+    pty.until("highlighting", |p| p.term.viewport_row(2).cells()[10].fg == nyx_vt::Color::rgb(0xB7, 0x9C, 0xFF));
+
+    // Typing, a paste and Cmd+S as NyX sends them.
+    pty.send(b"mut ");
+    pty.send(b"\x1b[200~// pasted\r\n\x1b[201~");
+    pty.send(b"\x1b[115;9u");
+    pty.until("the save", |p| p.has("Saved"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {\n    mut // pasted\nlet s = \"日本\";\n}\n");
+
+    // Find: Cmd+F, a query, the count.
+    pty.send(b"\x1b[102;9u");
+    pty.send("日".as_bytes());
+    pty.until("find", |p| p.row(11).contains("Find  日") && p.row(11).ends_with("1 of 1"));
+    pty.send(b"\x1b");
+    pty.until("find to close", |p| p.row(11).contains("Ln 3"));
+
+    // Cmd+Z twice and Cmd+W asks, D discards.
+    pty.send(b"\x1b[122;9u\x1b[122;9u\x1b[119;9u");
+    pty.until("the question", |p| p.has("Save changes?"));
+    pty.send(b"d");
+    assert_eq!(editor.join().unwrap(), 0);
+    // The terminal is as it was: no announcement, main screen.
+    pty.until("the editor to leave", |p| !p.term.mode().contains(nyx_vt::TermMode::EDITOR));
+    assert!(!pty.term.mode().contains(nyx_vt::TermMode::ALT_SCREEN));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {\n    mut // pasted\nlet s = \"日本\";\n}\n");
+
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

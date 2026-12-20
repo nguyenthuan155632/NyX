@@ -816,6 +816,7 @@ impl Terminal {
             2004 => flag(TermMode::BRACKETED_PASTE),
             2026 => flag(TermMode::SYNC_UPDATE),
             2048 => flag(TermMode::IN_BAND_RESIZE),
+            5522 => flag(TermMode::EDITOR),
             _ => MODE_UNKNOWN,
         }
     }
@@ -992,6 +993,9 @@ impl Terminal {
                     self.report_size_in_band();
                 }
             }
+            // NyX private: an editor wants the host's ⌘ keys (see
+            // TermMode::EDITOR). Cleared by RIS like every mode bit.
+            5522 => self.mode.set(TermMode::EDITOR, on),
             _ => {}
         }
     }

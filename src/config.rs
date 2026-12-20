@@ -47,6 +47,7 @@ pub struct Config {
     pub restore_session: bool,
     pub colors: Colors,
     pub glass: Glass,
+    pub finder: Finder,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -98,6 +99,15 @@ pub struct Glass {
     pub watermark: bool,
 }
 
+/// The file finder (Cmd+K).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Finder {
+    /// The editor a chosen file opens in, as a shell command line
+    /// (`"nvim"`, `"zed --wait"`); NyX's own editor when unset or empty.
+    pub editor: Option<String>,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -116,6 +126,7 @@ impl Default for Config {
             restore_session: true,
             colors: Colors::default(),
             glass: Glass::default(),
+            finder: Finder::default(),
             warnings: Vec::new(),
         }
     }
@@ -283,7 +294,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -340,6 +351,11 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "terminal_name {name:?} ignored: it must be 1 to {TERMINAL_NAME_MAX} printable ASCII characters"
         ));
     }
+    // An empty editor means NyX's own; one with a NUL cannot be run.
+    if cfg.finder.editor.take_if(|e| e.contains('\0')).is_some() {
+        warnings.push("finder.editor: contains a NUL character; using NyX's editor".into());
+    }
+    cfg.finder.editor.take_if(|e| e.trim().is_empty());
     (cfg, warnings)
 }
 
@@ -402,6 +418,16 @@ fn path() -> Option<PathBuf> {
 /// file are in `Config::warnings` (and printed to stderr); the app shows
 /// them, since stderr goes nowhere when it is started from the Dock.
 pub fn load() -> Config {
+    load_reporting(true)
+}
+
+/// The config without a word on stderr, for `nyx edit`, which takes only
+/// its colours and has the terminal to itself.
+pub fn load_quiet() -> Config {
+    load_reporting(false)
+}
+
+fn load_reporting(report: bool) -> Config {
     let Some(path) = path() else {
         return Config::default();
     };
@@ -411,12 +437,14 @@ pub fn load() -> Config {
         Err(err) => {
             let mut cfg = Config::default();
             cfg.warnings.push(format!("cannot read it ({err}); using the default settings"));
-            eprintln!("nyx: {}: {}", path.display(), cfg.warnings[0]);
+            if report {
+                eprintln!("nyx: {}: {}", path.display(), cfg.warnings[0]);
+            }
             return cfg;
         }
     };
     let (mut cfg, warnings) = parse(&text);
-    for warning in &warnings {
+    for warning in warnings.iter().filter(|_| report) {
         eprintln!("nyx: {}: {warning}", path.display());
     }
     cfg.warnings = warnings;
@@ -706,6 +734,25 @@ mod tests {
         assert_eq!(cfg.glass.fill, 1.0);
         assert_eq!(cfg.glass.blur, 36.0);
         assert!(parse("[glass]\nopacity = 1\n").is_err());
+    }
+
+    #[test]
+    fn finder_editor() {
+        assert_eq!(parse("").unwrap().finder.editor, None);
+        let cfg = parse("[finder]\neditor = \"zed --wait\"\n").unwrap();
+        assert_eq!(cfg.finder.editor.as_deref(), Some("zed --wait"));
+        // Empty means NyX's own editor.
+        assert_eq!(parse("[finder]\neditor = \"\"\n").unwrap().finder.editor, None);
+        assert_eq!(parse("[finder]\neditor = \"  \"\n").unwrap().finder.editor, None);
+        let (cfg, warnings) = super::parse("[finder]\neditor = \"vi\\u0000\"\n");
+        assert_eq!(cfg.finder.editor, None);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        // A bad value or key skips that one only.
+        let (cfg, warnings) = super::parse("cols = 90\n[finder]\neditor = 3\n");
+        assert_eq!((cfg.cols, cfg.finder.editor), (90, None));
+        assert!(warnings[0].starts_with("finder.editor"), "{warnings:?}");
+        let (_, warnings) = super::parse("[finder]\neditr = \"vi\"\n");
+        assert!(warnings[0].contains("editr"), "{warnings:?}");
     }
 
     #[test]

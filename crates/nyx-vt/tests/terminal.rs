@@ -191,6 +191,49 @@ fn decrqm_private_and_ansi() {
 }
 
 #[test]
+fn editor_mode() {
+    let mut t = term(80, 24);
+    assert!(!t.mode().contains(TermMode::EDITOR));
+    assert_eq!(ask(&mut t, "\x1b[?5522$p"), "\x1b[?5522;2$y");
+    feed(&mut t, "\x1b[?5522h");
+    assert!(t.mode().contains(TermMode::EDITOR));
+    assert_eq!(ask(&mut t, "\x1b[?5522$p"), "\x1b[?5522;1$y");
+    // Kept across screen switches.
+    feed(&mut t, "\x1b[?1049h");
+    assert!(t.mode().contains(TermMode::EDITOR));
+    feed(&mut t, "\x1b[?1049l");
+    assert!(t.mode().contains(TermMode::EDITOR));
+    feed(&mut t, "\x1b[?5522l");
+    assert!(!t.mode().contains(TermMode::EDITOR));
+    assert_eq!(ask(&mut t, "\x1b[?5522$p"), "\x1b[?5522;2$y");
+    // RIS clears it.
+    feed(&mut t, "\x1b[?5522h\x1bc");
+    assert!(!t.mode().contains(TermMode::EDITOR));
+    // The ANSI mode of the same number is not it.
+    feed(&mut t, "\x1b[5522h");
+    assert!(!t.mode().contains(TermMode::EDITOR));
+}
+
+#[test]
+fn osc52_copy_of_megabytes() {
+    let mut t = term(80, 24);
+    let text = "x".repeat(3 << 20);
+    let mut b64 = String::new();
+    // Base64 of "xxx" is "eHh4"; 3 MB of 'x' is a whole number of groups.
+    for _ in 0..(text.len() / 3) {
+        b64.push_str("eHh4");
+    }
+    feed(&mut t, &format!("\x1b]52;c;{b64}\x07"));
+    assert_eq!(
+        events(&mut t),
+        vec![Event::ClipboardStore {
+            clipboard: ClipboardKind::Clipboard,
+            text
+        }]
+    );
+}
+
+#[test]
 fn decrqss() {
     let mut t = term(80, 24);
     assert_eq!(ask(&mut t, "\x1bP$qm\x1b\\"), "\x1bP1$r0m\x1b\\");

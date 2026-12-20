@@ -3,9 +3,9 @@
 ⌘K, or the ⌘K button in the title bar, opens the finder on the focused
 pane's current directory (the home directory when that is unknown). It lists
 every file under it and narrows the list as you type. Return opens the
-selected file in your editor, in a new tab that starts in that directory; the
-tab closes when the editor exits. ⌘K again, Esc or a click outside closes the
-finder.
+selected file in NyX's [editor](editor.md), in a new tab that starts in that
+directory; the tab closes when the editor exits. ⌘K again, Esc or a click
+outside closes the finder.
 
 | Keys | Action |
 |---|---|
@@ -44,12 +44,16 @@ best 300.
 
 ## The editor
 
-The file opens in `VISUAL`, else `EDITOR`, else `vim`, taken from your login
-shell's environment: NyX runs your shell as a login shell with `-i -c`, so
-variables and `PATH` set in its startup files (`.zprofile`, `.zshrc`, ...)
-apply, as do variables from `[env]` in the config. The value may hold
-arguments, such as `code --wait`. When the editor cannot be found, the tab
-says so and closes on Return.
+The file opens in NyX's built-in editor, `nyx edit` (see
+[editor.md](editor.md)), run directly without a shell.
+
+To use another editor, set `editor` in the `[finder]` table of the
+[config](configuration.md), as a command line such as `"nvim"` or
+`"zed --wait"`. NyX runs it through your shell as a login shell with
+`-i -c`, so variables and `PATH` set in its startup files (`.zprofile`,
+`.zshrc`, ...) apply, as do variables from `[env]` in the config; the file
+is added as the last argument. `VISUAL` and `EDITOR` are not used. When the
+command cannot be found, the tab says so and closes on Return.
 
 A restored session brings such a tab back as an ordinary shell in the same
 directory.

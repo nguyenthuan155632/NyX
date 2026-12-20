@@ -13,6 +13,7 @@ ignore = "0.4"
 glyphon = "0.12"
 libc = "0.2"
 memmap2 = "0.9"
+nyx-edit = { path = "crates/nyx-edit" }
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
 nyx-vt = { path = "crates/nyx-vt" }
@@ -36,7 +37,7 @@ name = "engine"
 harness = false
 
 [workspace]
-members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images"]
+members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit"]
 # Built on its own with cargo-fuzz; vendor holds patched dependencies.
 exclude = ["crates/nyx-vt/fuzz", "vendor"]
 
