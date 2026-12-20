@@ -5,9 +5,25 @@
 
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct TabInfo {
     pub title: String,
     pub active: bool,
+    /// The tab is being renamed: its title is a text field.
+    pub edit: Option<TabEdit>,
+}
+
+/// The text field of a tab being renamed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabEdit {
+    /// The text, with any IME composition in it.
+    pub text: String,
+    /// Byte offset of the caret in `text`.
+    pub caret: usize,
+    /// All of it is selected.
+    pub selected: bool,
+    /// Byte range of the composition in `text`.
+    pub preedit: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -43,7 +59,7 @@ pub struct FinderItem {
     pub badge: String,
 }
 
-/// The file finder (⌘K).
+/// The file finder (⌘P).
 pub struct FinderView {
     pub query: String,
     /// The directory searched, as shown ("~/src/nyx").
@@ -116,7 +132,7 @@ pub enum Hit {
     TabsLeft,
     TabsRight,
     NewTab,
-    /// The ⌘K chip: opens the finder.
+    /// The ⌘P chip: opens the finder.
     FinderButton,
     SplitButton,
     /// Shows or hides the watermark.
@@ -132,6 +148,8 @@ pub enum Hit {
     Glass,
     /// The search field (swallows the click).
     Find,
+    /// The text field of a tab being renamed.
+    Rename,
 }
 
 pub struct Layout {
@@ -149,6 +167,8 @@ pub struct Layout {
     /// First tab shown; differs from `UiState::tab_scroll` after revealing
     /// the active tab or when fewer tabs need scrolling.
     pub tab_scroll: usize,
+    /// The caret of a tab being renamed, for the input method's window.
+    pub caret: Option<Rect>,
 }
 
 impl Layout {
@@ -203,6 +223,9 @@ const GLASS_W: f32 = 330.0;
 const GLASS_H: f32 = 196.0;
 const FIND_W: f32 = 320.0;
 const FIND_H: f32 = 38.0;
+/// Width of the text field of a tab being renamed.
+const FIELD_MIN: f32 = 120.0;
+const FIELD_MAX: f32 = 260.0;
 const FILL_MIN: f32 = 0.2;
 const BLUR_MAX: f32 = 60.0;
 /// Narrowest a program's status segment is cut to; past that it is dropped.
@@ -268,6 +291,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         under: Vec::with_capacity(48 + 4 * state.tabs.len() + 3 * state.panes.len()),
         over: Vec::new(),
         hits: Vec::with_capacity(8 + 2 * state.tabs.len()),
+        caret: None,
     };
     let tab_scroll = title_bar(&mut ui, state);
     let watermark = state.watermark.then(|| watermark(state, s)).flatten();
@@ -291,6 +315,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         fill_track,
         blur_track,
         tab_scroll,
+        caret: ui.caret,
     }
 }
 
@@ -303,6 +328,7 @@ struct Ui<'a> {
     under: Vec<Prim>,
     over: Vec<Prim>,
     hits: Vec<(Rect, Hit)>,
+    caret: Option<Rect>,
 }
 
 impl Ui<'_> {
@@ -347,12 +373,12 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: glass, split, watermark, then the
-    // ⌘K chip.
+    // ⌘P chip.
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
     let open = st.finder.is_some();
-    let text = if open { "⌘K open" } else { "⌘K" };
+    let text = if open { "⌘P open" } else { "⌘P" };
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
@@ -460,8 +486,18 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
     let start = TABS_X * s;
     let n = st.tabs.len();
 
-    let natural: Vec<f32> =
-        st.tabs.iter().map(|t| ui.m.text_width(&t.title, Font::UiMedium, size)).collect();
+    // A tab being renamed is as wide as its text, but never narrower than
+    // `FIELD_MIN` nor wider than `FIELD_MAX`; past that the text scrolls.
+    let (field_min, field_max) = (FIELD_MIN * s, FIELD_MAX * s);
+    let natural: Vec<f32> = st
+        .tabs
+        .iter()
+        .map(|t| match &t.edit {
+            Some(e) => (ui.m.text_width(&e.text, Font::UiMedium, size) + 12.0 * s).clamp(field_min, field_max),
+            None => ui.m.text_width(&t.title, Font::UiMedium, size),
+        })
+        .collect();
+    let floor = |i: usize| if st.tabs[i].edit.is_some() { field_min } else { 0.0 };
     let chrome = |i: usize| {
         let dot = if st.tabs[i].active { dot } else { 0.0 };
         pad + dot + close_gap + close + close_pad
@@ -472,7 +508,7 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
     let overflow = n > 1 && cap < MIN_TITLE * s;
     let (first, end, strip) = if overflow {
         cap = MIN_TITLE * s;
-        let outer = |i: usize| chrome(i) + natural[i].min(cap) + gap;
+        let outer = |i: usize| chrome(i) + natural[i].min(cap).max(floor(i)) + gap;
         let room = room - 2.0 * (arrow + gap);
         let fits = |a: usize, b: usize| (a..b).map(outer).sum::<f32>() <= room;
         let mut first = st.tab_scroll.min(n - 1);
@@ -522,7 +558,7 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
     let mut x = strip;
     let mut end_shown = first;
     for (i, (tab, &natural)) in st.tabs.iter().zip(&natural).enumerate().take(end).skip(first) {
-        let text_w = natural.min(cap).min(limit - right_arrow - x - chrome(i));
+        let text_w = natural.min(cap).max(floor(i)).min(limit - right_arrow - x - chrome(i));
         if text_w < 0.0 {
             break;
         }
@@ -546,9 +582,14 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
             (false, _, true) => TEXT,
             (false, _, false) => DIM,
         };
+        ui.hits.push((pill, Hit::Tab(i)));
+        if let Some(edit) = &tab.edit {
+            tab_field(ui, edit, Rect::new(tx - 5.0 * s, cy - 11.0 * s, text_w + 10.0 * s, 22.0 * s), size);
+            x += w + gap;
+            continue;
+        }
         let title = ellipsize(ui, &tab.title, Font::UiMedium, size, text_w);
         label(&mut ui.under, tx, cy, title, (Font::UiMedium, size, color), Some(text_w));
-        ui.hits.push((pill, Hit::Tab(i)));
 
         let r = Rect::new(pill.x + pill.w - close_pad - close, cy - close / 2.0, close, close);
         if hovered {
@@ -582,6 +623,38 @@ fn tabs(ui: &mut Ui, st: &UiState, cy: f32, limit: f32) -> usize {
         ui.hits.push((r, Hit::NewTab));
     }
     first
+}
+
+/// The text field of a tab being renamed, in `field`: the text from where
+/// the caret stays in view, the selection or the composition marked, the
+/// caret.
+fn tab_field(ui: &mut Ui, e: &TabEdit, field: Rect, size: f32) {
+    let s = ui.s;
+    framed(&mut ui.under, field, 6.0 * s, rgb(0x0B0F19, 0.55), mint(0.55), ui.hair);
+    ui.hits.push((field, Hit::Rename));
+    let (x0, room) = (field.x + 5.0 * s, (field.w - 10.0 * s).max(0.0));
+    let cy = field.y + field.h / 2.0;
+    let caret = e.caret.min(e.text.len());
+    // Drop characters from the front until the caret fits.
+    let mut start = 0;
+    while start < caret && ui.width(&e.text[start..caret], Font::UiMedium, size) > room - 2.0 * s {
+        start += e.text[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    let shown = &e.text[start..];
+    let x_of = |ui: &mut Ui, at: usize| x0 + ui.width(&e.text[start..at.max(start)], Font::UiMedium, size).min(room);
+    if e.selected && !shown.is_empty() {
+        let w = ui.width(shown, Font::UiMedium, size).min(room);
+        quad(&mut ui.under, Rect::new(x0 - 1.0 * s, cy - 8.0 * s, w + 2.0 * s, 16.0 * s), 3.0 * s, mint(0.32));
+    }
+    if let Some((a, b)) = e.preedit.filter(|&(a, b)| a <= b && b <= e.text.len()) {
+        let (xa, xb) = (x_of(ui, a), x_of(ui, b));
+        quad(&mut ui.under, Rect::new(xa, cy + 7.0 * s, (xb - xa).max(0.0), 1.0 * s), 0.0, BRIGHT);
+    }
+    label(&mut ui.under, x0, cy, shown, (Font::UiMedium, size, BRIGHT), Some(room));
+    let cx = x_of(ui, caret);
+    let caret = Rect::new(cx, cy - 8.0 * s, 1.5 * s, 16.0 * s);
+    quad(&mut ui.under, caret, 0.0, MINT);
+    ui.caret = Some(caret);
 }
 
 /// Scroll arrow of an overflowing tab strip; inert at the end it points to.
@@ -1377,7 +1450,7 @@ mod tests {
     }
 
     fn tabs(n: usize) -> Vec<TabInfo> {
-        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0 }).collect()
+        (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, edit: None }).collect()
     }
 
     fn items(n: usize) -> Vec<FinderItem> {
@@ -1517,6 +1590,7 @@ mod tests {
             under: Vec::new(),
             over: Vec::new(),
             hits: Vec::new(),
+            caret: None,
         };
         let text = "e\u{301}e\u{301}e\u{301}e\u{301}";
         let out = ellipsize(&mut ui, text, Font::Ui, 10.0, 6.0 * 3.0);
@@ -1525,14 +1599,14 @@ mod tests {
         assert_eq!(ellipsize(&mut ui, "abcdef", Font::Ui, 10.0, 1.0), "…");
     }
 
-    /// In narrow windows the tab strip stops before the ⌘K chip: pills,
+    /// In narrow windows the tab strip stops before the ⌘P chip: pills,
     /// arrows and the new-tab button, as drawn and as hit.
     #[test]
     fn tab_strip_stays_left_of_the_buttons() {
         let status = StatusInfo::default();
         let long = |n: usize| -> Vec<TabInfo> {
             (0..n)
-                .map(|i| TabInfo { title: format!("~/workspaces/project-{i}/a/long/path · nvim"), active: i == n - 1 })
+                .map(|i| TabInfo { title: format!("~/workspaces/project-{i}/a/long/path · nvim"), active: i == n - 1, edit: None })
                 .collect()
         };
         for (n, t) in [1, 2, 5].into_iter().flat_map(|n| [(n, tabs(n)), (n, long(n))]) {
@@ -1586,10 +1660,53 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_being_renamed_holds_a_field() {
+        let status = StatusInfo::default();
+        let mut t = tabs(3);
+        t[0].edit = Some(TabEdit { text: "api".into(), caret: 3, selected: true, preedit: None });
+        let l = build(&state(1400.0, 800.0, &t, &status), &mut Fake);
+        let pill = rect_of(&l, Hit::Tab(0));
+        let field = rect_of(&l, Hit::Rename);
+        assert!(field.x >= pill.x && field.x + field.w <= pill.x + pill.w, "{field:?} in {pill:?}");
+        assert!(field.y >= pill.y && field.y + field.h <= pill.y + pill.h);
+        assert!(field.w >= FIELD_MIN * 2.0, "a usable width: {field:?}");
+        // The field is above the pill, so a click in it is the field's; no
+        // close button while renaming.
+        assert_eq!(l.hit(field.x + 2.0, field.y + 2.0), Hit::Rename);
+        assert!(!l.hits.iter().any(|(_, h)| *h == Hit::TabClose(0)));
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::TabClose(1)));
+        let caret = l.caret.expect("a caret");
+        assert!(caret.x > field.x && caret.x + caret.w < field.x + field.w);
+        assert!(labels(&l.under).iter().any(|lb| lb.text == "api"));
+
+        // A long text scrolls: the caret at its end stays in the field, and
+        // the text drawn is cut at the front.
+        let long = "a long name that is wider than the field can ever show".to_string();
+        t[0].edit = Some(TabEdit { caret: long.len(), text: long.clone(), selected: false, preedit: None });
+        let l = build(&state(1400.0, 800.0, &t, &status), &mut Fake);
+        let field = rect_of(&l, Hit::Rename);
+        let pill = rect_of(&l, Hit::Tab(0));
+        assert!(field.x + field.w <= pill.x + pill.w);
+        let caret = l.caret.unwrap();
+        assert!(caret.x + caret.w <= field.x + field.w, "{caret:?} in {field:?}");
+        let text = labels(&l.under).into_iter().find(|lb| long.ends_with(lb.text.as_str()) && lb.text.len() > 5).unwrap();
+        assert!(text.text.len() < long.len());
+        // Caret at the start: the text starts at its beginning.
+        t[0].edit = Some(TabEdit { caret: 0, text: long.clone(), selected: false, preedit: None });
+        let l = build(&state(1400.0, 800.0, &t, &status), &mut Fake);
+        assert!(labels(&l.under).iter().any(|lb| lb.text == long));
+        let field = rect_of(&l, Hit::Rename);
+        assert!(l.caret.unwrap().x < field.x + 8.0 * 2.0);
+        // No field, no caret.
+        let l = build(&state(1400.0, 800.0, &tabs(3), &status), &mut Fake);
+        assert!(l.caret.is_none());
+    }
+
+    #[test]
     fn every_tab_is_reachable() {
         let status = StatusInfo::default();
         let t: Vec<TabInfo> = (0..12)
-            .map(|i| TabInfo { title: format!("server {i} · pnpm dev"), active: i == 9 })
+            .map(|i| TabInfo { title: format!("server {i} · pnpm dev"), active: i == 9, edit: None })
             .collect();
         let mut st = state(1300.0, 800.0, &t, &status);
         st.tab_scroll = 0;
@@ -1602,7 +1719,7 @@ mod tests {
             .collect();
         assert!(shown.len() < 12 && shown.contains(&9), "{shown:?}");
         assert_eq!(l.tab_scroll, shown[0]);
-        // Arrows lead to the rest; everything stays left of the ⌘K chip.
+        // Arrows lead to the rest; everything stays left of the ⌘P chip.
         let left = rect_of(&l, Hit::TabsLeft);
         let finder_btn = rect_of(&l, Hit::FinderButton);
         for (r, h) in &l.hits {

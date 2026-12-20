@@ -61,7 +61,8 @@ How these were measured, and how to run them yourself:
 
 **A window worth looking at**
 - Translucent glass background with live fill and blur controls (⌘⇧O)
-- Tabs in the title bar
+- Tabs in the title bar, named after the file being edited or the current
+  directory; double-click a tab (or ⌘⇧R) to give it a name of your own
 - The NyX mark pressed faintly into the background, with a button to hide it
 - Splits, right and down, nested as deep as you like, with draggable dividers
 - Session restore: quit, relaunch, and your windows, tabs, splits and
@@ -84,7 +85,7 @@ How these were measured, and how to run them yourself:
   running, and name it
 
 **A file finder**
-- ⌘K lists every file under the current directory, skipping what .gitignore
+- ⌘P lists every file under the current directory, skipping what .gitignore
   ignores. Type a few letters of a path, press Return, and the file opens in
   NyX's editor in a new tab. See [docs/finder.md](docs/finder.md).
 
@@ -149,7 +150,7 @@ nyx ~/work/project                                    # open a directory from an
 | | |
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
-| [File finder](docs/finder.md) | ⌘K: what it lists, how it matches, which editor opens the file |
+| [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |

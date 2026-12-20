@@ -51,6 +51,9 @@ pub struct Frame {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabState {
+    /// The name the tab was given, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Index of the focused pane, in reading order.
     #[serde(default)]
     pub focus: usize,
@@ -88,7 +91,7 @@ pub struct Restored {
 
 impl TabState {
     /// Saved form of a tab; `cwd` gives each pane's working directory.
-    pub fn capture(tree: &Tree, focus: u64, mut cwd: impl FnMut(u64) -> Option<PathBuf>) -> Self {
+    pub fn capture(tree: &Tree, focus: u64, name: Option<&str>, mut cwd: impl FnMut(u64) -> Option<PathBuf>) -> Self {
         let panes = tree
             .walk()
             .into_iter()
@@ -107,6 +110,7 @@ impl TabState {
             })
             .collect();
         Self {
+            name: name.map(str::to_string),
             focus: tree.ids().iter().position(|&id| id == focus).unwrap_or(0),
             panes,
         }
@@ -287,7 +291,7 @@ mod tests {
         tree.split(2, 3, Split::Down);
         tree.set_ratio(&[], 0.3);
         tree.set_ratio(&[true], 0.75);
-        TabState::capture(&tree, 3, |id| Some(PathBuf::from(format!("/work/{id}"))))
+        TabState::capture(&tree, 3, None, |id| Some(PathBuf::from(format!("/work/{id}"))))
     }
 
     fn session() -> Session {
@@ -302,6 +306,7 @@ mod tests {
                 active: 1,
                 tabs: vec![
                     TabState {
+                        name: Some("build \"x\" 日本".into()),
                         focus: 0,
                         panes: vec![Node::Pane { cwd: None }],
                     },
@@ -322,6 +327,21 @@ mod tests {
         let text = saved.to_text().unwrap();
         assert!(text.starts_with("version = 1\n"), "{text}");
         assert_eq!(Session::parse(&text), Some(saved));
+    }
+
+    #[test]
+    fn tab_names_are_kept_and_optional() {
+        let text = session().to_text().unwrap();
+        let loaded = Session::parse(&text).unwrap();
+        assert_eq!(loaded.windows[0].tabs[0].name.as_deref(), Some("build \"x\" 日本"));
+        assert_eq!(loaded.windows[0].tabs[1].name, None);
+        // A tab without a name writes none.
+        assert_eq!(text.matches("name =").count(), 1, "{text}");
+        // Files from before names load as tabs without one.
+        let old = "version = 1\n[[windows]]\n[[windows.tabs]]\nfocus = 0\npanes = [{ kind = \"pane\", cwd = \"/tmp\" }]\n";
+        let loaded = Session::parse(old).unwrap();
+        assert_eq!(loaded.windows[0].tabs[0].name, None);
+        assert_eq!(loaded.first_cwd(), Some(PathBuf::from("/tmp")));
     }
 
     #[test]

@@ -99,7 +99,7 @@ pub struct Glass {
     pub watermark: bool,
 }
 
-/// The file finder (Cmd+K).
+/// The file finder (Cmd+P).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Finder {

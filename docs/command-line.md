@@ -42,13 +42,14 @@ window's tabs in tab bar order, with four fields separated by tab
 characters: the window's number (the `windowNumber` macOS gives it, which is
 also its CGWindowID, so window lists and screen capture find the same
 window), the tab's place in the tab bar from 0, `1` for the window's active
-tab or `0`, and the title the tab bar shows, with tabs, newlines and other
-control characters turned into spaces. A window not on screen yet is not
-listed.
+tab or `0`, and the title the tab bar shows (its name, the file being
+edited or the directory, see [tab titles](shortcuts.md#tab-titles)), with
+tabs, newlines and other control characters turned into spaces. A window
+not on screen yet is not listed.
 
 ```
-4521	0	0	~/work/nyx
-4521	1	1	vim src/main.rs
+4521	0	0	nyx
+4521	1	1	main.rs
 88	0	1	~
 ```
 

@@ -74,8 +74,11 @@ fn edits_saves_and_quits_on_a_pty() {
     let args = Args { path: path.clone(), line: Some(2), col: Some(5), opts: Default::default() };
     let editor = thread::spawn(move || tty::run_on(slave, slave, args, false));
     let mut pty = Pty { master, term: nyx_vt::Terminal::new(60, 12, nyx_vt::Config::default()) };
+    // A title from before the editor, put back when it leaves.
+    pty.term.advance(b"\x1b]2;shell\x07");
 
     pty.until("the first paint", |p| p.has("Ln 2, Col 5"));
+    pty.until("the title", |p| p.term.title() == Some("main.rs"));
     assert!(pty.term.mode().contains(nyx_vt::TermMode::EDITOR), "the editor announces itself");
     assert!(pty.term.mode().contains(nyx_vt::TermMode::ALT_SCREEN));
     assert!(pty.term.mode().contains(nyx_vt::TermMode::BRACKETED_PASTE));
@@ -91,8 +94,10 @@ fn edits_saves_and_quits_on_a_pty() {
     // Typing, a paste and Cmd+S as NyX sends them.
     pty.send(b"mut ");
     pty.send(b"\x1b[200~// pasted\r\n\x1b[201~");
+    pty.until("the modified title", |p| p.term.title() == Some("● main.rs"));
     pty.send(b"\x1b[115;9u");
     pty.until("the save", |p| p.has("Saved"));
+    pty.until("the saved title", |p| p.term.title() == Some("main.rs"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {\n    mut // pasted\nlet s = \"日本\";\n}\n");
 
     // Find: Cmd+F, a query, the count.
@@ -110,6 +115,7 @@ fn edits_saves_and_quits_on_a_pty() {
     // The terminal is as it was: no announcement, main screen.
     pty.until("the editor to leave", |p| !p.term.mode().contains(nyx_vt::TermMode::EDITOR));
     assert!(!pty.term.mode().contains(nyx_vt::TermMode::ALT_SCREEN));
+    assert_eq!(pty.term.title(), Some("shell"), "the title from before is back");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {\n    mut // pasted\nlet s = \"日本\";\n}\n");
 
     unsafe {

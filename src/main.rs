@@ -16,6 +16,7 @@ mod session;
 mod setup;
 mod startup;
 mod status;
+mod tabs;
 mod terminal;
 mod ui;
 mod watermark;
@@ -49,7 +50,7 @@ use session::{Frame, Placement, Session, TabState, WindowState};
 use terminal::{PaneTerm, SharedTerm};
 use ui::{Hit, Layout};
 
-const TITLE: &str = "NyX";
+const TITLE: &str = tabs::DEFAULT_TITLE;
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 /// Space between split panes. None: ui.rs draws the divider line inside the
 /// edge of the pane before it.
@@ -221,6 +222,14 @@ struct Pane {
     pty: Pty,
     /// Set by the shell; `None` until it sets one.
     title: Option<String>,
+    /// `title` was set by a job the shell ran rather than by the shell at
+    /// its prompt; cleared when the job ends.
+    title_by_job: bool,
+    /// The shell's directory as last seen, for the tab title: from the
+    /// status bar lookups, and read at once after a prompt.
+    cwd: Option<PathBuf>,
+    /// An editor that announced itself (?5522) runs in the pane.
+    editing: bool,
     /// Grid size (columns, lines), kept in sync with the terminal.
     grid: (usize, usize),
     /// Cell size in pixels last given to the PTY, with `grid`.
@@ -255,6 +264,8 @@ struct Pane {
     /// The editor it runs, for a file opened from the finder, rather than
     /// a shell.
     editor: Option<startup::Editor>,
+    /// The name of the file that editor opened.
+    file: Option<String>,
 }
 
 /// A program that ends sooner than this after starting keeps its pane open,
@@ -389,6 +400,21 @@ impl Pane {
 struct Tab {
     tree: Tree,
     focus: u64,
+    /// The name it was given; `None` names it after its focused pane.
+    name: Option<String>,
+    /// The tab is being renamed (only ever the active tab).
+    rename: Option<tabs::Rename>,
+}
+
+impl Tab {
+    fn new(tree: Tree, focus: u64) -> Self {
+        Tab {
+            tree,
+            focus,
+            name: None,
+            rename: None,
+        }
+    }
 }
 
 enum Drag {
@@ -411,7 +437,7 @@ struct ChromeKey {
     height: f32,
     scale: f32,
     focused: bool,
-    tabs: Vec<(String, bool)>,
+    tabs: Vec<ui::TabInfo>,
     status: StatusKey,
     panes: Vec<(Rect, bool)>,
     /// The finder: what its list shows (`Finder::rev`), selected, scroll.
@@ -477,6 +503,8 @@ struct Win {
     /// the session saves while it is, so it reopens as an ordinary window.
     windowed_frame: Option<Frame>,
     last_title_click: Option<Instant>,
+    /// When and which tab was last clicked: a second click renames it.
+    last_tab_click: Option<(Instant, usize)>,
     /// Frame CPU time, smoothed; `frame_shown` is what the status bar shows,
     /// updated at most twice a second so it can be read (and so the chrome
     /// is not rebuilt for it every frame).
@@ -752,6 +780,7 @@ impl App {
                 captured: Capture::default(),
                 windowed_frame: None,
                 last_title_click: None,
+                last_tab_click: None,
                 frame_ms: 0.0,
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
@@ -807,10 +836,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return Ok(());
         };
-        win.tabs.push(Tab {
-            tree: Tree::new(id),
-            focus: id,
-        });
+        win.tabs.push(Tab::new(Tree::new(id), id));
         win.active = win.tabs.len() - 1;
         self.after_focus(wid, before);
         Ok(())
@@ -869,6 +895,7 @@ impl App {
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
         let editor = (edit.is_some() && cwd.is_some()).then(|| startup::editor(&self.config));
+        let cwd_for_title = cwd.clone();
         let command = match (edit, &cwd) {
             (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, &self.reach, id),
             _ => startup::command(&self.config, cwd, &self.reach, id),
@@ -894,6 +921,10 @@ impl App {
         };
         pane.started = Instant::now();
         pane.editor = editor;
+        pane.file = edit.filter(|_| editor.is_some()).and_then(|f| {
+            Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned())
+        });
+        pane.cwd = cwd_for_title;
         pane.term
             .lock()
             .set_cell_size(metrics.cell_w as u16, metrics.cell_h as u16);
@@ -944,6 +975,9 @@ impl App {
             term,
             pty,
             title: None,
+            title_by_job: false,
+            cwd: None,
+            editing: false,
             grid,
             cell_px: (0, 0),
             rect,
@@ -962,6 +996,7 @@ impl App {
             started: Instant::now(),
             ended: false,
             editor: None,
+            file: None,
         })
     }
 
@@ -1137,7 +1172,7 @@ impl App {
                 tabs: win
                     .tabs
                     .iter()
-                    .map(|tab| TabState::capture(&tab.tree, tab.focus, |id| self.pane_cwd(id)))
+                    .map(|tab| TabState::capture(&tab.tree, tab.focus, tab.name.as_deref(), |id| self.pane_cwd(id)))
                     .collect(),
             })
             .collect();
@@ -1276,7 +1311,10 @@ impl App {
         let ids = tree.ids();
         let focus = if ids.contains(&restored.focus) { restored.focus } else { ids[0] };
         if let Some(win) = self.windows.get_mut(&wid) {
-            win.tabs.push(Tab { tree, focus });
+            win.tabs.push(Tab {
+                name: saved.name.as_deref().and_then(tabs::clean_name),
+                ..Tab::new(tree, focus)
+            });
         }
         true
     }
@@ -1342,6 +1380,14 @@ impl App {
     /// Call after anything that may change the active tab or focused pane;
     /// `before` is the focused pane from before the change.
     fn after_focus(&mut self, wid: WindowId, before: Option<u64>) {
+        // Another tab was chosen: a rename in progress is kept.
+        if self
+            .windows
+            .get(&wid)
+            .is_some_and(|w| w.tabs.iter().enumerate().any(|(i, t)| t.rename.is_some() && i != w.active))
+        {
+            self.end_rename(wid, true);
+        }
         if let Some(win) = self.windows.get_mut(&wid) {
             // A divider drag is left alone: `drag_to` ends it once its tab
             // or that tab's panes are no longer the ones it was grabbed in.
@@ -1380,11 +1426,19 @@ impl App {
         self.redraw(wid);
     }
 
+    /// The title the tab strip, the window and `nyx tabs` show for a tab
+    /// (see `tabs::title`).
     fn tab_title(&self, tab: &Tab) -> String {
-        self.panes
-            .get(&tab.focus)
-            .and_then(|p| p.title.clone())
-            .unwrap_or_else(|| TITLE.into())
+        let pane = self.panes.get(&tab.focus);
+        tabs::title(&tabs::TitleParts {
+            name: tab.name.as_deref(),
+            editing: pane.is_some_and(|p| p.editing || p.editor.is_some()),
+            file: pane.and_then(|p| p.file.as_deref()),
+            program: pane.and_then(|p| p.title.as_deref()),
+            job_title: pane.is_some_and(|p| p.title_by_job && p.git.process.is_some()),
+            cwd: pane.and_then(|p| p.cwd.as_deref()),
+            home: tabs::home(),
+        })
     }
 
     /// Native window title (Mission Control, Window menu) follows the active tab.
@@ -1425,6 +1479,9 @@ impl App {
         if let Some(find) = win.find.as_mut() {
             composing |= !std::mem::take(&mut find.preedit).is_empty();
         }
+        for rename in win.tabs.iter_mut().filter_map(|t| t.rename.as_mut()) {
+            composing |= !std::mem::take(&mut rename.preedit).is_empty();
+        }
         if composing {
             // winit asks the input method to discard its composition when
             // input is turned off.
@@ -1435,6 +1492,18 @@ impl App {
     }
 
     fn update_ime_area(&self, wid: WindowId) {
+        // A tab being renamed: at its caret, once the chrome shows it.
+        if let Some(win) = self.windows.get(&wid)
+            && win.tabs.iter().any(|t| t.rename.is_some())
+        {
+            if let Some(caret) = win.chrome.as_ref().and_then(|(_, l)| l.caret) {
+                win.window.set_ime_cursor_area(
+                    PhysicalPosition::new(caret.x, caret.y),
+                    PhysicalSize::new(caret.w, caret.h),
+                );
+            }
+            return;
+        }
         let (Some(win), Some(pane)) = (self.windows.get(&wid), self.focused(wid)) else {
             return;
         };
@@ -1466,7 +1535,11 @@ impl App {
                 .tabs
                 .iter()
                 .enumerate()
-                .map(|(i, t)| (self.tab_title(t), i == win.active))
+                .map(|(i, t)| ui::TabInfo {
+                    title: self.tab_title(t),
+                    active: i == win.active,
+                    edit: t.rename.as_ref().map(tabs::Rename::view),
+                })
                 .collect(),
             status: StatusKey {
                 branch: pane.and_then(|p| p.git.branch.clone()),
@@ -1519,14 +1592,6 @@ impl App {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        let tabs: Vec<ui::TabInfo> = key
-            .tabs
-            .iter()
-            .map(|(title, active)| ui::TabInfo {
-                title: title.clone(),
-                active: *active,
-            })
-            .collect();
         let s = &key.status;
         let status = ui::StatusInfo {
             branch: s.branch.clone(),
@@ -1558,7 +1623,7 @@ impl App {
             height: key.height,
             scale: key.scale,
             window_focused: key.focused,
-            tabs: &tabs,
+            tabs: &key.tabs,
             status: &status,
             panes: &panes,
             finder: finder.as_ref(),
@@ -1578,7 +1643,11 @@ impl App {
             win.reveal_active = false;
             key.tab_scroll = win.tab_scroll;
             key.reveal_active = false;
+            let caret = layout.caret.is_some();
             win.chrome = Some((key, layout));
+            if caret {
+                self.update_ime_area(wid);
+            }
         }
     }
 
@@ -1786,7 +1855,18 @@ impl App {
         startup::mark_once("first shell output");
         let wid = pane.window;
         // Collecting an empty drain does not allocate.
-        let events: Vec<nyx_vt::Event> = pane.term.lock().term.drain_events().collect();
+        let (events, editing): (Vec<nyx_vt::Event>, bool) = {
+            let mut guard = pane.term.lock();
+            let editing = guard.term.mode().contains(TermMode::EDITOR);
+            (guard.term.drain_events().collect(), editing)
+        };
+        let unknown_cwd = pane.cwd.is_none();
+        if pane.editing != editing {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.editing = editing;
+            }
+            self.tab_title_changed(id);
+        }
         let mut hover = false;
         if let Some(win) = self.windows.get(&wid)
             && win.rects.iter().any(|(p, _)| *p == id)
@@ -1808,8 +1888,12 @@ impl App {
         if self.focused_pane(wid) == Some(id) {
             self.request_git(id);
         }
+        // A prompt (OSC 133) or a directory report (OSC 7) may follow a
+        // `cd`: read the directory now rather than wait for the lookup.
+        let mut read_cwd = unknown_cwd;
         for event in events {
             match event {
+                nyx_vt::Event::CwdChanged(_) => read_cwd = true,
                 nyx_vt::Event::Title(title) => self.set_pane_title(id, Some(title)),
                 nyx_vt::Event::ResetTitle => self.set_pane_title(id, None),
                 nyx_vt::Event::ClipboardStore { text, .. } => self.set_clipboard(text),
@@ -1831,7 +1915,11 @@ impl App {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.finished(exit, Instant::now());
                         pane.segments.command_finished();
+                        if std::mem::take(&mut pane.title_by_job) {
+                            self.tab_title_changed(id);
+                        }
                     }
+                    read_cwd = true;
                 }
                 nyx_vt::Event::UserVar { name, value } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
@@ -1854,6 +1942,44 @@ impl App {
                 // synchronized update and colour changes.
                 _ => {}
             }
+        }
+        if read_cwd {
+            self.refresh_cwd(id);
+        }
+    }
+
+    /// Read the directory of pane `id`'s shell now, for the tab title.
+    fn refresh_cwd(&mut self, id: u64) {
+        let Some(pane) = self.panes.get(&id).filter(|p| !p.ended) else {
+            return;
+        };
+        let cwd = pane.pty.shell_cwd();
+        self.set_cwd(id, cwd);
+    }
+
+    /// The directory of pane `id`'s shell is `cwd` (if known).
+    fn set_cwd(&mut self, id: u64, cwd: Option<PathBuf>) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        if cwd.is_none() || pane.cwd == cwd {
+            return;
+        }
+        pane.cwd = cwd;
+        self.tab_title_changed(id);
+    }
+
+    /// Something a tab title is made of changed in pane `id`: when the pane
+    /// names its tab, redraw the tab strip and update the window title.
+    fn tab_title_changed(&mut self, id: u64) {
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        if let Some(win) = self.windows.get(&wid)
+            && win.tabs.iter().any(|t| t.focus == id)
+        {
+            win.window.request_redraw();
+            self.sync_title(wid);
         }
     }
 
@@ -1882,18 +2008,15 @@ impl App {
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
-        if pane.title == title {
+        // A title set while a job runs (vim, ssh) names the tab while that
+        // job runs; one the shell sets at its prompt does not.
+        let by_job = title.is_some() && !pane.ended && pane.pty.live_shell_pid().and_then(git::foreground_job).is_some();
+        if pane.title == title && pane.title_by_job == by_job {
             return;
         }
         pane.title = title;
-        let wid = pane.window;
-        // Only the focused pane of a tab names it.
-        if let Some(win) = self.windows.get(&wid)
-            && win.tabs.iter().any(|t| t.focus == id)
-        {
-            win.window.request_redraw();
-            self.sync_title(wid);
-        }
+        pane.title_by_job = by_job;
+        self.tab_title_changed(id);
     }
 
     fn git_result(&mut self, id: u64, info: GitInfo) {
@@ -1913,10 +2036,17 @@ impl App {
         }
         // A `cd`: worth saving, and found without polling.
         let moved = pane.git.cwd != info.cwd;
+        // The job that set the title has ended.
+        let job_ended = info.process.is_none() && std::mem::take(&mut pane.title_by_job);
+        let cwd = info.cwd.clone();
         pane.git = info;
         let wid = pane.window;
         if moved {
             self.mark_session();
+        }
+        self.set_cwd(id, cwd);
+        if job_ended {
+            self.tab_title_changed(id);
         }
         if self.focused_pane(wid) == Some(id) {
             self.redraw(wid);
@@ -2011,6 +2141,7 @@ impl App {
                 win.window.request_redraw();
             }
             Action::ToggleFinder => self.toggle_finder(wid),
+            Action::RenameTab => self.start_rename(wid),
             Action::SelectAll => {
                 if let Some(pane) = self.focused(wid) {
                     let mut guard = pane.term.lock();
@@ -2165,6 +2296,7 @@ impl App {
             && !self.windows.get(&wid).is_some_and(|w| {
                 w.mods.super_key()
                     || w.finder.is_some()
+                    || w.tabs.iter().any(|t| t.rename.is_some())
                     || (w.glass_open && event.logical_key == Key::Named(NamedKey::Escape))
                     || w.find.is_some()
             })
@@ -2187,6 +2319,10 @@ impl App {
             return;
         };
         let mods = win.mods;
+        if win.tabs.iter().any(|t| t.rename.is_some()) {
+            self.rename_key(event_loop, wid, &event);
+            return;
+        }
         if win.finder.is_some() {
             self.finder_key(event_loop, wid, &event);
             return;
@@ -2284,7 +2420,7 @@ impl App {
                         win.window.request_redraw();
                     }
                 }
-                // Cmd+K closes the finder; the others close it and run.
+                // Cmd+P closes the finder; the others close it and run.
                 Some(action) => {
                     self.close_finder(wid);
                     if action != Action::ToggleFinder {
@@ -2332,9 +2468,12 @@ impl App {
             return;
         };
         let pane = focus.and_then(|id| self.panes.get_mut(&id));
+        let rename = win.tabs.iter_mut().find_map(|t| t.rename.as_mut());
         match ime {
             Ime::Preedit(text, _) => {
-                if let Some(finder) = win.finder.as_mut() {
+                if let Some(rename) = rename {
+                    rename.preedit = text;
+                } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit = text;
                     finder.refilter();
                 } else if let Some(find) = win.find.as_mut() {
@@ -2347,7 +2486,10 @@ impl App {
                 self.update_ime_area(wid);
             }
             Ime::Commit(text) => {
-                if let Some(finder) = win.finder.as_mut() {
+                if let Some(rename) = rename {
+                    rename.preedit.clear();
+                    rename.insert(&text);
+                } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit.clear();
                     finder.push(&text);
                 } else if let Some(find) = win.find.as_mut() {
@@ -2370,6 +2512,9 @@ impl App {
             // The input method went away (switched, or input turned off):
             // nothing is composing any more.
             Ime::Disabled => {
+                if let Some(rename) = rename {
+                    rename.preedit.clear();
+                }
                 if let Some(finder) = win.finder.as_mut() {
                     finder.preedit.clear();
                     finder.refilter();
@@ -2387,7 +2532,135 @@ impl App {
     }
 }
 
-/// The file finder (⌘K).
+/// Renaming a tab: its title becomes a text field.
+impl App {
+    /// Rename the active tab: its title, selected, in a field in its place.
+    fn start_rename(&mut self, wid: WindowId) {
+        let focus = self.focused_pane(wid);
+        self.close_finder(wid);
+        self.end_composition(wid, focus);
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get(win.active) else {
+            return;
+        };
+        if tab.rename.is_some() {
+            return;
+        }
+        let rename = tabs::Rename::new(&self.tab_title(tab), tab.name.is_some());
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        win.glass_open = false;
+        win.reveal_active = true;
+        win.tabs[win.active].rename = Some(rename);
+        win.window.request_redraw();
+    }
+
+    /// End renaming in window `wid`, giving the tab the name typed when
+    /// `commit` (none when the field was emptied).
+    fn end_rename(&mut self, wid: WindowId, commit: bool) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        rename_composing_ended(win);
+        let mut changed = false;
+        for tab in &mut win.tabs {
+            let Some(rename) = tab.rename.take() else {
+                continue;
+            };
+            if commit {
+                let name = rename.name();
+                changed |= tab.name != name;
+                tab.name = name;
+            }
+        }
+        win.window.request_redraw();
+        if changed {
+            self.mark_session();
+        }
+        self.sync_title(wid);
+        self.update_ime_area(wid);
+    }
+
+    fn rename_mut(&mut self, wid: WindowId) -> Option<&mut tabs::Rename> {
+        let win = self.windows.get_mut(&wid)?;
+        win.tabs.iter_mut().find_map(|t| t.rename.as_mut())
+    }
+
+    /// Keys while a tab is renamed: they edit its name. Enter keeps it, Esc
+    /// drops it. ⌘Q and ⌘W drop it and go on; other shortcuts do nothing.
+    fn rename_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
+        let Some(mods) = self.windows.get(&wid).map(|w| w.mods) else {
+            return;
+        };
+        let key = &event.logical_key;
+        if mods.super_key() {
+            match key {
+                Key::Named(NamedKey::ArrowLeft) => self.edit_rename(wid, tabs::Rename::home),
+                Key::Named(NamedKey::ArrowRight) => self.edit_rename(wid, tabs::Rename::end),
+                Key::Named(NamedKey::Backspace) => self.edit_rename(wid, tabs::Rename::delete_to_start),
+                _ => match cmd_action(event, mods) {
+                    Some(Action::Paste) => {
+                        let text = self.clipboard_text();
+                        // Its first line, as a name has one.
+                        let line = text.lines().next().unwrap_or("").to_string();
+                        self.edit_rename(wid, |r| r.insert(&line));
+                    }
+                    Some(Action::SelectAll) => self.edit_rename(wid, tabs::Rename::select_all),
+                    Some(action @ (Action::Quit | Action::ClosePane)) => {
+                        self.end_rename(wid, false);
+                        self.run(event_loop, wid, action);
+                    }
+                    _ => {}
+                },
+            }
+            return;
+        }
+        let ctrl = mods.control_key();
+        match key {
+            Key::Named(NamedKey::Escape) => self.end_rename(wid, false),
+            Key::Named(NamedKey::Enter) => self.end_rename(wid, true),
+            Key::Named(NamedKey::ArrowLeft) => self.edit_rename(wid, tabs::Rename::left),
+            Key::Named(NamedKey::ArrowRight) => self.edit_rename(wid, tabs::Rename::right),
+            Key::Named(NamedKey::Home) => self.edit_rename(wid, tabs::Rename::home),
+            Key::Named(NamedKey::End) => self.edit_rename(wid, tabs::Rename::end),
+            Key::Named(NamedKey::Backspace) => self.edit_rename(wid, tabs::Rename::backspace),
+            Key::Named(NamedKey::Delete) => self.edit_rename(wid, tabs::Rename::delete),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") => self.edit_rename(wid, tabs::Rename::home),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("e") => self.edit_rename(wid, tabs::Rename::end),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("u") => self.edit_rename(wid, tabs::Rename::delete_to_start),
+            _ => {
+                if let Some(text) = event.text.as_ref().filter(|_| !ctrl) {
+                    let text = text.to_string();
+                    self.edit_rename(wid, |r| r.insert(&text));
+                }
+            }
+        }
+    }
+
+    fn edit_rename(&mut self, wid: WindowId, edit: impl FnOnce(&mut tabs::Rename)) {
+        if let Some(rename) = self.rename_mut(wid) {
+            edit(rename);
+            self.redraw(wid);
+        }
+    }
+}
+
+/// Drop what an input method composes in a tab being renamed of `win`;
+/// true when there was something, and the input method was told.
+fn rename_composing_ended(win: &mut Win) -> bool {
+    let composing = win.tabs.iter_mut().filter_map(|t| t.rename.as_mut()).any(|r| !std::mem::take(&mut r.preedit).is_empty());
+    if composing {
+        win.window.set_ime_allowed(false);
+        win.window.set_ime_allowed(true);
+        win.window.request_redraw();
+    }
+    composing
+}
+
+/// The file finder (⌘P).
 impl App {
     /// Open the finder on the focused pane's directory (home when it has
     /// none), or close it.
@@ -2687,7 +2960,7 @@ impl App {
         let icon = match (hit, win.divider_at(x, y), over_pane) {
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
-            (Hit::None, None, Some(_)) => CursorIcon::Text,
+            (Hit::None, None, Some(_)) | (Hit::Rename, _, _) => CursorIcon::Text,
             _ => CursorIcon::Default,
         };
         // While Cmd is held the hand over a link is managed below.
@@ -2813,6 +3086,16 @@ impl App {
         };
         let pressed = state == ElementState::Pressed;
         let (x, y) = win.pos();
+        // A press anywhere but in the field ends a rename and keeps the
+        // name; the click then goes where it would, on the tabs as they
+        // are with that name.
+        if pressed && win.tabs.iter().any(|t| t.rename.is_some()) && win.hit(x, y) != Hit::Rename {
+            self.end_rename(wid, true);
+            self.update_chrome(wid);
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
         // A press of a button already held means its release was lost: end
         // the drag it began, in the pane that had it or on a divider or
         // slider, before this press goes anywhere (the chrome included).
@@ -2933,7 +3216,22 @@ impl App {
                     let _ = win.window.drag_window();
                 }
             }
-            Hit::Tab(index) => self.select_tab(wid, index),
+            Hit::Tab(index) => {
+                // The second click of a double click renames the tab the
+                // first one selected.
+                let now = Instant::now();
+                let again = win
+                    .last_tab_click
+                    .take()
+                    .is_some_and(|(at, i)| i == index && now - at < MULTI_CLICK);
+                if !again {
+                    win.last_tab_click = Some((now, index));
+                }
+                self.select_tab(wid, index);
+                if again {
+                    self.start_rename(wid);
+                }
+            }
             Hit::TabsLeft | Hit::TabsRight => {
                 let delta = if hit == Hit::TabsLeft { -1 } else { 1 };
                 self.scroll_tabs(wid, delta);
@@ -2953,7 +3251,7 @@ impl App {
                 });
                 self.drag_to(wid, x, y);
             }
-            Hit::Finder | Hit::Glass | Hit::Find => {}
+            Hit::Finder | Hit::Glass | Hit::Find | Hit::Rename => {}
         }
         true
     }

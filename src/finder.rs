@@ -1,4 +1,4 @@
-//! The file finder (⌘K): the files under a directory, listed on background
+//! The file finder (⌘P): the files under a directory, listed on background
 //! threads, and a fuzzy match of the query against their paths.
 //!
 //! Listing honours .gitignore, .ignore and the global git excludes (the
@@ -6,8 +6,9 @@
 //! symlinks. Matching is a subsequence match scored the way fzf does:
 //! bonuses at the start of a path segment, after `_ - .`, at camelCase
 //! humps and for runs of consecutive characters, a small one for each
-//! character in the file name, and penalties for gaps. Smart case: the
-//! match ignores case unless the query has an uppercase letter.
+//! character in the file name, and penalties for gaps. Case is ignored,
+//! so `DatacheckScript` finds `datacheck_script.rb`; an uppercase letter
+//! of the query that meets the same letter counts a little more.
 
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -224,28 +225,26 @@ const BONUS_CONSECUTIVE: i32 = -(GAP_START + GAP_EXT);
 const FIRST_MULTIPLIER: i32 = 2;
 /// For each character matched in the file name rather than a directory.
 const BONUS_NAME: i32 = 3;
+/// For an uppercase letter of the query on the same uppercase letter.
+const BONUS_CASE: i32 = 1;
 const NONE: i32 = i32::MIN / 2;
 
 /// A query, ready to match.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    /// Without spaces; lowercase unless `case` is set.
+    /// Without spaces, in lowercase.
     bytes: Vec<u8>,
-    /// Match case: the query has an uppercase letter.
-    case: bool,
+    /// The same as typed: an uppercase letter prefers its own case.
+    typed: Vec<u8>,
     /// The query has a `/`: no preference for the file name.
     path: bool,
 }
 
 impl Query {
     pub fn new(text: &str) -> Query {
-        let case = text.chars().any(char::is_uppercase);
-        let bytes = text
-            .bytes()
-            .filter(|b| !b.is_ascii_whitespace())
-            .map(|b| if case { b } else { b.to_ascii_lowercase() })
-            .collect();
-        Query { bytes, case, path: text.contains('/') }
+        let typed: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        let bytes = typed.iter().map(u8::to_ascii_lowercase).collect();
+        Query { bytes, typed, path: text.contains('/') }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -253,7 +252,13 @@ impl Query {
     }
 
     fn eq(&self, q: u8, p: u8) -> bool {
-        q == if self.case { p } else { p.to_ascii_lowercase() }
+        q == p.to_ascii_lowercase()
+    }
+
+    /// Extra for query character `i` on `p` when it was typed in uppercase
+    /// and `p` is that very letter.
+    fn cased(&self, i: usize, p: u8) -> i32 {
+        if p.is_ascii_uppercase() && self.typed[i] == p { BONUS_CASE } else { 0 }
     }
 
     /// Smallest window `first..=last` of `path` that can hold the match,
@@ -380,7 +385,7 @@ fn run<const TRACE: bool>(query: &Query, path: &[u8], name: usize, s: &mut Scrat
     // First row.
     for (j, &b) in win.iter().enumerate() {
         if query.eq(q[0], b) {
-            s.score[j] = SCORE_MATCH + s.bonus[j] * FIRST_MULTIPLIER;
+            s.score[j] = SCORE_MATCH + s.bonus[j] * FIRST_MULTIPLIER + query.cased(0, b);
             s.chunk[j] = s.bonus[j];
         }
     }
@@ -403,11 +408,12 @@ fn run<const TRACE: bool>(query: &Query, path: &[u8], name: usize, s: &mut Scrat
             if j == 0 || !query.eq(qc, b) {
                 continue;
             }
+            let hit = SCORE_MATCH + query.cased(i, b);
             let b = s.bonus[j];
             let diag = s.score[pr + j - 1];
             let chunk = s.chunk[pr + j - 1];
-            let run = if diag > NONE { diag + SCORE_MATCH + b.max(chunk).max(BONUS_CONSECUTIVE) } else { NONE };
-            let skip = if gap > NONE { gap + SCORE_MATCH + b } else { NONE };
+            let run = if diag > NONE { diag + hit + b.max(chunk).max(BONUS_CONSECUTIVE) } else { NONE };
+            let skip = if gap > NONE { gap + hit + b } else { NONE };
             if run == NONE && skip == NONE {
                 continue;
             }
@@ -802,12 +808,17 @@ mod tests {
     }
 
     #[test]
-    fn smart_case() {
+    fn case_is_ignored_but_preferred() {
         assert!(sc("readme", "README.md").is_some());
         assert!(sc("README", "README.md").is_some());
-        assert!(sc("Readme", "README.md").is_none());
-        assert!(sc("Readme", "docs/Readme.md").is_some());
-        assert_eq!(ranked(&["Makefile", "makefile.old"], "Make"), ["Makefile"]);
+        assert!(sc("Readme", "README.md").is_some());
+        // A class name finds the file named after it in snake case.
+        assert!(sc("DatacheckScript", "app/models/datacheck_script.rb").is_some());
+        let r = ranked(&["app/models/datacheck.rb", "app/models/datacheck_script.rb"], "DatacheckScript");
+        assert_eq!(r, ["app/models/datacheck_script.rb"]);
+        // The same letters in the typed case come first.
+        assert_eq!(ranked(&["makefile", "Makefile"], "Make"), ["Makefile", "makefile"]);
+        assert_eq!(ranked(&["Makefile", "makefile"], "make"), ["Makefile", "makefile"]);
     }
 
     #[test]

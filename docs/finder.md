@@ -1,10 +1,10 @@
 # File finder
 
-⌘K, or the ⌘K button in the title bar, opens the finder on the focused
+⌘P, or the ⌘P button in the title bar, opens the finder on the focused
 pane's current directory (the home directory when that is unknown). It lists
 every file under it and narrows the list as you type. Return opens the
 selected file in NyX's [editor](editor.md), in a new tab that starts in that
-directory; the tab closes when the editor exits. ⌘K again, Esc or a click
+directory; the tab closes when the editor exits. ⌘P again, Esc or a click
 outside closes the finder.
 
 | Keys | Action |
@@ -14,7 +14,7 @@ outside closes the finder.
 | ↩ or a click | Open the file in a new tab |
 | ⌫ | Delete the last character |
 | ⌘V | Paste the first line of the clipboard into the query |
-| Esc or ⌘K | Close |
+| Esc or ⌘P | Close |
 
 ## What it lists
 
@@ -35,8 +35,9 @@ necessarily next to each other: `fmain` finds `src/finder/main.rs`. Matches
 that start a file or directory name, follow `_`, `-` or `.`, start a
 camelCase word, or run together rank higher, and so do letters matched in the
 file name rather than its directories. A `/` in the query matches the path as
-a whole, without the preference for the name. Case is ignored unless the
-query has an uppercase letter. Spaces are ignored. With an empty query the
+a whole, without the preference for the name. Case is ignored, so
+`DatacheckScript` finds `datacheck_script.rb`; a file that has the letters in
+the case you typed ranks a little higher. Spaces are ignored. With an empty query the
 shortest paths come first. The matched letters are highlighted.
 
 The count on the right is matching files / files listed; the list shows the

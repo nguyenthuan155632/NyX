@@ -24,12 +24,14 @@ pub struct Args {
     pub opts: Options,
 }
 
-/// Alternate screen, mouse reports (button motion, SGR), bracketed paste,
-/// private mode 5522 and a blinking bar cursor; and back. Mode 5522 tells
-/// NyX an editor runs here that wants the Cmd keys NyX would otherwise act
-/// on (see `TermMode::EDITOR` in nyx-vt).
-const ENTER: &str = "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?5522h\x1b[5 q";
-const LEAVE: &str = "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l";
+/// The window title saved on the terminal's title stack (XTWINOPS 22),
+/// alternate screen, mouse reports (button motion, SGR), bracketed paste,
+/// private mode 5522 and a blinking bar cursor; and back, the title taken
+/// off the stack again (XTWINOPS 23). Mode 5522 tells NyX an editor runs
+/// here that wants the Cmd keys NyX would otherwise act on (see
+/// `TermMode::EDITOR` in nyx-vt).
+const ENTER: &str = "\x1b[22;2t\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?5522h\x1b[5 q";
+const LEAVE: &str = "\x1b[?5522l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0 q\x1b[?25h\x1b[?1049l\x1b[23;2t";
 
 /// Edits a file on this process's terminal; returns the exit status.
 pub fn run(args: Args) -> i32 {
@@ -90,9 +92,15 @@ fn event_loop(
     let colours = ed.lang.syntax.is_some() && ed.doc.bytes <= highlight::MAX_FILE_BYTES;
     let mut ready = ed.hl.ready();
     let mut more = true;
+    let mut shown_title = String::new();
     loop {
         out.clear();
         screen.draw(ed, &mut out);
+        let title = window_title(ed);
+        if title != shown_title {
+            out.extend_from_slice(format!("\x1b]2;{title}\x07").as_bytes());
+            shown_title = title;
+        }
         if let Some(text) = ed.clipboard.take() {
             copy(&text, &mut out);
         }
@@ -172,6 +180,13 @@ fn event_loop(
             }
         }
     }
+}
+
+/// The window title (OSC 2): the file's name, after a dot while it has
+/// unsaved changes. NyX names the tab with it.
+pub fn window_title(ed: &Editor) -> String {
+    let name: String = ed.doc.file_name().chars().filter(|c| !c.is_control()).collect();
+    if ed.modified() { format!("● {name}") } else { name }
 }
 
 /// OSC 52 to the terminal; outside NyX also pbcopy, as not every terminal
@@ -357,5 +372,17 @@ mod tests {
     fn announce_is_part_of_enter_and_leave() {
         assert!(ENTER.contains("\x1b[?5522h"));
         assert!(LEAVE.contains("\x1b[?5522l"));
+        // The title is saved first and put back last.
+        assert!(ENTER.starts_with("\x1b[22;2t"));
+        assert!(LEAVE.ends_with("\x1b[23;2t"));
+    }
+
+    #[test]
+    fn title_is_the_file_name_marked_while_modified() {
+        let doc = Doc::open(Path::new("/nonexistent/dir/a\x07b.rs")).unwrap();
+        let mut ed = Editor::new(doc, Options::default());
+        assert_eq!(window_title(&ed), "ab.rs");
+        ed.handle(crate::input::Event::Paste("x".into()), Instant::now());
+        assert_eq!(window_title(&ed), "● ab.rs");
     }
 }

@@ -45,6 +45,8 @@ pub enum Action {
     /// when it is closed.
     FindNext,
     FindPrev,
+    /// Rename the active tab.
+    RenameTab,
 }
 
 impl Action {
@@ -89,9 +91,10 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("f", false) => Action::Find,
         ("g", false) => Action::FindNext,
         ("g", true) => Action::FindPrev,
-        ("k", false) => Action::ToggleFinder,
+        ("p", false) => Action::ToggleFinder,
         ("k", true) => Action::ClearScrollback,
         ("o", true) => Action::ToggleGlass,
+        ("r", true) => Action::RenameTab,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
         ("0", _) => Action::FontReset,
@@ -129,7 +132,8 @@ mod tests {
     #[test]
     fn shortcuts() {
         let shortcut = |key, shift| shortcut(key, shift, false);
-        assert_eq!(shortcut("k", false), Some(Action::ToggleFinder));
+        assert_eq!(shortcut("p", false), Some(Action::ToggleFinder));
+        assert_eq!(shortcut("k", false), None);
         assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));
         assert_eq!(shortcut("d", true), Some(Action::SplitDown));
         assert_eq!(shortcut("1", false), Some(Action::SelectTab(0)));
@@ -138,6 +142,8 @@ mod tests {
         assert_eq!(shortcut("]", true), Some(Action::NextTab));
         assert_eq!(shortcut("]", false), None);
         assert_eq!(shortcut("o", false), None);
+        assert_eq!(shortcut("R", true), Some(Action::RenameTab));
+        assert_eq!(shortcut("r", false), None);
         assert_eq!(shortcut("x", false), None);
         assert_eq!(shortcut("a", false), Some(Action::SelectAll));
         assert_eq!(shortcut("a", true), None);

@@ -27,7 +27,7 @@ dim_inactive = true
 watermark = true      # the NyX mark behind the text
 
 # [finder]
-# editor = "nvim"     # what ⌘K opens files in; NyX's own editor when unset
+# editor = "nvim"     # what ⌘P opens files in; NyX's own editor when unset
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -58,7 +58,7 @@ environment sets no locale, and none of the variables of the terminal, editor
 or coding agent NyX was started from (`CLAUDECODE`, `GIT_EDITOR`, `VSCODE_*`,
 `NVIM`, `SHLVL`, ...). Variables in `[env]` are always set as written.
 
-Files picked in the [finder](finder.md) (⌘K) open in NyX's own
+Files picked in the [finder](finder.md) (⌘P) open in NyX's own
 [editor](editor.md). `editor` in `[finder]` names another one as a command
 line (`"nvim"`, `"zed --wait"`), run through your login shell with the file
 added as the last argument; an empty value means NyX's editor. `VISUAL` and
@@ -77,8 +77,8 @@ as inline images, by that name; set it only if you know what the program
 expects. It must be 1 to 64 printable ASCII characters, otherwise the default
 is used.
 
-`restore_session` brings back the windows, their size and position, tabs,
-splits and each pane's working directory when NyX starts; a new shell starts
+`restore_session` brings back the windows, their size and position, tabs
+(and the names given to them), splits and each pane's working directory when NyX starts; a new shell starts
 in each pane. The session is kept in
 `~/Library/Application Support/Nyx/session.toml`, saved shortly after each
 change and when NyX quits. Closing every window yourself ends the session, so

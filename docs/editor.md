@@ -110,6 +110,12 @@ the ⌘ and ⌥ arrows, ...) to the pane in the kitty keyboard protocol's form,
 editor rather than to NyX's own selection. Copy and cut reach the clipboard
 through OSC 52. Everything else, ⌘V included, works as in any pane.
 
+The editor sets the window title (OSC 2) to the file name, with "● " in
+front while there are unsaved changes, so the tab is named after the file,
+in NyX and in other terminals. It saves the title it found on the
+terminal's title stack when it starts (`CSI 22 ; 2 t`) and puts it back
+when it quits (`CSI 23 ; 2 t`).
+
 ---
 
 [Back to the README](../README.md)

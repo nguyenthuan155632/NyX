@@ -2,7 +2,7 @@
 
 | Keys | Action |
 |---|---|
-| ⌘K | Find a file and open it in a new tab ([finder](finder.md)) |
+| ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
 | ⌘T / ⌘N | New tab / new window |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
@@ -10,6 +10,7 @@
 | ⌘⌥ + arrows | Move focus between panes |
 | ⌘1 – ⌘8, ⌘9 | Go to tab / last tab |
 | ⌘⇧[ / ⌘⇧] | Previous / next tab |
+| ⌘⇧R | Rename the tab (also a double-click on it) |
 | ⌘⇧O | Glass controls |
 | ⌘⇧K | Clear scrollback |
 | ⌘C / ⌘V | Copy / paste |
@@ -40,6 +41,24 @@ clears the highlights; so does moving the focus to another pane.
 use the shell's OSC 133 marks: prompt starts (`A`) when the shell sends
 them, otherwise the command ends (`D`) that `nyx setup zsh` (see [Status bar](status-bar.md#setup)) sends before
 each prompt.
+
+## Tab titles
+
+A tab is named after its focused pane: the file being edited, in `nyx edit`
+or the editor the finder opened (with a ● while there are unsaved
+changes); otherwise the shell's current directory, its last part only (`~`
+for your home, `/` for the root). It follows a `cd` at the next prompt.
+While a program the shell runs sets a title (vim, an ssh session), the tab
+shows that title until the program ends. With no directory known, the tab
+shows any title a program set, or "NyX". The window's own title (Mission
+Control, the Window menu) is the active tab's.
+
+To give a tab a name of your own, double-click it or press ⌘⇧R: the title
+turns into a field with the text selected. Type the name (up to 64
+characters), then ↩ to keep it or Esc to leave the tab as it was; clicking
+elsewhere or switching tabs keeps it too. ←/→, ⌘←/⌘→ (or Home/End), ⌘A,
+⌘⌫ and ⌘V work as in any text field. Keep the field empty and press ↩ to go
+back to the automatic title. Names are kept with the session.
 
 ## In the editor
 
