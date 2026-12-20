@@ -139,9 +139,10 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &SidebarView) {
         quad(&mut ui.under, Rect::new(track.x, y, track.w, h), track.w / 2.0, white(0.14));
     }
 
-    // Grabbed a little either side of the hairline; on top of the rows.
-    let grab = 3.0 * s;
-    ui.hits.push((Rect::new(area.x + area.w - grab, area.y, 2.0 * grab, area.h), Hit::SidebarEdge));
+    // Grabbed a little inside the hairline, on top of the rows; not on the
+    // panes' side, where it would take clicks from their first column.
+    let grab = 6.0 * s;
+    ui.hits.push((Rect::new(area.x + area.w - grab, area.y, grab + 0.5, area.h), Hit::SidebarEdge));
 }
 
 fn draw_row(ui: &mut Ui, r: Rect, row: &SidebarRow, focused: bool) {
@@ -350,7 +351,7 @@ mod tests {
                                 assert!(r.x >= 0.0 && r.x + r.w <= v.width && r.y >= c.y + 30.0 * scale && r.y + r.h <= c.y + c.h, "{what}: {r:?}");
                                 assert_eq!(l.hit(r.x + r.w / 2.0, r.y + r.h / 2.0), *hit);
                             }
-                            Hit::SidebarEdge => assert!((r.x + r.w / 2.0 - v.width).abs() < 0.5, "{what}"),
+                            Hit::SidebarEdge => assert!(r.x + r.w <= v.width + 0.5 && r.x >= v.width - 6.0 * scale - 0.5, "{what}"),
                             Hit::SidebarButton => {
                                 assert!(r.y + r.h <= c.y && r.x >= 66.0 * scale);
                                 let tab = l.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(_))).map(|(r, _)| r.x);
@@ -363,6 +364,8 @@ mod tests {
                     let (ex, ey) = (v.width, c.y + c.h / 2.0);
                     assert_eq!(l.hit(ex, ey), Hit::SidebarEdge, "{what}");
                     assert_eq!(l.hit(v.width + 20.0, ey), Hit::None, "{what}");
+                    // The panes' first column is theirs, however small the padding.
+                    assert_ne!(l.hit(v.width + 1.0, ey), Hit::SidebarEdge, "{what}");
                     // The watermark is centred in the panes' area.
                     let p = panes_rect(c, v.width);
                     if let Some(m) = l.watermark {
@@ -429,5 +432,52 @@ mod tests {
             }
             println!("ui::build {name} sidebar ({rows} rows): {:.1} µs", start.elapsed().as_secs_f64() * 1e6 / N as f64);
         }
+    }
+
+    fn overlap(a: &Rect, b: &Rect) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    /// Title bar buttons and tabs never share pixels nor cross the right
+    /// edge, at any window width, with or without a rename: buttons that
+    /// would collide are left out.
+    #[test]
+    fn title_bar_hits_do_not_overlap() {
+        let status = StatusInfo::default();
+        let mut bad = Vec::new();
+        for scale in [1.0f32, 2.0] {
+            for w in (200..=900).step_by(10) {
+                for n in [1usize, 2, 5, 30] {
+                    for rename in [false, true] {
+                        let mut tabs: Vec<TabInfo> = (0..n).map(|i| TabInfo { title: format!("tab {i} · a rather long title"), active: i == n - 1, edit: None }).collect();
+                        if rename {
+                            tabs[n - 1].edit = Some(TabEdit { text: "x".repeat(60), caret: 60, selected: false, preedit: None });
+                        }
+                        let st = UiState {
+                            width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
+                            panes: &[], finder: None, glass: None, find: None, watermark: true, sidebar: None, hover: Hit::None,
+                            tab_scroll: 0, reveal_active: true,
+                        };
+                        let l = build(&st, &mut Fake);
+                        let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();
+                        for (i, a) in bar.iter().enumerate() {
+                            for b in &bar[i + 1..] {
+                                if overlap(&a.0, &b.0) {
+                                    bad.push((w, scale, n, rename, a.1, b.1));
+                                }
+                            }
+                            assert!(a.0.x + a.0.w <= st.width + 0.5, "{w} {scale}: {:?} past the right edge", a.1);
+                        }
+                        // From the usual minimum window width on, every button shows.
+                        if w >= 360 {
+                            for h in [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::SidebarButton] {
+                                assert!(bar.iter().any(|b| b.1 == h), "{w} {scale}: {h:?} left out");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "overlapping hits: {:?}", &bad[..bad.len().min(8)]);
     }
 }

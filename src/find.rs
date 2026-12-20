@@ -498,8 +498,12 @@ impl FindState {
         self.query.extend(text.filter(|c| !c.is_control()));
     }
 
+    /// Delete the last character as seen (an emoji with its modifiers, a
+    /// letter with its accents).
     pub fn pop(&mut self) {
-        self.query.pop();
+        use unicode_segmentation::UnicodeSegmentation;
+        let end = self.query.grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+        self.query.truncate(end);
     }
 
     /// Delete the word before the end of the query, and the spaces after it.
@@ -1096,6 +1100,22 @@ mod tests {
         assert_eq!(f.step(true), None);
         f.pop();
         assert!(f.refresh(&t).is_some());
+    }
+
+    /// ⌫ in the search field deletes a whole emoji, flag or accented letter.
+    #[test]
+    fn backspace_deletes_whole_clusters() {
+        let mut f = FindState::new(1);
+        f.push("a👍🏽🇻🇳e\u{301}");
+        f.pop();
+        assert_eq!(f.query, "a👍🏽🇻🇳");
+        f.pop();
+        assert_eq!(f.query, "a👍🏽");
+        f.pop();
+        assert_eq!(f.query, "a");
+        f.pop();
+        f.pop();
+        assert_eq!(f.query, "");
     }
 
     #[test]

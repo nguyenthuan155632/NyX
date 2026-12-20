@@ -4,7 +4,7 @@
 //!
 //! Listing honours .gitignore, .ignore and the global git excludes (the
 //! `ignore` crate, ripgrep's walker), skips `.git` and does not follow
-//! symlinks. Matching is a subsequence match scored the way fzf does:
+//! symlinks. Only regular files are listed, and symlinks to them. Matching is a subsequence match scored the way fzf does:
 //! bonuses at the start of a path segment, after `_ - .`, at camelCase
 //! humps and for runs of consecutive characters, a small one for each
 //! character in the file name, and penalties for gaps. Case is ignored,
@@ -12,7 +12,7 @@
 //! of the query that meets the same letter counts a little more.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
@@ -132,13 +132,16 @@ impl Scan {
         scan
     }
 
-    /// Moves the paths found since the last call into `index`; true when
-    /// there were any.
-    pub fn take(&self, index: &mut Index) -> bool {
+    /// Moves the paths found since the last call into `index`, but for
+    /// those in `skip` (already there), which leave `skip`; true when there
+    /// were any.
+    pub fn take(&self, index: &mut Index, skip: &mut HashSet<String>) -> bool {
         self.shared.woken.store(false, Atomic::Release);
         let found = std::mem::take(&mut *self.shared.found.lock().unwrap());
         for path in &found {
-            index.push(path);
+            if skip.is_empty() || !skip.remove(path) {
+                index.push(path);
+            }
         }
         !found.is_empty()
     }
@@ -190,8 +193,9 @@ fn walk(root: &Path, shared: &Arc<Shared>, wake: &Arc<dyn Fn() + Send + Sync>) {
             let Some(kind) = entry.file_type() else {
                 return WalkState::Continue;
             };
-            // A symlink is listed unless it leads to a directory.
-            if kind.is_dir() || (kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())) {
+            // Regular files, and symlinks that lead to one: not FIFOs,
+            // sockets or devices, which could block whoever opens them.
+            if !kind.is_file() && !(kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file())) {
                 return WalkState::Continue;
             }
             // Paths that are not UTF-8 could not be opened by name again.
@@ -589,6 +593,8 @@ struct Text {
     files: usize,
     capped: bool,
     error: Option<String>,
+    /// The search waits for the listing to end, to search what it lists.
+    waiting: bool,
 }
 
 /// The finder open in a window.
@@ -606,6 +612,9 @@ pub struct Finder {
     scan: Option<Scan>,
     fresh: Option<Index>,
     capped: bool,
+    /// Recent files put at the head of the listing before the scan found
+    /// them, until it does.
+    seeded: HashSet<String>,
     /// Every match of `matched_for` among the first `matched_upto` paths.
     matches: Vec<Hit>,
     matched_for: Option<String>,
@@ -621,30 +630,36 @@ pub struct Finder {
     pub rev: u64,
     /// Files opened from here before, by how recently (0 the last one).
     recent: HashMap<String, usize>,
+    /// For each path of the listing, 1 + its rank among the recent files,
+    /// 0 for others; empty without recent files.
+    ranks: Vec<u8>,
     grep: Text,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Finder {
-    /// Opens on `root`, showing `cached` (a listing of it from before) at
-    /// once while a new scan brings it up to date.
-    pub fn new(root: PathBuf, cached: Option<Arc<Index>>, wake: impl Fn() + Send + Sync + 'static) -> Finder {
+    /// Opens on `root`, showing `cached` (a listing of it from before, and
+    /// whether it stopped at `MAX_FILES`) at once while a new scan brings
+    /// it up to date.
+    pub fn new(root: PathBuf, cached: Option<(Arc<Index>, bool)>, wake: impl Fn() + Send + Sync + 'static) -> Finder {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let scan = Scan::start(root.clone(), {
             let wake = wake.clone();
             move || wake()
         });
         let fresh = cached.is_some().then(Index::default);
+        let (index, capped) = cached.unwrap_or_default();
         let mut f = Finder {
             root,
             query: String::new(),
             preedit: String::new(),
             mode: Mode::Files,
             options: search::Options::default(),
-            index: cached.unwrap_or_default(),
+            index,
             scan: Some(scan),
             fresh,
-            capped: false,
+            capped,
+            seeded: HashSet::new(),
             matches: Vec::new(),
             matched_for: None,
             matched_upto: 0,
@@ -654,6 +669,7 @@ impl Finder {
             scroll_px: 0.0,
             rev: 0,
             recent: HashMap::new(),
+            ranks: Vec::new(),
             grep: Text::default(),
             wake,
         };
@@ -664,7 +680,18 @@ impl Finder {
     /// Files opened from here before, most recent first: they lead the
     /// list while the query is empty and rank a little higher otherwise.
     pub fn set_recent(&mut self, files: &[String]) {
-        self.recent = files.iter().enumerate().map(|(i, f)| (f.clone(), i)).collect();
+        self.recent = files.iter().take(u8::MAX as usize - 1).enumerate().map(|(i, f)| (f.clone(), i)).collect();
+        // Before the first scan has found anything, those that are still
+        // files lead at once; the scan does not list them again.
+        if self.fresh.is_none() && self.scan.is_some() && self.index.len() == 0 && self.seeded.is_empty() {
+            let index = Arc::make_mut(&mut self.index);
+            for f in files.iter().take(self.recent.len()) {
+                if std::fs::metadata(self.root.join(f)).is_ok_and(|m| m.is_file()) && self.seeded.insert(f.clone()) {
+                    index.push(f);
+                }
+            }
+        }
+        self.ranks.clear();
         self.matched_for = None;
         self.refilter();
     }
@@ -688,6 +715,17 @@ impl Finder {
         left.into_keys().map(str::to_string).collect()
     }
 
+    /// Brings `ranks` up to the listing: each path is looked up once.
+    fn rank(&mut self) {
+        if self.recent.is_empty() {
+            return;
+        }
+        for i in self.ranks.len()..self.index.len() {
+            let rank = self.recent.get(self.index.path(i)).map_or(0, |&r| r as u8 + 1);
+            self.ranks.push(rank);
+        }
+    }
+
     /// Adds the recent files' bonus to `hits`. With an empty query they
     /// come first, most recent first.
     fn boost(&self, hits: &mut [Hit], empty: bool) {
@@ -695,10 +733,24 @@ impl Finder {
             return;
         }
         for h in hits {
-            if let Some(&rank) = self.recent.get(self.index.path(h.index as usize)) {
+            if let Some(&r) = self.ranks.get(h.index as usize)
+                && r > 0
+            {
+                let rank = r as usize - 1;
                 h.score += if empty { 1_000_000 - rank as i32 } else { recent_bonus(rank) };
             }
         }
+    }
+
+    /// Selects the row of `path` again after the list changed under it,
+    /// else the row at `selected` or the last; the selection keeps its
+    /// place in view.
+    fn reselect(&mut self, path: Option<String>, selected: usize, scroll: usize) {
+        let n = self.len();
+        let row = path.and_then(|p| (0..n).find(|&r| self.path(r) == Some(p.as_str())));
+        self.selected = row.unwrap_or(selected.min(n.saturating_sub(1)));
+        let at = selected.saturating_sub(scroll);
+        self.scroll = self.selected.saturating_sub(at).min(self.selected);
     }
 
     /// Switch between files and text, keeping the query.
@@ -735,9 +787,9 @@ impl Finder {
         &self.grep.lines
     }
 
-    /// Text mode is searching.
+    /// Text mode is searching, or waiting for the listing to search it.
     pub fn searching(&self) -> bool {
-        self.grep.search.is_some()
+        self.grep.search.is_some() || self.grep.waiting
     }
 
     /// Files with matches in text mode; its matches stopped at the limit.
@@ -770,9 +822,17 @@ impl Finder {
         if text.chars().count() < search::MIN_QUERY {
             return;
         }
-        // A complete listing saves a walk.
-        let files = (!self.capped && (self.scan.is_none() || self.fresh.is_some())).then(|| self.index.clone());
-        match search::Search::start(self.root.clone(), &text, self.options, files, self.wake.clone()) {
+        // The files listed: those of the first scan once it ends (a walk
+        // of their own would be a second one), of the cache meanwhile.
+        if self.scan.is_some() && self.fresh.is_none() {
+            if let Err(e) = search::matcher(&text, self.options) {
+                self.grep.error = Some(e);
+            } else {
+                self.grep.waiting = true;
+            }
+            return;
+        }
+        match search::Search::start(self.root.clone(), &text, self.options, Some(self.index.clone()), self.wake.clone()) {
             Ok(s) => self.grep.search = Some(s),
             Err(e) => self.grep.error = Some(e),
         }
@@ -822,17 +882,18 @@ impl Finder {
     }
 
     /// Takes what the scan found since the last call. Returns the listing
-    /// when the scan has just finished, for the next open to start from.
-    pub fn poll(&mut self) -> Option<Arc<Index>> {
+    /// when the scan has just finished, for the next open to start from,
+    /// with whether it stopped at `MAX_FILES`.
+    pub fn poll(&mut self) -> Option<(Arc<Index>, bool)> {
         self.poll_text();
         let scan = self.scan.as_ref()?;
         let done = scan.done();
         let grew = match self.fresh.as_mut() {
             Some(fresh) => {
-                scan.take(fresh);
+                scan.take(fresh, &mut HashSet::new());
                 false
             }
-            None => scan.take(Arc::make_mut(&mut self.index)),
+            None => scan.take(Arc::make_mut(&mut self.index), &mut self.seeded),
         };
         let capped = scan.capped();
         if grew {
@@ -843,13 +904,34 @@ impl Finder {
         }
         self.capped = capped;
         self.scan = None;
-        if let Some(fresh) = self.fresh.take() {
+        // Recent files put first that the whole listing does not have are
+        // ignored now: they go.
+        let unlisted = std::mem::take(&mut self.seeded);
+        let fresh = match self.fresh.take() {
+            Some(fresh) => Some(fresh),
+            None if !unlisted.is_empty() && !capped => {
+                let mut kept = Index::default();
+                (0..self.index.len()).map(|i| self.index.path(i)).filter(|p| !unlisted.contains(*p)).for_each(|p| kept.push(p));
+                Some(kept)
+            }
+            None => None,
+        };
+        if let Some(fresh) = fresh {
+            let (path, selected, scroll) = (self.path(self.selected).map(str::to_string), self.selected, self.scroll);
             self.index = Arc::new(fresh);
+            self.ranks.clear();
             self.matched_for = None;
+            self.refilter();
+            if self.mode == Mode::Files {
+                self.reselect(path, selected, scroll);
+            }
+        }
+        if self.grep.waiting {
+            self.grep.searched = None;
             self.refilter();
         }
         self.rev += 1;
-        Some(self.index.clone())
+        Some((self.index.clone(), self.capped))
     }
 
     /// Matches the text again where it or the listing changed, or, in
@@ -864,19 +946,27 @@ impl Finder {
         let len = self.index.len();
         let same = self.matched_for.as_deref().map(Query::new) == Some(query.clone());
         if same && self.matched_upto == len {
+            // Spaces match nothing but show in the field.
+            if self.matched_for.as_deref() != Some(text.as_str()) {
+                self.matched_for = Some(text);
+                self.rev += 1;
+            }
             return;
         }
+        self.rank();
         let empty = query.is_empty();
         let mut added = match_range(&query, &self.index, self.matched_upto.min(len)..len);
         self.boost(&mut added, empty);
-        let index = &*self.index;
         if same {
-            // Only new paths: merge their best with the best so far.
+            // Only new paths: merge their best with the best so far,
+            // keeping the selection on its file.
+            let (path, selected, scroll) = (self.path(self.selected).map(str::to_string), self.selected, self.scroll);
             self.matches.extend_from_slice(&added);
             added.extend_from_slice(&self.top);
-            self.top = best(index, &mut added, LIMIT);
-            self.selected = self.selected.min(self.top.len().saturating_sub(1));
+            self.top = best(&self.index, &mut added, LIMIT);
+            self.reselect(path, selected, scroll);
         } else {
+            let index = &*self.index;
             let narrower = self
                 .matched_for
                 .as_deref()
@@ -905,8 +995,11 @@ impl Finder {
         self.refilter();
     }
 
+    /// Removes the last character as seen: a whole grapheme cluster.
     pub fn pop(&mut self) {
-        self.query.pop();
+        use unicode_segmentation::UnicodeSegmentation;
+        let end = self.query.grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+        self.query.truncate(end);
         self.refilter();
     }
 
@@ -1141,7 +1234,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         let mut index = Index::default();
-        scan.take(&mut index);
+        scan.take(&mut index, &mut HashSet::new());
         let mut paths: Vec<String> = (0..index.len()).map(|i| index.path(i).to_string()).collect();
         paths.sort();
         paths
@@ -1183,7 +1276,8 @@ mod tests {
             listing = f.poll();
             std::thread::sleep(Duration::from_millis(2));
         }
-        let listing = listing.expect("scan finished");
+        let (listing, capped) = listing.expect("scan finished");
+        assert!(!capped);
         assert_eq!(f.total(), 4);
         assert_eq!(f.matched(), 4);
         assert!(!f.scanning());
@@ -1200,7 +1294,7 @@ mod tests {
         f.pop();
         assert_eq!(f.matched(), 2);
         // Opened again with the listing: everything at once, then refreshed.
-        let mut g = Finder::new(dir.clone(), Some(listing), || {});
+        let mut g = Finder::new(dir.clone(), Some((listing, false)), || {});
         assert_eq!(g.total(), 4);
         std::fs::write(dir.join("new.txt"), "x").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -1329,6 +1423,177 @@ mod tests {
         f.page(-9, 9);
         assert_eq!((f.selected, f.scroll), (0, 0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Polls `f` until its scan ends; the listing.
+    fn finish(f: &mut Finder) -> (Arc<Index>, bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Some(listing) = f.poll() {
+                return listing;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the scan did not end");
+    }
+
+    #[test]
+    fn selection_stays_on_its_file_when_the_rescan_ends() {
+        let dir = temp_dir("rescan");
+        for i in 0..30 {
+            std::fs::write(dir.join(format!("f{i:02}.rs")), "x").unwrap();
+        }
+        let listing = finish(&mut Finder::new(dir.clone(), None, || {}));
+        let mut g = Finder::new(dir.clone(), Some(listing), || {});
+        g.push("f");
+        for _ in 0..5 {
+            g.step(1, 10);
+        }
+        assert_eq!(g.selected, 5);
+        let chosen = g.target(g.selected).unwrap();
+        // A file that sorts first arrives with the rescan.
+        std::fs::write(dir.join("f.rs"), "x").unwrap();
+        finish(&mut g);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(g.target(g.selected), Some(chosen));
+        assert_eq!(g.selected, 6);
+        assert!(g.scroll <= g.selected && g.selected < g.scroll + 10);
+    }
+
+    #[test]
+    fn spaces_typed_or_deleted_change_what_shows() {
+        let dir = temp_dir("space");
+        std::fs::write(dir.join("ab.rs"), "x").unwrap();
+        let mut f = listed(&dir);
+        f.push("ab");
+        let rev = f.rev;
+        f.push(" ");
+        assert_eq!(f.query, "ab ");
+        assert_ne!(f.rev, rev);
+        let rev = f.rev;
+        f.pop();
+        assert_eq!(f.query, "ab");
+        assert_ne!(f.rev, rev);
+        let rev = f.rev;
+        f.preedit = " ".into();
+        f.refilter();
+        assert_ne!(f.rev, rev);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backspace_removes_a_whole_character() {
+        let mut f = Finder::new(PathBuf::from("/nonexistent-nyx-finder"), Some((Arc::new(Index::default()), false)), || {});
+        for (typed, left) in [("a👍🏽", "a"), ("b🇻🇳", "b"), ("ce\u{301}", "c"), ("d\r\n", "d"), ("é", "")] {
+            f.query = typed.into();
+            f.pop();
+            assert_eq!(f.query, left, "{typed:?}");
+        }
+        f.pop();
+        assert_eq!(f.query, "");
+    }
+
+    #[test]
+    fn the_last_file_opened_leads_from_the_first_open() {
+        let dir = temp_dir("recent-first");
+        for d in 0..40 {
+            std::fs::create_dir_all(dir.join(format!("a{d:02}"))).unwrap();
+            for i in 0..100 {
+                std::fs::write(dir.join(format!("a{d:02}/f{i}.rs")), "x").unwrap();
+            }
+        }
+        std::fs::create_dir_all(dir.join("zz/deep")).unwrap();
+        std::fs::write(dir.join("zz/deep/last.rs"), "x").unwrap();
+        std::fs::write(dir.join(".gitignore"), "ignored.rs\n").unwrap();
+        std::fs::write(dir.join("ignored.rs"), "x").unwrap();
+        let mut f = Finder::new(dir.clone(), None, || {});
+        f.set_recent(&["zz/deep/last.rs".into(), "gone.rs".into(), "ignored.rs".into()]);
+        // Before the scan has found anything.
+        assert_eq!(f.target(0), Some(("zz/deep/last.rs".to_string(), None)));
+        assert_eq!(f.target(1), Some(("ignored.rs".to_string(), None)));
+        let (listing, _) = finish(&mut f);
+        let paths: Vec<&str> = (0..listing.len()).map(|i| listing.path(i)).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Listed once; one the listing does not have is not kept.
+        assert_eq!(paths.iter().filter(|p| **p == "zz/deep/last.rs").count(), 1);
+        assert!(!paths.contains(&"ignored.rs"));
+        assert_eq!(paths.len(), 4002);
+        assert_eq!(f.target(0), Some(("zz/deep/last.rs".to_string(), None)));
+        assert_eq!(f.gone_recent().len(), 2);
+    }
+
+    #[test]
+    fn fifos_are_not_listed() {
+        let dir = temp_dir("fifo");
+        std::fs::write(dir.join("a.rs"), "x").unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe")).status().unwrap().success());
+        std::os::unix::fs::symlink(dir.join("pipe"), dir.join("pipe-link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("a.rs"), dir.join("a-link")).unwrap();
+        let paths = scan_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(paths, ["a-link", "a.rs"]);
+    }
+
+    #[test]
+    fn a_capped_listing_stays_capped_when_opened_again() {
+        let dir = temp_dir("capped");
+        std::fs::write(dir.join("a.rs"), "x").unwrap();
+        let mut index = Index::default();
+        index.push("a.rs");
+        let g = Finder::new(dir.clone(), Some((Arc::new(index), true)), || {});
+        assert!(g.capped());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_search_waits_for_the_first_listing() {
+        let dir = temp_dir("wait");
+        for i in 0..50 {
+            std::fs::write(dir.join(format!("f{i}.txt")), "needle\n").unwrap();
+        }
+        let mut f = Finder::new(dir.clone(), None, || {});
+        f.set_mode(Mode::Text);
+        f.push("needle");
+        assert!(f.searching());
+        f.push("(");
+        f.toggle(|o| o.regex = true);
+        assert!(f.text_error().is_some() && !f.searching());
+        f.pop();
+        finish(&mut f);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while f.searching() && Instant::now() < deadline {
+            f.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(f.len(), 50);
+        assert_eq!(f.text_files(), 50);
+    }
+
+    /// Times of an empty-query refilter with 50 recent files on 500,000
+    /// paths. Run with `cargo test --release boost_cost -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn boost_cost() {
+        let mut index = Index::default();
+        for k in 0..500_000 {
+            index.push(&format!("src/dir{}/sub{}/file{k}.rs", k % 97, k % 13));
+        }
+        let recent: Vec<String> = (0..50).map(|k| format!("src/dir{}/sub{}/file{k}.rs", k % 97, k % 13)).collect();
+        let mut f = Finder::new(PathBuf::from("/nonexistent-nyx-finder"), Some((Arc::new(index), false)), || {});
+        for (label, list) in [("no recents", Vec::new()), ("50 recents", recent)] {
+            f.set_recent(&list);
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                f.matched_for = None;
+                let t = Instant::now();
+                f.refilter();
+                times.push(t.elapsed());
+            }
+            times.sort();
+            println!("{label}: empty query refilter {:?}", times[2]);
+        }
     }
 
     /// Match times on a made-up tree of 200,000 paths. Run with

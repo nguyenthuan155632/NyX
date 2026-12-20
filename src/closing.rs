@@ -7,7 +7,10 @@
 //! the question is up, goes on when the editor exits (or leaves the
 //! editor mode) and is dropped when the question goes away without an
 //! exit (cancelled, or the save failed). An editor that neither exits nor
-//! asks within `ANSWER_WAIT` gets the usual confirmation instead.
+//! asks within `ANSWER_WAIT` gets the usual confirmation instead. The same
+//! close asked for again while an editor's question is up gets NyX's own
+//! confirmation too: a question nobody can answer (the editor was killed
+//! at it) cannot hold the close forever.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -26,11 +29,19 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(2);
 /// An editor pane as the close sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditorState {
-    /// The pane closed, its program ended, or the editor left (the pane
-    /// is no longer in the editor mode).
+    /// The pane closed, its program ended, or the editor left (see
+    /// `editor_gone`).
     pub gone: bool,
     /// The editor shows its question.
     pub asking: bool,
+}
+
+/// Whether a pane no longer runs an editor that can answer the close
+/// key: its program `ended`, it left the editor mode, or the shell is back
+/// in the foreground (`shell_in_front`, only known for a pane that runs a
+/// shell: the editor was killed, or a `cat` printed the editor mode).
+pub fn editor_gone(ended: bool, editor_mode: bool, shell_in_front: bool) -> bool {
+    ended || !editor_mode || shell_in_front
 }
 
 /// What to do next.
@@ -48,6 +59,9 @@ pub enum Step {
     Cancelled,
     /// An editor did neither in time: ask the usual way, then close.
     TimedOut,
+    /// The same close was asked for again while this pane's editor asks:
+    /// confirm with NyX's own sheet, then close; declined, keep waiting.
+    Insisted(u64),
 }
 
 /// A close waiting for editors to exit.
@@ -58,12 +72,39 @@ pub struct Closing<T> {
     queue: VecDeque<u64>,
     /// The editor sent the key and when; `None` once it asks.
     current: Option<(u64, Option<Instant>)>,
+    /// Every pane of the target when the close began.
+    panes: Vec<u64>,
+    /// The close was asked for again while an editor asks.
+    insisted: bool,
 }
 
 impl<T> Closing<T> {
     /// Close `target` once `editors`, asked in this order, have exited.
     pub fn new(target: T, editors: Vec<u64>) -> Self {
-        Closing { target, queue: editors.into(), current: None }
+        let panes = editors.clone();
+        Closing { target, queue: editors.into(), current: None, panes, insisted: false }
+    }
+
+    /// The target had these panes when the close began (the editors are
+    /// among them).
+    pub fn with_panes(mut self, panes: impl IntoIterator<Item = u64>) -> Self {
+        self.panes.extend(panes);
+        self.panes.sort_unstable();
+        self.panes.dedup();
+        self
+    }
+
+    /// The panes in `now` that the target did not have when the close
+    /// began: opened while it waited, they have not been asked about.
+    pub fn opened_since(&self, now: impl IntoIterator<Item = u64>) -> Vec<u64> {
+        now.into_iter().filter(|id| self.panes.binary_search(id).is_err()).collect()
+    }
+
+    /// The same close was asked for again. True if it waits on an editor's
+    /// question: the next step is `Insisted`. Otherwise nothing changes.
+    pub fn insist(&mut self) -> bool {
+        self.insisted = matches!(self.current, Some((_, None)));
+        self.insisted
     }
 
     /// The editor asked now.
@@ -88,6 +129,7 @@ impl<T> Closing<T> {
             let s = state(id);
             if s.gone {
                 self.current = None;
+                self.insisted = false;
                 continue;
             }
             return match sent {
@@ -97,6 +139,7 @@ impl<T> Closing<T> {
                 }
                 Some(at) if now >= at + ANSWER_WAIT => Step::TimedOut,
                 Some(at) => Step::Wait(Some(at + ANSWER_WAIT)),
+                None if s.asking && std::mem::take(&mut self.insisted) => Step::Insisted(id),
                 None if s.asking => Step::Wait(None),
                 None => Step::Cancelled,
             };
@@ -237,6 +280,53 @@ mod tests {
     }
 
     #[test]
+    fn asked_again_while_an_editor_asks_falls_back_to_the_sheet() {
+        let t = Instant::now();
+        let mut c = Closing::new((), vec![1, 2]);
+        let mut s = states(&[(1, false, false), (2, false, false)]);
+        // Asked again before the first editor answers or asks: nothing
+        // changes, the time limit still holds.
+        assert_eq!(step(&mut c, t, &s), Step::Send(1));
+        assert!(!c.insist());
+        assert_eq!(step(&mut c, t, &s), Step::Wait(Some(t + ANSWER_WAIT)));
+        s.insert(1, EditorState { gone: false, asking: true });
+        assert_eq!(step(&mut c, t, &s), Step::Reveal(1));
+        let later = t + ANSWER_WAIT * 100;
+        assert_eq!(step(&mut c, later, &s), Step::Wait(None));
+        // ⌘Q again while the question is up: NyX asks itself.
+        assert!(c.insist());
+        assert_eq!(step(&mut c, later, &s), Step::Insisted(1));
+        // Declined: wait for the editor as before.
+        assert_eq!(step(&mut c, later, &s), Step::Wait(None));
+        assert_eq!(c.remaining(), [1, 2]);
+        // An editor that exits after being insisted on clears it.
+        assert!(c.insist());
+        s.insert(1, EditorState { gone: true, asking: true });
+        assert_eq!(step(&mut c, later, &s), Step::Send(2));
+        assert_eq!(step(&mut c, later, &s), Step::Wait(Some(later + ANSWER_WAIT)));
+    }
+
+    #[test]
+    fn a_pane_back_at_its_shell_runs_no_editor() {
+        // Still in the editor mode, but the shell is in front: the editor
+        // was killed at its question, or `cat` printed the mode.
+        assert!(editor_gone(false, true, true));
+        assert!(editor_gone(false, false, false));
+        assert!(editor_gone(true, true, false));
+        assert!(!editor_gone(false, true, false));
+    }
+
+    #[test]
+    fn panes_opened_while_a_close_waits_are_found() {
+        let c = Closing::new((), vec![3, 1]).with_panes([1, 2, 3, 2]);
+        assert_eq!(c.opened_since([1, 2, 3]), Vec::<u64>::new());
+        assert_eq!(c.opened_since([2, 9, 3, 7]), [9, 7]);
+        // The editors count among the panes even when not given again.
+        let c = Closing::new((), vec![5]);
+        assert_eq!(c.opened_since([5, 6]), [6]);
+    }
+
+    #[test]
     fn the_close_key_is_cmd_w_as_editors_get_it() {
         use winit::keyboard::{Key, ModifiersState};
         let mode = nyx_vt::TermMode::EDITOR | nyx_vt::TermMode::ALT_SCREEN;
@@ -265,5 +355,147 @@ mod tests {
         assert!(q.abandon());
         assert!(!q.pending() && !q.abandon());
         assert_eq!(*q.to_save(|| vec!["shell", "editor b"]), ["shell", "editor b"]);
+    }
+
+    /// How an editor pane behaves once sent the close key, for `run`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ed {
+        /// Unmodified: exits.
+        Clean,
+        /// Modified: asks, then the user saves or discards (it exits).
+        AsksThenExits,
+        /// Modified: asks, then the user presses Esc.
+        AsksThenCancels,
+        /// Modified: asks, then crashes (its panic hook leaves the mode).
+        AsksThenCrashes,
+        /// Busy: does nothing with the key.
+        Ignores,
+        /// Already asking before the close (the user pressed ⌘W in it).
+        AlreadyAsking,
+        /// Still marked as asking, and nothing in it will ever answer: the
+        /// editor was killed at its question where NyX cannot tell (behind
+        /// ssh, say).
+        StaleAsking,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum End {
+        Done,
+        Cancelled,
+        TimedOut,
+        /// Closed after the user asked again and confirmed NyX's sheet.
+        Insisted,
+        /// Still waiting after an hour with nothing left to happen.
+        Stuck,
+    }
+
+    /// Runs a close of editors behaving as `eds`, to its end. A user who
+    /// sees nothing happen for ten minutes asks for the close again.
+    fn run(eds: &[Ed]) -> (End, Vec<Step>) {
+        let t0 = Instant::now();
+        let mut now = t0;
+        let ids: Vec<u64> = (1..=eds.len() as u64).collect();
+        let mut st: HashMap<u64, EditorState> = ids
+            .iter()
+            .map(|&id| {
+                let asking = matches!(eds[id as usize - 1], Ed::AlreadyAsking | Ed::StaleAsking);
+                (id, EditorState { gone: false, asking })
+            })
+            .collect();
+        // Things that will happen: (when, id, new state).
+        let mut pending: Vec<(Instant, u64, EditorState)> = Vec::new();
+        let mut c = Closing::new((), ids.clone());
+        let mut log = Vec::new();
+        let answer = Duration::from_secs(5);
+        loop {
+            let s = st.clone();
+            let step = step(&mut c, now, &s);
+            log.push(step);
+            match step {
+                Step::Send(id) => {
+                    assert!(!st[&id].gone, "sent to a gone editor");
+                    let soon = now + Duration::from_millis(50);
+                    match eds[id as usize - 1] {
+                        Ed::Clean => pending.push((soon, id, EditorState { gone: true, asking: false })),
+                        Ed::AsksThenExits | Ed::AsksThenCancels | Ed::AsksThenCrashes => {
+                            pending.push((soon, id, EditorState { gone: false, asking: true }))
+                        }
+                        Ed::AlreadyAsking | Ed::Ignores | Ed::StaleAsking => {}
+                    }
+                }
+                Step::Reveal(id) => {
+                    let after = now + answer;
+                    let next = match eds[id as usize - 1] {
+                        Ed::AsksThenExits | Ed::AlreadyAsking => EditorState { gone: true, asking: true },
+                        Ed::AsksThenCancels => EditorState { gone: false, asking: false },
+                        Ed::AsksThenCrashes => EditorState { gone: true, asking: false },
+                        // Nothing on screen to answer.
+                        Ed::StaleAsking => continue,
+                        Ed::Clean | Ed::Ignores => unreachable!(),
+                    };
+                    pending.push((after, id, next));
+                }
+                Step::Wait(due) => {
+                    pending.sort_by_key(|p| p.0);
+                    let to = match (pending.first().map(|p| p.0), due) {
+                        (Some(a), Some(b)) => a.min(b),
+                        (Some(a), None) | (None, Some(a)) => a,
+                        (None, None) => {
+                            if now - t0 >= Duration::from_secs(3600) {
+                                return (End::Stuck, log);
+                            }
+                            now += Duration::from_secs(600);
+                            c.insist();
+                            continue;
+                        }
+                    };
+                    now = to.max(now);
+                    while pending.first().is_some_and(|p| p.0 <= now) {
+                        let (_, id, s) = pending.remove(0);
+                        st.insert(id, s);
+                    }
+                }
+                Step::Done => {
+                    assert!(st.values().all(|s| s.gone), "done with an editor still open: {st:?}");
+                    return (End::Done, log);
+                }
+                Step::Cancelled => return (End::Cancelled, log),
+                Step::TimedOut => return (End::TimedOut, log),
+                Step::Insisted(_) => return (End::Insisted, log),
+            }
+            assert!(log.len() < 1000, "no progress: {log:?}");
+        }
+    }
+
+    #[test]
+    fn every_mix_of_two_and_three_editors_ends() {
+        use Ed::*;
+        let all = [Clean, AsksThenExits, AsksThenCancels, AsksThenCrashes, Ignores, AlreadyAsking];
+        for a in all {
+            for b in all {
+                for cc in all {
+                    let eds = [a, b, cc];
+                    let (end, log) = run(&eds);
+                    let expect = match eds.iter().find(|e| !matches!(e, Clean | AsksThenExits | AsksThenCrashes | AlreadyAsking)) {
+                        None => End::Done,
+                        Some(AsksThenCancels) => End::Cancelled,
+                        Some(Ignores) => End::TimedOut,
+                        Some(_) => unreachable!(),
+                    };
+                    assert_eq!(end, expect, "{eds:?}: {log:?}");
+                }
+            }
+        }
+    }
+
+    /// An editor killed at its question where NyX cannot see it (the pane
+    /// still in the editor mode, the asking flag still set): asking for
+    /// the close again gets NyX's own confirmation, so NyX can still quit.
+    #[test]
+    fn a_stale_asking_flag_does_not_block_closing_forever() {
+        let (end, log) = run(&[Ed::StaleAsking]);
+        assert_eq!(end, End::Insisted, "{log:?}");
+        let (end, log) = run(&[Ed::Clean, Ed::StaleAsking, Ed::Clean]);
+        assert_eq!(end, End::Insisted, "{log:?}");
     }
 }

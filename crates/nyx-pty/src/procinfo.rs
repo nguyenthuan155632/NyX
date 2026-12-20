@@ -15,6 +15,16 @@ pub fn process_name(pid: libc::pid_t) -> Option<String> {
     (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
 }
 
+/// Path of the executable process `pid` runs (`proc_pidpath`).
+pub fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: `buf` is valid for `buf.len()` bytes; the call returns the
+    // number of bytes written.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    let path = PathBuf::from(OsStr::from_bytes(buf.get(..usize::try_from(n).ok()?)?));
+    (n > 0 && path.is_absolute()).then_some(path)
+}
+
 /// Current working directory of process `pid`. `None` if the process is gone
 /// or belongs to another user (root-owned `login`, for instance).
 pub fn process_cwd(pid: libc::pid_t) -> Option<PathBuf> {

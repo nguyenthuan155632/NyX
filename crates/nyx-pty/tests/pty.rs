@@ -751,6 +751,8 @@ fn foreground_process_info() {
     let mut s = start(&cmd);
     assert!(s.wait_for("PROMPT> ", SECS(5)), "{:?}", s.text());
     assert_eq!(s.pty().foreground_name().as_deref(), Some("zsh"));
+    assert!(s.pty().shell_in_foreground());
+    assert_eq!(s.pty().foreground_exe().as_deref(), Some(std::path::Path::new("/bin/zsh")));
     s.pty()
         .write(format!("cd '{}' && sleep 30\r", dir.display()).into_bytes())
         .unwrap();
@@ -772,6 +774,8 @@ fn foreground_process_info() {
     );
     assert_eq!(s.pty().foreground_cwd().as_deref(), Some(dir.as_path()));
     assert_eq!(s.pty().shell_cwd().as_deref(), Some(dir.as_path()));
+    assert!(!s.pty().shell_in_foreground());
+    assert_eq!(s.pty().foreground_exe().as_deref(), Some(std::path::Path::new("/bin/sleep")));
     let pid = s.pty().pid();
     assert!(s.close(SECS(2)));
     assert!(wait_gone(pid, SECS(3)));

@@ -31,7 +31,8 @@ read again: files created or deleted show up without anything closing.
 
 - Click a folder to open or close it; click a file to open it in NyX's
   [editor](editor.md) in a new tab. If a tab already has it open in the
-  editor, that tab is selected instead.
+  editor (also one started with `nyx edit` at a prompt, or a restored one,
+  and through a symlink), that tab is selected instead.
 - ⌘-click or middle-click a folder: a new tab with a shell in it.
 - Drag the sidebar's right edge to make it wider or narrower (160 points at
   least, half the window at most).
@@ -52,7 +53,11 @@ The selected row then has a mint frame.
 | Letters | Jump to the next name starting with them |
 | Esc, ⌘⇧E, or a click in a pane | Keys back to the pane |
 
-⌘ shortcuts work as usual while the sidebar has the keys.
+⌘ shortcuts work as usual while the sidebar has the keys, except the
+editing ones: ⌘V, ⌘A, ⌘C, ⌘X and ⌘Z do nothing there (they never reach the
+pane behind). Over NyX's editor, ⌘S, ⌘W, ⌘F and ⌘G give the keys back and
+go on to the editor. Opening the search field (⌘F), a new tab or split, or
+moving to another pane or tab also gives the keys back.
 
 ## Kept
 

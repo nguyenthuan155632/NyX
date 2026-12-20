@@ -103,7 +103,8 @@ fn is_url_char(c: char) -> bool {
 }
 
 /// The logical (soft-wrapped) line around `p` as characters, each with
-/// its cell, at most `MAX_ROWS` rows either way; and the index of the
+/// its cell (a cell's combining marks follow its character, with the same
+/// cell), at most `MAX_ROWS` rows either way; and the index of the
 /// character at `p` (a wide character's second cell counts as it).
 pub(crate) fn line_chars(term: &Terminal, p: Point) -> Option<(Vec<(char, Point)>, usize)> {
     let first = line_start(term, p.line).max(p.line - MAX_ROWS);
@@ -119,6 +120,10 @@ pub(crate) fn line_chars(term: &Terminal, p: Point) -> Option<(Vec<(char, Point)
                 continue;
             }
             chars.push((cell.ch, Point::new(line, x)));
+            // Combining marks are part of the text, in the same cell.
+            for &c in row.zerowidth(x) {
+                chars.push((c, Point::new(line, x)));
+            }
         }
     }
     let target = chars.iter().position(|&(_, q)| {

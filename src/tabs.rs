@@ -2,12 +2,15 @@
 
 use std::path::Path;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::ui::TabEdit;
 
 /// What a tab says when nothing better is known.
 pub const DEFAULT_TITLE: &str = "NyX";
 
-/// Longest name a tab can be given, in characters.
+/// Longest name a tab can be given, in characters as seen (grapheme
+/// clusters).
 pub const MAX_NAME: usize = 64;
 
 /// What a tab's title is made from: its own name and what is known about
@@ -80,8 +83,39 @@ pub fn home() -> Option<&'static Path> {
 pub fn clean_name(text: &str) -> Option<String> {
     let line = text.lines().next().unwrap_or("");
     let name: String = line.chars().filter(|c| !c.is_control()).collect();
-    let name: String = name.trim().chars().take(MAX_NAME).collect();
-    (!name.is_empty()).then_some(name)
+    let name: String = name.trim().graphemes(true).take(MAX_NAME).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Byte offset of the grapheme cluster boundary before `at` in `text`.
+pub fn prev_boundary(text: &str, at: usize) -> Option<usize> {
+    text.grapheme_indices(true).map(|(i, _)| i).take_while(|&i| i < at).last()
+}
+
+/// Byte offset of the grapheme cluster boundary after `at` in `text`.
+pub fn next_boundary(text: &str, at: usize) -> Option<usize> {
+    text.grapheme_indices(true).map(|(i, g)| i + g.len()).find(|&end| end > at)
+}
+
+/// `s` cut so that `text` with it inserted at `at` holds at most `max`
+/// grapheme clusters.
+pub fn fit(text: &str, at: usize, s: &str, max: usize) -> String {
+    let count = |t: &str| t.graphemes(true).count();
+    if count(text) + count(s) <= max {
+        return s.to_string();
+    }
+    let mut fits = 0;
+    for (i, g) in s.grapheme_indices(true) {
+        let end = i + g.len();
+        let mut t = text.to_string();
+        t.insert_str(at, &s[..end]);
+        if count(&t) > max {
+            break;
+        }
+        fits = end;
+    }
+    s[..fits].to_string()
 }
 
 /// The text field in a tab being renamed.
@@ -115,7 +149,7 @@ impl Rename {
 
     /// Type `s` at the caret, or in place of the selection. Line breaks and
     /// control characters are left out; the text stops at `MAX_NAME`
-    /// characters.
+    /// characters as seen.
     pub fn insert(&mut self, s: &str) {
         let s: String = s.chars().filter(|c| !c.is_control()).collect();
         if s.is_empty() {
@@ -126,8 +160,7 @@ impl Rename {
             self.cursor = 0;
             self.all = false;
         }
-        let room = MAX_NAME.saturating_sub(self.text.chars().count());
-        let s: String = s.chars().take(room).collect();
+        let s = fit(&self.text, self.cursor, &s, MAX_NAME);
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
     }
@@ -224,11 +257,11 @@ impl Rename {
     }
 
     fn prev(&self) -> Option<usize> {
-        self.text[..self.cursor].char_indices().next_back().map(|(i, _)| i)
+        prev_boundary(&self.text, self.cursor)
     }
 
     fn next(&self) -> Option<usize> {
-        self.text[self.cursor..].chars().next().map(|c| self.cursor + c.len_utf8())
+        next_boundary(&self.text, self.cursor)
     }
 }
 
@@ -350,5 +383,169 @@ mod tests {
         assert_eq!(v.caret, 1 + "日本".len());
         assert_eq!(v.preedit, Some((1, 1 + "日本".len())));
         assert!(!v.selected);
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// The field against a model: a list of characters as seen and a caret
+    /// counted in them.
+    #[test]
+    fn rename_matches_a_model() {
+        const BITS: &[&str] = &["a", "é", "e\u{301}", "日本", "👍🏽", "🇻🇳", "\n", "\t", "x\ny", " ", "\u{7f}", "\u{202E}"];
+        let clusters = |s: &str| -> Vec<String> {
+            let s: String = s.chars().filter(|c| !c.is_control()).collect();
+            s.graphemes(true).map(String::from).collect()
+        };
+        fn take_all(text: &mut Vec<String>, caret: &mut usize, all: &mut bool) -> bool {
+            let was = std::mem::take(all);
+            if was {
+                text.clear();
+                *caret = 0;
+            }
+            was
+        }
+        for seed in 1..2000u64 {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let start: String = (0..r.below(4)).map(|_| BITS[r.below(BITS.len())]).collect();
+            let mut f = Rename::new(&start, r.below(2) == 0);
+            let mut text: Vec<String> = start.graphemes(true).map(String::from).collect();
+            let mut caret = text.len();
+            let mut all = !text.is_empty();
+            for _ in 0..60 {
+                match r.below(10) {
+                    0 | 1 => {
+                        let s: String = (0..1 + r.below(3)).map(|_| BITS[r.below(BITS.len())]).collect();
+                        f.insert(&s);
+                        let s = clusters(&s);
+                        if !s.is_empty() {
+                            take_all(&mut text, &mut caret, &mut all);
+                            let room = MAX_NAME.saturating_sub(text.len());
+                            let s: Vec<String> = s.into_iter().take(room).collect();
+                            let n = s.len();
+                            text.splice(caret..caret, s);
+                            caret += n;
+                        }
+                    }
+                    2 => {
+                        f.backspace();
+                        if !take_all(&mut text, &mut caret, &mut all) && caret > 0 {
+                            caret -= 1;
+                            text.remove(caret);
+                        }
+                    }
+                    3 => {
+                        f.delete();
+                        if !take_all(&mut text, &mut caret, &mut all) && caret < text.len() {
+                            text.remove(caret);
+                        }
+                    }
+                    4 => {
+                        f.left();
+                        caret = if std::mem::take(&mut all) { 0 } else { caret.saturating_sub(1) };
+                    }
+                    5 => {
+                        f.right();
+                        caret = if std::mem::take(&mut all) { text.len() } else { (caret + 1).min(text.len()) };
+                    }
+                    6 => {
+                        f.home();
+                        all = false;
+                        caret = 0;
+                    }
+                    7 => {
+                        f.end();
+                        all = false;
+                        caret = text.len();
+                    }
+                    8 => {
+                        f.select_all();
+                        all = !text.is_empty();
+                        caret = text.len();
+                    }
+                    _ => {
+                        f.delete_to_start();
+                        if !take_all(&mut text, &mut caret, &mut all) {
+                            text.drain(..caret);
+                        }
+                        caret = 0;
+                    }
+                }
+                assert_eq!(f.text, text.concat(), "seed {seed}");
+                assert_eq!(f.text[..f.cursor], text[..caret].concat(), "seed {seed}");
+                assert_eq!(f.all, all, "seed {seed}");
+                let v = f.view();
+                assert!(v.text.is_char_boundary(v.caret));
+                if let Some(n) = f.name() {
+                    assert!(n.graphemes(true).count() <= MAX_NAME && !n.contains(char::is_control) && n.trim() == n, "seed {seed}: {n:?}");
+                    assert_eq!(clean_name(&n).as_deref(), Some(n.as_str()), "seed {seed}");
+                }
+            }
+        }
+    }
+
+    /// ← from the end of a flag goes before the whole flag.
+    #[test]
+    fn caret_steps_over_whole_flags() {
+        let mut r = Rename::new("ok🇻🇳", true);
+        r.end();
+        r.left();
+        assert_eq!(&r.text[..r.cursor], "ok");
+        r.right();
+        assert_eq!(r.cursor, r.text.len());
+    }
+
+    /// ⌫ deletes an emoji with its skin tone, a letter with its accent.
+    #[test]
+    fn backspace_deletes_whole_clusters() {
+        let mut r = Rename::new("ok👍🏽e\u{301}", true);
+        r.end();
+        r.backspace();
+        assert_eq!(r.text, "ok👍🏽");
+        r.backspace();
+        assert_eq!(r.text, "ok");
+        r.home();
+        r.insert("🇻🇳");
+        r.home();
+        r.delete();
+        assert_eq!(r.text, "ok");
+    }
+
+    /// The cap counts characters as seen and never cuts one.
+    #[test]
+    fn the_cap_keeps_whole_clusters() {
+        let mut r = Rename::new("", true);
+        r.insert(&"👍🏽".repeat(100));
+        assert_eq!(r.text, "👍🏽".repeat(MAX_NAME));
+        assert_eq!(clean_name(&"🇻🇳".repeat(100)), Some("🇻🇳".repeat(MAX_NAME)));
+    }
+
+    /// Cleaning a cleaned name keeps it: the cut never leaves a space at
+    /// the end.
+    #[test]
+    fn clean_name_is_idempotent() {
+        let long = format!("{} tail", "a".repeat(MAX_NAME - 1));
+        let once = clean_name(&long).unwrap();
+        assert_eq!(once, "a".repeat(MAX_NAME - 1));
+        assert_eq!(clean_name(&once).as_deref(), Some(once.as_str()));
+    }
+
+    #[test]
+    fn title_edge_cases() {
+        let home = PathBuf::from("/Users/me");
+        assert_eq!(dir_name(Path::new("/Users/me/"), Some(&home)), "~");
+        assert_eq!(dir_name(Path::new("/a/b/"), Some(&home)), "b");
+        // A name given as only spaces is no name.
+        assert_eq!(clean_name("  \u{3000} "), None);
     }
 }

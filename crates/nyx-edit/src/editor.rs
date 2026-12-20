@@ -86,6 +86,19 @@ struct Step {
     id: u64,
 }
 
+/// Bytes of text undo and redo keep, together; past it the oldest steps
+/// go (the newest always stays, however large).
+pub const UNDO_BUDGET: usize = 64 << 20;
+
+/// Bytes a change counts for in the undo budget.
+fn change_bytes(c: &Change) -> usize {
+    c.removed.len() + c.inserted.len() + std::mem::size_of::<Change>()
+}
+
+fn step_bytes(s: &Step) -> usize {
+    s.changes.iter().map(change_bytes).sum()
+}
+
 /// What the bottom line is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -171,6 +184,11 @@ pub struct Editor {
     pub opts: Options,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// Bytes `undo` and `redo` hold, as `step_bytes` counts them.
+    history: usize,
+    /// The state with every step in `undo` undone: 0, the text as opened,
+    /// or the last step dropped from the history.
+    base_id: u64,
     /// The next undo step starts fresh rather than joining the last one.
     group_break: bool,
     next_id: u64,
@@ -212,6 +230,8 @@ impl Editor {
             opts,
             undo: Vec::new(),
             redo: Vec::new(),
+            history: 0,
+            base_id: 0,
             group_break: true,
             next_id: 1,
             saved_id: 0,
@@ -238,7 +258,19 @@ impl Editor {
 
     /// The text differs from what was read or last saved.
     fn edited(&self) -> bool {
-        self.undo.last().map_or(0, |s| s.id) != self.saved_id
+        self.state_id() != self.saved_id
+    }
+
+    /// The step the text is at. Once the step that was saved has left the
+    /// history no state has its id, so the text never counts as saved
+    /// again until the next save.
+    fn state_id(&self) -> u64 {
+        self.undo.last().map_or(self.base_id, |s| s.id)
+    }
+
+    /// Bytes the undo history holds.
+    pub fn history_bytes(&self) -> usize {
+        self.history
     }
 
     pub fn tab(&self) -> usize {
@@ -496,6 +528,7 @@ impl Editor {
                 if !self.sel.is_empty() {
                     self.sel = Sel::at(self.sel.head);
                 }
+                self.goal = None;
             }
             // Option+Z, as NyX sends it with Option as Alt.
             (Code::Char('z' | 'Z'), Mods::ALT) => {
@@ -523,6 +556,7 @@ impl Editor {
             'x' if cmd => self.copy(true),
             'a' if cmd => {
                 self.group_break = true;
+                self.goal = None;
                 self.sel = Sel { anchor: 0, head: self.doc.rope.len_chars() };
             }
             'f' => self.open_find(),
@@ -780,13 +814,25 @@ impl Editor {
             return;
         }
         let cols = self.text_cols();
+        // The whole character under the cursor, a wide one too.
+        let width = self.width_at(self.sel.head, col).max(1);
         // Some room on either side when scrolling sideways.
         let margin = (cols / 6).min(8);
         if col < self.left {
             self.left = col.saturating_sub(margin);
-        } else if col >= self.left + cols {
-            self.left = (col + 1 + margin).saturating_sub(cols);
+        } else if col + width > self.left + cols {
+            self.left = (col + width + margin).saturating_sub(cols).min(col);
         }
+    }
+
+    /// Cells the grapheme at `pos`, on column `col`, takes; 0 at the end of
+    /// a line.
+    fn width_at(&self, pos: usize, col: usize) -> usize {
+        let rope = &self.doc.rope;
+        let line = rope.char_to_line(pos);
+        let text = text::line_text(rope, line);
+        let byte = text::char_to_byte(&text, pos - rope.line_to_char(line));
+        text[byte..].graphemes(true).next().map_or(0, |g| text::grapheme_width(g, col, self.tab()))
     }
 
     /// Scrolls the cursor's row into view about `1 / part` down the
@@ -844,9 +890,16 @@ impl Editor {
     /// it is more of the same typing.
     fn commit(&mut self, changes: Vec<Change>, before: Sel, kind: Kind) {
         if changes.is_empty() {
+            // Nothing changed, but the cursor may have moved past it.
+            if self.sel != before {
+                self.goal = None;
+                self.scroll_to_cursor();
+            }
             return;
         }
+        self.history -= self.redo.iter().map(step_bytes).sum::<usize>();
         self.redo.clear();
+        self.history += changes.iter().map(change_bytes).sum::<usize>();
         let after = self.sel;
         let join = !self.group_break
             && kind != Kind::Other
@@ -860,9 +913,23 @@ impl Editor {
             self.next_id += 1;
             self.undo.push(Step { changes, before, after, kind, id });
         }
+        self.trim_history();
         self.group_break = kind == Kind::Other;
         self.goal = None;
         self.scroll_to_cursor();
+    }
+
+    /// Drops the oldest undo steps while the history is over its budget.
+    fn trim_history(&mut self) {
+        let mut drop = 0;
+        while self.history > UNDO_BUDGET && drop + 1 < self.undo.len() {
+            self.history -= step_bytes(&self.undo[drop]);
+            drop += 1;
+        }
+        if drop > 0 {
+            self.base_id = self.undo[drop - 1].id;
+            self.undo.drain(..drop);
+        }
     }
 
     fn type_text(&mut self, s: &str) {
@@ -1124,16 +1191,24 @@ impl Editor {
     /// Saves, and with `quit` quits once saved (also after the question
     /// about a file changed on disk).
     fn save_then(&mut self, quit: bool) -> bool {
-        if let Some(Disk::Changed(bytes, stamp)) = self.doc.disk(false) {
-            if self.edited() {
-                self.mode = Mode::Conflict { quit };
-                return false;
+        let saved = match self.doc.disk(false) {
+            Some(Disk::Changed(bytes, stamp)) if bytes != self.doc.encode() => {
+                if self.edited() {
+                    self.disk_note = Some(DiskNote::Changed);
+                    self.mode = Mode::Conflict { quit };
+                    return false;
+                }
+                // Nothing of ours to write over the newer file.
+                self.reload(bytes, stamp)
             }
-            // Nothing of ours to write over the newer file.
-            if !self.reload(bytes, stamp) {
-                return false;
+            // Changed into what the buffer holds: nothing to ask.
+            Some(Disk::Changed(bytes, stamp)) => {
+                self.doc.based_on(&bytes, stamp);
+                self.write()
             }
-        } else if !self.write() {
+            _ => self.write(),
+        };
+        if !saved {
             return false;
         }
         if quit {
@@ -1145,7 +1220,7 @@ impl Editor {
     fn write(&mut self) -> bool {
         match self.doc.save() {
             Ok(()) => {
-                self.saved_id = self.undo.last().map_or(0, |s| s.id);
+                self.saved_id = self.state_id();
                 self.group_break = true;
                 self.disk_note = None;
                 self.set_message("Saved", Tone::Good);
@@ -1183,6 +1258,10 @@ impl Editor {
                 }
             }
             Code::Esc => self.mode = Mode::Edit,
+            // Closing while asking: the answer then closes too.
+            Code::Char('w' | 'W' | 'q' | 'Q') if matches!(key.mods.base(), Mods::CMD | Mods::CTRL) => {
+                self.mode = Mode::Conflict { quit: true };
+            }
             _ => {}
         }
     }
@@ -1191,12 +1270,21 @@ impl Editor {
     /// that has changed since the last look) and acts: a buffer without
     /// changes is reloaded, one with changes gets a notice.
     pub fn check_disk(&mut self) {
+        // The changes that held a reload back are undone: read it now.
+        if self.disk_note == Some(DiskNote::Changed) && !self.edited() {
+            self.doc.look_again();
+        }
         match self.doc.disk(true) {
             None => {}
             Some(Disk::Same) => self.disk_note = None,
             Some(Disk::Gone) => self.disk_note = Some(DiskNote::Deleted),
             Some(Disk::Changed(bytes, stamp)) => {
-                if self.edited() {
+                if bytes == self.doc.encode() {
+                    // Changed into what the buffer holds.
+                    self.doc.based_on(&bytes, stamp);
+                    self.saved_id = self.state_id();
+                    self.disk_note = None;
+                } else if self.edited() {
                     self.disk_note = Some(DiskNote::Changed);
                 } else {
                     self.reload(bytes, stamp);
@@ -1242,7 +1330,7 @@ impl Editor {
         self.replace(&mut changes, from..to, &new[prefix..new.len() - suffix]);
         self.group_break = true;
         self.commit(changes, before, Kind::Other);
-        self.saved_id = self.undo.last().map_or(0, |s| s.id);
+        self.saved_id = self.state_id();
         self.doc.ending = fresh.ending;
         self.doc.bom = fresh.bom;
         self.doc.indent = fresh.indent;
@@ -1262,6 +1350,8 @@ impl Editor {
         self.sel = Sel { anchor: at(anchor), head: at(head) };
         (self.top, self.top_row, self.left) = view;
         self.clamp_top();
+        (self.top, self.top_row) = (self.top, self.top_row).min(self.max_top());
+        self.scroll_to_cursor();
         self.goal = None;
         self.drag = None;
         self.disk_note = None;
@@ -1404,10 +1494,21 @@ impl Editor {
         let (hay, needle) = if exact { (hay, query) } else { (fold(&hay), fold(&query)) };
         let rope = &self.doc.rope;
         let qlen = needle.chars().count();
+        let mut line: Option<(usize, usize, std::borrow::Cow<str>)> = None;
         for (byte, _) in hay.match_indices(&needle) {
             if self.find.matches.len() == MAX_MATCHES {
                 self.find.capped = true;
                 break;
+            }
+            // Whole graphemes only: not `e` of `e` and an accent, nor half a flag.
+            let n = rope.byte_to_line(byte);
+            if line.as_ref().is_none_or(|l| l.0 != n) {
+                line = Some((n, rope.line_to_byte(n), text::line_text(rope, n)));
+            }
+            let (_, at, t) = line.as_ref().unwrap();
+            let (from, to) = (byte - at, byte - at + needle.len());
+            if !grapheme_boundary(t, from) || !grapheme_boundary(t, to) {
+                continue;
             }
             let start = rope.byte_to_char(byte);
             self.find.matches.push(start..start + qlen);
@@ -1503,6 +1604,11 @@ impl Editor {
             Code::Char(c) if (c.is_ascii_digit() || c == ':') && key.mods.base() == Mods::NONE => {
                 text.push(c);
                 self.mode = Mode::GoTo(text);
+            }
+            // Commands close the field and act on the text.
+            _ if key.mods.cmd() || key.mods.ctrl() => {
+                self.mode = Mode::Edit;
+                self.edit_key(key);
             }
             _ => {}
         }
@@ -1659,6 +1765,11 @@ fn starts_with_comment(rest: &str, token: &str) -> bool {
     }
     rest.get(..token.len()).is_some_and(|t| t.eq_ignore_ascii_case(token))
         && rest[token.len()..].chars().next().is_none_or(char::is_whitespace)
+}
+
+/// Whether byte `at` of `line` is between two graphemes (or at an end).
+fn grapheme_boundary(line: &str, at: usize) -> bool {
+    at >= line.len() || unicode_segmentation::GraphemeCursor::new(at, line.len(), true).is_boundary(line, 0).unwrap_or(true)
 }
 
 /// Lowercase for a search that ignores case, keeping every byte offset: a

@@ -550,6 +550,26 @@ impl Pty {
         .flatten()
     }
 
+    /// Executable of the foreground process group's leader, else of
+    /// another member. `None` once the child has been reaped.
+    pub fn foreground_exe(&self) -> Option<std::path::PathBuf> {
+        reaper::while_unreaped(self.pid, || {
+            let pgrp = self.foreground_pgrp_unreaped()?;
+            procinfo::group_pids(pgrp).into_iter().find_map(procinfo::process_path)
+        })
+        .flatten()
+    }
+
+    /// Whether the shell itself is in the foreground (at its prompt), as
+    /// far as can be told: false when unknown, and once the child has been
+    /// reaped.
+    pub fn shell_in_foreground(&self) -> bool {
+        reaper::while_unreaped(self.pid, || {
+            self.foreground_pgrp_unreaped() == Some(self.shell_pid_unreaped())
+        })
+        .unwrap_or(false)
+    }
+
     /// Working directory of the shell. This is what a new split or tab
     /// should start in. `None` once the child has been reaped.
     pub fn shell_cwd(&self) -> Option<std::path::PathBuf> {

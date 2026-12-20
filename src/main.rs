@@ -257,6 +257,11 @@ struct Pane {
     last_report_cell: Option<(usize, usize)>,
     /// The last left press opened a link; its release is not reported.
     link_click: bool,
+    /// When and where a ⌘-click last opened a link: the second press of a
+    /// double-click opens nothing more.
+    link_opened: Option<(Instant, Point)>,
+    /// The directory each command ran in, for the paths in its output.
+    blocks: paths::Blocks,
     /// Cells of the link under the pointer while Cmd is held (first and
     /// last, inclusive), drawn underlined.
     hover_link: Option<(Point, Point)>,
@@ -284,7 +289,57 @@ struct Pane {
     /// session.
     edit_file: Option<PathBuf>,
     edit_pos: Option<(usize, usize)>,
+    /// The editor in the pane is NyX's own (see `App::own_editor`), once
+    /// known; forgotten when the editor mode ends.
+    own_editor: Option<bool>,
 }
+
+impl Pane {
+    /// The file this pane's editor has open: what NyX's own editor reported
+    /// (`nyx edit` typed at a prompt, or a restored editor), else the file
+    /// NyX started an editor on. `None` when no editor runs in it.
+    fn editor_file(&self) -> Option<&Path> {
+        editor_file(!self.ended && self.editing, !self.ended && self.editor.is_some(), self.edit_file.as_deref(), self.path.as_deref())
+    }
+}
+
+/// The file open in a pane's editor: `reported` by NyX's own editor while
+/// it runs (`editing`), else `path`, the file NyX started an `editor` on.
+fn editor_file<'a>(editing: bool, editor: bool, reported: Option<&'a Path>, path: Option<&'a Path>) -> Option<&'a Path> {
+    if !(editing || editor) {
+        return None;
+    }
+    reported.filter(|_| editing).or(path)
+}
+
+/// ⌘ actions that edit text, which do nothing while the sidebar has the
+/// keys rather than reach the pane behind it.
+fn sidebar_ignores(action: Action) -> bool {
+    matches!(action, Action::Paste | Action::SelectAll | Action::Copy)
+}
+
+/// Whether `a` and `b` name the same file: the same path, or, on disk,
+/// the same file through a symlink or a different case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if a == b {
+        return true;
+    }
+    let names = (a.file_name(), b.file_name());
+    let alike = match names {
+        (Some(x), Some(y)) => x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase(),
+        _ => false,
+    };
+    alike
+        && match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+}
+
+/// Smallest a window gets, in points: room for the title bar's buttons
+/// and a few lines.
+const MIN_WINDOW: (f64, f64) = (360.0, 240.0);
 
 /// A program that ends sooner than this after starting keeps its pane open,
 /// so that a broken `shell` setting shows its error instead of the window
@@ -315,6 +370,21 @@ fn end_pane(pane: &mut Pane, text: &str) {
     pane.ended = true;
     let text = format!("\r\n\x1b[0;1m{text}\x1b[0m\r\n[press any key to close this pane]\x1b[?25l");
     pane.term.lock().term.advance(text.replace('\n', "\r\n").replace("\r\r", "\r").as_bytes());
+}
+
+/// No editor runs in the pane any more (its mode ended, or a command
+/// started or finished): drop what it said.
+fn forget_editor(pane: &mut Pane) {
+    pane.asking = false;
+    pane.edit_file = None;
+    pane.edit_pos = None;
+    pane.own_editor = None;
+}
+
+/// This program's executable, resolved, to tell `nyx edit` run in a pane.
+fn own_exe() -> Option<&'static Path> {
+    static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).as_deref()
 }
 
 /// The problems in the config file, as shown in the first pane.
@@ -663,7 +733,7 @@ struct App {
     reach: startup::Reach,
     /// The finder's last full listing, for opening it again on the same
     /// directory at once.
-    finder_cache: Option<(PathBuf, Arc<finder::Index>)>,
+    finder_cache: Option<(PathBuf, Arc<finder::Index>, bool)>,
     /// Files opened from the finder, loaded when it first opens.
     recent: Option<recent::Recent>,
     /// A close waiting for editors to answer (see `closing`), and when it
@@ -674,10 +744,12 @@ struct App {
     quit_session: closing::QuitSession<Session>,
     /// Which file paths under the pointer exist (see `paths`).
     paths: paths::Prober,
+    /// A ⌘-click on a path whose lookup had not answered yet.
+    link_wait: Option<LinkWait>,
 }
 
 /// What a close that waits for editors closes in the end.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum CloseTarget {
     Pane(u64),
     /// A tab, known by the panes it had (its index may change meanwhile).
@@ -760,10 +832,11 @@ impl App {
         let pad = 2.0 * cfg.padding;
         let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
         let height = cfg.rows as f32 * points.cell_h + pad + (1000.0 - probe.h);
-        let size = match place {
+        let size: LogicalSize<f64> = match place {
             Some(Placement { size: (w, h), .. }) => LogicalSize::new(w, h),
             None => LogicalSize::new(width.into(), height.into()),
         };
+        let size = LogicalSize::new(size.width.max(MIN_WINDOW.0), size.height.max(MIN_WINDOW.1));
         let mut attrs = Window::default_attributes()
             .with_title(TITLE)
             .with_theme(Some(winit::window::Theme::Dark))
@@ -772,6 +845,7 @@ impl App {
             .with_fullsize_content_view(true)
             .with_title_hidden(true)
             .with_inner_size(size)
+            .with_min_inner_size(LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1))
             // Shown once its first frame is drawn, so it never appears empty.
             .with_visible(false);
         if cfg.option_as_alt {
@@ -799,6 +873,8 @@ impl App {
         // the window is still hidden.
         let scale = window.scale_factor() as f32;
         let (want_w, want_h) = window_px_for_grid(cfg, metrics, scale);
+        let want_w = want_w.max((MIN_WINDOW.0 * scale as f64).ceil() as u32);
+        let want_h = want_h.max((MIN_WINDOW.1 * scale as f64).ceil() as u32);
         let current = window.inner_size();
         if place.is_none() && (current.width, current.height) != (want_w, want_h) {
             let _ = window.request_inner_size(PhysicalSize::new(want_w, want_h));
@@ -901,6 +977,7 @@ impl App {
             None => {
                 let id = self.next_pane;
                 self.next_pane += 1;
+                let edit = edit.map(|file| (file, startup::editor(&self.config)));
                 self.spawn_pane_at(wid, id, win.metrics, rect, cwd, edit, at)?
             }
         };
@@ -966,10 +1043,11 @@ impl App {
         cwd: Option<PathBuf>,
         edit: Option<&str>,
     ) -> Result<Pane, Box<dyn Error>> {
+        let edit = edit.map(|file| (file, startup::editor(&self.config)));
         self.spawn_pane_at(window, id, metrics, rect, cwd, edit, None)
     }
 
-    /// `spawn_pane`, the editor starting at a line (and column).
+    /// `spawn_pane`, the editor given and starting at a line (and column).
     #[allow(clippy::too_many_arguments)]
     fn spawn_pane_at(
         &self,
@@ -978,14 +1056,17 @@ impl App {
         metrics: CellMetrics,
         rect: Rect,
         cwd: Option<PathBuf>,
-        edit: Option<&str>,
+        edit: Option<(&str, startup::Editor)>,
         at: Option<(usize, Option<usize>)>,
     ) -> Result<Pane, Box<dyn Error>> {
         let grid = grid_of(metrics, rect);
-        let editor = (edit.is_some() && cwd.is_some()).then(|| startup::editor(&self.config));
+        let editor = edit.filter(|_| cwd.is_some()).map(|(_, editor)| editor);
+        let edit = edit.map(|(file, _)| file);
         let cwd_for_title = cwd.clone();
-        let command = match (edit, &cwd) {
-            (Some(file), Some(root)) => startup::edit_command(&self.config, root.clone(), file, at, &self.reach, id),
+        let command = match (edit, &cwd, editor) {
+            (Some(file), Some(root), Some(editor)) => {
+                startup::edit_command(&self.config, editor, root.clone(), file, at, &self.reach, id)
+            }
             _ => startup::command(&self.config, cwd, &self.reach, id),
         };
         let size = window_size(grid, metrics);
@@ -1079,6 +1160,8 @@ impl App {
             mouse_buttons: Buttons::default(),
             last_report_cell: None,
             link_click: false,
+            link_opened: None,
+            blocks: paths::Blocks::default(),
             hover_link: None,
             scroll_px: 0.0,
             git: GitInfo::default(),
@@ -1092,6 +1175,7 @@ impl App {
             path: None,
             edit_file: None,
             edit_pos: None,
+            own_editor: None,
         })
     }
 
@@ -1177,6 +1261,22 @@ impl App {
         self.windows.iter().max_by_key(|(_, w)| w.recency()).map(|(&id, _)| id)
     }
 
+    /// Whether the editor in pane `id` is NyX's own: the pane was opened
+    /// on it, or the program in front is this executable (`nyx edit` typed
+    /// at a prompt). A program on the other side of ssh is not.
+    fn own_editor(&mut self, id: u64) -> bool {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return false;
+        };
+        if pane.editor == Some(startup::Editor::Builtin) {
+            return true;
+        }
+        *pane.own_editor.get_or_insert_with(|| {
+            let front = pane.pty.foreground_exe().and_then(|p| p.canonicalize().ok());
+            front.is_some_and(|p| Some(p.as_path()) == own_exe())
+        })
+    }
+
     /// Whether pane `id` runs an editor that can be sent its close key.
     fn in_editor(&self, id: u64) -> bool {
         self.panes.get(&id).is_some_and(|p| !p.ended && input::editor_mode(p.mode()))
@@ -1194,6 +1294,14 @@ impl App {
         ids: Vec<u64>,
         wid: Option<WindowId>,
     ) {
+        // Asked again while an editor's question is up: NyX asks itself, so
+        // a question nobody can answer does not hold the close.
+        if let Some(pending) = self.closing.as_mut()
+            && pending.target == target
+            && pending.insist()
+        {
+            return self.drive_closing(event_loop);
+        }
         // A new close replaces one still waiting.
         self.closing = None;
         self.closing_due = None;
@@ -1212,8 +1320,51 @@ impl App {
         // The editor in view goes first.
         let shown = wid.and_then(|w| self.focused_pane(w));
         editors.sort_by_key(|&id| Some(id) != shown);
-        self.closing = Some(closing::Closing::new(target, editors));
+        let panes = self.target_panes(&target);
+        self.closing = Some(closing::Closing::new(target, editors).with_panes(panes));
         self.drive_closing(event_loop);
+    }
+
+    /// The panes `target` closes, as it is now.
+    fn target_panes(&self, target: &CloseTarget) -> Vec<u64> {
+        match target {
+            CloseTarget::Pane(id) => self.panes.contains_key(id).then_some(*id).into_iter().collect(),
+            CloseTarget::Tab(wid, ids) => self
+                .windows
+                .get(wid)
+                .and_then(|w| w.tabs.iter().find(|t| ids.iter().any(|&id| t.tree.contains(id))))
+                .map(|t| t.tree.ids())
+                .unwrap_or_default(),
+            CloseTarget::Window(wid) => self.window_panes(*wid),
+            CloseTarget::App => self.windows.keys().flat_map(|&wid| self.window_panes(wid)).collect(),
+        }
+    }
+
+    /// What a close of `target` asks about, and the window it asks on.
+    fn close_scope(&self, target: &CloseTarget) -> (confirm::Scope, Option<WindowId>) {
+        match target {
+            CloseTarget::Pane(id) => (confirm::Scope::Pane, self.panes.get(id).map(|p| p.window)),
+            CloseTarget::Tab(wid, _) => (confirm::Scope::Tab, Some(*wid)),
+            CloseTarget::Window(wid) => (confirm::Scope::Window, Some(*wid)),
+            CloseTarget::App => (confirm::Scope::App, self.front_window()),
+        }
+    }
+
+    /// A close waiting for editors may go ahead. Panes opened in its target
+    /// meanwhile have not been asked about: they are, the same way, before
+    /// it closes.
+    fn close_waited(&mut self, event_loop: &ActiveEventLoop, pending: closing::Closing<CloseTarget>) {
+        let fresh = pending.opened_since(self.target_panes(&pending.target));
+        let mut target = pending.target;
+        if fresh.is_empty() {
+            return self.finish_close(event_loop, target);
+        }
+        // Know the tab by its new panes too: the old ones may all be gone.
+        if let CloseTarget::Tab(_, ids) = &mut target {
+            ids.extend(&fresh);
+        }
+        let (scope, wid) = self.close_scope(&target);
+        self.begin_close(event_loop, scope, target, fresh, wid);
     }
 
     /// Move a close waiting for editors on, after something changed in one
@@ -1227,13 +1378,24 @@ impl App {
         loop {
             let step = pending.step(now, |id| match self.panes.get(&id) {
                 Some(p) => closing::EditorState {
-                    gone: p.ended || !input::editor_mode(p.mode()),
+                    // A pane NyX opened on an editor has no shell to come
+                    // back to.
+                    gone: closing::editor_gone(
+                        p.ended,
+                        input::editor_mode(p.mode()),
+                        p.editor.is_none() && p.pty.shell_in_foreground(),
+                    ),
                     asking: p.asking,
                 },
                 None => closing::EditorState { gone: true, asking: false },
             });
             match step {
                 closing::Step::Send(id) => {
+                    if let Some(wid) = self.panes.get(&id).map(|p| p.window)
+                        && self.focused_pane(wid) == Some(id)
+                    {
+                        self.give_keys_to_pane(wid);
+                    }
                     if let Some(pane) = self.panes.get(&id) {
                         pane.term.lock().term.scroll_display(Scroll::Bottom);
                         pane.write(closing::CLOSE_KEY);
@@ -1245,22 +1407,25 @@ impl App {
                     self.closing = Some(pending);
                     return;
                 }
-                closing::Step::Done => return self.finish_close(event_loop, pending.target),
+                closing::Step::Done => return self.close_waited(event_loop, pending),
                 closing::Step::Cancelled => return self.abandon_quit(),
                 closing::Step::TimedOut => {
                     // Ask the usual way about it and the editors after it.
-                    let (scope, wid) = match &pending.target {
-                        CloseTarget::Pane(id) => (confirm::Scope::Pane, self.panes.get(id).map(|p| p.window)),
-                        CloseTarget::Tab(wid, _) => (confirm::Scope::Tab, Some(*wid)),
-                        CloseTarget::Window(wid) => (confirm::Scope::Window, Some(*wid)),
-                        CloseTarget::App => (confirm::Scope::App, self.front_window()),
-                    };
+                    let (scope, wid) = self.close_scope(&pending.target);
                     if self.may_close(scope, pending.remaining(), wid) {
-                        self.finish_close(event_loop, pending.target);
+                        self.close_waited(event_loop, pending);
                     } else {
                         self.abandon_quit();
                     }
                     return;
+                }
+                closing::Step::Insisted(id) => {
+                    // Declined: go on waiting for the editor.
+                    let (scope, _) = self.close_scope(&pending.target);
+                    let window = self.panes.get(&id).and_then(|p| self.windows.get(&p.window)).map(|w| &*w.window);
+                    if confirm::ask(&confirm::still_asking(scope), window) {
+                        return self.close_waited(event_loop, pending);
+                    }
                 }
             }
         }
@@ -1290,7 +1455,28 @@ impl App {
         win.active = index;
         win.window.focus_window();
         self.after_focus(wid, before);
+        self.give_keys_to_pane(wid);
         self.redraw(wid);
+    }
+
+    /// The focused pane of `wid` gets the keys: the sidebar lets go of them
+    /// and the fields over the panes (search, finder, a tab's name) close,
+    /// so an editor's question there can be answered.
+    fn give_keys_to_pane(&mut self, wid: WindowId) {
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.sidebar.focused = false;
+            let rename = win.tabs.iter().any(|t| t.rename.is_some());
+            let (find, finder) = (win.find.is_some(), win.finder.is_some());
+            if rename {
+                self.end_rename(wid, false);
+            }
+            if finder {
+                self.close_finder(wid);
+            }
+            if find {
+                self.close_find(wid);
+            }
+        }
     }
 
     /// Close what a close was for, without asking again; what has gone
@@ -1559,8 +1745,11 @@ impl App {
                     Ok(pane)
                 }
                 None => match &edit {
+                    // Saved from NyX's own editor: back in it, whatever
+                    // `[finder] editor` says now.
                     Some((file, line, col)) => {
-                        self.spawn_pane_at(wid, id, metrics, rect, cwd, Some(file), Some((*line, Some(*col))))
+                        let edit = Some((file.as_str(), startup::Editor::Builtin));
+                        self.spawn_pane_at(wid, id, metrics, rect, cwd, edit, Some((*line, Some(*col))))
                     }
                     None => self.spawn_pane(wid, id, metrics, rect, cwd, None),
                 },
@@ -1634,6 +1823,10 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        // A sidebar hidden for want of room lets go of the keys.
+        if win.sidebar.focused && win.sidebar_px() == 0.0 {
+            win.sidebar.focused = false;
+        }
         let Some(tab) = win.tabs.get(win.active) else {
             win.rects.clear();
             return;
@@ -1669,6 +1862,10 @@ impl App {
         let now = self.focused_pane(wid);
         if now != before {
             self.end_composition(wid, before);
+            // Another pane has the focus: the keys are the pane's again.
+            if let Some(win) = self.windows.get_mut(&wid) {
+                win.sidebar.focused = false;
+            }
         }
         // The search belongs to the pane it searches.
         if let Some(win) = self.windows.get_mut(&wid)
@@ -1847,7 +2044,7 @@ impl App {
             }),
             sidebar: Some(win.sidebar_px()).filter(|&w| w > 0.0).map(|w| {
                 let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
-                let current = pane.filter(|p| p.editor.is_some() && !p.ended).and_then(|p| p.path.as_deref());
+                let current = pane.and_then(Pane::editor_file);
                 win.sidebar.view(rows, current, w)
             }),
             hover: win.hover,
@@ -2148,7 +2345,9 @@ impl App {
         if pane.editing != editing {
             if let Some(pane) = self.panes.get_mut(&id) {
                 pane.editing = editing;
-                pane.asking &= editing;
+                if !editing {
+                    forget_editor(pane);
+                }
             }
             self.tab_title_changed(id);
         }
@@ -2176,7 +2375,8 @@ impl App {
         // A prompt (OSC 133) or a directory report (OSC 7) may follow a
         // `cd`: read the directory now rather than wait for the lookup.
         let mut read_cwd = unknown_cwd;
-        for event in events {
+        let last_finish = events.iter().rposition(|e| matches!(e, nyx_vt::Event::CommandFinished { .. }));
+        for (i, event) in events.into_iter().enumerate() {
             match event {
                 nyx_vt::Event::CwdChanged(_) => read_cwd = true,
                 nyx_vt::Event::Title(title) => self.set_pane_title(id, Some(title)),
@@ -2194,11 +2394,17 @@ impl App {
                 nyx_vt::Event::CommandStarted => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.started(Instant::now());
+                        forget_editor(pane);
+                        let finished = last_finish.is_some_and(|f| f > i);
+                        let cwd = pane.pty.shell_cwd();
+                        paths::command_started(&mut pane.blocks, &pane.term.lock().term, cwd, finished);
                     }
                 }
                 nyx_vt::Event::CommandFinished { exit } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.finished(exit, Instant::now());
+                        forget_editor(pane);
+                        pane.blocks.finished();
                         pane.segments.command_finished();
                         if std::mem::take(&mut pane.title_by_job) {
                             self.tab_title_changed(id);
@@ -2207,6 +2413,11 @@ impl App {
                     read_cwd = true;
                 }
                 nyx_vt::Event::UserVar { name, value } if name == session::FILE_VAR || name == session::POS_VAR => {
+                    // Only NyX's own editor says which file to open at the
+                    // next start; any program may clear it.
+                    if !value.is_empty() && !(editing && self.own_editor(id)) {
+                        continue;
+                    }
                     if let Some(pane) = self.panes.get_mut(&id) {
                         if name == session::FILE_VAR {
                             pane.edit_file = Some(PathBuf::from(value)).filter(|f| f.is_absolute());
@@ -2219,7 +2430,7 @@ impl App {
                 }
                 nyx_vt::Event::UserVar { name, value } if name == closing::ASKING_VAR => {
                     if let Some(pane) = self.panes.get_mut(&id) {
-                        pane.asking = !value.is_empty();
+                        pane.asking = editing && !value.is_empty();
                     }
                 }
                 nyx_vt::Event::UserVar { name, value } => {
@@ -2332,6 +2543,10 @@ impl App {
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
+        // The paths in what a program on another machine prints are not here.
+        if info.process.as_deref().is_some_and(paths::is_remote) {
+            pane.blocks.saw_remote();
+        }
         if pane.git == info {
             return;
         }
@@ -2723,18 +2938,30 @@ impl App {
         }
     }
 
-    /// What a ⌘ character key sends the editor in the focused pane of
-    /// `wid`, when that editor takes it: a field over the pane (the finder,
-    /// the search field, a tab's name) then closes and the key goes on to
-    /// the editor rather than to NyX's action. ⌘ with a named key (arrows,
-    /// Backspace) is left to the field, and so is a repeat.
+    /// What a ⌘ key typed while a field over the panes (the finder, the
+    /// search field, a tab's name) or the sidebar has the keys sends the
+    /// editor in the focused pane of `wid`, when it goes to the editor:
+    /// only ⌘S, ⌘W, ⌘F and ⌘G (`input::FIELD_PASSES`), which close the
+    /// field and go on to the editor. The editing keys (⌘A, ⌘C, ⌘X, ⌘Z
+    /// and the like) stay with the field, or do nothing there; ⌘ with a
+    /// named key (arrows, Backspace) is left to the field, and so is a
+    /// repeat.
     fn editor_takes(&self, wid: WindowId, event: &KeyEvent) -> Option<Vec<u8>> {
         let mods = self.windows.get(&wid)?.mods;
         if event.repeat || !mods.super_key() || matches!(event.logical_key, Key::Named(_)) {
             return None;
         }
+        let shortcut = input::shortcut_key(event)?;
+        if !input::field_passes(&shortcut) {
+            return None;
+        }
         let pane = self.focused(wid).filter(|p| !p.ended)?;
-        input::editor_key(pane.mode(), &event.logical_key, input::shortcut_key(event).as_deref(), mods)
+        input::editor_key(pane.mode(), &event.logical_key, Some(&shortcut), mods)
+    }
+
+    /// Whether the focused pane of `wid` runs an editor (?5522).
+    fn focused_in_editor(&self, wid: WindowId) -> bool {
+        self.focused(wid).is_some_and(|p| !p.ended && input::editor_mode(p.mode()))
     }
 
     /// Keys while the finder is open: they edit the query and move
@@ -2764,6 +2991,8 @@ impl App {
                 }
                 // Cmd+P and Cmd+Shift+F switch to their mode, or close the
                 // finder in it; the others close it and run.
+                // Editing keys stay with the field, which has no selection.
+                Some(Action::SelectAll | Action::Copy) => {}
                 Some(action @ (Action::ToggleFinder | Action::SearchFiles)) => {
                     let mode = if action == Action::SearchFiles { finder::Mode::Text } else { finder::Mode::Files };
                     if let Some(win) = self.windows.get_mut(&wid)
@@ -2977,10 +3206,8 @@ impl App {
             return;
         };
         let key = &event.logical_key;
-        // ⌘A selects the name; the editor's other keys end the rename.
-        if input::shortcut_key(event).as_deref() != Some("a")
-            && let Some(bytes) = self.editor_takes(wid, event)
-        {
+        // ⌘S and ⌘W of an editor end the rename and go on to it.
+        if let Some(bytes) = self.editor_takes(wid, event) {
             self.end_rename(wid, false);
             self.send_to_editor(wid, bytes);
             return;
@@ -3065,7 +3292,7 @@ impl App {
             .and_then(|id| self.pane_cwd(id))
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("/"));
-        let cached = self.finder_cache.as_ref().filter(|(r, _)| *r == root).map(|(_, index)| index.clone());
+        let cached = self.finder_cache.as_ref().filter(|(r, ..)| *r == root).map(|(_, index, capped)| (index.clone(), *capped));
         let proxy = self.proxy.clone();
         let mut finder = finder::Finder::new(root, cached, move || {
             let _ = proxy.send_event(UserEvent::Finder(wid));
@@ -3090,12 +3317,19 @@ impl App {
 
     /// The finder's scan found files, or finished.
     fn finder_found(&mut self, wid: WindowId) {
-        let Some(finder) = self.windows.get_mut(&wid).and_then(|w| w.finder.as_mut()) else {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let rows = ui::finder_rows(win.size.height as f32, win.scale());
+        let Some(finder) = win.finder.as_mut() else {
             return;
         };
         let rev = finder.rev;
-        if let Some(listing) = finder.poll() {
-            self.finder_cache = Some((finder.root.clone(), listing));
+        let listed = finder.poll();
+        // The list changed under the selection: keep it in view.
+        finder.reveal(rows);
+        if let Some((listing, capped)) = listed {
+            self.finder_cache = Some((finder.root.clone(), listing, capped));
             // Recent files the listing no longer has are gone.
             let gone = finder.gone_recent();
             if let Some(recent) = self.recent.as_mut()
@@ -3109,10 +3343,40 @@ impl App {
         }
     }
 
+    /// Open the path of the ⌘-click waiting in `link_wait`, once whether it
+    /// exists is known; a click whose answer is slow to come opens nothing.
+    fn open_waiting_link(&mut self, wid: WindowId) {
+        let Some(wait) = self.link_wait.take() else {
+            return;
+        };
+        if wait.at.elapsed() > LINK_WAIT {
+            return;
+        }
+        let Some(pane) = self.panes.get_mut(&wait.pane) else {
+            return;
+        };
+        let found = {
+            let term = &pane.term.lock().term;
+            path_dir(&mut pane.blocks, &pane.pty, &pane.git, term, wait.point)
+                .and_then(|cwd| Some((paths::link_at(&mut self.paths, term, wait.point, cwd.as_deref())?.0, cwd)))
+        };
+        match found {
+            Some((target, cwd)) => {
+                pane.link_opened = Some((Instant::now(), wait.point));
+                self.open_path(wid, cwd, target);
+            }
+            None => self.link_wait = Some(wait),
+        }
+    }
+
     /// Open a path ⌘-clicked in a pane (whose directory is `cwd`) in a new
     /// tab of window `wid`: a file in the editor, at its line and column,
     /// a directory in a shell there.
     fn open_path(&mut self, wid: WindowId, cwd: Option<PathBuf>, target: paths::Target) {
+        // Open already: its tab is selected (the editor stays where it is).
+        if !target.dir && target.path.is_absolute() && self.select_open_file(wid, &target.path) {
+            return;
+        }
         let opened = if target.dir {
             self.add_tab(wid, Some(target.path.clone()))
         } else {
@@ -3145,6 +3409,10 @@ impl App {
         let recent = self.recent.get_or_insert_with(recent::load);
         recent.add(&root, &path);
         recent::store(recent);
+        // Open already: its tab is selected (the editor stays where it is).
+        if self.select_open_file(wid, &root.join(&path)) {
+            return;
+        }
         let at = at.map(|(line, col)| (line, Some(col)));
         if let Err(err) = self.add_tab_at(wid, Some(root), Some(&path), at) {
             eprintln!("nyx: cannot open {path}: {err}");
@@ -3255,12 +3523,13 @@ impl App {
         let pane = self.focused(wid);
         let cwd = pane.and_then(|p| p.cwd.clone().or_else(|| p.git.cwd.clone()));
         let files = pane.and_then(|p| p.git.files.clone());
+        let git_cwd = pane.and_then(|p| p.git.cwd.clone());
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
         if win.sidebar_px() > 0.0 {
             win.sidebar.follow(cwd.as_deref());
-            win.sidebar.set_git(files.as_ref());
+            win.sidebar.set_git(files.as_ref(), git_cwd.as_deref());
         }
     }
 
@@ -3318,7 +3587,9 @@ impl App {
 
     /// Keys while the sidebar has them: arrows move, → and ← open and
     /// close directories, Enter opens, letters jump to a name, Esc gives
-    /// the keys back. ⌘ shortcuts run as usual.
+    /// the keys back. ⌘ shortcuts run as usual, but for the editing ones
+    /// (⌘V, ⌘A, ⌘C, ⌘X, ⌘Z), which do nothing here rather than reach the
+    /// pane behind.
     fn sidebar_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
@@ -3330,7 +3601,9 @@ impl App {
                     win.sidebar.focused = false;
                 }
                 self.send_to_editor(wid, bytes);
-            } else if let Some(action) = cmd_action(event, mods) {
+            } else if let Some(action) = cmd_action(event, mods)
+                && !sidebar_ignores(action)
+            {
                 self.run(event_loop, wid, action);
             }
             return;
@@ -3417,13 +3690,7 @@ impl App {
         let path = root.join(&rel);
         win.sidebar.focused = false;
         win.window.request_redraw();
-        let open = win.tabs.iter().enumerate().find_map(|(index, tab)| {
-            let has = |id: &u64| self.panes.get(id).is_some_and(|p| p.editor.is_some() && !p.ended && p.path.as_ref() == Some(&path));
-            tab.tree.ids().into_iter().find(has).map(|id| (index, id))
-        });
-        if let Some((index, id)) = open {
-            self.select_tab(wid, index);
-            self.focus_pane(wid, id);
+        if self.select_open_file(wid, &path) {
             return;
         }
         let Some(rel) = rel.to_str() else {
@@ -3432,6 +3699,24 @@ impl App {
         if let Err(err) = self.add_tab_running(wid, Some(root), Some(rel)) {
             eprintln!("nyx: cannot open {rel}: {err}");
         }
+    }
+
+    /// When an editor in a tab of window `wid` has `path` open, select that
+    /// tab and focus its pane; true if one does.
+    fn select_open_file(&mut self, wid: WindowId, path: &Path) -> bool {
+        let Some(win) = self.windows.get(&wid) else {
+            return false;
+        };
+        let open = win.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let has = |id: &u64| self.panes.get(id).and_then(Pane::editor_file).is_some_and(|f| same_file(f, path));
+            tab.tree.ids().into_iter().find(has).map(|id| (index, id))
+        });
+        let Some((index, id)) = open else {
+            return false;
+        };
+        self.select_tab(wid, index);
+        self.focus_pane(wid, id);
+        true
     }
 
     /// A new tab with a shell in the directory of row `row`.
@@ -3468,13 +3753,18 @@ impl App {
         let Some(id) = focus else {
             return;
         };
-        if self.windows.get(&wid).is_some_and(|w| w.find.is_some()) {
+        if let Some(win) = self.windows.get_mut(&wid)
+            && win.find.is_some()
+        {
+            win.sidebar.focused = false;
             self.redraw(wid);
             return;
         }
         // Composing goes to the pane or the field, not across.
         self.end_composition(wid, focus);
         if let Some(win) = self.windows.get_mut(&wid) {
+            // The field takes the keys from the sidebar.
+            win.sidebar.focused = false;
             win.find = Some(find::FindState::new(id));
             win.window.request_redraw();
         }
@@ -3560,6 +3850,8 @@ impl App {
                         self.redraw(wid);
                     }
                 }
+                // Over an editor, editing keys stay with the field.
+                Some(Action::SelectAll | Action::Copy) if self.focused_in_editor(wid) => {}
                 Some(action) => self.run(event_loop, wid, action),
                 None => {}
             }
@@ -3688,7 +3980,7 @@ impl App {
                 let point = pane.grid_point(col, row);
                 let term = &pane.term.lock().term;
                 openable_link(term, point).map(|l| (l.start, l.end)).or_else(|| {
-                    let cwd = pane.pty.shell_cwd().or_else(|| pane.git.cwd.clone());
+                    let cwd = path_dir(&mut pane.blocks, &pane.pty, &pane.git, term, point)?;
                     paths::link_at(&mut self.paths, term, point, cwd.as_deref()).map(|(_, start, end)| (start, end))
                 })
             } else {
@@ -3774,6 +4066,11 @@ impl App {
         state: ElementState,
         button: MouseButton,
     ) {
+        // Hit-test what is shown now: rows read since the last frame may
+        // have moved under the pointer.
+        if state == ElementState::Pressed {
+            self.update_chrome(wid);
+        }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -4076,23 +4373,26 @@ impl App {
         let (x, y) = win.pos();
         let (col, row, side) = pane.mouse_cell(win.metrics, x, y);
         // Cmd+click opens a link, also when the program wants the mouse
-        // (the mouse protocols cannot report Cmd anyway).
+        // (the mouse protocols cannot report Cmd anyway); the program never
+        // gets the click.
         if code == 0 && pressed && win.mods.super_key() {
+            pane.link_click = true;
             let point = pane.grid_point(col, row);
+            let now = Instant::now();
+            // The second press of a double-click on what it opened.
+            if pane.link_opened.is_some_and(|(at, p)| p == point && now - at < MULTI_CLICK) {
+                return;
+            }
             let link = openable_link(&pane.term.lock().term, point);
             if let Some(link) = link {
                 open_link(&link.uri);
-                pane.link_click = true;
+                pane.link_opened = Some((now, point));
                 return;
             }
             // Else a file or directory named in the text.
-            let cwd = pane.pty.shell_cwd().or_else(|| pane.git.cwd.clone());
-            let found = paths::link_at(&mut self.paths, &pane.term.lock().term, point, cwd.as_deref());
-            if let Some((target, ..)) = found {
-                pane.link_click = true;
-                self.open_path(wid, cwd, target);
-                return;
-            }
+            self.link_wait = Some(LinkWait { pane: id, point, at: now });
+            self.open_waiting_link(wid);
+            return;
         }
         if code == 0 && !pressed && std::mem::take(&mut pane.link_click) {
             return;
@@ -4345,6 +4645,9 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Quit => self.quit(event_loop),
             UserEvent::Paths => {
                 let ids: Vec<WindowId> = self.windows.keys().copied().collect();
+                if let Some(wid) = self.link_wait.as_ref().and_then(|w| self.panes.get(&w.pane)).map(|p| p.window) {
+                    self.open_waiting_link(wid);
+                }
                 for wid in ids {
                     self.update_link_hover(wid);
                 }
@@ -4554,6 +4857,38 @@ fn grid_of(m: CellMetrics, rect: Rect) -> (usize, usize) {
 /// The link a Cmd+click at `point` opens: the cell's OSC 8 hyperlink, else
 /// a URL found in the text under the pointer. Only web and mail links are
 /// opened.
+/// A ⌘-click on a path not known to exist yet: opened if the answer
+/// comes within `LINK_WAIT`.
+struct LinkWait {
+    pane: u64,
+    point: Point,
+    at: Instant,
+}
+
+const LINK_WAIT: Duration = Duration::from_millis(300);
+
+/// The directory relative paths at `point` of a pane's `term` are in: where
+/// the command that printed them ran, else the shell's. `None` while they
+/// come from another machine (ssh and the like run in the foreground, or
+/// ran while they were printed): they are not paths on this disk.
+fn path_dir(
+    blocks: &mut paths::Blocks,
+    pty: &Pty,
+    git: &GitInfo,
+    term: &nyx_vt::Terminal,
+    point: Point,
+) -> Option<Option<PathBuf>> {
+    if pty.live_shell_pid().and_then(git::foreground_job).is_some_and(|p| paths::is_remote(&p)) {
+        blocks.saw_remote();
+        return None;
+    }
+    match paths::base_at(blocks, term, point) {
+        paths::Base::Remote => None,
+        paths::Base::Dir(Some(dir)) => Some(Some(dir)),
+        paths::Base::Dir(None) | paths::Base::Current => Some(pty.shell_cwd().or_else(|| git.cwd.clone())),
+    }
+}
+
 fn openable_link(term: &nyx_vt::Terminal, point: Point) -> Option<nyx_vt::Link> {
     term.link_at(point)
         .filter(|l| ["http://", "https://", "mailto:"].iter().any(|s| l.uri.starts_with(s)))
@@ -4913,6 +5248,7 @@ fn main() {
                 let _ = proxy.send_event(UserEvent::Paths);
             })
         },
+        link_wait: None,
     };
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
@@ -4977,6 +5313,61 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While the sidebar has the keys, ⌘V, ⌘A and ⌘C do nothing; the
+    /// other shortcuts run.
+    #[test]
+    fn sidebar_keeps_editing_keys_from_the_pane() {
+        let cmd = ModifiersState::SUPER;
+        for (k, ignored) in [("v", true), ("a", true), ("c", true), ("t", false), ("d", false), ("1", false), ("f", false)] {
+            let action = char_action(k, cmd).unwrap();
+            assert_eq!(sidebar_ignores(action), ignored, "⌘{k}");
+        }
+        // ⌘X and ⌘Z are no NyX actions: nothing to run.
+        assert_eq!(char_action("x", cmd), None);
+        assert_eq!(char_action("z", cmd), None);
+    }
+
+    /// A field over an editor passes on ⌘S, ⌘W, ⌘F, ⌘G only.
+    #[test]
+    fn fields_pass_on_only_save_close_and_find() {
+        for k in ["s", "w", "f", "g", "S"] {
+            assert!(input::field_passes(k), "⌘{k}");
+        }
+        for k in ["a", "c", "x", "z", "l", "/", "v"] {
+            assert!(!input::field_passes(k), "⌘{k}");
+        }
+    }
+
+    /// The file an editor pane has open: what NyX's editor reported, else
+    /// what NyX started it on; nothing without an editor.
+    #[test]
+    fn editor_file_prefers_what_the_editor_reported() {
+        let (r, p) = (Path::new("/a/reported.rs"), Path::new("/a/started.rs"));
+        assert_eq!(editor_file(true, false, Some(r), None), Some(r));
+        assert_eq!(editor_file(true, true, Some(r), Some(p)), Some(r));
+        assert_eq!(editor_file(true, true, None, Some(p)), Some(p));
+        // An external editor started on a file: its path.
+        assert_eq!(editor_file(false, true, Some(r), Some(p)), Some(p));
+        // No editor (a shell, or the editor ended).
+        assert_eq!(editor_file(false, false, Some(r), Some(p)), None);
+    }
+
+    #[test]
+    fn same_file_through_symlinks_and_case() {
+        let dir = std::env::temp_dir().join(format!("nyx-same-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real/Main.rs"), "").unwrap();
+        std::fs::write(dir.join("real/other.rs"), "").unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        assert!(same_file(&dir.join("real/Main.rs"), &dir.join("link/Main.rs")));
+        assert!(!same_file(&dir.join("real/Main.rs"), &dir.join("link/other.rs")));
+        // Case-insensitive volumes (the default on macOS) find it either way.
+        let insensitive = std::fs::metadata(dir.join("real/main.rs")).is_ok();
+        assert_eq!(same_file(&dir.join("real/Main.rs"), &dir.join("link/main.rs")), insensitive);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn cmd_option_letters_run_nothing() {

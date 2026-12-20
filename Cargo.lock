@@ -1406,6 +1406,7 @@ dependencies = [
  "sys-locale",
  "toml",
  "toml_edit",
+ "unicode-segmentation",
  "wgpu",
  "winit",
 ]

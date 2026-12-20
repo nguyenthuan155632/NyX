@@ -1003,8 +1003,8 @@ impl Terminal {
             }
             // NyX private: an editor wants the host's ⌘ keys (see
             // TermMode::EDITOR). Cleared by RIS like every mode bit, and
-            // by DECSTR, leaving the alternate screen and a prompt mark
-            // (OSC 133;A), so a killed editor does not leave it set.
+            // by DECSTR, leaving the alternate screen and the shell's marks
+            // (OSC 133 A, C, D), so a killed editor does not leave it set.
             5522 => self.mode.set(TermMode::EDITOR, on),
             _ => {}
         }

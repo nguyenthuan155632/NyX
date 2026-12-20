@@ -57,7 +57,8 @@ impl TermMode {
     /// While set, the host sends ⌘S, ⌘Z, ⌘C, ⌘/⌥ arrows and the like to
     /// the program as kitty-style key sequences instead of running its own
     /// actions. The number was picked to collide with no known private mode.
-    /// Leaving the alternate screen, DECSTR and OSC 133;A clear it too.
+    /// Leaving the alternate screen, DECSTR and OSC 133 A, C and D clear it
+    /// too.
     pub const EDITOR: TermMode = TermMode(1 << 22);
     /// ?1036/1039 style: Alt sends ESC (state only, for the host's encoder).
     pub const ALT_SENDS_ESC: TermMode = TermMode(1 << 23);

@@ -351,6 +351,21 @@ fn a_stray_carriage_return_is_text_and_kept() {
 
 // ---- The file changed on disk ------------------------------------------------
 
+/// Writes `path` as another program does, a while ago: a look acts on a
+/// change only once the file has stayed as it is for a moment.
+fn written(path: &std::path::Path, bytes: impl AsRef<[u8]>) {
+    aged(path, 2);
+    fs::write(path, bytes).unwrap();
+    aged(path, 2);
+}
+
+/// Sets the file's modification time `secs` seconds back.
+fn aged(path: &std::path::Path, secs: u64) {
+    if let Ok(f) = fs::File::options().write(true).open(path) {
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
+    }
+}
+
 fn opened(path: &std::path::Path) -> Editor {
     let mut ed = Editor::new(Doc::open(path).unwrap(), Options::default());
     ed.resize(80, 24);
@@ -365,12 +380,12 @@ fn message(ed: &Editor) -> Option<&str> {
 fn a_clean_buffer_reloads_silently_keeping_the_cursor() {
     let dir = scratch("reload-clean");
     let path = dir.join("a.rs");
-    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    written(&path, "one\ntwo\nthree\n");
     let mut ed = opened(&path);
     ed.go_to(2, Some(3));
     ed.check_disk();
     assert_eq!(message(&ed), None, "nothing changed yet");
-    fs::write(&path, "zero\none\nTWO!\nthree\n").unwrap();
+    written(&path, "zero\none\nTWO!\nthree\n");
     ed.check_disk();
     assert_eq!(text(&ed), "zero\none\nTWO!\nthree\n");
     assert_eq!(message(&ed), Some("Reloaded"));
@@ -389,10 +404,10 @@ fn a_clean_buffer_reloads_silently_keeping_the_cursor() {
 fn a_buffer_with_changes_gets_a_notice_and_save_asks() {
     let dir = scratch("reload-dirty");
     let path = dir.join("a.txt");
-    fs::write(&path, "mine\n").unwrap();
+    written(&path, "mine\n");
     let mut ed = opened(&path);
     typed(&mut ed, "x");
-    fs::write(&path, "theirs, longer\n").unwrap();
+    written(&path, "theirs, longer\n");
     ed.check_disk();
     assert_eq!(text(&ed), "xmine\n", "the buffer is left alone");
     assert_eq!(ed.disk_note, Some(DiskNote::Changed));
@@ -413,7 +428,7 @@ fn a_buffer_with_changes_gets_a_notice_and_save_asks() {
     assert_eq!((ed.disk_note, ed.modified()), (None, false));
     // R reloads and loses the changes.
     typed(&mut ed, "y");
-    fs::write(&path, "theirs again\n").unwrap();
+    written(&path, "theirs again\n");
     key(&mut ed, Code::Char('s'), Mods::CMD);
     assert_eq!(ed.mode, Mode::Conflict { quit: false });
     key(&mut ed, Code::Char('r'), Mods::NONE);
@@ -426,10 +441,10 @@ fn a_buffer_with_changes_gets_a_notice_and_save_asks() {
 fn closing_over_a_changed_file_asks_then_quits() {
     let dir = scratch("reload-close");
     let path = dir.join("a.txt");
-    fs::write(&path, "mine\n").unwrap();
+    written(&path, "mine\n");
     let mut ed = opened(&path);
     typed(&mut ed, "x");
-    fs::write(&path, "theirs, longer\n").unwrap();
+    written(&path, "theirs, longer\n");
     key(&mut ed, Code::Char('w'), Mods::CMD);
     assert_eq!(ed.mode, Mode::Close);
     key(&mut ed, Code::Enter, Mods::NONE);
@@ -445,7 +460,7 @@ fn closing_over_a_changed_file_asks_then_quits() {
 fn a_deleted_file_is_kept_and_saved_again() {
     let dir = scratch("reload-deleted");
     let path = dir.join("a.txt");
-    fs::write(&path, "keep me\n").unwrap();
+    written(&path, "keep me\n");
     let mut ed = opened(&path);
     fs::remove_file(&path).unwrap();
     ed.check_disk();
@@ -459,7 +474,7 @@ fn a_deleted_file_is_kept_and_saved_again() {
     fs::remove_file(&path).unwrap();
     ed.check_disk();
     assert_eq!(ed.disk_note, Some(DiskNote::Deleted));
-    fs::write(&path, "keep me\n").unwrap();
+    written(&path, "keep me\n");
     ed.message = None;
     ed.check_disk();
     assert_eq!((ed.disk_note, ed.modified(), message(&ed)), (None, false, None));
@@ -470,7 +485,7 @@ fn a_deleted_file_is_kept_and_saved_again() {
 fn our_own_saves_are_not_changes_on_disk() {
     let dir = scratch("reload-own");
     let path = dir.join("a.txt");
-    fs::write(&path, "a\n").unwrap();
+    written(&path, "a\n");
     // Atomic: the file is replaced, a new inode.
     let mut ed = opened(&path);
     typed(&mut ed, "x");
@@ -501,21 +516,21 @@ fn our_own_saves_are_not_changes_on_disk() {
 fn a_touch_with_the_same_bytes_does_not_reload() {
     let dir = scratch("reload-touch");
     let path = dir.join("a.txt");
-    fs::write(&path, "same\n").unwrap();
+    written(&path, "same\n");
     let mut ed = opened(&path);
     key(&mut ed, Code::Char('z'), Mods::CMD); // "Nothing to undo", then cleared
     ed.message = None;
     // Written again with the same bytes, as a formatter with nothing to do.
     std::thread::sleep(std::time::Duration::from_millis(5));
-    fs::write(&path, "same\n").unwrap();
+    written(&path, "same\n");
     let f = fs::File::options().write(true).open(&path).unwrap();
-    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(5)).unwrap();
     ed.check_disk();
     assert_eq!((message(&ed), ed.disk_note), (None, None));
     // With changes too: no notice.
     typed(&mut ed, "x");
-    fs::write(&path, "same\n").unwrap();
-    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9)).unwrap();
+    written(&path, "same\n");
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9)).unwrap();
     ed.check_disk();
     assert_eq!(ed.disk_note, None);
     assert!(ed.save());
@@ -530,7 +545,7 @@ fn a_new_file_made_elsewhere_is_read_in() {
     let mut ed = opened(&path);
     ed.check_disk();
     assert_eq!(message(&ed), None);
-    fs::write(&path, "made by someone else\n").unwrap();
+    written(&path, "made by someone else\n");
     ed.check_disk();
     assert_eq!(text(&ed), "made by someone else\n");
     assert!(!ed.doc.new_file);

@@ -88,7 +88,7 @@ fn blank(g: &str) -> bool {
 pub fn layout(line: &str, width: usize, tab: usize) -> Layout {
     let fit = width.saturating_sub(1).max(1);
     // Short and without tabs or control characters: no cell more than a byte.
-    if line.len() <= fit && !line.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if line.len() <= fit && line.len() < width && !line.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Layout::single();
     }
     let lead = text::line_width(text::indent_of(line), tab);
@@ -119,10 +119,10 @@ pub fn layout(line: &str, width: usize, tab: usize) -> Layout {
         base = next;
         iter = line[next..].grapheme_indices(true);
     }
-    // A blank hanging past the text (or a grapheme wider than the row):
-    // the end of the line, where the cursor goes after it, is on a row of
-    // its own.
-    if col > fit && row_start < line.len() {
+    // A blank hanging past the text (or a grapheme wider than the row, or
+    // a row of one cell, which the text fills): the end of the line, where
+    // the cursor goes after it, is on a row of its own.
+    if (col > fit || col >= width) && row_start < line.len() {
         starts.push(line.len());
     }
     Layout { starts, indent }
@@ -254,6 +254,9 @@ mod tests {
         // One cell: a grapheme a row, a wide one too; the end of the line,
         // past the window's edge, on a row of its own.
         assert_eq!(rows("ab日", 1), ["a", "b", "日", ""]);
+        assert_eq!(rows("ab", 1), ["a", "b", ""]);
+        assert_eq!(rows("a", 1), ["a", ""]);
+        assert_eq!(layout("ab", 1, 4).x_of("ab", 2, 4), (2, 0));
         assert_eq!(rows("ab日", 2), ["a", "b", "日", ""]);
         assert_eq!(rows("ab日", 3), ["ab", "日"]);
     }

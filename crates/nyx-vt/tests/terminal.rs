@@ -190,6 +190,18 @@ fn decrqm_private_and_ansi() {
     assert_eq!(ask(&mut t, "\x1b[25$p"), "\x1b[25;0$y");
 }
 
+/// The editor killed -9 at its question (no `?5522l`, no `?1049l`), or
+/// `cat` of a file holding `ESC[?1049h ESC[?5522h`: the shell comes back
+/// with `nyx setup zsh`'s marks, which are `133;C` and `133;D` only.
+#[test]
+fn a_finished_command_ends_the_editor_mode() {
+    let mut t = term(20, 4);
+    feed(&mut t, "\x1b[?1049h\x1b[?5522h");
+    assert!(t.mode().contains(TermMode::EDITOR | TermMode::ALT_SCREEN));
+    feed(&mut t, "\x1b]133;D;137\x07$ ");
+    assert!(!t.mode().contains(TermMode::EDITOR), "still in the editor mode at the prompt");
+}
+
 #[test]
 fn editor_mode() {
     let mut t = term(80, 24);
@@ -219,6 +231,14 @@ fn editor_mode() {
     assert!(!t.mode().contains(TermMode::EDITOR));
     feed(&mut t, "\x1b[?5522h\x1b]133;A\x07");
     assert!(!t.mode().contains(TermMode::EDITOR));
+    // A shell integration that sends only C and D: a command started or
+    // finished means the editor is gone (killed -9 at its question).
+    for mark in ["C", "D", "D;137"] {
+        feed(&mut t, &format!("\x1b[?1049h\x1b[?5522h\x1b]133;{mark}\x07"));
+        assert!(t.mode().contains(TermMode::ALT_SCREEN));
+        assert!(!t.mode().contains(TermMode::EDITOR), "{mark}");
+        feed(&mut t, "\x1b[?1049l");
+    }
     // RIS clears it.
     feed(&mut t, "\x1b[?5522h\x1bc");
     assert!(!t.mode().contains(TermMode::EDITOR));

@@ -28,7 +28,7 @@ wrap, and messages such as "Saved".
 |---|---|
 | ⌘S | Save |
 | ⌘W | Close; with unsaved changes it asks: ↩ save, D discard, Esc cancel |
-| ⌘Z / ⌘⇧Z | Undo / redo (typing in a row undoes as one step) |
+| ⌘Z / ⌘⇧Z | Undo / redo (typing in a row undoes as one step; the oldest steps go once undo keeps more than 64 MB of text) |
 | ⌘C / ⌘X / ⌘V | Copy / cut / paste; with nothing selected, copy and cut take the whole line |
 | ⌘A | Select all |
 | ⌘F | Find in the file |
@@ -80,7 +80,13 @@ PageUp and PageDown and the wheel go by rows; the window's width decides
 where lines break, and a resize breaks them anew.
 
 Find ignores case unless the query has a capital letter. It counts the
-matches, marks them all, and wraps around at the end of the file.
+matches, marks them all, and wraps around at the end of the file. A match
+is whole characters as shown: `cafe` does not match the start of `café`
+written with a combining accent, nor does one flag's half and the next
+one's half make a match.
+
+The find and go-to fields close on any ⌘ or ⌃ key, which then acts on the
+text (⌘W closes the editor from them).
 
 In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W closes,
 ⌃F finds, ⌃G goes to a line and ⌃Z / ⌃Y undo and redo.
@@ -88,20 +94,27 @@ In other terminals, which keep ⌘ for themselves, ⌃S saves, ⌃Q or ⌃W clos
 ## The file changed on disk
 
 The editor looks at the file about once a second (one `stat`), when its
-pane gets the focus back, and right before it saves. When something else
-has changed the file (`git checkout`, a formatter, another editor):
+pane gets the focus back, and right before it saves (then it reads the
+file and compares its bytes, so a change that kept the file's size and
+time is caught too). A file changed in the last 300 ms is left for a later
+look, so a file another program is still writing (emptied, then written
+again) is read once it is whole. When something else has changed the file
+(`git checkout`, a formatter, another editor):
 
 - Without unsaved changes, the editor reads it again at once and says
   "Reloaded"; the cursor keeps its line and column and the view its place.
   The reload is one step of undo: ⌘Z gives back what was there before.
 - With unsaved changes, it leaves them alone and the bottom line says
   "File changed on disk" until that is settled. ⌘S then asks: O writes
-  over the file, R reads it again and drops the changes, Esc does nothing.
+  over the file, R reads it again and drops the changes, Esc does nothing;
+  ⌘W while it asks makes the answer close the editor too. Undoing the
+  changes reads the file at the next look.
 - A file deleted (or no longer readable) stays open with a note on the
   bottom line and counts as unsaved, so closing asks; ⌘S writes it again.
 
 A file written again with the same bytes, or only touched, is not a
-change. The editor's own saves are not either.
+change, nor is one changed into just what the buffer holds. The editor's
+own saves are not either.
 
 ## Closing
 
@@ -116,6 +129,24 @@ close. An editor without unsaved changes just quits. Other programs still
 running in the panes (a build, an ssh session) are asked about first, in
 NyX's usual question. An editor that neither quits nor asks within two
 seconds gets that usual question instead.
+
+While an editor's question is up, NyX waits for the answer as long as it
+takes. Asking for the same close again (⌘Q again, or a second click on
+the same close button) shows NyX's own question instead, "An editor is
+still asking.", with Quit (or Close) and Cancel: going ahead closes the
+editor without its answer, so what it has not saved is lost; Cancel goes
+back to waiting for the editor. That is the way out when the question
+can no longer be answered, say an editor killed while it asked on the
+other side of an ssh session. A pane that is back at its shell's prompt
+(the editor was killed at its question, or a file printed with `cat`
+turned the editor mode on) is not waited for: it is closed like a shell.
+
+Tabs, panes and windows opened while a close waits for an editor are not
+closed without being asked either: when the editors are done, the new
+panes go through the same steps (their editors are asked, their running
+programs confirmed) before the tab, window or NyX closes. A quit keeps
+the session as it was when ⌘Q was first pressed; what was opened while
+it waited is not in it.
 
 Held down, ⌘W, ⌘S, ⌘/ and the other ⌘ letter keys act once; the arrows,
 the delete keys and ⌘Z / ⌘⇧Z repeat.
@@ -139,9 +170,17 @@ edit` typed at a prompt; each comes back as an editor pane that closes
 when the editor quits (the shell it was typed in is not restored under
 it). A file that is gone by then gives a shell in its directory instead.
 Unsaved changes are not brought back: quitting NyX asks about them first,
-and an editor that was killed leaves a recovery copy (above). Panes
-running another editor (`[finder] editor`) come back as shells in their
-directory.
+and an editor that was killed leaves a recovery copy (above). A pane
+saved from NyX's own editor comes back in it even when `[finder] editor`
+names another editor by then. Panes running another editor (`[finder]
+editor`) come back as shells in their directory, and so does `nyx edit`
+run on another machine (over ssh): NyX only takes the file to bring back
+from its own editor running on this Mac.
+
+A session file with a value that does not fit (edited by hand, say) loses
+only that value: a bad editor entry gives the pane a shell, a line or
+column that is not a number from 1 is the first one, and a bad sidebar
+or tab name is left out.
 
 ⌘Q keeps the session as it was when you pressed it: the editors that
 quit while NyX waits for their answers still come back.
@@ -150,6 +189,9 @@ quit while NyX waits for their answers still come back.
 
 - Text is UTF-8. A file with NUL bytes or that is not valid UTF-8 is not
   opened, nor is a directory, a FIFO or a device.
+- Files up to 512 MB are opened. A larger one is refused before any of it
+  is read, and one with a NUL byte in its first 8 KiB as soon as those are
+  read.
 - Line endings are kept: a file with CRLF line endings is saved with CRLF,
   and a file that does not end with a line break is saved without one. A
   byte order mark is kept too. A file is CRLF when at least half its line
@@ -199,10 +241,12 @@ editor = "nvim"          # or "zed --wait", "code --wait", "hx"
 
 `nyx edit` itself is not affected. A match from the finder's search in
 files, or a `FILE:LINE:COL` path ⌘-clicked in a pane, opens at its line in
-vi, vim, nvim, mvim, gvim, mg, joe, jed, pico (`+LINE`), nano, ne
-(`+LINE,COL`), emacs, emacsclient, micro, kak (`+LINE:COL`), Helix, Zed,
-Sublime Text (`FILE:LINE:COL`) and VS Code, VSCodium, Cursor, Windsurf
-(`--goto FILE:LINE:COL`); other editors get the file alone. A file name
+vi, vim, nvim, mvim, gvim, mg, joe, jed, pico, nano, ne, emacs, emacsclient,
+micro and kak (`+LINE`: these count columns in screen cells or bytes, so the
+column is left out), Helix, Zed, Sublime Text (`FILE:LINE:COL`, the column
+in characters) and VS Code, VSCodium, Cursor, Windsurf (`--goto
+FILE:LINE:COL`, the column in UTF-16 units, as they count it; the line
+alone when NyX cannot read that line); other editors get the file alone. A file name
 that starts with `-` or `+` is given as `./NAME`, so it is not read as an
 option or a command.
 
@@ -222,18 +266,24 @@ the editor's ⌘ letter keys close that field and go to the editor.
 So that a program that was killed, or a file printed with `cat`, cannot
 leave the mode on in a shell, NyX's terminal also turns it off when the
 alternate screen is left, on a soft reset (DECSTR) and when the shell
-marks a new prompt (OSC 133;A); a pane whose program has ended never gets
-editor keys.
+marks a new prompt, a command starting or a command finishing (OSC 133
+`A`, `C`, `D`); a pane whose program has ended never gets editor keys.
 
 While the editor asks whether to save before closing, it sets the user
 variable `nyx_edit_asking` (OSC 1337 SetUserVar) to `1`, and clears it if
 the question is cancelled. NyX, closing the pane, uses it to know the
-editor is waiting for an answer and when the close was called off.
+editor is waiting for an answer and when the close was called off. NyX
+takes it only while the pane is in the editor mode, and forgets it when
+the mode ends or the shell marks a command starting or finishing.
 
 For the session, the editor reports the file it has open in
 `nyx_edit_file` (its absolute path, set when it starts and cleared when it
 quits) and the cursor in `nyx_edit_pos` (`LINE:COL`, from 1, the column in
 characters), once the cursor has rested for half a second and as it quits.
+NyX takes these two only from its own editor: while the pane is in the
+editor mode, and the pane was opened on the editor or the program in
+front in it is NyX's own executable. They are forgotten when the editor
+mode ends, or a command starts or finishes.
 `nyx edit +LINE[:COL] -- FILE` opens a file at a place, the way NyX starts
 it.
 

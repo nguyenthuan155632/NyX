@@ -558,6 +558,9 @@ impl Terminal {
             }
             Some(b"B") => SemanticMark::InputStart,
             Some(b"C") => {
+                // A command starts or ends: whatever editor ran before is
+                // gone (a shell integration may send only C and D).
+                self.mode.remove(TermMode::EDITOR);
                 self.events.push(Event::CommandStarted);
                 SemanticMark::OutputStart
             }
@@ -566,6 +569,7 @@ impl Terminal {
                     .next()
                     .and_then(|v| std::str::from_utf8(v).ok())
                     .and_then(|v| v.parse::<i32>().ok());
+                self.mode.remove(TermMode::EDITOR);
                 self.events.push(Event::CommandFinished { exit });
                 SemanticMark::CommandEnd(exit)
             }

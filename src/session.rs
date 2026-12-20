@@ -37,7 +37,7 @@ pub struct WindowState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
     /// The sidebar: shown or not, and how wide.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub sidebar: Option<SidebarState>,
     /// Index of the active tab.
     #[serde(default)]
@@ -71,7 +71,7 @@ pub struct Frame {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabState {
     /// The name the tab was given, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub name: Option<String>,
     /// Index of the focused pane, in reading order.
     #[serde(default)]
@@ -91,7 +91,7 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<PathBuf>,
         /// The file NyX's editor had open in the pane.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
         edit: Option<Edit>,
     },
 }
@@ -101,14 +101,31 @@ pub enum Node {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edit {
     pub file: PathBuf,
-    #[serde(default = "first")]
+    #[serde(default = "first", deserialize_with = "position")]
     pub line: usize,
-    #[serde(default = "first")]
+    #[serde(default = "first", deserialize_with = "position")]
     pub col: usize,
 }
 
 fn first() -> usize {
     1
+}
+
+/// An optional value that does not fit is left out, rather than making the
+/// whole file unreadable.
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = toml::Value::deserialize(d)?;
+    Ok(T::deserialize(value).ok())
+}
+
+/// A line or column: from 1, and 1 when it is not a number.
+fn position<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.as_integer().map_or(1, |n| usize::try_from(n).unwrap_or(1).max(1)))
 }
 
 /// The user variables (OSC 1337 SetUserVar) `nyx edit` reports its file
@@ -519,6 +536,51 @@ mod tests {
         let text = session().to_text().unwrap();
         assert_eq!(Session::parse(&text.replacen("version = 1", "version = 2", 1)), None);
         assert_eq!(Session::parse(&text.replacen("version = 1", "version = 0", 1)), None);
+    }
+
+    /// One editor entry with a value that does not fit (a hand edit, or a
+    /// line number written as -1) costs that pane its editor, not the whole
+    /// session.
+    #[test]
+    fn one_bad_editor_entry_does_not_lose_the_whole_session() {
+        let text = "version = 1\n\
+            [[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/tmp\" }]\n\
+            [[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/tmp\", edit = { file = \"/tmp/a.rs\", line = -1 } }]\n";
+        let s = Session::parse(text).expect("the shell tab is lost with the bad editor entry");
+        assert_eq!(s.windows[0].tabs.len(), 2);
+        // A line or column out of range is the first one.
+        let pane = |edit: &str| -> Node {
+            let text = format!("version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{{ kind = \"pane\", edit = {edit} }}]\n");
+            Session::parse(&text).expect(edit).windows[0].tabs[0].panes[0].clone()
+        };
+        let edit = |e: Option<Edit>| Node::Pane { cwd: None, edit: e };
+        assert_eq!(pane("{ file = \"/a.rs\", line = -1 }"), edit(Some(at("/a.rs", 1, 1))));
+        assert_eq!(pane("{ file = \"/a.rs\", line = 0, col = 0 }"), edit(Some(at("/a.rs", 1, 1))));
+        assert_eq!(pane("{ file = \"/a.rs\", line = \"x\", col = 1.5 }"), edit(Some(at("/a.rs", 1, 1))));
+        assert_eq!(pane("{ file = \"/a.rs\", line = 9223372036854775807 }"), edit(Some(at("/a.rs", i64::MAX as usize, 1))));
+        // An entry that names no file: no editor, the pane stays.
+        assert_eq!(pane("{ line = 3 }"), edit(None));
+        assert_eq!(pane("{ file = 7 }"), edit(None));
+        assert_eq!(pane("\"/a.rs\""), edit(None));
+    }
+
+    #[test]
+    fn a_bad_optional_value_costs_only_that_value() {
+        let text = "version = 1\n\
+            [[windows]]\nsidebar = \"wide\"\n[[windows.tabs]]\nname = 7\npanes = [{ kind = \"pane\" }]\n\
+            [[windows]]\nsidebar = { open = \"yes\" }\n[[windows.tabs]]\nname = \"ok\"\npanes = [{ kind = \"pane\" }]\n";
+        let s = Session::parse(text).expect("lost the session");
+        assert_eq!(s.windows.len(), 2);
+        assert_eq!((s.windows[0].sidebar, s.windows[0].tabs[0].name.as_deref()), (None, None));
+        assert_eq!((s.windows[1].sidebar, s.windows[1].tabs[0].name.as_deref()), (None, Some("ok")));
+    }
+
+    #[test]
+    fn positions_parse_safely() {
+        assert_eq!(parse_pos("99999999999999999999999:1"), None);
+        assert_eq!(parse_pos("1:1\n"), None);
+        assert_eq!(parse_pos(" 1:1"), None);
+        assert_eq!(parse_pos("１:1"), None);
     }
 
     #[test]

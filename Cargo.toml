@@ -28,6 +28,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sys-locale = "0.3"
 toml = "1.2.3"
 toml_edit = "0.25"
+unicode-segmentation = "1.12"
 wgpu = "30"
 winit = "0.30"
 

@@ -87,15 +87,19 @@ fn builtin_editor_exe(remembered: Option<&Path>, current: Option<&Path>) -> Path
 /// command line, run through the user's login shell so the PATH and the
 /// variables its startup files set apply; the line is shell code, as for
 /// git, and is passed to the shell as an argument, not spliced into code.
+/// `editor` is `Builtin` for a pane that was in NyX's own editor (one
+/// restored from the session): that one again, whatever the config says.
 pub fn edit_command(
     cfg: &Config,
+    editor: Editor,
     root: PathBuf,
     file: &str,
     at: Option<(usize, Option<usize>)>,
     reach: &Reach,
     pane: u64,
 ) -> nyx_pty::Command {
-    let cmd = match &cfg.finder.editor {
+    let external = cfg.finder.editor.as_ref().filter(|_| editor == Editor::External);
+    let cmd = match external {
         None => {
             let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
             let mut cmd = nyx_pty::Command::new(exe);
@@ -108,6 +112,10 @@ pub fn edit_command(
         }
         Some(editor) => {
             let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
+            let at = match at {
+                Some((line, Some(col))) if counts_utf16(editor) => Some((line, utf16_column(&root.join(file), line, col))),
+                at => at,
+            };
             let (program, args) = edit_argv(&shell, editor, &editor_args(editor, file, at));
             let mut cmd = nyx_pty::Command::new(program);
             cmd.login(nyx_pty::Login::Direct).args(args);
@@ -135,10 +143,39 @@ fn at_arg(at: Option<(usize, Option<usize>)>) -> Option<String> {
     }
 }
 
+/// The program of the command line `editor`, without its directory.
+fn editor_name(editor: &str) -> &str {
+    let program = editor.split_whitespace().next().unwrap_or("");
+    Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or("")
+}
+
+/// The editor counts columns in UTF-16 units (VS Code and its kin).
+fn counts_utf16(editor: &str) -> bool {
+    matches!(editor_name(editor), "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf")
+}
+
+/// Column `col` of line `line` of `path`, counted in characters, in UTF-16
+/// units, as VS Code and its kin count them; None when the line cannot be
+/// read.
+fn utf16_column(path: &Path, line: usize, col: usize) -> Option<usize> {
+    use std::io::BufRead;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let text = file.split(b'\n').nth(line.checked_sub(1)?)?.ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let text = if line == 1 { text.strip_prefix('\u{FEFF}').unwrap_or(&text) } else { &text };
+    let before: usize = text.chars().take(col.checked_sub(1)?).map(char::len_utf16).sum();
+    Some(before + 1)
+}
+
 /// What an external editor gets after its command line: the file, and for
-/// editors known to take one, the line (and column, when given and the
-/// editor takes one) in their own form; the file alone for others. Each
-/// is its own argument.
+/// editors known to take one, the line in their own form; the file alone
+/// for others. Each is its own argument. The column (in UTF-16 units for
+/// VS Code and its kin, characters for the others) goes only to editors
+/// known to count it that way.
 fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> Vec<String> {
     // A name starting with `-` would read as an option, one with `+` as a
     // command (vi, emacs).
@@ -146,16 +183,15 @@ fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> 
     let Some((line, col)) = at else {
         return vec![file];
     };
-    let program = editor.split_whitespace().next().unwrap_or("");
-    let name = Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let name = editor_name(editor);
     let at = |sep: char| match col {
         Some(col) => format!("{line}{sep}{col}"),
         None => line.to_string(),
     };
     match name {
-        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "joe" | "jed" | "pico" => vec![format!("+{line}"), file],
-        "nano" | "ne" => vec![format!("+{}", at(',')), file],
-        "emacs" | "emacsclient" | "micro" | "kak" => vec![format!("+{}", at(':')), file],
+        // These count columns in display cells or bytes: the line alone.
+        "vi" | "vim" | "nvim" | "mvim" | "gvim" | "mg" | "joe" | "jed" | "pico" | "nano" | "ne" | "emacs" | "emacsclient"
+        | "micro" | "kak" => vec![format!("+{line}"), file],
         "hx" | "helix" | "zed" | "subl" => vec![format!("{file}:{}", at(':'))],
         "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
             vec!["--goto".into(), format!("{file}:{}", at(':'))]
@@ -810,13 +846,14 @@ mod tests {
         let args = |editor: &str, file: &str| editor_args(editor, file, at);
         assert_eq!(args("nvim", "a.rs"), ["+12", "a.rs"]);
         assert_eq!(args("/opt/homebrew/bin/vim -p", "a.rs"), ["+12", "a.rs"]);
-        assert_eq!(args("nano", "a.rs"), ["+12,5", "a.rs"]);
-        assert_eq!(args("emacs -nw", "a.rs"), ["+12:5", "a.rs"]);
+        // Those that count columns otherwise get the line alone.
+        assert_eq!(args("nano", "a.rs"), ["+12", "a.rs"]);
+        assert_eq!(args("emacs -nw", "a.rs"), ["+12", "a.rs"]);
         assert_eq!(args("hx", "a.rs"), ["a.rs:12:5"]);
         assert_eq!(args("zed --wait", "a.rs"), ["a.rs:12:5"]);
         assert_eq!(args("code --wait", "a.rs"), ["--goto", "a.rs:12:5"]);
-        assert_eq!(args("micro", "a.rs"), ["+12:5", "a.rs"]);
-        assert_eq!(args("kak", "a.rs"), ["+12:5", "a.rs"]);
+        assert_eq!(args("micro", "a.rs"), ["+12", "a.rs"]);
+        assert_eq!(args("kak", "a.rs"), ["+12", "a.rs"]);
         assert_eq!(args("subl -w", "a.rs"), ["a.rs:12:5"]);
         assert_eq!(args("/usr/local/bin/cursor", "a.rs"), ["--goto", "a.rs:12:5"]);
         assert_eq!(args("pico", "a.rs"), ["+12", "a.rs"]);
@@ -848,15 +885,40 @@ mod tests {
     }
 
     #[test]
+    fn vs_code_gets_the_column_in_utf16_units() {
+        let dir = std::env::temp_dir().join(format!("nyx-utf16-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "\u{FEFF}é needle\nx😀é needle\n").unwrap();
+        // Characters before the match: "é " on line 1 (after the mark),
+        // "x😀é " on line 2, where 😀 is two units.
+        assert_eq!(utf16_column(&file, 1, 3), Some(3));
+        assert_eq!(utf16_column(&file, 2, 5), Some(6));
+        assert_eq!(utf16_column(&file, 3, 1), None);
+        assert_eq!(utf16_column(&dir.join("none"), 1, 1), None);
+        assert!(counts_utf16("/usr/local/bin/code --wait") && counts_utf16("cursor") && !counts_utf16("hx"));
+        let cfg = Config { finder: crate::config::Finder { editor: Some("code --wait".into()) }, ..Default::default() };
+        let reach = Reach { socket: None, exe: None };
+        let args = |at| {
+            let cmd = edit_command(&cfg, editor(&cfg), dir.clone(), "a.txt", at, &reach, 1);
+            cmd.get_args().iter().map(|a| a.to_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert!(args(Some((2, Some(5)))).ends_with(&["--goto".into(), "a.txt:2:6".into()]));
+        // A line it cannot read: the line alone.
+        assert!(args(Some((9, Some(5)))).ends_with(&["--goto".into(), "a.txt:9".into()]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_builtin_editor_gets_the_line_as_an_option() {
         let cfg = Config::default();
         let reach = Reach { socket: None, exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()) };
         for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-", "a.rs:12", "+3"]) {
-            let cmd = edit_command(&cfg, "/tmp/root".into(), name, Some((7, Some(2))), &reach, 1);
+            let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), name, Some((7, Some(2))), &reach, 1);
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["edit", "+7:2", "--", name]);
         }
-        let cmd = edit_command(&cfg, "/tmp/root".into(), "a.rs", None, &reach, 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), "a.rs", None, &reach, 1);
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args, ["edit", "--", "a.rs"]);
     }
@@ -877,9 +939,14 @@ mod tests {
         let mut cfg = Config::default();
         cfg.finder.editor = Some("echo configured".into());
         assert_eq!(editor(&cfg), Editor::External);
-        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", None, &Reach::default(), 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[args.len() - 2..], ["echo configured", "a.txt"]);
+        // A pane restored from NyX's own editor gets it back.
+        let cmd = edit_command(&cfg, Editor::Builtin, "/tmp".into(), "a.txt", Some((3, Some(2))), &Reach::default(), 1);
+        assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
+        let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["edit", "+3:2", "--", "a.txt"]);
     }
 
     #[test]
@@ -889,16 +956,16 @@ mod tests {
         };
         let cfg = Config::default();
         let reach = Reach::default();
-        let cmd = edit_command(&cfg, "/tmp".into(), "$(x) a.rs", Some((12, Some(5))), &reach, 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "$(x) a.rs", Some((12, Some(5))), &reach, 1);
         assert_eq!(args(cmd), ["edit", "+12:5", "--", "$(x) a.rs"]);
-        let cmd = edit_command(&cfg, "/tmp".into(), "-a.rs", Some((3, None)), &reach, 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "-a.rs", Some((3, None)), &reach, 1);
         assert_eq!(args(cmd), ["edit", "+3", "--", "-a.rs"]);
         // Other editors: the way each takes a position, if known.
         let e = |editor: &str, at| editor_args(editor, "a b.rs", at);
         assert_eq!(e("vim", Some((12, Some(5)))), ["+12", "a b.rs"]);
         assert_eq!(e("/usr/local/bin/nvim -p", Some((12, None))), ["+12", "a b.rs"]);
-        assert_eq!(e("nano", Some((12, Some(5)))), ["+12,5", "a b.rs"]);
-        assert_eq!(e("emacsclient -t", Some((12, Some(5)))), ["+12:5", "a b.rs"]);
+        assert_eq!(e("nano", Some((12, Some(5)))), ["+12", "a b.rs"]);
+        assert_eq!(e("emacsclient -t", Some((12, Some(5)))), ["+12", "a b.rs"]);
         assert_eq!(e("code --wait", Some((12, Some(5)))), ["--goto", "a b.rs:12:5"]);
         assert_eq!(e("subl -w", Some((12, None))), ["a b.rs:12"]);
         assert_eq!(e("ed", Some((12, Some(5)))), ["a b.rs"]);
@@ -938,14 +1005,14 @@ mod tests {
             exe: Some("/Applications/NyX.app/Contents/MacOS/nyx".into()),
         };
         for name in HOSTILE.into_iter().chain(["-rf.txt", "--", "-"]) {
-            let cmd = edit_command(&cfg, "/tmp/root".into(), name, None, &reach, 1);
+            let cmd = edit_command(&cfg, editor(&cfg), "/tmp/root".into(), name, None, &reach, 1);
             assert_eq!(cmd.get_program(), Some(std::ffi::OsStr::new("/Applications/NyX.app/Contents/MacOS/nyx")));
             let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args, ["edit", "--", name]);
             assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
         }
         // Without the socket's binary, this one.
-        let cmd = edit_command(&cfg, "/tmp".into(), "a.txt", None, &Reach::default(), 1);
+        let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
     }
 

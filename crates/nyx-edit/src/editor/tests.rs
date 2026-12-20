@@ -634,3 +634,19 @@ fn turning_wrap_off_and_on_keeps_the_cursor_in_view() {
     let (line, row, x) = ed.visual(ed.sel.head);
     assert!(ed.screen_row((line, row)).is_some() && x < ed.text_cols());
 }
+
+#[test]
+fn select_all_and_esc_forget_the_column_kept_by_up_and_down() {
+    let mut ed = editor("a.txt", "long line here\nx\nanother long line\n");
+    key(&mut ed, Code::End, Mods::NONE);
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert!(ed.goal.is_some());
+    key(&mut ed, Code::Esc, Mods::NONE);
+    assert_eq!(ed.goal, None);
+    key(&mut ed, Code::Down, Mods::NONE);
+    assert_eq!(at(&ed), (2, 1));
+    key(&mut ed, Code::Up, Mods::NONE);
+    assert!(ed.goal.is_some());
+    key(&mut ed, Code::Char('a'), CMD);
+    assert_eq!(ed.goal, None);
+}

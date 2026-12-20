@@ -2867,7 +2867,7 @@ mod tests {
             let mut px = Vec::with_capacity((w * h) as usize);
             for y in 0..h {
                 let line = &data[(y * row) as usize..][..(w * 4) as usize];
-                px.extend(line.chunks_exact(4).map(|p| [p[2], p[1], p[0], p[3]]));
+                px.extend(line.as_chunks::<4>().0.iter().map(|p| [p[2], p[1], p[0], p[3]]));
             }
             Pixels { w, h, px }
         }

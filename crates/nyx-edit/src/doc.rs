@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use ropey::Rope;
 
@@ -63,13 +64,24 @@ pub struct Stamp {
     ino: u64,
     size: u64,
     mtime: (i64, i64),
+    ctime: (i64, i64),
 }
 
 impl Stamp {
     pub fn of(meta: &fs::Metadata) -> Stamp {
-        Stamp { dev: meta.dev(), ino: meta.ino(), size: meta.size(), mtime: (meta.mtime(), meta.mtime_nsec()) }
+        Stamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
     }
 }
+
+/// How long a file must stay as it is before a look acts on it: a program
+/// writing it may have truncated it and not yet written the rest.
+pub const SETTLE: Duration = Duration::from_millis(300);
 
 /// The file the buffer was read from or last saved as, to notice when
 /// something else changes it.
@@ -84,11 +96,35 @@ pub struct Watch {
     /// What the last look found (`None`: no file), so a change is read
     /// once and not at every look.
     seen: Option<Option<Stamp>>,
+    /// A change found too fresh to act on, and when it was first found.
+    pending: Option<(Option<Stamp>, Instant)>,
 }
 
 impl Watch {
     fn at(stamp: Option<Stamp>, bytes: &[u8]) -> Watch {
-        Watch { on: true, base: stamp, hash: hash(bytes), seen: Some(stamp) }
+        Watch { on: true, base: stamp, hash: hash(bytes), seen: Some(stamp), pending: None }
+    }
+
+    /// Whether the file, stamped `now`, has stayed as it is long enough to
+    /// be read: modified at least `SETTLE` ago, or found the same by looks
+    /// at least that far apart (a clock that disagrees with the file's).
+    fn settled(&mut self, meta: Option<&fs::Metadata>, now: Option<Stamp>) -> bool {
+        let old = match meta {
+            None => true,
+            Some(meta) => meta
+                .modified()
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age >= SETTLE),
+        };
+        match self.pending {
+            _ if old => true,
+            Some((stamp, since)) if stamp == now => since.elapsed() >= SETTLE,
+            _ => {
+                self.pending = Some((now, Instant::now()));
+                false
+            }
+        }
     }
 }
 
@@ -120,10 +156,43 @@ fn read_stamped(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
     Ok((bytes, Stamp::of(&meta)))
 }
 
+/// Largest file the editor opens, in bytes.
+pub const MAX_SIZE: u64 = 512 << 20;
+
+/// How much of the start of a file is looked at for a NUL.
+const SNIFF: u64 = 8192;
+
+/// Reads `path` to open it, and stats what was read: refused without
+/// reading it all when it is larger than `MAX_SIZE` or has a NUL early on.
+fn read_to_open(path: &Path) -> Result<(Vec<u8>, Stamp), OpenError> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(OpenError::Io)?;
+    let size = file.metadata().map_err(OpenError::Io)?.len();
+    if size > MAX_SIZE {
+        return Err(OpenError::TooBig(size));
+    }
+    let mut bytes = Vec::new();
+    (&mut file).take(SNIFF).read_to_end(&mut bytes).map_err(OpenError::Io)?;
+    if bytes.contains(&0) {
+        return Err(OpenError::NotText);
+    }
+    bytes.reserve(size as usize - bytes.len().min(size as usize));
+    // It may have grown since.
+    let rest = MAX_SIZE + 1 - bytes.len() as u64;
+    (&mut file).take(rest).read_to_end(&mut bytes).map_err(OpenError::Io)?;
+    if bytes.len() as u64 > MAX_SIZE {
+        return Err(OpenError::TooBig(bytes.len() as u64));
+    }
+    let meta = file.metadata().map_err(OpenError::Io)?;
+    Ok((bytes, Stamp::of(&meta)))
+}
+
 /// Why a file cannot be opened.
 #[derive(Debug)]
 pub enum OpenError {
     NotText,
+    /// Larger than `MAX_SIZE`: this many bytes, or more.
+    TooBig(u64),
     Directory,
     /// A FIFO, socket or device.
     NotFile,
@@ -134,6 +203,12 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NotText => f.write_str("not a text file (binary, or not UTF-8)"),
+            OpenError::TooBig(size) => write!(
+                f,
+                "too large to open ({} MB; the editor opens files up to {} MB)",
+                size.div_ceil(1 << 20),
+                MAX_SIZE >> 20
+            ),
             OpenError::Directory => f.write_str("is a directory"),
             OpenError::NotFile => f.write_str("not a regular file"),
             OpenError::Io(err) => write!(f, "{err}"),
@@ -165,7 +240,7 @@ impl Doc {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Doc::empty(path.to_path_buf())),
             _ => {}
         }
-        let (bytes, stamp) = read_stamped(path).map_err(OpenError::Io)?;
+        let (bytes, stamp) = read_to_open(path)?;
         let watch = Watch::at(Some(stamp), &bytes);
         let mut doc = Doc::from_bytes(path.to_path_buf(), bytes)?;
         doc.new_file = false;
@@ -176,7 +251,7 @@ impl Doc {
     pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> Result<Doc, OpenError> {
         let size = bytes.len();
         // A NUL early on means binary, as git and grep decide.
-        if bytes[..bytes.len().min(8192)].contains(&0) {
+        if bytes[..bytes.len().min(SNIFF as usize)].contains(&0) {
             return Err(OpenError::NotText);
         }
         let mut text = String::from_utf8(bytes).map_err(|_| OpenError::NotText)?;
@@ -267,37 +342,63 @@ impl Doc {
         Ok(())
     }
 
-    /// The file on disk now, against what the buffer is based on. With
-    /// `news`, `None` when it looks as it did at the last look: only a
-    /// stat, the file is read only when its stamp has changed.
+    /// The file on disk now, against what the buffer is based on.
+    ///
+    /// With `news`, `None` when it looks as it did at the last look (only a
+    /// stat: the file is read only when its stamp has changed), or when it
+    /// changed too recently to be read whole; a later look acts on it.
+    /// Without, the file is always read and compared, whatever its stamp.
     pub fn disk(&mut self, news: bool) -> Option<Disk> {
         let w = &mut self.watch;
         if !w.on {
             return (!news).then_some(Disk::Same);
         }
-        let now = fs::metadata(&self.path).ok().filter(fs::Metadata::is_file).map(|m| Stamp::of(&m));
-        if news && w.seen == Some(now) {
+        let meta = fs::metadata(&self.path).ok().filter(fs::Metadata::is_file);
+        let now = meta.as_ref().map(Stamp::of);
+        if news {
+            if w.seen == Some(now) {
+                w.pending = None;
+                return None;
+            }
+            if !w.settled(meta.as_ref(), now) {
+                return None;
+            }
+        }
+        let read = match now {
+            Some(_) if !news || now != w.base => Some(read_stamped(&self.path)),
+            _ => None,
+        };
+        if news && let Some(Ok((_, stamp))) = &read
+            && Some(*stamp) != now
+        {
+            // Written again while being read.
+            w.pending = Some((Some(*stamp), Instant::now()));
             return None;
         }
         w.seen = Some(now);
-        Some(match now {
+        w.pending = None;
+        Some(match read {
+            None if now.is_some() => Disk::Same,
             None if w.base.is_none() => Disk::Same,
             None => Disk::Gone,
-            Some(_) if now == w.base => Disk::Same,
-            Some(_) => match read_stamped(&self.path) {
-                Err(_) => Disk::Gone,
-                // Touched, or written with the same bytes.
-                Ok((bytes, stamp)) if w.base.is_some() && hash(&bytes) == w.hash => {
-                    w.base = Some(stamp);
-                    w.seen = Some(Some(stamp));
-                    Disk::Same
-                }
-                Ok((bytes, stamp)) => {
-                    w.seen = Some(Some(stamp));
-                    Disk::Changed(bytes, stamp)
-                }
-            },
+            Some(Err(_)) => Disk::Gone,
+            // Touched, or written with the same bytes.
+            Some(Ok((bytes, stamp))) if w.base.is_some() && hash(&bytes) == w.hash => {
+                w.base = Some(stamp);
+                w.seen = Some(Some(stamp));
+                Disk::Same
+            }
+            Some(Ok((bytes, stamp))) => {
+                w.seen = Some(Some(stamp));
+                Disk::Changed(bytes, stamp)
+            }
         })
+    }
+
+    /// The next look reads the file even when its stamp is the one the
+    /// last look saw.
+    pub fn look_again(&mut self) {
+        self.watch.seen = None;
     }
 
     /// The file is now `bytes` with `stamp`, as read: what the buffer is
@@ -363,10 +464,10 @@ fn write_replacing(target: &Path, mode: Option<u32>, bytes: &[u8]) -> io::Result
             file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
         file.sync_all()?;
-        // The renamed file keeps the inode and times it has now.
-        let stamp = Stamp::of(&file.metadata()?);
         fs::rename(&tmp, target)?;
-        Ok(stamp)
+        // Stated through the open file, after the rename (which can change
+        // its ctime): a file put there since is another inode.
+        Ok(Stamp::of(&file.metadata()?))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -533,6 +634,28 @@ mod tests {
     fn save_failure_is_reported() {
         let mut doc = Doc::empty("/nonexistent-dir-nyx/x.txt".into());
         assert!(doc.save().is_err());
+    }
+
+    #[test]
+    fn refuses_a_huge_or_binary_file_without_reading_it_all() {
+        let dir = std::env::temp_dir().join(format!("nyx-edit-big-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Sparse: no disk space, and reading it would take seconds.
+        let big = dir.join("big.txt");
+        fs::File::create(&big).unwrap().set_len(MAX_SIZE + 1).unwrap();
+        let Err(err) = Doc::open(&big) else { panic!("opened") };
+        assert!(matches!(err, OpenError::TooBig(n) if n == MAX_SIZE + 1), "{err:?}");
+        assert_eq!(err.to_string(), "too large to open (513 MB; the editor opens files up to 512 MB)");
+        // A NUL in the first 8 KiB: refused once those are read.
+        let bin = dir.join("bin");
+        fs::write(&bin, b"\x7fELF\0\0").unwrap();
+        fs::OpenOptions::new().append(true).open(&bin).unwrap().set_len(MAX_SIZE).unwrap();
+        assert!(matches!(Doc::open(&bin), Err(OpenError::NotText)));
+        // Text just over the sniffed part is read whole.
+        let text = dir.join("text");
+        fs::write(&text, "a".repeat(SNIFF as usize + 3)).unwrap();
+        assert_eq!(Doc::open(&text).unwrap().rope.len_chars(), SNIFF as usize + 3);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

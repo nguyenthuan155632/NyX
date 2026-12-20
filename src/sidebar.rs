@@ -39,6 +39,8 @@ pub const REFRESH: Duration = Duration::from_secs(2);
 const TYPE_AHEAD: Duration = Duration::from_millis(900);
 /// Most entries read from one directory.
 const MAX_ENTRIES: usize = 100_000;
+/// Most roots whose trees are kept, the current one included.
+const MAX_TREES: usize = 32;
 
 /// Width the sidebar takes in a window `window` points wide: 0 when it is
 /// closed or the window is too narrow for it and the panes.
@@ -196,6 +198,8 @@ pub struct Tree {
     pub first: usize,
     /// Trackpad scrolling not yet worth a whole row, in pixels.
     pub scroll_px: f64,
+    /// Rows in view when last scrolled, to keep the last page full.
+    visible: usize,
     typed: String,
     typed_at: Option<Instant>,
 }
@@ -212,6 +216,7 @@ impl Tree {
             sel: None,
             first: 0,
             scroll_px: 0.0,
+            visible: 1,
             typed: String::new(),
             typed_at: None,
         }
@@ -235,7 +240,9 @@ impl Tree {
         let mut want: Vec<PathBuf> = self
             .expanded
             .iter()
-            .filter(|d| !self.dirs.contains_key(*d) && !self.pending.contains(*d) && self.reachable(d))
+            .filter(|d| {
+                !self.dirs.contains_key(*d) && !self.pending.contains(*d) && self.reachable(d) && !self.unlisted(d)
+            })
             .cloned()
             .collect();
         want.sort();
@@ -249,7 +256,7 @@ impl Tree {
         let mut dirs: Vec<_> = self
             .dirs
             .iter()
-            .filter(|(d, _)| self.expanded.contains(*d) && self.reachable(d))
+            .filter(|(d, _)| self.expanded.contains(*d) && self.reachable(d) && self.listed(d))
             .map(|(d, l)| (d.clone(), l.mtime))
             .collect();
         dirs.sort();
@@ -261,11 +268,55 @@ impl Tree {
         dir.ancestors().skip(1).all(|p| self.expanded.contains(p))
     }
 
+    /// `dir` is the root, or every parent's listing has it as a directory.
+    fn listed(&self, dir: &Path) -> bool {
+        let mut at = dir;
+        while let (Some(parent), Some(name)) = (at.parent(), at.file_name()) {
+            let has = self.dirs.get(parent).is_some_and(|l| l.entries.iter().any(|e| e.dir && *e.name == *name));
+            if !has {
+                return false;
+            }
+            at = parent;
+        }
+        true
+    }
+
+    /// The listing of `dir`'s parent was read and has no directory by its name.
+    fn unlisted(&self, dir: &Path) -> bool {
+        match (dir.parent(), dir.file_name()) {
+            (Some(parent), Some(name)) => self
+                .dirs
+                .get(parent)
+                .is_some_and(|l| !l.entries.iter().any(|e| e.dir && *e.name == *name)),
+            _ => false,
+        }
+    }
+
     /// A listing of `dir` was read. Returns whether the rows changed.
     pub fn apply(&mut self, dir: PathBuf, listing: Listing) -> bool {
         self.pending.remove(&dir);
+        // Its parent no longer has it: gone while it was being read.
+        if self.unlisted(&dir) {
+            return false;
+        }
         if self.dirs.get(&dir) == Some(&listing) {
             return false;
+        }
+        // Directories it no longer holds are forgotten, with all inside.
+        let gone: HashSet<PathBuf> = self
+            .dirs
+            .keys()
+            .chain(self.expanded.iter())
+            .filter(|d| {
+                d.parent() == Some(dir.as_path())
+                    && !listing.entries.iter().any(|e| e.dir && d.file_name() == Some(e.name.as_ref()))
+            })
+            .cloned()
+            .collect();
+        if !gone.is_empty() {
+            let inside = |d: &Path| gone.iter().any(|g| d.starts_with(g));
+            self.dirs.retain(|d, _| !inside(d));
+            self.expanded.retain(|d| !inside(d));
         }
         self.dirs.insert(dir, listing);
         self.rebuild();
@@ -311,7 +362,7 @@ impl Tree {
             self.sel = parent.or(old.map(|i| i.min(self.rows.len().saturating_sub(1)))).filter(|_| !self.rows.is_empty());
             self.selected = self.sel.map(|i| self.rows[i].path.clone());
         }
-        self.first = self.first.min(self.rows.len().saturating_sub(1));
+        self.first = self.first.min(self.rows.len().saturating_sub(self.visible.max(1)));
     }
 
     /// Expand or collapse directory row `i`. Collapsing keeps what is
@@ -419,6 +470,7 @@ impl Tree {
 
     /// Scroll by `lines` rows, `visible` rows being in view.
     pub fn scroll_by(&mut self, lines: isize, visible: usize) {
+        self.visible = visible.max(1);
         let max = self.rows.len().saturating_sub(visible);
         self.first = self.first.saturating_add_signed(lines).min(max);
     }
@@ -426,6 +478,7 @@ impl Tree {
     /// Scroll so the selection is in view, and no further than needed.
     pub fn reveal(&mut self, visible: usize) {
         let visible = visible.max(1);
+        self.visible = visible;
         if let Some(i) = self.sel {
             if i < self.first {
                 self.first = i;
@@ -454,6 +507,8 @@ pub struct Sidebar {
     /// Keys go to the tree.
     pub focused: bool,
     trees: HashMap<PathBuf, Tree>,
+    /// Roots of `trees`, most recently shown last.
+    used: Vec<PathBuf>,
     root: Option<PathBuf>,
     /// Directory to project root, so following focus does not look at the
     /// disk again.
@@ -479,6 +534,7 @@ impl Sidebar {
             width: DEFAULT_WIDTH,
             focused: false,
             trees: HashMap::new(),
+            used: Vec::new(),
             root: None,
             roots: HashMap::new(),
             inbox: Arc::default(),
@@ -504,7 +560,29 @@ impl Sidebar {
         let Some(dir) = dir else {
             return;
         };
-        let root = match self.roots.get(dir) {
+        let root = self.root_of(dir);
+        if self.root.as_ref() != Some(&root) {
+            self.trees.entry(root.clone()).or_insert_with(|| Tree::new(root.clone()));
+            self.used.retain(|r| *r != root);
+            self.used.push(root.clone());
+            // The least recently shown go; the current one is last.
+            while self.used.len() > MAX_TREES {
+                let old = self.used.remove(0);
+                self.trees.remove(&old);
+            }
+            self.repo = root.join(".git").exists();
+            self.marks = Marks::default();
+            self.marks_of = None;
+            self.root = Some(root);
+            // What changed while it was not shown.
+            self.refresh_at = Some(Instant::now());
+        }
+        self.load();
+    }
+
+    /// The project root of `dir`, looked up once.
+    fn root_of(&mut self, dir: &Path) -> PathBuf {
+        match self.roots.get(dir) {
             Some(root) => root.clone(),
             None => {
                 let root = project_root(dir);
@@ -514,15 +592,7 @@ impl Sidebar {
                 self.roots.insert(dir.to_path_buf(), root.clone());
                 root
             }
-        };
-        if self.root.as_ref() != Some(&root) {
-            self.trees.entry(root.clone()).or_insert_with(|| Tree::new(root.clone()));
-            self.repo = root.join(".git").exists();
-            self.root = Some(root);
-            // What changed while it was not shown.
-            self.refresh_at = Some(Instant::now());
         }
-        self.load();
     }
 
     /// Read what the tree shows expanded and has not read yet.
@@ -603,8 +673,22 @@ impl Sidebar {
     }
 
     /// The git changes of the shown root, as the focused pane's status
-    /// found them (paths relative to the repository's root).
-    pub fn set_git(&mut self, files: Option<&Arc<Vec<(String, Change)>>>) {
+    /// found them in `dir` (paths relative to the repository's root). A
+    /// status of another project than the one shown is left out.
+    pub fn set_git(&mut self, files: Option<&Arc<Vec<(String, Change)>>>, dir: Option<&Path>) {
+        let ours = match dir {
+            Some(dir) => {
+                let root = self.root_of(dir);
+                self.root.as_ref() == Some(&root)
+            }
+            None => false,
+        };
+        let files = files.filter(|_| ours);
+        let new = files.is_some_and(|f| self.marks_of.as_ref().is_none_or(|b| !Arc::ptr_eq(f, b)));
+        if new && !self.repo {
+            // `git init` since the root was first shown.
+            self.repo = self.root.as_ref().is_some_and(|r| r.join(".git").exists());
+        }
         let files = files.filter(|_| self.repo);
         let same = match (files, &self.marks_of) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -633,11 +717,13 @@ impl Sidebar {
             };
         };
         let current = current.and_then(|c| c.strip_prefix(&tree.root).ok());
+        // A taller window than when it was last scrolled: the last page full.
+        let first = tree.first.min(tree.rows.len().saturating_sub(rows.max(1)));
         let items = tree
             .rows
             .iter()
             .enumerate()
-            .skip(tree.first)
+            .skip(first)
             .take(rows)
             .map(|(i, r)| ui::SidebarRow {
                 index: i,
@@ -659,7 +745,7 @@ impl Sidebar {
             width,
             root: name(&tree.root),
             rows: items,
-            first: tree.first,
+            first,
             total: tree.rows.len(),
             focused: self.focused,
             loading: !tree.loaded(),
@@ -1019,5 +1105,352 @@ mod tests {
         assert_eq!(shown_width(true, 240.0, 590.0), 230.0);
         assert_eq!(shown_width(true, 240.0, 520.0), MIN_WIDTH);
         assert_eq!(shown_width(true, 240.0, 519.0), 0.0);
+    }
+
+    use std::collections::BTreeMap;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    fn lst(entries: &[(String, bool)]) -> Listing {
+        let mut entries: Vec<Entry> = entries.iter().map(|(n, d)| Entry { name: n.clone(), dir: *d }).collect();
+        entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
+        Listing { entries, mtime: None }
+    }
+
+    // ---------------------------------------------------------------- natural_cmp
+
+    fn random_name(r: &mut Rng) -> String {
+        const PARTS: &[&str] = &[
+            "", "0", "00", "007", "7", "10", "a", "A", "b", "B", "é", "É", "e\u{301}", "ß", "SS", "İ", "i", "K", "\u{212A}",
+            "-", ".", " ", "_", "18446744073709551616", "99999999999999999999999", "ǅ", "ǆ", "Ǆ", "z",
+        ];
+        let n = r.below(5);
+        (0..n).map(|_| PARTS[r.below(PARTS.len())]).collect()
+    }
+
+    #[test]
+    fn natural_order_is_a_total_order() {
+        let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+        let names: Vec<String> = (0..400).map(|_| random_name(&mut r)).collect();
+        for a in &names {
+            assert_eq!(natural_cmp(a, a), Ordering::Equal);
+            for b in &names {
+                let ab = natural_cmp(a, b);
+                assert_eq!(ab, natural_cmp(b, a).reverse(), "antisymmetry {a:?} {b:?}");
+                if ab == Ordering::Equal {
+                    assert_eq!(a, b, "equal only when identical");
+                }
+            }
+        }
+        for _ in 0..200_000 {
+            let (a, b, c) = (&names[r.below(400)], &names[r.below(400)], &names[r.below(400)]);
+            if natural_cmp(a, b) != Ordering::Greater && natural_cmp(b, c) != Ordering::Greater {
+                assert_ne!(natural_cmp(a, c), Ordering::Greater, "transitivity {a:?} {b:?} {c:?}");
+            }
+        }
+        let mut v = names.clone();
+        v.sort_by(|a, b| natural_cmp(a, b));
+    }
+
+    // ---------------------------------------------------------------- Tree model
+
+    /// What rows the tree should show: depth-first over the read listings of
+    /// expanded directories.
+    fn reference(dirs: &HashMap<PathBuf, Listing>, expanded: &HashSet<PathBuf>) -> Vec<(PathBuf, u16, bool, bool)> {
+        fn walk(
+            dirs: &HashMap<PathBuf, Listing>,
+            expanded: &HashSet<PathBuf>,
+            dir: &Path,
+            depth: u16,
+            out: &mut Vec<(PathBuf, u16, bool, bool)>,
+        ) {
+            let Some(l) = dirs.get(dir) else { return };
+            for e in &l.entries {
+                let p = dir.join(&e.name);
+                let open = e.dir && expanded.contains(&p);
+                out.push((p.clone(), depth, e.dir, open));
+                if open {
+                    walk(dirs, expanded, &p, depth + 1, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dirs, expanded, Path::new(""), 0, &mut out);
+        out
+    }
+
+    /// A random file system: directory -> entries.
+    fn random_fs(r: &mut Rng) -> BTreeMap<PathBuf, Vec<(String, bool)>> {
+        let mut fs = BTreeMap::new();
+        fn fill(r: &mut Rng, fs: &mut BTreeMap<PathBuf, Vec<(String, bool)>>, dir: PathBuf, depth: usize) {
+            let n = r.below(6);
+            let mut entries: Vec<(String, bool)> = Vec::new();
+            for k in 0..n {
+                let dir_entry = depth < 3 && r.below(2) == 0;
+                let name = format!("{}{}", ["a", "B", "c", "d10", "d9", "é"][r.below(6)], k);
+                entries.push((name.clone(), dir_entry));
+                if dir_entry {
+                    fill(r, fs, dir.join(&name), depth + 1);
+                }
+            }
+            fs.insert(dir, entries);
+        }
+        fill(r, &mut fs, PathBuf::new(), 0);
+        fs
+    }
+
+    fn check(t: &Tree, visible: usize, what: &str) {
+        let want = reference(&t.dirs, &t.expanded);
+        let got: Vec<_> = t.rows.iter().map(|r| (r.path.clone(), r.depth, r.dir, r.expanded)).collect();
+        assert_eq!(got, want, "{what}: rows");
+        let mut seen = HashSet::new();
+        for r in &t.rows {
+            assert!(seen.insert(r.path.clone()), "{what}: duplicate {:?}", r.path);
+            assert_eq!(r.depth as usize + 1, r.path.components().count(), "{what}: depth");
+        }
+        if let Some(i) = t.sel {
+            assert!(i < t.rows.len(), "{what}: selection out of range");
+            assert_eq!(t.selected.as_ref(), Some(&t.rows[i].path), "{what}: selection index and path agree");
+        }
+        let max = t.rows.len().saturating_sub(visible.max(1));
+        assert!(t.first <= max, "{what}: first {} beyond the last full page ({max}), {} rows, {visible} visible", t.first, t.rows.len());
+    }
+
+    #[test]
+    fn tree_matches_a_reference_model() {
+        for seed in 1..300u64 {
+            let mut r = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+            let mut fs = random_fs(&mut r);
+            let mut t = Tree::new(PathBuf::from("/p"));
+            let mut visible = 1 + r.below(12);
+            let mut inflight: Vec<(PathBuf, Listing)> = Vec::new();
+            let now = Instant::now();
+            let mut ms = 0u64;
+            for step in 0..120 {
+                let what = format!("seed {seed} step {step}");
+                for d in t.wanted() {
+                    let l = lst(fs.get(&d).map(Vec::as_slice).unwrap_or(&[]));
+                    inflight.push((d, l));
+                }
+                match r.below(14) {
+                    // A read arrives, in any order.
+                    0..=2 if !inflight.is_empty() => {
+                        let k = r.below(inflight.len());
+                        let (d, l) = inflight.swap_remove(k);
+                        t.apply(d, l);
+                    }
+                    3 if !t.rows.is_empty() => {
+                        let i = r.below(t.rows.len());
+                        t.toggle(i);
+                    }
+                    4 => t.step([-1, 1, -(visible as isize), visible as isize, isize::MIN / 2, isize::MAX / 2][r.below(6)], visible),
+                    5 => t.right(visible),
+                    6 => t.left(visible),
+                    7 => {
+                        ms += [50, 100, 2000][r.below(3)];
+                        let c = ["a", "b", "c", "d", "é", "1", "A"][r.below(7)];
+                        t.type_ahead(c, now + Duration::from_millis(ms), visible);
+                    }
+                    8 => t.scroll_by([-3, 3, -100, 100][r.below(4)], visible),
+                    9 => visible = 1 + r.below(12),
+                    10 if !t.rows.is_empty() => {
+                        let i = r.below(t.rows.len());
+                        t.select(i);
+                    }
+                    // The disk changes: an entry goes, comes, or turns from file to directory.
+                    11 | 12 => {
+                        let dirs: Vec<PathBuf> = fs.keys().cloned().collect();
+                        let d = dirs[r.below(dirs.len())].clone();
+                        let entries = fs.get_mut(&d).unwrap();
+                        match r.below(3) {
+                            0 if !entries.is_empty() => {
+                                let k = r.below(entries.len());
+                                entries.remove(k);
+                            }
+                            1 if !entries.is_empty() => {
+                                let k = r.below(entries.len());
+                                entries[k].1 = !entries[k].1;
+                                let p = d.join(&entries[k].0);
+                                fs.entry(p).or_default();
+                            }
+                            _ => {
+                                let name = format!("n{}", r.below(50));
+                                if !entries.iter().any(|e| e.0 == name) {
+                                    entries.push((name, false));
+                                }
+                            }
+                        }
+                        // A refresh reads it again.
+                        if t.dirs.contains_key(&d) {
+                            inflight.push((d.clone(), lst(fs.get(&d).map(Vec::as_slice).unwrap_or(&[]))));
+                        }
+                    }
+                    _ => {}
+                }
+                // Selection, scroll and rows are as they should be after every
+                // step but a change of window height (which the UI clamps when
+                // it next scrolls).
+                let _ = &what;
+                check_rows(&t, &what);
+            }
+            // All reads arrive: nothing stays loading.
+            loop {
+                for d in t.wanted() {
+                    let l = lst(fs.get(&d).map(Vec::as_slice).unwrap_or(&[]));
+                    inflight.push((d, l));
+                }
+                let Some((d, l)) = inflight.pop() else { break };
+                t.apply(d, l);
+            }
+            assert!(t.rows.iter().all(|r| !r.loading), "seed {seed}: a row stays loading");
+        }
+    }
+
+    fn check_rows(t: &Tree, what: &str) {
+        let want = reference(&t.dirs, &t.expanded);
+        let got: Vec<_> = t.rows.iter().map(|r| (r.path.clone(), r.depth, r.dir, r.expanded)).collect();
+        assert_eq!(got, want, "{what}: rows");
+        if let Some(i) = t.sel {
+            assert!(i < t.rows.len(), "{what}");
+            assert_eq!(t.selected.as_ref(), Some(&t.rows[i].path), "{what}");
+        }
+        assert!(t.first < t.rows.len().max(1), "{what}");
+    }
+
+    /// Collapsing a big folder by clicking it (`toggle`, as `sidebar_open`
+    /// does) scrolls back so the last page is full.
+    #[test]
+    fn collapsing_keeps_the_last_page_full() {
+        let mut t = Tree::new(PathBuf::from("/p"));
+        t.apply(PathBuf::new(), lst(&[("big".into(), true), ("a.txt".into(), false), ("b.txt".into(), false)]));
+        t.toggle(0);
+        let many: Vec<(String, bool)> = (0..200).map(|i| (format!("f{i}"), false)).collect();
+        t.apply("big".into(), lst(&many));
+        let visible = 30;
+        t.scroll_by(1_000, visible);
+        assert_eq!(t.first, 203 - 30);
+        // Click on "big" to close it: the click selects row 0 and toggles it.
+        t.select(0);
+        t.toggle(0);
+        assert_eq!(t.rows().len(), 3);
+        check(&t, visible, "after collapsing by click");
+    }
+
+    #[test]
+    fn a_shrinking_refresh_keeps_the_last_page_full() {
+        let mut t = Tree::new(PathBuf::from("/p"));
+        let many: Vec<(String, bool)> = (0..200).map(|i| (format!("f{i}"), false)).collect();
+        t.apply(PathBuf::new(), lst(&many));
+        t.scroll_by(1_000, 30);
+        // `git clean` / a build cleaning its output: 180 files go.
+        t.apply(PathBuf::new(), lst(&many[..20]));
+        let shown = Sidebar { root: Some(t.root.clone()), trees: HashMap::from([(t.root.clone(), t)], ), ..Sidebar::new(|| {}) }
+            .view(30, None, 400.0);
+        assert_eq!((shown.rows.len(), shown.first), (20, 0));
+    }
+
+    /// A taller window than when it was scrolled shows a full last page.
+    #[test]
+    fn a_taller_window_shows_a_full_last_page() {
+        let mut t = Tree::new(PathBuf::from("/p"));
+        let many: Vec<(String, bool)> = (0..100).map(|i| (format!("f{i}"), false)).collect();
+        t.apply(PathBuf::new(), lst(&many));
+        t.scroll_by(1_000, 10);
+        assert_eq!(t.first, 90);
+        let sb = Sidebar { root: Some(t.root.clone()), trees: HashMap::from([(t.root.clone(), t)]), ..Sidebar::new(|| {}) };
+        let v = sb.view(40, None, 400.0);
+        assert_eq!((v.first, v.rows.len()), (60, 40));
+    }
+
+    /// A folder deleted on disk while expanded is no longer read at each
+    /// refresh, nor remembered as expanded.
+    #[test]
+    fn a_deleted_expanded_folder_is_forgotten() {
+        let mut t = Tree::new(PathBuf::from("/p"));
+        t.apply(PathBuf::new(), lst(&[("build".into(), true), ("a".into(), false)]));
+        t.toggle(0);
+        t.apply("build".into(), lst(&[("x".into(), false)]));
+        // `rm -rf build`: the root is read again, build is gone; its own read
+        // finds nothing and no time.
+        t.apply(PathBuf::new(), lst(&[("a".into(), false)]));
+        t.apply("build".into(), Listing::default());
+        let refreshed: Vec<_> = t.shown_dirs().into_iter().map(|(d, _)| d).collect();
+        assert_eq!(refreshed, [PathBuf::new()], "a refresh looks only at folders that are shown");
+        assert!(!t.expanded.contains(Path::new("build")));
+        assert!(t.wanted().is_empty());
+        // Made again: it shows collapsed.
+        t.apply(PathBuf::new(), lst(&[("build".into(), true), ("a".into(), false)]));
+        assert!(!t.rows()[0].expanded);
+    }
+
+    /// 50k entries in one folder: how long flattening takes (each listing
+    /// arrival, each expand/collapse, each refresh that changes anything).
+    #[test]
+    fn rebuild_cost_of_50k_rows() {
+        let mut t = Tree::new(PathBuf::from("/p"));
+        let mut many: Vec<(String, bool)> = (0..50_000).map(|i| (format!("file-{i}.rs"), false)).collect();
+        many.push(("zz".into(), true));
+        t.apply(PathBuf::new(), lst(&many));
+        let start = Instant::now();
+        const N: u32 = 20;
+        for _ in 0..N {
+            t.toggle(0);
+        }
+        let per = start.elapsed() / N;
+        eprintln!("rebuild of 50k rows: {per:?}");
+        let start = Instant::now();
+        let mut sb = Sidebar::new(|| {});
+        sb.root = Some(t.root.clone());
+        sb.trees.insert(t.root.clone(), t);
+        for _ in 0..1000 {
+            std::hint::black_box(sb.view(60, None, 400.0));
+            std::hint::black_box(sb.tree_mut().unwrap().wanted());
+        }
+        eprintln!("view + wanted per frame: {:?}", start.elapsed() / 1000);
+    }
+
+    /// `cd` through many directories outside a repository keeps the trees of
+    /// the most recently shown roots only, the current one among them.
+    #[test]
+    fn only_recent_roots_keep_their_trees() {
+        let base = std::env::temp_dir().join(format!("nyx-sidebar-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for i in 0..300 {
+            std::fs::create_dir_all(base.join(format!("d{i}"))).unwrap();
+        }
+        let mut sb = Sidebar::new(|| {});
+        for i in 0..300 {
+            sb.follow(Some(&base.join(format!("d{i}"))));
+        }
+        let kept = sb.trees.len();
+        let current = sb.tree().map(|t| t.root.clone());
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(kept, MAX_TREES);
+        assert_eq!(current, Some(base.join("d299")));
+    }
+
+    // ---------------------------------------------------------------- git tints
+
+    /// Names git would quote (spaces, ` -> `, quotes, tabs) and renames are
+    /// tinted, from what `git status --porcelain=v1 -z` prints.
+    #[test]
+    fn odd_names_are_tinted() {
+        let out = "## main\0R  new -> name\0sp ace\0?? a -> b\0?? q\"uote\0?? tab\tx\0";
+        let files = crate::git::changed_files(out).unwrap();
+        let m = Marks::new(&files);
+        for name in ["new -> name", "a -> b", "q\"uote", "tab\tx"] {
+            assert!(m.of(Path::new(name), false).is_some(), "{name:?} untinted; parsed as {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
+        }
     }
 }

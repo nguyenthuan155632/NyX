@@ -5,8 +5,10 @@
 //! unreadable file is an empty list; files that are gone are dropped when
 //! a finished listing no longer has them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -110,23 +112,46 @@ pub fn load() -> Recent {
 }
 
 /// Writes `recent` on a background thread, replacing the file in one step.
+/// Of lists stored one after the other, the last one stays, whatever order
+/// the threads run in.
 pub fn store(recent: &Recent) {
-    let text = recent.to_text();
     let Some(path) = path() else {
         return;
     };
-    let _ = std::thread::Builder::new().name("nyx-recent".into()).spawn(move || {
-        if let Err(err) = write(&path, &text) {
-            eprintln!("nyx: cannot save recent files: {err}");
-        }
-    });
+    store_at(path, recent);
+}
+
+fn store_at(path: PathBuf, recent: &Recent) -> Option<std::thread::JoinHandle<()>> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    // Numbered on the caller's thread, in the order of the calls.
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let text = recent.to_text();
+    std::thread::Builder::new()
+        .name("nyx-recent".into())
+        .spawn(move || {
+            if let Err(err) = write_newer(&path, &text, seq) {
+                eprintln!("nyx: cannot save recent files: {err}");
+            }
+        })
+        .ok()
+}
+
+/// `text` as the file at `path` unless a list numbered after `seq` was
+/// written there already.
+fn write_newer(path: &Path, text: &str, seq: u64) -> std::io::Result<()> {
+    // One write at a time; the number of the last one written, by path.
+    static LAST: Mutex<Option<HashMap<PathBuf, u64>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let written = last.get_or_insert_with(HashMap::new).entry(path.to_path_buf()).or_insert(0);
+    if *written > seq {
+        return Ok(());
+    }
+    *written = seq;
+    write(path, text)
 }
 
 /// `text` as the file at `path`, through a temporary file and a rename.
 fn write(path: &Path, text: &str) -> std::io::Result<()> {
-    // One write at a time, the last one wins.
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no directory"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".recent.json.{}.tmp", std::process::id()));
@@ -217,6 +242,26 @@ mod tests {
         assert_eq!(back, Recent { version: VERSION, ..r });
         let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["recent.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_list_stored_stays() {
+        let dir = std::env::temp_dir().join(format!("nyx-recent-last-{}", std::process::id()));
+        let path = dir.join("recent.json");
+        for round in 0..200 {
+            let mut r = Recent::default();
+            let mut handles = Vec::new();
+            for k in 0..4 {
+                r.add(Path::new("/root"), &format!("f{round}-{k}.rs"));
+                handles.extend(store_at(path.clone(), &r));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+            let back = Recent::parse(&std::fs::read_to_string(&path).unwrap());
+            assert_eq!(back.files(Path::new("/root")).first(), Some(&format!("f{round}-3.rs")), "round {round}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -178,6 +178,17 @@ pub fn editing_key(key: &Key, mods: ModifiersState) -> Option<&'static [u8]> {
 /// line, comment and close.
 const EDITOR_CMD_KEYS: &[u8] = b"szcxafgl/w";
 
+/// The ⌘ keys of an editor that a field over its pane (the search field,
+/// the finder, a tab's name) or the sidebar passes on, closing itself:
+/// save, close, find and find next. Its editing keys (⌘A, ⌘C, ⌘X, ⌘Z …)
+/// stay with the field.
+pub const FIELD_PASSES: &[&str] = &["s", "w", "f", "g"];
+
+/// Whether ⌘`shortcut` goes on to the editor from a field over its pane.
+pub fn field_passes(shortcut: &str) -> bool {
+    FIELD_PASSES.iter().any(|k| shortcut.eq_ignore_ascii_case(k))
+}
+
 /// Whether an editor (?5522) runs in a terminal in `mode`: the mode is set
 /// and the alternate screen, where an editor draws, is on.
 pub fn editor_mode(mode: TermMode) -> bool {

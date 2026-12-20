@@ -4,7 +4,9 @@
 pane's current directory (the home directory when that is unknown). It lists
 every file under it and narrows the list as you type. Return opens the
 selected file in NyX's [editor](editor.md), in a new tab that starts in that
-directory; the tab closes when the editor exits. ⌘P again, Esc or a click
+directory; the tab closes when the editor exits. A file an editor in a tab
+of the window has open already selects that tab instead (the editor stays
+where it is, also when a text search found a line elsewhere in it). ⌘P again, Esc or a click
 outside closes the finder.
 
 ⌘⇧F opens it to [search the text](#search-in-files) of those files instead.
@@ -28,13 +30,15 @@ switches between them and keeps the query.
 
 Files under the directory, including hidden ones, but not what `.gitignore`,
 `.ignore` or git's global excludes ignore (inside a repository or not), and
-never `.git`. Symlinks are listed but not followed. At the home directory,
-`~/Library` is skipped. The listing stops at 500,000 files and says so.
+never `.git`. Only regular files are listed, and symlinks to them, which are
+not followed: not FIFOs, sockets or devices. At the home directory,
+`~/Library` is skipped. The listing stops at 500,000 files and says so, also
+when it is shown again from the last listing.
 
 The list runs on background threads and fills in as files are found; the
 footer shows "scanning…" until it is complete. Opening the finder again on
 the same directory shows the last listing at once while a new one replaces
-it in the background.
+it in the background; when it does, the selection stays on the same file.
 
 ## How it matches
 
@@ -56,7 +60,8 @@ best 300.
 NyX remembers the files you open from the finder (from either tab), for
 each directory it was opened on: the last 50, for the last 200 directories.
 With an empty query they come first, the last one at the top and marked
-"recent", so ⌘P then Return reopens the file you opened last. With a query
+"recent", so ⌘P then Return reopens the file you opened last, also before
+the first listing of a directory has found it. With a query
 they rank a little higher: a recent file wins over one that matches as well
 or nearly as well, never over a clearly better match. A file that a finished
 listing no longer has is forgotten. The list is kept in
@@ -82,15 +87,18 @@ uppercase letter. The toggles next to the tabs change that, by click or key:
 | .* | ⌥R | The query is a regular expression (Rust syntax, as ripgrep's) |
 
 A regular expression that does not parse shows why in red in the footer.
-Nothing is searched for under two characters. Binary files (those with a NUL
-byte) and files over 16 MB are skipped. The search stops at 5,000 matching
+Nothing is searched for under two characters. Only regular files are read:
+binary files (those with a NUL byte), files over 16 MB, FIFOs and devices
+are skipped. The search stops at 5,000 matching
 lines and says so ("5,000+ matches in 312 files"); the footer shows the
-counts and "searching…" while it runs.
+counts and "searching…" while it runs, and "in the first 500,000 files" when
+the listing stopped there.
 
 The search runs on background threads, starts 40 ms after the last key and
-is stopped by the next one. It searches the finder's listing when that is
-complete (opening the finder again on the same directory, or once it says no
-more "scanning…"), else it lists the files itself the same way.
+is stopped by the next one. It searches the finder's listing: the last one
+when the finder is opened again on the same directory, else, on the first
+open, the one being made, once it is complete (it says "searching…" until
+then).
 
 ## The editor
 
@@ -106,8 +114,9 @@ is added as the last argument. `VISUAL` and `EDITOR` are not used. When the
 command cannot be found, the tab says so and closes on Return. A match from
 the Text tab opens at its line in the editors that take one on the command
 line (vi, vim, nvim, nano, emacs, micro, kak, Helix, Zed, Sublime Text, VS
-Code, Cursor and more, see [editor.md](editor.md)); others get the file
-alone.
+Code, Cursor and more), and at its column in those that count columns the
+same way (Helix, Zed, Sublime Text, VS Code and its kin, see
+[editor.md](editor.md)); others get the file alone.
 
 A restored session brings such a tab back as an ordinary shell in the same
 directory.

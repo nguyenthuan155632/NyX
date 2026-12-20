@@ -59,7 +59,8 @@ Control, the Window menu) is the active tab's.
 
 To give a tab a name of your own, double-click it or press ⌘⇧R: the title
 turns into a field with the text selected. Type the name (up to 64
-characters), then ↩ to keep it or Esc to leave the tab as it was; clicking
+characters as seen: an emoji or a flag counts as one, and ←/→ and ⌫ move
+over it whole), then ↩ to keep it or Esc to leave the tab as it was; clicking
 elsewhere or switching tabs keeps it too. ←/→, ⌘←/⌘→ (or Home/End), ⌘A,
 ⌘⌫ and ⌘V work as in any text field. Keep the field empty and press ↩ to go
 back to the automatic title. Names are kept with the session.
@@ -71,6 +72,11 @@ In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X 
 instead of NyX, as do ⇧-click and ⇧-drag. ⌘V still pastes, and the other
 shortcuts above keep working.
 
+While a field over the editor has the keys (the search field, the finder, a
+tab's name) or the sidebar does, only ⌘S, ⌘W, ⌘F and ⌘G close it and go on
+to the editor. ⌘A selects in the field where it can, and ⌘C, ⌘X and ⌘Z do
+nothing: they never cut, undo or select in the document behind it.
+
 
 ## ⌘-click
 
@@ -79,26 +85,48 @@ click to open. Web and mail links (OSC 8 hyperlinks first, then URLs in
 the text) open in your browser or mail app. Otherwise a path to a file or
 directory that exists opens in a new tab: a file in NyX's editor (or the
 `[finder] editor`), at its line and column when the text gives them, a
-directory as a shell there. Recognised:
+directory as a shell there. A file an editor in a tab of the window has
+open already selects that tab instead (the editor does not move to the
+line). Recognised:
 
 - `path`, `./x`, `../x`, `~/x`, `/abs/x`, and bare names like `Makefile`
   that exist in the pane's directory
 - `path:LINE`, `path:LINE:COL`, with or without a `:` and a message after
-  (compilers, `grep -n`, rustc's `--> src/main.rs:12:5`)
-- `path(LINE)` and `path(LINE,COL)` (MSVC, TypeScript)
+  (compilers, rustc's `--> src/main.rs:12:5`), also with the text glued
+  to it (`grep -n` and `rg -n`'s `src/a.rs:12:let x`, Ruby's
+  `from a.rb:12:in 'm'`): only the path and line are underlined
+- `path(LINE)` and `path(LINE,COL)` (MSVC, TypeScript), when nothing but
+  a `:`, a space or the end follows; `foo(1).txt` is a name
 - `File "path", line LINE` (Python tracebacks), `at f (path:LINE:COL)`
   (Node stack frames)
 - `a/path` and `b/path` of `git diff` headers, without the prefix when
-  the path is not there with it
+  the path is not there with it; a relative path not in the directory is
+  looked for in the root of its git repository too
 - paths in quotes, brackets or backticks, with spaces when quoted or
   escaped (`my\ file.txt`); a trailing `.`, `,`, `:` or `;` is left out
 
-Relative paths are found from the pane's current directory, and a path
-the terminal wrapped onto the next row counts whole. Whether a path
-exists is looked up off the main thread, only while ⌘ is held, and once
-per line while the pointer stays on it, so a slow network volume never
-holds up the window. Without ⌘ nothing changes: dragging selects and
-programs that use the mouse get it, as before; ⌘-click works in them too.
+Relative paths are found from the directory the command that printed
+them ran in (with the shell integration of `nyx setup`, which marks where
+each command's output starts), so a `cargo build` error still opens the
+right file after a `cd`; a path typed at a prompt, and any without those
+marks, from the pane's current directory. A path the terminal wrapped
+onto the next row counts whole, and combining accents (`é` written as `e`
+and `´`) are part of it.
+
+Paths are not links while `ssh`, `mosh`, `et`, `telnet`, `docker`,
+`kubectl`, `podman` or `nsenter` runs in the foreground, nor in the output
+of a command during which one did: those paths are on another machine.
+URLs still are.
+
+Whether a path exists is looked up off the main thread, only while ⌘ is
+held, and once per line while the pointer stays on it, so a slow network
+volume never holds up the window. Paths on volumes that are not local
+are not looked up at all, and a volume where a lookup has not answered
+for 3 seconds is left alone until it does. A ⌘-click before the answer
+is in opens the path if the answer comes within 0.3 s; a ⌘ double-click
+opens it once. Without ⌘ nothing changes: dragging selects and programs
+that use the mouse get it, as before; ⌘-click works in them too, and they
+never get the ⌘-click itself.
 
 ---
 

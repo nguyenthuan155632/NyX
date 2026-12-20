@@ -66,48 +66,66 @@ pub fn foreground_job(pid: u32) -> Option<String> {
     Some(nyx_pty::group_name(pgrp).unwrap_or_default())
 }
 
-/// Branch name and number of changed files from `git status --porcelain=v1 -b`.
-fn parse_git_status(out: &str) -> (Option<String>, usize) {
-    let mut lines = out.lines();
-    let branch = lines
-        .next()
-        .and_then(|l| l.strip_prefix("## "))
-        .map(|head| {
-            let head = head
-                .strip_prefix("No commits yet on ")
-                .or_else(|| head.strip_prefix("Initial commit on "))
-                .unwrap_or(head);
-            let end = head
-                .find("...")
-                .or_else(|| head.find(' '))
-                .unwrap_or(head.len());
-            head[..end].to_string()
-        });
-    (branch, lines.filter(|l| !l.is_empty()).count())
-}
-
-/// The changed files listed by `git status --porcelain=v1` (run with
-/// `core.quotePath=false`), at most `MAX_FILES`.
-fn changed_files(out: &str) -> Option<Arc<Vec<(String, Change)>>> {
-    let mut files = Vec::new();
-    for line in out.lines().filter(|l| !l.starts_with("## ")) {
-        let (Some(xy), Some(path)) = (line.get(..2), line.get(3..)) else {
+/// The records of `git status --porcelain=v1 -z -b`: the branch header (if
+/// any) and the entries as (XY, path). Names are never quoted with `-z`; a
+/// rename or copy is followed by a record holding the old name.
+fn status_records(out: &str) -> (Option<&str>, Vec<(&str, &str)>) {
+    let mut records = out.split('\0').filter(|r| !r.is_empty());
+    let mut head = None;
+    let mut entries = Vec::new();
+    while let Some(r) = records.next() {
+        if let Some(h) = r.strip_prefix("## ").filter(|_| head.is_none() && entries.is_empty()) {
+            head = Some(h);
+            continue;
+        }
+        let (Some(xy), Some(path)) = (r.get(..2), r.get(3..)) else {
             continue;
         };
-        // A rename lists the old name, then the new one.
-        let path = path.rsplit_once(" -> ").map_or(path, |(_, new)| new);
-        let path = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(path);
-        let change = match xy {
-            "??" => Change::Untracked,
-            _ if xy.contains('A') => Change::Added,
-            _ if xy.contains('D') => Change::Deleted,
-            _ => Change::Modified,
-        };
-        if files.len() == MAX_FILES {
-            return None;
+        if xy.contains('R') || xy.contains('C') {
+            records.next();
         }
-        files.push((path.to_string(), change));
+        entries.push((xy, path));
     }
+    (head, entries)
+}
+
+/// Branch name and number of changed files from
+/// `git status --porcelain=v1 -z -b`.
+fn parse_git_status(out: &str) -> (Option<String>, usize) {
+    let (head, entries) = status_records(out);
+    let branch = head.map(|head| {
+        let head = head
+            .strip_prefix("No commits yet on ")
+            .or_else(|| head.strip_prefix("Initial commit on "))
+            .unwrap_or(head);
+        let end = head
+            .find("...")
+            .or_else(|| head.find(' '))
+            .unwrap_or(head.len());
+        head[..end].to_string()
+    });
+    (branch, entries.len())
+}
+
+/// The changed files listed by `git status --porcelain=v1 -z`, at most
+/// `MAX_FILES`.
+pub(crate) fn changed_files(out: &str) -> Option<Arc<Vec<(String, Change)>>> {
+    let (_, entries) = status_records(out);
+    if entries.len() > MAX_FILES {
+        return None;
+    }
+    let files = entries
+        .into_iter()
+        .map(|(xy, path)| {
+            let change = match xy {
+                "??" => Change::Untracked,
+                _ if xy.contains('A') => Change::Added,
+                _ if xy.contains('D') => Change::Deleted,
+                _ => Change::Modified,
+            };
+            (path.to_string(), change)
+        })
+        .collect();
     Some(Arc::new(files))
 }
 
@@ -415,11 +433,10 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
                 "core.fsmonitor=false",
                 "-c",
                 "core.hooksPath=/dev/null",
-                // Names as they are, for the sidebar.
-                "-c",
-                "core.quotePath=false",
                 "status",
                 "--porcelain=v1",
+                // Names as they are, NUL-separated, for the sidebar.
+                "-z",
                 "-b",
                 "--ignore-submodules=dirty",
                 if untracked { "--untracked-files=normal" } else { "--untracked-files=no" },
@@ -750,6 +767,15 @@ pub fn is_local(dir: &Path) -> bool {
     mounts().is_none_or(|m| local_in(&m, dir))
 }
 
+/// The mount point holding `path` and whether it is local, from the
+/// kernel's cached mount list (`MNT_NOWAIT`).
+pub fn mount_of(path: &Path) -> Option<(PathBuf, bool)> {
+    mounts()?
+        .into_iter()
+        .filter(|(at, _)| path.starts_with(at))
+        .max_by_key(|(at, _)| at.as_os_str().len())
+}
+
 /// Mount points and whether each is local.
 fn mounts() -> Option<Vec<(PathBuf, bool)>> {
     // SAFETY: a null buffer asks only for the number of mounts.
@@ -850,26 +876,69 @@ mod tests {
 
     #[test]
     fn git_status() {
-        let out = "## main...origin/main [ahead 1]\n M src/main.rs\n?? new.rs\n";
-        assert_eq!(parse_git_status(out), (Some("main".into()), 2));
+        let out = "## main...origin/main [ahead 1]\0 M src/main.rs\0?? new.rs\0R  b\0a\0";
+        assert_eq!(parse_git_status(out), (Some("main".into()), 3));
         assert_eq!(
-            parse_git_status("## feature/x\n"),
+            parse_git_status("## feature/x\0"),
             (Some("feature/x".into()), 0)
         );
         assert_eq!(
-            parse_git_status("## No commits yet on main\n?? a\n"),
+            parse_git_status("## No commits yet on main\0?? a\0"),
             (Some("main".into()), 1)
         );
         assert_eq!(
-            parse_git_status("## HEAD (no branch)\n"),
+            parse_git_status("## HEAD (no branch)\0"),
             (Some("HEAD".into()), 0)
         );
         assert_eq!(parse_git_status(""), (None, 0));
     }
 
+    /// Names git would quote, and a rename to a name holding ` -> `, come
+    /// through as they are from a real `git status`.
+    #[test]
+    fn odd_names_come_through_git_status() {
+        let dir = std::env::temp_dir().join(format!("nyx-git-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("sp ace"), "x").unwrap();
+        git(&["add", "sp ace"]);
+        git(&["commit", "-qm", "a"]);
+        git(&["mv", "sp ace", "new -> name"]);
+        for name in ["a -> b", "q\"uote", "tab\tx", "é"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let out = git(&["status", "--porcelain=v1", "-z", "-b", "--untracked-files=normal"]);
+        let out = String::from_utf8_lossy(&out);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut files: Vec<(String, Change)> = changed_files(&out).unwrap().to_vec();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let want = [
+            ("a -> b", Change::Untracked),
+            ("new -> name", Change::Modified),
+            ("q\"uote", Change::Untracked),
+            ("tab\tx", Change::Untracked),
+            ("é", Change::Untracked),
+        ];
+        assert_eq!(files.iter().map(|(p, c)| (p.as_str(), *c)).collect::<Vec<_>>(), want);
+        assert_eq!(parse_git_status(&out).1, 5);
+    }
+
     #[test]
     fn changed_files_for_the_sidebar() {
-        let out = "## main\n M src/main.rs\nA  new.rs\n D gone.rs\nR  old.rs -> moved.rs\n?? notes/\n?? \"a\\\"b\"\n";
+        let out = "## main\0 M src/main.rs\0A  new.rs\0 D gone.rs\0R  moved.rs\0old.rs\0?? notes/\0?? a\"b\0";
         let files = changed_files(out).unwrap();
         let want = [
             ("src/main.rs", Change::Modified),
@@ -877,13 +946,13 @@ mod tests {
             ("gone.rs", Change::Deleted),
             ("moved.rs", Change::Modified),
             ("notes/", Change::Untracked),
-            ("a\\\"b", Change::Untracked),
+            ("a\"b", Change::Untracked),
         ];
         assert_eq!(files.len(), want.len());
         for ((p, c), (wp, wc)) in files.iter().zip(want) {
             assert_eq!((p.as_str(), *c), (wp, wc));
         }
-        assert!(changed_files(&" M x\n".repeat(MAX_FILES + 1)).is_none());
+        assert!(changed_files(&" M x\0".repeat(MAX_FILES + 1)).is_none());
     }
 
     /// A stand-in for git in a scratch directory: a shell script that finds
@@ -948,7 +1017,7 @@ mod tests {
         // git that hangs in whichever run gets there first.
         let (git, log) = fake_git(
             "stuck",
-            "if mkdir \"$0.first\" 2>/dev/null; then exec sleep 30; fi\nprintf '## main\\n M a\\n'",
+            "if mkdir \"$0.first\" 2>/dev/null; then exec sleep 30; fi\nprintf '## main\\0 M a\\0'",
         );
         let (tx, rx) = start(Settings { git, timeout: Duration::from_secs(10), ..Settings::default() });
         request(&tx, 1);
@@ -960,7 +1029,7 @@ mod tests {
 
     #[test]
     fn untracked_files_are_listed_cheaply() {
-        let (git, log) = fake_git("args", "printf '## dev\\n?? x\\n'");
+        let (git, log) = fake_git("args", "printf '## dev\\0?? x\\0'");
         let (tx, rx) = start(Settings { git, ..Settings::default() });
         request(&tx, 7);
         let (_, info) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -969,7 +1038,7 @@ mod tests {
         assert!(run.contains("--untracked-files=normal") && run.contains("--ignore-submodules=dirty"), "{run}");
 
         // A slow run turns the untracked scan off for that directory.
-        let (git, log) = fake_git("slow", "sleep 0.3; printf '## dev\\n'");
+        let (git, log) = fake_git("slow", "sleep 0.3; printf '## dev\\0'");
         let (tx, rx) = start(Settings { git, slow: Duration::from_millis(100), ..Settings::default() });
         request(&tx, 7);
         rx.recv_timeout(Duration::from_secs(3)).unwrap();

@@ -2,8 +2,9 @@
 //! query, found on background threads with ripgrep's libraries.
 //!
 //! Files are those the finder lists (`.gitignore` and the like honoured,
-//! `.git` and `~/Library` at home skipped), in path order. Binary files and
-//! files over `MAX_FILE_BYTES` are skipped. Several threads search files
+//! `.git` and `~/Library` at home skipped), in path order. Only regular
+//! files are opened: FIFOs, sockets and devices are skipped, and so are
+//! binary files and files over `MAX_FILE_BYTES`. Several threads search files
 //! side by side, but results are handed over in path order, then line
 //! order, so rows only ever append while the search runs. It stops at
 //! `MAX_MATCHES` matching lines.
@@ -187,23 +188,29 @@ impl Drop for Paths<'_> {
     }
 }
 
-/// The files to search, sorted: `files`, or a walk of `root`.
+/// The files to search, sorted: `files`, or a walk of `root` that stops
+/// at the finder's `MAX_FILES`.
 fn file_list(root: &Path, files: Option<&Index>, cancel: &AtomicBool) -> Vec<String> {
     let mut list: Vec<String> = match files {
         Some(index) => (0..index.len()).map(|i| index.path(i).to_string()).collect(),
         None => {
             let found = Mutex::new(Vec::new());
+            let count = AtomicUsize::new(0);
             crate::finder::walker(root).build_parallel().run(|| {
                 let mut mine = Paths { paths: Vec::new(), to: &found };
+                let count = &count;
                 Box::new(move |entry| {
                     if cancel.load(Ordering::Relaxed) {
                         return WalkState::Quit;
                     }
                     if let Ok(entry) = entry
-                        && entry.file_type().is_some_and(|t| !t.is_dir())
+                        && entry.file_type().is_some_and(|t| t.is_file() || t.is_symlink())
                         && let Some(rel) = entry.path().strip_prefix(root).ok().and_then(Path::to_str)
                         && !rel.is_empty()
                     {
+                        if count.fetch_add(1, Ordering::Relaxed) >= crate::finder::MAX_FILES {
+                            return WalkState::Quit;
+                        }
                         mine.paths.push(rel.to_owned());
                     }
                     WalkState::Continue
@@ -243,13 +250,25 @@ fn run(root: &Path, matcher: &RegexMatcher, files: Option<&Index>, shared: &Arc<
     });
 }
 
-/// The matching lines of one file; none when it is binary, too large or
-/// cannot be read.
+/// Whether `m` is of a file searched: a regular one, not too large.
+fn searchable(m: &std::fs::Metadata) -> bool {
+    m.is_file() && m.len() <= MAX_FILE_BYTES
+}
+
+/// The matching lines of one file; none when it is not a regular file, is
+/// binary, too large or cannot be read.
 fn search_file(searcher: &mut Searcher, matcher: &RegexMatcher, root: &Path, rel: &str, cancel: &AtomicBool) -> Vec<Line> {
-    let Ok(file) = std::fs::File::open(root.join(rel)) else {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = root.join(rel);
+    // Opening a FIFO or a terminal (or a link to one) can block: look at
+    // what it is first, and open without waiting in case it changed since.
+    if !std::fs::metadata(&path).is_ok_and(|m| searchable(&m)) {
+        return Vec::new();
+    }
+    let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&path) else {
         return Vec::new();
     };
-    if file.metadata().map_or(true, |m| !m.is_file() || m.len() > MAX_FILE_BYTES) {
+    if !file.metadata().is_ok_and(|m| searchable(&m)) {
         return Vec::new();
     }
     let mut sink = Collect { matcher, file: rel.into(), lines: Vec::new(), binary: false, cancel };
@@ -394,6 +413,7 @@ pub fn shown(line: &[u8], hits: &[Range<usize>]) -> (String, Vec<Range<usize>>) 
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("nyx-search-{name}-{}", std::process::id()));
@@ -576,6 +596,214 @@ mod tests {
         let (l, _) = search_in(&dir, "needle", Options::default(), None).unwrap();
         assert_eq!(found(&l), ["small.txt:1"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs a search; None when it did not end within `secs`.
+    fn run_for(dir: &Path, query: &str, opts: Options, files: Option<Arc<Index>>, secs: u64) -> Option<Vec<Line>> {
+        let s = Search::start(dir.to_path_buf(), query, opts, files, Arc::new(|| {})).ok()?;
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        let mut out = Vec::new();
+        while !s.done() && Instant::now() < deadline {
+            s.take(&mut out);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let done = s.done();
+        s.take(&mut out);
+        done.then_some(out)
+    }
+
+    #[test]
+    fn fifos_and_devices_are_skipped_not_opened() {
+        let dir = temp_dir("fifo");
+        write(&dir, "a.txt", "needle\n");
+        write(&dir, "c.txt", "needle\n");
+        let fifo = dir.join("b.fifo");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        std::os::unix::fs::symlink(&fifo, dir.join("b2.link")).unwrap();
+        std::os::unix::fs::symlink("/dev/tty", dir.join("b3.tty")).unwrap();
+        let walked = run_for(&dir, "needle", Options::default(), None, 5);
+        let mut index = Index::default();
+        for p in ["a.txt", "b.fifo", "b2.link", "b3.tty", "c.txt"] {
+            index.push(p);
+        }
+        let listed = run_for(&dir, "needle", Options::default(), Some(Arc::new(index)), 5);
+        // Lets a thread stuck opening the FIFO end, should there be one.
+        let _w = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo);
+        let _ = std::fs::remove_dir_all(&dir);
+        for got in [walked, listed] {
+            let got = got.expect("the search ended");
+            let files: Vec<&str> = got.iter().map(|l| &*l.file).collect();
+            assert_eq!(files, ["a.txt", "c.txt"]);
+        }
+    }
+
+    #[test]
+    fn column_after_a_byte_order_mark_is_the_editors() {
+        // The editor drops the mark; the column counts from after it.
+        let dir = temp_dir("bom");
+        write(&dir, "bom.txt", "\u{FEFF}needle here\n");
+        let got = run_for(&dir, "needle", Options::default(), None, 10).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].col, 1);
+    }
+
+    /// `shown` on random lines and hits: ranges inside the text, on char
+    /// boundaries, in order, and the text not much longer than `SHOWN`.
+    #[test]
+    fn shown_keeps_hits_on_char_boundaries() {
+        let mut seed: u64 = 0x1234_5678_9abc_def0;
+        let mut rnd = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let pieces: [&[u8]; 12] = [
+            b"a",
+            b"needle",
+            b" ",
+            b"\t",
+            "é".as_bytes(),
+            "😀".as_bytes(),
+            "e\u{301}".as_bytes(),
+            "漢".as_bytes(),
+            b"\xff",
+            b"\x80\x80",
+            b"\r",
+            b"\x01",
+        ];
+        let patterns = ["needle", "a", "é", "😀", "\\s+", "(?-u:\\xff)"];
+        for _ in 0..20_000 {
+            let mut line = Vec::new();
+            for _ in 0..rnd(400) {
+                line.extend_from_slice(pieces[rnd(pieces.len())]);
+            }
+            let m = matcher(patterns[rnd(patterns.len())], Options { regex: true, ..Default::default() }).unwrap();
+            let mut hits = Vec::new();
+            let _ = m.find_iter(&line, |x| {
+                if x.start() < x.end() {
+                    hits.push(x.start()..x.end());
+                }
+                hits.len() < MAX_HITS
+            });
+            let (text, out) = shown(&line, &hits);
+            for r in &out {
+                assert!(r.start < r.end && r.end <= text.len(), "{r:?} in {text:?}");
+                assert!(text.is_char_boundary(r.start) && text.is_char_boundary(r.end), "{r:?} in {text:?}");
+            }
+            assert!(out.windows(2).all(|w| w[0].end <= w[1].start));
+            assert!(text.chars().count() <= SHOWN + 2, "chars {}", text.chars().count());
+        }
+    }
+
+    /// The same lines as ripgrep on a tree with ignore files, odd names and
+    /// encodings; skipped when `rg` is not installed.
+    #[test]
+    fn same_lines_as_ripgrep() {
+        use std::process::Command;
+        if Command::new("rg").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = temp_dir("oracle");
+        write(&dir, ".gitignore", "ignored/\n*.log\n!keep.log\n");
+        write(&dir, "sub/.ignore", "secret.txt\n");
+        write(&dir, "sub/.gitignore", "*.tmp\n");
+        write(&dir, "sub/secret.txt", "needle secret\n");
+        write(&dir, "sub/x.tmp", "needle tmp\n");
+        write(&dir, "sub/deep/a.rs", "fn needle() {}\nlet Needle = 1;\nNEEDLE\nneedles\n_needle_\nneedle1\nnéedle\nÉcole école\n");
+        write(&dir, "ignored/b.txt", "needle\n");
+        write(&dir, "a.log", "needle\n");
+        write(&dir, "keep.log", "needle log\n");
+        write(&dir, ".hidden/h.txt", "needle hidden\n");
+        write(&dir, ".git/config", "needle git\n");
+        write(&dir, "crlf.txt", "needle\r\nfoo needle\r\nbar\r\n");
+        write(&dir, "cr.txt", "needle\rneedle\rx\n");
+        write(&dir, "nofinal.txt", "a\nneedle");
+        write(&dir, "empty.txt", "");
+        write(&dir, "long.txt", format!("{}needle{}\n", "x".repeat(100_000), "y".repeat(50_000)));
+        write(&dir, "latin1.txt", b"caf\xe9 needle\n\xff\xfe\n");
+        write(&dir, "utf16.txt", b"\xff\xfen\x00e\x00e\x00d\x00l\x00e\x00\n\x00");
+        write(&dir, "bin.dat", b"needle\0\n");
+        write(&dir, "-dash.txt", "needle dash\n");
+        write(&dir, "sp ace.txt", "needle space\n");
+        write(&dir, "uni/ü.txt", "needle ü\n");
+        write(&dir, "meta.txt", "a.b a+b (x) [y] $z ^w \\ needle.*\n");
+        let regex = Options { regex: true, ..Default::default() };
+        let queries: &[(&str, Options)] = &[
+            ("needle", Options::default()),
+            ("Needle", Options::default()),
+            ("needle", Options { case: true, ..Default::default() }),
+            ("needle", Options { word: true, ..Default::default() }),
+            ("école", Options::default()),
+            ("École", Options::default()),
+            ("a.b", Options::default()),
+            ("(x)", Options::default()),
+            ("needle.*", Options::default()),
+            ("^needle$", regex),
+            ("^", regex),
+            ("e*", regex),
+            ("needle|secret", regex),
+            (r"\bneedle\b", regex),
+            ("needle", Options { word: true, ..regex }),
+            ("ne", Options { word: true, ..Default::default() }),
+        ];
+        for (q, o) in queries {
+            let ours = run_for(&dir, q, *o, None, 20).unwrap();
+            let mut ours: Vec<String> = ours.iter().map(|l| format!("{}:{}", l.file, l.line)).collect();
+            ours.sort();
+            let mut rg = Command::new("rg");
+            rg.current_dir(&dir).args(["--no-config", "--line-number", "--no-heading", "--with-filename", "--hidden"]);
+            rg.args(["-g", "!.git", "--color", "never", "--no-messages"]);
+            rg.arg(if o.case { "--case-sensitive" } else { "--smart-case" });
+            if o.word {
+                rg.arg("-w");
+            }
+            if !o.regex {
+                rg.arg("-F");
+            }
+            rg.arg("-e").arg(q).arg("--").arg(".");
+            let out = rg.output().unwrap();
+            let mut theirs: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|l| {
+                    let l = l.strip_prefix("./").unwrap_or(l);
+                    let mut it = l.splitn(3, ':');
+                    Some(format!("{}:{}", it.next()?, it.next()?))
+                })
+                .collect();
+            theirs.sort();
+            theirs.dedup();
+            assert_eq!(ours, theirs, "query {q:?} {o:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 200 keystrokes a few milliseconds apart, each starting a search and
+    /// dropping the last: the threads of each end soon after.
+    #[test]
+    fn fast_typing_does_not_pile_up_threads() {
+        let dir = temp_dir("rapid");
+        for i in 0..300 {
+            write(&dir, &format!("d{}/f{i}.txt", i % 10), "some text needle\n".repeat(200));
+        }
+        let mut started = Vec::new();
+        let mut s = None;
+        for k in 0..200 {
+            let next = Search::start(dir.clone(), &format!("needle{}", k % 7), Options::default(), None, Arc::new(|| {})).unwrap();
+            started.push(next.shared.clone());
+            s = Some(next);
+            std::thread::sleep(Duration::from_millis(if k % 20 == 0 { 60 } else { 5 }));
+        }
+        drop(s);
+        // A search's thread holds its share until it ends.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while started.iter().any(|x| Arc::strong_count(x) > 1) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left = started.iter().filter(|x| Arc::strong_count(x) > 1).count();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, 0, "{left} searches still running");
     }
 
     /// Times to the first lines and to the end, without the wait before

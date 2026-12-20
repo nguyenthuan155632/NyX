@@ -54,6 +54,17 @@ pub fn prompt(scope: Scope, running: &[Option<String>]) -> Option<Prompt> {
     Some(Prompt { title, text, button })
 }
 
+/// The question for closing `scope` anyway, asked for again while an
+/// editor in it still asks about its unsaved changes.
+pub fn still_asking(scope: Scope) -> Prompt {
+    let button = if scope == Scope::App { "Quit" } else { "Close" };
+    Prompt {
+        title: "An editor is still asking.",
+        text: format!("{button} anyway? What it has not saved is lost."),
+        button,
+    }
+}
+
 /// Shows `prompt` as a sheet on `window` (or, without one, on its own) and
 /// waits for the answer: true to go ahead.
 ///
@@ -137,6 +148,14 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<Option<String>> {
         list.iter().map(|n| Some(n.to_string())).collect()
+    }
+
+    #[test]
+    fn closing_anyway_over_an_editor_still_asking() {
+        let p = still_asking(Scope::App);
+        assert_eq!((p.title, p.text.as_str(), p.button), ("An editor is still asking.", "Quit anyway? What it has not saved is lost.", "Quit"));
+        let p = still_asking(Scope::Tab);
+        assert_eq!((p.text.as_str(), p.button), ("Close anyway? What it has not saved is lost.", "Close"));
     }
 
     #[test]

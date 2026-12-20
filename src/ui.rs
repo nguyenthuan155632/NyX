@@ -427,7 +427,8 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: glass, split, watermark, then the
-    // ⌘P chip.
+    // ⌘P chip. In a narrow window the ones that would reach the tabs'
+    // start are left out, from the chip on.
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
@@ -436,26 +437,40 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let size = 11.5 * s;
     let tw = ui.width(text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
-    let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
-        (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
-        (false, true) => (white(0.12), BRIGHT),
-        (false, false) => (white(0.08), CHIP),
-    };
-    quad(&mut ui.under, chip, 8.0 * s, fill);
-    label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
-    ui.hits.push((chip, Hit::FinderButton));
-
-    let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
-    watermark_icon(ui, mark, c);
-    let c = icon_button(ui, split, Hit::SplitButton, false);
-    split_icon(&mut ui.under, split, s, c);
-    let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
-    glass_icon(&mut ui.under, glass, s, c);
+    let fits = |r: &Rect| r.x >= TABS_X * s;
+    let shown = [glass, split, mark, chip].iter().take_while(|r| fits(r)).count();
+    let mut left = st.width;
+    if shown >= 4 {
+        let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
+            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
+            (false, true) => (white(0.12), BRIGHT),
+            (false, false) => (white(0.08), CHIP),
+        };
+        quad(&mut ui.under, chip, 8.0 * s, fill);
+        label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
+        ui.hits.push((chip, Hit::FinderButton));
+        left = chip.x;
+    }
+    if shown >= 3 {
+        let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
+        watermark_icon(ui, mark, c);
+        left = left.min(mark.x);
+    }
+    if shown >= 2 {
+        let c = icon_button(ui, split, Hit::SplitButton, false);
+        split_icon(&mut ui.under, split, s, c);
+        left = left.min(split.x);
+    }
+    if shown >= 1 {
+        let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
+        glass_icon(&mut ui.under, glass, s, c);
+        left = left.min(glass.x);
+    }
     let side = Rect { x: SIDEBAR_X * s, ..glass };
     let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
     sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
-    tabs(ui, st, cy, chip.x - 14.0 * s)
+    tabs(ui, st, cy, left - 14.0 * s)
 }
 
 fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
@@ -1404,9 +1419,16 @@ fn finder(ui: &mut Ui, st: &UiState, f: &FinderView) {
         }
         count
     };
-    let cw = ui.width(&count, Font::Ui, fsize);
+    // In a narrow panel the count loses what follows `·`, then is cut.
+    let mut count = count;
+    if ui.width(&count, Font::Ui, fsize) > right - x
+        && let Some((short, _)) = count.split_once(" · ")
+    {
+        count = short.to_string();
+    }
+    let cw = ui.width(&count, Font::Ui, fsize).min((right - x).max(0.0));
     let count_x = right - cw;
-    label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), None);
+    label(&mut ui.over, count_x, fcy, count, (Font::Ui, fsize, MINT), Some(cw));
     let hint = if f.text { "↩ opens at the line" } else { "↩ opens in a new tab" };
     let hw = ui.width(hint, Font::Ui, fsize);
     let room = count_x - 16.0 * s - x;
@@ -1436,6 +1458,8 @@ fn finder_text_count(f: &FinderView) -> String {
     );
     if f.searching {
         count.push_str(" · searching…");
+    } else if f.capped {
+        count.push_str(&format!(" · in the first {} files", thousands(f.total)));
     }
     count
 }
@@ -1767,6 +1791,46 @@ mod tests {
         assert_eq!(l.hit(x, y), Hit::TabClose(1));
     }
 
+    /// Every label of the finder stays inside its panel, at any width and
+    /// scale: the footer's count, the root, the rows, the header.
+    #[test]
+    fn finder_labels_stay_in_the_panel() {
+        let (t, status) = (tabs(1), StatusInfo::default());
+        let mut bad = Vec::new();
+        for scale in [1.0f32, 2.0, 3.0] {
+            for w in (400..=2400).step_by(100) {
+                let w = w as f32 * scale / 2.0;
+                for text in [false, true] {
+                    let mut f = if text { text_view("needle", 3, 0, 0) } else { finder_view("ab", items(3), 0, 0) };
+                    f.found = 5000;
+                    f.files = 12_345;
+                    f.found_capped = true;
+                    f.searching = true;
+                    f.scanning = true;
+                    f.total = 412_345;
+                    f.matched = 412_345;
+                    f.root = "~/src/some/very/long/project/path/that/goes/on".into();
+                    let mut st = state(w, 1400.0 * scale / 2.0, &t, &status);
+                    st.scale = scale;
+                    st.finder = Some(&f);
+                    let l = build(&st, &mut Fake);
+                    let panel = rect_of(&l, Hit::Finder);
+                    let mut fake = Fake;
+                    for lb in labels(&l.over) {
+                        if lb.y < panel.y || lb.y > panel.y + panel.h {
+                            continue;
+                        }
+                        let width = fake.text_width(&lb.text, lb.font, lb.size).min(lb.max_width.unwrap_or(f32::INFINITY));
+                        if lb.x < panel.x - 0.5 || lb.x + width > panel.x + panel.w + 0.5 {
+                            bad.push(format!("scale {scale} width {w} text {text}: {:?} at {:.0}..{:.0}", lb.text, lb.x, lb.x + width));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} labels outside the panel, e.g.\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+    }
+
     fn labels(prims: &[Prim]) -> Vec<&Label> {
         prims
             .iter()
@@ -1853,7 +1917,12 @@ mod tests {
                     st.hover = hover;
                     st.reveal_active = reveal;
                     let l = build(&st, &mut Fake);
-                    let chip = rect_of(&l, Hit::FinderButton);
+                    // The leftmost button of the right cluster (narrow
+                    // windows leave some out), else the right edge.
+                    let chip = [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
+                        .into_iter()
+                        .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| *r))
+                        .unwrap_or(Rect::new(w as f32, 0.0, 0.0, 0.0));
                     let what = format!("{n} tabs, width {w}, hover {hover:?}, reveal {reveal}");
                     // The active tab shows whenever its chrome alone fits
                     // between the strip's start and the gap before the chip
@@ -1876,15 +1945,19 @@ mod tests {
                     // Everything drawn in the strip, from its start up to the chip.
                     let strip = TABS_X * 2.0;
                     for p in &l.under {
-                        let (x, right) = match p {
-                            Prim::Quad(q) => (q.rect.x, q.rect.x + q.rect.w),
+                        let (x, right, y) = match p {
+                            Prim::Quad(q) => (q.rect.x, q.rect.x + q.rect.w, q.rect.y),
                             Prim::Label(lb) => {
                                 let w = Fake.text_width(&lb.text, lb.font, lb.size);
-                                (lb.x, lb.x + lb.max_width.map_or(w, |m| m.min(w)))
+                                (lb.x, lb.x + lb.max_width.map_or(w, |m| m.min(w)), lb.y)
                             }
                         };
+                        // The title bar only, not the status bar below.
+                        if y >= TITLE_H * 2.0 {
+                            continue;
+                        }
                         if x >= strip && x < chip.x {
-                            assert!(right <= chip.x + 0.01, "{what}: drawn to {right}, chip at {}", chip.x);
+                            assert!(right <= chip.x + 0.01, "{what}: drawn to {right}, chip at {}: {p:?}", chip.x);
                         }
                     }
                 }
