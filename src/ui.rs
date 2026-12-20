@@ -498,7 +498,7 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
 
     // Right cluster from the right edge: glass, split, watermark, then the
     // ⌘P and ⌘⇧H chips. The ⌘⇧H chip goes as soon as the tabs would
-    // not all show whole beside it. In a narrow window the ones that would reach the tabs'
+    // show less beside it. In a narrow window the ones that would reach the tabs'
     // start are left out, from the chip on; so are more of them while the
     // tabs left would not even show the active tab and "+N".
     let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
@@ -520,11 +520,14 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let tabs = tabbar::TabBar::new(ui, st);
     let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
     let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
-    // The ⌘⇧H chip never takes room from the tabs: it shows only while
-    // they all show whole beside it.
-    if shown == buttons.len() && !plan.whole() {
-        shown -= 1;
-        plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+    // The ⌘⇧H chip never takes room from the tabs: it shows only in room
+    // they leave, when they look the same without it.
+    if shown == buttons.len() {
+        let without = tabs.plan(ui, left_of(shown - 1) - 14.0 * s - TABS_X * s);
+        if !plan.same(&without) {
+            shown -= 1;
+            plan = without;
+        }
     }
     while shown > 0 && plan.crowded(st.tabs.len()) {
         shown -= 1;
@@ -1867,6 +1870,17 @@ mod tests {
                 assert!(l.hits.iter().any(|(_, h)| *h == Hit::FinderButton) || w < 800, "width {w}");
             }
         }
+    }
+
+    /// A folded group does not hide the ⌘⇧H chip: one session active and
+    /// six files folded into their chip leave room for it.
+    #[test]
+    fn history_chip_shows_beside_a_folded_group() {
+        let (t, status) = (grouped(1, 6, 0, false), StatusInfo::default());
+        let l = build(&state(1870.0, 1200.0, &t, &status), &mut Fake);
+        assert!(l.hits.iter().any(|(_, h)| *h == Hit::Group(Kind::File)), "the files fold");
+        let hist = rect_of(&l, Hit::HistoryButton);
+        assert!(hist.x + hist.w <= rect_of(&l, Hit::FinderButton).x);
     }
 
     #[test]

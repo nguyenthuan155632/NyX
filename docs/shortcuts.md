@@ -91,7 +91,8 @@ only after that, from ⌘P on, when even the active tab and "+N" do not fit.
 
 Two chips beside those buttons name the keys to remember: ⌘P opens the
 finder and ⌘⇧H the [command history](history.md); a click does the same.
-The ⌘⇧H chip shows while every tab fits whole beside it.
+The ⌘⇧H chip shows wherever the tabs leave room for it: it never makes
+them narrower or folds a group.
 
 Closing the active tab moves to the next tab of its group, or the one
 before it when it was the group's last; only a group's last tab moves you

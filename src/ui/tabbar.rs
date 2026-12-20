@@ -354,14 +354,12 @@ pub(super) struct Plan {
     /// The first tab shown, counted in the active group, when it does not
     /// show them all.
     first: Option<usize>,
-    /// Every tab shows at its full width, with both trays' headers and "+".
-    whole: bool,
 }
 
 impl Plan {
-    /// Nothing is folded, narrowed or left out.
-    pub(super) fn whole(&self) -> bool {
-        self.whole
+    /// Shows the same things at the same widths as `other`.
+    pub(super) fn same(&self, other: &Plan) -> bool {
+        self.parts == other.parts && self.first == other.first
     }
 
 
@@ -436,7 +434,7 @@ impl<'a> TabBar<'a> {
             all.push(Part::Plus(Kind::File));
         }
         if bar.total(ui, &all) <= room + 0.5 {
-            return Plan { parts: all, first: None, whole: true };
+            return Plan { parts: all, first: None };
         }
         let shown = |parts: &[Part]| -> usize {
             parts.iter().map(|p| if let Part::Tray { tabs, .. } = p { tabs.len() } else { 0 }).sum()
@@ -455,7 +453,7 @@ impl<'a> TabBar<'a> {
             }
         }
         let (parts, first) = best.unwrap_or_else(|| (bar.alone(ui, room), None));
-        Plan { parts, first, whole: false }
+        Plan { parts, first }
     }
 
     /// Draws `plan` from `start`, centred on `cy`; returns the first tab
