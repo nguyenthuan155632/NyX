@@ -597,9 +597,10 @@ fn the_conversation_has_checks_reviewers_labels_and_threads() {
     assert_eq!(code, ["15", "16", "17", "18"]);
     // The resolved thread shows its place only.
     assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Place { chips, .. } if chips.iter().any(|c| c.text == "Resolved"))));
-    // Rows never overlap the dock: all of them fit the room.
+    // Rows never overlap the dock: each is in the room, the one at its
+    // edge cut there when drawn.
     let v = page(&p);
-    assert!(v.rows.iter().all(|(y, r)| *y >= 0.0 && y + r.height <= v.room + 0.5));
+    assert!(v.rows.iter().all(|(y, r)| y + r.height > 0.0 && *y < v.room));
 }
 
 #[test]
@@ -1380,4 +1381,54 @@ fn the_sheet_lists_only_keys_the_sections_take() {
         }
     }
     assert!(ignored.is_empty(), "{ignored:#?}");
+}
+
+/// Every menu: a click on an entry chooses it; a click elsewhere, Esc,
+/// leaving the section and the panel losing the keys close it, and typing
+/// then goes where it would without the menu.
+#[test]
+fn a_menu_chooses_by_click_and_closes_when_left() {
+    use crate::ui::Hit;
+    let t = Temp::new("menus");
+    let mut p = listed(&t);
+    drop_tasks(&mut p);
+    let sorting = |p: &Panel| rows(p).len() == 6 && pr_rows(p).is_empty();
+    // A click on an entry chooses it, at once.
+    p.click_action(SORT);
+    assert!(sorting(&p));
+    p.press(Hit::GitRow(3), Instant::now());
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-open")), "{:?}", waiting(&p));
+    let mut l = listing(PrFilter::Open, open_page(&t), None, epoch(SystemTime::now()));
+    l.sort = PrSort::Oldest;
+    give(&mut p, LIST_LANE, "prs-open", Ok(l));
+    assert!(!sorting(&p) && !pr_rows(&p).is_empty(), "chosen and closed");
+    assert_eq!(head(&p).sort.as_ref().map(|b| b.button.label.clone()), Some("Oldest".into()));
+    drop_tasks(&mut p);
+    // A click outside (a filter chip) closes it and does what it does.
+    p.click_action(SORT);
+    assert!(sorting(&p));
+    p.press(Hit::GitAction(CHIP + 1), Instant::now());
+    assert!(!rows(&p).iter().any(|r| matches!(r, RowView::One(o) if o.text.iter().any(|s| s.text == "Newest"))), "closed");
+    drop_tasks(&mut p);
+    // The panel losing the keys closes it.
+    p.click_action(SORT);
+    p.blur();
+    assert!(!p.screens[1].menu_open(&Page::List));
+    // So does leaving the section, and coming back finds it closed.
+    p.focused = true;
+    p.click_action(SORT);
+    p.go(Section::Overview);
+    p.go(Section::PullRequests);
+    assert!(!p.screens[1].menu_open(&Page::List));
+}
+
+/// The delete dialog quotes the comment's own words (not the text it
+/// quotes), with who wrote it and when.
+#[test]
+fn the_excerpt_is_the_comments_own_words() {
+    use super::super::pull::excerpt;
+    assert_eq!(excerpt("> Should this rank by recency?\n\nYes, and by directory first."), "Yes, and by directory first.");
+    assert_eq!(excerpt("> only a quote"), "only a quote");
+    assert_eq!(excerpt(&"long ".repeat(30)).chars().count(), 81);
+    assert_eq!(excerpt(""), "");
 }

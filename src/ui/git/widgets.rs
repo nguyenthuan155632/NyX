@@ -39,6 +39,54 @@ pub const BLUE: Rgba = rgb(0x8AB4F8, 1.0);
 pub const SCRIM: Rgba = rgb(0x0E0F13, 0.72);
 const NONE: Rgba = [0.0; 4];
 
+/// Where a row's drawing starts: the prims and the hits so far, for
+/// `clip_band` to cut what the row adds.
+pub(in crate::ui) fn mark(ui: &Ui, out: &[Prim]) -> (usize, usize) {
+    (out.len(), ui.hits.len())
+}
+
+/// What was drawn into `out` and the hits pushed since `from` (`mark`),
+/// cut to the band from `lo` to `hi` (pixels), so a row only partly in a
+/// list shows the part of it that is in it rather than nothing (the
+/// renderer cannot clip). A quad is cut (a rounded one keeps its corners
+/// at the cut), a line of text is kept only whole, a hit only where it is
+/// in the band; the caret goes with the text it is in.
+pub(in crate::ui) fn clip_band(ui: &mut Ui, out: &mut Vec<Prim>, from: (usize, usize), lo: f32, hi: f32) {
+    let tail: Vec<Prim> = out.drain(from.0.min(out.len())..).collect();
+    for p in tail {
+        match p {
+            Prim::Quad(mut q) => {
+                let (a, b) = (q.rect.y.max(lo), (q.rect.y + q.rect.h).min(hi));
+                if b - a <= 0.01 {
+                    continue;
+                }
+                if a > q.rect.y + 0.01 || b < q.rect.y + q.rect.h - 0.01 {
+                    q.rect.y = a;
+                    q.rect.h = b - a;
+                    q.radius = q.radius.min(q.rect.h / 2.0);
+                }
+                out.push(Prim::Quad(q));
+            }
+            Prim::Label(l) => {
+                let half = l.size * 0.55;
+                if l.y - half >= lo - 0.5 && l.y + half <= hi + 0.5 {
+                    out.push(Prim::Label(l));
+                }
+            }
+        }
+    }
+    let hits: Vec<(Rect, Hit)> = ui.hits.drain(from.1.min(ui.hits.len())..).collect();
+    for (r, h) in hits {
+        let (a, b) = (r.y.max(lo), (r.y + r.h).min(hi));
+        if b - a > 0.5 {
+            ui.hits.push((Rect { y: a, h: b - a, ..r }, h));
+        }
+    }
+    if ui.caret.is_some_and(|c| c.y < lo - 0.5 || c.y + c.h > hi + 0.5) {
+        ui.caret = None;
+    }
+}
+
 pub fn tone(t: Tone) -> Rgba {
     match t {
         Tone::Text => TEXT,
@@ -1234,6 +1282,27 @@ mod tests {
 
     fn ui(m: &mut Fake, s: f32) -> Ui<'_> {
         Ui { s, hair: s.round().max(1.0), hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }
+    }
+
+    /// A row partly in a band shows its part: quads cut to it, text kept
+    /// whole or not at all, hits only where they are in it.
+    #[test]
+    fn clip_band_keeps_the_part_in_the_band() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = vec![Prim::Quad(crate::scene::Quad::fill(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, TEXT))];
+        let from = mark(&u, &out);
+        quad(&mut out, Rect::new(0.0, 80.0, 100.0, 40.0), 12.0, SURFACE_1);
+        text(&mut out, 4.0, 90.0, "cut off", (Font::Ui, 12.0, TEXT), None);
+        text(&mut out, 4.0, 110.0, "shown", (Font::Ui, 12.0, TEXT), None);
+        u.hits.push((Rect::new(0.0, 80.0, 100.0, 40.0), Hit::GitRow(3)));
+        clip_band(&mut u, &mut out, from, 100.0, 200.0);
+        assert!(matches!(&out[0], Prim::Quad(q) if q.rect.y == 0.0), "what came before is left");
+        let Prim::Quad(q) = &out[1] else { panic!("{:?}", out[1]) };
+        assert_eq!((q.rect.y, q.rect.h, q.radius), (100.0, 20.0, 10.0));
+        let labels: Vec<&str> = out.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.as_str()) } else { None }).collect();
+        assert_eq!(labels, ["shown"]);
+        assert_eq!(u.hits, [(Rect::new(0.0, 100.0, 100.0, 20.0), Hit::GitRow(3))]);
     }
 
     fn bounds(out: &[Prim], m: &mut Fake) -> Rect {

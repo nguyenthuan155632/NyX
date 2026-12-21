@@ -144,10 +144,18 @@ fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, c: &BranchCard) {
     let start = buttons(ui, out, right, cy, &c.buttons, x0 + 120.0 * s);
     widgets::icon(out, Icon::Branch, x0, cy - 8.0 * s, 16.0 * s, MINT);
     let mut x = x0 + 24.0 * s;
-    let chip_w = c.chip.as_ref().map_or(0.0, |ch| widgets::chip_width(ui, ch) + 10.0 * s);
-    let room = (start - 10.0 * s - x - chip_w).max(0.0);
+    let mut chip_w = c.chip.as_ref().map_or(0.0, |ch| widgets::chip_width(ui, ch) + 10.0 * s);
+    // The name before the chip: whole, when leaving the chip out makes the
+    // room it needs.
+    let name_w = ui.width(&c.name, Font::MonoBold, 15.0 * s);
+    let all = (start - 10.0 * s - x).max(0.0);
+    let chip = c.chip.as_ref().filter(|_| name_w + chip_w <= all || name_w > all);
+    if chip.is_none() {
+        chip_w = 0.0;
+    }
+    let room = (all - chip_w).max(0.0);
     x += text_cut(ui, out, x, cy, &c.name, (Font::MonoBold, 15.0 * s, TEXT), room);
-    if let Some(ch) = &c.chip
+    if let Some(ch) = chip
         && x + 10.0 * s + chip_w - 10.0 * s <= start
     {
         widgets::chip(ui, out, x + 10.0 * s, cy, ch);

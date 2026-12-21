@@ -236,6 +236,9 @@ impl Dialog {
                 let i = if *key == Key::Up { (self.radio + k - 1) % k } else { (self.radio + 1) % k };
                 self.press(Control::Radio(i))
             }
+            // Space ticks the box; Return leaves it be (a Return meant for
+            // the action must not change what the action does).
+            Key::Enter if self.focused() == Control::Check => Reply::Open,
             // Return and Space press what has focus, but for the action:
             // that takes its shortcut or a click.
             Key::Enter | Key::Char(_) if self.focused() != Control::Confirm && (*key == Key::Enter || *key == Key::Char(" ".into())) => {
@@ -304,6 +307,21 @@ mod tests {
         let f = force();
         assert_eq!(f.controls(), [Control::Radio(0), Control::Radio(1), Control::Cancel, Control::Confirm]);
         assert_eq!(f.focused(), Control::Cancel);
+    }
+
+    /// Space ticks the box; Return on it leaves it as it is.
+    #[test]
+    fn only_space_ticks_the_box() {
+        let mut d = delete();
+        while d.focused() != Control::Check {
+            d.key(&Key::Tab, NONE);
+        }
+        let ticked = |d: &Dialog| d.check.as_ref().is_some_and(|c| c.1);
+        let was = ticked(&d);
+        assert_eq!(d.key(&Key::Enter, NONE), Reply::Open);
+        assert_eq!(ticked(&d), was, "Return leaves the box");
+        assert_eq!(d.key(&Key::Char(" ".into()), NONE), Reply::Open);
+        assert_eq!(ticked(&d), !was, "Space ticks it");
     }
 
     /// Return on the action does nothing: only its shortcut or a click.

@@ -88,6 +88,8 @@ pub const C_QUOTE: u32 = 11;
 /// A reviewer's Re-request review (`a`) and Remove request (⌫, asks).
 pub const C_REREQUEST: u32 = 12;
 pub const C_UNREQUEST: u32 = 13;
+/// A resolved or outdated thread's Show / Hide.
+pub const C_FOLD: u32 = 14;
 /// Request a review (⇧A): the picker of people.
 pub const ASK_CODE: u32 = 0xFD00_0000;
 /// Person `i` of the picker.
@@ -201,14 +203,17 @@ impl Target {
 enum MenuEntry {
     EditTitle,
     Change(PrChange),
+    /// Open or shut every resolved and outdated thread (`z`).
+    Threads,
 }
 
 /// An entry of the ⋯ menu: what it does, its label, its key, why it is
 /// off, whether it is destructive.
 type MenuRow = (MenuEntry, &'static str, Option<&'static str>, Option<String>, bool);
 
-/// The ⋯ menu of `d`.
-fn menu_entries(d: &PullRequestDetail) -> Vec<MenuRow> {
+/// The ⋯ menu of `d`; `folded`, whether a resolved or outdated thread is
+/// folded (None: there are none).
+fn menu_entries(d: &PullRequestDetail, folded: Option<bool>) -> Vec<MenuRow> {
     let pr = &d.summary;
     let can_update = d.body_meta.can_update;
     let mut out = vec![(MenuEntry::EditTitle, "Edit title", Some("t"), (!can_update).then(|| "Only its author and the repository's writers can.".to_string()), false)];
@@ -226,7 +231,16 @@ fn menu_entries(d: &PullRequestDetail) -> Vec<MenuRow> {
     } else if pr.state == PrState::Closed {
         out.push((MenuEntry::Change(PrChange::Reopen), PrChange::Reopen.label(), None, (!d.viewer_can_reopen).then(|| "This account cannot reopen it.".to_string()), false));
     }
+    if let Some(folded) = folded {
+        out.push((MenuEntry::Threads, if folded { "Show resolved threads" } else { "Hide resolved threads" }, Some("z"), None, false));
+    }
     out
+}
+
+/// The ⋯ menu's labels (tests).
+#[cfg(test)]
+pub fn menu_labels_for_tests(d: &PullRequestDetail, folded: Option<bool>) -> Vec<&'static str> {
+    menu_entries(d, folded).into_iter().map(|e| e.1).collect()
 }
 
 fn change_tag(c: PrChange) -> &'static str {
@@ -345,6 +359,33 @@ fn state_tag(s: PrState) -> &'static str {
 /// A comment of `d` by its node id: its author's name, its text and what
 /// the viewer may do with it. The pull request's own id is the
 /// description.
+/// The comment of `body` in a few words for a dialog: its own first text,
+/// not a quote of another comment it starts with (a quote reply), unless
+/// it is nothing but quotes; cut at 80 characters.
+pub fn excerpt(body: &str) -> String {
+    let paras = markdown::reduce(body);
+    let text = |p: &markdown::Para| p.spans.iter().map(|s| s.text.as_str()).collect::<String>().trim().to_string();
+    let own = paras.iter().filter(|p| p.kind != markdown::ParaKind::Quote).map(text).find(|t| !t.is_empty());
+    let first = own.or_else(|| paras.iter().map(text).find(|t| !t.is_empty())).unwrap_or_default();
+    if first.chars().count() > 80 { format!("{}…", first.chars().take(80).collect::<String>()) } else { first }
+}
+
+/// When comment `id` (the description, a comment, a review, a thread's
+/// comment) was written.
+fn comment_time(d: &PullRequestDetail, id: &str) -> Option<i64> {
+    if d.summary.id == id {
+        return Some(d.summary.created_at);
+    }
+    for item in &d.timeline {
+        match item {
+            TimelineItem::Comment(c) if c.id == id => return Some(c.created_at),
+            TimelineItem::Review(r) if r.id == id => return Some(r.submitted_at),
+            _ => {}
+        }
+    }
+    d.threads.iter().flat_map(|t| t.comments.iter()).find(|c| c.id == id).map(|c| c.created_at)
+}
+
 fn find_comment<'a>(d: &'a PullRequestDetail, id: &str) -> Option<(String, &'a str, &'a CommentMeta)> {
     if d.summary.id == id {
         return Some((d.summary.author.display_name().to_string(), d.body.as_str(), &d.body_meta));
@@ -568,8 +609,19 @@ pub struct Pull {
     /// Comments and replies on their way, by pull request and target: one
     /// at a time each.
     sending: HashSet<(u32, String)>,
+    /// While GitHub is still working out whether the pull request shown
+    /// can be merged: when to read it again, and the wait after that.
+    unknown: Option<(Instant, std::time::Duration)>,
+    /// What the last `y` copied, said in the footer until the next key.
+    copied: Option<String>,
+    /// The draft as it was sent, by the same key: what is typed while it
+    /// is on its way stays when it lands.
+    sent: HashMap<(u32, String), String>,
     /// Threads being resolved or reopened, by id.
     resolving: HashSet<String>,
+    /// Resolved and outdated threads opened (true) or shut (false) by
+    /// hand, by id; folded until opened, as GitHub folds them.
+    threads_open: HashMap<String, bool>,
     /// The comment (by id) whose reaction picker is open.
     picker: Option<String>,
     /// The ⋯ menu is open, with the keys' selection on this entry.
@@ -645,6 +697,8 @@ fn check_icon(state: CheckState) -> (Icon, Tone) {
         CheckState::Failed => (Icon::Cross, Tone::Danger),
         CheckState::Pending => (Icon::Clock, Tone::Amber),
         CheckState::Skipped => (Icon::Check, Tone::Dim),
+        // Grey, as GitHub shows a cancelled run: not a failure.
+        CheckState::Cancelled => (Icon::Cross, Tone::Dim),
     }
 }
 
@@ -699,6 +753,33 @@ struct Stack {
     /// comments shown.
     folds: HashMap<(String, usize), bool>,
     unhidden: HashSet<String>,
+    /// The page's width (points), for rows that wrap.
+    width: f32,
+}
+
+/// The first wait, and the longest, before reading again a pull request
+/// GitHub is still checking.
+const UNKNOWN_FIRST: std::time::Duration = std::time::Duration::from_secs(2);
+const UNKNOWN_MOST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The width (points) under which the reaction picker takes two rows.
+const PICKER_ONE_ROW: f32 = 620.0;
+
+/// What review `id` said on the code: "3 comments · all resolved (z shows
+/// them)", "3 comments · 1 resolved", or nothing when it said nothing there.
+pub fn review_threads_line(d: &PullRequestDetail, id: &str) -> Option<String> {
+    let mine: Vec<&ReviewThread> = d.threads.iter().filter(|t| t.review_id.as_deref() == Some(id)).collect();
+    let n: usize = mine.iter().map(|t| t.comments.len()).sum();
+    if n == 0 {
+        return None;
+    }
+    let resolved = mine.iter().filter(|t| t.resolved).count();
+    let what = format!("{n} comment{} on the code", if n == 1 { "" } else { "s" });
+    Some(match resolved {
+        0 => what,
+        r if r == mine.len() => format!("{what} · all resolved (z shows them)"),
+        r => format!("{what} · {r} of {} threads resolved", mine.len()),
+    })
 }
 
 /// The anchor of a comment's URL (after "#").
@@ -847,6 +928,32 @@ impl Pull {
         }
     }
 
+    /// GitHub is still checking whether the pull request shown can be
+    /// merged (it works that out after a push, and says UNKNOWN until it
+    /// has): read it again after 2 s, then a wait twice as long each time,
+    /// up to 30 s, until it knows. Whether a read was asked, and when the
+    /// next is due.
+    pub fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
+        let checking = self.detail().is_some_and(|d| d.summary.state.is_open() && d.merge_state == nyx_git::github::MergeState::Unknown);
+        if !checking {
+            self.unknown = None;
+            return (false, None);
+        }
+        let (at, wait) = *self.unknown.get_or_insert((now + UNKNOWN_FIRST, UNKNOWN_FIRST));
+        if at > now {
+            return (false, Some(at));
+        }
+        if self.loading {
+            // The answer comes first; the next read is after it.
+            self.unknown = Some((now + wait, wait));
+            return (false, Some(now + wait));
+        }
+        let next = (wait * 2).min(UNKNOWN_MOST);
+        self.unknown = Some((now + next, next));
+        self.load(ctx);
+        (true, Some(now + next))
+    }
+
     /// Read again now (the review wrote to GitHub).
     pub fn reload(&mut self, ctx: &Ctx) {
         if self.number.is_some() {
@@ -993,16 +1100,18 @@ impl Pull {
             }
             _ => {}
         }
-        // The sentence beside the button, after "Blocked." on its first line.
+        // The sentence beside the button, after the word that leads its
+        // first line (as `ui::git::pr` draws it).
+        let word = if mb.blocked { "Blocked." } else if mb.ready { "Ready." } else { "Can merge." };
         let room = (ctx.width - 2.0 * 12.0 - 25.0 - 190.0).max(120.0);
-        let lines = wrap_plain(&format!("Blocked. {message}"), 12.5, room);
-        let mut lines: Vec<String> = lines;
+        let mut lines: Vec<String> = wrap_plain(&format!("{word} {message}"), 12.5, room);
         if let Some(first) = lines.first_mut() {
-            *first = first.trim_start_matches("Blocked.").trim_start().to_string();
+            *first = first.trim_start_matches(word).trim_start().to_string();
         }
         Some(Dock::Merge(MergeView {
             methods,
             blocked: mb.blocked,
+            ready: mb.ready,
             height: MergeView::height_for(lines.len()),
             message: lines,
             button: ActionView { button: b, action },
@@ -1041,7 +1150,7 @@ impl Pull {
         let n = self.number.unwrap_or(pr.number);
         let folds = self.folds.iter().filter(|((m, _, _), _)| *m == n).map(|((_, k, f), v)| ((k.clone(), *f), *v)).collect();
         let unhidden = self.unhidden.iter().filter(|(m, _)| *m == n).map(|(_, k)| k.clone()).collect();
-        let mut st = Stack { folds, unhidden, ..Stack::default() };
+        let mut st = Stack { folds, unhidden, width: ctx.width, ..Stack::default() };
         let mut stops: Vec<(Stop, usize)> = Vec::new();
         let top = PullKind::Top {
             back: ActionView { button: ButtonView { icon: None, ..button("← Pull requests", Some("Esc"), ButtonKind::Ghost) }, action: BACK },
@@ -1056,7 +1165,7 @@ impl Pull {
         // The ⋯ menu, under the header.
         if let Some(sel) = self.menu {
             st.space(6.0, Some(CardPart::Top), Rail::None);
-            let entries = menu_entries(d);
+            let entries = menu_entries(d, self.any_folded());
             for (k, (_, label, keys, off, danger)) in entries.iter().enumerate() {
                 let kind = PullKind::MenuItem { label: (*label).into(), keys: keys.map(String::from), selected: k == sel, off: off.clone(), hit: MENU_CODE + k as u32, danger: *danger };
                 st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
@@ -1075,7 +1184,9 @@ impl Pull {
         let (icon, tone) = state_icon(pr.state);
         let chip = ChipView {
             text: pr.state.label()[..1].to_uppercase() + &pr.state.label()[1..],
-            style: if pr.state == PrState::Draft { ChipStyle::Dashed } else { ChipStyle::Selected },
+            // In the state's own colour (`state_icon`): a selected chip is
+            // mint whatever its tone, which made a closed one green.
+            style: if pr.state == PrState::Draft { ChipStyle::Dashed } else { ChipStyle::Word },
             icon: Some(icon),
             tone,
             ..ChipView::default()
@@ -1352,6 +1463,11 @@ impl Pull {
                         st.body(&r.body, r.minimized.as_deref(), &r.id, Some(k), w, mono, RAIL_W, Rail::Line);
                         self.comment_controls(st, k, &r.id, &r.meta, Vec::new(), (RAIL_W, None, Rail::Line));
                     }
+                    // Its comments on the code, even when every one is
+                    // resolved (and so folded below), so they are seen.
+                    if let Some(said) = review_threads_line(d, &r.id) {
+                        st.push(PullRow { height: 20.0, indent: RAIL_W, rail: Rail::Line, kind: PullKind::Text { spans: vec![Span::plain(&said).tone(Tone::Dim)], size: 12.5, bold: false }, ..PullRow::default() });
+                    }
                 }
                 TimelineItem::Comment(c) => {
                     let k = stops.len();
@@ -1382,8 +1498,9 @@ impl Pull {
         let w = ctx.width - RAIL_W;
         let who = t.comments.first().map(|c| c.author.display_name().to_string()).unwrap_or_default();
         let tk = stops.len();
+        let folded = self.folded(t);
         // A link to a comment of a folded thread goes to the thread.
-        if t.resolved {
+        if folded {
             st.anchors.extend(t.comments.iter().filter_map(|c| anchor(&c.url)).map(|a| (a, tk)));
         }
         stops.push((Stop::Thread { id: t.id.clone(), resolved: t.resolved, who, path: t.path.clone() }, st.rows.len()));
@@ -1399,6 +1516,14 @@ impl Pull {
         }
         if t.outdated {
             chips.push(ChipView { text: "Outdated".into(), style: ChipStyle::Plain, tone: Tone::Dim, ..ChipView::default() });
+        }
+        // Folded: how many comments it holds, and who began it, so it is
+        // seen there is something to open.
+        if folded {
+            let n = t.comments.len();
+            let first = t.comments.first().map(|c| if c.author.login == d.viewer { "you".to_string() } else { c.author.display_name().to_string() }).unwrap_or_default();
+            let text = format!("▸ {n} comment{} · {first}", if n == 1 { "" } else { "s" });
+            chips.push(ChipView { text, style: ChipStyle::Plain, tone: Tone::Text2, ..ChipView::default() });
         }
         let tone = if t.resolved { Tone::Dim } else { Tone::Text2 };
         st.push(PullRow {
@@ -1416,10 +1541,18 @@ impl Pull {
             let b = ButtonView { disabled: resolving || !can_resolve, ..button(label, Some("x"), ButtonKind::Ghost) };
             ItemControl::Button { button: b, hit: item_code(tk, C_RESOLVE) }
         };
-        // A resolved thread shows its place only, like GitHub folds it,
-        // and Unresolve.
-        if t.resolved {
-            let right = vec![resolve_button("Unresolve")];
+        // Show / Hide of a resolved or outdated thread (also ↩, Space or a
+        // click on its place).
+        let fold = Self::foldable(t).then(|| {
+            let label = if folded { format!("Show {} comment{}", t.comments.len(), if t.comments.len() == 1 { "" } else { "s" }) } else { "Hide".to_string() };
+            ItemControl::Button { button: button(&label, Some("↩"), ButtonKind::Ghost), hit: item_code(tk, C_FOLD) }
+        });
+        // Folded, like GitHub folds it: its place, Show, and Unresolve.
+        if folded {
+            let mut right: Vec<ItemControl> = fold.into_iter().collect();
+            if t.resolved {
+                right.push(resolve_button("Unresolve"));
+            }
             st.push(PullRow { height: 28.0, indent: RAIL_W, rail: Rail::Line, kind: PullKind::Controls { left: Vec::new(), right }, ..PullRow::default() });
             return;
         }
@@ -1464,7 +1597,9 @@ impl Pull {
         // Reply and resolve, as GitHub ends a thread.
         st.space(4.0, None, Rail::Line);
         let reply = ItemControl::Button { button: button("Reply…", Some("r"), ButtonKind::Default), hit: item_code(tk, C_REPLY) };
-        let right = vec![reply, resolve_button("Resolve conversation")];
+        let mut right: Vec<ItemControl> = fold.into_iter().collect();
+        right.push(reply);
+        right.push(resolve_button(if t.resolved { "Unresolve" } else { "Resolve conversation" }));
         st.push(PullRow { height: 28.0, indent: RAIL_W, rail: Rail::Line, kind: PullKind::Controls { left: Vec::new(), right }, ..PullRow::default() });
     }
 
@@ -1535,13 +1670,19 @@ impl Pull {
         st.space(4.0, card, rail);
         st.push(PullRow { height: 28.0, indent, card, rail, kind: PullKind::Controls { left, right }, ..PullRow::default() });
         if self.picker.as_deref() == Some(id) {
-            let left = ReactionContent::ALL
+            let mut all: Vec<ItemControl> = ReactionContent::ALL
                 .into_iter()
                 .enumerate()
                 .map(|(i, c)| ItemControl::Reaction { emoji: c.emoji().into(), count: 0, mine: mine(c).1, hit: item_code(k, C_REACT + i as u32), key: Some((i + 1).to_string()) })
                 .collect();
             let close = ItemControl::Button { button: button("Close", Some("Esc"), ButtonKind::Ghost), hit: item_code(k, C_UNPICK) };
-            st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left, right: vec![close] }, ..PullRow::default() });
+            // All eight, in two rows of four where one row would not hold
+            // them and Close (a pill with its keycap is some 52 points).
+            let rest = if st.width - indent < PICKER_ONE_ROW { all.split_off(4) } else { Vec::new() };
+            st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left: all, right: vec![close] }, ..PullRow::default() });
+            if !rest.is_empty() {
+                st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left: rest, right: Vec::new() }, ..PullRow::default() });
+            }
         }
     }
 
@@ -1564,7 +1705,9 @@ impl Pull {
 
     pub fn view(&self, ctx: &Ctx, extra: Option<BannerView>) -> ScreenView {
         let footer = if self.editing() {
-            vec![Hint::new(&["⌘↩"], "send"), Hint::new(&["Esc"], "keep draft")]
+            // The word of the dock's button: an edit is saved, a reply sent.
+            let save = matches!(self.reply, Some(Target::Edit { .. } | Target::Title)) && !self.asking.as_ref().is_some_and(|a| a.typing);
+            vec![Hint::new(&["⌘↩"], if save { "save" } else { "send" }), Hint::new(&["Esc"], "keep draft")]
         } else {
             // A merged or closed pull request has no merge box for `m`; a
             // comment on it is still taken (`r`), as GitHub takes it.
@@ -1574,12 +1717,16 @@ impl Pull {
                 vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "choose"), Hint::new(&["Esc"], "close")]
             } else if self.picker.is_some() {
                 vec![Hint::new(&["1–8"], "react"), Hint::new(&["Esc"], "close")]
+            } else if self.merge_focus && open {
+                // The merge box's own keys, while `m` has it.
+                vec![Hint::new(&["←", "→"], "method"), Hint::new(&["⌘↩"], "merge"), Hint::new(&["m"], "leave merge box"), Hint::new(&["Esc"], "back to list")]
             } else {
                 [
                     Some(Hint::new(&["j", "k"], "scroll")),
                     Some(Hint::new(&["[", "]"], "tabs")),
                     open.then(|| Hint::new(&["m"], "merge box")),
                     Some(Hint::new(&["r"], "reply")),
+                    self.any_folded().map(|f| Hint::new(&["z"], if f { "show resolved" } else { "hide resolved" })),
                     comment.as_ref().map(|_| Hint::new(&["q"], "quote")),
                     comment.as_ref().filter(|c| c.0.can_update).map(|_| Hint::new(&["e"], "edit")),
                     comment.as_ref().filter(|c| c.0.can_react).map(|_| Hint::new(&["+"], "react")),
@@ -1593,6 +1740,10 @@ impl Pull {
                 .collect()
             }
         };
+        let mut footer = footer;
+        if let Some(c) = &self.copied {
+            footer.insert(0, Hint::new(&["y"], c));
+        }
         if let Some(body) = access_notice(&ctx.github.access) {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }
@@ -1621,7 +1772,8 @@ impl Pull {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, (y, r))| *y >= top - 0.5 && y + r.height <= top + room + 0.5)
+            // Rows partly in view too: the drawing cuts them to it.
+            .filter(|(_, (y, r))| y + r.height > top + 0.5 && *y < top + room - 0.5)
             .map(|(i, (y, r))| {
                 let mut row = PullRow { selected: Some(i) == selected, ..r.clone() };
                 // The link or fold selected shows so on its line.
@@ -1740,6 +1892,38 @@ impl Pull {
         false
     }
 
+    /// The ⋯ menu, the reaction picker or the reviewer picker is open.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some() || self.picker.is_some() || self.asking.is_some()
+    }
+
+    /// A click on `hit` is on what is open: the ⋯ menu's entries or ⋯;
+    /// the picker's reactions or what opened it (☺); the reviewer
+    /// picker's people or its button.
+    pub fn menu_owns(&self, hit: &crate::ui::Hit) -> bool {
+        use crate::ui::Hit;
+        match *hit {
+            Hit::GitAction(MORE) => self.menu.is_some(),
+            Hit::GitItem(code) if code >= MENU_CODE => self.menu.is_some(),
+            Hit::GitItem(code) if code == ASK_CODE || (PICK_CODE..PICK_CODE + 10).contains(&code) => self.asking.is_some(),
+            Hit::GitItem(code) if code < PICK_CODE => {
+                let c = code & 0xFF;
+                self.picker.is_some() && (c == C_PICK || c == C_UNPICK || (C_REACT..C_REACT + 8).contains(&c))
+            }
+            _ => false,
+        }
+    }
+
+    /// Close the ⋯ menu and the pickers.
+    pub fn close_menu(&mut self) {
+        if self.menu_open() {
+            self.menu = None;
+            self.picker = None;
+            self.asking = None;
+            self.rev += 1;
+        }
+    }
+
     /// A click on control `code` (`item_code`, `MENU_CODE`).
     pub fn item(&mut self, code: u32, ctx: &Ctx) -> Reply {
         if self.detail().is_none() {
@@ -1771,6 +1955,7 @@ impl Pull {
                 None => Reply::Handled,
             },
             (C_RESOLVE, Stop::Thread { .. }) => self.resolve(ctx),
+            (C_FOLD, Stop::Thread { id, .. }) => self.toggle_thread(&id),
             (C_EDIT, Stop::Comment { id, kind, .. }) => self.compose(Target::Edit { id, kind }),
             (C_QUOTE, Stop::Comment { id, thread, .. }) => self.quote(&id, thread.as_deref()),
             (C_REREQUEST, Stop::Reviewer(h)) => self.request(&h, ctx),
@@ -1797,6 +1982,60 @@ impl Pull {
         }
     }
 
+    /// A resolved or outdated thread: GitHub folds it.
+    fn foldable(t: &ReviewThread) -> bool {
+        t.resolved || t.outdated
+    }
+
+    /// Thread `t` shows its place only, until opened.
+    fn folded(&self, t: &ReviewThread) -> bool {
+        Self::foldable(t) && !self.threads_open.get(&t.id).copied().unwrap_or(false)
+    }
+
+    /// Whether any resolved or outdated thread of the page is folded;
+    /// None when there is none.
+    fn any_folded(&self) -> Option<bool> {
+        let d = self.detail()?;
+        let mut foldable = d.threads.iter().filter(|t| Self::foldable(t)).peekable();
+        foldable.peek()?;
+        Some(foldable.any(|t| self.folded(t)))
+    }
+
+    /// Open thread `id` if it is folded, else fold it.
+    fn toggle_thread(&mut self, id: &str) -> Reply {
+        let Some(t) = self.detail().and_then(|d| d.threads.iter().find(|t| t.id == id)).cloned() else {
+            return Reply::Handled;
+        };
+        if Self::foldable(&t) {
+            let open = self.folded(&t);
+            self.threads_open.insert(t.id.clone(), open);
+            self.rev += 1;
+        }
+        Reply::Handled
+    }
+
+    /// `z`: every resolved and outdated thread opened, or, when all are
+    /// open, folded again.
+    fn toggle_all_threads(&mut self) -> Reply {
+        let Some(open) = self.any_folded() else {
+            return Reply::Handled;
+        };
+        let ids: Vec<String> = self.detail().map(|d| d.threads.iter().filter(|t| Self::foldable(t)).map(|t| t.id.clone()).collect()).unwrap_or_default();
+        for id in ids {
+            self.threads_open.insert(id, open);
+        }
+        self.rev += 1;
+        Reply::Handled
+    }
+
+    /// The selected stop is a resolved or outdated thread: its id.
+    fn foldable_at(&self, ctx: &Ctx) -> Option<String> {
+        match self.stop_at(ctx) {
+            Some(Stop::Thread { id, .. }) => self.detail().and_then(|d| d.threads.iter().find(|t| t.id == id)).filter(|t| Self::foldable(t)).map(|t| t.id.clone()),
+            _ => None,
+        }
+    }
+
     /// ↩: what the selected stop opens.
     pub fn enter(&mut self, ctx: &Ctx) -> Reply {
         if self.detail().is_none() {
@@ -1814,6 +2053,9 @@ impl Pull {
         match self.stop_at(ctx) {
             Some(Stop::Check { url: Some(url), .. }) => Reply::Command(Command::OpenUrl(url)),
             Some(Stop::File(path)) => self.open_file(path),
+            // A resolved or outdated thread opens or folds; another is
+            // replied to.
+            Some(Stop::Thread { id, .. }) if self.foldable_at(ctx).is_some() => self.toggle_thread(&id),
             Some(Stop::Thread { id, who, path, .. }) => self.compose(Target::Thread { id, who, path }),
             // A commit: its page in Commits.
             Some(Stop::Commit(sha)) => Reply::Command(Command::Show(super::Section::Commits, Page::Detail(sha))),
@@ -1925,6 +2167,23 @@ impl Pull {
         if let Some(a) = page_anchor(&url, &pr.url)
             && let Some(&(_, k)) = laid.anchors.iter().find(|(x, _)| *x == a)
         {
+            // A comment of a folded thread: the thread opens, and the
+            // comment itself is selected.
+            if let Some((Stop::Thread { id, .. }, _)) = laid.stops.get(k)
+                && self.detail().and_then(|d| d.threads.iter().find(|t| t.id == *id)).is_some_and(|t| self.folded(t))
+            {
+                self.threads_open.insert(id.clone(), true);
+                self.rev += 1;
+                if let Some(again) = self.laid(ctx)
+                    && let Some(&(_, k)) = again.anchors.iter().find(|(x, _)| *x == a)
+                {
+                    self.stop = Some(k);
+                    self.inner = None;
+                    let room = self.room(ctx, self.banner(ctx).is_some());
+                    self.reveal(&again, again.stops[k].1, room);
+                }
+                return Reply::Handled;
+            }
             self.stop = Some(k);
             self.inner = None;
             let room = self.room(ctx, self.banner(ctx).is_some());
@@ -2176,11 +2435,17 @@ impl Pull {
         if self.deleting.contains(&id) {
             return Reply::Handled;
         }
-        let first: String = markdown::reduce(body).first().map(|p| p.spans.iter().map(|s| s.text.as_str()).collect()).unwrap_or_default();
-        let first = if first.chars().count() > 80 { format!("{}…", first.chars().take(80).collect::<String>()) } else { first };
-        let who = if find_login(&d, &id).as_deref() == Some(d.viewer.as_str()) { "your".to_string() } else { format!("{who}’s") };
+        let first = excerpt(body);
+        let mine = find_login(&d, &id).as_deref() == Some(d.viewer.as_str());
+        let by = if mine { "you".to_string() } else { who.clone() };
+        let age = comment_time(&d, &id).map(|t| super::shared::ago(super::shared::epoch(ctx.now).saturating_sub(t).max(0) as u64));
+        let who = if mine { "your".to_string() } else { format!("{who}’s") };
         let title = vec![Span::plain(&format!("Delete {who} comment?"))];
-        let text = vec![Span::plain(&format!("“{first}” goes from #{} on GitHub. This cannot be undone.", d.summary.number))];
+        let said = match age {
+            Some(age) => format!("by {by}, {age}"),
+            None => format!("by {by}"),
+        };
+        let text = vec![Span::plain(&format!("“{first}” ({said}) goes from #{} on GitHub. This cannot be undone.", d.summary.number))];
         let tag = format!("delete:{}:{}:{id}", d.summary.number, kind_tag(kind));
         Reply::Confirm(Dialog::new(&tag, title, text, "Delete", Confirm::CmdBackspace))
     }
@@ -2308,7 +2573,7 @@ impl Pull {
         let Some(d) = self.detail().cloned() else {
             return Reply::Handled;
         };
-        let Some((entry, _, _, off, _)) = menu_entries(&d).into_iter().nth(k) else {
+        let Some((entry, _, _, off, _)) = menu_entries(&d, self.any_folded()).into_iter().nth(k) else {
             return Reply::Handled;
         };
         self.menu = None;
@@ -2319,6 +2584,7 @@ impl Pull {
         }
         match entry {
             MenuEntry::EditTitle => self.compose(Target::Title),
+            MenuEntry::Threads => self.toggle_all_threads(),
             MenuEntry::Change(c) => self.ask_change(&d, c),
         }
     }
@@ -2494,6 +2760,10 @@ impl Pull {
         if !self.sending.insert(key.clone()) {
             return Reply::Handled;
         }
+        if let Some(a) = self.draft() {
+            let was = a.text.clone();
+            self.sent.insert(key.clone(), was);
+        }
         self.clear_failed();
         let job = match target {
             Target::Comment => Job::new(WRITE_LANE, "pr-comment", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.comment(&d.summary.id, &body)))),
@@ -2573,6 +2843,7 @@ impl Pull {
     }
 
     pub fn key(&mut self, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        self.copied = None;
         if self.asking.as_ref().is_some_and(|a| a.typing) {
             return self.asking_key(key, m, ctx);
         }
@@ -2599,7 +2870,7 @@ impl Pull {
         }
         // The ⋯ menu has the moving keys while it is open.
         if let (Some(sel), Some(d)) = (self.menu, self.detail()) {
-            let n = menu_entries(d).len();
+            let n = menu_entries(d, self.any_folded()).len();
             let step = match key {
                 Key::Down | Key::Tab => Some(1),
                 Key::Up => Some(-1),
@@ -2694,10 +2965,16 @@ impl Pull {
                     Reply::Handled
                 }
                 " " => {
+                    // On a resolved or outdated thread, Space opens or
+                    // folds it; elsewhere it goes down a page.
+                    if let Some(id) = self.foldable_at(ctx) {
+                        return self.toggle_thread(&id);
+                    }
                     let r = room();
                     self.scroll(r - STEP, ctx);
                     Reply::Handled
                 }
+                "z" => self.toggle_all_threads(),
                 "G" => self.key(&Key::End, Mods::default(), ctx),
                 "]" | "[" => {
                     let at = self.tab.index() as isize + if c == "]" { 1 } else { -1 };
@@ -2753,21 +3030,26 @@ impl Pull {
                     Reply::Handled
                 }
                 "o" | "y" => {
-                    // `y` on a check copies the check's link.
+                    // `y` on a check copies the check's link, and says so.
                     if c == "y"
                         && let Some(Stop::Check { url: Some(url), .. }) = self.stop_at(ctx)
                     {
+                        self.copied = Some("copied the check's link".into());
                         return Reply::Command(Command::Copy(url));
                     }
                     // `y` on a commit copies its SHA.
                     if c == "y"
                         && let Some(Stop::Commit(sha)) = self.stop_at(ctx)
                     {
+                        self.copied = Some(format!("copied {}", &sha[..sha.len().min(7)]));
                         return Reply::Command(Command::Copy(sha));
                     }
                     let Some(url) = self.pr().map(|p| p.url.clone()) else {
                         return Reply::Handled;
                     };
+                    if c == "y" {
+                        self.copied = Some("copied the link".into());
+                    }
                     Reply::Command(if c == "o" { Command::OpenUrl(url) } else { Command::Copy(url) })
                 }
                 _ => Reply::Ignored,
@@ -2867,6 +3149,9 @@ impl Pull {
                 }
                 match self.stop_at(ctx) {
                     Some(Stop::Check { url: Some(_), .. } | Stop::File(_)) => self.enter(ctx),
+                    // A click on a resolved or outdated thread's place opens
+                    // or folds it.
+                    Some(Stop::Thread { id, .. }) if self.foldable_at(ctx).is_some() => self.toggle_thread(&id),
                     _ => Reply::Handled,
                 }
             }
@@ -3013,6 +3298,10 @@ impl Pull {
     }
 
     pub fn done(&mut self, d: Done, ctx: &Ctx) -> Reply {
+        // Any answer can change what the page shows (a "Sending…" or
+        // "Merging…" ends, a log or a failure comes): it is laid out
+        // again, rather than each answer having to remember to say so.
+        self.rev += 1;
         match d.tag {
             "pr-detail" => {
                 self.loading = false;
@@ -3106,12 +3395,23 @@ impl Pull {
                 Ok((n, target, r)) => {
                     let key = (n, target);
                     self.sending.remove(&key);
+                    let was = self.sent.remove(&key);
                     match r {
                         Ok(()) => {
-                            self.drafts.remove(&key);
-                            // The field closes only if it is that reply, on
-                            // that pull request.
-                            if self.draft_key().as_ref() == Some(&key) {
+                            // Keys typed while it was on its way are kept: a
+                            // new comment keeps what follows the text sent,
+                            // an edit the whole text (to save again).
+                            let new = !key.1.starts_with("edit:") && key.1 != "title";
+                            let left = match (self.drafts.remove(&key), was) {
+                                (Some(now), Some(was)) if now.text != was => Some(if new { now.text.strip_prefix(&was).unwrap_or(&now.text).trim_start().to_string() } else { now.text }),
+                                _ => None,
+                            };
+                            if let Some(text) = left.filter(|t| !t.trim().is_empty()) {
+                                let cursor = text.len();
+                                self.drafts.insert(key.clone(), TextArea { text, cursor, ..TextArea::default() });
+                            } else if self.draft_key().as_ref() == Some(&key) {
+                                // The field closes only if it is that reply,
+                                // on that pull request.
                                 self.reply = None;
                                 self.typing = false;
                             }
@@ -3126,6 +3426,7 @@ impl Pull {
                 Err(e) => {
                     let mine = self.sending_this();
                     self.sending.clear();
+                    self.sent.clear();
                     if let (true, Some(n)) = (mine, self.number) {
                         self.fail(n, "Not sent.", format!("{e}. The draft is kept."));
                     }
@@ -3382,6 +3683,7 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
         k(&["⌘↩"], "Merge, or auto-merge on / off (asks first)"),
         k(&["r"], "Comment, or reply in the thread  (⌘↩ sends, Esc keeps the draft)"),
         k(&["x"], "Resolve or unresolve the thread"),
+        k(&["z"], "Show or hide every resolved and outdated thread  (↩ or Space one)"),
         k(&["q"], "Quote the selected comment in a reply"),
         k(&["⇧A"], "Request a review (type a name, ⌘↩ asks)"),
         k(&["a"], "Re-request the selected reviewer's review"),

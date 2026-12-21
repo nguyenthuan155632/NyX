@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use super::dialog::{Confirm, Dialog};
 use super::list::Page;
@@ -162,6 +162,38 @@ pub trait Screen {
     /// Esc on `page` with no field open: whether the page closed
     /// something of its own (a menu, a picker) rather than going back.
     fn escape(&mut self, _page: &Page) -> bool {
+        false
+    }
+
+    /// A menu or a picker of the screen is open (sort, ⋯, base, branch,
+    /// reactions, reviewers).
+    fn menu_open(&self, _page: &Page) -> bool {
+        false
+    }
+
+    /// Whether a click on `hit` is on the open menu: one of its entries,
+    /// or what opened it (which closes it itself). A click anywhere else
+    /// closes it first (`close_menu`).
+    fn menu_owns(&self, _page: &Page, _hit: &crate::ui::Hit) -> bool {
+        false
+    }
+
+    /// Close every menu and picker of the screen: a click outside, the
+    /// keys leaving the panel, another section or page shown. No menu
+    /// stays open out of sight to take keys later.
+    fn close_menu(&mut self) {}
+
+    /// A read of its own to ask again at a time (a pull request GitHub is
+    /// still checking, a list just changed): asked when `now` is past it.
+    /// Whether one was asked, and when the next is due. Called while the
+    /// panel shows in a focused window.
+    fn due(&mut self, _now: Instant, _ctx: &Ctx) -> (bool, Option<Instant>) {
+        (false, None)
+    }
+
+    /// A single click on row `row` of the list chooses it, as ↩ does (the
+    /// rows of a menu shown as the list), rather than only selecting it.
+    fn click_chooses(&self, _page: &Page, _row: usize) -> bool {
         false
     }
 

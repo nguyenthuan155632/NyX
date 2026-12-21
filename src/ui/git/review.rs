@@ -250,8 +250,9 @@ pub enum CardLine {
     Text(Vec<Span>),
     /// A line of a comment's body as GitHub renders it (`rich`).
     Rich(super::rich::RichLine),
-    /// "Reply…" (a click starts a reply) and Resolve.
-    Actions { reply: Option<u8>, resolve: Option<ActionView> },
+    /// Reply… (its action; a click starts a reply), Resolve or Unresolve, and a resolved thread's
+    /// Show / Hide of its comments.
+    Actions { reply: Option<u8>, resolve: Option<ActionView>, fold: Option<ActionView> },
     /// The reply being written.
     Field(super::cards::FieldView),
 }
@@ -496,13 +497,31 @@ fn diff(ui: &mut Ui, out: &mut Vec<Prim>, bx: Rect, rows: Rect, d: &DiffPart) {
     };
     framed(out, bx, 11.0 * s, WINDOW, BORDER, hair);
     file_head(ui, out, Rect::new(bx.x, bx.y, bx.w, FILE_HEAD_H * s), &a.file);
+    // The cursor's rows: a line wrapped on several rows, or a range, has
+    // one outline round them all.
+    let mut cursor: Vec<Rect> = Vec::new();
     for (y, row) in &a.rows {
         let h = row_height(row) * s;
         let r = Rect::new(rows.x, rows.y + y * s, rows.w, h);
-        if r.y < rows.y - 0.5 || r.y + r.h > rows.y + rows.h + 0.5 {
+        if r.y + r.h <= rows.y + 0.5 || r.y >= rows.y + rows.h - 0.5 {
             continue;
         }
-        diff_row(ui, out, r, row, a.split);
+        // A card or a field only partly in view shows its part.
+        let from = widgets::mark(ui, out);
+        if let Some(c) = diff_row(ui, out, r, row, a.split) {
+            match cursor.last_mut() {
+                Some(last) if (last.x - c.x).abs() < 0.5 && (last.w - c.w).abs() < 0.5 && (last.y + last.h - c.y).abs() < 0.5 => last.h += c.h,
+                _ => cursor.push(c),
+            }
+        }
+        if r.y < rows.y - 0.5 || r.y + r.h > rows.y + rows.h + 0.5 {
+            widgets::clip_band(ui, out, from, rows.y, rows.y + rows.h);
+        }
+    }
+    for c in cursor {
+        let from = widgets::mark(ui, out);
+        outline(ui, out, c);
+        widgets::clip_band(ui, out, from, rows.y, rows.y + rows.h);
     }
 }
 
@@ -606,7 +625,8 @@ fn column_rect(r: Rect, c: Column) -> Rect {
     }
 }
 
-fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) {
+/// Draw `row` in `r`; where the cursor's outline goes, if it is on it.
+fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) -> Option<Rect> {
     let (s, hair) = (ui.s, ui.hair);
     let cy = r.y + r.h / 2.0;
     match row {
@@ -643,7 +663,7 @@ fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) {
                 ui.hits.push((r, Hit::GitAction(*h)));
             }
             if *cursor {
-                outline(ui, out, r);
+                return Some(r);
             }
         }
         Row::Pair { left, right, cursor, hit } => {
@@ -669,7 +689,7 @@ fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) {
                 ui.hits.push((r, Hit::GitAction(*h)));
             }
             if let Some(c) = cursor {
-                outline(ui, out, column_rect(r, *c));
+                return Some(column_rect(r, *c));
             }
         }
         Row::NoNewline { left, right, split: sp } => {
@@ -714,6 +734,7 @@ fn diff_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, split: bool) {
             text_cut(ui, out, r.x + 12.0 * s, cy, t, (Font::Ui, 12.5 * s, DIM), r.w - 24.0 * s);
         }
     }
+    None
 }
 
 /// The card's rect in a row `r` of the diff: its column, less the room
@@ -775,10 +796,13 @@ fn card(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, c: &Card, split: bool) {
                 let lx = x + CARD_TEXT_X * s;
                 super::rich::draw_line(ui, out, Rect::new(lx, top, (right - lx).max(0.0), h), line, None);
             }
-            CardLine::Actions { reply, resolve } => {
+            CardLine::Actions { reply, resolve, fold } => {
                 let mut end = right;
-                if let Some(a) = resolve {
+                for a in [resolve, fold].into_iter().flatten() {
                     let w = widgets::button_width(ui, &a.button, ButtonSize::Regular);
+                    if end - w < x {
+                        break;
+                    }
                     action(ui, out, end - w, cy, a, ButtonSize::Regular);
                     end -= w + 8.0 * s;
                 }

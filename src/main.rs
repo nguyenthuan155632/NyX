@@ -629,6 +629,17 @@ struct ChromeKey {
     recent: [Option<usize>; 2],
 }
 
+/// When to draw again a frame that was not shown, the `missed`th in a row:
+/// 8 ms after the first, then backing off to a second; never while the
+/// window is out of sight (its `Occluded(false)` asks for a frame).
+fn retry_at(missed: u32, occluded: bool, now: Instant) -> Option<Instant> {
+    if missed == 0 || occluded {
+        return None;
+    }
+    let ms = 8u64 << missed.min(8).saturating_sub(1);
+    Some(now + Duration::from_millis(ms.min(1000)))
+}
+
 /// What the Git panel's view depends on beyond the window's size: its
 /// changes (`gitpanel::Watched::rev`), and the minute, as the ages it shows
 /// ("3 minutes ago") are of the time it is drawn.
@@ -719,6 +730,11 @@ struct Win {
     /// A pane is holding its last frame for a synchronized update; redraw
     /// when it times out, if its end has not caused a redraw by then.
     sync_redraw: Option<Instant>,
+    /// Frames in a row the surface gave no drawable for (it timed out or
+    /// was out of date): the frame is drawn again a little later, as
+    /// nothing else may ask for it (an answer of the Git panel that came
+    /// while the window was in the back would show only at the next event).
+    missed: u32,
     /// When the window last got the focus (or opened). The front window is
     /// the one focused most recently, and the session keeps windows in
     /// that order, so they reopen stacked as they were.
@@ -1188,6 +1204,7 @@ impl App {
                 frame_shown: 0.0,
                 frame_shown_at: Instant::now(),
                 sync_redraw: None,
+                missed: 0,
                 focused_at: Instant::now(),
                 occluded: false,
             },
@@ -2669,6 +2686,12 @@ impl App {
         };
         let stats = win.surface.draw(gpu, &scene);
         win.sync_redraw = stats.sync_deadline;
+        // A frame not shown is tried again soon (sooner the first times),
+        // unless the window is out of sight: it is drawn when it shows.
+        win.missed = if stats.presented { 0 } else { win.missed.saturating_add(1) };
+        if let Some(at) = retry_at(win.missed, win.occluded, Instant::now()) {
+            win.sync_redraw = Some(win.sync_redraw.map_or(at, |d| d.min(at)));
+        }
         self.sync_previews(wid);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
@@ -6744,8 +6767,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // GitHub is read again now and then while the panel shows in
             // the focused window.
+            // A read started shows ("refreshing…"): drawn now, not at the
+            // next event.
+            let rev = win.git.rev();
             if let Some(at) = win.git.github_due(now, win.focused) {
                 next = Some(next.map_or(at, |n| n.min(at)));
+            }
+            if win.git.rev() != rev {
+                win.window.request_redraw();
             }
             // A note of the sidebar goes after a while.
             if let Some((_, at)) = &win.sidebar.note {
@@ -6875,6 +6904,8 @@ impl ApplicationHandler<UserEvent> for App {
                     // A menu closes when the app or window goes to the back.
                     if let Some(win) = self.windows.get_mut(&wid) {
                         win.sidebar.menu = None;
+                        // The Git panel's too (sort, ⋯, base, pickers).
+                        win.git.close_menus();
                     }
                 }
                 let Some(win) = self.windows.get_mut(&wid) else {
@@ -7493,6 +7524,19 @@ mod tests {
 
     /// The chrome's key for the Git panel builds no view: typing in a pane
     /// redraws with the same key, and the chrome is not laid out again.
+    /// A frame that was not shown (a drawable timed out, the window was
+    /// behind another) is drawn again soon, with no input event: 8 ms,
+    /// then twice as long each time, up to a second; not while occluded.
+    #[test]
+    fn a_frame_not_shown_is_drawn_again() {
+        let now = Instant::now();
+        assert_eq!(retry_at(0, false, now), None, "shown: nothing to do");
+        assert_eq!(retry_at(1, false, now), Some(now + Duration::from_millis(8)));
+        assert_eq!(retry_at(2, false, now), Some(now + Duration::from_millis(16)));
+        assert_eq!(retry_at(40, false, now), Some(now + Duration::from_millis(1000)));
+        assert_eq!(retry_at(3, true, now), None, "out of sight");
+    }
+
     /// A change of the panel, or of the minute its ages are counted in,
     /// is another key.
     #[test]

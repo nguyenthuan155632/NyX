@@ -24,7 +24,7 @@ macro_rules! pr_fragment {
     totalCount
     checkRunCountsByState { state count }
     statusContextCountsByState { state count }
-    nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }
+    nodes { __typename ... on CheckRun { name status conclusion startedAt checkSuite { app { name } workflowRun { workflow { name } } } } ... on StatusContext { context state } } } } } } }
 }
 "
     };

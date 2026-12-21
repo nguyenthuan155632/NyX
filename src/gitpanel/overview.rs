@@ -1277,6 +1277,7 @@ fn attention_row(a: &nyx_git::github::Attention, ctx: &Ctx) -> crate::ui::git::p
         number: format!("#{}", pr.number),
         age: super::shared::short_age(pr.updated_at, ctx.now),
         author: if pr.viewer_is_author { "you".into() } else { pr.author.display_name().into() },
+        avatar: pr.author.display_name().into(),
         reason: ChipView { text: a.text(), style, icon: Some(icon), tone, ..ChipView::default() },
     }
 }

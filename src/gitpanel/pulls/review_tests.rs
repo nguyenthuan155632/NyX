@@ -916,3 +916,56 @@ fn a_comment_on_a_range_of_lines() {
     key(&mut p, "j");
     assert_eq!(lit(&p), 1);
 }
+
+/// A line comment opened near the bottom of a short window scrolls into
+/// view with its field, whole, with no wheel or other event.
+#[test]
+fn the_comment_box_scrolls_into_view() {
+    let t = Temp::new("rv-reveal");
+    let mut d = detail(&t);
+    d.threads.clear();
+    let mut p = reviewing(&t, d);
+    p.set_window(1440.0, 560.0);
+    to_file(&mut p, CELL);
+    // The cursor to the last line in view.
+    for _ in 0..40 {
+        key(&mut p, "j");
+    }
+    p.key(&Key::Right, Mods::default());
+    key(&mut p, "c");
+    let DiffPart::Diff(a) = review(&p).diff else { panic!() };
+    let bottom = a.rows.iter().map(|(y, r)| y + crate::ui::git::review::row_height(r)).fold(0.0, f32::max);
+    let (y, c) = a.rows.iter().find_map(|(y, r)| if let Row::Composer(c) = r { Some((*y, c.clone())) } else { None }).unwrap_or_else(|| panic!("the box is in view: {:?}", a.rows.iter().map(|(y, r)| (*y, std::mem::discriminant(r))).collect::<Vec<_>>()));
+    assert!(y >= -0.5 && y + c.height <= bottom + 0.5, "whole: {y} + {} in {bottom}", c.height);
+    assert!(c.field.focused);
+}
+
+/// A resolved thread under its line is folded to "N comments" with Show
+/// N comments, which opens it to read them; Hide (or `z`) folds it again.
+#[test]
+fn a_resolved_thread_in_the_review_opens() {
+    use crate::ui::git::review::CardLine;
+    let t = Temp::new("rv-resolved");
+    let mut d = threaded(&t);
+    for th in &mut d.threads {
+        th.resolved = true;
+    }
+    let mut p = reviewing(&t, d);
+    to_file(&mut p, CELL);
+    let cards = |p: &Panel| rows(&review(p)).into_iter().filter_map(|r| if let Row::Thread(c) = r { Some(c) } else { None }).collect::<Vec<_>>();
+    let heads = |c: &crate::ui::git::review::Card| c.parts.iter().filter(|(_, l)| matches!(l, CardLine::Head { .. })).count();
+    let fold = |c: &crate::ui::git::review::Card| c.parts.iter().find_map(|(_, l)| if let CardLine::Actions { fold: Some(f), .. } = l { Some(f.clone()) } else { None });
+    let cs = cards(&p);
+    assert!(!cs.is_empty(), "a thread under its line");
+    assert!(cs.iter().all(|c| heads(c) == 0), "folded");
+    let f = fold(&cs[0]).expect("Show N comments");
+    assert!(f.button.label.starts_with("Show "), "{}", f.button.label);
+    p.click_action(f.action);
+    let c = cards(&p).into_iter().find(|c| heads(c) > 0).expect("opened");
+    assert_eq!(fold(&c).map(|f| f.button.label), Some("Hide".to_string()));
+    // `z` opens or folds (the line's thread, else the file's).
+    let open = |p: &Panel| cards(p).iter().map(heads).sum::<usize>();
+    let before = open(&p);
+    key(&mut p, "z");
+    assert_ne!(open(&p), before, "z changed what is open");
+}

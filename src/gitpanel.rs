@@ -513,6 +513,7 @@ impl Panel {
             self.reload();
         } else {
             self.leave_field();
+            self.close_menus();
             self.pending = false;
         }
         self.sync_full();
@@ -526,11 +527,21 @@ impl Panel {
         }
     }
 
-    /// The keys go back to the panes; the panel stays as it is.
+    /// The keys go back to the panes; the panel stays as it is. A menu
+    /// open closes: none waits out of sight to take keys meant for the
+    /// panes later.
     pub fn blur(&mut self) {
         self.focused = false;
         self.pending = false;
         self.leave_field();
+        self.close_menus();
+    }
+
+    /// Close every screen's menus and pickers.
+    pub fn close_menus(&mut self) {
+        for s in &mut self.screens {
+            s.close_menu();
+        }
     }
 
     /// The keys go to what the panel may lie over: they leave it, and it
@@ -717,10 +728,20 @@ impl Panel {
     /// `github_due`, and whether a read was started (the view changes).
     fn github_due_started(&mut self, now: Instant, focused: bool) -> (Option<Instant>, bool) {
         let live = focused && self.open && self.env.repo.root.is_some();
-        let at = self.env.github.due(now, live);
+        let mut at = self.env.github.due(now, live);
         let mut started = false;
         if live {
             started = self.github_jobs() > 0;
+            // The screens' own reads to ask again (a merge state GitHub is
+            // still working out, a list just changed).
+            for sec in Section::ALL {
+                let (asked, next) = self.with_section(sec, |s, _, _, c| s.due(now, c));
+                started |= asked;
+                at = match (at, next) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
             self.sync_running();
         }
         // A read due while the last is still out gives no deadline: one
@@ -774,7 +795,15 @@ impl Panel {
         match d.to {
             To::Panel if d.tag == "status" => {
                 let kept = self.remember();
+                let files = |g: &shared::Shared| g.status.as_ref().map(|st| (st.staged.len() + st.unstaged.len() + st.untracked.len(), st.head.clone()));
+                let before = files(&self.env.git);
                 self.env.git.loaded(d.take::<Loaded>());
+                // The files changed outside the shell (an editor, another
+                // app; seen by the panel's watch): the status bar's "±n" of
+                // the panes in this repository is read again too.
+                if before.is_some() && files(&self.env.git) != before {
+                    self.changed = true;
+                }
                 self.restore(kept);
                 for s in Section::ALL {
                     self.with_section(s, |sc, page, _, ctx| sc.changed(page, ctx));
@@ -825,8 +854,9 @@ impl Panel {
         self.env.repo.root.clone()
     }
 
-    /// The id of each selected row of every page, before the rows change.
-    fn remember(&self) -> Vec<(usize, usize, String)> {
+    /// The id of each selected row of every page, before the rows change;
+    /// and whether the current list's selection is in view.
+    fn remember(&self) -> (Vec<(usize, usize, String)>, bool) {
         let size = self.body_size();
         let mut kept = Vec::new();
         for s in Section::ALL {
@@ -841,12 +871,28 @@ impl Panel {
                 }
             }
         }
-        kept
+        (kept, self.selection_in_view())
+    }
+
+    /// The current list's selected row shows (some of it), or nothing is
+    /// selected.
+    fn selection_in_view(&self) -> bool {
+        let view = self.screen_view();
+        let (h, room) = (heights(&view), list_height(self.window.1, &view));
+        let list = &self.stacks[self.section.index()].top().list;
+        list.selected.filter(|&i| i < h.len()).is_none_or(|i| {
+            let t = tops(&h)[i];
+            t + h[i] > list.top && t < list.top + room
+        })
     }
 
     /// The selections back on the rows of `remember`, where they are now;
-    /// a row gone leaves the selection where it was (the next row).
-    fn restore(&mut self, kept: Vec<(usize, usize, String)>) {
+    /// a row gone leaves the selection where it was (the next row). The
+    /// scroll stays where it was (inside the rows), and follows the
+    /// selection only when the selection was in view: a list scrolled away
+    /// from it (to the branch card, above an open commit message) does not
+    /// jump back to it at every read.
+    fn restore(&mut self, (kept, shown): (Vec<(usize, usize, String)>, bool)) {
         let size = self.body_size();
         let narrow = self.narrow();
         for (i, k, id) in kept {
@@ -859,7 +905,7 @@ impl Panel {
                 self.stacks[i].frames_mut()[k].list.selected = Some(row);
             }
         }
-        self.on_list(1, |l, h, v| l.reveal(h, v));
+        self.on_list(1, |l, h, v| if shown { l.reveal(h, v) } else { l.clamp(h, v) });
     }
 
     /// Whether the header's "fetched … ago" changes: when it next does,
@@ -941,7 +987,17 @@ impl Panel {
     fn apply_in(&mut self, section: Section, reply: Reply) -> Outcome {
         match reply {
             Reply::Ignored | Reply::Handled => {}
-            Reply::Push(page) => self.stacks[section.index()].push(page),
+            Reply::Push(page) => {
+                self.screens[section.index()].close_menu();
+                // A picker (a page with its own filter) opens typing into
+                // its filter: letters filter, ↑ ↓ move, ↩ picks.
+                let picker = self.screens[section.index()].own_filter(&page);
+                self.stacks[section.index()].push(page);
+                if picker && section == self.section {
+                    self.page_filter = Input::default();
+                    self.field = Some(Field::Filter);
+                }
+            }
             Reply::Confirm(d) => {
                 self.leave_field();
                 self.dialog = Some(d);
@@ -957,6 +1013,7 @@ impl Panel {
                 return Outcome::TypeAtPrompt(one_line(&text));
             }
             Reply::Command(Command::Back) => {
+                self.screens[section.index()].close_menu();
                 self.stacks[section.index()].pop();
             }
             Reply::Command(Command::Show(to, page)) => {
@@ -1022,6 +1079,9 @@ impl Panel {
     /// Go to `section`, as `g` and its letter or a click on the rail do.
     pub fn go(&mut self, section: Section) {
         let other = self.section != section;
+        if other {
+            self.close_menus();
+        }
         self.section = section;
         self.pending = false;
         self.leave_field();
@@ -1046,6 +1106,7 @@ impl Panel {
 
     fn open_row(&mut self, row: usize) -> Outcome {
         if let Some(page) = self.with_screen(|s, page, _, ctx| s.open(page, row, ctx)) {
+            self.screens[self.section.index()].close_menu();
             self.stacks[self.section.index()].push(page);
         }
         Outcome::Handled
@@ -1290,6 +1351,11 @@ impl Panel {
         }
         let ctrl = m.ctrl;
         match key {
+            // A picker's own filter is the picker: Esc closes both.
+            Key::Escape if own => {
+                self.leave_field();
+                return self.key(&Key::Escape, m);
+            }
             Key::Escape => {
                 self.leave_field();
                 return Outcome::Handled;
@@ -1486,6 +1552,12 @@ impl Panel {
             return Outcome::Handled;
         }
         self.on_list(1, |l, h, v| l.select(row, h, v));
+        // An entry of a menu shown as the list is chosen by one click.
+        let i = self.section.index();
+        if self.screens[i].click_chooses(&self.stacks[i].top().page, row) {
+            self.last_click = None;
+            return self.open_selected();
+        }
         let depth = self.stacks[self.section.index()].depth();
         let here = (self.section, depth, row);
         let double = self.last_click.take().is_some_and(|(at, s, d, r)| (s, d, r) == here && now.saturating_duration_since(at) < DOUBLE_CLICK);
@@ -1571,6 +1643,13 @@ impl Panel {
         if self.dialog.is_some() && !matches!(hit, Hit::GitDialog(_)) {
             self.focused = true;
             return Outcome::Handled;
+        }
+        // A click outside an open menu closes it, then does what it does
+        // there; one on the menu (an entry, what opened it) is the menu's.
+        let i = self.section.index();
+        let page = &self.stacks[i].top().page;
+        if self.screens[i].menu_open(page) && !self.screens[i].menu_owns(page, &hit) {
+            self.screens[i].close_menu();
         }
         match hit {
             Hit::GitSection(section) => self.click_section(section),

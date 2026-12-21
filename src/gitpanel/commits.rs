@@ -798,6 +798,11 @@ impl Screen for Commits {
         is_pick(page)
     }
 
+    /// The branch picker's rows are chosen by one click.
+    fn click_chooses(&self, page: &Page, _row: usize) -> bool {
+        is_pick(page)
+    }
+
     fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
         if is_pick(page) { self.pick(row, ctx) } else { Reply::Ignored }
     }
@@ -1517,7 +1522,7 @@ mod tests {
 
     /// The branch picker (`⇧B`, the ▾): every branch, the current one, and
     /// each local and remote branch by name, filtered as typed; ↩ or a
-    /// double-click shows that branch's history. `a` stays the quick
+    /// click shows that branch's history. `a` stays the quick
     /// toggle between every branch and the current one.
     #[test]
     fn the_branch_picker_picks_whose_history() {
@@ -1562,9 +1567,8 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(names(&p), ["All branches", "main", "side"]);
-        // Filtered as typed, in the picker's own filter: the log's is
-        // left as it was.
-        p.key(&ch("/"), NONE);
+        // Filtered as typed, at once (the picker opens typing into its
+        // own filter): the log's is left as it was.
         for k in ["s", "i"] {
             p.key(&ch(k), NONE);
         }
@@ -1589,8 +1593,7 @@ mod tests {
         assert_eq!(names(&p), ["All branches", "main", "side"], "the filter starts empty again");
         let t = std::time::Instant::now();
         p.click_row(0, t);
-        p.click_row(0, t);
-        assert_eq!(p.stacks[Section::Commits.index()].depth(), 1);
+        assert_eq!(p.stacks[Section::Commits.index()].depth(), 1, "one click chooses");
         p.run_jobs();
         assert_eq!(labels(&p), "All branches");
         // Esc leaves the picker as it was.

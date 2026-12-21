@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::actions::{PendingReview, RawPending, Side};
-use super::list::{CheckState, Person, PrState, PullRequest, context_name, context_state, join_and, pr_from_raw};
+use super::list::{CheckState, Person, PrState, PullRequest, context_name, context_state, join_and, latest_runs, pr_from_raw};
 use super::raw::{Nodes, RawActor, RawCheckCommit, RawCommitNode, RawLatestReview, RawPr, RawRequest, at, items, pr_fragment};
 use super::repo::{MergeMethod, MergeMethods, RawBranchRef};
 use super::time::parse_time;
@@ -529,7 +529,7 @@ impl PullRequestDetail {
     /// The checks line: "1 failing, 1 passed".
     pub fn checks_line(&self) -> String {
         let count = |s: CheckState| self.checks.iter().filter(|c| c.state == s).count();
-        let parts: Vec<String> = [(CheckState::Failed, "failing"), (CheckState::Pending, "pending"), (CheckState::Passed, "passed"), (CheckState::Skipped, "skipped")]
+        let parts: Vec<String> = [(CheckState::Failed, "failing"), (CheckState::Pending, "pending"), (CheckState::Passed, "passed"), (CheckState::Skipped, "skipped"), (CheckState::Cancelled, "cancelled")]
             .iter()
             .filter(|&&(s, _)| count(s) > 0)
             .map(|&(s, word)| format!("{} {word}", count(s)))
@@ -559,6 +559,11 @@ pub struct MergeBox {
     pub default: Option<MergeMethod>,
     /// Merging is blocked ("Blocked.").
     pub blocked: bool,
+    /// Nothing stands in the way, nothing is failing, pending or still
+    /// being checked ("Ready."): not blocked yet not ready says "Can
+    /// merge.", with what is wrong, as GitHub lets a failing check that
+    /// is not required be merged past.
+    pub ready: bool,
     /// The sentence under it: why it is blocked, what is still pending, or
     /// that it is ready.
     pub message: String,
@@ -589,8 +594,8 @@ pub fn merge_box(d: &PullRequestDetail) -> MergeBox {
         .collect();
     let default = methods.iter().find(|m| m.available).map(|m| m.method);
     match pr.state {
-        PrState::Merged => return MergeBox { methods, default: None, blocked: true, message: "Merged.".into() },
-        PrState::Closed => return MergeBox { methods, default: None, blocked: true, message: "This pull request is closed.".into() },
+        PrState::Merged => return MergeBox { methods, default: None, blocked: true, ready: false, message: "Merged.".into() },
+        PrState::Closed => return MergeBox { methods, default: None, blocked: true, ready: false, message: "This pull request is closed.".into() },
         _ => {}
     }
 
@@ -644,6 +649,7 @@ pub fn merge_box(d: &PullRequestDetail) -> MergeBox {
     }
 
     let blocked = pr.state == PrState::Draft || conflicting || matches!(d.merge_state, MergeState::Blocked | MergeState::Behind | MergeState::Draft) || default.is_none();
+    let ready = !blocked && reasons.is_empty() && !matches!(d.merge_state, MergeState::Unknown);
     let message = if !reasons.is_empty() {
         sentence(&reasons)
     } else {
@@ -654,7 +660,7 @@ pub fn merge_box(d: &PullRequestDetail) -> MergeBox {
             _ => "Ready to merge.".into(),
         }
     };
-    MergeBox { methods, default, blocked, message }
+    MergeBox { methods, default, blocked, ready, message }
 }
 
 /// "A, and B." / "A, B, and C." with the first letter capitalized.
@@ -1141,6 +1147,7 @@ fn check_rank(state: CheckState) -> u8 {
         CheckState::Pending => 1,
         CheckState::Passed => 2,
         CheckState::Skipped => 3,
+        CheckState::Cancelled => 4,
     }
 }
 
@@ -1156,7 +1163,8 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
     let commits: Vec<PrCommit> = commits_conn.map(|c| c.items().map(|n| commit_from_raw(n.commit)).collect()).unwrap_or_default();
 
     let contexts = raw.check_commit.and_then(|c| c.items().last()).and_then(|n| n.commit.status_check_rollup).and_then(|r| r.contexts);
-    let mut checks: Vec<Check> = contexts.map(|c| c.nodes.into_iter().flatten().map(check_from_raw).collect()).unwrap_or_default();
+    // Of several runs of one check, the latest decides, as on GitHub.
+    let mut checks: Vec<Check> = contexts.map(|c| latest_runs(c.nodes.into_iter().flatten().collect()).into_iter().map(check_from_raw).collect()).unwrap_or_default();
     checks.sort_by(|a, b| check_rank(a.state).cmp(&check_rank(b.state)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
 
     let teams: Vec<String> = items(raw.requests).into_iter().filter_map(|r| r.requested_reviewer).filter(|r| r.typename == "Team").filter_map(|r| r.combined_slug).collect();
@@ -1399,8 +1407,29 @@ mod tests {
             d.mergeable = Mergeable::Mergeable;
             d.can_be_rebased = true;
         });
-        assert_eq!((ready.blocked, ready.message.as_str()), (false, "Ready to merge."));
+        assert_eq!((ready.blocked, ready.ready, ready.message.as_str()), (false, true, "Ready to merge."));
         assert!(ready.methods.iter().all(|m| m.available));
+
+        // A check that is not required failed: it can be merged past it,
+        // but it is not "Ready." with a failing check under it.
+        let unstable = with(|d| {
+            d.checks.iter_mut().for_each(|c| c.state = CheckState::Passed);
+            d.checks[0].state = CheckState::Failed;
+            d.reviewers.retain(|r| r.state == ReviewState::Approved);
+            d.required_approvals = Some(1);
+            d.merge_state = MergeState::Unstable;
+        });
+        assert!(!unstable.blocked && !unstable.ready, "{}", unstable.message);
+        assert!(unstable.message.ends_with("is failing."), "{}", unstable.message);
+        // A cancelled run is no failure.
+        let cancelled = with(|d| {
+            d.checks.iter_mut().for_each(|c| c.state = CheckState::Passed);
+            d.checks[0].state = CheckState::Cancelled;
+            d.reviewers.retain(|r| r.state == ReviewState::Approved);
+            d.required_approvals = Some(1);
+            d.merge_state = MergeState::Clean;
+        });
+        assert_eq!((cancelled.ready, cancelled.message.as_str()), (true, "Ready to merge."));
 
         let rebase_off = with(|d| d.commits[1].is_merge = true);
         assert_eq!(rebase_off.methods[2].reason.as_deref(), Some("branch has a merge commit"));

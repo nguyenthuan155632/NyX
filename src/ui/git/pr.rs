@@ -132,6 +132,9 @@ pub struct AttentionRow {
     pub number: String,
     pub age: String,
     pub author: String,
+    /// The author's name for the avatar: "you" is said, but the avatar
+    /// has the same initials as everywhere else.
+    pub avatar: String,
     pub reason: ChipView,
 }
 
@@ -177,7 +180,12 @@ pub struct ReplyView {
 
 impl ReplyView {
     pub fn height(&self) -> f32 {
-        24.0 + FieldView::height(self.field.rows) + 2.0 * 12.0
+        Self::height_for(self.field.rows)
+    }
+
+    /// The height of one whose field has `rows` lines.
+    pub fn height_for(rows: usize) -> f32 {
+        24.0 + FieldView::height(rows) + 2.0 * 12.0
     }
 }
 
@@ -186,8 +194,10 @@ impl ReplyView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MergeView {
     pub methods: Vec<MethodView>,
-    /// Blocked (danger, ✕) or ready (mint, ✓).
+    /// Blocked (danger, ✕), ready (mint, ✓), or neither: it can be
+    /// merged past what the message says (amber, ⚠ "Can merge.").
     pub blocked: bool,
+    pub ready: bool,
     /// The sentence after "Blocked." or "Ready.", in lines as laid out.
     pub message: Vec<String>,
     /// "Squash and merge ⌘↩"; disabled while blocked.
@@ -697,7 +707,7 @@ fn attention(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, a: &AttentionRow, select
     }
     let mut at = tx;
     if right - at >= 16.0 * s {
-        at += widgets::avatar(ui, out, at, cy2, &a.author) + 8.0 * s;
+        at += widgets::avatar(ui, out, at, cy2, &a.avatar) + 8.0 * s;
     }
     let cw = if a.reason.text.is_empty() { 0.0 } else { chip_width(ui, &a.reason) };
     let room = right - at - if cw > 0.0 { cw + 8.0 * s } else { 0.0 };
@@ -725,18 +735,15 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
     }
     for (y, row) in &v.rows {
         let (top, h) = (body.y + y * s, row.height * s);
-        if top < body.y - 0.5 || top + h > bottom + 0.5 || h <= 0.0 {
+        if top + h <= body.y + 0.5 || top >= bottom - 0.5 || h <= 0.0 {
             continue;
         }
-        let full = Rect::new(body.x, top, body.w, h);
-        let mut r = full;
-        if let Some(part) = row.card {
-            widgets::card_part(ui, out, full, part, 12.0 * s, SURFACE_2);
-            r = Rect::new(r.x + CARD_PAD * s, r.y, (r.w - 2.0 * CARD_PAD * s).max(0.0), r.h);
+        // A row only partly above the dock or the body's top shows its part.
+        let from = widgets::mark(ui, out);
+        pull_row_in(ui, out, Rect::new(body.x, top, body.w, h), row);
+        if top < body.y - 0.5 || top + h > bottom + 0.5 {
+            widgets::clip_band(ui, out, from, body.y, bottom);
         }
-        let indent = (row.indent * s).min(r.w);
-        r = Rect::new(r.x + indent, r.y, r.w - indent, r.h);
-        pull_row(ui, out, r, row);
     }
     if let Some(d) = &v.dock {
         let r = Rect::new(body.x, body.y + body.h - dock_h, body.w, dock_h);
@@ -745,6 +752,19 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
             Dock::Reply(rv) => reply(ui, out, r, rv),
         }
     }
+}
+
+/// Row `row` of the page in `full`: its card's part, then the row in it.
+fn pull_row_in(ui: &mut Ui, out: &mut Vec<Prim>, full: Rect, row: &PullRow) {
+    let s = ui.s;
+    let mut r = full;
+    if let Some(part) = row.card {
+        widgets::card_part(ui, out, full, part, 12.0 * s, SURFACE_2);
+        r = Rect::new(r.x + CARD_PAD * s, r.y, (r.w - 2.0 * CARD_PAD * s).max(0.0), r.h);
+    }
+    let indent = (row.indent * s).min(r.w);
+    r = Rect::new(r.x + indent, r.y, r.w - indent, r.h);
+    pull_row(ui, out, r, row);
 }
 
 /// One row of the page in `r` (indent and card padding taken off).
@@ -1259,7 +1279,13 @@ fn merge(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
     }
     let lines = m.message.len().max(1);
     let cy0 = if lines == 1 { bcy } else { ty + MESSAGE_LINE * s / 2.0 };
-    let (ic, color, word) = if m.blocked { (Icon::Cross, DANGER, "Blocked.") } else { (Icon::Check, MINT, "Ready.") };
+    let (ic, color, word) = if m.blocked {
+        (Icon::Cross, DANGER, "Blocked.")
+    } else if m.ready {
+        (Icon::Check, MINT, "Ready.")
+    } else {
+        (Icon::Warning, widgets::AMBER, "Can merge.")
+    };
     icon(out, ic, x, cy0 - 7.5 * s, 15.0 * s, color);
     let mx = x + 25.0 * s;
     let size = 12.5 * s;
@@ -1398,6 +1424,7 @@ mod tests {
             number: "#409".into(),
             age: "3h".into(),
             author: "Kenji Mori".into(),
+            avatar: "Kenji Mori".into(),
             reason: ChipView { text: "Checks failing".into(), style: ChipStyle::Word, tone: Tone::Danger, ..ChipView::default() },
         };
         let head = Head {
@@ -1714,6 +1741,7 @@ mod tests {
                 method("Rebase and merge", false, false, 22),
             ],
             blocked: true,
+            ready: false,
             message: vec!["Build NyX.app is failing, and".into(), "Kenji Mori’s review is still pending.".into()],
             button: ActionView {
                 button: ButtonView { label: "Squash and merge".into(), keys: Some("⌘↩".into()), disabled: true, ..ButtonView::default() },

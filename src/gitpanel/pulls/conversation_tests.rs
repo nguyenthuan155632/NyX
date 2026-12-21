@@ -235,15 +235,15 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     let pick = control(&mut p, "☺").unwrap();
     assert_eq!(pick & 0xFF, C_PICK);
     p.click_item(pick);
+    // All eight, on one row or two (the panel is narrow).
     let picker: Vec<(String, Option<String>)> = rows(&mut p)
         .into_iter()
-        .find_map(|r| match r.kind {
-            PullKind::Controls { left, .. } if left.len() == 8 => {
-                Some(left.into_iter().filter_map(|c| if let ItemControl::Reaction { emoji, key, .. } = c { Some((emoji, key)) } else { None }).collect())
-            }
-            _ => None,
+        .flat_map(|r| match r.kind {
+            PullKind::Controls { left, .. } => left.into_iter().filter_map(|c| if let ItemControl::Reaction { emoji, key: Some(k), .. } = c { Some((emoji, Some(k))) } else { None }).collect(),
+            _ => Vec::new(),
         })
-        .expect("the picker's row");
+        .collect();
+    assert_eq!(picker.len(), 8, "{picker:?}");
     assert_eq!(picker[2], ("😄".to_string(), Some("3".to_string())));
     key(&mut p, "3");
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-react")]);
@@ -252,7 +252,7 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     p.click_item(pick);
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
-    assert!(rows(&mut p).iter().all(|r| !matches!(&r.kind, PullKind::Controls { left, .. } if left.len() == 8)));
+    assert!(rows(&mut p).iter().all(|r| !matches!(&r.kind, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, ItemControl::Reaction { key: Some(_), .. })))));
     // `+` on a comment the viewer may not react to says why.
     let mut p = opened(&t);
     drop_tasks(&mut p);
@@ -278,7 +278,7 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
         .into_iter()
         .filter_map(|(_, r)| if let PullKind::MenuItem { label, selected, off, .. } = r.kind { Some((label, selected, off)) } else { None })
         .collect();
-    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request"]);
+    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request", "Show resolved threads"]);
     assert!(entries[0].1 && entries.iter().all(|e| e.2.is_none()));
     // j to Close; ↩ asks.
     key(&mut p, "j");
@@ -324,7 +324,8 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     assert!(page(&p).rows.iter().all(|(_, r)| !matches!(r.kind, PullKind::MenuItem { .. })));
     key(&mut p, ".");
     let off: Vec<Option<String>> = page(&p).rows.into_iter().filter_map(|(_, r)| if let PullKind::MenuItem { off, .. } = r.kind { Some(off) } else { None }).collect();
-    assert!(off.iter().all(Option::is_some), "{off:?}");
+    // Every change is off; showing resolved threads is never off.
+    assert!(off[..off.len() - 1].iter().all(Option::is_some) && off.last() == Some(&None), "{off:?}");
     p.click_item(MENU_CODE + 2);
     assert!(p.dialog.is_none());
     assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not available.".into()));
@@ -563,4 +564,75 @@ fn reviewers_are_asked_again_asked_and_let_go() {
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
     assert!(!p.editing());
+}
+
+/// A resolved thread is folded, as GitHub folds it, but its comments are
+/// one click, ↩, Space or `z` away; `z` (or the ⋯ menu) opens every one
+/// and folds them again; a review whose threads are all resolved says it
+/// has comments on the code.
+#[test]
+fn resolved_threads_fold_and_open() {
+    let t = Temp::new("pr-resolved");
+    let mut d = detail(&t);
+    for th in &mut d.threads {
+        th.resolved = true;
+    }
+    let comments: usize = d.threads.iter().map(|th| th.comments.len()).sum();
+    let mut timeline_threads: Vec<_> = d.timeline.iter().filter_map(|i| if let TimelineItem::Thread(th) = i { Some(th.id.clone()) } else { None }).collect();
+    timeline_threads.sort();
+    for item in &mut d.timeline {
+        if let TimelineItem::Thread(th) = item {
+            th.resolved = true;
+        }
+    }
+    let mut p = super::tests::listed(&t);
+    super::tests::key(&mut p, "j");
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, Mods::default());
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d.clone())));
+    drop_tasks(&mut p);
+    let thread_comments = |p: &mut Panel| rows(p).into_iter().filter(|r| matches!(&r.kind, PullKind::Event { .. }) && r.indent > 0.0).count();
+    let folds = |p: &mut Panel| {
+        rows(p)
+            .into_iter()
+            .filter(|r| matches!(&r.kind, PullKind::Place { chips, .. } if chips.iter().any(|c| c.text.starts_with("▸ "))))
+            .count()
+    };
+    assert!(!timeline_threads.is_empty());
+    assert_eq!(folds(&mut p), timeline_threads.len(), "every resolved thread is folded");
+    let folded_events = thread_comments(&mut p);
+    // `z`: all open, every comment there; `z` again: folded.
+    key(&mut p, "z");
+    assert_eq!(folds(&mut p), 0);
+    assert!(thread_comments(&mut p) >= folded_events + comments.min(1), "the comments show");
+    assert!(control(&mut p, "Hide").is_some() && control(&mut p, "Unresolve").is_some() && control(&mut p, "Reply…").is_some());
+    key(&mut p, "z");
+    assert_eq!(folds(&mut p), timeline_threads.len());
+    // One by its Show button, then by ↩ on it.
+    let show = rows(&mut p)
+        .into_iter()
+        .find_map(|r| match r.kind {
+            PullKind::Controls { right, .. } => right.into_iter().find_map(|c| match c {
+                ItemControl::Button { button, hit } if button.label.starts_with("Show ") => Some(hit),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("Show N comments");
+    p.click_item(show);
+    assert_eq!(folds(&mut p), timeline_threads.len() - 1);
+    p.key(&Key::Enter, Mods::default());
+    assert_eq!(folds(&mut p), timeline_threads.len(), "↩ on the opened thread folds it");
+    p.key(&Key::Char(" ".into()), Mods::default());
+    assert_eq!(folds(&mut p), timeline_threads.len() - 1, "Space opens it");
+    // The ⋯ menu's entry does as `z`.
+    let entries = pull::menu_labels_for_tests(&d, Some(true));
+    assert!(entries.contains(&"Show resolved threads"), "{entries:?}");
+    // The review the threads belong to says it has comments on the code.
+    if let Some(r) = d.threads.iter().find_map(|th| th.review_id.clone()) {
+        let said = pull::review_threads_line(&d, &r).unwrap();
+        assert!(said.ends_with("all resolved (z shows them)"), "{said}");
+        let shown = rows(&mut p).into_iter().any(|row| matches!(&row.kind, PullKind::Text { spans, .. } if spans.iter().any(|s| s.text == said)));
+        assert!(shown, "{said} under the review");
+    }
 }

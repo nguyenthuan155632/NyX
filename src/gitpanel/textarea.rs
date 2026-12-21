@@ -21,6 +21,26 @@ pub struct TextArea {
     pub preedit: String,
 }
 
+/// The byte ranges of `line` wrapped at `cols` characters: after the last
+/// space of a row that would be longer, else in the word; one empty range
+/// for an empty line.
+fn wrap_points(line: &str, cols: usize) -> Vec<(usize, usize)> {
+    let cols = cols.max(8);
+    let marks: Vec<usize> = line.grapheme_indices(true).map(|(i, _)| i).chain(std::iter::once(line.len())).collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while marks.len() - 1 - from > cols {
+        let cut = from + cols;
+        // After the last space in the row, unless that leaves it short.
+        let space = (from + cols / 3..cut).rev().find(|&g| line[marks[g]..marks[g + 1]] == *" ");
+        let to = space.map_or(cut, |g| g + 1);
+        out.push((marks[from], marks[to]));
+        from = to;
+    }
+    out.push((marks[from], line.len()));
+    out
+}
+
 /// The lines of a field as drawn: at most `rows` of them, the caret's
 /// among them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -218,6 +238,46 @@ impl TextArea {
         self.text.matches('\n').count() + 1
     }
 
+    /// `view`, with each line wrapped at `cols` characters (at a space
+    /// when there is one in the line's last part, else in the word), as a
+    /// field of a mono font `cols` characters wide shows it, rather than
+    /// cut with "…": at most `rows` of the rows that makes, the caret's
+    /// among them.
+    pub fn view_wrapped(&self, rows: usize, cols: usize) -> TextAreaView {
+        let rows = rows.max(1);
+        let caret_line = self.text[..self.cursor].matches('\n').count();
+        let col = self.cursor - self.line_start(self.cursor);
+        let mut out: Vec<String> = Vec::new();
+        let (mut caret, mut preedit) = (None, None);
+        for (k, line) in self.text.split('\n').enumerate() {
+            let mut line = line.to_string();
+            let mut comp = None;
+            if k == caret_line && !self.preedit.is_empty() {
+                line.insert_str(col, &self.preedit);
+                comp = Some((col, col + self.preedit.len()));
+            }
+            let at = col + self.preedit.len();
+            let points = wrap_points(&line, cols);
+            let n = points.len();
+            for (j, (start, end)) in points.into_iter().enumerate() {
+                if k == caret_line && caret.is_none() && at >= start && (at < end || j + 1 == n) {
+                    caret = Some((out.len(), at - start));
+                    preedit = comp.filter(|&(a, b)| a >= start && b <= end).map(|(a, b)| (a - start, b - start));
+                }
+                out.push(line[start..end].to_string());
+            }
+        }
+        let caret = caret.unwrap_or_default();
+        let first = (caret.0 + 1).saturating_sub(rows).min(out.len().saturating_sub(rows));
+        let shown = out.into_iter().skip(first).take(rows).collect();
+        TextAreaView { lines: shown, first, caret: (caret.0 - first, caret.1), preedit, all: self.all }
+    }
+
+    /// Rows the text takes wrapped at `cols` characters (`view_wrapped`).
+    pub fn rows_wrapped(&self, cols: usize) -> usize {
+        self.text.split('\n').map(|l| wrap_points(l, cols).len()).sum::<usize>().max(1)
+    }
+
     /// The editing keys of a multi-line field: Return is a new line, the
     /// arrows and ⌘ / ⌃ keys move and delete as in the commit message.
     /// What the caller acts on (⌘↩, Esc) is never taken here.
@@ -286,6 +346,25 @@ mod tests {
         let mut a = TextArea::default();
         a.insert(text);
         a
+    }
+
+    /// A long line wraps at a space, or in a word that has none; the
+    /// caret's row is among those shown.
+    #[test]
+    fn long_lines_wrap() {
+        let mut a = area("Ranks the history by directory and then by recency\nok");
+        let v = a.view_wrapped(10, 20);
+        assert_eq!(v.lines, ["Ranks the history ", "by directory and ", "then by recency", "ok"]);
+        assert_eq!(a.rows_wrapped(20), 4);
+        assert_eq!(v.caret, (3, 2));
+        let v = a.view_wrapped(2, 20);
+        assert_eq!((v.lines.len(), v.first, v.caret), (2, 2, (1, 2)));
+        a.cursor = 10;
+        let v = a.view_wrapped(1, 20);
+        assert_eq!((v.lines.clone(), v.caret), (vec!["Ranks the history ".to_string()], (0, 10)));
+        let word = area(&"x".repeat(25));
+        assert_eq!(word.view_wrapped(5, 10).lines, ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"]);
+        assert_eq!(area("").view_wrapped(3, 10).lines, [""]);
     }
 
     #[test]

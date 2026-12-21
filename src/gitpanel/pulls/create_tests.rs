@@ -78,6 +78,11 @@ fn field(p: &Panel) -> (String, Option<String>, String, bool) {
     (r.field.area.lines.join("\n"), r.field.note, b.button.label, b.button.disabled)
 }
 
+/// The lines of plain text of the form, in order.
+fn texts(p: &Panel) -> Vec<String> {
+    page(p).rows.into_iter().filter_map(|(_, r)| if let PullKind::Text { spans, .. } = r.kind { Some(spans.into_iter().map(|s| s.text).collect()) } else { None }).collect()
+}
+
 fn note_button(p: &Panel, label: &str) -> Option<u8> {
     page(p).rows.into_iter().find_map(|(_, r)| match r.kind {
         PullKind::Note { button: Some(b), .. } if b.button.label == label => Some(b.action),
@@ -107,7 +112,9 @@ fn a_new_pull_request_is_pushed_first_then_created_and_opened() {
     let (text, why, label, off) = field(&p);
     assert_eq!(text, "Add the history palette\n\n## Why");
     assert!(off && label == "Create pull request");
-    assert_eq!(why.as_deref(), Some("feat/history-palette is not on GitHub yet: push it first."));
+    // Beside the button, in a few words; over the field, whole.
+    assert_eq!(why.as_deref(), Some("Push first (p)"));
+    assert_eq!(texts(&p).last().map(String::as_str), Some("feat/history-palette is not on GitHub yet: push it first."));
     // ⌘↩ while blocked: not created, and why.
     p.key(&Key::Enter, cmd());
     assert!(!waiting(&p).contains(&(WRITE_LANE, "pr-new-create")));
@@ -176,6 +183,70 @@ fn the_base_is_chosen_from_a_menu_and_a_refusal_keeps_the_text() {
     assert_eq!(v.banner.map(|b| (b.strong, b.text)), Some(("Not created.".to_string(), "A pull request already exists for nyx-term:feat/history-palette.".to_string())));
     assert_eq!(field(&q).0, "One");
     assert_eq!(q.stacks[1].top().page, Page::Detail("new:feat/history-palette".into()));
+}
+
+/// A short window at 518 points: the field leaves the form little room,
+/// so the rows scroll; the base's menu scrolls into view as it opens and
+/// a click on an entry chooses it; the commits, Push first and why Create
+/// is off are all there, wrapped, not cut; a long description wraps.
+#[test]
+fn the_form_scrolls_and_wraps_at_a_narrow_width() {
+    let t = Temp::new("new-pr-narrow");
+    let commits: Vec<Commit> = (0..12).map(|i| commit_of(&format!("Commit number {i}"), "")).collect();
+    let mut p = form(&t, prep(Pushed::No, commits, None));
+    // The narrow panel (520 points) of a window under 1180 points wide.
+    p.set_window(1000.0, 520.0);
+    p.key(&Key::Escape, Mods::default());
+    let shown = |p: &Panel| page(p).rows.into_iter().map(|(_, r)| r.kind).collect::<Vec<_>>();
+    // Push first is a button in view.
+    assert!(note_button(&p, "Push first").is_some());
+    // The reason is wrapped over lines, every word of it there (the
+    // wheel brings them in).
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..30 {
+        for l in texts(&p) {
+            if !seen.contains(&l) {
+                seen.push(l);
+            }
+        }
+        p.scroll(20.0);
+    }
+    for _ in 0..30 {
+        p.scroll(-20.0);
+    }
+    let why = seen.into_iter().skip(1).collect::<Vec<_>>().join(" ");
+    assert_eq!(why.split_whitespace().collect::<Vec<_>>().join(" "), "feat/history-palette is not on GitHub yet: push it first.");
+    // The commits are below: the wheel brings them.
+    let commit_rows = |p: &Panel| shown(p).into_iter().filter(|k| matches!(k, PullKind::Commit { .. })).count();
+    for _ in 0..40 {
+        p.scroll(60.0);
+    }
+    assert!(commit_rows(&p) > 0, "{:?}", shown(&p));
+    assert!(shown(&p).iter().any(|k| matches!(k, PullKind::Commit { subject, .. } if subject == "Commit number 11")), "the last commit is reached");
+    // Back up; `b` opens the menu and it is in view.
+    for _ in 0..40 {
+        p.scroll(-60.0);
+    }
+    for _ in 0..40 {
+        p.scroll(60.0);
+    }
+    key(&mut p, "b");
+    let entries: Vec<String> = shown(&p).into_iter().filter_map(|k| if let PullKind::MenuItem { label, .. } = k { Some(label) } else { None }).collect();
+    assert_eq!(entries, ["main", "release/1.0"], "the menu shows");
+    // A click on an entry chooses it (the form reads again for it).
+    super::tests::drop_tasks(&mut p);
+    p.click_item(create::MENU + 1);
+    assert_eq!(waiting(&p), [(READ, "pr-new-prep")]);
+    // A long description line wraps in the field rather than being cut.
+    let mut q = form(&t, prep(Pushed::Yes { behind: 0 }, vec![commit_of("One", "")], None));
+    q.set_window(1000.0, 900.0);
+    q.click_action(create::FIELD);
+    q.key(&Key::Down, cmd());
+    q.paste(&"word ".repeat(40));
+    let (text, ..) = field(&q);
+    assert!(!text.contains('…'), "{text}");
+    assert!(text.lines().count() >= 3, "{text}");
+    assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
 }
 
 /// The Overview's branch card and the Branches screen offer it for a

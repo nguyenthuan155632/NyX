@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::raw::{self, Nodes, RawActor, RawContexts, RawLatestReview, RawPr, RawRequest, at, items, pr_fragment};
 use super::time::parse_time;
@@ -84,12 +85,16 @@ impl PrState {
 pub enum CheckState {
     /// Finished and succeeded.
     Passed,
-    /// Finished and failed, timed out, was cancelled or needs action.
+    /// Finished and failed, errored, timed out, could not start or
+    /// needs action: what GitHub marks with a red cross.
     Failed,
     /// Queued, running or waiting.
     Pending,
     /// Skipped, neutral or stale: neither passed nor failed.
     Skipped,
+    /// Cancelled (by hand, or by a newer run of its workflow): grey on
+    /// GitHub, not a failure.
+    Cancelled,
 }
 
 impl CheckState {
@@ -100,7 +105,15 @@ impl CheckState {
             CheckState::Failed => "Failed",
             CheckState::Pending => "Pending",
             CheckState::Skipped => "Skipped",
+            CheckState::Cancelled => "Cancelled",
         }
+    }
+
+    /// Neither passed, failed nor still running (skipped, neutral, stale,
+    /// cancelled): counted apart, and blocking nothing GitHub's own
+    /// "checks" summary would not.
+    pub fn is_neither(self) -> bool {
+        matches!(self, CheckState::Skipped | CheckState::Cancelled)
     }
 
     /// A check run's state from its status and conclusion, or a status
@@ -109,7 +122,8 @@ impl CheckState {
     pub(crate) fn from_raw(status_or_state: &str, conclusion: Option<&str>) -> CheckState {
         match conclusion.unwrap_or(status_or_state) {
             "SUCCESS" => CheckState::Passed,
-            "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => CheckState::Failed,
+            "FAILURE" | "ERROR" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => CheckState::Failed,
+            "CANCELLED" => CheckState::Cancelled,
             "NEUTRAL" | "SKIPPED" | "STALE" => CheckState::Skipped,
             _ => CheckState::Pending,
         }
@@ -126,7 +140,7 @@ pub struct ChecksSummary {
     pub failed: u32,
     /// Checks still queued or running.
     pub pending: u32,
-    /// Checks skipped or neutral.
+    /// Checks skipped, neutral, stale or cancelled.
     pub skipped: u32,
     /// All checks on the head commit.
     pub total: u32,
@@ -141,26 +155,22 @@ impl ChecksSummary {
     pub(crate) fn from_raw(contexts: Option<RawContexts>) -> ChecksSummary {
         let Some(c) = contexts else { return ChecksSummary::default() };
         let mut s = ChecksSummary::default();
-        let counts = c.check_run_counts_by_state.into_iter().flatten().chain(c.status_context_counts_by_state.into_iter().flatten());
+        let raw: Vec<raw::RawContext> = c.nodes.into_iter().flatten().collect();
+        // GitHub's counts take every run, a cancelled one a newer run
+        // replaced too: the nodes, when they are all there, count each
+        // check once, by its latest run, as GitHub's checks show them.
+        let all = c.total_count > 0 && raw.len() >= c.total_count as usize;
+        let nodes = latest_runs(raw);
+        let counts = c.check_run_counts_by_state.into_iter().flatten().chain(c.status_context_counts_by_state.into_iter().flatten()).filter(|_| !all);
         let mut counted = false;
         for count in counts {
             counted = true;
-            match CheckState::from_raw(&count.state, None) {
-                CheckState::Passed => s.passed += count.count,
-                CheckState::Failed => s.failed += count.count,
-                CheckState::Pending => s.pending += count.count,
-                CheckState::Skipped => s.skipped += count.count,
-            }
+            s.add(CheckState::from_raw(&count.state, None), count.count);
         }
-        for node in c.nodes.into_iter().flatten() {
+        for node in nodes {
             let state = context_state(&node);
             if !counted {
-                match state {
-                    CheckState::Passed => s.passed += 1,
-                    CheckState::Failed => s.failed += 1,
-                    CheckState::Pending => s.pending += 1,
-                    CheckState::Skipped => s.skipped += 1,
-                }
+                s.add(state, 1);
             }
             if state == CheckState::Failed {
                 s.failing.push(context_name(&node));
@@ -178,6 +188,53 @@ impl ChecksSummary {
         };
         s
     }
+}
+
+impl ChecksSummary {
+    fn add(&mut self, state: CheckState, n: u32) {
+        match state {
+            CheckState::Passed => self.passed += n,
+            CheckState::Failed => self.failed += n,
+            CheckState::Pending => self.pending += n,
+            CheckState::Skipped | CheckState::Cancelled => self.skipped += n,
+        }
+    }
+}
+
+/// One check, whatever its runs: its kind, its workflow (or app), its name.
+type RunKey = (String, Option<String>, String);
+
+/// The contexts as GitHub's checks list them: of several runs of one check
+/// on the commit (one cancelled by the run after it, a re-run), only the
+/// latest, where the first of them was. Status contexts come one per
+/// context already.
+pub(crate) fn latest_runs(nodes: Vec<raw::RawContext>) -> Vec<raw::RawContext> {
+    let key = |c: &raw::RawContext| {
+        let workflow = c.check_suite.as_ref().and_then(|s| s.workflow_run.as_ref()).and_then(|r| r.workflow.as_ref()).and_then(|w| w.name.clone());
+        let app = c.check_suite.as_ref().and_then(|s| s.app.as_ref()).and_then(|a| a.name.clone());
+        (c.typename.clone(), workflow.or(app), context_name(c))
+    };
+    // A later start wins; without times, the later in GitHub's order.
+    let mut best: HashMap<RunKey, usize> = HashMap::new();
+    let mut first: HashMap<RunKey, usize> = HashMap::new();
+    for (i, c) in nodes.iter().enumerate() {
+        let k = key(c);
+        first.entry(k.clone()).or_insert(i);
+        let newer = best.get(&k).is_none_or(|&b| c.started_at.as_deref().unwrap_or("") >= nodes[b].started_at.as_deref().unwrap_or(""));
+        if newer {
+            best.insert(k, i);
+        }
+    }
+    let mut kept: Vec<(usize, raw::RawContext)> = nodes
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let k = key(&c);
+            (best.get(&k) == Some(&i)).then(|| (first[&k], c))
+        })
+        .collect();
+    kept.sort_by_key(|(at, _)| *at);
+    kept.into_iter().map(|(_, c)| c).collect()
 }
 
 /// A check run's or status context's state.
@@ -1002,14 +1059,48 @@ pub(crate) mod tests {
     fn check_states() {
         use CheckState as C;
         assert_eq!(C::from_raw("COMPLETED", Some("SUCCESS")), C::Passed);
-        for failed in ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"] {
+        for failed in ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"] {
             assert_eq!(C::from_raw("COMPLETED", Some(failed)), C::Failed);
         }
-        assert_eq!(C::from_raw("COMPLETED", Some("SKIPPED")), C::Skipped);
-        assert_eq!(C::from_raw("COMPLETED", Some("NEUTRAL")), C::Skipped);
+        // As GitHub shows them: grey, not failures.
+        assert_eq!(C::from_raw("COMPLETED", Some("CANCELLED")), C::Cancelled);
+        for neither in ["SKIPPED", "NEUTRAL", "STALE"] {
+            assert_eq!(C::from_raw("COMPLETED", Some(neither)), C::Skipped);
+        }
+        assert!(C::Cancelled.is_neither() && C::Skipped.is_neither() && !C::Failed.is_neither());
         assert_eq!(C::from_raw("IN_PROGRESS", None), C::Pending);
         assert_eq!(C::from_raw("ERROR", None), C::Failed);
         assert_eq!(C::from_raw("EXPECTED", None), C::Pending);
+    }
+
+    /// A run cancelled by a newer run of the same check on the head commit
+    /// counts for nothing: the newer run decides, as on GitHub.
+    #[test]
+    fn the_latest_run_of_a_check_decides() {
+        let run = |name: &str, conclusion: &str, started: &str| {
+            json!({ "__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion, "startedAt": started,
+                "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } })
+        };
+        let contexts = |nodes: Vec<Value>, counts: Value| -> RawContexts {
+            serde_json::from_value(json!({ "totalCount": nodes.len(), "checkRunCountsByState": counts, "nodes": nodes })).unwrap()
+        };
+        // The cancelled run first, its re-run after: passed.
+        let nodes = vec![run("Test", "CANCELLED", "2026-01-01T10:00:00Z"), run("Test", "SUCCESS", "2026-01-01T10:05:00Z"), run("Lint", "SUCCESS", "2026-01-01T10:00:00Z")];
+        let counts = json!([{ "state": "CANCELLED", "count": 1 }, { "state": "SUCCESS", "count": 2 }]);
+        let s = ChecksSummary::from_raw(Some(contexts(nodes, counts)));
+        assert_eq!((s.passed, s.failed, s.skipped, s.total, s.state), (2, 0, 0, 2, Some(CheckState::Passed)));
+        assert!(s.failing.is_empty());
+        // The newer run is the one that failed, whatever the order.
+        let nodes = vec![run("Test", "FAILURE", "2026-01-01T10:05:00Z"), run("Test", "SUCCESS", "2026-01-01T10:00:00Z")];
+        let s = ChecksSummary::from_raw(Some(contexts(nodes, json!([]))));
+        assert_eq!((s.failed, s.total, s.failing.clone()), (1, 1, vec!["Test".to_string()]));
+        // A run cancelled on its own (nothing newer) is not a failure.
+        let s = ChecksSummary::from_raw(Some(contexts(vec![run("Test", "CANCELLED", "2026-01-01T10:00:00Z")], json!([]))));
+        assert_eq!((s.failed, s.skipped, s.state), (0, 1, Some(CheckState::Passed)));
+        // Two checks of the same name in two workflows are two checks.
+        let other = json!({ "__typename": "CheckRun", "name": "Test", "status": "COMPLETED", "conclusion": "FAILURE", "checkSuite": { "workflowRun": { "workflow": { "name": "Nightly" } } } });
+        let s = ChecksSummary::from_raw(Some(contexts(vec![run("Test", "SUCCESS", "2026-01-01T10:00:00Z"), other], json!([]))));
+        assert_eq!((s.passed, s.failed), (1, 1));
     }
 
     #[test]

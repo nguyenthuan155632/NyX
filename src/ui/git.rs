@@ -699,9 +699,26 @@ pub fn sync_parts(sync: &SyncView) -> Vec<SyncPart> {
     parts
 }
 
-/// "↑2 ahead ↓1 behind · fetched 2m ago" from `x`, up to `end`: what does
-/// not fit is left out from the end, whole. A click on it fetches (`f`),
-/// so it shows a hover like a ghost button's.
+/// `sync_parts` in few words, for a narrow header: "↑2 ↓1 · 2m ago", and
+/// "upstream gone" for "origin/x is gone".
+pub fn sync_parts_short(sync: &SyncView) -> Vec<SyncPart> {
+    sync_parts(sync)
+        .into_iter()
+        .map(|(icon, t, tone)| {
+            let t = match icon {
+                Some(_) => t.split(' ').next().unwrap_or_default().to_string(),
+                None if t.ends_with(" is gone") => "upstream gone".into(),
+                None => t.replace("fetched ", ""),
+            };
+            (icon, t, tone)
+        })
+        .collect()
+}
+
+/// "↑2 ahead ↓1 behind · fetched 2m ago" from `x`, up to `end`, in fewer
+/// words when it does not fit (`sync_parts_short`); what still does not
+/// fit is left out from the end, whole. A click on it fetches (`f`), so it
+/// shows a hover like a ghost button's.
 fn sync_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, end: f32, sync: &SyncView) {
     let s = ui.s;
     let size = 12.0 * s;
@@ -709,7 +726,12 @@ fn sync_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, end: f32, sync: 
     let under = out.len();
     let x = x + pad;
     let mut at = x;
-    for (i, (icon, t, tone)) in sync_parts(sync).into_iter().enumerate() {
+    let width = |ui: &mut Ui, parts: &[SyncPart]| parts.iter().enumerate().map(|(i, (icon, t, _))| if i > 0 { 10.0 * s } else { 0.0 } + if icon.is_some() { 16.0 * s } else { 0.0 } + ui.width(t, Font::Mono, size)).sum::<f32>();
+    let mut parts = sync_parts(sync);
+    if x + width(ui, &parts) > end {
+        parts = sync_parts_short(sync);
+    }
+    for (i, (icon, t, tone)) in parts.into_iter().enumerate() {
         let gap = if i > 0 { 10.0 * s } else { 0.0 };
         let iw = if icon.is_some() { 16.0 * s } else { 0.0 };
         let tw = ui.width(&t, Font::Mono, size);
@@ -887,14 +909,26 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
     }
 }
 
-/// Row `i` of a list, `top` points from the list's start: drawn when it
-/// is whole in the list's rect (quads and labels cannot be clipped to it).
+/// Row `i` of a list, `top` points from the list's start: drawn when any
+/// of it is in the list's rect, cut to it (`widgets::clip_band`), so a
+/// tall card scrolled half out still shows its half.
 fn list_row(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usize, top: f32, row: &RowView) {
     let s = ui.s;
     let (top, h) = ((top - v.top) * s, row.height() * s);
-    if top < -0.5 || top + h > list.h + 0.5 {
+    if top + h <= 0.5 || top >= list.h - 0.5 {
         return;
     }
+    let whole = top >= -0.5 && top + h <= list.h + 0.5;
+    let from = widgets::mark(ui, out);
+    list_row_at(ui, out, list, v, i, top, h, row);
+    if !whole {
+        widgets::clip_band(ui, out, from, list.y, list.y + list.h);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_row_at(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usize, top: f32, h: f32, row: &RowView) {
+    let s = ui.s;
     let r = Rect::new(list.x, list.y + top, list.w, h);
     let hit = Hit::GitRow(i);
     // Over the row's own button the row is still under the pointer.
@@ -993,6 +1027,10 @@ fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
         text(out, area.x, y + 36.0 * s, "Single letters work while no field has focus.", (Font::Ui, 12.0 * s, DIM), Some(area.w));
     }
     y += SHEET_HEAD * s;
+    // The text starts after the widest keys of the sheet (PageUp PageDown
+    // is wider than the usual column), the same for every group.
+    let widest = sheet.groups.iter().flat_map(|g| &g.rows).map(|(keys, _)| widgets::keycaps_width(ui, keys)).fold(0.0, f32::max);
+    let col = (84.0 * s).max(widest + 12.0 * s).min(area.w * 0.5);
     for (gi, g) in sheet.groups.iter().enumerate() {
         if gi > 0 {
             y += SHEET_GAP * s;
@@ -1012,7 +1050,7 @@ fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
             if inside(ry, 28.0 * s) {
                 let cy = ry + 14.0 * s;
                 widgets::keycaps(ui, out, x, cy, keys, DIM_RAISED);
-                widgets::text_cut(ui, out, x + 84.0 * s, cy, what, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - 84.0 * s);
+                widgets::text_cut(ui, out, x + col, cy, what, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - col);
             }
             ry += SHEET_ROW * s;
         }
@@ -1027,6 +1065,18 @@ mod tests {
     use crate::ui::{Layout, StatusInfo, TabInfo, build};
 
     use crate::scene::FakeMeasure as Fake;
+
+    /// A narrow header says the sync in fewer words rather than dropping
+    /// the fetch time, and a gone upstream as "upstream gone".
+    #[test]
+    fn the_sync_line_shortens() {
+        let s = SyncView { ahead: Some(0), behind: Some(3), note: None, fetched: Some("2m ago".into()), fetching: false };
+        let texts = |p: Vec<SyncPart>| p.into_iter().map(|x| x.1).collect::<Vec<_>>();
+        assert_eq!(texts(sync_parts(&s)), ["0 ahead", "3 behind", "· fetched 2m ago"]);
+        assert_eq!(texts(sync_parts_short(&s)), ["0", "3", "· 2m ago"]);
+        let gone = SyncView { note: Some("origin/feat/x is gone".into()), fetched: None, ..SyncView::default() };
+        assert_eq!(texts(sync_parts_short(&gone)), ["upstream gone"]);
+    }
 
     fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo, git: Option<&'a GitView>) -> UiState<'a> {
         UiState {
@@ -1159,7 +1209,8 @@ mod tests {
         }
     }
 
-    /// Rows are where the list maths says, and only whole ones are drawn.
+    /// Rows are where the list maths says; one partly in the list is drawn
+    /// and takes clicks only on its part in the list.
     #[test]
     fn rows_hit_where_they_are() {
         let (t, status) = (Vec::new(), StatusInfo::default());
@@ -1172,11 +1223,13 @@ mod tests {
         let heights: Vec<f32> = (0..40).map(|i| if i % 4 == 0 { 56.0 } else { 28.0 }).collect();
         let t = tops(&heights);
         for (r, i) in &rows {
-            assert_eq!(r.y, a.list.y + (t[*i] - 30.0) * 2.0, "row {i}");
-            assert!(r.y >= a.list.y && r.y + heights[*i] * 2.0 <= a.list.y + a.list.h + 0.5);
+            let y = a.list.y + (t[*i] - 30.0) * 2.0;
+            assert_eq!(r.y, y.max(a.list.y), "row {i}");
+            assert!(r.y >= a.list.y && r.y < a.list.y + a.list.h);
         }
-        assert_eq!(rows[0].1, 1, "row 0 is scrolled past, row 1 starts below the top");
-        let (x, y) = centre(rows[0].0);
+        assert_eq!((rows[0].1, rows[0].0.h), (0, (56.0 - 30.0 + ROW_GAP) * 2.0), "row 0's part below the top, with its gap");
+        assert_eq!(rows[1].1, 1);
+        let (x, y) = centre(rows[1].0);
         assert_eq!(l.hit(x, y), Hit::GitRow(1));
     }
 

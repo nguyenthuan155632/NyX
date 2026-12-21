@@ -162,6 +162,29 @@ impl Content {
     fn next_y(&self) -> f32 {
         self.above + self.layout.total + self.after.last().map_or(0.0, |a| a.1)
     }
+
+    /// Top and bottom of the first insert whose item is `is`.
+    fn insert_span(&self, is: impl Fn(&Item) -> bool) -> Option<(f32, f32)> {
+        let (mut top, mut j) = (0.0, 0);
+        for i in &self.inserts {
+            match i.after {
+                None => {
+                    if is(&i.item) {
+                        return Some((top, top + i.height));
+                    }
+                    top += i.height;
+                }
+                Some(a) => {
+                    if is(&i.item) {
+                        let end = self.above + self.layout.tops[a] + self.layout.rows[a].height() + self.after[j].1;
+                        return Some((end - i.height, end));
+                    }
+                    j += 1;
+                }
+            }
+        }
+        None
+    }
 }
 
 /// What a submit or discard dialog was opened on: that pull request at
@@ -242,7 +265,8 @@ pub struct Review {
     failed: Option<(String, String)>,
     /// A review being submitted or discarded, by pull request (kept across
     /// reviews of other pull requests).
-    busy: HashMap<u32, &'static str>,
+    /// The button it went from and what that button says meanwhile.
+    busy: HashMap<u32, (u8, &'static str)>,
     /// What the submit or discard dialog open was asked for.
     asked: Option<Asked>,
     /// GitHub changed: the lists and "Needs your attention" read again.
@@ -253,6 +277,8 @@ pub struct Review {
     /// hidden comments shown.
     folds: HashMap<(String, usize), bool>,
     unhidden: HashSet<String>,
+    /// Resolved threads opened to read their comments, by id.
+    open_threads: HashSet<String>,
 }
 
 fn button(label: &str, keys: Option<&str>, kind: ButtonKind) -> ButtonView {
@@ -399,6 +425,7 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
         k(&["⇧J", "⇧K"], "Choose a range of lines (⇧-click too)"),
         k(&["r"], "Reply to the line's thread  (read again after an error)"),
         k(&["x"], "Resolve the line's thread"),
+        k(&["z"], "Show or hide the line's resolved thread (every one of the file elsewhere)"),
         k(&["d"], "Unified / split"),
         k(&["t"], "Filter files"),
         k(&["↩"], "Fold or unfold a directory"),
@@ -719,6 +746,8 @@ impl Review {
             parts.push((*y, l));
             *y += h;
         };
+        // A resolved thread is folded, as GitHub folds it, until opened.
+        let folded = t.resolved && !self.open_threads.contains(&t.id);
         if top || t.resolved {
             let line = t.line.or(t.original_line).map(|n| format!("line {n}")).unwrap_or_default();
             let mut chips = Vec::new();
@@ -728,11 +757,12 @@ impl Review {
             if t.resolved {
                 chips.push(ChipView { text: "Resolved".into(), style: ChipStyle::Plain, icon: Some(Icon::Check), tone: Tone::Mint, ..ChipView::default() });
             }
-            let text = if t.resolved && !top { format!("{} comment{}", t.comments.len(), if t.comments.len() == 1 { "" } else { "s" }) } else { line };
+            let n = t.comments.len();
+            let text = if t.resolved && !top { format!("{n} comment{}", if n == 1 { "" } else { "s" }) } else { line };
             push(&mut parts, &mut y, CardLine::Place { text, chips });
             y += CARD_BETWEEN;
         }
-        if !t.resolved {
+        if !folded {
             for c in &t.comments {
                 let mut name = if c.author.login == d.viewer { "you".to_string() } else { c.author.display_name().to_string() };
                 if c.bot {
@@ -795,7 +825,12 @@ impl Review {
         } else {
             let label = if t.resolved { "Unresolve" } else { "Resolve" };
             let resolve = ActionView { button: ButtonView { icon: Some(Icon::Check), ..button(label, None, ButtonKind::Ghost) }, action: 0 };
-            push(&mut parts, &mut y, CardLine::Actions { reply: (!t.resolved).then_some(0), resolve: Some(resolve) });
+            let fold = t.resolved.then(|| {
+                let n = t.comments.len();
+                let label = if folded { format!("Show {n} comment{}", if n == 1 { "" } else { "s" }) } else { "Hide".to_string() };
+                ActionView { button: button(&label, Some("z"), ButtonKind::Ghost), action: 0 }
+            });
+            push(&mut parts, &mut y, CardLine::Actions { reply: (!t.resolved).then_some(0), resolve: Some(resolve), fold });
         }
         if let Some(links) = links {
             let base = links.len() as u32;
@@ -1175,6 +1210,30 @@ impl Review {
         })
     }
 
+    /// Open resolved thread `id`, or fold it again.
+    fn toggle_thread(&mut self, id: String) {
+        if !self.open_threads.remove(&id) {
+            self.open_threads.insert(id);
+        }
+    }
+
+    /// Every resolved thread of the file shown opened, or, when all are
+    /// open, folded again.
+    fn toggle_file_threads(&mut self, d: Option<&PullRequestDetail>) {
+        let Some(path) = self.current.clone() else {
+            return;
+        };
+        let ids: Vec<String> = d.map(|d| d.threads.iter().filter(|t| t.resolved && t.path == path).map(|t| t.id.clone()).collect()).unwrap_or_default();
+        let open = ids.iter().any(|id| !self.open_threads.contains(id));
+        for id in ids {
+            if open {
+                self.open_threads.insert(id);
+            } else {
+                self.open_threads.remove(&id);
+            }
+        }
+    }
+
     fn reply_to(&mut self, id: String, ctx: &Ctx) -> Reply {
         if let Err(why) = self.writer(ctx) {
             return self.refuse("Can't reply.", why);
@@ -1348,7 +1407,7 @@ impl Review {
             let Some(id) = pending.filter(|id| asked.pending.as_ref() == Some(id)) else {
                 return self.refuse("Not discarded.", "Your pending review changed since you asked. Look at it again, then discard.");
             };
-            self.busy.insert(n, "Discarding…");
+            self.busy.insert(n, (DISCARD, "Discarding…"));
             self.failed = None;
             ctx.run(Job::new(WRITE_LANE, "rv-discard", move |_| Ok::<_, Error>((n, gh.discard_review(&id)))));
             return Reply::Handled;
@@ -1371,7 +1430,12 @@ impl Review {
         // GitHub cannot put it on a commit pushed since or on another
         // pending review.
         let (pr_id, body, head, pending) = (d.summary.id.clone(), text.trim().to_string(), asked.head, asked.pending);
-        self.busy.insert(n, "Submitting…");
+        let from = match event {
+            ReviewEvent::Approve => SUBMIT_APPROVE,
+            ReviewEvent::RequestChanges => SUBMIT_CHANGES,
+            _ => SUBMIT_COMMENT,
+        };
+        self.busy.insert(n, (from, "Submitting…"));
         self.failed = None;
         ctx.run(Job::new(WRITE_LANE, "rv-submit", move |_| {
             let shown = ReviewTarget { head: Some(head.as_str()).filter(|h| !h.is_empty()), pending: pending.as_deref() };
@@ -1596,9 +1660,58 @@ impl Review {
 
     pub fn key(&mut self, key: &Key, m: Mods, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
         let d = self.own(d);
+        let before = self.field_shape();
         let reply = self.key_in(key, m, d, ctx);
         self.settle(d, ctx);
+        self.follow_field(before, d, ctx);
         reply
+    }
+
+    /// The field being written in and its lines, to see it open or grow.
+    fn field_shape(&self) -> Option<(Draft, usize)> {
+        let k = self.composing.clone().filter(|_| self.typing)?;
+        let rows = self.drafts.get(&k).map_or(1, TextArea::line_count);
+        Some((k, rows))
+    }
+
+    /// The field opened (`c`, Reply…) or grew since `before`: scrolled
+    /// into view, so a field opened under a line near the bottom is not
+    /// left out of sight.
+    fn follow_field(&mut self, before: Option<(Draft, usize)>, d: Option<&PullRequestDetail>, ctx: &Ctx) {
+        let now = self.field_shape();
+        if now.is_some() && now != before {
+            self.reveal_field(d, ctx);
+        }
+    }
+
+    /// Scroll so the field being written in shows whole, with the line it
+    /// is on when both fit; for a reply, the thread's card down to its
+    /// field.
+    fn reveal_field(&mut self, d: Option<&PullRequestDetail>, ctx: &Ctx) {
+        let Some((c, room, _)) = self.laid(d, ctx) else {
+            return;
+        };
+        let span = match &self.composing {
+            Some(Draft::Line { .. }) => c.insert_span(|i| matches!(i, Item::Composer(_))).map(|(y0, y1)| {
+                let line = self.cursor_stop(&c.layout).map_or(y0, |k| c.stop_span(k).0.min(y0));
+                (if y1 - line <= room { line } else { y0 }, y1)
+            }),
+            Some(Draft::Reply { thread }) => {
+                let index = d.and_then(|d| d.threads.iter().position(|t| t.id == *thread));
+                c.insert_span(|i| matches!(i, Item::Thread { index: x, .. } if Some(*x) == index))
+            }
+            None => None,
+        };
+        let Some((y0, y1)) = span else {
+            return;
+        };
+        if y1 > self.top + room {
+            self.top = y1 - room;
+        }
+        if y0 < self.top {
+            self.top = y0;
+        }
+        self.clamp(c.total, room);
     }
 
     fn key_in(&mut self, key: &Key, m: Mods, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
@@ -1707,6 +1820,15 @@ impl Review {
                         None => self.refuse("No thread here.", "Move to a line with a thread (j / k), or start one with c."),
                     };
                 }
+                // A resolved thread on the cursor's line opens or folds;
+                // elsewhere every resolved thread of the file does.
+                "z" => {
+                    match self.thread_at_cursor(d, ctx).filter(|t| t.resolved) {
+                        Some(t) => self.toggle_thread(t.id.clone()),
+                        None => self.toggle_file_threads(d),
+                    }
+                    return Reply::Handled;
+                }
                 "x" => {
                     return match self.thread_at_cursor(d, ctx) {
                         Some(t) => self.resolve(t, ctx),
@@ -1779,8 +1901,10 @@ impl Review {
 
     pub fn action(&mut self, index: u8, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
         let d = self.own(d);
+        let before = self.field_shape();
         let reply = self.action_in(index, d, ctx);
         self.settle(d, ctx);
+        self.follow_field(before, d, ctx);
         reply
     }
 
@@ -1825,7 +1949,11 @@ impl Review {
                 let Some(id) = built.threads.get(slot).cloned() else {
                     return Reply::Handled;
                 };
-                if (i - THREAD).is_multiple_of(2) {
+                let resolved = d.and_then(|d| d.threads.iter().find(|t| t.id == id)).is_some_and(|t| t.resolved);
+                if (i - THREAD).is_multiple_of(2) && resolved {
+                    self.toggle_thread(id);
+                    Reply::Handled
+                } else if (i - THREAD).is_multiple_of(2) {
                     self.reply_to(id, ctx)
                 } else {
                     match d.and_then(|d| d.threads.iter().find(|t| t.id == id)) {
@@ -1967,13 +2095,15 @@ impl Review {
             None => "No pending review · c comments on a line; a review can also go without line comments".into(),
         };
         let busy = self.number.and_then(|n| self.busy.get(&n).copied());
-        let b = |label: &str, keys: &str, kind: ButtonKind, action: u8, disabled: bool| ActionView {
-            button: ButtonView { disabled: disabled || off || busy.is_some(), ..button(busy.filter(|_| action == SUBMIT_APPROVE).unwrap_or(label), Some(keys), kind) },
+        // "Submitting…" on the button that was used, not always Approve.
+        let said = |action: u8, label: &'static str| busy.filter(|b| b.0 == action).map_or(label, |b| b.1);
+        let b = |label: &'static str, keys: &str, kind: ButtonKind, action: u8, disabled: bool| ActionView {
+            button: ButtonView { disabled: disabled || off || busy.is_some(), ..button(said(action, label), Some(keys), kind) },
             action,
         };
         let mut buttons = Vec::new();
         if pending.is_some() {
-            buttons.push(ActionView { button: ButtonView { disabled: off || busy.is_some(), ..button("Discard…", None, ButtonKind::Ghost) }, action: DISCARD });
+            buttons.push(ActionView { button: ButtonView { disabled: off || busy.is_some(), ..button(said(DISCARD, "Discard…"), None, ButtonKind::Ghost) }, action: DISCARD });
         }
         buttons.push(b("Comment", "⌥↩", ButtonKind::Default, SUBMIT_COMMENT, false));
         buttons.push(ActionView { button: ButtonView { icon: Some(Icon::Pencil), ..b("Request changes", "⇧⌘↩", ButtonKind::Default, SUBMIT_CHANGES, own).button }, action: SUBMIT_CHANGES });
@@ -2136,7 +2266,9 @@ impl Review {
         let c = self.content(file, layout, d, mode == Mode::Split, g.diff_rows.w, ctx);
         let room = g.diff_rows.h;
         let top = self.top.clamp(0.0, (c.total - room).max(0.0));
-        let in_view = |y: f32, h: f32| y >= top - 0.5 && y + h <= top + room + 0.5;
+        // Anything of a row in view is drawn: the part of a tall card, or
+        // of the field under the line, that is out of view is cut off.
+        let in_view = |y: f32, h: f32| y + h > top + 0.5 && y < top + room - 0.5;
         let cursor = self.cursor_stop(&c.layout);
         // The lines of a range being chosen, both ends included.
         let range = self.anchor.and_then(|(h, l, _)| c.layout.stop_of(h, l)).zip(cursor).map(|(a, b)| (a.min(b), a.max(b)));
@@ -2164,9 +2296,13 @@ impl Review {
                     let slot = threads.len();
                     threads.push(t.id.clone());
                     for (_, part) in &mut card.parts {
-                        if let CardLine::Actions { reply, resolve } = part {
+                        if let CardLine::Actions { reply, resolve, fold } = part {
                             let ok = slot < THREADS;
                             *reply = reply.and(ok.then_some(THREAD + 2 * slot as u8));
+                            // A resolved thread has no Reply…: its slot is Show / Hide.
+                            if let Some(f) = fold.as_mut() {
+                                f.action = if ok { THREAD + 2 * slot as u8 } else { u8::MAX - 1 };
+                            }
                             if let Some(r) = resolve.as_mut() {
                                 r.action = if ok { THREAD + 2 * slot as u8 + 1 } else { u8::MAX - 1 };
                             }

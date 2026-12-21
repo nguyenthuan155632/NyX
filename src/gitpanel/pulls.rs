@@ -78,6 +78,9 @@ pub(crate) struct Listing {
     offline: Option<String>,
 }
 
+/// How long after opening a pull request the lists are read once more.
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(4);
+
 #[derive(Default)]
 pub struct Pulls {
     filter: Filter,
@@ -88,6 +91,8 @@ pub struct Pulls {
     /// The sort menu is open over the list.
     sorting: bool,
     lists: [Option<Listed>; 5],
+    /// When to read the lists once more after a pull request was opened.
+    recheck: Option<Instant>,
     /// A read of each filter's list is out.
     reading: [bool; 5],
     /// The next page of the shown list is being read.
@@ -158,7 +163,8 @@ pub fn checks_cell(pr: &PullRequest) -> Cell {
     let c = &pr.checks;
     let (icon, tone) = match c.state {
         None => return Cell { icon: None, tone: Tone::Dim, text: "—".into(), mono: true },
-        Some(CheckState::Passed) | Some(CheckState::Skipped) => (Icon::Check, Tone::Mint),
+        // Skipped and cancelled runs (one a newer run replaced) fail nothing.
+        Some(CheckState::Passed | CheckState::Skipped | CheckState::Cancelled) => (Icon::Check, Tone::Mint),
         Some(CheckState::Failed) => (Icon::Cross, Tone::Danger),
         Some(CheckState::Pending) => (Icon::Clock, Tone::Amber),
     };
@@ -997,7 +1003,10 @@ impl Screen for Pulls {
                 let created = t == "pr-new-create";
                 let reply = self.create.done(d, ctx);
                 if created && ctx.github.access == Access::Ready {
+                    // The list as it was has no new pull request: read
+                    // again now, and once more shortly.
                     self.load(ctx);
+                    self.recheck = Some(Instant::now() + RECHECK);
                 }
                 reply
             }
@@ -1067,6 +1076,65 @@ impl Screen for Pulls {
         *self = Pulls { sorts: std::mem::take(&mut self.sorts), ..Pulls::default() };
     }
 
+    fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
+        let mut asked = false;
+        // The lists again a little after a pull request was opened here:
+        // GitHub's search has it only after a moment.
+        if let Some(at) = self.recheck
+            && at <= now
+        {
+            self.recheck = None;
+            if ctx.github.access == Access::Ready {
+                // The other filters' lists are read when chosen.
+                let shown = index(self.filter.0);
+                for (i, l) in self.lists.iter_mut().enumerate() {
+                    if i != shown {
+                        *l = None;
+                    }
+                }
+                self.load(ctx);
+                asked = true;
+            }
+        }
+        let (pulled, next) = self.pull.due(now, ctx);
+        let next = match (self.recheck, next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        (asked || pulled, next)
+    }
+
+    fn menu_open(&self, page: &Page) -> bool {
+        match page {
+            Page::List => self.sorting,
+            Page::Detail(id) if is_new(id) => self.create.menu_open(),
+            Page::Detail(id) if is_review(id) => false,
+            Page::Detail(_) => self.pull.menu_open(),
+        }
+    }
+
+    fn menu_owns(&self, page: &Page, hit: &crate::ui::Hit) -> bool {
+        use crate::ui::Hit;
+        match page {
+            // The sort menu's entries are the rows under the chips; the
+            // sort button closes it.
+            Page::List => matches!(*hit, Hit::GitRow(r) | Hit::GitRowAction(r, _) if r >= 1) || *hit == Hit::GitAction(SORT),
+            Page::Detail(id) if is_new(id) => self.create.menu_owns(hit),
+            Page::Detail(id) if is_review(id) => false,
+            Page::Detail(_) => self.pull.menu_owns(hit),
+        }
+    }
+
+    fn close_menu(&mut self) {
+        self.sorting = false;
+        self.create.close_menu();
+        self.pull.close_menu();
+    }
+
+    fn click_chooses(&self, page: &Page, row: usize) -> bool {
+        *page == Page::List && self.sorting && row >= 1
+    }
+
     fn escape(&mut self, page: &Page) -> bool {
         if *page == Page::List && self.sorting {
             self.sorting = false;
@@ -1096,6 +1164,7 @@ impl Screen for Pulls {
 
     fn scroll(&mut self, page: &Page, points: f32, ctx: &Ctx) -> bool {
         match page {
+            Page::Detail(id) if is_new(id) => self.create.scroll(points, ctx),
             Page::Detail(id) if is_review(id) => self.review.scroll(points, self.pull.detail_ref(), ctx),
             Page::Detail(_) => self.pull.scroll(points, ctx),
             Page::List => false,

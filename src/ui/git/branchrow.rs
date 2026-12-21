@@ -38,9 +38,9 @@ pub enum PrMark {
     Draft,
     /// Merged (the merge icon, purple).
     Merged,
-    /// Open, no checks (the pull request icon, dim).
+    /// Open, no checks (the pull request icon, mint).
     Open,
-    /// Closed without merging (✕, dim).
+    /// Closed without merging (the pull request icon, red).
     Closed,
 }
 
@@ -75,8 +75,10 @@ impl PrMark {
             PrMark::Pending => (Icon::Clock, Tone::Amber),
             PrMark::Draft => (Icon::Draft, Tone::Dim),
             PrMark::Merged => (Icon::Merge, Tone::Purple),
-            PrMark::Open => (Icon::PullRequest, Tone::Dim),
-            PrMark::Closed => (Icon::Cross, Tone::Dim),
+            // As GitHub colours a pull request's state: open green,
+            // closed red, merged purple, draft grey.
+            PrMark::Open => (Icon::PullRequest, Tone::Mint),
+            PrMark::Closed => (Icon::PullRequest, Tone::Danger),
         }
     }
 }

@@ -211,13 +211,25 @@ pub struct CommitsView {
 /// the field.
 pub(in crate::ui) fn toolbar(ui: &mut Ui, out: &mut Vec<Prim>, filter: Rect, c: &CommitsView) -> Rect {
     let s = ui.s;
-    let w = widgets::button_width(ui, &c.scope.button, ButtonSize::Regular);
     let pw = widgets::button_width(ui, &c.pick.button, ButtonSize::Regular);
-    if w + pw + 12.0 * s > filter.w / 2.0 {
+    let room = filter.w / 2.0 - pw - 12.0 * s;
+    // A long branch name is cut to the room, not the buttons dropped: they
+    // show whatever the log is of.
+    let mut scope = c.scope.clone();
+    let full: Vec<char> = c.scope.button.label.chars().collect();
+    let mut n = full.len();
+    while widgets::button_width(ui, &scope.button, ButtonSize::Regular) > room && n > 3 {
+        n -= 1;
+        scope.button.label = full[..n].iter().collect::<String>() + "…";
+    }
+    if widgets::button_width(ui, &scope.button, ButtonSize::Regular) > room {
+        scope.button.keys = None;
+    }
+    if widgets::button_width(ui, &scope.button, ButtonSize::Regular) > room {
         return filter;
     }
     let mut x = filter.x;
-    for b in [&c.scope, &c.pick] {
+    for b in [&scope, &c.pick] {
         let hit = Hit::GitAction(b.action);
         let hover = ui.hover == hit;
         let r = widgets::button(ui, out, x, filter.y + filter.h / 2.0, &b.button, ButtonSize::Regular, hover);

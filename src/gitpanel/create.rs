@@ -180,6 +180,10 @@ pub struct Create {
     draft: bool,
     /// The base's menu is open, its keys' selection here.
     menu: Option<usize>,
+    /// The form's rows scrolled this far (points): on a small window the
+    /// field leaves them little room, and the commits, the base's menu and
+    /// Push first are reached by the wheel.
+    scroll: f32,
     pushing: bool,
     creating: bool,
     /// Why the last push or create failed.
@@ -239,29 +243,48 @@ impl Create {
 
     /// Why Create is off, if it is.
     fn blocked(&self, ctx: &Ctx) -> Option<String> {
+        self.why_not(ctx).map(|(_, long)| long)
+    }
+
+    /// Why Create is off: in a few words (beside the button, which leaves
+    /// a line little room), and in full (over the field, wrapped).
+    fn why_not(&self, ctx: &Ctx) -> Option<(&'static str, String)> {
         let p = self.prepared()?;
         if let Some(pr) = self.existing(ctx) {
-            return Some(format!("{} already has #{} open.", p.head, pr.number));
+            return Some(("Already open", format!("{} already has #{} open.", p.head, pr.number)));
         }
         if ctx.github.access != Access::Ready || ctx.github.info.is_none() {
-            return Some("GitHub is not read yet.".into());
+            return Some(("GitHub not read yet", "GitHub is not read yet.".into()));
         }
         if p.head == p.base {
-            return Some("Choose another branch to merge into.".into());
+            return Some(("Choose another base", "Choose another branch to merge into.".into()));
         }
         match p.pushed {
-            Pushed::No => return Some(format!("{} is not on GitHub yet: push it first.", p.head)),
-            Pushed::Ahead(_) => return Some(format!("{} has commits GitHub does not have: push them first.", p.head)),
-            Pushed::Diverged { .. } => return Some(format!("{} and {} have each moved: pull, then push.", p.head, p.remote)),
+            Pushed::No => return Some(("Push first (p)", format!("{} is not on GitHub yet: push it first.", p.head))),
+            Pushed::Ahead(_) => return Some(("Push first (p)", format!("{} has commits GitHub does not have: push them first.", p.head))),
+            Pushed::Diverged { .. } => return Some(("Pull, then push", format!("{} and {} have each moved: pull, then push.", p.head, p.remote))),
             Pushed::Yes { .. } => {}
         }
         if p.commits.is_empty() {
-            return Some(format!("{} has no commits that {} lacks.", p.head, p.base));
+            return Some(("Nothing to merge", format!("{} has no commits that {} lacks.", p.head, p.base)));
         }
         if split(&self.text.text).0.is_empty() {
-            return Some("The first line is the title: write one.".into());
+            return Some(("Write a title", "The first line is the title: write one.".into()));
         }
         None
+    }
+
+    /// Characters a line of the field holds at `width` points of body: it
+    /// wraps there (a mono font, 12.5 points, in the dock's padding).
+    fn field_cols(ctx: &Ctx) -> usize {
+        ((ctx.width - 2.0 * 12.0 - 20.0) / (12.5 * ctx.mono)).floor().max(8.0) as usize - 1
+    }
+
+    /// Rows of the field: its text's, wrapped, between 3 and as many as
+    /// leave half the body to the form above it.
+    fn field_rows(&self, ctx: &Ctx) -> usize {
+        let most = (3..=14).rev().find(|&r| ReplyView::height_for(r) <= ctx.room * 0.5).unwrap_or(3);
+        self.text.rows_wrapped(Self::field_cols(ctx)).clamp(3, most)
     }
 
     fn can_push(&self) -> bool {
@@ -295,6 +318,31 @@ impl Create {
             }
             Some(Ok(p)) => p,
         };
+        let (rows, dock, room, _) = self.laid(p, ctx);
+        let top = self.top(&rows, room);
+        let mut y = 0.0;
+        let rows = rows
+            .into_iter()
+            .filter_map(|r| {
+                let at = y - top;
+                y += r.height;
+                // Rows partly in view too: the drawing cuts them.
+                (at + r.height > 0.5 && at < room - 0.5).then_some((at, r))
+            })
+            .collect();
+        let banner = self.failed.as_ref().map(|(strong, text)| crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
+        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room }), footer, ..ScreenView::default() }
+    }
+
+    /// The scroll, inside the rows.
+    fn top(&self, rows: &[PullRow], room: f32) -> f32 {
+        within(self.scroll, rows, room)
+    }
+
+    /// The form of `p`: its rows, the field's dock, the room the rows have
+    /// above it, and where the base's menu is in them (top, bottom).
+    fn laid(&self, p: &Prep, ctx: &Ctx) -> (Vec<PullRow>, Dock, f32, Option<(f32, f32)>) {
+        let head = self.head.clone().unwrap_or_default();
         let mut rows: Vec<PullRow> = Vec::new();
         let back = ActionView { button: btn("Pull requests", Some("Esc"), ButtonKind::Ghost), action: BACK };
         rows.push(PullRow { height: 40.0, kind: PullKind::Top { back, buttons: Vec::new() }, ..PullRow::default() });
@@ -304,30 +352,40 @@ impl Create {
         text.push(Span::plain(" from "));
         text.push(Span::mono(&p.head));
         rows.push(PullRow { height: 26.0, kind: PullKind::Text { spans: text, size: 13.0, bold: false }, ..PullRow::default() });
-        // Base and Draft, as buttons; the reasons under them.
+        // Base and Draft, as buttons; the base's menu right under them.
         let base = ItemControl::Button { button: btn(&format!("base: {} ▾", p.base), Some("b"), ButtonKind::Default), hit: BASE as u32 };
         let draft = ItemControl::Button { button: btn(if self.draft { "☑ Draft" } else { "☐ Draft" }, Some("d"), ButtonKind::Ghost), hit: DRAFT as u32 };
         rows.push(PullRow { height: 32.0, kind: PullKind::Controls { left: vec![base, draft], right: Vec::new() }, ..PullRow::default() });
+        let mut menu = None;
         if let Some(sel) = self.menu {
+            let at: f32 = rows.iter().map(|r| r.height).sum();
             for (i, b) in p.bases.iter().enumerate() {
                 let kind = PullKind::MenuItem { label: b.clone(), keys: None, selected: i == sel, off: None, hit: MENU + i as u32, danger: false };
                 rows.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
             }
+            menu = Some((at, at + 28.0 * p.bases.len() as f32));
         }
-        // Where the head stands on GitHub.
+        // Where the head stands on GitHub, with Push first.
         let push_button = |label: &str| Some(ActionView { button: ButtonView { disabled: self.pushing, ..btn(if self.pushing { "Pushing…" } else { label }, Some("p"), ButtonKind::Primary) }, action: PUSH });
         let (icon, tone, said, button) = match &p.pushed {
-            Pushed::No => (Icon::Push, Tone::Amber, format!("{} is not on GitHub yet.", p.head), push_button("Push first")),
-            Pushed::Ahead(0) => (Icon::Push, Tone::Amber, format!("{} has commits {} does not.", p.head, p.remote), push_button("Push first")),
-            Pushed::Ahead(n) => (Icon::Push, Tone::Amber, format!("{} has {n} commit{} {} does not.", p.head, if *n == 1 { "" } else { "s" }, p.remote), push_button("Push first")),
-            Pushed::Diverged { ahead, behind } => (Icon::Warning, Tone::Danger, format!("{} is {ahead} ahead and {behind} behind {}: pull, then push.", p.head, p.remote), None),
+            Pushed::No => (Icon::Push, Tone::Amber, "Not on GitHub yet.".to_string(), push_button("Push first")),
+            Pushed::Ahead(0) => (Icon::Push, Tone::Amber, format!("Has commits {} does not.", p.remote), push_button("Push first")),
+            Pushed::Ahead(n) => (Icon::Push, Tone::Amber, format!("{n} commit{} {} does not have.", if *n == 1 { "" } else { "s" }, p.remote), push_button("Push first")),
+            Pushed::Diverged { ahead, behind } => (Icon::Warning, Tone::Danger, format!("{ahead} ahead and {behind} behind {}: pull, then push.", p.remote), None),
             Pushed::Yes { behind: 0 } => (Icon::Check, Tone::Mint, format!("{} is on GitHub.", p.remote), None),
             Pushed::Yes { behind } => (Icon::Pull, Tone::Amber, format!("{} has {behind} commit{} you have not pulled; they go in too.", p.remote, if *behind == 1 { "" } else { "s" }), None),
         };
         rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon, tone, text: said, button }, ..PullRow::default() });
+        // Why Create is off, whole: wrapped, not cut beside the button.
+        let why = self.why_not(ctx);
+        if let Some((_, long)) = &why {
+            for line in super::markdown::wrap_plain(long, 12.5, (ctx.width - 8.0).max(120.0)) {
+                rows.push(PullRow { height: 20.0, kind: PullKind::Text { spans: vec![Span::plain(&line).tone(Tone::Dim)], size: 12.5, bold: false }, ..PullRow::default() });
+            }
+        }
         if let Some(pr) = self.existing(ctx) {
             let open = ActionView { button: btn(&format!("Open #{}", pr.number), Some("o"), ButtonKind::Default), action: OPEN };
-            rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon: Icon::PullRequest, tone: Tone::Text2, text: format!("{} already has #{} open.", p.head, pr.number), button: Some(open) }, ..PullRow::default() });
+            rows.push(PullRow { height: 30.0, kind: PullKind::Note { icon: Icon::PullRequest, tone: Tone::Text2, text: format!("#{} is open.", pr.number), button: Some(open) }, ..PullRow::default() });
         }
         if p.template.is_some() {
             rows.push(PullRow { height: 24.0, kind: PullKind::Note { icon: Icon::Comment, tone: Tone::Dim, text: "The description starts from the repository's template.".into(), button: None }, ..PullRow::default() });
@@ -339,37 +397,56 @@ impl Create {
                 rows.push(PullRow { height: 24.0, kind: PullKind::Commit { sha: c.short_sha.clone(), subject: c.subject.clone(), age: None }, ..PullRow::default() });
             }
         }
-        let blocked = self.blocked(ctx);
         let label = match (self.creating, self.draft) {
             (true, _) => "Creating…",
             (false, true) => "Create draft pull request",
             (false, false) => "Create pull request",
         };
-        let rows_n = self.text.line_count().clamp(6, 14);
+        let rows_n = self.field_rows(ctx);
         let field = FieldView {
-            area: self.text.view(rows_n),
+            area: self.text.view_wrapped(rows_n, Self::field_cols(ctx)),
             placeholder: "Title on the first line, then a blank line and the description.".into(),
             focused: self.editing(),
             rows: rows_n,
             action: FIELD,
-            button: Some(ActionView { button: ButtonView { disabled: blocked.is_some() || self.creating, ..btn(label, Some("⌘↩"), ButtonKind::Primary) }, action: CREATE }),
-            note: blocked,
+            button: Some(ActionView { button: ButtonView { disabled: why.is_some() || self.creating, ..btn(label, Some("⌘↩"), ButtonKind::Primary) }, action: CREATE }),
+            note: why.map(|(short, _)| short.to_string()),
             hints: Vec::new(),
         };
         let cancel = self.editing().then(|| ActionView { button: btn("Done", Some("Esc"), ButtonKind::Ghost), action: CANCEL });
         let dock = Dock::Reply(ReplyView { title: format!("Title and description of {head}"), field, cancel });
         let room = (ctx.room - dock.height()).max(0.0);
-        let mut y = 0.0;
-        let rows = rows
-            .into_iter()
-            .filter_map(|r| {
-                let at = y;
-                y += r.height;
-                (at + r.height <= room + 0.5).then_some((at, r))
-            })
-            .collect();
-        let banner = self.failed.as_ref().map(|(strong, text)| crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
-        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room }), footer, ..ScreenView::default() }
+        (rows, dock, room, menu)
+    }
+
+    /// The wheel over the form: its rows scroll.
+    pub fn scroll(&mut self, points: f32, ctx: &Ctx) -> bool {
+        let Some(p) = self.prepared() else {
+            return false;
+        };
+        let (rows, _, room, _) = self.laid(p, ctx);
+        self.scroll = within(self.top(&rows, room) + points, rows.as_slice(), room);
+        true
+    }
+
+    /// Scroll so the base's menu shows (whole, when it fits), as it opens.
+    fn reveal_menu(&mut self, ctx: &Ctx) {
+        let Some(p) = self.prepared() else {
+            return;
+        };
+        let (rows, _, room, menu) = self.laid(p, ctx);
+        let Some((a, b)) = menu else {
+            return;
+        };
+        // The base's button above it, when there is room for both.
+        let from = (a - 32.0).max(0.0);
+        if b > self.scroll + room {
+            self.scroll = b - room;
+        }
+        if from < self.scroll || b - from > room {
+            self.scroll = from;
+        }
+        self.scroll = self.top(&rows, room);
     }
 
     /// ⌘↩ or Create: the pull request, as the field and the buttons say.
@@ -458,6 +535,7 @@ impl Create {
             c if c >= MENU => self.choose_base((c - MENU) as usize, ctx),
             c if c == BASE as u32 => {
                 self.toggle_menu();
+                self.reveal_menu(ctx);
                 Reply::Handled
             }
             c if c == DRAFT as u32 => {
@@ -466,6 +544,21 @@ impl Create {
             }
             _ => Reply::Ignored,
         }
+    }
+
+    /// The base's menu is open.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// A click on `hit` is on the base's menu: an entry, or the base's
+    /// button (which closes it).
+    pub fn menu_owns(&self, hit: &crate::ui::Hit) -> bool {
+        matches!(*hit, crate::ui::Hit::GitItem(c) if c >= MENU || c == BASE as u32)
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
     }
 
     /// Esc: the menu, then the field, close before the page.
@@ -524,7 +617,10 @@ impl Create {
         }
         if let Key::Char(c) = key {
             match c.as_str() {
-                "b" => self.toggle_menu(),
+                "b" => {
+                    self.toggle_menu();
+                    self.reveal_menu(ctx);
+                }
                 "d" => self.draft = !self.draft,
                 "p" => return self.push(ctx),
                 "e" => self.typing = self.prepared().is_some(),
@@ -592,6 +688,12 @@ impl Create {
             _ => Reply::Ignored,
         }
     }
+}
+
+/// `top` inside rows `rows` shown `room` points high.
+fn within(top: f32, rows: &[PullRow], room: f32) -> f32 {
+    let total: f32 = rows.iter().map(|r| r.height).sum();
+    top.clamp(0.0, (total - room).max(0.0))
 }
 
 fn btn(label: &str, keys: Option<&str>, kind: ButtonKind) -> ButtonView {

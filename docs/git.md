@@ -261,7 +261,15 @@ Conversation, Commits, Checks and Files (`[` and `]` move between them).
 Conversation has the description, the checks with how long they took
 and their summary, the reviewers and their review, the labels, and the
 timeline: pushes with their commits, reviews, comments and review threads
-with their file, line and code. A resolved thread shows its place only.
+with their file, line and code. A resolved or outdated thread is folded,
+as GitHub folds it: its place, "Resolved" or "Outdated", and "▸ 3
+comments · Zoë", with Show 3 comments (and Unresolve). ↩, Space or a click
+on it (or Show) opens it to its code and every comment, with Reply…,
+Unresolve and Hide; again folds it. `z` (or "Show resolved threads" in
+the ⋯ menu) opens every one, and when all are open folds them again; what
+is opened stays open while the page is. A review whose comments on the
+code are all resolved says so under it ("3 comments on the code · all
+resolved"), so they are not missed.
 
 Bots’ comments and reviews (`github-actions`, Codecov, CodeRabbit, Copilot
 and others) show like people’s, their login followed by a dim "bot".
@@ -386,7 +394,8 @@ open, NyX does not merge, says the pull request has new commits, and reads
 it again (and GitHub refuses the merge if the branch moves later still).
 The confirmation has "Delete feat/x after the merge", ticked when the
 repository deletes head branches after a merge (offered only for a branch
-of this repository you can push to; Space ticks it), and for a squash or
+of this repository you can push to; Space ticks it, and Return on it does
+nothing, so a Return meant for the merge never changes it), and for a squash or
 a merge commit a field with the commit's title and message as GitHub
 would write them, to edit: the first line is the title. Emptied, GitHub
 writes its own; a rebase has none.
@@ -437,8 +446,11 @@ says the diff is cut, and `o` opens the file on GitHub.
 
 Review threads show under their line (in a split diff, on their side):
 each comment's author, age and text, inline code in mono, "Pending" on
-yours not yet submitted, then Reply… and Resolve. A resolved thread is one
-line, with Unresolve. Threads whose line is no longer in the diff are at
+yours not yet submitted, then Reply… and Resolve. A resolved thread is
+folded to one line, "N comments", with Show N comments and Unresolve:
+Show (or `z` on its line) opens it to read every comment, Hide folds it
+again, and `z` on a line without one opens or folds every resolved thread
+of the file. What is opened stays open while the review is. Threads whose line is no longer in the diff are at
 the top of the file under "Outdated". On a line with a thread, `r` replies
 and `x` resolves it (or unresolves it).
 
@@ -499,9 +511,10 @@ author, the short SHA and how long ago it was made.
 
 The button left of the filter says which history shows: the current
 branch's, or "All branches" (`a` switches). The ▾ beside it (or ⇧B) lists
-All branches, the current branch and every local and remote branch:
-type to filter them, `j` / `k` and ↩ (or a click) show that branch's
-history, Esc closes. The filter (`/`) keeps the
+All branches, the current branch and every local and remote branch.
+It opens typing into its filter: letters filter the branches at once
+(no `/` first), ↑ / ↓ move and ↩ (or one click on a row) shows that
+branch's history; Esc closes the picker. The filter (`/`) keeps the
 commits whose message, author or SHA has what you type, without the graph.
 The history is read a page at a time as you move or scroll toward its end,
 so a long one opens as fast as a short one.
@@ -693,6 +706,7 @@ On a pull request:
 | ⌘↩ | Merge, or enable / disable auto-merge (asks first; in the reply field: send) |
 | `r` | Comment, or reply in the selected thread |
 | `x` | Resolve or unresolve the selected thread |
+| `z` | Show or hide every resolved and outdated thread (↩ or Space: the selected one) |
 | `q` | Quote the selected comment in a reply |
 | ⇧A | Request a review (type, ↑ / ↓, ⌘↩ asks) |
 | `a` | Re-request the selected reviewer's review |
@@ -719,6 +733,7 @@ In a review:
 | `c` | Comment on the line, or on the range chosen |
 | ⇧J / ⇧K | Choose a range of lines (⇧-click too; Esc lets it go) |
 | `r` / `x` | Reply to / resolve the line's thread |
+| `z` | Show or hide the line's resolved thread (every one of the file, elsewhere) |
 | `d` | Unified / split |
 | `t` | Filter files |
 | ↩ | Fold or unfold the selected directory |
@@ -736,7 +751,7 @@ place. In a filter ↑ and ↓ move in the list and ↩ goes to it.
 
 An action that loses work or that others will see asks first, over the
 panel. Cancel has the focus to begin with, so ↩ or Space cancels; Tab and
-⇧Tab move between the controls, Space ticks a box and ↑ / ↓ choose between
+⇧Tab move between the controls, Space ticks a box (Return does not) and ↑ / ↓ choose between
 options. The action itself runs only with its keys, or a click on it: ⌘⌫
 for a delete (a branch, a comment) or discarding a pending review, ⌥⌘P
 for a force push, ⌘↩ for a merge, an approval, a re-run of checks or a pull
