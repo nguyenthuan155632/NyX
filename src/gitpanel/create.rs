@@ -350,7 +350,7 @@ impl Create {
                 .collect();
             Popover { anchor: crate::ui::Hit::GitItem(BASE as u32), rows, width: 200.0 }
         });
-        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room }), footer, popover, ..ScreenView::default() }
+        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room, pinned: None }), footer, popover, ..ScreenView::default() }
     }
 
     /// The scroll, inside the rows.

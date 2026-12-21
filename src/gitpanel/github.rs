@@ -279,6 +279,12 @@ impl Store {
         self.patches.borrow_mut().push((n, p, None));
     }
 
+    /// The write that made `p` on pull request `n` failed: it is laid no
+    /// more.
+    pub fn unpatch(&self, n: u32, p: &Patch) {
+        self.patches.borrow_mut().retain(|q| !(q.0 == n && q.1 == *p));
+    }
+
     /// Lay the patches asked for over what is shown, and drop those whose
     /// time is over (`now`).
     pub fn settle(&mut self, now: Instant) {

@@ -39,7 +39,7 @@ use super::{BANNER_H, GAP, Key, Mods};
 use crate::ui::git::cards::{CARD_PAD, FieldView};
 use crate::ui::git::diff::Kind;
 use crate::ui::git::popover::{PopRow, Popover};
-use crate::ui::git::pr::{BAR_H, Dock, FieldItem, Fill, ItemControl, MergeView, MethodView, PullKind, PullRow, PullView, RAIL_W, Rail, ReplyView};
+use crate::ui::git::pr::{BAR_H, Dock, FieldItem, Fill, ItemControl, MergeView, MethodView, PIN_H, PinnedView, PullKind, PullRow, PullView, RAIL_W, Rail, ReplyView};
 use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Hint, Icon, ScreenView, Span, Status, Tone};
 
 /// `Screen::action` indices of the page's controls.
@@ -512,6 +512,9 @@ type LaidKey = (usize, Tab, u64, u32, u32, i64);
 struct Laid {
     rows: Vec<(f32, PullRow)>,
     height: f32,
+    /// Where the header (the title, the state, the tabs) ends: scrolled
+    /// past it, the page pins its compact strip (`PinnedView`).
+    head: f32,
     /// Each stop and the row it is on.
     stops: Vec<(Stop, usize)>,
     /// The links and folds of the bodies, in reading order (`Hit::GitLink`
@@ -552,6 +555,18 @@ struct InnerStop {
     act: Inner,
     row: usize,
     owner: Option<usize>,
+}
+
+/// A write shown on the page before GitHub answered it: its key (the
+/// draft's, or "delete:<id>"), what it laid over pull request `n`, and the
+/// detail from before (`before`), put back if the write fails while the
+/// detail is still the one it made (`after`, its address).
+struct Pending {
+    n: u32,
+    key: String,
+    patch: Patch,
+    before: Arc<PullRequestDetail>,
+    after: usize,
 }
 
 /// A detail as read, and when.
@@ -692,9 +707,15 @@ pub struct Pull {
     unknown: Option<(Instant, std::time::Duration)>,
     /// What the last `y` copied, said in the footer until the next key.
     copied: Option<String>,
-    /// The draft as it was sent, by the same key: what is typed while it
-    /// is on its way stays when it lands.
-    sent: HashMap<(u32, String), String>,
+    /// The text as it was sent, and what to, by the same key: the composer
+    /// closes at once, and reopens with it if GitHub refuses it.
+    sent: HashMap<(u32, String), (String, Target)>,
+    /// Writes shown before GitHub answers them (a comment sent, edited or
+    /// deleted): what to put back if it refuses.
+    pending: Vec<Pending>,
+    /// What those failed writes had laid over the page, taken by `Pulls`
+    /// so that it lays them no more.
+    withdrawn: Vec<(u32, Patch)>,
     /// Threads being resolved or reopened, by id.
     resolving: HashSet<String>,
     /// What each of those is to be: resolved (true) or not.
@@ -1056,14 +1077,7 @@ impl Pull {
     /// up to 30 s, until it knows. Whether a read was asked, and when the
     /// next is due.
     pub fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
-        // A refusal said a moment ago goes by itself.
         let mut asked = false;
-        if self.failed_until.is_some_and(|t| t <= now) {
-            self.failed = None;
-            self.failed_until = None;
-            asked = true;
-        }
-        let gone_at = self.failed_until;
         // Read again a moment after a write, as `touched` asked.
         if self.again.first().is_some_and(|&t| t <= now) {
             self.again.retain(|&t| t > now);
@@ -1074,8 +1088,20 @@ impl Pull {
         }
         let again = self.again.first().copied();
         let (pulled, next) = self.due_unknown(now, ctx);
-        let next = [next, again, gone_at].into_iter().flatten().min();
+        let next = [next, again].into_iter().flatten().min();
         (asked || pulled, next)
+    }
+
+    /// A refusal said a moment ago goes by itself (`NOTICE_FOR`): whether
+    /// it went now, and when it goes. It reads nothing, so it is asked in
+    /// unfocused windows too (`Screen::expire`).
+    pub fn expire(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        if self.failed_until.is_some_and(|t| t <= now) {
+            self.failed = None;
+            self.failed_until = None;
+            return (true, None);
+        }
+        (false, self.failed_until)
     }
 
     /// `due` for a merge state GitHub is still working out.
@@ -1143,6 +1169,120 @@ impl Pull {
     /// What actions here changed since the last call.
     pub fn take_patches(&mut self) -> Vec<(u32, Patch)> {
         std::mem::take(&mut self.patches)
+    }
+
+    /// What failed writes had laid over the page (`withdraw`).
+    pub fn take_withdrawn(&mut self) -> Vec<(u32, Patch)> {
+        std::mem::take(&mut self.withdrawn)
+    }
+
+    /// A write (`key`) shows at once: `p` laid over pull request `n` now,
+    /// before GitHub answers, kept to be put back if it fails; and handed
+    /// to `Pulls` (`take_patches`), which lays it over the reads that come
+    /// before GitHub has it. The selection stays on what it was on.
+    fn optimistic(&mut self, n: u32, key: String, p: Patch, ctx: &Ctx) {
+        let Some(before) = self.details.get(&n).map(|l| Arc::clone(&l.detail)) else {
+            return;
+        };
+        let stop = if Some(n) == self.number { self.stop_at(ctx) } else { None };
+        self.patch(n, &p);
+        let after = self.details.get(&n).map_or(0, |l| Arc::as_ptr(&l.detail) as usize);
+        self.pending.push(Pending { n, key, patch: p.clone(), before, after });
+        self.patches.push((n, p));
+        self.keep_stop(stop, ctx);
+    }
+
+    /// The selection back on `stop` (found by what it is), the rows having
+    /// changed; none when it is gone.
+    fn keep_stop(&mut self, stop: Option<Stop>, ctx: &Ctx) {
+        if let Some(s) = stop {
+            self.stop = self.laid(ctx).and_then(|laid| laid.stops.iter().position(|(t, _)| t.same(&s)));
+            self.inner = None;
+        }
+    }
+
+    /// The write `key` on pull request `n` failed: what it showed goes. The
+    /// detail from before it comes back while nothing has changed it
+    /// since; else the comment it added is taken out, and the page is read
+    /// again (a delete or an edit put back as GitHub has it).
+    fn withdraw(&mut self, n: u32, key: &str, ctx: &Ctx) {
+        let Some(i) = self.pending.iter().position(|p| p.n == n && p.key == key) else {
+            return;
+        };
+        let p = self.pending.remove(i);
+        // Not handed to `Pulls` yet: it never will be; else taken back.
+        let queued = self.patches.len();
+        self.patches.retain(|q| !(q.0 == n && q.1 == p.patch));
+        if self.patches.len() == queued {
+            self.withdrawn.push((n, p.patch.clone()));
+        }
+        let stop = if Some(n) == self.number { self.stop_at(ctx) } else { None };
+        let mut read = false;
+        if let Some(l) = self.details.get_mut(&n) {
+            if Arc::as_ptr(&l.detail) as usize == p.after {
+                l.detail = p.before;
+            } else {
+                let d = Arc::make_mut(&mut l.detail);
+                match &p.patch {
+                    Patch::Commented { who, body, .. } => {
+                        let before = d.timeline.len();
+                        d.timeline.retain(|i| !matches!(i, TimelineItem::Comment(c) if c.id.is_empty() && c.author.login == who.login && c.body == *body));
+                        if d.timeline.len() < before {
+                            d.summary.comments = d.summary.comments.saturating_sub(1);
+                        }
+                    }
+                    Patch::Replied { thread, who, body, .. } => {
+                        let threads = d.timeline.iter_mut().filter_map(|i| if let TimelineItem::Thread(t) = i { Some(t) } else { None }).chain(d.threads.iter_mut());
+                        for t in threads.filter(|t| t.id == *thread) {
+                            t.comments.retain(|c| !(c.id.is_empty() && c.author.login == who.login && c.body == *body));
+                        }
+                    }
+                    _ => read = true,
+                }
+            }
+            self.rev += 1;
+        }
+        // The writes made after it, laid again over what came back.
+        let later: Vec<Patch> = self.pending.iter().filter(|q| q.n == n).map(|q| q.patch.clone()).collect();
+        for q in &later {
+            self.patch(n, q);
+        }
+        if read && Some(n) == self.number && !self.loading {
+            self.load(ctx);
+        }
+        // A comment that comes back from a failed delete is selected again,
+        // as it was when it was deleted.
+        let stop = match (&p.patch, stop) {
+            (Patch::Deleted(id), None) if Some(n) == self.number => self.detail().and_then(|d| find_comment(d, id)).map(|_| Stop::Comment { id: id.clone(), kind: None, thread: None }),
+            (_, s) => s,
+        };
+        self.keep_stop(stop, ctx);
+    }
+
+    /// The text of a write that failed back in its composer, open again
+    /// when its pull request shows and no other composer is open; else
+    /// kept as the draft of what it was written to.
+    fn reopen(&mut self, key: (u32, String), text: String, target: Target) {
+        let cursor = text.len();
+        self.drafts.insert(key.clone(), TextArea { text, cursor, ..TextArea::default() });
+        if Some(key.0) == self.number && self.reply.is_none() {
+            self.reply = Some(target);
+            self.typing = true;
+            self.merge_focus = false;
+            self.rev += 1;
+        }
+    }
+
+    /// The tag in the head of comment `id` (saying `body`) while a write
+    /// of it is on its way: a new one "Sending…", an edit "Saving…".
+    fn pending_tag(&self, id: &str, body: &str) -> Option<&'static str> {
+        let n = self.number?;
+        self.pending.iter().filter(|p| p.n == n).find_map(|p| match &p.patch {
+            Patch::Commented { body: b, .. } | Patch::Replied { body: b, .. } if id.is_empty() && b == body => Some("Sending…"),
+            Patch::Edited { id: e, .. } if e == id => Some("Saving…"),
+            Patch::Body(_) if self.detail().is_some_and(|d| d.summary.id == id) => Some("Saving…"),
+            _ => None,
+        })
     }
 
     /// Lay `p` over the detail of `n` held, if it does not say so yet.
@@ -1495,6 +1635,7 @@ impl Pull {
             })
             .collect();
         st.push(PullRow { height: 32.0, kind: PullKind::Tabs(tabs), ..PullRow::default() });
+        let head = st.y;
         st.space(12.0, None, Rail::None);
         let card_w = w - 24.0;
         match self.tab {
@@ -1638,7 +1779,7 @@ impl Pull {
         LAYOUTS.with(|n| n.set(n.get() + 1));
         // Room under the last row, so it scrolls clear of the dock.
         let height = st.y + SECTION_GAP;
-        Laid { rows: st.rows, height, stops, inner: st.inner, anchors: st.anchors }
+        Laid { rows: st.rows, height, head, stops, inner: st.inner, anchors: st.anchors }
     }
 
     /// The checks' card. On the Checks tab (`all`) every check, grouped
@@ -1861,7 +2002,11 @@ impl Pull {
         let line = if rail == Rail::None { Rail::None } else { Rail::Line };
         let inner = width - 2.0 * CARD_PAD;
         st.in_box(k, item_hit(k), |st| {
-            let controls = self.head_controls(k, id, meta);
+            // On its way to GitHub: said in place of its age, no controls.
+            let (age, controls) = match self.pending_tag(id, md) {
+                Some(tag) => (tag.to_string(), Vec::new()),
+                None => (age, self.head_controls(k, id, meta)),
+            };
             st.push(PullRow { height: BOX_HEAD, card: Some(CardPart::Top), fill: Fill::Strip, rail, kind: PullKind::Event { avatar: Some(avatar), text, age, controls }, ..PullRow::default() });
             st.space(CARD_PAD, Some(CardPart::Middle), line);
             st.body(md, minimized, id, Some(k), inner, mono, 0.0, Some(CardPart::Middle), line);
@@ -1964,7 +2109,11 @@ impl Pull {
                 // Each comment selects as its own, in the thread's box.
                 st.in_box(k, item_hit(k), |st| {
                     let text = said(d, &c.author, c.bot, "", Tone::Dim);
-                    let kind = PullKind::Event { avatar: Some(c.author.display_name().into()), text, age: edited_age(&c.meta, short_age(c.created_at, ctx.now)), controls: self.head_controls(k, &c.id, &c.meta) };
+                    let (age, controls) = match self.pending_tag(&c.id, &c.body) {
+                        Some(tag) => (tag.to_string(), Vec::new()),
+                        None => (edited_age(&c.meta, short_age(c.created_at, ctx.now)), self.head_controls(k, &c.id, &c.meta)),
+                    };
+                    let kind = PullKind::Event { avatar: Some(c.author.display_name().into()), text, age, controls };
                     st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), rail: Rail::Line, kind, ..PullRow::default() });
                     st.body(&c.body, c.minimized.as_deref(), &c.id, Some(k), inner - 24.0, ctx.mono, 24.0, Some(CardPart::Middle), Rail::Line);
                     self.reaction_rows(st, k, &c.id, &c.meta, (24.0, Some(CardPart::Middle), Rail::Line));
@@ -2205,21 +2354,81 @@ impl Pull {
             })
             .collect();
         let popover = self.popover(&laid, ctx);
-        let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room });
+        let pinned = self.pinned(&laid, top);
+        let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room, pinned });
         let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
         ScreenView { banner, notice: self.notice(), body, footer, stale, popover, ..ScreenView::default() }
+    }
+
+    /// The compact header pinned over the page scrolled `top` points,
+    /// once its own header (title, state, tabs) is out of view: built from
+    /// that header's rows, so it says and does what they do.
+    fn pinned(&self, laid: &Laid, top: f32) -> Option<PinnedView> {
+        if laid.head <= 0.0 || top < laid.head - 0.5 {
+            return None;
+        }
+        let d = self.detail()?;
+        let (mut back, mut chip, mut tabs) = (None, None, None);
+        for (_, r) in &laid.rows {
+            match &r.kind {
+                PullKind::Top { back: b, .. } => back = Some(b.clone()),
+                PullKind::State { chip: c, .. } => chip = Some(c.clone()),
+                PullKind::Tabs(t) => tabs = Some(t.clone()),
+                _ => {}
+            }
+            if tabs.is_some() {
+                break;
+            }
+        }
+        Some(PinnedView { back: back?, number: format!("#{}", d.summary.number), title: d.summary.title.clone(), chip: chip?, tabs: tabs? })
+    }
+
+    /// Points at the top of the rows' room the pinned strip covers, the
+    /// page scrolled `top`.
+    fn pin_at(laid: &Laid, top: f32) -> f32 {
+        if laid.head > 0.0 && top >= laid.head - 0.5 { PIN_H } else { 0.0 }
     }
 
     /// Scroll so that row `r` of `laid` shows whole.
     fn reveal(&mut self, laid: &Laid, r: usize, room: f32) {
         let (y, row) = &laid.rows[r];
-        if y + row.height > self.scroll + room {
-            self.scroll = y + row.height - room;
+        self.reveal_span(laid, (*y, y + row.height), room);
+    }
+
+    /// Scroll so that the rows from `a` to `b` (points from the page's
+    /// top) show whole between the pinned strip and the dock; the top of
+    /// them when they are taller than that.
+    fn reveal_span(&mut self, laid: &Laid, (a, b): (f32, f32), room: f32) {
+        if b > self.scroll + room {
+            self.scroll = b - room;
         }
-        if *y < self.scroll {
-            self.scroll = *y;
+        if a < self.scroll + Self::pin_at(laid, self.scroll) {
+            // Under the strip, or with no strip where its header shows.
+            self.scroll = (a - PIN_H).max(0.0);
+            if self.scroll < laid.head - 0.5 && a < laid.head {
+                self.scroll = a;
+            }
         }
         self.clamp(laid, room);
+    }
+
+    /// Scroll so that stop `k` of `laid` shows whole: a comment its whole
+    /// box (every row of its group), clear of the strip and the dock.
+    fn reveal_stop(&mut self, laid: &Laid, k: usize, room: f32) {
+        let Some(&(_, r)) = laid.stops.get(k) else {
+            return;
+        };
+        let (y, row) = &laid.rows[r];
+        let (mut a, mut b) = (*y, y + row.height);
+        for (y, row) in laid.rows.iter().filter(|(_, row)| row.group == Some(k)) {
+            a = a.min(*y);
+            b = b.max(y + row.height);
+        }
+        // Taller than the room: its top.
+        if b - a > room - PIN_H {
+            b = a + row.height;
+        }
+        self.reveal_span(laid, (a, b), room);
     }
 
     fn clamp(&mut self, laid: &Laid, room: f32) {
@@ -2245,7 +2454,7 @@ impl Pull {
         self.inner = None;
         let room = self.room(ctx, self.banner(ctx).is_some());
         let next = match (self.stop, dir > 0) {
-            (None, true) => laid.stops.iter().position(|(_, r)| laid.rows[*r].0 + laid.rows[*r].1.height > self.scroll),
+            (None, true) => laid.stops.iter().position(|(_, r)| laid.rows[*r].0 + laid.rows[*r].1.height > self.scroll + Self::pin_at(&laid, self.scroll)),
             (None, false) => laid.stops.iter().rposition(|(_, r)| laid.rows[*r].0 < self.scroll + room),
             (Some(k), true) => (k + 1 < laid.stops.len()).then_some(k + 1),
             (Some(k), false) => k.checked_sub(1),
@@ -2257,7 +2466,7 @@ impl Pull {
         match next {
             Some(k) if near(k, self.scroll) => {
                 self.stop = Some(k);
-                self.reveal(&laid, laid.stops[k].1, room);
+                self.reveal_stop(&laid, k, room);
             }
             _ => {
                 self.scroll += STEP * dir as f32;
@@ -2635,14 +2844,14 @@ impl Pull {
                     self.stop = Some(k);
                     self.inner = None;
                     let room = self.room(ctx, self.banner(ctx).is_some());
-                    self.reveal(&again, again.stops[k].1, room);
+                    self.reveal_stop(&again, k, room);
                 }
                 return Reply::Handled;
             }
             self.stop = Some(k);
             self.inner = None;
             let room = self.room(ctx, self.banner(ctx).is_some());
-            self.reveal(laid, laid.stops[k].1, room);
+            self.reveal_stop(laid, k, room);
             return Reply::Handled;
         }
         Reply::Command(Command::OpenUrl(url))
@@ -2727,6 +2936,9 @@ impl Pull {
     /// The selected comment's subject: its id, kind and thread.
     fn selected_comment(&self, ctx: &Ctx) -> Option<(String, Option<CommentKind>, Option<String>)> {
         match self.stop_at(ctx)? {
+            // One still on its way has no id: nothing to quote, edit or
+            // delete yet.
+            Stop::Comment { id, .. } if id.is_empty() => None,
             Stop::Comment { id, kind, thread } => Some((id, kind, thread)),
             _ => None,
         }
@@ -3249,9 +3461,42 @@ impl Pull {
         }
         if let Some(a) = self.draft() {
             let was = a.text.clone();
-            self.sent.insert(key.clone(), was);
+            self.sent.insert(key.clone(), (was, target.clone()));
         }
         self.clear_failed();
+        // Shown at once, as it will be (a new comment's box at its place,
+        // marked as on its way), before GitHub answers; the composer closes.
+        let n = key.0;
+        let who = self.viewer(n, ctx);
+        let at = epoch(SystemTime::now());
+        let patch = match &target {
+            Target::Title => Some(Patch::Title(body.split_whitespace().collect::<Vec<_>>().join(" "))),
+            Target::Edit { kind: None, .. } => Some(Patch::Body(body.clone())),
+            Target::Edit { id, .. } => Some(Patch::Edited { id: id.clone(), body: body.clone() }),
+            Target::Comment => who.map(|who| Patch::Commented { who, body: body.clone(), at }),
+            Target::Thread { id, .. } => who.map(|who| Patch::Replied { thread: id.clone(), who, body: body.clone(), at }),
+        };
+        if let Some(p) = patch {
+            self.optimistic(n, key.1.clone(), p, ctx);
+        }
+        self.drafts.remove(&key);
+        self.reply = None;
+        self.typing = false;
+        self.rev += 1;
+        // A new comment shows whole, above the bar at the bottom.
+        if matches!(target, Target::Comment | Target::Thread { .. })
+            && let Some(laid) = self.laid(ctx)
+        {
+            let thread = match &target {
+                Target::Thread { id, .. } => Some(id.clone()),
+                _ => None,
+            };
+            let new = laid.stops.iter().rposition(|(s, _)| matches!(s, Stop::Comment { id, thread: t, .. } if id.is_empty() && *t == thread));
+            if let Some(k) = new {
+                let room = self.room(ctx, self.banner(ctx).is_some());
+                self.reveal_stop(&laid, k, room);
+            }
+        }
         let job = match target {
             Target::Comment => Job::new(WRITE_LANE, "pr-comment", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.comment(&d.summary.id, &body)))),
             Target::Thread { id, .. } => Job::new(WRITE_LANE, "pr-reply", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.reply(&id, &body)))),
@@ -3349,8 +3594,16 @@ impl Pull {
             }
             // While the reply box shows (its draft kept by Esc), ⌘↩ is its
             // Send, as its button says: the merge box is not even on
-            // screen. Else ⌘↩ asks to merge; never plain Return.
-            return if self.reply.is_some() { self.send(ctx) } else { self.ask_merge() };
+            // screen. Else ⌘↩ asks to merge; never plain Return. A send
+            // closes the box at once: ⌘↩ pressed again while it is on its
+            // way (twice by habit) is not taken as a merge.
+            if self.reply.is_some() {
+                return self.send(ctx);
+            }
+            if self.number.is_some_and(|n| self.sending.iter().any(|k| k.0 == n)) {
+                return Reply::Handled;
+            }
+            return self.ask_merge();
         }
         if m.alt || m.ctrl {
             return Reply::Ignored;
@@ -3778,6 +4031,8 @@ impl Pull {
         self.deleting.insert(id.to_string());
         self.clear_failed();
         self.rev += 1;
+        // Gone from the page at once; back if GitHub refuses.
+        self.optimistic(n, format!("delete:{id}"), Patch::Deleted(id.to_string()), ctx);
         let id = id.to_string();
         ctx.run(Job::new(WRITE_LANE, "pr-delete", move |_| Ok::<_, Error>((n, id.clone(), gh.delete_comment(kind, &id)))));
         Reply::Handled
@@ -3837,6 +4092,10 @@ impl Pull {
                         if Some(n) == self.number {
                             self.error = None;
                             self.stop = match (before, self.laid(ctx)) {
+                                // A comment that was on its way, read back:
+                                // the last of its place (the conversation's
+                                // end, or its thread's), where it was.
+                                (Some(Stop::Comment { id, thread, .. }), Some(laid)) if id.is_empty() => laid.stops.iter().rposition(|(t, _)| matches!(t, Stop::Comment { thread: th, .. } if *th == thread)),
                                 (Some(s), Some(laid)) => laid.stops.iter().position(|(t, _)| t.same(&s)),
                                 _ => None,
                             };
@@ -3909,58 +4168,45 @@ impl Pull {
                     }
                 }
             },
-            tag @ ("pr-comment" | "pr-reply" | "pr-edit") => match d.take::<(u32, String, Result<(), Error>)>() {
+            "pr-comment" | "pr-reply" | "pr-edit" => match d.take::<(u32, String, Result<(), Error>)>() {
                 Ok((n, target, r)) => {
                     let key = (n, target);
                     self.sending.remove(&key);
                     let was = self.sent.remove(&key);
                     match r {
+                        // It shows already (`send`): GitHub has it now, and
+                        // the page is read back from it, the box becoming
+                        // the real one where it is.
                         Ok(()) => {
-                            // Keys typed while it was on its way are kept: a
-                            // new comment keeps what follows the text sent,
-                            // an edit the whole text (to save again).
-                            let new = !key.1.starts_with("edit:") && key.1 != "title";
-                            let left = match (self.drafts.remove(&key), was.clone()) {
-                                (Some(now), Some(was)) if now.text != was => Some(if new { now.text.strip_prefix(&was).unwrap_or(&now.text).trim_start().to_string() } else { now.text }),
-                                _ => None,
-                            };
-                            if let Some(text) = left.filter(|t| !t.trim().is_empty()) {
-                                let cursor = text.len();
-                                self.drafts.insert(key.clone(), TextArea { text, cursor, ..TextArea::default() });
-                            } else if self.draft_key().as_ref() == Some(&key) {
-                                // The field closes only if it is that reply,
-                                // on that pull request.
-                                self.reply = None;
-                                self.typing = false;
-                            }
-                            // What was written shows at once, as sent (a title
-                            // in the lists too), before GitHub reads it back.
-                            let who = self.viewer(n, ctx);
-                            let at = epoch(SystemTime::now());
-                            let patch = match (tag, key.1.as_str(), was) {
-                                (_, "title", Some(t)) => Some(Patch::Title(t.split_whitespace().collect::<Vec<_>>().join(" "))),
-                                (_, k, Some(b)) if k.starts_with("edit:body:") => Some(Patch::Body(b.trim().to_string())),
-                                ("pr-edit", k, Some(b)) => k.strip_prefix("edit:").map(|id| Patch::Edited { id: id.to_string(), body: b.trim().to_string() }),
-                                ("pr-comment", _, Some(b)) => who.map(|who| Patch::Commented { who, body: b.trim().to_string(), at }),
-                                ("pr-reply", thread, Some(b)) => who.map(|who| Patch::Replied { thread: thread.to_string(), who, body: b.trim().to_string(), at }),
-                                _ => None,
-                            };
-                            if let Some(p) = patch {
-                                self.patches.push((n, p));
-                            }
+                            self.pending.retain(|p| !(p.n == n && p.key == key.1));
                             if Some(n) == self.number {
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.failed_write(n, "Not sent.", format!("{e}. The draft is kept.")),
+                        // What it showed goes; the text goes back into its
+                        // composer.
+                        Err(e) => {
+                            self.withdraw(n, &key.1, ctx);
+                            let edit = key.1.starts_with("edit:") || key.1 == "title";
+                            if let Some((text, target)) = was {
+                                self.reopen(key, text, target);
+                            }
+                            let strong = if edit { "Not saved." } else { "Not sent." };
+                            self.failed_write(n, strong, format!("{e}. The text is back in its field."));
+                        }
                     }
                 }
                 Err(e) => {
-                    let mine = self.sending_this();
-                    self.sending.clear();
-                    self.sent.clear();
-                    if let (true, Some(n)) = (mine, self.number) {
-                        self.failed_write(n, "Not sent.", format!("{e}. The draft is kept."));
+                    // Not run: which one is not said; each on its way failed.
+                    let keys: Vec<(u32, String)> = self.sending.drain().collect();
+                    for key in keys {
+                        self.withdraw(key.0, &key.1, ctx);
+                        if let Some((text, target)) = self.sent.remove(&key) {
+                            self.reopen(key.clone(), text, target);
+                        }
+                        if Some(key.0) == self.number {
+                            self.failed_write(key.0, "Not sent.", format!("{e}. The text is back in its field."));
+                        }
                     }
                 }
             },
@@ -4017,20 +4263,29 @@ impl Pull {
                 Ok((n, id, r)) => {
                     self.deleting.remove(&id);
                     self.rev += 1;
+                    let key = format!("delete:{id}");
                     match r {
+                        // Gone from the page since it was confirmed.
                         Ok(()) => {
-                            // Gone from the page at once.
-                            self.patches.push((n, Patch::Deleted(id)));
+                            self.pending.retain(|p| !(p.n == n && p.key == key));
                             if Some(n) == self.number {
-                                self.stop = None;
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.failed_write(n, "Not deleted.", e.to_string()),
+                        // It comes back where it was.
+                        Err(e) => {
+                            self.withdraw(n, &key, ctx);
+                            self.failed_write(n, "Not deleted.", e.to_string());
+                        }
                     }
                 }
-                Err(_) => {
-                    self.deleting.clear();
+                Err(e) => {
+                    for id in std::mem::take(&mut self.deleting) {
+                        if let Some(n) = self.pending.iter().find(|p| p.key == format!("delete:{id}")).map(|p| p.n) {
+                            self.withdraw(n, &format!("delete:{id}"), ctx);
+                            self.failed_write(n, "Not deleted.", e.to_string());
+                        }
+                    }
                     self.rev += 1;
                 }
             },

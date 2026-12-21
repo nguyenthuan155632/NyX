@@ -168,7 +168,37 @@ pub fn has_list(view: &ScreenView) -> bool {
 /// Height of the shortcuts sheet's content.
 pub fn sheet_height(groups: &[SheetGroup]) -> f32 {
     let n = groups.len();
-    SHEET_HEAD + groups.iter().map(|g| SHEET_GROUP + SHEET_ROW * g.rows.len() as f32).sum::<f32>() + SHEET_GAP * n.saturating_sub(1) as f32
+    SHEET_HEAD + groups.iter().map(|g| SHEET_GROUP + g.rows.iter().map(|r| sheet_row_height(&r.1)).sum::<f32>()).sum::<f32>() + SHEET_GAP * n.saturating_sub(1) as f32
+}
+
+/// A line of a sheet's row past its first.
+pub const SHEET_LINE: f32 = 18.0;
+
+/// Height of a sheet's row saying `what` (its lines split by `\n`).
+pub fn sheet_row_height(what: &str) -> f32 {
+    SHEET_ROW + what.matches('\n').count() as f32 * SHEET_LINE
+}
+
+/// The sheet's rows too long for their column (the narrow panel) wrapped
+/// onto more lines (`\n`), never cut with "…": the column after the keys
+/// in a body `width` points wide, as `ui::git::draw_sheet` lays it out
+/// (keys by the mono font's advance `mono`).
+fn sheet_wrap(groups: &mut [SheetGroup], width: f32, mono: f32) {
+    // A keycap: its keys at 11 pt, 10 pt of room, at least 20 wide; 3
+    // between two.
+    let keys_w = |keys: &[String]| keys.iter().map(|k| (markdown::width(k, 11.0, Some(mono)) + 10.0).max(20.0)).sum::<f32>() + 3.0 * keys.len().saturating_sub(1) as f32;
+    let widest = groups.iter().flat_map(|g| &g.rows).map(|(k, _)| keys_w(k)).fold(0.0, f32::max);
+    let col = 84.0f32.max(widest + 12.0).min(width * 0.5);
+    let room = width - 32.0 - col;
+    if room <= 40.0 {
+        return;
+    }
+    for (_, what) in groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
+        let lines = markdown::wrap_plain(what, 13.0, room);
+        if lines.len() > 1 {
+            *what = lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -402,6 +432,15 @@ pub struct Panel {
 
 /// How long a notice shows when no key or click comes.
 pub const NOTICE_FOR: Duration = Duration::from_secs(4);
+
+/// The soonest of `deadlines` still ahead of `now`, as the event loop
+/// waits for it. One that has passed (a read due while the last is still
+/// out) is no deadline: it would wake the loop over and over, and taken as
+/// the soonest it hid the later ones (a notice's end), so nothing woke the
+/// loop for them.
+pub fn soonest(now: Instant, deadlines: impl IntoIterator<Item = Option<Instant>>) -> Option<Instant> {
+    deadlines.into_iter().flatten().filter(|&at| at > now).min()
+}
 
 #[cfg(test)]
 impl Default for Panel {
@@ -772,26 +811,21 @@ impl Panel {
     /// `github_due`, and whether a read was started (the view changes).
     fn github_due_started(&mut self, now: Instant, focused: bool) -> (Option<Instant>, bool) {
         let live = focused && self.open && self.env.repo.root.is_some();
-        let mut at = self.env.github.due(now, live);
+        let mut at = soonest(now, [self.env.github.due(now, live)]);
         let mut started = false;
         if live {
             started = self.github_jobs() > 0;
             // The screens' own reads to ask again (a merge state GitHub is
-            // still working out, a list just changed).
+            // still working out, a list just changed, the rechecks after a
+            // write).
             for sec in Section::ALL {
                 let (asked, next) = self.with_section(sec, |s, _, _, c| s.due(now, c));
                 started |= asked;
-                at = match (at, next) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                at = soonest(now, [at, next]);
             }
             self.sync_running();
         }
-        // A read due while the last is still out gives no deadline: one
-        // that has passed would wake the event loop over and over. The
-        // answer wakes it anyway.
-        (at.filter(|&at| at > now), started)
+        (at, started)
     }
 
     /// Whether a link from the panel opens in the browser: an `https`
@@ -1010,15 +1044,19 @@ impl Panel {
             self.tick_at = fetched.map(|t| now + shared::ago_changes_in(shared::age(t, SystemTime::now())) + Duration::from_millis(250));
         }
         // The app's notice goes by itself after a while.
-        let gone = self.notice_until.is_some_and(|at| at <= now);
+        let mut gone = self.notice_until.is_some_and(|at| at <= now);
         if gone {
             self.notice = None;
             self.notice_until = None;
         }
-        let next = match (self.tick_at, self.notice_until) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        // So do the screens' (a refusal of a key): whether the window has
+        // the focus or not, as nothing is read for them.
+        let mut next = soonest(now, [self.tick_at, self.notice_until]);
+        for s in self.screens.iter_mut() {
+            let (went, at) = s.expire(now);
+            gone |= went;
+            next = soonest(now, [next, at]);
+        }
         (fire || gone, next)
     }
 
@@ -1941,6 +1979,7 @@ impl Panel {
             }
         }
         first.extend(groups);
+        sheet_wrap(&mut first, self.body_size().0, self.env.mono);
         first
     }
 
@@ -2474,6 +2513,30 @@ mod tests {
         p.key(&ch("?"), NONE);
         p.key(&Key::Escape, NONE);
         assert_eq!((p.sheet, p.keys()), (None, true), "Esc closes the sheet first");
+    }
+
+    /// In the narrow panel a row too long for its column is wrapped onto
+    /// a second line, not cut with "…": each line fits, the words are all
+    /// there, and the sheet is that much taller (it scrolls to its end).
+    #[test]
+    fn long_sheet_rows_wrap_in_the_narrow_panel() {
+        let mut p = panel(3);
+        let wide = p.sheet_groups();
+        p.set_window(900.0, 700.0);
+        let narrow = p.sheet_groups();
+        let rows = |gs: &[SheetGroup]| gs.iter().flat_map(|g| g.rows.iter().map(|r| r.1.clone())).collect::<Vec<_>>();
+        let (wide_rows, narrow_rows) = (rows(&wide), rows(&narrow));
+        assert_eq!(wide_rows.len(), narrow_rows.len());
+        let wrapped: Vec<_> = wide_rows.iter().zip(&narrow_rows).filter(|(_, n)| n.contains('\n')).collect();
+        assert!(!wrapped.is_empty(), "some row is too long at 520: {narrow_rows:?}");
+        for (one, two) in wrapped {
+            assert_eq!(two.split_whitespace().collect::<Vec<_>>(), one.split_whitespace().collect::<Vec<_>>(), "nothing left out");
+        }
+        let room = p.body_size().0 - 32.0 - 84.0;
+        for l in narrow.iter().flat_map(|g| &g.rows).flat_map(|(_, w)| w.split('\n')) {
+            assert!(markdown::ui_width(l, 13.0) <= room + 0.01, "{l:?} wider than {room}");
+        }
+        assert!(sheet_height(&narrow) > sheet_height(&wide));
     }
 
     #[test]

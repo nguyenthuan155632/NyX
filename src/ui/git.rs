@@ -632,7 +632,14 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     // out, as for a popover.
     if let Some(n) = v.screen.notice.as_ref().filter(|_| v.sheet.is_none() && v.dialog.is_none()) {
         let top = if a.banner.h > 0.0 { a.banner } else { a.list };
-        let r = Rect::new(top.x, top.y, top.w, (BANNER_H * s).min(a.body.h));
+        // On a pull request's page: under its row of buttons (or the
+        // strip pinned in its place), which it would hide.
+        let below = match &v.screen.body {
+            Body::Pull(p) if a.banner.h <= 0.0 => p.notice_top() * s,
+            _ => 0.0,
+        };
+        let below = if below > 0.0 { below + 4.0 * s } else { 0.0 };
+        let r = Rect::new(top.x, top.y + below, top.w, (BANNER_H * s).min(a.body.h));
         if r.w > 0.0 && r.h > 0.0 {
             let under = out.len();
             widgets::hard_shadow(&mut out, r, 9.0 * s, s);
@@ -1121,7 +1128,7 @@ fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
         if gi > 0 {
             y += SHEET_GAP * s;
         }
-        let h = (SHEET_GROUP + SHEET_ROW * g.rows.len() as f32) * s;
+        let h = (SHEET_GROUP + g.rows.iter().map(|r| crate::gitpanel::sheet_row_height(&r.1)).sum::<f32>()) * s;
         // The card, cut to the area.
         let (top, bottom) = (y.max(lo), (y + h).min(hi));
         if bottom > top {
@@ -1133,12 +1140,17 @@ fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
         }
         let mut ry = y + 37.0 * s;
         for (keys, what) in &g.rows {
-            if inside(ry, SHEET_ROW * s) {
+            // A row too long for its column comes wrapped (`\n`): its
+            // lines under each other, the keys on the first.
+            let rh = crate::gitpanel::sheet_row_height(what) * s;
+            if inside(ry, rh) {
                 let cy = ry + SHEET_ROW * s / 2.0;
                 widgets::keycaps(ui, out, x, cy, keys, DIM_RAISED);
-                widgets::text_cut(ui, out, x + col, cy, what, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - col);
+                for (k, l) in what.split('\n').enumerate() {
+                    widgets::text_cut(ui, out, x + col, cy + k as f32 * crate::gitpanel::SHEET_LINE * s, l, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - col);
+                }
             }
-            ry += SHEET_ROW * s;
+            ry += rh;
         }
         y += h;
     }

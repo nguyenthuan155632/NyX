@@ -582,6 +582,63 @@ fn tabs_light_under_the_pointer() {
     assert_ne!(text(&layout(&p)), text(&layout_with(&p, Hit::GitAction(files))));
 }
 
+/// A notice on a pull request's page lies under its row of buttons, not
+/// over them: they stay to be clicked.
+#[test]
+fn a_notice_leaves_the_page_buttons_clear() {
+    let t = Temp::new("clicks-notice-below");
+    for (window, _) in WINDOWS {
+        let mut p = pull_page(&t, window);
+        p.screens[Section::PullRequests.index()].dismiss();
+        p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
+        assert!(p.view(1.0).screen.notice.is_some(), "{window}: refused, said");
+        let l = layout(&p);
+        let notice = l.hits.iter().rev().find(|(_, h)| *h == Hit::GitPopover).expect("the notice").0;
+        let refresh = rect_of(&l, Hit::GitAction(super::pull::REFRESH)).expect("↻");
+        assert!(notice.y >= refresh.y + refresh.h, "{window}: the notice {notice:?} over ↻ {refresh:?}");
+        let (x, y) = centre(refresh);
+        assert_eq!(l.hit(x, y), Hit::GitAction(super::pull::REFRESH), "{window}");
+    }
+}
+
+/// A page scrolled past its header pins a compact one over the rows: ←,
+/// the number and title, the tabs; its controls take their clicks (the
+/// rows under it are cut to below it), and a tab clicked there switches
+/// the page's tab as the full header's does.
+#[test]
+fn the_pinned_strip_takes_its_clicks() {
+    use crate::ui::git::Body;
+    use crate::ui::git::pr::PIN_H;
+    let t = Temp::new("clicks-pinned");
+    for (window, _) in WINDOWS {
+        let mut p = pull_page(&t, window);
+        p.set_window(window, 520.0);
+        let pinned = |p: &Panel| matches!(&p.view(1.0).screen.body, Body::Pull(v) if v.pinned.is_some());
+        assert!(!pinned(&p), "{window}: the header shows: nothing pinned");
+        p.scroll(400.0);
+        assert!(pinned(&p), "{window}: scrolled past the header");
+        let l = layout(&p);
+        // The strip: the ← and the tabs on one line, at the top of the rows.
+        let back = rect_of(&l, Hit::GitAction(super::pull::BACK)).expect("the strip's ←");
+        let tab = super::pull::TAB + 1;
+        let r = rect_of(&l, Hit::GitAction(tab)).expect("the strip's Commits tab");
+        let cy = back.y + back.h / 2.0;
+        assert!((r.y + r.h / 2.0 - cy).abs() < 1.0 && r.h <= PIN_H * SCALE + 0.5, "{window}: {r:?} beside ← {back:?}");
+        let strip_bottom = cy + PIN_H * SCALE / 2.0;
+        // Nothing of a row under the strip takes a click there.
+        for (q, h) in &l.hits {
+            if matches!(h, Hit::GitItem(_) | Hit::GitLink(_)) || matches!(h, Hit::GitAction(a) if *a >= super::pull::ITEM) {
+                assert!(q.y >= strip_bottom - 0.5, "{window}: {h:?} at {q:?} under the strip");
+            }
+        }
+        let (found, _) = press_at(&mut p, r.x + r.w / 2.0, r.y + r.h / 2.0);
+        assert_eq!(found, Hit::GitAction(tab), "{window}");
+        let Body::Pull(v) = p.view(1.0).screen.body else { panic!("the page") };
+        let tabs = v.rows.iter().find_map(|(_, r)| if let crate::ui::git::pr::PullKind::Tabs(t) = &r.kind { Some(t.clone()) } else { None }).expect("the full header again, at the top");
+        assert!(tabs[1].2, "{window}: Commits chosen: {tabs:?}");
+    }
+}
+
 /// A press at `(x, y)` as the window gives it: the pointer moved there
 /// first, each frame drawn with what the last one found under it, until
 /// what is under it stays; then the press on what the window finds there.

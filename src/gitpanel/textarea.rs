@@ -33,7 +33,7 @@ pub enum Wrap {
     /// At this many characters: a mono font's field.
     Cols(usize),
     /// Where the text, measured in the interface font at `size` points
-    /// (`markdown::ui_width`), would be wider than `room` points.
+    /// (`markdown::ui_width_exact`), would be wider than `room` points.
     Ui { room: f32, size: f32 },
 }
 
@@ -77,12 +77,12 @@ fn wrap_ui(line: &str, room: f32, size: f32) -> Vec<(usize, usize)> {
         let (i, g) = gs[k];
         if g == " " {
             // A space may hang past the edge: the row breaks after it.
-            used += super::markdown::ui_width(g, size);
+            used += super::markdown::ui_width_exact(g, size);
             space = Some((i + 1, used));
             k += 1;
             continue;
         }
-        let gw = super::markdown::ui_width(g, size);
+        let gw = super::markdown::ui_width_exact(g, size);
         if used + gw > room && i > from {
             let to = match space {
                 Some((at, _)) if at > from => at,
@@ -500,13 +500,50 @@ mod tests {
         assert_eq!(area("").view_wrapped(3, 10).lines, [""]);
     }
 
+    /// The reply field, measured with the app's own fonts and advances (as
+    /// `main` measures them): each row is drawn inside the field's text
+    /// room, and its next word would truly not fit after it (within 3 pt),
+    /// so no short word goes to the next row early.
+    #[test]
+    fn the_reply_field_wraps_at_its_real_edge() {
+        use crate::gitpanel::markdown::set_ui_advances;
+        use crate::scene::{Font, Measure};
+        let mut m = crate::render::RealMeasure::new();
+        set_ui_advances((0x20u8..=0x7E).map(|b| m.text_width(&char::from(b).to_string(), Font::Ui, 100.0) / 100.0).collect());
+        let text = [
+            "Thanks for the review! I moved the reads off the main thread and added a test for the timeout path, so it is in CI now.",
+            "Looks good to me. One nit: the retry loop could use a short backoff, as the API sometimes answers 502 for a few seconds after a deploy.",
+            "We should keep it as is for now; to change it we'd need a new flag in the config, and a note in the docs about what it does.",
+        ]
+        .join(" ");
+        for panel in [crate::gitpanel::WIDTH, crate::gitpanel::NARROW_WIDTH] {
+            // The body's width; the dock's padding and the field's (as
+            // `pr::reply` and `cards::field_box` draw them).
+            let body = panel - crate::gitpanel::RAIL_W - 2.0 * crate::gitpanel::PAD;
+            let w = ui_wrap(body - 2.0 * 12.0, 12.5);
+            let Wrap::Ui { room, size } = w else { unreachable!() };
+            assert!((room - (body - 24.0 - 20.0)).abs() < 0.01, "{panel}: the drawn room");
+            let rows = wrap_points(&text, w);
+            assert!(rows.len() > 3, "{panel}: {rows:?}");
+            for pair in rows.windows(2) {
+                let (row, next) = (&text[pair[0].0..pair[0].1], &text[pair[1].0..pair[1].1]);
+                let drawn = m.text_width(row.trim_end(), Font::Ui, size);
+                assert!(drawn <= room + 0.5, "{panel}: {row:?} is {drawn} wide, past {room}");
+                let word = next.split(' ').next().unwrap();
+                let with = m.text_width(&format!("{row}{word}"), Font::Ui, size);
+                assert!(with > room - 3.0, "{panel}: {word:?} fits after {row:?} ({with} of {room})");
+            }
+        }
+        set_ui_advances(Vec::new());
+    }
+
     /// A field in the interface font wraps by its characters' measured
     /// widths: at the panel's two widths each row ends where its next word
     /// would no longer fit, not short of the edge as a count of average
     /// columns did; the caret and ↑ ↓ follow those rows.
     #[test]
     fn ui_fields_wrap_where_the_next_word_would_not_fit() {
-        use crate::gitpanel::markdown::{set_ui_advances, ui_width};
+        use crate::gitpanel::markdown::{set_ui_advances, ui_width_exact as ui_width};
         // Narrow and wide letters, as a proportional font has them.
         let table: Vec<f32> = (0x20u8..=0x7E)
             .map(|c| match c as char {

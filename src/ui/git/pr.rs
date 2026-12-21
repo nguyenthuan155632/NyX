@@ -155,6 +155,36 @@ pub struct PullView {
     pub dock: Option<Dock>,
     /// The height of the rows' part of the body (above the dock).
     pub room: f32,
+    /// Pinned over the rows once the page's header (its title and tabs)
+    /// has scrolled out: the rows scroll under it.
+    pub pinned: Option<PinnedView>,
+}
+
+impl PullView {
+    /// Where a notice goes from the top of the body, in points: under the
+    /// pinned strip, or under the header's row of buttons while it shows,
+    /// never over them.
+    pub fn notice_top(&self) -> f32 {
+        if self.pinned.is_some() {
+            return PIN_H;
+        }
+        self.rows.iter().find(|(_, r)| matches!(r.kind, PullKind::Top { .. })).map_or(0.0, |(y, r)| (y + r.height).max(0.0))
+    }
+}
+
+/// Height of the strip pinned over a long page.
+pub const PIN_H: f32 = 36.0;
+
+/// The compact header pinned over a page scrolled past its own: ← back,
+/// "#418" and the title (cut at its end), the state's pill, and the
+/// tabs with their counts, which click as the full header's do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinnedView {
+    pub back: ActionView,
+    pub number: String,
+    pub title: String,
+    pub chip: ChipView,
+    pub tabs: Vec<(String, Option<u32>, bool, u8)>,
 }
 
 /// What is pinned at the bottom of a pull request's page.
@@ -508,22 +538,33 @@ const FILTER_GAP: f32 = 6.0;
 
 /// How the filter chips are drawn: with their counts, with their keys
 /// (only beside a count, so a lone keycap is not read as one), with
-/// their short labels.
-#[derive(Clone, Copy)]
+/// their short labels, with less room inside them.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct ChipFit {
     count: bool,
     key: bool,
     short: bool,
+    tight: bool,
 }
 
-/// From the fullest to the barest; the last scrolls to the chosen chip
-/// when even it is too wide.
-const CHIP_FITS: [ChipFit; 4] = [
-    ChipFit { count: true, key: true, short: false },
-    ChipFit { count: true, key: false, short: false },
-    ChipFit { count: true, key: false, short: true },
-    ChipFit { count: false, key: false, short: true },
+/// From the fullest to the barest: the keys go first, then the long
+/// labels ("Review requested" is "Review"), then room inside the chips,
+/// and the counts (what a chip is for) only last. The last scrolls to the
+/// chosen chip when even it is too wide.
+const CHIP_FITS: [ChipFit; 5] = [
+    ChipFit { count: true, key: true, short: false, tight: false },
+    ChipFit { count: true, key: false, short: false, tight: false },
+    ChipFit { count: true, key: false, short: true, tight: false },
+    ChipFit { count: true, key: false, short: true, tight: true },
+    ChipFit { count: false, key: false, short: true, tight: true },
 ];
+
+impl ChipFit {
+    /// Room at each end of a chip, and between its label and its count.
+    fn pads(self) -> (f32, f32) {
+        if self.tight { (8.0, 4.0) } else { (11.0, 6.0) }
+    }
+}
 
 impl FilterChip {
     fn label_for(&self, fit: ChipFit) -> &str {
@@ -542,14 +583,31 @@ impl FilterChip {
 /// Width of a filter chip drawn as `fit` says.
 fn filter_width(ui: &mut Ui, c: &FilterChip, fit: ChipFit) -> f32 {
     let s = ui.s;
-    let mut w = 11.0 * s + ui.width(c.label_for(fit), Font::UiMedium, FILTER_SIZE * s) + 11.0 * s;
+    let (pad, inner) = fit.pads();
+    let mut w = pad * s + ui.width(c.label_for(fit), Font::UiMedium, FILTER_SIZE * s) + pad * s;
     if let Some(n) = c.count_for(fit) {
-        w += widgets::counter_width(ui, &n.to_string()) + 6.0 * s;
+        w += widgets::counter_width(ui, &n.to_string()) + inner * s;
     }
     if let Some(k) = c.key_for(fit) {
-        w += widgets::keycap_width(ui, k) + 6.0 * s;
+        w += widgets::keycap_width(ui, k) + inner * s;
     }
     w
+}
+
+/// The fullest way the chips `chips` fit in `room` (`CHIP_FITS`), with
+/// their widths; else the barest.
+fn chip_fit(ui: &mut Ui, chips: &[FilterChip], room: f32) -> (ChipFit, Vec<f32>) {
+    let gap = FILTER_GAP * ui.s;
+    let mut out = (CHIP_FITS[CHIP_FITS.len() - 1], Vec::new());
+    for f in CHIP_FITS {
+        let widths: Vec<f32> = chips.iter().map(|c| filter_width(ui, c, f)).collect();
+        let fits = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32 <= room + 0.01;
+        out = (f, widths);
+        if fits {
+            break;
+        }
+    }
+    out
 }
 
 /// The filter chips, then the line under them. Keys go first when the
@@ -561,15 +619,8 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
     let cy = r.y + FILTER_H * s / 2.0;
     let right = r.x + r.w;
     let gap = FILTER_GAP * s;
-    let mut fit = CHIP_FITS[CHIP_FITS.len() - 1];
-    let mut widths = Vec::new();
-    for f in CHIP_FITS {
-        widths = h.chips.iter().map(|c| filter_width(ui, c, f)).collect();
-        fit = f;
-        if widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32 <= r.w + 0.01 {
-            break;
-        }
-    }
+    let (fit, widths) = chip_fit(ui, &h.chips, r.w);
+    let (pad, inner) = fit.pads();
     let first = chips_from(&widths, h.chips.iter().position(|c| c.selected), r.w, gap);
     let mut x = r.x;
     for (c, &w) in h.chips.iter().zip(&widths).skip(first) {
@@ -584,13 +635,13 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
             (if ui.hover == hit { HOVER } else { NONE }, BORDER, TEXT_2, DIM)
         };
         framed(out, rect, FILTER_H * s / 2.0, fill, border, hair);
-        let mut at = x + 11.0 * s;
+        let mut at = x + pad * s;
         let label = c.label_for(fit);
         text(out, at, cy, label, (Font::UiMedium, FILTER_SIZE * s, color), None);
-        at += ui.width(label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
+        at += ui.width(label, Font::UiMedium, FILTER_SIZE * s) + inner * s;
         // The count on its own counter pill.
         if let Some(n) = c.count_for(fit) {
-            at += widgets::counter(ui, out, at, cy, &n.to_string(), nc) + 6.0 * s;
+            at += widgets::counter(ui, out, at, cy, &n.to_string(), nc) + inner * s;
         }
         if let Some(k) = c.key_for(fit) {
             widgets::keycap(ui, out, at, cy, k, DIM);
@@ -808,21 +859,27 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
             bottom = bottom.max(body.y + v.room * s).min(body.y + body.h - dock_h);
         }
     }
+    // The rows scroll under the pinned strip: cut to below it.
+    let pin_h = if v.pinned.is_some() { (PIN_H * s).min(body.h) } else { 0.0 };
+    let lo = body.y + pin_h;
     // The rail goes on from the row before: a dot under a line or a dot
     // has the line up to it.
     let mut joined = false;
     for (y, row) in &v.rows {
         let above = std::mem::replace(&mut joined, matches!(row.rail, Rail::Line | Rail::Dot(..)));
         let (top, h) = (body.y + y * s, row.height * s);
-        if top + h <= body.y + 0.5 || top >= bottom - 0.5 || h <= 0.0 {
+        if top + h <= lo + 0.5 || top >= bottom - 0.5 || h <= 0.0 {
             continue;
         }
         // A row only partly above the dock or the body's top shows its part.
         let from = widgets::mark(ui, out);
         pull_row_in(ui, out, Rect::new(body.x, top, body.w, h), row, above);
-        if top < body.y - 0.5 || top + h > bottom + 0.5 {
-            widgets::clip_band(ui, out, from, body.y, bottom);
+        if top < lo - 0.5 || top + h > bottom + 0.5 {
+            widgets::clip_band(ui, out, from, lo, bottom);
         }
+    }
+    if let Some(p) = &v.pinned {
+        pinned(ui, out, Rect::new(body.x, body.y, body.w, pin_h), p);
     }
     if let Some(d) = &v.dock {
         let r = Rect::new(body.x, body.y + body.h - dock_h, body.w, dock_h);
@@ -830,6 +887,73 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
             Dock::Merge(m) => merge(ui, out, r, m),
             Dock::Reply(rv) => reply(ui, out, r, rv),
         }
+    }
+}
+
+/// The strip pinned over a page scrolled past its header, in `r`:
+/// surface-1 with a line under it; ← at the left, the tabs at the right,
+/// "#418" and the title between (cut at its end), then the state's pill.
+/// Short of room the tabs lose their counts, then the pill goes; the
+/// title keeps at least a few words.
+fn pinned(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, p: &PinnedView) {
+    let (s, hair) = (ui.s, ui.hair);
+    if r.h <= 0.0 {
+        return;
+    }
+    quad(out, r, 0.0, SURFACE_1);
+    quad(out, Rect::new(r.x, r.y + r.h - hair, r.w, hair), 0.0, BORDER);
+    // The rows under it are cut to below it, their hits too: a click on
+    // the strip's ground is the panel's.
+    let cy = r.y + r.h / 2.0;
+    let right = r.x + r.w;
+    let back = ButtonView { label: "←".into(), keys: None, icon: None, kind: ButtonKind::Ghost, ..p.back.button.clone() };
+    let br = action(ui, out, r.x, cy, &back, p.back.action, ButtonSize::Toolbar);
+    let x = br.x + br.w + 8.0 * s;
+    let (size, count_size, gap) = (12.5 * s, 11.0 * s, 14.0 * s);
+    let tab_w = |ui: &mut Ui, counts: bool| -> Vec<f32> {
+        p.tabs.iter().map(|(l, n, _, _)| ui.width(l, Font::UiMedium, size) + n.filter(|_| counts).map_or(0.0, |n| 5.0 * s + ui.width(&n.to_string(), Font::Mono, count_size))).collect()
+    };
+    let total = |ws: &[f32]| ws.iter().sum::<f32>() + gap * ws.len().saturating_sub(1) as f32;
+    let number_w = ui.width(&p.number, Font::Mono, 12.0 * s) + 6.0 * s;
+    let chip_w = widgets::chip_width(ui, &p.chip) + 8.0 * s;
+    // The title's least: its number and a few words.
+    let least = number_w + 60.0 * s;
+    let mut counts = true;
+    let mut widths = tab_w(ui, true);
+    if right - total(&widths) - 12.0 * s - chip_w - x < least {
+        counts = false;
+        widths = tab_w(ui, false);
+    }
+    let tabs_x = right - total(&widths);
+    let with_chip = tabs_x - 12.0 * s - chip_w - x >= least;
+    // The tabs, a mint bar under the chosen one.
+    let mut tx = tabs_x;
+    for ((label, n, selected, act), w) in p.tabs.iter().zip(&widths) {
+        if tx < x {
+            break;
+        }
+        let color = if *selected || ui.hover == Hit::GitAction(*act) { TEXT } else { DIM_RAISED };
+        text(out, tx, cy, label.clone(), (Font::UiMedium, size, color), None);
+        if let Some(n) = n.filter(|_| counts) {
+            let lw = ui.width(label, Font::UiMedium, size);
+            text(out, tx + lw + 5.0 * s, cy, n.to_string(), (Font::Mono, count_size, DIM), None);
+        }
+        if *selected {
+            quad(out, Rect::new(tx, r.y + r.h - 2.0 * s, *w, 2.0 * s), 0.0, MINT);
+        }
+        ui.hits.push((Rect::new(tx - gap / 2.0, r.y, w + gap, r.h), Hit::GitAction(*act)));
+        tx += w + gap;
+    }
+    // The number and the title, then the pill after the title.
+    let end = tabs_x - 12.0 * s - if with_chip { chip_w } else { 0.0 };
+    if end - x <= number_w {
+        return;
+    }
+    text(out, x, cy, p.number.clone(), (Font::Mono, 12.0 * s, DIM), None);
+    let tx = x + number_w;
+    let tw = text_cut(ui, out, tx, cy, &p.title, (Font::UiMedium, 13.0 * s, TEXT), end - tx);
+    if with_chip {
+        chip(ui, out, tx + tw + 8.0 * s, cy, &p.chip);
     }
 }
 
@@ -1900,7 +2024,7 @@ mod tests {
         // Too narrow for all: counts go, then the last chips.
         let mut u = ui(&mut m, 1.0);
         let mut out = Vec::new();
-        draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 150.0, HEAD_H), &Line::Head(head), false, false);
+        draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 140.0, HEAD_H), &Line::Head(head), false, false);
         assert!(!labels(&out).iter().any(|l| l == "3"));
         assert!(actions(&u).len() < 3);
         assert!(actions(&u).contains(&11), "the chosen chip stays");
@@ -1925,7 +2049,7 @@ mod tests {
     }
 
     /// In the narrow (520 pt) and the wide (640 pt) panel, with counts or
-    /// without (the narrow panel has none): every filter has its chip, the
+    /// without (not read yet): every filter has its chip, the
     /// chosen one is drawn chosen, and a key is never alone in a chip
     /// where it would read as a count.
     #[test]
@@ -1959,6 +2083,36 @@ mod tests {
         }
     }
 
+    /// In the narrow panel (520 pt), measured with the app's own fonts,
+    /// the five chips keep their counts: the keys go first, then the long
+    /// label, then room inside the chips, and the counts only after that.
+    #[test]
+    fn the_narrow_panel_keeps_the_counts() {
+        let mut m = crate::render::RealMeasure::new();
+        let room = crate::gitpanel::NARROW_WIDTH - crate::gitpanel::RAIL_W - 2.0 * crate::gitpanel::PAD;
+        let counts = [70, 0, 0, 9, 2411];
+        let mut head = filters(true, 0);
+        for (c, n) in head.chips.iter_mut().zip(counts) {
+            c.count = Some(n);
+        }
+        for s in [1.0, 2.0] {
+            let mut u = Ui { s, hair: s.round().max(1.0), hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+            let (fit, widths) = chip_fit(&mut u, &head.chips, room * s);
+            assert!(fit.count, "{s}×: the counts stay ({fit:?}, {} of {})", widths.iter().sum::<f32>(), room * s);
+            assert!(!fit.key, "{s}×: the keys go first");
+            let mut out = Vec::new();
+            draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, room * s, HEAD_H * s), &Line::Head(head.clone()), false, false);
+            let all = labels(&out);
+            for t in ["70", "0", "9", "2411", "Open", "Mine", "Review", "Draft", "Merged"] {
+                assert!(all.iter().any(|l| l == t), "{s}×: {t} in {all:?}");
+            }
+            assert_eq!(actions(&u), [20, 21, 22, 23, 24], "{s}×: every chip whole");
+        }
+        // Each step gives up only what it says, in that order.
+        assert!(CHIP_FITS.windows(2).all(|w| (w[0].key || !w[1].key) && (!w[0].short || w[1].short) && (!w[0].tight || w[1].tight)));
+        assert_eq!(CHIP_FITS.iter().position(|f| !f.count), Some(CHIP_FITS.len() - 1), "the counts go last");
+    }
+
     /// Too narrow for every chip, the row starts late enough to show the
     /// chosen one.
     #[test]
@@ -1987,7 +2141,7 @@ mod tests {
                 (at, r)
             })
             .collect();
-        PullView { rows, dock: None, room: y }
+        PullView { rows, dock: None, room: y, pinned: None }
     }
 
     fn act(label: &str, action: u8) -> ActionView {
@@ -2244,7 +2398,7 @@ mod tests {
             let mut m = Fake;
             let mut u = ui(&mut m, 2.0);
             let mut out = Vec::new();
-            let v = PullView { rows: vec![], dock: Some(Dock::Merge(MergeView { live, ..merge_view(focused) })), room: 100.0 };
+            let v = PullView { rows: vec![], dock: Some(Dock::Merge(MergeView { live, ..merge_view(focused) })), room: 100.0, pinned: None };
             let body = Rect::new(0.0, 0.0, 1200.0, 900.0);
             draw_pull(&mut u, &mut out, body, &v);
             // The button is disabled (blocked): it takes no click.
@@ -2275,7 +2429,7 @@ mod tests {
         let mut u = ui(&mut m, 1.0);
         let mut out = Vec::new();
         let mv = MergeView { open: false, height: BAR_H, ..merge_view(false) };
-        let v = PullView { rows: vec![], dock: Some(Dock::Merge(mv)), room: 100.0 };
+        let v = PullView { rows: vec![], dock: Some(Dock::Merge(mv)), room: 100.0, pinned: None };
         draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 800.0, 600.0), &v);
         let all = labels(&out);
         assert_eq!(all.iter().filter(|l| l.contains("Squash and merge")).count(), 1, "{all:?}");
@@ -2387,7 +2541,7 @@ mod tests {
         let field = FieldView { rows: 3, action: 30, button: Some(act("Comment", 31)), placeholder: "Leave a comment".into(), ..FieldView::default() };
         let rv = ReplyView { title: "Comment on #418".into(), field, cancel: Some(act("Cancel", 32)) };
         let h = rv.height();
-        let v = PullView { rows: vec![], dock: Some(Dock::Reply(rv)), room: 100.0 };
+        let v = PullView { rows: vec![], dock: Some(Dock::Reply(rv)), room: 100.0, pinned: None };
         let body = Rect::new(0.0, 0.0, 500.0, 400.0);
         draw_pull(&mut u, &mut out, body, &v);
         let a = actions(&u);

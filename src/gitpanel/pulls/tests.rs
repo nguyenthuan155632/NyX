@@ -265,8 +265,9 @@ fn narrow_drops_comments_then_the_authors_name() {
     // The avatar stays, and so do the checks and the review.
     assert_eq!(r.avatar, "You Dev");
     assert_eq!(r.review.text, "Review pending");
-    // Counts on the chips go too.
-    assert!(head(&p).chips.iter().all(|c| c.count.is_none()));
+    // The chips keep their counts: they make room for them themselves
+    // (keys and long labels go first, `pr::CHIP_FITS`).
+    assert!(head(&p).chips.iter().all(|c| c.count.is_some()));
 }
 
 #[test]
@@ -970,11 +971,11 @@ fn cmd_return_on_a_kept_draft_sends_it_and_never_asks_to_merge() {
     p.key(&Key::Enter, cmd());
     assert!(p.dialog.is_none(), "⌘↩ is the box's Send, not a merge");
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
-    // Again while it is on its way (no answer yet): not sent twice, and
-    // still no merge.
+    // The box closed as it was sent. ⌘↩ again while it is on its way (no
+    // answer yet): not sent twice, and still no merge.
+    assert!(!p.editing() && !matches!(page(&p).dock, Some(Dock::Reply(_))));
     drop_tasks(&mut p);
     p.key(&Key::Enter, cmd());
-    p.click_action(super::pull::MERGE);
     assert!(p.dialog.is_none());
     assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
 }

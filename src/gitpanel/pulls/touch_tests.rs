@@ -221,6 +221,14 @@ fn each_write_reads_again_what_it_touches() {
         assert_eq!(w.contains(&(worker::INDEX, "status")), touches.status, "{tag}: the status, {w:?}");
         let rechecked = p.env.github.rechecks().first().is_some_and(|&at| at >= started + touch::RECHECKS[0]);
         assert_eq!(rechecked, touches.hub, "{tag}: GitHub's shared data");
+        // The first recheck is the event loop's deadline (with no key it
+        // still comes), once the reads out now have answered.
+        if touches.pr || touches.lists {
+            give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d.clone())));
+            let now = Instant::now();
+            let at = p.github_due(now, true);
+            assert!(at.is_some_and(|at| at > now && at <= now + touch::RECHECKS[0]), "{tag}: the wake-up {:?}", at.map(|a| a - now));
+        }
     }
 }
 

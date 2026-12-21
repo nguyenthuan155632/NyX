@@ -180,9 +180,10 @@ read; each repository keeps its order while NyX runs, and the list kept on
 disk is kept per order. Chips at the top pick Open, Mine, Review requested, Draft or
 Merged (keys `1` to `5`) with their counts; under them, when the list was
 read and how many it has. A chip shows its key only beside its count;
-when the chips are too wide the counts go first, then the keys, then
-"Review requested" says "Review", and past that the row starts late
-enough to keep the chosen chip in view. `/` filters what was read by title, author,
+when the chips are too wide the keys go first, then "Review requested"
+says "Review", then the chips draw tighter, and only then the counts go
+(the narrow 520-point panel keeps all five counts); past that the row
+starts late enough to keep the chosen chip in view. `/` filters what was read by title, author,
 branch or `#number`.
 
 Each row has the state's icon (open mint, draft dashed, merged purple,
@@ -241,9 +242,11 @@ seconds does not take it back.
 
 Why a key or a click did nothing ("You can't request reviews on this
 repository", "Not available.") and what the app says (a copied command)
-show in a strip over the top of the list, which moves nothing: it goes
-at the next key or click, or after 4 seconds. Why GitHub refused a write
-stays there until the next key or click.
+show in a strip over the top of the list, which moves nothing (on a pull
+request's page it sits under the row of the page's buttons, so they stay
+clear): it goes at the next key or click, or after 4 seconds, in a window
+in front or not. Why GitHub refused a write stays there until the next
+key or click.
 
 When GitHub cannot be reached, the last list read (kept on disk in
 `~/Library/Application Support/Nyx/github`) shows faded under "Offline.
@@ -369,6 +372,11 @@ GitHub (o).").
 Commits lists the commits, Checks the checks, Files the changed files with
 their lines added and removed; ↩ on a file opens the review at that file.
 
+A long page scrolled past its header keeps a 36-point strip pinned at the
+top: ← back, the number and title, the state and the four tabs with
+their counts, each a click as in the header. A comment selected with `j`
+/ `k` shows whole, under that strip and above the merge box.
+
 `j` / `k` scroll, stopping on what can be acted on: a check (↩ opens its
 page on GitHub), a thread, a commit (↩ or a double-click opens it in
 Commits, `y` copies its SHA), a file. Space and PageDown go down a page,
@@ -379,7 +387,18 @@ shows, its draft kept, ⌘↩ is still its Send (the merge box is hidden
 under it). A draft belongs to its pull request and thread: another pull
 request starts its own, and a send still on its way (one at a time for
 each) is answered on the pull request it was for, never on the one shown
-since. `x` resolves the selected thread, or unresolves it. The selection
+since.
+
+A comment or reply shows the moment it is sent: the field closes and the
+new comment is at the end of the conversation (a reply at the end of its
+thread), whole and in view above the merge box, with "Sending…" in its
+head and no buttons until GitHub has it; then it is the real one, in the
+same place. An edit shows its new text at once with "Saving…"; a delete
+takes the comment away as it is confirmed. If GitHub refuses, it is put
+back as it was: a new comment goes and its text is back in the field
+(open again, when no other is), an edit shows the old text and its field
+opens with the new, a deleted comment comes back; a notice says why.
+While a send is on its way, ⌘↩ does nothing (not a merge). `x` resolves the selected thread, or unresolves it. The selection
 stays on its thread or check when the page is read again.
 
 Each of these is also a click. The conversation ends with "Write a
@@ -856,3 +875,8 @@ action, never the key still held from the press that asked, even when
 the question comes up a moment later after a read. Across the panel only
 moving and typing repeat while a key is held; a key that opens, sends,
 commits or switches acts once per press.
+
+## Known issues
+
+What is known to be wrong, missing or unchecked is listed in
+[git-known-issues.md](git-known-issues.md).

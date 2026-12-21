@@ -201,6 +201,14 @@ pub trait Screen {
         (false, None)
     }
 
+    /// A notice of the screen said for a moment goes when `now` is past
+    /// its time: whether one went (draw again), and when the next goes.
+    /// Called in every window the panel shows in, focused or not: it
+    /// reads nothing.
+    fn expire(&mut self, _now: Instant) -> (bool, Option<Instant>) {
+        (false, None)
+    }
+
     /// The row a list opens on, when nothing is selected yet (the current
     /// branch, HEAD); None: nothing until a key or a click.
     fn first_row(&self, _page: &Page, _ctx: &Ctx) -> Option<usize> {

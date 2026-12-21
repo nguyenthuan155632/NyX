@@ -144,9 +144,24 @@ fn line(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, items: &[LineItem]) {
     let mut x = r.x + 10.0 * s;
     let right = r.x + r.w - 10.0 * s;
     let size = 12.0 * s;
-    for item in items {
+    for (k, item) in items.iter().enumerate() {
         if right - x <= 8.0 * s {
             break;
+        }
+        // A chip or an icon and the words after it (a legend's entry) go
+        // whole or not at all, past the first: "merged" with half its
+        // meaning cut is worse than an entry left out.
+        if k > 0
+            && let (LineItem::Chip(_) | LineItem::Icon(..), Some(LineItem::Text(sp))) = (item, items.get(k + 1))
+        {
+            let lead = match item {
+                LineItem::Chip(c) => widgets::chip_width(ui, c) + 6.0 * s,
+                _ => 20.0 * s,
+            };
+            let font = if sp.mono { Font::Mono } else { Font::Ui };
+            if x + lead + ui.width(&sp.text, font, size) > right + 0.01 {
+                break;
+            }
         }
         match item {
             LineItem::Chip(c) => {
@@ -298,6 +313,26 @@ mod tests {
         draw(&mut u, &mut out, Rect::new(0.0, 0.0, 900.0, b.height() * 2.0), &b, (Hit::None, false), None);
         if !u.hits.iter().any(|(_, h)| *h == Hit::GitMore) {
             assert_eq!(u.hits.iter().filter(|(_, h)| matches!(h, Hit::GitAction(_))).count(), 5);
+        }
+    }
+
+    /// The Branches legend in the narrow panel (520 pt), measured with the
+    /// app's fonts: no entry is cut ("n…"); one that does not fit is left
+    /// out whole, the last (least telling) first.
+    #[test]
+    fn a_legend_leaves_out_entries_whole() {
+        let mut m = crate::render::RealMeasure::new();
+        let legend = crate::gitpanel::branches::legend(Some("main"));
+        let words: Vec<String> = legend.iter().filter_map(|i| if let LineItem::Text(sp) = i { Some(sp.text.clone()) } else { None }).collect();
+        for panel in [crate::gitpanel::NARROW_WIDTH, crate::gitpanel::WIDTH] {
+            let w = panel - crate::gitpanel::RAIL_W - 2.0 * crate::gitpanel::PAD;
+            let mut u = Ui { s: 2.0, hair: 2.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+            let mut out = Vec::new();
+            line(&mut u, &mut out, Rect::new(0.0, 0.0, w * 2.0, LINE_H * 2.0), &legend);
+            let shown: Vec<String> = out.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.clone()) } else { None }).collect();
+            assert!(shown.iter().all(|t| !t.ends_with('…')), "{panel}: {shown:?}");
+            let said: Vec<&String> = words.iter().filter(|t| shown.contains(t)).collect();
+            assert!(!said.is_empty() && said.iter().zip(&words).all(|(a, b)| *a == b), "{panel}: the first entries, in order: {shown:?}");
         }
     }
 

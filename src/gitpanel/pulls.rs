@@ -499,7 +499,9 @@ impl Pulls {
             .map(|(k, &f)| FilterChip {
                 label: f.label().into(),
                 short: if f == PrFilter::ReviewRequested { "Review".into() } else { String::new() },
-                count: self.counts.filter(|_| !ctx.narrow).map(|c| c.get(f)),
+                // In the narrow panel too: the chips make room for them
+                // (`pr::CHIP_FITS`), keys and long labels going first.
+                count: self.counts.map(|c| c.get(f)),
                 key: (k + 1).to_string(),
                 selected: f == self.filter.0,
                 action: CHIP + k as u8,
@@ -773,6 +775,8 @@ impl Pulls {
 
     /// The pull request's page asked for its review: open it.
     fn take_review(&mut self, ctx: &Ctx) {
+        // A write shown at once (a comment sent, a delete confirmed).
+        self.follow_pull(ctx);
         if let Some(at) = self.pull.take_review()
             && let Some(n) = self.pull.number()
         {
@@ -806,6 +810,17 @@ impl Pulls {
     fn follow_pull(&mut self, ctx: &Ctx) {
         for (n, p) in self.pull.take_patches() {
             self.expect(n, p, ctx);
+        }
+        // A write shown before its answer failed: what it showed is laid
+        // no more, and what other writes changed is laid again over the
+        // page put back.
+        let withdrawn = self.pull.take_withdrawn();
+        if !withdrawn.is_empty() {
+            for (n, p) in &withdrawn {
+                self.expects.retain(|e| !(e.n == *n && e.patch == *p));
+                ctx.github.unpatch(*n, p);
+            }
+            self.relay_detail();
         }
     }
 
@@ -1078,7 +1093,10 @@ impl Screen for Pulls {
             self.follow_review(ctx);
             return reply;
         }
-        self.pull.confirmed(tag, check, text, ctx)
+        let reply = self.pull.confirmed(tag, check, text, ctx);
+        // A delete shows at once.
+        self.follow_pull(ctx);
+        reply
     }
 
     fn done(&mut self, d: Done, ctx: &Ctx) -> Reply {
@@ -1319,6 +1337,10 @@ impl Screen for Pulls {
 
     fn dismiss(&mut self) {
         self.pull.dismiss();
+    }
+
+    fn expire(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        self.pull.expire(now)
     }
 
     fn escape(&mut self, page: &Page) -> bool {

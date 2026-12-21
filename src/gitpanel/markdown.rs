@@ -608,6 +608,14 @@ const MEASURE_SLACK: f32 = 1.01;
 /// Width of `text` in the interface font at `size`: by the characters'
 /// measured advances where known, else by the average advance per column.
 pub fn ui_width(text: &str, size: f32) -> f32 {
+    ADVANCES.with(|t| if t.borrow().is_empty() { ui_width_exact(text, size) } else { ui_width_exact(text, size) * MEASURE_SLACK })
+}
+
+/// `ui_width` without the slack: the sum of the characters' advances.
+/// Kerning only ever takes room off a line of the interface font, so a
+/// field that wraps by this keeps a row's next word whenever it truly
+/// fits (a field's rows are drawn with room to their right to spare).
+pub fn ui_width_exact(text: &str, size: f32) -> f32 {
     ADVANCES.with(|t| {
         let t = t.borrow();
         if t.is_empty() {
@@ -625,7 +633,7 @@ pub fn ui_width(text: &str, size: f32) -> f32 {
                 _ => cols(c) as f32 * ui_advance(),
             })
             .sum();
-        w * size * MEASURE_SLACK
+        w * size
     })
 }
 

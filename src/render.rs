@@ -967,6 +967,31 @@ fn line_width(buf: &Buffer) -> f32 {
     buf.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
 }
 
+/// The interface's text measured as the app measures it (`Gpu`), with the
+/// same fonts, without a GPU (tests of what fits).
+#[cfg(test)]
+pub struct RealMeasure {
+    fs: FontSystem,
+    ui: Option<String>,
+}
+
+#[cfg(test)]
+impl RealMeasure {
+    pub fn new() -> RealMeasure {
+        let fs = crate::startup::load_fonts();
+        let ui = ["Inter", ".SF NS", "System Font", "Helvetica Neue"].iter().find_map(|name| resolve_family(&fs, name));
+        RealMeasure { fs, ui }
+    }
+}
+
+#[cfg(test)]
+impl Measure for RealMeasure {
+    fn text_width(&mut self, text: &str, font: Font, size: f32) -> f32 {
+        let buf = label_buffer(&mut self.fs, self.ui.as_deref(), None, text, font, size);
+        line_width(&buf)
+    }
+}
+
 fn row_buffer(m: CellMetrics) -> Buffer {
     let mut buf = Buffer::new_empty(Metrics::new(m.font_px, m.cell_h));
     buf.set_wrap(Wrap::None);
