@@ -1106,6 +1106,11 @@ impl App {
             let sample = "The quick brown fox jumps over the lazy dog, then reads CHANGELOG.md (v2.4).";
             gpu.text_width(sample, scene::Font::Ui, 100.0) / (sample.chars().count() as f32 * 100.0)
         };
+        // And each of its ASCII characters, so a line is measured as drawn.
+        let ui_advances: Vec<f32> = {
+            use scene::Measure as _;
+            (0x20u8..=0x7E).map(|b| gpu.text_width(&char::from(b).to_string(), scene::Font::Ui, 100.0) / 100.0).collect()
+        };
         let probe = ui::content_rect(1000.0, 1000.0, 1.0);
         let pad = 2.0 * cfg.padding;
         let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
@@ -1195,6 +1200,7 @@ impl App {
                     });
                     git.set_mono(mono);
                     git.set_ui_advance(ui_advance);
+                    git.set_ui_advances(ui_advances.clone());
                     gitpanel::Watched::new(git)
                 },
                 sidebar: sidebar::Sidebar::new({

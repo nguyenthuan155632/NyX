@@ -14,7 +14,10 @@
 
 use std::time::Duration;
 
-use nyx_git::github::{Person, PrCounts, PrFilter, PrState, PullRequest, PullRequestDetail, Review, ReviewEvent, ReviewState, ReviewSummary, Reviewer, TimelineItem};
+use nyx_git::github::{
+    CommentMeta, Person, PrComment, PrCounts, PrFilter, PrState, PullRequest, PullRequestDetail, Review, ReviewEvent, ReviewState, ReviewSummary, ReviewThread, Reviewer, ThreadComment,
+    TimelineItem,
+};
 
 /// What a write changes, by kind of data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +116,60 @@ pub enum Patch {
     Title(String),
     /// A new description.
     Body(String),
+    /// The viewer (`who`) commented `body` on the conversation, at `at`.
+    Commented { who: Person, body: String, at: i64 },
+    /// The viewer (`who`) replied `body` in review thread `thread`, at `at`.
+    Replied { thread: String, who: Person, body: String, at: i64 },
+    /// Comment (or review text) `id` says `body` now.
+    Edited { id: String, body: String },
+    /// Comment `id` is gone.
+    Deleted(String),
+    /// Review thread `thread` is resolved (or not).
+    Resolved { thread: String, resolved: bool },
+}
+
+/// The threads of `d`, those of its conversation and those of its review.
+fn threads_mut(d: &mut PullRequestDetail) -> impl Iterator<Item = &mut ReviewThread> {
+    let shown = d.timeline.iter_mut().filter_map(|i| match i {
+        TimelineItem::Thread(t) => Some(t),
+        _ => None,
+    });
+    shown.chain(d.threads.iter_mut())
+}
+
+/// Comment `id` of `d` (on the conversation, a review's text or in a
+/// thread): its text.
+fn body_of(d: &PullRequestDetail, id: &str) -> Option<String> {
+    let thread = |t: &ReviewThread| t.comments.iter().find(|c| c.id == id).map(|c| c.body.clone());
+    d.timeline
+        .iter()
+        .find_map(|i| match i {
+            TimelineItem::Comment(c) if c.id == id => Some(c.body.clone()),
+            TimelineItem::Review(r) if r.id == id => Some(r.body.clone()),
+            TimelineItem::Thread(t) => thread(t),
+            _ => None,
+        })
+        .or_else(|| d.threads.iter().find_map(thread))
+}
+
+/// The same text, but for how GitHub keeps line ends and spaces.
+fn same(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+/// What the viewer wrote, before GitHub has read it back.
+fn written(who: &Person, body: &str, at: i64) -> ThreadComment {
+    ThreadComment {
+        id: String::new(),
+        author: who.clone(),
+        body: body.to_string(),
+        created_at: at,
+        pending: false,
+        url: String::new(),
+        bot: false,
+        minimized: None,
+        meta: CommentMeta { can_update: false, can_delete: false, can_react: false, edited: false, reactions: Vec::new() },
+    }
 }
 
 fn review_state(event: ReviewEvent) -> ReviewState {
@@ -142,6 +199,18 @@ impl Patch {
             Patch::State(s) => d.summary.state == *s,
             Patch::Title(t) => d.summary.title == *t,
             Patch::Body(b) => d.body == *b,
+            Patch::Commented { who, body, at } => d.timeline.iter().any(|i| matches!(i, TimelineItem::Comment(c) if c.author.login == who.login && same(&c.body, body) && c.created_at >= at - 60)),
+            Patch::Replied { thread, who, body, at } => {
+                let has = |t: &ReviewThread| t.comments.iter().any(|c| c.author.login == who.login && same(&c.body, body) && c.created_at >= at - 60);
+                let shown = d.timeline.iter().filter_map(|i| if let TimelineItem::Thread(t) = i { Some(t) } else { None }).chain(d.threads.iter()).filter(|t| t.id == *thread).collect::<Vec<_>>();
+                shown.iter().all(|t| has(t))
+            }
+            Patch::Edited { id, body } => body_of(d, id).is_none_or(|b| same(&b, body)),
+            Patch::Deleted(id) => body_of(d, id).is_none(),
+            Patch::Resolved { thread, resolved } => {
+                let shown = d.timeline.iter().filter_map(|i| if let TimelineItem::Thread(t) = i { Some(t) } else { None }).chain(d.threads.iter());
+                shown.filter(|t| t.id == *thread).all(|t| t.resolved == *resolved)
+            }
         }
     }
 
@@ -208,7 +277,59 @@ impl Patch {
             }
             Patch::State(s) => d.summary.state = *s,
             Patch::Title(t) => d.summary.title = t.clone(),
-            Patch::Body(b) => d.body = b.clone(),
+            Patch::Body(b) => {
+                d.body = b.clone();
+                d.body_meta.edited = true;
+            }
+            Patch::Commented { who, body, at } => {
+                let c = written(who, body, *at);
+                d.timeline.push(TimelineItem::Comment(PrComment { id: c.id, author: c.author, body: c.body, created_at: c.created_at, url: c.url, bot: false, minimized: None, meta: c.meta }));
+                d.summary.comments += 1;
+            }
+            Patch::Replied { thread, who, body, at } => {
+                for t in threads_mut(d).filter(|t| t.id == *thread) {
+                    if !t.comments.iter().any(|c| c.author.login == who.login && same(&c.body, body) && c.created_at >= at - 60) {
+                        t.comments.push(written(who, body, *at));
+                    }
+                }
+            }
+            Patch::Edited { id, body } => {
+                for i in d.timeline.iter_mut() {
+                    match i {
+                        TimelineItem::Comment(c) if c.id == *id => {
+                            c.body = body.clone();
+                            c.meta.edited = true;
+                        }
+                        TimelineItem::Review(r) if r.id == *id => {
+                            r.body = body.clone();
+                            r.meta.edited = true;
+                        }
+                        _ => {}
+                    }
+                }
+                for c in threads_mut(d).flat_map(|t| t.comments.iter_mut()).filter(|c| c.id == *id) {
+                    c.body = body.clone();
+                    c.meta.edited = true;
+                }
+            }
+            Patch::Deleted(id) => {
+                let before = d.timeline.len();
+                d.timeline.retain(|i| !matches!(i, TimelineItem::Comment(c) if c.id == *id));
+                if d.timeline.len() < before {
+                    d.summary.comments = d.summary.comments.saturating_sub(1);
+                }
+                for t in threads_mut(d) {
+                    t.comments.retain(|c| c.id != *id);
+                }
+                // A thread whose only comment went is gone too.
+                d.timeline.retain(|i| !matches!(i, TimelineItem::Thread(t) if t.comments.is_empty()));
+                d.threads.retain(|t| !t.comments.is_empty());
+            }
+            Patch::Resolved { thread, resolved } => {
+                for t in threads_mut(d).filter(|t| t.id == *thread) {
+                    t.resolved = *resolved;
+                }
+            }
         }
     }
 
@@ -230,7 +351,7 @@ impl Patch {
             }
             Patch::State(s) => pr.state = *s,
             Patch::Title(t) => pr.title = t.clone(),
-            Patch::Body(_) => {}
+            Patch::Body(_) | Patch::Commented { .. } | Patch::Replied { .. } | Patch::Edited { .. } | Patch::Deleted(_) | Patch::Resolved { .. } => {}
         }
     }
 
@@ -289,7 +410,7 @@ impl Patch {
                     c.merged += 1;
                 }
             }
-            Patch::Title(_) | Patch::Body(_) => {}
+            _ => {}
         }
         c
     }

@@ -21,6 +21,8 @@ pub const TEXT_2: Rgba = rgb(0xC9CDD8, 1.0);
 pub const DIM: Rgba = rgb(0x8D93A3, 1.0);
 /// A disabled button's words: the dim grey at 60%.
 pub const DISABLED: Rgba = rgb(0x8D93A3, 0.6);
+/// A disabled button's border: the border at half.
+pub const DISABLED_BORDER: Rgba = rgb(0x343845, 0.5);
 /// Dim text on surface-2, hover and diff fills, where plain dim is too faint.
 pub const DIM_RAISED: Rgba = rgb(0xA3A9B8, 1.0);
 /// Dim text in a selected row.
@@ -479,9 +481,10 @@ pub(in crate::ui) fn button(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, b
     let w = button_width(ui, b, size);
     let r = Rect::new(x, cy - h / 2.0, w, h);
     let (fill, border, color, key) = match b.kind {
-        // A disabled button: no fill, no border, no hover, its words dim
-        // at 60%, so it never reads as one that works.
-        _ if b.disabled => (NONE, NONE, DISABLED, DISABLED),
+        // A disabled button: no fill, no hover, its border at half and its
+        // words and keycap dim at 60%: still a button, plainly one that
+        // does not work now.
+        _ if b.disabled => (NONE, DISABLED_BORDER, DISABLED, DISABLED),
         ButtonKind::Default => (if hover { HOVER } else { SURFACE_2 }, BORDER, TEXT, DIM_RAISED),
         ButtonKind::Primary => (SELECTED, SELECTED_BORDER, MINT, DIM_RAISED),
         ButtonKind::Danger => (DANGER_FILL, DANGER_BORDER, DANGER, DIM_RAISED),

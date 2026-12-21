@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use nyx_git::github::{
-    Check, CheckState, CommentKind, CommentMeta, GitHub, MergeMethod, MergeOptions, PrChange, PrFiles, PrState, PullRequest, PullRequestDetail, ReactionContent, ReviewState,
+    Check, CheckState, CommentKind, CommentMeta, GitHub, MergeMethod, MergeOptions, Person, PrChange, PrFiles, PrState, PullRequest, PullRequestDetail, ReactionContent, ReviewState,
     ReviewThread, TimelineItem, merge_box,
 };
 use nyx_git::{Error, LineKind};
@@ -195,6 +195,9 @@ pub enum Stop {
     Reviewer(String),
     /// "Show all N checks" (↩ shows them, or fewer).
     AllChecks,
+    /// A workflow's (or app's) group of checks on the Checks tab, by its
+    /// name: ↩ or a click opens or folds it.
+    CheckGroup(String),
 }
 
 impl Stop {
@@ -208,6 +211,7 @@ impl Stop {
             (Stop::Comment { id: a, .. }, Stop::Comment { id: b, .. }) => a == b,
             (Stop::Reviewer(a), Stop::Reviewer(b)) => a == b,
             (Stop::AllChecks, Stop::AllChecks) => true,
+            (Stop::CheckGroup(a), Stop::CheckGroup(b)) => a == b,
             _ => false,
         }
     }
@@ -659,12 +663,19 @@ pub struct Pull {
     /// "Show all N checks" on the Conversation: every check listed, not
     /// only the failing, pending and required ones.
     all_checks: bool,
+    /// Groups of checks on the Checks tab opened (true) or folded (false)
+    /// by hand, by workflow; else a group with a failing or pending check
+    /// is open and the others folded.
+    check_groups: HashMap<String, bool>,
     /// The ⋯ menu asked for a checkout (`take_checkout`).
     checkout_asked: bool,
     /// The pull requests being merged.
     merging: HashSet<u32>,
-    /// A merge, a comment or a resolve on this pull request failed: why.
+    /// A merge, a comment or a resolve on this pull request failed, or a
+    /// key or click was refused: why. It shows over the page, until the
+    /// next key or click, and a refusal only until `failed_until`.
     failed: Option<(u32, String, String)>,
+    failed_until: Option<Instant>,
     /// Drafts of replies, by pull request and target (`Target::key`).
     drafts: HashMap<(u32, String), TextArea>,
     /// The reply being written, and whether its field has the keys.
@@ -683,6 +694,8 @@ pub struct Pull {
     sent: HashMap<(u32, String), String>,
     /// Threads being resolved or reopened, by id.
     resolving: HashSet<String>,
+    /// What each of those is to be: resolved (true) or not.
+    resolve_to: HashMap<String, bool>,
     /// Resolved and outdated threads opened (true) or shut (false) by
     /// hand, by id; folded until opened, as GitHub folds them.
     threads_open: HashMap<String, bool>,
@@ -1025,6 +1038,8 @@ impl Pull {
             return;
         };
         self.loading = true;
+        // The ↻ button says it reads.
+        self.rev += 1;
         self.asked = Some(Instant::now());
         ctx.run(Job::new(PULL_LANE, "pr-detail", move |_| gh.pull_request(n).map(|d| (n, d))).coalesced());
         if self.tab == Tab::Files {
@@ -1038,8 +1053,15 @@ impl Pull {
     /// up to 30 s, until it knows. Whether a read was asked, and when the
     /// next is due.
     pub fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
-        // Read again a moment after a write, as `touched` asked.
+        // A refusal said a moment ago goes by itself.
         let mut asked = false;
+        if self.failed_until.is_some_and(|t| t <= now) {
+            self.failed = None;
+            self.failed_until = None;
+            asked = true;
+        }
+        let gone_at = self.failed_until;
+        // Read again a moment after a write, as `touched` asked.
         if self.again.first().is_some_and(|&t| t <= now) {
             self.again.retain(|&t| t > now);
             if self.number.is_some() && !self.loading {
@@ -1049,10 +1071,7 @@ impl Pull {
         }
         let again = self.again.first().copied();
         let (pulled, next) = self.due_unknown(now, ctx);
-        let next = match (next, again) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let next = [next, again, gone_at].into_iter().flatten().min();
         (asked || pulled, next)
     }
 
@@ -1103,6 +1122,19 @@ impl Pull {
         }
         self.files_loading = Some(n);
         ctx.run(Job::new(FILES_LANE, "pr-files", move |_| gh.pull_request_files(n).map(|f| (n, f))).coalesced());
+    }
+
+    /// The viewer, as pull request `n`'s page knows them (else the
+    /// account's login).
+    fn viewer(&self, n: u32, ctx: &Ctx) -> Option<Person> {
+        let d = self.details.get(&n).map(|l| &l.detail);
+        let login = d.map(|d| d.viewer.clone()).filter(|v| !v.is_empty()).or_else(|| ctx.github.login.clone())?;
+        // Their name, where the page has it.
+        let name = d.and_then(|d| {
+            let people = d.reviewers.iter().map(|r| &r.who).chain(std::iter::once(&d.summary.author));
+            people.into_iter().find(|p| p.login == login).and_then(|p| p.name.clone())
+        });
+        Some(Person { login, name })
     }
 
     /// What actions here changed since the last call.
@@ -1254,13 +1286,15 @@ impl Pull {
         }
         let mb = merge_box(d);
         let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
+        let draft = d.summary.state == PrState::Draft;
         // Only the methods the repository allows; their actions keep their
-        // place among the three.
+        // place among the three. A draft has none to choose: it cannot be
+        // merged.
         let methods: Vec<MethodView> = mb
             .methods
             .iter()
             .enumerate()
-            .filter(|(_, m)| d.merge_methods.allows(m.method))
+            .filter(|(_, m)| d.merge_methods.allows(m.method) && !draft)
             .map(|(k, m)| MethodView {
                 label: m.method.label().into(),
                 selected: m.method == chosen,
@@ -1272,7 +1306,10 @@ impl Pull {
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
         let merging = self.merging_this();
         let label = if merging { "Merging…".to_string() } else { chosen.label().to_string() };
-        let mut b = ButtonView { disabled: mb.blocked || !available || merging, ..button(&label, Some("⌘↩"), ButtonKind::Primary) };
+        // Blocked: the button is there, dim and without its keys, the
+        // reason beside it; ⌘↩ does nothing (`ask_merge`).
+        let off = mb.blocked || !available || merging;
+        let mut b = ButtonView { disabled: off, ..button(&label, (!off).then_some("⌘↩"), ButtonKind::Primary) };
         let mut message = if mb.message.is_empty() { "This branch can be merged.".to_string() } else { mb.message.clone() };
         let mut action = MERGE;
         // Blocked by what is still to come (checks, reviews): GitHub can
@@ -1291,6 +1328,9 @@ impl Pull {
             }
             _ => {}
         }
+        if draft && !d.body_meta.can_update {
+            message.push_str(" Only its author and the repository's writers can mark it ready.");
+        }
         // The sentence beside the button, after the word that leads its
         // first line (as `ui::git::pr` draws it).
         let word = if mb.blocked { "Blocked." } else if mb.ready { "Ready." } else { "Can merge." };
@@ -1300,17 +1340,22 @@ impl Pull {
             *first = first.trim_start_matches(word).trim_start().to_string();
         }
         // A draft cannot be merged: its bar says so, in its own tone, with
-        // Ready for review where a method would be.
-        let draft = d.summary.state == PrState::Draft;
+        // Ready for review (it asks first) as its one button, the primary
+        // one; no merge button and no ⌘↩ merge.
         let state = draft.then(|| (Icon::PullRequest, Tone::Dim, "Draft.".to_string()));
         if draft {
-            b = ButtonView { disabled: !d.body_meta.can_update || self.changing.is_some(), ..button("Ready for review", None, ButtonKind::Default) };
+            let off = !d.body_meta.can_update || self.changing.is_some();
+            b = ButtonView { disabled: off, ..button("Ready for review", None, ButtonKind::Primary) };
             action = READY;
         }
         // The method is named on its segment above the open box's button:
         // the button says only what it does.
         let open_label = (action == MERGE && !merging).then(|| "Merge".to_string());
-        let note = methods.is_empty().then(|| "No merge method is allowed in this repository.".to_string());
+        let note = if draft {
+            Some("A draft cannot be merged: mark it ready for review first.".to_string())
+        } else {
+            methods.is_empty().then(|| "No merge method is allowed in this repository.".to_string())
+        };
         let open = self.merge_focus;
         Some(Dock::Merge(MergeView {
             methods,
@@ -1334,10 +1379,18 @@ impl Pull {
         (ctx.room - dock - if banner { BANNER_H + GAP } else { 0.0 }).max(0.0)
     }
 
+    /// Why the last key, click or write on this pull request did nothing,
+    /// over the page for a moment (`ScreenView::notice`).
+    fn notice(&self) -> Option<BannerView> {
+        self.failed.as_ref().filter(|f| Some(f.0) == self.number).map(|(_, strong, why)| BannerView { strong: strong.clone(), text: why.clone(), action: None })
+    }
+
+    /// A key or a click came: the notice goes.
+    pub fn dismiss(&mut self) {
+        self.clear_failed();
+    }
+
     fn banner(&self, ctx: &Ctx) -> Option<BannerView> {
-        if let Some((_, strong, why)) = self.failed.as_ref().filter(|f| Some(f.0) == self.number) {
-            return Some(BannerView { strong: strong.clone(), text: why.clone(), action: None });
-        }
         let loaded = self.number.and_then(|n| self.details.get(&n))?;
         match &self.error {
             Some(Error::Offline(_) | Error::TimedOut) => {
@@ -1367,8 +1420,12 @@ impl Pull {
                 ActionView { button: button("Review", Some("⇧R"), ButtonKind::Default), action: REVIEW },
                 ActionView { button: button("Checkout", Some("c"), ButtonKind::Default), action: CHECKOUT },
                 ActionView { button: ButtonView { icon: Some(Icon::Repo), ..button("GitHub", Some("o"), ButtonKind::Default) }, action: GITHUB },
-                // Read it again from GitHub (⌃R).
-                ActionView { button: button("↻", None, ButtonKind::Default), action: REFRESH },
+                // Read it again from GitHub (⌃R); while it reads, it says so.
+                if self.loading {
+                    ActionView { button: ButtonView { disabled: true, ..button(if ctx.width >= 500.0 { "↻ Refreshing…" } else { "↻ …" }, None, ButtonKind::Default) }, action: REFRESH }
+                } else {
+                    ActionView { button: button("↻", None, ButtonKind::Default), action: REFRESH }
+                },
                 ActionView { button: button("⋯", None, if self.menu.is_some() { ButtonKind::Primary } else { ButtonKind::Default }), action: MORE },
             ],
         };
@@ -1457,7 +1514,7 @@ impl Pull {
                     self.checks_card(d, &mut st, &mut stops, false);
                     st.space(SECTION_GAP, None, Rail::None);
                 }
-                let asks = d.body_meta.can_update && d.summary.state.is_open();
+                let asks = d.viewer_can_triage && d.summary.state.is_open();
                 if !d.reviewers.is_empty() || !d.labels.is_empty() || asks {
                     // One compact summary, as GitHub's sidebar: reviewers a
                     // list, a row each, no room between them; a reviewer's
@@ -1504,11 +1561,14 @@ impl Pull {
                     st.space(16.0, None, Rail::None);
                 }
                 self.timeline(d, ctx, &mut st, &mut stops);
-                // Room for a new comment, as GitHub ends the conversation.
-                st.space(12.0, None, Rail::None);
-                let b = ActionView { button: button("Write a comment", Some("r"), ButtonKind::Primary), action: COMPOSE };
-                let kind = PullKind::Note { icon: Icon::Comment, tone: Tone::Text2, text: "Add to the conversation".into(), button: Some(b) };
-                st.push(PullRow { height: 32.0, kind, ..PullRow::default() });
+                // Room for a new comment, as GitHub ends the conversation;
+                // not while the composer for one is open under it.
+                if !matches!(self.reply, Some(Target::Comment)) {
+                    st.space(12.0, None, Rail::None);
+                    let b = ActionView { button: button("Write a comment", Some("r"), ButtonKind::Primary), action: COMPOSE };
+                    let kind = PullKind::Note { icon: Icon::Comment, tone: Tone::Text2, text: "Add to the conversation".into(), button: Some(b) };
+                    st.push(PullRow { height: 32.0, kind, ..PullRow::default() });
+                }
             }
             Tab::Commits => {
                 // The checks ran on the head commit: its mark.
@@ -1595,37 +1655,73 @@ impl Pull {
         }
         st.space(8.0, Some(CardPart::Top), Rail::None);
         st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind: PullKind::Heading { title: "Checks".into(), note }, ..PullRow::default() });
-        for c in shown {
-            let (icon, tone) = check_icon(c.state);
-            stops.push((Stop::Check { name: c.name.clone(), url: c.url.clone() }, st.rows.len()));
-            let k = stops.len() - 1;
-            let hit = item_hit(k);
-            // As GitHub names it: "CI / Build NyX.app".
-            let name = match &c.workflow {
-                Some(w) if !w.is_empty() && *w != c.name => format!("{w} / {}", c.name),
-                _ => c.name.clone(),
-            };
-            // A failed Actions job: its log, and its run again, inline.
-            let mut controls = Vec::new();
-            let mut shown_log = false;
-            if let Some(run) = c.run.filter(|_| c.state == CheckState::Failed) {
-                let working = self.rerunning.contains(&run.run_id);
-                shown_log = self.log.as_ref().is_some_and(|l| l.number == d.summary.number && l.job == run.job_id);
-                let small = |label: &str, key: &str, kind: ButtonKind, off: bool| ButtonView { disabled: off, ..button(label, Some(key), kind) };
-                if run.job_id != 0 {
-                    controls.push(ItemControl::Button { button: small(if shown_log { "Hide log" } else { "Log" }, "l", ButtonKind::Default, false), hit: item_code(k, if shown_log { C_UNLOG } else { C_LOG }) });
-                }
-                controls.push(ItemControl::Button { button: small(if working { "Re-running…" } else { "Re-run failed" }, "u", ButtonKind::Default, !writable || working), hit: item_code(k, C_RERUN_FAILED) });
-                controls.push(ItemControl::Button { button: small("Re-run all", "⇧U", ButtonKind::Default, !writable || working), hit: item_code(k, C_RERUN) });
+        // On the Checks tab, by workflow (or app) when there are several:
+        // a head row each, with how many passed, failed and run; the groups
+        // with a failing check first, open; those that passed folded.
+        let mut groups: Vec<(String, Vec<&Check>)> = Vec::new();
+        for c in &shown {
+            let g = group_of(c);
+            match groups.iter_mut().find(|(n, _)| *n == g) {
+                Some((_, v)) => v.push(c),
+                None => groups.push((g, vec![c])),
             }
-            let kind = PullKind::Check { icon, tone, name, required: c.required, word: c.state.label().into(), note: check_note(c), details: c.url.is_some(), controls };
-            st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), hit, kind, ..PullRow::default() });
-            if shown_log {
-                self.log_rows(st);
+        }
+        let grouped = all && groups.len() > 1;
+        if grouped {
+            groups.sort_by_key(|(_, v)| v.iter().map(|c| rank(c)).min().unwrap_or(9));
+        } else {
+            groups = vec![(String::new(), shown)];
+        }
+        for (g, shown) in groups {
+            if grouped {
+                let count = |s: CheckState| shown.iter().filter(|c| c.state == s).count();
+                let open = self.group_open(d, &g);
+                let counts: Vec<String> = [(CheckState::Passed, "✓"), (CheckState::Failed, "✗"), (CheckState::Pending, "●")].iter().filter(|&&(s, _)| count(s) > 0).map(|&(s, m)| format!("{m} {}", count(s))).collect();
+                stops.push((Stop::CheckGroup(g.clone()), st.rows.len()));
+                let title = format!("{} {g}", if open { "▾" } else { "▸" });
+                st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), hit: item_hit(stops.len() - 1), kind: PullKind::Heading { title, note: counts.join("  ") }, ..PullRow::default() });
+                if !open {
+                    continue;
+                }
+            }
+            for c in shown {
+                let (icon, tone) = check_icon(c.state);
+                stops.push((Stop::Check { name: c.name.clone(), url: c.url.clone() }, st.rows.len()));
+                let k = stops.len() - 1;
+                let hit = item_hit(k);
+                // As GitHub names it: "CI / Build NyX.app".
+                let name = match &c.workflow {
+                    Some(w) if !w.is_empty() && *w != c.name => format!("{w} / {}", c.name),
+                    _ => c.name.clone(),
+                };
+                // A failed Actions job: its log, and its run again, inline.
+                let mut controls = Vec::new();
+                let mut shown_log = false;
+                if let Some(run) = c.run.filter(|_| c.state == CheckState::Failed) {
+                    let working = self.rerunning.contains(&run.run_id);
+                    shown_log = self.log.as_ref().is_some_and(|l| l.number == d.summary.number && l.job == run.job_id);
+                    let small = |label: &str, key: &str, kind: ButtonKind, off: bool| ButtonView { disabled: off, ..button(label, Some(key), kind) };
+                    if run.job_id != 0 {
+                        controls.push(ItemControl::Button { button: small(if shown_log { "Hide log" } else { "Log" }, "l", ButtonKind::Default, false), hit: item_code(k, if shown_log { C_UNLOG } else { C_LOG }) });
+                    }
+                    controls.push(ItemControl::Button { button: small(if working { "Re-running…" } else { "Re-run failed" }, "u", ButtonKind::Default, !writable || working), hit: item_code(k, C_RERUN_FAILED) });
+                    controls.push(ItemControl::Button { button: small("Re-run all", "⇧U", ButtonKind::Default, !writable || working), hit: item_code(k, C_RERUN) });
+                }
+                let kind = PullKind::Check { icon, tone, name, required: c.required, word: c.state.label().into(), note: check_note(c), details: c.url.is_some(), controls };
+                st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), hit, kind, ..PullRow::default() });
+                if shown_log {
+                    self.log_rows(st);
+                }
             }
         }
         if !all && d.checks.len() > 1 {
-            let label = if self.all_checks { "Show fewer checks".to_string() } else { format!("Show all {} checks", d.checks.len()) };
+            // As many as the tab says; GitHub gives the first 100 of more.
+            let (read, total) = (d.checks.len(), d.tab_counts().checks as usize);
+            let label = match () {
+                _ if self.all_checks => "Show fewer checks".to_string(),
+                _ if total > read => format!("Show all {read} of {total} checks"),
+                _ => format!("Show all {read} checks"),
+            };
             stops.push((Stop::AllChecks, st.rows.len()));
             let kind = PullKind::Text { spans: vec![Span::plain(&label).tone(Tone::Blue)], size: 12.5, bold: false };
             st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), hit: item_hit(stops.len() - 1), kind, ..PullRow::default() });
@@ -1768,7 +1864,12 @@ impl Pull {
         }
         stops.push((Stop::Thread { id: t.id.clone(), resolved: t.resolved, who, path: t.path.clone() }, st.rows.len()));
         let hit = item_hit(stops.len() - 1);
+        // The code shown is the hunk of the thread's own time, ending at its
+        // original line: a thread the code moved under says that line, so
+        // the label and the numbers of the code shown agree.
+        let moved = t.original_line.is_some() && t.line != t.original_line;
         let line = match (t.start_line, t.line.or(t.original_line)) {
+            _ if moved => format!(" · originally line {}", t.original_line.unwrap_or_default()),
             (Some(a), Some(b)) if a != b => format!(":{a}–{b}"),
             (_, Some(l)) => format!(":{l}"),
             _ => String::new(),
@@ -1819,6 +1920,7 @@ impl Pull {
                 let n = t.context.len();
                 // The lines a multi-line thread is on, lit: all of its range.
                 let range = match (t.start_line, t.line.or(t.original_line)) {
+                    _ if moved => None,
                     (Some(a), Some(b)) if a != b => Some((a.min(b), a.max(b))),
                     _ => None,
                 };
@@ -1998,8 +2100,14 @@ impl Pull {
             } else if self.picker.is_some() {
                 vec![Hint::new(&["1–8"], "react"), Hint::new(&["Esc"], "close")]
             } else if self.merge_focus && open {
-                // The merge box's own keys, while `m` has it.
-                vec![Hint::new(&["←", "→"], "method"), Hint::new(&["⌘↩"], "merge"), Hint::new(&["m", "Esc"], "fold merge box")]
+                // The merge box's own keys, while `m` has it: ⌘↩ only where
+                // its button takes it (never on a draft or a blocked one).
+                let live = match self.dock(ctx) {
+                    Some(Dock::Merge(m)) if !m.button.button.disabled && m.button.button.keys.is_some() => Some(if m.button.action == MERGE { "merge".to_string() } else { m.button.button.label.to_lowercase() }),
+                    _ => None,
+                };
+                let methods = matches!(self.dock(ctx), Some(Dock::Merge(m)) if m.methods.len() > 1);
+                [methods.then(|| Hint::new(&["←", "→"], "method")), live.map(|w| Hint::new(&["⌘↩"], &w)), Some(Hint::new(&["m", "Esc"], "fold merge box"))].into_iter().flatten().collect()
             } else {
                 [
                     Some(Hint::new(&["j", "k"], "scroll")),
@@ -2041,7 +2149,7 @@ impl Pull {
                 Some(e) => screen::empty(Icon::Warning, Tone::Danger, &format!("Could not read #{n}"), vec![Span::plain(&e.to_string())], vec![button("Retry", Some("r"), ButtonKind::Default)]),
                 None => screen::loading(&format!("Fetching #{n} from GitHub…"), Icon::PullRequest),
             };
-            return ScreenView { banner: extra, body, footer, ..ScreenView::default() };
+            return ScreenView { banner: extra, notice: self.notice(), body, footer, ..ScreenView::default() };
         };
         let banner = extra.or_else(|| self.banner(ctx));
         let room = self.room(ctx, banner.is_some());
@@ -2069,7 +2177,7 @@ impl Pull {
         let popover = self.popover(&laid, ctx);
         let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room });
         let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
-        ScreenView { banner, body, footer, stale, popover, ..ScreenView::default() }
+        ScreenView { banner, notice: self.notice(), body, footer, stale, popover, ..ScreenView::default() }
     }
 
     /// Scroll so that row `r` of `laid` shows whole.
@@ -2269,6 +2377,23 @@ impl Pull {
         }
     }
 
+    /// A group of checks opens or folds; the selection stays on it.
+    fn toggle_group(&mut self, name: &str, ctx: &Ctx) -> Reply {
+        let open = self.detail().is_some_and(|d| self.group_open(d, name));
+        self.check_groups.insert(name.to_string(), !open);
+        self.rev += 1;
+        if let Some(laid) = self.laid(ctx) {
+            self.stop = laid.stops.iter().position(|(s, _)| matches!(s, Stop::CheckGroup(n) if n == name));
+        }
+        Reply::Handled
+    }
+
+    /// Group `name` of the Checks tab shows its checks: as opened or
+    /// folded by hand, else when one of them fails or is still running.
+    fn group_open(&self, d: &PullRequestDetail, name: &str) -> bool {
+        self.check_groups.get(name).copied().unwrap_or_else(|| d.checks.iter().any(|c| group_of(c) == name && matches!(c.state, CheckState::Failed | CheckState::Pending)))
+    }
+
     /// "Show all N checks", or back to the few.
     fn toggle_all_checks(&mut self, ctx: &Ctx) -> Reply {
         self.all_checks = !self.all_checks;
@@ -2358,6 +2483,7 @@ impl Pull {
             // A commit: its page in Commits.
             Some(Stop::Commit(sha)) => Reply::Command(Command::Show(super::Section::Commits, Page::Detail(sha))),
             Some(Stop::AllChecks) => self.toggle_all_checks(ctx),
+            Some(Stop::CheckGroup(name)) => self.toggle_group(&name, ctx),
             _ => Reply::Handled,
         }
     }
@@ -2555,6 +2681,8 @@ impl Pull {
         self.merge_focus = false;
         self.picker = None;
         self.reply = Some(target);
+        // Laid out again: "Write a comment" goes while its composer is open.
+        self.rev += 1;
         self.typing = true;
         self.clear_failed();
         if let (Some(text), Some(key)) = (start, self.draft_key())
@@ -2582,9 +2710,9 @@ impl Pull {
         };
         if self.asking.is_some() {
             self.asking = None;
-        } else if !d.body_meta.can_update {
+        } else if !d.viewer_can_triage {
             let n = d.summary.number;
-            self.fail(n, "No review requested.", "Only the author and the repository's writers can ask for reviews.".into());
+            self.fail(n, "You can't request reviews on this repository.", "Asking for a review takes triage or write access to it.".into());
         } else if !d.summary.state.is_open() {
             let n = d.summary.number;
             self.fail(n, "No review requested.", format!("#{n} is {}.", d.summary.state.label().to_lowercase()));
@@ -2665,8 +2793,8 @@ impl Pull {
             return Reply::Handled;
         };
         let n = d.summary.number;
-        if !d.body_meta.can_update {
-            self.fail(n, "No review requested.", "Only the author and the repository's writers can ask for reviews.".into());
+        if !d.viewer_can_triage {
+            self.fail(n, "You can't request reviews on this repository.", "Asking for a review takes triage or write access to it.".into());
             return Reply::Handled;
         }
         if handle.is_empty() || !self.requesting.insert(handle.to_string()) {
@@ -2689,7 +2817,7 @@ impl Pull {
         let Some(r) = d.reviewers.iter().find(|r| r.handle == handle && r.requested) else {
             return Reply::Handled;
         };
-        if !d.body_meta.can_update || self.requesting.contains(handle) {
+        if !d.viewer_can_triage || self.requesting.contains(handle) {
             return Reply::Handled;
         }
         let title = vec![Span::plain("Stop asking "), Span::mono(r.who.display_name()), Span::plain(" for a review?")];
@@ -2933,6 +3061,10 @@ impl Pull {
         let Some(d) = self.detail() else {
             return Reply::Handled;
         };
+        // A draft is never merged: its box offers Ready for review only.
+        if d.summary.state == PrState::Draft {
+            return Reply::Handled;
+        }
         let mb = merge_box(d);
         let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
@@ -3055,11 +3187,21 @@ impl Pull {
     fn clear_failed(&mut self) {
         if self.failed.as_ref().is_some_and(|f| Some(f.0) == self.number) {
             self.failed = None;
+            self.failed_until = None;
         }
     }
 
+    /// A key or click refused: said for a moment (`NOTICE_FOR`), or until
+    /// the next key or click.
     fn fail(&mut self, n: u32, strong: &str, why: String) {
         self.failed = Some((n, strong.into(), why));
+        self.failed_until = Some(Instant::now() + crate::gitpanel::NOTICE_FOR);
+    }
+
+    /// A write GitHub refused: said until the next key or click.
+    fn failed_write(&mut self, n: u32, strong: &str, why: String) {
+        self.failed = Some((n, strong.into(), why));
+        self.failed_until = None;
     }
 
     /// ⌘↩ or Send: the reply to this pull request's target, once; its
@@ -3127,6 +3269,7 @@ impl Pull {
             self.typing = false;
             if self.draft().is_none_or(TextArea::is_blank) {
                 self.reply = None;
+                self.rev += 1;
             }
             return Reply::Handled;
         }
@@ -3398,6 +3541,7 @@ impl Pull {
         if !self.resolving.insert(id.clone()) {
             return Reply::Handled;
         }
+        self.resolve_to.insert(id.clone(), !resolved);
         // Its button says it is on its way.
         self.rev += 1;
         self.clear_failed();
@@ -3460,6 +3604,7 @@ impl Pull {
                 // The field goes; its draft stays for the next time.
                 self.typing = false;
                 self.reply = None;
+                self.rev += 1;
                 Reply::Handled
             }
             FIELD => {
@@ -3487,7 +3632,7 @@ impl Pull {
                     }
                 }
                 match self.stop_at(ctx) {
-                    Some(Stop::Check { url: Some(_), .. } | Stop::File(_) | Stop::AllChecks) => self.enter(ctx),
+                    Some(Stop::Check { url: Some(_), .. } | Stop::File(_) | Stop::AllChecks | Stop::CheckGroup(_)) => self.enter(ctx),
                     // A click on a resolved or outdated thread's place opens
                     // or folds it.
                     Some(Stop::Thread { id, .. }) if self.foldable_at(ctx).is_some() => self.toggle_thread(&id),
@@ -3701,11 +3846,11 @@ impl Pull {
                     Ok((n, r)) => match r {
                         Ok(()) if Some(n) == self.number => self.load(ctx),
                         Ok(()) => {}
-                        Err(e) => self.fail(n, "Auto-merge not changed.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Auto-merge not changed.", e.to_string()),
                     },
                     Err(e) => {
                         if let Some(n) = self.autoing {
-                            self.fail(n, "Auto-merge not changed.", e.to_string());
+                            self.failed_write(n, "Auto-merge not changed.", e.to_string());
                         }
                     }
                 }
@@ -3722,7 +3867,7 @@ impl Pull {
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.fail(n, "Merge failed.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Merge failed.", e.to_string()),
                     }
                 }
                 Err(e) => {
@@ -3730,11 +3875,11 @@ impl Pull {
                     let mine = self.merging_this();
                     self.merging.clear();
                     if let (true, Some(n)) = (mine, self.number) {
-                        self.fail(n, "Merge failed.", e.to_string());
+                        self.failed_write(n, "Merge failed.", e.to_string());
                     }
                 }
             },
-            "pr-comment" | "pr-reply" | "pr-edit" => match d.take::<(u32, String, Result<(), Error>)>() {
+            tag @ ("pr-comment" | "pr-reply" | "pr-edit") => match d.take::<(u32, String, Result<(), Error>)>() {
                 Ok((n, target, r)) => {
                     let key = (n, target);
                     self.sending.remove(&key);
@@ -3758,18 +3903,26 @@ impl Pull {
                                 self.reply = None;
                                 self.typing = false;
                             }
-                            // A title or a description shows as saved at once,
-                            // in the lists too.
-                            match (key.1.as_str(), &was) {
-                                ("title", Some(t)) => self.patches.push((n, Patch::Title(t.split_whitespace().collect::<Vec<_>>().join(" ")))),
-                                (k, Some(b)) if k.starts_with("edit:body:") => self.patches.push((n, Patch::Body(b.trim().to_string()))),
-                                _ => {}
+                            // What was written shows at once, as sent (a title
+                            // in the lists too), before GitHub reads it back.
+                            let who = self.viewer(n, ctx);
+                            let at = epoch(SystemTime::now());
+                            let patch = match (tag, key.1.as_str(), was) {
+                                (_, "title", Some(t)) => Some(Patch::Title(t.split_whitespace().collect::<Vec<_>>().join(" "))),
+                                (_, k, Some(b)) if k.starts_with("edit:body:") => Some(Patch::Body(b.trim().to_string())),
+                                ("pr-edit", k, Some(b)) => k.strip_prefix("edit:").map(|id| Patch::Edited { id: id.to_string(), body: b.trim().to_string() }),
+                                ("pr-comment", _, Some(b)) => who.map(|who| Patch::Commented { who, body: b.trim().to_string(), at }),
+                                ("pr-reply", thread, Some(b)) => who.map(|who| Patch::Replied { thread: thread.to_string(), who, body: b.trim().to_string(), at }),
+                                _ => None,
+                            };
+                            if let Some(p) = patch {
+                                self.patches.push((n, p));
                             }
                             if Some(n) == self.number {
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.fail(n, "Not sent.", format!("{e}. The draft is kept.")),
+                        Err(e) => self.failed_write(n, "Not sent.", format!("{e}. The draft is kept.")),
                     }
                 }
                 Err(e) => {
@@ -3777,7 +3930,7 @@ impl Pull {
                     self.sending.clear();
                     self.sent.clear();
                     if let (true, Some(n)) = (mine, self.number) {
-                        self.fail(n, "Not sent.", format!("{e}. The draft is kept."));
+                        self.failed_write(n, "Not sent.", format!("{e}. The draft is kept."));
                     }
                 }
             },
@@ -3791,7 +3944,7 @@ impl Pull {
                         }
                         Err(e) => {
                             self.reacting.remove(&(id, content));
-                            self.fail(n, "No reaction.", e.to_string());
+                            self.failed_write(n, "No reaction.", e.to_string());
                         }
                     }
                     self.rev += 1;
@@ -3822,7 +3975,7 @@ impl Pull {
                             self.load(ctx);
                         }
                         Ok(()) => {}
-                        Err(e) => self.fail(n, "Not re-run.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Not re-run.", e.to_string()),
                     }
                 }
                 Err(_) => {
@@ -3836,12 +3989,14 @@ impl Pull {
                     self.rev += 1;
                     match r {
                         Ok(()) => {
+                            // Gone from the page at once.
+                            self.patches.push((n, Patch::Deleted(id)));
                             if Some(n) == self.number {
                                 self.stop = None;
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.fail(n, "Not deleted.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Not deleted.", e.to_string()),
                     }
                 }
                 Err(_) => {
@@ -3862,13 +4017,13 @@ impl Pull {
                                 self.load(ctx);
                             }
                         }
-                        Err(e) => self.fail(n, "Not changed.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Not changed.", e.to_string()),
                     }
                 }
                 Err(e) => {
                     self.changing_to = None;
                     if let Some(n) = self.changing.take() {
-                        self.fail(n, "Not changed.", e.to_string());
+                        self.failed_write(n, "Not changed.", e.to_string());
                     }
                 }
             },
@@ -3887,7 +4042,7 @@ impl Pull {
                     match r {
                         Ok(()) if Some(n) == self.number => self.load(ctx),
                         Ok(()) => {}
-                        Err(e) => self.fail(n, "Reviewers not changed.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Reviewers not changed.", e.to_string()),
                     }
                 }
                 Err(_) => {
@@ -3898,15 +4053,20 @@ impl Pull {
             "pr-resolve" => match d.take::<(u32, String, Result<(), Error>)>() {
                 Ok((n, id, r)) => {
                     self.resolving.remove(&id);
+                    let to = self.resolve_to.remove(&id);
                     self.rev += 1;
+                    if let (Ok(()), Some(resolved)) = (&r, to) {
+                        self.patches.push((n, Patch::Resolved { thread: id.clone(), resolved }));
+                    }
                     match r {
                         Ok(()) if Some(n) == self.number => self.load(ctx),
                         Ok(()) => {}
-                        Err(e) => self.fail(n, "Not changed.", e.to_string()),
+                        Err(e) => self.failed_write(n, "Not changed.", e.to_string()),
                     }
                 }
                 Err(_) => {
                     self.resolving.clear();
+                    self.resolve_to.clear();
                     self.rev += 1;
                 }
             },
@@ -4018,21 +4178,30 @@ fn note(icon: Icon, tone: Tone, text: &str) -> PullKind {
     PullKind::Note { icon, tone, text: text.into(), button: None }
 }
 
+/// The group of check `c` on the Checks tab: its workflow, or its app's
+/// name before its first " / ", else "Other checks".
+fn group_of(c: &Check) -> String {
+    match &c.workflow {
+        Some(w) if !w.is_empty() => w.clone(),
+        _ => c.name.split_once(" / ").map_or_else(|| "Other checks".to_string(), |(a, _)| a.to_string()),
+    }
+}
+
 /// The keys of a pull request's page, for the shortcuts sheet.
 pub fn shortcuts() -> Vec<(Vec<String>, String)> {
     let k = |keys: &[&str], what: &str| (keys.iter().map(|s| s.to_string()).collect(), what.to_string());
     vec![
         k(&["j", "k"], "Scroll, stopping on checks, threads, commits and files"),
-        k(&["Space"], "Page down"),
+        k(&["Space"], "Page down  (on a fold or a link: open it)"),
         k(&["PageUp", "PageDown"], "Page up / down"),
         k(&["Home", "End", "⇧G"], "Top / bottom of the page"),
         k(&["[", "]"], "Previous / next tab"),
         k(&["↩"], "Open the check's page or the commit, review the file, or reply in the thread"),
         k(&["Tab", "⇧Tab"], "Next / previous link or fold in the bodies"),
-        k(&["↩", "Space"], "Follow the link, or open or shut the fold"),
+        k(&["↩"], "Follow the link, or open or shut the fold"),
         k(&["⇧R"], "Review the changes"),
         k(&["m"], "Open or fold the merge box  (← → or Tab choose how)"),
-        k(&["⌘↩"], "Merge, or auto-merge on / off (asks first)"),
+        k(&["⌘↩"], "Merge, or auto-merge on / off (asks first; not on a draft or a blocked one)"),
         k(&["r"], "Comment, or reply in the thread  (⌘↩ sends, Esc keeps the draft)"),
         k(&["x"], "Resolve or unresolve the thread"),
         k(&["z"], "Show or hide every resolved and outdated thread  (↩ or Space one)"),

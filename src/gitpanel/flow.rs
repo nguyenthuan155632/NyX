@@ -8,7 +8,6 @@
 //! order; a fold's state comes from the screen (`Opts::open`), by the
 //! fold's number in the body (`rich::count_details` order).
 
-use super::markdown::ui_advance;
 use super::rich::{Align, Block, Inline, Item, count_details};
 use crate::ui::git::rich::{CHECK_W, Cell, Chip, Frame, FrameKind, RichLine, Run, RunFont, chip_pad};
 use crate::ui::git::{CardPart, Tone};
@@ -102,14 +101,15 @@ struct Lay<'a, 'b> {
 impl Lay<'_, '_> {
     /// Width of `text` in `run`'s look, by estimate.
     fn est(&self, text: &str, run: &Run) -> f32 {
-        let cols: usize = text.chars().map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)).sum();
-        let adv = match run.font {
-            RunFont::Mono => self.o.mono,
-            RunFont::Bold => ui_advance() * 1.08,
-            RunFont::Medium => ui_advance() * 1.04,
-            RunFont::Ui => ui_advance(),
-        };
-        cols as f32 * adv * run.size
+        // The interface font by its characters' measured advances
+        // (`markdown::ui_width`); bold and medium a little wider.
+        let ui = |k: f32| super::markdown::ui_width(text, run.size) * k;
+        match run.font {
+            RunFont::Mono => text.chars().map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)).sum::<usize>() as f32 * self.o.mono * run.size,
+            RunFont::Bold => ui(1.08),
+            RunFont::Medium => ui(1.04),
+            RunFont::Ui => ui(1.0),
+        }
     }
 
     fn width(&self, run: &Run) -> f32 {
@@ -699,6 +699,39 @@ mod tests {
                 fits(&lay(md, width, &as_written), width);
             }
         }
+    }
+
+    /// With the font's characters measured one by one (narrow i and l,
+    /// wide m and W), a paragraph wraps where its last word still fits:
+    /// at a box's inner width at 640 and 520 points, each line fits, and
+    /// the next line's first word would not have.
+    #[test]
+    fn a_paragraph_wraps_at_the_last_word_that_fits() {
+        let table: Vec<f32> = (0x20u8..=0x7E)
+            .map(|b| match b {
+                b'i' | b'l' | b'j' | b'.' | b',' | b'\'' | b'I' => 0.24,
+                b'm' | b'w' | b'M' | b'W' => 0.86,
+                b' ' => 0.27,
+                _ => 0.52,
+            })
+            .collect();
+        crate::gitpanel::markdown::set_ui_advances(table);
+        let md = "Will it fill the line? Illegible little lines in this illustrated list will wrap well, while MMMM and WWWW make it wide; a long sentence with simple, little words still has to fill each line until the last word that fits in it.";
+        // A box's inner width in the docked panel at 640 and 520 points.
+        for panel in [640.0f32, 520.0] {
+            let width = panel - 56.0 - 2.0 * 14.0 - crate::ui::git::pr::RAIL_W - 2.0 * crate::ui::git::cards::CARD_PAD;
+            let f = lay(md, width, &as_written);
+            let lines: Vec<String> = f.lines.iter().map(|l| l.text()).filter(|t| !t.trim().is_empty()).collect();
+            assert!(lines.len() >= 2, "{panel}: {lines:?}");
+            let w = |t: &str| crate::gitpanel::markdown::ui_width(t, TEXT);
+            for pair in lines.windows(2) {
+                let (line, next) = (pair[0].trim_end(), pair[1].trim_start());
+                assert!(w(line) <= width + 0.5, "{panel}: \"{line}\" is {} wide in {width}", w(line));
+                let first = next.split(' ').next().unwrap_or_default();
+                assert!(w(&format!("{line} {first}")) > width, "{panel}: \"{first}\" would still fit after \"{line}\" ({} of {width})", w(line));
+            }
+        }
+        crate::gitpanel::markdown::set_ui_advances(Vec::new());
     }
 
     #[test]

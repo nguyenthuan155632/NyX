@@ -220,7 +220,9 @@ fn rows_say_state_checks_review_and_comments() {
     let r = &rs[0];
     assert_eq!(r.title, "Add fuzzy history palette (⌃R) with per-directory ranking");
     assert_eq!((r.icon, r.tone), (Icon::PullRequest, Tone::Mint));
-    assert_eq!(r.branches, "feat/history-palette → main");
+    // The head, and "→ base" kept apart (whole, after the head cut in its
+    // middle); none when the base is the default branch.
+    assert_eq!((r.branches.as_str(), r.base.as_str()), ("feat/history-palette", "→ main"));
     // What needs eyes, counted: one failing.
     assert_eq!(r.checks, Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1".into(), mono: true });
     assert_eq!(r.review.text, "Review pending");
@@ -532,7 +534,8 @@ fn the_page_shows_the_pull_request() {
     assert!(m.blocked);
     assert_eq!(m.message.join(" "), "Build NyX.app is failing, and Kenji Mori’s review is still pending (2 approvals required).");
     assert_eq!(m.button.button.label, "Squash and merge");
-    assert_eq!(m.button.button.keys.as_deref(), Some("⌘↩"));
+    // Off, so without its keys: ⌘↩ does nothing here.
+    assert_eq!(m.button.button.keys.as_deref(), None);
     assert!(m.button.button.disabled);
     assert_eq!(m.methods.iter().map(|x| (x.label.as_str(), x.selected, x.available)).collect::<Vec<_>>(), [
         ("Squash and merge", true, true),
@@ -914,8 +917,11 @@ fn a_finished_pull_requests_footer_offers_what_works() {
     assert!(matches!(page(&p).dock, Some(Dock::Reply(_))), "a comment on a closed pull request is still written");
 }
 
+/// What the page says over it: why a key, click or write did nothing
+/// (its notice), else its banner.
 fn banner(p: &Panel) -> Option<(String, String)> {
-    p.view(1.0).screen.banner.map(|b| (b.strong, b.text))
+    let v = p.view(1.0).screen;
+    v.notice.or(v.banner).map(|b| (b.strong, b.text))
 }
 
 #[test]

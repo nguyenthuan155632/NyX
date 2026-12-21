@@ -581,3 +581,105 @@ fn tabs_light_under_the_pointer() {
     };
     assert_ne!(text(&layout(&p)), text(&layout_with(&p, Hit::GitAction(files))));
 }
+
+/// A press at `(x, y)` as the window gives it: the pointer moved there
+/// first, each frame drawn with what the last one found under it, until
+/// what is under it stays; then the press on what the window finds there.
+fn press_at(p: &mut Panel, x: f32, y: f32) -> (Hit, Outcome) {
+    let mut hover = Hit::None;
+    for _ in 0..6 {
+        let found = layout_with(p, hover).hit(x, y);
+        if found == hover {
+            break;
+        }
+        hover = found;
+    }
+    let found = layout_with(p, hover).hit(x, y);
+    (found, p.press(found, Instant::now()))
+}
+
+/// The sort button of the Pull requests list opens its menu on a click
+/// where it is drawn, the pointer on it, as `s` does; a second click
+/// shuts it.
+#[test]
+fn the_sort_button_opens_its_menu_where_it_is_clicked() {
+    let t = Temp::new("clicks-sort");
+    for (window, width) in WINDOWS {
+        let mut p = pulls(&t, window);
+        let sort = Hit::GitAction(super::pulls::SORT);
+        let r = rect_of(&layout(&p), sort).unwrap_or_else(|| panic!("{width} pt: no sort button"));
+        let (x, y) = centre(r);
+        let (found, _) = press_at(&mut p, x, y);
+        assert_eq!(found, sort, "{width} pt: a click on the sort button finds {found:?}");
+        let after = layout_with(&p, sort);
+        assert!(rect_of(&after, Hit::GitPopover).is_some(), "{width} pt: the sort menu is not drawn");
+        assert!(!p.click_ignored, "{width} pt");
+        let (again, _) = press_at(&mut p, x, y);
+        assert_eq!(again, sort, "{width} pt: the open menu lies over its button");
+        assert!(rect_of(&layout(&p), Hit::GitPopover).is_none(), "{width} pt: a second click shuts it");
+    }
+}
+
+/// The ☺ `code` is a thread comment's: its row is indented in the box.
+fn in_thread(p: &Panel, code: u32) -> bool {
+    use crate::ui::git::pr::{ItemControl, PullKind};
+    let crate::ui::git::Body::Pull(v) = p.view(1.0).screen.body else { return false };
+    v.rows.iter().any(|(_, r)| r.indent > 0.0 && matches!(&r.kind, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, ItemControl::React { hit } if *hit == code))))
+}
+
+/// The ☺ of a comment inside a review thread opens the reaction picker on
+/// the first click where it is drawn (the pointer on the comment, then on
+/// the ☺), on the panel as it is after that click (not a fresh one), and
+/// after the comment was selected by a click on its text.
+#[test]
+fn a_threads_comment_opens_its_picker_where_its_smiley_is_clicked() {
+    let t = Temp::new("clicks-thread-smiley");
+    for (window, width) in WINDOWS {
+        let make = || page_of_yours(&t, window);
+        let mut done = 0;
+        for step in 0..60 {
+            let mut p = make();
+            p.scroll(step as f32 * 300.0);
+            // Each thread comment shown: its box is a stop whose ☺ is drawn
+            // while the pointer is on the box.
+            let l = layout(&p);
+            let boxes: Vec<(Rect, Hit)> = l.hits.iter().filter(|(r, h)| matches!(h, Hit::GitAction(a) if *a >= super::pull::ITEM) && r.w > 0.5 && r.h > 20.0).copied().collect();
+            for (br, bh) in boxes {
+                let on_box = layout_with(&p, bh);
+                let smiley = on_box.hits.iter().rev().find(|(r, h)| matches!(h, Hit::GitItem(c) if c & 0xFF == super::pull::C_PICK && *c < super::pull::PICK_CODE) && br.contains(centre(*r).0, centre(*r).1)).copied();
+                let Some((sr, Hit::GitItem(code))) = smiley else { continue };
+                if !in_thread(&p, code) {
+                    continue;
+                }
+                // The first click, on the ☺.
+                let mut q = make();
+                q.scroll(step as f32 * 300.0);
+                let (x, y) = centre(sr);
+                let (found, _) = press_at(&mut q, x, y);
+                assert_eq!(found, Hit::GitItem(code), "{width} pt: a click on the ☺ finds {found:?}");
+                let after = layout(&q);
+                assert!(rect_of(&after, Hit::GitPopover).is_some(), "{width} pt: the first click on a thread comment's ☺ opens no picker");
+                // A click on the comment's text first, then on the ☺.
+                let mut q = make();
+                q.scroll(step as f32 * 300.0);
+                // On its head strip (its first row), left of its buttons:
+                // the comment, nothing else.
+                let head = l.hits.iter().filter(|(_, h)| *h == bh).map(|(r, _)| *r).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(br);
+                let (first, _) = press_at(&mut q, head.x + 40.0, head.y + 6.0);
+                assert_eq!(first, bh, "{width} pt: a click on the comment's head finds {first:?}");
+                let l = layout(&q);
+                if let Some(r) = rect_of(&l, Hit::GitItem(code)) {
+                    let (x, y) = centre(r);
+                    let (found, _) = press_at(&mut q, x, y);
+                    assert_eq!(found, Hit::GitItem(code), "{width} pt: after a click on the comment, a click on its ☺ finds {found:?}");
+                    assert!(rect_of(&layout(&q), Hit::GitPopover).is_some(), "{width} pt: after a click on the comment, its ☺ opens no picker");
+                }
+                done += 1;
+            }
+            if done >= 2 {
+                break;
+            }
+        }
+        assert!(done > 0, "{width} pt: no thread comment with a ☺ was found");
+    }
+}

@@ -183,6 +183,16 @@ pub trait Screen {
     /// stays open out of sight to take keys later.
     fn close_menu(&mut self) {}
 
+    /// The title of the group of `more_shortcuts` for `page`, which the
+    /// shortcuts sheet shows first: the page on top before its list.
+    fn sheet_first(&self, _page: &Page) -> Option<String> {
+        None
+    }
+
+    /// A key or a click came: a notice of the screen (why the last one did
+    /// nothing, what a write said) goes.
+    fn dismiss(&mut self) {}
+
     /// A read of its own to ask again at a time (a pull request GitHub is
     /// still checking, a list just changed): asked when `now` is past it.
     /// Whether one was asked, and when the next is due. Called while the

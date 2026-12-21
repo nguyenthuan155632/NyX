@@ -115,10 +115,65 @@ fn auto_merge_is_turned_on_and_off_after_asking() {
     drop_tasks(&mut p);
     p.key(&Key::Enter, cmd());
     assert!(!waiting(&p).contains(&(WRITE_LANE, "pr-auto")));
-    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Auto-merge not on.".into()));
+    assert_eq!(p.view(1.0).screen.notice.map(|b| b.strong), Some("Auto-merge not on.".into()));
     // Not allowed by the repository: the merge button stays, off.
     let mut no = d;
     no.auto_merge.allowed = false;
     let p = page_of(&t, no);
     assert_eq!(merge_button(&p).2, pull::MERGE);
+}
+
+/// A draft's box has no merge button and no ⌘↩ merge: its one button is
+/// Ready for review, the primary one, which asks first; neither ⌘↩ nor a
+/// click on Merge merges it.
+#[test]
+fn a_draft_offers_ready_for_review_and_never_merges() {
+    use crate::ui::git::ButtonKind;
+    let t = Temp::new("merge-draft");
+    let mut d = with_messages(mergeable(&t));
+    d.summary.state = nyx_git::github::PrState::Draft;
+    d.merge_state = MergeState::Draft;
+    d.body_meta.can_update = true;
+    let mut p = page_of(&t, d.clone());
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!("{:?}", page(&p).dock) };
+    assert_eq!((m.button.button.label.as_str(), m.button.button.kind, m.button.button.disabled, m.button.action), ("Ready for review", ButtonKind::Primary, false, pull::READY));
+    assert!(m.methods.is_empty(), "no method to choose: {:?}", m.methods);
+    assert!(m.open_label.is_none());
+    // ⌘↩ and Merge do nothing; `m` then ⌘↩ neither, and the footer has no ⌘↩.
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty(), "{:?}", waiting(&p));
+    p.click_action(pull::MERGE);
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    p.key(&Key::Char("m".into()), Mods::default());
+    assert!(!p.view(1.0).screen.footer.iter().any(|h| h.keys.iter().any(|k| k == "⌘↩")), "{:?}", p.view(1.0).screen.footer);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    // Ready for review asks first.
+    p.click_action(pull::READY);
+    assert!(p.dialog.is_some(), "Ready for review asks first");
+    assert!(waiting(&p).is_empty());
+}
+
+/// Blocked (a review required, no auto-merge): the merge button is there,
+/// dim and without its keys; ⌘↩ and a click on it do nothing, and the open
+/// box's footer offers no ⌘↩.
+#[test]
+fn a_blocked_pull_request_is_not_merged_by_key_or_click() {
+    let t = Temp::new("merge-blocked");
+    let mut d = with_messages(mergeable(&t));
+    d.merge_state = MergeState::Blocked;
+    d.mergeable = Mergeable::Mergeable;
+    d.auto_merge = AutoMerge { allowed: false, enabled: None, can_enable: false, can_disable: false };
+    let mut p = page_of(&t, d);
+    let Some(Dock::Merge(m)) = page(&p).dock else { panic!("{:?}", page(&p).dock) };
+    assert!(m.blocked, "the fixture is blocked");
+    assert!(m.button.button.disabled && m.button.button.keys.is_none(), "{:?}", m.button.button);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    p.click_action(pull::MERGE);
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    p.key(&Key::Char("m".into()), Mods::default());
+    assert!(!p.view(1.0).screen.footer.iter().any(|h| h.keys.iter().any(|k| k == "⌘↩")), "{:?}", p.view(1.0).screen.footer);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
 }

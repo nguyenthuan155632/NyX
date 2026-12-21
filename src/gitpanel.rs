@@ -392,9 +392,13 @@ pub struct Panel {
     /// of the panes' branch is read again.
     changed: bool,
     /// A word from the app over the list (`notify`): its strong part and
-    /// the rest; it goes at the next key or click.
+    /// the rest; it goes at the next key or click, or after `NOTICE_FOR`.
     notice: Option<(String, String)>,
+    notice_until: Option<Instant>,
 }
+
+/// How long a notice shows when no key or click comes.
+pub const NOTICE_FOR: Duration = Duration::from_secs(4);
 
 #[cfg(test)]
 impl Default for Panel {
@@ -456,6 +460,7 @@ impl Panel {
             full_restore: None,
             changed: false,
             notice: None,
+            notice_until: None,
         }
     }
 
@@ -494,6 +499,12 @@ impl Panel {
     /// GPU measures it on running text: bodies wrap at their real width.
     pub fn set_ui_advance(&mut self, advance: f32) {
         markdown::set_ui_advance(advance);
+    }
+
+    /// The interface font's advance for each printable ASCII character
+    /// (`markdown::set_ui_advances`): text wraps where it is drawn to.
+    pub fn set_ui_advances(&mut self, table: Vec<f32>) {
+        markdown::set_ui_advances(table);
     }
 
     /// The panel's text field that has the keys (tests).
@@ -575,9 +586,19 @@ impl Panel {
         (closed, narrowed)
     }
 
-    /// Say `strong` and `text` over the list until the next key or click.
+    /// Say `strong` and `text` over the list until the next key or click,
+    /// or for `NOTICE_FOR`.
     pub fn notify(&mut self, strong: &str, text: &str) {
         self.notice = Some((strong.into(), text.into()));
+        self.notice_until = Some(Instant::now() + NOTICE_FOR);
+    }
+
+    /// A key or a click: the notices of the panel and of the screen shown go.
+    fn dismiss(&mut self) {
+        self.notice = None;
+        self.notice_until = None;
+        let i = self.section.index();
+        self.screens[i].dismiss();
     }
 
     fn leave_field(&mut self) {
@@ -637,6 +658,9 @@ impl Panel {
             if self.hub.set_place(place) {
                 self.env.git = Shared::default();
                 self.stacks = Default::default();
+                // A filter typed for one repository's lists is not another's.
+                self.filters = Default::default();
+                self.field = None;
                 self.dialog = None;
                 self.last_click = None;
                 self.env.github.forget();
@@ -962,7 +986,17 @@ impl Panel {
             // A little after the change, so the text has changed by then.
             self.tick_at = fetched.map(|t| now + shared::ago_changes_in(shared::age(t, SystemTime::now())) + Duration::from_millis(250));
         }
-        (fire, self.tick_at)
+        // The app's notice goes by itself after a while.
+        let gone = self.notice_until.is_some_and(|at| at <= now);
+        if gone {
+            self.notice = None;
+            self.notice_until = None;
+        }
+        let next = match (self.tick_at, self.notice_until) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        (fire || gone, next)
     }
 
     /// The panel is at its narrow width.
@@ -984,9 +1018,9 @@ impl Panel {
         let frame = self.stacks[i].top();
         let c = ctx(&self.env, self.filter_of(i, &frame.page), self.narrow(), &frame.list, self.body_size());
         let mut view = self.screens[i].view(&frame.page, &c);
-        // The app's word goes over the screen's own banner while it shows.
+        // The app's word goes over the screen's own notice while it shows.
         if let Some((strong, text)) = &self.notice {
-            view.banner = Some(crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
+            view.notice = Some(crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
         }
         view
     }
@@ -1195,7 +1229,7 @@ impl Panel {
 
     /// A key while the panel has them.
     pub fn key(&mut self, key: &Key, m: Mods) -> Outcome {
-        self.notice = None;
+        self.dismiss();
         let out = self.key_inner(key, m);
         self.sync_full();
         out
@@ -1715,7 +1749,7 @@ impl Panel {
 
     pub fn press(&mut self, hit: crate::ui::Hit, now: Instant) -> Outcome {
         use crate::ui::Hit;
-        self.notice = None;
+        self.dismiss();
         if self.dialog.is_some() && !matches!(hit, Hit::GitDialog(_)) {
             self.focused = true;
             return Outcome::Handled;
@@ -1850,6 +1884,12 @@ impl Panel {
             for (title, rows) in self.screens[s.index()].more_shortcuts() {
                 own.push(SheetGroup { title, rows });
             }
+            // The page on top before the list under it.
+            let top = self.screens[s.index()].sheet_first(&self.stacks[s.index()].top().page);
+            if let Some(at) = top.and_then(|t| own.iter().position(|g| g.title == t)) {
+                let g = own.remove(at);
+                own.insert(0, g);
+            }
             if s == self.section {
                 first = own;
             } else {
@@ -1925,11 +1965,13 @@ impl Panel {
         }
     }
 
-    /// Sections with nothing to show: all but the Overview outside a
-    /// repository, the pull requests off GitHub.
+    /// Sections with nothing to show: all of them outside a repository,
+    /// the pull requests off GitHub.
     fn off_sections(&self) -> Vec<Section> {
+        // Outside a repository every section is off alike, the Overview
+        // too: each says "Not a Git repository".
         if self.env.repo.dir.is_some() && self.env.repo.root.is_none() {
-            return Section::ALL.into_iter().filter(|&s| s != Section::Overview).collect();
+            return Section::ALL.to_vec();
         }
         match self.env.github.access {
             github::Access::NotGitHub | github::Access::GhMissing => vec![Section::PullRequests],
@@ -2900,17 +2942,29 @@ mod tests {
         assert_eq!(p.let_go(true), (false, false));
     }
 
-    /// The app's notice shows over the list until the next key or click.
+    /// The app's notice shows over the list (taking no room: the list
+    /// does not move) until the next key or click, or for `NOTICE_FOR`.
     #[test]
     fn a_notice_shows_until_the_next_key() {
         let mut p = panel(3);
+        let before = p.view(1.0).screen.body.clone();
         p.notify("Copied: gh auth login", "Paste it at a shell prompt.");
-        let b = p.view(1.0).screen.banner.expect("the notice");
+        let v = p.view(1.0).screen;
+        let b = v.notice.expect("the notice");
         assert_eq!((b.strong.as_str(), b.text.as_str(), b.action.is_none()), ("Copied: gh auth login", "Paste it at a shell prompt.", true));
+        assert!(v.banner.is_none(), "an overlay, not a banner: nothing moves");
+        assert_eq!(v.body, before);
         p.key(&Key::Down, NONE);
-        assert!(p.view(1.0).screen.banner.is_none());
+        assert!(p.view(1.0).screen.notice.is_none());
         p.notify("a", "b");
         p.press(crate::ui::Hit::GitHelp, Instant::now());
-        assert!(p.view(1.0).screen.banner.is_none());
+        assert!(p.view(1.0).screen.notice.is_none());
+        // Nothing comes: it goes by itself.
+        p.notify("a", "b");
+        let (fired, next) = p.due(Instant::now());
+        assert!(!fired && next.is_some_and(|t| t <= Instant::now() + NOTICE_FOR));
+        let (fired, _) = p.due(Instant::now() + NOTICE_FOR + Duration::from_millis(10));
+        assert!(fired);
+        assert!(p.view(1.0).screen.notice.is_none());
     }
 }

@@ -494,6 +494,9 @@ pub struct PullRequestDetail {
     pub repo_id: String,
     /// The account may push to the repository (re-run jobs, for one).
     pub viewer_can_push: bool,
+    /// The account may triage the repository's pull requests (write,
+    /// maintain or admin too): ask for reviews, take requests back.
+    pub viewer_can_triage: bool,
     /// The repository deletes head branches after a merge: the merge
     /// box's "Delete branch" starts ticked.
     pub delete_branch_on_merge: bool,
@@ -1222,6 +1225,7 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
         viewer_can_reopen: raw.viewer_can_reopen,
         repo_id: repo.id,
         viewer_can_push: matches!(repo.viewer_permission.as_deref(), Some("ADMIN" | "MAINTAIN" | "WRITE")),
+        viewer_can_triage: matches!(repo.viewer_permission.as_deref(), Some("ADMIN" | "MAINTAIN" | "WRITE" | "TRIAGE")),
         delete_branch_on_merge: repo.delete_branch_on_merge,
         auto_merge: AutoMerge {
             allowed: repo.auto_merge_allowed,

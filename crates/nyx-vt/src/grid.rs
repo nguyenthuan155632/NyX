@@ -38,6 +38,11 @@ pub struct Row {
     /// The row's text continues on the next row (it was soft-wrapped).
     pub(crate) wrapped: bool,
     pub(crate) mark: SemanticMark,
+    /// On the first row of a finished prompt's line that the shell filled up
+    /// to the last column (pills, a run of blanks, a clock): the number of
+    /// cells of the part after the blanks, kept at the right edge when the
+    /// width changes. 0 for every other row.
+    pub(crate) prompt_right: u16,
     /// Columns at and after `occ` are known to be `Cell::BLANK`. Lets clears
     /// and scans skip the untouched tail of the row.
     pub(crate) occ: u16,
@@ -58,6 +63,7 @@ impl Row {
             extras: Vec::new(),
             wrapped: false,
             mark: SemanticMark::None,
+            prompt_right: 0,
             occ: 0,
             lo: u16::MAX,
             pen_gen: 0,
@@ -171,6 +177,7 @@ impl Row {
         self.pen_gen = 0;
         self.wrapped = false;
         self.mark = SemanticMark::None;
+        self.prompt_right = 0;
     }
 
     /// Fill `range` with `blank`. Wide-character halves cut by the range
@@ -582,6 +589,23 @@ impl Grid {
         self.clear_screen(blank);
     }
 
+    /// Record the right-aligned part of the prompt lines on logical rows
+    /// `rows` (a finished prompt): each line of one row, filled up to the
+    /// last column, with a run of blanks between a left and a right part.
+    pub(crate) fn mark_prompt_lines(&mut self, rows: std::ops::Range<usize>) {
+        for i in rows {
+            if i > 0 && self.row_logical(i - 1).wrapped {
+                continue;
+            }
+            let row = self.logical_mut(i);
+            row.prompt_right = if row.wrapped {
+                0
+            } else {
+                prompt_split(&row.cells).map_or(0, |(_, _, right)| right as u16)
+            };
+        }
+    }
+
     /// Resize without reflow (alternate screen, or a lines-only change).
     /// With `drop_below`, rows below the cursor are dropped even when they
     /// hold text (compatibility; normally only blank ones are).
@@ -743,6 +767,31 @@ impl Grid {
             let mut later_marks: Vec<(usize, SemanticMark)> = Vec::new();
             let mut w = Rewrapper::new(cols, &mut out, &mut spare);
             w.mark = old_rows[i].mark;
+            // A finished prompt's line that was filled up to the right edge
+            // is laid out again for the new width: its gap grows or shrinks
+            // so that the right part ends at the last column, or, when the
+            // two parts do not fit side by side, shrinks to one blank and
+            // the line wraps as usual. Only blank cells of the gap are added
+            // or dropped, so the layout comes back exactly at the old width.
+            // (gap's first column, its length, its new length)
+            let mut relayout = None;
+            let right = old_rows[i].prompt_right as usize;
+            if right != 0
+                && !compat
+                && !(i..=j).contains(&cursor_logical)
+                && saved_logical.is_none_or(|s| !(i..=j).contains(&s))
+                && let Some((start, gap)) = prompt_gap(&old_rows[i..=j], right)
+            {
+                let new = if start + 1 + right <= cols {
+                    cols - start - right
+                } else {
+                    1
+                };
+                relayout = Some((start, gap, new));
+                w.prompt_right = right as u16;
+            }
+            // Column within the line of the next cell, for `relayout`.
+            let mut col = 0;
             let mut full_before_last = false;
             // Set when the cursor needs a blank row of its own after the
             // line's text.
@@ -812,6 +861,19 @@ impl Grid {
                     if saved_x == Some(x) {
                         let (sx, sy) = w.place_on(row, x);
                         new_saved = Some((sx, sy, false));
+                    }
+                    if let Some((start, gap, new)) = relayout
+                        && !row.cells[x].flags.contains(Flags::LEADING_SPACER)
+                    {
+                        col += 1;
+                        if (start..start + gap).contains(&(col - 1)) {
+                            if col - 1 == start {
+                                for _ in 0..new {
+                                    w.push(row, &row.cells[x]);
+                                }
+                            }
+                            continue;
+                        }
                     }
                     w.push(row, &row.cells[x]);
                 }
@@ -989,6 +1051,88 @@ fn fresh_row(spare: &mut Vec<Row>, cols: usize) -> Row {
     }
 }
 
+/// Fewest blanks between the left and the right part of a prompt line for
+/// it to count as filled up to the right edge: a single one is an ordinary
+/// space between words.
+const PROMPT_MIN_GAP: usize = 2;
+
+/// A blank that may be added to or taken from the gap of a prompt line: a
+/// space on the default background with nothing that would show (no
+/// inverse, lines or side data) and no part in a wide character.
+fn is_gap_cell(c: &Cell) -> bool {
+    c.ch == ' '
+        && c.bg.is_default()
+        && c.extra == 0
+        && !c.flags.intersects(
+            Flags::INVERSE
+                | Flags::UNDERLINE_MASK
+                | Flags::STRIKE
+                | Flags::OVERLINE
+                | Flags::WIDE_MASK,
+        )
+}
+
+/// A row filled up to its last column as a left part, a gap and a right
+/// part: the gap is the longest run (the last of equally long ones) of at
+/// least `PROMPT_MIN_GAP` identical gap cells with text on both sides.
+/// Returns the cells of each: (left, gap, right).
+fn prompt_split(cells: &[Cell]) -> Option<(usize, usize, usize)> {
+    let n = cells.len();
+    if n == 0 || is_gap_cell(&cells[n - 1]) {
+        return None;
+    }
+    let mut best: Option<(usize, usize)> = None;
+    let mut x = 0;
+    while x < n {
+        if !is_gap_cell(&cells[x]) {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < n && cells[x] == cells[start] {
+            x += 1;
+        }
+        let len = x - start;
+        if start > 0 && x < n && len >= PROMPT_MIN_GAP && best.is_none_or(|b| len >= b.1) {
+            best = Some((start, len));
+        }
+    }
+    best.map(|(start, len)| (start, len, n - start - len))
+}
+
+/// The gap of a prompt line held in `rows` (one logical line) whose right
+/// part is `right` cells: (first column, length) in columns of the line,
+/// or `None` when the line no longer has that shape (rewritten since).
+fn prompt_gap(rows: &[Row], right: usize) -> Option<(usize, usize)> {
+    let mut cells: Vec<Cell> = Vec::new();
+    for (k, row) in rows.iter().enumerate() {
+        let len = if k + 1 < rows.len() {
+            row.cells.len()
+        } else {
+            row.content_len()
+        };
+        cells.extend(
+            row.cells[..len]
+                .iter()
+                .filter(|c| !c.flags.contains(Flags::LEADING_SPACER)),
+        );
+    }
+    let n = cells.len();
+    if right == 0 || n < right + 2 || is_gap_cell(&cells[n - 1]) {
+        return None;
+    }
+    let end = n - right;
+    let fill = cells[end - 1];
+    if !is_gap_cell(&fill) || cells[end] == fill {
+        return None;
+    }
+    let mut start = end - 1;
+    while start > 0 && cells[start - 1] == fill {
+        start -= 1;
+    }
+    (start > 0).then_some((start, end - start))
+}
+
 /// Lays cells of one logical line out into rows of a new width.
 struct Rewrapper<'a> {
     cols: usize,
@@ -997,6 +1141,8 @@ struct Rewrapper<'a> {
     row: Row,
     x: usize,
     mark: SemanticMark,
+    /// The line's `prompt_right`, for its first row.
+    prompt_right: u16,
     started: bool,
 }
 
@@ -1009,6 +1155,7 @@ impl<'a> Rewrapper<'a> {
             spare,
             x: 0,
             mark: SemanticMark::None,
+            prompt_right: 0,
             started: false,
         }
     }
@@ -1046,6 +1193,7 @@ impl<'a> Rewrapper<'a> {
         row.wrapped = true;
         if !self.started {
             row.mark = self.mark;
+            row.prompt_right = self.prompt_right;
             self.started = true;
         }
         self.out.push(row);
@@ -1096,6 +1244,7 @@ impl<'a> Rewrapper<'a> {
     fn finish(mut self) {
         if !self.started {
             self.row.mark = self.mark;
+            self.row.prompt_right = self.prompt_right;
         }
         self.row.wrapped = false;
         self.out.push(self.row);

@@ -221,7 +221,9 @@ pub fn row(pr: &PullRequest, ctx: &Ctx) -> Row {
         draft: pr.state == PrState::Draft,
         avatar: name.clone(),
         author: (!ctx.narrow || ctx.width >= 470.0).then_some(name),
-        branches: pr.branches(),
+        // The head; "→ base" unless it is the repository's default branch.
+        branches: if pr.from_fork { format!("fork:{}", pr.head) } else { pr.head.clone() },
+        base: if ctx.github.info.as_ref().and_then(|i| i.default_branch.as_deref()) == Some(pr.base.as_str()) { String::new() } else { format!("→ {}", pr.base) },
         files: (pr.changed_files >= LARGE).then(|| format!("{} files", pr.changed_files)),
         checks: checks_cell(pr),
         review: review_cell(pr),
@@ -507,7 +509,9 @@ impl Pulls {
         if let Some(l) = self.current() {
             let age = ago((epoch(ctx.now) - l.fetched_at).max(0) as u64);
             meta.push(Span::plain(&format!("Updated {age} · ")).tone(Tone::Dim));
-            if self.reading[index(self.filter.0)] || (l.kept && !matches!(ctx.github.access, Access::Ready)) {
+            // Kept from before and GitHub not answered yet: while the
+            // sign-in is being checked only, never for good when it fails.
+            if self.reading[index(self.filter.0)] || (l.kept && matches!(ctx.github.access, Access::Unknown | Access::Checking)) {
                 meta.push(Span::plain("refreshing… · ").tone(Tone::Dim));
             }
             let what = match self.filter.0 {
@@ -1106,7 +1110,12 @@ impl Screen for Pulls {
                 let r = d.take::<Listing>();
                 // Read in another order than the one shown now: dropped
                 // (the read in this order is out).
-                if r.as_ref().is_ok_and(|l| l.sort != self.sort) {
+                if let Some(l) = r.as_ref().ok().filter(|l| l.sort != self.sort) {
+                    // The last read of its list all the same: that list
+                    // is not being read any more.
+                    if tag != "prs-more" && l.read == self.reads[index(l.filter)] {
+                        self.reading[index(l.filter)] = false;
+                    }
                     return Reply::Handled;
                 }
                 if tag == "prs-more" {
@@ -1308,6 +1317,10 @@ impl Screen for Pulls {
         self.pull.close_menu();
     }
 
+    fn dismiss(&mut self) {
+        self.pull.dismiss();
+    }
+
     fn escape(&mut self, page: &Page) -> bool {
         if *page == Page::List && self.sorting {
             self.sorting = false;
@@ -1398,6 +1411,15 @@ impl Screen for Pulls {
             k(&["y"], "Copy link"),
             k(&["r"], "Read again from GitHub"),
         ]
+    }
+
+    fn sheet_first(&self, page: &Page) -> Option<String> {
+        match page {
+            Page::Detail(id) if is_new(id) => Some("New pull request".into()),
+            Page::Detail(id) if is_review(id) => Some("Review".into()),
+            Page::Detail(_) => Some("Pull request".into()),
+            _ => None,
+        }
     }
 
     fn more_shortcuts(&self) -> Vec<(String, screen::Shortcuts)> {

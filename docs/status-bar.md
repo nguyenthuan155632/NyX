@@ -59,7 +59,19 @@ prompt being rewrapped (a right-aligned clock would land on a row of its own
 and the redraw would leave blank rows behind). A shell that sends
 `OSC 133 ; A ; redraw=0` keeps its prompt rewrapped as before; with
 `redraw=last` only the prompt's last line is cleared. Without the mark, or
-while a command runs, rows are rewrapped as usual. `nyx setup zsh` updates a
+while a command runs, rows are rewrapped as usual.
+
+Earlier prompts are not drawn again by the shell, so NyX lays them out
+itself: once a prompt is finished (the `C` mark when a command starts, or
+the next `D` when the line was empty), a line of it that the shell filled up
+to the last column, with a run of blanks between a left part and a right
+part (pills, then a clock), keeps its right part at the right edge on a width
+change. Only the blanks between the two parts are added or taken away, so
+colours and wide characters stay as they were and the old width gives back
+the same rows. When the pane is too narrow for both parts side by side, one
+blank stays between them and the line wraps as usual. Command output is
+never changed this way, and a shell that sends no `C` mark keeps its old
+prompts rewrapped as before. `nyx setup zsh` updates a
 block an older NyX added; shells already open keep the old functions until
 they are restarted.
 

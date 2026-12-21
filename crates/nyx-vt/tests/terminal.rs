@@ -4218,8 +4218,9 @@ fn width_change_without_a_prompt_mark_rewraps_as_before() {
     feed(&mut t, "make\r\n\x1b]133;C\x07building\r\n");
     t.resize(40, 8);
     let pills = prompt_pills_text(60);
-    assert_eq!(screen(&t)[..5], ["", pills[..40].trim_end(), pills[40..].trim_end(), "❯ make", "building"]);
-    assert_eq!(cursor(&t), (0, 5));
+    // The prompt is finished: its clock stays at the right edge.
+    assert_eq!(screen(&t)[..4], ["", prompt_pills_text(40).as_str(), "❯ make", "building"]);
+    assert_eq!(cursor(&t), (0, 4));
 
     // A full-screen program on the alternate screen: the main screen is
     // rewrapped as before.
@@ -4244,4 +4245,235 @@ fn width_change_with_redraw_last_clears_only_the_last_line() {
     assert_eq!(screen(&t)[..3], ["top line", "", ""]);
     assert_eq!(cursor(&t), (0, 2));
     assert_eq!(t.row(0).unwrap().mark(), SemanticMark::PromptStart);
+}
+
+// ----- finished prompts on a width change ---------------------------------
+
+/// starship's first prompt line: pills on coloured backgrounds, a fill of
+/// default blanks and a dimmed right part ending at the last column (or one
+/// blank between the parts when they do not fit side by side).
+const PILLS_LEFT: &str = "\x1b[48;5;1m NyX \x1b[48;5;4m ~/workspaces/nyx \x1b[48;5;2m main \x1b[0m";
+const PILLS_LEFT_TEXT: &str = " NyX  ~/workspaces/nyx  main ";
+const PILLS_RIGHT: &str = "\x1b[2mtook 3s @ 14:21\x1b[0m";
+const PILLS_RIGHT_TEXT: &str = "took 3s @ 14:21";
+
+fn pill_gap(cols: usize) -> usize {
+    let used = PILLS_LEFT_TEXT.len() + PILLS_RIGHT_TEXT.len();
+    if used < cols { cols - used } else { 1 }
+}
+
+fn starship_pills(cols: usize) -> String {
+    format!("{PILLS_LEFT}{}{PILLS_RIGHT}", " ".repeat(pill_gap(cols)))
+}
+
+/// The rows the pill line takes at `cols`, as `text` shows them.
+fn starship_pills_rows(cols: usize) -> Vec<String> {
+    let line = format!("{PILLS_LEFT_TEXT}{}{PILLS_RIGHT_TEXT}", " ".repeat(pill_gap(cols)));
+    let chars: Vec<char> = line.chars().collect();
+    chars
+        .chunks(cols)
+        .map(|c| c.iter().collect::<String>().trim_end().to_string())
+        .collect()
+}
+
+/// precmd's marks, then the prompt as starship draws it with `add_newline`.
+fn starship_prompt(cols: usize) -> String {
+    format!("{ZSH_MARKS}\r\x1b[0m\x1b[J\r\n{}\r\n\x1b[1m❯\x1b[0m ", starship_pills(cols))
+}
+
+/// zsh's redraw of the prompt it is at, on SIGWINCH, after drawing it at
+/// `drawn` columns: back up the rows it took above the cursor then.
+fn starship_redraw(drawn: usize, cols: usize, typed: &str) -> String {
+    let up = "\x1b[A".repeat(starship_pills_rows(drawn).len() + 1);
+    format!("\r\r{up}\x1b[0m\x1b[J\r\n{}\r\n\x1b[1m❯\x1b[0m {typed}", starship_pills(cols))
+}
+
+/// Runs `cmd` at the prompt: Enter, preexec's mark, the output lines.
+fn run_command(cmd: &str, output: usize) -> String {
+    let mut s = format!("{cmd}\r\n\x1b]133;C\x07");
+    for k in 0..output {
+        s.push_str(&format!("{cmd} output {k}\r\n"));
+    }
+    s
+}
+
+/// Text of every row, history included, trailing blank rows dropped.
+fn all_rows(t: &Terminal) -> Vec<String> {
+    let mut rows: Vec<String> = (-(t.history_len() as i32)..t.lines() as i32)
+        .map(|y| text(t, y))
+        .collect();
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
+    }
+    rows
+}
+
+/// Cells and wrap flags of every row, history included.
+fn grid_snapshot(t: &Terminal) -> Vec<(Vec<nyx_vt::Cell>, bool)> {
+    (-(t.history_len() as i32)..t.lines() as i32)
+        .map(|y| {
+            let row = t.row(y).unwrap();
+            (row.cells().to_vec(), row.is_wrapped())
+        })
+        .collect()
+}
+
+const STARSHIP_COMMANDS: [(&str, usize); 4] = [("ls", 2), ("true", 0), ("make", 3), ("pwd", 1)];
+
+/// Four finished prompts with their output, and the prompt the shell is at.
+fn starship_session(cols: usize) -> Terminal {
+    let mut t = term_with(cols, 10, |c| c.scrollback = 1000);
+    for (cmd, output) in STARSHIP_COMMANDS {
+        feed(&mut t, &starship_prompt(cols));
+        feed(&mut t, &run_command(cmd, output));
+    }
+    feed(&mut t, &starship_prompt(cols));
+    feed(&mut t, "vi");
+    t
+}
+
+/// What the session shows at `cols` once the shell redrew its prompt.
+fn starship_session_rows(cols: usize) -> Vec<String> {
+    let mut want = Vec::new();
+    let pills = starship_pills_rows(cols);
+    for (cmd, output) in STARSHIP_COMMANDS {
+        want.push(String::new());
+        want.extend(pills.iter().cloned());
+        want.push(format!("❯ {cmd}"));
+        for k in 0..output {
+            want.push(format!("{cmd} output {k}"));
+        }
+    }
+    want.push(String::new());
+    want.extend(pills);
+    want.push("❯ vi".into());
+    want
+}
+
+/// Finished prompts in scrollback and on the screen keep their right part
+/// at the right edge as the width changes, with no row added or lost when
+/// the parts fit side by side; too narrow for that, one blank stays between
+/// them and the line wraps as usual. Styles are kept, and going back to the
+/// first width gives the very same rows.
+#[test]
+fn width_change_keeps_finished_prompts_aligned_to_the_right_edge() {
+    let mut t = starship_session(120);
+    assert_eq!(all_rows(&t), starship_session_rows(120));
+    assert!(t.history_len() > 0);
+    let before = grid_snapshot(&t);
+    let at = cursor(&t);
+    let first_pills = t.row(-(t.history_len() as i32) + 1).unwrap().cells().to_vec();
+    let (left, right) = (PILLS_LEFT_TEXT.len(), PILLS_RIGHT_TEXT.len());
+    let mut drawn = 120;
+    for widths in [&[80, 120][..], &[160, 120], &[40, 80, 160, 120]] {
+        for &cols in widths {
+            t.resize(cols, 10);
+            feed(&mut t, &starship_redraw(drawn, cols, "vi"));
+            drawn = cols;
+            assert_eq!(all_rows(&t), starship_session_rows(cols), "at {cols} columns");
+            assert_wide_consistent(&t);
+            if left + 1 + right <= cols {
+                // The oldest prompt, in scrollback: left part, blanks, right part.
+                let cells = t.row(-(t.history_len() as i32) + 1).unwrap().cells();
+                assert_eq!(cells[..left], first_pills[..left], "at {cols} columns");
+                assert_eq!(cells[cols - right..], first_pills[120 - right..], "at {cols} columns");
+                assert!(cells[left..cols - right].iter().all(|c| *c == nyx_vt::Cell::BLANK));
+            }
+        }
+        if widths.len() == 2 {
+            assert!(grid_snapshot(&t) == before, "after {widths:?}");
+            assert_eq!(cursor(&t), at);
+        }
+    }
+}
+
+/// An empty command line (Enter, ^C) finishes the prompt too: the shell
+/// sends only its next precmd's marks.
+#[test]
+fn width_change_keeps_a_prompt_left_by_an_empty_command_aligned() {
+    let mut t = term(120, 10);
+    feed(&mut t, &starship_prompt(120));
+    feed(&mut t, &run_command("ls", 1));
+    feed(&mut t, &starship_prompt(120));
+    feed(&mut t, "\r\n");
+    feed(&mut t, &starship_prompt(120));
+    t.resize(80, 10);
+    feed(&mut t, &starship_redraw(120, 80, ""));
+    let pills = &starship_pills_rows(80)[0];
+    assert_eq!(screen(&t)[..9], ["", pills.as_str(), "❯ ls", "ls output 0", "", pills, "❯", "", pills]);
+}
+
+/// Output padded with blanks up to the last column is a command's, not a
+/// prompt's: it rewraps as before. So do prompts without marks, and those
+/// of a shell that sends no command start (its prompt's end is unknown).
+#[test]
+fn width_change_rewraps_padded_lines_that_are_no_finished_prompt() {
+    let padded = format!("name{}size", " ".repeat(112));
+    let mut t = term(120, 10);
+    feed(&mut t, &starship_prompt(120));
+    feed(&mut t, &format!("ls\r\n\x1b]133;C\x07{padded}\r\n"));
+    feed(&mut t, &starship_prompt(120));
+    t.resize(80, 10);
+    let rows = screen(&t);
+    assert_eq!(rows[3], padded[..80].trim_end());
+    assert_eq!(rows[4], padded[80..]);
+
+    let unmarked = |marks: &str| {
+        let mut t = term(120, 10);
+        for _ in 0..2 {
+            feed(&mut t, &format!("{marks}\r\n{}\r\n❯ ls\r\nout\r\n", starship_pills(120)));
+        }
+        t.resize(80, 10);
+        let line = format!("{PILLS_LEFT_TEXT}{}{PILLS_RIGHT_TEXT}", " ".repeat(pill_gap(120)));
+        assert_eq!(all_rows(&t)[1..5], [line[..80].trim_end(), &line[80..], "❯ ls", "out"], "{marks:?}");
+    };
+    unmarked("");
+    unmarked("\x1b]133;D;0\x07\x1b]133;A\x07");
+}
+
+/// The alternate screen is not reflowed: a full-screen program's rows are
+/// cut as before, and its marks do not touch the main screen's prompts.
+#[test]
+fn width_change_leaves_the_alternate_screen_as_before() {
+    let mut t = term(120, 10);
+    feed(&mut t, &starship_prompt(120));
+    feed(&mut t, &run_command("vim", 0));
+    feed(&mut t, "\x1b[?1049h\x1b[H");
+    feed(&mut t, &format!("\x1b]133;A\x07{}\r\n\x1b]133;C\x07", starship_pills(120)));
+    t.resize(80, 10);
+    let line = format!("{PILLS_LEFT_TEXT}{}{PILLS_RIGHT_TEXT}", " ".repeat(pill_gap(120)));
+    assert_eq!(text(&t, 0), line[..80].trim_end());
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(screen(&t)[..3], ["", starship_pills_rows(80)[0].as_str(), "❯ vim"]);
+}
+
+/// Wide characters on both sides of the gap stay whole; going back to the
+/// first width gives the same rows.
+#[test]
+fn width_change_keeps_wide_characters_next_to_the_gap() {
+    let left = "\x1b[48;5;4m ~/中文 \x1b[0m";
+    let right = "時 14:21";
+    // " ~/中文 " and "時 14:21" are 8 cells each.
+    let line = |cols: usize| format!("{left}{}{right}", " ".repeat(cols - 16));
+    let mut t = term(60, 8);
+    feed(&mut t, &format!("{ZSH_MARKS}{}\r\n❯ ls\r\n\x1b]133;C\x07out\r\n", line(60)));
+    feed(&mut t, &format!("{ZSH_MARKS}{}\r\n❯ ", line(60)));
+    let before = grid_snapshot(&t);
+    t.resize(30, 8);
+    feed(&mut t, &format!("\r\r\x1b[A\x1b[0m\x1b[J{}\r\n❯ ", line(30)));
+    assert_wide_consistent(&t);
+    assert_eq!(text(&t, 0), format!(" ~/中文 {}時 14:21", " ".repeat(14)));
+    assert!(t.row(0).unwrap().cells()[22].flags.contains(Flags::WIDE));
+    // Too narrow: one blank, then "時" goes to the next row whole.
+    t.resize(10, 8);
+    assert_wide_consistent(&t);
+    assert_eq!(text(&t, 0), " ~/中文");
+    assert_eq!(text(&t, 1), "時 14:21");
+    t.resize(9, 8);
+    assert_wide_consistent(&t);
+    assert_eq!(text(&t, 0), " ~/中文");
+    assert_eq!(text(&t, 1), "時 14:21");
+    t.resize(60, 8);
+    feed(&mut t, &format!("\r\r\x1b[A\x1b[0m\x1b[J{}\r\n❯ ", line(60)));
+    assert_eq!(grid_snapshot(&t), before);
 }

@@ -75,6 +75,7 @@ fn yours(t: &Temp) -> PullRequestDetail {
     let mut d = detail(t);
     d.body_meta.can_update = true;
     d.body_meta.can_react = true;
+    d.viewer_can_triage = true;
     d.body_meta.reactions = vec![Reaction { content: ReactionContent::ThumbsUp, count: 2, viewer: true }];
     d.viewer_can_close = true;
     for item in &mut d.timeline {
@@ -141,10 +142,11 @@ fn the_conversation_has_mouse_targets() {
     drop_tasks(&mut p);
     p.click_item(resolve);
     assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
-    // The resolved thread can be opened again.
-    let unresolve = control(&mut p, "Unresolve").expect("Unresolve");
+    // The resolved thread can be opened again (resolved at once: it folds,
+    // its Unresolve on its row).
     give(&mut p, WRITE_LANE, "pr-resolve", Ok((418u32, "PRRT_kwDOAAAAAM5rank".to_string(), Ok::<(), Error>(()))));
     drop_tasks(&mut p);
+    let unresolve = control(&mut p, "Unresolve").expect("Unresolve");
     p.click_item(unresolve);
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-resolve")]);
 }
@@ -219,7 +221,7 @@ fn own_comments_are_edited_and_deleted() {
     drop_tasks(&mut p);
     give(&mut p, WRITE_LANE, "pr-delete", Ok((418u32, comment.id.clone(), Err::<(), Error>(Error::Other("Resource not accessible by integration".into())))));
     let v = p.view(1.0).screen;
-    assert_eq!(v.banner.map(|b| (b.strong, b.text)), Some(("Not deleted.".to_string(), "Resource not accessible by integration".to_string())));
+    assert_eq!(v.notice.map(|b| (b.strong, b.text)), Some(("Not deleted.".to_string(), "Resource not accessible by integration".to_string())));
     // `e` on the selected comment edits it too.
     p.key(&Key::Char("e".into()), Mods::default());
     assert_eq!(dock_title(&p).as_deref(), Some("Edit comment"));
@@ -272,7 +274,7 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     p.key(&Key::Home, Mods::default());
     key(&mut p, "j");
     key(&mut p, "+");
-    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("No reaction.".into()));
+    assert_eq!(p.view(1.0).screen.notice.map(|b| b.strong), Some("No reaction.".into()));
 }
 
 /// The ⋯ menu: Edit title, Convert to draft and Close, each with its
@@ -315,7 +317,7 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     drop_tasks(&mut p);
     p.key(&Key::Enter, cmd());
     assert!(!waiting(&p).contains(&(WRITE_LANE, "pr-state")));
-    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not changed.".into()));
+    assert_eq!(p.view(1.0).screen.notice.map(|b| b.strong), Some("Not changed.".into()));
     // The title: `t`, one line, ⌘↩ saves.
     let mut p = yours_page(&t);
     key(&mut p, "t");
@@ -341,7 +343,7 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     assert!(items.last().unwrap().1, "the first entry that is on is lit: {items:?}");
     p.click_item(MENU_CODE + 2);
     assert!(p.dialog.is_none());
-    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not available.".into()));
+    assert_eq!(p.view(1.0).screen.notice.map(|b| b.strong), Some("Not available.".into()));
 }
 
 /// #418 with a failed GitHub Actions job the viewer may re-run.
@@ -607,7 +609,7 @@ fn reviewers_are_asked_again_asked_and_let_go() {
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")]);
     drop_tasks(&mut p);
     give(&mut p, WRITE_LANE, "pr-request", Ok((418u32, "kenji-m".to_string(), Err::<(), Error>(Error::Other("Reviews may only be requested from collaborators.".into())))));
-    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Reviewers not changed.".into()));
+    assert_eq!(p.view(1.0).screen.notice.map(|b| b.strong), Some("Reviewers not changed.".into()));
     drop_tasks(&mut p);
     // The picker: suggestions first (never someone already asked).
     p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
@@ -720,4 +722,167 @@ fn resolved_threads_fold_and_open() {
         let shown = rows(&mut p).into_iter().any(|row| matches!(&row.kind, PullKind::Text { spans, .. } if spans.iter().any(|s| s.text == said)));
         assert!(shown, "{said} under the review");
     }
+}
+
+/// Whether some row of the page shows `text` (a body's line, a head).
+fn shows(p: &mut Panel, text: &str) -> bool {
+    rows(p).iter().any(|r| format!("{:?}", r.kind).contains(text))
+}
+
+/// What is written shows on the page the moment GitHub says it took it,
+/// before the page is read again, and stays over a read from before it:
+/// a new comment, a reply in a thread, an edited comment (with "edited"),
+/// a deleted one gone, a thread resolved.
+#[test]
+fn writes_show_on_the_page_at_once() {
+    let t = Temp::new("conv-at-once");
+    let mut p = yours_page(&t);
+    // A new comment.
+    p.click_action(pull::COMPOSE);
+    for c in "Looks right to me".chars() {
+        key(&mut p, &c.to_string());
+    }
+    p.key(&Key::Enter, cmd());
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((418u32, String::new(), Ok::<(), Error>(()))));
+    assert!(shows(&mut p, "Looks right to me"), "the new comment shows before the page is read again");
+    // A read from before the write keeps it shown.
+    drop_tasks(&mut p);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, yours(&t))));
+    assert!(shows(&mut p, "Looks right to me"), "a read from before the write does not take it away");
+
+    // An edit: the new text, at once.
+    let mut p = yours_page(&t);
+    let comment = yours(&t).timeline.into_iter().find_map(|i| if let TimelineItem::Comment(c) = i { Some(c) } else { None }).unwrap();
+    // The description's Edit comes first, then the comment's.
+    let edit = rows(&mut p)
+        .into_iter()
+        .flat_map(|r| match r.kind {
+            PullKind::Controls { right, .. } => right,
+            PullKind::Event { controls, .. } => controls,
+            _ => Vec::new(),
+        })
+        .filter_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == "Edit" => Some(hit),
+            _ => None,
+        })
+        .nth(1)
+        .unwrap();
+    p.click_item(edit);
+    for c in " Zebra".chars() {
+        key(&mut p, &c.to_string());
+    }
+    p.key(&Key::Enter, cmd());
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-edit", Ok((418u32, format!("edit:{}", comment.id), Ok::<(), Error>(()))));
+    assert!(shows(&mut p, "Zebra"), "the edited text shows at once");
+
+    // A delete: gone at once.
+    let mut p = yours_page(&t);
+    let first_words: String = comment.body.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+    assert!(shows(&mut p, &first_words), "{first_words}");
+    let delete = control(&mut p, "Delete").unwrap();
+    p.click_item(delete);
+    p.key(&Key::Backspace, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-delete")]);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-delete", Ok((418u32, comment.id.clone(), Ok::<(), Error>(()))));
+    assert!(!shows(&mut p, &first_words), "the deleted comment is gone at once");
+
+    // A reply in a thread, and the thread resolved.
+    let mut p = yours_page(&t);
+    let reply = control(&mut p, "Reply…").unwrap();
+    p.click_item(reply);
+    for c in "Fixed in the next push".chars() {
+        key(&mut p, &c.to_string());
+    }
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-reply")]);
+    // The thread replied in: the open one.
+    let thread = yours(&t).timeline.iter().find_map(|i| if let TimelineItem::Thread(t) = i { (!t.resolved).then(|| t.id.clone()) } else { None }).unwrap();
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-reply", Ok((418u32, thread.clone(), Ok::<(), Error>(()))));
+    assert!(shows(&mut p, "Fixed in the next push"), "the reply shows in its thread at once");
+    let resolve = control(&mut p, "Resolve conversation").unwrap();
+    p.click_item(resolve);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-resolve", Ok((418u32, thread, Ok::<(), Error>(()))));
+    assert!(control(&mut p, "Unresolve").is_some(), "resolved at once");
+}
+
+/// ⌃R and ↻ read the page again from GitHub; the button says so while it
+/// reads, and not after the answer.
+#[test]
+fn a_reread_says_so_until_it_is_answered() {
+    let t = Temp::new("conv-reread");
+    let refresh = |p: &mut Panel| {
+        rows(p).into_iter().find_map(|r| match r.kind {
+            PullKind::Top { buttons, .. } => buttons.into_iter().find(|b| b.action == pull::REFRESH).map(|b| (b.button.label, b.button.disabled)),
+            _ => None,
+        })
+    };
+    for how in ["⌃R", "click"] {
+        let mut p = yours_page(&t);
+        assert_eq!(refresh(&mut p), Some(("↻".to_string(), false)), "{how}");
+        if how == "⌃R" {
+            p.key(&Key::Char("r".into()), Mods { ctrl: true, ..Mods::default() });
+        } else {
+            p.click_action(pull::REFRESH);
+        }
+        assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")), "{how}: {:?}", waiting(&p));
+        assert_eq!(refresh(&mut p), Some(("↻ Refreshing…".to_string(), true)), "{how}");
+        drop_tasks(&mut p);
+        give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, yours(&t))));
+        assert_eq!(refresh(&mut p), Some(("↻".to_string(), false)), "{how}: not after the answer");
+    }
+}
+
+/// ⇧A on a repository where the viewer may not triage says so, as a
+/// notice over the page; where they may, the picker opens.
+#[test]
+fn asking_for_a_review_without_access_says_why() {
+    let t = Temp::new("conv-ask-access");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
+    let v = p.view(1.0).screen;
+    assert_eq!(v.notice.map(|b| b.strong), Some("You can't request reviews on this repository.".into()));
+    assert!(v.banner.is_none(), "a notice over the page: nothing moves");
+    let mut p = yours_page(&t);
+    p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
+    assert!(p.view(1.0).screen.notice.is_none());
+    assert!(p.view(1.0).screen.popover.is_some(), "the picker opens");
+}
+
+/// A picker closed by a click elsewhere leaves nothing for Esc to close:
+/// the next Esc leaves the page, as on a page with nothing open.
+#[test]
+fn esc_after_a_click_closed_the_picker_leaves_the_page() {
+    let t = Temp::new("conv-esc");
+    let mut p = yours_page(&t);
+    let smiley = control(&mut p, "☺").unwrap();
+    assert_eq!(smiley & 0xFF, C_PICK);
+    p.click_item(smiley);
+    assert!(p.view(1.0).screen.popover.is_some());
+    // A click on the page, off the picker.
+    p.press(crate::ui::Hit::Git, std::time::Instant::now());
+    assert!(p.view(1.0).screen.popover.is_none());
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::List, "one Esc leaves the page");
+}
+
+/// The shortcuts sheet on a pull request's page lists the page's keys
+/// before the list's; Space says it opens a fold or link it is on.
+#[test]
+fn the_sheet_lists_the_page_first() {
+    let t = Temp::new("conv-sheet");
+    let mut p = yours_page(&t);
+    p.key(&Key::Char("?".into()), Mods::default());
+    let titles: Vec<String> = p.view(1.0).sheet.map(|s| s.groups.into_iter().map(|g| g.title).collect()).unwrap_or_default();
+    let at = |t: &str| titles.iter().position(|x| x == t).unwrap_or_else(|| panic!("no {t} in {titles:?}"));
+    assert_eq!(at("Pull request"), 0, "{titles:?}");
+    assert!(at("Pull request") < at("Pull requests"), "{titles:?}");
+    let rows = pull::shortcuts();
+    let space: Vec<&String> = rows.iter().filter(|(k, _)| k.iter().any(|k| k == "Space")).map(|(_, w)| w).collect();
+    assert_eq!(space, ["Page down  (on a fold or a link: open it)"], "Space once: {space:?}");
 }

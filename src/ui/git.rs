@@ -27,6 +27,11 @@ use crate::gitpanel::{
 };
 use crate::scene::{Font, Prim, Rect};
 
+/// The shadow down the left edge of a panel over the panes: its width in
+/// points, and its black at the edge.
+const SHADOW_W: f32 = 20.0;
+const SHADOW_A: f32 = 0.45;
+
 /// How the panel sits in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -429,6 +434,10 @@ pub struct ScreenView {
     /// The `/` field above the list, with this placeholder.
     pub filter: Option<String>,
     pub banner: Option<BannerView>,
+    /// A word for a moment (why a key or click did nothing, what a write
+    /// said): a strip over the top of the list, taking no room, so the page
+    /// never moves for it.
+    pub notice: Option<BannerView>,
     pub body: Body,
     /// The rows are kept from before: drawn faded.
     pub stale: bool,
@@ -586,13 +595,13 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     // glass through as the bars do.
     let fill = if v.mode == Mode::Docked { rgb_a(SURFACE_1, 0.96) } else { SURFACE_1 };
     if v.mode == Mode::Overlay {
-        // Over the panes: a soft shadow down its left edge, 16 points,
-        // from 30% black to nothing.
-        let steps = 8;
-        let w = 16.0 * s / steps as f32;
+        // Over the panes: a shadow down its left edge, 20 points, from 45%
+        // black at the edge to nothing.
+        let steps = 10;
+        let w = SHADOW_W * s / steps as f32;
         for k in 0..steps {
             let f = 1.0 - k as f32 / steps as f32;
-            quad(&mut out, Rect::new(panel.x - (k + 1) as f32 * w, panel.y, w, panel.h), 0.0, [0.0, 0.0, 0.0, 0.30 * f * f]);
+            quad(&mut out, Rect::new(panel.x - (k + 1) as f32 * w, panel.y, w, panel.h), 0.0, [0.0, 0.0, 0.0, SHADOW_A * f * f]);
         }
     }
     quad(&mut out, panel, 0.0, fill);
@@ -615,6 +624,21 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
             if let Some(r) = popover::draw(ui, &mut out, a.body, p) {
                 cover_labels(ui, &mut out, under, r, None);
             }
+        }
+    }
+    // A notice over the top of the list: opaque, the labels it covers left
+    // out, as for a popover.
+    if let Some(n) = v.screen.notice.as_ref().filter(|_| v.sheet.is_none() && v.dialog.is_none()) {
+        let top = if a.banner.h > 0.0 { a.banner } else { a.list };
+        let r = Rect::new(top.x, top.y, top.w, (BANNER_H * s).min(a.body.h));
+        if r.w > 0.0 && r.h > 0.0 {
+            let under = out.len();
+            widgets::hard_shadow(&mut out, r, 9.0 * s, s);
+            quad(&mut out, r, 9.0 * s, SURFACE_1);
+            let hover = ui.hover;
+            widgets::banner(ui, &mut out, r, n, hover);
+            ui.hits.push((r, Hit::GitPopover));
+            cover_labels(ui, &mut out, under, r, None);
         }
     }
     // Every label is drawn after every quad of its layer, so the text of

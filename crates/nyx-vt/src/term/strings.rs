@@ -558,6 +558,7 @@ impl Terminal {
             Some(b"A") => {
                 // The shell is back at its prompt: no editor runs.
                 self.mode.remove(TermMode::EDITOR);
+                self.prompt_open = true;
                 // Whether it redraws the prompt for a new width.
                 self.prompt_redraw = super::PromptRedraw::All;
                 for opt in it.by_ref() {
@@ -574,6 +575,11 @@ impl Terminal {
                 // A command starts or ends: whatever editor ran before is
                 // gone (a shell integration may send only C and D).
                 self.mode.remove(TermMode::EDITOR);
+                if self.prompt_open {
+                    self.finish_prompt();
+                }
+                self.prompt_open = false;
+                self.command_marks = true;
                 let abs_row = self.scr().grid.scrolled() + self.scr().cursor.y as u64;
                 self.events.push(Event::CommandStarted { abs_row });
                 SemanticMark::OutputStart
@@ -584,6 +590,14 @@ impl Terminal {
                     .and_then(|v| std::str::from_utf8(v).ok())
                     .and_then(|v| v.parse::<i32>().ok());
                 self.mode.remove(TermMode::EDITOR);
+                // Right after a prompt, with a shell that marks command
+                // starts, no command ran (an empty line, ^C): the prompt is
+                // finished. Without those marks the rows since the prompt
+                // may be a command's output.
+                if self.prompt_open && self.command_marks {
+                    self.finish_prompt();
+                }
+                self.prompt_open = false;
                 self.events.push(Event::CommandFinished { exit });
                 SemanticMark::CommandEnd(exit)
             }

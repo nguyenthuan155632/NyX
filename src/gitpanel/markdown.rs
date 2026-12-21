@@ -582,14 +582,63 @@ pub fn set_ui_advance(advance: f32) {
     }
 }
 
+thread_local! {
+    /// The interface font's advance per point of size for each printable
+    /// ASCII character (space to `~`), as the GPU measures them
+    /// (`set_ui_advances`); empty until then. The panel lays out text on
+    /// the window's thread, where it is set.
+    static ADVANCES: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The interface font's advance for each printable ASCII character, per
+/// point of size, from space to `~` (95 of them): text is then measured
+/// as it is drawn, character by character, not by an average, so a line
+/// wraps where its last word still fits.
+pub fn set_ui_advances(table: Vec<f32>) {
+    // Empty: back to the average (tests).
+    if table.is_empty() || (table.len() == 95 && table.iter().all(|a| a.is_finite() && (0.0..1.5).contains(a))) {
+        ADVANCES.with(|t| *t.borrow_mut() = table);
+    }
+}
+
+/// Measured ASCII advances: a line drawn is at most this much wider than
+/// the sum of its characters' (kerning, rounding to pixels).
+const MEASURE_SLACK: f32 = 1.01;
+
+/// Width of `text` in the interface font at `size`: by the characters'
+/// measured advances where known, else by the average advance per column.
+pub fn ui_width(text: &str, size: f32) -> f32 {
+    ADVANCES.with(|t| {
+        let t = t.borrow();
+        if t.is_empty() {
+            let cols: usize = text.chars().map(cols).sum();
+            return cols as f32 * ui_advance() * size;
+        }
+        let w: f32 = text
+            .chars()
+            .map(|c| match c as u32 {
+                0x20..=0x7E => {
+                    #[cfg(test)]
+                    MEASURED.with(|m| m.set(m.get() + 1));
+                    t[(c as u32 - 0x20) as usize]
+                }
+                _ => cols(c) as f32 * ui_advance(),
+            })
+            .sum();
+        w * size * MEASURE_SLACK
+    })
+}
+
 /// Room the code background takes around an inline code span.
 pub const CODE_PAD: f32 = 2.0 * crate::ui::git::widgets::CODE_PAD_X;
 
 /// Width of `text` at `size`, in points, by estimate: `mono` is the mono
 /// font's advance per point (`Ctx::mono`).
 pub fn width(text: &str, size: f32, mono: Option<f32>) -> f32 {
-    let cols: usize = text.chars().map(cols).sum();
-    cols as f32 * (mono.unwrap_or_else(ui_advance) * size)
+    match mono {
+        Some(adv) => text.chars().map(cols).sum::<usize>() as f32 * adv * size,
+        None => ui_width(text, size),
+    }
 }
 
 /// Columns of `c`; counted in tests, which check wrapping measures each

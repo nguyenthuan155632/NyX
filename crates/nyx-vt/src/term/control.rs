@@ -747,6 +747,7 @@ impl Terminal {
         self.selection = None;
         self.sync = None;
         self.prompt_redraw = super::PromptRedraw::All;
+        self.prompt_open = false;
         self.full_damage = true;
         self.events.push(Event::CursorStyleChanged);
         self.events.push(Event::MouseModeChanged);

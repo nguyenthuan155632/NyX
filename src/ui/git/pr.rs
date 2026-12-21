@@ -110,8 +110,12 @@ pub struct Row {
     /// `None` (left out when narrow).
     pub avatar: String,
     pub author: Option<String>,
-    /// "feat/history-palette → main", in mono; cut at its end when long.
+    /// The head branch ("feat/history-palette"), in mono; cut in its
+    /// middle when long, so both its ends show.
     pub branches: String,
+    /// "→ main", kept whole after it; empty when the base is the
+    /// repository's default branch.
+    pub base: String,
     /// "43 files", for large ones.
     pub files: Option<String>,
     /// Checks ("1/2" with ✕ in danger; "—" dim when there are none).
@@ -441,12 +445,15 @@ fn spans(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[S
     at
 }
 
-/// A button whose clicks go to `Screen::action`; its rect.
+/// A button whose clicks go to `Screen::action`; its rect. A disabled one
+/// takes no click: it goes to what is under it.
 fn action(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, b: &ButtonView, act: u8, size: ButtonSize) -> Rect {
     let hit = Hit::GitAction(act);
-    let hov = ui.hover == hit;
+    let hov = ui.hover == hit && !b.disabled;
     let r = widgets::button(ui, out, x, cy, b, size, hov);
-    ui.hits.push((r, hit));
+    if !b.disabled {
+        ui.hits.push((r, hit));
+    }
     r
 }
 
@@ -706,9 +713,17 @@ fn pr_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool, 
         at += text_cut(ui, out, at, cy2, a, (Font::Ui, 12.0 * s, TEXT_2), (end - at).min(AUTHOR_W * s)) + GAP * s;
     }
     if end - at > 8.0 * s {
-        // Cut in the middle: both ends of a branch name tell it apart.
-        let b = widgets::cut_middle(ui, &row.branches, Font::Mono, 12.0 * s, end - at);
-        text(out, at, cy2, b, (Font::Mono, 12.0 * s, dim), None);
+        // The head cut in the middle (both ends of a branch name tell it
+        // apart), about half of each side kept; "→ base" after it whole.
+        let size = 12.0 * s;
+        let bw = if row.base.is_empty() { 0.0 } else { ui.width(&row.base, Font::Mono, size) + ui.width(" ", Font::Mono, size) };
+        let head_room = if bw > 0.0 && end - at - bw >= 48.0 * s { end - at - bw } else { end - at };
+        let b = widgets::cut_middle(ui, &row.branches, Font::Mono, size, head_room);
+        let hw = ui.width(&b, Font::Mono, size);
+        text(out, at, cy2, b, (Font::Mono, size, dim), None);
+        if bw > 0.0 && at + hw + bw <= end + 0.5 {
+            text(out, at + hw + ui.width(" ", Font::Mono, size), cy2, row.base.clone(), (Font::Mono, size, dim), None);
+        }
     }
 }
 
@@ -765,14 +780,18 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
             bottom = bottom.max(body.y + v.room * s).min(body.y + body.h - dock_h);
         }
     }
+    // The rail goes on from the row before: a dot under a line or a dot
+    // has the line up to it.
+    let mut joined = false;
     for (y, row) in &v.rows {
+        let above = std::mem::replace(&mut joined, matches!(row.rail, Rail::Line | Rail::Dot(..)));
         let (top, h) = (body.y + y * s, row.height * s);
         if top + h <= body.y + 0.5 || top >= bottom - 0.5 || h <= 0.0 {
             continue;
         }
         // A row only partly above the dock or the body's top shows its part.
         let from = widgets::mark(ui, out);
-        pull_row_in(ui, out, Rect::new(body.x, top, body.w, h), row);
+        pull_row_in(ui, out, Rect::new(body.x, top, body.w, h), row, above);
         if top < body.y - 0.5 || top + h > bottom + 0.5 {
             widgets::clip_band(ui, out, from, body.y, bottom);
         }
@@ -791,8 +810,10 @@ const BOX_HOVER: Rgba = crate::scene::rgb(0x252833, 1.0);
 
 /// The rail's part on a row in `r` (the rail's column): a dot with its
 /// icon centred on the row's first 36 points, or the line. The line is
-/// always at the column's `RAIL_X`, so it is unbroken from dot to dot.
-fn rail(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rail: Rail) {
+/// always at the column's `RAIL_X`, so it is unbroken from dot to dot: it
+/// runs behind a dot (from the row's top when the rail comes from `above`),
+/// the dot opaque over it.
+fn rail(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rail: Rail, above: bool) {
     let (s, hair) = (ui.s, ui.hair);
     let x = r.x + RAIL_X * s - hair / 2.0;
     match rail {
@@ -800,9 +821,9 @@ fn rail(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rail: Rail) {
         Rail::Dot(i, t) => {
             let d = 24.0 * s;
             let dy = r.y + ((r.h.min(36.0 * s) - d) / 2.0).max(0.0);
-            let below = dy + d;
-            if r.y + r.h > below {
-                quad(out, Rect::new(x, below, hair, r.y + r.h - below), 0.0, BORDER);
+            let from = if above { r.y } else { dy + d / 2.0 };
+            if r.y + r.h > from {
+                quad(out, Rect::new(x, from, hair, r.y + r.h - from), 0.0, BORDER);
             }
             let dx = r.x + RAIL_X * s - d / 2.0;
             framed(out, Rect::new(dx, dy, d, d), d / 2.0, SURFACE_1, BORDER, hair);
@@ -825,11 +846,11 @@ fn hovered_stop(h: Hit) -> Option<usize> {
 
 /// Row `row` of the page in `full`: the rail's column, its card's part
 /// (or its comment box's), then the row in it.
-fn pull_row_in(ui: &mut Ui, out: &mut Vec<Prim>, full: Rect, row: &PullRow) {
+fn pull_row_in(ui: &mut Ui, out: &mut Vec<Prim>, full: Rect, row: &PullRow, above: bool) {
     let (s, hair) = (ui.s, ui.hair);
     let mut r = full;
     if row.rail != Rail::None {
-        rail(ui, out, r, row.rail);
+        rail(ui, out, r, row.rail, above);
         let w = (RAIL_W * s).min(r.w);
         r = Rect::new(r.x + w, r.y, r.w - w, r.h);
     }
@@ -941,7 +962,10 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             let color = tone(*t);
             icon(out, *i, c.x, cy - 7.5 * s, 15.0 * s, color);
             let mut end = right;
-            if *details {
+            // Details ↩ (the row's own click) only on the check selected or
+            // under the pointer, as its Log and Re-run.
+            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
+            if *details && (row.selected || hov || over) {
                 let b = ButtonView { label: "Details".into(), kind: ButtonKind::Ghost, keys: Some("↩".into()), ..ButtonView::default() };
                 let w = widgets::button_width(ui, &b, ButtonSize::Toolbar);
                 if end - w > c.x + 80.0 * s {
@@ -952,7 +976,6 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             }
             // Log and Re-run, inline, only on the check selected or under
             // the pointer: the list stays one line a check.
-            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
             if !ctl.is_empty() && (row.selected || hov || over) {
                 let w = controls_width(ui, ctl);
                 let x0 = (end - w).max(c.x + 140.0 * s);
@@ -969,10 +992,13 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             if *required && at + pw <= end + 0.5 {
                 at += widgets::pill(ui, out, at, cy, "Required", Tone::Amber) + widgets::PILL_AFTER * s;
             }
-            if !word.is_empty() && end - at > 4.0 * s {
-                at += text_cut(ui, out, at, cy, word, (Font::UiMedium, 12.5 * s, color), end - at) + 8.0 * s;
+            // The state's word whole, never cut (the name is, for it); the
+            // note (how long it ran, why) where there is room for some of it.
+            if !word.is_empty() && end - at >= ww - 0.5 {
+                text(out, at, cy, word.clone(), (Font::UiMedium, 12.5 * s, color), None);
+                at += ww + 8.0 * s;
             }
-            if !note.is_empty() && end - at > 8.0 * s {
+            if !note.is_empty() && end - at > 40.0 * s {
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), end - at);
             }
         }
@@ -1079,9 +1105,12 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             let lw = if line.is_empty() { 0.0 } else { ui.width(line, Font::Mono, 12.0 * s) };
             let widths: Vec<f32> = chips.iter().map(|ch| widgets::pill_width(ui, &ch.text)).collect();
             let cw = widths.iter().map(|w| w + widgets::PILL_AFTER * s).sum::<f32>();
+            // A folded thread's note ("2 comments · Ada") is kept whole: the
+            // path is cut in its middle for it first.
+            let nw = if note.is_empty() { 0.0 } else { ui.width(note, Font::Ui, 12.0 * s) + 8.0 * s };
             // The path keeps at least a few characters, before the pills do;
             // it is cut in its middle, its file name kept.
-            let room = (end - x - lw - cw - 8.0 * s).max((end - x - lw).min(120.0 * s)).max(0.0);
+            let room = (end - x - lw - cw - nw - 8.0 * s).max((end - x - lw - nw).min(120.0 * s)).max((end - x - lw - nw).min(60.0 * s)).max(0.0);
             let mut at = x + text_cut_middle(ui, out, x, cy, path, (Font::Mono, 12.0 * s, TEXT_2), room);
             if lw > 0.0 && at + lw <= end + 0.01 {
                 text(out, at, cy, line.clone(), (Font::Mono, 12.0 * s, DIM), None);
@@ -1089,7 +1118,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
             }
             at += 8.0 * s;
             for (ch, w) in chips.iter().zip(widths) {
-                if at + w > end + 0.01 {
+                if at + w + nw > end + 0.01 {
                     break;
                 }
                 at += widgets::pill(ui, out, at, cy, &ch.text, ch.tone) + widgets::PILL_AFTER * s;
@@ -1164,7 +1193,19 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: boo
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.5 * s, TEXT_2), end - at);
             }
         }
-        PullKind::Controls { left, right } => controls(ui, out, c, left, right),
+        PullKind::Controls { left, right } => {
+            // The add-reaction button shows on the comment selected or under
+            // the pointer, or where it has reactions already; its room stays,
+            // so nothing moves when it shows.
+            let reacted = left.iter().any(|x| matches!(x, ItemControl::Reaction { .. }));
+            let here = row.selected || row.outer.is_some_and(|(a, b)| hovered_stop(ui.hover).is_some_and(|k| (a..=b).contains(&k)));
+            if reacted || here || !left.iter().any(|x| matches!(x, ItemControl::React { .. })) {
+                controls(ui, out, c, left, right);
+            } else {
+                let left: Vec<ItemControl> = left.iter().filter(|x| !matches!(x, ItemControl::React { .. })).cloned().collect();
+                controls(ui, out, c, &left, right);
+            }
+        }
     }
 }
 
@@ -1499,11 +1540,19 @@ fn merge_bar(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
             action(ui, out, right - bw, cy, &m.button.button, m.button.action, ButtonSize::Regular);
             right -= bw + 12.0 * s;
         }
+    } else if m.button.button.disabled && !m.button.button.label.is_empty() {
+        // Blocked: the merge button as it is, dim, beside the reason; a
+        // click on the bar still opens the box.
+        let b = ButtonView { keys: None, ..m.button.button.clone() };
+        let bw = widgets::button_width(ui, &b, ButtonSize::Regular);
+        if right - bw > x + 60.0 * s {
+            widgets::button(ui, out, right - bw, cy, &b, ButtonSize::Regular, false);
+            right -= bw + 12.0 * s;
+        }
     } else if !m.button.button.label.is_empty() {
-        // The method chosen, and ▾: a click opens the box, where the merge
-        // is confirmed.
+        // The method chosen (or auto-merge), and ▾: a click opens the box,
+        // where the merge is confirmed.
         let b = ButtonView { label: format!("{} ▾", m.button.button.label), keys: None, ..m.button.button.clone() };
-        let b = ButtonView { disabled: false, kind: if m.button.button.disabled { ButtonKind::Default } else { b.kind }, ..b };
         let bw = widgets::button_width(ui, &b, ButtonSize::Regular);
         if right - bw > x + 60.0 * s {
             action(ui, out, right - bw, cy, &b, m.expand, ButtonSize::Regular);
@@ -1621,7 +1670,8 @@ fn reply(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rv: &ReplyView) {
     if let Some(c) = &rv.cancel {
         let bw = widgets::button_width(ui, &c.button, ButtonSize::Toolbar);
         if bw + 80.0 * s < w {
-            action(ui, out, x + w - bw, r.y + pad + 10.0 * s, &c.button, c.action, ButtonSize::Toolbar);
+            // On the title's line: one centre for both.
+            action(ui, out, x + w - bw, r.y + pad + 12.0 * s, &c.button, c.action, ButtonSize::Toolbar);
             tw -= bw + 10.0 * s;
         }
     }
@@ -1686,7 +1736,8 @@ mod tests {
             draft: false,
             avatar: "you".into(),
             author: Some("you".into()),
-            branches: "feat/history-palette → main".into(),
+            branches: "feat/history-palette".into(),
+            base: "→ main".into(),
             files: Some("43 files".into()),
             checks: Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "17".into(), mono: true },
             review: Cell { icon: Some(Icon::Clock), tone: Tone::Dim, text: "Review pending".into(), mono: false },
@@ -1971,6 +2022,37 @@ mod tests {
         }
     }
 
+    /// The rail runs on behind each dot that follows a line or a dot: no
+    /// break above the icon; the first dot has no line above it.
+    #[test]
+    fn the_rail_is_unbroken_above_its_dots() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let event = || PullKind::Event { avatar: None, text: vec![Span::plain("you pushed 2 commits")], age: "2h".into(), controls: Vec::new() };
+        let rows = vec![
+            PullRow { rail: Rail::Dot(Icon::Commit, Tone::Dim), ..row_of(28.0, event()) },
+            PullRow { rail: Rail::Line, ..row_of(16.0, PullKind::Space) },
+            PullRow { rail: Rail::Dot(Icon::Comment, Tone::Dim), ..row_of(28.0, event()) },
+        ];
+        let v = page(rows);
+        draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, 200.0), &v);
+        let x = RAIL_X;
+        // The line's quads at the rail's x, one pixel wide.
+        let line: Vec<Rect> = out.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q.rect) } else { None }).filter(|r| r.w <= 1.01 && (r.x - (x - 0.5)).abs() < 0.6).collect();
+        let covered = |y: f32| line.iter().any(|r| r.y <= y + 0.01 && y <= r.y + r.h + 0.01);
+        // From the first dot's centre down to the second dot: no gap.
+        for y in (14..=44 + 14).map(|y| y as f32) {
+            assert!(covered(y), "a break in the rail at {y}: {line:?}");
+        }
+        // Nothing above the first dot.
+        assert!(!covered(2.0), "{line:?}");
+    }
+
+    fn row_of(height: f32, kind: PullKind) -> PullRow {
+        PullRow { height, kind, ..PullRow::default() }
+    }
+
     #[test]
     fn rows_out_of_the_body_are_not_drawn() {
         let mut m = Fake;
@@ -2084,7 +2166,8 @@ mod tests {
             let v = PullView { rows: vec![], dock: Some(Dock::Merge(merge_view(focused))), room: 100.0 };
             let body = Rect::new(0.0, 0.0, 1200.0, 900.0);
             draw_pull(&mut u, &mut out, body, &v);
-            assert_eq!(actions(&u), [20, 21, 22, 23]);
+            // The button is disabled (blocked): it takes no click.
+            assert_eq!(actions(&u), [20, 21, 22]);
             let all = labels(&out);
             assert!(all.iter().any(|l| l == "Blocked."));
             assert!(all.iter().any(|l| l.starts_with("Off:")), "{all:?}");
@@ -2098,8 +2181,8 @@ mod tests {
     }
 
     /// Folded, the merge box is one 44pt bar: its state, the reason on one
-    /// line, and the method once, on the button with ▾; the bar and the
-    /// button open the box.
+    /// line, and the method once, on its button: blocked, dim and without
+    /// ▾ (it cannot merge); the bar opens the box.
     #[test]
     fn the_folded_merge_box_is_one_bar() {
         let mut m = Fake;
@@ -2110,7 +2193,8 @@ mod tests {
         draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 800.0, 600.0), &v);
         let all = labels(&out);
         assert_eq!(all.iter().filter(|l| l.contains("Squash and merge")).count(), 1, "{all:?}");
-        assert!(all.iter().any(|l| l == "Squash and merge ▾"), "{all:?}");
+        assert!(all.iter().any(|l| l == "Squash and merge"), "{all:?}");
+        assert!(!all.iter().any(|l| l.contains('▾')), "blocked: no ▾ {all:?}");
         assert!(!all.iter().any(|l| l.starts_with("Off:") || l == "Merge commit"), "no methods: {all:?}");
         assert!(actions(&u).iter().all(|&a| a == 24), "only opening: {:?}", actions(&u));
         assert!(inside(bounds(&out), Rect::new(0.0, 600.0 - BAR_H - 0.5, 800.0, BAR_H + 1.0)) || bounds(&out).h <= BAR_H + 24.0);

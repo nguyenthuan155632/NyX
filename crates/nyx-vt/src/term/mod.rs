@@ -392,6 +392,12 @@ pub struct Terminal {
     pub(crate) resets: u64,
     /// What the shell redraws of the prompt it is at on a width change.
     pub(crate) prompt_redraw: PromptRedraw,
+    /// A prompt start (`OSC 133 ; A`) came and no command start or end
+    /// since: the shell is at that prompt.
+    pub(crate) prompt_open: bool,
+    /// The shell marks command starts (`OSC 133 ; C`), so a command end
+    /// right after a prompt means no command ran.
+    pub(crate) command_marks: bool,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -451,6 +457,8 @@ impl Terminal {
             alt_clears: 0,
             resets: 0,
             prompt_redraw: PromptRedraw::All,
+            prompt_open: false,
+            command_marks: false,
         };
         t.reset_tabs();
         t
@@ -690,6 +698,40 @@ impl Terminal {
             let base = scr.grid.scrolled();
             scr.placements.clear_lines(base + start as u64, base + lines as u64);
         }
+    }
+
+    /// The prompt the shell was at is finished (a command starts, or ends
+    /// without having run): record which of its lines were filled up to the
+    /// right edge, so a width change keeps their right part there. Its rows
+    /// run from its start (`OSC 133 ; A`) to the cursor, or to its input's
+    /// start (`B`) when the shell marks that. Main screen only.
+    pub(crate) fn finish_prompt(&mut self) {
+        /// Rows looked through for the prompt's start.
+        const MAX_PROMPT_ROWS: usize = 256;
+        if self.active != 0 {
+            return;
+        }
+        let scr = &mut self.screens[0];
+        let grid = &mut scr.grid;
+        let cursor = grid.history() + scr.cursor.y.min(grid.lines() - 1);
+        let mut end = None;
+        let mut i = cursor;
+        let lowest = cursor.saturating_sub(MAX_PROMPT_ROWS);
+        loop {
+            match grid.row_logical(i).mark() {
+                SemanticMark::PromptStart => break,
+                SemanticMark::InputStart => {
+                    end.get_or_insert(i + 1);
+                }
+                SemanticMark::None => {}
+                _ => return,
+            }
+            if i == lowest {
+                return;
+            }
+            i -= 1;
+        }
+        grid.mark_prompt_lines(i..end.unwrap_or(cursor + 1));
     }
 
     // ----- content ------------------------------------------------------

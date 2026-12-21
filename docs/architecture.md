@@ -14,7 +14,8 @@ plugin system, no scripting language and no settings UI to maintain.
   resize reaches the grid at the exact point in the output where the shell saw
   it, so a redraw in progress is never laid out at the wrong size. A prompt
   the shell marks (OSC 133 `A`) is cleared rather than rewrapped on a width
-  change, so the shell's own redraw lands where the prompt started.
+  change, so the shell's own redraw lands where the prompt started; earlier,
+  finished prompts keep a right-aligned part at the right edge.
 - **Images.** `crates/nyx-images` implements the kitty and iTerm2 image
   protocols on top of the engine, decodes off the main thread and keeps images
   attached to their text when lines rewrap.
