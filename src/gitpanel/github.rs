@@ -9,7 +9,7 @@
 //! few minutes while the panel shows in a focused window; never while it
 //! is hidden. A read that failed is not retried by itself: only by those.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,6 +18,7 @@ use nyx_git::Error;
 use nyx_git::github::{Attention, BranchPr, Cached, GitHub, PrState, RepoInfo, Watch, find_branch_pr};
 
 use super::shared::epoch;
+use super::touch::{self, Patch};
 use super::worker::{Done, Job};
 
 /// The lane of the sign-in check and of what the store reads.
@@ -182,6 +183,12 @@ pub struct Store {
     next: Option<Instant>,
     /// Never reads (a test's panel, until it says how to reach GitHub).
     idle: bool,
+    /// When to read again after a write of the panel (`touch::RECHECKS`):
+    /// GitHub's search has it only after a moment.
+    again: Vec<Instant>,
+    /// What writes of the panel changed on pull requests, by number, and
+    /// until when it is laid over what is read (`None` until `settle`).
+    patches: RefCell<Vec<(u32, Patch, Option<Instant>)>>,
 }
 
 impl Default for Store {
@@ -209,6 +216,8 @@ impl Store {
             step: Step::Idle,
             next: None,
             idle: false,
+            again: Vec::new(),
+            patches: RefCell::new(Vec::new()),
         }
     }
 
@@ -261,6 +270,72 @@ impl Store {
     /// opened). A failed sign-in check is made again too.
     pub fn refresh(&self) {
         self.wanted.set(true);
+    }
+
+    /// A write of the panel changed pull request `n` so: "Needs your
+    /// attention" and the branch chips show it from the next `settle`,
+    /// and every read that comes in `touch::WINDOW` gets it laid over.
+    pub fn patch(&self, n: u32, p: Patch) {
+        self.patches.borrow_mut().push((n, p, None));
+    }
+
+    /// Lay the patches asked for over what is shown, and drop those whose
+    /// time is over (`now`).
+    pub fn settle(&mut self, now: Instant) {
+        let mut patches = self.patches.borrow_mut();
+        for p in patches.iter_mut() {
+            p.2.get_or_insert(now + touch::WINDOW);
+        }
+        patches.retain(|p| p.2.is_some_and(|t| t > now));
+        let mut attention = self.attention.take();
+        for (n, p, _) in patches.iter() {
+            if let Some(rows) = attention.as_mut() {
+                for a in rows.iter_mut().filter(|a| a.pr.number == *n) {
+                    p.row(&mut a.pr);
+                }
+                rows.retain(|a| {
+                    a.pr.number != *n
+                        || match p {
+                            // Reviewed: no longer asked for; the other reasons stand.
+                            Patch::Reviewed { .. } => a.reason != nyx_git::github::AttentionReason::ReviewRequested,
+                            Patch::State(s) => s.is_open(),
+                            _ => true,
+                        }
+                });
+            }
+            if let Patch::State(s) = p {
+                for b in self.branch_prs.iter_mut().filter(|b| b.number == *n) {
+                    b.state = *s;
+                }
+            }
+        }
+        self.attention = attention;
+    }
+
+    /// A write of the panel answered (`now`): read again now (`refresh`)
+    /// and a little later, twice.
+    pub fn recheck(&mut self, now: Instant) {
+        self.again = touch::RECHECKS.iter().map(|d| now + *d).collect();
+    }
+
+    /// Read again if what is shown was read longer than `age` ago (the
+    /// window back to the front).
+    pub fn refresh_if_older(&self, age: Duration) {
+        if self.access == Access::Ready && self.fetched.is_none_or(|f| !f.elapsed().is_ok_and(|e| e <= age)) {
+            self.refresh();
+        }
+    }
+
+    /// A read was asked for and not started yet (tests).
+    #[cfg(test)]
+    pub fn wanted(&self) -> bool {
+        self.wanted.get()
+    }
+
+    /// When the reads after a write are due (tests).
+    #[cfg(test)]
+    pub fn rechecks(&self) -> &[Instant] {
+        &self.again
     }
 
     /// A read is asked for or out.
@@ -365,6 +440,8 @@ impl Store {
         self.error = None;
         // The next periodic read is a whole while after this one.
         self.next = Some(now + EVERY);
+        // What the panel just wrote, before GitHub's search has it.
+        self.settle(now);
     }
 
     /// A read of what the screens share failed.
@@ -476,7 +553,16 @@ impl Store {
             self.refresh();
             self.next = Some(now + EVERY);
         }
-        self.next
+        // The reads after a write: one at a time, the next after the
+        // answer of this one.
+        if self.again.first().is_some_and(|&t| t <= now) {
+            self.again.retain(|&t| t > now);
+            self.refresh();
+        }
+        match (self.next, self.again.first().copied()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 }
 

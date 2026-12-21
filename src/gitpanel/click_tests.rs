@@ -436,9 +436,9 @@ fn a_pull_requests_page_and_review_take_their_clicks() {
     let t = Temp::new("clicks-page");
     for (window, width) in WINDOWS {
         let seen = audit(&format!("#418 at {width} pt"), &|| pull_page(&t, window), &[]);
-        // The narrow panel leaves Review out of the top row (⇧R still opens it).
+        // The narrow panel keeps Review and shows GitHub as its mark alone.
         let wide = width == super::WIDTH;
-        for b in ["Pull requests", "Review", "Checkout", "GitHub", "Conversation", "Commits", "Checks", "Files"].into_iter().filter(|&b| wide || b != "Review") {
+        for b in ["Pull requests", "Review", "Checkout", "GitHub", "Conversation", "Commits", "Checks", "Files"].into_iter().filter(|&b| wide || b != "GitHub") {
             assert!(seen.iter().any(|s| s.contains(b)), "#418 at {width} pt: no {b} in {seen:?}");
         }
         // A tab, as ]: the Files tab shows and its files are read.
@@ -446,8 +446,10 @@ fn a_pull_requests_page_and_review_take_their_clicks() {
         click_named(&mut p, "Files");
         assert!(p.manual.waiting().iter().any(|&(l, _)| l == FILES_LANE), "{width} pt: {:?}", p.manual.waiting());
         // GitHub opens the page (the window opens only GitHub's https).
+        let github = action_named(&pull_page(&t, 1440.0), "GitHub");
         let mut p = pull_page(&t, window);
-        let out = click_named(&mut p, "GitHub");
+        assert!(rect_of(&layout(&p), Hit::GitAction(github)).is_some(), "{width} pt");
+        let out = click(&mut p, Hit::GitAction(github));
         assert!(matches!(&out, Outcome::OpenUrl(u) if u.starts_with("https://github.com/")), "{out:?}");
         audit(&format!("the review at {width} pt"), &|| reviewing(&t, window), &[]);
     }

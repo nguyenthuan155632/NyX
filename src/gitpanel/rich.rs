@@ -1058,6 +1058,41 @@ pub(crate) mod tests {
         assert_eq!(bs[4], Block::Para(vec![Inline::Text { text: "Review effort: Lite".into(), style: Style { small: true, ..Style::default() }, link: None }]));
     }
 
+    /// Spaces where inline elements meet are kept (inside a `<picture>`
+    /// and across a line break too) and none is made up.
+    #[test]
+    fn spaces_between_inline_elements_are_kept() {
+        let shape = |inl: &[Inline]| -> String {
+            inl.iter()
+                .map(|i| match i {
+                    Inline::Pill { .. } => "[P]".to_string(),
+                    Inline::Code { .. } => "[C]".to_string(),
+                    Inline::Kbd(_) => "[K]".to_string(),
+                    Inline::Image { .. } => "[I]".to_string(),
+                    Inline::Break => "\n".to_string(),
+                    Inline::Text { text, .. } => text.clone(),
+                })
+                .collect()
+        };
+        let md = "x <picture>  <source srcset=\"d.svg\">  <img src=\"h.png\" alt=\"High severity\">\n</picture> [l](https://e.com) <code>c</code> <kbd>K</kbd> ![shot](s.png) y";
+        let [Block::Para(inl)] = &parse(md)[..] else { panic!("{:?}", parse(md)) };
+        let s = shape(inl);
+        let squeezed = s.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        assert_eq!(squeezed, "x [P] l [C] [K] [I] y", "{s:?}");
+        for (a, b) in ["x", "[P]", "l", "[C]", "[K]", "[I]"].iter().zip(["[P]", "l", "[C]", "[K]", "[I]", "y"]) {
+            let at = s.find(a).unwrap() + a.len();
+            let next = s[at..].find(b).unwrap();
+            assert!(next > 0 && s[at..at + next].trim().is_empty(), "a space between {a} and {b}: {s:?}");
+        }
+        // Written without a space, none is made up.
+        let [Block::Para(tight)] = &parse("<picture><img src=\"h.png\" alt=\"High severity\"></picture>[l](https://e.com)")[..] else { panic!() };
+        assert_eq!(shape(tight), "[P]l");
+        // A list item starts with its element, no space before it.
+        let [Block::List { items, .. }] = &parse("-   <picture><img src=\"h.png\" alt=\"High severity\"></picture> [l](https://e.com)")[..] else { panic!() };
+        let [Block::Para(first)] = &items[0].blocks[..] else { panic!() };
+        assert!(matches!(first[0], Inline::Pill { .. }), "{first:?}");
+    }
+
     #[test]
     fn inline_styles_links_and_references() {
         let bs = parse("A **b** _i_ ~~s~~ `c` [l](https://x.y/z) @kenji-mori fixes #12, see https://github.com/a/b/pull/3. <kbd>⌘K</kbd> a@b.c x#4");

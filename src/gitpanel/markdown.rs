@@ -556,17 +556,40 @@ pub fn plain(md: &str) -> String {
 }
 
 /// How wide the panel's interface font is per point of size, on average
-/// and erring wide: wrapping by it never makes a line too long to draw.
+/// and erring wide, until the GPU measures the font (`set_ui_advance`).
 pub const UI_ADVANCE: f32 = 0.56;
 
+/// The interface font's advance as measured, as f32 bits; 0 until then.
+static MEASURED_UI: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The advance the panel lays text out by: the font's measured one (a
+/// little wide, so a line is never too long to draw), else `UI_ADVANCE`.
+/// Tests never set it, so their layouts stay the same.
+pub fn ui_advance() -> f32 {
+    match MEASURED_UI.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => UI_ADVANCE,
+        bits => f32::from_bits(bits),
+    }
+}
+
+/// The interface font's average advance per point of size, as the GPU
+/// measures it on running text: bodies then wrap at the card's real width
+/// rather than well short of it.
+pub fn set_ui_advance(advance: f32) {
+    if advance.is_finite() && (0.3..0.8).contains(&advance) {
+        let a = (advance * 1.04).min(UI_ADVANCE);
+        MEASURED_UI.store(a.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Room the code background takes around an inline code span.
-pub const CODE_PAD: f32 = 10.0;
+pub const CODE_PAD: f32 = 2.0 * crate::ui::git::widgets::CODE_PAD_X;
 
 /// Width of `text` at `size`, in points, by estimate: `mono` is the mono
 /// font's advance per point (`Ctx::mono`).
 pub fn width(text: &str, size: f32, mono: Option<f32>) -> f32 {
     let cols: usize = text.chars().map(cols).sum();
-    cols as f32 * (mono.unwrap_or(UI_ADVANCE) * size)
+    cols as f32 * (mono.unwrap_or_else(ui_advance) * size)
 }
 
 /// Columns of `c`; counted in tests, which check wrapping measures each
@@ -582,13 +605,13 @@ thread_local! {
     static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `spans` in lines at most `max` points wide at `size` (mono spans a
-/// point smaller, with room for their background). Words longer than a
+/// `spans` in lines at most `max` points wide at `size` (mono spans
+/// `CODE_EM` of it, with room for their chip). Words longer than a
 /// line are cut into pieces that fit.
 pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
     let mut lines: Vec<(Vec<Span>, f32)> = vec![(Vec::new(), 0.0)];
     for sp in spans {
-        let (adv, pad, at) = if sp.mono { (Some(mono), CODE_PAD, size - 1.0) } else { (None, 0.0, size) };
+        let (adv, pad, at) = if sp.mono { (Some(mono), CODE_PAD, size * crate::ui::git::widgets::CODE_EM) } else { (None, 0.0, size) };
         let space = width(" ", at, adv);
         // A code span is kept whole where it fits; else broken like text.
         let words: Vec<&str> = if sp.mono && width(&sp.text, at, adv) + pad <= max { vec![sp.text.as_str()] } else { sp.text.split(' ').collect() };
@@ -609,7 +632,7 @@ pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
             // The word is measured once; what is left of it after each cut
             // by the columns cut off, so a long word costs its length, not
             // its length times its lines.
-            let unit = adv.unwrap_or(UI_ADVANCE) * at;
+            let unit = adv.unwrap_or_else(ui_advance) * at;
             let mut left: usize = word.chars().map(cols).sum();
             let mut start = 0;
             let mut lead = lead;
@@ -781,7 +804,7 @@ mod tests {
         let lines = wrap(&spans, 13.0, max, 0.6);
         assert!(lines.len() >= 2);
         for l in &lines {
-            let w: f32 = l.iter().map(|s| width(&s.text, if s.mono { 12.0 } else { 13.0 }, s.mono.then_some(0.6)) + if s.mono { CODE_PAD } else { 0.0 }).sum();
+            let w: f32 = l.iter().map(|s| width(&s.text, if s.mono { 13.0 * crate::ui::git::widgets::CODE_EM } else { 13.0 }, s.mono.then_some(0.6)) + if s.mono { CODE_PAD } else { 0.0 }).sum();
             assert!(w <= max + 0.5, "{l:?} is {w}");
         }
         // The code span is in one piece on a line.

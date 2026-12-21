@@ -7,7 +7,7 @@
 //! Links and folds take clicks as `Hit::GitLink`, with the index the
 //! screen gave them.
 
-use super::widgets::{BORDER, HOVER, SELECTED, SELECTED_BORDER, SURFACE_1, TEXT, WINDOW, framed, quad, text, tone};
+use super::widgets::{BORDER, DIM, HOVER, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, SURFACE_2, TEXT, framed, quad, text, tone};
 use super::{CardPart, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba};
 use crate::ui::{Hit, Ui, ellipsize};
@@ -135,7 +135,8 @@ pub enum Chip {
 pub fn chip_pad(c: Chip) -> f32 {
     match c {
         Chip::None => 0.0,
-        Chip::Code | Chip::Kbd => 5.0,
+        Chip::Code => super::widgets::CODE_PAD_X,
+        Chip::Kbd => 5.0,
         Chip::Pill => 7.0,
         Chip::Image => 7.0,
         Chip::Check(_) => 0.0,
@@ -235,11 +236,12 @@ fn draw_run(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, run: 
         Chip::Check(done) => {
             let side = 14.0 * s;
             let b = Rect::new(x + 1.0 * s, cy - side / 2.0, side, side);
+            // Ticked: a mint box with a dark ✓; not: a grey outline.
             if done {
-                framed(out, b, 4.0 * s, SELECTED, SELECTED_BORDER, hair);
-                super::widgets::icon(out, super::Icon::Check, b.x + 1.5 * s, b.y + 1.5 * s, side - 3.0 * s, super::widgets::MINT);
+                quad(out, b, 4.0 * s, MINT);
+                super::widgets::icon(out, super::Icon::Check, b.x + 1.5 * s, b.y + 1.5 * s, side - 3.0 * s, super::widgets::WINDOW);
             } else {
-                framed(out, b, 4.0 * s, WINDOW, BORDER, hair);
+                framed(out, b, 4.0 * s, [0.0; 4], DIM, 1.5 * s);
             }
             ((CHECK_W * s).min(room), b)
         }
@@ -272,10 +274,10 @@ fn draw_run(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, run: 
             let shown = ellipsize(ui, &run.text, font, size, room - 2.0 * pad);
             let tw = ui.width(&shown, font, size).min(room - 2.0 * pad);
             let w = tw + 2.0 * pad;
-            let h = size + 6.0 * s;
+            let h = if chip == Chip::Code { super::widgets::code_chip_h(size, s) } else { size + 6.0 * s };
             let b = Rect::new(x, cy - h / 2.0, w, h);
             let (fill, border, ink_color) = match chip {
-                Chip::Code => (WINDOW, BORDER, color),
+                Chip::Code => (SURFACE_2, [0.0; 4], color),
                 Chip::Kbd => (SURFACE_1, BORDER, color),
                 Chip::Pill => {
                     let mut b = color;
@@ -292,8 +294,12 @@ fn draw_run(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, run: 
                 fill
             };
             let border = if focused { SELECTED_BORDER } else { border };
-            let radius = if chip == Chip::Pill { h / 2.0 } else { 5.0 * s };
-            framed(out, b, radius, fill, border, hair);
+            let radius = match chip {
+                Chip::Pill => h / 2.0,
+                Chip::Code => super::widgets::CODE_RADIUS * s,
+                _ => 5.0 * s,
+            };
+            framed(out, b, radius, fill, border, if border[3] > 0.0 { hair } else { 0.0 });
             if chip == Chip::Kbd {
                 // The keycap's lip.
                 quad(out, Rect::new(b.x + hair, b.y + b.h - 2.0 * hair, (b.w - 2.0 * hair).max(0.0), hair), 0.0, BORDER);

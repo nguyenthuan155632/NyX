@@ -1099,6 +1099,13 @@ impl App {
             use scene::Measure as _;
             gpu.text_width("0000000000", scene::Font::Mono, 100.0) / 1000.0
         };
+        // And its interface font by running text, so bodies wrap at their
+        // real width.
+        let ui_advance = {
+            use scene::Measure as _;
+            let sample = "The quick brown fox jumps over the lazy dog, then reads CHANGELOG.md (v2.4).";
+            gpu.text_width(sample, scene::Font::Ui, 100.0) / (sample.chars().count() as f32 * 100.0)
+        };
         let probe = ui::content_rect(1000.0, 1000.0, 1.0);
         let pad = 2.0 * cfg.padding;
         let width = cfg.cols as f32 * points.cell_w + pad + (1000.0 - probe.w);
@@ -1187,6 +1194,7 @@ impl App {
                         let _ = proxy.send_event(UserEvent::GitPanel(id));
                     });
                     git.set_mono(mono);
+                    git.set_ui_advance(ui_advance);
                     gitpanel::Watched::new(git)
                 },
                 sidebar: sidebar::Sidebar::new({
@@ -6914,8 +6922,9 @@ impl ApplicationHandler<UserEvent> for App {
                 win.focused = focused;
                 if focused {
                     win.focused_at = Instant::now();
-                    // Back from another app: the repository may have changed.
-                    win.git.refresh();
+                    // Back from another app: the repository may have changed,
+                    // and GitHub (a pull request shown, read a while ago).
+                    win.git.came_back();
                     // A window with the focus is in sight, whatever the last
                     // occlusion event said: its previews show again.
                     win.occluded = false;

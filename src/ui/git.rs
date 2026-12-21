@@ -940,7 +940,7 @@ fn list_row_at(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usi
     let start = out.len();
     let button = draw_row(ui, out, r, row, sel, hov);
     if sel && !v.focused {
-        unfocus(&mut out[start..], r);
+        unfocus(&mut out[start..], r, ui.s);
     }
     if let Some((b, action)) = button {
         ui.hits.push((b, Hit::GitRowAction(i, action)));
@@ -972,23 +972,22 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
     None
 }
 
-/// The fill of the selected row while the panel does not hold the keys:
-/// neutral, as the sidebar's, so only the side with the keys shows mint.
-pub const UNFOCUSED: crate::scene::Rgba = crate::scene::rgb(0xFFFFFF, 0.07);
+/// The selection's bar while the panel does not hold the keys: grey, so
+/// only the side with the keys shows mint.
+pub const UNFOCUSED: crate::scene::Rgba = widgets::DIM;
 
-/// The selection's highlight among a row's `prims` (in `r`) unlit: the
-/// mint fill and border of a quad nearly as big as the row become
-/// `UNFOCUSED` without a border; chips in the row keep their colours.
-fn unfocus(prims: &mut [Prim], r: Rect) {
+/// The selection's bar among a row's `prims` (in `r`) unlit: the mint bar
+/// down the row's left (`widgets::selection`) turns grey; chips and
+/// buttons in the row keep their colours.
+fn unfocus(prims: &mut [Prim], r: Rect, s: f32) {
     for p in prims {
         if let Prim::Quad(q) = p
-            && q.fill == SELECTED
-            && q.rect.w >= r.w * 0.8
-            && q.rect.h >= r.h * 0.8
+            && q.fill == widgets::MINT
+            && (q.rect.x - r.x).abs() < 0.5
+            && q.rect.w <= widgets::SELECTION_BAR * s + 0.01
+            && q.rect.h >= r.h * 0.5
         {
             q.fill = UNFOCUSED;
-            q.border = [0.0; 4];
-            q.border_width = 0.0;
         }
     }
 }
@@ -1047,8 +1046,8 @@ fn draw_sheet(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, sheet: &SheetView) {
         }
         let mut ry = y + 37.0 * s;
         for (keys, what) in &g.rows {
-            if inside(ry, 28.0 * s) {
-                let cy = ry + 14.0 * s;
+            if inside(ry, SHEET_ROW * s) {
+                let cy = ry + SHEET_ROW * s / 2.0;
                 widgets::keycaps(ui, out, x, cy, keys, DIM_RAISED);
                 widgets::text_cut(ui, out, x + col, cy, what, (Font::Ui, 13.0 * s, TEXT_2), area.w - 32.0 * s - col);
             }
@@ -1303,8 +1302,9 @@ mod tests {
     fn the_selection_dims_without_the_keys() {
         let (t, status) = (Vec::new(), StatusInfo::default());
         // Rows' fills, not the rail's chosen section.
-        let mint = |l: &Layout| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == SELECTED && q.rect.w > 500.0)).count();
-        let unlit = |l: &Layout| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == UNFOCUSED)).count();
+        let bar = |l: &Layout, c| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == c && q.rect.w <= widgets::SELECTION_BAR * 2.0 + 0.01 && q.rect.h > 20.0)).count();
+        let mint = |l: &Layout| bar(l, widgets::MINT);
+        let unlit = |l: &Layout| bar(l, UNFOCUSED);
         let mut v = view(Mode::Docked);
         v.screen.body = Body::Rows((0..6).map(|_| RowView::One(OneLine { text: vec![Span::plain("a")], ..OneLine::default() })).collect());
         let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);

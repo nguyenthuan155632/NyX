@@ -8,7 +8,7 @@
 //! order; a fold's state comes from the screen (`Opts::open`), by the
 //! fold's number in the body (`rich::count_details` order).
 
-use super::markdown::UI_ADVANCE;
+use super::markdown::ui_advance;
 use super::rich::{Align, Block, Inline, Item, count_details};
 use crate::ui::git::rich::{CHECK_W, Cell, Chip, Frame, FrameKind, RichLine, Run, RunFont, chip_pad};
 use crate::ui::git::{CardPart, Tone};
@@ -105,9 +105,9 @@ impl Lay<'_, '_> {
         let cols: usize = text.chars().map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)).sum();
         let adv = match run.font {
             RunFont::Mono => self.o.mono,
-            RunFont::Bold => UI_ADVANCE * 1.08,
-            RunFont::Medium => UI_ADVANCE * 1.04,
-            RunFont::Ui => UI_ADVANCE,
+            RunFont::Bold => ui_advance() * 1.08,
+            RunFont::Medium => ui_advance() * 1.04,
+            RunFont::Ui => ui_advance(),
         };
         cols as f32 * adv * run.size
     }
@@ -319,8 +319,11 @@ impl Lay<'_, '_> {
                         base.tone
                     };
                     let run = Run { text: String::new(), font, size, tone, underline: url, strike: style.strike, chip: Chip::None, stop };
-                    let mut space = text.starts_with([' ', '\u{a0}']);
-                    for word in text.split(' ') {
+                    // Spaces (tabs and newlines too) between words are one;
+                    // a no-break space is a letter of its word.
+                    let blank = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+                    let mut space = text.starts_with(blank);
+                    for word in text.split(blank) {
                         if word.is_empty() {
                             space = true;
                             continue;
@@ -329,13 +332,15 @@ impl Lay<'_, '_> {
                         out.push(Atom { w: self.est(word, &r), run: r, space, brk: false });
                         space = true;
                     }
-                    // A space after the last word is before the next run.
-                    if text.ends_with(' ') && !text.trim().is_empty() {
+                    // A space after the last word, or text that is only a
+                    // space (between a badge and a link), is before the next
+                    // run: it is never lost where one element meets another.
+                    if text.ends_with(blank) {
                         out.push(Atom { run: Run { text: String::new(), ..run }, space: true, brk: false, w: 0.0 });
                     }
                 }
                 Inline::Code { text, .. } => {
-                    let r = Run { text: text.clone(), font: RunFont::Mono, size: base.size - 1.0, tone: if stop.is_some() { Tone::Blue } else { Tone::Text }, chip: Chip::Code, stop, ..Run::default() };
+                    let r = Run { text: text.clone(), font: RunFont::Mono, size: (base.size * crate::ui::git::widgets::CODE_EM * 2.0).round() / 2.0, tone: if stop.is_some() { Tone::Blue } else { Tone::Text }, chip: Chip::Code, stop, ..Run::default() };
                     out.push(Atom { w: self.width(&r), run: r, space: false, brk: false });
                 }
                 Inline::Kbd(k) => {
@@ -376,13 +381,19 @@ impl Lay<'_, '_> {
                 lines.push((Vec::new(), 0.0));
                 continue;
             }
-            let space_run = Run { text: " ".into(), font: RunFont::Ui, size: a.run.size, ..Run::default() };
+            // A space is the text's: a chip's (smaller) size is not the
+            // space's beside it, the text's before it on the line is.
+            let size = match a.run.chip {
+                Chip::None => a.run.size,
+                _ => lines.last().unwrap().0.iter().rev().find(|r| r.chip == Chip::None && !r.text.is_empty()).map_or(TEXT, |r| r.size),
+            };
+            let space_run = Run { text: " ".into(), font: RunFont::Ui, size, ..Run::default() };
             let sw = self.est(" ", &space_run);
             let used = lines.last().unwrap().1;
             let gap = if a.space && used > 0.0 { sw } else { 0.0 };
             if used + gap + a.w <= max + 0.01 {
                 let line = lines.last_mut().unwrap();
-                add(&mut line.0, a.run, gap > 0.0);
+                add(&mut line.0, a.run, (gap > 0.0).then_some(size));
                 line.1 += gap + a.w;
                 continue;
             }
@@ -420,7 +431,7 @@ impl Lay<'_, '_> {
                             continue;
                         }
                         let line = lines.last_mut().unwrap();
-                        add(&mut line.0, Run { text: rest[..cut].to_string(), ..a.run.clone() }, gap > 0.0);
+                        add(&mut line.0, Run { text: rest[..cut].to_string(), ..a.run.clone() }, (gap > 0.0).then_some(size));
                         line.1 += gap + cw + pad;
                         rest = &rest[cut..];
                         first = false;
@@ -600,7 +611,9 @@ impl Lay<'_, '_> {
                 None => (vec![Run { text: bullet.into(), size: TEXT, tone: Tone::Dim, ..Run::default() }], indent),
             };
             let ind = ind.min(w / 2.0);
-            let align = if numbered && item.task.is_none() { Align::Right } else { Align::Left };
+            // A number or a bullet ends just before the item's text, as a
+            // browser places a list's marker; a task's box stays at the left.
+            let align = if item.task.is_none() { Align::Right } else { Align::Left };
             let mw = if align == Align::Right { ind - 6.0 } else { ind };
             self.marker = Some(Cell { x, w: mw.max(1.0), align, runs });
             self.lists += 1;
@@ -613,9 +626,12 @@ impl Lay<'_, '_> {
     }
 }
 
-/// Add `run` to a line, after a space when `space`: joined to the run
-/// before when they look alike, a space outside a chip and a link.
-fn add(line: &mut Vec<Run>, mut run: Run, space: bool) {
+/// Add `run` to a line, after a space (of that size) when `space`: joined
+/// to the run before when they look alike, a space outside a chip and a
+/// link (never under a link's underline).
+fn add(line: &mut Vec<Run>, mut run: Run, space: Option<f32>) {
+    let size = space.unwrap_or(run.size);
+    let space = space.is_some();
     let alike = |a: &Run, b: &Run| a.font == b.font && a.size == b.size && a.tone == b.tone && a.underline == b.underline && a.strike == b.strike && a.stop == b.stop;
     if let Some(last) = line.last_mut()
         && last.chip == Chip::None
@@ -632,7 +648,7 @@ fn add(line: &mut Vec<Run>, mut run: Run, space: bool) {
         match line.last_mut() {
             Some(last) if last.chip == Chip::None && last.stop.is_none() && !last.underline && !last.strike => last.text.push(' '),
             _ if run.chip == Chip::None && run.stop.is_none() && !run.underline && !run.strike => run.text.insert(0, ' '),
-            _ => line.push(Run { text: " ".into(), size: run.size, ..Run::default() }),
+            _ => line.push(Run { text: " ".into(), size, ..Run::default() }),
         }
     }
     line.push(run);
@@ -725,6 +741,61 @@ mod tests {
             fits(&open, width);
             fits(&both, width);
         }
+    }
+
+    /// Copilot's severity badge starts where the item's text starts, with
+    /// one space, not underlined, between it and its link; the bullet ends
+    /// just before the text.
+    #[test]
+    fn a_badge_is_one_space_from_its_link() {
+        let o = Opts { width: 640.0, mono: MONO, open: &as_written };
+        let probe = Lay { o: &o, lines: Vec::new(), stops: Vec::new(), open: Vec::new(), next: 0, folds: 0, marker: None, dim: 0, lists: 0 };
+        let f = lay(COPILOT, 640.0, &as_written);
+        let items: Vec<&RichLine> = f.lines.iter().filter(|l| l.runs().any(|r| r.chip == Chip::Pill)).collect();
+        assert_eq!(items.len(), 8, "the open fold's eight items");
+        let space = probe.est(" ", &Run { size: TEXT, ..Run::default() });
+        for l in items {
+            let [marker, cell] = &l.cells[..] else { panic!("{:?}", l.cells) };
+            assert_eq!(marker.runs[0].text, "•");
+            assert_eq!(marker.align, Align::Right);
+            assert!(marker.x + marker.w <= cell.x - 4.0, "the bullet ends before the text");
+            // The pill is the first run: it starts at the text's left.
+            assert_eq!(cell.runs[0].chip, Chip::Pill, "{:?}", cell.runs);
+            let link = cell.runs.iter().position(|r| r.stop.is_some()).unwrap();
+            let between = &cell.runs[1..link];
+            let gap: f32 = between.iter().map(|r| probe.width(r)).sum();
+            assert!((gap - space).abs() <= 0.5, "{gap} between the badge and the link, a space is {space}: {:?}", cell.runs);
+            assert!(between.iter().all(|r| !r.underline && r.stop.is_none()));
+            // No link's underline goes under a space.
+            for r in cell.runs.iter().filter(|r| r.underline) {
+                assert!(!r.text.starts_with(' ') && !r.text.ends_with(' '), "{:?}", r.text);
+            }
+        }
+    }
+
+    /// Where inline elements meet, the space written is one space, never
+    /// lost and never added; a line starts with no space.
+    #[test]
+    fn inline_elements_keep_their_spaces() {
+        let o = Opts { width: 1100.0, mono: MONO, open: &as_written };
+        let probe = Lay { o: &o, lines: Vec::new(), stops: Vec::new(), open: Vec::new(), next: 0, folds: 0, marker: None, dim: 0, lists: 0 };
+        let md = "x <picture><img src=\"h.png\" alt=\"High severity\"></picture>  [l](https://e.com) <code>c</code> <kbd>K</kbd> ![shot](s.png) <picture><img src=\"m.png\" alt=\"Medium severity\"></picture> y";
+        let f = lay(md, 1100.0, &as_written);
+        let [line] = &f.lines[..] else { panic!("{:?}", f.lines) };
+        let runs = &line.cells[0].runs;
+        assert!(!runs[0].text.starts_with(' '));
+        // Between each two elements (chips and the link), one space.
+        let solid: Vec<usize> = runs.iter().enumerate().filter(|(_, r)| r.chip != Chip::None || r.stop.is_some()).map(|(i, _)| i).collect();
+        assert_eq!(solid.len(), 6, "{runs:?}");
+        let space = probe.est(" ", &Run { size: TEXT, ..Run::default() });
+        for w in solid.windows(2) {
+            let between = &runs[w[0] + 1..w[1]];
+            let gap: f32 = between.iter().map(|r| probe.width(r)).sum();
+            assert!((gap - space).abs() <= 0.5, "{gap} between {:?} and {:?}", runs[w[0]].text, runs[w[1]].text);
+        }
+        // Before the first and after the last: a space joined to the text.
+        assert_eq!(runs[solid[0] - 1].text, "x ");
+        assert_eq!(runs[solid[5] + 1].text, " y");
     }
 
     #[test]

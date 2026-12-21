@@ -18,6 +18,7 @@ use super::create::{self, Create};
 use super::review::{self, Review};
 use super::screen::{self, BANNER, Command, Ctx, Reply, Screen};
 use super::shared::{ago, epoch, short_age};
+use super::touch::{self, Patch, Touches};
 use super::worker::{Done, Job};
 use super::{Key, Mods};
 use crate::ui::git::pr::{Cell, FilterChip, Head, Line, Row};
@@ -78,8 +79,17 @@ pub(crate) struct Listing {
     offline: Option<String>,
 }
 
-/// How long after opening a pull request the lists are read once more.
-const RECHECK: std::time::Duration = std::time::Duration::from_secs(4);
+/// What a write here changed on pull request `n`, laid over every read
+/// that comes `until` it is over (`touch::WINDOW`): GitHub's search answers
+/// from before the write for a few seconds.
+struct Expect {
+    n: u32,
+    patch: Patch,
+    until: Instant,
+    /// The chips' counts before it and after it: counts read meanwhile
+    /// that are still the ones before are taken as the ones after.
+    counts: Option<(PrCounts, PrCounts)>,
+}
 
 #[derive(Default)]
 pub struct Pulls {
@@ -91,8 +101,14 @@ pub struct Pulls {
     /// The sort menu is open over the list.
     sorting: bool,
     lists: [Option<Listed>; 5],
-    /// When to read the lists once more after a pull request was opened.
-    recheck: Option<Instant>,
+    /// A write changed what the lists show since they were read: each is
+    /// read again when it shows.
+    stale: [bool; 5],
+    /// When to read the lists once more after a write (a pull request
+    /// opened, a review submitted): `touch::RECHECKS`.
+    rechecks: Vec<Instant>,
+    /// What writes here changed, until GitHub's reads have it.
+    expects: Vec<Expect>,
     /// A read of each filter's list is out.
     reading: [bool; 5],
     /// The next page of the shown list is being read.
@@ -161,14 +177,15 @@ pub fn state_icon(state: PrState) -> (Icon, Tone) {
 /// stand; a dim dash without checks.
 pub fn checks_cell(pr: &PullRequest) -> Cell {
     let c = &pr.checks;
-    let (icon, tone) = match c.state {
-        None => return Cell { icon: None, tone: Tone::Dim, text: "—".into(), mono: true },
+    // A count only of what needs eyes: "✗ 17" failing, "● 5" pending; all
+    // passed is the mark alone.
+    match c.state {
+        None => Cell { icon: None, tone: Tone::Dim, text: "—".into(), mono: true },
         // Skipped and cancelled runs (one a newer run replaced) fail nothing.
-        Some(CheckState::Passed | CheckState::Skipped | CheckState::Cancelled) => (Icon::Check, Tone::Mint),
-        Some(CheckState::Failed) => (Icon::Cross, Tone::Danger),
-        Some(CheckState::Pending) => (Icon::Clock, Tone::Amber),
-    };
-    Cell { icon: Some(icon), tone, text: format!("{}/{}", c.passed, c.total), mono: true }
+        Some(CheckState::Passed | CheckState::Skipped | CheckState::Cancelled) => Cell { icon: Some(Icon::Check), tone: Tone::Mint, text: String::new(), mono: true },
+        Some(CheckState::Failed) => Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: c.failed.max(1).to_string(), mono: true },
+        Some(CheckState::Pending) => Cell { icon: None, tone: Tone::Amber, text: format!("● {}", c.pending.max(1)), mono: true },
+    }
 }
 
 /// The review column.
@@ -204,7 +221,9 @@ pub fn row(pr: &PullRequest, ctx: &Ctx) -> Row {
         files: (pr.changed_files >= LARGE).then(|| format!("{} files", pr.changed_files)),
         checks: checks_cell(pr),
         review: review_cell(pr),
-        comments: (!ctx.narrow).then(|| Cell { icon: Some(Icon::Comment), tone: Tone::Dim, text: pr.comments.to_string(), mono: true }),
+        // No comments: no column, rather than a "0".
+        comments_column: !ctx.narrow,
+        comments: (!ctx.narrow && pr.comments > 0).then(|| Cell { icon: Some(Icon::Comment), tone: Tone::Dim, text: pr.comments.to_string(), mono: true }),
     }
 }
 
@@ -365,6 +384,7 @@ impl Pulls {
         self.asked = Some(Instant::now());
         let f = self.filter.0;
         self.reading[index(f)] = true;
+        self.stale[index(f)] = false;
         self.reads[index(f)] += 1;
         let read = self.reads[index(f)];
         self.more = false;
@@ -404,7 +424,7 @@ impl Pulls {
 
     /// Read the shown list if it was never read, or not lately.
     fn load_if_old(&mut self, ctx: &Ctx) {
-        let old = self.asked.is_none_or(|t| t.elapsed() > FRESH) || self.current().is_none();
+        let old = self.asked.is_none_or(|t| t.elapsed() > FRESH) || self.current().is_none() || self.stale[index(self.filter.0)];
         if reachable(ctx) && old && !self.reading[index(self.filter.0)] {
             self.load(ctx);
         }
@@ -417,7 +437,7 @@ impl Pulls {
         self.filter = Filter(f);
         self.more = false;
         self.load_kept(ctx);
-        if reachable(ctx) && (self.current().is_none() || self.asked.is_none_or(|t| t.elapsed() > FRESH)) {
+        if reachable(ctx) && (self.current().is_none() || self.stale[index(f)] || self.asked.is_none_or(|t| t.elapsed() > FRESH)) {
             self.load(ctx);
         }
     }
@@ -728,22 +748,120 @@ impl Pulls {
         {
             self.review.open(n, at, self.pull.detail_ref(), self.pull.files_of(), ctx);
         }
+        // The ⋯ menu's Check out branch.
+        if self.pull.take_checkout()
+            && let Some(n) = self.pull.number()
+        {
+            self.checkout(n, ctx);
+        }
     }
 
     /// The review wrote to GitHub: the pull request's detail reads again
-    /// (threads, the pending review), and after a review was submitted the
-    /// lists and the store too.
+    /// (threads, the pending review); a review submitted shows at once on
+    /// its page, in the lists and in "Needs your attention" (the reads
+    /// after it are the panel's, `touched`).
     fn follow_review(&mut self, ctx: &Ctx) {
         if self.review.take_reload() {
             self.pull.reload(ctx);
         }
-        if self.review.take_changed() {
-            ctx.github.refresh();
-            if ctx.github.access == Access::Ready {
-                self.load(ctx);
+        for (n, sub) in self.review.take_submitted() {
+            let viewer = self.pull.detail_ref().filter(|d| d.summary.number == n).map(|d| d.viewer.clone()).filter(|v| !v.is_empty()).or_else(|| ctx.github.login.clone());
+            if let Some(viewer) = viewer {
+                self.expect(n, Patch::Reviewed { viewer, event: sub.event, body: sub.body, pending: sub.pending, at: epoch(SystemTime::now()) }, ctx);
             }
         }
     }
+
+    /// What the pull request's page changed (a merge, a state, a title).
+    fn follow_pull(&mut self, ctx: &Ctx) {
+        for (n, p) in self.pull.take_patches() {
+            self.expect(n, p, ctx);
+        }
+    }
+
+    /// Pull request `n` changed so (`p`): it shows at once on its page, in
+    /// the lists and their counts, in "Needs your attention" and on the
+    /// branch chips, and is laid over the reads that come before GitHub
+    /// has it, for `touch::WINDOW`.
+    fn expect(&mut self, n: u32, p: Patch, ctx: &Ctx) {
+        let now = Instant::now();
+        self.expects.retain(|e| e.until > now);
+        self.pull.patch(n, &p);
+        let was = self.lists.iter().flatten().flat_map(|l| l.prs.iter()).find(|r| r.number == n).cloned();
+        let listed = self.lists[index(PrFilter::ReviewRequested)].as_ref().is_some_and(|l| l.prs.iter().any(|r| r.number == n));
+        let counts = self.counts.map(|c| (c, p.counts(c, was.as_ref(), listed)));
+        if let Some((_, after)) = counts {
+            self.counts = Some(after);
+        }
+        ctx.github.patch(n, p.clone());
+        self.expects.push(Expect { n, patch: p, until: now + touch::WINDOW, counts });
+        for i in 0..self.lists.len() {
+            self.relay(i);
+        }
+    }
+
+    /// Lay what writes changed over list `i` as read.
+    fn relay(&mut self, i: usize) {
+        let now = Instant::now();
+        let Some(l) = self.lists[i].as_mut() else {
+            return;
+        };
+        let f = PrFilter::ALL[i];
+        for e in self.expects.iter().filter(|e| e.until > now) {
+            let before = l.prs.len();
+            l.prs.retain(|pr| pr.number != e.n || e.patch.belongs(f, pr) != Some(false));
+            l.total = l.total.saturating_sub((before - l.prs.len()) as u32);
+            for pr in l.prs.iter_mut().filter(|pr| pr.number == e.n) {
+                e.patch.row(pr);
+            }
+        }
+    }
+
+    /// Lay what writes changed over the detail of the pull request shown.
+    fn relay_detail(&mut self) {
+        let now = Instant::now();
+        let shown = self.pull.number();
+        for e in self.expects.iter().filter(|e| e.until > now && Some(e.n) == shown) {
+            self.pull.patch(e.n, &e.patch);
+        }
+    }
+
+    /// Counts read: those still as before a write are taken as after it.
+    fn relay_counts(&mut self, c: PrCounts) -> PrCounts {
+        let now = Instant::now();
+        let mut c = c;
+        for e in self.expects.iter().filter(|e| e.until > now) {
+            if let Some((before, after)) = e.counts
+                && c == before
+            {
+                c = after;
+            }
+        }
+        c
+    }
+
+    /// ⌃R (or the header's ↻) on a pull request's page or its review:
+    /// everything it shows is read from GitHub again, never from what
+    /// this session holds.
+    pub(crate) fn read_again(&mut self, page: &Page, ctx: &Ctx) {
+        ctx.github.refresh();
+        self.pull.reload(ctx);
+        if let Page::Detail(id) = page
+            && is_review(id)
+        {
+            self.review.read_again(ctx);
+        }
+        if ctx.github.access == Access::Ready {
+            self.stale = [true; 5];
+            self.load(ctx);
+        }
+    }
+}
+
+/// ⌃R: read the pull request's page (or its review) from GitHub again.
+/// Not ⌘R, the app's Reload, nor ⇧⌘R, its Rename Tab; ⇧R is the review.
+pub fn reread_key(key: &Key, m: Mods) -> bool {
+    m.ctrl && !m.cmd && !m.shift && !m.alt && matches!(key, Key::Char(c) if c.eq_ignore_ascii_case("r") || c == "\u{12}")
 }
 
 /// The open list's answer of `page`, read `fetched_at` (tests of other
@@ -822,6 +940,12 @@ impl Screen for Pulls {
     }
 
     fn key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        // ⌃R on a pull request's page or its review (`r` writes there; ⌘R
+        // is the app's own Reload, ⇧⌘R its Rename Tab, ⇧R the review).
+        if matches!(page, Page::Detail(id) if !is_new(id)) && reread_key(key, m) && !self.editing(page) {
+            self.read_again(page, ctx);
+            return Reply::Handled;
+        }
         match page {
             Page::List => self.list_key(row, key, m, ctx),
             Page::Detail(id) if is_new(id) => self.create.key(key, m, ctx),
@@ -861,6 +985,10 @@ impl Screen for Pulls {
                     None => Reply::Handled,
                 };
             }
+            if index == pull::REFRESH {
+                self.read_again(page, ctx);
+                return Reply::Handled;
+            }
             let reply = self.pull.action(index, ctx);
             self.take_review(ctx);
             return reply;
@@ -895,7 +1023,11 @@ impl Screen for Pulls {
     fn item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Reply {
         match page {
             Page::Detail(id) if is_new(id) => self.create.item(code, ctx),
-            Page::Detail(id) if !is_review(id) => self.pull.item(code, ctx),
+            Page::Detail(id) if !is_review(id) => {
+                let reply = self.pull.item(code, ctx);
+                self.take_review(ctx);
+                reply
+            }
             _ => Reply::Ignored,
         }
     }
@@ -934,16 +1066,17 @@ impl Screen for Pulls {
                         && let Some(c) = k.list
                     {
                         self.lists[i] = Some(Listed { prs: c.value.prs, total: c.value.total, next: c.value.next, fetched_at: c.fetched_at, offline: None, kept: true });
+                        self.relay(i);
                     }
                     if self.counts.is_none() {
-                        self.counts = k.counts;
+                        self.counts = k.counts.map(|c| self.relay_counts(c));
                     }
                 }
                 Reply::Handled
             }
             "prs-counts" => {
                 if let Ok(c) = d.take::<PrCounts>() {
-                    self.counts = Some(c);
+                    self.counts = Some(self.relay_counts(c));
                 }
                 Reply::Handled
             }
@@ -989,6 +1122,8 @@ impl Screen for Pulls {
                 } else {
                     self.lists[i] = Some(Listed { prs: l.page.prs, total: l.page.total, next: l.page.next, fetched_at: l.fetched_at, offline: l.offline, kept: false });
                 }
+                // What was just written, if GitHub's search does not have it yet.
+                self.relay(i);
                 Reply::Handled
             }
             "pr-checkout" => {
@@ -999,17 +1134,9 @@ impl Screen for Pulls {
                 ctx.github.refresh();
                 Reply::Handled
             }
-            t if t.starts_with("pr-new-") => {
-                let created = t == "pr-new-create";
-                let reply = self.create.done(d, ctx);
-                if created && ctx.github.access == Access::Ready {
-                    // The list as it was has no new pull request: read
-                    // again now, and once more shortly.
-                    self.load(ctx);
-                    self.recheck = Some(Instant::now() + RECHECK);
-                }
-                reply
-            }
+            // The lists are read again after a new pull request, now and
+            // once more shortly, by the panel (`touched`).
+            t if t.starts_with("pr-new-") => self.create.done(d, ctx),
             t if t.starts_with("rv-") => {
                 let reply = self.review.done(d, self.pull.detail_ref(), ctx);
                 self.follow_review(ctx);
@@ -1019,15 +1146,14 @@ impl Screen for Pulls {
                 let detail = d.tag == "pr-detail";
                 let reply = self.pull.done(d, ctx);
                 if detail {
+                    // A read from before a write GitHub has not caught up
+                    // with: what the write changed stays.
+                    self.relay_detail();
                     self.review.on_detail(self.pull.detail_ref(), ctx);
                 }
-                if self.pull.take_changed() {
-                    // Merged, commented: the lists and the store too.
-                    ctx.github.refresh();
-                    if ctx.github.access == Access::Ready {
-                        self.load(ctx);
-                    }
-                }
+                // Merged, closed, retitled: the lists and the store too
+                // (they are read again by the panel, `touched`).
+                self.follow_pull(ctx);
                 reply
             }
         }
@@ -1078,30 +1204,61 @@ impl Screen for Pulls {
 
     fn due(&mut self, now: Instant, ctx: &Ctx) -> (bool, Option<Instant>) {
         let mut asked = false;
-        // The lists again a little after a pull request was opened here:
-        // GitHub's search has it only after a moment.
-        if let Some(at) = self.recheck
-            && at <= now
-        {
-            self.recheck = None;
-            if ctx.github.access == Access::Ready {
-                // The other filters' lists are read when chosen.
-                let shown = index(self.filter.0);
-                for (i, l) in self.lists.iter_mut().enumerate() {
-                    if i != shown {
-                        *l = None;
-                    }
-                }
+        // The lists again a little after a write here (a pull request
+        // opened, a review submitted): GitHub's search has it only after
+        // a moment.
+        if self.rechecks.first().is_some_and(|&t| t <= now) {
+            self.rechecks.retain(|&t| t > now);
+            // The other filters' lists are read when chosen.
+            self.stale = [true; 5];
+            if self.seen && ctx.github.access == Access::Ready {
                 self.load(ctx);
                 asked = true;
             }
         }
+        self.expects.retain(|e| e.until > now);
         let (pulled, next) = self.pull.due(now, ctx);
-        let next = match (self.recheck, next) {
+        let next = match (self.rechecks.first().copied(), next) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
         (asked || pulled, next)
+    }
+
+    fn touched(&mut self, t: &Touches, page: &Page, ctx: &Ctx) {
+        let now = Instant::now();
+        // The pull request shown, whether its page is in view or under the
+        // review, or the list is on top with the page left behind.
+        if t.pr || t.files {
+            self.pull.touched(t, now, ctx);
+        }
+        if t.lists {
+            self.stale = [true; 5];
+            self.rechecks = touch::RECHECKS.iter().map(|d| now + *d).collect();
+            if self.seen && ctx.github.access == Access::Ready {
+                self.load(ctx);
+            }
+        }
+        // The form of a new pull request: its commits and whether its
+        // branch is pushed.
+        if (t.status || t.refs) && matches!(page, Page::Detail(id) if is_new(id)) {
+            self.create.touched(ctx);
+        }
+    }
+
+    fn back(&mut self, page: &Page, ctx: &Ctx) {
+        if !reachable(ctx) {
+            return;
+        }
+        match page {
+            Page::List => {
+                if self.asked.is_none_or(|t| t.elapsed().as_secs() > super::BACK_AFTER) && !self.reading[index(self.filter.0)] {
+                    self.load(ctx);
+                }
+            }
+            Page::Detail(id) if is_new(id) => {}
+            Page::Detail(_) => self.pull.back(ctx),
+        }
     }
 
     fn menu_open(&self, page: &Page) -> bool {
@@ -1254,3 +1411,5 @@ mod create_tests;
 mod merge_tests;
 #[cfg(test)]
 mod rich_tests;
+#[cfg(test)]
+mod touch_tests;

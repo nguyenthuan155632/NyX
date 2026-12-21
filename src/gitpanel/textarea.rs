@@ -19,6 +19,9 @@ pub struct TextArea {
     pub all: bool,
     /// What an input method is composing, shown at the caret.
     pub preedit: String,
+    /// Characters a row of the field holds when it wraps (`view_wrapped`):
+    /// ↑ and ↓ then move by the rows shown. 0: by lines.
+    pub wrap: usize,
 }
 
 /// The byte ranges of `line` wrapped at `cols` characters: after the last
@@ -39,6 +42,13 @@ fn wrap_points(line: &str, cols: usize) -> Vec<(usize, usize)> {
     }
     out.push((marks[from], line.len()));
     out
+}
+
+/// Characters a row of a field `width` points wide holds, its text
+/// `size` points with `advance` per point (the mono font's, or the
+/// interface font's): where it wraps. The field's padding is taken off.
+pub fn cols_for(width: f32, size: f32, advance: f32) -> usize {
+    ((width - 20.0) / (size * advance.max(0.1))).floor().max(9.0) as usize - 1
 }
 
 /// The lines of a field as drawn: at most `rows` of them, the caret's
@@ -196,6 +206,48 @@ impl TextArea {
         self.cursor = self.at_column(end + 1, col);
     }
 
+    /// The rows the text shows wrapped at `cols`: each one's byte range
+    /// and whether it ends its line.
+    fn visual_rows(&self, cols: usize) -> Vec<(usize, usize, bool)> {
+        let mut rows = Vec::new();
+        let mut base = 0;
+        for line in self.text.split('\n') {
+            let points = wrap_points(line, cols);
+            let n = points.len();
+            for (j, (a, b)) in points.into_iter().enumerate() {
+                rows.push((base + a, base + b, j + 1 == n));
+            }
+            base += line.len() + 1;
+        }
+        rows
+    }
+
+    /// ↑ (`dir` -1) or ↓ (1) by the rows shown wrapped at `cols`: the row
+    /// above or below at the same column, or its end; the start or the
+    /// end of the text past the first or the last.
+    pub fn step_wrapped(&mut self, cols: usize, dir: isize) {
+        self.all = false;
+        let rows = self.visual_rows(cols);
+        let r = rows.iter().position(|&(a, b, last)| self.cursor >= a && (self.cursor < b || (last && self.cursor == b))).unwrap_or(0);
+        let col = self.text[rows[r].0..self.cursor].graphemes(true).count();
+        let t = r as isize + dir;
+        if t < 0 {
+            self.cursor = 0;
+            return;
+        }
+        let Some(&(a, b, last)) = rows.get(t as usize) else {
+            self.cursor = self.text.len();
+            return;
+        };
+        let mut at = self.text[a..b].grapheme_indices(true).nth(col).map_or(b, |(i, _)| a + i);
+        // A row cut by the wrap: its end is the next row's start, so the
+        // caret stays before its last character.
+        if at == b && !last && b > a {
+            at = prev_boundary(&self.text, b).unwrap_or(a).max(a);
+        }
+        self.cursor = at;
+    }
+
     pub fn home(&mut self) {
         self.all = false;
         self.cursor = self.line_start(self.cursor);
@@ -309,6 +361,8 @@ impl TextArea {
             Key::Enter if !m.alt && !m.ctrl => self.newline(),
             Key::Left => self.left(),
             Key::Right => self.right(),
+            Key::Up if self.wrap > 0 => self.step_wrapped(self.wrap, -1),
+            Key::Down if self.wrap > 0 => self.step_wrapped(self.wrap, 1),
             Key::Up => self.up(),
             Key::Down => self.down(),
             Key::Home => self.home(),
@@ -421,6 +475,31 @@ mod tests {
         a.select_all();
         a.backspace();
         assert!(a.is_blank());
+    }
+
+    /// ↑ and ↓ in a wrapped field move by the rows shown, keeping the
+    /// column, across lines too.
+    #[test]
+    fn up_and_down_by_wrapped_rows() {
+        // "Ranks the history " / "by directory and " / "then by recency" / "ok"
+        let mut a = area("Ranks the history by directory and then by recency\nok");
+        a.cursor = 3;
+        a.step_wrapped(20, 1);
+        assert_eq!(&a.text[..a.cursor], "Ranks the history by ", "row 2, column 3");
+        a.step_wrapped(20, 1);
+        assert_eq!(&a.text[..a.cursor], "Ranks the history by directory and the");
+        a.step_wrapped(20, 1);
+        assert_eq!(a.cursor, a.text.len(), "the short last line's end");
+        a.step_wrapped(20, -1);
+        assert_eq!(&a.text[..a.cursor], "Ranks the history by directory and th");
+        a.step_wrapped(20, -1);
+        a.step_wrapped(20, -1);
+        a.step_wrapped(20, -1);
+        assert_eq!(a.cursor, 0, "past the first row: the start");
+        // Through `key` once the field says it wraps.
+        a.wrap = 20;
+        a.key(&super::super::Key::Down, super::super::Mods::default());
+        assert_eq!(&a.text[..a.cursor], "Ranks the history ");
     }
 
     /// The view shows the caret's line, with the composition in it.

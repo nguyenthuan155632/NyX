@@ -21,6 +21,8 @@ pub const BRANCH_GAP: f32 = 10.0;
 pub const HEAD_H: f32 = 12.0 + 28.0 + 8.0;
 /// A line of the text field.
 pub const FIELD_LINE: f32 = 18.0;
+/// Room left for the caret before an empty field's placeholder.
+pub const CARET_ROOM: f32 = 4.0;
 
 /// The card of the current branch: its name and chip, Pull and Push, how
 /// far it is from its upstream, its base, and notes (an operation in
@@ -81,6 +83,9 @@ pub struct FieldView {
     /// Left of the button: why it is off, or the keys that work.
     pub note: Option<String>,
     pub hints: Vec<Hint>,
+    /// Its text (and placeholder) in the mono font: a commit message. Else
+    /// the interface font, as comments, descriptions and titles are.
+    pub mono: bool,
 }
 
 impl FieldView {
@@ -279,12 +284,17 @@ pub(in crate::ui) fn field_box(ui: &mut Ui, out: &mut Vec<Prim>, fr: Rect, f: &F
     framed(out, fr, 8.0 * s, WINDOW, if f.focused { SELECTED_BORDER } else { BORDER }, hair);
     ui.hits.push((fr, hit));
     let size = 12.5 * s;
+    // One font for the text and its placeholder.
+    let font = if f.mono { Font::Mono } else { Font::Ui };
     let (x0, room) = (fr.x + 10.0 * s, (fr.w - 20.0 * s).max(0.0));
     let line_cy = |k: usize| fr.y + 7.0 * s + (k as f32 + 0.5) * FIELD_LINE * s;
     let a = &f.area;
     let empty = a.lines.iter().all(String::is_empty) && a.preedit.is_none();
     if empty {
-        text_cut(ui, out, x0, line_cy(0), &f.placeholder, (Font::Ui, size, DIM), room);
+        // The caret at the text's origin, the placeholder past it, so the
+        // caret never sits on its first letter.
+        let inset = CARET_ROOM * s;
+        text_cut(ui, out, x0 + inset, line_cy(0), &f.placeholder, (font, size, DIM), room - inset);
         if f.focused {
             caret(ui, out, x0, line_cy(0));
         }
@@ -297,27 +307,27 @@ pub(in crate::ui) fn field_box(ui: &mut Ui, out: &mut Vec<Prim>, fr: Rect, f: &F
             let mut startb = 0;
             if caret_here {
                 let at = a.caret.1.min(line.len());
-                while startb < at && ui.width(&line[startb..at], Font::Mono, size) > room - 2.0 * s {
+                while startb < at && ui.width(&line[startb..at], font, size) > room - 2.0 * s {
                     startb = crate::tabs::next_boundary(line, startb).unwrap_or(at).min(at);
                 }
             }
             let shown = &line[startb..];
             if a.all && f.focused && !shown.is_empty() {
-                let w = ui.width(shown, Font::Mono, size).min(room);
+                let w = ui.width(shown, font, size).min(room);
                 quad(out, Rect::new(x0, cy - 8.0 * s, w, 16.0 * s), 2.0 * s, rgb(0x7FD6B0, 0.32));
             }
             if let Some((p0, p1)) = a.preedit.filter(|_| caret_here)
                 && p0 >= startb
                 && p1 <= line.len()
             {
-                let xa = x0 + ui.width(&line[startb..p0], Font::Mono, size);
-                let xb = x0 + ui.width(&line[startb..p1], Font::Mono, size);
+                let xa = x0 + ui.width(&line[startb..p0], font, size);
+                let xb = x0 + ui.width(&line[startb..p1], font, size);
                 quad(out, Rect::new(xa, cy + 7.0 * s, (xb - xa).max(0.0), 1.0 * s), 0.0, TEXT);
             }
-            text_cut(ui, out, x0, cy, shown, (Font::Mono, size, TEXT), room);
+            text_cut(ui, out, x0, cy, shown, (font, size, TEXT), room);
             if caret_here {
                 let at = a.caret.1.clamp(startb, line.len());
-                let cx = x0 + ui.width(&line[startb..at], Font::Mono, size).min(room);
+                let cx = x0 + ui.width(&line[startb..at], font, size).min(room);
                 caret(ui, out, cx, cy);
             }
         }

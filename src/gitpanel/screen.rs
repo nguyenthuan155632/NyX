@@ -227,6 +227,17 @@ pub trait Screen {
     /// A new status came (`ctx.git`): follow it on `page`.
     fn changed(&mut self, _page: &Page, _ctx: &Ctx) {}
 
+    /// A write of the panel (any screen's) answered: what it `touches`
+    /// changed. Whether `page` is in view or not, what it holds of that is
+    /// read again now when it shows, else marked stale and read when it
+    /// shows again (`shown`).
+    fn touched(&mut self, _touches: &super::touch::Touches, _page: &Page, _ctx: &Ctx) {}
+
+    /// The window came back to the front with the panel on this section:
+    /// what `page` shows from GitHub is read again if it was read a while
+    /// ago (changes made on github.com meanwhile).
+    fn back(&mut self, _page: &Page, _ctx: &Ctx) {}
+
     /// The panel is on another repository now: drop what was of the old
     /// one. The stacks are back on their lists.
     fn forget(&mut self) {}

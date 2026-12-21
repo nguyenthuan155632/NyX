@@ -247,6 +247,9 @@ pub struct Commits {
     seen: bool,
     /// What the log shows changed while the section was not seen.
     dirty: bool,
+    /// The branches were read again after a write to see whether the
+    /// branch the log is of is still one.
+    check_scope: bool,
 }
 
 impl Commits {
@@ -906,7 +909,20 @@ impl Screen for Commits {
     fn done(&mut self, done: Done, ctx: &Ctx) -> Reply {
         match done.tag {
             "scope_branches" => {
-                self.names = Some(done.take::<Vec<(String, bool)>>());
+                let names = done.take::<Vec<(String, bool)>>();
+                // The branch the log is of was deleted or renamed: the log
+                // goes back to HEAD's rather than show an error.
+                if std::mem::take(&mut self.check_scope)
+                    && let (LogScope::Rev(r), Some(Ok(old)), Ok(new)) = (&self.scope, &self.names, &names)
+                    && old.iter().any(|(b, _)| b == r)
+                    && !new.iter().any(|(b, _)| b == r)
+                {
+                    self.note = Some(("⇧B", format!("{r} is gone: showing {}", Self::branch_name(ctx))));
+                    self.names = Some(names);
+                    self.set_scope(LogScope::Head, ctx);
+                    return Reply::Handled;
+                }
+                self.names = Some(names);
                 Reply::Handled
             }
             "log" | "log_page" => {
@@ -1038,6 +1054,26 @@ impl Screen for Commits {
             } else if !first || (!self.loaded && !self.loading) {
                 self.load(ctx, true);
             }
+        }
+    }
+
+    fn touched(&mut self, t: &super::touch::Touches, _page: &Page, ctx: &Ctx) {
+        if !t.refs {
+            return;
+        }
+        // A branch or tag made, deleted or moved without HEAD moving (the
+        // status does not say so): the log's refs are read again, now if
+        // the section was seen, else when it shows.
+        if !self.seen {
+            self.dirty = true;
+            return;
+        }
+        if matches!(self.scope, LogScope::Rev(_)) {
+            self.check_scope = true;
+            self.read_names(ctx);
+        }
+        if !self.loading {
+            self.load(ctx, true);
         }
     }
 
@@ -1722,5 +1758,38 @@ mod tests {
         p.run_jobs();
         assert!(matches!(screen(&p).body, Body::Notice(n) if n.title == "No commits yet"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A branch made, renamed or deleted from the panel reads the log
+    /// again (HEAD did not move); the branch the log is of deleted, the log
+    /// goes back to HEAD's and says so.
+    #[test]
+    fn a_branch_written_reads_the_log_again_and_a_gone_one_leaves_its_scope() {
+        let e = env();
+        let mut c = Commits { seen: true, ..Commits::default() };
+        let touched = crate::gitpanel::touch::of("delete").unwrap();
+        c.touched(&touched, &Page::List, &ctx(&e, "", 0.0));
+        assert_eq!(tags(&e), ["log"]);
+        e.jobs.borrow_mut().clear();
+        c.loading = false;
+        // The log of feat/x, a branch.
+        c.scope = LogScope::Rev("feat/x".into());
+        c.names = Some(Ok(vec![("main".into(), false), ("feat/x".into(), false)]));
+        c.touched(&touched, &Page::List, &ctx(&e, "", 0.0));
+        assert_eq!(tags(&e), ["scope_branches", "log"]);
+        e.jobs.borrow_mut().clear();
+        c.done(answer("scope_branches", READ, vec![("main".to_string(), false)]), &ctx(&e, "", 0.0));
+        assert_eq!(c.scope, LogScope::Head);
+        assert_eq!(tags(&e), ["log"]);
+        assert!(c.note.as_ref().is_some_and(|(_, w)| w.starts_with("feat/x is gone")), "{:?}", c.note);
+        // Not seen yet: read when it shows.
+        let mut c = Commits::default();
+        c.touched(&touched, &Page::List, &ctx(&e, "", 0.0));
+        assert!(c.dirty);
+        // A write that moves no branch changes nothing here.
+        let mut c = Commits { seen: true, ..Commits::default() };
+        e.jobs.borrow_mut().clear();
+        c.touched(&crate::gitpanel::touch::of("stage").unwrap(), &Page::List, &ctx(&e, "", 0.0));
+        assert!(tags(&e).is_empty());
     }
 }

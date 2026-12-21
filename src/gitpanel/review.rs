@@ -73,7 +73,7 @@ const LINE_SLOTS: usize = 94;
 pub const FOLD_ABOVE: usize = 12;
 /// Lines of a comment field.
 const FIELD_MIN: usize = 3;
-const FIELD_MAX: usize = 8;
+const FIELD_MAX: usize = 10;
 /// How far the wheel and keys scroll where the cursor does not move.
 const STEP: f32 = split::LINE_H;
 
@@ -219,8 +219,20 @@ enum CardAct {
     Unhide(String, bool),
 }
 
+/// A review submitted: how, its text, and the pending review it was (its
+/// id), if it was one.
+#[derive(Clone, Debug)]
+pub struct Submitted {
+    pub event: ReviewEvent,
+    pub body: String,
+    pub pending: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Review {
+    /// Characters a row of the comment field holds, as last laid out
+    /// (its column's width): the field wraps there. 0 until laid out.
+    wrap: std::cell::Cell<usize>,
     number: Option<u32>,
     /// The head the files and the diff are of.
     head: Option<String>,
@@ -269,8 +281,11 @@ pub struct Review {
     busy: HashMap<u32, (u8, &'static str)>,
     /// What the submit or discard dialog open was asked for.
     asked: Option<Asked>,
-    /// GitHub changed: the lists and "Needs your attention" read again.
-    changed: bool,
+    /// The reviews on their way, by pull request: how and with what text.
+    submitting: HashMap<u32, Submitted>,
+    /// Reviews GitHub took, taken by `Pulls` to show them before GitHub's
+    /// reads have them.
+    submitted: Vec<(u32, Submitted)>,
     /// The pull request's detail (threads, pending review) reads again.
     reload: bool,
     /// Folds of comments opened or closed by hand (comment, fold), and
@@ -434,6 +449,7 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
         k(&["⇧⌘↩"], "Request changes"),
         k(&["⌥↩"], "Comment"),
         k(&["⌘⌫"], "Discard the pending review"),
+        k(&["⌃R"], "Read the review again from GitHub"),
         k(&["Esc"], "Close review"),
     ]
 }
@@ -518,8 +534,18 @@ impl Review {
         }
     }
 
-    pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
+    /// The reviews submitted since the last call.
+    pub fn take_submitted(&mut self) -> Vec<(u32, Submitted)> {
+        std::mem::take(&mut self.submitted)
+    }
+
+    /// Read the files and the diff again (⌃R): the files' viewed marks
+    /// and a head pushed since are GitHub's again.
+    pub fn read_again(&mut self, ctx: &Ctx) {
+        self.files_error = None;
+        self.diff_error = None;
+        self.load_files(ctx);
+        self.load_diff(ctx);
     }
 
     pub fn take_reload(&mut self) -> bool {
@@ -820,8 +846,9 @@ impl Review {
         }
         let key = Draft::Reply { thread: t.id.clone() };
         if self.composing.as_ref() == Some(&key) {
-            let rows = self.drafts.get(&key).map_or(1, TextArea::line_count).clamp(FIELD_MIN, FIELD_MAX);
-            push(&mut parts, &mut y, CardLine::Field(self.field(&key, rows, "Reply. ⌘↩ sends it; Esc keeps the draft.", "Reply")));
+            self.wrap.set(super::textarea::cols_for(width, 12.5, super::markdown::ui_advance()));
+            let rows = self.rows_of(&key);
+            push(&mut parts, &mut y, CardLine::Field(self.field(&key, rows, "Write a reply", "Reply")));
         } else {
             let label = if t.resolved { "Unresolve" } else { "Resolve" };
             let resolve = ActionView { button: ButtonView { icon: Some(Icon::Check), ..button(label, None, ButtonKind::Ghost) }, action: 0 };
@@ -844,12 +871,29 @@ impl Review {
         Card { column: Column::Full, height: CARD_TOP + 2.0 * CARD_PAD + y + CARD_BOTTOM, parts, selected: false, resolved: t.resolved }
     }
 
+    /// Rows the field of `key` takes: its text's, wrapped at the field's
+    /// width, between `FIELD_MIN` and `FIELD_MAX` (then it scrolls).
+    fn rows_of(&self, key: &Draft) -> usize {
+        self.drafts.get(key).map_or(1, |d| self.wrapped_rows(d)).clamp(FIELD_MIN, FIELD_MAX)
+    }
+
+    fn wrapped_rows(&self, d: &TextArea) -> usize {
+        match self.wrap.get() {
+            0 => d.line_count(),
+            cols => d.rows_wrapped(cols),
+        }
+    }
+
     fn field(&self, key: &Draft, rows: usize, placeholder: &str, label: &str) -> FieldView {
         let blank = self.drafts.get(key).is_none_or(TextArea::is_blank);
         let sending = self.sending.contains(key);
         let label = if sending { "Sending…" } else { label };
+        let view = |d: &TextArea| match self.wrap.get() {
+            0 => d.view(rows),
+            cols => d.view_wrapped(rows, cols),
+        };
         FieldView {
-            area: self.drafts.get(key).map(|d| d.view(rows)).unwrap_or_else(|| TextArea::default().view(rows)),
+            area: self.drafts.get(key).map(view).unwrap_or_else(|| view(&TextArea::default())),
             placeholder: placeholder.into(),
             focused: self.typing,
             rows,
@@ -857,6 +901,7 @@ impl Review {
             button: Some(ActionView { button: ButtonView { disabled: blank || sending, ..button(label, Some("⌘↩"), ButtonKind::Primary) }, action: SEND }),
             note: None,
             hints: vec![Hint::new(&["Esc"], "keep draft")],
+            mono: false,
         }
     }
 
@@ -896,7 +941,9 @@ impl Review {
                 (true, Side::Left) => Column::Left,
                 (true, Side::Right) => Column::Right,
             };
-            let rows = self.composing.as_ref().and_then(|c| self.drafts.get(c)).map_or(1, TextArea::line_count).clamp(FIELD_MIN, FIELD_MAX);
+            // The field wraps at its column's width.
+            self.wrap.set(super::textarea::cols_for(card_w(column) - 2.0 * CARD_PAD, 12.5, super::markdown::ui_advance()));
+            let rows = self.composing.as_ref().map_or(FIELD_MIN, |c| self.rows_of(c));
             inserts.push(Insert { after: Some(layout.stops[k].end), height: Composer::height_for(rows), item: Item::Composer(column) });
         }
         // In row order; under one line the old side's threads, the new
@@ -1436,6 +1483,7 @@ impl Review {
             _ => SUBMIT_COMMENT,
         };
         self.busy.insert(n, (from, "Submitting…"));
+        self.submitting.insert(n, Submitted { event, body: body.clone(), pending: pending.clone() });
         self.failed = None;
         ctx.run(Job::new(WRITE_LANE, "rv-submit", move |_| {
             let shown = ReviewTarget { head: Some(head.as_str()).filter(|h| !h.is_empty()), pending: pending.as_deref() };
@@ -1565,16 +1613,20 @@ impl Review {
                 let tag = done.tag;
                 let Ok((n, r)) = done.take::<(u32, Result<(), Error>)>() else {
                     self.busy.clear();
+                    self.submitting.clear();
                     return Reply::Handled;
                 };
                 self.busy.remove(&n);
+                let asked = if tag == "rv-submit" { self.submitting.remove(&n) } else { None };
                 match r {
                     Ok(()) => {
                         if Some(n) == self.number {
                             self.pending = Some(None);
                             self.reload = true;
                         }
-                        self.changed = true;
+                        if let Some(s) = asked {
+                            self.submitted.push((n, s));
+                        }
                     }
                     Err(e) if Some(n) == self.number => {
                         let what = if tag == "rv-discard" { "Not discarded." } else { "Review not submitted." };
@@ -1612,7 +1664,10 @@ impl Review {
         let Some(k) = self.composing.clone() else {
             return Reply::Handled;
         };
-        match self.drafts.entry(k).or_default().key(key, m) {
+        let wrap = self.wrap.get();
+        let d = self.drafts.entry(k).or_default();
+        d.wrap = wrap;
+        match d.key(key, m) {
             Edit::Paste => Reply::Paste,
             Edit::Ignored if m.cmd => Reply::Ignored,
             _ => Reply::Handled,
@@ -1670,7 +1725,7 @@ impl Review {
     /// The field being written in and its lines, to see it open or grow.
     fn field_shape(&self) -> Option<(Draft, usize)> {
         let k = self.composing.clone().filter(|_| self.typing)?;
-        let rows = self.drafts.get(&k).map_or(1, TextArea::line_count);
+        let rows = self.drafts.get(&k).map_or(1, |d| self.wrapped_rows(d));
         Some((k, rows))
     }
 
@@ -2314,7 +2369,7 @@ impl Review {
                     let Some(key) = self.composing.clone() else {
                         return;
                     };
-                    let rows_n = self.drafts.get(&key).map_or(1, TextArea::line_count).clamp(FIELD_MIN, FIELD_MAX);
+                    let rows_n = self.rows_of(&key);
                     let title = match &key {
                         Draft::Line { side, line, start: None, .. } => format!("Comment on line {line} · {}", if *side == Side::Left { "old side" } else { "new side" }),
                         Draft::Line { side, line, start: Some((from_side, from)), .. } => {
@@ -2331,7 +2386,7 @@ impl Review {
                         column: *column,
                         height: ins.height,
                         title,
-                        field: self.field(&key, rows_n, "Leave a comment. ⌘↩ adds it to your pending review; Esc keeps the draft.", "Add review comment"),
+                        field: self.field(&key, rows_n, "Leave a comment", "Add review comment"),
                     })
                 }
             };
@@ -2445,7 +2500,7 @@ impl Review {
         let (diff, lines, threads, links) = self.diff_part(d, &g, mode, ctx);
         let pr = d.map(|d| &d.summary);
         let head = HeadView {
-            close: ActionView { button: button("Close review", Some("Esc"), ButtonKind::Ghost), action: CLOSE },
+            close: ActionView { button: button("← Close review", Some("Esc"), ButtonKind::Ghost), action: CLOSE },
             number: self.number.map(|n| format!("#{n}")).unwrap_or_default(),
             title: pr.map(|p| p.title.clone()).unwrap_or_default(),
             split: mode == Mode::Split,

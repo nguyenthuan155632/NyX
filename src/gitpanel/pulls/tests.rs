@@ -119,7 +119,7 @@ fn rows(p: &Panel) -> Vec<RowView> {
     }
 }
 
-fn pr_rows(p: &Panel) -> Vec<Row> {
+pub(super) fn pr_rows(p: &Panel) -> Vec<Row> {
     rows(p)
         .into_iter()
         .filter_map(|r| match r {
@@ -129,7 +129,7 @@ fn pr_rows(p: &Panel) -> Vec<Row> {
         .collect()
 }
 
-fn head(p: &Panel) -> Head2 {
+pub(super) fn head(p: &Panel) -> Head2 {
     match rows(p).into_iter().next() {
         Some(RowView::Pr(Line::Head(h))) => h,
         other => panic!("{other:?}"),
@@ -221,7 +221,8 @@ fn rows_say_state_checks_review_and_comments() {
     assert_eq!(r.title, "Add fuzzy history palette (⌃R) with per-directory ranking");
     assert_eq!((r.icon, r.tone), (Icon::PullRequest, Tone::Mint));
     assert_eq!(r.branches, "feat/history-palette → main");
-    assert_eq!(r.checks, Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1/2".into(), mono: true });
+    // What needs eyes, counted: one failing.
+    assert_eq!(r.checks, Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1".into(), mono: true });
     assert_eq!(r.review.text, "Review pending");
     assert_eq!(r.comments.as_ref().map(|c| c.text.as_str()), Some("6"));
     assert_eq!(r.files, None);
@@ -231,6 +232,7 @@ fn rows_say_state_checks_review_and_comments() {
     assert_eq!((rs[1].review.text.as_str(), rs[1].review.tone), ("Your review", Tone::Blue));
     // Checks still running are amber; a draft has its chip and no checks.
     assert_eq!(rs[2].checks.tone, Tone::Amber);
+    assert!(rs[2].checks.text.starts_with("● "), "pending: a dot and how many");
     assert!(rs[3].draft);
     assert_eq!(rs[3].checks.text, "—");
     assert_eq!(rs[3].review.text, "Draft");
@@ -489,7 +491,7 @@ fn kinds(p: &Panel) -> Vec<PullKind> {
 }
 
 /// Every row of the page: the window is tall enough for all of them.
-fn all_rows(p: &mut Panel) -> Vec<PullRow> {
+pub(super) fn all_rows(p: &mut Panel) -> Vec<PullRow> {
     p.set_window(1440.0, 20_000.0);
     let rows = page(p).rows.into_iter().map(|(_, r)| r).collect();
     p.set_window(1440.0, 900.0);
@@ -501,7 +503,7 @@ fn the_page_shows_the_pull_request() {
     let t = Temp::new("detail");
     let p = opened(&t);
     let ks = kinds(&p);
-    assert!(matches!(&ks[0], PullKind::Top { back, buttons } if back.button.label == "← Pull requests" && buttons.iter().map(|b| b.button.label.as_str()).collect::<Vec<_>>() == ["Review", "Checkout", "GitHub", "⋯"]));
+    assert!(matches!(&ks[0], PullKind::Top { back, buttons } if back.button.label == "← Pull requests" && buttons.iter().map(|b| b.button.label.as_str()).collect::<Vec<_>>() == ["Review", "Checkout", "GitHub", "↻", "⋯"]));
     assert!(ks.iter().any(|k| matches!(k, PullKind::Title { number: Some(n), .. } if n == "#418")));
     let PullKind::State { chip, text, .. } = ks.iter().find(|k| matches!(k, PullKind::State { .. })).unwrap() else { unreachable!() };
     assert_eq!(chip.text, "Open");
@@ -545,13 +547,14 @@ fn the_conversation_has_checks_reviewers_labels_and_threads() {
     let checks: Vec<(String, String, String, bool)> = all
         .iter()
         .filter_map(|r| match &r.kind {
-            PullKind::Check { name, word, note, details, .. } => Some((name.clone(), word.clone(), note.clone(), *details)),
+            PullKind::Check { name, word, note, details, required, .. } => Some((name.clone(), word.clone(), format!("{}{note}", if *required { "Required · " } else { "" }), *details)),
             _ => None,
         })
         .collect();
     // Named as GitHub names it, with its workflow; branch protection needs it.
     assert_eq!(checks[0], ("CI / Build NyX.app".into(), "Failed".into(), "Required · after 1m 48s · error[E0432]: unresolved import `nyx_ui::palette::Ranker`".into(), true));
-    assert_eq!(checks[1].2, "in 3m 12s · 214 tests");
+    // The Conversation shows what needs eyes; the rest behind "Show all".
+    assert_eq!(checks.len(), 1);
     assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Heading { note, .. } if note == "1 failing, 1 passed")));
     let people: Vec<(String, String)> = all
         .iter()
@@ -566,7 +569,7 @@ fn the_conversation_has_checks_reviewers_labels_and_threads() {
         .collect();
     assert_eq!(people, [("Zoë Ångström".to_string(), "Approved".to_string()), ("Kenji Mori".to_string(), "Review pending".to_string())]);
     let labels = all.iter().find_map(|r| match &r.kind {
-        PullKind::Field { label: Some(l), items } if l == "Labels" => Some(items.len()),
+        PullKind::Field { label: Some(l), items, .. } if l == "Labels" => Some(items.len()),
         _ => None,
     });
     assert_eq!(labels, Some(3));
@@ -586,7 +589,7 @@ fn the_conversation_has_checks_reviewers_labels_and_threads() {
         PullKind::Place { path, line, .. } => Some((path.clone(), line.clone())),
         _ => None,
     });
-    assert_eq!(place, Some(("crates/nyx-ui/src/palette/rank.rs".into(), "line 18".into())));
+    assert_eq!(place, Some(("crates/nyx-ui/src/palette/rank.rs".into(), ":18".into())));
     let code: Vec<String> = all
         .iter()
         .filter_map(|r| match &r.kind {
@@ -617,7 +620,16 @@ fn j_and_k_stop_on_checks_and_threads_and_enter_opens_a_check() {
     }
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Build NyX.app"));
     assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::OpenUrl("https://github.com/nyx-term/nyx/actions/runs/1/job/11".into()));
+    // A passing check that is not required waits behind "Show all".
     key(&mut p, "j");
+    let say = |k: Option<PullKind>| match k {
+        Some(PullKind::Text { spans, .. }) => spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+        _ => String::new(),
+    };
+    assert_eq!(say(selected(&p)), "Show all 2 checks");
+    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::Handled);
+    assert_eq!(say(selected(&p)), "Show fewer checks", "the selection stays on it");
+    key(&mut p, "k");
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Test"));
     key(&mut p, "k");
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Build NyX.app"));
@@ -865,7 +877,8 @@ pub(super) fn mergeable_page(t: &Temp) -> Panel {
 }
 
 /// A merged or closed pull request's footer offers no merge box (`m`
-/// does nothing there), and keeps `r`, which still writes a comment.
+/// does nothing there: its bar says what became of it, in its tone), and
+/// keeps `r`, which still writes a comment.
 #[test]
 fn a_finished_pull_requests_footer_offers_what_works() {
     let t = Temp::new("finished");
@@ -881,7 +894,9 @@ fn a_finished_pull_requests_footer_offers_what_works() {
         assert!(!w.contains(&"merge box".to_string()), "{state:?}: {w:?}");
         assert!(w.contains(&"reply".to_string()), "{state:?}: {w:?}");
         key(&mut p, "m");
-        assert!(page(&p).dock.is_none(), "{state:?}: no merge box to go to");
+        let Some(Dock::Merge(m)) = page(&p).dock else { panic!("{state:?}: its bar") };
+        assert!(!m.open && m.methods.is_empty() && m.state.is_some(), "{state:?}: no merge box to go to");
+        assert_eq!(m.height, crate::ui::git::pr::BAR_H);
     }
     key(&mut p, "r");
     assert!(matches!(page(&p).dock, Some(Dock::Reply(_))), "a comment on a closed pull request is still written");

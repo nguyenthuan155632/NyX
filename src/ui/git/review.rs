@@ -15,13 +15,13 @@ use super::widgets::{
     WINDOW, framed, icon, quad, text, text_cut,
 };
 use super::{ActionView, BannerView, ButtonView, ChipStyle, ChipView, Icon, InputView, NoticeView, Span, Status, Tone};
-use crate::scene::{Font, Prim, Rect, Rgba, rgb};
+use crate::scene::{Font, Prim, Rect, Rgba};
 use crate::ui::{Hit, Ui};
 
-/// The file tree's width, and below which window width it is narrower.
-pub const TREE_W: f32 = 300.0;
-pub const TREE_NARROW_W: f32 = 240.0;
-pub const TREE_NARROW_BELOW: f32 = 1180.0;
+/// The file tree's share of the body, and its least and most width.
+pub const TREE_SHARE: f32 = 0.26;
+pub const TREE_MIN: f32 = 220.0;
+pub const TREE_MAX: f32 = 360.0;
 /// The body's padding, the header bar's height and the room under it.
 pub const PAD: f32 = 14.0;
 pub const HEAD_H: f32 = 32.0;
@@ -51,8 +51,9 @@ pub const CARD_BOTTOM: f32 = 10.0;
 pub const CARD_TEXT_X: f32 = 26.0;
 /// The "next file" row at the end of a file.
 pub const NEXT_H: f32 = 38.0 + 12.0;
-/// The empty side of a split row.
-const BLANK: Rgba = rgb(0x16181E, 1.0);
+/// The empty side of a split row: the raised surface, so it reads as no
+/// line rather than an empty one.
+const BLANK: Rgba = SURFACE_2;
 const NONE: Rgba = [0.0; 4];
 
 /// Where the parts go in a body `w` × `h` points, in points from its
@@ -71,8 +72,15 @@ pub struct Geometry {
     pub bar: Option<Rect>,
 }
 
-pub fn geometry(w: f32, h: f32, window: f32, banner: bool, bar: bool) -> Geometry {
-    let tree_w = if window < TREE_NARROW_BELOW { TREE_NARROW_W } else { TREE_W }.min((w * 0.4).max(0.0));
+pub fn geometry(w: f32, h: f32, _window: f32, banner: bool, bar: bool) -> Geometry {
+    // 26% of the body, 220–360 points, and never so wide that a diff with
+    // room for split view loses it; at most 40% of a narrow body.
+    let keep_split = match w - 2.0 * PAD - super::split::SPLIT_MIN {
+        room if room >= TREE_MIN => room,
+        // Too narrow for split whatever the tree: no cap.
+        _ => f32::MAX,
+    };
+    let tree_w = (w * TREE_SHARE).clamp(TREE_MIN, TREE_MAX).min(keep_split).min((w * 0.4).max(0.0));
     let head = Rect::new(PAD, PAD, (w - 2.0 * PAD).max(0.0), HEAD_H);
     let mut y0 = PAD + HEAD_H + HEAD_GAP;
     let banner = banner.then(|| {
@@ -389,7 +397,7 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &HeadView) {
 }
 
 fn tree(ui: &mut Ui, out: &mut Vec<Prim>, g: &Geometry, at: impl Fn(Rect) -> Rect, t: &TreeView) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     let col = at(g.tree);
     let x0 = col.x + PAD * s;
     let right = col.x + col.w - 10.0 * s;
@@ -428,11 +436,7 @@ fn tree(ui: &mut Ui, out: &mut Vec<Prim>, g: &Geometry, at: impl Fn(Rect) -> Rec
         }
         let hit = row.hit.map(Hit::GitAction);
         let hov = hit.is_some_and(|h| ui.hover == h);
-        if row.selected {
-            framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-        } else if hov {
-            quad(out, r, 7.0 * s, HOVER);
-        }
+        widgets::row_fill(ui, out, r, row.selected, hov, false);
         if let Some(h) = hit {
             ui.hits.push((r, h));
         }
@@ -451,7 +455,10 @@ fn tree(ui: &mut Ui, out: &mut Vec<Prim>, g: &Geometry, at: impl Fn(Rect) -> Rec
                         end -= w + 8.0 * s;
                     }
                 }
-                text_cut(ui, out, x, cy, name, (Font::Mono, 12.5 * s, TEXT_2), end - x);
+                // Cut in the middle: a folded chain of folders keeps its
+                // first and last.
+                let shown = widgets::cut_middle(ui, name, Font::Mono, 12.5 * s, end - x);
+                text(out, x, cy, shown, (Font::Mono, 12.5 * s, TEXT_2), None);
             }
             TreeKind::File { status, name, indent, added, removed, viewed } => {
                 let x = r.x + (8.0 + indent) * s;
@@ -466,7 +473,9 @@ fn tree(ui: &mut Ui, out: &mut Vec<Prim>, g: &Geometry, at: impl Fn(Rect) -> Rec
                 widgets::status_box(ui, out, x, cy, *status);
                 let nx = x + 25.0 * s;
                 let c = if *viewed && !row.selected { DIM } else { TEXT };
-                text_cut(ui, out, nx, cy, name, (Font::Mono, 12.5 * s, c), (end - cw - 8.0 * s - nx).max(0.0));
+                // A long name keeps its start and its extension.
+                let shown = widgets::cut_middle(ui, name, Font::Mono, 12.5 * s, (end - cw - 8.0 * s - nx).max(0.0));
+                text(out, nx, cy, shown, (Font::Mono, 12.5 * s, c), None);
             }
         }
     }
@@ -870,14 +879,15 @@ mod tests {
     #[test]
     fn the_tree_narrows_and_the_parts_stack() {
         let g = geometry(1440.0 - 56.0, 700.0, 1440.0, false, true);
-        assert_eq!(g.tree.w, TREE_W);
-        assert_eq!(g.diff.x, TREE_W + PAD);
-        assert_eq!(g.diff.w, 1440.0 - 56.0 - TREE_W - 2.0 * PAD, "1056 points of diff: room for split");
+        assert!(g.tree.w > 340.0 && g.tree.w <= TREE_MAX, "{}", g.tree.w);
+        assert_eq!(g.diff.x, g.tree.w + PAD);
+        assert!(g.diff.w >= super::super::split::SPLIT_MIN, "room for split: {}", g.diff.w);
         assert_eq!(g.bar.unwrap().y + BAR_H, 700.0);
         assert!(g.diff.y + g.diff.h <= g.bar.unwrap().y);
         assert_eq!(g.diff_rows.y, g.diff.y + FILE_HEAD_H);
         let narrow = geometry(1100.0 - 56.0, 700.0, 1100.0, true, false);
-        assert_eq!(narrow.tree.w, TREE_NARROW_W);
+        assert!((narrow.tree.w - (1100.0 - 56.0) * TREE_SHARE).abs() < 0.01, "{}", narrow.tree.w);
+        assert_eq!(geometry(600.0, 700.0, 600.0, false, false).tree.w, 220.0f32.min(600.0 * 0.4), "never under 220 but for a narrow body");
         assert!(narrow.bar.is_none());
         let b = narrow.banner.unwrap();
         assert!(b.y > narrow.head.y + HEAD_H && narrow.tree.y >= b.y + b.h);

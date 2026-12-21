@@ -258,7 +258,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &GitV
 }
 
 fn draw_list(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, c: &CommitsView) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     if c.heights.is_empty() {
         if let Some(n) = &c.empty {
             let hover = ui.hover;
@@ -279,11 +279,9 @@ fn draw_list(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, c: &Comm
             continue;
         }
         let r = Rect::new(list.x, y, list.w, ROW_H * s);
-        if selected == Some(i) && v.focused {
-            framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-        } else if selected == Some(i) {
-            // The terminal has the keys: the selection stays, unlit.
-            quad(out, r, 7.0 * s, super::UNFOCUSED);
+        if selected == Some(i) {
+            // The terminal has the keys: the selection stays, in grey.
+            widgets::selection(ui, out, r, false, v.focused);
         } else if c.list_keys && ui.hover == Hit::GitRow(i) {
             quad(out, r, 7.0 * s, HOVER);
         }
@@ -597,13 +595,9 @@ fn meta_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, d: &
 }
 
 fn file_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FileLine, sel: bool, hit: Hit) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     let hov = ui.hover == hit;
-    if sel {
-        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-    } else if hov {
-        quad(out, r, 7.0 * s, HOVER);
-    }
+    widgets::row_fill(ui, out, r, sel, hov, false);
     ui.hits.push((r, hit));
     let cy = r.y + r.h / 2.0;
     widgets::status_box(ui, out, r.x + 8.0 * s, cy, f.status);

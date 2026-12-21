@@ -201,6 +201,15 @@ impl Create {
         }
     }
 
+    /// A write changed the repository (a commit, a push, from any
+    /// screen): the commits and whether the branch is pushed are read
+    /// again, the text typed stays.
+    pub fn touched(&mut self, ctx: &Ctx) {
+        if self.head.is_some() && !self.reading && !self.pushing {
+            self.read(ctx);
+        }
+    }
+
     fn read(&mut self, ctx: &Ctx) {
         let Some(head) = self.head.clone() else {
             return;
@@ -275,9 +284,9 @@ impl Create {
     }
 
     /// Characters a line of the field holds at `width` points of body: it
-    /// wraps there (a mono font, 12.5 points, in the dock's padding).
+    /// wraps there (the interface font, 12.5 points, in the dock's padding).
     fn field_cols(ctx: &Ctx) -> usize {
-        ((ctx.width - 2.0 * 12.0 - 20.0) / (12.5 * ctx.mono)).floor().max(8.0) as usize - 1
+        super::textarea::cols_for(ctx.width - 2.0 * 12.0, 12.5, super::markdown::ui_advance())
     }
 
     /// Rows of the field: its text's, wrapped, between 3 and as many as
@@ -412,6 +421,7 @@ impl Create {
             button: Some(ActionView { button: ButtonView { disabled: why.is_some() || self.creating, ..btn(label, Some("⌘↩"), ButtonKind::Primary) }, action: CREATE }),
             note: why.map(|(short, _)| short.to_string()),
             hints: Vec::new(),
+            mono: false,
         };
         let cancel = self.editing().then(|| ActionView { button: btn("Done", Some("Esc"), ButtonKind::Ghost), action: CANCEL });
         let dock = Dock::Reply(ReplyView { title: format!("Title and description of {head}"), field, cancel });
@@ -587,6 +597,7 @@ impl Create {
                 self.typing = false;
                 return Reply::Handled;
             }
+            self.text.wrap = Self::field_cols(ctx);
             return match self.text.key(key, m) {
                 Edit::Paste => Reply::Paste,
                 Edit::Ignored => Reply::Ignored,

@@ -26,9 +26,21 @@ fn rows(p: &mut Panel) -> Vec<PullRow> {
 /// reaction's emoji) on the page.
 fn control(p: &mut Panel, label: &str) -> Option<u32> {
     rows(p).into_iter().find_map(|r| match r.kind {
+        // A reviewer's are on its row.
+        PullKind::Field { controls, .. } if !controls.is_empty() => controls.into_iter().find_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == label => Some(hit),
+            _ => None,
+        }),
         PullKind::Controls { left, right } => left.into_iter().chain(right).find_map(|c| match c {
             ItemControl::Button { button, hit } if button.label == label => Some(hit),
             ItemControl::Reaction { emoji, hit, .. } if emoji == label => Some(hit),
+            // Add a reaction: the ☺ button.
+            ItemControl::React { hit } if label == "☺" => Some(hit),
+            _ => None,
+        }),
+        // A check's, a comment's and a thread's are on their rows.
+        PullKind::Check { controls, .. } | PullKind::Event { controls, .. } | PullKind::Place { controls, .. } => controls.into_iter().find_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == label => Some(hit),
             _ => None,
         }),
         _ => None,
@@ -158,6 +170,8 @@ fn own_comments_are_edited_and_deleted() {
         .into_iter()
         .flat_map(|r| match r.kind {
             PullKind::Controls { right, .. } => right,
+            // A comment's are on its head.
+            PullKind::Event { controls, .. } => controls,
             _ => Vec::new(),
         })
         .filter_map(|c| match c {
@@ -172,8 +186,8 @@ fn own_comments_are_edited_and_deleted() {
     let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
     assert_eq!(r.field.area.lines.join("\n"), comment.body.trim_end());
     assert_eq!(r.field.button.as_ref().map(|b| b.button.label.as_str()), Some("Save"));
-    // "edited" shows under it.
-    assert!(rows(&mut p).iter().any(|r| matches!(&r.kind, PullKind::Controls { left, .. } if left.contains(&ItemControl::Text("edited".into())))));
+    // "edited" shows in its head, before its age.
+    assert!(rows(&mut p).iter().any(|r| matches!(&r.kind, PullKind::Event { age, .. } if age.starts_with("edited · "))));
     key(&mut p, "!");
     p.key(&Key::Enter, Mods::default());
     assert!(waiting(&p).is_empty(), "Return is a new line");
@@ -231,6 +245,8 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     let pr_id = detail(&t).summary.id;
     give(&mut p, WRITE_LANE, "pr-react", Ok((418u32, pr_id.clone(), ReactionContent::ThumbsUp, Err::<(), Error>(Error::Other("locked".into())))));
     assert_eq!(reactions(&mut p), [("👍".to_string(), 2, true)]);
+    // The page is read again after a refusal too (what GitHub has now).
+    drop_tasks(&mut p);
     // The picker: ☺, then a digit.
     let pick = control(&mut p, "☺").unwrap();
     assert_eq!(pick & 0xFF, C_PICK);
@@ -278,7 +294,7 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
         .into_iter()
         .filter_map(|(_, r)| if let PullKind::MenuItem { label, selected, off, .. } = r.kind { Some((label, selected, off)) } else { None })
         .collect();
-    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request", "Show resolved threads"]);
+    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request", "Show resolved threads", "Check out branch"]);
     assert!(entries[0].1 && entries.iter().all(|e| e.2.is_none()));
     // j to Close; ↩ asks.
     key(&mut p, "j");
@@ -296,7 +312,10 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     give(&mut p, WRITE_LANE, "pr-state", Ok((418u32, Ok::<(), Error>(()))));
     assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
     drop_tasks(&mut p);
-    // Closed meanwhile: a dialog of the open one changes nothing.
+    // Closed meanwhile (on GitHub): a dialog of the open one changes
+    // nothing. (Closed here, the page says so at once.)
+    let mut p = yours_page(&t);
+    drop_tasks(&mut p);
     key(&mut p, ".");
     p.click_item(MENU_CODE + 2);
     let mut closed = yours(&t);
@@ -324,8 +343,9 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     assert!(page(&p).rows.iter().all(|(_, r)| !matches!(r.kind, PullKind::MenuItem { .. })));
     key(&mut p, ".");
     let off: Vec<Option<String>> = page(&p).rows.into_iter().filter_map(|(_, r)| if let PullKind::MenuItem { off, .. } = r.kind { Some(off) } else { None }).collect();
-    // Every change is off; showing resolved threads is never off.
-    assert!(off[..off.len() - 1].iter().all(Option::is_some) && off.last() == Some(&None), "{off:?}");
+    // Every change is off; showing resolved threads and checking the
+    // branch out are never off.
+    assert!(off[..off.len() - 2].iter().all(Option::is_some) && off[off.len() - 2..] == [None, None], "{off:?}");
     p.click_item(MENU_CODE + 2);
     assert!(p.dialog.is_none());
     assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not available.".into()));
@@ -355,7 +375,9 @@ fn a_failed_check_shows_its_log_and_runs_again() {
     let name = failing(&t).checks[0].name.clone();
     let check = rows(&mut p).into_iter().find_map(|r| if let PullKind::Check { name, note, .. } = r.kind { Some((name, note)) } else { None }).unwrap();
     assert_eq!(check.0, format!("CI / {name}"));
-    assert!(check.1.starts_with("Required"), "{}", check.1);
+    let required = rows(&mut p).into_iter().find_map(|r| if let PullKind::Check { required, .. } = r.kind { Some(required) } else { None });
+    assert_eq!(required, Some(true), "a Required pill, not a word in its note");
+    assert!(!check.1.starts_with("Required"), "{}", check.1);
     let log = control(&mut p, "Log").expect("Log");
     assert_eq!(log & 0xFF, pull::C_LOG);
     p.click_item(log);
@@ -368,10 +390,11 @@ fn a_failed_check_shows_its_log_and_runs_again() {
     // Hide log closes it; `l` on the check opens it again.
     let hide = control(&mut p, "Hide log").unwrap();
     p.click_item(hide);
-    assert!(rows(&mut p).iter().all(|r| !(matches!(r.kind, PullKind::Code { .. }) && r.card.is_some())));
+    // No log lines (a thread's code lines have their numbers).
+    assert!(rows(&mut p).iter().all(|r| !matches!(&r.kind, PullKind::Code { number, .. } if number.is_empty())));
 
     // Re-run failed jobs: asks, Return cancels, ⌘↩ runs once.
-    let rerun = control(&mut p, "Re-run failed jobs").unwrap();
+    let rerun = control(&mut p, "Re-run failed").unwrap();
     p.click_item(rerun);
     assert_eq!(p.dialog.as_ref().map(|d| d.tag.as_str()), Some("rerun:418:42:1"));
     p.key(&Key::Enter, Mods::default());
@@ -392,14 +415,22 @@ fn a_failed_check_shows_its_log_and_runs_again() {
     d.viewer_can_push = false;
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
     drop_tasks(&mut p);
-    let off = rows(&mut p).into_iter().find_map(|r| match r.kind {
-        PullKind::Controls { left, right } => right.into_iter().find_map(|c| match c {
-            ItemControl::Button { button, .. } if button.label == "Re-run failed jobs" => Some((button.disabled, left.clone())),
+    let all = rows(&mut p);
+    let off = all.iter().find_map(|r| match &r.kind {
+        PullKind::Check { controls, .. } => controls.iter().find_map(|c| match c {
+            ItemControl::Button { button, .. } if button.label == "Re-run failed" => Some(button.disabled),
             _ => None,
         }),
         _ => None,
     });
-    assert_eq!(off, Some((true, vec![ItemControl::Text("Re-running takes write access to the repository.".into())])));
+    assert_eq!(off, Some(true));
+    // Why, once, in the card's header.
+    let notes: Vec<&str> = all.iter().filter_map(|r| match &r.kind {
+        PullKind::Heading { title, note } if title == "Checks" => Some(note.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].ends_with(" · re-running takes write access"), "{notes:?}");
 }
 
 #[test]
@@ -425,6 +456,8 @@ fn quote_reply_quotes_into_the_right_composer() {
         .into_iter()
         .flat_map(|r| match r.kind {
             PullKind::Controls { right, .. } => right,
+            // A comment's are on its head.
+            PullKind::Event { controls, .. } => controls,
             _ => Vec::new(),
         })
         .filter_map(|c| match c {
@@ -439,7 +472,8 @@ fn quote_reply_quotes_into_the_right_composer() {
     assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));
     let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
     let first = d.body.trim_end().lines().next().unwrap();
-    assert_eq!(r.field.area.lines.first().map(String::as_str), Some(format!("> {first}").trim_end()));
+    // The field wraps: its rows, joined, are the line.
+    assert!(r.field.area.lines.concat().starts_with(format!("> {first}").trim_end()), "{:?}", r.field.area.lines);
     // Typed after it, kept (Esc); another quote goes after the draft.
     for c in ["o", "k"] {
         key(&mut p, c);
@@ -484,6 +518,68 @@ fn reviewed(t: &Temp) -> PullRequestDetail {
     d.reviewers[1].state = ReviewState::Approved;
     d.suggested_reviewers = vec![Person { login: "ines-r".into(), name: Some("Inès Roy".into()) }, Person { login: "kenji-m".into(), name: None }];
     d
+}
+
+/// The reviewers are a list: one row each, one under the other with no room
+/// between them, the first on the "Reviewers" label's row and all in the
+/// value column; their controls are on their rows (shown while selected or
+/// under the pointer), so selecting one moves nothing; Request a review
+/// is close under the last.
+#[test]
+fn reviewers_stack_as_a_list() {
+    use nyx_git::github::{Person, ReviewState};
+    let t = Temp::new("conv-reviewer-rows");
+    let mut p = opened(&t);
+    let mut d = reviewed(&t);
+    for (i, name) in ["hnguyendng", "quyen-gnt", "nguyenmy", "tung-d"].into_iter().enumerate() {
+        let mut r = d.reviewers[0].clone();
+        r.who = Person { login: name.into(), name: None };
+        r.handle = name.into();
+        r.state = if i == 0 { ReviewState::Commented } else { ReviewState::Pending };
+        r.requested = i > 0;
+        d.reviewers.push(r);
+    }
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    drop_tasks(&mut p);
+    let reviewers = |p: &mut Panel| -> Vec<(f32, PullRow)> {
+        p.set_window(1440.0, 20_000.0);
+        let v = page(p).rows.into_iter().filter(|(_, r)| matches!(&r.kind, PullKind::Field { items, .. } if matches!(items[..], [crate::ui::git::pr::FieldItem::Person { .. }]))).collect();
+        p.set_window(1440.0, 900.0);
+        v
+    };
+    let before = reviewers(&mut p);
+    assert_eq!(before.len(), 6);
+    assert!(matches!(&before[0].1.kind, PullKind::Field { label: Some(l), .. } if l == "Reviewers"));
+    assert!(before[1..].iter().all(|(_, r)| matches!(&r.kind, PullKind::Field { label: None, .. })));
+    assert!(before.iter().all(|(_, r)| !r.selected));
+    for w in before.windows(2) {
+        let pitch = w[1].0 - w[0].0;
+        assert!(pitch <= w[0].1.height + 0.5, "reviewers {pitch} apart, the row {} tall", w[0].1.height);
+    }
+    // Every asked or answered reviewer has its control on its row.
+    assert!(before.iter().all(|(_, r)| matches!(&r.kind, PullKind::Field { controls, .. } if controls.len() == 1)));
+    // Request a review sits close under the list.
+    let all: Vec<(f32, PullRow)> = {
+        p.set_window(1440.0, 20_000.0);
+        let v = page(&p).rows;
+        p.set_window(1440.0, 900.0);
+        v
+    };
+    let last = before.last().unwrap();
+    let ask = all.iter().find(|(_, r)| matches!(&r.kind, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, ItemControl::Button { button, .. } if button.label == "Request a review")))).expect("Request a review");
+    assert!(ask.0 - (last.0 + last.1.height) <= 6.0, "Request a review {} under the list", ask.0 - (last.0 + last.1.height));
+    // Selecting a reviewer shows it and moves no row.
+    for _ in 0..40 {
+        if reviewers(&mut p).iter().any(|(_, r)| r.selected) {
+            break;
+        }
+        key(&mut p, "j");
+    }
+    let after = reviewers(&mut p);
+    assert_eq!(after.iter().filter(|(_, r)| r.selected).count(), 1);
+    assert_eq!(after.iter().map(|(y, _)| *y).collect::<Vec<_>>(), before.iter().map(|(y, _)| *y).collect::<Vec<_>>());
+    let sel = after.iter().find(|(_, r)| r.selected).unwrap();
+    assert!(matches!(&sel.1.kind, PullKind::Field { controls, .. } if !controls.is_empty()));
 }
 
 /// Re-request review asks again at once (once while on its way); Remove
@@ -591,13 +687,9 @@ fn resolved_threads_fold_and_open() {
     p.key(&Key::Enter, Mods::default());
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d.clone())));
     drop_tasks(&mut p);
-    let thread_comments = |p: &mut Panel| rows(p).into_iter().filter(|r| matches!(&r.kind, PullKind::Event { .. }) && r.indent > 0.0).count();
-    let folds = |p: &mut Panel| {
-        rows(p)
-            .into_iter()
-            .filter(|r| matches!(&r.kind, PullKind::Place { chips, .. } if chips.iter().any(|c| c.text.starts_with("▸ "))))
-            .count()
-    };
+    // Comments in a box: a thread's, or the conversation's own.
+    let thread_comments = |p: &mut Panel| rows(p).into_iter().filter(|r| matches!(&r.kind, PullKind::Event { .. }) && r.group.is_some()).count();
+    let folds = |p: &mut Panel| rows(p).into_iter().filter(|r| matches!(&r.kind, PullKind::Place { folded: true, .. })).count();
     assert!(!timeline_threads.is_empty());
     assert_eq!(folds(&mut p), timeline_threads.len(), "every resolved thread is folded");
     let folded_events = thread_comments(&mut p);
@@ -612,13 +704,13 @@ fn resolved_threads_fold_and_open() {
     let show = rows(&mut p)
         .into_iter()
         .find_map(|r| match r.kind {
-            PullKind::Controls { right, .. } => right.into_iter().find_map(|c| match c {
-                ItemControl::Button { button, hit } if button.label.starts_with("Show ") => Some(hit),
+            PullKind::Place { controls, folded: true, .. } => controls.into_iter().find_map(|c| match c {
+                ItemControl::Button { button, hit } if button.label == "Show" => Some(hit),
                 _ => None,
             }),
             _ => None,
         })
-        .expect("Show N comments");
+        .expect("Show");
     p.click_item(show);
     assert_eq!(folds(&mut p), timeline_threads.len() - 1);
     p.key(&Key::Enter, Mods::default());

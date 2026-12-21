@@ -39,6 +39,7 @@ pub mod rich;
 pub mod screen;
 pub mod shared;
 pub mod textarea;
+pub mod touch;
 pub mod worker;
 
 use std::cell::RefCell;
@@ -77,10 +78,13 @@ pub const FILTER_H: f32 = 30.0;
 pub const BANNER_H: f32 = 40.0;
 /// The line under stale rows saying what still works.
 pub const FOOTNOTE_H: f32 = 40.0;
+/// The window back to the front reads GitHub again for what was read
+/// longer ago than this many seconds.
+pub const BACK_AFTER: u64 = 30;
 /// The shortcuts sheet: its title, a group's title and one row.
 pub const SHEET_HEAD: f32 = 64.0;
 pub const SHEET_GROUP: f32 = 45.0;
-pub const SHEET_ROW: f32 = 30.0;
+pub const SHEET_ROW: f32 = 24.0;
 pub const SHEET_GAP: f32 = 18.0;
 /// Two clicks on a row closer than this open it.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -486,6 +490,12 @@ impl Panel {
         }
     }
 
+    /// The interface font's average width per point of its size, as the
+    /// GPU measures it on running text: bodies wrap at their real width.
+    pub fn set_ui_advance(&mut self, advance: f32) {
+        markdown::set_ui_advance(advance);
+    }
+
     /// The panel's text field that has the keys (tests).
     #[cfg(test)]
     pub fn field(&self) -> Option<Field> {
@@ -833,14 +843,47 @@ impl Panel {
                 // An answer can change the rows: the selections stay on
                 // their items, as across a status read.
                 let kept = self.remember();
+                let touches = touch::of(d.tag);
                 let reply = self.with_section(s, |sc, _, _, ctx| sc.done(d, ctx));
+                if let Some(t) = touches {
+                    self.touched(t);
+                }
                 self.restore(kept);
                 self.apply_in(s, reply);
                 self.sync_full();
+                if touches.is_some_and(|t| t.status) && !reread {
+                    self.refresh();
+                }
             }
         }
         if reread {
             self.refresh();
+        }
+    }
+
+    /// A write answered (`touch`): the GitHub store reads again now and
+    /// after a moment, and every screen, shown or not, follows what it
+    /// holds of what the write changed. The status is read again by the
+    /// caller.
+    fn touched(&mut self, t: touch::Touches) {
+        if t.hub {
+            self.env.github.refresh();
+            self.env.github.recheck(Instant::now());
+        }
+        for s in Section::ALL {
+            self.with_section(s, |sc, page, _, ctx| sc.touched(&t, page, ctx));
+        }
+        self.env.github.settle(Instant::now());
+    }
+
+    /// The window came back to the front: the status, and what the
+    /// section shown reads from GitHub when it was read a while ago
+    /// (changed on github.com meanwhile).
+    pub fn came_back(&mut self) {
+        self.refresh();
+        if self.open && self.env.repo.root.is_some() {
+            self.env.github.refresh_if_older(Duration::from_secs(BACK_AFTER));
+            self.with_section(self.section, |sc, page, _, ctx| sc.back(page, ctx));
         }
     }
 
@@ -1004,7 +1047,14 @@ impl Panel {
                 self.dialog_section = section;
             }
             Reply::Command(Command::InitRepo) => self.init_repo(),
-            Reply::Command(Command::Retry) => self.refresh(),
+            Reply::Command(Command::Retry) => {
+                // `r`: GitHub too (the attention rows, the branch chips),
+                // not only the status.
+                self.env.github.refresh();
+                self.refresh();
+                self.github_jobs();
+                self.sync_running();
+            }
             Reply::Command(Command::OpenUrl(url)) => return Outcome::OpenUrl(url),
             // A SHA or a link, some read from GitHub: one line.
             Reply::Command(Command::Copy(text)) => return Outcome::Copy(one_line(&text)),
@@ -1756,16 +1806,26 @@ impl Panel {
                 ],
             },
         ];
+        // The screen shown first, before what works everywhere; the other
+        // screens after.
+        let mut first = Vec::new();
         for s in Section::ALL {
+            let mut own = Vec::new();
             let rows = self.screens[s.index()].shortcuts();
             if !rows.is_empty() {
-                groups.push(SheetGroup { title: s.title().into(), rows });
+                own.push(SheetGroup { title: s.title().into(), rows });
             }
             for (title, rows) in self.screens[s.index()].more_shortcuts() {
-                groups.push(SheetGroup { title, rows });
+                own.push(SheetGroup { title, rows });
+            }
+            if s == self.section {
+                first = own;
+            } else {
+                groups.extend(own);
             }
         }
-        groups
+        first.extend(groups);
+        first
     }
 
     /// The footer's hints: the dialog's, the sheet's or the field's keys

@@ -96,7 +96,7 @@ fn shift() -> Mods {
 }
 
 /// #418's page, then its review (⇧R) with the files and the diff read.
-fn reviewing(t: &Temp, d: PullRequestDetail) -> Panel {
+pub(super) fn reviewing(t: &Temp, d: PullRequestDetail) -> Panel {
     let mut p = opened(t);
     let head = d.head_sha.clone();
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
@@ -485,7 +485,10 @@ fn the_bar_submits_only_by_its_shortcuts_and_refuses_on_your_own_pull_request() 
     assert!(!review(&p).bar.unwrap().pending);
     p.click_action(DISCARD);
     assert!(p.dialog.is_none());
-    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, detail(&t))));
+    // A pending review started since (another one than was submitted).
+    let mut again = detail(&t);
+    again.pending_review.as_mut().unwrap().id = "PRR_started_since".into();
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, again)));
     // Discard: danger, asked; Return cancels; ⌘⌫ discards.
     drop_tasks(&mut p);
     p.click_action(DISCARD);

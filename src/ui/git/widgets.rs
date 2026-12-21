@@ -19,6 +19,8 @@ pub const HOVER: Rgba = rgb(0x2F3440, 1.0);
 pub const TEXT: Rgba = rgb(0xD4D7E0, 1.0);
 pub const TEXT_2: Rgba = rgb(0xC9CDD8, 1.0);
 pub const DIM: Rgba = rgb(0x8D93A3, 1.0);
+/// A disabled button's words: the dim grey at 60%.
+pub const DISABLED: Rgba = rgb(0x8D93A3, 0.6);
 /// Dim text on surface-2, hover and diff fills, where plain dim is too faint.
 pub const DIM_RAISED: Rgba = rgb(0xA3A9B8, 1.0);
 /// Dim text in a selected row.
@@ -246,6 +248,103 @@ pub(in crate::ui) fn chip(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, c: 
     r
 }
 
+// The panel's spacing and sizes -------------------------------------------------
+
+/// The spacing step between sections (the steps are 4, 8, 12, 16, 24).
+pub const SPACE_XL: f32 = 24.0;
+
+/// A state pill: a 1 pt border in its tone (the tone's border colour),
+/// corners of 10, 2 × 8 pt of padding, 12 pt text. The room after one
+/// inline is `PILL_AFTER`.
+pub const PILL_H: f32 = 18.0;
+pub const PILL_PAD: f32 = 8.0;
+pub const PILL_TEXT: f32 = 11.5;
+pub const PILL_AFTER: f32 = 6.0;
+
+/// Inline code: the mono font at this much of the text's size, on a
+/// surface-2 chip with no border, 4 × 1 pt of padding, corners of 4; the
+/// chip is never taller than the line, so lines keep their spacing.
+pub const CODE_EM: f32 = 0.85;
+pub const CODE_PAD_X: f32 = 4.0;
+pub const CODE_PAD_Y: f32 = 1.0;
+pub const CODE_RADIUS: f32 = 4.0;
+
+/// Height of an inline code chip whose text is `size` (pixels) at scale `s`.
+pub fn code_chip_h(size: f32, s: f32) -> f32 {
+    size + 2.0 * CODE_PAD_Y * s + 2.0 * s
+}
+
+/// Width of a pill with `t`.
+pub(in crate::ui) fn pill_width(ui: &mut Ui, t: &str) -> f32 {
+    2.0 * PILL_PAD * ui.s + ui.width(t, Font::UiMedium, PILL_TEXT * ui.s)
+}
+
+/// A pill with `t` in `tone`, left edge at `x`, centred on `cy`; its width.
+pub(in crate::ui) fn pill(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, t: &str, tn: Tone) -> f32 {
+    let (s, hair) = (ui.s, ui.hair);
+    let w = pill_width(ui, t);
+    let h = PILL_H * s;
+    let color = tone(tn);
+    framed(out, Rect::new(x, cy - h / 2.0, w, h), 10.0 * s, NONE, tone_border(tn), hair);
+    text(out, x + PILL_PAD * s, cy, t, (Font::UiMedium, PILL_TEXT * s, color), None);
+    w
+}
+
+/// A counter pill (a filter's count): surface-2, corners of 10, no border.
+pub(in crate::ui) fn counter_width(ui: &mut Ui, n: &str) -> f32 {
+    12.0 * ui.s + ui.width(n, Font::Mono, 11.0 * ui.s)
+}
+
+pub(in crate::ui) fn counter(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, n: &str, color: Rgba) -> f32 {
+    let s = ui.s;
+    let w = counter_width(ui, n);
+    quad(out, Rect::new(x, cy - 9.0 * s, w, 18.0 * s), 9.0 * s, SURFACE_2);
+    text(out, x + 6.0 * s, cy, n, (Font::Mono, 11.0 * s, color), None);
+    w
+}
+
+/// `t` cut in its middle with "…" to `max`: a path keeps its last part
+/// (the file name, a branch's last word) and as much of its start as
+/// fits; one with no "/" keeps its end's last third.
+pub(in crate::ui) fn cut_middle(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32) -> String {
+    if ui.width(t, font, size) <= max {
+        return t.to_string();
+    }
+    let chars: Vec<char> = t.chars().collect();
+    let n = chars.len();
+    let tail_from = match t.rfind('/') {
+        Some(i) if i > 0 => t[..i].chars().count(),
+        _ => n - n / 3,
+    };
+    let tail: String = chars[tail_from..].iter().collect();
+    let shown = |k: usize| -> String { chars[..k].iter().copied().chain(std::iter::once('…')).chain(tail.chars()).collect() };
+    if ui.width(&shown(0), font, size) > max {
+        // Not even the last part: its end, as a cut at the front.
+        let (mut lo, mut hi) = (1, n);
+        let front = |k: usize| -> String { std::iter::once('…').chain(chars[k..].iter().copied()).collect() };
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if ui.width(&front(mid), font, size) <= max {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return if lo < n { front(lo) } else { String::new() };
+    }
+    // The most of the start that fits.
+    let (mut lo, mut hi) = (0, tail_from);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if ui.width(&shown(mid), font, size) <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    shown(lo)
+}
+
 /// A pill's outline in dashes: straight dashes along the top and bottom,
 /// dots round the ends (quads cannot dash a border).
 fn dashed_pill(out: &mut Vec<Prim>, r: Rect, c: Rgba, hair: f32, s: f32) {
@@ -318,9 +417,9 @@ pub(in crate::ui) fn button(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, b
     let w = button_width(ui, b, size);
     let r = Rect::new(x, cy - h / 2.0, w, h);
     let (fill, border, color, key) = match b.kind {
-        // A disabled button keeps its shape, without fill or hover.
-        ButtonKind::Ghost if b.disabled => (NONE, NONE, DIM, DIM),
-        _ if b.disabled => (NONE, BORDER, DIM, DIM),
+        // A disabled button: no fill, no border, no hover, its words dim
+        // at 60%, so it never reads as one that works.
+        _ if b.disabled => (NONE, NONE, DISABLED, DISABLED),
         ButtonKind::Default => (if hover { HOVER } else { SURFACE_2 }, BORDER, TEXT, DIM_RAISED),
         ButtonKind::Primary => (SELECTED, SELECTED_BORDER, MINT, DIM_RAISED),
         ButtonKind::Danger => (DANGER_FILL, DANGER_BORDER, DANGER, DIM_RAISED),
@@ -369,7 +468,9 @@ pub(in crate::ui) fn input(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, v: &InputV
     let size = 13.0 * s;
     if v.text.is_empty() {
         if !v.focused || v.preedit.is_none() {
-            text_cut(ui, out, x0, cy, &v.placeholder, (Font::Ui, size, DIM), room);
+            // Past the caret's room: the caret never sits on its first letter.
+            let inset = super::cards::CARET_ROOM * s;
+            text_cut(ui, out, x0 + inset, cy, &v.placeholder, (Font::Ui, size, DIM), room - inset);
         }
         if v.focused {
             caret(ui, out, x0, cy);
@@ -485,8 +586,9 @@ pub fn ring(name: &str) -> Rgba {
 /// Up to two initials: of the first and last words ("Zoë Ångström" →
 /// "ZÅ", "you" → "Y").
 pub fn initials(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let first = |w: &str| w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+    // Letters only: "dependabot[bot]" is "D", "@kenji-mori" is "K".
+    let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == '_' || c == '.').filter(|w| w.chars().any(char::is_alphabetic)).collect();
+    let first = |w: &str| w.chars().find(|c| c.is_alphabetic()).map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
     match words.as_slice() {
         [] => String::new(),
         [one] => first(one),
@@ -537,15 +639,30 @@ pub(in crate::ui) fn draw_counts(ui: &mut Ui, out: &mut Vec<Prim>, right: f32, c
 
 // Rows ----------------------------------------------------------------------
 
-/// A row's background: selected (mint fill and inner border), hovered,
-/// or nothing.
-fn row_fill(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, selected: bool, hover: bool) {
-    let (s, hair) = (ui.s, ui.hair);
+/// A row's background: selected (`selection`), hovered, or nothing.
+/// `on_card` when the row is on a surface-2 card.
+pub(in crate::ui) fn row_fill(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, selected: bool, hover: bool, on_card: bool) {
     if selected {
-        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
+        selection(ui, out, r, on_card, true);
     } else if hover {
-        quad(out, r, 7.0 * s, HOVER);
+        quad(out, r, ROW_RADIUS * ui.s, HOVER);
     }
+}
+
+/// Corners of a row's fill.
+pub const ROW_RADIUS: f32 = 6.0;
+/// Width of the selection's bar.
+pub const SELECTION_BAR: f32 = 2.0;
+
+/// The selection of a row, the same everywhere: surface-2 (the hover
+/// colour on a surface-2 card) with a 2 pt bar down its left, mint while
+/// the keys are here, grey while a field or another pane has them. Never
+/// a mint fill or border, which is the primary button's.
+pub(in crate::ui) fn selection(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, on_card: bool, focused: bool) {
+    let s = ui.s;
+    quad(out, r, ROW_RADIUS * s, if on_card { HOVER } else { SURFACE_2 });
+    let inset = (ROW_RADIUS * s / 2.0).min(r.h / 4.0);
+    quad(out, Rect::new(r.x, r.y + inset, SELECTION_BAR * s, (r.h - 2.0 * inset).max(0.0)), SELECTION_BAR * s / 2.0, if focused { MINT } else { DIM });
 }
 
 /// Dim text where it is drawn: raised on a hover, lighter on a selection.
@@ -636,7 +753,7 @@ fn inlines_width(ui: &mut Ui, items: &[Inline]) -> f32 {
 /// pointer its button shows in place of the hints: its rect.
 pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &OneLine, selected: bool, hover: bool) -> Option<Rect> {
     let s = ui.s;
-    row_fill(ui, out, r, selected, hover);
+    row_fill(ui, out, r, selected, hover, false);
     let cy = r.y + r.h / 2.0;
     let mut x = r.x + 8.0 * s;
     match row.lead {
@@ -1327,6 +1444,8 @@ mod tests {
         assert_eq!(initials("Priya  Natarajan "), "PN");
         assert_eq!(initials("Jean Paul Sartre"), "JS");
         assert_eq!(initials("  "), "");
+        assert_eq!(initials("dependabot[bot]"), "D", "letters only");
+        assert_eq!(initials("@kenji-mori 2"), "KM");
         for name in ["you", "Zoë Ångström", "Kenji Mori", "Priya Natarajan"] {
             assert_eq!(ring(name), ring(name));
             assert_eq!(ring(name), ring(&name.to_uppercase()), "case does not change it");

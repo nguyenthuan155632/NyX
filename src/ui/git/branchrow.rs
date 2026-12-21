@@ -5,7 +5,7 @@
 //! 230 points wide whatever the panel's width, so the columns after it
 //! line up and a long name ends in "…".
 
-use super::widgets::{self, DIM, DIM_RAISED, DIM_SELECTED, HOVER, SELECTED, SELECTED_BORDER, TEXT_2, framed, quad, text, text_cut};
+use super::widgets::{self, DIM, DIM_RAISED, DIM_SELECTED, TEXT_2, text, text_cut};
 use super::{ChipView, Icon, Span, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba};
 use crate::ui::{Hit, Ui};
@@ -216,12 +216,8 @@ pub fn columns(w: f32, subject: bool) -> [(f32, f32); 5] {
 }
 
 fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bool, hover: bool) -> Option<(Rect, u8)> {
-    let (s, hair) = (ui.s, ui.hair);
-    if selected {
-        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-    } else if hover {
-        quad(out, r, 7.0 * s, HOVER);
-    }
+    let s = ui.s;
+    widgets::row_fill(ui, out, r, selected, hover, false);
     let cy = r.y + r.h / 2.0;
     let cols = columns(r.w / s, b.subject.is_some());
     let at = |c: (f32, f32)| (r.x + c.0 * s, c.1 * s);

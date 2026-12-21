@@ -118,8 +118,11 @@ pub struct Row {
     pub checks: Cell,
     /// "Review pending", "Your review", …
     pub review: Cell,
-    /// The comment count, `None` when narrow.
+    /// The comment count, `None` when narrow or when there are none.
     pub comments: Option<Cell>,
+    /// The comments column is shown (not narrow): a row without comments
+    /// keeps its room blank.
+    pub comments_column: bool,
 }
 
 /// A row of "Needs your attention": why the pull request needs you, as a
@@ -189,8 +192,11 @@ impl ReplyView {
     }
 }
 
-/// The merge box: the three methods, what blocks merging or that it is
-/// ready, and the button.
+/// The merge box. Folded (`open` false) it is one bar: the state's icon,
+/// one line of why (cut), and the button with the chosen method ("Squash
+/// and merge ▾"), which opens the box as `m` does. Open: the methods the
+/// repository allows, the whole sentence, and the button. A merged,
+/// closed or draft pull request has only its bar, in its tone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MergeView {
     pub methods: Vec<MethodView>,
@@ -198,10 +204,22 @@ pub struct MergeView {
     /// merged past what the message says (amber, ⚠ "Can merge.").
     pub blocked: bool,
     pub ready: bool,
+    /// The bar's icon, tone and word when it is not one of the three
+    /// above (merged, closed, draft): `None` for those.
+    pub state: Option<(Icon, Tone, String)>,
     /// The sentence after "Blocked." or "Ready.", in lines as laid out.
     pub message: Vec<String>,
-    /// "Squash and merge ⌘↩"; disabled while blocked.
+    /// "Squash and merge ⌘↩"; disabled while blocked. No label: none.
     pub button: ActionView,
+    /// The open box's button label when the method is named above it
+    /// ("Merge"): a method is never named twice.
+    pub open_label: Option<String>,
+    /// A dim line where no method is allowed.
+    pub note: Option<String>,
+    /// Open: the whole box; else the bar.
+    pub open: bool,
+    /// What a click on the folded bar's button does (open the box).
+    pub expand: u8,
     /// `m` put the keys on it: ←/→ change the method.
     pub focused: bool,
     pub height: f32,
@@ -223,37 +241,61 @@ pub struct MethodView {
 pub const METHOD_H: f32 = 46.0;
 /// Height of a line of the merge box's sentence.
 pub const MESSAGE_LINE: f32 = 18.0;
+/// Height of the folded merge bar.
+pub const BAR_H: f32 = 44.0;
 
 impl MergeView {
-    /// The box's height with `lines` lines of message, padding included.
+    /// The open box's height with `lines` lines of message, padding
+    /// included.
     pub fn height_for(lines: usize) -> f32 {
         2.0 * 12.0 + METHOD_H + 10.0 + (lines.max(1) as f32 * MESSAGE_LINE).max(28.0)
     }
 }
 
 /// The left rail of the timeline: a dot with an icon on the first row of
-/// an item, the line down the rows after it.
+/// an item, the line down the rows after it. A row with a rail has the
+/// rail's column at its left whatever its indent, so the line is one
+/// straight line from one dot to the next; `Blank` keeps the column
+/// without a line (after the last item).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Rail {
     #[default]
     None,
     Dot(Icon, Tone),
     Line,
+    Blank,
 }
 
 /// Width taken by the timeline's rail, gap included.
 pub const RAIL_W: f32 = 34.0;
+/// The centre of the rail's line from the left of its column.
+pub const RAIL_X: f32 = 12.0;
+
+/// What a row's card part is filled with: a card of the page (surface-2),
+/// a comment's box (surface-1), or the strip at the head of a box
+/// (surface-2, a line under it).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Fill {
+    #[default]
+    Card,
+    Box,
+    Strip,
+}
 
 /// One row of a pull request's page. `height` is decided by the screen;
 /// `indent` is from the left of the body (or of the card's padding), and
-/// a click on a row with `hit` goes to `Screen::action` with it.
+/// a click on a row with `hit` goes to `Screen::action` with it. The rows
+/// of one comment's box share its `group` (its stop): selected, they are
+/// all marked, and under the pointer the whole box lights.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PullRow {
     pub height: f32,
     pub indent: f32,
     pub card: Option<CardPart>,
+    pub fill: Fill,
     pub rail: Rail,
     pub hit: Option<u8>,
+    pub group: Option<usize>,
     pub selected: bool,
     pub kind: PullKind,
 }
@@ -281,23 +323,32 @@ pub enum PullKind {
     /// A card's title and a dim note after it ("Checks  1 failing, 1
     /// passed").
     Heading { title: String, note: String },
-    /// A check: its icon, name, the word in its tone, the note
-    /// ("after 1m 48s · error…"), and "Details ↩" while it has a page.
-    Check { icon: Icon, tone: Tone, name: String, word: String, note: String, details: bool },
+    /// A check: its icon, name, an amber "Required" pill when it is, the
+    /// word in its tone, the note ("after 1m 48s · error…"), and "Details
+    /// ↩" while it has a page; its `controls` (Log, Re-run…) at the right,
+    /// only while it is selected or under the pointer.
+    Check { icon: Icon, tone: Tone, name: String, required: bool, word: String, note: String, details: bool, controls: Vec<ItemControl> },
     /// A labelled line in a card ("Reviewers", "Labels"): the label on the
-    /// first row only, then the items.
-    Field { label: Option<String>, items: Vec<FieldItem> },
-    /// A timeline item's headline: an avatar or not, what happened, its
-    /// age at the right.
-    Event { avatar: Option<String>, text: Vec<Span>, age: String },
+    /// first row only, then the items; `controls` (a reviewer's Re-request
+    /// review, Remove request) at the right of the row, shown only while it
+    /// is selected or under the pointer, so rows never make room for them.
+    Field { label: Option<String>, items: Vec<FieldItem>, controls: Vec<ItemControl> },
+    /// A timeline item's headline (a comment box's head): an avatar or
+    /// not, what happened, its age at the right; `controls` (Quote reply,
+    /// Edit, Delete) left of the age, only while it is selected or under
+    /// the pointer.
+    Event { avatar: Option<String>, text: Vec<Span>, age: String, controls: Vec<ItemControl> },
     /// A commit: short SHA (mono, dim) and subject.
     Commit { sha: String, subject: String, age: Option<String> },
-    /// A review thread's place: the path in mono and "line 18", and
-    /// "Resolved" / "Outdated" chips.
-    Place { path: String, line: String, chips: Vec<ChipView> },
-    /// A line of a thread's code, as a diff line: its number and text.
-    /// `first` and `last` round the box's corners.
-    Code { number: String, text: String, kind: Kind, first: bool, last: bool },
+    /// A review thread's place: the path in mono (cut in its middle, the
+    /// file name kept) and ":18", "Resolved" / "Outdated" pills, a dim
+    /// note ("3 comments · Kenji Mori" when folded, "▸" before it then),
+    /// and `controls` at the right while selected or under the pointer.
+    Place { path: String, line: String, chips: Vec<ChipView>, folded: bool, note: String, controls: Vec<ItemControl> },
+    /// A line of a thread's code, as a diff line: its number and text;
+    /// `lit` on the lines a multi-line thread is on. `first` and `last`
+    /// round the box's corners.
+    Code { number: String, text: String, kind: Kind, lit: bool, first: bool, last: bool },
     /// A changed file: status letter in its tone, the path, its counts.
     File { letter: String, tone: Tone, path: String, added: u32, removed: u32 },
     /// A line of state inside the page ("Loading the pull request…", an
@@ -321,10 +372,10 @@ pub enum ItemControl {
     /// A reaction: its emoji and how many reacted (none in the picker),
     /// lit when the viewer is one of them.
     Reaction { emoji: String, count: u32, mine: bool, hit: u32, key: Option<String> },
-    /// A small button ("Reply…", "Edit", "☺").
+    /// A small button ("Reply…", "Edit").
     Button { button: ButtonView, hit: u32 },
-    /// A dim word ("edited").
-    Text(String),
+    /// Add a reaction: a 24×20 outlined ghost button with ☺.
+    React { hit: u32 },
 }
 
 /// An item of a `Field` row.
@@ -345,15 +396,9 @@ const PAD: f32 = 10.0;
 
 // Shared bits -----------------------------------------------------------------
 
-/// A row's background: selected (mint fill and inner border), hovered,
-/// or nothing.
+/// A row's background: selected, hovered, or nothing.
 fn row_fill(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, selected: bool, hover: bool) {
-    let (s, hair) = (ui.s, ui.hair);
-    if selected {
-        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-    } else if hover {
-        quad(out, r, 7.0 * s, HOVER);
-    }
+    widgets::row_fill(ui, out, r, selected, hover, false);
 }
 
 /// Dim text where it is drawn: raised on a hover, lighter on a selection.
@@ -367,35 +412,12 @@ fn dim_on(selected: bool, hover: bool) -> Rgba {
     }
 }
 
-/// `t` cut at its start with "…" to `max`, so a path keeps its file name.
-fn cut_front(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32) -> String {
-    if ui.width(t, font, size) <= max {
-        return t.to_string();
-    }
-    let chars: Vec<char> = t.chars().collect();
-    let shown = |start: usize| -> String { std::iter::once('…').chain(chars[start..].iter().copied()).collect() };
-    // The fewest characters cut that fit: a shorter end is never wider, so
-    // a binary search finds it in a few measures, not one per character.
-    let (mut lo, mut hi) = (1, chars.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if ui.width(&shown(mid), font, size) <= max {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    if lo < chars.len() {
-        return shown(lo);
-    }
-    ellipsize(ui, t, font, size, max.max(0.0))
-}
-
-/// `t` cut at its start to `max`, drawn at (`x`, `cy`); its width.
-fn text_cut_front(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, t: &str, style: widgets::Style, max: f32) -> f32 {
+/// `t` cut in its middle to `max` (`widgets::cut_middle`), drawn at (`x`,
+/// `cy`); its width.
+fn text_cut_middle(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, t: &str, style: widgets::Style, max: f32) -> f32 {
     let (font, size, _) = style;
     let max = max.max(0.0);
-    let shown = cut_front(ui, t, font, size, max);
+    let shown = widgets::cut_middle(ui, t, font, size, max);
     let w = ui.width(&shown, font, size).min(max);
     text(out, x, cy, shown, style, Some(max));
     w
@@ -487,7 +509,7 @@ fn filter_width(ui: &mut Ui, c: &FilterChip, fit: ChipFit) -> f32 {
     let s = ui.s;
     let mut w = 11.0 * s + ui.width(c.label_for(fit), Font::UiMedium, FILTER_SIZE * s) + 11.0 * s;
     if let Some(n) = c.count_for(fit) {
-        w += ui.width(&n.to_string(), Font::Mono, 11.0 * s) + 6.0 * s;
+        w += widgets::counter_width(ui, &n.to_string()) + 6.0 * s;
     }
     if let Some(k) = c.key_for(fit) {
         w += widgets::keycap_width(ui, k) + 6.0 * s;
@@ -530,10 +552,9 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
         let label = c.label_for(fit);
         text(out, at, cy, label, (Font::UiMedium, FILTER_SIZE * s, color), None);
         at += ui.width(label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
+        // The count on its own counter pill.
         if let Some(n) = c.count_for(fit) {
-            let t = n.to_string();
-            text(out, at, cy, t.clone(), (Font::Mono, 11.0 * s, nc), None);
-            at += ui.width(&t, Font::Mono, 11.0 * s) + 6.0 * s;
+            at += widgets::counter(ui, out, at, cy, &n.to_string(), nc) + 6.0 * s;
         }
         if let Some(k) = c.key_for(fit) {
             widgets::keycap(ui, out, at, cy, k, DIM);
@@ -644,10 +665,18 @@ fn pr_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool, 
         *end -= GAP * s;
         Some(at)
     };
-    if let Some(c) = &row.comments
-        && let Some(at) = fits(COMMENTS_W * s, &mut end)
-    {
-        cell(ui, out, at, cy2, c, (13.0, COMMENTS_W * s), dim);
+    // The comments column keeps its place when a row has none, so the
+    // columns line up from row to row.
+    match &row.comments {
+        Some(c) => {
+            if let Some(at) = fits(COMMENTS_W * s, &mut end) {
+                cell(ui, out, at, cy2, c, (13.0, COMMENTS_W * s), dim);
+            }
+        }
+        None if row.comments_column => {
+            fits(COMMENTS_W * s, &mut end);
+        }
+        None => {}
     }
     let mut columns = true;
     match fits(REVIEW_W * s, &mut end) {
@@ -676,7 +705,9 @@ fn pr_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &Row, selected: bool, 
         at += text_cut(ui, out, at, cy2, a, (Font::Ui, 12.0 * s, TEXT_2), (end - at).min(AUTHOR_W * s)) + GAP * s;
     }
     if end - at > 8.0 * s {
-        text_cut(ui, out, at, cy2, &row.branches, (Font::Mono, 12.0 * s, dim), end - at);
+        // Cut in the middle: both ends of a branch name tell it apart.
+        let b = widgets::cut_middle(ui, &row.branches, Font::Mono, 12.0 * s, end - at);
+        text(out, at, cy2, b, (Font::Mono, 12.0 * s, dim), None);
     }
 }
 
@@ -754,61 +785,92 @@ pub(in crate::ui) fn draw_pull(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: 
     }
 }
 
-/// Row `row` of the page in `full`: its card's part, then the row in it.
+/// A comment box's body under the pointer: a shade over surface-1.
+const BOX_HOVER: Rgba = crate::scene::rgb(0x252833, 1.0);
+
+/// The rail's part on a row in `r` (the rail's column): a dot with its
+/// icon centred on the row's first 36 points, or the line. The line is
+/// always at the column's `RAIL_X`, so it is unbroken from dot to dot.
+fn rail(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rail: Rail) {
+    let (s, hair) = (ui.s, ui.hair);
+    let x = r.x + RAIL_X * s - hair / 2.0;
+    match rail {
+        Rail::None | Rail::Blank => {}
+        Rail::Dot(i, t) => {
+            let d = 24.0 * s;
+            let dy = r.y + ((r.h.min(36.0 * s) - d) / 2.0).max(0.0);
+            let below = dy + d;
+            if r.y + r.h > below {
+                quad(out, Rect::new(x, below, hair, r.y + r.h - below), 0.0, BORDER);
+            }
+            let dx = r.x + RAIL_X * s - d / 2.0;
+            framed(out, Rect::new(dx, dy, d, d), d / 2.0, SURFACE_1, BORDER, hair);
+            icon(out, i, dx + 5.5 * s, dy + 5.5 * s, 13.0 * s, tone(t));
+        }
+        Rail::Line => quad(out, Rect::new(x, r.y, hair, r.h), 0.0, BORDER),
+    }
+}
+
+/// Row `row` of the page in `full`: the rail's column, its card's part
+/// (or its comment box's), then the row in it.
 fn pull_row_in(ui: &mut Ui, out: &mut Vec<Prim>, full: Rect, row: &PullRow) {
-    let s = ui.s;
+    let (s, hair) = (ui.s, ui.hair);
     let mut r = full;
+    if row.rail != Rail::None {
+        rail(ui, out, r, row.rail);
+        let w = (RAIL_W * s).min(r.w);
+        r = Rect::new(r.x + w, r.y, r.w - w, r.h);
+    }
+    let boxed = row.card.is_some() && row.fill != Fill::Card;
     if let Some(part) = row.card {
-        widgets::card_part(ui, out, full, part, 12.0 * s, SURFACE_2);
+        let hov = row.hit.is_some_and(|h| ui.hover == Hit::GitAction(h));
+        let (fill, radius) = match row.fill {
+            Fill::Card => (SURFACE_2, 12.0),
+            Fill::Box if hov => (BOX_HOVER, 8.0),
+            Fill::Box => (SURFACE_1, 8.0),
+            Fill::Strip => (SURFACE_2, 8.0),
+        };
+        widgets::card_part(ui, out, r, part, radius * s, fill);
+        if row.fill == Fill::Strip && !part.bottom() {
+            quad(out, Rect::new(r.x, r.y + r.h - hair, r.w, hair), 0.0, BORDER);
+        }
+        // A selected comment: a bar down its box's left, in its rows.
+        if boxed && row.selected {
+            let rad = 8.0 * s;
+            let top = if matches!(part, CardPart::Top | CardPart::Whole) { rad } else { 0.0 };
+            let bottom = if part.bottom() { rad } else { 0.0 };
+            quad(out, Rect::new(r.x + hair, r.y + top, 2.0 * s, (r.h - top - bottom).max(0.0)), 0.0, MINT);
+        }
         r = Rect::new(r.x + CARD_PAD * s, r.y, (r.w - 2.0 * CARD_PAD * s).max(0.0), r.h);
     }
     let indent = (row.indent * s).min(r.w);
     r = Rect::new(r.x + indent, r.y, r.w - indent, r.h);
-    pull_row(ui, out, r, row);
+    pull_row(ui, out, r, row, boxed);
 }
 
-/// One row of the page in `r` (indent and card padding taken off).
-fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
+/// One row of the page in `r` (rail, indent and card padding taken off);
+/// `boxed` when its box shows its selection and hover.
+fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow, boxed: bool) {
     let (s, hair) = (ui.s, ui.hair);
     let hit = row.hit.map(Hit::GitAction);
     let hov = hit.is_some_and(|h| ui.hover == h);
-    if row.selected {
-        framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-    } else if hov {
-        quad(out, r, 7.0 * s, HOVER);
+    if !boxed {
+        widgets::row_fill(ui, out, r, row.selected, hov, row.card.is_some());
     }
     // The row's hit goes first, so buttons on it take their own clicks.
     if let Some(h) = hit {
         ui.hits.push((r, h));
     }
-    let mut c = r;
-    match row.rail {
-        Rail::None => {}
-        Rail::Dot(i, t) => {
-            let d = 24.0 * s;
-            let dy = r.y + ((r.h.min(28.0 * s) - d) / 2.0).max(0.0);
-            let below = dy + d;
-            if r.y + r.h > below {
-                quad(out, Rect::new(r.x + 12.0 * s - hair / 2.0, below, hair, r.y + r.h - below), 0.0, BORDER);
-            }
-            framed(out, Rect::new(r.x, dy, d, d), d / 2.0, SURFACE_1, BORDER, hair);
-            icon(out, i, r.x + 5.5 * s, dy + 5.5 * s, 13.0 * s, tone(t));
-        }
-        Rail::Line => quad(out, Rect::new(r.x + 12.0 * s - hair / 2.0, r.y, hair, r.h), 0.0, BORDER),
-    }
-    if row.rail != Rail::None {
-        let w = (RAIL_W * s).min(c.w);
-        c = Rect::new(c.x + w, c.y, c.w - w, c.h);
-    }
+    let c = r;
     let cy = c.y + c.h / 2.0;
     let right = c.x + c.w;
     match &row.kind {
         PullKind::Space => {}
         PullKind::Top { back, buttons } => {
-            let b = ButtonView { kind: ButtonKind::Ghost, ..back.button.clone() };
+            let (b, bs) = top_fit(ui, c.w, ButtonView { kind: ButtonKind::Ghost, ..back.button.clone() }, buttons);
             let br = action(ui, out, c.x, cy, &b, back.action, ButtonSize::Regular);
             let mut x = right;
-            for a in buttons.iter().rev() {
+            for a in bs.iter().rev() {
                 let w = widgets::button_width(ui, &a.button, ButtonSize::Regular);
                 if x - w < br.x + br.w + 8.0 * s {
                     break;
@@ -849,7 +911,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), right - at);
             }
         }
-        PullKind::Check { icon: i, tone: t, name, word, note, details } => {
+        PullKind::Check { icon: i, tone: t, name, required, word, note, details, controls: ctl } => {
             let color = tone(*t);
             icon(out, *i, c.x, cy - 7.5 * s, 15.0 * s, color);
             let mut end = right;
@@ -859,13 +921,28 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
                 if end - w > c.x + 80.0 * s {
                     // The row's hit is the button's too.
                     widgets::button(ui, out, end - w, cy, &b, ButtonSize::Toolbar, hov);
-                    end -= w + 10.0 * s;
+                    end -= w + 8.0 * s;
+                }
+            }
+            // Log and Re-run, inline, only on the check selected or under
+            // the pointer: the list stays one line a check.
+            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
+            if !ctl.is_empty() && (row.selected || hov || over) {
+                let w = controls_width(ui, ctl);
+                let x0 = (end - w).max(c.x + 140.0 * s);
+                if x0 < end {
+                    controls(ui, out, Rect::new(x0, c.y, end - x0, c.h), &[], ctl);
+                    end = x0 - 8.0 * s;
                 }
             }
             let mut at = c.x + 23.0 * s;
+            let pw = if *required { widgets::pill_width(ui, "Required") + widgets::PILL_AFTER * s } else { 0.0 };
             let ww = ui.width(word, Font::UiMedium, 12.5 * s);
-            let room = (end - at - if word.is_empty() { 0.0 } else { ww + 8.0 * s }).max(0.0);
+            let room = (end - at - pw - if word.is_empty() { 0.0 } else { ww + 8.0 * s }).max(0.0);
             at += text_cut(ui, out, at, cy, name, (Font::UiMedium, 13.0 * s, TEXT), room) + 8.0 * s;
+            if *required && at + pw <= end + 0.5 {
+                at += widgets::pill(ui, out, at, cy, "Required", Tone::Amber) + widgets::PILL_AFTER * s;
+            }
             if !word.is_empty() && end - at > 4.0 * s {
                 at += text_cut(ui, out, at, cy, word, (Font::UiMedium, 12.5 * s, color), end - at) + 8.0 * s;
             }
@@ -873,8 +950,20 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), end - at);
             }
         }
-        PullKind::Field { label, items } => field_row(ui, out, c, label.as_deref(), items),
-        PullKind::Event { avatar, text: t, age } => {
+        PullKind::Field { label, items, controls: ctl } => {
+            // Its controls at the right while it is selected or under the
+            // pointer (or one of them is), the items cut to the room left.
+            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
+            let mut end = right;
+            if !ctl.is_empty() && (row.selected || hov || over) {
+                let w = controls_width(ui, ctl);
+                let x0 = (right - w).max(c.x + (FIELD_COL * s).min(c.w));
+                controls(ui, out, Rect::new(x0, c.y, right - x0, c.h), &[], ctl);
+                end = x0 - 8.0 * s;
+            }
+            field_row(ui, out, Rect::new(c.x, c.y, (end - c.x).max(0.0), c.h), label.as_deref(), items);
+        }
+        PullKind::Event { avatar, text: t, age, controls: ctl } => {
             let mut at = c.x;
             if let Some(a) = avatar
                 && at + 16.0 * s <= right
@@ -889,7 +978,28 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
                     end -= w + 10.0 * s;
                 }
             }
-            spans(ui, out, at, cy, end, t, (12.5 * s, Font::UiMedium));
+            // Quote reply, Edit, Delete: on the comment selected or under
+            // the pointer only, left of its age.
+            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
+            if !ctl.is_empty() && (row.selected || hov || over) {
+                let w = controls_width(ui, ctl);
+                let x0 = (end - w).max(at + 120.0 * s);
+                if x0 < end {
+                    controls(ui, out, Rect::new(x0, c.y, end - x0, c.h), &[], ctl);
+                    end = x0 - 8.0 * s;
+                }
+            }
+            // With an avatar the first span is the author's name: bold.
+            match t.split_first() {
+                Some((first, rest)) if avatar.is_some() && end - at > 4.0 * s => {
+                    let room = end - at;
+                    at += text_cut(ui, out, at, cy, &first.text, (Font::UiBold, 12.5 * s, tone(first.tone)), room);
+                    spans(ui, out, at, cy, end, rest, (12.5 * s, Font::Ui));
+                }
+                _ => {
+                    spans(ui, out, at, cy, end, t, (12.5 * s, Font::Ui));
+                }
+            }
         }
         PullKind::Commit { sha, subject, age } => {
             let sw = text_cut(ui, out, c.x, cy, sha, (Font::Mono, 12.0 * s, DIM), c.w);
@@ -906,27 +1016,47 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
                 text_cut(ui, out, at, cy, subject, (Font::Ui, 12.5 * s, TEXT), end - at);
             }
         }
-        PullKind::Place { path, line, chips } => {
-            let lw = if line.is_empty() { 0.0 } else { ui.width(line, Font::Ui, 12.0 * s) + 8.0 * s };
-            let widths: Vec<f32> = chips.iter().map(|ch| chip_width(ui, ch)).collect();
-            let cw = widths.iter().map(|w| w + 8.0 * s).sum::<f32>();
-            // The path keeps at least a few characters, before the chips do.
-            let room = (c.w - lw - cw).max((c.w - lw).min(120.0 * s)).max(0.0);
-            let mut at = c.x + text_cut_front(ui, out, c.x, cy, path, (Font::Mono, 12.0 * s, TEXT_2), room);
-            if lw > 0.0 && at + lw <= right + 0.01 {
-                text(out, at + 8.0 * s, cy, line.clone(), (Font::Ui, 12.0 * s, DIM), None);
+        PullKind::Place { path, line, chips, folded, note, controls: ctl } => {
+            let mut end = right;
+            let over = ctl.iter().any(|x| matches!(x, ItemControl::Button { hit, .. } if ui.hover == Hit::GitItem(*hit)));
+            if !ctl.is_empty() && (row.selected || hov || over) {
+                let w = controls_width(ui, ctl);
+                let x0 = (end - w).max(c.x + 140.0 * s);
+                if x0 < end {
+                    controls(ui, out, Rect::new(x0, c.y, end - x0, c.h), &[], ctl);
+                    end = x0 - 8.0 * s;
+                }
+            }
+            let mut x = c.x;
+            if *folded {
+                text(out, x, cy, "▸", (Font::Ui, 12.0 * s, DIM), None);
+                x += 14.0 * s;
+            }
+            let lw = if line.is_empty() { 0.0 } else { ui.width(line, Font::Mono, 12.0 * s) };
+            let widths: Vec<f32> = chips.iter().map(|ch| widgets::pill_width(ui, &ch.text)).collect();
+            let cw = widths.iter().map(|w| w + widgets::PILL_AFTER * s).sum::<f32>();
+            // The path keeps at least a few characters, before the pills do;
+            // it is cut in its middle, its file name kept.
+            let room = (end - x - lw - cw - 8.0 * s).max((end - x - lw).min(120.0 * s)).max(0.0);
+            let mut at = x + text_cut_middle(ui, out, x, cy, path, (Font::Mono, 12.0 * s, TEXT_2), room);
+            if lw > 0.0 && at + lw <= end + 0.01 {
+                text(out, at, cy, line.clone(), (Font::Mono, 12.0 * s, DIM), None);
                 at += lw;
             }
+            at += 8.0 * s;
             for (ch, w) in chips.iter().zip(widths) {
-                if at + 8.0 * s + w > right + 0.01 {
+                if at + w > end + 0.01 {
                     break;
                 }
-                chip(ui, out, at + 8.0 * s, cy, ch);
-                at += 8.0 * s + w;
+                at += widgets::pill(ui, out, at, cy, &ch.text, ch.tone) + widgets::PILL_AFTER * s;
+            }
+            if !note.is_empty() && end - at > 24.0 * s {
+                text_cut(ui, out, at, cy, note, (Font::Ui, 12.0 * s, DIM), end - at);
             }
         }
-        PullKind::Code { number, text: t, kind, first, last } => {
+        PullKind::Code { number, text: t, kind, lit, first, last } => {
             let fill = match kind {
+                Kind::Context if *lit => widgets::AMBER_FILL,
                 Kind::Context => WINDOW,
                 Kind::Added => ADDED,
                 Kind::Removed => REMOVED,
@@ -958,8 +1088,20 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
             text(out, c.x + (side - lw) / 2.0, cy, letter.clone(), (Font::MonoBold, 11.0 * s, color), None);
             let at = c.x + 24.0 * s;
             let cw = widgets::draw_counts(ui, out, right, cy, *added, *removed);
-            if right - cw - 10.0 * s - at > 8.0 * s {
-                text_cut_front(ui, out, at, cy, path, (Font::Mono, 12.5 * s, TEXT), right - cw - 10.0 * s - at);
+            let room = right - cw - 10.0 * s - at;
+            if room > 8.0 * s {
+                // The folder dim, the name bright; cut in the middle.
+                let shown = widgets::cut_middle(ui, path, Font::Mono, 12.5 * s, room);
+                let (dir, name) = match shown.rfind('/') {
+                    Some(i) => shown.split_at(i + 1),
+                    None => ("", shown.as_str()),
+                };
+                let mut x = at;
+                if !dir.is_empty() {
+                    text(out, x, cy, dir.to_string(), (Font::Mono, 12.5 * s, DIM), None);
+                    x += ui.width(dir, Font::Mono, 12.5 * s);
+                }
+                text(out, x, cy, name.to_string(), (Font::Mono, 12.5 * s, TEXT), None);
             }
         }
         PullKind::Note { icon: i, tone: t, text: note, button } => {
@@ -982,11 +1124,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
         PullKind::MenuItem { label, keys, selected, off, hit, danger } => {
             let h = Hit::GitItem(*hit);
             let hov = ui.hover == h;
-            if *selected {
-                framed(out, c, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
-            } else if hov && off.is_none() {
-                quad(out, c, 7.0 * s, HOVER);
-            }
+            widgets::row_fill(ui, out, c, *selected, hov && off.is_none(), true);
             ui.hits.push((c, h));
             let color = if off.is_some() {
                 DIM_RAISED
@@ -1014,6 +1152,43 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
     }
 }
 
+/// The page's header made to fit `w`: the back button and the buttons as
+/// they are, or, short of room, in this order of sacrifice: the keycaps,
+/// then the labels of buttons that have an icon (GitHub becomes its
+/// icon), then the buttons between the first (Review) and the last (⋯),
+/// the first of them first (Checkout, which ⋯ has too), then the back
+/// button's words. The first and the last are never left out.
+fn top_fit(ui: &mut Ui, w: f32, back: ButtonView, buttons: &[ActionView]) -> (ButtonView, Vec<ActionView>) {
+    let s = ui.s;
+    let width = |ui: &mut Ui, back: &ButtonView, bs: &[ActionView]| {
+        widgets::button_width(ui, back, ButtonSize::Regular) + bs.iter().map(|a| widgets::button_width(ui, &a.button, ButtonSize::Regular) + 8.0 * s).sum::<f32>()
+    };
+    let mut back = back;
+    let mut bs: Vec<ActionView> = buttons.to_vec();
+    if width(ui, &back, &bs) <= w {
+        return (back, bs);
+    }
+    back.keys = None;
+    for a in &mut bs {
+        a.button.keys = None;
+    }
+    if width(ui, &back, &bs) <= w {
+        return (back, bs);
+    }
+    for a in &mut bs {
+        if a.button.icon.is_some() {
+            a.button.label.clear();
+        }
+    }
+    while width(ui, &back, &bs) > w && bs.len() > 2 {
+        bs.remove(1);
+    }
+    if width(ui, &back, &bs) > w {
+        back.label = "←".into();
+    }
+    (back, bs)
+}
+
 /// Width of a reaction's pill: the emoji, then its count when it has one.
 fn pill_width(ui: &mut Ui, emoji: &str, count: u32, key: Option<&str>) -> f32 {
     let s = ui.s;
@@ -1027,6 +1202,37 @@ fn pill_width(ui: &mut Ui, emoji: &str, count: u32, key: Option<&str>) -> f32 {
     w
 }
 
+/// Size of the add-reaction button.
+const REACT_W: f32 = 24.0;
+const REACT_H: f32 = 20.0;
+
+/// Width of buttons `ctl` side by side, as `controls` draws them on the
+/// right.
+fn controls_width(ui: &mut Ui, ctl: &[ItemControl]) -> f32 {
+    let s = ui.s;
+    let ws: Vec<f32> = ctl
+        .iter()
+        .filter_map(|x| match x {
+            ItemControl::Button { button, .. } => Some(widgets::button_width(ui, button, ButtonSize::Toolbar)),
+            ItemControl::React { .. } => Some(REACT_W * s),
+            _ => None,
+        })
+        .collect();
+    ws.iter().sum::<f32>() + 6.0 * s * ws.len().saturating_sub(1) as f32
+}
+
+/// The add-reaction button at `x`: ☺ in a 24×20 outline; its rect.
+fn react_button(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, hit: u32) -> Rect {
+    let (s, hair) = (ui.s, ui.hair);
+    let h = Hit::GitItem(hit);
+    let r = Rect::new(x, cy - REACT_H * s / 2.0, REACT_W * s, REACT_H * s);
+    framed(out, r, 6.0 * s, if ui.hover == h { HOVER } else { NONE }, BORDER, hair);
+    let w = ui.width("☺", Font::Ui, 13.0 * s);
+    text(out, x + (r.w - w) / 2.0, cy, "☺", (Font::Ui, 13.0 * s, DIM_RAISED), None);
+    ui.hits.push((r, h));
+    r
+}
+
 /// The controls of a comment or a thread in `r`: reactions from the left,
 /// buttons from the right; what does not fit is left out, the buttons
 /// first kept.
@@ -1035,21 +1241,41 @@ fn controls(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, left: &[ItemControl], rig
     let cy = r.y + r.h / 2.0;
     let mut end = r.x + r.w;
     for c in right.iter().rev() {
-        let ItemControl::Button { button, hit } = c else { continue };
-        let w = widgets::button_width(ui, button, ButtonSize::Toolbar);
-        if end - w < r.x {
-            break;
+        match c {
+            ItemControl::Button { button, hit } => {
+                let w = widgets::button_width(ui, button, ButtonSize::Toolbar);
+                if end - w < r.x {
+                    break;
+                }
+                end -= w;
+                let h = Hit::GitItem(*hit);
+                let hov = ui.hover == h;
+                let br = widgets::button(ui, out, end, cy, button, ButtonSize::Toolbar, hov);
+                if !button.disabled {
+                    ui.hits.push((br, h));
+                }
+            }
+            ItemControl::React { hit } => {
+                if end - REACT_W * s < r.x {
+                    break;
+                }
+                end -= REACT_W * s;
+                react_button(ui, out, end, cy, *hit);
+            }
+            _ => continue,
         }
-        end -= w;
-        let h = Hit::GitItem(*hit);
-        let hov = ui.hover == h;
-        let br = widgets::button(ui, out, end, cy, button, ButtonSize::Toolbar, hov);
-        ui.hits.push((br, h));
         end -= 6.0 * s;
     }
     let mut at = r.x;
     for c in left {
         match c {
+            ItemControl::React { hit } => {
+                if at + REACT_W * s > end - 4.0 * s {
+                    break;
+                }
+                react_button(ui, out, at, cy, *hit);
+                at += (REACT_W + 6.0) * s;
+            }
             ItemControl::Reaction { emoji, count, mine, hit, key } => {
                 let w = pill_width(ui, emoji, *count, key.as_deref());
                 if at + w > end - 4.0 * s {
@@ -1088,11 +1314,6 @@ fn controls(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, left: &[ItemControl], rig
                 let br = widgets::button(ui, out, at, cy, button, ButtonSize::Toolbar, hov);
                 ui.hits.push((br, h));
                 at += w + 6.0 * s;
-            }
-            ItemControl::Text(t) => {
-                if end - 4.0 * s - at > 8.0 * s {
-                    at += text_cut(ui, out, at, cy, t, (Font::Ui, 12.0 * s, DIM), end - 4.0 * s - at) + 8.0 * s;
-                }
             }
         }
     }
@@ -1141,7 +1362,7 @@ fn tab_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, tabs: &[(String, Option<u3
 /// A line of text laid out by the screen: plain spans in the UI font,
 /// mono ones as inline code on a dark ground, cut at `right`.
 pub(in crate::ui) fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, sps: &[Span], (size, bold): (f32, bool)) {
-    let (s, hair) = (ui.s, ui.hair);
+    let s = ui.s;
     let plain = if bold { Font::UiBold } else { Font::Ui };
     let mut at = x;
     for sp in sps {
@@ -1150,15 +1371,17 @@ pub(in crate::ui) fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32
             break;
         }
         if sp.mono {
-            let size = (size - 1.0) * s;
-            let pad = 5.0 * s;
+            // Inline code: the mono font a little smaller, on a light
+            // surface-2 chip no taller than the line.
+            let size = size * widgets::CODE_EM * s;
+            let pad = widgets::CODE_PAD_X * s;
             if room <= 2.0 * pad + 4.0 * s {
                 break;
             }
             let shown = ellipsize(ui, &sp.text, Font::Mono, size, room - 2.0 * pad);
             let w = ui.width(&shown, Font::Mono, size).min(room - 2.0 * pad);
-            let h = size + 5.0 * s;
-            framed(out, Rect::new(at, cy - h / 2.0, w + 2.0 * pad, h), 5.0 * s, WINDOW, BORDER, hair);
+            let h = widgets::code_chip_h(size, s);
+            quad(out, Rect::new(at, cy - h / 2.0, w + 2.0 * pad, h), widgets::CODE_RADIUS * s, SURFACE_2);
             text(out, at + pad, cy, shown, (Font::Mono, size, tone(sp.tone)), Some(room - 2.0 * pad));
             at += w + 2.0 * pad;
         } else {
@@ -1167,12 +1390,17 @@ pub(in crate::ui) fn text_line(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32
     }
 }
 
+/// The width (points) of a card's label column ("Reviewers", "Labels").
+const FIELD_COL: f32 = 72.0;
+
 /// A labelled line of a card: the label's column, then people and labels.
+/// A person short of room loses their state's word, then the end of their
+/// name.
 fn field_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: Option<&str>, items: &[FieldItem]) {
     let (s, hair) = (ui.s, ui.hair);
     let cy = r.y + r.h / 2.0;
     let right = r.x + r.w;
-    let col = (72.0 * s).min(r.w);
+    let col = (FIELD_COL * s).min(r.w);
     if let Some(l) = label {
         text_cut(ui, out, r.x, cy, l, (Font::Ui, 12.0 * s, DIM), col - 8.0 * s);
     }
@@ -1185,13 +1413,13 @@ fn field_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: Option<&str>, ite
             FieldItem::Person { name, icon: i, tone: t, word } => {
                 let nw = ui.width(name, Font::Ui, 12.5 * s);
                 let ww = if word.is_empty() { 0.0 } else { 6.0 * s + 14.0 * s + 4.0 * s + ui.width(word, Font::Ui, 12.0 * s) };
-                if at + 16.0 * s + 6.0 * s + nw + ww > right + 0.01 {
+                if at + 16.0 * s + 6.0 * s + nw.min(24.0 * s) > right + 0.01 {
                     break;
                 }
+                let whole = at + 16.0 * s + 6.0 * s + nw + ww <= right + 0.01;
                 at += widgets::avatar(ui, out, at, cy, name) + 6.0 * s;
-                text(out, at, cy, name.clone(), (Font::Ui, 12.5 * s, TEXT_2), None);
-                at += nw;
-                if !word.is_empty() {
+                at += text_cut(ui, out, at, cy, name, (Font::Ui, 12.5 * s, TEXT_2), right - at);
+                if whole && !word.is_empty() {
                     let color = tone(*t);
                     icon(out, *i, at + 6.0 * s, cy - 7.0 * s, 14.0 * s, color);
                     text(out, at + 24.0 * s, cy, word.clone(), (Font::Ui, 12.0 * s, color), None);
@@ -1220,7 +1448,63 @@ fn field_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label: Option<&str>, ite
 
 /// The merge box in `r`: the methods side by side, what blocks merging or
 /// that it is ready, and the button.
+/// The state's icon, tone and leading word.
+fn merge_state(m: &MergeView) -> (Icon, Rgba, String) {
+    if let Some((i, t, w)) = &m.state {
+        return (*i, tone(*t), w.clone());
+    }
+    if m.blocked {
+        (Icon::Cross, DANGER, "Blocked.".into())
+    } else if m.ready {
+        (Icon::Check, MINT, "Ready.".into())
+    } else {
+        (Icon::Warning, widgets::AMBER, "Can merge.".into())
+    }
+}
+
+/// The folded merge bar in `r`: icon, the word and one line of why (cut;
+/// the whole of it is in the open box), the button at the right.
+fn merge_bar(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
+    let (s, hair) = (ui.s, ui.hair);
+    widgets::hard_shadow(out, r, 10.0 * s, s);
+    framed(out, r, 10.0 * s, SURFACE_2, BORDER, hair);
+    // The whole bar takes a click (under its button's): it opens the box.
+    if m.state.is_none() {
+        ui.hits.push((r, Hit::GitAction(m.expand)));
+    }
+    let pad = 12.0 * s;
+    let cy = r.y + r.h / 2.0;
+    let x = r.x + pad;
+    let mut right = r.x + r.w - pad;
+    if !m.button.button.label.is_empty() {
+        // The method chosen, and ▾: a click opens the box, where the merge
+        // is confirmed.
+        let b = ButtonView { label: format!("{} ▾", m.button.button.label), keys: None, ..m.button.button.clone() };
+        let b = ButtonView { disabled: false, kind: if m.button.button.disabled { ButtonKind::Default } else { b.kind }, ..b };
+        let bw = widgets::button_width(ui, &b, ButtonSize::Regular);
+        if right - bw > x + 60.0 * s {
+            action(ui, out, right - bw, cy, &b, m.expand, ButtonSize::Regular);
+            right -= bw + 12.0 * s;
+        }
+    }
+    let (ic, color, word) = merge_state(m);
+    icon(out, ic, x, cy - 7.5 * s, 15.0 * s, color);
+    let mx = x + 25.0 * s;
+    let size = 12.5 * s;
+    if right - mx <= 8.0 * s {
+        return;
+    }
+    let ww = text_cut(ui, out, mx, cy, &word, (Font::UiBold, size, color), right - mx);
+    let lx = mx + ww + ui.width(" ", Font::Ui, size);
+    if right - lx > 8.0 * s {
+        text_cut(ui, out, lx, cy, &m.message.join(" "), (Font::Ui, size, TEXT), right - lx);
+    }
+}
+
 fn merge(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
+    if !m.open {
+        return merge_bar(ui, out, r, m);
+    }
     let (s, hair) = (ui.s, ui.hair);
     widgets::hard_shadow(out, r, 12.0 * s, s);
     framed(out, r, 12.0 * s, SURFACE_2, BORDER, hair);
@@ -1229,6 +1513,11 @@ fn merge(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
     let inner = (r.w - 2.0 * pad).max(0.0);
     let y = r.y + pad;
     let n = m.methods.len();
+    if n == 0
+        && let Some(note) = &m.note
+    {
+        text_cut(ui, out, x, y + METHOD_H * s / 2.0, note, (Font::Ui, 12.5 * s, DIM), inner);
+    }
     if n > 0 {
         let gap = 6.0 * s;
         let bw = ((inner - gap * (n - 1) as f32) / n as f32).max(0.0);
@@ -1271,28 +1560,23 @@ fn merge(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, m: &MergeView) {
     // What blocks merging, or that it is ready, and the button.
     let ty = y + (METHOD_H + 10.0) * s;
     let bcy = ty + 14.0 * s;
-    let bw = widgets::button_width(ui, &m.button.button, ButtonSize::Regular);
+    let shown = ButtonView { label: m.open_label.clone().unwrap_or_else(|| m.button.button.label.clone()), ..m.button.button.clone() };
+    let bw = widgets::button_width(ui, &shown, ButtonSize::Regular);
     let mut right = r.x + r.w - pad;
-    if right - bw > x + 60.0 * s {
-        action(ui, out, right - bw, bcy, &m.button.button, m.button.action, ButtonSize::Regular);
+    if !shown.label.is_empty() && right - bw > x + 60.0 * s {
+        action(ui, out, right - bw, bcy, &shown, m.button.action, ButtonSize::Regular);
         right -= bw + 12.0 * s;
     }
     let lines = m.message.len().max(1);
     let cy0 = if lines == 1 { bcy } else { ty + MESSAGE_LINE * s / 2.0 };
-    let (ic, color, word) = if m.blocked {
-        (Icon::Cross, DANGER, "Blocked.")
-    } else if m.ready {
-        (Icon::Check, MINT, "Ready.")
-    } else {
-        (Icon::Warning, widgets::AMBER, "Can merge.")
-    };
+    let (ic, color, word) = merge_state(m);
     icon(out, ic, x, cy0 - 7.5 * s, 15.0 * s, color);
     let mx = x + 25.0 * s;
     let size = 12.5 * s;
     if right - mx <= 8.0 * s {
         return;
     }
-    let ww = text_cut(ui, out, mx, cy0, word, (Font::UiBold, size, color), right - mx);
+    let ww = text_cut(ui, out, mx, cy0, &word, (Font::UiBold, size, color), right - mx);
     for (k, line) in m.message.iter().enumerate() {
         let lx = if k == 0 { mx + ww + ui.width(" ", Font::Ui, size) } else { mx };
         let cy = cy0 + k as f32 * MESSAGE_LINE * s;
@@ -1357,34 +1641,6 @@ mod tests {
         Rect::new(x0, y0, x1 - x0, y1 - y0)
     }
 
-    /// A long path cut at its start: the end that fits, found in a few
-    /// measures rather than one per character cut.
-    #[test]
-    fn a_path_is_cut_at_its_start_in_few_measures() {
-        struct Counting(usize);
-        impl Measure for Counting {
-            fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-                self.0 += 1;
-                text.chars().count() as f32 * size * 0.6
-            }
-        }
-        let path = format!("{}/rank.rs", "deeply/nested".repeat(100));
-        let mut m = Counting(0);
-        let mut u = Ui { s: 1.0, hair: 1.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
-        // 6 points a character: room for 40 of them.
-        let shown = cut_front(&mut u, &path, Font::Mono, 10.0, 240.0);
-        // The most of the end that fits: one character more would not.
-        let more: String = std::iter::once('…').chain(path.chars().skip(path.chars().count() - shown.chars().count())).collect();
-        assert!(u.width(&shown, Font::Mono, 10.0) <= 240.0 && u.width(&more, Font::Mono, 10.0) > 240.0, "{shown}");
-        drop(u);
-        assert!(shown.starts_with('…') && shown.ends_with("/rank.rs") && shown.chars().count() > 30, "{shown}");
-        assert!(m.0 <= 16 + 2, "{} measures", m.0 - 2);
-        // Short enough: whole.
-        let mut f = Fake;
-        let mut u = ui(&mut f, 1.0);
-        assert_eq!(cut_front(&mut u, "a.rs", Font::Mono, 10.0, 400.0), "a.rs");
-    }
-
     fn inside(b: Rect, r: Rect) -> bool {
         b.x >= r.x - 0.6 && b.y >= r.y - 0.6 && b.x + b.w <= r.x + r.w + 0.6 && b.y + b.h <= r.y + r.h + 0.6
     }
@@ -1409,9 +1665,10 @@ mod tests {
             author: Some("you".into()),
             branches: "feat/history-palette → main".into(),
             files: Some("43 files".into()),
-            checks: Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "1/2".into(), mono: true },
+            checks: Cell { icon: Some(Icon::Cross), tone: Tone::Danger, text: "17".into(), mono: true },
             review: Cell { icon: Some(Icon::Clock), tone: Tone::Dim, text: "Review pending".into(), mono: false },
             comments: Some(Cell { icon: Some(Icon::Comment), tone: Tone::Dim, text: "6".into(), mono: true }),
+            comments_column: true,
         }
     }
 
@@ -1465,7 +1722,7 @@ mod tests {
         let mut out = Vec::new();
         draw_line(&mut u, &mut out, r, &Line::Row(row()), false, false);
         let all = labels(&out);
-        for t in ["6", "1/2", "Review pending", "43 files", "you", "#418", "2h"] {
+        for t in ["6", "17", "Review pending", "43 files", "you", "#418", "2h"] {
             assert!(all.iter().any(|l| l == t), "{t} in {all:?}");
         }
         assert!(!all.iter().any(|l| l == "Draft"));
@@ -1615,9 +1872,11 @@ mod tests {
                         icon: Icon::Cross,
                         tone: Tone::Danger,
                         name: "Build NyX.app".into(),
+                        required: false,
                         word: "failing".into(),
                         note: "after 1m 48s · error[E0308]".into(),
                         details: true,
+                        controls: Vec::new(),
                     },
                 )
             },
@@ -1631,12 +1890,13 @@ mod tests {
                             FieldItem::Person { name: "Kenji Mori".into(), icon: Icon::Clock, tone: Tone::Amber, word: "pending".into() },
                             FieldItem::Label { name: "enhancement".into(), tone: Tone::Blue },
                         ],
+                        controls: Vec::new(),
                     },
                 )
             },
             PullRow {
                 rail: Rail::Dot(Icon::Commit, Tone::Dim),
-                ..row(30.0, PullKind::Event { avatar: Some("you".into()), text: vec![Span::plain("you pushed 2 commits")], age: "2h".into() })
+                ..row(30.0, PullKind::Event { avatar: Some("you".into()), text: vec![Span::plain("you pushed 2 commits")], age: "2h".into(), controls: Vec::new() })
             },
             PullRow {
                 rail: Rail::Line,
@@ -1645,11 +1905,18 @@ mod tests {
             },
             row(
                 28.0,
-                PullKind::Place { path: "src/history/rank.rs".into(), line: "line 18".into(), chips: vec![ChipView { text: "Outdated".into(), ..ChipView::default() }] },
+                PullKind::Place {
+                    path: "src/history/rank.rs".into(),
+                    line: ":18".into(),
+                    chips: vec![ChipView { text: "Outdated".into(), ..ChipView::default() }],
+                    folded: false,
+                    note: String::new(),
+                    controls: Vec::new(),
+                },
             ),
-            row(20.0, PullKind::Code { number: "18".into(), text: "let score = hits * decay;".into(), kind: Kind::Context, first: true, last: false }),
-            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits / age;".into(), kind: Kind::Removed, first: false, last: false }),
-            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits * decay(age);".into(), kind: Kind::Added, first: false, last: true }),
+            row(20.0, PullKind::Code { number: "18".into(), text: "let score = hits * decay;".into(), kind: Kind::Context, lit: false, first: true, last: false }),
+            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits / age;".into(), kind: Kind::Removed, lit: false, first: false, last: false }),
+            row(20.0, PullKind::Code { number: "19".into(), text: "let score = hits * decay(age);".into(), kind: Kind::Added, lit: false, first: false, last: true }),
             PullRow {
                 selected: true,
                 ..row(28.0, PullKind::File { letter: "M".into(), tone: Tone::Orange, path: "src/history/palette/rank.rs".into(), added: 38, removed: 6 })
@@ -1709,13 +1976,43 @@ mod tests {
         assert!(a.iter().position(|&x| x == 1) < a.iter().position(|&x| x == 2));
     }
 
+    /// A reviewer's control is drawn, and takes clicks, only while its row
+    /// is selected; it stays on the row and in the body.
+    #[test]
+    fn a_reviewers_control_shows_on_its_row_when_selected() {
+        let reviewer = |selected: bool| PullRow {
+            height: 26.0,
+            hit: Some(3),
+            selected,
+            kind: PullKind::Field {
+                label: Some("Reviewers".into()),
+                items: vec![FieldItem::Person { name: "copilot-pull-request-reviewer".into(), icon: Icon::Comment, tone: Tone::Text2, word: "Commented".into() }],
+                controls: vec![ItemControl::Button { button: ButtonView { label: "Re-request review".into(), kind: ButtonKind::Ghost, ..ButtonView::default() }, hit: 0x0C0C }],
+            },
+            ..PullRow::default()
+        };
+        for w in [340.0, 800.0] {
+            let item_hits = |selected: bool| {
+                let mut m = Fake;
+                let mut u = ui(&mut m, 1.0);
+                let mut out = Vec::new();
+                let body = Rect::new(0.0, 0.0, w, 100.0);
+                draw_pull(&mut u, &mut out, body, &page(vec![reviewer(selected)]));
+                assert!(inside(bounds(&out), body));
+                u.hits.iter().filter(|(r, h)| *h == Hit::GitItem(0x0C0C) && r.y >= 0.0 && r.y + r.h <= 26.0 + 0.5).count()
+            };
+            assert_eq!(item_hits(false), 0, "hidden at {w}");
+            assert_eq!(item_hits(true), 1, "shown at {w}");
+        }
+    }
+
     #[test]
     fn code_rows_fill_by_kind() {
         let fills = |kind: Kind| {
             let mut m = Fake;
             let mut u = ui(&mut m, 1.0);
             let mut out = Vec::new();
-            let code = PullKind::Code { number: "1".into(), text: "x".into(), kind, first: false, last: false };
+            let code = PullKind::Code { number: "1".into(), text: "x".into(), kind, lit: false, first: false, last: false };
             let v = page(vec![PullRow { height: 20.0, kind: code, ..PullRow::default() }]);
             draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 400.0, 100.0), &v);
             out.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q.fill) } else { None }).collect::<Vec<_>>()
@@ -1749,6 +2046,9 @@ mod tests {
             },
             focused,
             height: MergeView::height_for(2),
+            open: true,
+            expand: 24,
+            ..MergeView::default()
         }
     }
 
@@ -1771,6 +2071,118 @@ mod tests {
             assert!((method.y - (900.0 - h + 24.0)).abs() < 0.01, "{method:?}");
             let mint_rings = out.iter().filter(|p| matches!(p, Prim::Quad(q) if q.border == MINT && q.border_width == 4.0)).count();
             assert_eq!(mint_rings, focused as usize);
+        }
+    }
+
+    /// Folded, the merge box is one 44pt bar: its state, the reason on one
+    /// line, and the method once, on the button with ▾; the bar and the
+    /// button open the box.
+    #[test]
+    fn the_folded_merge_box_is_one_bar() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let mv = MergeView { open: false, height: BAR_H, ..merge_view(false) };
+        let v = PullView { rows: vec![], dock: Some(Dock::Merge(mv)), room: 100.0 };
+        draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 800.0, 600.0), &v);
+        let all = labels(&out);
+        assert_eq!(all.iter().filter(|l| l.contains("Squash and merge")).count(), 1, "{all:?}");
+        assert!(all.iter().any(|l| l == "Squash and merge ▾"), "{all:?}");
+        assert!(!all.iter().any(|l| l.starts_with("Off:") || l == "Merge commit"), "no methods: {all:?}");
+        assert!(actions(&u).iter().all(|&a| a == 24), "only opening: {:?}", actions(&u));
+        assert!(inside(bounds(&out), Rect::new(0.0, 600.0 - BAR_H - 0.5, 800.0, BAR_H + 1.0)) || bounds(&out).h <= BAR_H + 24.0);
+    }
+
+    /// The header gives up its keycaps, then GitHub's label, then
+    /// Checkout, and keeps Review and ⋯.
+    #[test]
+    fn a_narrow_header_keeps_review() {
+        let top = |w: f32| {
+            let mut m = Fake;
+            let mut u = ui(&mut m, 1.0);
+            let mut out = Vec::new();
+            let buttons = vec![
+                ActionView { button: ButtonView { label: "Review".into(), keys: Some("⇧R".into()), ..ButtonView::default() }, action: 1 },
+                ActionView { button: ButtonView { label: "Checkout".into(), keys: Some("c".into()), ..ButtonView::default() }, action: 2 },
+                ActionView { button: ButtonView { label: "GitHub".into(), icon: Some(Icon::Repo), keys: Some("o".into()), ..ButtonView::default() }, action: 3 },
+                act("↻", 4),
+                act("⋯", 5),
+            ];
+            let back = ActionView { button: ButtonView { label: "← Pull requests".into(), keys: Some("Esc".into()), ..ButtonView::default() }, action: 0 };
+            let row = PullRow { height: 40.0, kind: PullKind::Top { back, buttons }, ..PullRow::default() };
+            draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, w, 200.0), &page(vec![row]));
+            (labels(&out), actions(&u))
+        };
+        let (wide, mut acts) = top(1200.0);
+        assert!(wide.iter().any(|l| l == "GitHub") && wide.iter().any(|l| l == "⇧R"), "{wide:?}");
+        acts.sort_unstable();
+        assert_eq!(acts, [0, 1, 2, 3, 4, 5]);
+        let (narrow, acts) = top(520.0);
+        assert!(narrow.iter().any(|l| l == "Review"), "{narrow:?}");
+        assert!(acts.contains(&1) && acts.contains(&5), "Review and ⋯ stay: {acts:?}");
+        assert!(!narrow.iter().any(|l| l == "⇧R" || l == "Esc"), "keycaps go first: {narrow:?}");
+    }
+
+    /// The rail is one column, whatever a row's indent: its segments line
+    /// up with the dots.
+    #[test]
+    fn the_rail_is_one_column() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let row = |height: f32, kind: PullKind| PullRow { height, kind, ..PullRow::default() };
+        let rows = vec![
+            PullRow { rail: Rail::Dot(Icon::Commit, Tone::Dim), ..row(30.0, PullKind::Event { avatar: None, text: vec![Span::plain("you pushed 2 commits")], age: "2h".into(), controls: Vec::new() }) },
+            PullRow { rail: Rail::Line, indent: 34.0, ..row(24.0, PullKind::Commit { sha: "c41d0aa".into(), subject: "Rank".into(), age: None }) },
+            PullRow { rail: Rail::Line, indent: 0.0, ..row(24.0, PullKind::Commit { sha: "c41d0ab".into(), subject: "Rank".into(), age: None }) },
+        ];
+        draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, 200.0), &page(rows));
+        // The thin rail quads: all centred on one x.
+        let xs: Vec<f32> = out.iter().filter_map(|p| match p { Prim::Quad(q) if q.rect.w <= 2.5 && q.rect.h >= 10.0 && q.fill == BORDER => Some(q.rect.x + q.rect.w / 2.0), _ => None }).collect();
+        assert!(xs.len() >= 2, "{xs:?}");
+        assert!(xs.iter().all(|x| (x - xs[0]).abs() < 0.01), "{xs:?}");
+    }
+
+    /// Inline code: a chip no taller than the line, filled, with no border.
+    #[test]
+    fn inline_code_is_a_flat_chip() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        text_line(&mut u, &mut out, 0.0, 10.0, 400.0, &[Span::plain("run "), Span::mono("cargo test"), Span::plain(" then")], (13.0, false));
+        let chips: Vec<&crate::scene::Quad> = out.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q) } else { None }).collect();
+        assert_eq!(chips.len(), 1);
+        assert!(chips[0].rect.h <= 13.0 * 1.4 && chips[0].border_width == 0.0, "{:?}", chips[0]);
+        assert_eq!(chips[0].fill, SURFACE_2);
+    }
+
+    /// A check's controls show on its row only while it is selected.
+    #[test]
+    fn a_checks_controls_show_when_selected() {
+        let check = |selected: bool| PullRow {
+            height: 28.0,
+            hit: Some(3),
+            selected,
+            kind: PullKind::Check {
+                icon: Icon::Cross,
+                tone: Tone::Danger,
+                name: "CI / Build".into(),
+                required: true,
+                word: "Failed".into(),
+                note: "after 1m".into(),
+                details: true,
+                controls: vec![ItemControl::Button { button: ButtonView { label: "Re-run failed".into(), ..ButtonView::default() }, hit: 0x0D0D }],
+            },
+            ..PullRow::default()
+        };
+        for selected in [false, true] {
+            let mut m = Fake;
+            let mut u = ui(&mut m, 1.0);
+            let mut out = Vec::new();
+            draw_pull(&mut u, &mut out, Rect::new(0.0, 0.0, 800.0, 100.0), &page(vec![check(selected)]));
+            let all = labels(&out);
+            assert_eq!(all.iter().any(|l| l == "Re-run failed"), selected, "{all:?}");
+            assert!(all.iter().any(|l| l == "Required"), "the pill: {all:?}");
         }
     }
 

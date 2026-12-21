@@ -175,12 +175,13 @@ branch or `#number`.
 
 Each row has the state's icon (open mint, draft dashed, merged purple,
 closed red), the title, the number and how long ago it changed; under it
-the author, `head → base`, the number of files when there are many, the
-checks passed of all (✓ mint, ✕ red, a clock amber while they run, "—"
+the author, `head → base` (cut in the middle when long, so both ends
+show), the number of files when there are many, the checks (✓ alone when
+all passed, ✕ and how many failed in red, ● and how many run in amber, "—"
 without checks), the review ("Review pending", "Your review", "Approved",
-"Changes requested", "No reviews", "Draft") and the comment count. At the
-narrow width the comment count goes first, then the author's name (the
-avatar stays).
+"Changes requested", "No reviews", "Draft") and the comment count (left
+out when there are none). At the narrow width the comment count goes
+first, then the author's name (the avatar stays).
 
 Outside a repository, ⌘↩ starts one here as in the other sections.
 
@@ -203,7 +204,23 @@ signed in is asked of `gh` once per repository while NyX runs, and again
 only after a read finds you signed out.
 A read that failed (offline, rate limited, timed out) is not retried by
 itself: only on `r` or Retry, when the section shows again, or at the next
-three-minute read.
+three-minute read. `r` on any screen reads GitHub itself, never what the
+session holds; on a pull request's page and its review, where `r`
+writes, it is ⌃R, or the ↻ button in the page's header (⌘R stays the
+app's Reload). When the window comes back to the front, what the
+section shows of GitHub is read again if it was read more than 30 seconds
+ago, so a change made on github.com meanwhile shows.
+
+What the panel writes shows everywhere without `r`: on the page where it
+was done, on the pages under it, and in the other sections when you go
+back to them. Each write says what it changes (the pull request's page,
+the lists and their counts, "Needs your attention" and the branch chips,
+the status, the branches), and all of that is read again at once and,
+because GitHub's lists answer from before a write for a few seconds, twice
+more within about 15 seconds. What a write is known to have changed (an
+approval or a request for changes, a close, a reopen, a draft, a merge, a
+new title or description) shows at once, before any read, and a read that
+comes back without it in those seconds does not take it back.
 
 When GitHub cannot be reached, the last list read (kept on disk in
 `~/Library/Application Support/Nyx/github`) shows faded under "Offline.
@@ -254,18 +271,26 @@ why and keeps what you wrote.
 ### A pull request
 
 ↩ on a row opens its page: ← Pull requests (Esc), Review (⇧R), Checkout
-(`c`) and GitHub (`o`) at the top, the title and number, its state and "you
+(`c`), GitHub (`o`), ↻ (⌃R, read it again) and ⋯ at the top (a narrow
+panel drops the keys first, then GitHub's word for its icon, then
+Checkout, which ⋯ also has; Review always stays), the title and number, its state and "you
 want to merge 4 commits into main from feat/history-palette", then the tabs
 Conversation, Commits, Checks and Files (`[` and `]` move between them).
 
-Conversation has the description, the checks with how long they took
-and their summary, the reviewers and their review, the labels, and the
-timeline: pushes with their commits, reviews, comments and review threads
-with their file, line and code. A resolved or outdated thread is folded,
-as GitHub folds it: its place, "Resolved" or "Outdated", and "▸ 3
-comments · Zoë", with Show 3 comments (and Unresolve). ↩, Space or a click
-on it (or Show) opens it to its code and every comment, with Reply…,
-Unresolve and Hide; again folds it. `z` (or "Show resolved threads" in
+Conversation has the description, the checks that need eyes (failing,
+running or required, the required failing ones first) with "Show all N
+checks" under them (↩ or a click shows the rest, again shows fewer; the
+Checks tab lists them all, failing, then running, passed and skipped), the
+reviewers and their review, the labels, and the timeline down a rail:
+pushes with their commits, reviews, comments and review threads with
+their file, line and code. A comment, a review with text, the description
+and an open thread are each a box with a head strip (avatar, name, what
+they did, when); their buttons show on the one selected or under the
+pointer. A thread on several lines lights all of them. A resolved or
+outdated thread is folded, as GitHub folds it: one line with its place,
+"Resolved" or "Outdated", and "3 comments · Zoë", with Show (and
+Unresolve). ↩, Space or a click on it (or Show) opens it to its code and
+every comment, with Reply…, Resolve and Hide; again folds it. `z` (or "Show resolved threads" in
 the ⋯ menu) opens every one, and when all are open folds them again; what
 is opened stays open while the page is. A review whose comments on the
 code are all resolved says so under it ("3 comments on the code · all
@@ -352,14 +377,15 @@ deletes only with ⌘⌫ or a click; a review's text cannot be deleted, only
 edited. What the viewer may not do is not offered.
 
 A check is named as on GitHub, its workflow first ("CI / Build NyX.app"),
-and says "Required" when branch protection needs it to pass. Under a
-failed GitHub Actions job are Log (`l`), Re-run failed jobs (`u`) and
-Re-run all jobs (⇧U). Log reads the job's failed steps (`gh run view
+with a "Required" pill when branch protection needs it to pass. On a
+failed GitHub Actions job, at its right while it is selected or under the
+pointer, are Log (`l`), Re-run failed (`u`) and Re-run all (⇧U). Log reads the job's failed steps (`gh run view
 --job --log-failed`) into the page: its last 400 lines, without the step,
 the time, escape sequences or control characters; the whole log is on
 GitHub (↩). A re-run asks first, names the workflow, and runs with ⌘↩ or a
 click, once while it is on its way; the page is read again after. Without
-write access to the repository the re-runs are off and say so; a check of
+write access to the repository the re-runs are off, and the card's header
+says so once ("re-running takes write access"); a check of
 another app (or a commit status) has neither, and opens on GitHub. `y` on
 a check copies its link.
 
@@ -375,17 +401,21 @@ read again after. Only the author and the repository's writers can change
 who reviews; otherwise these are not offered.
 
 ⋯ (or `.`) opens a menu: Edit title, Convert to draft or Ready for review,
-Close pull request or Reopen pull request. `j` / `k` move in it, ↩ or a
+Close pull request or Reopen pull request, and Check out branch. `j` / `k` move in it, ↩ or a
 click picks, Esc closes it. One the viewer may not use is off and says
 why. A change of state asks first and runs with ⌘↩ or a click, only while
 the pull request is still in the state the question showed: when it
 changed meanwhile, NyX says so and reads it again.
 
-The merge box is pinned at the bottom of an open pull request: Squash and
-merge, Merge commit and Rebase and merge (one GitHub or the branch does not
-allow is off, and says why), what blocks the merge ("Blocked." and why) or
-"Ready.", and the button. `m` gives the box the keys, ← / → or Tab choose
-the method. Merging cannot be undone: it takes ⌘↩ or a click on the
+The merge box is pinned at the bottom of an open pull request, on every
+tab, folded to one bar: its state ("Blocked.", "Can merge." or "Ready."),
+why on one line, and the method chosen on its button ("Squash and merge
+▾"). `m`, or a click on the bar or its button, opens the whole box: Squash
+and merge, Merge commit and Rebase and merge (only those the repository
+allows; one the branch cannot use is off, and says why), the whole reason,
+and Merge. `m` or Esc folds it again. In the open box ← / → or Tab choose
+the method. A merged, closed or draft pull request has only its bar, in
+its colour ("Merged.", "Closed.", "Draft."). Merging cannot be undone: it takes ⌘↩ or a click on the
 button, then a confirmation naming the pull request, the method and the
 base, which also takes ⌘↩ or a click. A plain Return never merges, and a
 blocked pull request cannot be merged from NyX. The merge is of the head
@@ -406,7 +436,8 @@ Enable auto-merge (⌘↩ or a click): it asks, then GitHub merges it with the
 chosen method once it can, unless new commits come first (it is pinned to
 the head shown, like a merge). Auto-merge that is on says so in the box,
 and the button is Disable auto-merge, which asks too.
-After a merge the page, the list and the working tree are read again.
+After a merge the page shows it merged at once; the page, the lists, the
+branch chips and the working tree are read again.
 
 ### Reviewing
 
@@ -489,8 +520,11 @@ one is made on that head, so a push landing as it is sent does not change
 what it is on.
 Approve and Request changes are off on your own pull request (GitHub does
 not allow them) and say so. Discard deletes your pending comments from
-GitHub after asking. After a review is submitted the pull request, the
-list and "Needs your attention" are read again; what GitHub refuses (a
+GitHub after asking. A review submitted shows at once on the pull
+request's page (your row among the reviewers, the review in the
+Conversation, the merge box's approvals), in the lists (the review
+column, out of Review requested, its count) and out of "Needs your
+attention"; all of them are read again too. What GitHub refuses (a
 closed pull request, for one) shows in a banner with GitHub's reason.
 
 The files and the diff are read once for each head of the pull request, and
@@ -536,8 +570,11 @@ cancels. The branch is not checked out. A name git does not accept is
 refused under the field, which stays open.
 
 The history is read again when HEAD or its upstream moves (a commit, a
-push, a pull, a checkout, a fetch) and on `r`; the selection stays on its
-commit. A branch or tag made elsewhere shows after `r`.
+push, a pull, a checkout, a fetch), after a branch or tag is made, renamed
+or deleted from the panel, and on `r`; the selection stays on its commit.
+When the branch the log is of is deleted or renamed, the log goes back to
+the current branch and says so. A branch or tag made in the shell shows
+after `r`.
 
 ## Branches
 
@@ -696,13 +733,14 @@ On a pull request:
 |---|---|
 | `j` / `k` | Scroll, stopping on checks, threads, comments, commits and files |
 | `[` / `]` | Previous / next tab |
-| ↩ | Open the check's page or the commit, review the file, or reply in the thread |
+| ↩ | Open the check's page or the commit, review the file, reply in the thread, or show all checks |
 | Space / PageUp / PageDown | A page down / up |
 | Home / End, ⇧G | The top / bottom of the page |
 | Tab / ⇧Tab | Next / previous link or fold in the bodies |
 | ↩ / Space | Follow the selected link, open or shut the selected fold |
 | ⇧R | Review the changes |
-| `m` | The merge box (← / → or Tab choose how) |
+| `m` | Open or fold the merge box (← / → or Tab choose how; Esc folds it) |
+| ⌃R | Read the page again from GitHub (or ↻) |
 | ⌘↩ | Merge, or enable / disable auto-merge (asks first; in the reply field: send) |
 | `r` | Comment, or reply in the selected thread |
 | `x` | Resolve or unresolve the selected thread |
@@ -716,7 +754,7 @@ On a pull request:
 | `t` | Edit the title |
 | `l` | The selected failed check's log |
 | `u` / ⇧U | Re-run the check's failed jobs / all its jobs (asks first) |
-| `.` | More: edit title, draft or ready, close or reopen |
+| `.` | More: edit title, draft or ready, close or reopen, check out |
 | `c` / `o` / `y` | Check out / open on GitHub / copy the link (on a check, its link; on a link of a body, it; on a commit, its SHA) |
 
 In a review:

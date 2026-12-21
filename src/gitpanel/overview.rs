@@ -50,7 +50,7 @@ const END_H: f32 = 12.0;
 const CLEAN_H: f32 = 172.0;
 /// Lines of the commit field: at least, at most.
 const FIELD_MIN: usize = 3;
-const FIELD_MAX: usize = 8;
+const FIELD_MAX: usize = 10;
 
 /// Something the Overview does to the repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,8 +450,16 @@ impl Overview {
         self.drafts.entry(Self::root(ctx)).or_default()
     }
 
+    /// Characters a row of the message field holds: it wraps there (the
+    /// mono font, 12.5 points, in the card's padding).
+    fn field_cols(ctx: &Ctx) -> usize {
+        super::textarea::cols_for(ctx.width - 2.0 * crate::ui::git::cards::CARD_PAD, 12.5, ctx.mono)
+    }
+
+    /// Rows of the message field: its text's, wrapped, from 3 up to
+    /// `FIELD_MAX`; past that it scrolls.
     fn field_rows(&self, ctx: &Ctx) -> usize {
-        self.draft(ctx).map_or(1, TextArea::line_count).clamp(FIELD_MIN, FIELD_MAX)
+        self.draft(ctx).map_or(1, |d| d.rows_wrapped(Self::field_cols(ctx))).clamp(FIELD_MIN, FIELD_MAX)
     }
 
     fn status<'a>(ctx: &'a Ctx) -> Option<&'a Arc<Status>> {
@@ -521,8 +529,9 @@ impl Overview {
                     vec![Hint::new(&["c"], "write")]
                 };
                 let f = FieldView {
-                    area: self.draft(ctx).map(|d| d.view(rows)).unwrap_or_else(|| TextArea::default().view(rows)),
+                    area: self.draft(ctx).map(|d| d.view_wrapped(rows, Self::field_cols(ctx))).unwrap_or_else(|| TextArea::default().view_wrapped(rows, Self::field_cols(ctx))),
                     placeholder: "Commit message: a summary line, a blank line, then the details".into(),
+                    mono: true,
                     focused: self.editing,
                     rows,
                     action: ACT_FIELD,
@@ -834,6 +843,7 @@ impl Overview {
             }
             return Reply::Handled;
         }
+        let cols = Self::field_cols(ctx);
         let d = self.draft_mut(ctx);
         match key {
             Key::Escape => {
@@ -845,8 +855,8 @@ impl Overview {
             Key::Enter => d.newline(),
             Key::Left => d.left(),
             Key::Right => d.right(),
-            Key::Up => d.up(),
-            Key::Down => d.down(),
+            Key::Up => d.step_wrapped(cols, -1),
+            Key::Down => d.step_wrapped(cols, 1),
             Key::Home => d.home(),
             Key::End => d.end(),
             Key::Backspace if m.alt => d.delete_word(),
