@@ -64,24 +64,38 @@ fn width_at(c: char, col: usize) -> usize {
     if c == '\t' { TAB - col % TAB } else { c.width().unwrap_or(0) }
 }
 
+/// A line may break after `c`: after a space, or after punctuation that
+/// ends a part of code or prose.
+fn breaks_after(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.' | ')' | ']' | '}' | '>' | '(' | '[' | '{' | '/' | '-' | '|' | '&' | '=')
+}
+
 /// `text` in pieces of at most `cols` columns: their byte ranges, and the
-/// column each starts at (tabs are counted from the line's start). An
-/// empty line is one empty piece; a character wider than a line has one
-/// of its own.
+/// column each starts at (tabs are counted from the line's start). A
+/// piece ends after the last space or punctuation that fits; only a word
+/// longer than a line is cut where the line ends. An empty line is one
+/// empty piece; a character wider than a line has one of its own.
 pub fn wrap(text: &str, cols: usize) -> Vec<(Range<usize>, usize)> {
     let cols = cols.max(1);
     let mut out = Vec::new();
     let (mut start, mut start_col, mut col, mut used) = (0, 0, 0, 0);
+    // The last place in the current piece a break may go: its byte and column.
+    let mut brk: Option<(usize, usize)> = None;
     for (i, c) in text.char_indices() {
         let w = width_at(c, col);
         if used + w > cols && i > start {
-            out.push((start..i, start_col));
-            start = i;
-            start_col = col;
-            used = 0;
+            let (at, at_col) = brk.filter(|&(b, _)| b > start).unwrap_or((i, col));
+            out.push((start..at, start_col));
+            start = at;
+            start_col = at_col;
+            used = col - at_col;
+            brk = None;
         }
         col += w;
         used += w;
+        if breaks_after(c) {
+            brk = Some((i + c.len_utf8(), col));
+        }
     }
     out.push((start..text.len(), start_col));
     out
@@ -508,8 +522,20 @@ mod tests {
         let pieces = wrap(line, 8);
         let (r, col) = pieces[1].clone();
         let (shown, marks) = piece(line, r, col, &[1..4, 11..13]);
-        assert_eq!(shown, "base = x");
-        assert_eq!(marks, [(6, 8)], "only what falls in the piece");
+        assert_eq!(shown, "base = ", "it breaks after the space");
+        assert_eq!(marks, [(6, 7)], "only what falls in the piece");
+    }
+
+    #[test]
+    fn wrapping_breaks_between_words() {
+        let shown = |t: &str, cols: usize| wrap(t, cols).into_iter().map(|(r, _)| t[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(shown("the side panel opens", 14), ["the side ", "panel opens"]);
+        assert_eq!(shown("call(first, second)", 12), ["call(first, ", "second)"]);
+        assert_eq!(shown("a/long/path/to/file.rs", 10), ["a/long/", "path/to/", "file.rs"]);
+        // A word longer than a line is cut where the line ends.
+        assert_eq!(shown("x supercalifragilistic", 8), ["x ", "supercal", "ifragili", "stic"]);
+        // The columns of a piece start where the break was.
+        assert_eq!(wrap("ab cd", 4), [(0..3, 0), (3..5, 3)]);
     }
 
     const TWO: &str = "diff --git a/a.rs b/a.rs

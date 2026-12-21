@@ -775,6 +775,33 @@ impl Win {
         self.sidebar.focused && self.sidebar_px() > 0.0
     }
 
+    /// Whether an input method may compose what is typed in this window,
+    /// `preview` telling whether the focused pane shows a preview. Not
+    /// while chrome that takes letters as keys has them with no text field
+    /// open in it (the Git panel's lists, the sidebar's tree and menu, a
+    /// preview): an input method such as Vietnamese Telex would hold those
+    /// letters back as composing text, so they would act late, or be
+    /// typed into the shell once the pane has the keys again. The order is
+    /// the one `App::key` hands keys out in.
+    fn ime_wanted(&self, preview: bool) -> bool {
+        if self.tabs.iter().any(|t| t.rename.is_some()) {
+            return true;
+        }
+        if self.sidebar.menu.is_some() {
+            return false;
+        }
+        if self.sidebar.edit.is_some() || self.finder.is_some() || self.history.is_some() {
+            return true;
+        }
+        if self.git_keys() {
+            return self.git.editing();
+        }
+        if self.sidebar_keys() {
+            return false;
+        }
+        self.find.is_some() || !preview
+    }
+
     fn pos(&self) -> (f32, f32) {
         (self.cursor.x as f32, self.cursor.y as f32)
     }
@@ -783,6 +810,26 @@ impl Win {
         self.chrome
             .as_ref()
             .map_or(Hit::None, |(_, layout)| layout.hit(x, y))
+    }
+
+    /// Put the hover on what the chrome as laid out last has under the
+    /// pointer (nothing while it is outside the window, or dragging);
+    /// a redraw is asked for when it changed. The chrome moves under a
+    /// still mouse (a tab closed, the list scrolled, the panel laid out
+    /// anew), and a drag ends where the hover was not followed.
+    fn refresh_hover(&mut self) {
+        let hit = if self.cursor_in && self.drag.is_none() {
+            let (x, y) = self.pos();
+            self.hit(x, y)
+        } else if self.cursor_in {
+            self.hover
+        } else {
+            Hit::None
+        };
+        if hit != self.hover {
+            self.hover = hit;
+            self.window.request_redraw();
+        }
     }
 
     fn pane_at(&self, x: f32, y: f32) -> Option<u64> {
@@ -2330,6 +2377,18 @@ impl App {
         }
     }
 
+    /// Turn the input method of window `wid` on or off for what has its
+    /// keys now (see `Win::ime_wanted`). Turned off, winit discards what
+    /// it was composing, so nothing held back is typed later. Called after
+    /// every event of the window, so the next key press finds it right;
+    /// winit does nothing when it does not change.
+    fn sync_ime(&mut self, wid: WindowId) {
+        let preview = self.focused(wid).is_some_and(|p| p.preview.is_some());
+        if let Some(win) = self.windows.get(&wid) {
+            win.window.set_ime_allowed(win.ime_wanted(preview));
+        }
+    }
+
     fn update_ime_area(&self, wid: WindowId) {
         // A tab being renamed, or the sidebar's field: at its caret, once
         // the chrome shows it.
@@ -2532,19 +2591,14 @@ impl App {
         let (Some(gpu), Some(win)) = (self.gpu.as_mut(), self.windows.get_mut(&wid)) else {
             return;
         };
+        // The chrome can move under a still mouse (a tab closed, the finder
+        // scrolled, the Git panel's list read again); keep the hover
+        // highlight on what is under it now, and on nothing once the
+        // pointer is outside the window.
+        win.refresh_hover();
         let Some((_, layout)) = &win.chrome else {
             return;
         };
-        // The chrome can move under a still mouse (a tab closed, the finder
-        // scrolled); keep the hover highlight on what is under it now.
-        if win.cursor_in && win.drag.is_none() {
-            let (x, y) = win.pos();
-            let hit = layout.hit(x, y);
-            if hit != win.hover {
-                win.hover = hit;
-                win.window.request_redraw();
-            }
-        }
         // The page of a preview is drawn over its pane by WebKit, and the
         // generated ones are see-through: the text under it is not drawn.
         let covered = !webview::failed();
@@ -3585,7 +3639,7 @@ impl App {
         win.window.request_redraw();
     }
 
-    fn ime(&mut self, wid: WindowId, ime: Ime) {
+    fn ime(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, ime: Ime) {
         let focus = self.focused_pane(wid);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
@@ -3643,10 +3697,11 @@ impl App {
                     history.preedit.clear();
                     history.push(&text);
                 } else if win.git.keys() {
-                    // Typed into its field, or taken as its letters.
-                    if win.git.commit(&text) == gitpanel::Outcome::ToPanes {
-                        win.git.blur();
-                    }
+                    // Typed into its field, or taken as its letters, which
+                    // can ask for what a key can (a copy, a link opened).
+                    let out = win.git.commit(&text);
+                    self.git_outcome(event_loop, wid, out, None);
+                    return;
                 } else if side {
                     if let Some(tree) = win.sidebar.tree_mut() {
                         tree.type_ahead(&text, Instant::now(), rows);
@@ -3690,6 +3745,7 @@ impl App {
                 if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
                 }
+                win.git.end_composition();
                 if let Some(pane) = pane {
                     pane.preedit.clear();
                 }
@@ -4413,33 +4469,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        let out = match hit {
-            Hit::GitSection(section) => {
-                win.git.click_section(section);
-                gitpanel::Outcome::Handled
-            }
-            Hit::GitHelp => {
-                win.git.click_help();
-                gitpanel::Outcome::Handled
-            }
-            Hit::GitExpand => {
-                win.git.click();
-                win.git.toggle_expanded();
-                gitpanel::Outcome::Handled
-            }
-            Hit::GitField(field) => {
-                win.git.click_field(field);
-                gitpanel::Outcome::Handled
-            }
-            Hit::GitRow(row) => win.git.click_row(row, Instant::now()),
-            Hit::GitAction(index) => win.git.click_action(index),
-            Hit::GitDialog(control) => win.git.click_dialog(control),
-            Hit::GitScrim => gitpanel::Outcome::Handled,
-            _ => {
-                win.git.click();
-                gitpanel::Outcome::Handled
-            }
-        };
+        let out = win.git.press(hit, Instant::now());
         self.git_outcome(event_loop, wid, out, None);
     }
 
@@ -5562,6 +5592,8 @@ impl App {
         };
         if button == MouseButton::Left {
             if !pressed && let Some(drag) = win.drag.take() {
+                // The hover was not followed during the drag.
+                win.refresh_hover();
                 if matches!(drag, Drag::Fill | Drag::Blur) {
                     self.save_glass();
                 }
@@ -5851,6 +5883,7 @@ impl App {
         };
         let drag = win.drag.take();
         let dropped = win.captured.drop_all();
+        win.refresh_hover();
         if matches!(drag, Some(Drag::Fill | Drag::Blur)) {
             self.save_glass();
         }
@@ -6413,6 +6446,7 @@ impl App {
                     if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
                         self.give_keys_to_pane(wid);
                         self.focus_pane(wid, id);
+                        self.sync_ime(wid);
                         self.redraw(wid);
                     }
                 }
@@ -6551,6 +6585,7 @@ impl ApplicationHandler<UserEvent> for App {
                     // the tree.
                     if win.sidebar.field_lost() && drop_field(win) {
                         self.update_ime_area(wid);
+                        self.sync_ime(wid);
                     }
                 }
             }
@@ -6559,7 +6594,23 @@ impl ApplicationHandler<UserEvent> for App {
                     && win.git.poll()
                 {
                     win.window.request_redraw();
+                    // The panel switched, made or checked out a branch,
+                    // committed or pulled: the branch chips and titles of
+                    // the panes in that repository are read again now,
+                    // not at their shell's next prompt.
+                    if let Some(root) = win.git.take_changed() {
+                        // The focused pane, which the panel follows, even
+                        // when its directory is spelt another way.
+                        let mut ids: Vec<u64> = self.panes.values().filter(|p| p.git.cwd.as_ref().is_some_and(|c| c.starts_with(&root))).map(|p| p.id).collect();
+                        if let Some(id) = self.focused_pane(wid).filter(|id| !ids.contains(id)) {
+                            ids.push(id);
+                        }
+                        for id in ids {
+                            self.request_git(id);
+                        }
+                    }
                     self.update_ime_area(wid);
+                    self.sync_ime(wid);
                 }
             }
             UserEvent::Files(wid, job, result) => self.files_done(wid, job, result),
@@ -6628,6 +6679,13 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
         }
+        // Whatever moved the keys outside a window's own events (a pane
+        // that ended, a reply from git) left the input method set for
+        // what had them before.
+        let wids: Vec<WindowId> = self.windows.keys().copied().collect();
+        for wid in wids {
+            self.sync_ime(wid);
+        }
         match self.session_due {
             Some(at) if at <= now => self.save_session(),
             Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
@@ -6664,11 +6722,13 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        // What has the keys may have changed: the input method follows.
+        let keys = matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_) | WindowEvent::MouseInput { .. } | WindowEvent::Focused(_));
         match event {
             WindowEvent::CloseRequested => self.ask_close_window(event_loop, wid),
             WindowEvent::RedrawRequested => self.draw(wid),
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, wid, event),
-            WindowEvent::Ime(ime) => self.ime(wid, ime),
+            WindowEvent::Ime(ime) => self.ime(event_loop, wid, ime),
             WindowEvent::ModifiersChanged(mods) => {
                 win.mods = mods.state();
                 self.update_link_hover(wid);
@@ -6767,6 +6827,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             _ => {}
+        }
+        if keys {
+            self.sync_ime(wid);
         }
     }
 }

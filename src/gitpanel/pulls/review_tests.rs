@@ -8,7 +8,7 @@ use std::sync::Arc;
 use nyx_git::github::{FileViewed, PendingReview, PrFile, PrFiles, PullRequestDetail, Side};
 use nyx_git::{Diff, DiffLimits, Error, FileStatus, parse_diff};
 
-use super::super::github::{Access, DIFF_LANE, LIST_LANE, PULL_LANE, WRITE_LANE};
+use super::super::github::{Access, DIFF_LANE, FILES_LANE, LIST_LANE, PULL_LANE, WRITE_LANE};
 use super::super::review::{self, DISCARD, Draft, FOLD_ABOVE, SUBMIT_APPROVE, SUBMIT_CHANGES, file_url, place_threads, sha256, target};
 use super::super::{Key, Mods, Outcome, Panel};
 use super::tests::{back_to_list, cmd, detail, drop_tasks, give, key, opened, waiting};
@@ -105,8 +105,8 @@ fn reviewing(t: &Temp, d: PullRequestDetail) -> Panel {
     p.key(&Key::Char("R".into()), shift());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418:review".into()));
     let w = waiting(&p);
-    assert!(w.contains(&(PULL_LANE, "rv-files")) && w.contains(&(DIFF_LANE, "rv-diff")), "{w:?}");
-    give(&mut p, PULL_LANE, "rv-files", Ok((418u32, Some(head.clone()), files())));
+    assert!(w.contains(&(FILES_LANE, "rv-files")) && w.contains(&(DIFF_LANE, "rv-diff")), "{w:?}");
+    give(&mut p, FILES_LANE, "rv-files", Ok((418u32, Some(head.clone()), files())));
     give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(head), diff())));
     p
 }
@@ -211,7 +211,7 @@ fn a_large_directory_folds() {
     for k in 0..FOLD_ABOVE + 3 {
         fs.files.push(PrFile { path: format!("tests/snapshots/s{k:02}.snap"), status: FileStatus::Added, additions: 1, deletions: 0, viewed: if k < 4 { FileViewed::Viewed } else { FileViewed::Unviewed } });
     }
-    give(&mut p, PULL_LANE, "rv-files", Ok((418u32, Some(d.head_sha.clone()), fs)));
+    give(&mut p, FILES_LANE, "rv-files", Ok((418u32, Some(d.head_sha.clone()), fs)));
     give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(d.head_sha.clone()), diff())));
     let rows = tree(&review(&p));
     assert_eq!(rows.last().unwrap(), " +tests/snapshots (15 · 4 viewed)");
@@ -557,8 +557,8 @@ fn stale_answers_are_dropped() {
     // Files for another pull request, or another head: dropped.
     let mut fs = files();
     fs.files.truncate(1);
-    give(&mut p, PULL_LANE, "rv-files", Ok((412u32, None::<String>, fs.clone())));
-    give(&mut p, PULL_LANE, "rv-files", Ok((418u32, Some("0000old".to_string()), fs)));
+    give(&mut p, FILES_LANE, "rv-files", Ok((412u32, None::<String>, fs.clone())));
+    give(&mut p, FILES_LANE, "rv-files", Ok((418u32, Some("0000old".to_string()), fs)));
     assert_eq!(review(&p).head.totals, before.head.totals);
     give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some("0000old".to_string()), Arc::new(Diff::default()))));
     assert_eq!(rows(&review(&p)), rows(&before));
@@ -568,7 +568,7 @@ fn stale_answers_are_dropped() {
     d.head_sha = "b4d00d".into();
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
     let w = waiting(&p);
-    assert!(w.contains(&(PULL_LANE, "rv-files")) && w.contains(&(DIFF_LANE, "rv-diff")), "{w:?}");
+    assert!(w.contains(&(FILES_LANE, "rv-files")) && w.contains(&(DIFF_LANE, "rv-diff")), "{w:?}");
 }
 
 #[test]
@@ -818,7 +818,7 @@ fn a_reply_on_its_way_is_not_sent_again_after_another_review() {
     let head = d.head_sha.clone();
     give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
     p.key(&Key::Char("R".into()), shift());
-    give(&mut p, PULL_LANE, "rv-files", Ok((418u32, Some(head.clone()), files())));
+    give(&mut p, FILES_LANE, "rv-files", Ok((418u32, Some(head.clone()), files())));
     give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(head), diff())));
     to_file(&mut p, CELL);
     for _ in 0..3 {

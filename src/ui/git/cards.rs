@@ -6,7 +6,7 @@
 use super::widgets::{
     self, BORDER, ButtonSize, DIM, DIM_RAISED, MINT, SELECTED_BORDER, SURFACE_2, TEXT, TEXT_2, WINDOW, framed, quad, text, text_cut,
 };
-use super::{ActionView, Block, BlockView, ChipView, Hint, Icon, Span, Tone};
+use super::{ActionView, Block, BlockView, ButtonView, ChipView, Hint, Icon, Span, Tone};
 use crate::gitpanel::ROW_GAP;
 use crate::gitpanel::textarea::TextAreaView;
 use crate::scene::{Font, Prim, Rect, rgb};
@@ -205,7 +205,23 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &CardHead) {
     let s = ui.s;
     let cy = r.y + 26.0 * s;
     let x0 = r.x;
-    let start = buttons(ui, out, r.x + r.w, cy, &h.buttons, x0 + 160.0 * s);
+    // When the line beside the title would be cut (the narrow panel's
+    // "nothing to co…"), the buttons leave out their keycaps, which the
+    // footer and the shortcuts sheet still give.
+    let keyless: Vec<ActionView>;
+    let mut bs = h.buttons.as_slice();
+    if !h.sub.is_empty() && h.buttons.iter().any(|b| b.button.keys.is_some()) {
+        let room = |ui: &mut Ui, bs: &[ActionView]| {
+            let bw = bs.iter().map(|b| widgets::button_width(ui, &b.button, ButtonSize::Regular) + 8.0 * s).sum::<f32>();
+            r.w - bw - ui.width(&h.title, Font::UiBold, 14.0 * s) - 20.0 * s
+        };
+        let sub = ui.width(&h.sub, Font::Ui, 12.0 * s);
+        keyless = h.buttons.iter().map(|b| ActionView { button: ButtonView { keys: None, ..b.button.clone() }, action: b.action }).collect();
+        if room(ui, bs) < sub {
+            bs = &keyless;
+        }
+    }
+    let start = buttons(ui, out, r.x + r.w, cy, bs, x0 + 160.0 * s);
     let tw = text_cut(ui, out, x0, cy, &h.title, (Font::UiBold, 14.0 * s, TEXT), (start - x0).max(0.0));
     let x = x0 + tw + 10.0 * s;
     if start - 10.0 * s - x > 20.0 * s {
@@ -372,5 +388,33 @@ mod tests {
             assert!(lo >= r.y - 0.01 && hi <= r.y + r.h + gap + 0.01, "{kind:?}: {lo}..{hi} in {r:?}");
             assert!(u.hits.iter().any(|(_, h)| matches!(h, Hit::GitAction(_))));
         }
+    }
+
+    /// In the narrow panel the working tree's line is not cut: the
+    /// buttons give up their keycaps first.
+    #[test]
+    fn a_tight_subtitle_is_given_the_room() {
+        let mut m = Fake;
+        let mut u = ui(&mut m);
+        let commit = |keys: &str, action| ActionView { button: ButtonView { label: "Commit…".into(), kind: ButtonKind::Primary, icon: Some(Icon::Commit), keys: Some(keys.into()), disabled: false }, action };
+        let head = CardHead { title: "Working tree".into(), sub: "nothing to commit".into(), buttons: vec![ActionView { button: ButtonView { label: "Stage all".into(), kind: ButtonKind::Ghost, icon: None, keys: Some("⇧S".into()), disabled: true }, action: 3 }, commit("c", 4)] };
+        let texts = |u: &mut Ui, w: f32| {
+            let mut out = Vec::new();
+            block(u, &mut out, Rect::new(0.0, 0.0, w * 2.0, HEAD_H * 2.0), &BlockView { height: HEAD_H, card: None, kind: Block::Head(head.clone()) });
+            out.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.clone()) } else { None }).collect::<Vec<_>>()
+        };
+        // Never the line cut while the keycaps stay; wide enough, both are
+        // whole; a little narrower, the line is kept whole without them.
+        let (mut both, mut keyless) = (false, false);
+        for w in (300..900).step_by(4) {
+            let t = texts(&mut u, w as f32);
+            let whole = t.contains(&"nothing to commit".to_string());
+            let keys = t.contains(&"c".to_string());
+            assert!(whole || !keys, "{w}: {t:?}");
+            assert!(t.contains(&"Commit…".to_string()), "{w}: {t:?}");
+            both |= whole && keys;
+            keyless |= whole && !keys;
+        }
+        assert!(both && keyless);
     }
 }

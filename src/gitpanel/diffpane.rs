@@ -53,6 +53,11 @@ impl DiffPane {
         }
     }
 
+    /// The diff has no file in it, and nothing was cut: nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.diff.files.is_empty() && !self.diff.truncated
+    }
+
     /// The layout for a box `width` points wide; made again only when the
     /// columns change.
     pub fn layout(&self, width: f32, mono: f32) -> Rc<DiffLayout> {

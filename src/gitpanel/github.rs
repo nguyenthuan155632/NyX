@@ -11,10 +11,11 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nyx_git::Error;
-use nyx_git::github::{Attention, BranchPr, GitHub, PrState, RepoInfo, find_branch_pr};
+use nyx_git::github::{Attention, BranchPr, Cached, GitHub, PrState, RepoInfo, Watch, find_branch_pr};
 
 use super::worker::{Done, Job};
 
@@ -29,6 +30,10 @@ pub const PULL_LANE: &str = "github-pull";
 /// The lane of a pull request's whole diff, for its review: read beside
 /// the detail and the files, not after them.
 pub const DIFF_LANE: &str = "github-diff";
+/// The lane of what was kept on disk: read beside GitHub, never behind it.
+pub const CACHE_LANE: &str = "github-cache";
+/// The lane of a pull request's files: read beside its detail, not after.
+pub const FILES_LANE: &str = "github-files";
 /// The lane of what changes GitHub or the checkout: merge, comment,
 /// reply, resolve, checkout. One at a time.
 pub const WRITE_LANE: &str = "github-write";
@@ -72,18 +77,78 @@ impl Access {
     }
 }
 
+/// The cache file of what the screens share (`GitHub::save_value`).
+const WATCH_KEY: &str = "watch";
+
+/// The answer of the first step of the check, which reads nothing from
+/// GitHub: the repository's handle, the account this session already
+/// checked for it, and what the screens share as it was last read.
+pub struct Located {
+    gh: GitHub,
+    known: Option<(String, Option<RepoInfo>)>,
+    kept: Option<Cached<Watch>>,
+}
+
 /// The answer of the sign-in check.
 pub struct Checked {
     gh: GitHub,
     /// Who is signed in, or why that is not known (offline, signed out).
     login: Result<String, Error>,
     info: Option<RepoInfo>,
+    /// What the screens share, read beside the check.
+    watched: Option<Result<Watch, Error>>,
 }
 
-/// The answer of a read of what the screens share.
-struct Watched {
-    attention: Vec<Attention>,
-    branches: Vec<BranchPr>,
+/// The repositories whose sign-in was checked in this process: the handle
+/// (its host, owner, name, gh and working tree), the login and the
+/// settings. Another window, or the panel coming back to the repository,
+/// starts from them instead of asking gh again; a read that finds the
+/// account signed out drops its entry.
+static KNOWN: Mutex<Vec<(GitHub, String, Option<RepoInfo>)>> = Mutex::new(Vec::new());
+
+fn known(gh: &GitHub) -> Option<(String, Option<RepoInfo>)> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(g, _, _)| g == gh).map(|(_, login, info)| (login.clone(), info.clone()))
+}
+
+fn remember(gh: &GitHub, login: &str, info: Option<RepoInfo>) {
+    let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    k.retain(|(g, _, _)| g != gh);
+    if k.len() >= 64 {
+        k.remove(0);
+    }
+    k.push((gh.clone(), login.to_string(), info));
+}
+
+fn unknown(gh: &GitHub) {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|(g, _, _)| g != gh);
+}
+
+/// Seconds since the epoch.
+fn epoch(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Read what the screens share, and keep it on disk for the next start.
+fn watch(gh: &GitHub, cache: Option<&Path>) -> Result<Watch, Error> {
+    let w = gh.watch()?;
+    if let Some(dir) = cache {
+        // A cache that cannot be written only loses the next quick start.
+        let _ = gh.save_value(dir, WATCH_KEY, &Cached { value: w.clone(), fetched_at: epoch(SystemTime::now()) });
+    }
+    Ok(w)
+}
+
+/// Where the check is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Step {
+    #[default]
+    Idle,
+    /// The handle is being found.
+    Locating,
+    /// Found, not known to this session: the check is next.
+    Located,
+    /// gh is asked.
+    Checking,
 }
 
 /// GitHub as the panel's screens see it (`Ctx::github`).
@@ -99,6 +164,9 @@ pub struct Store {
     pub branch_prs: Vec<BranchPr>,
     /// When `attention` and `branch_prs` were read.
     pub fetched: Option<SystemTime>,
+    /// `attention` and `branch_prs` are the ones kept on disk, shown while
+    /// GitHub is read.
+    pub kept: bool,
     /// The last read failed with this (offline, rate limited): what was
     /// read before is kept.
     pub error: Option<Error>,
@@ -113,6 +181,8 @@ pub struct Store {
     wanted: Cell<bool>,
     /// A read is out.
     reading: bool,
+    /// The step of the sign-in check.
+    step: Step,
     /// When the next periodic read is due while the panel shows: a while
     /// after the last read finished.
     next: Option<Instant>,
@@ -136,12 +206,14 @@ impl Store {
             attention: None,
             branch_prs: Vec::new(),
             fetched: None,
+            kept: false,
             error: None,
             round: 0,
             program: None,
             cache,
             wanted: Cell::new(false),
             reading: false,
+            step: Step::Idle,
             next: None,
             idle: false,
         }
@@ -161,6 +233,12 @@ impl Store {
     /// it (its lists): reads with it fall back on the cache.
     pub fn offline_handle(&self) -> Option<&GitHub> {
         self.handle.as_ref().filter(|_| matches!(self.access, Access::Ready | Access::Offline(_)))
+    }
+
+    /// The handle as soon as it is found, before the sign-in is known: for
+    /// what was kept on disk, never to ask GitHub.
+    pub fn located(&self) -> Option<&GitHub> {
+        self.handle.as_ref().filter(|_| !matches!(self.access, Access::NotGitHub | Access::GhMissing))
     }
 
     /// The folder lists are cached in.
@@ -194,7 +272,7 @@ impl Store {
     /// A read is asked for or out.
     #[cfg(test)]
     pub fn busy(&self) -> bool {
-        self.reading || self.access == Access::Checking
+        self.reading || self.step != Step::Idle
     }
 
     /// Signed in with `gh` as the handle, as the check would leave it
@@ -207,6 +285,16 @@ impl Store {
         self.idle = false;
     }
 
+    /// Found as `gh`, gh still asked who is signed in, as the check leaves
+    /// it between its steps (tests).
+    #[cfg(test)]
+    pub fn set_located(&mut self, gh: GitHub) {
+        self.handle = Some(gh);
+        self.access = Access::Checking;
+        self.step = Step::Checking;
+        self.idle = false;
+    }
+
     /// The jobs to start now: the sign-in check when it was never made (or
     /// failed and a read is asked), else a read when one is asked.
     pub fn jobs(&mut self) -> Vec<Job> {
@@ -215,7 +303,31 @@ impl Store {
         }
         let asked = self.wanted.get();
         let checked = matches!(self.access, Access::Ready | Access::NotGitHub);
-        if self.access == Access::Checking || self.reading {
+        if self.step == Step::Located
+            && let Some(gh) = self.handle.clone()
+        {
+            // Not known to this session: gh is asked who is signed in and,
+            // beside it, what the screens share, so a signed-in start
+            // waits for one round trip, not three in a row.
+            self.step = Step::Checking;
+            let cache = self.cache.clone();
+            return vec![Job::new(LANE, "gh-access", move |_| {
+                let (check, watched) = std::thread::scope(|s| {
+                    let watched = s.spawn(|| watch(&gh, cache.as_deref()));
+                    (gh.check(), watched.join().unwrap_or_else(|_| Err(Error::Other("Reading GitHub failed unexpectedly".into()))))
+                });
+                // The handle is kept when the check fails: offline, the
+                // cached lists of the repository still show. The settings
+                // are a nicety (merge methods, the viewer's name): the
+                // panel works without them.
+                let (login, info) = match check {
+                    Ok((login, info)) => (Ok(login), info),
+                    Err(e) => (Err(e), None),
+                };
+                Ok(Checked { gh, login, info, watched: Some(watched) })
+            })];
+        }
+        if self.step != Step::Idle || self.reading {
             return Vec::new();
         }
         if !checked {
@@ -224,20 +336,17 @@ impl Store {
             }
             self.wanted.set(false);
             self.access = Access::Checking;
+            self.step = Step::Locating;
             self.round += 1;
-            let program = self.program.clone();
-            let job = Job::on_repo(LANE, "gh-access", move |repo| {
+            let (program, cache) = (self.program.clone(), self.cache.clone());
+            // Local only (git config, files): answers at once.
+            let job = Job::on_repo(LANE, "gh-locate", move |repo| {
                 let mut gh = GitHub::for_repo(repo)?;
                 if program.is_some() {
                     gh.set_program(program);
                 }
-                // The handle is kept when the check fails: offline, the
-                // cached lists of the repository still show.
-                let login = gh.auth();
-                // The settings are a nicety (merge methods, the viewer's
-                // name): the panel works without them.
-                let info = login.as_ref().ok().and_then(|_| gh.repo_info().ok());
-                Ok(Checked { gh, login, info })
+                let kept = cache.as_deref().and_then(|dir| gh.load_value::<Watch>(dir, WATCH_KEY));
+                Ok(Located { known: known(&gh), kept, gh })
             });
             return vec![job];
         }
@@ -252,25 +361,87 @@ impl Store {
         self.wanted.set(false);
         self.reading = true;
         self.round += 1;
-        vec![Job::new(LANE, "gh-watch", move |_| Ok(Watched { attention: gh.needs_attention()?, branches: gh.branch_pull_requests()? })).coalesced()]
+        let cache = self.cache.clone();
+        vec![Job::new(LANE, "gh-watch", move |_| watch(&gh, cache.as_deref())).coalesced()]
+    }
+
+    /// What the screens share came, read at `now`.
+    fn watched(&mut self, w: Watch, now: Instant) {
+        self.attention = Some(w.attention);
+        self.branch_prs = w.branches;
+        self.fetched = Some(SystemTime::now());
+        self.kept = false;
+        self.error = None;
+        // The next periodic read is a whole while after this one.
+        self.next = Some(now + EVERY);
+    }
+
+    /// A read of what the screens share failed.
+    fn watch_failed(&mut self, e: Error) {
+        // Signed out since: the check is made again on the next read.
+        if let Some(Access::NotSignedIn(m)) = Access::of(&e) {
+            if let Some(gh) = &self.handle {
+                unknown(gh);
+            }
+            self.access = Access::NotSignedIn(m);
+        }
+        self.error = Some(e);
     }
 
     /// The answer of one of the store's jobs, come at `now`; false when
     /// `d` is not one.
     pub fn done(&mut self, d: Done, now: Instant) -> bool {
         match d.tag {
+            "gh-locate" => {
+                self.step = Step::Idle;
+                match d.take::<Located>() {
+                    Ok(Located { gh, known, kept }) => {
+                        // Last known, shown until GitHub answers.
+                        if let Some(k) = kept
+                            && self.attention.is_none()
+                        {
+                            self.attention = Some(k.value.attention);
+                            self.branch_prs = k.value.branches;
+                            self.fetched = u64::try_from(k.fetched_at).ok().map(|s| UNIX_EPOCH + Duration::from_secs(s));
+                            self.kept = true;
+                        }
+                        self.handle = Some(gh);
+                        match known {
+                            Some((login, info)) => {
+                                self.login = Some(login);
+                                self.info = info;
+                                self.access = Access::Ready;
+                                self.error = None;
+                                // What the screens share is read right after.
+                                self.wanted.set(true);
+                            }
+                            None => self.step = Step::Located,
+                        }
+                    }
+                    Err(Error::NotFound(_)) => self.access = Access::NotGitHub,
+                    Err(e) => self.access = Access::of(&e).unwrap_or_else(|| Access::Failed(e.to_string())),
+                }
+                true
+            }
             "gh-access" => {
+                self.step = Step::Idle;
                 match d.take::<Checked>() {
-                    Ok(Checked { gh, login: Ok(login), info }) => {
+                    Ok(Checked { gh, login: Ok(login), info, watched }) => {
+                        remember(&gh, &login, info.clone());
                         self.handle = Some(gh);
                         self.login = Some(login);
                         self.info = info;
                         self.access = Access::Ready;
                         self.error = None;
-                        // What the screens share is read right after.
-                        self.wanted.set(true);
+                        match watched {
+                            Some(Ok(w)) => self.watched(w, now),
+                            // Read again as a read of its own, which says
+                            // why when it fails.
+                            _ => self.wanted.set(true),
+                        }
                     }
                     Ok(Checked { gh, login: Err(e), .. }) => {
+                        unknown(&gh);
                         self.handle = Some(gh);
                         self.access = Access::of(&e).unwrap_or_else(|| Access::Failed(e.to_string()));
                     }
@@ -284,21 +455,9 @@ impl Store {
                 // The next periodic read is a whole while after this one
                 // finished, however long it took or whoever asked for it.
                 self.next = Some(now + EVERY);
-                match d.take::<Watched>() {
-                    Ok(w) => {
-                        self.attention = Some(w.attention);
-                        self.branch_prs = w.branches;
-                        self.fetched = Some(SystemTime::now());
-                        self.error = None;
-                    }
-                    Err(e) => {
-                        // Signed out since: the check is made again on the
-                        // next read.
-                        if let Some(Access::NotSignedIn(m)) = Access::of(&e) {
-                            self.access = Access::NotSignedIn(m);
-                        }
-                        self.error = Some(e);
-                    }
+                match d.take::<Watch>() {
+                    Ok(w) => self.watched(w, now),
+                    Err(e) => self.watch_failed(e),
                 }
                 true
             }
@@ -401,7 +560,7 @@ pub mod tests {
 
     /// The sign-in check's answer for `gh`.
     pub fn checked(gh: GitHub, login: Result<String, Error>) -> Checked {
-        Checked { gh, login, info: None }
+        Checked { gh, login, info: None, watched: None }
     }
 
     /// An answer to `tag`, as the worker gives it.
@@ -417,28 +576,103 @@ pub mod tests {
         }
     }
 
+    fn tags(jobs: &[Job]) -> Vec<&'static str> {
+        jobs.iter().map(|j| j.tag).collect()
+    }
+
+    /// A handle of its own for a test: the session's checks are shared by
+    /// every store of the process.
+    fn own_handle(owner: &str) -> GitHub {
+        let mut gh = GitHub::new("github.com", owner, "nyx").unwrap();
+        gh.set_program(None);
+        gh
+    }
+
     #[test]
     fn checks_once_and_again_only_after_a_failure() {
         let mut st = Store::new(None);
         let now = Instant::now();
-        let jobs = st.jobs();
-        assert_eq!(jobs.iter().map(|j| j.tag).collect::<Vec<_>>(), ["gh-access"]);
+        assert_eq!(tags(&st.jobs()), ["gh-locate"]);
         assert_eq!(st.access, Access::Checking);
         // Nothing more while it runs, asked or not.
         st.refresh();
         assert!(st.jobs().is_empty());
+        let gh = own_handle("check-once");
+        st.done(answer(To::Panel, LANE, "gh-locate", Ok(Located { gh: gh.clone(), known: None, kept: None })), now);
+        assert_eq!(st.access, Access::Checking);
+        assert_eq!(st.located(), Some(&gh), "found before gh answers");
+        assert_eq!(tags(&st.jobs()), ["gh-access"]);
+        assert!(st.jobs().is_empty() && st.busy());
         st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotSignedIn("github.com".into()))), now);
         assert_eq!(st.access, Access::NotSignedIn("github.com".into()));
         // A failed check is made again only when a read is asked.
         st.wanted.set(false);
         assert!(st.jobs().is_empty());
         st.refresh();
-        assert_eq!(st.jobs().len(), 1);
-        st.done(answer::<Checked>(To::Panel, LANE, "gh-access", Err(Error::NotFound("no GitHub remote".into()))), now);
+        assert_eq!(tags(&st.jobs()), ["gh-locate"]);
+        st.done(answer::<Located>(To::Panel, LANE, "gh-locate", Err(Error::NotFound("no GitHub remote".into()))), now);
         assert_eq!(st.access, Access::NotGitHub);
         // Not on GitHub: never checked again, nothing read.
         st.refresh();
-        assert!(st.jobs().is_empty());
+        assert!(st.jobs().is_empty() && !st.busy());
+    }
+
+    /// What the screens share shows from disk at once; the check and the
+    /// first read come in one answer; a repository checked once in this
+    /// session is ready without asking gh again, and reads in the
+    /// background.
+    #[test]
+    fn last_known_first_then_one_round_trip_then_none() {
+        let now = Instant::now();
+        let gh = own_handle("known-once");
+        let branches = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
+        let attention = parsed("attention.json", |gh| gh.needs_attention().unwrap());
+        let mut old = Watch { attention: attention.clone(), branches: branches.clone() };
+        old.attention.truncate(1);
+        let mut st = Store::new(None);
+        st.jobs();
+        st.done(answer(To::Panel, LANE, "gh-locate", Ok(Located { gh: gh.clone(), known: None, kept: Some(Cached { value: old, fetched_at: 1_000 }) })), now);
+        assert_eq!(st.attention.as_ref().map(Vec::len), Some(1), "the kept rows show while gh is asked");
+        assert!(st.kept && st.access == Access::Checking);
+        assert_eq!(st.fetched, Some(UNIX_EPOCH + Duration::from_secs(1_000)));
+        assert_eq!(st.branch_pr("feat/history-palette"), Some((418, PrState::Open)));
+        assert_eq!(tags(&st.jobs()), ["gh-access"]);
+        let fresh = Watch { attention: attention.clone(), branches: branches.clone() };
+        let checked = Checked { gh: gh.clone(), login: Ok("you-dev".into()), info: None, watched: Some(Ok(fresh)) };
+        st.done(answer(To::Panel, LANE, "gh-access", Ok(checked)), now);
+        assert_eq!((st.access.clone(), st.login.as_deref()), (Access::Ready, Some("you-dev")));
+        assert_eq!(st.attention.as_ref().map(Vec::len), Some(3));
+        assert!(!st.kept && !st.busy());
+        assert!(st.jobs().is_empty(), "read with the check: no second read");
+        assert_eq!(st.due(now, true), Some(now + EVERY));
+
+        // Another window, or the panel back on the repository.
+        assert_eq!(known(&gh), Some(("you-dev".to_string(), None)));
+        let mut again = Store::new(None);
+        again.jobs();
+        again.done(answer(To::Panel, LANE, "gh-locate", Ok(Located { gh: gh.clone(), known: known(&gh), kept: None })), now);
+        assert_eq!(again.access, Access::Ready, "no gh asked");
+        assert_eq!(tags(&again.jobs()), ["gh-watch"], "refreshed in the background");
+        // Signed out since: forgotten for the session.
+        again.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Err(Error::NotSignedIn("github.com".into()))), now);
+        assert!(matches!(again.access, Access::NotSignedIn(_)));
+        assert_eq!(known(&gh), None);
+    }
+
+    /// The check's own read failed: a read of its own follows, which says
+    /// why.
+    #[test]
+    fn a_check_without_its_read_reads_after() {
+        let now = Instant::now();
+        let gh = own_handle("read-after");
+        let mut st = Store::new(None);
+        st.jobs();
+        st.done(answer(To::Panel, LANE, "gh-locate", Ok(Located { gh: gh.clone(), known: None, kept: None })), now);
+        st.jobs();
+        let checked = Checked { gh, login: Ok("you-dev".into()), info: None, watched: Some(Err(Error::RateLimited("slow down".into()))) };
+        st.done(answer(To::Panel, LANE, "gh-access", Ok(checked)), now);
+        assert_eq!(st.access, Access::Ready);
+        assert_eq!(tags(&st.jobs()), ["gh-watch"]);
     }
 
     #[test]
@@ -461,7 +695,7 @@ pub mod tests {
         // Its answer, made from the fixtures.
         let branches = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
         let attention = parsed("attention.json", |gh| gh.needs_attention().unwrap());
-        st.done(answer(To::Panel, LANE, "gh-watch", Ok(Watched { attention, branches })), now);
+        st.done(answer(To::Panel, LANE, "gh-watch", Ok(Watch { attention, branches })), now);
         assert!(!st.busy());
         assert_eq!(st.branch_pr("feat/history-palette"), Some((418, PrState::Open)));
         assert_eq!(st.branch_pr("fix/scrollback-clamp"), Some((396, PrState::Merged)));
@@ -471,7 +705,7 @@ pub mod tests {
         assert!(st.jobs().is_empty());
         st.refresh();
         assert_eq!(st.jobs().len(), 1);
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
+        st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
         assert_eq!(st.attention.as_ref().map(Vec::len), Some(3));
         assert!(matches!(st.error, Some(Error::Offline(_))));
         assert_eq!(st.access, Access::Ready);
@@ -487,7 +721,7 @@ pub mod tests {
         // Offline, rate limited, timed out: nothing read yet, and still no
         // read started again by itself, however often the panel asks.
         for e in [Error::Offline("no network".into()), Error::RateLimited("slow down".into()), Error::TimedOut] {
-            st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(e)), now);
+            st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Err(e)), now);
             assert!(st.attention.is_none());
             for _ in 0..3 {
                 assert!(st.jobs().is_empty(), "no read without being asked");
@@ -496,7 +730,7 @@ pub mod tests {
             st.refresh();
             assert_eq!(st.jobs().len(), 1);
         }
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
+        st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), now);
         assert!(st.jobs().is_empty());
         // The periodic read asks again when it is due.
         let at = st.due(now, true).unwrap();
@@ -540,7 +774,7 @@ pub mod tests {
         // It finishes late: the next is a whole while after that, not at
         // once.
         let finished = now + EVERY * 3 + Duration::from_secs(7);
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Ok(Watched { attention: Vec::new(), branches: Vec::new() })), finished);
+        st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Ok(Watch::default())), finished);
         assert_eq!(st.due(finished, true), Some(finished + EVERY));
         assert!(!st.wanted.get() && st.jobs().is_empty());
         // Due: asked once; out again; its answer pushes the next one on.
@@ -548,14 +782,14 @@ pub mod tests {
         assert_eq!(st.jobs().len(), 1);
         assert_eq!(st.due(finished + EVERY * 2, true), None);
         let again = finished + EVERY * 2 + Duration::from_secs(1);
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), again);
+        st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Err(Error::Offline("no network".into()))), again);
         assert_eq!(st.due(again, true), Some(again + EVERY));
         assert!(st.jobs().is_empty());
         // A read asked by hand (`r`) counts too.
         st.refresh();
         assert_eq!(st.jobs().len(), 1);
         let by_hand = again + Duration::from_secs(60);
-        st.done(answer::<Watched>(To::Panel, LANE, "gh-watch", Ok(Watched { attention: Vec::new(), branches: Vec::new() })), by_hand);
+        st.done(answer::<Watch>(To::Panel, LANE, "gh-watch", Ok(Watch::default())), by_hand);
         assert_eq!(st.due(again + EVERY, true), Some(by_hand + EVERY));
         assert!(st.jobs().is_empty());
     }

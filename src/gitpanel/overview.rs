@@ -9,7 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nyx_git::{Diff, DiffLimits, Error, FileChange, Group, Head, Operation, PushMode, PushTarget, Status};
+use nyx_git::{Diff, DiffLimits, Error, FileChange, Group, Head, LineCounts, Operation, PushMode, PushTarget, Status};
 
 use super::branches::{ForceAnswer, force_dialog, force_push, force_read, wait_for};
 use super::diffpane::DiffPane;
@@ -380,6 +380,19 @@ struct Detail {
     error: Option<Error>,
     /// The file has no changes any more.
     gone: bool,
+    /// Counts of a diff that disagreed with the file's row, for which the
+    /// status was read again: asked once, so a disagreement that stays
+    /// cannot read the status over and over.
+    asked: Option<LineCounts>,
+}
+
+/// The line counts of a whole diff, when they can be compared with a
+/// row's (`--numstat`): not when lines were cut or a file is binary.
+fn diff_counts(diff: &Diff) -> Option<LineCounts> {
+    if diff.truncated || diff.files.iter().any(|f| f.binary || f.truncated) {
+        return None;
+    }
+    Some(diff.files.iter().fold(LineCounts { added: 0, removed: 0 }, |c, f| LineCounts { added: c.added + f.added, removed: c.removed + f.removed }))
 }
 
 #[derive(Default)]
@@ -993,9 +1006,20 @@ impl Screen for Overview {
                 match done.take::<Arc<Diff>>() {
                     Ok(diff) => {
                         self.detail.error = None;
+                        // The file changed since the status was read (lines
+                        // added to a file already changed leave the number
+                        // of changed files as it was, so nothing read it
+                        // again): read it now, for the row's counts.
+                        let row = self.detail.change.as_ref().and_then(|c| c.lines);
+                        let counts = diff_counts(&diff);
+                        let stale = row.is_some() && counts.is_some() && counts != row && counts != self.detail.asked;
                         match self.detail.pane.as_mut() {
                             Some(p) => p.set(diff),
                             None => self.detail.pane = Some(DiffPane::new(diff)),
+                        }
+                        if stale {
+                            self.detail.asked = counts;
+                            return Reply::Command(Command::Retry);
                         }
                     }
                     Err(e) => self.detail.error = Some(e),
@@ -1176,7 +1200,8 @@ pub fn items_with(st: &Status, field: bool, attention: usize) -> Vec<Item> {
 /// What needs the viewer on GitHub, once read (kept while offline).
 fn attention<'a>(ctx: &'a Ctx) -> &'a [nyx_git::github::Attention] {
     match ctx.github.access {
-        super::github::Access::Ready => ctx.github.attention.as_deref().unwrap_or_default(),
+        // Checking: the rows kept on disk, until gh answers.
+        super::github::Access::Ready | super::github::Access::Checking => ctx.github.attention.as_deref().unwrap_or_default(),
         _ => &[],
     }
 }
@@ -1210,7 +1235,7 @@ fn branch_card_in(st: &Status, ctx: &Ctx) -> BranchCard {
     let Head::Branch { name, .. } = &st.head else {
         return card;
     };
-    let Some(bp) = ctx.github.branch_pull_request(name).filter(|_| ctx.github.access == super::github::Access::Ready) else {
+    let Some(bp) = ctx.github.branch_pull_request(name).filter(|_| matches!(ctx.github.access, super::github::Access::Ready | super::github::Access::Checking)) else {
         return card;
     };
     let (icon, tone) = super::pulls::state_icon(bp.state);
@@ -1757,6 +1782,41 @@ mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let ok = std::process::Command::new("git").arg("-C").arg(dir).args(args).stdin(std::process::Stdio::null()).output().unwrap();
         assert!(ok.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+    }
+
+    /// Lines added to a file already changed leave the number of changed
+    /// files as it was, so nothing reads the status again; the file's diff,
+    /// read fresh, has other counts than its row: the status is read again
+    /// for the row, once.
+    #[test]
+    fn a_rows_counts_follow_its_diff() {
+        let dir = std::env::temp_dir().join(format!("nyx-overview-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Panel Test"]);
+        git(&dir, &["config", "user.email", "panel@example.invalid"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        git(&dir, &["config", "core.hooksPath", dir.join(".git/no-hooks").to_str().unwrap()]);
+        std::fs::write(dir.join("store.rs"), "one\ntwo\n").unwrap();
+        git(&dir, &["add", "store.rs"]);
+        git(&dir, &["commit", "-q", "-m", "Add store"]);
+        std::fs::write(dir.join("store.rs"), "one\nTWO\n").unwrap();
+        let mut p = real_overview(&dir);
+        let counts = |p: &Panel| p.env.git.status.as_ref().unwrap().unstaged[0].lines;
+        assert_eq!(counts(&p), Some(LineCounts { added: 1, removed: 1 }));
+        let more: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("store.rs"), format!("one\nTWO\n{more}")).unwrap();
+        p.key(&ch("j"), NONE);
+        assert_eq!(selected_file(&p), Some((Group::Unstaged, "store.rs".into())));
+        p.key(&Key::Enter, NONE);
+        // The diff, the status read again, the diff read again: then no more.
+        let answers = p.run_jobs();
+        assert!(answers <= 4, "{answers} answers");
+        assert_eq!(counts(&p), Some(LineCounts { added: 201, removed: 1 }));
+        let Body::Diff(_) = view(&p).body else { panic!("{:?}", view(&p).body) };
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Start a repository, stage a file, read its diff and commit it, all

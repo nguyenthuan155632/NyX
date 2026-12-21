@@ -564,12 +564,18 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     rail(ui, &mut out, &a, v);
     body(ui, &mut out, &a, v);
     footer(ui, &mut out, &a, v);
+    // Every label is drawn after every quad of its layer, so the text of
+    // what a sheet or dialog lies over is left out (or dimmed as the scrim
+    // would dim it) here, or it would show through them.
     if let Some(sheet) = &v.sheet {
+        let under = out.len();
         draw_sheet(ui, &mut out, a.body, sheet);
+        cover_labels(ui, &mut out, under, a.body, None);
     }
     if let Some(d) = &v.dialog {
-        let hover = ui.hover;
-        widgets::dialog(ui, &mut out, panel, d, hover);
+        let (hover, under) = (ui.hover, out.len());
+        let card = widgets::dialog(ui, &mut out, panel, d, hover);
+        cover_labels(ui, &mut out, under, card, Some(widgets::SCRIM));
     }
     if v.focused && v.dialog.is_none() {
         // The panel has the keys: a mint rule down its left edge.
@@ -584,6 +590,34 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
 
 fn rgb_a(c: crate::scene::Rgba, a: f32) -> crate::scene::Rgba {
     [c[0], c[1], c[2], a]
+}
+
+/// The labels of `out[..under]` that an opaque `top` drawn after them
+/// covers are left out; with a `scrim` over the rest, those are given the
+/// colour they would have under it (the scrim blended over the text gives
+/// the same pixels as the text blended over the scrim in that colour).
+fn cover_labels(ui: &mut Ui, out: &mut Vec<Prim>, under: usize, top: Rect, scrim: Option<crate::scene::Rgba>) {
+    let mut k = 0;
+    let m = &mut ui.m;
+    out.retain_mut(|p| {
+        let i = k;
+        k += 1;
+        let Prim::Label(l) = p else { return true };
+        if i >= under {
+            return true;
+        }
+        let w = m.text_width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+        let r = Rect::new(l.x, l.y - l.size / 2.0, w, l.size);
+        if super::overlaps(&top, &r) {
+            return false;
+        }
+        if let Some(c) = scrim {
+            for (x, s) in l.color.iter_mut().zip(&c[..3]) {
+                *x = *x * (1.0 - c[3]) + s * c[3];
+            }
+        }
+        true
+    });
 }
 
 fn header(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
@@ -841,9 +875,15 @@ fn list_row(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, i: usize,
     let r = Rect::new(list.x, list.y + top, list.w, h);
     let hit = Hit::GitRow(i);
     let (sel, hov) = (v.selected == Some(i), ui.hover == hit);
-    draw_row(ui, out, r, row, sel, hov);
     // The gap under a row is its own, so the pointer always finds one.
+    // The row's hit goes first: the last hit pushed wins (`Layout::hit`),
+    // so the buttons, chips and fields drawn on it take their own clicks.
     ui.hits.push((Rect { h: h + ROW_GAP * s, ..r }, hit));
+    let start = out.len();
+    draw_row(ui, out, r, row, sel, hov);
+    if sel && !v.focused {
+        unfocus(&mut out[start..], r);
+    }
 }
 
 fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool, hov: bool) {
@@ -862,6 +902,27 @@ fn draw_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &RowView, sel: bool,
         }
         RowView::Branch(l) => branchrow::draw(ui, out, r, l, sel, hov),
         RowView::Pr(l) => pr::draw_line(ui, out, r, l, sel, hov),
+    }
+}
+
+/// The fill of the selected row while the panel does not hold the keys:
+/// neutral, as the sidebar's, so only the side with the keys shows mint.
+pub const UNFOCUSED: crate::scene::Rgba = crate::scene::rgb(0xFFFFFF, 0.07);
+
+/// The selection's highlight among a row's `prims` (in `r`) unlit: the
+/// mint fill and border of a quad nearly as big as the row become
+/// `UNFOCUSED` without a border; chips in the row keep their colours.
+fn unfocus(prims: &mut [Prim], r: Rect) {
+    for p in prims {
+        if let Prim::Quad(q) = p
+            && q.fill == SELECTED
+            && q.rect.w >= r.w * 0.8
+            && q.rect.h >= r.h * 0.8
+        {
+            q.fill = UNFOCUSED;
+            q.border = [0.0; 4];
+            q.border_width = 0.0;
+        }
     }
 }
 
@@ -1127,5 +1188,115 @@ mod tests {
         assert_eq!(l.hit(x, y), Hit::GitScrim, "the rail is under the scrim");
         let (x, y) = centre(rect_of(&l, Hit::GitDialog(Control::Check)));
         assert_eq!(l.hit(x, y), Hit::GitDialog(Control::Check));
+    }
+
+    /// The selected row is mint while the panel has the keys, and only a
+    /// neutral fill while the terminal has them, as in the sidebar.
+    #[test]
+    fn the_selection_dims_without_the_keys() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        // Rows' fills, not the rail's chosen section.
+        let mint = |l: &Layout| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == SELECTED && q.rect.w > 500.0)).count();
+        let unlit = |l: &Layout| l.under.iter().filter(|p| matches!(p, Prim::Quad(q) if q.fill == UNFOCUSED)).count();
+        let mut v = view(Mode::Docked);
+        v.screen.body = Body::Rows((0..6).map(|_| RowView::One(OneLine { text: vec![Span::plain("a")], ..OneLine::default() })).collect());
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        assert!(mint(&l) >= 1);
+        assert_eq!(unlit(&l), 0);
+        v.focused = false;
+        let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+        assert_eq!(mint(&l), 0, "no mint selection without the keys");
+        assert_eq!(unlit(&l), 1);
+    }
+
+    fn labels(prims: &[Prim]) -> Vec<&crate::scene::Label> {
+        prims.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l) } else { None }).collect()
+    }
+
+    fn label_rect(l: &crate::scene::Label) -> Rect {
+        let w = Fake.text_width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+        Rect::new(l.x, l.y - l.size / 2.0, w, l.size)
+    }
+
+    /// Labels are drawn after every quad of their layer: none of the
+    /// screen's under a sheet or a dialog may be left to show through it,
+    /// and those under the scrim are dimmed with it.
+    #[test]
+    fn overlays_hide_the_text_under_them() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        for mode in [Mode::Docked, Mode::Overlay] {
+            let plain = view(mode);
+            let st = state(2880.0, 1800.0, &t, &status, Some(&plain));
+            let base = build(&st, &mut Fake);
+            let layer = |l: &Layout| if mode == Mode::Docked { l.under.clone() } else { l.over.clone() };
+            let before = layer(&base);
+            let screen = labels(&before);
+            let same = |a: &crate::scene::Label, b: &crate::scene::Label| a.text == b.text && a.x == b.x && a.y == b.y;
+
+            let mut v = view(mode);
+            v.sheet = Some(SheetView { top: 0.0, groups: vec![SheetGroup { title: "Move".into(), rows: vec![(vec!["j".into()], "Down".into())] }] });
+            let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+            let body = rect_of(&l, Hit::GitSheet);
+            let after = layer(&l);
+            let shown = labels(&after);
+            assert!(shown.iter().any(|a| a.text == "Keyboard shortcuts"));
+            for a in &shown {
+                if screen.iter().any(|b| same(a, b)) {
+                    assert!(!crate::ui::overlaps(&body, &label_rect(a)), "{mode:?}: {:?} shows through the sheet", a.text);
+                }
+            }
+
+            let mut v = view(mode);
+            v.dialog = Some(crate::gitpanel::screen::confirm_delete("d", "perf/glyph", "Loses one commit.", Some("origin/perf/glyph")).view());
+            let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+            let panel = rect_of(&l, Hit::Git);
+            let card = l.hits.iter().filter(|(r, h)| *h == Hit::GitScrim && *r != panel).map(|(r, _)| *r).next().expect("the dialog");
+            let after = layer(&l);
+            let shown = labels(&after);
+            let mut dimmed = 0;
+            for a in &shown {
+                if let Some(b) = screen.iter().find(|b| same(a, b)) {
+                    assert!(!crate::ui::overlaps(&card, &label_rect(a)), "{mode:?}: {:?} shows through the dialog", a.text);
+                    if crate::ui::overlaps(&panel, &label_rect(a)) {
+                        assert_ne!(a.color, b.color, "{mode:?}: {:?} is under the scrim", a.text);
+                        dimmed += 1;
+                    }
+                }
+            }
+            assert!(dimmed > 0, "the rest of the panel is still drawn, dimmed");
+        }
+    }
+
+    /// Buttons, chips and fields drawn on a row of the list take their own
+    /// clicks: the row's hit, under them, does not shadow them (the
+    /// Overview's Pull, Push, Stage all, Commit…, the pull requests' filter
+    /// chips).
+    #[test]
+    fn controls_on_rows_take_their_clicks() {
+        let (t, status) = (Vec::new(), StatusInfo::default());
+        let button = |label: &str, action: u8| ActionView { button: ButtonView { label: label.into(), ..ButtonView::default() }, action };
+        let card = cards::BranchCard { name: "main".into(), buttons: vec![button("Pull", 1), button("Push", 2)], ..cards::BranchCard::default() };
+        let head = cards::CardHead { title: "Changes".into(), sub: "3 files".into(), buttons: vec![button("Stage all", 3), button("Commit…", 4)] };
+        let field = cards::FieldView { rows: 2, action: 5, button: Some(button("Commit", 6)), ..cards::FieldView::default() };
+        let chip = |label: &str, action: u8| pr::FilterChip { label: label.into(), key: (action - 6).to_string(), selected: action == 7, action, ..pr::FilterChip::default() };
+        let rows = vec![
+            RowView::Block(BlockView { height: card.height(), card: None, kind: Block::Branch(card) }),
+            RowView::Block(BlockView { height: cards::HEAD_H, card: Some(CardPart::Top), kind: Block::Head(head) }),
+            RowView::Block(BlockView { height: cards::FieldView::height(2), card: Some(CardPart::Bottom), kind: Block::Field(field) }),
+            RowView::Pr(pr::Line::Head(pr::Head { chips: vec![chip("Open", 7), chip("Mine", 8)], meta: vec![Span::plain("Updated 2m ago")] })),
+        ];
+        for mode in [Mode::Docked, Mode::Full] {
+            let mut v = view(mode);
+            v.screen.body = Body::Rows(rows.clone());
+            v.selected = None;
+            let l = build(&state(2880.0, 1800.0, &t, &status, Some(&v)), &mut Fake);
+            for action in 1..=8 {
+                let (x, y) = centre(rect_of(&l, Hit::GitAction(action)));
+                assert_eq!(l.hit(x, y), Hit::GitAction(action), "{mode:?}: action {action}");
+            }
+            // Beside them, the row still takes the click.
+            let row = rect_of(&l, Hit::GitRow(1));
+            assert_eq!(l.hit(row.x + 4.0, row.y + row.h / 2.0), Hit::GitRow(1), "{mode:?}");
+        }
     }
 }

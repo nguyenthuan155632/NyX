@@ -95,6 +95,24 @@ impl GitHub {
     pub fn load_list(&self, dir: &Path, filter: PrFilter) -> Option<Cached<PrPage>> {
         load(&self.cache_path(dir, filter), &self.repo_arg())
     }
+
+    /// The file another value of this repository (`key`: `counts`,
+    /// `watch`) is cached in, under `dir`. Never the file of a list.
+    pub fn value_path(&self, dir: &Path, key: &str) -> PathBuf {
+        dir.join(format!("{}_{}_{}_{}.value.json", safe(&self.host), safe(&self.owner), safe(&self.name), safe(key)))
+    }
+
+    /// Saves `value` as this repository's `key` under `dir`, as
+    /// [`GitHub::save_list`] does a list.
+    pub fn save_value<T: Serialize + Clone>(&self, dir: &Path, key: &str, value: &Cached<T>) -> Result<()> {
+        save(&self.value_path(dir, key), &self.repo_arg(), value)
+    }
+
+    /// This repository's `key` saved under `dir`; `None` as for
+    /// [`GitHub::load_list`], and when it does not read as a `T`.
+    pub fn load_value<T: DeserializeOwned>(&self, dir: &Path, key: &str) -> Option<Cached<T>> {
+        load(&self.value_path(dir, key), &self.repo_arg())
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +207,21 @@ mod tests {
         let loaded = gh.load_list(&t.0, PrFilter::Open).expect("a whole file");
         assert!(lists.contains(&loaded));
         assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 1, "no temporary file is left behind");
+    }
+
+    #[test]
+    fn values_round_trip_beside_the_lists() {
+        let t = Temp::new("values");
+        let gh = crate::github::tests::gh();
+        let counts = Cached { value: crate::github::PrCounts { open: 3, mine: 1, review_requested: 2, draft: 0, merged: 9 }, fetched_at: 7 };
+        assert_eq!(gh.load_value::<crate::github::PrCounts>(&t.0, "counts"), None);
+        gh.save_value(&t.0, "counts", &counts).unwrap();
+        gh.save_list(&t.0, PrFilter::Open, &list()).unwrap();
+        assert_eq!(gh.load_value(&t.0, "counts"), Some(counts));
+        assert_eq!(gh.load_value::<PrPage>(&t.0, "open"), None, "a value never reads a list's file");
+        assert_eq!(gh.load_value::<crate::github::Watch>(&t.0, "counts"), None, "nor another type");
+        let other = crate::github::GitHub::new("github.com", "someone", "else").unwrap();
+        assert_eq!(other.load_value::<crate::github::PrCounts>(&t.0, "counts"), None, "per repository");
     }
 
     #[test]

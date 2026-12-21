@@ -1,0 +1,627 @@
+{
+ "data": {
+  "viewer": {
+   "login": "nguyenthuan155632"
+  },
+  "repository": {
+   "squashMergeAllowed": true,
+   "mergeCommitAllowed": true,
+   "rebaseMergeAllowed": true,
+   "pullRequest": {
+    "id": "PR_kwDOAn8RLM8AAAABYiK91g",
+    "number": 354424,
+    "title": "Escape control characters in fish shell integration values",
+    "state": "OPEN",
+    "isDraft": false,
+    "url": "https://github.com/microsoft/vscode/pull/354424",
+    "updatedAt": "2026-12-20T22:30:41Z",
+    "createdAt": "2026-12-20T22:13:39Z",
+    "author": {
+     "login": "dev-b",
+     "name": "Dev A"
+    },
+    "headRefName": "fish-escape-control-chars",
+    "baseRefName": "main",
+    "isCrossRepository": true,
+    "changedFiles": 1,
+    "additions": 12,
+    "deletions": 3,
+    "reviewDecision": "REVIEW_REQUIRED",
+    "totalCommentsCount": 7,
+    "viewerDidAuthor": false,
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "state": "COMMENTED",
+       "submittedAt": "2026-12-20T22:20:43Z",
+       "author": {
+        "login": "copilot-pull-request-reviewer"
+       }
+      },
+      {
+       "state": "COMMENTED",
+       "submittedAt": "2026-12-20T22:23:19Z",
+       "author": {
+        "login": "dev-a",
+        "name": null
+       }
+      }
+     ]
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+        "statusCheckRollup": {
+         "state": "SUCCESS",
+         "contexts": {
+          "totalCount": 1,
+          "checkRunCountsByState": [
+           {
+            "state": "ACTION_REQUIRED",
+            "count": 0
+           },
+           {
+            "state": "CANCELLED",
+            "count": 0
+           },
+           {
+            "state": "COMPLETED",
+            "count": 0
+           },
+           {
+            "state": "FAILURE",
+            "count": 0
+           },
+           {
+            "state": "IN_PROGRESS",
+            "count": 0
+           },
+           {
+            "state": "NEUTRAL",
+            "count": 0
+           },
+           {
+            "state": "PENDING",
+            "count": 0
+           },
+           {
+            "state": "QUEUED",
+            "count": 0
+           },
+           {
+            "state": "SKIPPED",
+            "count": 0
+           },
+           {
+            "state": "STALE",
+            "count": 0
+           },
+           {
+            "state": "STARTUP_FAILURE",
+            "count": 0
+           },
+           {
+            "state": "SUCCESS",
+            "count": 1
+           },
+           {
+            "state": "TIMED_OUT",
+            "count": 0
+           },
+           {
+            "state": "WAITING",
+            "count": 0
+           }
+          ],
+          "statusContextCountsByState": [
+           {
+            "state": "EXPECTED",
+            "count": 0
+           },
+           {
+            "state": "ERROR",
+            "count": 0
+           },
+           {
+            "state": "FAILURE",
+            "count": 0
+           },
+           {
+            "state": "PENDING",
+            "count": 0
+           },
+           {
+            "state": "SUCCESS",
+            "count": 0
+           }
+          ],
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "license/cla",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "body": "Fixes #354423\n\neda98d3 cut the fish escaping down to \\ and ; so unicode would come through, but that dropped control characters too, so a multi-line command split the E sequence on its newline. This hex encodes 0x01-0x1f the way the bash and zsh scripts do and leaves everything else alone, so #168804 stays fixed.\n\nNothing tests the shell scripts, so I ran the function in fish 4.9.3 and decoded what it printed with a Python port of deserializeVSCodeOscMessage. On main, echo one / echo two on two lines comes back as command \"echo one\" with nonce \"echo two\", and a command with a BEL in it gets cu",
+    "headRefOid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+    "headRef": {
+     "id": "REF_kwDOWbKhBNoAJHJlZnMvaGVhZHMvZmlzaC1lc2NhcGUtY29udHJvbC1jaGFycw"
+    },
+    "baseRef": {
+     "name": "main",
+     "refUpdateRule": {
+      "requiredApprovingReviewCount": 1
+     }
+    },
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "BLOCKED",
+    "canBeRebased": true,
+    "labels": {
+     "nodes": []
+    },
+    "allCommits": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "commit": {
+        "oid": "072491a661db5e6083ec95e734a4be06e670372a",
+        "message": "Escape control characters in fish shell integration values",
+        "committedDate": "2026-12-20T21:54:22Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+        "message": "Keep trailing newlines when escaping fish shell integration values",
+        "committedDate": "2026-12-20T22:26:46Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      }
+     ]
+    },
+    "checkCommit": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+        "statusCheckRollup": {
+         "state": "SUCCESS",
+         "contexts": {
+          "totalCount": 1,
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "license/cla",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:30:47Z",
+            "completedAt": "2026-12-20T22:30:47Z",
+            "detailsUrl": "https://github.com/apps/microsoft-github-policy-service",
+            "title": "All CLA requirements met.",
+            "summary": "This check verifies that the author has agreed to a CLA with Microsoft.",
+            "isRequired": true,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "Microsoft GitHub Policy Service"
+             },
+             "workflowRun": null
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "totalCount": 8,
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": "Y3Vyc29yOnYyOpPPAAABopWQhHAH2gAzNTk0MTQxMTI4Njo1NzVhZGIyMmQzOTkyNjM1ZTkwZTRkMGE1MjY1OGE5NjZmNmVmZTRi"
+     },
+     "nodes": [
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOAn8RLM8AAAABYiK91toAKDA3MjQ5MWE2NjFkYjVlNjA4M2VjOTVlNzM0YTRiZTA2ZTY3MDM3MmE",
+       "commit": {
+        "oid": "072491a661db5e6083ec95e734a4be06e670372a",
+        "message": "Escape control characters in fish shell integration values",
+        "committedDate": "2026-12-20T21:54:22Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOAn8RLM8AAAAB1p0kKg",
+       "body": "<!-- vscode-engineering-automations:codenotify -->\n## 📬 CODENOTIFY\n\nThe following users are being notified based on files changed in this PR:\n\n### @anthonykim1\n\nMatched files:\n- `src/vs/workbench/contrib/terminal/common/scripts/shellIntegration.fish`\n",
+       "createdAt": "2026-12-20T22:13:58Z",
+       "url": "https://github.com/microsoft/vscode/pull/354424#issuecomment-7895589930",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "vs-code-issue-moderation"
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOAn8RLM8AAAABf21lTQ",
+       "state": "COMMENTED",
+       "body": "<!-- ccr-overview-v2 -->\n\n### 🟡 Changes recommended\n\nTrailing newlines are still stripped before escaping, causing incorrect cwd reports for directory names ending in a newline and truncating command and environment values.\n\n<details open>\n<summary><strong>1 open issue</strong></summary>\n\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Preserve trailing newlines when collecting values](https://github.com/microsoft/vscode/pull/354424#discussion_r4995304641) · New\n</details>\n\n<details>\n<summary><strong>What changed in this PR</strong></summary>\n\nUpdates fish shell integration to escape control characters in reported commands and working directories while preserving Unicode, addressing #354423 without reverting the #168804 fix.\n\n**Changes:**\n- Hex-encodes control characters from `0x01` through `0x1f`.\n- Retains backslash and semicolon escaping and clarifies the function’s documentation.\n\n| File | Description |\r\n| ---- | ----------- |\r\n| src/​vs/​workbench/​contrib/​terminal/​common/​scripts/​shellIntegration.fish | Adds control-character escaping to shell ",
+       "submittedAt": "2026-12-20T22:20:43Z",
+       "createdAt": "2026-12-20T22:20:42Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "copilot-pull-request-reviewer"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOAn8RLM8AAAABYiK91toAKDU3NWFkYjIyZDM5OTI2MzVlOTBlNGQwYTUyNjU4YTk2NmY2ZWZlNGI",
+       "commit": {
+        "oid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+        "message": "Keep trailing newlines when escaping fish shell integration values",
+        "committedDate": "2026-12-20T22:26:46Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOWIbdhM8AAAAB1rnLNg",
+       "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"29051a34a734c3b3fc8a934c4dd7b486abd2e824\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-21T00:20:02.850236Z\">2026-12-21T00:20:02.850236Z</relative-time> | `29051a3` | PR opened |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>",
+       "createdAt": "2026-12-21T00:19:08Z",
+       "url": "https://github.com/dev-c/freeagent-mcp/pull/43#issuecomment-7897467702",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "chatgpt-codex-connector"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOWIbdhM8AAAAB1robTw",
+       "body": "## [Codecov](https://app.codecov.io/gh/dev-c/freeagent-mcp/pull/43?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X) Report\n:white_check_mark: All modified and coverable lines are covered by tests.\n:white_check_mark: Project coverage is 90.11%. Comparing base ([`a669c8e`](https://app.codecov.io/gh/dev-c/freeagent-mcp/commit/a669c8e289909f0494418c3a7120f881d56f2172?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X)) to head ([`29051a3`](https://app.codecov.io/gh/dev-c/freeagent-mcp/commit/29051a34a734c3b3fc8a934c4dd7b486abd2e824?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X)).\n:white_check_mark: All tests successful. No failed tests found.\n\n<details><summary>Additional details and impacted files</summary>\n\n\n\n```diff\n@@           Coverage Diff           @@\n##             main      #43   +/-   ##\n=======================================\n  Coverage   90.11%   90.11%           \n=======================================\n  Files          61       61           \n  Lines        1062     1062           \n=======================================\n  Hits          957      957           \n  Misses        105      105           \n```\n</details>\n\n[:umbrella: View full report in Codecov by Harness](https://app.codecov.io/gh/dev-c/freeagen",
+       "createdAt": "2026-12-21T00:20:21Z",
+       "url": "https://github.com/dev-c/freeagent-mcp/pull/43#issuecomment-7897488207",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "codecov"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOTGdzqc8AAAAB1rrhbQ",
+       "body": "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n\n> [!IMPORTANT]\n> - [ ] <!-- {\"checkboxId\":\"e9bb8d72-00e8-4f67-9cb2-caf3b22574fe\"} --> Trigger review\n> \n> This repository does not receive automatic reviews because it has fewer than 10 stars.\n> \n> <details>\n> <summary><strong><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg\"><img src=\"https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg\" width=\"16\" height=\"16\" align=\"absmiddle\" alt=\"\"></picture> Run configuration</strong></summary>\n> <dl>\n> <dd>\n> <br>\n> \n> - **Source mode**: Auto\n> - **Repository**: Unavailable\n> - **Branch**: Unavailable\n> - **File**: No configuration file from this repository applied\n> - **Commit**: Unavailable\n> - **Layers**: Organization UI\n> - **Review profile**: ASSERTIVE\n> - **Plan**: Advanced\n> - **Run ID**: `b4e1ac0f-bd1e-4bb6-9c0d-99902dd5005b`\n> \n> </dd>\n> </dl>\n> </details>\n\n<!-- end of auto-generated comment: skip review by coderabbit.ai -->\n\n\n<!-- autopilot:start -->\n- [ ] <!-- {\"checkboxId\":\"2708ad07-9f24-4260-9c11-7dc76a49f2e3\"} --> <strong title=\"Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts\">Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts\n<!",
+       "createdAt": "2026-12-21T00:22:49Z",
+       "url": "https://github.com/dev-b/openroot/pull/267#issuecomment-7897538925",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "coderabbitai"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOV7m2g88AAAAB1rp58Q",
+       "body": "<!-- impact-comment -->\n## Análise de impacto\n\nGerada automaticamente a partir de `traceability.csv` e das dependências dos `tasks.md`. Atualizada a cada push; não edite.\n\n**Specs alteradas:** SPEC-018, SPEC-019, SPEC-020, SPEC-021, SPEC-022, SPEC-023, SPEC-024, SPEC-025, SPEC-030, SPEC-033, SPEC-034, SPEC-035\n\n### Requisitos afetados\n| Requisito | Spec dona / que cobre |\n|---|---|\n| RF-01.1 | SPEC-018 |\n| RF-01.2 | SPEC-018 |\n| RF-01.3 | SPEC-018 |\n| RF-01.4 | SPEC-018 |\n| RF-01.5 | SPEC-018 |\n| RF-01.6 | SPEC-018 |\n| RF-01.7 | SPEC-018 |\n| RF-03.9 | SPEC-014 |\n| RF-04.8 | SPEC-011 |\n| RF-05.7 | SPEC-012 |\n| RF-06.1 | SPEC-003 |\n| RF-07.4 | SPEC-013 |\n| RF-08.1 | SPEC-019 |\n| RF-08.10 | SPEC-023 |\n| RF-08.2 | SPEC-021 |\n| RF-08.3 | SPEC-019 |\n| RF-08.4 | SPEC-021 |\n| RF-08.5 | SPEC-021 |\n| RF-08.6 | SPEC-019 |\n| RF-08.7 | SPEC-019 |\n| RF-08.8 | SPEC-019 |\n| RF-08.9 | SPEC-023 |\n| RF-09.1 | SPEC-024 |\n| RF-09.2 | SPEC-024 |\n| RF-09.3 | SPEC-024 |\n| RF-09.4 | SPEC-024 |\n| RF-09.5 | SPEC-025 |\n| RF-09.6 | SPEC-023 |\n| RF-09.7 | SPEC-024 |\n| RF-09.8 | SPEC-024 |\n| RNF-02.4 | SPEC-019 |\n| RNF-02.5 | SPEC-003 |\n| RNF-04.1 | SPEC-022 |\n| RNF-04.2 | SPEC-018 |\n| RNF-04.3 | SPEC-018 |\n| RNF-04.4 | SPEC-022 |\n| RNF-04.5 | SPEC-022 |\n| RNF-04.6 | SPEC-018 |\n| RNF-04.7 | SPEC-022 |\n| RNF-04.8 | SPEC-022 |\n| RNF-05.1 | SPEC-022 |\n| RNF-05.2 | SPEC-022 |\n| RNF-05.3 | SPEC-019 |\n| RNF-05.4 | SPEC-022 |\n| RNF-05.5 | SPEC-022 |\n| RNF-05.6 | SPEC-022 |\n| RNF-09 | SPEC-022 |\n| RNF-10 |",
+       "createdAt": "2026-12-21T00:21:30Z",
+       "url": "https://github.com/dev-a/platform/pull/145#issuecomment-7897512433",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       }
+      }
+     ]
+    },
+    "recent": {
+     "nodes": [
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOAn8RLM8AAAABYiK91toAKDA3MjQ5MWE2NjFkYjVlNjA4M2VjOTVlNzM0YTRiZTA2ZTY3MDM3MmE",
+       "commit": {
+        "oid": "072491a661db5e6083ec95e734a4be06e670372a",
+        "message": "Escape control characters in fish shell integration values",
+        "committedDate": "2026-12-20T21:54:22Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOAn8RLM8AAAAB1p0kKg",
+       "body": "<!-- vscode-engineering-automations:codenotify -->\n## 📬 CODENOTIFY\n\nThe following users are being notified based on files changed in this PR:\n\n### @anthonykim1\n\nMatched files:\n- `src/vs/workbench/contrib/terminal/common/scripts/shellIntegration.fish`\n",
+       "createdAt": "2026-12-20T22:13:58Z",
+       "url": "https://github.com/microsoft/vscode/pull/354424#issuecomment-7895589930",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "vs-code-issue-moderation"
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOAn8RLM8AAAABf21lTQ",
+       "state": "COMMENTED",
+       "body": "<!-- ccr-overview-v2 -->\n\n### 🟡 Changes recommended\n\nTrailing newlines are still stripped before escaping, causing incorrect cwd reports for directory names ending in a newline and truncating command and environment values.\n\n<details open>\n<summary><strong>1 open issue</strong></summary>\n\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Preserve trailing newlines when collecting values](https://github.com/microsoft/vscode/pull/354424#discussion_r4995304641) · New\n</details>\n\n<details>\n<summary><strong>What changed in this PR</strong></summary>\n\nUpdates fish shell integration to escape control characters in reported commands and working directories while preserving Unicode, addressing #354423 without reverting the #168804 fix.\n\n**Changes:**\n- Hex-encodes control characters from `0x01` through `0x1f`.\n- Retains backslash and semicolon escaping and clarifies the function’s documentation.\n\n| File | Description |\r\n| ---- | ----------- |\r\n| src/​vs/​workbench/​contrib/​terminal/​common/​scripts/​shellIntegration.fish | Adds control-character escaping to shell ",
+       "submittedAt": "2026-12-20T22:20:43Z",
+       "createdAt": "2026-12-20T22:20:42Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "copilot-pull-request-reviewer"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOAn8RLM8AAAABYiK91toAKDU3NWFkYjIyZDM5OTI2MzVlOTBlNGQwYTUyNjU4YTk2NmY2ZWZlNGI",
+       "commit": {
+        "oid": "575adb22d3992635e90e4d0a52658a966f6efe4b",
+        "message": "Keep trailing newlines when escaping fish shell integration values",
+        "committedDate": "2026-12-20T22:26:46Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "dev-b",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOWIbdhM8AAAAB1rnLNg",
+       "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"29051a34a734c3b3fc8a934c4dd7b486abd2e824\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-21T00:20:02.850236Z\">2026-12-21T00:20:02.850236Z</relative-time> | `29051a3` | PR opened |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>",
+       "createdAt": "2026-12-21T00:19:08Z",
+       "url": "https://github.com/dev-c/freeagent-mcp/pull/43#issuecomment-7897467702",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "chatgpt-codex-connector"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOWIbdhM8AAAAB1robTw",
+       "body": "## [Codecov](https://app.codecov.io/gh/dev-c/freeagent-mcp/pull/43?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X) Report\n:white_check_mark: All modified and coverable lines are covered by tests.\n:white_check_mark: Project coverage is 90.11%. Comparing base ([`a669c8e`](https://app.codecov.io/gh/dev-c/freeagent-mcp/commit/a669c8e289909f0494418c3a7120f881d56f2172?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X)) to head ([`29051a3`](https://app.codecov.io/gh/dev-c/freeagent-mcp/commit/29051a34a734c3b3fc8a934c4dd7b486abd2e824?dropdown=coverage&el=desc&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Dev+X)).\n:white_check_mark: All tests successful. No failed tests found.\n\n<details><summary>Additional details and impacted files</summary>\n\n\n\n```diff\n@@           Coverage Diff           @@\n##             main      #43   +/-   ##\n=======================================\n  Coverage   90.11%   90.11%           \n=======================================\n  Files          61       61           \n  Lines        1062     1062           \n=======================================\n  Hits          957      957           \n  Misses        105      105           \n```\n</details>\n\n[:umbrella: View full report in Codecov by Harness](https://app.codecov.io/gh/dev-c/freeagen",
+       "createdAt": "2026-12-21T00:20:21Z",
+       "url": "https://github.com/dev-c/freeagent-mcp/pull/43#issuecomment-7897488207",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "codecov"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOTGdzqc8AAAAB1rrhbQ",
+       "body": "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n\n> [!IMPORTANT]\n> - [ ] <!-- {\"checkboxId\":\"e9bb8d72-00e8-4f67-9cb2-caf3b22574fe\"} --> Trigger review\n> \n> This repository does not receive automatic reviews because it has fewer than 10 stars.\n> \n> <details>\n> <summary><strong><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg\"><img src=\"https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg\" width=\"16\" height=\"16\" align=\"absmiddle\" alt=\"\"></picture> Run configuration</strong></summary>\n> <dl>\n> <dd>\n> <br>\n> \n> - **Source mode**: Auto\n> - **Repository**: Unavailable\n> - **Branch**: Unavailable\n> - **File**: No configuration file from this repository applied\n> - **Commit**: Unavailable\n> - **Layers**: Organization UI\n> - **Review profile**: ASSERTIVE\n> - **Plan**: Advanced\n> - **Run ID**: `b4e1ac0f-bd1e-4bb6-9c0d-99902dd5005b`\n> \n> </dd>\n> </dl>\n> </details>\n\n<!-- end of auto-generated comment: skip review by coderabbit.ai -->\n\n\n<!-- autopilot:start -->\n- [ ] <!-- {\"checkboxId\":\"2708ad07-9f24-4260-9c11-7dc76a49f2e3\"} --> <strong title=\"Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts\">Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts\n<!",
+       "createdAt": "2026-12-21T00:22:49Z",
+       "url": "https://github.com/dev-b/openroot/pull/267#issuecomment-7897538925",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "coderabbitai"
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOV7m2g88AAAAB1rp58Q",
+       "body": "<!-- impact-comment -->\n## Análise de impacto\n\nGerada automaticamente a partir de `traceability.csv` e das dependências dos `tasks.md`. Atualizada a cada push; não edite.\n\n**Specs alteradas:** SPEC-018, SPEC-019, SPEC-020, SPEC-021, SPEC-022, SPEC-023, SPEC-024, SPEC-025, SPEC-030, SPEC-033, SPEC-034, SPEC-035\n\n### Requisitos afetados\n| Requisito | Spec dona / que cobre |\n|---|---|\n| RF-01.1 | SPEC-018 |\n| RF-01.2 | SPEC-018 |\n| RF-01.3 | SPEC-018 |\n| RF-01.4 | SPEC-018 |\n| RF-01.5 | SPEC-018 |\n| RF-01.6 | SPEC-018 |\n| RF-01.7 | SPEC-018 |\n| RF-03.9 | SPEC-014 |\n| RF-04.8 | SPEC-011 |\n| RF-05.7 | SPEC-012 |\n| RF-06.1 | SPEC-003 |\n| RF-07.4 | SPEC-013 |\n| RF-08.1 | SPEC-019 |\n| RF-08.10 | SPEC-023 |\n| RF-08.2 | SPEC-021 |\n| RF-08.3 | SPEC-019 |\n| RF-08.4 | SPEC-021 |\n| RF-08.5 | SPEC-021 |\n| RF-08.6 | SPEC-019 |\n| RF-08.7 | SPEC-019 |\n| RF-08.8 | SPEC-019 |\n| RF-08.9 | SPEC-023 |\n| RF-09.1 | SPEC-024 |\n| RF-09.2 | SPEC-024 |\n| RF-09.3 | SPEC-024 |\n| RF-09.4 | SPEC-024 |\n| RF-09.5 | SPEC-025 |\n| RF-09.6 | SPEC-023 |\n| RF-09.7 | SPEC-024 |\n| RF-09.8 | SPEC-024 |\n| RNF-02.4 | SPEC-019 |\n| RNF-02.5 | SPEC-003 |\n| RNF-04.1 | SPEC-022 |\n| RNF-04.2 | SPEC-018 |\n| RNF-04.3 | SPEC-018 |\n| RNF-04.4 | SPEC-022 |\n| RNF-04.5 | SPEC-022 |\n| RNF-04.6 | SPEC-018 |\n| RNF-04.7 | SPEC-022 |\n| RNF-04.8 | SPEC-022 |\n| RNF-05.1 | SPEC-022 |\n| RNF-05.2 | SPEC-022 |\n| RNF-05.3 | SPEC-019 |\n| RNF-05.4 | SPEC-022 |\n| RNF-05.5 | SPEC-022 |\n| RNF-05.6 | SPEC-022 |\n| RNF-09 | SPEC-022 |\n| RNF-10 |",
+       "createdAt": "2026-12-21T00:21:30Z",
+       "url": "https://github.com/dev-a/platform/pull/145#issuecomment-7897512433",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "id": "PRRT_kwDOAn8RLM7Gw0fC",
+       "isResolved": false,
+       "isOutdated": true,
+       "path": "src/vs/workbench/contrib/terminal/common/scripts/shellIntegration.fish",
+       "line": null,
+       "originalLine": 137,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOAn8RLM8AAAABKb5MwQ",
+          "body": "`string collect` trims all trailing newlines, so a value such as `/tmp/directory\\n` loses its final character before the `0a` replacement runs. Cwd reports therefore still identify the wrong directory when its name ends in a newline, and command/environment values are also truncated. Preserve the original trailing newlines through both collections—for example, append a sentinel and remove it after escaping.",
+          "createdAt": "2026-12-20T22:20:43Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -124,10 +124,17 @@ end\n \n \n # Escape a value for use in the 'P' (\"Property\") or 'E' (\"Command Line\") sequences.\n-# Backslashes are doubled and non-alphanumeric characters are hex encoded.\n+# Backslashes are doubled, and semi-colons and control characters are hex encoded,",
+          "url": "https://github.com/microsoft/vscode/pull/354424#discussion_r4995304641",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "copilot-pull-request-reviewer"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOAn8RLM8AAAABf21lTQ"
+          }
+         },
+         {
+          "id": "PRRC_kwDOAn8RLM8AAAABKb5uqQ",
+          "body": "Gg",
+          "createdAt": "2026-12-20T22:22:47Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -124,10 +124,17 @@ end\n \n \n # Escape a value for use in the 'P' (\"Property\") or 'E' (\"Command Line\") sequences.\n-# Backslashes are doubled and non-alphanumeric characters are hex encoded.\n+# Backslashes are doubled, and semi-colons and control characters are hex encoded,",
+          "url": "https://github.com/microsoft/vscode/pull/354424#discussion_r4995313321",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-a",
+           "name": null
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOAn8RLM8AAAABf22LEQ"
+          }
+         },
+         {
+          "id": "PRRC_kwDOAn8RLM8AAAABKb5xlw",
+          "body": "Gggg",
+          "createdAt": "2026-12-20T22:22:59Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -124,10 +124,17 @@ end\n \n \n # Escape a value for use in the 'P' (\"Property\") or 'E' (\"Command Line\") sequences.\n-# Backslashes are doubled and non-alphanumeric characters are hex encoded.\n+# Backslashes are doubled, and semi-colons and control characters are hex encoded,",
+          "url": "https://github.com/microsoft/vscode/pull/354424#discussion_r4995314071",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-a",
+           "name": null
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOAn8RLM8AAAABf22OQw"
+          }
+         },
+         {
+          "id": "PRRC_kwDOAn8RLM8AAAABKb52aA",
+          "body": "> `string collect` trims all trailing newlines, so a value such as `/tmp/directory\\n` loses its final character before the `0a` replacement runs. Cwd reports therefore still identify the wrong directory when its name ends in a newline, and command/environment values are also truncated. Preserve the original trailing newlines through both collections—for example, append a sentinel and remove it after escaping.\n\n",
+          "createdAt": "2026-12-20T22:23:19Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -124,10 +124,17 @@ end\n \n \n # Escape a value for use in the 'P' (\"Property\") or 'E' (\"Command Line\") sequences.\n-# Backslashes are doubled and non-alphanumeric characters are hex encoded.\n+# Backslashes are doubled, and semi-colons and control characters are hex encoded,",
+          "url": "https://github.com/microsoft/vscode/pull/354424#discussion_r4995315304",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-a",
+           "name": null
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOAn8RLM8AAAABf22T5Q"
+          }
+         },
+         {
+          "id": "PRRC_kwDOAn8RLM8AAAABKb7oGw",
+          "body": "Checked, /tmp/dir with a trailing newline came back as /tmp/dir (main loses it too). It now adds a . before escaping and strips it at the end. Same harness, 12/12 round trip, incl. that dir, a command ending in two newlines, an empty value and values ending in a dot.",
+          "createdAt": "2026-12-20T22:30:41Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -124,10 +124,17 @@ end\n \n \n # Escape a value for use in the 'P' (\"Property\") or 'E' (\"Command Line\") sequences.\n-# Backslashes are doubled and non-alphanumeric characters are hex encoded.\n+# Backslashes are doubled, and semi-colons and control characters are hex encoded,",
+          "url": "https://github.com/microsoft/vscode/pull/354424#discussion_r4995344411",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOAn8RLM8AAAABf24Svg"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "pending": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

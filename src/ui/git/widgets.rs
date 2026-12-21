@@ -524,6 +524,9 @@ fn span_font(sp: &Span, size_bold: bool) -> Font {
     }
 }
 
+/// What an inline item may go past its room by, in points: rounding.
+const FIT_SLACK: f32 = 0.5;
+
 /// Inline items from `x`, up to `right`: texts, avatars, chips, counts,
 /// icons with a word. Items that do not fit are left out from the end;
 /// the last text is cut instead when it can be. Returns where they end.
@@ -544,18 +547,23 @@ fn inlines(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, items:
                 let font = span_font(sp, false);
                 at += text_cut(ui, out, at, cy, &sp.text, (font, size, span_color(sp, selected, hover)), room);
             }
+            // Measured as `inlines_width` measures them, with a hair to
+            // spare: `room` is `right` less where the row put the items
+            // (`right` less their width), which in f32 can come out a hair
+            // under that width.
             Inline::Chip(c) => {
-                if chip_width(ui, c) > room {
+                if chip_width(ui, c) > room + FIT_SLACK * s {
                     break;
                 }
                 at = chip(ui, out, at, cy, c).x + chip_width(ui, c);
             }
             Inline::Counts(a, r) => {
-                let w = counts(*a, *r).iter().map(|(t, _)| ui.width(t, Font::Mono, size)).sum::<f32>() + 6.0 * s;
-                if w > room {
+                let parts = counts(*a, *r);
+                let w = parts.iter().map(|(t, _)| ui.width(t, Font::Mono, size)).sum::<f32>() + 6.0 * s * parts.len().saturating_sub(1) as f32;
+                if w > room + FIT_SLACK * s {
                     break;
                 }
-                at += draw_counts(ui, out, at + w - 6.0 * s * (counts(*a, *r).len() == 1) as u8 as f32, cy, *a, *r);
+                at += draw_counts(ui, out, at + w, cy, *a, *r);
             }
         }
     }
@@ -936,7 +944,8 @@ fn dialog_layout(ui: &mut Ui, d: &DialogView, w: f32) -> (Lines, Lines, f32) {
 /// The confirmation over `panel`: a flat scrim, then the dialog with its
 /// hard shadow, centred. Controls hit as `GitDialog(control)`; the rest
 /// of the panel is `GitScrim`, which takes clicks and does nothing.
-pub(in crate::ui) fn dialog(ui: &mut Ui, out: &mut Vec<Prim>, panel: Rect, d: &DialogView, hover: crate::ui::Hit) {
+/// Returns the dialog's rect.
+pub(in crate::ui) fn dialog(ui: &mut Ui, out: &mut Vec<Prim>, panel: Rect, d: &DialogView, hover: crate::ui::Hit) -> Rect {
     let (s, hair) = (ui.s, ui.hair);
     quad(out, panel, 0.0, SCRIM);
     ui.hits.push((panel, Hit::GitScrim));
@@ -1024,6 +1033,7 @@ pub(in crate::ui) fn dialog(ui: &mut Ui, out: &mut Vec<Prim>, panel: Rect, d: &D
         Control::Confirm => focus_ring(out, confirm, 7.0 * s, s),
         _ => {}
     }
+    r
 }
 
 // Icons ---------------------------------------------------------------------
@@ -1256,6 +1266,33 @@ mod tests {
         // Four people do not all share one colour.
         let rings: std::collections::HashSet<_> = ["you", "Zoë Ångström", "Kenji Mori", "Priya Natarajan"].iter().map(|n| format!("{:?}", ring(n))).collect();
         assert!(rings.len() > 1);
+    }
+
+    #[test]
+    fn a_rows_counts_are_drawn_wherever_the_row_is() {
+        // The counts are placed at `right` less their width; in f32 the room
+        // left from there can come out a hair under it, and one count alone
+        // was measured 6 points wider than it is: either dropped them.
+        let mut m = Fake;
+        for (a, r, want) in [(201, 1, vec!["+201", "−1"]), (1, 1, vec!["+1", "−1"]), (38, 0, vec!["+38"]), (0, 4, vec!["−4"])] {
+            for k in 0..400 {
+                let x = 3.0 + k as f32 * 0.37;
+                let row = OneLine {
+                    lead: Lead::None,
+                    text: vec![Span::mono("src/"), Span::mono("store.rs")],
+                    right: vec![Inline::Counts(a, r)],
+                    hints: Vec::new(),
+                    keep_last: true,
+                };
+                for s in [1.0, 2.0] {
+                    let mut u = ui(&mut m, s);
+                    let mut out = Vec::new();
+                    one_line_row(&mut u, &mut out, Rect::new(x * s, 10.0, 317.3 * s, 28.0 * s), &row, false, false);
+                    let drawn: Vec<&str> = out.iter().filter_map(|p| if let Prim::Label(l) = p { Some(l.text.as_str()) } else { None }).filter(|t| want.contains(t)).collect();
+                    assert_eq!(drawn, want, "+{a} −{r} at x {x} scale {s}");
+                }
+            }
+        }
     }
 
     #[test]

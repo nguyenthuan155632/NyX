@@ -142,6 +142,11 @@ pub struct PrComment {
     pub created_at: i64,
     /// Its link.
     pub url: String,
+    /// The author is an app (`github-actions`, `codecov`), not a person.
+    pub bot: bool,
+    /// Why it is hidden on GitHub ("outdated", "off topic"), when it is:
+    /// GitHub folds it.
+    pub minimized: Option<String>,
 }
 
 /// A submitted review.
@@ -157,6 +162,10 @@ pub struct Review {
     pub body: String,
     /// When it was submitted, in seconds since the Unix epoch.
     pub submitted_at: i64,
+    /// The reviewer is an app, not a person.
+    pub bot: bool,
+    /// Why it is hidden on GitHub, when it is.
+    pub minimized: Option<String>,
 }
 
 /// A comment in a review thread.
@@ -174,6 +183,10 @@ pub struct ThreadComment {
     pub pending: bool,
     /// Its link.
     pub url: String,
+    /// The author is an app, not a person.
+    pub bot: bool,
+    /// Why it is hidden on GitHub, when it is.
+    pub minimized: Option<String>,
 }
 
 /// A review thread on a line (or lines) of a file.
@@ -234,6 +247,9 @@ pub enum TimelineItem {
     Comment(PrComment),
     /// A review thread, right after the review that started it.
     Thread(ReviewThread),
+    /// This many entries between the first hundred and the last hundred
+    /// were not read: they are on GitHub.
+    Gap(u32),
 }
 
 impl TimelineItem {
@@ -245,6 +261,7 @@ impl TimelineItem {
             TimelineItem::Review(r) => r.submitted_at,
             TimelineItem::Comment(c) => c.created_at,
             TimelineItem::Thread(t) => t.created_at(),
+            TimelineItem::Gap(_) => 0,
         }
     }
 }
@@ -305,11 +322,9 @@ pub struct PullRequestDetail {
     pub reviewers: Vec<Reviewer>,
     /// Labels.
     pub labels: Vec<Label>,
-    /// The conversation in order.
+    /// The conversation in order: its first 100 entries and its last 100,
+    /// with a [`TimelineItem::Gap`] between them when they do not meet.
     pub timeline: Vec<TimelineItem>,
-    /// The timeline has more than its first 100 entries; the rest are left
-    /// out.
-    pub timeline_truncated: bool,
     /// Every review thread (the first 100), the viewer's pending ones
     /// included, for the review screen.
     pub threads: Vec<ReviewThread>,
@@ -504,16 +519,18 @@ const DETAIL_QUERY: &str = concat!(
           annotations(first: 1) { nodes { message title path } }
           checkSuite { app { name } workflowRun { workflow { name } } } }
         ... on StatusContext { context state description targetUrl createdAt isRequired(pullRequestNumber: $number) } } } } } } }
-      timelineItems(first: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { pageInfo { hasNextPage endCursor } nodes { __typename
-        ... on PullRequestCommit { commit { oid message committedDate parents { totalCount } author { name user { login name } } } }
-        ... on PullRequestReview { id state body submittedAt createdAt author { login ... on User { name } } }
-        ... on IssueComment { id body createdAt url author { login ... on User { name } } } } }
+      timelineItems(first: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { totalCount: filteredCount pageInfo { hasNextPage endCursor } nodes { ...Item } }
+      recent: timelineItems(last: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { nodes { ...Item } }
       reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine startLine diffSide
-        comments(first: 50) { nodes { id body createdAt state diffHunk url author { login ... on User { name } } pullRequestReview { id } } } } }
+        comments(first: 50) { nodes { id body createdAt state diffHunk url isMinimized minimizedReason author { __typename login ... on User { name } } pullRequestReview { id } } } } }
       pending: reviews(first: 1, states: [PENDING]) { nodes { id body comments(first: 100) { totalCount nodes { path } } } }
     }
   }
 }
+fragment Item on PullRequestTimelineItems { __typename
+  ... on PullRequestCommit { id commit { oid message committedDate parents { totalCount } author { name user { login name } } } }
+  ... on PullRequestReview { id state body submittedAt createdAt isMinimized minimizedReason author { __typename login ... on User { name } } comments(first: 1) { totalCount nodes { replyTo { id } } } }
+  ... on IssueComment { id body createdAt url isMinimized minimizedReason author { __typename login ... on User { name } } } }
 ",
     pr_fragment!()
 );
@@ -539,6 +556,34 @@ struct RawFullCommit {
     author: Option<RawGitActor>,
 }
 
+/// An author: a user, a bot (an app, such as `github-actions`), an
+/// organization or a mannequin; `null` for a deleted account.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawAuthor {
+    #[serde(rename = "__typename")]
+    typename: String,
+    login: String,
+    name: Option<String>,
+}
+
+/// The person, and whether it is an app.
+fn author(raw: Option<RawAuthor>) -> (Person, bool) {
+    let bot = raw.as_ref().is_some_and(|a| a.typename == "Bot");
+    (Person::from_raw(raw.map(|a| RawActor { login: a.login, name: a.name })), bot)
+}
+
+/// Why a comment is hidden on GitHub, in words ("off topic"), when it is.
+fn minimized(is: bool, reason: Option<String>) -> Option<String> {
+    is.then(|| reason.map(|r| r.to_lowercase().replace(['-', '_'], " ")).filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "hidden".into()))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawReviewComment {
+    reply_to: Option<IdOnly>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct RawTimelineItem {
@@ -551,7 +596,11 @@ struct RawTimelineItem {
     submitted_at: Option<String>,
     created_at: Option<String>,
     url: String,
-    author: Option<RawActor>,
+    is_minimized: bool,
+    minimized_reason: Option<String>,
+    author: Option<RawAuthor>,
+    /// A review's first comment: whether it started a thread.
+    comments: Option<Nodes<RawReviewComment>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -563,7 +612,9 @@ struct RawThreadComment {
     state: String,
     diff_hunk: String,
     url: String,
-    author: Option<RawActor>,
+    is_minimized: bool,
+    minimized_reason: Option<String>,
+    author: Option<RawAuthor>,
     pull_request_review: Option<IdOnly>,
 }
 
@@ -608,6 +659,7 @@ struct RawDetail {
     all_commits: Option<Nodes<RawCommitNode<RawFullCommit>>>,
     check_commit: Option<Nodes<RawCommitNode<RawCheckCommit>>>,
     timeline_items: Option<Nodes<RawTimelineItem>>,
+    recent: Option<Nodes<RawTimelineItem>>,
     review_threads: Option<Nodes<RawThread>>,
     pending: Option<Nodes<RawPending>>,
     review_requests: Option<Nodes<RawRequest>>,
@@ -686,7 +738,11 @@ fn thread_from_raw(t: RawThread) -> ReviewThread {
         outdated: t.is_outdated,
         comments: raw_comments
             .into_iter()
-            .map(|c| ThreadComment { id: c.id, author: Person::from_raw(c.author), body: c.body, created_at: parse_time(&c.created_at).unwrap_or(0), pending: c.state == "PENDING", url: c.url })
+            .map(|c| {
+                let (who, bot) = author(c.author);
+                let minimized = minimized(c.is_minimized, c.minimized_reason);
+                ThreadComment { id: c.id, author: who, body: c.body, created_at: parse_time(&c.created_at).unwrap_or(0), pending: c.state == "PENDING", url: c.url, bot, minimized }
+            })
             .collect(),
         diff_hunk,
         context,
@@ -721,14 +777,24 @@ fn reviewers(requests: Vec<RawRequest>, reviews: Vec<RawLatestReview>, author: &
 }
 
 /// The timeline: commits grouped by author while consecutive, reviews
-/// followed by the threads they started, comments; the viewer's pending
-/// review is left out, and so is an empty "commented" review with no
-/// thread of its own (GitHub makes one for every reply in a thread).
-/// Threads whose review is not in the timeline come last, oldest first.
-fn build_timeline(raw: Vec<RawTimelineItem>, threads: &[ReviewThread]) -> Vec<TimelineItem> {
+/// followed by the threads they started, comments, bots' included; the
+/// viewer's pending review is left out, and so is an empty "commented"
+/// review with no thread of its own whose comments are all replies (GitHub
+/// makes one for every reply in a thread, and shows the reply in its
+/// thread). `head` is the first entries, `tail` the last ones not in
+/// `head`, and `gap` how many between them were not read. Threads whose
+/// review is not in the timeline come last, oldest first.
+fn build_timeline(head: Vec<RawTimelineItem>, gap: u32, tail: Vec<RawTimelineItem>, threads: &[ReviewThread]) -> Vec<TimelineItem> {
     let mut out: Vec<TimelineItem> = Vec::new();
     let mut placed = vec![false; threads.len()];
-    for item in raw {
+    // `None` is the place of the gap.
+    for item in head.into_iter().map(Some).chain(std::iter::once(None)).chain(tail.into_iter().map(Some)) {
+        let Some(item) = item else {
+            if gap > 0 {
+                out.push(TimelineItem::Gap(gap));
+            }
+            continue;
+        };
         match item.typename.as_str() {
             "PullRequestCommit" => {
                 let Some(commit) = item.commit else { continue };
@@ -743,23 +809,33 @@ fn build_timeline(raw: Vec<RawTimelineItem>, threads: &[ReviewThread]) -> Vec<Ti
                     continue;
                 }
                 let mine: Vec<usize> = threads.iter().enumerate().filter(|(i, t)| !placed[*i] && t.review_id.as_deref() == Some(item.id.as_str())).map(|(i, _)| i).collect();
-                if item.state == "COMMENTED" && item.body.trim().is_empty() && mine.is_empty() {
+                // It started a thread that is not among those read (past
+                // the first 100): it is shown, as GitHub shows it.
+                let starts_thread = item.comments.as_ref().is_some_and(|c| c.total_count > 0 && c.nodes.first().is_some_and(|n| n.as_ref().is_some_and(|n| n.reply_to.is_none())));
+                if item.state == "COMMENTED" && item.body.trim().is_empty() && mine.is_empty() && !starts_thread {
                     continue;
                 }
                 let time = item.submitted_at.as_deref().or(item.created_at.as_deref()).and_then(parse_time).unwrap_or(0);
-                out.push(TimelineItem::Review(Review { id: item.id, author: Person::from_raw(item.author), state: ReviewState::from_raw(&item.state), body: item.body, submitted_at: time }));
+                let (who, bot) = author(item.author);
+                let minimized = minimized(item.is_minimized, item.minimized_reason);
+                out.push(TimelineItem::Review(Review { id: item.id, author: who, state: ReviewState::from_raw(&item.state), body: item.body, submitted_at: time, bot, minimized }));
                 for i in mine {
                     placed[i] = true;
                     out.push(TimelineItem::Thread(threads[i].clone()));
                 }
             }
-            "IssueComment" => out.push(TimelineItem::Comment(PrComment {
-                id: item.id,
-                author: Person::from_raw(item.author),
-                body: item.body,
-                created_at: item.created_at.as_deref().and_then(parse_time).unwrap_or(0),
-                url: item.url,
-            })),
+            "IssueComment" => {
+                let (who, bot) = author(item.author);
+                out.push(TimelineItem::Comment(PrComment {
+                    id: item.id,
+                    author: who,
+                    body: item.body,
+                    created_at: item.created_at.as_deref().and_then(parse_time).unwrap_or(0),
+                    url: item.url,
+                    bot,
+                    minimized: minimized(item.is_minimized, item.minimized_reason),
+                }));
+            }
             _ => {}
         }
     }
@@ -794,9 +870,22 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
     checks.sort_by(|a, b| check_rank(a.state).cmp(&check_rank(b.state)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
 
     let threads: Vec<ReviewThread> = items(raw.review_threads).into_iter().map(thread_from_raw).collect();
-    let timeline_conn = raw.timeline_items;
-    let timeline_truncated = timeline_conn.as_ref().is_some_and(|t| t.next().is_some());
-    let timeline = build_timeline(timeline_conn.map(|t| t.items().collect()).unwrap_or_default(), &threads);
+    // The first 100 entries and the last 100: on a long pull request (a
+    // bot reviewing every push fills it fast) the newest are the ones read
+    // most, and what lies between them is counted.
+    let first = raw.timeline_items;
+    let more = first.as_ref().is_some_and(|t| t.page_info.as_ref().is_some_and(|p| p.has_next_page));
+    let count = first.as_ref().map_or(0, |t| t.total_count) as usize;
+    let head: Vec<RawTimelineItem> = items(first);
+    let tail: Vec<RawTimelineItem> = if more {
+        let seen: std::collections::HashSet<String> = head.iter().map(|i| i.id.clone()).filter(|id| !id.is_empty()).collect();
+        items(raw.recent).into_iter().filter(|i| i.id.is_empty() || !seen.contains(&i.id)).collect()
+    } else {
+        Vec::new()
+    };
+    // Unknown how many when only the first page came: at least one.
+    let gap = if more { count.saturating_sub(head.len() + tail.len()).max(usize::from(tail.is_empty())) as u32 } else { 0 };
+    let timeline = build_timeline(head, gap, tail, &threads);
 
     Ok(PullRequestDetail {
         body: raw.body,
@@ -808,7 +897,6 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
         reviewers: reviewers(items(raw.review_requests), items(raw.latest_reviews), &summary.author.login),
         labels: items(raw.labels).into_iter().map(|l| Label { name: l.name, color: l.color }).collect(),
         timeline,
-        timeline_truncated,
         threads,
         mergeable: match raw.mergeable.as_str() {
             "MERGEABLE" => Mergeable::Mergeable,
@@ -916,6 +1004,7 @@ mod tests {
                 TimelineItem::Review(r) => format!("review {} {:?}", r.author.login, r.state),
                 TimelineItem::Comment(c) => format!("comment {}", c.author.login),
                 TimelineItem::Thread(t) => format!("thread {}:{}", t.path, t.line.or(t.original_line).unwrap_or(0)),
+                TimelineItem::Gap(n) => format!("gap {n}"),
             })
             .collect();
         assert_eq!(
@@ -930,7 +1019,7 @@ mod tests {
                 "thread crates/nyx-ui/src/palette/view.rs:4",
             ]
         );
-        assert!(!d.timeline_truncated);
+        assert!(!d.timeline.iter().any(|i| matches!(i, TimelineItem::Gap(_))));
         let TimelineItem::Review(review) = &d.timeline[3] else { panic!() };
         assert_eq!(review.body, "Ranking reads well. One question about the bonus weight inline.");
         let TimelineItem::Thread(thread) = &d.timeline[4] else { panic!() };
@@ -1057,5 +1146,139 @@ mod tests {
     fn missing_pull_request_is_not_found() {
         let data = json!({ "viewer": { "login": "you-dev" }, "repository": { "squashMergeAllowed": true, "pullRequest": null } });
         assert!(matches!(parse_detail(&data), Err(crate::Error::NotFound(_))));
+    }
+
+    fn entries(d: &PullRequestDetail) -> Vec<String> {
+        d.timeline
+            .iter()
+            .map(|item| match item {
+                TimelineItem::Commits { commits, .. } => format!("commits {}", commits.len()),
+                TimelineItem::Review(r) => format!("review {}{} {:?}", r.author.login, if r.bot { " (bot)" } else { "" }, r.state),
+                TimelineItem::Comment(c) => format!("comment {}{}", c.author.login, if c.bot { " (bot)" } else { "" }),
+                TimelineItem::Thread(t) => format!("thread {}", t.comments.first().map_or("", |c| c.author.login.as_str())),
+                TimelineItem::Gap(n) => format!("gap {n}"),
+            })
+            .collect()
+    }
+
+    /// Bots' comments and reviews, as GitHub sent them for public pull
+    /// requests (bodies cut, people's logins made up): every one is in the
+    /// timeline, marked as a bot's, its body whole.
+    #[test]
+    fn bot_comments_and_reviews_are_in_the_timeline() {
+        let d = parse_detail(&fixture("pr-bots.json")).unwrap();
+        assert_eq!(
+            entries(&d),
+            [
+                "commits 1",
+                "comment vs-code-issue-moderation (bot)",
+                "review copilot-pull-request-reviewer (bot) Commented",
+                "thread copilot-pull-request-reviewer",
+                "commits 1",
+                "comment chatgpt-codex-connector (bot)",
+                "comment codecov (bot)",
+                "comment coderabbitai (bot)",
+                "comment github-actions (bot)",
+            ]
+        );
+        let TimelineItem::Review(review) = &d.timeline[2] else { panic!() };
+        assert!(review.body.contains("Changes recommended"));
+        let TimelineItem::Thread(thread) = &d.timeline[3] else { panic!() };
+        let bots: Vec<(&str, bool)> = thread.comments.iter().map(|c| (c.author.login.as_str(), c.bot)).collect();
+        assert_eq!(bots[0], ("copilot-pull-request-reviewer", true));
+        assert!(bots[1..].iter().all(|&(_, bot)| !bot), "people's replies are not bots': {bots:?}");
+        for item in &d.timeline {
+            if let TimelineItem::Comment(c) = item {
+                assert!(c.body.len() > 200 && c.minimized.is_none() && !c.url.is_empty(), "{c:?}");
+            }
+        }
+    }
+
+    /// A deleted app's comment (no author) is the ghost's; a hidden one
+    /// says why, and is still there.
+    #[test]
+    fn deleted_and_hidden_comments_stay() {
+        let mut data = fixture("pr-bots.json");
+        let nodes = data.pointer_mut("/repository/pullRequest/timelineItems/nodes").unwrap().as_array_mut().unwrap();
+        nodes[1]["author"] = Value::Null;
+        nodes[4]["isMinimized"] = json!(true);
+        nodes[4]["minimizedReason"] = json!("OFF_TOPIC");
+        nodes[5]["isMinimized"] = json!(true);
+        nodes[5]["minimizedReason"] = json!("outdated");
+        let d = parse_detail(&data).unwrap();
+        let comments: Vec<(&str, bool, Option<&str>)> = d
+            .timeline
+            .iter()
+            .filter_map(|i| if let TimelineItem::Comment(c) = i { Some((c.author.login.as_str(), c.bot, c.minimized.as_deref())) } else { None })
+            .collect();
+        assert_eq!(comments[..3], [("ghost", false, None), ("chatgpt-codex-connector", true, Some("off topic")), ("codecov", true, Some("outdated"))]);
+        assert_eq!(comments.len(), 5);
+    }
+
+    /// A pull request with 128 entries, a bot reviewing every push: the
+    /// first ones and the newest ones are read, the count between them is
+    /// a gap, and the last approval is there. Bots' empty reviews that
+    /// started threads are kept, those of their threads not read too.
+    #[test]
+    fn a_long_timeline_keeps_its_newest_entries() {
+        let d = parse_detail(&fixture("pr-long.json")).unwrap();
+        let e = entries(&d);
+        assert_eq!(e.iter().filter(|s| s.starts_with("gap")).collect::<Vec<_>>(), ["gap 104"]);
+        assert_eq!(e.last().map(String::as_str), Some("review dev-c Approved"));
+        assert!(e.contains(&"review chatgpt-codex-connector (bot) Commented".to_string()), "{e:?}");
+        // Its thread is past the hundred read: the review shows alone.
+        let kept = e.iter().filter(|s| *s == "review github-actions (bot) Commented").count();
+        assert_eq!(kept, 9, "{e:?}");
+        let gap = e.iter().position(|s| s.starts_with("gap")).unwrap();
+        assert!(e[..gap].contains(&"comment github-actions (bot)".to_string()));
+
+        // A review whose only comment replies in a thread is left out, as
+        // GitHub shows the reply in its thread.
+        let mut data = fixture("pr-long.json");
+        let recent = data.pointer_mut("/repository/pullRequest/recent/nodes").unwrap().as_array_mut().unwrap();
+        let last_bot = recent.iter().rposition(|n| n["author"]["login"] == "github-actions").unwrap();
+        recent[last_bot]["comments"]["nodes"][0]["replyTo"] = json!({ "id": "PRRC_1" });
+        let e2 = entries(&parse_detail(&data).unwrap());
+        assert_eq!(e2.iter().filter(|s| *s == "review github-actions (bot) Commented").count(), kept - 1);
+    }
+
+    /// When the first and last hundred overlap, the entries in both show
+    /// once and there is no gap.
+    #[test]
+    fn overlapping_pages_meet() {
+        let mut data = fixture("pr-long.json");
+        let pr = data.pointer_mut("/repository/pullRequest").unwrap();
+        let head = pr["timelineItems"]["nodes"].as_array().unwrap().clone();
+        let tail = pr["recent"]["nodes"].as_array().unwrap().clone();
+        pr["recent"]["nodes"] = Value::Array(head[6..].iter().chain(&tail[..6]).cloned().collect());
+        pr["timelineItems"]["totalCount"] = json!(18);
+        let d = parse_detail(&data).unwrap();
+        assert!(!d.timeline.iter().any(|i| matches!(i, TimelineItem::Gap(_))));
+        let mut ids: Vec<&str> = d
+            .timeline
+            .iter()
+            .filter_map(|i| match i {
+                TimelineItem::Review(r) => Some(r.id.as_str()),
+                TimelineItem::Comment(c) => Some(c.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "an entry in both pages shows once");
+        let commits: usize = d.timeline.iter().map(|i| if let TimelineItem::Commits { commits, .. } = i { commits.len() } else { 0 }).sum();
+        assert_eq!(commits, 10);
+    }
+
+    /// A page that says there is more, without the last entries (an
+    /// answer of an older shape): still a gap, of at least one.
+    #[test]
+    fn more_without_the_last_page_is_a_gap() {
+        let mut data = fixture("pr-long.json");
+        data.pointer_mut("/repository/pullRequest").unwrap().as_object_mut().unwrap().remove("recent");
+        data["repository"]["pullRequest"]["timelineItems"].as_object_mut().unwrap().remove("totalCount");
+        let e = entries(&parse_detail(&data).unwrap());
+        assert!(e.contains(&"gap 1".to_string()), "{e:?}");
     }
 }

@@ -23,7 +23,7 @@ use nyx_git::github::{
 use nyx_git::{Error, LineKind};
 
 use super::dialog::{Confirm, Dialog};
-use super::github::{Access, PULL_LANE, WRITE_LANE};
+use super::github::{Access, FILES_LANE, PULL_LANE, WRITE_LANE};
 use super::markdown::{self, ParaKind, wrap, wrap_plain};
 use super::list::Page;
 use super::pulls::{access_notice, epoch, short_age, state_icon};
@@ -339,10 +339,15 @@ impl Stack {
         }
     }
 
-    /// Markdown `md` wrapped to `width`, paragraphs 8 apart.
+    /// Markdown `md` wrapped to `width`, paragraphs 8 apart; a dim "No
+    /// text" when it reduces to nothing (only images or markup), so the
+    /// entry is still seen and can be opened on GitHub.
     #[allow(clippy::too_many_arguments)]
     fn markdown(&mut self, md: &str, width: f32, mono: f32, indent: f32, card: Option<CardPart>, rail: Rail) {
         let paras = markdown::reduce(md);
+        if paras.is_empty() {
+            self.text(&[Span::plain("No text").tone(Tone::Dim)], width, mono, indent, card, rail, false);
+        }
         for (k, p) in paras.iter().enumerate() {
             if k > 0 && !(p.kind == ParaKind::Code && paras[k - 1].kind == ParaKind::Code) {
                 let tight = matches!((paras[k - 1].kind, p.kind), (ParaKind::Item(_), ParaKind::Item(_)));
@@ -355,6 +360,16 @@ impl Stack {
                 ParaKind::Text | ParaKind::Code => (0.0, false),
             };
             self.text(&p.spans, width - extra, mono, indent + extra, card, rail, bold);
+        }
+    }
+
+    /// A comment's body; folded to a dim line when GitHub hides it
+    /// (`minimized`, why), as GitHub folds it.
+    fn body(&mut self, md: &str, minimized: Option<&str>, width: f32, mono: f32, indent: f32, rail: Rail) {
+        match minimized {
+            Some("hidden") => self.text(&[Span::plain("Hidden on GitHub.").tone(Tone::Dim)], width, mono, indent, None, rail, false),
+            Some(why) => self.text(&[Span::plain(&format!("Hidden on GitHub as {why}.")).tone(Tone::Dim)], width, mono, indent, None, rail, false),
+            None => self.markdown(md, width, mono, indent, None, rail),
         }
     }
 }
@@ -429,7 +444,7 @@ impl Pull {
             return;
         }
         self.files_loading = Some(n);
-        ctx.run(Job::new(PULL_LANE, "pr-files", move |_| gh.pull_request_files(n).map(|f| (n, f))).coalesced());
+        ctx.run(Job::new(FILES_LANE, "pr-files", move |_| gh.pull_request_files(n).map(|f| (n, f))).coalesced());
     }
 
     /// An action here changed GitHub (taken once).
@@ -722,6 +737,15 @@ impl Pull {
             kind: PullKind::Event { avatar, text, age },
             ..PullRow::default()
         };
+        // "github-actions bot commented": an app's login, a dim "bot" after it.
+        let said = |p: &nyx_git::github::Person, bot: bool, what: &str| {
+            let mut spans = vec![Span::plain(&name(p))];
+            if bot {
+                spans.push(Span::plain(" bot").tone(Tone::Dim));
+            }
+            spans.push(Span::plain(&format!(" {what}")));
+            spans
+        };
         let n = d.timeline.len();
         for (k, item) in d.timeline.iter().enumerate() {
             let age = short_age(item.time(), ctx.now);
@@ -744,26 +768,26 @@ impl Pull {
                         ReviewState::Pending => "started a review",
                         ReviewState::Commented => "reviewed",
                     };
-                    let who = name(&r.author);
-                    st.push(event(Some(r.author.display_name().into()), vec![Span::plain(&format!("{who} {verb}"))], age, Rail::Dot(icon, tone)));
-                    if !r.body.trim().is_empty() {
+                    st.push(event(Some(r.author.display_name().into()), said(&r.author, r.bot, verb), age, Rail::Dot(icon, tone)));
+                    if !r.body.trim().is_empty() || r.minimized.is_some() {
                         st.space(4.0, None, Rail::Line);
-                        st.markdown(&r.body, w, mono, RAIL_W, None, Rail::Line);
+                        st.body(&r.body, r.minimized.as_deref(), w, mono, RAIL_W, Rail::Line);
                     }
                 }
                 TimelineItem::Comment(c) => {
-                    let who = name(&c.author);
-                    st.push(event(Some(c.author.display_name().into()), vec![Span::plain(&format!("{who} commented"))], age, Rail::Dot(Icon::Comment, Tone::Text2)));
+                    st.push(event(Some(c.author.display_name().into()), said(&c.author, c.bot, "commented"), age, Rail::Dot(Icon::Comment, Tone::Text2)));
                     st.space(4.0, None, Rail::Line);
-                    st.markdown(&c.body, w, mono, RAIL_W, None, Rail::Line);
+                    st.body(&c.body, c.minimized.as_deref(), w, mono, RAIL_W, Rail::Line);
                 }
                 TimelineItem::Thread(t) => self.thread(t, d, ctx, st, stops),
+                // Entries between the first hundred and the last hundred.
+                TimelineItem::Gap(gap) => {
+                    let text = if *gap == 1 { "1 more entry is on GitHub (o).".to_string() } else { format!("{gap} more entries are on GitHub (o).") };
+                    st.push(event(None, vec![Span::plain(&text).tone(Tone::Dim)], String::new(), Rail::Dot(Icon::Clock, Tone::Dim)));
+                }
             }
             // Room under the item; the rail goes on to the next.
             st.space(14.0, None, if k + 1 < n { Rail::Line } else { Rail::None });
-        }
-        if d.timeline_truncated {
-            st.push(PullRow { height: 28.0, kind: note(Icon::Clock, Tone::Dim, "Older events are on GitHub (o)."), ..PullRow::default() });
         }
     }
 
@@ -814,7 +838,10 @@ impl Pull {
         for c in &t.comments {
             st.space(8.0, None, Rail::Line);
             let who = if c.author.login == d.viewer { "you".to_string() } else { c.author.display_name().to_string() };
-            let text = vec![Span::plain(&who)];
+            let mut text = vec![Span::plain(&who)];
+            if c.bot {
+                text.push(Span::plain(" bot").tone(Tone::Dim));
+            }
             let row = PullRow {
                 height: 22.0,
                 indent: RAIL_W,
@@ -823,7 +850,7 @@ impl Pull {
                 ..PullRow::default()
             };
             st.push(row);
-            st.markdown(&c.body, w - 26.0, ctx.mono, RAIL_W + 26.0, None, Rail::Line);
+            st.body(&c.body, c.minimized.as_deref(), w - 26.0, ctx.mono, RAIL_W + 26.0, Rail::Line);
         }
     }
 
@@ -848,14 +875,20 @@ impl Pull {
         let footer = if self.editing() {
             vec![Hint::new(&["⌘↩"], "send"), Hint::new(&["Esc"], "keep draft")]
         } else {
-            vec![
-                Hint::new(&["j", "k"], "scroll"),
-                Hint::new(&["[", "]"], "tabs"),
-                Hint::new(&["m"], "merge box"),
-                Hint::new(&["r"], "reply"),
-                Hint::new(&["c"], "checkout"),
-                Hint::new(&["Esc"], "back to list"),
+            // A merged or closed pull request has no merge box for `m`; a
+            // comment on it is still taken (`r`), as GitHub takes it.
+            let open = self.detail().is_none_or(|d| d.summary.state.is_open());
+            [
+                Some(Hint::new(&["j", "k"], "scroll")),
+                Some(Hint::new(&["[", "]"], "tabs")),
+                open.then(|| Hint::new(&["m"], "merge box")),
+                Some(Hint::new(&["r"], "reply")),
+                Some(Hint::new(&["c"], "checkout")),
+                Some(Hint::new(&["Esc"], "back to list")),
             ]
+            .into_iter()
+            .flatten()
+            .collect()
         };
         if let Some(body) = access_notice(&ctx.github.access, "Pull requests") {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };

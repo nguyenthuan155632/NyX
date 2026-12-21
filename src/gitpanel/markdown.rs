@@ -1,11 +1,13 @@
 //! Markdown of pull request descriptions and comments, reduced to what the
 //! panel draws: paragraphs of plain text with inline code, list items,
-//! code blocks and quotes. Links keep their text, images their alt text;
-//! HTML is left out. Lines are wrapped here, by an estimate of the text's
+//! code blocks and quotes. Links keep their text, images their alt text.
+//! HTML, which bots write a lot of, is read as text: tags go, their text
+//! stays (`html_lines`); nothing in it is loaded or run, and its links are
+//! not followed. Lines are wrapped here, by an estimate of the text's
 //! width, so the screen knows every row's height before drawing; the
 //! estimate errs wide, and a line drawn narrower than thought is fine.
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use unicode_width::UnicodeWidthChar;
 
 use crate::ui::git::{Span, Tone};
@@ -31,7 +33,8 @@ pub enum ParaKind {
     Quote,
 }
 
-/// `md` as paragraphs. Blank results (only HTML, only spaces) are dropped.
+/// `md` as paragraphs. Blank results (only spaces, HTML comments, empty
+/// tags) are dropped, so a body may reduce to none.
 pub fn reduce(md: &str) -> Vec<Para> {
     let mut out: Vec<Para> = Vec::new();
     let mut cur: Option<Para> = None;
@@ -40,6 +43,8 @@ pub fn reduce(md: &str) -> Vec<Para> {
     let mut quote = 0usize;
     let mut code: Option<String> = None;
     let mut heading = false;
+    // The source of the HTML block being read.
+    let mut html: Option<String> = None;
     let flush = |cur: &mut Option<Para>, out: &mut Vec<Para>| {
         if let Some(mut p) = cur.take() {
             trim(&mut p.spans);
@@ -62,7 +67,7 @@ pub fn reduce(md: &str) -> Vec<Para> {
             *cur = Some(Para { kind, spans: Vec::new() });
         }
     };
-    for ev in Parser::new_ext(md, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS) {
+    for ev in Parser::new_ext(md, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_GFM) {
         match ev {
             Event::Start(Tag::Paragraph) => {
                 // A paragraph inside a list item continues the item.
@@ -85,9 +90,20 @@ pub fn reduce(md: &str) -> Vec<Para> {
                 flush(&mut cur, &mut out);
                 heading = false;
             }
-            Event::Start(Tag::BlockQuote(_)) => {
+            Event::Start(Tag::BlockQuote(kind)) => {
                 flush(&mut cur, &mut out);
                 quote += 1;
+                // A GitHub alert (`> [!NOTE]`): its kind, as GitHub titles it.
+                if let Some(kind) = kind {
+                    let title = match kind {
+                        BlockQuoteKind::Note => "Note",
+                        BlockQuoteKind::Tip => "Tip",
+                        BlockQuoteKind::Important => "Important",
+                        BlockQuoteKind::Warning => "Warning",
+                        BlockQuoteKind::Caution => "Caution",
+                    };
+                    out.push(Para { kind: ParaKind::Heading, spans: vec![Span { text: title.into(), mono: false, tone: Tone::Dim }] });
+                }
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 flush(&mut cur, &mut out);
@@ -158,17 +174,36 @@ pub fn reduce(md: &str) -> Vec<Para> {
                     push(&mut p.spans, " ", false, Tone::Text);
                 }
             }
-            Event::HardBreak => {
-                let kind = cur.as_ref().map(|p| p.kind);
+            Event::HardBreak => hard_break(&mut cur, &mut out),
+            // An HTML block (a run of lines starting with a tag, up to a
+            // blank line) is read whole; markdown after the blank line is
+            // markdown again.
+            Event::Start(Tag::HtmlBlock) => {
                 flush(&mut cur, &mut out);
-                // The lines after a break in an item are not items of their own.
-                if let Some(kind) = kind {
-                    cur = Some(Para { kind: if let ParaKind::Item(d) = kind { ParaKind::Item(d) } else { kind }, spans: Vec::new() });
-                    if let Some(p) = cur.as_mut().filter(|p| matches!(p.kind, ParaKind::Item(_))) {
-                        push(&mut p.spans, "  ", false, Tone::Dim);
-                    }
+                html = Some(String::new());
+            }
+            Event::Html(t) => match html.as_mut() {
+                Some(h) => h.push_str(&t),
+                None => html_paras(&t, &lists, quote, &mut out),
+            },
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some(h) = html.take() {
+                    html_paras(&h, &lists, quote, &mut out);
                 }
             }
+            // A tag inside a paragraph: a line break or an image's alt text;
+            // other tags go and the text around them stays.
+            Event::InlineHtml(t) => match inline_html(&t) {
+                Some(None) => hard_break(&mut cur, &mut out),
+                Some(Some(text)) => {
+                    start(&mut cur, &lists, quote, heading);
+                    let tone = if quote > 0 { Tone::Dim } else { Tone::Text };
+                    if let Some(p) = cur.as_mut() {
+                        push(&mut p.spans, &text, false, tone);
+                    }
+                }
+                None => {}
+            },
             Event::Rule => flush(&mut cur, &mut out),
             Event::End(TagEnd::TableRow | TagEnd::TableHead) => flush(&mut cur, &mut out),
             Event::End(TagEnd::TableCell) => {
@@ -176,11 +211,315 @@ pub fn reduce(md: &str) -> Vec<Para> {
                     push(&mut p.spans, "  ", false, Tone::Text);
                 }
             }
-            // HTML, footnotes, math: left out.
+            // Footnotes, math: left out.
             _ => {}
         }
     }
     flush(&mut cur, &mut out);
+    out
+}
+
+/// A line break in paragraph `cur`: the rest goes on a line of its own, of
+/// the same kind (the lines after a break in an item are not items of their
+/// own: they are indented, without a marker).
+fn hard_break(cur: &mut Option<Para>, out: &mut Vec<Para>) {
+    let kind = cur.as_ref().map(|p| p.kind);
+    if let Some(mut p) = cur.take() {
+        trim(&mut p.spans);
+        if !p.spans.is_empty() {
+            out.push(p);
+        }
+    }
+    if let Some(kind) = kind {
+        *cur = Some(Para { kind, spans: Vec::new() });
+        if let Some(p) = cur.as_mut().filter(|p| matches!(p.kind, ParaKind::Item(_))) {
+            push(&mut p.spans, "  ", false, Tone::Dim);
+        }
+    }
+}
+
+/// The paragraphs of HTML block `src`, in a quote `quote` deep and inside
+/// `lists`: a `<summary>` a bold line of its own after "▸", an `<li>` an
+/// item, other lines plain.
+fn html_paras(src: &str, lists: &[Option<u64>], quote: usize, out: &mut Vec<Para>) {
+    let tone = if quote > 0 { Tone::Dim } else { Tone::Text };
+    let base = if !lists.is_empty() {
+        ParaKind::Item(lists.len())
+    } else if quote > 0 {
+        ParaKind::Quote
+    } else {
+        ParaKind::Text
+    };
+    for (kind, text) in html_lines(src) {
+        let mut spans = Vec::new();
+        let kind = match kind {
+            HtmlLine::Summary => {
+                push(&mut spans, "▸ ", false, Tone::Dim);
+                ParaKind::Heading
+            }
+            HtmlLine::Item => {
+                push(&mut spans, "• ", false, Tone::Dim);
+                ParaKind::Item(lists.len() + 1)
+            }
+            HtmlLine::Text => base,
+        };
+        push(&mut spans, &text, false, tone);
+        out.push(Para { kind, spans });
+    }
+}
+
+/// What a line of HTML text is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HtmlLine {
+    Text,
+    /// The text of a `<summary>`: the title of a folded section.
+    Summary,
+    /// A list item (`<li>`).
+    Item,
+}
+
+/// Tags that start a line of their own.
+const HTML_BLOCKS: &[&str] = &[
+    "address", "article", "aside", "blockquote", "caption", "center", "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "nav", "ol", "p", "pre",
+    "section", "table", "tbody", "tfoot", "thead", "tr", "ul",
+];
+
+/// Tags whose content is not text: left out with it.
+const HTML_HIDDEN: &[&str] = &["script", "style", "template", "noscript", "iframe", "object", "svg", "math"];
+
+/// The text of HTML `src` in lines, each with its kind: tags go and their
+/// text stays, comments go, entities are decoded and runs of spaces and
+/// newlines are one space, as a browser shows them. `<br>` and block tags
+/// end a line, table cells are set two spaces apart, an image is its alt
+/// text ("[image]" without one; nothing for an empty one, which marks it
+/// as decoration). Nothing is fetched.
+fn html_lines(src: &str) -> Vec<(HtmlLine, String)> {
+    let mut lines: Vec<(HtmlLine, String)> = Vec::new();
+    let mut line = (HtmlLine::Text, String::new());
+    // Inside a tag of `HTML_HIDDEN`: until its end tag.
+    let mut hidden: Option<String> = None;
+    // A cell ended: the next text on the line is set apart from it.
+    let mut cell = false;
+    let end = |line: &mut (HtmlLine, String), lines: &mut Vec<(HtmlLine, String)>, cell: &mut bool, next: HtmlLine| {
+        let text = line.1.trim();
+        if !text.is_empty() {
+            lines.push((line.0, text.to_string()));
+        }
+        *line = (next, String::new());
+        *cell = false;
+    };
+    let add = |line: &mut (HtmlLine, String), cell: &mut bool, text: &str| {
+        for c in text.chars() {
+            if c.is_whitespace() {
+                if !line.1.is_empty() && !line.1.ends_with(' ') {
+                    line.1.push(' ');
+                }
+                continue;
+            }
+            if std::mem::take(cell) && !line.1.trim().is_empty() {
+                line.1 = format!("{}  ", line.1.trim_end());
+            }
+            line.1.push(c);
+        }
+    };
+    let mut rest = src;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("<!--") {
+            rest = after.find("-->").map_or("", |i| &after[i + 3..]);
+            continue;
+        }
+        if let Some((tag, len)) = html_tag(rest) {
+            rest = &rest[len..];
+            if let Some(h) = &hidden {
+                if tag.close && tag.name == *h {
+                    hidden = None;
+                }
+                continue;
+            }
+            match (tag.name.as_str(), tag.close) {
+                (name, false) if HTML_HIDDEN.contains(&name) && !tag.empty => hidden = Some(name.to_string()),
+                ("br", _) => end(&mut line, &mut lines, &mut cell, HtmlLine::Text),
+                ("summary", false) => end(&mut line, &mut lines, &mut cell, HtmlLine::Summary),
+                ("li", false) => end(&mut line, &mut lines, &mut cell, HtmlLine::Item),
+                ("summary" | "li", true) => end(&mut line, &mut lines, &mut cell, HtmlLine::Text),
+                ("td" | "th", true) => cell = true,
+                ("img", _) => match tag.alt.as_deref() {
+                    Some("") => {}
+                    Some(alt) => add(&mut line, &mut cell, &format!(" {alt} ")),
+                    None => add(&mut line, &mut cell, " [image] "),
+                },
+                (name, _) if HTML_BLOCKS.contains(&name) => end(&mut line, &mut lines, &mut cell, HtmlLine::Text),
+                _ => {}
+            }
+            continue;
+        }
+        // Text up to the next `<` (a `<` that starts no tag is text).
+        let first = rest.chars().next().map_or(1, char::len_utf8);
+        let n = rest[first..].find('<').map_or(rest.len(), |i| i + first);
+        if hidden.is_none() {
+            add(&mut line, &mut cell, &decode_entities(&rest[..n]));
+        }
+        rest = &rest[n..];
+    }
+    end(&mut line, &mut lines, &mut cell, HtmlLine::Text);
+    lines
+}
+
+/// A tag read from HTML.
+struct HtmlTag {
+    /// Its name, in lower case.
+    name: String,
+    /// An end tag (`</p>`).
+    close: bool,
+    /// It closes itself (`<br/>`).
+    empty: bool,
+    /// Its `alt` attribute, decoded.
+    alt: Option<String>,
+}
+
+/// The tag at the start of `s`, with its length: `None` when `s` starts
+/// with no tag (no `<`, no name after it, or no `>` to end it).
+fn html_tag(s: &str) -> Option<(HtmlTag, usize)> {
+    let b = s.as_bytes();
+    if b.first() != Some(&b'<') {
+        return None;
+    }
+    let close = b.get(1) == Some(&b'/');
+    let at = if close { 2 } else { 1 };
+    if !b.get(at).is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let name_end = at + b[at..].iter().position(|c| !(c.is_ascii_alphanumeric() || *c == b'-')).unwrap_or(b.len() - at);
+    let name = s[at..name_end].to_ascii_lowercase();
+    // To the `>`, past quoted values (which may hold one).
+    let mut quote: Option<u8> = None;
+    let mut end = None;
+    for (i, &c) in b.iter().enumerate().skip(name_end) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'"' || c == b'\'' => quote = Some(c),
+            None if c == b'>' => {
+                end = Some(i);
+                break;
+            }
+            None => {}
+        }
+    }
+    let end = end?;
+    let attrs = &s[name_end..end];
+    let tag = HtmlTag { empty: attrs.trim_end().ends_with('/'), alt: html_attr(attrs, "alt"), name, close };
+    Some((tag, end + 1))
+}
+
+/// The value of attribute `want` in a tag's attributes `attrs`, decoded.
+fn html_attr(attrs: &str, want: &str) -> Option<String> {
+    let mut rest = attrs;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+        if rest.is_empty() {
+            return None;
+        }
+        let n = rest.find(|c: char| c.is_whitespace() || c == '=' || c == '/').unwrap_or(rest.len());
+        let name = &rest[..n];
+        rest = rest[n..].trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start();
+            match after.chars().next() {
+                Some(q @ ('"' | '\'')) => {
+                    let body = &after[1..];
+                    let close = body.find(q).unwrap_or(body.len());
+                    value = &body[..close];
+                    rest = body.get(close + 1..).unwrap_or("");
+                }
+                _ => {
+                    let close = after.find(char::is_whitespace).unwrap_or(after.len());
+                    value = &after[..close];
+                    rest = &after[close..];
+                }
+            }
+        }
+        if name.eq_ignore_ascii_case(want) {
+            return Some(decode_entities(value));
+        }
+        if n == 0 {
+            // Not an attribute name: step over the character.
+            rest = rest.get(1..).unwrap_or("");
+        }
+    }
+}
+
+/// What a tag inside a paragraph shows: `Some(None)` for a line break,
+/// `Some(Some(text))` for an image's alt text, `None` for nothing.
+fn inline_html(t: &str) -> Option<Option<String>> {
+    let (tag, _) = html_tag(t.trim())?;
+    match tag.name.as_str() {
+        "br" => Some(None),
+        "img" => match tag.alt {
+            Some(alt) if alt.is_empty() => None,
+            Some(alt) => Some(Some(alt)),
+            None => Some(Some("[image]".into())),
+        },
+        _ => None,
+    }
+}
+
+/// `s` with its HTML entities decoded: the named ones bots use and numeric
+/// ones; an unknown one is kept as written.
+fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let semi = rest[1..].find(';').map(|j| j + 1).filter(|&j| j <= 32);
+        let decoded = semi.and_then(|j| {
+            let name = &rest[1..j];
+            let c = match name {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "nbsp" => '\u{a0}',
+                "ndash" => '–',
+                "mdash" => '—',
+                "hellip" => '…',
+                "middot" => '·',
+                "bull" => '•',
+                "rarr" => '→',
+                "larr" => '←',
+                "times" => '×',
+                "copy" => '©',
+                "reg" => '®',
+                "trade" => '™',
+                _ => {
+                    let n = name.strip_prefix('#')?;
+                    let code = match n.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => n.parse().ok()?,
+                    };
+                    char::from_u32(code).filter(|c| *c != '\0')?
+                }
+            };
+            Some((c, j + 1))
+        });
+        match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
     out
 }
 
@@ -370,6 +709,67 @@ mod tests {
         assert_eq!(ps[6].spans[0].tone, Tone::Dim);
         // A raw HTML block alone leaves nothing.
         assert!(reduce("<!-- template -->\n<details></details>").is_empty());
+    }
+
+    fn lines(md: &str) -> Vec<(ParaKind, String)> {
+        reduce(md).iter().map(|p| (p.kind, p.spans.iter().map(|s| s.text.as_str()).collect())).collect()
+    }
+
+    /// A bot's summary: comments with state, a folded section whose title
+    /// is a `<summary>` and whose content is markdown, a table of cells
+    /// with inline HTML, and a nested fold.
+    #[test]
+    fn html_folds_and_tables_read_as_text() {
+        let md = "<!-- codex-pull-request-review-summary -->\n<!-- state {\"a\":1} -->\n\n<details>\n<summary><strong>Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest **review**.\n\n| Review | Status |\n| --- | --- |\n| Code | ✅ <relative-time datetime=\"2026-12-21\">today</relative-time> |\n\n<details> <summary>ℹ️ About</summary>\n<br/>\n\nReviews run when you\n- open a pull request\n\n</details>\n\n</details>";
+        assert_eq!(
+            lines(md),
+            [
+                (ParaKind::Heading, "▸ Review Summary: ✅ Completed".to_string()),
+                (ParaKind::Text, "This comment shows the latest review.".to_string()),
+                (ParaKind::Text, "Review  Status".to_string()),
+                (ParaKind::Text, "Code  ✅ today".to_string()),
+                (ParaKind::Heading, "▸ ℹ️ About".to_string()),
+                (ParaKind::Text, "Reviews run when you".to_string()),
+                (ParaKind::Item(1), "• open a pull request".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn html_blocks_keep_their_text() {
+        // Only HTML: a table, cells two spaces apart, a row a line.
+        let md = "<table>\n<tr><th>Name</th><th>Status</th></tr>\n<tr><td><b>docs</b></td><td>✅ Ready (<a href=\"https://x.y\">Inspect</a>)</td></tr>\n</table>";
+        assert_eq!(lines(md), [(ParaKind::Text, "Name  Status".to_string()), (ParaKind::Text, "docs  ✅ Ready (Inspect)".to_string())]);
+        // Images: alt text, "[image]" without one, nothing for decoration.
+        assert_eq!(plain("<p align=\"center\"><img src=\"https://x.y/l.png\" alt=\"Logo &amp; name\"><img src=a.png><img alt=\"\" src=b.svg></p>"), "Logo & name [image]");
+        // Entities, spaces as a browser shows them, a `<br>` a new line.
+        assert_eq!(lines("<div>a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39; &#x2713; &#10003;\n   f&nbsp;g &bogus; &amp</div><div>h<br>i</div>"), [
+            (ParaKind::Text, "a & b <c> \"d\" 'e' ✓ ✓ f g &bogus; &amp".to_string()),
+            (ParaKind::Text, "h".to_string()),
+            (ParaKind::Text, "i".to_string()),
+        ]);
+        // List items, scripts and styles left out with their content, and
+        // text that is not ASCII.
+        assert_eq!(lines("<ul><li>één</li><li>two <code>x</code></li></ul><script>alert(1)</script><style>p{}</style>"), [
+            (ParaKind::Item(1), "• één".to_string()),
+            (ParaKind::Item(1), "• two x".to_string()),
+        ]);
+        // A `<` that starts no tag is text.
+        assert_eq!(plain("<div>a < b, 3<4 </div>"), "a < b, 3<4");
+        // Only comments and empty tags: nothing.
+        assert!(reduce("<!-- a -->\n<details><summary></summary></details>\n<!-- unterminated").is_empty());
+    }
+
+    /// A fold in a quote (CodeRabbit's notes), and inline tags in a
+    /// paragraph: a break, an image, others dropped with their text kept.
+    #[test]
+    fn html_in_quotes_and_paragraphs() {
+        let md = "> [!IMPORTANT]\n> Reviews are off.\n> \n> <details>\n> <summary><strong><picture><source srcset=\"x.svg\"><img src=\"cog.svg\" alt=\"\"></picture> Run configuration</strong></summary>\n> <dl>\n> <dd>\n> <br>\n> \n> - **Mode**: Auto\n> \n> </dd>\n> </dl>\n> </details>";
+        let ls = lines(md);
+        assert!(ls.contains(&(ParaKind::Heading, "▸ Run configuration".to_string())), "{ls:?}");
+        assert!(ls.contains(&(ParaKind::Item(1), "• Mode: Auto".to_string())), "{ls:?}");
+        assert_eq!(ls[..2], [(ParaKind::Heading, "Important".to_string()), (ParaKind::Quote, "Reviews are off.".to_string())]);
+        assert_eq!(lines("one<br>two <img src=\"b.svg\" alt=\"badge\"> <sub>three</sub>"), [(ParaKind::Text, "one".to_string()), (ParaKind::Text, "two badge three".to_string())]);
     }
 
     #[test]

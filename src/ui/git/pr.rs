@@ -63,6 +63,9 @@ impl Line {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilterChip {
     pub label: String,
+    /// The label when the chips are too wide for it ("Review"); empty when
+    /// it has none.
+    pub short: String,
     pub count: Option<u32>,
     pub key: String,
     pub selected: bool,
@@ -407,28 +410,72 @@ const FILTER_H: f32 = 28.0;
 const FILTER_SIZE: f32 = 12.5;
 const FILTER_GAP: f32 = 6.0;
 
-/// Width of a filter chip, with its count or not.
-fn filter_width(ui: &mut Ui, c: &FilterChip, count: bool) -> f32 {
-    let s = ui.s;
-    let mut w = 11.0 * s + ui.width(&c.label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
-    if let Some(n) = c.count.filter(|_| count) {
-        w += 6.0 * s + ui.width(&n.to_string(), Font::Mono, 11.0 * s);
-    }
-    w + 6.0 * s + widgets::keycap_width(ui, &c.key)
+/// How the filter chips are drawn: with their counts, with their keys
+/// (only beside a count, so a lone keycap is not read as one), with
+/// their short labels.
+#[derive(Clone, Copy)]
+struct ChipFit {
+    count: bool,
+    key: bool,
+    short: bool,
 }
 
-/// The filter chips, then the line under them.
+/// From the fullest to the barest; the last scrolls to the chosen chip
+/// when even it is too wide.
+const CHIP_FITS: [ChipFit; 4] = [
+    ChipFit { count: true, key: true, short: false },
+    ChipFit { count: true, key: false, short: false },
+    ChipFit { count: false, key: false, short: false },
+    ChipFit { count: false, key: false, short: true },
+];
+
+impl FilterChip {
+    fn label_for(&self, fit: ChipFit) -> &str {
+        if fit.short && !self.short.is_empty() { &self.short } else { &self.label }
+    }
+
+    fn count_for(&self, fit: ChipFit) -> Option<u32> {
+        self.count.filter(|_| fit.count)
+    }
+
+    fn key_for(&self, fit: ChipFit) -> Option<&str> {
+        (fit.key && self.count_for(fit).is_some() && !self.key.is_empty()).then_some(self.key.as_str())
+    }
+}
+
+/// Width of a filter chip drawn as `fit` says.
+fn filter_width(ui: &mut Ui, c: &FilterChip, fit: ChipFit) -> f32 {
+    let s = ui.s;
+    let mut w = 11.0 * s + ui.width(c.label_for(fit), Font::UiMedium, FILTER_SIZE * s) + 11.0 * s;
+    if let Some(n) = c.count_for(fit) {
+        w += ui.width(&n.to_string(), Font::Mono, 11.0 * s) + 6.0 * s;
+    }
+    if let Some(k) = c.key_for(fit) {
+        w += widgets::keycap_width(ui, k) + 6.0 * s;
+    }
+    w
+}
+
+/// The filter chips, then the line under them. Counts go first when the
+/// chips are too wide, then their keys, then long labels; past that the
+/// row starts at a chip that leaves the chosen one in view.
 fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
     let (s, hair) = (ui.s, ui.hair);
     let cy = r.y + FILTER_H * s / 2.0;
     let right = r.x + r.w;
-    let gaps = FILTER_GAP * s * h.chips.len().saturating_sub(1) as f32;
-    let full = h.chips.iter().map(|c| filter_width(ui, c, true)).sum::<f32>() + gaps;
-    // Counts go first when the chips are too wide, then the last chips.
-    let counts = full <= r.w;
+    let gap = FILTER_GAP * s;
+    let mut fit = CHIP_FITS[CHIP_FITS.len() - 1];
+    let mut widths = Vec::new();
+    for f in CHIP_FITS {
+        widths = h.chips.iter().map(|c| filter_width(ui, c, f)).collect();
+        fit = f;
+        if widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32 <= r.w + 0.01 {
+            break;
+        }
+    }
+    let first = chips_from(&widths, h.chips.iter().position(|c| c.selected), r.w, gap);
     let mut x = r.x;
-    for c in &h.chips {
-        let w = filter_width(ui, c, counts);
+    for (c, &w) in h.chips.iter().zip(&widths).skip(first) {
         if x + w > right + 0.01 {
             break;
         }
@@ -441,16 +488,19 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
         };
         framed(out, rect, FILTER_H * s / 2.0, fill, border, hair);
         let mut at = x + 11.0 * s;
-        text(out, at, cy, c.label.clone(), (Font::UiMedium, FILTER_SIZE * s, color), None);
-        at += ui.width(&c.label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
-        if let Some(n) = c.count.filter(|_| counts) {
+        let label = c.label_for(fit);
+        text(out, at, cy, label, (Font::UiMedium, FILTER_SIZE * s, color), None);
+        at += ui.width(label, Font::UiMedium, FILTER_SIZE * s) + 6.0 * s;
+        if let Some(n) = c.count_for(fit) {
             let t = n.to_string();
             text(out, at, cy, t.clone(), (Font::Mono, 11.0 * s, nc), None);
             at += ui.width(&t, Font::Mono, 11.0 * s) + 6.0 * s;
         }
-        widgets::keycap(ui, out, at, cy, &c.key, DIM);
+        if let Some(k) = c.key_for(fit) {
+            widgets::keycap(ui, out, at, cy, k, DIM);
+        }
         ui.hits.push((rect, hit));
-        x += w + FILTER_GAP * s;
+        x += w + gap;
     }
     let my = r.y + (FILTER_H + 8.0 + 9.0) * s;
     let x = r.x + PAD * s;
@@ -464,6 +514,18 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
         let font = if sp.mono { Font::Mono } else { Font::Ui };
         at += text_cut(ui, out, at, my, &sp.text, (font, size, tone(sp.tone)), room);
     }
+}
+
+/// The first of chips `widths` wide to draw in `room` so that the chosen
+/// one is whole: 0 when it fits from the start, else the fewest chips
+/// left out before it.
+fn chips_from(widths: &[f32], chosen: Option<usize>, room: f32, gap: f32) -> usize {
+    let Some(c) = chosen.filter(|&c| c < widths.len()) else { return 0 };
+    let mut first = 0;
+    while first < c && widths[first..=c].iter().sum::<f32>() + gap * (c - first) as f32 > room + 0.01 {
+        first += 1;
+    }
+    first
 }
 
 /// The dashed "Draft" chip after a draft's title.
@@ -882,7 +944,8 @@ fn tab_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, tabs: &[(String, Option<u3
         if x + w > right + 0.01 {
             break;
         }
-        let color = if *selected { TEXT } else { DIM_RAISED };
+        // A tab under the pointer is lit as the chosen one's text is.
+        let color = if *selected || ui.hover == Hit::GitAction(*act) { TEXT } else { DIM_RAISED };
         text(out, x, cy, label.clone(), (Font::UiMedium, 13.0 * s, color), None);
         if let Some(n) = count {
             let lw = ui.width(label, Font::UiMedium, 13.0 * s);
@@ -1171,7 +1234,7 @@ mod tests {
             reason: ChipView { text: "Checks failing".into(), style: ChipStyle::Word, tone: Tone::Danger, ..ChipView::default() },
         };
         let head = Head {
-            chips: (0..5).map(|k| FilterChip { label: format!("Filter {k}"), count: Some(k * 7), key: (k + 1).to_string(), selected: k == 0, action: k as u8 }).collect(),
+            chips: (0..5).map(|k| FilterChip { label: format!("Filter {k}"), short: String::new(), count: Some(k * 7), key: (k + 1).to_string(), selected: k == 0, action: k as u8 }).collect(),
             meta: vec![Span::plain("Updated 2m ago · 7 open · ").tone(Tone::Dim), Span::mono("nyx-term/nyx on GitHub").tone(Tone::Dim)],
         };
         let lines = [
@@ -1225,7 +1288,7 @@ mod tests {
         let mut m = Fake;
         let mut u = ui(&mut m, 1.0);
         let head = Head {
-            chips: (0..3).map(|k| FilterChip { label: "Open".into(), count: Some(3), key: (k + 1).to_string(), selected: k == 1, action: 10 + k as u8 }).collect(),
+            chips: (0..3).map(|k| FilterChip { label: "Open".into(), short: String::new(), count: Some(3), key: (k + 1).to_string(), selected: k == 1, action: 10 + k as u8 }).collect(),
             meta: vec![],
         };
         let mut out = Vec::new();
@@ -1237,6 +1300,78 @@ mod tests {
         draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 150.0, HEAD_H), &Line::Head(head), false, false);
         assert!(!labels(&out).iter().any(|l| l == "3"));
         assert!(actions(&u).len() < 3);
+        assert!(actions(&u).contains(&11), "the chosen chip stays");
+    }
+
+    /// The pull requests' chips as `pulls` makes them.
+    fn filters(counts: bool, chosen: usize) -> Head {
+        let names = ["Open", "Mine", "Review requested", "Draft", "Merged"];
+        let chips = names
+            .iter()
+            .enumerate()
+            .map(|(k, n)| FilterChip {
+                label: n.to_string(),
+                short: if k == 2 { "Review".into() } else { String::new() },
+                count: counts.then_some(10 + k as u32),
+                key: (k + 1).to_string(),
+                selected: k == chosen,
+                action: 20 + k as u8,
+            })
+            .collect();
+        Head { chips, meta: vec![] }
+    }
+
+    /// In the narrow (520 pt) and the wide (640 pt) panel, with counts or
+    /// without (the narrow panel has none): every filter has its chip, the
+    /// chosen one is drawn chosen, and a key is never alone in a chip
+    /// where it would read as a count.
+    #[test]
+    fn every_filter_chip_is_reachable() {
+        let (rail, pad) = (crate::gitpanel::RAIL_W, crate::gitpanel::PAD);
+        for s in [1.0, 2.0] {
+            for panel in [crate::gitpanel::NARROW_WIDTH, crate::gitpanel::WIDTH] {
+                for counts in [false, true] {
+                    for chosen in 0..5 {
+                        let mut m = Fake;
+                        let mut u = ui(&mut m, s);
+                        let mut out = Vec::new();
+                        let r = Rect::new(0.0, 0.0, (panel - rail - 2.0 * pad) * s, HEAD_H * s);
+                        draw_line(&mut u, &mut out, r, &Line::Head(filters(counts, chosen)), false, false);
+                        let what = format!("{panel} pt at {s}×, counts {counts}, chosen {chosen}");
+                        assert_eq!(actions(&u), [20, 21, 22, 23, 24], "{what}");
+                        let all = labels(&out);
+                        for k in 1..=5 {
+                            let key = k.to_string();
+                            if all.contains(&key) {
+                                assert!(all.contains(&format!("{}", 9 + k)), "{what}: key {key} without a count: {all:?}");
+                            }
+                        }
+                        // The chosen chip is the one in the mint frame.
+                        let chip = u.hits.iter().find(|(_, h)| *h == Hit::GitAction(20 + chosen as u8)).unwrap().0;
+                        assert!(out.iter().any(|p| matches!(p, Prim::Quad(q) if q.rect == chip && q.fill == SELECTED)), "{what}");
+                        assert!(inside(bounds(&out), r), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Too narrow for every chip, the row starts late enough to show the
+    /// chosen one.
+    #[test]
+    fn the_chosen_chip_is_scrolled_into_view() {
+        let mut m = Fake;
+        for chosen in 0..5 {
+            let mut u = ui(&mut m, 1.0);
+            let mut out = Vec::new();
+            draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 200.0, HEAD_H), &Line::Head(filters(false, chosen)), false, false);
+            let shown = actions(&u);
+            assert!(shown.contains(&(20 + chosen as u8)), "{chosen}: {shown:?}");
+            assert!(shown.len() < 5);
+        }
+        assert_eq!(chips_from(&[50.0, 50.0, 50.0], Some(2), 110.0, 5.0), 1);
+        assert_eq!(chips_from(&[50.0, 50.0, 50.0], Some(0), 60.0, 5.0), 0);
+        assert_eq!(chips_from(&[50.0, 50.0, 50.0], None, 60.0, 5.0), 0);
     }
 
     fn page(rows: Vec<PullRow>) -> PullView {

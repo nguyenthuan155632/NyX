@@ -216,6 +216,26 @@ impl GitHub {
     pub fn repo_info(&self) -> Result<RepoInfo> {
         parse_info(&self.graphql(&info_request(&self.owner, &self.name))?)
     }
+
+    /// Who is signed in, with the repository's settings when GitHub gives
+    /// them: [`GitHub::repo_info`] alone when it answers, since a query
+    /// that works proves the token works and names its account. Only when
+    /// it fails for another reason than the sign-in or the network (the
+    /// repository cannot be seen, say) is [`GitHub::auth`] asked, which
+    /// costs gh a round trip of its own.
+    pub fn check(&self) -> Result<(String, Option<RepoInfo>)> {
+        check_with(self.repo_info(), || self.auth())
+    }
+}
+
+/// [`GitHub::check`] from the answer of `repo_info`, with `auth` to ask.
+pub(crate) fn check_with(info: Result<RepoInfo>, auth: impl FnOnce() -> Result<String>) -> Result<(String, Option<RepoInfo>)> {
+    match info {
+        Ok(info) if !info.viewer.login.is_empty() => Ok((info.viewer.login.clone(), Some(info))),
+        Ok(info) => auth().map(|login| (login, Some(info))),
+        Err(e @ (Error::GhMissing | Error::NotSignedIn(_) | Error::Auth(_) | Error::Offline(_) | Error::TimedOut)) => Err(e),
+        Err(_) => auth().map(|login| (login, None)),
+    }
 }
 
 #[cfg(test)]
@@ -254,6 +274,24 @@ mod tests {
         assert_eq!((info.required_approvals, info.viewer_can_push, info.archived), (None, false, true));
         assert_eq!(info.parent.as_deref(), Some("nyx-term/nyx"));
         assert_eq!(info_request("nyx-term", "nyx").variables, json!({ "owner": "nyx-term", "name": "nyx" }));
+    }
+
+    /// The settings name who is signed in: `gh auth status` (a round trip
+    /// of its own) is asked only when they cannot be read for another
+    /// reason than the sign-in or the network.
+    #[test]
+    fn the_check_asks_auth_only_when_it_must() {
+        let data = json!({ "viewer": { "login": "you-dev", "name": null }, "repository": { "nameWithOwner": "nyx-term/nyx", "url": "u" } });
+        let info = || parse_info(&data);
+        let never = || -> Result<String> { panic!("gh auth status was asked") };
+        let (login, got) = check_with(info(), never).unwrap();
+        assert_eq!((login.as_str(), got.map(|i| i.name_with_owner)), ("you-dev", Some("nyx-term/nyx".to_string())));
+        for e in [Error::NotSignedIn("x".into()), Error::Auth("bad".into()), Error::Offline("down".into()), Error::TimedOut, Error::GhMissing] {
+            assert_eq!(check_with(Err(e.clone()), never), Err(e));
+        }
+        let hidden = check_with(Err(Error::NotFound("Could not resolve to a Repository".into())), || Ok("you-dev".into()));
+        assert_eq!(hidden, Ok(("you-dev".to_string(), None)));
+        assert_eq!(check_with(Err(Error::Other("x".into())), || Err(Error::NotSignedIn("y".into()))), Err(Error::NotSignedIn("y".into())));
     }
 
     #[test]

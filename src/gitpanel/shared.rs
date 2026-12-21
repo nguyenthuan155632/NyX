@@ -25,8 +25,13 @@ pub struct Loaded {
 /// runs make one more read, not many.
 pub fn status_job() -> Job {
     Job::on_repo(worker::INDEX, "status", |repo| {
-        let status = repo.status()?;
-        let has_remote = status.upstream.is_some() || has_remote(repo.root());
+        // `git remote` beside the status, not after it.
+        let (status, remote) = std::thread::scope(|s| {
+            let remote = s.spawn(|| has_remote(repo.root()));
+            (repo.status(), remote.join().unwrap_or(false))
+        });
+        let status = status?;
+        let has_remote = status.upstream.is_some() || remote;
         Ok(Loaded { status, has_remote })
     })
     .coalesced()

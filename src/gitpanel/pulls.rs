@@ -11,7 +11,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use nyx_git::Error;
 use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, filter_prs};
 
-use super::github::{Access, COUNTS_LANE, LIST_LANE};
+use super::github::{Access, CACHE_LANE, COUNTS_LANE, LIST_LANE};
 use super::list::Page;
 use super::pull::{self, Pull};
 use super::review::{self, Review};
@@ -43,7 +43,19 @@ struct Listed {
     fetched_at: i64,
     /// GitHub could not be reached: the rows are the cached ones.
     offline: Option<String>,
+    /// The rows kept on disk, shown while GitHub is read.
+    kept: bool,
 }
+
+/// What was kept on disk of a filter's list and of the counts.
+struct Kept {
+    filter: PrFilter,
+    list: Option<Cached<PrPage>>,
+    counts: Option<PrCounts>,
+}
+
+/// The cache file of the chips' counts (`GitHub::save_value`).
+const COUNTS_KEY: &str = "counts";
 
 /// The answer of a list read.
 struct Listing {
@@ -73,6 +85,8 @@ pub struct Pulls {
     /// shown in its place but what `lists` keeps.
     errors: [Option<Error>; 5],
     counts: Option<PrCounts>,
+    /// What was kept on disk of each filter's list was asked for.
+    kept: [bool; 5],
     /// The section was shown in this repository: its lists are read.
     seen: bool,
     /// The store's round the lists were last read for.
@@ -290,9 +304,36 @@ impl Pulls {
         let read = self.reads[index(f)];
         self.more = false;
         let cache = ctx.github.cache().map(std::path::Path::to_path_buf);
-        let counts = gh.clone();
-        ctx.run(Job::new(COUNTS_LANE, "prs-counts", move |_| counts.pr_counts()).coalesced());
+        let (counts, dir) = (gh.clone(), cache.clone());
+        ctx.run(
+            Job::new(COUNTS_LANE, "prs-counts", move |_| {
+                let c = counts.pr_counts()?;
+                if let Some(dir) = dir {
+                    let _ = counts.save_value(&dir, COUNTS_KEY, &Cached { value: c, fetched_at: epoch(SystemTime::now()) });
+                }
+                Ok(c)
+            })
+            .coalesced(),
+        );
         ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, cache.as_deref(), read)).coalesced());
+    }
+
+    /// Show the shown filter's list as it was last read, kept on disk,
+    /// while GitHub is read (or before it is known who is signed in): read
+    /// once per filter, off the main thread, on a lane of its own.
+    fn load_kept(&mut self, ctx: &Ctx) {
+        let i = index(self.filter.0);
+        let (Some(gh), Some(dir)) = (ctx.github.located().cloned(), ctx.github.cache().map(std::path::Path::to_path_buf)) else {
+            return;
+        };
+        if self.kept[i] || self.lists[i].is_some() {
+            return;
+        }
+        self.kept[i] = true;
+        let (f, counts) = (self.filter.0, self.counts.is_none());
+        ctx.run(Job::new(CACHE_LANE, "prs-kept", move |_| {
+            Ok::<_, Error>(Kept { filter: f, list: gh.load_list(&dir, f), counts: if counts { gh.load_value(&dir, COUNTS_KEY).map(|c| c.value) } else { None } })
+        }));
     }
 
     /// Read the shown list if it was never read, or not lately.
@@ -309,6 +350,7 @@ impl Pulls {
         }
         self.filter = Filter(f);
         self.more = false;
+        self.load_kept(ctx);
         if reachable(ctx) && (self.current().is_none() || self.asked.is_none_or(|t| t.elapsed() > FRESH)) {
             self.load(ctx);
         }
@@ -361,6 +403,7 @@ impl Pulls {
             .enumerate()
             .map(|(k, &f)| FilterChip {
                 label: f.label().into(),
+                short: if f == PrFilter::ReviewRequested { "Review".into() } else { String::new() },
                 count: self.counts.filter(|_| !ctx.narrow).map(|c| c.get(f)),
                 key: (k + 1).to_string(),
                 selected: f == self.filter.0,
@@ -371,6 +414,9 @@ impl Pulls {
         if let Some(l) = self.current() {
             let age = ago((epoch(ctx.now) - l.fetched_at).max(0) as u64);
             meta.push(Span::plain(&format!("Updated {age} · ")).tone(Tone::Dim));
+            if self.reading[index(self.filter.0)] || (l.kept && !matches!(ctx.github.access, Access::Ready)) {
+                meta.push(Span::plain("refreshing… · ").tone(Tone::Dim));
+            }
             let what = match self.filter.0 {
                 PrFilter::Merged => "merged",
                 PrFilter::Draft => "drafts",
@@ -711,6 +757,21 @@ impl Screen for Pulls {
 
     fn done(&mut self, d: Done, ctx: &Ctx) -> Reply {
         match d.tag {
+            "prs-kept" => {
+                if let Ok(k) = d.take::<Kept>() {
+                    let i = index(k.filter);
+                    // Only until GitHub answered: what it said wins.
+                    if self.lists[i].is_none()
+                        && let Some(c) = k.list
+                    {
+                        self.lists[i] = Some(Listed { prs: c.value.prs, total: c.value.total, next: c.value.next, fetched_at: c.fetched_at, offline: None, kept: true });
+                    }
+                    if self.counts.is_none() {
+                        self.counts = k.counts;
+                    }
+                }
+                Reply::Handled
+            }
             "prs-counts" => {
                 if let Ok(c) = d.take::<PrCounts>() {
                     self.counts = Some(c);
@@ -752,7 +813,7 @@ impl Screen for Pulls {
                         cur.total = l.page.total;
                     }
                 } else {
-                    self.lists[i] = Some(Listed { prs: l.page.prs, total: l.page.total, next: l.page.next, fetched_at: l.fetched_at, offline: l.offline });
+                    self.lists[i] = Some(Listed { prs: l.page.prs, total: l.page.total, next: l.page.next, fetched_at: l.fetched_at, offline: l.offline, kept: false });
                 }
                 Reply::Handled
             }
@@ -795,6 +856,9 @@ impl Screen for Pulls {
     }
 
     fn changed(&mut self, page: &Page, ctx: &Ctx) {
+        if self.seen {
+            self.load_kept(ctx);
+        }
         self.follow_store(page, ctx);
     }
 
@@ -806,6 +870,7 @@ impl Screen for Pulls {
             ctx.github.refresh();
         }
         self.sync_page(page, ctx);
+        self.load_kept(ctx);
         if reachable(ctx) {
             self.round = ctx.github.round;
             self.load_if_old(ctx);

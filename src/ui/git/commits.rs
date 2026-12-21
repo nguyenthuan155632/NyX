@@ -112,6 +112,9 @@ pub struct NameFieldView {
 pub enum DetailBody {
     Loading,
     Failed(String),
+    /// The commit changes no file (an empty commit, a merge that took
+    /// its first parent's tree): why there is no diff.
+    Empty(String),
     Diff(DiffView),
 }
 
@@ -255,8 +258,11 @@ fn draw_list(ui: &mut Ui, out: &mut Vec<Prim>, list: Rect, v: &GitView, c: &Comm
             continue;
         }
         let r = Rect::new(list.x, y, list.w, ROW_H * s);
-        if selected == Some(i) {
+        if selected == Some(i) && v.focused {
             framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
+        } else if selected == Some(i) {
+            // The terminal has the keys: the selection stays, unlit.
+            quad(out, r, 7.0 * s, super::UNFOCUSED);
         } else if c.list_keys && ui.hover == Hit::GitRow(i) {
             quad(out, r, 7.0 * s, HOVER);
         }
@@ -319,20 +325,24 @@ fn commit_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &CommitRow, graph:
     if end - x < 20.0 * s {
         return;
     }
-    if !row.refs.is_empty() {
-        // The chips get at most a half of the room; what does not fit is
-        // counted in a "+N" chip, and a lone chip too long is cut.
-        let room = (end - x) * 0.5;
-        let used = ref_chips(ui, out, x, cy, &row.refs, room);
-        if used > 0.0 {
-            x += used + 8.0 * s;
-        }
-    }
     let (font, color) = match (sel, row.merge) {
         (_, true) => (Font::Ui, dim),
         (true, false) => (Font::UiMedium, TEXT),
         (false, false) => (Font::Ui, TEXT),
     };
+    if !row.refs.is_empty() {
+        // The chips get what the subject leaves, but at least a half of the
+        // room, and the subject keeps at least two fifths (or what it needs);
+        // what does not fit is counted in a "+N" chip, and a lone chip too
+        // long is cut.
+        let avail = end - x;
+        let subject = ui.width(&row.subject, font, 13.0 * s).min(avail * 0.4);
+        let room = (avail - subject - 8.0 * s).max(avail * 0.5);
+        let used = ref_chips(ui, out, x, cy, &row.refs, room);
+        if used > 0.0 {
+            x += used + 8.0 * s;
+        }
+    }
     if end - x > 8.0 * s {
         widgets::text_cut(ui, out, x, cy, &row.subject, (font, 13.0 * s, color), end - x);
     }
@@ -520,6 +530,9 @@ fn draw_detail(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, d: &DetailView) {
         DetailBody::Loading => {
             widgets::text_cut(ui, out, area.x + 4.0 * s, area.y + 10.0 * s, "Reading the commit…", (Font::Ui, 12.5 * s, DIM_RAISED), area.w);
         }
+        DetailBody::Empty(why) => {
+            widgets::text_cut(ui, out, area.x + 4.0 * s, area.y + 10.0 * s, why, (Font::Ui, 12.5 * s, DIM_RAISED), area.w);
+        }
         DetailBody::Failed(why) => {
             widgets::text_cut(ui, out, area.x + 4.0 * s, area.y + 10.0 * s, why, (Font::Ui, 12.5 * s, DANGER), area.w);
         }
@@ -628,6 +641,39 @@ mod tests {
         assert_eq!(chips_fit(&[30.0, 30.0, 30.0], 80.0, 6.0, more), 1);
         assert_eq!(chips_fit(&[30.0, 30.0, 30.0], 92.0, 6.0, more), 2);
         assert_eq!(chips_fit(&[100.0, 30.0], 80.0, 6.0, more), 0, "the first is cut");
+    }
+
+    struct Fake;
+    impl crate::scene::Measure for Fake {
+        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+            text.chars().count() as f32 * size * 0.6
+        }
+    }
+
+    fn chips_shown(out: &[Prim]) -> Vec<String> {
+        out.iter().filter_map(|p| if let Prim::Label(l) = p && l.size == CHIP_SIZE { Some(l.text.clone()) } else { None }).collect()
+    }
+
+    /// HEAD's row in the narrow panel names its branches when the subject
+    /// leaves room for them, and counts only the rest.
+    #[test]
+    fn head_row_shows_the_refs_that_fit() {
+        let r = |style, name: &str| RefChip { style, name: name.into() };
+        let refs = vec![r(RefStyle::Head, "HEAD"), r(RefStyle::Current, "main"), r(RefStyle::Remote, "origin/main"), r(RefStyle::Remote, "origin/HEAD")];
+        let draw = |subject: &str| {
+            let mut m = Fake;
+            let mut u = Ui { s: 1.0, hair: 1.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+            let mut out = Vec::new();
+            // The list of the 520 pt panel.
+            let row = CommitRow { refs: refs.clone(), subject: subject.into(), author: "Ana".into(), sha: "1a2b3c4".into(), age: "2h".into(), ..CommitRow::default() };
+            commit_row(&mut u, &mut out, Rect::new(0.0, 0.0, 436.0, ROW_H), &row, 30.0, (false, false));
+            chips_shown(&out)
+        };
+        let short = draw("Fix wrap");
+        assert!(short.len() > 2 && short[1] == "main", "{short:?}");
+        assert!(short.last().unwrap().starts_with('+') || short.len() == refs.len(), "{short:?}");
+        let long = draw("Keep two tests from depending on the scan's speed and git's wording");
+        assert!(long.len() >= 2 && long[1] != "+3", "a long subject still leaves a half: {long:?}");
     }
 
     #[test]

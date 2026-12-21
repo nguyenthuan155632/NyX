@@ -578,6 +578,9 @@ impl Commits {
         let (w, h) = cv::diff_size(ctx.width, below, rows, field.is_some(), error);
         let body = match (&self.detail.error, &self.detail.pane) {
             (Some(e), _) if mine => DetailBody::Failed(format!("Could not read the commit: {e}")),
+            // A merge's diff is against its first parent.
+            (_, Some(p)) if mine && p.is_empty() && c.is_merge() => DetailBody::Empty("No changes against the first parent".into()),
+            (_, Some(p)) if mine && p.is_empty() => DetailBody::Empty("No changes in this commit".into()),
             (_, Some(p)) if mine => DetailBody::Diff(p.view(w, h, ctx.mono)),
             _ => DetailBody::Loading,
         };
@@ -1258,6 +1261,87 @@ mod tests {
 
     fn screen(p: &Panel) -> ScreenView {
         p.view(1.0).screen
+    }
+
+    /// A commit that changes nothing, and a merge that kept its first
+    /// parent's tree, say so instead of showing an empty diff box.
+    #[test]
+    fn a_commit_without_changes_says_so() {
+        // A folder of its own, and git without the user's or the system's
+        // config, a fixed date, no hooks: the history is the same every run.
+        let dir = std::env::temp_dir().join(format!("nyx-commits-empty-{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let run = |args: &[&str]| -> String {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C").arg(&dir).args(["-c", "user.name=Panel Test", "-c", "user.email=panel@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]);
+            for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"] {
+                cmd.env_remove(name);
+            }
+            let out = cmd
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_DATE", "2024-01-01T00:00:00Z")
+                .env("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        run(&["add", "a.txt"]);
+        run(&["commit", "-q", "-m", "Root"]);
+        let root = run(&["rev-parse", "HEAD"]);
+        // A side commit, merged with main's tree kept (as `merge -s ours`),
+        // then an empty commit: plumbing only, nothing checked out.
+        std::fs::write(dir.join("b.txt"), "side\n").unwrap();
+        run(&["add", "b.txt"]);
+        let side_tree = run(&["write-tree"]);
+        let side = run(&["commit-tree", &side_tree, "-p", &root, "-m", "Side work"]);
+        run(&["rm", "-q", "--cached", "b.txt"]);
+        std::fs::remove_file(dir.join("b.txt")).unwrap();
+        let merge = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", &side, "-m", "Merge side, keeping main"]);
+        let empty = run(&["commit-tree", "HEAD^{tree}", "-p", &merge, "-m", "Nothing"]);
+        run(&["update-ref", "refs/heads/main", &empty]);
+
+        let mut p = Panel::default();
+        p.set_window(1440.0, 900.0);
+        p.toggle();
+        p.follow(Some(&dir), None);
+        p.run_jobs();
+        p.go(Section::Commits);
+        p.run_jobs();
+        // A read that failed (git slow on a loaded machine) is read again
+        // with `r`, as a person would.
+        for _ in 0..5 {
+            if matches!(screen(&p).body, Body::Commits(_)) {
+                break;
+            }
+            p.key(&ch("r"), NONE);
+            p.run_jobs();
+        }
+        let body = |p: &Panel| commits_view(&screen(p)).detail.as_ref().expect("a detail").body.clone();
+        let subjects: Vec<String> = commits_view(&screen(&p)).rows.iter().map(|r| r.subject.clone()).collect();
+        assert_eq!(subjects[0], "Nothing", "{subjects:?}");
+        assert_eq!(body(&p), DetailBody::Empty("No changes in this commit".into()));
+        p.key(&ch("j"), NONE);
+        p.run_jobs();
+        assert_eq!(subjects[1], "Merge side, keeping main", "{subjects:?}");
+        assert_eq!(body(&p), DetailBody::Empty("No changes against the first parent".into()));
+        // A commit with changes shows its diff.
+        let at = subjects.iter().position(|s| s == "Root").unwrap();
+        for _ in 0..subjects.len() {
+            if p.stacks[Section::Commits.index()].frames()[0].list.selected == Some(at) {
+                break;
+            }
+            p.key(&ch("j"), NONE);
+        }
+        p.run_jobs();
+        assert!(matches!(body(&p), DetailBody::Diff(_)), "{:?}", body(&p));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A repository with a root commit, a side branch merged back and a

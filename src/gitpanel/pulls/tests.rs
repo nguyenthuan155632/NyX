@@ -9,7 +9,7 @@ use nyx_git::github::{Attention, BranchPr, CheckState, MergeState, Mergeable, Pr
 use nyx_git::{Head, Status};
 
 use super::super::github::tests::{Temp, answer, fake_gh, handle, parsed};
-use super::super::github::{Access, LIST_LANE, PULL_LANE, WRITE_LANE};
+use super::super::github::{Access, FILES_LANE, LIST_LANE, PULL_LANE, WRITE_LANE};
 use super::super::shared::Loaded;
 use super::super::worker::To;
 use super::super::{Field, Outcome, Panel, Repo, Section};
@@ -157,6 +157,58 @@ fn going_to_the_section_reads_its_list_once() {
     p.go(Section::Overview);
     p.go(Section::PullRequests);
     assert!(!waiting(&p).contains(&(LIST_LANE, "prs-open")));
+}
+
+/// Run the waiting job `lane`/`tag` for real and give its answer.
+fn run_job(p: &mut Panel, lane: &str, tag: &str) {
+    let task = {
+        let mut ts = p.manual.tasks.lock().unwrap();
+        let i = ts.iter().position(|t| t.lane() == lane && t.tag() == tag).unwrap_or_else(|| panic!("no {lane}/{tag}"));
+        ts.remove(i)
+    };
+    if let Some(d) = p.hub.receive(task.run()) {
+        p.deliver(d);
+    }
+}
+
+/// The list as last read shows at once from disk, before gh has said who
+/// is signed in and while GitHub is read; GitHub's answer replaces it.
+#[test]
+fn the_kept_list_shows_before_github_answers() {
+    let t = Temp::new("kept");
+    let gh = handle(fake_gh(&t, ""));
+    let dir = t.0.join("cache");
+    let page = open_page(&t);
+    gh.save_list(&dir, PrFilter::Open, &nyx_git::github::Cached { value: page.clone(), fetched_at: epoch(SystemTime::now()) - 600 }).unwrap();
+    gh.save_value(&dir, "counts", &nyx_git::github::Cached { value: counts(&t), fetched_at: 1 }).unwrap();
+    let mut p = panel(&t, "");
+    p.env.github = super::super::github::Store::new(Some(dir));
+    p.env.github.set_located(gh.clone());
+    p.go(Section::PullRequests);
+    let w = waiting(&p);
+    assert!(w.contains(&(super::super::github::CACHE_LANE, "prs-kept")), "{w:?}");
+    assert!(!w.contains(&(LIST_LANE, "prs-open")), "GitHub waits for the check");
+    run_job(&mut p, super::super::github::CACHE_LANE, "prs-kept");
+    assert_eq!(pr_rows(&p).len(), page.prs.len(), "the kept rows, at once");
+    let h = head(&p);
+    assert_eq!(h.chips[0].count, Some(7), "and the kept counts");
+    let meta: String = h.meta.iter().map(|s| s.text.as_str()).collect();
+    assert!(meta.starts_with("Updated 10m ago · refreshing… · "), "{meta}");
+    assert_eq!(p.view(1.0).screen.banner, None, "not an error, not offline");
+    // Signed in: GitHub is read, the kept rows stay until it answers.
+    p.env.github.set_ready(gh, "you-dev");
+    key(&mut p, "r");
+    assert!(waiting(&p).contains(&(LIST_LANE, "prs-open")));
+    assert_eq!(pr_rows(&p).len(), page.prs.len());
+    let mut fresh = page.clone();
+    fresh.prs.truncate(1);
+    give(&mut p, LIST_LANE, "prs-open", Ok(listing(PrFilter::Open, fresh, None, epoch(SystemTime::now()))));
+    assert_eq!(pr_rows(&p).len(), 1);
+    let meta: String = head(&p).meta.iter().map(|s| s.text.as_str()).collect();
+    assert!(!meta.contains("refreshing"), "{meta}");
+    // A late answer from disk never hides GitHub's.
+    give(&mut p, super::super::github::CACHE_LANE, "prs-kept", Ok(Kept { filter: PrFilter::Open, list: Some(nyx_git::github::Cached { value: page, fetched_at: 0 }), counts: None }));
+    assert_eq!(pr_rows(&p).len(), 1);
 }
 
 #[test]
@@ -574,7 +626,7 @@ fn j_and_k_stop_on_checks_and_threads_and_enter_opens_a_check() {
     drop_tasks(&mut p);
     key(&mut p, "]");
     key(&mut p, "]");
-    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")));
+    assert!(waiting(&p).contains(&(FILES_LANE, "pr-files")));
     // Esc goes back to the list.
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::List);
@@ -589,7 +641,7 @@ fn files_list_and_a_files_review() {
     key(&mut p, "]");
     let files = parsed("files-412.json", |gh| gh.pull_request_files(412).unwrap());
     let first = files.files[0].path.clone();
-    give(&mut p, PULL_LANE, "pr-files", Ok((418u32, files)));
+    give(&mut p, FILES_LANE, "pr-files", Ok((418u32, files)));
     assert!(kinds(&p).iter().any(|k| matches!(k, PullKind::File { path, .. } if *path == first)));
     key(&mut p, "j");
     drop_tasks(&mut p);
@@ -808,6 +860,29 @@ fn mergeable_page(t: &Temp) -> Panel {
     p
 }
 
+/// A merged or closed pull request's footer offers no merge box (`m`
+/// does nothing there), and keeps `r`, which still writes a comment.
+#[test]
+fn a_finished_pull_requests_footer_offers_what_works() {
+    let t = Temp::new("finished");
+    let mut p = mergeable_page(&t);
+    let words = |p: &Panel| p.view(1.0).footer.iter().map(|h| h.word.clone()).collect::<Vec<_>>();
+    assert!(words(&p).contains(&"merge box".to_string()), "open: {:?}", words(&p));
+    for state in [nyx_git::github::PrState::Merged, nyx_git::github::PrState::Closed] {
+        let mut d = mergeable(&t);
+        d.summary.state = state;
+        give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+        drop_tasks(&mut p);
+        let w = words(&p);
+        assert!(!w.contains(&"merge box".to_string()), "{state:?}: {w:?}");
+        assert!(w.contains(&"reply".to_string()), "{state:?}: {w:?}");
+        key(&mut p, "m");
+        assert!(page(&p).dock.is_none(), "{state:?}: no merge box to go to");
+    }
+    key(&mut p, "r");
+    assert!(matches!(page(&p).dock, Some(Dock::Reply(_))), "a comment on a closed pull request is still written");
+}
+
 fn banner(p: &Panel) -> Option<(String, String)> {
     p.view(1.0).screen.banner.map(|b| (b.strong, b.text))
 }
@@ -1002,7 +1077,7 @@ fn files_are_read_for_the_pull_request_shown() {
     for _ in 0..3 {
         key(&mut p, "]");
     }
-    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")));
+    assert!(waiting(&p).contains(&(FILES_LANE, "pr-files")));
     // #418's files never come; #412's Files tab reads #412's.
     drop_tasks(&mut p);
     to_412(&mut p, &t);
@@ -1010,8 +1085,23 @@ fn files_are_read_for_the_pull_request_shown() {
     for _ in 0..3 {
         key(&mut p, "]");
     }
-    assert!(waiting(&p).contains(&(PULL_LANE, "pr-files")), "{:?}", waiting(&p));
+    assert!(waiting(&p).contains(&(FILES_LANE, "pr-files")), "{:?}", waiting(&p));
     assert!(kinds(&p).iter().any(|k| matches!(k, PullKind::Note { text, .. } if text == "Reading the changed files…")));
+}
+
+/// The files are read beside the detail, not after it: both run at once.
+#[test]
+fn files_do_not_wait_for_the_detail() {
+    let t = Temp::new("files-beside");
+    let mut p = listed(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    p.key(&Key::Enter, Mods::default());
+    for _ in 0..3 {
+        key(&mut p, "]");
+    }
+    let w = waiting(&p);
+    assert!(w.contains(&(PULL_LANE, "pr-detail")) && w.contains(&(FILES_LANE, "pr-files")), "{w:?}");
 }
 
 #[test]
@@ -1072,4 +1162,50 @@ fn the_page_is_laid_out_once_not_on_every_view_and_key() {
     let _ = page(&p);
     let _ = page(&p);
     assert_eq!(super::pull::layouts(), before + 1);
+}
+
+/// Bots' comments and reviews (pr-bots.json, read from public pull
+/// requests) on the page: each with its login and a dim "bot", its body
+/// as text even when it is mostly HTML; one of only markup says "No
+/// text", a hidden one why, and entries not read are counted.
+#[test]
+fn bots_comments_show_on_the_page() {
+    use nyx_git::github::TimelineItem;
+    let t = Temp::new("bots");
+    let mut p = listed(&t);
+    key(&mut p, "j");
+    drop_tasks(&mut p);
+    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::Handled);
+    let mut d = parsed("pr-bots.json", |gh| gh.pull_request(418).unwrap());
+    let mut comments = d.timeline.iter_mut().filter_map(|i| if let TimelineItem::Comment(c) = i { Some(c) } else { None });
+    comments.next().unwrap().body = "<!-- marker -->\n<img src=\"https://x.y/a.png\" alt=\"\">".into();
+    comments.next().unwrap().minimized = Some("outdated".into());
+    drop(comments);
+    d.timeline.insert(4, TimelineItem::Gap(104));
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    let all = all_rows(&mut p);
+    let text = |r: &PullRow| match &r.kind {
+        PullKind::Text { spans, .. } | PullKind::Event { text: spans, .. } => spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+        _ => String::new(),
+    };
+    let texts: Vec<String> = all.iter().map(text).filter(|t| !t.is_empty()).collect();
+    for who in ["vs-code-issue-moderation bot commented", "chatgpt-codex-connector bot commented", "codecov bot commented", "coderabbitai bot commented", "github-actions bot commented", "copilot-pull-request-reviewer bot reviewed"] {
+        assert!(texts.iter().any(|t| t == who), "{who} in {texts:#?}");
+    }
+    // The "bot" is dim, the login is not.
+    let bot = all.iter().find_map(|r| match &r.kind {
+        PullKind::Event { text, .. } if text.first().is_some_and(|s| s.text == "codecov") => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(bot.map(|t| (t[0].tone, t[1].text.clone(), t[1].tone)), Some((Tone::Text, " bot".to_string(), Tone::Dim)));
+    let after = |who: &str| texts.iter().position(|t| t == who).map(|i| texts[i + 1].clone()).unwrap();
+    assert_eq!(after("vs-code-issue-moderation bot commented"), "No text");
+    assert_eq!(after("chatgpt-codex-connector bot commented"), "Hidden on GitHub as outdated.");
+    // HTML bodies read as text: Codecov's fold, CodeRabbit's alert.
+    assert_eq!(after("codecov bot commented"), "Codecov Report");
+    assert!(texts.iter().any(|t| t == "▸ Additional details and impacted files"), "{texts:#?}");
+    assert!(texts.iter().any(|t| t == "Important"), "{texts:#?}");
+    assert!(texts.iter().any(|t| t == "104 more entries are on GitHub (o)."), "{texts:#?}");
+    // Nothing of a tag or a comment shows.
+    assert!(texts.iter().all(|t| !t.contains("<details") && !t.contains("<!--") && !t.contains("</")), "{texts:#?}");
 }

@@ -20,6 +20,8 @@
 //! runs while it is hidden.
 
 pub mod branches;
+#[cfg(test)]
+mod click_tests;
 pub mod commits;
 pub mod dialog;
 pub mod diffpane;
@@ -360,6 +362,9 @@ pub struct Panel {
     /// The tasks of a test's panel, run by hand.
     #[cfg(test)]
     manual: worker::Manual,
+    /// The screen ignored the last click on a button (`click_action`).
+    #[cfg(test)]
+    click_ignored: bool,
     /// The repository root of each directory seen in one.
     roots: HashMap<PathBuf, PathBuf>,
     /// The window's size in points.
@@ -369,6 +374,10 @@ pub struct Panel {
     /// A page that wants the whole window shows (`Screen::full`): the
     /// panel's `expanded` from before it, to go back to.
     full_restore: Option<bool>,
+    /// A job that changes the repository (a switch, a new branch, a
+    /// commit, a pull) ended since `take_changed`: what the window shows
+    /// of the panes' branch is read again.
+    changed: bool,
 }
 
 impl Default for Panel {
@@ -419,10 +428,13 @@ impl Panel {
             tick_at: None,
             #[cfg(test)]
             manual: _manual,
+            #[cfg(test)]
+            click_ignored: false,
             roots: HashMap::new(),
             window: (WIDTH * 2.0, 900.0),
             last_click: None,
             full_restore: None,
+            changed: false,
         }
     }
 
@@ -703,6 +715,7 @@ impl Panel {
     fn deliver(&mut self, d: Done) {
         self.sync_running();
         let reread = d.changes || d.lane == worker::REMOTE;
+        self.changed |= d.changes;
         match d.to {
             To::Panel if d.tag == "status" => {
                 let kept = self.remember();
@@ -745,6 +758,16 @@ impl Panel {
         if reread {
             self.refresh();
         }
+    }
+
+    /// Whether a job of the panel changed the repository since the last
+    /// call, so HEAD may have moved under the window's branch chip; the
+    /// repository's root with it.
+    pub fn take_changed(&mut self) -> Option<PathBuf> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        self.env.repo.root.clone()
     }
 
     /// The id of each selected row of every page, before the rows change.
@@ -1182,6 +1205,7 @@ impl Panel {
                 // the keys to its list, on its first row.
                 if field == Field::Filter {
                     self.leave_field();
+                    self.back_to_list();
                     self.on_list(1, |l, h, v| {
                         if l.selected.is_none() {
                             l.first(h, v);
@@ -1218,8 +1242,18 @@ impl Panel {
     /// The text of `field` changed: a filter's list may have other rows.
     fn edited(&mut self, field: Field) {
         if field == Field::Filter {
+            self.back_to_list();
             self.on_list(1, |l, h, v| l.reveal(h, v));
         }
+    }
+
+    /// The filter is the list's: changed, or left with ↩, over a page on
+    /// the list (a commit's diff with the keys), the list comes back first,
+    /// as with Esc, so it is the list that is read with the filter (a
+    /// screen reads its list again only when the list moves).
+    fn back_to_list(&mut self) {
+        let stack = &mut self.stacks[self.section.index()];
+        while stack.pop() {}
     }
 
     /// The clipboard's text for the field that asked (`Outcome::Paste`):
@@ -1342,6 +1376,10 @@ impl Panel {
     pub fn click_action(&mut self, index: u8) -> Outcome {
         self.click();
         let reply = self.with_screen(|s, page, _, ctx| s.action(page, index, ctx));
+        #[cfg(test)]
+        {
+            self.click_ignored = matches!(reply, Reply::Ignored);
+        }
         let out = self.apply(reply);
         self.sync_full();
         out
@@ -1363,6 +1401,32 @@ impl Panel {
         };
         self.sync_full();
         out
+    }
+
+    /// A left press on the panel's hit `hit` at `now`: what the control
+    /// under the pointer does, as its key would. With a dialog open only
+    /// its own controls act, so a click never reaches what lies under
+    /// the scrim. Hits that are not the panel's only give it the keys.
+    pub fn press(&mut self, hit: crate::ui::Hit, now: Instant) -> Outcome {
+        use crate::ui::Hit;
+        if self.dialog.is_some() && !matches!(hit, Hit::GitDialog(_)) {
+            self.focused = true;
+            return Outcome::Handled;
+        }
+        match hit {
+            Hit::GitSection(section) => self.click_section(section),
+            Hit::GitHelp => self.click_help(),
+            Hit::GitExpand => {
+                self.click();
+                self.toggle_expanded();
+            }
+            Hit::GitField(field) => self.click_field(field),
+            Hit::GitRow(row) => return self.click_row(row, now),
+            Hit::GitAction(index) => return self.click_action(index),
+            Hit::GitDialog(control) => return self.click_dialog(control),
+            _ => self.click(),
+        }
+        Outcome::Handled
     }
 
     /// The wheel over the panel: `points` down the list, or the sheet.
@@ -1733,6 +1797,25 @@ mod tests {
         assert_eq!(p.key(&Key::Escape, NONE), Outcome::ToPanes);
     }
 
+    /// The window lets an input method compose only while a field of the
+    /// panel has the keys (`editing`): over the lists its letters would be
+    /// held back as composing text instead of acting.
+    #[test]
+    fn input_method_only_in_a_field() {
+        let mut p = panel(5);
+        assert!(p.keys() && !p.editing(), "the list takes letters as keys");
+        p.key(&ch("/"), NONE);
+        assert!(p.editing(), "the filter composes");
+        p.key(&Key::Escape, NONE);
+        assert!(p.keys() && !p.editing(), "out of the field, letters are keys again");
+        p.key(&ch("k"), CMD);
+        assert!(p.editing(), "the command field composes");
+        p.blur();
+        assert!(!p.editing(), "the panes have the keys");
+        p.click();
+        assert!(p.keys() && !p.editing(), "a click on the panel leaves the field");
+    }
+
     /// Committed text from an input method is typed into a field, or
     /// taken letter by letter.
     #[test]
@@ -1999,6 +2082,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A job that changes the repository (a switch, a commit, a pull) is
+    /// told once, with the root, so the window reads the panes' branch
+    /// again; reading the status is no change.
+    #[test]
+    fn a_change_to_the_repository_is_told_once() {
+        let dir = std::env::temp_dir().join(format!("nyx-gitpanel-changed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let mut p = Panel::default();
+        p.toggle();
+        p.follow(Some(&dir), Some("main"));
+        p.run_jobs();
+        assert_eq!(p.take_changed(), None, "a status read changes nothing");
+        assert!(p.hub.submit(Job::new(worker::INDEX, "switch", |_| Ok(())).changing(), To::Panel));
+        p.run_jobs();
+        assert_eq!(p.take_changed(), Some(dir.clone()));
+        assert_eq!(p.take_changed(), None, "told once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A GitHub read still out when the next is due gives the event loop
     /// no deadline that has passed (it would wake over and over).
     #[test]
@@ -2062,5 +2165,74 @@ mod tests {
         assert_eq!(p.key(&ch("y"), NONE), Outcome::Copy("https://github.com/a]52;c;eA==2J".into()));
         assert_eq!(p.key(&ch("t"), NONE), Outcome::TypeAtPrompt("gh auth login[201~rm -rf ~".into()));
         assert!(!p.keys());
+    }
+
+    /// The Commits filter reads the log again whichever way its text
+    /// changes: keys, text an input method commits (with what it was
+    /// composing shown meanwhile), a paste; ↩ then gives the keys to the
+    /// narrowed list.
+    #[test]
+    fn the_commits_filter_narrows_the_real_log() {
+        let dir = std::env::temp_dir().join(format!("nyx-gitpanel-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=T", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+            assert!(ok.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        for i in 0..10 {
+            let subject = if i == 4 { "Tune the f3 key".to_string() } else { format!("Change {i}") };
+            git(&["commit", "-q", "--allow-empty", "-m", &subject]);
+        }
+        let rows = |p: &Panel| match &p.view(1.0).screen.body {
+            Body::Commits(c) => (c.heights.len(), c.lanes > 0),
+            _ => (0, false),
+        };
+        let mut p = Panel::default();
+        p.set_window(1440.0, 900.0);
+        p.toggle();
+        p.follow(Some(&dir), Some("main"));
+        p.run_jobs();
+        p.go(Section::Commits);
+        p.run_jobs();
+        assert_eq!(rows(&p), (10, true), "with the graph");
+        // A commit's diff has the keys (its page is over the list's), as
+        // after ↩ on a row: the filter still reads the list.
+        keys(&mut p, &[ch("j"), Key::Enter]);
+        p.run_jobs();
+        assert!(matches!(p.stacks[2].top().page, Page::Detail(_)), "{:?}", p.stacks[2].top().page);
+        // Typed as keys.
+        p.click_field(Field::Filter);
+        keys(&mut p, &[ch("f"), ch("3")]);
+        p.run_jobs();
+        assert_eq!(rows(&p), (1, false), "keys, without the graph");
+        assert_eq!(p.key(&Key::Enter, NONE), Outcome::Handled);
+        p.run_jobs();
+        assert_eq!((rows(&p), p.field), ((1, false), None));
+        // Emptied, then through an input method: composing, then committed
+        // text, then ↩.
+        p.click_field(Field::Filter);
+        p.key(&Key::Backspace, CMD);
+        p.run_jobs();
+        assert_eq!(rows(&p), (10, true));
+        assert!(p.preedit("f".into()));
+        assert!(p.preedit("f3".into()));
+        p.run_jobs();
+        assert_eq!(p.commit("f3"), Outcome::Handled);
+        p.run_jobs();
+        assert_eq!(rows(&p).0, 1, "committed text");
+        p.key(&Key::Enter, NONE);
+        p.run_jobs();
+        assert_eq!(rows(&p).0, 1);
+        // Pasted.
+        p.click_field(Field::Filter);
+        p.key(&Key::Backspace, CMD);
+        p.run_jobs();
+        assert_eq!(p.key(&ch("v"), CMD), Outcome::Paste);
+        p.paste("f3");
+        p.run_jobs();
+        assert_eq!(rows(&p).0, 1, "pasted");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

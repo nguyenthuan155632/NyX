@@ -153,7 +153,10 @@ The repository's pull requests on GitHub, most recently updated first,
 read through `gh` a page at a time: the next page comes as the selection
 nears the end. Chips at the top pick Open, Mine, Review requested, Draft or
 Merged (keys `1` to `5`) with their counts; under them, when the list was
-read and how many it has. `/` filters what was read by title, author,
+read and how many it has. A chip shows its key only beside its count;
+when the chips are too wide the counts go first, then the keys, then
+"Review requested" says "Review", and past that the row starts late
+enough to keep the chosen chip in view. `/` filters what was read by title, author,
 branch or `#number`.
 
 Each row has the state's icon (open mint, draft dashed, merged purple,
@@ -177,6 +180,11 @@ GitHub is read when the section shows, after the panel's own actions, on
 `r`, and every three minutes while the panel shows in the focused window,
 counted from when the last read finished (whoever asked for it, and never
 while one is out); never while it is hidden. A slow GitHub never holds up the working tree.
+Until GitHub answers, the list, the chips' counts and "Needs your
+attention" show as they were last read (kept on disk), with "refreshing…"
+beside when the list was read; GitHub's answer takes their place. Who is
+signed in is asked of `gh` once per repository while NyX runs, and again
+only after a read finds you signed out.
 A read that failed (offline, rate limited, timed out) is not retried by
 itself: only on `r` or Retry, when the section shows again, or at the next
 three-minute read.
@@ -201,10 +209,28 @@ want to merge 4 commits into main from feat/history-palette", then the tabs
 Conversation, Commits, Checks and Files (`[` and `]` move between them).
 
 Conversation has the description (its markdown as text, with inline code
-in mono; images and HTML are left out), the checks with how long they took
+in mono; images are their alt text), the checks with how long they took
 and their summary, the reviewers and their review, the labels, and the
 timeline: pushes with their commits, reviews, comments and review threads
 with their file, line and code. A resolved thread shows its place only.
+
+Bots’ comments and reviews (`github-actions`, Codecov, CodeRabbit, Copilot
+and others) show like people’s, their login followed by a dim "bot". Their
+bodies are mostly HTML, which is read as text: tags go and their text
+stays, a `<summary>` is a bold line after "▸" with what it folds under it
+(open), `<li>` an item, `<br>` a new line, table cells two spaces apart and
+a row a line, an image its alt text ("[image]" without one, nothing for an
+empty one), a GitHub alert (`> [!IMPORTANT]`) its title; comments, scripts
+and styles go and entities are decoded. Nothing in a body is loaded or run,
+and its links are not followed. A body with nothing left (only markup)
+says "No text", and one GitHub hides says so ("Hidden on GitHub as
+outdated."), folded as on GitHub; `o` opens the page. The same goes for the
+comments of review threads, here and in the review.
+
+The timeline is read as its first 100 entries and its last 100 (a bot
+reviewing every push fills a hundred fast): on a longer pull request a row
+between them says how many more are on GitHub ("104 more entries are on
+GitHub (o).").
 Commits lists the commits, Checks the checks, Files the changed files with
 their lines added and removed; ↩ on a file opens the review at that file.
 

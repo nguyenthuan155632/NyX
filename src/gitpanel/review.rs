@@ -24,7 +24,7 @@ use nyx_git::github::{FileViewed, GitHub, LineComment, PendingReview, PrFiles, P
 use nyx_git::{Diff, DiffLimits, Error, FileDiff, LineKind};
 
 use super::dialog::{Confirm, Dialog};
-use super::github::{Access, DIFF_LANE, PULL_LANE, WRITE_LANE};
+use super::github::{Access, DIFF_LANE, FILES_LANE, WRITE_LANE};
 use super::input::Input;
 use super::markdown::{self, ParaKind};
 use super::pulls::short_age;
@@ -434,7 +434,7 @@ impl Review {
             return;
         };
         let head = self.head.clone();
-        ctx.run(Job::new(PULL_LANE, "rv-files", move |_| gh.pull_request_files(n).map(|f| (n, head, f))).coalesced());
+        ctx.run(Job::new(FILES_LANE, "rv-files", move |_| gh.pull_request_files(n).map(|f| (n, head, f))).coalesced());
     }
 
     fn load_diff(&mut self, ctx: &Ctx) {
@@ -704,10 +704,24 @@ impl Review {
         }
         if !t.resolved {
             for c in &t.comments {
-                let name = if c.author.login == d.viewer { "you".to_string() } else { c.author.display_name().to_string() };
+                let mut name = if c.author.login == d.viewer { "you".to_string() } else { c.author.display_name().to_string() };
+                if c.bot {
+                    name.push_str(" (bot)");
+                }
                 push(&mut parts, &mut y, CardLine::Head { avatar: c.author.display_name().into(), name, pending: c.pending, age: short_age(c.created_at, ctx.now) });
                 y += CARD_GAP;
-                for (k, p) in markdown::reduce(&c.body).iter().enumerate() {
+                // Folded when GitHub hides it; "No text" when nothing is
+                // left of it (only markup), so it is still seen.
+                let paras = if c.minimized.is_some() { Vec::new() } else { markdown::reduce(&c.body) };
+                if paras.is_empty() {
+                    let note = match c.minimized.as_deref() {
+                        Some("hidden") => "Hidden on GitHub.".to_string(),
+                        Some(why) => format!("Hidden on GitHub as {why}."),
+                        None => "No text".to_string(),
+                    };
+                    push(&mut parts, &mut y, CardLine::Text(vec![Span::plain(&note).tone(Tone::Dim)]));
+                }
+                for (k, p) in paras.iter().enumerate() {
                     if k > 0 && p.kind != ParaKind::Code {
                         y += 4.0;
                     }

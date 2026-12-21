@@ -57,7 +57,7 @@ pub use detail::{
 };
 pub use files::{FileViewed, PrFile, PrFiles, split_path};
 pub use list::{
-    Attention, AttentionReason, BranchPr, CheckState, ChecksSummary, Person, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, attention, filter_prs,
+    Attention, AttentionReason, BranchPr, CheckState, ChecksSummary, Person, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, Watch, attention, filter_prs,
     find_branch_pr, sort_by_updated,
 };
 pub use locate::find_gh;

@@ -1,0 +1,2266 @@
+{
+ "data": {
+  "viewer": {
+   "login": "nguyenthuan155632"
+  },
+  "repository": {
+   "squashMergeAllowed": true,
+   "mergeCommitAllowed": true,
+   "rebaseMergeAllowed": true,
+   "pullRequest": {
+    "id": "PR_kwDOWZ12nM8AAAABYhVWlA",
+    "number": 31,
+    "title": "feat(lint): add the privdoc rule to the tstools ESLint plugin",
+    "state": "MERGED",
+    "isDraft": false,
+    "url": "https://github.com/dev-a/tstools/pull/31",
+    "updatedAt": "2026-12-20T23:11:04Z",
+    "createdAt": "2026-12-20T20:41:53Z",
+    "author": {
+     "login": "dev-b",
+     "name": "Dev A"
+    },
+    "headRefName": "feature/project-thread-pfqdga",
+    "baseRefName": "main",
+    "isCrossRepository": false,
+    "changedFiles": 12,
+    "additions": 1238,
+    "deletions": 7,
+    "reviewDecision": "APPROVED",
+    "totalCommentsCount": 152,
+    "viewerDidAuthor": false,
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "state": "COMMENTED",
+       "submittedAt": "2026-12-20T22:46:55Z",
+       "author": {
+        "login": "github-actions"
+       }
+      },
+      {
+       "state": "COMMENTED",
+       "submittedAt": "2026-12-20T22:35:57Z",
+       "author": {
+        "login": "chatgpt-codex-connector"
+       }
+      },
+      {
+       "state": "APPROVED",
+       "submittedAt": "2026-12-20T23:09:47Z",
+       "author": {
+        "login": "dev-c",
+        "name": "Dev C"
+       }
+      }
+     ]
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "be83cbabd9d9f6c86cf14a95060c8a2702a5292a",
+        "statusCheckRollup": {
+         "state": "SUCCESS",
+         "contexts": {
+          "totalCount": 7,
+          "checkRunCountsByState": [
+           {
+            "state": "ACTION_REQUIRED",
+            "count": 0
+           },
+           {
+            "state": "CANCELLED",
+            "count": 0
+           },
+           {
+            "state": "COMPLETED",
+            "count": 0
+           },
+           {
+            "state": "FAILURE",
+            "count": 0
+           },
+           {
+            "state": "IN_PROGRESS",
+            "count": 0
+           },
+           {
+            "state": "NEUTRAL",
+            "count": 0
+           },
+           {
+            "state": "PENDING",
+            "count": 0
+           },
+           {
+            "state": "QUEUED",
+            "count": 0
+           },
+           {
+            "state": "SKIPPED",
+            "count": 1
+           },
+           {
+            "state": "STALE",
+            "count": 0
+           },
+           {
+            "state": "STARTUP_FAILURE",
+            "count": 0
+           },
+           {
+            "state": "SUCCESS",
+            "count": 5
+           },
+           {
+            "state": "TIMED_OUT",
+            "count": 0
+           },
+           {
+            "state": "WAITING",
+            "count": 0
+           }
+          ],
+          "statusContextCountsByState": [
+           {
+            "state": "EXPECTED",
+            "count": 0
+           },
+           {
+            "state": "ERROR",
+            "count": 0
+           },
+           {
+            "state": "FAILURE",
+            "count": 0
+           },
+           {
+            "state": "PENDING",
+            "count": 0
+           },
+           {
+            "state": "SUCCESS",
+            "count": 1
+           }
+          ],
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "ai-review / review",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "lint / ts-lint",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "pr-description / pr-description",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "ai-review / merge-queue",
+            "status": "COMPLETED",
+            "conclusion": "SKIPPED"
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "test / ts-test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "surface-lint / surface-lint",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS"
+           },
+           {
+            "__typename": "StatusContext",
+            "context": "ai-review",
+            "state": "SUCCESS"
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "body": "<!-- dev-d-projects-attribution: {\"github_login\":\"miru-agents\"} -->\n_Requested by **dev-b** · [project thread](https://example.com/code/project/chan_011QbipPq4puKGNmhukqxqQ3?thread=cmsg_011QbipPq4puKGNmhukqxqQ3XujUXiSZGTdDSozGoZWL7r)_\n\n## Summary\n- `miru/privdoc` reports leading and trailing com",
+    "headRefOid": "be83cbabd9d9f6c86cf14a95060c8a2702a5292a",
+    "headRef": null,
+    "baseRef": {
+     "name": "main",
+     "refUpdateRule": null
+    },
+    "mergeable": "UNKNOWN",
+    "mergeStateStatus": "UNKNOWN",
+    "canBeRebased": false,
+    "labels": {
+     "nodes": [
+      {
+       "name": "task: Linters",
+       "color": "ededed"
+      }
+     ]
+    },
+    "allCommits": {
+     "totalCount": 63,
+     "nodes": [
+      {
+       "commit": {
+        "oid": "e1e0e3bf474c6985d3aa89523c1a95ce37909a0c",
+        "message": "refactor(lint): move isInBody and isDirective into the shared comments module",
+        "committedDate": "2026-12-20T20:37:47Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "f2894329229175bc65783c356acca1bae479e0bc",
+        "message": "refactor(lint): move isInBody and isDirective into the shared comments module",
+        "committedDate": "2026-12-20T20:39:54Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "29f9c0630309cc7fbd098a0daebdbe790467ebe1",
+        "message": "feat(lint): add the privdoc rule to the tstools ESLint plugin",
+        "committedDate": "2026-12-20T20:41:40Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "6ab88828d69ce9ade9aed75074b6920982816c5a",
+        "message": "Merge remote-tracking branch 'origin/feature/tstools-comment-helpers-1797799058' into feature/project-",
+        "committedDate": "2026-12-20T20:44:20Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "6474376173286a40cbab394a6dc7bf71dba91c0b",
+        "message": "refactor(lint): settle the privdoc design review",
+        "committedDate": "2026-12-20T20:45:21Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "be1868a309e3c1ea49712c1575a536f303c72c71",
+        "message": "fix(lint): type the export reference identifier in privdoc",
+        "committedDate": "2026-12-20T20:46:02Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "b59255543694d3c2625b1735157e511564bbedb1",
+        "message": "refactor(lint): share isInFunctionBody instead of a second body check",
+        "committedDate": "2026-12-20T20:47:47Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a91673a83c9691d85a4b3307bcd19fb7fa1d7d9c",
+        "message": "refactor(lint): name the privdoc message for the exported API",
+        "committedDate": "2026-12-20T20:51:05Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "298538c8c1d6d33936bff05f1b82bd049ef787c7",
+        "message": "Merge remote-tracking branch 'origin/main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T20:53:34Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0d7c953a36e118aafe1b613552a97ab81e74dc03",
+        "message": "fix(lint): cover expression-bodied arrows, wrapped exports and namespace statements in privdoc",
+        "committedDate": "2026-12-20T20:56:52Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "2988cf1ee00c16d64001077885418bd4203ffe50",
+        "message": "fix(lint): count CommonJS exports as exported in privdoc",
+        "committedDate": "2026-12-20T21:03:49Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "df514ce464c40468f1d9a961a4af969bd592fee5",
+        "message": "fix(lint): settle privdoc review nits on annotations, declare fields and member tests",
+        "committedDate": "2026-12-20T21:04:52Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "de8e8846c0a65a58857d609a72e74c5a5becd64d",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T21:05:46Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "2d7d9e9b9129ed5e4691f5bd7f2ee6515efb2852",
+        "message": "test(lint): split privdoc member cases into their own file",
+        "committedDate": "2026-12-20T21:05:50Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "3d7e918309d7705b6c2bf63dc534910ff683b6bf",
+        "message": "Merge branch 'feature/project-thread-pfqdga' of https://github.com/dev-a/tstools into feature/p",
+        "committedDate": "2026-12-20T21:06:25Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "188c1126fd7a20c295324dc28f3a25a8169a5bcc",
+        "message": "fix(lint): exempt only type-only JSDoc tags in privdoc",
+        "committedDate": "2026-12-20T21:09:43Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "872309ad38aaa7398d14f2589d18641850f392ef",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T21:11:10Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "3af1dd13ab79416021d3ad03983948678968fe67",
+        "message": "fix(lint): follow exported declarators and share ambient checks in privdoc",
+        "committedDate": "2026-12-20T21:12:52Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "db4229efc58b112de7dbb9d902bd543ce7d70c60",
+        "message": "Merge branch 'feature/project-thread-pfqdga' of https://github.com/dev-a/tstools into feature/p",
+        "committedDate": "2026-12-20T21:13:01Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "6b8a0c2b066f0c94b844ff60a0477204f88d6adb",
+        "message": "fix(lint): count initializers of export const declarations as exported",
+        "committedDate": "2026-12-20T21:15:13Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "835d3566819ca9e4764bfd96a22936ba71a5bde2",
+        "message": "Merge remote-tracking branch 'origin/main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T21:18:56Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "d54f98fe63f84042722cd5c99032255ae3d53024",
+        "message": "refactor(lint): use the shared isTypeWrapper in privdoc",
+        "committedDate": "2026-12-20T21:18:56Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "c925a3a0a9735f2e497c2a58c7936039eb4e47fb",
+        "message": "fix(lint): follow arrays, computed module.exports and multiline types in privdoc",
+        "committedDate": "2026-12-20T21:24:27Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "014d2253af7b2831aa1567e7a4d8bbce66c07f69",
+        "message": "fix(lint): skip computed keys when tracing privdoc exports",
+        "committedDate": "2026-12-20T21:25:10Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a867e14a4b8acc81ddf43d849752277bad1da1bf",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T21:27:36Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0f921b9279d9d2f43d5dd667e7ef1b19199a00c3",
+        "message": "fix(lint): keep inline JSDoc tags as prose in privdoc",
+        "committedDate": "2026-12-20T21:30:58Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "5cbff649ac1bcbeb93f05c9ff25f53b736024cf0",
+        "message": "fix(lint): follow spreads when tracing privdoc exports",
+        "committedDate": "2026-12-20T21:33:32Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "2d025f81153c117e64e5af1623f4533847aa71e5",
+        "message": "refactor(lint): name privdoc's pass-through node set for what it does",
+        "committedDate": "2026-12-20T21:35:33Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a1cae755ae0ef576b28aeea29bbe08704eb82577",
+        "message": "fix(lint): follow conditional and logical branches in privdoc exports",
+        "committedDate": "2026-12-20T21:38:20Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "e1ba82d6260080a6bba9eea00bac905bdc69e682",
+        "message": "test(lint): cover the left operand of a logical export in privdoc",
+        "committedDate": "2026-12-20T21:39:59Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "1f3fdc2d1ac797390aea9c6a340bb043853082e3",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T21:42:33Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "b4531e1c4a0cd2060998ac5058a1bed7c530126b",
+        "message": "fix(lint): exempt type-only @param and @returns tags in privdoc",
+        "committedDate": "2026-12-20T21:43:13Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "4a4fc55e4f3fe862c7cca6eb001e817d2cab838c",
+        "message": "style(lint): sort privdoc imports for simple-import-sort",
+        "committedDate": "2026-12-20T21:43:41Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "49f0ec3d75ac2b6fde4d392baa17d2079dc99bee",
+        "message": "fix(lint): exempt defaults, @property and more type tags in privdoc",
+        "committedDate": "2026-12-20T21:46:02Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "eddcaa4584ca0973529a0219484655b03d38d5f3",
+        "message": "fix(lint): anchor every type-only JSDoc tag in privdoc",
+        "committedDate": "2026-12-20T21:46:42Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "55e8ad04a32ce98170f27067046344802f713586",
+        "message": "fix(lint): accept comma-separated @template names in privdoc",
+        "committedDate": "2026-12-20T21:49:32Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "90ec551242e2431df285cd31920c2b43bc90c4eb",
+        "message": "fix(lint): allow names only on named JSDoc tags in privdoc",
+        "committedDate": "2026-12-20T21:50:04Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "52912eded00f44035034e1c25230658120a18a3f",
+        "message": "fix(lint): follow the last operand of sequence expressions in privdoc",
+        "committedDate": "2026-12-20T21:52:54Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "860904198daa4ed1c53cefd261e9b69fd8ca9fc5",
+        "message": "fix(lint): treat class and overload JSDoc tags as types in privdoc",
+        "committedDate": "2026-12-20T21:53:57Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "53f69cf61bff9c0074dce0b3d68ecc6ee0cad7a4",
+        "message": "test(lint): cover non-last sequence operands in privdoc",
+        "committedDate": "2026-12-20T21:54:20Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "561df5babc921190d44c71cf9106638527fd69a0",
+        "message": "fix(lint): ignore shadowed module and exports bindings in privdoc",
+        "committedDate": "2026-12-20T21:57:06Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "adf3f80b38862348d3bcf4a9d8f3fb38bd205426",
+        "message": "fix(lint): accept braceless class heritage tags in privdoc",
+        "committedDate": "2026-12-20T21:57:26Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "7408d932929efcf6778cd1ac04f6c76d072c5621",
+        "message": "fix(lint): accept nested type arguments on heritage tags in privdoc",
+        "committedDate": "2026-12-20T21:59:45Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "14c6cfb7cb00a6e166c482cf5aec41b42c566822",
+        "message": "fix(lint): stop counting bare exports reassignment as an export in privdoc",
+        "committedDate": "2026-12-20T22:00:18Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "e0491cf911fea6ea82e4fefa47575d951f0fa09e",
+        "message": "fix(lint): accept bracketed defaults in privdoc JSDoc params",
+        "committedDate": "2026-12-20T22:03:23Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "bcba7915772dc86139dc18c3346371f19b6fc6a7",
+        "message": "fix(lint): pass only value-producing assignments through privdoc export tracing",
+        "committedDate": "2026-12-20T22:03:51Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "fb07a9dadfa3c8f2ea2a4fc12a50f701b69f95d2",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:04:39Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "4d19844213e434af2012759741d7bb6079ac652f",
+        "message": "fix(lint): count only value-producing CommonJS assignments as exports in privdoc",
+        "committedDate": "2026-12-20T22:07:26Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "ecf73f8562c3e89214adddf8ba08a57633b76041",
+        "message": "fix(lint): allow one bracket level in privdoc JSDoc param defaults",
+        "committedDate": "2026-12-20T22:07:49Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "eb74381e80fdf6c5b4d556ea1e371385e8ac5fb2",
+        "message": "refactor(lint): split privdoc JSDoc tag shapes into a lookup and merge assignment checks",
+        "committedDate": "2026-12-20T22:11:07Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a54a9582060f91798b0aa70b2450f224b41d0756",
+        "message": "fix(lint): ignore parameters and accept modifier JSDoc tags in privdoc",
+        "committedDate": "2026-12-20T22:12:03Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0cf2276831b45233647e86c663679df907fbd930",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:16:26Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "6b787cd220ea0ff22b318963b5e9ac2b08fc01d2",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:16:53Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "eedb93a86204e938018e27c608c045a90366b312",
+        "message": "fix(lint): tighten privdoc JSDoc parsing and namespace export tracing",
+        "committedDate": "2026-12-20T22:18:05Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a1d06f64c09f10eeb4b50b5cdcac6238d4e45879",
+        "message": "style(lint): format privdoc reference tracing",
+        "committedDate": "2026-12-20T22:20:06Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "b7b3924671ac29b70047fb9aca38fdc76aa99ed3",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:23:10Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0ef1da0ad2d04509b43e795d4105def7ad0c43bb",
+        "message": "Merge remote-tracking branch 'origin/main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:23:35Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "a5a63d550d1b789957c7d4209e7390dcc1fade0c",
+        "message": "refactor(lint): replace wrapped privdoc conditions with early returns",
+        "committedDate": "2026-12-20T22:26:42Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "005688bfc8af24d104f5e581fe3ed2dd64114736",
+        "message": "Merge branch 'feature/project-thread-pfqdga' of https://github.com/dev-a/tstools into feature/p",
+        "committedDate": "2026-12-20T22:26:43Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "2bad60f5420441621d46168c1f93a3df10f1e4f5",
+        "message": "fix(lint): mask quoted @ in privdoc JSDoc and scope its export cycle guard",
+        "committedDate": "2026-12-20T22:32:11Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "b5bb6b2e670a2bc83003d2e452af63d8dc40c4aa",
+        "message": "fix(lint): memoize privdoc export tracing per variable",
+        "committedDate": "2026-12-20T22:38:10Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "487247350b3dab976f700f2fd04f4eced7ee22e1",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:38:32Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "be83cbabd9d9f6c86cf14a95060c8a2702a5292a",
+        "message": "refactor(lint): compute privdoc's exported variables once per file",
+        "committedDate": "2026-12-20T22:44:38Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      }
+     ]
+    },
+    "checkCommit": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "be83cbabd9d9f6c86cf14a95060c8a2702a5292a",
+        "statusCheckRollup": {
+         "state": "SUCCESS",
+         "contexts": {
+          "totalCount": 7,
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "ai-review / review",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:44:54Z",
+            "completedAt": "2026-12-20T22:47:03Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690341782/job/156415932708",
+            "title": null,
+            "summary": null,
+            "isRequired": false,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "AI Review"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "lint / ts-lint",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:44:55Z",
+            "completedAt": "2026-12-20T22:45:09Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690343291/job/156415937441",
+            "title": null,
+            "summary": null,
+            "isRequired": true,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "pr-description / pr-description",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:44:55Z",
+            "completedAt": "2026-12-20T22:45:01Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690343395/job/156415937694",
+            "title": null,
+            "summary": null,
+            "isRequired": false,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "PR Description"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "ai-review / merge-queue",
+            "status": "COMPLETED",
+            "conclusion": "SKIPPED",
+            "startedAt": "2026-12-20T22:44:48Z",
+            "completedAt": "2026-12-20T22:44:48Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690341782/job/156415934929",
+            "title": null,
+            "summary": null,
+            "isRequired": false,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "AI Review"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "test / ts-test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:44:54Z",
+            "completedAt": "2026-12-20T22:45:10Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690343291/job/156415937145",
+            "title": null,
+            "summary": null,
+            "isRequired": true,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "surface-lint / surface-lint",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-20T22:44:54Z",
+            "completedAt": "2026-12-20T22:45:09Z",
+            "detailsUrl": "https://github.com/dev-a/tstools/actions/runs/50690343291/job/156415937431",
+            "title": null,
+            "summary": null,
+            "isRequired": true,
+            "annotations": {
+             "nodes": []
+            },
+            "checkSuite": {
+             "app": {
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "StatusContext",
+            "context": "ai-review",
+            "state": "SUCCESS",
+            "description": "Approved by dev-d",
+            "targetUrl": "https://github.com/dev-a/tstools/actions/runs/50690341782",
+            "createdAt": "2026-12-20T22:46:59Z",
+            "isRequired": true
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "totalCount": 128,
+     "pageInfo": {
+      "hasNextPage": true,
+      "endCursor": "Y3Vyc29yOnYyOpPPAAABopWCMHgH2gAzNTk0MDUzMjg4NDplYjc0MzgxZTgwZmRmNmM1YjRkNTU2ZWExZTM3MTM4NWU4YWM1ZmIy"
+     },
+     "nodes": [
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGUxZTBlM2JmNDc0YzY5ODVkM2FhODk1MjNjMWE5NWNlMzc5MDlhMGM",
+       "commit": {
+        "oid": "e1e0e3bf474c6985d3aa89523c1a95ce37909a0c",
+        "message": "refactor(lint): move isInBody and isDirective into the shared comments module",
+        "committedDate": "2026-12-20T20:37:47Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGYyODk0MzI5MjI5MTc1YmM2NTc4M2MzNTZhY2NhMWJhZTQ3OWUwYmM",
+       "commit": {
+        "oid": "f2894329229175bc65783c356acca1bae479e0bc",
+        "message": "refactor(lint): move isInBody and isDirective into the shared comments module",
+        "committedDate": "2026-12-20T20:39:54Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKDI5ZjljMDYzMDMwOWNjN2ZiZDA5OGEwZGFlYmRiZTc5MDQ2N2ViZTE",
+       "commit": {
+        "oid": "29f9c0630309cc7fbd098a0daebdbe790467ebe1",
+        "message": "feat(lint): add the privdoc rule to the tstools ESLint plugin",
+        "committedDate": "2026-12-20T20:41:40Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf2aflg",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T20:43:19Z",
+       "createdAt": "2026-12-20T20:43:19Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf2agwQ",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T20:43:22Z",
+       "createdAt": "2026-12-20T20:43:22Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_kwDOWZ12nM8AAAAB1ogEDw",
+       "body": "### AI design review: `b592555`\n\n`miru/privdoc` visits each module-level item and each class, interface, type-literal and enum member. If anything on the item's path is unexported or `private`/`#`, it reports the item's first leading prose comment and any trailing comment on the same line. It ports ",
+       "createdAt": "2026-12-20T20:43:26Z",
+       "url": "https://github.com/dev-a/tstools/pull/31#issuecomment-7894205455",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKDZhYjg4ODI4ZDY5Y2U5YWRlOWFlZDc1MDc0YjY5MjA5ODI4MTZjNWE",
+       "commit": {
+        "oid": "6ab88828d69ce9ade9aed75074b6920982816c5a",
+        "message": "Merge remote-tracking branch 'origin/feature/tstools-comment-helpers-1797799058' into feature/project-",
+        "committedDate": "2026-12-20T20:44:20Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKDY0NzQzNzYxNzMyODZhNDBjYmFiMzk0YTZkYzdiZjcxZGJhOTFjMGI",
+       "commit": {
+        "oid": "6474376173286a40cbab394a6dc7bf71dba91c0b",
+        "message": "refactor(lint): settle the privdoc design review",
+        "committedDate": "2026-12-20T20:45:21Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGJlMTg2OGEzMDllM2MxZWE0OTcxMmMxNTc1YTUzNmYzMDNjNzJjNzE",
+       "commit": {
+        "oid": "be1868a309e3c1ea49712c1575a536f303c72c71",
+        "message": "fix(lint): type the export reference identifier in privdoc",
+        "committedDate": "2026-12-20T20:46:02Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf2byXg",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T20:47:31Z",
+       "createdAt": "2026-12-20T20:47:31Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGI1OTI1NTU0MzY5NGQzYzI2MjViMTczNTE1N2U1MTE1NjRiYmVkYjE",
+       "commit": {
+        "oid": "b59255543694d3c2625b1735157e511564bbedb1",
+        "message": "refactor(lint): share isInFunctionBody instead of a second body check",
+        "committedDate": "2026-12-20T20:47:47Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGE5MTY3M2E4M2M5NjkxZDg1YTRiMzMwN2JjZDE5ZmI3ZmExZDdkOWM",
+       "commit": {
+        "oid": "a91673a83c9691d85a4b3307bcd19fb7fa1d7d9c",
+        "message": "refactor(lint): name the privdoc message for the exported API",
+        "committedDate": "2026-12-20T20:51:05Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      }
+     ]
+    },
+    "recent": {
+     "nodes": [
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf23Q_A",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:26:56Z",
+       "createdAt": "2026-12-20T22:26:56Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf23RXw",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:26:58Z",
+       "createdAt": "2026-12-20T22:26:58Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKDJiYWQ2MGY1NDIwNDQxNjIxZDQ2MTY4YzFmOTNhM2RmMTBmMWU0ZjU",
+       "commit": {
+        "oid": "2bad60f5420441621d46168c1f93a3df10f1e4f5",
+        "message": "fix(lint): mask quoted @ in privdoc JSDoc and scope its export cycle guard",
+        "committedDate": "2026-12-20T22:32:11Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf25cgg",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:34:51Z",
+       "createdAt": "2026-12-20T22:34:51Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf25uAg",
+       "state": "COMMENTED",
+       "body": "<!-- codex-review-receipt:v1 -->\n\n\n### 💡 Codex Review\n\nHere are some automated review suggestions for this pull request.\n\n**Reviewed commit:** `2bad60f542`\n    \n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://cha",
+       "submittedAt": "2026-12-20T22:35:57Z",
+       "createdAt": "2026-12-20T22:35:57Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "chatgpt-codex-connector"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGI1YmI2YjJlNjcwYTJiYzgzMDAzZDJlNDUyYWY2M2Q4ZGM0MGM0YWE",
+       "commit": {
+        "oid": "b5bb6b2e670a2bc83003d2e452af63d8dc40c4aa",
+        "message": "fix(lint): memoize privdoc export tracing per variable",
+        "committedDate": "2026-12-20T22:38:10Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKDQ4NzI0NzM1MGIzZGFiOTc2ZjcwMGYyZmQwNGY0ZWNlZDdlZTIyZTE",
+       "commit": {
+        "oid": "487247350b3dab976f700f2fd04f4eced7ee22e1",
+        "message": "Merge branch 'main' into feature/project-thread-pfqdga",
+        "committedDate": "2026-12-20T22:38:32Z",
+        "parents": {
+         "totalCount": 2
+        },
+        "author": {
+         "name": "Dev A",
+         "user": {
+          "login": "dev-b",
+          "name": "Dev A"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf27qdQ",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:42:51Z",
+       "createdAt": "2026-12-20T22:42:51Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf27rYg",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:42:53Z",
+       "createdAt": "2026-12-20T22:42:53Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "id": "PURC_lADOWZ12nM8AAAABYhVWlNoAKGJlODNjYmFiZDlkOWY2Yzg2Y2YxNGE5NTA2MGM4YTI3MDJhNTI5MmE",
+       "commit": {
+        "oid": "be83cbabd9d9f6c86cf14a95060c8a2702a5292a",
+        "message": "refactor(lint): compute privdoc's exported variables once per file",
+        "committedDate": "2026-12-20T22:44:38Z",
+        "parents": {
+         "totalCount": 1
+        },
+        "author": {
+         "name": "Dev B",
+         "user": {
+          "login": "dev-d",
+          "name": "Dev B"
+         }
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf286Vw",
+       "state": "COMMENTED",
+       "body": "",
+       "submittedAt": "2026-12-20T22:46:55Z",
+       "createdAt": "2026-12-20T22:46:55Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "Bot",
+        "login": "github-actions"
+       },
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "replyTo": null
+         }
+        ]
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "PRR_kwDOWZ12nM8AAAABf3Dmxg",
+       "state": "APPROVED",
+       "body": "",
+       "submittedAt": "2026-12-20T23:09:47Z",
+       "createdAt": "2026-12-20T23:09:47Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "author": {
+        "__typename": "User",
+        "login": "dev-c",
+        "name": "Dev C"
+       },
+       "comments": {
+        "totalCount": 0,
+        "nodes": []
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "id": "PRRT_kwDOWZ12nM7Gv7OP",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/privdoc.ts",
+       "line": null,
+       "originalLine": 81,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbh0Rg",
+          "body": "Design (medium, D5): `isPublic` treats every member of an unexported declaration as private. In TS, though, a non-exported `interface Options` or an inline `{ timeout: number }` used in an exported function's signature is still part of the API: its member docs show in callers' hovers and in the emit",
+          "createdAt": "2026-12-20T20:43:19Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,190 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  isContinuation,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994921542",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2aflg"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbiUow",
+          "body": "Keeping members of an unexported declaration private, for parity with gotools (fields of an unexported struct are reported even when the struct appears in an exported signature) and rusttools#57 (fields count only in a `pub` struct). If a type is part of the API, the fix is to export it. Inline type",
+          "createdAt": "2026-12-20T20:45:28Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,190 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  isContinuation,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994929827",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2bE1A"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDOWZ12nM7Gv7Qf",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/privdoc.ts",
+       "line": null,
+       "originalLine": 136,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbh1Kg",
+          "body": "Design (medium, D9): `leadingRun`/`isDocOf` work out which comments document a node, which is a comments concern. They're here only because `comments.ts` now exports `isOwnLine` for them. Moving `leadingRun` (with `isDocOf`) next to `isContinuation` in `comments.ts` would keep `isOwnLine` private. I",
+          "createdAt": "2026-12-20T20:43:22Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,190 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  isContinuation,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994921770",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2agwQ"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbiU2A",
+          "body": "Done in 6474376: `leadingRun` and `isDocOf` now sit in `comments.ts` beside `isContinuation`, and `isOwnLine` stays private.\n\n---\n_Generated by [dev-d Code](https://example.com/code)_",
+          "createdAt": "2026-12-20T20:45:29Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,190 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  isContinuation,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994929880",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2bFCA"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDOWZ12nM7Gv-Gw",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/privdoc.ts",
+       "line": null,
+       "originalLine": 91,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbi-DA",
+          "body": "Design (medium, D3): `isFunctionBody` is a second definition of \"inside a function body\", next to `enclosingBody` in `comments.ts`, and `FUNCTION_TYPES` is exported only so this copy can exist. If `comments.ts` exported a node-based `isInFunctionBody(node)` (the `enclosingBody(node) !== null` that `",
+          "createdAt": "2026-12-20T20:47:31Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,164 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  FUNCTION_TYPES,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994940428",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2byXg"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKbjC_g",
+          "body": "Done in b592555: `comments.ts` exports `isInFunctionBody(node)` (`enclosingBody(node) !== null`), `privdoc` calls it, and `isFunctionBody` and the `FUNCTION_TYPES` export are gone. Arrow expression bodies now count as outside a body, as in `funccomment`.\n\n---\n_Generated by [dev-d Code](https://clau",
+          "createdAt": "2026-12-20T20:47:50Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,164 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import { isAmbient, isDeclarationFile } from \"./binding.js\";\n+import {\n+  FUNCTION_TYPES,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4994941694",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf2b3vA"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDOWZ12nM7Gw4LT",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/jsdoc.ts",
+       "line": null,
+       "originalLine": 44,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb6thQ",
+          "body": "Blocking: `TAG_START` also splits at an `@` inside a quoted string. So `/** @import { Job } from \"@acme/jobs\" */` becomes the segments `@import  from \"` and `@acme/jobs\" `, which fail `IMPORT`, and the type-only import above an unexported declaration gets reported (`[owner=\"@admin\"]` in a `@param` b",
+          "createdAt": "2026-12-20T22:26:56Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,60 @@\n+import type { Comment } from \"./comments.js\";\n+import { isDoc } from \"./doclen.js\";\n+\n+const NAMELESS = /^$/u;\n+const TYPE_REFERENCE = /^(?:[\\w$.]+(?:<[\\w$.,\\s<>[\\]|&]*>)?)?$/u;",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995329413",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf23Q_A"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb8BSg",
+          "body": "Fixed in 2bad60f: quoted strings are emptied before splitting at `@tag`, so the split only happens at an `@` outside quotes. Added a valid `@import { Task } from \"@acme/jobs\"` case and a `@param {string} [owner=\"@admin\"]` case.\n\n---\n_Generated by [dev-d Code](https://example.com/code)_",
+          "createdAt": "2026-12-20T22:32:22Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,60 @@\n+import type { Comment } from \"./comments.js\";\n+import { isDoc } from \"./doclen.js\";\n+\n+const NAMELESS = /^$/u;\n+const TYPE_REFERENCE = /^(?:[\\w$.]+(?:<[\\w$.,\\s<>[\\]|&]*>)?)?$/u;",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995350858",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf24xZg"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDOWZ12nM7Gw4MT",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/comments.ts",
+       "line": null,
+       "originalLine": 114,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb6t5g",
+          "body": "Design (medium, D4): `isRuleNode` is now exported from `comments.ts`, but `privdoc` uses it to narrow ancestors, reference identifiers, assignment targets and member objects, which have nothing to do with comments. Moving it to `binding.ts`, next to the shared `Node` type and generic guards like `is",
+          "createdAt": "2026-12-20T22:26:58Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -82,10 +111,24 @@ export function isInBody(sourceCode: SourceCode, comment: Comment): boolean {\n   return body !== null && !isDescribeCallback(body.parent);\n }\n \n-function isRuleNode(node: RangeNode): node is Rule.Node {\n+export function isRuleNode(node: object | null): node is Rule.Node {",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995329510",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf23RXw"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb8B7A",
+          "body": "Done in 2bad60f: `isRuleNode` lives in `binding.ts` now; `comments.ts`, `commonjs.ts` and `privdoc.ts` import it from there.\n\n---\n_Generated by [dev-d Code](https://example.com/code)_",
+          "createdAt": "2026-12-20T22:32:24Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -82,10 +111,24 @@ export function isInBody(sourceCode: SourceCode, comment: Comment): boolean {\n   return body !== null && !isDescribeCallback(body.parent);\n }\n \n-function isRuleNode(node: RangeNode): node is Rule.Node {\n+export function isRuleNode(node: object | null): node is Rule.Node {",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995351020",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf24yEw"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_kwDOWZ12nM7Gw8zq",
+       "isResolved": true,
+       "isOutdated": true,
+       "path": "src/rules/privdoc.ts",
+       "line": null,
+       "originalLine": 170,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb8oOA",
+          "body": "nit: Since `seen` now only guards the current path, a variable that several pass-through paths reach gets traced again for each path, so the work grows with the number of paths, not the number of variables. For example, `const a1 = [a0, a0]; const a2 = [a1, a1]; …` walks 2^n paths when checking `a0`",
+          "createdAt": "2026-12-20T22:34:51Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,296 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import {\n+  isDeclarationFile,\n+  isInAmbientContext,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995360824",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "Bot",
+           "login": "github-actions"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf25cgg"
+          }
+         },
+         {
+          "id": "PRRC_kwDOWZ12nM8AAAABKb9bNQ",
+          "body": "Fixed in b5bb6b2: `isExported` now records each variable's finished result in a `Map` and returns it on later visits; a variable still being traced counts as not exported, which keeps the cycle guard. Each variable is traced once per check, so the doubling chain is linear. Added a 40-level `const v1",
+          "createdAt": "2026-12-20T22:38:15Z",
+          "state": "SUBMITTED",
+          "diffHunk": "@@ -0,0 +1,296 @@\n+import type { AST, Rule, Scope, SourceCode } from \"eslint\";\n+\n+import {\n+  isDeclarationFile,\n+  isInAmbientContext,",
+          "url": "https://github.com/dev-a/tstools/pull/31#discussion_r4995373877",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "author": {
+           "__typename": "User",
+           "login": "dev-b",
+           "name": "Dev A"
+          },
+          "pullRequestReview": {
+           "id": "PRR_kwDOWZ12nM8AAAABf26TSA"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "pending": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

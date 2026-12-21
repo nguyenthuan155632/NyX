@@ -405,7 +405,7 @@ pub struct PrPage {
 }
 
 /// Why a pull request is in "Needs your attention".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttentionReason {
     /// Someone asked for your review.
     ReviewRequested,
@@ -416,7 +416,7 @@ pub enum AttentionReason {
 }
 
 /// A row of "Needs your attention".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {
     /// The pull request.
     pub pr: PullRequest,
@@ -623,6 +623,22 @@ const BRANCH_PRS_QUERY: &str = "query($q: String!, $first: Int!) {
   }
 }";
 
+/// "Needs your attention" and the branches' pull requests in one request:
+/// the fields of `ATTENTION_QUERY` and `BRANCH_PRS_QUERY`, read by their
+/// own parsers.
+const WATCH_QUERY: &str = concat!(
+    "query($requested: String!, $mine: String!, $q: String!, $first: Int!) {
+  viewer { login }
+  requested: search(query: $requested, type: ISSUE, first: 50) { nodes { ...Pr } }
+  mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ...Pr } }
+  search(query: $q, type: ISSUE, first: $first) {
+    nodes { ... on PullRequest { number state isDraft headRefName isCrossRepository headRepository { name owner { login } } updatedAt url } }
+  }
+}
+",
+    pr_fragment!()
+);
+
 const BRANCH_PR_QUERY: &str = "query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $branch, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -655,6 +671,18 @@ pub(crate) fn attention_request(owner: &str, name: &str) -> Request {
 
 pub(crate) fn branch_prs_request(owner: &str, name: &str) -> Request {
     Request::query(BRANCH_PRS_QUERY, json!({ "q": format!("repo:{owner}/{name} is:pr sort:updated-desc"), "first": BRANCH_PRS }))
+}
+
+pub(crate) fn watch_request(owner: &str, name: &str) -> Request {
+    Request::query(
+        WATCH_QUERY,
+        json!({
+            "requested": PrFilter::ReviewRequested.search(owner, name),
+            "mine": PrFilter::Mine.search(owner, name),
+            "q": format!("repo:{owner}/{name} is:pr sort:updated-desc"),
+            "first": BRANCH_PRS,
+        }),
+    )
 }
 
 pub(crate) fn branch_pr_request(owner: &str, name: &str, branch: &str) -> Request {
@@ -764,6 +792,20 @@ pub(crate) fn parse_branch_prs(data: &Value, checkout_repos: &[String]) -> Resul
     Ok(branch_prs_from(at(data, &["search"])?, checkout_repos))
 }
 
+/// What every screen of the panel shares from GitHub: "Needs your
+/// attention" and each branch's pull request ([`GitHub::watch`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watch {
+    /// As [`GitHub::needs_attention`] reads it.
+    pub attention: Vec<Attention>,
+    /// As [`GitHub::branch_pull_requests`] reads it.
+    pub branches: Vec<BranchPr>,
+}
+
+pub(crate) fn parse_watch(data: &Value, checkout_repos: &[String]) -> Result<Watch> {
+    Ok(Watch { attention: parse_attention(data)?, branches: parse_branch_prs(data, checkout_repos)? })
+}
+
 pub(crate) fn parse_branch_pr(data: &Value, branch: &str, checkout_repos: &[String]) -> Result<Option<BranchPr>> {
     let prs = branch_prs_from(at(data, &["repository", "pullRequests"])?, checkout_repos);
     Ok(find_branch_pr(&prs, branch).cloned())
@@ -792,6 +834,12 @@ impl GitHub {
     /// branch's with [`find_branch_pr`].
     pub fn branch_pull_requests(&self) -> Result<Vec<BranchPr>> {
         parse_branch_prs(&self.graphql(&branch_prs_request(&self.owner, &self.name))?, &self.checkout_repos)
+    }
+
+    /// [`GitHub::needs_attention`] and [`GitHub::branch_pull_requests`] in
+    /// one request: one gh and one round trip instead of two in a row.
+    pub fn watch(&self) -> Result<Watch> {
+        parse_watch(&self.graphql(&watch_request(&self.owner, &self.name))?, &self.checkout_repos)
     }
 
     /// The pull request of one branch of this repository (see
@@ -974,6 +1022,24 @@ pub(crate) mod tests {
         assert_eq!(failed(&["Test", "Lint"]), "Test and Lint failed");
         assert_eq!(failed(&["a", "b", "c"]), "3 checks failed");
         assert_eq!(join_and(&["A", "B", "C"]), "A, B and C");
+    }
+
+    /// One request carries both lists; each is read as its own request
+    /// would read it, and what is kept on disk comes back the same.
+    #[test]
+    fn watch_is_one_request_for_both_lists() {
+        let req = watch_request("nyx-term", "nyx");
+        assert_eq!(req.variables["q"], "repo:nyx-term/nyx is:pr sort:updated-desc");
+        assert_eq!(req.variables["first"], BRANCH_PRS);
+        assert_eq!(req.variables["requested"], attention_request("nyx-term", "nyx").variables["requested"]);
+        assert!(req.query.contains("requested: search") && req.query.contains("mine: search") && req.query.contains("fragment Pr on PullRequest"));
+        let mut data = fixture("attention.json");
+        data["search"] = fixture("branch-prs.json")["search"].clone();
+        let w = parse_watch(&data, &[]).unwrap();
+        assert_eq!(w.attention, parse_attention(&fixture("attention.json")).unwrap());
+        assert_eq!(w.branches, parse_branch_prs(&fixture("branch-prs.json"), &[]).unwrap());
+        let back: Watch = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+        assert_eq!(back, w);
     }
 
     #[test]
