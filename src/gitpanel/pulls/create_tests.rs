@@ -166,7 +166,7 @@ fn the_base_is_chosen_from_a_menu_and_a_refusal_keeps_the_text() {
     let mut p = form(&t, prep(Pushed::Yes { behind: 0 }, vec![commit_of("One", "")], None));
     p.key(&Key::Escape, Mods::default());
     key(&mut p, "b");
-    let entries: Vec<(String, bool)> = page(&p).rows.into_iter().filter_map(|(_, r)| if let PullKind::MenuItem { label, selected, .. } = r.kind { Some((label, selected)) } else { None }).collect();
+    let entries: Vec<(String, bool)> = super::tests::pop_items(&p).into_iter().map(|e| (e.0, e.1)).collect();
     assert_eq!(entries, [("main".to_string(), true), ("release/1.0".to_string(), false)]);
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("new:feat/history-palette".into()), "Esc closed the menu only");
@@ -231,8 +231,9 @@ fn the_form_scrolls_and_wraps_at_a_narrow_width() {
         p.scroll(60.0);
     }
     key(&mut p, "b");
-    let entries: Vec<String> = shown(&p).into_iter().filter_map(|k| if let PullKind::MenuItem { label, .. } = k { Some(label) } else { None }).collect();
+    let entries: Vec<String> = super::tests::pop_items(&p).into_iter().map(|e| e.0).collect();
     assert_eq!(entries, ["main", "release/1.0"], "the menu shows");
+    assert!(shown(&p).iter().any(|k| matches!(k, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, crate::ui::git::pr::ItemControl::Button { hit, .. } if *hit == create::BASE as u32)))), "its button is in view");
     // A click on an entry chooses it (the form reads again for it).
     super::tests::drop_tasks(&mut p);
     p.click_item(create::MENU + 1);

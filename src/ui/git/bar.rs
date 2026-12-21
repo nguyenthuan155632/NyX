@@ -50,11 +50,15 @@ impl BarView {
 }
 
 /// Draw `b` in `r` (its `height`): the line, then the bar at the bottom.
-pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView, hover: Hit) {
+/// The line goes at `line_y` (pixels) when given: right under a list
+/// shorter than its room, rather than over the bar.
+pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView, hover: Hit, line_y: Option<f32>) {
     let (s, hair) = (ui.s, ui.hair);
     let bar = Rect::new(r.x, r.y + r.h - BAR_H * s, r.w, BAR_H * s);
     if !b.line.is_empty() {
-        line(ui, out, Rect::new(r.x, bar.y - (GAP + LINE_H) * s, r.w, LINE_H * s), &b.line);
+        let below = bar.y - (GAP + LINE_H) * s;
+        let y = line_y.map_or(below, |y| y.min(below));
+        line(ui, out, Rect::new(r.x, y, r.w, LINE_H * s), &b.line);
     }
     framed(out, bar, 11.0 * s, SURFACE_2, BORDER, hair);
     let cy = bar.y + bar.h / 2.0;
@@ -233,7 +237,7 @@ mod tests {
         let mut u = ui(&mut m);
         let mut out = Vec::new();
         let r = Rect::new(0.0, 100.0, 1112.0 * 2.0, b.height() * 2.0);
-        draw(&mut u, &mut out, r, &b, Hit::None);
+        draw(&mut u, &mut out, r, &b, Hit::None, None);
         let hits: Vec<(Rect, u8)> = u.hits.iter().filter_map(|(r, h)| if let Hit::GitAction(a) = h { Some((*r, *a)) } else { None }).collect();
         assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), [3, 4, 5, 6, 7]);
         assert!(hits.windows(2).all(|w| w[0].0.x + w[0].0.w <= w[1].0.x));
@@ -241,7 +245,7 @@ mod tests {
         // Narrow: buttons that do not fit are left out from the end.
         let mut u = ui(&mut m);
         let mut out = Vec::new();
-        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, b.height() * 2.0), &b, Hit::None);
+        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, b.height() * 2.0), &b, Hit::None, None);
         let n = u.hits.len();
         assert!(n < 5 && n > 0, "{n} buttons in a narrow bar");
         assert!(matches!(u.hits[0].1, Hit::GitAction(3)), "the first action stays");
@@ -257,7 +261,7 @@ mod tests {
         let mut m = Fake;
         let mut u = ui(&mut m);
         let mut out = Vec::new();
-        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 1112.0, b.height() * 2.0), &b, Hit::None);
+        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 1112.0, b.height() * 2.0), &b, Hit::None, None);
         assert!(u.caret.is_some());
         assert!(u.hits.iter().any(|(_, h)| *h == Hit::GitAction(8)) && u.hits.iter().any(|(_, h)| *h == Hit::GitAction(9)));
     }

@@ -5918,7 +5918,8 @@ impl App {
             | Hit::GitLink(_)
             | Hit::GitDialog(_)
             | Hit::GitSheet
-            | Hit::GitScrim => {}
+            | Hit::GitScrim
+            | Hit::GitPopover => {}
         }
         true
     }
@@ -7148,6 +7149,7 @@ fn on_git(hit: Hit) -> bool {
             | Hit::GitDialog(_)
             | Hit::GitSheet
             | Hit::GitScrim
+            | Hit::GitPopover
     )
 }
 

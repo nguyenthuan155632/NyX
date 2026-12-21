@@ -18,8 +18,9 @@ use super::textarea::{Edit, TextArea};
 use super::worker::{Done, Job, READ, REMOTE};
 use super::{Key, Mods, Section};
 use crate::ui::git::cards::FieldView;
+use crate::ui::git::popover::{PopRow, Popover};
 use crate::ui::git::pr::{Dock, ItemControl, PullKind, PullRow, PullView, ReplyView};
-use crate::ui::git::{ActionView, Body, ButtonKind, ButtonView, CardPart, Hint, Icon, ScreenView, Span, Tone};
+use crate::ui::git::{ActionView, Body, ButtonKind, ButtonView, Hint, Icon, ScreenView, Span, Tone};
 
 /// ← Pull requests.
 pub const BACK: u8 = 40;
@@ -340,7 +341,16 @@ impl Create {
             })
             .collect();
         let banner = self.failed.as_ref().map(|(strong, text)| crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
-        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room }), footer, ..ScreenView::default() }
+        let popover = self.menu.map(|sel| {
+            let rows = p
+                .bases
+                .iter()
+                .enumerate()
+                .map(|(i, b)| PopRow::Item { label: b.clone(), keys: None, note: None, selected: i == sel, off: false, danger: false, current: *b == p.base, hit: crate::ui::Hit::GitItem(MENU + i as u32) })
+                .collect();
+            Popover { anchor: crate::ui::Hit::GitItem(BASE as u32), rows, width: 200.0 }
+        });
+        ScreenView { banner, body: Body::Pull(PullView { rows, dock: Some(dock), room }), footer, popover, ..ScreenView::default() }
     }
 
     /// The scroll, inside the rows.
@@ -349,7 +359,8 @@ impl Create {
     }
 
     /// The form of `p`: its rows, the field's dock, the room the rows have
-    /// above it, and where the base's menu is in them (top, bottom).
+    /// above it, and where the base's button is in them while its menu
+    /// is open (top, bottom).
     fn laid(&self, p: &Prep, ctx: &Ctx) -> (Vec<PullRow>, Dock, f32, Option<(f32, f32)>) {
         let head = self.head.clone().unwrap_or_default();
         let mut rows: Vec<PullRow> = Vec::new();
@@ -364,16 +375,10 @@ impl Create {
         // Base and Draft, as buttons; the base's menu right under them.
         let base = ItemControl::Button { button: btn(&format!("base: {} ▾", p.base), Some("b"), ButtonKind::Default), hit: BASE as u32 };
         let draft = ItemControl::Button { button: btn(if self.draft { "☑ Draft" } else { "☐ Draft" }, Some("d"), ButtonKind::Ghost), hit: DRAFT as u32 };
+        let at: f32 = rows.iter().map(|r| r.height).sum();
         rows.push(PullRow { height: 32.0, kind: PullKind::Controls { left: vec![base, draft], right: Vec::new() }, ..PullRow::default() });
-        let mut menu = None;
-        if let Some(sel) = self.menu {
-            let at: f32 = rows.iter().map(|r| r.height).sum();
-            for (i, b) in p.bases.iter().enumerate() {
-                let kind = PullKind::MenuItem { label: b.clone(), keys: None, selected: i == sel, off: None, hit: MENU + i as u32, danger: false };
-                rows.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
-            }
-            menu = Some((at, at + 28.0 * p.bases.len() as f32));
-        }
+        // The base's menu opens over the form, under its button.
+        let menu = self.menu.map(|_| (at, at + 32.0));
         // Where the head stands on GitHub, with Push first.
         let push_button = |label: &str| Some(ActionView { button: ButtonView { disabled: self.pushing, ..btn(if self.pushing { "Pushing…" } else { label }, Some("p"), ButtonKind::Primary) }, action: PUSH });
         let (icon, tone, said, button) = match &p.pushed {
@@ -403,7 +408,7 @@ impl Create {
         if !p.commits.is_empty() {
             rows.push(PullRow { height: 26.0, kind: PullKind::Heading { title: "Commits".into(), note: p.commits.len().to_string() }, ..PullRow::default() });
             for c in &p.commits {
-                rows.push(PullRow { height: 24.0, kind: PullKind::Commit { sha: c.short_sha.clone(), subject: c.subject.clone(), age: None }, ..PullRow::default() });
+                rows.push(PullRow { height: 24.0, kind: PullKind::Commit { sha: c.short_sha.clone(), subject: c.subject.clone(), age: None, avatar: None, ci: None }, ..PullRow::default() });
             }
         }
         let label = match (self.creating, self.draft) {
@@ -439,7 +444,7 @@ impl Create {
         true
     }
 
-    /// Scroll so the base's menu shows (whole, when it fits), as it opens.
+    /// Scroll so the base's button shows, as its menu opens under it.
     fn reveal_menu(&mut self, ctx: &Ctx) {
         let Some(p) = self.prepared() else {
             return;
@@ -448,13 +453,11 @@ impl Create {
         let Some((a, b)) = menu else {
             return;
         };
-        // The base's button above it, when there is room for both.
-        let from = (a - 32.0).max(0.0);
         if b > self.scroll + room {
             self.scroll = b - room;
         }
-        if from < self.scroll || b - from > room {
-            self.scroll = from;
+        if a < self.scroll {
+            self.scroll = a;
         }
         self.scroll = self.top(&rows, room);
     }

@@ -563,8 +563,13 @@ fn file_head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FileHead) {
         let hit = Hit::GitAction(f.viewed.action);
         framed(out, vr, 7.0 * s, if ui.hover == hit { HOVER } else { NONE }, if f.is_viewed { SELECTED_BORDER } else { BORDER }, hair);
         widgets::checkbox(out, vr.x + 6.0 * s, cy, f.is_viewed, s);
-        let b = ButtonView { kind: super::ButtonKind::Ghost, ..viewed };
-        widgets::button(ui, out, vr.x + 18.0 * s, cy, &b, ButtonSize::Toolbar, false);
+        // Its words and keycap in the outline drawn above (no second one).
+        let tx = vr.x + 28.0 * s;
+        text(out, tx, cy, viewed.label.clone(), (Font::UiMedium, 12.0 * s, TEXT), None);
+        if let Some(k) = &viewed.keys {
+            let kx = tx + ui.width(&viewed.label, Font::UiMedium, 12.0 * s) + 8.0 * s;
+            widgets::keycap(ui, out, kx, cy, k, DIM);
+        }
         ui.hits.push((vr, hit));
         right -= vw + 8.0 * s;
         let cw = widgets::button_width(ui, &f.comment.button, ButtonSize::Toolbar);

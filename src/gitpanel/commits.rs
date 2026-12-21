@@ -55,6 +55,8 @@ pub const ACT_TAG: u8 = 4;
 pub const ACT_FIELD: u8 = 5;
 /// The scope's ▾: the branch picker (`⇧B`).
 pub const ACT_PICK: u8 = 6;
+/// The commit's page: back to the list.
+pub const ACT_BACK: u8 = 7;
 
 /// The page that picks whose history the log shows.
 pub const PICK: &str = "@branch";
@@ -364,7 +366,12 @@ impl Commits {
     /// The list's and the detail's heights for the page as drawn now.
     fn split(&self, ctx: &Ctx) -> (f32, f32) {
         let banner = if self.banner().is_some() { super::BANNER_H + super::GAP } else { 0.0 };
-        split((ctx.room - super::FILTER_H - super::GAP - banner).max(0.0))
+        let avail = (ctx.room - super::FILTER_H - super::GAP - banner).max(0.0);
+        let (list, below) = split(avail);
+        // A filter's few results: the card right under them, not under a
+        // blank stretch of list.
+        let need = self.rows.len() as f32 * PITCH - super::ROW_GAP;
+        if !self.filter.is_empty() && below > 0.0 && !self.rows.is_empty() && need < list { (need, avail - need) } else { (list, below) }
     }
 
     /// Rows the detail's file list takes.
@@ -509,11 +516,13 @@ impl Commits {
                     _ => false,
                 };
                 let mut right = Vec::new();
-                if let Some(w) = word {
-                    right.push(Inline::Chip(ChipView { text: w.into(), style: ChipStyle::Word, ..ChipView::default() }));
+                match word {
+                    Some("current") => right.push(Inline::Chip(super::branches::current_chip())),
+                    Some(w) => right.push(Inline::Chip(ChipView { text: w.into(), style: ChipStyle::Pill, tone: Tone::Dim, ..ChipView::default() })),
+                    None => {}
                 }
                 if on {
-                    right.push(Inline::Text(Span::plain("shown").tone(Tone::Mint)));
+                    right.push(Inline::Chip(ChipView { text: "shown".into(), style: ChipStyle::Pill, tone: Tone::Blue, icon: Some(Icon::Check), ..ChipView::default() }));
                 }
                 let text = if c == Choice::All { vec![Span::plain(&name)] } else { vec![Span::mono(&name)] };
                 RowView::One(OneLine { lead: Lead::None, text, right, hints: vec![Hint::new(&["↩"], "show")], keep_last: true, button: None })
@@ -736,13 +745,19 @@ impl Commits {
 
     /// The list and the detail.
     fn split_view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
-        let mut v = ScreenView { filter: Some("Message, author or SHA".into()), banner: self.banner(), footer: self.footer(page), stale: self.loading, ..ScreenView::default() };
+        let back = matches!(page, Page::Detail(_)).then(|| screen::back_button("← Commits", ACT_BACK));
+        let mut v = ScreenView { filter: Some("Message, author or SHA".into()), banner: self.banner(), footer: self.footer(page), stale: self.loading, back, ..ScreenView::default() };
         let (list_h, below) = self.split(ctx);
         let on_list = *page == Page::List;
         let top = if on_list { ctx.top } else { self.top };
         let n = self.rows.len();
         let (first, end) = window(top, list_h, n);
-        let lanes = if self.filter.is_empty() { self.widest.min(graph::lanes_in(ctx.width * 0.4)) } else { 0 };
+        // The graph column is as wide as the lanes of the rows in view: a
+        // linear stretch of history has no empty lanes beside it.
+        let end_seen = (((top + list_h) / PITCH).ceil().max(1.0) as usize).min(n);
+        let seen = ((top / PITCH).floor().max(0.0) as usize).min(end_seen.saturating_sub(1))..end_seen;
+        let in_view = self.rows.get(seen).map_or(0, |r| r.iter().map(|e| e.graph.width).max().unwrap_or(0));
+        let lanes = if self.filter.is_empty() { in_view.min(self.widest).min(graph::lanes_in(ctx.width * 0.4)) } else { 0 };
         let rows = (first..end).map(|i| self.row(i, lanes > 0, ctx.now)).collect();
         let selected = self.selected.as_ref().and_then(|s| self.index.get(s).copied());
         let empty = (n == 0).then(|| {
@@ -879,6 +894,9 @@ impl Screen for Commits {
                 self.read_names(ctx);
             }
             return Reply::Handled;
+        }
+        if index == ACT_BACK {
+            return Reply::Command(Command::Back);
         }
         let sha = self.target(page, None).map(|c| c.sha.clone());
         match (index, sha) {
@@ -1089,6 +1107,12 @@ impl Screen for Commits {
 
     fn row_of(&self, page: &Page, id: &str, _ctx: &Ctx) -> Option<usize> {
         (*page == Page::List).then(|| self.index.get(id).copied())?
+    }
+
+    /// The list opens on HEAD.
+    fn first_row(&self, page: &Page, ctx: &Ctx) -> Option<usize> {
+        let head = ctx.git.status.as_ref()?.head.sha()?;
+        (*page == Page::List).then(|| self.index.get(head).copied())?
     }
 
     fn moved(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) {

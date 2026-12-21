@@ -2,8 +2,9 @@
 //! chip, ahead/behind, last commit, age, pull request), a section label
 //! with a line after it ("REMOTE 5 origin · github.com/…"), a note line
 //! ("detached at c41d0aa") and room between sections. The name column is
-//! 230 points wide whatever the panel's width, so the columns after it
-//! line up and a long name ends in "…".
+//! up to 230 points and never more than 40% of the row, so the columns
+//! after it line up; a long name is cut in its middle. The message takes
+//! the rest, at least 160 points, or is left out.
 
 use super::widgets::{self, DIM, DIM_RAISED, DIM_SELECTED, TEXT_2, text, text_cut};
 use super::{ChipView, Icon, Span, Tone};
@@ -206,14 +207,23 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, line: &Line
 /// ahead/behind, subject (with its width, 0 when left out), age, pull
 /// request. In points.
 pub fn columns(w: f32, subject: bool) -> [(f32, f32); 5] {
-    let name = (PAD, NAME_W);
-    let sync = (PAD + NAME_W + COL_GAP, SYNC_W);
+    // The name takes at most 40% of the row, and gives the message its
+    // least room before that.
     let pr = (w - PAD - PR_W, PR_W);
     let age = (pr.0 - COL_GAP - AGE_W, AGE_W);
+    let fixed = PAD + 20.0 + COL_GAP + SYNC_W + COL_GAP + COL_GAP + AGE_W + COL_GAP + PR_W + PAD;
+    let most = if subject { w - fixed - SUBJECT_MIN } else { w - fixed };
+    let nw = NAME_W.min(w * 0.4).min(most).max(80.0);
+    let name = (PAD, nw);
+    let sync = (PAD + nw + COL_GAP, SYNC_W);
     let sx = sync.0 + SYNC_W + COL_GAP;
-    let sw = if subject { (age.0 - COL_GAP - sx).max(0.0) } else { 0.0 };
+    let room = age.0 - COL_GAP - sx;
+    let sw = if subject && room >= SUBJECT_MIN { room } else { 0.0 };
     [name, sync, (sx, sw), age, pr]
 }
+
+/// The least room of the last commit's message; less, it is left out.
+pub const SUBJECT_MIN: f32 = 160.0;
 
 fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bool, hover: bool) -> Option<(Rect, u8)> {
     let s = ui.s;
@@ -228,7 +238,11 @@ fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bo
     let chip_w = b.chip.as_ref().map_or(0.0, |c| widgets::chip_width(ui, c) + 6.0 * s);
     let font = if b.bold { Font::MonoBold } else { Font::Mono };
     let room = (nx + nw - x - chip_w).max(0.0);
-    x += text_cut(ui, out, x, cy, &b.name, (font, 12.5 * s, color(b.name_tone, selected, hover)), room);
+    // Cut in its middle: a branch keeps its last word.
+    let shown = widgets::cut_middle(ui, &b.name, font, 12.5 * s, room);
+    let nwid = ui.width(&shown, font, 12.5 * s).min(room);
+    text(out, x, cy, shown, (font, 12.5 * s, color(b.name_tone, selected, hover)), Some(room));
+    x += nwid;
     if let Some(c) = &b.chip
         && x + chip_w <= nx + nw + 0.5
     {
@@ -299,10 +313,11 @@ mod tests {
     fn columns_line_up() {
         let wide = columns(556.0, true);
         let narrow = columns(436.0, false);
-        assert_eq!(wide[0], (10.0, 230.0));
-        assert_eq!(wide[1], narrow[1], "ahead/behind starts after the fixed name column");
+        assert!(wide[0].1 <= 556.0 * 0.4 + 0.01, "the name at most 40%: {wide:?}");
+        assert!(wide[2].1 >= SUBJECT_MIN, "the message keeps its least room: {wide:?}");
         assert_eq!(wide[4].0 + wide[4].1, 546.0, "the pull request ends at the row's padding");
-        assert!(wide[2].1 > 80.0, "the subject has room at 640 points");
+        assert_eq!(columns(1200.0, true)[0].1, NAME_W, "a wide row: the name's full column");
+        assert!(columns(1200.0, true)[2].1 > 600.0, "the message takes the rest");
         assert_eq!(narrow[2].1, 0.0);
         assert!(narrow[3].0 > narrow[1].0 + SYNC_W, "the age still fits at 520 points");
         assert_eq!(Line::Branch(BranchRow::default()).height(), ROW_H);

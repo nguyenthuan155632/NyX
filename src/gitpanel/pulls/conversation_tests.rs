@@ -10,7 +10,7 @@ use super::super::github::{PULL_LANE, WRITE_LANE};
 use super::super::list::Page;
 use super::super::pull::{self, C_DELETE, C_EDIT, C_PICK, C_REACT, C_REPLY, C_RESOLVE, MENU_CODE};
 use super::super::{Key, Mods, Panel};
-use super::tests::{cmd, detail, drop_tasks, give, key, opened, page, waiting};
+use super::tests::{cmd, detail, drop_tasks, give, key, opened, page, pop_items, pop_reactions, waiting};
 use crate::gitpanel::github::tests::Temp;
 use crate::ui::git::pr::{Dock, ItemControl, PullKind, PullRow};
 
@@ -251,16 +251,10 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     let pick = control(&mut p, "☺").unwrap();
     assert_eq!(pick & 0xFF, C_PICK);
     p.click_item(pick);
-    // All eight, on one row or two (the panel is narrow).
-    let picker: Vec<(String, Option<String>)> = rows(&mut p)
-        .into_iter()
-        .flat_map(|r| match r.kind {
-            PullKind::Controls { left, .. } => left.into_iter().filter_map(|c| if let ItemControl::Reaction { emoji, key: Some(k), .. } = c { Some((emoji, Some(k))) } else { None }).collect(),
-            _ => Vec::new(),
-        })
-        .collect();
+    // All eight, over the page by the ☺.
+    let picker = pop_reactions(&p);
     assert_eq!(picker.len(), 8, "{picker:?}");
-    assert_eq!(picker[2], ("😄".to_string(), Some("3".to_string())));
+    assert_eq!(picker[2], ("😄".to_string(), "3".to_string()));
     key(&mut p, "3");
     assert_eq!(waiting(&p), [(WRITE_LANE, "pr-react")]);
     assert!(reactions(&mut p).contains(&("😄".to_string(), 1, true)));
@@ -268,7 +262,7 @@ fn reactions_toggle_from_a_click_or_the_picker() {
     p.click_item(pick);
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
-    assert!(rows(&mut p).iter().all(|r| !matches!(&r.kind, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, ItemControl::Reaction { key: Some(_), .. })))));
+    assert!(pop_reactions(&p).is_empty());
     // `+` on a comment the viewer may not react to says why.
     let mut p = opened(&t);
     drop_tasks(&mut p);
@@ -289,12 +283,9 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     let t = Temp::new("conv-menu");
     let mut p = yours_page(&t);
     key(&mut p, ".");
-    let entries: Vec<(String, bool, Option<String>)> = page(&p)
-        .rows
-        .into_iter()
-        .filter_map(|(_, r)| if let PullKind::MenuItem { label, selected, off, .. } = r.kind { Some((label, selected, off)) } else { None })
-        .collect();
-    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request", "Show resolved threads", "Check out branch"]);
+    let entries = pop_items(&p);
+    // The header has room for Checkout: not in the menu.
+    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request", "Show resolved threads"]);
     assert!(entries[0].1 && entries.iter().all(|e| e.2.is_none()));
     // j to Close; ↩ asks.
     key(&mut p, "j");
@@ -340,12 +331,14 @@ fn the_menu_edits_the_title_and_closes_after_asking() {
     key(&mut p, ".");
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
-    assert!(page(&p).rows.iter().all(|(_, r)| !matches!(r.kind, PullKind::MenuItem { .. })));
+    assert!(pop_items(&p).is_empty());
     key(&mut p, ".");
-    let off: Vec<Option<String>> = page(&p).rows.into_iter().filter_map(|(_, r)| if let PullKind::MenuItem { off, .. } = r.kind { Some(off) } else { None }).collect();
-    // Every change is off; showing resolved threads and checking the
-    // branch out are never off.
-    assert!(off[..off.len() - 2].iter().all(Option::is_some) && off[off.len() - 2..] == [None, None], "{off:?}");
+    let items = pop_items(&p);
+    let off: Vec<Option<String>> = items.iter().map(|e| e.2.clone()).collect();
+    // Every change is off; showing resolved threads is never off, and
+    // the highlight starts on it, the first entry that is on.
+    assert!(off[..off.len() - 1].iter().all(Option::is_some) && off[off.len() - 1..] == [None], "{off:?}");
+    assert!(items.last().unwrap().1, "the first entry that is on is lit: {items:?}");
     p.click_item(MENU_CODE + 2);
     assert!(p.dialog.is_none());
     assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not available.".into()));
@@ -621,7 +614,7 @@ fn reviewers_are_asked_again_asked_and_let_go() {
     assert!(p.editing());
     assert_eq!(waiting(&p), [(PULL_LANE, "pr-who")]);
     drop_tasks(&mut p);
-    let entries = |p: &mut Panel| -> Vec<(String, bool)> { rows(p).into_iter().filter_map(|r| if let PullKind::MenuItem { label, selected, .. } = r.kind { Some((label, selected)) } else { None }).collect() };
+    let entries = |p: &mut Panel| -> Vec<(String, bool)> { pop_items(p).into_iter().map(|e| (e.0, e.1)).collect() };
     assert_eq!(entries(&mut p), [("Inès Roy (ines-r)".to_string(), true)]);
     // Typed: what GitHub finds for it, `g` and `?` included as text.
     for c in ["g", "?"] {

@@ -11,6 +11,7 @@ pub mod cards;
 pub mod commits;
 pub mod diff;
 pub mod graph;
+pub mod popover;
 pub mod pr;
 pub mod review;
 pub mod rich;
@@ -186,6 +187,10 @@ pub enum ChipStyle {
     Word,
     // For failing checks of pull requests, to come.
     Danger,
+    /// A state ("current", "merged", "stale", "shown"): the panel's one
+    /// pill (`widgets::pill`), a 1 pt border in its tone, its icon and
+    /// word in it.
+    Pill,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -434,6 +439,11 @@ pub struct ScreenView {
     /// Pinned under the list: a line and the selected item's actions.
     pub bar: Option<bar::BarView>,
     pub footer: Vec<Hint>,
+    /// A menu or picker open over the body, by the button that opened it.
+    pub popover: Option<popover::Popover>,
+    /// A page's way back ("← Overview  Esc"), at the left of the row the
+    /// filter takes on a list.
+    pub back: Option<ActionView>,
 }
 
 /// Ahead, behind and the last fetch, as the header says them:
@@ -506,6 +516,9 @@ pub struct GitView {
     pub top: f32,
     pub sheet: Option<SheetView>,
     pub dialog: Option<DialogView>,
+    /// Sections with nothing to show here (not a repository, not on
+    /// GitHub): their rail icons are dimmed.
+    pub off: Vec<Section>,
 }
 
 /// The panel's rect in a window of `st`'s size.
@@ -548,7 +561,7 @@ pub fn areas(panel: Rect, v: &ScreenView, s: f32) -> Areas {
         y += (h + GAP) * s;
         r
     };
-    let filter = take(FILTER_H, v.filter.is_some());
+    let filter = take(FILTER_H, v.filter.is_some() || v.back.is_some());
     let banner = take(BANNER_H, v.banner.is_some());
     let bar_h = v.bar.as_ref().map_or(0.0, |b| b.height() * s);
     let below = if v.footnote.is_some() { FOOTNOTE_H * s } else { 0.0 };
@@ -572,6 +585,16 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     // Over the panes the panel is opaque; docked it lets the window's
     // glass through as the bars do.
     let fill = if v.mode == Mode::Docked { rgb_a(SURFACE_1, 0.96) } else { SURFACE_1 };
+    if v.mode == Mode::Overlay {
+        // Over the panes: a soft shadow down its left edge, 16 points,
+        // from 30% black to nothing.
+        let steps = 8;
+        let w = 16.0 * s / steps as f32;
+        for k in 0..steps {
+            let f = 1.0 - k as f32 / steps as f32;
+            quad(&mut out, Rect::new(panel.x - (k + 1) as f32 * w, panel.y, w, panel.h), 0.0, [0.0, 0.0, 0.0, 0.30 * f * f]);
+        }
+    }
     quad(&mut out, panel, 0.0, fill);
     quad(&mut out, Rect::new(panel.x, panel.y, hair, panel.h), 0.0, widgets::BORDER);
     ui.hits.push((panel, Hit::Git));
@@ -579,6 +602,21 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
     rail(ui, &mut out, &a, v);
     body(ui, &mut out, &a, v);
     footer(ui, &mut out, &a, v);
+    // A menu over the body: docked, in the layer over everything (the
+    // body's labels are drawn after every quad of theirs, so they would
+    // show through it); over the panes, the labels it covers left out.
+    if let Some(p) = v.screen.popover.as_ref().filter(|_| v.sheet.is_none() && v.dialog.is_none()) {
+        if v.mode == Mode::Docked {
+            let mut top = Vec::new();
+            popover::draw(ui, &mut top, a.body, p);
+            ui.over.extend(top);
+        } else {
+            let under = out.len();
+            if let Some(r) = popover::draw(ui, &mut out, a.body, p) {
+                cover_labels(ui, &mut out, under, r, None);
+            }
+        }
+    }
     // Every label is drawn after every quad of its layer, so the text of
     // what a sheet or dialog lies over is left out (or dimmed as the scrim
     // would dim it) here, or it would show through them.
@@ -591,6 +629,13 @@ pub(super) fn draw(ui: &mut Ui, st: &UiState, v: &GitView) {
         let (hover, under) = (ui.hover, out.len());
         let card = widgets::dialog(ui, &mut out, panel, d, hover);
         cover_labels(ui, &mut out, under, card, Some(widgets::SCRIM));
+        // The hints say the dialog's keys: over the scrim, not dimmed.
+        if a.footer.h > 0.0 {
+            let n = out.len();
+            cover_labels(ui, &mut out, n, a.footer, None);
+            quad(&mut out, a.footer, 0.0, SURFACE_1);
+            footer(ui, &mut out, &a, v);
+        }
     }
     if v.focused && v.dialog.is_none() {
         // The panel has the keys: a mint rule down its left edge.
@@ -773,7 +818,7 @@ fn rail(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
         } else if ui.hover == hit {
             quad(out, b, 9.0 * s, widgets::HOVER);
         }
-        let c = if on { MINT } else { DIM_RAISED };
+        let c = if on { MINT } else if v.off.contains(&sec) { widgets::DISABLED } else { DIM_RAISED };
         widgets::icon(out, sec.icon(), b.x + 14.0 * s, b.y + 9.0 * s, 16.0 * s, c);
         // The keys that go there; after a `g`, only the letter, brighter.
         let (hint, hc) = if v.pending { (sec.key().to_string(), MINT) } else { (format!("g {}", sec.key()), if on { MINT } else { DIM }) };
@@ -827,6 +872,14 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
     let s = ui.s;
     let sv = &v.screen;
     let mut filter = a.filter;
+    if let Some(b) = sv.back.as_ref().filter(|_| a.filter.h > 0.0) {
+        let hit = Hit::GitAction(b.action);
+        let hover = ui.hover == hit;
+        let r = widgets::button(ui, out, a.filter.x, a.filter.y + a.filter.h / 2.0, &b.button, widgets::ButtonSize::Toolbar, hover);
+        ui.hits.push((r, hit));
+        let x = r.x + r.w + 8.0 * s;
+        filter = Rect::new(x, filter.y, (filter.x + filter.w - x).max(0.0), filter.h);
+    }
     if !sv.tools.is_empty() && a.filter.h > 0.0 {
         let hover = ui.hover;
         filter.w = (bar::tools(ui, out, a.filter, &sv.tools, hover) - 8.0 * s - a.filter.x).max(0.0);
@@ -904,8 +957,16 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
     if let Some(b) = &sv.bar
         && a.bar.h > 0.0
     {
+        // A list shorter than its room has the bar's line (a legend) right
+        // under its last row.
+        let content = match &sv.body {
+            Body::Rows(rows) => Some(rows.iter().map(|r| r.height() + ROW_GAP).sum::<f32>()),
+            Body::Window(w) => Some(w.heights.iter().sum::<f32>() + ROW_GAP * w.heights.len() as f32),
+            _ => None,
+        };
+        let line_y = content.map(|h| list.y + (h - v.top + GAP) * s).filter(|&y| y > list.y && y < a.bar.y);
         let hover = ui.hover;
-        bar::draw(ui, out, a.bar, b, hover);
+        bar::draw(ui, out, a.bar, b, hover, line_y);
     }
 }
 
@@ -1364,7 +1425,9 @@ mod tests {
             for a in &shown {
                 if let Some(b) = screen.iter().find(|b| same(a, b)) {
                     assert!(!crate::ui::overlaps(&card, &label_rect(a)), "{mode:?}: {:?} shows through the dialog", a.text);
-                    if crate::ui::overlaps(&panel, &label_rect(a)) {
+                    // The hint bar says the dialog's keys: over the scrim.
+                    let hints = label_rect(a).y >= panel.y + panel.h - FOOTER_H * 2.0;
+                    if crate::ui::overlaps(&panel, &label_rect(a)) && !hints {
                         assert_ne!(a.color, b.color, "{mode:?}: {:?} is under the scrim", a.text);
                         dimmed += 1;
                     }

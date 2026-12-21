@@ -68,8 +68,8 @@ another repository, `cd` to it in the pane.
 ## Overview
 
 The top card is the branch: its name with "current" (or the commit and
-"detached"), Pull (⇧P) and Push (`p`), the commits ahead and behind its
-upstream with the upstream's name, and the base branch the repository
+"detached"), Pull (⇧P) and Push (`p`), the upstream's name (the header
+says the commits ahead and behind it, so the card does not again), and the base branch the repository
 compares with (its default branch). A merge, rebase, cherry-pick, revert or
 bisect in progress is said on the card, with how to go on in the terminal;
 commit and pull wait until it ends. When the branch has a pull request on
@@ -103,7 +103,8 @@ same file in the same group, or on the next one when the file left the
 group, so `s s s` stages files one after the other. A click selects a file,
 a double-click opens it.
 
-↩ shows the selected file's diff, with Esc to go back. Lines wrap at the
+↩ shows the selected file's diff, with "← Overview" at its top and Esc
+to go back. Lines wrap at the
 panel's width and are never cut. Hunk headers are blue; each line has its
 old and new number, `+` or `−`, a green or red fill, and the words that
 changed in a brighter one. Binary files, renames, copies, mode changes and
@@ -161,9 +162,10 @@ again; otherwise `r` reads the repository again.
 The repository's pull requests on GitHub, most recently updated first,
 read through `gh` a page at a time: the next page comes as the selection
 nears the end. The sort button at the right of the line under the chips
-("Updated ▾", or `s`) opens the orders: Recently updated, Newest, Oldest,
-Most commented and Least recently updated. `j` / `k` and ↩ (or a click)
-choose one, Esc closes. GitHub sorts the whole list, not only what was
+("Updated ▾", or `s`) opens the orders in a menu under it, the list
+still showing: Recently updated, Newest, Oldest, Most commented and Least
+recently updated. `j` / `k` (or ↑ / ↓) and ↩ (or a click) choose one;
+Esc or a click outside closes it. GitHub sorts the whole list, not only what was
 read; each repository keeps its order while NyX runs, and the list kept on
 disk is kept per order. Chips at the top pick Open, Mine, Review requested, Draft or
 Merged (keys `1` to `5`) with their counts; under them, when the list was
@@ -363,8 +365,9 @@ under it. Its reactions show as on GitHub, an emoji and a count, lit when
 one is the viewer's: a click on one adds it or takes it back at once (one
 at a time for each; it shows as asked until the page is read again, and
 as it was if GitHub refuses). ☺ (or `+` on the selected comment) opens the
-eight reactions, `1`–`8` or a click toggling one; Esc closes it, not the
-page. Quote reply (or `q` on the selected comment), on anyone's comment,
+eight reactions in a small menu by the ☺ (above it near the bottom of the
+page), `1`–`8` or a click toggling one; Esc or a click outside closes it,
+not the page. Quote reply (or `q` on the selected comment), on anyone's comment,
 review text or the description, opens the composer with its markdown
 quoted (`> ` on each line, then a blank line): a thread's comment in the
 reply to that thread, anything else in a comment on the pull request.
@@ -392,7 +395,7 @@ a check copies its link.
 Reviewers are stops too. Under one who reviewed, Re-request review (or
 `a`) asks them again at once; under one asked and not answered yet,
 Remove request (or ⌫) asks first and takes the request back with ⌘⌫ or a
-click. Request a review (⇧A) opens a picker under the reviewers that takes
+click. Request a review (⇧A) opens a picker under its button that takes
 the keys: type part of a name or login, ↑ / ↓ choose, ⌘↩ or a click asks
 that person, Esc closes it. It offers GitHub's suggestions, then the people
 who can be asked that GitHub finds for the text, never the author or
@@ -400,10 +403,14 @@ someone already asked. Each is once while on its way, and the page is
 read again after. Only the author and the repository's writers can change
 who reviews; otherwise these are not offered.
 
-⋯ (or `.`) opens a menu: Edit title, Convert to draft or Ready for review,
-Close pull request or Reopen pull request, and Check out branch. `j` / `k` move in it, ↩ or a
-click picks, Esc closes it. One the viewer may not use is off and says
-why. A change of state asks first and runs with ⌘↩ or a click, only while
+⋯ (or `.`) opens a menu under it: Edit title, Convert to draft or Ready for review,
+Close pull request or Reopen pull request, and Check out branch when the
+header had no room for its own button. `j` / `k` move in it, past the
+entries that are off, ↩ or a click picks, Esc or a click outside closes
+it. One the viewer may not use is off and says why. Every menu of the
+panel (this one, the sort, the reactions, the reviewers, a new pull
+request's base) opens the same way: a card under its button, kept inside
+the panel, the first entry that can be used lit. A change of state asks first and runs with ⌘↩ or a click, only while
 the pull request is still in the state the question showed: when it
 changed meanwhile, NyX says so and reads it again.
 
@@ -415,7 +422,8 @@ and merge, Merge commit and Rebase and merge (only those the repository
 allows; one the branch cannot use is off, and says why), the whole reason,
 and Merge. `m` or Esc folds it again. In the open box ← / → or Tab choose
 the method. A merged, closed or draft pull request has only its bar, in
-its colour ("Merged.", "Closed.", "Draft."). Merging cannot be undone: it takes ⌘↩ or a click on the
+its colour ("Merged.", "Closed.", "Draft."); a draft's has Ready for
+review on it, which asks first as the menu's does. Merging cannot be undone: it takes ⌘↩ or a click on the
 button, then a confirmation naming the pull request, the method and the
 base, which also takes ⌘↩ or a click. A plain Return never merges, and a
 blocked pull request cannot be merged from NyX. The merge is of the head
@@ -541,7 +549,9 @@ mint), a commit a dot, a merge a square, HEAD a ring. Where a line joins
 another it turns at 45° and runs on straight. Before a commit's message
 are its refs: HEAD, the current branch, other branches, remote branches
 and tags; those that do not fit are counted as "+2". At the right are the
-author, the short SHA and how long ago it was made.
+author, the short SHA and how long ago it was made. The graph's column is
+as wide as the lanes of the rows in view: a straight stretch of history
+has no empty lanes beside it. The list opens on HEAD.
 
 The button left of the filter says which history shows: the current
 branch's, or "All branches" (`a` switches). The ▾ beside it (or ⇧B) lists
@@ -549,7 +559,8 @@ All branches, the current branch and every local and remote branch.
 It opens typing into its filter: letters filter the branches at once
 (no `/` first), ↑ / ↓ move and ↩ (or one click on a row) shows that
 branch's history; Esc closes the picker. The filter (`/`) keeps the
-commits whose message, author or SHA has what you type, without the graph.
+commits whose message, author or SHA has what you type, without the graph;
+the selected commit's card comes right under a few results.
 The history is read a page at a time as you move or scroll toward its end,
 so a long one opens as fast as a short one.
 
@@ -562,7 +573,8 @@ two fifths of the height, in whole rows; in a window too short for both,
 the list takes it all.
 
 ↩ gives the diff the keys: `j` / `k` and the wheel scroll it, and the list
-stays in view with its selection. Esc gives the keys back to the list.
+stays in view with its selection. Esc, or "← Commits" left of the filter,
+gives the keys back to the list.
 
 `y` copies the commit's full SHA and the footer says so. `b` asks for the
 name of a new branch at the commit and `t` for a new tag; ↩ makes it, Esc
@@ -581,19 +593,19 @@ after `r`.
 Local branches first, then each remote's, each section with its count; a
 remote's says where it is ("origin · github.com/owner/repo"). The current
 branch comes first, then the others by their last commit, merged and stale
-ones last. A row has the branch's name (cut with "…" when long), what it
-is, how far it is from its upstream (↑ ahead in mint, ↓ behind in amber,
+ones last. A row has the branch's name (at most two fifths of the row,
+cut in its middle with "…" when long, so its end shows), what it is, how far it is from its upstream (↑ ahead in mint, ↓ behind in amber,
 "—" without one, "gone" when the remote deleted it), its last commit's
-subject and how long ago it was made, and its pull request's number when
+subject (in the room left, at least 160 points, else left out) and how long ago it was made, and its pull request's number when
 GitHub has one: a click on it, or `v`, opens the pull request. "current" is the branch checked out; "merged" is in the
 base branch, so deleting it loses nothing; "stale" has had no commit for 3
-months. Each has its own word and icon, merged and stale rows are dim, and
-a stale one's word is in a dashed outline. In the narrow panel the subject
+months. Each has its own word and icon in a pill, and merged and stale
+rows are dim. In the narrow panel the subject
 is left out. On a detached HEAD no branch is current and "detached at" and
-the commit show above the list. The filter (`/`) keeps the branches whose
+the commit show above the list. The list opens on the current branch. The filter (`/`) keeps the branches whose
 name has what you type.
 
-Under the list are what the words mean and a bar with the selected
+Right under the list are what the words mean, and at the bottom a bar with the selected
 branch's actions (the current branch's while none is selected): Checkout
 (↩), Rename (`r`), Pull (⇧P), Push (`p`) and Delete (⌫). One that cannot
 run is off, and its key or a click says why in place of the legend: the

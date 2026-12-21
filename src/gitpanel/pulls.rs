@@ -21,6 +21,7 @@ use super::shared::{ago, epoch, short_age};
 use super::touch::{self, Patch, Touches};
 use super::worker::{Done, Job};
 use super::{Key, Mods};
+use crate::ui::git::popover::{PopRow, Popover};
 use crate::ui::git::pr::{Cell, FilterChip, Head, Line, Row};
 use crate::ui::git::{BannerView, Block, BlockView, Body, ButtonKind, ButtonView, Hint, Icon, NoticeView, RowView, ScreenView, Span, Tone};
 
@@ -28,6 +29,8 @@ use crate::ui::git::{BannerView, Block, BlockView, Body, ButtonKind, ButtonView,
 pub const CHIP: u8 = 10;
 /// The sort button over the list: its menu (`s`).
 pub const SORT: u8 = 20;
+/// The sort menu's entries (`Hit::GitItem`), from this on.
+pub const SORT_ITEM: u32 = 1;
 /// New pull request (`n`), on the list.
 pub const NEW: u8 = 21;
 /// A list's first page is read again after this long when the section
@@ -98,8 +101,9 @@ pub struct Pulls {
     /// repository this session (by its root).
     sort: PrSort,
     sorts: std::collections::HashMap<std::path::PathBuf, PrSort>,
-    /// The sort menu is open over the list.
+    /// The sort menu is open over the list, and the entry its keys are on.
     sorting: bool,
+    sort_at: usize,
     lists: [Option<Listed>; 5],
     /// A write changed what the lists show since they were read: each is
     /// read again when it shows.
@@ -314,9 +318,6 @@ impl Pulls {
 
     /// The pull request of list row `row` (row 0 is the chips).
     fn at(&self, row: usize, ctx: &Ctx) -> Option<&PullRequest> {
-        if self.sorting {
-            return None;
-        }
         row.checked_sub(1).and_then(|i| self.visible(ctx).get(i).copied())
     }
 
@@ -357,22 +358,28 @@ impl Pulls {
     /// current entry is selected.
     fn toggle_sorting(&mut self) -> Reply {
         self.sorting = !self.sorting;
-        if self.sorting {
-            let at = PrSort::ALL.iter().position(|&s| s == self.sort).unwrap_or(0);
-            return Reply::Select(1 + at);
-        }
+        self.sort_at = PrSort::ALL.iter().position(|&s| s == self.sort).unwrap_or(0);
         Reply::Handled
     }
 
-    /// The menu's rows: an entry per order, the current one marked.
-    fn sort_rows(&self) -> Vec<RowView> {
-        PrSort::ALL
+    /// The sort menu over the list, under its button: an entry per order,
+    /// the current one ticked.
+    fn sort_popover(&self) -> Popover {
+        let rows = PrSort::ALL
             .iter()
-            .map(|&s| {
-                let right = if s == self.sort { vec![crate::ui::git::Inline::Text(Span::plain("current").tone(Tone::Mint))] } else { Vec::new() };
-                RowView::One(crate::ui::git::OneLine { text: vec![Span::plain(s.label())], right, hints: vec![Hint::new(&["↩"], "sort")], ..Default::default() })
-            })
-            .collect()
+            .enumerate()
+            .map(|(i, &s)| PopRow::Item { label: s.label().into(), keys: (i == self.sort_at).then(|| "↩".to_string()), note: None, selected: i == self.sort_at, off: false, danger: false, current: s == self.sort, hit: crate::ui::Hit::GitItem(SORT_ITEM + i as u32) })
+            .collect();
+        Popover { anchor: crate::ui::Hit::GitAction(SORT), rows, width: 200.0 }
+    }
+
+    /// Sort by entry `i` of the menu, and close it.
+    fn sort_by(&mut self, i: usize, ctx: &Ctx) -> Reply {
+        self.sorting = false;
+        if let Some(&s) = PrSort::ALL.get(i) {
+            self.set_sort(s, ctx);
+        }
+        Reply::Handled
     }
 
     /// Read the counts and the shown list's first page.
@@ -566,11 +573,12 @@ impl Pulls {
             return ScreenView { body, ..base };
         }
         let mut rows = vec![RowView::Pr(Line::Head(self.head(ctx)))];
-        if self.sorting {
-            rows.extend(self.sort_rows());
+        let base = if self.sorting {
             let footer = vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "sort by it"), Hint::new(&["s"], "close"), Hint::new(&["Esc"], "close")];
-            return ScreenView { filter: Some("Filter by title, author, branch or #number".into()), body: Body::Rows(rows), footer, ..base };
-        }
+            ScreenView { footer, popover: Some(self.sort_popover()), ..base }
+        } else {
+            base
+        };
         let shown = self.visible(ctx);
         for pr in &shown {
             rows.push(RowView::Pr(Line::Row(row(pr, ctx))));
@@ -629,6 +637,24 @@ impl Pulls {
     }
 
     fn list_key(&mut self, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        // The sort menu has the moving keys while it is open.
+        if self.sorting && !m.cmd && !m.alt {
+            let n = PrSort::ALL.len();
+            let step = match key {
+                Key::Down => Some(1),
+                Key::Up => Some(n - 1),
+                Key::Char(c) if c == "j" || (m.ctrl && c.eq_ignore_ascii_case("n")) => Some(1),
+                Key::Char(c) if c == "k" || (m.ctrl && c.eq_ignore_ascii_case("p")) => Some(n - 1),
+                Key::Home => Some(n - self.sort_at),
+                Key::End => Some(n - 1 - self.sort_at),
+                Key::Char(c) if c == "G" => Some(n - 1 - self.sort_at),
+                _ => None,
+            };
+            if let Some(by) = step {
+                self.sort_at = (self.sort_at + by) % n;
+                return Reply::Handled;
+            }
+        }
         // Not a repository: ⌘↩ starts one, as the notice's button does.
         if *key == Key::Enter && m.cmd && !m.shift && !m.alt && !m.ctrl && ctx.repo.root.is_none() && ctx.repo.dir.is_some() {
             return Reply::Command(Command::InitRepo);
@@ -914,7 +940,7 @@ impl Screen for Pulls {
         Some(Page::Detail(n.to_string()))
     }
 
-    fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+    fn enter(&mut self, page: &Page, _row: Option<usize>, ctx: &Ctx) -> Reply {
         match page {
             Page::Detail(id) if is_new(id) => self.create.enter(ctx),
             Page::Detail(id) if is_review(id) => self.review.enter(),
@@ -923,14 +949,8 @@ impl Screen for Pulls {
                 self.take_review(ctx);
                 self.take_jump(reply, ctx)
             }
-            // The sort menu: ↩ sorts by the entry selected.
-            Page::List if self.sorting => {
-                self.sorting = false;
-                if let Some(&s) = row.and_then(|r| r.checked_sub(1)).and_then(|i| PrSort::ALL.get(i)) {
-                    self.set_sort(s, ctx);
-                }
-                Reply::Handled
-            }
+            // The sort menu: ↩ sorts by the entry lit.
+            Page::List if self.sorting => self.sort_by(self.sort_at, ctx),
             // Signed out, ↩ is the notice's button.
             Page::List if matches!(ctx.github.access, Access::NotSignedIn(_)) && ctx.repo.root.is_some() => {
                 Reply::Command(Command::TypeAtPrompt(SIGN_IN.into()))
@@ -1022,6 +1042,7 @@ impl Screen for Pulls {
 
     fn item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Reply {
         match page {
+            Page::List if (SORT_ITEM..SORT_ITEM + PrSort::ALL.len() as u32).contains(&code) => self.sort_by((code - SORT_ITEM) as usize, ctx),
             Page::Detail(id) if is_new(id) => self.create.item(code, ctx),
             Page::Detail(id) if !is_review(id) => {
                 let reply = self.pull.item(code, ctx);
@@ -1273,9 +1294,8 @@ impl Screen for Pulls {
     fn menu_owns(&self, page: &Page, hit: &crate::ui::Hit) -> bool {
         use crate::ui::Hit;
         match page {
-            // The sort menu's entries are the rows under the chips; the
-            // sort button closes it.
-            Page::List => matches!(*hit, Hit::GitRow(r) | Hit::GitRowAction(r, _) if r >= 1) || *hit == Hit::GitAction(SORT),
+            // The sort menu's entries; the sort button closes it.
+            Page::List => matches!(*hit, Hit::GitItem(c) if (SORT_ITEM..SORT_ITEM + PrSort::ALL.len() as u32).contains(&c)) || *hit == Hit::GitAction(SORT),
             Page::Detail(id) if is_new(id) => self.create.menu_owns(hit),
             Page::Detail(id) if is_review(id) => false,
             Page::Detail(_) => self.pull.menu_owns(hit),
@@ -1286,10 +1306,6 @@ impl Screen for Pulls {
         self.sorting = false;
         self.create.close_menu();
         self.pull.close_menu();
-    }
-
-    fn click_chooses(&self, page: &Page, row: usize) -> bool {
-        *page == Page::List && self.sorting && row >= 1
     }
 
     fn escape(&mut self, page: &Page) -> bool {

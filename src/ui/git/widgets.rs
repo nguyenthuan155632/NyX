@@ -50,11 +50,37 @@ pub(in crate::ui) fn mark(ui: &Ui, out: &[Prim]) -> (usize, usize) {
 /// What was drawn into `out` and the hits pushed since `from` (`mark`),
 /// cut to the band from `lo` to `hi` (pixels), so a row only partly in a
 /// list shows the part of it that is in it rather than nothing (the
-/// renderer cannot clip). A quad is cut (a rounded one keeps its corners
-/// at the cut), a line of text is kept only whole, a hit only where it is
-/// in the band; the caret goes with the text it is in.
+/// renderer cannot clip). A line of text is kept only whole. The row's
+/// structure (its fills, cards and boxes: as wide as most of it, or as
+/// tall) is cut, a rounded quad keeping its corners at the cut; anything
+/// smaller (a pill, a button, a keycap, a link's underline, a focus ring)
+/// goes whole or not at all, and goes with a line of text that is left
+/// out over it, so nothing is left at an edge that reads as a stray pill
+/// or line. A hit is kept where it is in the band, a small one only whole.
+/// The caret goes with the text it is in.
 pub(in crate::ui) fn clip_band(ui: &mut Ui, out: &mut Vec<Prim>, from: (usize, usize), lo: f32, hi: f32) {
     let tail: Vec<Prim> = out.drain(from.0.min(out.len())..).collect();
+    let hits: Vec<(Rect, Hit)> = ui.hits.drain(from.1.min(ui.hits.len())..).collect();
+    // The row's size: its widest and tallest quad or hit (its own hit
+    // spans it).
+    let (mut widest, mut tallest) = (0.0f32, 0.0f32);
+    for r in tail.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q.rect) } else { None }).chain(hits.iter().map(|h| h.0)) {
+        widest = widest.max(r.w);
+        tallest = tallest.max(r.h);
+    }
+    let structural = |r: &Rect| r.w >= widest * 0.6 || r.h >= tallest * 0.9;
+    // The lines of text left out, where they were.
+    let mut gone: Vec<Rect> = Vec::new();
+    for p in &tail {
+        if let Prim::Label(l) = p {
+            let half = l.size * 0.55;
+            if l.y - half < lo - 0.5 || l.y + half > hi + 0.5 {
+                let w = ui.width(&l.text, l.font, l.size).min(l.max_width.unwrap_or(f32::MAX));
+                gone.push(Rect::new(l.x - 4.0 * ui.s, l.y - l.size, w + 8.0 * ui.s, 2.0 * l.size));
+            }
+        }
+    }
+    let over_gone = |r: &Rect| gone.iter().any(|g| r.x < g.x + g.w && g.x < r.x + r.w && r.y < g.y + g.h && g.y < r.y + r.h);
     for p in tail {
         match p {
             Prim::Quad(mut q) => {
@@ -62,7 +88,11 @@ pub(in crate::ui) fn clip_band(ui: &mut Ui, out: &mut Vec<Prim>, from: (usize, u
                 if b - a <= 0.01 {
                     continue;
                 }
-                if a > q.rect.y + 0.01 || b < q.rect.y + q.rect.h - 0.01 {
+                let cut = a > q.rect.y + 0.01 || b < q.rect.y + q.rect.h - 0.01;
+                if !structural(&q.rect) && (cut || over_gone(&q.rect)) {
+                    continue;
+                }
+                if cut {
                     q.rect.y = a;
                     q.rect.h = b - a;
                     q.radius = q.radius.min(q.rect.h / 2.0);
@@ -77,10 +107,10 @@ pub(in crate::ui) fn clip_band(ui: &mut Ui, out: &mut Vec<Prim>, from: (usize, u
             }
         }
     }
-    let hits: Vec<(Rect, Hit)> = ui.hits.drain(from.1.min(ui.hits.len())..).collect();
     for (r, h) in hits {
         let (a, b) = (r.y.max(lo), (r.y + r.h).min(hi));
-        if b - a > 0.5 {
+        let cut = a > r.y + 0.01 || b < r.y + r.h - 0.01;
+        if b - a > 0.5 && !(cut && !structural(&r)) {
             ui.hits.push((Rect { y: a, h: b - a, ..r }, h));
         }
     }
@@ -194,6 +224,9 @@ fn chip_font(c: &ChipView) -> Font {
 /// Width of a chip: 9pt padding, its icon, its text, its count and keycap.
 pub(in crate::ui) fn chip_width(ui: &mut Ui, c: &ChipView) -> f32 {
     let s = ui.s;
+    if c.style == ChipStyle::Pill {
+        return pill_width(ui, &c.text) + if c.icon.is_some() { 15.0 * s } else { 0.0 };
+    }
     let mut w = 18.0 * s + ui.width(&c.text, chip_font(c), CHIP_SIZE * s);
     if c.icon.is_some() {
         w += 18.0 * s;
@@ -211,6 +244,19 @@ pub(in crate::ui) fn chip_width(ui: &mut Ui, c: &ChipView) -> f32 {
 /// or a word in a colour with a border of it. Left edge at `x`; its rect.
 pub(in crate::ui) fn chip(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, c: &ChipView) -> Rect {
     let (s, hair) = (ui.s, ui.hair);
+    if c.style == ChipStyle::Pill {
+        let (w, h) = (chip_width(ui, c), PILL_H * s);
+        let r = Rect::new(x, cy - h / 2.0, w, h);
+        let color = tone(c.tone);
+        framed(out, r, 10.0 * s, NONE, tone_border(c.tone), hair);
+        let mut at = x + PILL_PAD * s;
+        if let Some(i) = c.icon {
+            icon(out, i, at - 2.0 * s, cy - 6.0 * s, 12.0 * s, color);
+            at += 13.0 * s;
+        }
+        text(out, at, cy, c.text.clone(), (Font::UiMedium, PILL_TEXT * s, color), None);
+        return r;
+    }
     let h = if c.keys.is_some() { 28.0 * s } else { CHIP_H * s };
     let w = chip_width(ui, c);
     let r = Rect::new(x, cy - h / 2.0, w, h);
@@ -218,7 +264,7 @@ pub(in crate::ui) fn chip(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, c: 
     let (fill, border, color) = match c.style {
         ChipStyle::Plain => (SURFACE_1, BORDER, color),
         ChipStyle::Selected => (SELECTED, SELECTED_BORDER, MINT),
-        ChipStyle::Word => (NONE, tone_border(c.tone), color),
+        ChipStyle::Word | ChipStyle::Pill => (NONE, tone_border(c.tone), color),
         ChipStyle::Danger => (DANGER_FILL, DANGER_BORDER, DANGER),
         ChipStyle::Dashed => (NONE, NONE, DIM),
     };
@@ -287,6 +333,22 @@ pub(in crate::ui) fn pill(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, t: 
     let color = tone(tn);
     framed(out, Rect::new(x, cy - h / 2.0, w, h), 10.0 * s, NONE, tone_border(tn), hair);
     text(out, x + PILL_PAD * s, cy, t, (Font::UiMedium, PILL_TEXT * s, color), None);
+    w
+}
+
+/// A branch's chip (a pull request's base and head): its name in the mono
+/// font in blue on surface-2, corners of 6, no border; cut in its middle
+/// to `max`. Left edge at `x`; its width.
+pub(in crate::ui) fn branch_chip(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, name: &str, max: f32) -> f32 {
+    let s = ui.s;
+    let (size, pad, h) = (11.5 * s, 6.0 * s, 20.0 * s);
+    if max <= 2.0 * pad + 8.0 * s {
+        return 0.0;
+    }
+    let shown = cut_middle(ui, name, Font::Mono, size, max - 2.0 * pad);
+    let w = ui.width(&shown, Font::Mono, size).min(max - 2.0 * pad) + 2.0 * pad;
+    quad(out, Rect::new(x, cy - h / 2.0, w, h), 6.0 * s, SURFACE_2);
+    text(out, x + pad, cy, shown, (Font::Mono, size, BLUE), None);
     w
 }
 
@@ -423,7 +485,9 @@ pub(in crate::ui) fn button(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, b
         ButtonKind::Default => (if hover { HOVER } else { SURFACE_2 }, BORDER, TEXT, DIM_RAISED),
         ButtonKind::Primary => (SELECTED, SELECTED_BORDER, MINT, DIM_RAISED),
         ButtonKind::Danger => (DANGER_FILL, DANGER_BORDER, DANGER, DIM_RAISED),
-        ButtonKind::Ghost => (if hover { HOVER } else { NONE }, NONE, TEXT_2, DIM),
+        // Every button that works has a 1 pt border and the text colour;
+        // a ghost one has no fill until hovered.
+        ButtonKind::Ghost => (if hover { HOVER } else { NONE }, BORDER, TEXT, DIM_RAISED),
     };
     framed(out, r, 7.0 * s, fill, border, if border[3] > 0.0 { hair } else { 0.0 });
     let pad = if b.kind == ButtonKind::Ghost { 7.0 } else { 10.0 };
@@ -848,30 +912,38 @@ pub(in crate::ui) fn label_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, label:
 /// bottom part the bottom ones, a middle part only the sides. Each part
 /// stays inside `r`.
 pub(in crate::ui) fn card_part(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, part: super::CardPart, radius: f32, fill: Rgba) {
+    card_part_lined(ui, out, r, part, (radius, fill, BORDER));
+}
+
+/// The border of a box under the pointer.
+pub const BORDER_HOVER: Rgba = rgb(0x4A5063, 1.0);
+
+/// `card_part` with its border in `border`.
+pub(in crate::ui) fn card_part_lined(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, part: super::CardPart, (radius, fill, border): (f32, Rgba, Rgba)) {
     let hair = ui.hair;
     if part == super::CardPart::Whole {
-        framed(out, r, radius, fill, BORDER, hair);
+        framed(out, r, radius, fill, border, hair);
         return;
     }
     let rad = radius.min(r.h / 2.0).min(r.w / 2.0);
     let inner = Rect::new(r.x + hair, r.y, (r.w - 2.0 * hair).max(0.0), r.h);
     match part {
         super::CardPart::Top => {
-            quad(out, r, rad, BORDER);
-            quad(out, Rect::new(r.x, r.y + rad, r.w, (r.h - rad).max(0.0)), 0.0, BORDER);
+            quad(out, r, rad, border);
+            quad(out, Rect::new(r.x, r.y + rad, r.w, (r.h - rad).max(0.0)), 0.0, border);
             let i = Rect::new(inner.x, r.y + hair, inner.w, (r.h - hair).max(0.0));
             quad(out, i, (rad - hair).max(0.0), fill);
             quad(out, Rect::new(i.x, r.y + rad, i.w, (r.h - rad).max(0.0)), 0.0, fill);
         }
         super::CardPart::Bottom => {
-            quad(out, r, rad, BORDER);
-            quad(out, Rect::new(r.x, r.y, r.w, (r.h - rad).max(0.0)), 0.0, BORDER);
+            quad(out, r, rad, border);
+            quad(out, Rect::new(r.x, r.y, r.w, (r.h - rad).max(0.0)), 0.0, border);
             let i = Rect::new(inner.x, r.y, inner.w, (r.h - hair).max(0.0));
             quad(out, i, (rad - hair).max(0.0), fill);
             quad(out, Rect::new(i.x, r.y, i.w, (r.h - rad).max(0.0)), 0.0, fill);
         }
         _ => {
-            quad(out, r, 0.0, BORDER);
+            quad(out, r, 0.0, border);
             quad(out, inner, 0.0, fill);
         }
     }
@@ -898,8 +970,9 @@ pub fn focus_ring(out: &mut Vec<Prim>, r: Rect, radius: f32, s: f32) {
     framed(out, Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, NONE, MINT, 2.0 * s);
 }
 
-/// Height of one skeleton row.
-pub const SKELETON_H: f32 = 51.0;
+/// Height of one skeleton row, with the gap under it: a loaded pull
+/// request's row and its gap, so nothing jumps when the rows come.
+pub const SKELETON_H: f32 = crate::ui::git::pr::ROW_H + crate::ui::git::ROW_GAP;
 
 /// Widths of the skeleton rows' two bars, in turn: they differ so the
 /// rows read as text to come, not as a table.
@@ -969,6 +1042,26 @@ pub(in crate::ui) fn flow(ui: &mut Ui, spans: &[Span], font: Font, size: f32, ma
         }
     }
     lines.retain(|(runs, _)| !runs.is_empty());
+    lines
+}
+
+/// `flow`, with no word left alone on the last line when narrowing the
+/// lines (a few tries, never to more lines) brings one down to it.
+pub(in crate::ui) fn flow_balanced(ui: &mut Ui, spans: &[Span], font: Font, size: f32, max: f32) -> Lines {
+    let lines = flow(ui, spans, font, size, max);
+    let orphan = |l: &Lines| l.len() > 1 && l.last().is_some_and(|(runs, _)| runs.len() == 1);
+    if !orphan(&lines) {
+        return lines;
+    }
+    for k in 1..=6 {
+        let narrower = flow(ui, spans, font, size, max * (1.0 - 0.06 * k as f32));
+        if narrower.len() > lines.len() {
+            break;
+        }
+        if !orphan(&narrower) {
+            return narrower;
+        }
+    }
     lines
 }
 
@@ -1089,8 +1182,8 @@ fn field_h(f: &super::cards::FieldView) -> f32 {
 fn dialog_layout(ui: &mut Ui, d: &DialogView, w: f32) -> (Lines, Lines, f32) {
     let s = ui.s;
     let inner = w - 32.0 * s;
-    let title = flow(ui, &d.title, Font::UiBold, 14.0 * s, inner - 28.0 * s);
-    let body = flow(ui, &d.text, Font::Ui, 12.5 * s, inner);
+    let title = flow_balanced(ui, &d.title, Font::UiBold, 14.0 * s, inner - 28.0 * s);
+    let body = flow_balanced(ui, &d.text, Font::Ui, 12.5 * s, inner);
     let mut h = 16.0 * s + (title.len().max(1) as f32 * 19.0 * s).max(18.0 * s);
     if !body.is_empty() {
         h += 12.0 * s + body.len() as f32 * 18.0 * s;
@@ -1422,6 +1515,28 @@ mod tests {
         assert_eq!(u.hits, [(Rect::new(0.0, 100.0, 100.0, 20.0), Hit::GitRow(3))]);
     }
 
+    /// At a scroll edge a small shape goes with its text: a button cut by
+    /// the edge, a link's underline under a line left out; the row's fill
+    /// is cut.
+    #[test]
+    fn clip_band_leaves_no_stray_shapes() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let mut out = Vec::new();
+        let from = mark(&u, &out);
+        quad(&mut out, Rect::new(0.0, 90.0, 300.0, 30.0), 6.0, SURFACE_1);
+        // A button cut by the band's top, and its hit.
+        framed(&mut out, Rect::new(200.0, 92.0, 60.0, 24.0), 7.0, SURFACE_2, BORDER, 1.0);
+        u.hits.push((Rect::new(200.0, 92.0, 60.0, 24.0), Hit::GitAction(3)));
+        // A link's text left out, its underline inside the band.
+        text(&mut out, 10.0, 100.0, "link", (Font::Ui, 12.0, BLUE), None);
+        quad(&mut out, Rect::new(10.0, 106.0, 30.0, 1.0), 0.0, BLUE);
+        clip_band(&mut u, &mut out, from, 101.0, 200.0);
+        assert_eq!(out.len(), 1, "only the row's fill: {out:?}");
+        assert!(matches!(&out[0], Prim::Quad(q) if q.rect.y == 101.0 && q.rect.w == 300.0));
+        assert!(u.hits.is_empty(), "the cut button takes no click");
+    }
+
     fn bounds(out: &[Prim], m: &mut Fake) -> Rect {
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for p in out {
@@ -1549,6 +1664,20 @@ mod tests {
         assert_eq!(q.iter().map(|q| q.fill[3]).collect::<Vec<_>>(), [0.12, 0.24, 0.42], "drawn from the farthest");
         assert_eq!((q[2].rect.x, q[2].rect.y, q[2].rect.w), (99.0, 102.0, 202.0));
         assert_eq!((q[0].rect.x, q[0].rect.y + q[0].rect.h), (97.0, 100.0 + 14.0 + 80.0 + 3.0));
+    }
+
+    #[test]
+    fn a_dialogs_last_line_is_no_lone_word() {
+        let mut m = Fake;
+        let mut u = ui(&mut m, 1.0);
+        let spans = [Span::plain("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii")];
+        // 6 points a character at size 10: four words a line at 120, the
+        // ninth alone.
+        let plain = flow(&mut u, &spans, Font::Ui, 10.0, 120.0);
+        assert_eq!(plain.last().map(|l| l.0.len()), Some(1), "the test's text leaves one word");
+        let even = flow_balanced(&mut u, &spans, Font::Ui, 10.0, 120.0);
+        assert_eq!(even.len(), plain.len());
+        assert!(even.last().is_some_and(|l| l.0.len() >= 2), "no lone word last");
     }
 
     #[test]

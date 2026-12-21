@@ -281,16 +281,16 @@ fn chip(text: &str, style: ChipStyle, icon: Icon, tone: Tone) -> ChipView {
 }
 
 pub fn current_chip() -> ChipView {
-    chip("current", ChipStyle::Selected, Icon::Check, Tone::Mint)
+    chip("current", ChipStyle::Pill, Icon::Check, Tone::Mint)
 }
 
 pub fn merged_chip() -> ChipView {
-    chip("merged", ChipStyle::Word, Icon::Merge, Tone::Purple)
+    chip("merged", ChipStyle::Pill, Icon::Merge, Tone::Purple)
 }
 
 /// Dim text in a dashed outline: never colour alone.
 pub fn stale_chip() -> ChipView {
-    chip("stale", ChipStyle::Dashed, Icon::Clock, Tone::Dim)
+    chip("stale", ChipStyle::Pill, Icon::Clock, Tone::Dim)
 }
 
 /// The row of local branch `b` at `now` (seconds since the epoch); the
@@ -1134,6 +1134,12 @@ fn button(label: &str, kind: ButtonKind, icon: Option<Icon>, keys: &str, disable
 }
 
 impl Screen for Branches {
+    /// The list opens on the current branch.
+    fn first_row(&self, page: &Page, ctx: &Ctx) -> Option<usize> {
+        let d = self.data.as_ref().filter(|_| *page == Page::List)?;
+        self.items(ctx).iter().position(|i| matches!(i, Item::Local(k) if d.local.get(*k).is_some_and(|b| b.current)))
+    }
+
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         match page {
             Page::List => self.list_view(ctx),
@@ -1715,14 +1721,14 @@ pub(crate) mod tests {
         assert_eq!(all[8], Line::Gap(GAP_H));
         let cur = row_named(&p, "feat/history-palette");
         assert_eq!((cur.bold, cur.name_tone, cur.sync.clone(), cur.age.as_str()), (true, Tone::Mint, SyncCell::Counts(2, 1), "2h"));
-        assert_eq!(cur.chip.as_ref().map(|c| (c.text.as_str(), c.style)), Some(("current", ChipStyle::Selected)));
+        assert_eq!(cur.chip.as_ref().map(|c| (c.text.as_str(), c.style)), Some(("current", ChipStyle::Pill)));
         assert_eq!(cur.subject.as_deref(), Some("Rank history entries by directory before recency"));
         assert_eq!(cur.pr, None, "the pull request slot waits for its data");
         let merged = row_named(&p, "fix/scrollback-clamp");
-        assert_eq!((merged.icon, merged.name_tone, merged.chip.as_ref().map(|c| (c.text.as_str(), c.style, c.icon))), (Icon::Merge, Tone::Dim, Some(("merged", ChipStyle::Word, Some(Icon::Merge)))));
+        assert_eq!((merged.icon, merged.name_tone, merged.chip.as_ref().map(|c| (c.text.as_str(), c.style, c.icon))), (Icon::Merge, Tone::Dim, Some(("merged", ChipStyle::Pill, Some(Icon::Merge)))));
         let stale = row_named(&p, "spike/metal-direct");
         assert_eq!((stale.icon, stale.subject_tone, stale.age.as_str()), (Icon::Clock, Tone::Dim, "4mo"));
-        assert_eq!(stale.chip.map(|c| (c.text, c.style)), Some(("stale".into(), ChipStyle::Dashed)), "a word and a dashed outline, not colour alone");
+        assert_eq!(stale.chip.map(|c| (c.text, c.style)), Some(("stale".into(), ChipStyle::Pill)), "a word in a pill, not colour alone");
         assert_eq!(stale.sync, SyncCell::Text("—".into(), Tone::Dim));
         // The long name whole in the row: drawing cuts it to the column.
         assert_eq!(row_named(&p, IME).age, "1w");
@@ -1952,12 +1958,11 @@ pub(crate) mod tests {
     #[test]
     fn keys_map_to_actions() {
         let mut p = panel();
-        // Nothing selected: the bar is the current branch's.
+        // The list opens on the current branch, and the bar is its.
+        assert_eq!(selected_id(&p), Some(local_id("feat/history-palette")), "the current branch, selected");
         let b = bar_buttons(&p);
         assert_eq!(b.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Checkout", "Rename", "Pull", "Push", "Delete"]);
         assert_eq!(b.iter().map(|x| x.1).collect::<Vec<_>>(), [true, false, false, false, true]);
-        p.key(&ch("j"), NONE);
-        assert_eq!(selected_id(&p), Some(local_id("feat/history-palette")), "over the label");
         // ⌫ on the current branch: why not, no job.
         p.key(&Key::Backspace, NONE);
         assert!(waiting(&p).is_empty());

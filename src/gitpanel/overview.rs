@@ -41,6 +41,8 @@ pub const ACT_UNSTAGE: u8 = 8;
 pub const ACT_OPEN_PR: u8 = 9;
 /// New pull request of the branch, when it has none (`v`).
 pub const ACT_NEW_PR: u8 = 10;
+/// The file's page: back to the Overview.
+pub const ACT_BACK: u8 = 11;
 
 /// Room under the branch card, before the working tree's card.
 const CARD_GAP: f32 = 10.0;
@@ -306,7 +308,7 @@ fn button(label: &str, kind: ButtonKind, icon: Option<Icon>, keys: &str, disable
 pub fn branch_card(st: &Status, has_remote: bool, running: Option<&str>) -> BranchCard {
     let sync = sync_state(st, has_remote, running);
     let (name, chip) = match &st.head {
-        Head::Branch { name, .. } => (name.clone(), ChipView { text: "current".into(), style: ChipStyle::Selected, icon: Some(Icon::Check), ..ChipView::default() }),
+        Head::Branch { name, .. } => (name.clone(), super::branches::current_chip()),
         Head::Detached { sha } => (super::shared::short_sha(sha).to_string(), ChipView { text: "detached".into(), style: ChipStyle::Word, tone: Tone::Amber, ..ChipView::default() }),
     };
     let pull_label = if running == Some("pull") { "Pulling…" } else { "Pull" };
@@ -366,6 +368,8 @@ pub fn file_row(g: Group, f: &FileChange) -> OneLine {
         right.push(Inline::Chip(ChipView { text: "conflict".into(), style: ChipStyle::Word, tone: Tone::Danger, ..ChipView::default() }));
     }
     match (f.lines, f.binary) {
+        // A rename with no line changed: "renamed", not "+0 −0".
+        (Some(l), _) if l.added == 0 && l.removed == 0 && f.orig_path.is_some() => right.push(Inline::Text(Span::plain("renamed").tone(Tone::Dim))),
         (Some(l), _) => right.push(Inline::Counts(l.added, l.removed)),
         (None, true) => right.push(Inline::Text(Span::plain("binary").tone(Tone::Dim))),
         _ => {}
@@ -503,14 +507,16 @@ impl Overview {
                 let anything = !st.unstaged.is_empty() || !st.untracked.is_empty();
                 // Commit… opens the message field, which says why a commit
                 // cannot be made yet: a message can be written meanwhile.
-                let head = CardHead {
-                    title: "Working tree".into(),
-                    sub: summary(st),
-                    buttons: vec![
-                        button("Stage all", ButtonKind::Ghost, None, "⇧S", !anything, ACT_STAGE_ALL),
-                        button("Commit…", ButtonKind::Primary, Some(Icon::Commit), "c", false, ACT_COMMIT_FIELD),
-                    ],
-                };
+                // A clean tree has nothing to stage; the field open has its
+                // own Commit button.
+                let mut buttons = Vec::new();
+                if anything {
+                    buttons.push(button("Stage all", ButtonKind::Ghost, None, "⇧S", false, ACT_STAGE_ALL));
+                }
+                if !self.field {
+                    buttons.push(button("Commit…", ButtonKind::Primary, Some(Icon::Commit), "c", false, ACT_COMMIT_FIELD));
+                }
+                let head = CardHead { title: "Working tree".into(), sub: summary(st), buttons };
                 block(Block::Head(head), HEAD_H, Some(CardPart::Top))
             }
             Item::Field => {
@@ -611,14 +617,13 @@ impl Overview {
         let footer = if self.editing {
             vec![Hint::new(&["⌘↩"], "commit"), Hint::new(&["↩"], "new line"), Hint::new(&["Esc"], "leave the field")]
         } else {
-            vec![
-                Hint::new(&["j", "k"], "move"),
-                Hint::new(&["↩"], "diff"),
-                Hint::new(&["s"], "stage"),
-                Hint::new(&["u"], "unstage"),
-                Hint::new(&["c"], "commit"),
-                Hint::new(&["?"], "shortcuts"),
-            ]
+            let clean = Self::status(ctx).is_some_and(|st| st.staged.is_empty() && st.unstaged.is_empty() && st.untracked.is_empty());
+            let mut v = vec![Hint::new(&["j", "k"], "move")];
+            if !clean {
+                v.extend([Hint::new(&["↩"], "diff"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage")]);
+            }
+            v.extend([Hint::new(&["c"], "commit"), Hint::new(&["?"], "shortcuts")]);
+            v
         };
         let repo = ctx.repo;
         let body = match (Self::status(ctx), &ctx.git.error) {
@@ -670,7 +675,7 @@ impl Overview {
     fn detail_view(&self, ctx: &Ctx) -> ScreenView {
         let d = &self.detail;
         let footer = vec![Hint::new(&["j", "k"], "scroll"), Hint::new(&["s"], "stage"), Hint::new(&["u"], "unstage"), Hint::new(&["Esc"], "back")];
-        let mut v = ScreenView { footer, ..ScreenView::default() };
+        let mut v = ScreenView { footer, back: Some(screen::back_button("← Overview", ACT_BACK)), ..ScreenView::default() };
         if let Some(e) = &d.error {
             v.banner = Some(BannerView { strong: "Could not read the diff.".into(), text: e.to_string(), action: Some(ButtonView { label: "Retry".into(), kind: ButtonKind::Default, icon: None, keys: Some("r".into()), disabled: false }) });
         } else if let Some(p) = &self.problem {
@@ -1011,6 +1016,9 @@ impl Screen for Overview {
         if ctx.repo.root.is_none() {
             return if index == ACT_NOTICE && ctx.repo.dir.is_some() { Reply::Command(Command::InitRepo) } else { Reply::Ignored };
         }
+        if index == ACT_BACK {
+            return Reply::Command(Command::Back);
+        }
         if Self::status(ctx).is_none() {
             // The notice of a failed first read: Retry.
             return if index == ACT_NOTICE { Reply::Command(Command::Retry) } else { Reply::Ignored };
@@ -1297,6 +1305,8 @@ fn attention_row(a: &nyx_git::github::Attention, ctx: &Ctx) -> crate::ui::git::p
 fn branch_card_in(st: &Status, ctx: &Ctx) -> BranchCard {
     use crate::ui::git::{ChipStyle, ChipView};
     let mut card = branch_card(st, ctx.git.has_remote, ctx.git.running(REMOTE));
+    // The header says ahead and behind: once is enough.
+    (card.ahead, card.behind) = (None, None);
     let Head::Branch { name, .. } = &st.head else {
         return card;
     };

@@ -859,6 +859,7 @@ impl Panel {
         if reread {
             self.refresh();
         }
+        self.ensure_selection();
     }
 
     /// A write answered (`touch`): the GitHub store reads again now and
@@ -993,6 +994,28 @@ impl Panel {
     /// Run `f` on the current list with its rows' heights and the room
     /// it has; the selection then moves on, in direction `dir`, past rows
     /// that cannot be selected.
+    /// A list with a row of its own to open on (`Screen::first_row`: the
+    /// current branch, HEAD) opens with it selected, so the action bar is
+    /// for what shows selected.
+    fn ensure_selection(&mut self) {
+        if !self.open || self.dialog.is_some() {
+            return;
+        }
+        let i = self.section.index();
+        if self.stacks[i].top().list.selected.is_some() {
+            return;
+        }
+        let view = self.screen_view();
+        if !has_list(&view) {
+            return;
+        }
+        let st = stops(&view);
+        let want = self.with_screen(|s, page, _, ctx| s.first_row(page, ctx));
+        if let Some(row) = want.filter(|&r| st.get(r).copied().unwrap_or(false)) {
+            self.on_list(1, |l, h, v| l.select(row, h, v));
+        }
+    }
+
     fn on_list(&mut self, dir: isize, f: impl FnOnce(&mut ListState, &[f32], f32)) {
         let view = self.screen_view();
         let (h, room, stops) = (heights(&view), list_height(self.window.1, &view), stops(&view));
@@ -1139,6 +1162,7 @@ impl Panel {
             self.with_section(section, |sc, page, _, ctx| sc.shown(page, ctx));
         }
         self.sync_full();
+        self.ensure_selection();
     }
 
     /// Open the selected row (↩).
@@ -1267,7 +1291,9 @@ impl Panel {
         let moving = matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End)
             || matches!(key, Key::Char(c) if plain && ["j", "k", "G", " "].contains(&c.as_str()))
             || matches!(key, Key::Char(c) if m.ctrl && (c.eq_ignore_ascii_case("n") || c.eq_ignore_ascii_case("p")));
-        if moving && !list {
+        // A menu open over a list has them too.
+        let i = self.section.index();
+        if moving && (!list || self.screens[i].menu_open(&self.stacks[i].top().page)) {
             let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, key, m, ctx));
             return self.apply(reply);
         }
@@ -1694,6 +1720,12 @@ impl Panel {
             self.focused = true;
             return Outcome::Handled;
         }
+        // A click on a popover's body, between its entries, does nothing:
+        // the popover stays.
+        if hit == Hit::GitPopover {
+            self.focused = true;
+            return Outcome::Handled;
+        }
         // A click outside an open menu closes it, then does what it does
         // there; one on the menu (an entry, what opened it) is the menu's.
         let i = self.section.index();
@@ -1889,6 +1921,19 @@ impl Panel {
             screen,
             sheet: groups.map(|groups| SheetView { top: self.sheet.unwrap_or(0.0), groups }),
             dialog: self.dialog.as_ref().map(Dialog::view),
+            off: self.off_sections(),
+        }
+    }
+
+    /// Sections with nothing to show: all but the Overview outside a
+    /// repository, the pull requests off GitHub.
+    fn off_sections(&self) -> Vec<Section> {
+        if self.env.repo.dir.is_some() && self.env.repo.root.is_none() {
+            return Section::ALL.into_iter().filter(|&s| s != Section::Overview).collect();
+        }
+        match self.env.github.access {
+            github::Access::NotGitHub | github::Access::GhMissing => vec![Section::PullRequests],
+            _ => Vec::new(),
         }
     }
 }

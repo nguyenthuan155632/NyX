@@ -18,7 +18,7 @@ use super::list::Page;
 use super::shared::Shared;
 use super::worker::{Done, Job};
 use super::{Key, Mods, Section};
-use crate::ui::git::{BannerView, Body, ButtonKind, ButtonView, Hint, Icon, NoticeView, ScreenView, Span, Tone};
+use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, Hint, Icon, NoticeView, ScreenView, Span, Tone};
 
 /// The repository of the focused pane, as the panel knows it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -191,6 +191,12 @@ pub trait Screen {
         (false, None)
     }
 
+    /// The row a list opens on, when nothing is selected yet (the current
+    /// branch, HEAD); None: nothing until a key or a click.
+    fn first_row(&self, _page: &Page, _ctx: &Ctx) -> Option<usize> {
+        None
+    }
+
     /// A single click on row `row` of the list chooses it, as ↩ does (the
     /// rows of a menu shown as the list), rather than only selecting it.
     fn click_chooses(&self, _page: &Page, _row: usize) -> bool {
@@ -324,6 +330,12 @@ pub type Shortcuts = Vec<(Vec<String>, String)>;
 
 /// The index `Screen::action` gets for the banner's button.
 pub const BANNER: u8 = u8::MAX;
+
+/// A page's way back, as the pull request's page has it: a ghost button,
+/// "← Overview", with its key.
+pub fn back_button(label: &str, action: u8) -> ActionView {
+    ActionView { button: ButtonView { label: label.into(), kind: ButtonKind::Ghost, icon: None, keys: Some("Esc".into()), disabled: false }, action }
+}
 
 /// The footer of a screen with no list of its own yet.
 pub fn section_hints() -> Vec<Hint> {

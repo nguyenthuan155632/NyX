@@ -486,6 +486,18 @@ pub(super) fn page(p: &Panel) -> crate::ui::git::pr::PullView {
     }
 }
 
+/// The entries of the menu open over the page: label, lit, why it is off.
+pub(super) fn pop_items(p: &Panel) -> Vec<(String, bool, Option<String>)> {
+    use crate::ui::git::popover::PopRow;
+    p.view(1.0).screen.popover.map(|pop| pop.rows.into_iter().filter_map(|r| if let PopRow::Item { label, selected, note, .. } = r { Some((label, selected, note)) } else { None }).collect()).unwrap_or_default()
+}
+
+/// The reactions of the picker open over the page: emoji, key.
+pub(super) fn pop_reactions(p: &Panel) -> Vec<(String, String)> {
+    use crate::ui::git::popover::PopRow;
+    p.view(1.0).screen.popover.map(|pop| pop.rows.into_iter().flat_map(|r| if let PopRow::Reactions(v) = r { v.into_iter().map(|(e, _, k, _)| (e, k)).collect() } else { Vec::new() }).collect()).unwrap_or_default()
+}
+
 fn kinds(p: &Panel) -> Vec<PullKind> {
     page(p).rows.into_iter().map(|(_, r)| r.kind).collect()
 }
@@ -1289,18 +1301,13 @@ fn the_list_sorts_by_the_order_chosen() {
     drop_tasks(&mut p);
     assert_eq!(head(&p).sort.as_ref().map(|b| b.button.label.clone()), Some("Updated".into()));
     assert_eq!(p.click_action(SORT), Outcome::Handled);
-    let labels: Vec<String> = rows(&p)
-        .into_iter()
-        .skip(1)
-        .map(|r| match r {
-            RowView::One(o) => o.text.iter().map(|s| s.text.as_str()).collect(),
-            other => panic!("{other:?}"),
-        })
-        .collect();
+    let items = pop_items(&p);
+    let labels: Vec<&str> = items.iter().map(|e| e.0.as_str()).collect();
     assert_eq!(labels, ["Recently updated", "Newest", "Oldest", "Most commented", "Least recently updated"]);
-    assert_eq!(p.stacks[p.section.index()].top().list.selected, Some(1), "on the current order");
+    assert!(items[0].1, "on the current order: {items:?}");
+    assert!(!pr_rows(&p).is_empty(), "the list stays under it");
     p.key(&Key::Escape, Mods::default());
-    assert!(!pr_rows(&p).is_empty(), "Esc shuts the menu");
+    assert!(pop_items(&p).is_empty(), "Esc shuts the menu");
     key(&mut p, "s");
     key(&mut p, "j");
     key(&mut p, "j");
@@ -1407,23 +1414,25 @@ fn a_menu_chooses_by_click_and_closes_when_left() {
     let t = Temp::new("menus");
     let mut p = listed(&t);
     drop_tasks(&mut p);
-    let sorting = |p: &Panel| rows(p).len() == 6 && pr_rows(p).is_empty();
+    // The menu opens over the list, which stays.
+    let sorting = |p: &Panel| !pop_items(p).is_empty() && !pr_rows(p).is_empty();
     // A click on an entry chooses it, at once.
     p.click_action(SORT);
     assert!(sorting(&p));
-    p.press(Hit::GitRow(3), Instant::now());
+    assert_eq!(pop_items(&p).iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), PrSort::ALL.iter().map(|s| s.label()).collect::<Vec<_>>());
+    p.press(Hit::GitItem(super::SORT_ITEM + 2), Instant::now());
     assert!(waiting(&p).contains(&(LIST_LANE, "prs-open")), "{:?}", waiting(&p));
     let mut l = listing(PrFilter::Open, open_page(&t), None, epoch(SystemTime::now()));
     l.sort = PrSort::Oldest;
     give(&mut p, LIST_LANE, "prs-open", Ok(l));
-    assert!(!sorting(&p) && !pr_rows(&p).is_empty(), "chosen and closed");
+    assert!(!sorting(&p) && pop_items(&p).is_empty(), "chosen and closed");
     assert_eq!(head(&p).sort.as_ref().map(|b| b.button.label.clone()), Some("Oldest".into()));
     drop_tasks(&mut p);
     // A click outside (a filter chip) closes it and does what it does.
     p.click_action(SORT);
     assert!(sorting(&p));
     p.press(Hit::GitAction(CHIP + 1), Instant::now());
-    assert!(!rows(&p).iter().any(|r| matches!(r, RowView::One(o) if o.text.iter().any(|s| s.text == "Newest"))), "closed");
+    assert!(pop_items(&p).is_empty(), "closed");
     drop_tasks(&mut p);
     // The panel losing the keys closes it.
     p.click_action(SORT);

@@ -38,6 +38,7 @@ use super::worker::{Done, Job};
 use super::{BANNER_H, GAP, Key, Mods};
 use crate::ui::git::cards::{CARD_PAD, FieldView};
 use crate::ui::git::diff::Kind;
+use crate::ui::git::popover::{PopRow, Popover};
 use crate::ui::git::pr::{BAR_H, Dock, FieldItem, Fill, ItemControl, MergeView, MethodView, PullKind, PullRow, PullView, RAIL_W, Rail, ReplyView};
 use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Hint, Icon, ScreenView, Span, Status, Tone};
 
@@ -68,6 +69,8 @@ pub const EXPAND: u8 = 19;
 pub const REFRESH: u8 = 20;
 /// "Show all N checks" under the Conversation's checks.
 pub const ALL_CHECKS: u8 = 21;
+/// A draft's merge bar: Ready for review (asks first).
+pub const READY: u8 = 22;
 /// What `j` and `k` stop on, from this on.
 pub const ITEM: u8 = 24;
 
@@ -253,7 +256,7 @@ type MenuRow = (MenuEntry, &'static str, Option<&'static str>, Option<String>, b
 
 /// The ⋯ menu of `d`; `folded`, whether a resolved or outdated thread is
 /// folded (None: there are none).
-fn menu_entries(d: &PullRequestDetail, folded: Option<bool>) -> Vec<MenuRow> {
+fn menu_entries(d: &PullRequestDetail, folded: Option<bool>, checkout: bool) -> Vec<MenuRow> {
     let pr = &d.summary;
     let can_update = d.body_meta.can_update;
     let mut out = vec![(MenuEntry::EditTitle, "Edit title", Some("t"), (!can_update).then(|| "Only its author and the repository's writers can.".to_string()), false)];
@@ -274,15 +277,29 @@ fn menu_entries(d: &PullRequestDetail, folded: Option<bool>) -> Vec<MenuRow> {
     if let Some(folded) = folded {
         out.push((MenuEntry::Threads, if folded { "Show resolved threads" } else { "Hide resolved threads" }, Some("z"), None, false));
     }
-    // Last: the header's Checkout, which a narrow header leaves to here.
-    out.push((MenuEntry::Checkout, "Check out branch", Some("c"), None, false));
+    // Last: the header's Checkout, where a narrow header left it out.
+    if checkout {
+        out.push((MenuEntry::Checkout, "Check out branch", Some("c"), None, false));
+    }
     out
+}
+
+/// Whether the page's header keeps its Checkout button in a body `w`
+/// points wide, as `top_fit` lays the header out (its buttons' widths by
+/// estimate): keycaps go first, then GitHub's word, then Checkout. Where
+/// it goes, the ⋯ menu has Check out branch.
+pub fn header_keeps_checkout(w: f32) -> bool {
+    let text = |t: &str| markdown::width(t, 13.0, None);
+    // Ghost (the back button) 7 points of padding a side, others 10.
+    let back = 14.0 + text("← Pull requests");
+    let buttons = [20.0 + text("Review"), 20.0 + text("Checkout"), 12.0 + 22.0, 20.0 + text("↻"), 20.0 + text("⋯")];
+    back + buttons.iter().map(|b| b + 8.0).sum::<f32>() <= w
 }
 
 /// The ⋯ menu's labels (tests).
 #[cfg(test)]
 pub fn menu_labels_for_tests(d: &PullRequestDetail, folded: Option<bool>) -> Vec<&'static str> {
-    menu_entries(d, folded).into_iter().map(|e| e.1).collect()
+    menu_entries(d, folded, true).into_iter().map(|e| e.1).collect()
 }
 
 fn change_tag(c: PrChange) -> &'static str {
@@ -809,8 +826,6 @@ struct Stack {
     /// comments shown.
     folds: HashMap<(String, usize), bool>,
     unhidden: HashSet<String>,
-    /// The page's width (points), for rows that wrap.
-    width: f32,
     /// The comment box being stacked: its stop (each row's `group`) and
     /// the hit its rows share, so a click anywhere in it selects it and
     /// the pointer over it lights it whole.
@@ -821,9 +836,6 @@ struct Stack {
 /// GitHub is still checking.
 const UNKNOWN_FIRST: std::time::Duration = std::time::Duration::from_secs(2);
 const UNKNOWN_MOST: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The width (points) under which the reaction picker takes two rows.
-const PICKER_ONE_ROW: f32 = 620.0;
 
 /// The height (points) of a reviewer's or the labels' row of the summary.
 const FIELD_ROW: f32 = 26.0;
@@ -953,9 +965,19 @@ impl Stack {
     /// Stack the rows `f` adds as comment box `group`'s: they share its
     /// selection and its hit.
     fn in_box(&mut self, group: usize, hit: Option<u8>, f: impl FnOnce(&mut Stack)) {
+        let (outermost, start) = (self.boxed.is_none(), self.rows.len());
         let was = self.boxed.replace((group, hit));
         f(self);
         self.boxed = was;
+        // The stops of the outermost box: the pointer on any lights it.
+        if outermost {
+            let last = self.rows[start..].iter().filter_map(|(_, r)| r.group).max().unwrap_or(group);
+            for (_, r) in &mut self.rows[start..] {
+                if r.card.is_some() {
+                    r.outer = Some((group, last));
+                }
+            }
+        }
     }
 }
 
@@ -1277,8 +1299,14 @@ impl Pull {
         if let Some(first) = lines.first_mut() {
             *first = first.trim_start_matches(word).trim_start().to_string();
         }
-        // A draft cannot be merged: its bar says so, in its own tone.
-        let state = (d.summary.state == PrState::Draft).then(|| (Icon::PullRequest, Tone::Dim, "Draft.".to_string()));
+        // A draft cannot be merged: its bar says so, in its own tone, with
+        // Ready for review where a method would be.
+        let draft = d.summary.state == PrState::Draft;
+        let state = draft.then(|| (Icon::PullRequest, Tone::Dim, "Draft.".to_string()));
+        if draft {
+            b = ButtonView { disabled: !d.body_meta.can_update || self.changing.is_some(), ..button("Ready for review", None, ButtonKind::Default) };
+            action = READY;
+        }
         // The method is named on its segment above the open box's button:
         // the button says only what it does.
         let open_label = (action == MERGE && !merging).then(|| "Merge".to_string());
@@ -1331,7 +1359,7 @@ impl Pull {
         let n = self.number.unwrap_or(pr.number);
         let folds = self.folds.iter().filter(|((m, _, _), _)| *m == n).map(|((_, k, f), v)| ((k.clone(), *f), *v)).collect();
         let unhidden = self.unhidden.iter().filter(|(m, _)| *m == n).map(|(_, k)| k.clone()).collect();
-        let mut st = Stack { folds, unhidden, width: ctx.width, ..Stack::default() };
+        let mut st = Stack { folds, unhidden, ..Stack::default() };
         let mut stops: Vec<(Stop, usize)> = Vec::new();
         let top = PullKind::Top {
             back: ActionView { button: ButtonView { icon: None, ..button("← Pull requests", Some("Esc"), ButtonKind::Ghost) }, action: BACK },
@@ -1345,16 +1373,6 @@ impl Pull {
             ],
         };
         st.push(PullRow { height: 28.0, kind: top, ..PullRow::default() });
-        // The ⋯ menu, under the header.
-        if let Some(sel) = self.menu {
-            st.space(6.0, Some(CardPart::Top), Rail::None);
-            let entries = menu_entries(d, self.any_folded());
-            for (k, (_, label, keys, off, danger)) in entries.iter().enumerate() {
-                let kind = PullKind::MenuItem { label: (*label).into(), keys: keys.map(String::from), selected: k == sel, off: off.clone(), hit: MENU_CODE + k as u32, danger: *danger };
-                st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
-            }
-            st.space(6.0, Some(CardPart::Bottom), Rail::None);
-        }
         st.space(12.0, None, Rail::None);
         // The title, its number after its last line.
         let number = format!("#{}", pr.number);
@@ -1384,9 +1402,9 @@ impl Pull {
         };
         let text = vec![
             Span::plain(&format!("{who} {verb} {commits} into ")).tone(Tone::Text2),
-            Span::mono(&pr.base),
+            Span::mono(&pr.base).tone(Tone::Blue),
             Span::plain(" from ").tone(Tone::Text2),
-            Span::mono(&pr.head).tone(Tone::Mint),
+            Span::mono(&pr.head).tone(Tone::Blue),
         ];
         st.push(PullRow { height: 22.0, kind: PullKind::State { chip, avatar: pr.author.display_name().into(), text }, ..PullRow::default() });
         st.space(12.0, None, Rail::None);
@@ -1473,7 +1491,7 @@ impl Pull {
                         if !d.reviewers.is_empty() {
                             st.space(4.0, Some(CardPart::Middle), Rail::None);
                         }
-                        self.ask_rows(d, &mut st);
+                        self.ask_rows(&mut st);
                     }
                     if !d.labels.is_empty() {
                         if !d.reviewers.is_empty() || asks {
@@ -1493,9 +1511,21 @@ impl Pull {
                 st.push(PullRow { height: 32.0, kind, ..PullRow::default() });
             }
             Tab::Commits => {
-                for c in &d.commits {
+                // The checks ran on the head commit: its mark.
+                let head_ci = if d.checks.iter().any(|c| c.state == CheckState::Failed) {
+                    Some(Tone::Danger)
+                } else if d.checks.iter().any(|c| c.state == CheckState::Pending) {
+                    Some(Tone::Amber)
+                } else if d.checks.iter().any(|c| c.state == CheckState::Passed) {
+                    Some(Tone::Mint)
+                } else {
+                    None
+                };
+                let last = d.commits.len().saturating_sub(1);
+                for (i, c) in d.commits.iter().enumerate() {
                     stops.push((Stop::Commit(c.sha.clone()), st.rows.len()));
-                    let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: Some(short_age(c.time, ctx.now)) };
+                    let ci = if i == last && (d.head_sha.is_empty() || d.head_sha == c.sha) { head_ci } else { None };
+                    let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: Some(short_age(c.time, ctx.now)), avatar: Some(c.author.display_name().to_string()), ci };
                     let hit = item_hit(stops.len() - 1);
                     st.push(PullRow { height: 28.0, hit, kind, ..PullRow::default() });
                 }
@@ -1651,7 +1681,7 @@ impl Pull {
                     let what = if commits.len() == 1 { "1 commit".to_string() } else { format!("{} commits", commits.len()) };
                     st.push(line(None, vec![Span::plain(&format!("{} pushed {what}", name(author))).tone(Tone::Dim)], age, Rail::Dot(Icon::Commit, Tone::Dim)));
                     for c in commits {
-                        let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: None };
+                        let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: None, avatar: None, ci: None };
                         st.push(PullRow { height: 22.0, rail: Rail::Line, kind, ..PullRow::default() });
                     }
                 }
@@ -1831,27 +1861,11 @@ impl Pull {
             st.space(CARD_PAD, Some(CardPart::Bottom), Rail::Line);
         });
     }
-    /// Request a review, and the picker under it while it is open.
-    fn ask_rows(&self, d: &PullRequestDetail, st: &mut Stack) {
+    /// Request a review; its picker opens over the page, under it.
+    fn ask_rows(&self, st: &mut Stack) {
         let label = if self.asking.is_some() { "Close" } else { "Request a review" };
         let b = ItemControl::Button { button: button(label, Some("⇧A"), ButtonKind::Default), hit: ASK_CODE };
         st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), kind: PullKind::Controls { left: vec![b], right: Vec::new() }, ..PullRow::default() });
-        let Some(a) = &self.asking else {
-            return;
-        };
-        let typed = if a.query.is_empty() { "Type a name or login…".to_string() } else { format!("{}▏", a.query) };
-        let spans = vec![Span::plain("Ask: ").tone(Tone::Dim), Span::mono(&typed)];
-        st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: PullKind::Text { spans, size: 13.0, bold: false }, ..PullRow::default() });
-        let people = candidates(d, a);
-        if people.is_empty() {
-            st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: note(Icon::Search, Tone::Dim, "No one found yet."), ..PullRow::default() });
-        }
-        for (i, who) in people.iter().enumerate() {
-            let name = if who.display_name() == who.login { who.login.clone() } else { format!("{} ({})", who.display_name(), who.login) };
-            let busy = self.requesting.contains(&who.login);
-            let kind = PullKind::MenuItem { label: name, keys: (i == a.selected).then(|| "⌘↩".to_string()), selected: i == a.selected, off: busy.then(|| "Requesting…".to_string()), hit: PICK_CODE + i as u32, danger: false };
-            st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
-        }
     }
 
     /// Quote reply, Edit and Delete of comment `id` (stop `k`), where the
@@ -1877,17 +1891,9 @@ impl Pull {
     /// it. `at` is the rows' indent, card part and rail.
     fn reaction_rows(&self, st: &mut Stack, k: usize, id: &str, meta: &CommentMeta, at: (f32, Option<CardPart>, Rail)) {
         let (indent, card, rail) = at;
-        let mine = |c: ReactionContent| -> (u32, bool) {
-            let (count, viewer) = meta.reactions.iter().find(|r| r.content == c).map_or((0, false), |r| (r.count, r.viewer));
-            match self.reacting.get(&(id.to_string(), c)) {
-                Some(true) if !viewer => (count + 1, true),
-                Some(false) if viewer => (count.saturating_sub(1), false),
-                _ => (count, viewer),
-            }
-        };
         let mut left = Vec::new();
         for (i, c) in ReactionContent::ALL.into_iter().enumerate() {
-            let (count, viewer) = mine(c);
+            let (count, viewer) = self.reaction_of(id, meta, c);
             if count > 0 {
                 left.push(ItemControl::Reaction { emoji: c.emoji().into(), count, mine: viewer, hit: item_code(k, C_REACT + i as u32), key: None });
             }
@@ -1900,21 +1906,65 @@ impl Pull {
         }
         st.space(8.0, card, rail);
         st.push(PullRow { height: 26.0, indent, card, rail, kind: PullKind::Controls { left, right: Vec::new() }, ..PullRow::default() });
-        if self.picker.as_deref() == Some(id) {
-            let mut all: Vec<ItemControl> = ReactionContent::ALL
+    }
+
+    /// How many of reaction `c` comment `id` has and whether the viewer
+    /// gave it, with those on their way counted.
+    fn reaction_of(&self, id: &str, meta: &CommentMeta, c: ReactionContent) -> (u32, bool) {
+        let (count, viewer) = meta.reactions.iter().find(|r| r.content == c).map_or((0, false), |r| (r.count, r.viewer));
+        match self.reacting.get(&(id.to_string(), c)) {
+            Some(true) if !viewer => (count + 1, true),
+            Some(false) if viewer => (count.saturating_sub(1), false),
+            _ => (count, viewer),
+        }
+    }
+
+    /// The ⋯ menu, the reaction picker or the reviewer picker, open over
+    /// the page by the button that opened it.
+    fn popover(&self, laid: &Laid, ctx: &Ctx) -> Option<Popover> {
+        use crate::ui::Hit;
+        let d = self.detail()?;
+        if let Some(sel) = self.menu {
+            let rows = self
+                .menu_now(d, ctx)
                 .into_iter()
                 .enumerate()
-                .map(|(i, c)| ItemControl::Reaction { emoji: c.emoji().into(), count: 0, mine: mine(c).1, hit: item_code(k, C_REACT + i as u32), key: Some((i + 1).to_string()) })
+                .map(|(k, (_, label, keys, off, danger))| PopRow::Item { label: label.into(), keys: keys.map(String::from), selected: k == sel, off: off.is_some(), note: off, danger, current: false, hit: Hit::GitItem(MENU_CODE + k as u32) })
                 .collect();
-            let close = ItemControl::Button { button: button("Close", Some("Esc"), ButtonKind::Ghost), hit: item_code(k, C_UNPICK) };
-            // All eight, in two rows of four where one row would not hold
-            // them and Close (a pill with its keycap is some 52 points).
-            let rest = if st.width - indent < PICKER_ONE_ROW { all.split_off(4) } else { Vec::new() };
-            st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left: all, right: vec![close] }, ..PullRow::default() });
-            if !rest.is_empty() {
-                st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left: rest, right: Vec::new() }, ..PullRow::default() });
-            }
+            return Some(Popover { anchor: Hit::GitAction(MORE), rows, width: 220.0 });
         }
+        if let Some(id) = &self.picker {
+            let k = laid.stops.iter().position(|(s, _)| matches!(s, Stop::Comment { id: c, .. } if c == id))?;
+            let meta = find_comment(d, id)?.2.clone();
+            let pills = ReactionContent::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| (c.emoji().to_string(), self.reaction_of(id, &meta, c).1, (i + 1).to_string(), Hit::GitItem(item_code(k, C_REACT + i as u32))))
+                .collect();
+            return Some(Popover { anchor: Hit::GitItem(item_code(k, C_PICK)), rows: vec![PopRow::Reactions(pills)], width: 0.0 });
+        }
+        let a = self.asking.as_ref()?;
+        let typed = if a.query.is_empty() { "Type a name or login…".to_string() } else { format!("{}▏", a.query) };
+        let mut rows = vec![PopRow::Text(vec![Span::plain("Ask: ").tone(Tone::Dim), Span::mono(&typed)])];
+        let people = candidates(d, a);
+        if people.is_empty() {
+            rows.push(PopRow::Text(vec![Span::plain("No one found yet.").tone(Tone::Dim)]));
+        }
+        for (i, who) in people.iter().enumerate() {
+            let name = if who.display_name() == who.login { who.login.clone() } else { format!("{} ({})", who.display_name(), who.login) };
+            let busy = self.requesting.contains(&who.login);
+            rows.push(PopRow::Item {
+                label: name,
+                keys: (i == a.selected).then(|| "⌘↩".to_string()),
+                note: busy.then(|| "Requesting…".to_string()),
+                selected: i == a.selected,
+                off: busy,
+                danger: false,
+                current: false,
+                hit: Hit::GitItem(PICK_CODE + i as u32),
+            });
+        }
+        Some(Popover { anchor: Hit::GitItem(ASK_CODE), rows, width: 260.0 })
     }
     /// The page as laid out: made again only when the detail, the tab,
     /// the files, the width or the minute changed, not on every view, key
@@ -2016,9 +2066,10 @@ impl Pull {
                 (y - top, row)
             })
             .collect();
+        let popover = self.popover(&laid, ctx);
         let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room });
         let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
-        ScreenView { banner, body, footer, stale, ..ScreenView::default() }
+        ScreenView { banner, body, footer, stale, popover, ..ScreenView::default() }
     }
 
     /// Scroll so that row `r` of `laid` shows whole.
@@ -2166,7 +2217,7 @@ impl Pull {
             return Reply::Handled;
         }
         if code >= MENU_CODE {
-            return self.menu_pick((code - MENU_CODE) as usize);
+            return self.menu_pick((code - MENU_CODE) as usize, ctx);
         }
         if code == ASK_CODE {
             return self.toggle_asking(ctx);
@@ -2291,7 +2342,7 @@ impl Pull {
         // ↩ in the ⋯ menu picks its entry: the title's field, or a
         // question; nothing that acts at once.
         if let Some(sel) = self.menu {
-            return self.menu_pick(sel);
+            return self.menu_pick(sel, ctx);
         }
         // A link or fold selected in the entry: it, not the entry.
         if let Some(i) = self.inner {
@@ -2808,25 +2859,32 @@ impl Pull {
     }
 
     /// `.`, or ⋯: the menu of the pull request's other actions.
-    fn toggle_menu(&mut self) {
-        self.menu = match self.menu {
-            Some(_) => None,
-            None if self.detail().is_some() => {
+    fn toggle_menu(&mut self, ctx: &Ctx) {
+        let first = self.detail().map(|d| self.menu_now(d, ctx).iter().position(|e| e.3.is_none()).unwrap_or(0));
+        self.menu = match (self.menu, first) {
+            (Some(_), _) | (None, None) => None,
+            (None, Some(k)) => {
+                // Its button shows: the menu opens under it. The first
+                // entry that is on is lit.
                 self.scroll = 0.0;
-                Some(0)
+                Some(k)
             }
-            None => None,
         };
         self.rev += 1;
     }
 
+    /// The ⋯ menu's entries at this width.
+    fn menu_now(&self, d: &PullRequestDetail, ctx: &Ctx) -> Vec<MenuRow> {
+        menu_entries(d, self.any_folded(), !header_keeps_checkout(ctx.width))
+    }
+
     /// Entry `k` of the ⋯ menu: the title in the field, or a question
     /// before a change of state.
-    fn menu_pick(&mut self, k: usize) -> Reply {
+    fn menu_pick(&mut self, k: usize, ctx: &Ctx) -> Reply {
         let Some(d) = self.detail().cloned() else {
             return Reply::Handled;
         };
-        let Some((entry, _, _, off, _)) = menu_entries(&d, self.any_folded()).into_iter().nth(k) else {
+        let Some((entry, _, _, off, _)) = self.menu_now(&d, ctx).into_iter().nth(k) else {
             return Reply::Handled;
         };
         self.menu = None;
@@ -3129,7 +3187,8 @@ impl Pull {
         }
         // The ⋯ menu has the moving keys while it is open.
         if let (Some(sel), Some(d)) = (self.menu, self.detail()) {
-            let n = menu_entries(d, self.any_folded()).len();
+            let entries = self.menu_now(d, ctx);
+            let n = entries.len().max(1) as isize;
             let step = match key {
                 Key::Down | Key::Tab => Some(1),
                 Key::Up => Some(-1),
@@ -3138,12 +3197,20 @@ impl Pull {
                 _ => None,
             };
             if let Some(by) = step {
-                self.menu = Some((sel as isize + by).rem_euclid(n.max(1) as isize) as usize);
+                // To the next entry that is on, past those that are off.
+                let mut at = sel as isize;
+                for _ in 0..n {
+                    at = (at + by).rem_euclid(n);
+                    if entries.get(at as usize).is_some_and(|e| e.3.is_none()) {
+                        break;
+                    }
+                }
+                self.menu = Some(at as usize);
                 self.rev += 1;
                 return Reply::Handled;
             }
             if *key == Key::Char(".".into()) {
-                self.toggle_menu();
+                self.toggle_menu(ctx);
                 return Reply::Handled;
             }
             // Another key closes it and goes on.
@@ -3285,7 +3352,7 @@ impl Pull {
                     Reply::Handled
                 }
                 "." => {
-                    self.toggle_menu();
+                    self.toggle_menu(ctx);
                     Reply::Handled
                 }
                 "o" | "y" => {
@@ -3374,11 +3441,19 @@ impl Pull {
                 self.merge_focus = self.detail().is_some_and(|d| d.summary.state.is_open());
                 Reply::Handled
             }
+            READY => match self.detail().cloned() {
+                Some(d) if d.summary.state == PrState::Draft && d.body_meta.can_update => self.ask_change(&d, PrChange::Ready),
+                Some(d) if d.summary.state == PrState::Draft => {
+                    self.fail(d.summary.number, "Not available.", "Only its author and the repository's writers can.".into());
+                    Reply::Handled
+                }
+                _ => Reply::Handled,
+            },
             ALL_CHECKS => self.toggle_all_checks(ctx),
             SEND => self.send(ctx),
             COMPOSE => self.compose(Target::Comment),
             MORE => {
-                self.toggle_menu();
+                self.toggle_menu(ctx);
                 Reply::Handled
             }
             CANCEL => {

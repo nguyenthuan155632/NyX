@@ -455,6 +455,119 @@ fn a_pull_requests_page_and_review_take_their_clicks() {
     }
 }
 
+/// #418's page with the viewer allowed to react to, edit and delete
+/// every comment: each has its ☺ and its head's buttons.
+fn page_of_yours(t: &Temp, window: f32) -> Panel {
+    let mut p = pulls(t, window);
+    p.key(&Key::Char("j".into()), Mods::default());
+    p.key(&Key::Enter, Mods::default());
+    let mut d = parsed("pr-418.json", |gh| gh.pull_request(418).unwrap());
+    let allow = |m: &mut nyx_git::github::CommentMeta| {
+        m.can_react = true;
+        m.can_update = true;
+        m.can_delete = true;
+    };
+    allow(&mut d.body_meta);
+    for t in &mut d.threads {
+        t.comments.iter_mut().for_each(|c| allow(&mut c.meta));
+    }
+    for item in &mut d.timeline {
+        match item {
+            nyx_git::github::TimelineItem::Comment(c) => allow(&mut c.meta),
+            nyx_git::github::TimelineItem::Review(r) => allow(&mut r.meta),
+            nyx_git::github::TimelineItem::Thread(t) => t.comments.iter_mut().for_each(|c| allow(&mut c.meta)),
+            _ => {}
+        }
+    }
+    give(&mut p, Section::PullRequests, PULL_LANE, "pr-detail", (418u32, d));
+    drop_tasks(&mut p);
+    p
+}
+
+/// The point a pointer clicks a control at: a row at its left end (its
+/// buttons lie over the rest), else its centre.
+fn point_of(r: Rect, h: Hit) -> (f32, f32) {
+    if matches!(h, Hit::GitRow(_)) { (r.x + 2.0, r.y + r.h / 2.0) } else { centre(r) }
+}
+
+/// Every item control of the page `make` gives, scrolled down a screen
+/// at a time, including those shown only while their row is selected or
+/// under the pointer: drawn while the pointer is on it, the window's
+/// lookup at its centre finds it, and a press on it is taken. Returns
+/// the codes seen.
+fn items_act(what: &str, make: &dyn Fn() -> Panel) -> Vec<u32> {
+    let mut seen: Vec<u32> = Vec::new();
+    let mut last = Vec::new();
+    for step in 0..60 {
+        let at = |p: &mut Panel| p.scroll(step as f32 * 400.0);
+        let mut p = make();
+        at(&mut p);
+        let l = layout(&p);
+        let sig: Vec<(Rect, Hit)> = l.hits.clone();
+        if step > 0 && sig == last {
+            break;
+        }
+        last = sig;
+        // The pointer on nothing, then on each row (or box) of the page.
+        let hovers: Vec<Hit> = std::iter::once(Hit::None).chain(l.hits.iter().filter(|(_, h)| matches!(h, Hit::GitAction(_) | Hit::GitRow(_))).map(|&(_, h)| h)).collect();
+        for hover in hovers {
+            let lh = layout_with(&p, hover);
+            for &(r, h) in lh.hits.iter().filter(|(r, h)| matches!(h, Hit::GitItem(_)) && r.w > 0.5 && r.h > 0.5) {
+                let Hit::GitItem(code) = h else { continue };
+                if seen.contains(&code) {
+                    continue;
+                }
+                let (x, y) = point_of(r, h);
+                // The pointer on it: the frame drawn then is what the press
+                // looks up.
+                let on = layout_with(&p, h);
+                assert_eq!(on.hit(x, y), h, "{what}: item {code:#x} \"{}\" at ({x}, {y}), under the pointer, is not what a click finds", words_in(&on, r));
+                let mut q = make();
+                at(&mut q);
+                let out = q.press(h, Instant::now());
+                assert!(!q.click_ignored, "{what}: item {code:#x} \"{}\" does nothing ({out:?})", words_in(&on, r));
+                if code & 0xFF == super::pull::C_PICK && code < super::pull::PICK_CODE {
+                    // The picker shows by the ☺, wherever the ☺ is: once it
+                    // opened under the comment, out of view near the bottom.
+                    let after = layout(&q);
+                    let pop = rect_of(&after, Hit::GitPopover).unwrap_or_else(|| panic!("{what}: ☺ {code:#x} opened no picker"));
+                    let body = rect_of(&after, Hit::Git).unwrap();
+                    assert!(pop.y >= body.y && pop.y + pop.h <= body.y + body.h && pop.x >= body.x && pop.x + pop.w <= body.x + body.w + 0.5, "{what}: the picker {pop:?} is out of the panel {body:?}");
+                    // Its own hits, pushed after its body's: each on top.
+                    let from = after.hits.iter().rposition(|(_, h)| *h == Hit::GitPopover).unwrap();
+                    let own = &after.hits[from + 1..];
+                    assert_eq!(own.iter().filter(|(_, h)| matches!(h, Hit::GitItem(c) if c & 0xFF >= super::pull::C_REACT)).count(), 8, "{what}: the picker's eight reactions");
+                    for &(r, h) in own {
+                        assert!(pop.contains(centre(r).0, centre(r).1), "{what}: {h:?} out of the picker");
+                        assert_eq!(after.hit(centre(r).0, centre(r).1), h, "{what}: a reaction under another hit");
+                    }
+                    // Its body takes the clicks between them, not the page.
+                    assert_eq!(after.hit(pop.x + 2.0, pop.y + 2.0), Hit::GitPopover);
+                }
+                seen.push(code);
+            }
+        }
+    }
+    seen
+}
+
+/// The add-reaction button, Quote reply, Edit and Delete of every comment
+/// of a page (shown on the comment under the pointer), and the pickers
+/// they open, take their clicks where they are drawn.
+#[test]
+fn a_pages_comment_controls_take_their_clicks() {
+    let t = Temp::new("clicks-items");
+    for (window, width) in WINDOWS {
+        let what = format!("#418 at {width} pt");
+        let seen = items_act(&what, &|| page_of_yours(&t, window));
+        let picks = seen.iter().filter(|&&c| c & 0xFF == super::pull::C_PICK && c < super::pull::PICK_CODE).count();
+        assert!(picks >= 2, "{what}: ☺ on the description and the comments: {seen:x?}");
+        for c in [super::pull::C_EDIT, super::pull::C_QUOTE, super::pull::C_DELETE] {
+            assert!(seen.iter().any(|&s| s & 0xFF == c && s < super::pull::PICK_CODE), "{what}: no control {c} in {seen:x?}");
+        }
+    }
+}
+
 /// A tab of a pull request's page is lit under the pointer, as rows and
 /// buttons are.
 #[test]

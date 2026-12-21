@@ -309,6 +309,8 @@ pub enum Hit {
     GitSheet,
     /// The dialog's scrim and card around its controls.
     GitScrim,
+    /// A popover menu's body around its entries (swallows the click).
+    GitPopover,
 }
 
 pub struct Layout {
