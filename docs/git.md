@@ -17,8 +17,9 @@ and closing the review gives back the width it had.
 
 The header names the repository of the focused pane's directory, found the
 way the [sidebar](sidebar.md) finds its root, and the branch the status bar
-shows. Focus a pane in another project and the panel follows. Under them is
-the command field (⌘K).
+shows. Focus a pane in another project and the panel follows. Its section,
+and whether it is expanded over the panes, come back with the window when
+NyX opens again.
 
 The rail on the left has the four sections: Overview, Pull requests,
 Commits and Branches, each with the keys that go to it. The section shown
@@ -31,6 +32,12 @@ HEAD "detached at" and the commit, in a repository without commits "no
 commits yet", and "… is gone" when the upstream branch was deleted from
 the remote. "Fetched" is the time of the last fetch, from whatever fetched
 (the panel, the terminal, an editor); it keeps up as the minutes go by.
+A click on that line, or `f` in any section (outside a text field), fetches
+in the background; the line says "fetching…" until it ends.
+
+Ages read the same everywhere in the panel: "now", then minutes, hours,
+days, weeks, months and years ("5m", "3h", "2d", "2w", "4mo", "1y"), or
+"5m ago" where they make a sentence.
 
 The Overview, Commits and Branches read the repository. Pull requests
 read GitHub, through the [GitHub CLI](https://cli.github.com) (`gh`):
@@ -52,8 +59,8 @@ what was read before under a red banner with the reason and Retry (`r`).
 When `git` cannot be run at all, the panel says so, with Retry.
 
 Outside a repository the panel says the directory is not one, with "git
-init": ⌘↩ or a click starts a repository there, and the panel shows it at
-once. A repository made in the shell (`git init`, `git clone … .`) shows
+init": ⌘↩ (in any section) or a click starts a repository there, and the
+panel shows it at once. A repository made in the shell (`git init`, `git clone … .`) shows
 at the next read: when the shell is back at its prompt, the window comes
 back to the front, or on `r`. NyX has no "open folder" action: to see
 another repository, `cd` to it in the pane.
@@ -67,7 +74,7 @@ compares with (its default branch). A merge, rebase, cherry-pick, revert or
 bisect in progress is said on the card, with how to go on in the terminal;
 commit and pull wait until it ends. When the branch has a pull request on
 GitHub, the card's base line says so ("#418 open") and names a check that
-fails on it ("Build NyX.app failing").
+fails on it ("Build NyX.app failing"); a click on "#418", or `v`, opens it.
 
 Signed in to GitHub, "Needs your attention" comes next: open pull requests
 waiting for your review (a blue comment icon), yours with a failing check
@@ -79,8 +86,9 @@ to do, the card is left out.
 The working tree card below says how many files are staged, unstaged and
 untracked, with Stage all (⇧S) and Commit… (`c`), then lists the files in
 those three groups. Each row has the file's status letter (M, A, D, R, C, T,
-U for a conflict, ? untracked), its folder dim and its name, and the lines
-added and removed (or "binary"). A file with conflicts is marked
+U for a conflict, ? untracked), its folder dim and its name (a rename shows
+"old → new"), and the lines added and removed (or "binary"). Under the
+pointer a row shows Stage or Unstage, which does what `s` or `u` does. A file with conflicts is marked
 "conflict". A long folder is cut with "…" so the name always shows; a name
 that is not UTF-8 shows with "�" for what cannot be read, and is still
 staged and diffed under its real name. Only the rows in view are made, so
@@ -102,8 +110,9 @@ changed in a brighter one. Binary files, renames, copies, mode changes and
 "No newline at end of file" are said, and so is a diff cut for being too
 long (over 20,000 lines or 8 MB). `j` / `k` and the arrows scroll a line, Space and
 PageUp / PageDown a page, `g g` / ⇧G or Home / End go to the ends, and the
-wheel scrolls. `s` and `u` work there too, and the page follows the file
-into its new group; once the file has no changes left it says so.
+wheel scrolls. `s` and `u` work there too, as does the Stage or Unstage
+button in the diff's header, and the page follows the file into its new
+group; once the file has no changes left it says so.
 
 ### Committing
 
@@ -151,7 +160,12 @@ again; otherwise `r` reads the repository again.
 
 The repository's pull requests on GitHub, most recently updated first,
 read through `gh` a page at a time: the next page comes as the selection
-nears the end. Chips at the top pick Open, Mine, Review requested, Draft or
+nears the end. The sort button at the right of the line under the chips
+("Updated ▾", or `s`) opens the orders: Recently updated, Newest, Oldest,
+Most commented and Least recently updated. `j` / `k` and ↩ (or a click)
+choose one, Esc closes. GitHub sorts the whole list, not only what was
+read; each repository keeps its order while NyX runs, and the list kept on
+disk is kept per order. Chips at the top pick Open, Mine, Review requested, Draft or
 Merged (keys `1` to `5`) with their counts; under them, when the list was
 read and how many it has. A chip shows its key only beside its count;
 when the chips are too wide the counts go first, then the keys, then
@@ -167,6 +181,8 @@ without checks), the review ("Review pending", "Your review", "Approved",
 "Changes requested", "No reviews", "Draft") and the comment count. At the
 narrow width the comment count goes first, then the author's name (the
 avatar stays).
+
+Outside a repository, ⌘↩ starts one here as in the other sections.
 
 `c` checks out the selected pull request's branch with `gh pr checkout`
 (a banner says when it runs, and why when it fails), `o` opens it on
@@ -198,8 +214,42 @@ Retry.
 Without `gh`, the section says to install it (`brew install gh`). Signed
 out, "Sign in with gh auth login" (or ↩) types `gh auth login` at the
 focused pane's prompt without running it and gives the pane the keys:
-Return there runs it. Retry (`r`) checks again. A repository with no
+Return there runs it. Only a shell waiting at its prompt gets it: when the
+focused pane runs something (an editor, vim, a REPL, a long command) or
+shows a preview, the command goes on the clipboard instead and the panel,
+which keeps the keys, says "Copied: gh auth login" and to paste it at a
+shell prompt. Retry (`r`) checks again. A repository with no
 GitHub remote says so; everything else in the panel works without GitHub.
+
+### A new pull request
+
+New pull request (`n`) on the list opens the form of the branch checked
+out; the Overview's branch card and the Branches screen's bar have New
+pull request (`v`) for a local branch without one (not the base branch).
+Like GitHub's "Open a pull request", the form says what merges into what
+("Merge 2 commits into main from feat/x") and lists those commits.
+"base: main ▾" (or `b`) opens the branches on GitHub to merge into, the
+default first: `j` / `k` and ↩ or a click choose, Esc closes. Draft (`d`)
+opens it as a draft.
+
+The field at the bottom holds the title on its first line, then a blank
+line and the description, as a commit message does. It starts from the
+repository's pull request template (`.github/`, the root or `docs/`, in
+any case); without one, from the commit's subject and body when there is
+one commit, else the branch's name in words and a line for each commit.
+What you type stays when the form reads again. The field has the keys
+when it opens; Esc (or Done) leaves it, and ↩, `e` or a click on it goes
+back.
+
+Create pull request (⌘↩, or a click) is off and says why while the branch
+is not on GitHub, has commits GitHub does not have, has no commits the
+base lacks, already has an open pull request (Open #N, `o`, goes to it),
+or the title is empty. A branch GitHub lacks or is behind on shows Push
+first (`p`), which pushes it as Push does (setting its upstream) and reads
+the form again; a branch that moved on both sides says to pull, then push.
+It is created once, as the field says, and its page opens over the list.
+When GitHub refuses (a pull request already open, no permission), it says
+why and keeps what you wrote.
 
 ### A pull request
 
@@ -208,24 +258,44 @@ GitHub remote says so; everything else in the panel works without GitHub.
 want to merge 4 commits into main from feat/history-palette", then the tabs
 Conversation, Commits, Checks and Files (`[` and `]` move between them).
 
-Conversation has the description (its markdown as text, with inline code
-in mono; images are their alt text), the checks with how long they took
+Conversation has the description, the checks with how long they took
 and their summary, the reviewers and their review, the labels, and the
 timeline: pushes with their commits, reviews, comments and review threads
 with their file, line and code. A resolved thread shows its place only.
 
 Bots’ comments and reviews (`github-actions`, Codecov, CodeRabbit, Copilot
-and others) show like people’s, their login followed by a dim "bot". Their
-bodies are mostly HTML, which is read as text: tags go and their text
-stays, a `<summary>` is a bold line after "▸" with what it folds under it
-(open), `<li>` an item, `<br>` a new line, table cells two spaces apart and
-a row a line, an image its alt text ("[image]" without one, nothing for an
-empty one), a GitHub alert (`> [!IMPORTANT]`) its title; comments, scripts
-and styles go and entities are decoded. Nothing in a body is loaded or run,
-and its links are not followed. A body with nothing left (only markup)
-says "No text", and one GitHub hides says so ("Hidden on GitHub as
-outdated."), folded as on GitHub; `o` opens the page. The same goes for the
-comments of review threads, here and in the review.
+and others) show like people’s, their login followed by a dim "bot".
+
+Bodies (the description, comments, reviews and the comments of review
+threads, here and in the review) show as GitHub renders them, markdown and
+the HTML GitHub allows in it: headings (a rule under the first two
+levels), bold, italic, struck text, inline code, `<sub>`, `<sup>` and
+`<small>` smaller and dim, `<kbd>` keys, lists (nested, numbered, task
+lists with their boxes), quotes with a bar and alerts (`> [!WARNING]`) in
+their colour with their title, code blocks in a box with their language
+(a `suggestion` block is a "Suggested change"; a `diff` block is coloured),
+tables with their columns fitted to the page and wrapped, rules, and
+`<details>` folds: "▶ summary", open when GitHub has it open. Links are
+blue; @mentions and #123 too. An image is never loaded: a badge (small, or
+in a `<picture>`, as Copilot's "High severity") is a pill of its alt text
+coloured by what it says (high and critical red, medium and warning amber,
+low and info blue, passed green); another image is a "🖼 alt" chip that
+opens it; one with an empty alt shows nothing. HTML comments, scripts,
+styles, SVG and frames go with their content; other tags go and their text
+stays; entities are decoded. Nothing in a body is loaded or run.
+
+Links and folds are stops inside their entry: Tab and ⇧Tab move between
+them in reading order (selecting their entry), ↩ follows the link or opens
+or shuts the fold (Space too, on a fold), `y` copies the link, and a click
+does the same. A fold keeps its state while NyX runs. A link to a comment,
+review or thread of the same pull request (`#discussion_r…`,
+`#issuecomment-…`, `#pullrequestreview-…`) selects it on the page; #123
+opens that pull request's page when the lists have read it, else GitHub's;
+other links open in the browser. `j` / `k` go on from entry to entry.
+
+A body with nothing to show (only markup) says "No text". One GitHub hides
+says so ("Hidden on GitHub as outdated. Show"), folded as on GitHub;
+Show (a click, or Tab to it and ↩) shows it, Hide folds it again.
 
 The timeline is read as its first 100 entries and its last 100 (a bot
 reviewing every push fills a hundred fast): on a longer pull request a row
@@ -235,7 +305,9 @@ Commits lists the commits, Checks the checks, Files the changed files with
 their lines added and removed; ↩ on a file opens the review at that file.
 
 `j` / `k` scroll, stopping on what can be acted on: a check (↩ opens its
-page on GitHub), a thread, a commit, a file. `r` writes a comment, or a
+page on GitHub), a thread, a commit (↩ or a double-click opens it in
+Commits, `y` copies its SHA), a file. Space and PageDown go down a page,
+PageUp up one, Home and End (or ⇧G) to the ends. `r` writes a comment, or a
 reply in the selected thread, in a field at the bottom: Return is a new
 line, ⌘↩ sends, Esc keeps the draft for the next `r`. While the field
 shows, its draft kept, ⌘↩ is still its Send (the merge box is hidden
@@ -244,6 +316,62 @@ request starts its own, and a send still on its way (one at a time for
 each) is answered on the pull request it was for, never on the one shown
 since. `x` resolves the selected thread, or unresolves it. The selection
 stays on its thread or check when the page is read again.
+
+Each of these is also a click. The conversation ends with "Write a
+comment" (as `r`); an open thread ends with Reply… (as `r` on it) and
+Resolve conversation (as `x`, off for those who can neither push nor
+wrote the pull request), a resolved one has Unresolve; the field has Send
+(⌘↩) and Cancel, which closes it and keeps the draft (as Esc). The tab
+Conversation shows how many comments and reviews the pull request has.
+
+The description, each comment, each review's text and each comment of a
+thread is a stop for `j` / `k`, with what GitHub lets the viewer do with it
+under it. Its reactions show as on GitHub, an emoji and a count, lit when
+one is the viewer's: a click on one adds it or takes it back at once (one
+at a time for each; it shows as asked until the page is read again, and
+as it was if GitHub refuses). ☺ (or `+` on the selected comment) opens the
+eight reactions, `1`–`8` or a click toggling one; Esc closes it, not the
+page. Quote reply (or `q` on the selected comment), on anyone's comment,
+review text or the description, opens the composer with its markdown
+quoted (`> ` on each line, then a blank line): a thread's comment in the
+reply to that thread, anything else in a comment on the pull request.
+A draft kept for it stays, the quote going after it. A comment that was
+edited says "edited". Edit (or `e`) opens the
+field with its text as GitHub has it; ⌘↩ or Save saves it, Esc keeps the
+draft. The description can be emptied; the title (`t`) has one line,
+Return adding none. Delete (or ⌫) asks first, naming the comment, and
+deletes only with ⌘⌫ or a click; a review's text cannot be deleted, only
+edited. What the viewer may not do is not offered.
+
+A check is named as on GitHub, its workflow first ("CI / Build NyX.app"),
+and says "Required" when branch protection needs it to pass. Under a
+failed GitHub Actions job are Log (`l`), Re-run failed jobs (`u`) and
+Re-run all jobs (⇧U). Log reads the job's failed steps (`gh run view
+--job --log-failed`) into the page: its last 400 lines, without the step,
+the time, escape sequences or control characters; the whole log is on
+GitHub (↩). A re-run asks first, names the workflow, and runs with ⌘↩ or a
+click, once while it is on its way; the page is read again after. Without
+write access to the repository the re-runs are off and say so; a check of
+another app (or a commit status) has neither, and opens on GitHub. `y` on
+a check copies its link.
+
+Reviewers are stops too. Under one who reviewed, Re-request review (or
+`a`) asks them again at once; under one asked and not answered yet,
+Remove request (or ⌫) asks first and takes the request back with ⌘⌫ or a
+click. Request a review (⇧A) opens a picker under the reviewers that takes
+the keys: type part of a name or login, ↑ / ↓ choose, ⌘↩ or a click asks
+that person, Esc closes it. It offers GitHub's suggestions, then the people
+who can be asked that GitHub finds for the text, never the author or
+someone already asked. Each is once while on its way, and the page is
+read again after. Only the author and the repository's writers can change
+who reviews; otherwise these are not offered.
+
+⋯ (or `.`) opens a menu: Edit title, Convert to draft or Ready for review,
+Close pull request or Reopen pull request. `j` / `k` move in it, ↩ or a
+click picks, Esc closes it. One the viewer may not use is off and says
+why. A change of state asks first and runs with ⌘↩ or a click, only while
+the pull request is still in the state the question showed: when it
+changed meanwhile, NyX says so and reads it again.
 
 The merge box is pinned at the bottom of an open pull request: Squash and
 merge, Merge commit and Rebase and merge (one GitHub or the branch does not
@@ -256,6 +384,19 @@ blocked pull request cannot be merged from NyX. The merge is of the head
 and the method the confirmation showed: when a push came in while it was
 open, NyX does not merge, says the pull request has new commits, and reads
 it again (and GitHub refuses the merge if the branch moves later still).
+The confirmation has "Delete feat/x after the merge", ticked when the
+repository deletes head branches after a merge (offered only for a branch
+of this repository you can push to; Space ticks it), and for a squash or
+a merge commit a field with the commit's title and message as GitHub
+would write them, to edit: the first line is the title. Emptied, GitHub
+writes its own; a rebase has none.
+
+When the repository allows auto-merge and the pull request is blocked
+only by what is still to come (checks running, reviews), the button is
+Enable auto-merge (⌘↩ or a click): it asks, then GitHub merges it with the
+chosen method once it can, unless new commits come first (it is pinned to
+the head shown, like a merge). Auto-merge that is on says so in the box,
+and the button is Disable auto-merge, which asks too.
 After a merge the page, the list and the working tree are read again.
 
 ### Reviewing
@@ -300,6 +441,12 @@ yours not yet submitted, then Reply… and Resolve. A resolved thread is one
 line, with Unresolve. Threads whose line is no longer in the diff are at
 the top of the file under "Outdated". On a line with a thread, `r` replies
 and `x` resolves it (or unresolves it).
+
+⇧J / ⇧K (or ⇧↓ / ⇧↑, or a ⇧-click on a line) choose a range of lines
+from where the cursor was, lit in the diff; `c` then comments on all of
+them, as GitHub's "comment on lines 29–30", the field under the last one.
+A range is within one hunk; across two, NyX says so. Esc lets the range
+go (the review stays), and a plain `j` / `k` or click starts afresh.
 
 `c` writes a comment on the cursor's line, in a field under it: Return is
 a new line, ⌘↩ adds it to your pending review and Esc keeps the draft for
@@ -351,7 +498,10 @@ and tags; those that do not fit are counted as "+2". At the right are the
 author, the short SHA and how long ago it was made.
 
 The button left of the filter says which history shows: the current
-branch's, or "All branches" (`a` switches). The filter (`/`) keeps the
+branch's, or "All branches" (`a` switches). The ▾ beside it (or ⇧B) lists
+All branches, the current branch and every local and remote branch:
+type to filter them, `j` / `k` and ↩ (or a click) show that branch's
+history, Esc closes. The filter (`/`) keeps the
 commits whose message, author or SHA has what you type, without the graph.
 The history is read a page at a time as you move or scroll toward its end,
 so a long one opens as fast as a short one.
@@ -385,7 +535,7 @@ ones last. A row has the branch's name (cut with "…" when long), what it
 is, how far it is from its upstream (↑ ahead in mint, ↓ behind in amber,
 "—" without one, "gone" when the remote deleted it), its last commit's
 subject and how long ago it was made, and its pull request's number when
-GitHub has one. "current" is the branch checked out; "merged" is in the
+GitHub has one: a click on it, or `v`, opens the pull request. "current" is the branch checked out; "merged" is in the
 base branch, so deleting it loses nothing; "stale" has had no commit for 3
 months. Each has its own word and icon, merged and stale rows are dim, and
 a stale one's word is in a dashed outline. In the narrow panel the subject
@@ -446,7 +596,24 @@ keeps up by itself, and `f` brings what the remote has.
 Showing the panel gives it the keys; a click in it does too. Esc at its top
 level, or a click in a pane, gives them back to the pane. While the panel
 has them nothing typed reaches the pane, and while a pane has them nothing
-reaches the panel. ⌘ shortcuts work in both.
+reaches the panel. ⌘ shortcuts work in both. With NyX's editor in the
+focused pane, ⌘S, ⌘W, ⌘F and ⌘G the panel does not use go to the editor,
+which gets the keys back, as from the sidebar.
+
+The keys never go to a pane the panel hides. When they leave it for the
+panes (Esc, a click outside it, another pane focused, ⌘F, a key the editor
+takes), an expanded panel narrows back to its width first (a review it
+spread over the window stays narrowed until the next one); in a window
+narrower than 1000 points, where it lies over the panes, it closes. Docked
+beside the panes it stays as it is. Expanding it (⇧⌘\) gives it the keys,
+and so does a session reopened with it expanded.
+
+⇧⌘G hides the panel from the panel itself, whatever the focused pane runs,
+and shows or hides it from a shell's pane and from the sidebar beside one.
+It stays the previous match, as in every macOS search field, where a search
+is open: in NyX's editor (the keys with the editor's pane, or with the
+sidebar, the finder, the history palette or a tab's name over it), and in a
+pane's search field (⌘F).
 
 | Keys | Action |
 |---|---|
@@ -455,12 +622,13 @@ reaches the panel. ⌘ shortcuts work in both.
 | `g g` / ⇧G | First / last row |
 | PageUp / PageDown / Home / End | A page up / down, the first / last row |
 | ↩, or a double-click | Open the row |
-| Esc | Back one level: a field, the keys list, an open row, then the keys to the pane |
+| Esc | Back one level: a field, the keys list, an open row, then the keys to the pane (an expanded panel narrows, one over the panes closes) |
 | `/` | The section's filter |
 | `?` | The list of keys; Esc or `?` closes it, `j` / `k` and the wheel scroll it |
-| ⌘K | The command field |
+| `f` | Fetch, from any section (or a click on the header's sync line) |
+| ⌘↩ | Start a repository, outside one |
 | ⇧⌘\ | Over the whole window, and back |
-| `r` | Read the repository again, or retry what failed (in Branches it renames; on a pull request it replies) |
+| `r` | Read the repository again, or retry what failed (in Branches it renames; on a pull request it comments or replies) |
 
 In the Overview:
 
@@ -471,6 +639,7 @@ In the Overview:
 | `c` | Write the commit message |
 | ⌘↩ | Commit (in the message field) |
 | `p` / ⇧P / `f` | Push / pull / fetch |
+| `v` | The branch's pull request, or a new one |
 | ↩ | The selected file's diff |
 
 In Commits:
@@ -481,6 +650,7 @@ In Commits:
 | `y` | Copy the commit's SHA |
 | `b` / `t` | A new branch / tag at the commit |
 | `a` | All branches, or the current one |
+| ⇧B | Choose the branch whose history shows |
 
 In Branches:
 
@@ -488,6 +658,7 @@ In Branches:
 |---|---|
 | ↩ | Check out the selected branch |
 | `n` | New branch from the selected one |
+| `v` | Its pull request, or a new one |
 | `r` | Rename the selected branch |
 | ⌫ | Delete the selected branch (asks first) |
 | `p` / ⇧P | Push / pull the selected branch |
@@ -500,6 +671,8 @@ In Pull requests:
 |---|---|
 | `1`–`5` | Open / Mine / Review requested / Draft / Merged |
 | ↩ | Open the pull request |
+| `n` | New pull request, of the branch checked out |
+| `s` | Sort: recently updated, newest, oldest, most commented, least recently updated |
 | `c` | Check out its branch (`gh pr checkout`) |
 | `o` / `y` | Open it on GitHub / copy its link |
 | `r` | Read GitHub again |
@@ -508,15 +681,29 @@ On a pull request:
 
 | Keys | Action |
 |---|---|
-| `j` / `k` | Scroll, stopping on checks, threads, commits and files |
+| `j` / `k` | Scroll, stopping on checks, threads, comments, commits and files |
 | `[` / `]` | Previous / next tab |
-| ↩ | Open the check's page, review the file, or reply in the thread |
+| ↩ | Open the check's page or the commit, review the file, or reply in the thread |
+| Space / PageUp / PageDown | A page down / up |
+| Home / End, ⇧G | The top / bottom of the page |
+| Tab / ⇧Tab | Next / previous link or fold in the bodies |
+| ↩ / Space | Follow the selected link, open or shut the selected fold |
 | ⇧R | Review the changes |
-| `m` | The merge box (← / → choose how) |
-| ⌘↩ | Merge (asks first; in the reply field: send) |
+| `m` | The merge box (← / → or Tab choose how) |
+| ⌘↩ | Merge, or enable / disable auto-merge (asks first; in the reply field: send) |
 | `r` | Comment, or reply in the selected thread |
 | `x` | Resolve or unresolve the selected thread |
-| `c` / `o` / `y` | Check out / open on GitHub / copy the link |
+| `q` | Quote the selected comment in a reply |
+| ⇧A | Request a review (type, ↑ / ↓, ⌘↩ asks) |
+| `a` | Re-request the selected reviewer's review |
+| `e` | Edit the selected comment or the description |
+| ⌫ | Delete the selected comment, or take back the selected reviewer's request (asks first) |
+| `+` | React to the selected comment (`1`–`8` pick, Esc closes) |
+| `t` | Edit the title |
+| `l` | The selected failed check's log |
+| `u` / ⇧U | Re-run the check's failed jobs / all its jobs (asks first) |
+| `.` | More: edit title, draft or ready, close or reopen |
+| `c` / `o` / `y` | Check out / open on GitHub / copy the link (on a check, its link; on a link of a body, it; on a commit, its SHA) |
 
 In a review:
 
@@ -524,10 +711,13 @@ In a review:
 |---|---|
 | `n` / `p` | Next / previous file |
 | `]` / `[` | Next / previous change |
-| `j` / `k` | Next / previous line |
-| ← / → | Old / new side of a split diff |
+| `j` / `k`, ⌃N / ⌃P | Next / previous line |
+| Space / ⇧Space, PageUp / PageDown | A page down / up |
+| Home / End, ⇧G | The top / bottom |
+| ← / →, `h` / `l` | Old / new side of a split diff |
 | `v` | Mark the file viewed, or not viewed |
-| `c` | Comment on the line |
+| `c` | Comment on the line, or on the range chosen |
+| ⇧J / ⇧K | Choose a range of lines (⇧-click too; Esc lets it go) |
 | `r` / `x` | Reply to / resolve the line's thread |
 | `d` | Unified / split |
 | `t` | Filter files |
@@ -537,9 +727,9 @@ In a review:
 | ⌘⌫ | Discard the pending review (asks first) |
 | Esc | Close the review |
 
-While the command field or a filter has the keys, letters type into it:
-←, →, ⌘← and ⌘→ move, ⌥⌫ deletes a word and ⌘⌫ the line, ⌘A selects it
-all and ⌘V pastes the clipboard's first line. Input methods compose in
+While a filter has the keys, letters type into it: ←, →, ⌘← and ⌘→ (or
+⌃A and ⌃E) move, ⌥⌫ deletes a word and ⌘⌫ (or ⌃U) the line, ⌘A selects
+it all and ⌘V pastes the clipboard's first line. Input methods compose in
 place. In a filter ↑ and ↓ move in the list and ↩ goes to it.
 
 ## Confirmations
@@ -548,8 +738,9 @@ An action that loses work or that others will see asks first, over the
 panel. Cancel has the focus to begin with, so ↩ or Space cancels; Tab and
 ⇧Tab move between the controls, Space ticks a box and ↑ / ↓ choose between
 options. The action itself runs only with its keys, or a click on it: ⌘⌫
-for a delete or discarding a pending review, ⌥⌘P for a force push, ⌘↩ for
-a merge or an approval, ⇧⌘↩ to request changes and ⌥↩ for a review that
+for a delete (a branch, a comment) or discarding a pending review, ⌥⌘P
+for a force push, ⌘↩ for a merge, an approval, a re-run of checks or a pull
+request's change of state (close, reopen, draft, ready), ⇧⌘↩ to request changes and ⌥↩ for a review that
 comments. A plain ↩ on the action does nothing. A review's question has a
 field for its summary: Tab goes to it, and Return there is a new line.
 

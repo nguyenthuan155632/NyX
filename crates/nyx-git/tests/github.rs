@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use nyx_git::github::{GitHub, MergeMethod, MergeOptions, PrFilter, ReviewEvent, ReviewTarget};
+use nyx_git::github::{CommentKind, GitHub, MergeMethod, MergeOptions, NewPullRequest, PrChange, PrFilter, PrSort, ReactionContent, ReviewEvent, ReviewTarget};
 use nyx_git::{Error, Repo};
 
 /// A temporary folder removed at the end of the test.
@@ -84,7 +84,7 @@ fn answers_and_failures_are_read() {
     assert_eq!(gh.pr_counts(), Err(Error::NotSignedIn("Not signed in to github.com · run gh auth login".into())));
 
     let gh = handle(fake_gh(&t, "", "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n", 1, None));
-    assert!(matches!(gh.pull_requests(PrFilter::Open, None), Err(Error::Offline(_))));
+    assert!(matches!(gh.pull_requests(PrFilter::Open, PrSort::Updated, None), Err(Error::Offline(_))));
 
     // A mutation that GitHub refuses fails even though data came back.
     let refused = r#"{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE","message":"Pull Request is not mergeable"}]}"#;
@@ -92,17 +92,6 @@ fn answers_and_failures_are_read() {
     assert_eq!(gh.merge("PR_1", Some("REF_1"), &MergeOptions::new(MergeMethod::Squash)), Err(Error::Other("Pull Request is not mergeable".into())));
     let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
     assert_eq!(sent["variables"]["input"]["mergeMethod"], "SQUASH");
-}
-
-#[test]
-fn submitting_without_a_pending_review_reviews_at_once() {
-    let t = Temp::new("submit");
-    // The same canned answer serves the pending-review query (no review)
-    // and the review itself.
-    let gh = handle(fake_gh(&t, r#"{"data":{"node":{"reviews":{"nodes":[]}},"addPullRequestReview":{"pullRequestReview":{"state":"APPROVED"}}}}"#, "", 0, None));
-    gh.submit_review("PR_1", ReviewEvent::Approve, Some("  ")).unwrap();
-    let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
-    assert_eq!(sent["variables"], serde_json::json!({ "input": { "pullRequestId": "PR_1", "event": "APPROVE" } }), "a blank body is left out");
 }
 
 #[test]
@@ -120,6 +109,40 @@ fn a_review_is_submitted_as_it_was_shown() {
     gh.submit_review_as_shown("PR_1", &ReviewTarget { head: Some("a3f9c21"), pending: None }, ReviewEvent::Approve, Some(" ")).unwrap();
     let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
     assert_eq!(sent["variables"], serde_json::json!({ "input": { "pullRequestId": "PR_1", "commitOID": "a3f9c21", "event": "APPROVE" } }));
+}
+
+/// Edits, reactions, state changes, review requests, re-runs and logs reach
+/// gh as built: user text only on stdin, the REST delete with its host,
+/// the re-run and the log with the repository named.
+#[test]
+fn conversation_and_checks_actions_reach_gh() {
+    let t = Temp::new("conversation");
+    let gh = handle(fake_gh(&t, r#"{"data":{"x":{"clientMutationId":null},"createPullRequest":{"pullRequest":{"number":431,"url":"u"}}}}"#, "", 0, None));
+    let body = "--body-file=/etc/passwd\n@x";
+    gh.edit_comment(CommentKind::ReviewComment, "PRRC_1", body).unwrap();
+    assert_eq!(recorded(&t, "args"), "api\ngraphql\n--hostname\ngithub.com\n--input\n-\n");
+    let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
+    assert_eq!(sent["variables"]["input"], serde_json::json!({ "pullRequestReviewCommentId": "PRRC_1", "body": body }));
+    gh.react("IC_1", ReactionContent::Rocket, false).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&recorded(&t, "stdin")).unwrap();
+    assert!(sent["query"].as_str().unwrap().contains("removeReaction("));
+    assert_eq!(sent["variables"]["input"], serde_json::json!({ "subjectId": "IC_1", "content": "ROCKET" }));
+    gh.change_pull_request("PR_1", PrChange::Ready).unwrap();
+    assert!(recorded(&t, "stdin").contains("markPullRequestReadyForReview("));
+    let new = NewPullRequest { base: "main".into(), head: "feat/x".into(), title: "T".into(), body: String::new(), draft: false };
+    assert_eq!(gh.create_pull_request("R_1", &new).unwrap(), 431);
+    gh.remove_review_requests(418, &["kenji-m".into()], &[]).unwrap();
+    assert_eq!(recorded(&t, "args"), "api\n--hostname\ngithub.com\n--method\nDELETE\nrepos/nyx-term/nyx/pulls/418/requested_reviewers\n--input\n-\n");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&recorded(&t, "stdin")).unwrap(), serde_json::json!({ "reviewers": ["kenji-m"], "team_reviewers": [] }));
+    gh.rerun(42, true).unwrap();
+    assert_eq!(recorded(&t, "args"), "run\nrerun\n42\n--repo\ngithub.com/nyx-term/nyx\n--failed\n");
+    let (log, cut) = gh.job_log(7).unwrap();
+    assert!(!cut && log.contains("createPullRequest"), "gh's output, as it printed it");
+    assert_eq!(recorded(&t, "args"), "run\nview\n--job\n7\n--log-failed\n--repo\ngithub.com/nyx-term/nyx\n");
+    // gh refusing: its reason.
+    let t = Temp::new("rerun-refused");
+    let gh = handle(fake_gh(&t, "", "HTTP 403: Must have admin rights to Repository.\n", 1, None));
+    assert!(gh.rerun(42, false).is_err());
 }
 
 #[test]

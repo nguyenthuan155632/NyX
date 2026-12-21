@@ -89,23 +89,40 @@ impl Shared {
     }
 }
 
-/// "just now", "4m ago", "3h ago", "2d ago": how long ago `secs` was.
-pub fn ago(secs: u64) -> String {
-    match secs {
-        0..60 => "just now".into(),
-        60..3_600 => format!("{}m ago", secs / 60),
-        3_600..86_400 => format!("{}h ago", secs / 3_600),
-        _ => format!("{}d ago", secs / 86_400),
+/// The units of an age: from how many seconds on, its length and its
+/// letter(s).
+const UNITS: [(u64, u64, &str); 6] = [(60, 60, "m"), (3_600, 3_600, "h"), (86_400, 86_400, "d"), (604_800, 604_800, "w"), (2_592_000, 2_592_000, "mo"), (31_536_000, 31_536_000, "y")];
+
+/// "now", "5m", "2h", "3d", "1w", "4mo", "2y": how long ago `secs` was,
+/// as short as an age column is narrow. Every age in the panel reads so.
+pub fn short_secs(secs: u64) -> String {
+    match UNITS.iter().rev().find(|(from, _, _)| secs >= *from) {
+        Some((_, len, unit)) => format!("{}{unit}", secs / len),
+        None => "now".into(),
     }
 }
 
-/// How long until `ago(secs)` says something else.
+/// `short_secs` of something of `then` (seconds since the epoch) at `now`.
+pub fn short_age(then: i64, now: SystemTime) -> String {
+    short_secs((epoch(now) - then).max(0) as u64)
+}
+
+/// "just now", "4m ago", "3h ago", "2d ago", "3w ago": how long ago `secs`
+/// was, in the units of `short_secs`.
+pub fn ago(secs: u64) -> String {
+    match short_secs(secs).as_str() {
+        "now" => "just now".into(),
+        a => format!("{a} ago"),
+    }
+}
+
+/// How long until `ago(secs)` says something else: the next whole unit,
+/// or the next unit's start, whichever comes first.
 pub fn ago_changes_in(secs: u64) -> Duration {
-    let step = match secs {
-        0..60 => 60 - secs,
-        60..3_600 => 60 - secs % 60,
-        3_600..86_400 => 3_600 - secs % 3_600,
-        _ => 86_400 - secs % 86_400,
+    let next = UNITS.iter().map(|u| u.0).find(|&from| from > secs).unwrap_or(u64::MAX);
+    let step = match UNITS.iter().rev().find(|(from, _, _)| secs >= *from) {
+        Some((_, len, _)) => (len - secs % len).min(next - secs),
+        None => next - secs,
     };
     Duration::from_secs(step.max(1))
 }
@@ -115,13 +132,39 @@ pub fn age(then: SystemTime, now: SystemTime) -> u64 {
     now.duration_since(then).map_or(0, |d| d.as_secs())
 }
 
+/// Seconds since the Unix epoch at `t`; 0 before it.
+pub fn epoch(t: SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// "1 commit", "3 commits".
+pub fn plural(n: impl Into<u64>, one: &str, many: &str) -> String {
+    match n.into() {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// The first 7 characters of a SHA, as the panel shows it.
+pub fn short_sha(sha: &str) -> &str {
+    sha.char_indices().nth(7).map_or(sha, |(i, _)| &sha[..i])
+}
+
+/// A path's folder (with its `/`) and its name: "src/ui/" and "git.rs".
+pub fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(i) => (&path[..=i], &path[i + 1..]),
+        None => ("", path),
+    }
+}
+
 /// The header's sync line for `status` at `now`: ahead and behind its
 /// upstream with the last fetch, or why there is none to compare with.
 pub fn sync_view(status: &Status, now: SystemTime) -> SyncView {
     let fetched = status.last_fetch.map(|t| ago(age(t, now)));
     let mut v = SyncView { fetched, ..SyncView::default() };
     match (&status.head, &status.upstream) {
-        (Head::Detached { sha }, _) => v.note = Some(format!("detached at {}", &sha[..sha.len().min(7)])),
+        (Head::Detached { sha }, _) => v.note = Some(format!("detached at {}", short_sha(sha))),
         (Head::Branch { sha: None, .. }, None) => v.note = Some("no commits yet".into()),
         (_, None) => v.note = Some("no upstream".into()),
         (_, Some(up)) if up.gone => v.note = Some(format!("{} is gone", up.name)),
@@ -152,10 +195,59 @@ mod tests {
         assert_eq!(ago(3 * 86_400 + 5), "3d ago");
     }
 
+    /// Every age of the panel reads the same: a commit's, a branch's, a
+    /// pull request's, a comment's.
+    #[test]
+    fn ages_read_alike_everywhere() {
+        let (d, w) = (86_400, 604_800);
+        for (secs, want) in [
+            (0, "now"),
+            (59, "now"),
+            (60, "1m"),
+            (120, "2m"),
+            (3_599, "59m"),
+            (2 * 3_600, "2h"),
+            (d - 1, "23h"),
+            (d, "1d"),
+            (3 * d, "3d"),
+            (w - 1, "6d"),
+            (w, "1w"),
+            (14 * d, "2w"),
+            (29 * d, "4w"),
+            (30 * d, "1mo"),
+            (70 * d, "2mo"),
+            (364 * d, "12mo"),
+            (365 * d, "1y"),
+            (730 * d, "2y"),
+            (800 * d, "2y"),
+        ] {
+            assert_eq!(short_secs(secs), want, "{secs}");
+        }
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        assert_eq!(short_age(epoch(now) - 14 * d as i64, now), "2w");
+        assert_eq!(short_age(epoch(now) + 100, now), "now", "a time in the future");
+        assert_eq!(ago(730 * d), "2y ago");
+        assert_eq!(ago(14 * d), "2w ago");
+    }
+
+    #[test]
+    fn small_helpers() {
+        assert_eq!(plural(1u32, "commit", "commits"), "1 commit");
+        assert_eq!(plural(0u32, "commit", "commits"), "0 commits");
+        assert_eq!(plural(3u64, "file", "files"), "3 files");
+        assert_eq!(short_sha("0123456789abcdef"), "0123456");
+        assert_eq!(short_sha("abc"), "abc");
+        assert_eq!(split_path("src/ui/git.rs"), ("src/ui/", "git.rs"));
+        assert_eq!(split_path("README.md"), ("", "README.md"));
+        assert_eq!(epoch(SystemTime::UNIX_EPOCH + Duration::from_secs(42)), 42);
+        assert_eq!(epoch(SystemTime::UNIX_EPOCH - Duration::from_secs(42)), 0);
+    }
+
     /// The text is redrawn when it would change, never on a busy timer.
     #[test]
     fn ago_changes_on_its_boundaries() {
-        for secs in [0, 1, 59, 60, 61, 119, 3_599, 3_600, 3_700, 86_399, 86_400, 200_000] {
+        let d = 86_400;
+        for secs in [0, 1, 59, 60, 61, 119, 3_599, 3_600, 3_700, 86_399, 86_400, 200_000, 7 * d - 1, 7 * d, 29 * d + 5, 30 * d - 1, 30 * d, 364 * d + 7, 365 * d - 1, 365 * d, 800 * d] {
             let wait = ago_changes_in(secs).as_secs();
             assert!(wait >= 1);
             assert_ne!(ago(secs + wait), ago(secs), "{secs} + {wait}");

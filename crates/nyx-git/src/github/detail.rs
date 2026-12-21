@@ -54,6 +54,138 @@ pub struct Check {
     pub summary: Option<String>,
     /// Its page (the "Details" link).
     pub url: Option<String>,
+    /// For a GitHub Actions job: its workflow run's id (`gh run rerun`)
+    /// and the job's id (`gh run view --job`). `None` for other apps and
+    /// for commit statuses.
+    pub run: Option<ActionsRun>,
+}
+
+/// The GitHub Actions run and job behind a check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActionsRun {
+    /// The workflow run's database id.
+    pub run_id: u64,
+    /// The job's (the check run's) database id.
+    pub job_id: u64,
+}
+
+/// A reaction GitHub offers on a comment, in the order of its picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReactionContent {
+    ThumbsUp,
+    ThumbsDown,
+    Laugh,
+    Hooray,
+    Confused,
+    Heart,
+    Rocket,
+    Eyes,
+}
+
+impl ReactionContent {
+    /// The eight, in the order GitHub's picker shows them.
+    pub const ALL: [ReactionContent; 8] = [
+        ReactionContent::ThumbsUp,
+        ReactionContent::ThumbsDown,
+        ReactionContent::Laugh,
+        ReactionContent::Hooray,
+        ReactionContent::Confused,
+        ReactionContent::Heart,
+        ReactionContent::Rocket,
+        ReactionContent::Eyes,
+    ];
+
+    /// The emoji drawn for it.
+    pub fn emoji(self) -> &'static str {
+        match self {
+            ReactionContent::ThumbsUp => "👍",
+            ReactionContent::ThumbsDown => "👎",
+            ReactionContent::Laugh => "😄",
+            ReactionContent::Hooray => "🎉",
+            ReactionContent::Confused => "😕",
+            ReactionContent::Heart => "❤️",
+            ReactionContent::Rocket => "🚀",
+            ReactionContent::Eyes => "👀",
+        }
+    }
+
+    /// Its name in words: "thumbs up", "heart".
+    pub fn name(self) -> &'static str {
+        match self {
+            ReactionContent::ThumbsUp => "thumbs up",
+            ReactionContent::ThumbsDown => "thumbs down",
+            ReactionContent::Laugh => "laugh",
+            ReactionContent::Hooray => "hooray",
+            ReactionContent::Confused => "confused",
+            ReactionContent::Heart => "heart",
+            ReactionContent::Rocket => "rocket",
+            ReactionContent::Eyes => "eyes",
+        }
+    }
+
+    /// GitHub's name for it (`ReactionContent`).
+    pub(crate) fn graphql(self) -> &'static str {
+        match self {
+            ReactionContent::ThumbsUp => "THUMBS_UP",
+            ReactionContent::ThumbsDown => "THUMBS_DOWN",
+            ReactionContent::Laugh => "LAUGH",
+            ReactionContent::Hooray => "HOORAY",
+            ReactionContent::Confused => "CONFUSED",
+            ReactionContent::Heart => "HEART",
+            ReactionContent::Rocket => "ROCKET",
+            ReactionContent::Eyes => "EYES",
+        }
+    }
+
+    fn from_raw(s: &str) -> Option<ReactionContent> {
+        ReactionContent::ALL.into_iter().find(|c| c.graphql() == s)
+    }
+}
+
+/// How many reacted with one reaction, and whether the viewer did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub content: ReactionContent,
+    pub count: u32,
+    /// The viewer is one of them: a click takes theirs back.
+    pub viewer: bool,
+}
+
+/// What the viewer may do with a comment (a review's text, the
+/// description) and what GitHub says of it besides its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommentMeta {
+    /// The viewer may edit it.
+    pub can_update: bool,
+    /// The viewer may delete it.
+    pub can_delete: bool,
+    /// The viewer may react to it.
+    pub can_react: bool,
+    /// It was edited after it was written.
+    pub edited: bool,
+    /// Its reactions with at least one person, in the picker's order.
+    pub reactions: Vec<Reaction>,
+}
+
+/// GitHub's commit message for a merge of the pull request: the title and
+/// the body it would write itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MergeMessage {
+    pub title: String,
+    pub body: String,
+}
+
+/// Auto-merge: what the repository allows and what the viewer may do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutoMerge {
+    /// The repository allows auto-merge.
+    pub allowed: bool,
+    /// It is on, with this method.
+    pub enabled: Option<MergeMethod>,
+    /// The viewer may turn it on.
+    pub can_enable: bool,
+    /// The viewer may turn it off.
+    pub can_disable: bool,
 }
 
 /// Where a reviewer stands, or what a review said.
@@ -105,6 +237,11 @@ pub struct Reviewer {
     pub team: bool,
     /// Their latest review, or pending.
     pub state: ReviewState,
+    /// Asked to review and has not answered since.
+    pub requested: bool,
+    /// The login (or a team's `org/slug`) GitHub takes to ask them again
+    /// or to take the request back; empty for a bot or a mannequin.
+    pub handle: String,
 }
 
 /// A label.
@@ -146,7 +283,8 @@ pub struct PrComment {
     pub bot: bool,
     /// Why it is hidden on GitHub ("outdated", "off topic"), when it is:
     /// GitHub folds it.
-    pub minimized: Option<String>,
+    pub minimized: Option<String>,    /// What the viewer may do with it, its reactions, whether it was edited.
+    pub meta: CommentMeta,
 }
 
 /// A submitted review.
@@ -165,7 +303,10 @@ pub struct Review {
     /// The reviewer is an app, not a person.
     pub bot: bool,
     /// Why it is hidden on GitHub, when it is.
-    pub minimized: Option<String>,
+    pub minimized: Option<String>,    /// What the viewer may do with it, its reactions, whether it was edited.
+    pub meta: CommentMeta,
+    /// Its page ("…/pull/418#pullrequestreview-123"); empty when not read.
+    pub url: String,
 }
 
 /// A comment in a review thread.
@@ -186,7 +327,8 @@ pub struct ThreadComment {
     /// The author is an app, not a person.
     pub bot: bool,
     /// Why it is hidden on GitHub, when it is.
-    pub minimized: Option<String>,
+    pub minimized: Option<String>,    /// What the viewer may do with it, its reactions, whether it was edited.
+    pub meta: CommentMeta,
 }
 
 /// A review thread on a line (or lines) of a file.
@@ -342,9 +484,38 @@ pub struct PullRequestDetail {
     pub pending_review: Option<PendingReview>,
     /// The viewer's login.
     pub viewer: String,
+    /// The description's reactions, whether it was edited, and whether
+    /// the viewer may edit the title and the description.
+    pub body_meta: CommentMeta,
+    /// The viewer may close it, or reopen it.
+    pub viewer_can_close: bool,
+    pub viewer_can_reopen: bool,
+    /// The repository's node id (creating a pull request takes it).
+    pub repo_id: String,
+    /// The account may push to the repository (re-run jobs, for one).
+    pub viewer_can_push: bool,
+    /// The repository deletes head branches after a merge: the merge
+    /// box's "Delete branch" starts ticked.
+    pub delete_branch_on_merge: bool,
+    /// Auto-merge, when the repository allows it.
+    pub auto_merge: AutoMerge,
+    /// GitHub's commit message for a squash and for a merge commit.
+    pub squash_message: MergeMessage,
+    pub merge_message: MergeMessage,
+    /// People GitHub suggests as reviewers, by login.
+    pub suggested_reviewers: Vec<Person>,
 }
 
 impl PullRequestDetail {
+    /// GitHub's commit message for `method`; a rebase writes none.
+    pub fn merge_message(&self, method: MergeMethod) -> Option<&MergeMessage> {
+        match method {
+            MergeMethod::Squash => Some(&self.squash_message),
+            MergeMethod::Merge => Some(&self.merge_message),
+            MergeMethod::Rebase => None,
+        }
+    }
+
     /// The counts on the Conversation, Commits, Checks and Files tabs.
     pub fn tab_counts(&self) -> TabCounts {
         TabCounts {
@@ -505,10 +676,17 @@ const DETAIL_QUERY: &str = concat!(
     "query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
-    squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
+    id squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed deleteBranchOnMerge autoMergeAllowed viewerPermission
     pullRequest(number: $number) {
       ...Pr
       body headRefOid
+      lastEditedAt viewerCanUpdate viewerCanReact viewerCanClose viewerCanReopen viewerCanEnableAutoMerge viewerCanDisableAutoMerge
+      reactionGroups { ...Reactions }
+      autoMergeRequest { mergeMethod }
+      squashTitle: viewerMergeHeadlineText(mergeType: SQUASH) squashBody: viewerMergeBodyText(mergeType: SQUASH)
+      mergeTitle: viewerMergeHeadlineText(mergeType: MERGE) mergeBody: viewerMergeBodyText(mergeType: MERGE)
+      suggestedReviewers { reviewer { login name } }
+      requests: reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
       headRef { id }
       baseRef { name refUpdateRule { requiredApprovingReviewCount } }
       mergeable mergeStateStatus canBeRebased
@@ -517,20 +695,22 @@ const DETAIL_QUERY: &str = concat!(
       checkCommit: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
         ... on CheckRun { name status conclusion startedAt completedAt detailsUrl title summary isRequired(pullRequestNumber: $number)
           annotations(first: 1) { nodes { message title path } }
-          checkSuite { app { name } workflowRun { workflow { name } } } }
+          databaseId checkSuite { app { name } workflowRun { databaseId workflow { name } } } }
         ... on StatusContext { context state description targetUrl createdAt isRequired(pullRequestNumber: $number) } } } } } } }
       timelineItems(first: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { totalCount: filteredCount pageInfo { hasNextPage endCursor } nodes { ...Item } }
       recent: timelineItems(last: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { nodes { ...Item } }
       reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine startLine diffSide
-        comments(first: 50) { nodes { id body createdAt state diffHunk url isMinimized minimizedReason author { __typename login ... on User { name } } pullRequestReview { id } } } } }
+        comments(first: 50) { nodes { id body createdAt state diffHunk url isMinimized minimizedReason author { __typename login ... on User { name } } pullRequestReview { id } ...Meta } } } }
       pending: reviews(first: 1, states: [PENDING]) { nodes { id body comments(first: 100) { totalCount nodes { path } } } }
     }
   }
 }
 fragment Item on PullRequestTimelineItems { __typename
   ... on PullRequestCommit { id commit { oid message committedDate parents { totalCount } author { name user { login name } } } }
-  ... on PullRequestReview { id state body submittedAt createdAt isMinimized minimizedReason author { __typename login ... on User { name } } comments(first: 1) { totalCount nodes { replyTo { id } } } }
-  ... on IssueComment { id body createdAt url isMinimized minimizedReason author { __typename login ... on User { name } } } }
+  ... on PullRequestReview { id state body submittedAt createdAt url isMinimized minimizedReason author { __typename login ... on User { name } } comments(first: 1) { totalCount nodes { replyTo { id } } } ...Meta }
+  ... on IssueComment { id body createdAt url isMinimized minimizedReason author { __typename login ... on User { name } } ...Meta } }
+fragment Meta on Comment { lastEditedAt ... on Updatable { viewerCanUpdate } ... on Deletable { viewerCanDelete } ... on Reactable { viewerCanReact reactionGroups { ...Reactions } } }
+fragment Reactions on ReactionGroup { content viewerHasReacted reactors { totalCount } }
 ",
     pr_fragment!()
 );
@@ -578,6 +758,51 @@ fn minimized(is: bool, reason: Option<String>) -> Option<String> {
     is.then(|| reason.map(|r| r.to_lowercase().replace(['-', '_'], " ")).filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "hidden".into()))
 }
 
+/// A reaction's count as GitHub sends it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawReactionGroup {
+    content: String,
+    viewer_has_reacted: bool,
+    reactors: Option<Nodes<Value>>,
+}
+
+/// The `Meta` fragment: what the viewer may do with a comment.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawMeta {
+    last_edited_at: Option<String>,
+    viewer_can_update: bool,
+    viewer_can_delete: bool,
+    viewer_can_react: bool,
+    reaction_groups: Option<Vec<RawReactionGroup>>,
+}
+
+fn reactions(groups: Option<Vec<RawReactionGroup>>) -> Vec<Reaction> {
+    let mut out: Vec<Reaction> = groups
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|g| {
+            let count = g.reactors.map_or(0, |r| r.total_count);
+            ReactionContent::from_raw(&g.content).filter(|_| count > 0).map(|content| Reaction { content, count, viewer: g.viewer_has_reacted })
+        })
+        .collect();
+    out.sort_by_key(|r| ReactionContent::ALL.iter().position(|&c| c == r.content));
+    out
+}
+
+impl RawMeta {
+    fn meta(self) -> CommentMeta {
+        CommentMeta {
+            can_update: self.viewer_can_update,
+            can_delete: self.viewer_can_delete,
+            can_react: self.viewer_can_react,
+            edited: self.last_edited_at.is_some_and(|t| !t.is_empty()),
+            reactions: reactions(self.reaction_groups),
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct RawReviewComment {
@@ -601,6 +826,8 @@ struct RawTimelineItem {
     author: Option<RawAuthor>,
     /// A review's first comment: whether it started a thread.
     comments: Option<Nodes<RawReviewComment>>,
+    #[serde(flatten)]
+    meta: RawMeta,
 }
 
 #[derive(Deserialize, Default)]
@@ -616,6 +843,8 @@ struct RawThreadComment {
     minimized_reason: Option<String>,
     author: Option<RawAuthor>,
     pull_request_review: Option<IdOnly>,
+    #[serde(flatten)]
+    meta: RawMeta,
 }
 
 #[derive(Deserialize, Default)]
@@ -664,14 +893,59 @@ struct RawDetail {
     pending: Option<Nodes<RawPending>>,
     review_requests: Option<Nodes<RawRequest>>,
     latest_reviews: Option<Nodes<RawLatestReview>>,
+    #[serde(flatten)]
+    meta: RawMeta,
+    viewer_can_close: bool,
+    viewer_can_reopen: bool,
+    viewer_can_enable_auto_merge: bool,
+    viewer_can_disable_auto_merge: bool,
+    auto_merge_request: Option<RawAutoMerge>,
+    squash_title: Option<String>,
+    squash_body: Option<String>,
+    merge_title: Option<String>,
+    merge_body: Option<String>,
+    suggested_reviewers: Option<Vec<Option<RawSuggested>>>,
+    requests: Option<Nodes<RawHandleRequest>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawAutoMerge {
+    merge_method: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawSuggested {
+    reviewer: Option<RawActor>,
+}
+
+/// A review request with what GitHub takes to name its reviewer.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawHandleRequest {
+    requested_reviewer: Option<RawHandle>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawHandle {
+    #[serde(rename = "__typename")]
+    typename: String,
+    login: Option<String>,
+    combined_slug: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct RawRepoMerge {
+    id: String,
     squash_merge_allowed: bool,
     merge_commit_allowed: bool,
     rebase_merge_allowed: bool,
+    delete_branch_on_merge: bool,
+    auto_merge_allowed: bool,
+    viewer_permission: Option<String>,
 }
 
 fn commit_from_raw(c: RawFullCommit) -> PrCommit {
@@ -709,6 +983,10 @@ fn check_from_raw(c: super::raw::RawContext) -> Check {
         started_at,
         completed_at,
         summary,
+        run: match (c.check_suite.as_ref().and_then(|s| s.workflow_run.as_ref()).and_then(|w| w.database_id), c.database_id) {
+            (Some(run_id), Some(job_id)) if c.typename == "CheckRun" => Some(ActionsRun { run_id, job_id }),
+            _ => None,
+        },
         url: c.details_url.or(c.target_url).filter(|u| !u.is_empty()),
     }
 }
@@ -741,7 +1019,7 @@ fn thread_from_raw(t: RawThread) -> ReviewThread {
             .map(|c| {
                 let (who, bot) = author(c.author);
                 let minimized = minimized(c.is_minimized, c.minimized_reason);
-                ThreadComment { id: c.id, author: who, body: c.body, created_at: parse_time(&c.created_at).unwrap_or(0), pending: c.state == "PENDING", url: c.url, bot, minimized }
+                ThreadComment { id: c.id, author: who, body: c.body, created_at: parse_time(&c.created_at).unwrap_or(0), pending: c.state == "PENDING", url: c.url, bot, minimized, meta: c.meta.meta() }
             })
             .collect(),
         diff_hunk,
@@ -752,15 +1030,17 @@ fn thread_from_raw(t: RawThread) -> ReviewThread {
 
 /// Reviewers: who reviewed (latest review each, the author's own replies
 /// left out), then who is asked and has not answered. Someone asked again
-/// after reviewing shows as pending.
-fn reviewers(requests: Vec<RawRequest>, reviews: Vec<RawLatestReview>, author: &str) -> Vec<Reviewer> {
+/// after reviewing shows as pending. `teams` are the `org/slug` of the
+/// teams asked, for the requests GitHub takes back by that name.
+fn reviewers(requests: Vec<RawRequest>, reviews: Vec<RawLatestReview>, author: &str, teams: &[String]) -> Vec<Reviewer> {
     let mut out: Vec<Reviewer> = Vec::new();
     for r in reviews {
         let who = Person::from_raw(r.author);
         if who.login == author || r.state == "PENDING" || out.iter().any(|x| x.who.login == who.login) {
             continue;
         }
-        out.push(Reviewer { who, team: false, state: ReviewState::from_raw(&r.state) });
+        let handle = who.login.clone();
+        out.push(Reviewer { who, team: false, state: ReviewState::from_raw(&r.state), requested: false, handle });
     }
     for r in requests.into_iter().filter_map(|r| r.requested_reviewer) {
         let team = r.typename == "Team";
@@ -768,9 +1048,17 @@ fn reviewers(requests: Vec<RawRequest>, reviews: Vec<RawLatestReview>, author: &
         if login.is_empty() {
             continue;
         }
+        let handle = match r.typename.as_str() {
+            "User" => login.clone(),
+            "Team" => teams.iter().find(|t| t.rsplit('/').next() == Some(login.as_str())).cloned().unwrap_or_default(),
+            _ => String::new(),
+        };
         match out.iter_mut().find(|x| x.who.login == login && x.team == team) {
-            Some(existing) => existing.state = ReviewState::Pending,
-            None => out.push(Reviewer { who: Person { login, name: r.name.filter(|n| !n.is_empty()) }, team, state: ReviewState::Pending }),
+            Some(existing) => {
+                existing.state = ReviewState::Pending;
+                existing.requested = true;
+            }
+            None => out.push(Reviewer { who: Person { login, name: r.name.filter(|n| !n.is_empty()) }, team, state: ReviewState::Pending, requested: true, handle }),
         }
     }
     out
@@ -818,7 +1106,8 @@ fn build_timeline(head: Vec<RawTimelineItem>, gap: u32, tail: Vec<RawTimelineIte
                 let time = item.submitted_at.as_deref().or(item.created_at.as_deref()).and_then(parse_time).unwrap_or(0);
                 let (who, bot) = author(item.author);
                 let minimized = minimized(item.is_minimized, item.minimized_reason);
-                out.push(TimelineItem::Review(Review { id: item.id, author: who, state: ReviewState::from_raw(&item.state), body: item.body, submitted_at: time, bot, minimized }));
+                let meta = item.meta.meta();
+                out.push(TimelineItem::Review(Review { id: item.id, author: who, state: ReviewState::from_raw(&item.state), body: item.body, submitted_at: time, bot, minimized, meta, url: item.url }));
                 for i in mine {
                     placed[i] = true;
                     out.push(TimelineItem::Thread(threads[i].clone()));
@@ -834,6 +1123,7 @@ fn build_timeline(head: Vec<RawTimelineItem>, gap: u32, tail: Vec<RawTimelineIte
                     url: item.url,
                     bot,
                     minimized: minimized(item.is_minimized, item.minimized_reason),
+                    meta: item.meta.meta(),
                 }));
             }
             _ => {}
@@ -869,6 +1159,7 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
     let mut checks: Vec<Check> = contexts.map(|c| c.nodes.into_iter().flatten().map(check_from_raw).collect()).unwrap_or_default();
     checks.sort_by(|a, b| check_rank(a.state).cmp(&check_rank(b.state)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
 
+    let teams: Vec<String> = items(raw.requests).into_iter().filter_map(|r| r.requested_reviewer).filter(|r| r.typename == "Team").filter_map(|r| r.combined_slug).collect();
     let threads: Vec<ReviewThread> = items(raw.review_threads).into_iter().map(thread_from_raw).collect();
     // The first 100 entries and the last 100: on a long pull request (a
     // bot reviewing every push fills it fast) the newest are the ones read
@@ -894,7 +1185,7 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
         commits,
         commit_count,
         checks,
-        reviewers: reviewers(items(raw.review_requests), items(raw.latest_reviews), &summary.author.login),
+        reviewers: reviewers(items(raw.review_requests), items(raw.latest_reviews), &summary.author.login, &teams),
         labels: items(raw.labels).into_iter().map(|l| Label { name: l.name, color: l.color }).collect(),
         timeline,
         threads,
@@ -918,6 +1209,25 @@ pub(crate) fn parse_detail(data: &Value) -> Result<PullRequestDetail> {
         required_approvals: raw.base_ref.and_then(|b| b.ref_update_rule).and_then(|r| r.required_approving_review_count),
         pending_review: items(raw.pending).into_iter().next().map(PendingReview::from_raw),
         viewer,
+        body_meta: raw.meta.meta(),
+        viewer_can_close: raw.viewer_can_close,
+        viewer_can_reopen: raw.viewer_can_reopen,
+        repo_id: repo.id,
+        viewer_can_push: matches!(repo.viewer_permission.as_deref(), Some("ADMIN" | "MAINTAIN" | "WRITE")),
+        delete_branch_on_merge: repo.delete_branch_on_merge,
+        auto_merge: AutoMerge {
+            allowed: repo.auto_merge_allowed,
+            enabled: raw.auto_merge_request.map(|a| match a.merge_method.as_str() {
+                "MERGE" => MergeMethod::Merge,
+                "REBASE" => MergeMethod::Rebase,
+                _ => MergeMethod::Squash,
+            }),
+            can_enable: raw.viewer_can_enable_auto_merge,
+            can_disable: raw.viewer_can_disable_auto_merge,
+        },
+        squash_message: MergeMessage { title: raw.squash_title.unwrap_or_default(), body: raw.squash_body.unwrap_or_default() },
+        merge_message: MergeMessage { title: raw.merge_title.unwrap_or_default(), body: raw.merge_body.unwrap_or_default() },
+        suggested_reviewers: raw.suggested_reviewers.unwrap_or_default().into_iter().flatten().filter_map(|s| s.reviewer).map(|r| Person::from_raw(Some(r))).filter(|p| !p.login.is_empty()).collect(),
         summary,
     })
 }
@@ -929,6 +1239,21 @@ impl GitHub {
     pub fn pull_request(&self, number: u32) -> Result<PullRequestDetail> {
         parse_detail(&self.graphql(&detail_request(&self.owner, &self.name, number))?)
     }
+
+    /// People who can be asked to review here (and assigned), those whose
+    /// login or name matches `query` (all when it is empty), at most 30.
+    pub fn assignable_users(&self, query: &str) -> Result<Vec<Person>> {
+        let data = self.graphql(&assignable_request(&self.owner, &self.name, query))?;
+        let nodes: Vec<Option<RawActor>> = super::raw::at(&data, &["repository", "assignableUsers", "nodes"])?;
+        Ok(nodes.into_iter().flatten().filter(|a| !a.login.is_empty()).map(|a| Person::from_raw(Some(a))).collect())
+    }
+}
+
+pub(crate) fn assignable_request(owner: &str, name: &str, query: &str) -> Request {
+    Request::query(
+        "query($owner: String!, $name: String!, $q: String) { repository(owner: $owner, name: $name) { assignableUsers(first: 30, query: $q) { nodes { login name } } } }",
+        json!({ "owner": owner, "name": name, "q": query }),
+    )
 }
 
 #[cfg(test)]
@@ -1127,7 +1452,9 @@ mod tests {
             vec![request("User", Some("kenji-m"), None, None), request("Team", None, Some("core"), Some("Core")), request("Bot", Some("helper-bot"), None, None), RawRequest { requested_reviewer: None }],
             vec![review("CHANGES_REQUESTED", "kenji-m"), review("COMMENTED", "author"), review("DISMISSED", "priya-n"), review("APPROVED", "zoe-a")],
             "author",
+            &["nyx-term/core".to_string()],
         );
+        assert_eq!(list.iter().map(|r| (r.handle.as_str(), r.requested)).collect::<Vec<_>>(), [("kenji-m", true), ("priya-n", false), ("zoe-a", false), ("nyx-term/core", true), ("", true)]);
         let shown: Vec<(&str, bool, ReviewState)> = list.iter().map(|r| (r.who.display_name(), r.team, r.state)).collect();
         assert_eq!(
             shown,
@@ -1140,6 +1467,82 @@ mod tests {
             ],
             "asked again after requesting changes shows as pending"
         );
+    }
+
+    /// What the viewer may do with each comment, the reactions, "edited",
+    /// the merge messages, auto-merge, Actions ids and review requests, in
+    /// the shapes GitHub sent for a public pull request (checked with a
+    /// read-only query).
+    #[test]
+    fn assignable_people_are_asked_with_the_text_in_variables() {
+        let body: Value = serde_json::from_slice(&assignable_request("nyx-term", "nyx", "ma\"} x").body()).unwrap();
+        assert!(body["query"].as_str().unwrap().contains("assignableUsers(first: 30, query: $q)"));
+        assert_eq!(body["variables"], json!({ "owner": "nyx-term", "name": "nyx", "q": "ma\"} x" }));
+    }
+
+    #[test]
+    fn permissions_reactions_and_more() {
+        let mut data = fixture("pr-418.json");
+        let groups = json!([
+            { "content": "THUMBS_UP", "viewerHasReacted": true, "reactors": { "totalCount": 2 } },
+            { "content": "LAUGH", "viewerHasReacted": false, "reactors": { "totalCount": 0 } },
+            { "content": "EYES", "viewerHasReacted": false, "reactors": { "totalCount": 1 } }
+        ]);
+        let pr = data.pointer_mut("/repository/pullRequest").unwrap();
+        pr["viewerCanUpdate"] = json!(true);
+        pr["viewerCanReact"] = json!(true);
+        pr["viewerCanClose"] = json!(true);
+        pr["lastEditedAt"] = json!("2025-10-27T15:44:09Z");
+        pr["reactionGroups"] = groups.clone();
+        pr["autoMergeRequest"] = json!({ "mergeMethod": "REBASE" });
+        pr["viewerCanDisableAutoMerge"] = json!(true);
+        pr["squashTitle"] = json!("Add fuzzy history palette (#418)");
+        pr["squashBody"] = json!("* Rank history");
+        pr["mergeTitle"] = json!("Merge pull request #418 from you-dev/feat/history-palette");
+        pr["suggestedReviewers"] = json!([{ "reviewer": { "login": "priya-n", "name": "Priya N" } }, null]);
+        pr["requests"] = json!({ "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "kenji-m" } }] });
+        for n in pr["timelineItems"]["nodes"].as_array_mut().unwrap() {
+            if n["__typename"] == "IssueComment" {
+                n["viewerCanUpdate"] = json!(true);
+                n["viewerCanDelete"] = json!(true);
+                n["reactionGroups"] = groups.clone();
+            }
+        }
+        let first = pr.pointer_mut("/checkCommit/nodes/0/commit/statusCheckRollup/contexts/nodes/1").unwrap();
+        first["databaseId"] = json!(11);
+        first["checkSuite"]["workflowRun"]["databaseId"] = json!(1);
+        data["repository"]["id"] = json!("R_1");
+        data["repository"]["deleteBranchOnMerge"] = json!(true);
+        data["repository"]["autoMergeAllowed"] = json!(true);
+        data["repository"]["viewerPermission"] = json!("WRITE");
+        let d = parse_detail(&data).unwrap();
+        let meta = &d.body_meta;
+        assert!(meta.can_update && meta.can_react && meta.edited && !meta.can_delete);
+        let shown: Vec<(&str, u32, bool)> = meta.reactions.iter().map(|r| (r.content.emoji(), r.count, r.viewer)).collect();
+        assert_eq!(shown, [("👍", 2, true), ("👀", 1, false)], "only those with people, in the picker's order");
+        assert!(d.viewer_can_close && !d.viewer_can_reopen && d.viewer_can_push && d.delete_branch_on_merge);
+        assert_eq!(d.repo_id, "R_1");
+        assert_eq!(d.auto_merge, AutoMerge { allowed: true, enabled: Some(MergeMethod::Rebase), can_enable: false, can_disable: true });
+        assert_eq!(d.merge_message(MergeMethod::Squash).map(|m| (m.title.as_str(), m.body.as_str())), Some(("Add fuzzy history palette (#418)", "* Rank history")));
+        assert_eq!(d.merge_message(MergeMethod::Merge).map(|m| m.body.as_str()), Some(""));
+        assert_eq!(d.merge_message(MergeMethod::Rebase), None);
+        assert_eq!(d.suggested_reviewers.iter().map(|p| p.login.as_str()).collect::<Vec<_>>(), ["priya-n"]);
+        assert_eq!(d.checks[0].run, Some(ActionsRun { run_id: 1, job_id: 11 }));
+        assert_eq!(d.checks[1].run, None, "no ids: not an Actions job to re-run");
+        let comment = d.timeline.iter().find_map(|i| if let TimelineItem::Comment(c) = i { Some(c) } else { None }).unwrap();
+        assert!(comment.meta.can_update && comment.meta.can_delete && !comment.meta.edited);
+        assert_eq!(comment.meta.reactions.len(), 2);
+        let kenji = d.reviewers.iter().find(|r| r.who.login == "kenji-m").unwrap();
+        assert!(kenji.requested);
+        assert_eq!(kenji.handle, "kenji-m");
+        let zoe = d.reviewers.iter().find(|r| r.who.login == "zoe-a").unwrap();
+        assert!(!zoe.requested && zoe.handle == "zoe-a");
+        // Fields an older answer lacks: nothing allowed, nothing shown.
+        let plain = detail();
+        assert_eq!(plain.body_meta, CommentMeta::default());
+        assert_eq!(plain.auto_merge, AutoMerge::default());
+        assert!(plain.checks.iter().all(|c| c.run.is_none()));
+        assert_eq!([ReactionContent::ThumbsUp, ReactionContent::Heart].map(ReactionContent::emoji), ["👍", "❤️"]);
     }
 
     #[test]

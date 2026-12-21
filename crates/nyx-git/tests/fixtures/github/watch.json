@@ -1,0 +1,376 @@
+{
+  "data": {
+    "viewer": {
+      "login": "you-dev"
+    },
+    "requested": {
+      "nodes": [
+        {
+          "id": "PR_kwDOAAAAAM4AAAGc",
+          "number": 412,
+          "title": "Render CSV columns with fixed-width cells when the terminal reflows after a font-size change",
+          "state": "OPEN",
+          "isDraft": false,
+          "url": "https://github.com/nyx-term/nyx/pull/412",
+          "updatedAt": "2026-12-19T23:00:00Z",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "author": {
+            "login": "zoe-a",
+            "name": "Zoë Ångström"
+          },
+          "headRefName": "fix/csv-columns",
+          "baseRefName": "main",
+          "isCrossRepository": false,
+          "changedFiles": 43,
+          "additions": 612,
+          "deletions": 98,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "totalCommentsCount": 14,
+          "viewerDidAuthor": false,
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "User",
+                  "login": "you-dev",
+                  "name": "You Dev"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "__typename": "Team",
+                  "slug": "core",
+                  "name": "Core"
+                }
+              }
+            ]
+          },
+          "latestReviews": {
+            "nodes": []
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "0000000000000000000000000000000000000000",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "totalCount": 2,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 2
+                        }
+                      ],
+                      "statusContextCountsByState": [],
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Build NyX.app",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Test",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "mine": {
+      "nodes": [
+        {
+          "id": "PR_kwDOAAAAAM4AAAGV",
+          "number": 405,
+          "title": "Batch glyph atlas uploads to cut frame time on 5K displays",
+          "state": "OPEN",
+          "isDraft": false,
+          "url": "https://github.com/nyx-term/nyx/pull/405",
+          "updatedAt": "2026-12-19T00:00:00Z",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "author": {
+            "login": "you-dev",
+            "name": "You Dev"
+          },
+          "headRefName": "perf/glyph-atlas-batching",
+          "baseRefName": "main",
+          "isCrossRepository": false,
+          "changedFiles": 5,
+          "additions": 96,
+          "deletions": 40,
+          "reviewDecision": "CHANGES_REQUESTED",
+          "totalCommentsCount": 9,
+          "viewerDidAuthor": true,
+          "reviewRequests": {
+            "nodes": []
+          },
+          "latestReviews": {
+            "nodes": [
+              {
+                "state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-12-18T20:00:00Z",
+                "author": {
+                  "login": "kenji-m",
+                  "name": "Kenji Mori"
+                }
+              },
+              {
+                "state": "COMMENTED",
+                "submittedAt": "2026-12-18T10:00:00Z",
+                "author": {
+                  "login": "zoe-a",
+                  "name": "Zoë Ångström"
+                }
+              }
+            ]
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "0000000000000000000000000000000000000000",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "totalCount": 2,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 1
+                        }
+                      ],
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Test",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        },
+                        {
+                          "__typename": "StatusContext",
+                          "context": "ci/legacy",
+                          "state": "SUCCESS"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "PR_kwDOAAAAAM4AAAGk",
+          "number": 420,
+          "title": "Draft: theme picker",
+          "state": "OPEN",
+          "isDraft": true,
+          "url": "https://github.com/nyx-term/nyx/pull/420",
+          "updatedAt": "2026-12-21T08:00:00Z",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "author": {
+            "login": "you-dev",
+            "name": "You Dev"
+          },
+          "headRefName": "feat/theme-picker",
+          "baseRefName": "main",
+          "isCrossRepository": false,
+          "changedFiles": 2,
+          "additions": 20,
+          "deletions": 0,
+          "reviewDecision": null,
+          "totalCommentsCount": 0,
+          "viewerDidAuthor": true,
+          "reviewRequests": {
+            "nodes": []
+          },
+          "latestReviews": {
+            "nodes": []
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "0000000000000000000000000000000000000000",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "totalCount": 1,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": [],
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Test",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "PR_kwDOAAAAAM4AAAGi",
+          "number": 418,
+          "title": "Add fuzzy history palette (⌃R) with per-directory ranking",
+          "state": "OPEN",
+          "isDraft": false,
+          "url": "https://github.com/nyx-term/nyx/pull/418",
+          "updatedAt": "2026-12-20T22:00:00Z",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "author": {
+            "login": "you-dev",
+            "name": "You Dev"
+          },
+          "headRefName": "feat/history-palette",
+          "baseRefName": "main",
+          "isCrossRepository": false,
+          "changedFiles": 9,
+          "additions": 212,
+          "deletions": 31,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "totalCommentsCount": 6,
+          "viewerDidAuthor": true,
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "User",
+                  "login": "kenji-m",
+                  "name": "Kenji Mori"
+                }
+              }
+            ]
+          },
+          "latestReviews": {
+            "nodes": [
+              {
+                "state": "APPROVED",
+                "submittedAt": "2026-12-20T21:00:00Z",
+                "author": {
+                  "login": "zoe-a",
+                  "name": "Zoë Ångström"
+                }
+              }
+            ]
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "0000000000000000000000000000000000000000",
+                  "statusCheckRollup": {
+                    "state": "FAILURE",
+                    "contexts": {
+                      "totalCount": 2,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "FAILURE",
+                          "count": 1
+                        },
+                        {
+                          "state": "SUCCESS",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": [],
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Build NyX.app",
+                          "status": "COMPLETED",
+                          "conclusion": "FAILURE"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "Test",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "search": {
+      "nodes": [
+        {
+          "number": 300,
+          "state": "CLOSED",
+          "isDraft": false,
+          "headRefName": "feat/history-palette",
+          "isCrossRepository": false,
+          "updatedAt": "2026-12-21T00:00:00Z",
+          "url": "https://github.com/nyx-term/nyx/pull/300"
+        },
+        {
+          "number": 418,
+          "state": "OPEN",
+          "isDraft": false,
+          "headRefName": "feat/history-palette",
+          "isCrossRepository": false,
+          "updatedAt": "2026-12-20T22:00:00Z",
+          "url": "https://github.com/nyx-term/nyx/pull/418"
+        },
+        {},
+        {
+          "number": 396,
+          "state": "MERGED",
+          "isDraft": false,
+          "headRefName": "fix/scrollback-clamp",
+          "isCrossRepository": false,
+          "updatedAt": "2026-12-18T00:00:00Z",
+          "url": "https://github.com/nyx-term/nyx/pull/396"
+        },
+        {
+          "number": 350,
+          "state": "OPEN",
+          "isDraft": false,
+          "headRefName": "main",
+          "isCrossRepository": true,
+          "updatedAt": "2026-12-10T00:00:00Z",
+          "url": "https://github.com/nyx-term/nyx/pull/350"
+        },
+        {
+          "number": 401,
+          "state": "MERGED",
+          "isDraft": false,
+          "headRefName": "chore/wgpu-24",
+          "isCrossRepository": false,
+          "updatedAt": "2026-12-14T00:00:00Z",
+          "url": "https://github.com/nyx-term/nyx/pull/401"
+        }
+      ]
+    }
+  }
+}

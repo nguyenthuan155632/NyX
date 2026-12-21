@@ -14,12 +14,12 @@
 //! All calls block and have a time limit; run them on a worker thread.
 //!
 //! ```no_run
-//! use nyx_git::{Repo, github::{GitHub, PrFilter}};
+//! use nyx_git::{Repo, github::{GitHub, PrFilter, PrSort}};
 //!
 //! let repo = Repo::open("/path/to/checkout")?;
 //! let gh = GitHub::for_repo(&repo)?;
 //! let counts = gh.pr_counts()?;
-//! let page = gh.pull_requests(PrFilter::Open, None)?;
+//! let page = gh.pull_requests(PrFilter::Open, PrSort::Updated, None)?;
 //! println!("{} open on {}", counts.open, gh.name_with_owner());
 //! for pr in &page.prs {
 //!     println!("#{} {} ({})", pr.number, pr.title, pr.review.label());
@@ -49,18 +49,17 @@ use crate::error::{Error, Result};
 use crate::repo::Repo;
 use crate::run::{Program, REPO_ENV, run_process};
 
-pub use actions::{LineComment, MergeOptions, PendingReview, ReviewEvent, ReviewTarget, Side};
+pub use actions::{CommentKind, LOG_LIMIT, LineComment, MergeOptions, NewPullRequest, PendingReview, PrChange, ReviewEvent, ReviewTarget, Side};
 pub use cache::Cached;
 pub use detail::{
-    Check, Label, MergeBox, MergeMethodOption, MergeState, Mergeable, PrComment, PrCommit, PullRequestDetail, Review, ReviewState, ReviewThread, Reviewer, TabCounts,
-    ThreadComment, TimelineItem, merge_box,
+    ActionsRun, AutoMerge, Check, CommentMeta, Label, MergeBox, MergeMessage, MergeMethodOption, MergeState, Mergeable, PrComment, PrCommit, PullRequestDetail, Reaction,
+    ReactionContent, Review, ReviewState, ReviewThread, Reviewer, TabCounts, ThreadComment, TimelineItem, merge_box,
 };
 pub use files::{FileViewed, PrFile, PrFiles, split_path};
 pub use list::{
-    Attention, AttentionReason, BranchPr, CheckState, ChecksSummary, Person, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, Watch, attention, filter_prs,
-    find_branch_pr, sort_by_updated,
+    Attention, AttentionReason, BranchPr, CheckState, ChecksSummary, Person, PrCounts, PrFilter, PrPage, PrSort, PrState, PullRequest, ReviewSummary, Watch, attention, filter_prs,
+    find_branch_pr,
 };
-pub use locate::find_gh;
 pub use repo::{MergeMethod, MergeMethods, RepoInfo};
 
 /// How long a read may take before gh is killed.
@@ -209,17 +208,6 @@ impl GitHub {
         self.write_timeout = write;
     }
 
-    /// The repository's page, for "open on GitHub".
-    pub fn web_url(&self) -> String {
-        format!("https://{}/{}/{}", self.host, self.owner, self.name)
-    }
-
-    /// A pull request's page, for "open on GitHub" and "copy link". The
-    /// same as [`PullRequest::url`] without asking GitHub.
-    pub fn pull_request_url(&self, number: u32) -> String {
-        format!("{}/pull/{number}", self.web_url())
-    }
-
     /// `[HOST/]OWNER/REPO` as gh's `--repo` takes it.
     pub(crate) fn repo_arg(&self) -> String {
         format!("{}/{}/{}", self.host, self.owner, self.name)
@@ -333,8 +321,6 @@ mod tests {
     #[test]
     fn urls_and_repo_argument() {
         let gh = gh();
-        assert_eq!(gh.web_url(), "https://github.com/nyx-term/nyx");
-        assert_eq!(gh.pull_request_url(418), "https://github.com/nyx-term/nyx/pull/418");
         assert_eq!(gh.repo_arg(), "github.com/nyx-term/nyx");
         assert_eq!(gh.name_with_owner(), "nyx-term/nyx");
         assert_eq!(gh.graphql_args(), ["api", "graphql", "--hostname", "github.com", "--input", "-"]);

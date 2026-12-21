@@ -418,12 +418,7 @@ mod tests {
     use super::super::*;
     use super::*;
 
-    struct Fake;
-    impl Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn view(width: f32, total: usize, first: usize, rows: usize) -> SidebarView {
         SidebarView {

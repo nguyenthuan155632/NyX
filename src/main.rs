@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nyx_pty::{Pty, TermLock, WindowSize};
 use nyx_vt::{Point, Scroll, SelectionKind, Side, TermMode};
@@ -620,11 +620,29 @@ struct ChromeKey {
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,
     sidebar: Option<ui::SidebarView>,
-    git: Option<ui::GitView>,
+    /// The Git panel, while it shows (`git_key`): its view is built only
+    /// when the layout is.
+    git: Option<GitKey>,
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,
     recent: [Option<usize>; 2],
+}
+
+/// What the Git panel's view depends on beyond the window's size: its
+/// changes (`gitpanel::Watched::rev`), and the minute, as the ages it shows
+/// ("3 minutes ago") are of the time it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GitKey {
+    rev: u64,
+    minute: u64,
+}
+
+/// The Git panel's part of the chrome's key: none while it is hidden. No
+/// view is built for it.
+fn git_key(git: &gitpanel::Watched, now: SystemTime) -> Option<GitKey> {
+    let minute = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    git.open.then(|| GitKey { rev: git.rev(), minute })
 }
 
 #[derive(PartialEq)]
@@ -680,8 +698,8 @@ struct Win {
     find: Option<find::FindState>,
     /// The file tree on the left (⌘B).
     sidebar: sidebar::Sidebar,
-    /// The Git panel on the right (⇧⌘G).
-    git: gitpanel::Panel,
+    /// The Git panel on the right (⇧⌘G), with a count of its changes.
+    git: gitpanel::Watched,
     drag: Option<Drag>,
     /// Pane that got the presses of the buttons held: it keeps receiving
     /// motion and their releases even when the mouse leaves it.
@@ -829,6 +847,14 @@ impl Win {
         if hit != self.hover {
             self.hover = hit;
             self.window.request_redraw();
+            // The panel's link moved from under the pointer: the hand goes
+            // with it (while ⌘ is held a pane's link has it, which
+            // `update_link_hover` keeps).
+            if self.icon == CursorIcon::Pointer && !matches!(hit, Hit::GitLink(_)) && !self.mods.super_key() {
+                let (x, y) = self.pos();
+                let text = self.cursor_in && hit == Hit::None && self.pane_at(x, y).is_some() && self.divider_at(x, y).is_none();
+                set_icon(self, if text { CursorIcon::Text } else { CursorIcon::Default });
+            }
         }
     }
 
@@ -1145,7 +1171,7 @@ impl App {
                         let _ = proxy.send_event(UserEvent::GitPanel(id));
                     });
                     git.set_mono(mono);
-                    git
+                    gitpanel::Watched::new(git)
                 },
                 sidebar: sidebar::Sidebar::new({
                     let proxy = self.proxy.clone();
@@ -1779,12 +1805,13 @@ impl App {
 
     /// The focused pane of `wid` gets the keys: the sidebar lets go of them
     /// and the fields over the panes (search, finder, history, a tab's
-    /// name) close, so an editor's question there can be answered.
+    /// name) close, so an editor's question there can be answered; nor
+    /// does the Git panel hide the pane (`git_lets_go`).
     fn give_keys_to_pane(&mut self, wid: WindowId) {
         self.drop_sidebar_popups(wid);
+        self.git_lets_go(wid, true);
         if let Some(win) = self.windows.get_mut(&wid) {
             win.sidebar.focused = false;
-            win.git.blur();
             let rename = win.tabs.iter().any(|t| t.rename.is_some());
             let (find, finder, history) = (win.find.is_some(), win.finder.is_some(), win.history.is_some());
             // The name typed is kept, as when clicking elsewhere.
@@ -1933,7 +1960,10 @@ impl App {
             .map(|win| WindowState {
                 frame: win.saved_frame(),
                 sidebar: Some(session::SidebarState { open: win.sidebar.open, width: win.sidebar.width }),
-                git: win.git.open.then_some(session::GitState { open: true }),
+                git: {
+                    let g = session::GitState { open: win.git.open, section: Some(win.git.section()).filter(|&s| s != gitpanel::Section::Overview).and_then(|s| s.key().chars().next()), expanded: win.git.expanded };
+                    (g != session::GitState::default()).then_some(g)
+                },
                 active: win.active,
                 tabs: win
                     .tabs
@@ -2021,9 +2051,15 @@ impl App {
                 win.sidebar.open = saved.open;
                 win.sidebar.width = saved.width;
             }
-            // Reopened, the panel shows; the keys stay with the panes.
+            // Reopened, the panel shows; the keys stay with the panes,
+            // unless it was expanded over them.
             if let (Some(saved), Some(win)) = (state.git, self.windows.get_mut(&wid)) {
                 win.git.open = saved.open;
+                win.git.expanded = saved.expanded;
+                win.git.focused = saved.open && saved.expanded;
+                if let Some(s) = saved.section.and_then(|c| gitpanel::Section::of_key(&c.to_string())) {
+                    win.git.go(s);
+                }
             }
             let mut active = 0;
             for (index, tab) in state.tabs.iter().enumerate() {
@@ -2231,8 +2267,8 @@ impl App {
             // Another pane has the focus: the keys are the pane's again.
             if let Some(win) = self.windows.get_mut(&wid) {
                 win.sidebar.focused = false;
-                win.git.blur();
             }
+            self.git_lets_go(wid, true);
         }
         // The search belongs to the pane it searches.
         if let Some(win) = self.windows.get_mut(&wid)
@@ -2496,7 +2532,7 @@ impl App {
                 let current = pane.and_then(Pane::editor_file);
                 win.sidebar.view(rows, current, w)
             }),
-            git: win.git.open.then(|| win.git.view(win.scale())),
+            git: git_key(&win.git, SystemTime::now()),
             hover: win.hover,
             tab_scroll: win.tab_scroll[active_kind.index()],
             reveal_active: win.reveal_active,
@@ -2543,6 +2579,7 @@ impl App {
             query: query.clone(),
             count: count.clone(),
         });
+        let git = key.git.map(|_| win.git.view(key.scale));
         let state = ui::UiState {
             width: key.width,
             height: key.height,
@@ -2557,7 +2594,7 @@ impl App {
             find: find.as_ref(),
             watermark: key.watermark,
             sidebar: key.sidebar.as_ref(),
-            git: key.git.as_ref(),
+            git: git.as_ref(),
             hover: key.hover,
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,
@@ -3097,14 +3134,15 @@ impl App {
 
     fn run(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
         // The search field gets the keys: the Git panel lets go of them,
-        // or what is typed there would go to the panel.
+        // or what is typed there would go to the panel; nor does the panel
+        // hide the field (expanded, or over the panes).
         let searched = action.searches() && self.focused_pane(wid).is_some();
+        if searched {
+            self.git_lets_go(wid, true);
+        }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
-        if searched {
-            win.git.blur();
-        }
         let (count, active) = (win.tabs.len(), win.active);
         match action {
             Action::NewTab => {
@@ -3186,7 +3224,6 @@ impl App {
             Action::FocusSidebar => self.focus_sidebar(wid),
             Action::ToggleGit => self.toggle_git(wid),
             Action::ExpandGit => self.expand_git(wid),
-            Action::GitCommand => self.git_command(wid),
             Action::SelectAll => {
                 if let Some(pane) = self.focused(wid) {
                     let mut guard = pane.term.lock();
@@ -4337,7 +4374,6 @@ fn tilde(path: &Path) -> String {
 
 /// The sidebar (⌘B).
 impl App {
-    /// The sidebar follows the focused pane's project and git changes.
     /// ⇧⌘G or the title bar's chip: show the Git panel with the keys, or
     /// hide it.
     fn toggle_git(&mut self, wid: WindowId) {
@@ -4367,20 +4403,33 @@ impl App {
         if let Some(win) = self.windows.get_mut(&wid) {
             win.git.toggle_expanded();
         }
+        // Over the whole window, it has the keys: the panes it hides do not.
+        if self.windows.get(&wid).is_some_and(|w| w.git.expanded) {
+            self.git_takes_keys(wid);
+        }
+        self.mark_session();
+        self.update_ime_area(wid);
         self.redraw(wid);
     }
 
-    /// ⌘K: the panel's command field, when the panel is shown.
-    fn git_command(&mut self, wid: WindowId) {
-        if !self.windows.get(&wid).is_some_and(|w| w.git.open) {
+    /// The keys leave the Git panel for the panes, or for the sidebar
+    /// (`overlay_too` false: a panel over the panes leaves it in sight):
+    /// the panel stops hiding what gets them. Expanded, it narrows; over
+    /// the panes of a narrow window, it closes; docked, it stays. Every way
+    /// the keys go from the panel to the panes comes through here: Esc,
+    /// a ⌘ key the editor or a search takes, another pane focused, a click
+    /// elsewhere, a pane that must answer.
+    fn git_lets_go(&mut self, wid: WindowId, overlay_too: bool) {
+        let Some(win) = self.windows.get_mut(&wid) else {
             return;
+        };
+        let (closed, narrowed) = win.git.let_go(overlay_too);
+        if closed || narrowed {
+            self.relayout(wid);
+            self.mark_session();
+            self.update_ime_area(wid);
+            self.redraw(wid);
         }
-        self.git_takes_keys(wid);
-        if let Some(win) = self.windows.get_mut(&wid) {
-            win.git.focus_command();
-        }
-        self.update_ime_area(wid);
-        self.redraw(wid);
     }
 
     /// The panel gets the keys: the sidebar lets go of them, and what was
@@ -4419,19 +4468,24 @@ impl App {
             Outcome::Handled => {}
             Outcome::Unhandled => {
                 let mods = self.windows.get(&wid).map_or_else(ModifiersState::empty, |w| w.mods);
-                // Editing keys have no pane to act on while the panel has
-                // the keys.
-                if let Some(event) = event.filter(|_| mods.super_key())
+                // ⌘S, ⌘W, ⌘F and ⌘G the panel does not take are the
+                // editor's, in the focused pane, as from the sidebar: the
+                // keys go back to it. Not ⇧⌘G, which hides the panel that
+                // has the keys rather than being the editor's previous
+                // match. Other editing keys have no pane to act on while
+                // the panel has the keys.
+                if let Some(event) = event.filter(|e| mods.super_key() && cmd_action(e, mods) != Some(Action::ToggleGit))
+                    && let Some(bytes) = self.editor_takes(wid, event)
+                {
+                    self.git_lets_go(wid, true);
+                    self.send_to_editor(wid, bytes);
+                } else if let Some(event) = event.filter(|_| mods.super_key())
                     && let Some(action) = cmd_action(event, mods).filter(|&a| !sidebar_ignores(a))
                 {
                     self.run(event_loop, wid, action);
                 }
             }
-            Outcome::ToPanes => {
-                if let Some(win) = self.windows.get_mut(&wid) {
-                    win.git.blur();
-                }
-            }
+            Outcome::ToPanes => self.git_lets_go(wid, true),
             Outcome::Paste => {
                 let text = self.clipboard_text();
                 if let Some(win) = self.windows.get_mut(&wid) {
@@ -4449,12 +4503,25 @@ impl App {
             }
             Outcome::Copy(text) => self.set_clipboard(text),
             // As the history palette puts a command at the prompt: pasted,
-            // not run, in the pane that gets the keys back. A preview
-            // takes no paste.
+            // not run, in the pane that gets the keys back, when that is a
+            // shell at its prompt. Anywhere else (an editor, a preview, a
+            // program running: vim would take the letters as commands, a
+            // REPL as input) it is put on the clipboard, and the panel,
+            // which keeps the keys, says so.
             Outcome::TypeAtPrompt(text) => {
-                self.give_keys_to_pane(wid);
-                if !self.focused(wid).is_some_and(|p| p.preview.is_some()) {
+                let at_prompt = self.focused(wid).is_some_and(|p| {
+                    let shell = !p.ended && p.editor.is_none() && p.preview.is_none() && !input::editor_mode(p.mode());
+                    shell && self.running([p.id]).is_empty()
+                });
+                if at_prompt {
+                    self.give_keys_to_pane(wid);
                     self.paste(wid, &text);
+                } else {
+                    self.set_clipboard(text.clone());
+                    if let Some(win) = self.windows.get_mut(&wid) {
+                        win.git.focused = true;
+                        win.git.notify(&format!("Copied: {text}"), "Paste it at a shell prompt: the focused pane is not at one.");
+                    }
                 }
             }
         }
@@ -4469,6 +4536,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        win.git.set_shift(win.mods.shift_key());
         let out = win.git.press(hit, Instant::now());
         self.git_outcome(event_loop, wid, out, None);
     }
@@ -4537,12 +4605,14 @@ impl App {
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
         self.sync_sidebar(wid);
+        // An expanded panel would hide the sidebar; one over the panes
+        // leaves it in sight.
+        self.git_lets_go(wid, false);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
         let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
         win.sidebar.focused = true;
-        win.git.blur();
         if let Some(tree) = win.sidebar.tree_mut()
             && tree.selected().is_none()
         {
@@ -5395,6 +5465,7 @@ impl App {
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
             (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField, _, _) => CursorIcon::Text,
+            (Hit::GitLink(_), _, _) => CursorIcon::Pointer,
             _ => CursorIcon::Default,
         };
         // While Cmd is held the hand over a link is managed below.
@@ -5463,7 +5534,7 @@ impl App {
         }
         if found {
             set_icon(win, CursorIcon::Pointer);
-        } else if win.icon == CursorIcon::Pointer {
+        } else if win.icon == CursorIcon::Pointer && !matches!(win.hit(x, y), Hit::GitLink(_)) {
             let text = win.cursor_in && win.pane_at(x, y).is_some() && win.hit(x, y) == Hit::None;
             set_icon(win, if text { CursorIcon::Text } else { CursorIcon::Default });
         }
@@ -5695,9 +5766,13 @@ impl App {
             win.window.request_redraw();
         }
         if win.git.focused && !on_git(hit) && hit != Hit::GitButton {
-            win.git.blur();
             win.window.request_redraw();
+            let sidebar = matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField);
+            self.git_lets_go(wid, !sidebar);
         }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return true;
+        };
         if on_git(hit) {
             self.git_click(event_loop, wid, hit);
             return true;
@@ -5803,9 +5878,13 @@ impl App {
             | Hit::GitSection(_)
             | Hit::GitHelp
             | Hit::GitExpand
+            | Hit::GitFetch
             | Hit::GitField(_)
             | Hit::GitRow(_)
+            | Hit::GitRowAction(..)
             | Hit::GitAction(_)
+            | Hit::GitItem(_)
+            | Hit::GitLink(_)
             | Hit::GitDialog(_)
             | Hit::GitSheet
             | Hit::GitScrim => {}
@@ -7002,8 +7081,6 @@ fn unbind_menu_quit() {
     }
 }
 
-/// The action for a key pressed with Cmd, if any. An auto-repeat only
-/// repeats actions where that makes sense (see `Action::repeats`).
 /// `cmd_action` while a pane's search field has the keys: ⇧⌘G is the
 /// previous match there (see `actions::in_search`), held down or not.
 fn find_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
@@ -7021,9 +7098,13 @@ fn on_git(hit: Hit) -> bool {
             | Hit::GitSection(_)
             | Hit::GitHelp
             | Hit::GitExpand
+            | Hit::GitFetch
             | Hit::GitField(_)
             | Hit::GitRow(_)
+            | Hit::GitRowAction(..)
             | Hit::GitAction(_)
+            | Hit::GitItem(_)
+            | Hit::GitLink(_)
             | Hit::GitDialog(_)
             | Hit::GitSheet
             | Hit::GitScrim
@@ -7058,6 +7139,8 @@ fn git_key_of(event: &KeyEvent, mods: ModifiersState) -> gitpanel::Key {
     }
 }
 
+/// The action for a key pressed with Cmd, if any. An auto-repeat only
+/// repeats actions where that makes sense (see `Action::repeats`).
 fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
     let action = match (&event.logical_key, mods.alt_key()) {
         (Key::Named(key), true) => match key {
@@ -7407,6 +7490,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chrome's key for the Git panel builds no view: typing in a pane
+    /// redraws with the same key, and the chrome is not laid out again.
+    /// A change of the panel, or of the minute its ages are counted in,
+    /// is another key.
+    #[test]
+    fn the_git_panel_key_builds_no_view() {
+        let mut git = gitpanel::Watched::new(gitpanel::Panel::default());
+        let now = SystemTime::now();
+        assert_eq!(git_key(&git, now), None, "hidden");
+        git.toggle();
+        let views = gitpanel::VIEWS.with(std::cell::Cell::get);
+        let key = git_key(&git, now);
+        assert!(key.is_some());
+        for _ in 0..100 {
+            // What a frame does with the panel while a pane is typed in.
+            git.follow(None, None);
+            let _ = git.poll();
+            let _ = git.due(Instant::now());
+            assert_eq!(git_key(&git, now), key);
+        }
+        assert_eq!(gitpanel::VIEWS.with(std::cell::Cell::get), views, "no view built");
+        assert_ne!(git_key(&git, now + Duration::from_secs(60)), key, "a minute later");
+        git.blur();
+        assert_ne!(git_key(&git, now), key, "a change");
+    }
 
     #[test]
     fn file_badges_are_short_extensions() {

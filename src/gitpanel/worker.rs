@@ -243,26 +243,27 @@ impl Spawn for Threads {
 }
 
 /// Tasks kept until a test runs them (`Manual::run_all`).
+#[cfg(test)]
 #[derive(Clone, Default)]
 pub struct Manual {
     pub tasks: Arc<Mutex<Vec<Task>>>,
 }
 
+#[cfg(test)]
 impl Spawn for Manual {
     fn spawn(&self, task: Task) {
         self.tasks.lock().unwrap_or_else(|e| e.into_inner()).push(task);
     }
 }
 
+#[cfg(test)]
 impl Manual {
     /// The tasks waiting, taken: `(lane, tag)` of each.
-    #[cfg(test)]
     pub fn waiting(&self) -> Vec<(&'static str, &'static str)> {
         self.tasks.lock().unwrap().iter().map(|t| (t.lane(), t.tag())).collect()
     }
 
     /// Run every task waiting, in order, and return their answers.
-    #[cfg(test)]
     pub fn run_all(&self) -> Vec<Done> {
         let tasks: Vec<Task> = std::mem::take(&mut *self.tasks.lock().unwrap());
         tasks.into_iter().map(Task::run).collect()
@@ -299,6 +300,7 @@ impl Hub {
 
     /// Jobs wait in `Manual` until run by hand; answers are given to
     /// `receive`.
+    #[cfg(test)]
     pub fn manual() -> (Hub, Manual) {
         let m = Manual::default();
         (Hub::with(Box::new(m.clone()), None), m)

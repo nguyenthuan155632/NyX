@@ -132,7 +132,7 @@ pub(crate) struct Base {
 /// `https://host/owner/repo.git`, `ssh://git@host:22/owner/repo.git`,
 /// `git@host:owner/repo.git`, `git://host/owner/repo`. `None` for local
 /// paths and URLs without an owner and a repository.
-pub fn parse_remote_url(url: &str) -> Option<RemoteUrl> {
+pub(crate) fn parse_remote_url(url: &str) -> Option<RemoteUrl> {
     let url = url.trim();
     let (authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
         if scheme.eq_ignore_ascii_case("file") {

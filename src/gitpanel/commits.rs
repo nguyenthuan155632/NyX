@@ -21,13 +21,15 @@ use super::diffpane::DiffPane;
 use super::input::Input;
 use super::list::Page;
 use super::screen::{self, Command, Ctx, Reply, Screen};
-use super::shared;
-use super::worker::{Done, INDEX, Job};
+use super::shared::{self, short_sha as short};
+use super::worker::{Done, INDEX, Job, READ};
 use super::{BANNER, Key, Mods};
 use crate::ui::git::commits::{self as cv, CommitRow, CommitsView, DetailBody, DetailView, FileLine, NameFieldView, PITCH, ROW_H, RefChip, RefStyle};
 use crate::ui::git::diff::Part;
 use crate::ui::git::graph::{self, GraphCell};
-use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, Hint, Icon, NoticeView, ScreenView, Span, Status as Letter, Tone};
+use crate::ui::git::{
+    ActionView, BannerView, Body, ButtonKind, ButtonView, ChipStyle, ChipView, Hint, Icon, Inline, Lead, NoticeView, OneLine, RowView, ScreenView, Span, Status as Letter, Tone,
+};
 
 /// The lane of the log's pages, and of a commit's detail.
 pub const LOG: &str = "log";
@@ -51,6 +53,25 @@ pub const ACT_COPY: u8 = 2;
 pub const ACT_BRANCH: u8 = 3;
 pub const ACT_TAG: u8 = 4;
 pub const ACT_FIELD: u8 = 5;
+/// The scope's ▾: the branch picker (`⇧B`).
+pub const ACT_PICK: u8 = 6;
+
+/// The page that picks whose history the log shows.
+pub const PICK: &str = "@branch";
+
+fn is_pick(page: &Page) -> bool {
+    matches!(page, Page::Detail(id) if id == PICK)
+}
+
+/// A choice of the branch picker.
+#[derive(Clone, Debug, PartialEq)]
+enum Choice {
+    All,
+    /// The current branch, whichever it is.
+    Head,
+    /// A local or remote branch by name.
+    Rev(String, bool),
+}
 pub const ACT_FILE: u8 = 16;
 
 /// The list's share of the height it and the detail have (in whole rows,
@@ -77,25 +98,8 @@ pub fn window(top: f32, room: f32, n: usize) -> (usize, usize) {
     (first.min(end), end)
 }
 
-/// "now", "5m", "2h", "3d", "4mo", "2y": a commit's age in its column.
-pub fn short_age(secs: u64) -> String {
-    const DAY: u64 = 86_400;
-    match secs {
-        0..60 => "now".into(),
-        60..3_600 => format!("{}m", secs / 60),
-        3_600..DAY => format!("{}h", secs / 3_600),
-        DAY..2_592_000 => format!("{}d", secs / DAY),
-        2_592_000..31_536_000 => format!("{}mo", secs / 2_592_000),
-        _ => format!("{}y", secs / 31_536_000),
-    }
-}
-
 fn time_of(secs: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64)
-}
-
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(7)]
 }
 
 /// A commit's ref chips: HEAD, the current branch, other branches, remote
@@ -118,10 +122,8 @@ pub fn chips(refs: &[nyx_git::RefLabel]) -> Vec<RefChip> {
 /// A file of the detail.
 pub fn file_line(f: &FileChange) -> FileLine {
     let path = f.display_path();
-    let (dir, name) = match path.rfind('/') {
-        Some(i) => (path[..=i].to_string(), path[i + 1..].to_string()),
-        None => (String::new(), path),
-    };
+    let (dir, name) = shared::split_path(&path);
+    let (dir, name) = (dir.to_string(), name.to_string());
     let counts = if f.binary { None } else { Some(f.lines.map_or((0, 0), |l| (l.added, l.removed))) };
     FileLine { status: Letter::of(f.status), dir, name, counts }
 }
@@ -202,8 +204,11 @@ fn sig(st: &Status) -> Sig {
 
 #[derive(Default)]
 pub struct Commits {
-    /// Every branch, not only HEAD's history.
-    all: bool,
+    /// Whose history: HEAD's, every branch's, or one branch's.
+    scope: LogScope,
+    /// The branches the picker lists, local then remote (remote ones
+    /// flagged), once read; why they could not be.
+    names: Option<Result<Vec<(String, bool)>, Error>>,
     /// Goes up with each read from the start: pages of an older list are
     /// dropped.
     round: u64,
@@ -246,7 +251,7 @@ pub struct Commits {
 
 impl Commits {
     fn query(&self, skip: usize, limit: usize) -> LogQuery {
-        let scope = if self.all { LogScope::All } else { LogScope::Head };
+        let scope = self.scope.clone();
         let filter = (!self.filter.is_empty()).then(|| self.filter.clone());
         LogQuery { scope, skip, after: None, limit, filter }
     }
@@ -417,10 +422,128 @@ impl Commits {
         }
     }
 
+    /// `a`: every branch, or back to the current one.
     fn toggle_scope(&mut self, ctx: &Ctx) -> Reply {
-        self.all = !self.all;
-        self.load(ctx, false);
+        let to = if self.scope == LogScope::All { LogScope::Head } else { LogScope::All };
+        self.set_scope(to, ctx);
         Reply::Handled
+    }
+
+    fn set_scope(&mut self, to: LogScope, ctx: &Ctx) {
+        if self.scope != to {
+            self.scope = to;
+            self.load(ctx, false);
+        }
+    }
+
+    /// What the scope button says: "All branches", the current branch, or
+    /// the branch picked.
+    fn scope_label(&self, ctx: &Ctx) -> String {
+        match &self.scope {
+            LogScope::All => "All branches".into(),
+            LogScope::Head => Self::branch_name(ctx),
+            LogScope::Rev(r) => r.clone(),
+        }
+    }
+
+    /// `⇧B`, the ▾: the picker, its branches read again.
+    fn open_pick(&mut self, ctx: &Ctx) -> Reply {
+        self.read_names(ctx);
+        Reply::Push(Page::Detail(PICK.into()))
+    }
+
+    /// Read the branches the picker lists (again).
+    fn read_names(&mut self, ctx: &Ctx) {
+        if self.names.as_ref().is_none_or(|n| n.is_err()) {
+            self.names = None;
+        }
+        ctx.run(
+            Job::on_repo(READ, "scope_branches", |r| {
+                let b = r.branches(super::shared::epoch(SystemTime::now()))?;
+                let local = b.local.into_iter().map(|b| (b.name, false));
+                let remote = b.remotes.into_iter().flat_map(|r| r.branches).map(|b| (b.name(), true));
+                Ok(local.chain(remote).collect::<Vec<_>>())
+            })
+            .coalesced(),
+        );
+    }
+
+    /// The picker's choices that hold `filter`: every branch, the current
+    /// one, then the others, local before remote.
+    fn choices(&self, filter: &str, ctx: &Ctx) -> Vec<Choice> {
+        let f = filter.trim().to_lowercase();
+        let holds = |s: &str| f.is_empty() || s.to_lowercase().contains(&f);
+        let current = ctx.git.status.as_ref().and_then(|s| s.head.branch().map(str::to_string));
+        let mut v = Vec::new();
+        if holds("All branches") {
+            v.push(Choice::All);
+        }
+        if holds(&Self::branch_name(ctx)) {
+            v.push(Choice::Head);
+        }
+        if let Some(Ok(names)) = &self.names {
+            v.extend(names.iter().filter(|(n, remote)| (*remote || current.as_deref() != Some(n)) && holds(n)).map(|(n, remote)| Choice::Rev(n.clone(), *remote)));
+        }
+        v
+    }
+
+    /// The picker's page: its rows, or why there are none.
+    fn pick_view(&self, ctx: &Ctx) -> ScreenView {
+        let footer = vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "show its history"), Hint::new(&["/"], "filter"), Hint::new(&["Esc"], "back")];
+        let mut v = ScreenView { filter: Some("Filter branches".into()), footer, ..ScreenView::default() };
+        let rows: Vec<RowView> = self
+            .choices(ctx.filter, ctx)
+            .into_iter()
+            .map(|c| {
+                let (name, word) = match &c {
+                    Choice::All => ("All branches".to_string(), None),
+                    Choice::Head => (Self::branch_name(ctx), Some("current")),
+                    Choice::Rev(n, remote) => (n.clone(), remote.then_some("remote")),
+                };
+                let on = match (&c, &self.scope) {
+                    (Choice::All, LogScope::All) | (Choice::Head, LogScope::Head) => true,
+                    (Choice::Rev(n, _), LogScope::Rev(r)) => n == r,
+                    _ => false,
+                };
+                let mut right = Vec::new();
+                if let Some(w) = word {
+                    right.push(Inline::Chip(ChipView { text: w.into(), style: ChipStyle::Word, ..ChipView::default() }));
+                }
+                if on {
+                    right.push(Inline::Text(Span::plain("shown").tone(Tone::Mint)));
+                }
+                let text = if c == Choice::All { vec![Span::plain(&name)] } else { vec![Span::mono(&name)] };
+                RowView::One(OneLine { lead: Lead::None, text, right, hints: vec![Hint::new(&["↩"], "show")], keep_last: true, button: None })
+            })
+            .collect();
+        v.body = match &self.names {
+            Some(Err(e)) if rows.len() <= 2 && ctx.filter.trim().is_empty() => {
+                v.banner = Some(BannerView { strong: "Could not read the branches.".into(), text: e.to_string(), action: Some(ButtonView { label: "Retry".into(), kind: ButtonKind::Default, icon: None, keys: Some("r".into()), disabled: false }) });
+                Body::Rows(rows)
+            }
+            None if rows.len() <= 2 => screen::loading("Reading branches…", Icon::Branch),
+            _ if rows.is_empty() => {
+                let text = vec![Span::plain("No branch has “"), Span::mono(ctx.filter.trim()), Span::plain("” in its name.")];
+                screen::empty(Icon::Search, Tone::Text2, "No branches match", text, Vec::new())
+            }
+            _ => Body::Rows(rows),
+        };
+        v
+    }
+
+    /// ↩ on the picker's row `row`: the log of that choice, back on the
+    /// list.
+    fn pick(&mut self, row: Option<usize>, ctx: &Ctx) -> Reply {
+        let Some(c) = row.and_then(|r| self.choices(ctx.filter, ctx).into_iter().nth(r)) else {
+            return Reply::Handled;
+        };
+        let to = match c {
+            Choice::All => LogScope::All,
+            Choice::Head => LogScope::Head,
+            Choice::Rev(n, _) => LogScope::Rev(n),
+        };
+        self.set_scope(to, ctx);
+        Reply::Command(Command::Back)
     }
 
     fn copy(&mut self, sha: String) -> Reply {
@@ -552,7 +675,7 @@ impl Commits {
             merge: c.is_merge(),
             author: c.author_name.clone(),
             sha: c.short_sha.clone(),
-            age: short_age(shared::age(time_of(c.author_time), now)),
+            age: shared::short_secs(shared::age(time_of(c.author_time), now)),
         }
     }
 
@@ -620,14 +743,16 @@ impl Commits {
         let rows = (first..end).map(|i| self.row(i, lanes > 0, ctx.now)).collect();
         let selected = self.selected.as_ref().and_then(|s| self.index.get(s).copied());
         let empty = (n == 0).then(|| {
-            let scope = if self.all { "any branch".to_string() } else { Self::branch_name(ctx) };
+            let scope = if self.scope == LogScope::All { "any branch".to_string() } else { self.scope_label(ctx) };
             let text = vec![Span::plain("No commit on "), Span::mono(&scope), Span::plain(" has “"), Span::mono(&self.filter), Span::plain("” in its message, author or SHA.")];
             NoticeView { icon: Icon::Search, tone: Tone::Text2, title: "No commits match".into(), text, actions: Vec::new(), note: Vec::new() }
         });
-        let scope = ActionView { button: cv::scope_button(self.all, &Self::branch_name(ctx)), action: ACT_SCOPE };
+        let scope = ActionView { button: cv::scope_button(&self.scope_label(ctx)), action: ACT_SCOPE };
+        let pick = ActionView { button: cv::pick_button(), action: ACT_PICK };
         let detail = if below > 0.0 { self.detail_view(page, ctx, below) } else { None };
         v.body = Body::Commits(Box::new(CommitsView {
             scope,
+            pick,
             heights: vec![ROW_H; n],
             stops: vec![true; n],
             first,
@@ -646,6 +771,9 @@ impl Commits {
 
 impl Screen for Commits {
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
+        if is_pick(page) && ctx.repo.root.is_some() {
+            return self.pick_view(ctx);
+        }
         let repo = ctx.repo;
         let body = if repo.dir.is_none() {
             screen::loading("Reading commits…", Icon::Commit)
@@ -664,6 +792,14 @@ impl Screen for Commits {
             return self.split_view(page, ctx);
         };
         ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() }
+    }
+
+    fn own_filter(&self, page: &Page) -> bool {
+        is_pick(page)
+    }
+
+    fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
+        if is_pick(page) { self.pick(row, ctx) } else { Reply::Ignored }
     }
 
     fn open(&mut self, page: &Page, row: usize, ctx: &Ctx) -> Option<Page> {
@@ -689,6 +825,12 @@ impl Screen for Commits {
         if m.cmd || m.ctrl || m.alt {
             return Reply::Ignored;
         }
+        if is_pick(page) {
+            if *key == Key::Char("r".into()) {
+                self.read_names(ctx);
+            }
+            return Reply::Handled;
+        }
         if let Page::Detail(_) = page {
             let (w, h) = self.diff_size(ctx);
             if let Some(p) = self.detail.pane.as_mut()
@@ -706,6 +848,7 @@ impl Screen for Commits {
             ("b", Some(sha)) => self.open_field(NameKind::Branch, sha),
             ("t", Some(sha)) => self.open_field(NameKind::Tag, sha),
             ("a", _) => self.toggle_scope(ctx),
+            ("B", _) => self.open_pick(ctx),
             ("r", _) => {
                 self.error = None;
                 self.load(ctx, true);
@@ -722,6 +865,13 @@ impl Screen for Commits {
         if ctx.repo.root.is_none() {
             return if index == ACT_NOTICE && ctx.repo.dir.is_some() { Reply::Command(Command::InitRepo) } else { Reply::Ignored };
         }
+        if is_pick(page) {
+            // The banner's Retry: the branches read again.
+            if index == BANNER {
+                self.read_names(ctx);
+            }
+            return Reply::Handled;
+        }
         let sha = self.target(page, None).map(|c| c.sha.clone());
         match (index, sha) {
             (BANNER, _) | (ACT_NOTICE, _) => {
@@ -730,6 +880,7 @@ impl Screen for Commits {
                 Reply::Handled
             }
             (ACT_SCOPE, _) => self.toggle_scope(ctx),
+            (ACT_PICK, _) => self.open_pick(ctx),
             (ACT_COPY, Some(sha)) => self.copy(sha),
             (ACT_BRANCH, Some(sha)) => self.open_field(NameKind::Branch, sha),
             (ACT_TAG, Some(sha)) => self.open_field(NameKind::Tag, sha),
@@ -749,6 +900,10 @@ impl Screen for Commits {
 
     fn done(&mut self, done: Done, ctx: &Ctx) -> Reply {
         match done.tag {
+            "scope_branches" => {
+                self.names = Some(done.take::<Vec<(String, bool)>>());
+                Reply::Handled
+            }
             "log" | "log_page" => {
                 let page = done.tag == "log_page";
                 let a = match done.take::<LogAnswer>() {
@@ -844,6 +999,16 @@ impl Screen for Commits {
 
     fn shown(&mut self, page: &Page, ctx: &Ctx) {
         self.seen = true;
+        // A commit's page opened from elsewhere (a pull request's commit):
+        // its detail, whether the log shows it or not.
+        if let Page::Detail(sha) = page
+            && !is_pick(page)
+            && self.selected.as_deref() != Some(sha.as_str())
+        {
+            self.selected = Some(sha.clone());
+            self.note = None;
+            self.load_detail(ctx);
+        }
         if (!self.loaded && !self.loading) || std::mem::take(&mut self.dirty) {
             self.dirty = false;
             self.reload(page, ctx);
@@ -872,7 +1037,9 @@ impl Screen for Commits {
     }
 
     fn forget(&mut self) {
-        *self = Commits { all: self.all, ..Commits::default() };
+        // Another repository: a branch picked here may not be one there.
+        let scope = if self.scope == LogScope::All { LogScope::All } else { LogScope::Head };
+        *self = Commits { scope, ..Commits::default() };
     }
 
     fn row_id(&self, page: &Page, row: usize, _ctx: &Ctx) -> Option<String> {
@@ -957,6 +1124,7 @@ impl Screen for Commits {
             k(&["b"], "New branch here"),
             k(&["t"], "New tag here"),
             k(&["a"], "All branches, or the current one"),
+            k(&["⇧B"], "Choose the branch…"),
             k(&["r"], "Refresh, or retry"),
         ]
     }
@@ -1039,6 +1207,7 @@ mod tests {
             mono: 0.6,
             now: time_of(1_700_000_000),
             github: &e.github,
+            shift: false,
         }
     }
 
@@ -1081,10 +1250,12 @@ mod tests {
 
     #[test]
     fn ages_in_their_column() {
+        let short_age = shared::short_secs;
         assert_eq!(short_age(5), "now");
         assert_eq!(short_age(120), "2m");
         assert_eq!(short_age(2 * 3600), "2h");
         assert_eq!(short_age(3 * 86_400), "3d");
+        assert_eq!(short_age(14 * 86_400), "2w", "as the branches and pull requests say it");
         assert_eq!(short_age(70 * 86_400), "2mo");
         assert_eq!(short_age(800 * 86_400), "2y");
     }
@@ -1221,7 +1392,7 @@ mod tests {
         // `a` reads every branch.
         c.field = None;
         c.key(&Page::List, Some(1), &ch("a"), NONE, &cx);
-        assert!(c.all && c.query(0, 1).scope == LogScope::All);
+        assert!(c.scope == LogScope::All && c.query(0, 1).scope == LogScope::All);
         assert_eq!(c.shortcuts()[0], (vec!["↩".to_string()], "Show diff".to_string()));
     }
 
@@ -1341,6 +1512,91 @@ mod tests {
         }
         p.run_jobs();
         assert!(matches!(body(&p), DetailBody::Diff(_)), "{:?}", body(&p));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The branch picker (`⇧B`, the ▾): every branch, the current one, and
+    /// each local and remote branch by name, filtered as typed; ↩ or a
+    /// double-click shows that branch's history. `a` stays the quick
+    /// toggle between every branch and the current one.
+    #[test]
+    fn the_branch_picker_picks_whose_history() {
+        let dir = std::env::temp_dir().join(format!("nyx-commits-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Panel Test"]);
+        git(&dir, &["config", "user.email", "panel@example.invalid"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        git(&dir, &["config", "core.hooksPath", dir.join(".git/no-hooks").to_str().unwrap()]);
+        commit_file(&dir, "a.txt", "one\n", "Root");
+        git(&dir, &["checkout", "-q", "-b", "side"]);
+        commit_file(&dir, "b.txt", "side\n", "Side work");
+        git(&dir, &["checkout", "-q", "main"]);
+        commit_file(&dir, "a.txt", "one\ntwo\n", "Main work");
+
+        let mut p = Panel::default();
+        p.set_window(1440.0, 900.0);
+        p.toggle();
+        p.follow(Some(&dir), None);
+        p.run_jobs();
+        p.go(Section::Commits);
+        p.run_jobs();
+        let subjects = |p: &Panel| commits_view(&screen(p)).rows.iter().map(|r| r.subject.clone()).collect::<Vec<_>>();
+        assert_eq!(subjects(&p), ["Main work", "Root"]);
+        let labels = |p: &Panel| commits_view(&screen(p)).scope.button.label.clone();
+        assert_eq!(labels(&p), "main");
+        // ⇧B opens the picker on the list's rows of branches.
+        p.key(&ch("B"), NONE);
+        assert_eq!(p.stacks[Section::Commits.index()].top().page, Page::Detail(PICK.into()));
+        p.run_jobs();
+        let names = |p: &Panel| match screen(p).body {
+            Body::Rows(rows) => rows
+                .iter()
+                .map(|r| match r {
+                    RowView::One(o) => o.text.iter().map(|s| s.text.clone()).collect::<String>(),
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(names(&p), ["All branches", "main", "side"]);
+        // Filtered as typed, in the picker's own filter: the log's is
+        // left as it was.
+        p.key(&ch("/"), NONE);
+        for k in ["s", "i"] {
+            p.key(&ch(k), NONE);
+        }
+        assert_eq!(names(&p), ["side"]);
+        assert_eq!(p.stacks[Section::Commits.index()].depth(), 2, "typing keeps the picker");
+        assert_eq!(p.key(&Key::Enter, NONE), Outcome::Handled);
+        assert_eq!(p.stacks[Section::Commits.index()].depth(), 1, "↩ picks and goes back");
+        assert!(p.filters[Section::Commits.index()].text.is_empty(), "the log's filter is untouched");
+        p.run_jobs();
+        assert_eq!(subjects(&p), ["Side work", "Root"]);
+        assert_eq!(labels(&p), "side");
+        // `a`: every branch; `a` again: the current one.
+        p.key(&ch("a"), NONE);
+        p.run_jobs();
+        assert_eq!((labels(&p).as_str(), subjects(&p).len()), ("All branches", 3));
+        p.key(&ch("a"), NONE);
+        p.run_jobs();
+        assert_eq!(labels(&p), "main");
+        // By mouse: the ▾, then a double-click on a row.
+        assert_eq!(p.click_action(ACT_PICK), Outcome::Handled);
+        p.run_jobs();
+        assert_eq!(names(&p), ["All branches", "main", "side"], "the filter starts empty again");
+        let t = std::time::Instant::now();
+        p.click_row(0, t);
+        p.click_row(0, t);
+        assert_eq!(p.stacks[Section::Commits.index()].depth(), 1);
+        p.run_jobs();
+        assert_eq!(labels(&p), "All branches");
+        // Esc leaves the picker as it was.
+        p.key(&ch("B"), NONE);
+        p.key(&Key::Escape, NONE);
+        assert_eq!((p.stacks[Section::Commits.index()].depth(), labels(&p).as_str()), (1, "All branches"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

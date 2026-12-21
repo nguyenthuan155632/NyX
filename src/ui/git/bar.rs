@@ -207,15 +207,9 @@ pub(in crate::ui) fn tools(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, bs: &[Acti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Measure;
     use crate::ui::git::{ButtonKind, ButtonView};
 
-    struct Fake;
-    impl Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn ui(m: &mut Fake) -> Ui<'_> {
         Ui { s: 2.0, hair: 2.0, hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }

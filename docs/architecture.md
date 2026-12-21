@@ -12,7 +12,9 @@ plugin system, no scripting language and no settings UI to maintain.
 - **Shell I/O.** `crates/nyx-pty` starts the shell and moves bytes: one thread
   reads the pty into a lock-free buffer, another feeds the engine, and a window
   resize reaches the grid at the exact point in the output where the shell saw
-  it, so a redraw in progress is never laid out at the wrong size.
+  it, so a redraw in progress is never laid out at the wrong size. A prompt
+  the shell marks (OSC 133 `A`) is cleared rather than rewrapped on a width
+  change, so the shell's own redraw lands where the prompt started.
 - **Images.** `crates/nyx-images` implements the kitty and iTerm2 image
   protocols on top of the engine, decodes off the main thread and keeps images
   attached to their text when lines rewrap.

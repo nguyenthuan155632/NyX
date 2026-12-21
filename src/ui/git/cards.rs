@@ -40,6 +40,9 @@ pub struct BranchCard {
     /// What GitHub says of the branch (its pull request, its checks), on
     /// the base's line. Empty until the panel reads GitHub.
     pub github: Vec<ChipView>,
+    /// The screen's action that opens the pull request of the first of
+    /// `github`: that chip takes a click.
+    pub pr_action: Option<u8>,
     /// Lines under the rest: an icon in a tone and what to know.
     pub notes: Vec<(Icon, Tone, String)>,
 }
@@ -182,12 +185,25 @@ fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, c: &BranchCard) {
                 x = widgets::chip(ui, out, x, cy, &chip).x + widgets::chip_width(ui, &chip) + 8.0 * s;
             }
         }
-        for ch in &c.github {
+        for (i, ch) in c.github.iter().enumerate() {
             let w = widgets::chip_width(ui, ch);
             if x + w > right {
                 break;
             }
-            x = widgets::chip(ui, out, x, cy, ch).x + w + 8.0 * s;
+            // The pull request's chip is a link to its page: under the
+            // pointer it lights up as a ghost button does.
+            let link = c.pr_action.filter(|_| i == 0).map(Hit::GitAction);
+            let on = link.is_some_and(|h| ui.hover == h);
+            let at = if on {
+                let hover = ChipView { style: crate::ui::git::ChipStyle::Selected, ..ch.clone() };
+                widgets::chip(ui, out, x, cy, &hover)
+            } else {
+                widgets::chip(ui, out, x, cy, ch)
+            };
+            if let Some(h) = link {
+                ui.hits.push((Rect::new(at.x, cy - 11.0 * s, w, 22.0 * s), h));
+            }
+            x = at.x + w + 8.0 * s;
         }
         cy += 10.0 * s;
     }
@@ -324,15 +340,9 @@ fn caret(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Measure;
     use crate::ui::git::{ButtonKind, ButtonView, CardPart};
 
-    struct Fake;
-    impl Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn ui(m: &mut Fake) -> Ui<'_> {
         Ui { s: 2.0, hair: 2.0, hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }

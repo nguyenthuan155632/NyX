@@ -364,7 +364,8 @@ fn threads_go_under_their_lines_and_outdated_ones_on_top() {
     let pending = cards[1].parts.iter().any(|(_, l)| matches!(l, CardLine::Head { pending: true, name, .. } if name == "you"));
     assert!(pending, "{:?}", cards[1].parts);
     // Inline code in a comment is mono.
-    assert!(cards.iter().flat_map(|c| c.parts.iter()).any(|(_, l)| matches!(l, CardLine::Text(sp) if sp.iter().any(|s| s.mono))));
+    let mono = |l: &CardLine| matches!(l, CardLine::Rich(line) if line.runs().any(|r| r.font == crate::ui::git::rich::RunFont::Mono));
+    assert!(cards.iter().flat_map(|c| c.parts.iter()).any(|(_, l)| mono(l)));
     // `j` to a line with a thread; `x` resolves it, `r` replies to it.
     drop_tasks(&mut p);
     for _ in 0..3 {
@@ -426,7 +427,7 @@ fn a_comment_goes_to_the_pending_review_with_its_place() {
     // Added: the bar says so, the detail reads again.
     drop_tasks(&mut p);
     let pending = PendingReview { id: "PRR_1".into(), body: String::new(), comments: 1, files: 1 };
-    let key_ = Draft::Line { number: 418, path: CELL.into(), side: Side::Right, line: 29 };
+    let key_ = Draft::Line { number: 418, path: CELL.into(), side: Side::Right, line: 29, start: None };
     give(&mut p, WRITE_LANE, "rv-comment", Ok((418u32, key_, Ok::<_, Error>(pending))));
     assert!(!p.editing());
     let bar = review(&p).bar.unwrap();
@@ -844,4 +845,74 @@ fn composer_or_card_field(p: &Panel) -> Vec<String> {
             _ => None,
         })
         .unwrap_or_default()
+}
+
+/// A thread's comment in the review shows as GitHub renders it: its fold
+/// opens and shuts with a click, its link opens on GitHub.
+#[test]
+fn thread_cards_render_bodies_and_their_folds_open() {
+    let t = Temp::new("rv-rich");
+    let mut d = threaded(&t);
+    let th = d.threads.iter_mut().find(|th| th.line.is_some() && !th.resolved).unwrap();
+    th.comments[0].body = "See [the docs](https://example.com/docs).\n\n<details><summary>More</summary>\n\nHidden **detail** here.\n\n</details>\n".into();
+    let mut p = reviewing(&t, d);
+    to_file(&mut p, CELL);
+    p.set_window(1440.0, 2000.0);
+    let lines = |p: &Panel| -> Vec<crate::ui::git::rich::RichLine> {
+        rows(&review(p))
+            .into_iter()
+            .filter_map(|r| if let Row::Thread(c) = r { Some(c) } else { None })
+            .flat_map(|c| c.parts.into_iter().filter_map(|(_, l)| if let CardLine::Rich(l) = l { Some(l) } else { None }))
+            .collect()
+    };
+    let stop = |p: &Panel, what: &str| lines(p).iter().find_map(|l| l.runs().find(|r| r.stop.is_some() && r.text.contains(what)).and_then(|r| r.stop)).unwrap();
+    assert!(!lines(&p).iter().any(|l| l.text().contains("detail")));
+    let more = stop(&p, "More");
+    assert_eq!(p.click_link(more), Outcome::Handled);
+    assert!(lines(&p).iter().any(|l| l.text().contains("detail")), "the fold opened");
+    let more = stop(&p, "More");
+    p.click_link(more);
+    assert!(!lines(&p).iter().any(|l| l.text().contains("detail")), "and shut");
+    let docs = stop(&p, "docs");
+    assert_eq!(p.click_link(docs), Outcome::OpenUrl("https://example.com/docs".into()));
+}
+
+/// ⇧J / ⇧K choose a range of lines from where the cursor was, lit in the
+/// diff; `c` comments on all of them (GitHub's start line and side), Esc
+/// lets the range go and keeps the review; a plain `j` starts afresh.
+#[test]
+fn a_comment_on_a_range_of_lines() {
+    let t = Temp::new("rv-range");
+    let mut d = detail(&t);
+    d.threads.clear();
+    d.pending_review = None;
+    let mut p = reviewing(&t, d);
+    to_file(&mut p, CELL);
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    key(&mut p, "j");
+    p.key(&Key::Right, Mods::default());
+    p.key(&Key::Char("J".into()), shift());
+    let lit = |p: &Panel| rows(&review(p)).into_iter().filter(|r| matches!(r, Row::Pair { cursor: Some(_), .. } | Row::Line { cursor: true, .. })).count();
+    assert_eq!(lit(&p), 2);
+    // Esc: the range goes, the review stays.
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418:review".into()));
+    assert_eq!(lit(&p), 1);
+    key(&mut p, "k");
+    p.key(&Key::Char("J".into()), shift());
+    key(&mut p, "c");
+    assert!(p.editing());
+    assert_eq!(composer(&p).unwrap().title, "Comment on lines 29–30 · new side");
+    key(&mut p, "x");
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "rv-comment")]);
+    drop_tasks(&mut p);
+    let pending = PendingReview { id: "PRR_1".into(), body: String::new(), comments: 1, files: 1 };
+    let key_ = Draft::Line { number: 418, path: CELL.into(), side: Side::Right, line: 30, start: Some((Side::Right, 29)) };
+    give(&mut p, WRITE_LANE, "rv-comment", Ok((418u32, key_, Ok::<_, Error>(pending))));
+    assert!(!p.editing(), "sent: the field closes");
+    // A plain `j`: one line again.
+    key(&mut p, "j");
+    assert_eq!(lit(&p), 1);
 }

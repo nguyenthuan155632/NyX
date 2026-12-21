@@ -18,22 +18,26 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use nyx_git::github::{
-    Check, CheckState, GitHub, MergeMethod, MergeOptions, PrFiles, PrState, PullRequest, PullRequestDetail, ReviewState, ReviewThread, TimelineItem, merge_box,
+    Check, CheckState, CommentKind, CommentMeta, GitHub, MergeMethod, MergeOptions, PrChange, PrFiles, PrState, PullRequest, PullRequestDetail, ReactionContent, ReviewState,
+    ReviewThread, TimelineItem, merge_box,
 };
 use nyx_git::{Error, LineKind};
 
 use super::dialog::{Confirm, Dialog};
+use super::flow::{self, Act};
 use super::github::{Access, FILES_LANE, PULL_LANE, WRITE_LANE};
-use super::markdown::{self, ParaKind, wrap, wrap_plain};
+use super::markdown::{self, wrap, wrap_plain};
 use super::list::Page;
-use super::pulls::{access_notice, epoch, short_age, state_icon};
+use super::pulls::{access_notice, state_icon};
+use super::rich;
+use super::shared::{epoch, short_age, short_sha};
 use super::screen::{self, Command, Ctx, Reply};
 use super::textarea::TextArea;
 use super::worker::{Done, Job};
 use super::{BANNER_H, GAP, Key, Mods};
 use crate::ui::git::cards::FieldView;
 use crate::ui::git::diff::Kind;
-use crate::ui::git::pr::{Dock, FieldItem, MergeView, MethodView, PullKind, PullRow, PullView, RAIL_W, Rail, ReplyView};
+use crate::ui::git::pr::{Dock, FieldItem, ItemControl, MergeView, MethodView, PullKind, PullRow, PullView, RAIL_W, Rail, ReplyView};
 use crate::ui::git::{ActionView, BannerView, Body, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Hint, Icon, ScreenView, Span, Status, Tone};
 
 /// `Screen::action` indices of the page's controls.
@@ -49,8 +53,53 @@ pub const MERGE: u8 = 11;
 pub const SEND: u8 = 12;
 pub const FIELD: u8 = 13;
 pub const RETRY: u8 = 14;
+/// "Write a comment" at the end of the conversation.
+pub const COMPOSE: u8 = 15;
+/// The ⋯ of the header: the pull request's other actions.
+pub const MORE: u8 = 16;
+/// The reply field's Cancel.
+pub const CANCEL: u8 = 17;
+/// The merge box's Enable / Disable auto-merge.
+pub const AUTO: u8 = 18;
 /// What `j` and `k` stop on, from this on.
 pub const ITEM: u8 = 20;
+
+/// `Hit::GitItem` codes. Control `c` of stop `k` is `(k + 1) << 8 | c`;
+/// entry `e` of the ⋯ menu is `MENU_CODE + e`.
+pub const C_REPLY: u32 = 1;
+pub const C_RESOLVE: u32 = 2;
+pub const C_EDIT: u32 = 3;
+pub const C_DELETE: u32 = 4;
+/// The ☺ that opens the reaction picker.
+pub const C_PICK: u32 = 5;
+/// The picker's Close.
+pub const C_UNPICK: u32 = 6;
+/// Reaction `ReactionContent::ALL[i]`, from this on.
+pub const C_REACT: u32 = 16;
+/// A failed GitHub Actions check's log, in the page (`l`).
+pub const C_LOG: u32 = 7;
+/// Re-run its run's failed jobs (`u`), or all of them (⇧U); both ask.
+pub const C_RERUN_FAILED: u32 = 8;
+pub const C_RERUN: u32 = 9;
+/// Close the log.
+pub const C_UNLOG: u32 = 10;
+/// Quote reply (`q`): the comment quoted in the composer.
+pub const C_QUOTE: u32 = 11;
+/// A reviewer's Re-request review (`a`) and Remove request (⌫, asks).
+pub const C_REREQUEST: u32 = 12;
+pub const C_UNREQUEST: u32 = 13;
+/// Request a review (⇧A): the picker of people.
+pub const ASK_CODE: u32 = 0xFD00_0000;
+/// Person `i` of the picker.
+pub const PICK_CODE: u32 = 0xFC00_0000;
+/// The lines of a job's log the page shows: its end, where the error is.
+const LOG_LINES: usize = 400;
+pub const MENU_CODE: u32 = 0xFF00_0000;
+
+/// The code of control `c` of stop `k`.
+pub fn item_code(k: usize, c: u32) -> u32 {
+    ((k as u32 + 1) << 8) | c
+}
 
 /// How far `j` and `k` scroll where nothing is to stop on.
 const STEP: f32 = 40.0;
@@ -98,6 +147,12 @@ pub enum Stop {
     Thread { id: String, resolved: bool, who: String, path: String },
     Commit(String),
     File(String),
+    /// A comment, a review's text, a thread's comment or the description
+    /// (`kind` `None`), by its node id (the pull request's for the
+    /// description); a thread's comment names its thread.
+    Comment { id: String, kind: Option<CommentKind>, thread: Option<String> },
+    /// A reviewer, by their login (or a team's `org/slug`).
+    Reviewer(String),
 }
 
 impl Stop {
@@ -108,6 +163,8 @@ impl Stop {
             (Stop::Check { name: a, .. }, Stop::Check { name: b, .. }) => a == b,
             (Stop::Thread { id: a, .. }, Stop::Thread { id: b, .. }) => a == b,
             (Stop::Commit(a), Stop::Commit(b)) | (Stop::File(a), Stop::File(b)) => a == b,
+            (Stop::Comment { id: a, .. }, Stop::Comment { id: b, .. }) => a == b,
+            (Stop::Reviewer(a), Stop::Reviewer(b)) => a == b,
             _ => false,
         }
     }
@@ -120,6 +177,11 @@ pub enum Target {
     Comment,
     /// A reply in a review thread.
     Thread { id: String, who: String, path: String },
+    /// A new text for a comment, a review's text or a thread's comment,
+    /// or (`kind` `None`) the description.
+    Edit { id: String, kind: Option<CommentKind> },
+    /// A new title.
+    Title,
 }
 
 impl Target {
@@ -127,8 +189,174 @@ impl Target {
         match self {
             Target::Comment => String::new(),
             Target::Thread { id, .. } => id.clone(),
+            Target::Edit { id, kind: None } => format!("edit:body:{id}"),
+            Target::Edit { id, .. } => format!("edit:{id}"),
+            Target::Title => "title".into(),
         }
     }
+}
+
+/// An entry of the ⋯ menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuEntry {
+    EditTitle,
+    Change(PrChange),
+}
+
+/// An entry of the ⋯ menu: what it does, its label, its key, why it is
+/// off, whether it is destructive.
+type MenuRow = (MenuEntry, &'static str, Option<&'static str>, Option<String>, bool);
+
+/// The ⋯ menu of `d`.
+fn menu_entries(d: &PullRequestDetail) -> Vec<MenuRow> {
+    let pr = &d.summary;
+    let can_update = d.body_meta.can_update;
+    let mut out = vec![(MenuEntry::EditTitle, "Edit title", Some("t"), (!can_update).then(|| "Only its author and the repository's writers can.".to_string()), false)];
+    match pr.state {
+        PrState::Open => {
+            out.push((MenuEntry::Change(PrChange::ToDraft), PrChange::ToDraft.label(), None, (!can_update).then(|| "Only its author and the repository's writers can.".to_string()), false));
+        }
+        PrState::Draft => {
+            out.push((MenuEntry::Change(PrChange::Ready), PrChange::Ready.label(), None, (!can_update).then(|| "Only its author and the repository's writers can.".to_string()), false));
+        }
+        _ => {}
+    }
+    if pr.state.is_open() {
+        out.push((MenuEntry::Change(PrChange::Close), PrChange::Close.label(), None, (!d.viewer_can_close).then(|| "This account cannot close it.".to_string()), true));
+    } else if pr.state == PrState::Closed {
+        out.push((MenuEntry::Change(PrChange::Reopen), PrChange::Reopen.label(), None, (!d.viewer_can_reopen).then(|| "This account cannot reopen it.".to_string()), false));
+    }
+    out
+}
+
+fn change_tag(c: PrChange) -> &'static str {
+    match c {
+        PrChange::Close => "close",
+        PrChange::Reopen => "reopen",
+        PrChange::ToDraft => "draft",
+        PrChange::Ready => "ready",
+    }
+}
+
+fn change_of(t: &str) -> Option<PrChange> {
+    [PrChange::Close, PrChange::Reopen, PrChange::ToDraft, PrChange::Ready].into_iter().find(|&c| change_tag(c) == t)
+}
+
+fn kind_tag(kind: CommentKind) -> &'static str {
+    match kind {
+        CommentKind::Issue => "issue",
+        CommentKind::Review => "review",
+        CommentKind::ReviewComment => "thread",
+    }
+}
+
+fn kind_of(tag: &str) -> Option<CommentKind> {
+    [CommentKind::Issue, CommentKind::Review, CommentKind::ReviewComment].into_iter().find(|k| kind_tag(*k) == tag)
+}
+
+/// The login of the author of comment `id` of `d`.
+fn find_login(d: &PullRequestDetail, id: &str) -> Option<String> {
+    if d.summary.id == id {
+        return Some(d.summary.author.login.clone());
+    }
+    let timeline = d.timeline.iter().find_map(|i| match i {
+        TimelineItem::Comment(c) if c.id == id => Some(c.author.login.clone()),
+        TimelineItem::Review(r) if r.id == id => Some(r.author.login.clone()),
+        _ => None,
+    });
+    timeline.or_else(|| d.threads.iter().flat_map(|t| t.comments.iter()).find(|c| c.id == id).map(|c| c.author.login.clone()))
+}
+
+/// The merge as its dialog said: of the head it showed (GitHub refuses
+/// it if the branch moved since), the branch deleted after or not, the
+/// commit's title (the field's first line) and message (the rest); GitHub's
+/// own when the field was emptied, and none for a rebase.
+pub(crate) fn merge_options(method: MergeMethod, head: String, check: bool, text: &str, d: &PullRequestDetail) -> MergeOptions {
+    let mut opts = MergeOptions::new(method);
+    opts.expected_head = Some(head);
+    opts.delete_branch = check && d.head_ref_id.is_some() && d.viewer_can_push;
+    if method != MergeMethod::Rebase && !text.trim().is_empty() {
+        let text = text.trim_start_matches(['\n', ' ']);
+        let (subject, body) = text.split_once('\n').unwrap_or((text, ""));
+        opts.subject = Some(subject.trim().to_string());
+        opts.body = Some(body.trim().to_string());
+    }
+    opts
+}
+
+/// Whom the picker offers: GitHub's suggestions, then the people it found
+/// for the text, whose login or name has it; never the author or someone
+/// already asked or reviewing. At most ten.
+fn candidates(d: &PullRequestDetail, a: &Asking) -> Vec<nyx_git::github::Person> {
+    let q = a.query.trim().to_lowercase();
+    let mut out: Vec<nyx_git::github::Person> = Vec::new();
+    for p in d.suggested_reviewers.iter().chain(a.found.iter()) {
+        let fits = q.is_empty() || p.login.to_lowercase().contains(&q) || p.name.as_deref().is_some_and(|n| n.to_lowercase().contains(&q));
+        let taken = p.login == d.summary.author.login || d.reviewers.iter().any(|r| r.handle == p.login && (r.requested || r.state == ReviewState::Pending)) || out.iter().any(|o| o.login == p.login);
+        if fits && !taken {
+            out.push(p.clone());
+        }
+    }
+    out.truncate(10);
+    out
+}
+
+/// Auto-merge as the merge box offers it.
+enum Auto {
+    /// On, with this method.
+    On(MergeMethod),
+    /// Off; the viewer may turn it on.
+    Off,
+}
+
+/// Auto-merge of `d`, `available` whether the method chosen is allowed: `None` when the repository does not
+/// allow it, the viewer may not use it, or it could never merge (a draft,
+/// conflicts, a method not allowed).
+fn auto_state(d: &PullRequestDetail, available: bool) -> Option<Auto> {
+    let a = &d.auto_merge;
+    if let Some(m) = a.enabled {
+        return Some(Auto::On(m));
+    }
+    let can = a.allowed && a.can_enable && available && d.summary.state == PrState::Open && d.mergeable != nyx_git::github::Mergeable::Conflicting && !d.head_sha.is_empty();
+    can.then_some(Auto::Off)
+}
+
+fn method_tag(m: MergeMethod) -> &'static str {
+    match m {
+        MergeMethod::Squash => "squash",
+        MergeMethod::Merge => "merge",
+        MergeMethod::Rebase => "rebase",
+    }
+}
+
+fn method_of(s: &str) -> Option<MergeMethod> {
+    [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase].into_iter().find(|m| method_tag(*m) == s)
+}
+
+fn state_tag(s: PrState) -> &'static str {
+    match s {
+        PrState::Open => "open",
+        PrState::Draft => "draft",
+        PrState::Merged => "merged",
+        PrState::Closed => "closed",
+    }
+}
+
+/// A comment of `d` by its node id: its author's name, its text and what
+/// the viewer may do with it. The pull request's own id is the
+/// description.
+fn find_comment<'a>(d: &'a PullRequestDetail, id: &str) -> Option<(String, &'a str, &'a CommentMeta)> {
+    if d.summary.id == id {
+        return Some((d.summary.author.display_name().to_string(), d.body.as_str(), &d.body_meta));
+    }
+    for item in &d.timeline {
+        match item {
+            TimelineItem::Comment(c) if c.id == id => return Some((c.author.display_name().to_string(), c.body.as_str(), &c.meta)),
+            TimelineItem::Review(r) if r.id == id => return Some((r.author.display_name().to_string(), r.body.as_str(), &r.meta)),
+            _ => {}
+        }
+    }
+    d.threads.iter().flat_map(|t| t.comments.iter()).find(|c| c.id == id).map(|c| (c.author.display_name().to_string(), c.body.as_str(), &c.meta))
 }
 
 /// What a merge confirmation is for, carried in the dialog's tag: the pull
@@ -179,6 +407,44 @@ struct Laid {
     height: f32,
     /// Each stop and the row it is on.
     stops: Vec<(Stop, usize)>,
+    /// The links and folds of the bodies, in reading order (`Hit::GitLink`
+    /// numbers them).
+    inner: Vec<InnerStop>,
+    /// Where GitHub's anchors of this page are (`discussion_r1`,
+    /// `issuecomment-2`, `pullrequestreview-3`): the stop of their comment.
+    anchors: Vec<(String, usize)>,
+}
+
+/// What a link or a fold of a body does.
+#[derive(Clone, Debug, PartialEq)]
+enum Inner {
+    /// A link, as written (`rich::Inline::link`).
+    Link(String),
+    /// Fold `n` of the body of comment `key`, and whether it shows open.
+    Fold(String, usize, bool),
+    /// Show or hide comment `key`, which GitHub hides, and whether it
+    /// shows.
+    Unhide(String, bool),
+}
+
+impl Inner {
+    /// The same link or fold, open or not.
+    fn same(&self, other: &Inner) -> bool {
+        match (self, other) {
+            (Inner::Fold(a, n, _), Inner::Fold(b, m, _)) => a == b && n == m,
+            (Inner::Unhide(a, _), Inner::Unhide(b, _)) => a == b,
+            _ => self == other,
+        }
+    }
+}
+
+/// A link or fold of a body: what it does, its first row, and the stop
+/// of the entry it is in.
+#[derive(Clone, Debug, PartialEq)]
+struct InnerStop {
+    act: Inner,
+    row: usize,
+    owner: Option<usize>,
 }
 
 /// A detail as read, and when.
@@ -186,6 +452,84 @@ struct Laid {
 struct Loaded {
     detail: Arc<PullRequestDetail>,
     at: SystemTime,
+}
+
+/// The picker of reviewers: what is typed (it has the keys while
+/// `typing`), the selection, and the people GitHub found for the text.
+#[derive(Default)]
+struct Asking {
+    query: String,
+    typing: bool,
+    selected: usize,
+    found: Vec<nyx_git::github::Person>,
+}
+
+/// A job's log as shown: its last lines, cleaned; how many came before
+/// them; whether gh's output was cut at `LOG_LIMIT`.
+type LogLines = (Vec<String>, usize, bool);
+
+/// A check's failed log, as `gh run view --job --log-failed` prints it.
+struct CheckLog {
+    number: u32,
+    job: u64,
+    /// Its last lines, cleaned; how many came before them; whether gh's
+    /// output was cut at `LOG_LIMIT`. `None` while it is read.
+    lines: Option<Result<LogLines, String>>,
+}
+
+/// gh's log lines ("job\tstep\t2024-05-02T10:11:12.1234567Z text") as
+/// their text: no job, step or time, no escape sequences or control
+/// characters, tabs as spaces. The last `LOG_LINES`, and how many came
+/// before them.
+pub(crate) fn clean_log(raw: &str) -> (Vec<String>, usize) {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut rest = line;
+        let mut parts = line.splitn(3, '\t');
+        if let (Some(_), Some(_), Some(text)) = (parts.next(), parts.next(), parts.next()) {
+            rest = text;
+        }
+        // The runner's timestamp, when there is one.
+        if let Some((stamp, text)) = rest.split_once(' ')
+            && stamp.len() >= 20
+            && stamp.as_bytes().get(4) == Some(&b'-')
+            && stamp.ends_with('Z')
+        {
+            rest = text;
+        }
+        let mut text = String::with_capacity(rest.len());
+        let mut chars = rest.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                // CSI (ESC [ ... final byte) and OSC (ESC ] ... BEL or ST).
+                '\u{1b}' => match chars.next() {
+                    Some('[') => {
+                        for c in chars.by_ref() {
+                            if ('@'..='~').contains(&c) {
+                                break;
+                            }
+                        }
+                    }
+                    Some(']') => {
+                        while let Some(c) = chars.next() {
+                            if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                '\t' => text.push_str("    "),
+                c if c.is_control() || ('\u{80}'..='\u{9f}').contains(&c) => {}
+                // Bidirectional overrides would reorder what follows.
+                '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+                c => text.push(c),
+            }
+        }
+        out.push(text.trim_end().to_string());
+    }
+    let earlier = out.len().saturating_sub(LOG_LINES);
+    (out.split_off(earlier), earlier)
 }
 
 #[derive(Default)]
@@ -226,6 +570,27 @@ pub struct Pull {
     sending: HashSet<(u32, String)>,
     /// Threads being resolved or reopened, by id.
     resolving: HashSet<String>,
+    /// The comment (by id) whose reaction picker is open.
+    picker: Option<String>,
+    /// The ⋯ menu is open, with the keys' selection on this entry.
+    menu: Option<usize>,
+    /// Reactions on their way, by subject and reaction: whether it is
+    /// being added. They show so until the page is read again.
+    reacting: HashMap<(String, ReactionContent), bool>,
+    /// Comments being deleted, by id.
+    deleting: HashSet<String>,
+    /// A change of state (close, reopen, draft, ready) runs on this one.
+    changing: Option<u32>,
+    /// The failed log of a check shown under it, by pull request and job.
+    log: Option<CheckLog>,
+    /// Workflow runs being re-run, by id.
+    rerunning: HashSet<u64>,
+    /// Auto-merge is being turned on or off for this one.
+    autoing: Option<u32>,
+    /// The picker of people to ask for a review.
+    asking: Option<Asking>,
+    /// Review requests on their way, by login or team.
+    requesting: HashSet<String>,
     /// GitHub changed by an action here: the list reads again.
     changed: bool,
     asked: Option<Instant>,
@@ -234,6 +599,15 @@ pub struct Pull {
     rev: u64,
     /// The page as last laid out, and for what.
     laid: RefCell<Option<(LaidKey, Rc<Laid>)>>,
+    /// Folds opened or closed by hand, by pull request, comment and fold;
+    /// hidden comments shown, by pull request and comment. Kept while the
+    /// panel runs.
+    folds: HashMap<(u32, String, usize), bool>,
+    unhidden: HashSet<(u32, String)>,
+    /// The link or fold selected in the selected entry (`Laid::inner`).
+    inner: Option<usize>,
+    /// `#123` was followed: `Pulls` opens it, or GitHub does.
+    jump: Option<u32>,
 }
 
 #[cfg(test)]
@@ -313,10 +687,23 @@ fn label_tone(hex: &str) -> Tone {
     tones.iter().min_by_key(|(_, (tr, tg, tb))| (r - tr).pow(2) + (g - tg).pow(2) + (b - tb).pow(2)).map_or(Tone::Dim, |t| t.0)
 }
 
-/// Rows of a page, stacked: each added under the last.
+/// Rows of a page, stacked: each added under the last; the links and
+/// folds of the bodies in them, and the anchors of their comments.
+#[derive(Default)]
 struct Stack {
     rows: Vec<(f32, PullRow)>,
     y: f32,
+    inner: Vec<InnerStop>,
+    anchors: Vec<(String, usize)>,
+    /// Folds opened or closed by hand (comment, fold), and the hidden
+    /// comments shown.
+    folds: HashMap<(String, usize), bool>,
+    unhidden: HashSet<String>,
+}
+
+/// The anchor of a comment's URL (after "#").
+fn anchor(url: &str) -> Option<String> {
+    url.split_once('#').map(|(_, a)| a.to_string()).filter(|a| !a.is_empty())
 }
 
 impl Stack {
@@ -339,37 +726,72 @@ impl Stack {
         }
     }
 
-    /// Markdown `md` wrapped to `width`, paragraphs 8 apart; a dim "No
-    /// text" when it reduces to nothing (only images or markup), so the
-    /// entry is still seen and can be opened on GitHub.
+    /// Body `md` of comment `key` (in entry `owner`) as GitHub renders
+    /// it, `width` wide: its lines each a row, its links and folds stops
+    /// of the page; a dim "No text" when nothing of it shows (only images
+    /// or markup), so the entry is still seen and can be opened on GitHub.
     #[allow(clippy::too_many_arguments)]
-    fn markdown(&mut self, md: &str, width: f32, mono: f32, indent: f32, card: Option<CardPart>, rail: Rail) {
-        let paras = markdown::reduce(md);
-        if paras.is_empty() {
+    fn rich(&mut self, md: &str, key: &str, owner: Option<usize>, width: f32, mono: f32, indent: f32, card: Option<CardPart>, rail: Rail) {
+        let blocks = rich::parse(md);
+        let f = {
+            let folds = &self.folds;
+            let open = |n: usize, start: bool| folds.get(&(key.to_string(), n)).copied().unwrap_or(start);
+            flow::lay_out(&blocks, &flow::Opts { width: width.max(40.0), mono, open: &open })
+        };
+        if f.lines.is_empty() {
             self.text(&[Span::plain("No text").tone(Tone::Dim)], width, mono, indent, card, rail, false);
+            return;
         }
-        for (k, p) in paras.iter().enumerate() {
-            if k > 0 && !(p.kind == ParaKind::Code && paras[k - 1].kind == ParaKind::Code) {
-                let tight = matches!((paras[k - 1].kind, p.kind), (ParaKind::Item(_), ParaKind::Item(_)));
-                self.space(if tight { 2.0 } else { 8.0 }, card, rail);
+        let base = self.inner.len();
+        let mut first: Vec<Option<usize>> = vec![None; f.stops.len()];
+        let mut shown: Vec<bool> = vec![false; f.stops.len()];
+        for mut line in f.lines {
+            let row = self.rows.len();
+            for r in line.runs() {
+                if let Some(s) = r.stop {
+                    first[s as usize].get_or_insert(row);
+                    // A fold's mark says whether it shows open.
+                    if r.text == "▼" {
+                        shown[s as usize] = true;
+                    }
+                }
             }
-            let (extra, bold) = match p.kind {
-                ParaKind::Item(d) => (16.0 * (d.saturating_sub(1)) as f32, false),
-                ParaKind::Quote => (12.0, false),
-                ParaKind::Heading => (0.0, true),
-                ParaKind::Text | ParaKind::Code => (0.0, false),
+            line.offset(base as u32);
+            self.push(PullRow { height: line.height, indent, card, rail, kind: PullKind::Rich { line, focus: None }, ..PullRow::default() });
+        }
+        let last = self.rows.len() - 1;
+        for (k, act) in f.stops.into_iter().enumerate() {
+            let act = match act {
+                Act::Link(l) => Inner::Link(l),
+                Act::Fold(n) => Inner::Fold(key.to_string(), n, shown[k]),
             };
-            self.text(&p.spans, width - extra, mono, indent + extra, card, rail, bold);
+            self.inner.push(InnerStop { act, row: first[k].unwrap_or(last), owner });
         }
     }
 
-    /// A comment's body; folded to a dim line when GitHub hides it
-    /// (`minimized`, why), as GitHub folds it.
-    fn body(&mut self, md: &str, minimized: Option<&str>, width: f32, mono: f32, indent: f32, rail: Rail) {
-        match minimized {
-            Some("hidden") => self.text(&[Span::plain("Hidden on GitHub.").tone(Tone::Dim)], width, mono, indent, None, rail, false),
-            Some(why) => self.text(&[Span::plain(&format!("Hidden on GitHub as {why}.")).tone(Tone::Dim)], width, mono, indent, None, rail, false),
-            None => self.markdown(md, width, mono, indent, None, rail),
+    /// Comment `key`'s body (in entry `owner`). One GitHub hides
+    /// (`minimized`, why) is a dim line saying so, as GitHub folds it,
+    /// with Show (and Hide) to read it anyway.
+    #[allow(clippy::too_many_arguments)]
+    fn body(&mut self, md: &str, minimized: Option<&str>, key: &str, owner: Option<usize>, width: f32, mono: f32, indent: f32, rail: Rail) {
+        use crate::ui::git::rich::{Cell, RichLine, Run};
+        let Some(why) = minimized else {
+            self.rich(md, key, owner, width, mono, indent, None, rail);
+            return;
+        };
+        let open = self.unhidden.contains(key);
+        let text = if why == "hidden" { "Hidden on GitHub.".to_string() } else { format!("Hidden on GitHub as {why}.") };
+        let stop = self.inner.len() as u32;
+        let runs = vec![
+            Run { text: format!("{text} "), size: TEXT, tone: Tone::Dim, ..Run::default() },
+            Run { text: if open { "Hide".into() } else { "Show".into() }, size: TEXT, tone: Tone::Blue, stop: Some(stop), ..Run::default() },
+        ];
+        let line = RichLine { height: LINE, frames: Vec::new(), cells: vec![Cell { x: 0.0, w: width.max(40.0), runs, ..Cell::default() }] };
+        let row = self.push(PullRow { height: LINE, indent, rail, kind: PullKind::Rich { line, focus: None }, ..PullRow::default() });
+        self.inner.push(InnerStop { act: Inner::Unhide(key.to_string(), open), row, owner });
+        if open {
+            self.space(6.0, None, rail);
+            self.rich(md, key, owner, width, mono, indent, None, rail);
         }
     }
 }
@@ -402,6 +824,11 @@ impl Pull {
             self.typing = false;
             self.review = None;
             self.error = None;
+            self.inner = None;
+            self.menu = None;
+            self.picker = None;
+            self.log = None;
+            self.asking = None;
         }
         self.number = Some(number);
         self.summary = summary;
@@ -453,7 +880,7 @@ impl Pull {
     }
 
     pub fn editing(&self) -> bool {
-        self.reply.is_some() && self.typing
+        (self.reply.is_some() && self.typing) || self.asking.as_ref().is_some_and(|a| a.typing)
     }
 
     /// The draft's key: this pull request and the reply's target.
@@ -489,15 +916,33 @@ impl Pull {
         if let Some(t) = &self.reply {
             let rows = self.field_rows();
             let blank = self.draft().is_none_or(TextArea::is_blank);
+            let n = self.number.unwrap_or_default();
             let title = match t {
-                Target::Comment => format!("Comment on #{}", self.number.unwrap_or_default()),
+                Target::Comment => format!("Comment on #{n}"),
                 Target::Thread { who, path, .. } => format!("Reply to {who} on {}", path.rsplit('/').next().unwrap_or(path)),
+                Target::Edit { kind: None, .. } => format!("Edit the description of #{n}"),
+                Target::Edit { kind: Some(CommentKind::Review), .. } => "Edit your review's text".into(),
+                Target::Edit { .. } => "Edit comment".into(),
+                Target::Title => format!("Edit the title of #{n}"),
             };
+            let editing = matches!(t, Target::Edit { .. } | Target::Title);
             let sending = self.sending_this();
-            let label = if sending { "Sending…" } else { "Send" };
+            let label = match (sending, editing) {
+                (true, true) => "Saving…",
+                (true, false) => "Sending…",
+                (false, true) => "Save",
+                (false, false) => "Send",
+            };
+            // A title is never empty; a description may be.
+            let blank = blank && !matches!(t, Target::Edit { kind: None, .. });
+            let placeholder = match t {
+                Target::Title => "The title. ⌘↩ saves it; Esc keeps the draft.",
+                Target::Edit { .. } => "⌘↩ saves it; Esc keeps the draft.",
+                _ => "Write a reply. ⌘↩ sends it; Esc keeps the draft.",
+            };
             let field = FieldView {
                 area: self.draft().map(|d| d.view(rows)).unwrap_or_else(|| TextArea::default().view(rows)),
-                placeholder: "Write a reply. ⌘↩ sends it; Esc keeps the draft.".into(),
+                placeholder: placeholder.into(),
                 focused: self.typing,
                 rows,
                 action: FIELD,
@@ -505,7 +950,8 @@ impl Pull {
                 note: None,
                 hints: Vec::new(),
             };
-            return Some(Dock::Reply(ReplyView { title, field }));
+            let cancel = Some(ActionView { button: button("Cancel", None, ButtonKind::Ghost), action: CANCEL });
+            return Some(Dock::Reply(ReplyView { title, field, cancel }));
         }
         let d = self.detail()?;
         if !d.summary.state.is_open() {
@@ -528,8 +974,25 @@ impl Pull {
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
         let merging = self.merging_this();
         let label = if merging { "Merging…".to_string() } else { chosen.label().to_string() };
-        let b = ButtonView { disabled: mb.blocked || !available || merging, ..button(&label, Some("⌘↩"), ButtonKind::Primary) };
-        let message = if mb.message.is_empty() { "This branch can be merged.".to_string() } else { mb.message.clone() };
+        let mut b = ButtonView { disabled: mb.blocked || !available || merging, ..button(&label, Some("⌘↩"), ButtonKind::Primary) };
+        let mut message = if mb.message.is_empty() { "This branch can be merged.".to_string() } else { mb.message.clone() };
+        let mut action = MERGE;
+        // Blocked by what is still to come (checks, reviews): GitHub can
+        // merge it then, when auto-merge is on.
+        match auto_state(d, available) {
+            Some(Auto::On(m)) => {
+                message = format!("Auto-merge is on: GitHub merges it ({}) once it can. {message}", m.label().to_lowercase());
+                let label = if self.autoing.is_some() { "Working…" } else { "Disable auto-merge" };
+                b = ButtonView { disabled: !d.auto_merge.can_disable || self.autoing.is_some(), ..button(label, Some("⌘↩"), ButtonKind::Default) };
+                action = AUTO;
+            }
+            Some(Auto::Off) if mb.blocked => {
+                let label = if self.autoing.is_some() { "Working…" } else { "Enable auto-merge" };
+                b = ButtonView { disabled: self.autoing.is_some(), ..button(label, Some("⌘↩"), ButtonKind::Primary) };
+                action = AUTO;
+            }
+            _ => {}
+        }
         // The sentence beside the button, after "Blocked." on its first line.
         let room = (ctx.width - 2.0 * 12.0 - 25.0 - 190.0).max(120.0);
         let lines = wrap_plain(&format!("Blocked. {message}"), 12.5, room);
@@ -542,7 +1005,7 @@ impl Pull {
             blocked: mb.blocked,
             height: MergeView::height_for(lines.len()),
             message: lines,
-            button: ActionView { button: b, action: MERGE },
+            button: ActionView { button: b, action },
             focused: self.merge_focus,
         }))
     }
@@ -574,7 +1037,11 @@ impl Pull {
         let w = ctx.width;
         let mono = ctx.mono;
         let pr = &d.summary;
-        let mut st = Stack { rows: Vec::new(), y: 0.0 };
+        // Folds are kept by the number the page is open at (`act`).
+        let n = self.number.unwrap_or(pr.number);
+        let folds = self.folds.iter().filter(|((m, _, _), _)| *m == n).map(|((_, k, f), v)| ((k.clone(), *f), *v)).collect();
+        let unhidden = self.unhidden.iter().filter(|(m, _)| *m == n).map(|(_, k)| k.clone()).collect();
+        let mut st = Stack { folds, unhidden, ..Stack::default() };
         let mut stops: Vec<(Stop, usize)> = Vec::new();
         let top = PullKind::Top {
             back: ActionView { button: ButtonView { icon: None, ..button("← Pull requests", Some("Esc"), ButtonKind::Ghost) }, action: BACK },
@@ -582,9 +1049,20 @@ impl Pull {
                 ActionView { button: button("Review", Some("⇧R"), ButtonKind::Default), action: REVIEW },
                 ActionView { button: button("Checkout", Some("c"), ButtonKind::Default), action: CHECKOUT },
                 ActionView { button: button("GitHub", Some("o"), ButtonKind::Default), action: GITHUB },
+                ActionView { button: button("⋯", None, if self.menu.is_some() { ButtonKind::Primary } else { ButtonKind::Default }), action: MORE },
             ],
         };
         st.push(PullRow { height: 28.0, kind: top, ..PullRow::default() });
+        // The ⋯ menu, under the header.
+        if let Some(sel) = self.menu {
+            st.space(6.0, Some(CardPart::Top), Rail::None);
+            let entries = menu_entries(d);
+            for (k, (_, label, keys, off, danger)) in entries.iter().enumerate() {
+                let kind = PullKind::MenuItem { label: (*label).into(), keys: keys.map(String::from), selected: k == sel, off: off.clone(), hit: MENU_CODE + k as u32, danger: *danger };
+                st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
+            }
+            st.space(6.0, Some(CardPart::Bottom), Rail::None);
+        }
         st.space(12.0, None, Rail::None);
         // The title, its number after its last line.
         let number = format!("#{}", pr.number);
@@ -624,7 +1102,7 @@ impl Pull {
             .enumerate()
             .map(|(k, &t)| {
                 let count = match t {
-                    Tab::Conversation => None,
+                    Tab::Conversation => Some(counts.conversation),
                     Tab::Commits => Some(counts.commits),
                     Tab::Checks => Some(counts.checks),
                     Tab::Files => Some(counts.files),
@@ -637,24 +1115,62 @@ impl Pull {
         let card_w = w - 24.0;
         match self.tab {
             Tab::Conversation => {
-                // The description.
-                if !d.body.trim().is_empty() {
-                    st.space(12.0, Some(CardPart::Top), Rail::None);
-                    st.markdown(&d.body, card_w, mono, 0.0, Some(CardPart::Middle), Rail::None);
-                    st.space(12.0, Some(CardPart::Bottom), Rail::None);
+                // The description, under who opened it, with its
+                // reactions and Edit; an empty one only where it can be
+                // written.
+                if !d.body.trim().is_empty() || d.body_meta.can_update {
+                    st.space(10.0, Some(CardPart::Top), Rail::None);
+                    let k = stops.len();
+                    stops.push((Stop::Comment { id: pr.id.clone(), kind: None, thread: None }, st.rows.len()));
+                    let who = if pr.viewer_is_author { "you".to_string() } else { pr.author.display_name().to_string() };
+                    let text = vec![Span::plain(&who), Span::plain(" opened this").tone(Tone::Text2)];
+                    let kind = PullKind::Event { avatar: Some(pr.author.display_name().into()), text, age: short_age(pr.created_at, ctx.now) };
+                    st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), hit: item_hit(k), kind, ..PullRow::default() });
+                    st.space(6.0, Some(CardPart::Middle), Rail::None);
+                    if d.body.trim().is_empty() {
+                        st.text(&[Span::plain("No description provided.").tone(Tone::Dim)], card_w, mono, 0.0, Some(CardPart::Middle), Rail::None, false);
+                    } else {
+                        st.rich(&d.body, &pr.id, Some(k), card_w, mono, 0.0, Some(CardPart::Middle), Rail::None);
+                    }
+                    self.comment_controls(&mut st, k, &pr.id, &d.body_meta, Vec::new(), (0.0, Some(CardPart::Middle), Rail::None));
+                    st.space(10.0, Some(CardPart::Bottom), Rail::None);
                     st.space(12.0, None, Rail::None);
                 }
                 if !d.checks.is_empty() {
                     self.checks_card(d, &mut st, &mut stops);
                     st.space(12.0, None, Rail::None);
                 }
-                if !d.reviewers.is_empty() || !d.labels.is_empty() {
+                let asks = d.body_meta.can_update && d.summary.state.is_open();
+                if !d.reviewers.is_empty() || !d.labels.is_empty() || asks {
                     st.space(12.0, Some(CardPart::Top), Rail::None);
-                    for (k, r) in d.reviewers.iter().enumerate() {
+                    for (i, r) in d.reviewers.iter().enumerate() {
                         let (icon, tone) = review_icon(r.state);
                         let item = FieldItem::Person { name: r.who.display_name().into(), icon, tone, word: r.state.label().into() };
-                        let label = (k == 0).then(|| "Reviewers".to_string());
-                        st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: PullKind::Field { label, items: vec![item] }, ..PullRow::default() });
+                        let label = (i == 0).then(|| "Reviewers".to_string());
+                        let hit = if r.handle.is_empty() {
+                            None
+                        } else {
+                            stops.push((Stop::Reviewer(r.handle.clone()), st.rows.len()));
+                            item_hit(stops.len() - 1)
+                        };
+                        st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), hit, kind: PullKind::Field { label, items: vec![item] }, ..PullRow::default() });
+                        if let (true, Some(_)) = (asks, hit) {
+                            let k = stops.len() - 1;
+                            let busy = self.requesting.contains(&r.handle);
+                            let mut right = Vec::new();
+                            if r.requested {
+                                right.push(ItemControl::Button { button: ButtonView { disabled: busy, ..button("Remove request", None, ButtonKind::Ghost) }, hit: item_code(k, C_UNREQUEST) });
+                            } else if r.state != ReviewState::Pending {
+                                let label = if busy { "Requesting…" } else { "Re-request review" };
+                                right.push(ItemControl::Button { button: ButtonView { disabled: busy, ..button(label, None, ButtonKind::Ghost) }, hit: item_code(k, C_REREQUEST) });
+                            }
+                            if !right.is_empty() {
+                                st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind: PullKind::Controls { left: Vec::new(), right }, ..PullRow::default() });
+                            }
+                        }
+                    }
+                    if asks {
+                        self.ask_rows(d, &mut st);
                     }
                     if !d.labels.is_empty() {
                         if !d.reviewers.is_empty() {
@@ -667,11 +1183,16 @@ impl Pull {
                     st.space(16.0, None, Rail::None);
                 }
                 self.timeline(d, ctx, &mut st, &mut stops);
+                // Room for a new comment, as GitHub ends the conversation.
+                st.space(12.0, None, Rail::None);
+                let b = ActionView { button: button("Write a comment", Some("r"), ButtonKind::Primary), action: COMPOSE };
+                let kind = PullKind::Note { icon: Icon::Comment, tone: Tone::Text2, text: "Add to the conversation".into(), button: Some(b) };
+                st.push(PullRow { height: 32.0, kind, ..PullRow::default() });
             }
             Tab::Commits => {
                 for c in &d.commits {
                     stops.push((Stop::Commit(c.sha.clone()), st.rows.len()));
-                    let kind = PullKind::Commit { sha: c.sha.chars().take(7).collect(), subject: c.subject.clone(), age: Some(short_age(c.time, ctx.now)) };
+                    let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: Some(short_age(c.time, ctx.now)) };
                     let hit = item_hit(stops.len() - 1);
                     st.push(PullRow { height: 28.0, hit, kind, ..PullRow::default() });
                 }
@@ -708,7 +1229,7 @@ impl Pull {
         #[cfg(test)]
         LAYOUTS.with(|n| n.set(n.get() + 1));
         let height = st.y;
-        Laid { rows: st.rows, height, stops }
+        Laid { rows: st.rows, height, stops, inner: st.inner, anchors: st.anchors }
     }
 
     fn checks_card(&self, d: &PullRequestDetail, st: &mut Stack, stops: &mut Vec<(Stop, usize)>) {
@@ -717,9 +1238,56 @@ impl Pull {
         for c in &d.checks {
             let (icon, tone) = check_icon(c.state);
             stops.push((Stop::Check { name: c.name.clone(), url: c.url.clone() }, st.rows.len()));
-            let hit = item_hit(stops.len() - 1);
-            let kind = PullKind::Check { icon, tone, name: c.name.clone(), word: c.state.label().into(), note: check_note(c), details: c.url.is_some() };
+            let k = stops.len() - 1;
+            let hit = item_hit(k);
+            // As GitHub names it: "CI / Build NyX.app".
+            let name = match &c.workflow {
+                Some(w) if !w.is_empty() && *w != c.name => format!("{w} / {}", c.name),
+                _ => c.name.clone(),
+            };
+            let said = [c.required.then(|| "Required".to_string()), Some(check_note(c)).filter(|n| !n.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let kind = PullKind::Check { icon, tone, name, word: c.state.label().into(), note: said, details: c.url.is_some() };
             st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), hit, kind, ..PullRow::default() });
+            // A failed Actions job: its log, and its run again.
+            let Some(run) = c.run.filter(|_| c.state == CheckState::Failed) else {
+                continue;
+            };
+            let off = (!d.viewer_can_push).then(|| "Re-running takes write access to the repository.".to_string());
+            let working = self.rerunning.contains(&run.run_id);
+            let shown = self.log.as_ref().is_some_and(|l| l.number == d.summary.number && l.job == run.job_id);
+            let small = |label: &str, key: &str, kind: ButtonKind, off: bool| ButtonView { disabled: off, ..button(label, Some(key), kind) };
+            let mut right = vec![ItemControl::Button { button: small(if shown { "Hide log" } else { "Log" }, "l", ButtonKind::Ghost, false), hit: item_code(k, if shown { C_UNLOG } else { C_LOG }) }];
+            if run.job_id == 0 {
+                right.clear();
+            }
+            right.push(ItemControl::Button { button: small(if working { "Re-running…" } else { "Re-run failed jobs" }, "u", ButtonKind::Default, off.is_some() || working), hit: item_code(k, C_RERUN_FAILED) });
+            right.push(ItemControl::Button { button: small("Re-run all jobs", "⇧U", ButtonKind::Ghost, off.is_some() || working), hit: item_code(k, C_RERUN) });
+            let left = off.map(|o| vec![ItemControl::Text(o)]).unwrap_or_default();
+            st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind: PullKind::Controls { left, right }, ..PullRow::default() });
+            if !shown {
+                continue;
+            }
+            let log = self.log.as_ref().and_then(|l| l.lines.as_ref());
+            let say = |st: &mut Stack, icon, tone, text: String| {
+                st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind: note(icon, tone, &text), ..PullRow::default() });
+            };
+            match log {
+                None => say(st, Icon::Clock, Tone::Dim, "Reading the log…".into()),
+                Some(Err(e)) => say(st, Icon::Warning, Tone::Danger, format!("{e} The log is on GitHub (↩).")),
+                Some(Ok((lines, earlier, cut))) => {
+                    if *earlier > 0 || *cut {
+                        say(st, Icon::Comment, Tone::Dim, format!("The last {} lines; the whole log is on GitHub (↩).", lines.len()));
+                    }
+                    if lines.is_empty() {
+                        say(st, Icon::Comment, Tone::Dim, "No failed step logged. Its page is on GitHub (↩).".into());
+                    }
+                    let last = lines.len().saturating_sub(1);
+                    for (i, line) in lines.iter().enumerate() {
+                        let kind = PullKind::Code { number: String::new(), text: line.clone(), kind: Kind::Context, first: i == 0, last: i == last };
+                        st.push(PullRow { height: 18.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
+                    }
+                }
+            }
         }
         st.space(12.0, Some(CardPart::Bottom), Rail::None);
     }
@@ -755,7 +1323,7 @@ impl Pull {
                     st.push(event(None, vec![Span::plain(&format!("{} pushed {what}", name(author))).tone(Tone::Text2)], age, Rail::Dot(Icon::Commit, Tone::Dim)));
                     st.space(4.0, None, Rail::Line);
                     for c in commits {
-                        let kind = PullKind::Commit { sha: c.sha.chars().take(7).collect(), subject: c.subject.clone(), age: None };
+                        let kind = PullKind::Commit { sha: short_sha(&c.sha).to_string(), subject: c.subject.clone(), age: None };
                         st.push(PullRow { height: 22.0, indent: RAIL_W, rail: Rail::Line, kind, ..PullRow::default() });
                     }
                 }
@@ -768,16 +1336,35 @@ impl Pull {
                         ReviewState::Pending => "started a review",
                         ReviewState::Commented => "reviewed",
                     };
-                    st.push(event(Some(r.author.display_name().into()), said(&r.author, r.bot, verb), age, Rail::Dot(icon, tone)));
-                    if !r.body.trim().is_empty() || r.minimized.is_some() {
+                    let has_body = !r.body.trim().is_empty() || r.minimized.is_some();
+                    let k = stops.len();
+                    let mut row = event(Some(r.author.display_name().into()), said(&r.author, r.bot, verb), age, Rail::Dot(icon, tone));
+                    if has_body {
+                        if let Some(a) = anchor(&r.url) {
+                            st.anchors.push((a, k));
+                        }
+                        stops.push((Stop::Comment { id: r.id.clone(), kind: Some(CommentKind::Review), thread: None }, st.rows.len()));
+                        row.hit = item_hit(k);
+                    }
+                    st.push(row);
+                    if has_body {
                         st.space(4.0, None, Rail::Line);
-                        st.body(&r.body, r.minimized.as_deref(), w, mono, RAIL_W, Rail::Line);
+                        st.body(&r.body, r.minimized.as_deref(), &r.id, Some(k), w, mono, RAIL_W, Rail::Line);
+                        self.comment_controls(st, k, &r.id, &r.meta, Vec::new(), (RAIL_W, None, Rail::Line));
                     }
                 }
                 TimelineItem::Comment(c) => {
-                    st.push(event(Some(c.author.display_name().into()), said(&c.author, c.bot, "commented"), age, Rail::Dot(Icon::Comment, Tone::Text2)));
+                    let k = stops.len();
+                    if let Some(a) = anchor(&c.url) {
+                        st.anchors.push((a, k));
+                    }
+                    stops.push((Stop::Comment { id: c.id.clone(), kind: Some(CommentKind::Issue), thread: None }, st.rows.len()));
+                    let mut row = event(Some(c.author.display_name().into()), said(&c.author, c.bot, "commented"), age, Rail::Dot(Icon::Comment, Tone::Text2));
+                    row.hit = item_hit(k);
+                    st.push(row);
                     st.space(4.0, None, Rail::Line);
-                    st.body(&c.body, c.minimized.as_deref(), w, mono, RAIL_W, Rail::Line);
+                    st.body(&c.body, c.minimized.as_deref(), &c.id, Some(k), w, mono, RAIL_W, Rail::Line);
+                    self.comment_controls(st, k, &c.id, &c.meta, Vec::new(), (RAIL_W, None, Rail::Line));
                 }
                 TimelineItem::Thread(t) => self.thread(t, d, ctx, st, stops),
                 // Entries between the first hundred and the last hundred.
@@ -794,6 +1381,11 @@ impl Pull {
     fn thread(&self, t: &ReviewThread, d: &PullRequestDetail, ctx: &Ctx, st: &mut Stack, stops: &mut Vec<(Stop, usize)>) {
         let w = ctx.width - RAIL_W;
         let who = t.comments.first().map(|c| c.author.display_name().to_string()).unwrap_or_default();
+        let tk = stops.len();
+        // A link to a comment of a folded thread goes to the thread.
+        if t.resolved {
+            st.anchors.extend(t.comments.iter().filter_map(|c| anchor(&c.url)).map(|a| (a, tk)));
+        }
         stops.push((Stop::Thread { id: t.id.clone(), resolved: t.resolved, who, path: t.path.clone() }, st.rows.len()));
         let hit = item_hit(stops.len() - 1);
         let line = match (t.start_line, t.line.or(t.original_line)) {
@@ -817,8 +1409,18 @@ impl Pull {
             kind: PullKind::Place { path: t.path.clone(), line, chips },
             ..PullRow::default()
         });
-        // A resolved thread shows its place only, like GitHub folds it.
+        let resolving = self.resolving.contains(&t.id);
+        let can_resolve = d.viewer_can_push || d.summary.viewer_is_author;
+        let resolve_button = |label: &str| {
+            let label = if resolving { "Working…" } else { label };
+            let b = ButtonView { disabled: resolving || !can_resolve, ..button(label, Some("x"), ButtonKind::Ghost) };
+            ItemControl::Button { button: b, hit: item_code(tk, C_RESOLVE) }
+        };
+        // A resolved thread shows its place only, like GitHub folds it,
+        // and Unresolve.
         if t.resolved {
+            let right = vec![resolve_button("Unresolve")];
+            st.push(PullRow { height: 28.0, indent: RAIL_W, rail: Rail::Line, kind: PullKind::Controls { left: Vec::new(), right }, ..PullRow::default() });
             return;
         }
         if !t.context.is_empty() {
@@ -842,15 +1444,104 @@ impl Pull {
             if c.bot {
                 text.push(Span::plain(" bot").tone(Tone::Dim));
             }
+            let k = stops.len();
+            if let Some(a) = anchor(&c.url) {
+                st.anchors.push((a, k));
+            }
+            stops.push((Stop::Comment { id: c.id.clone(), kind: Some(CommentKind::ReviewComment), thread: Some(t.id.clone()) }, st.rows.len()));
             let row = PullRow {
                 height: 22.0,
                 indent: RAIL_W,
                 rail: Rail::Line,
+                hit: item_hit(k),
                 kind: PullKind::Event { avatar: Some(c.author.display_name().into()), text, age: short_age(c.created_at, ctx.now) },
                 ..PullRow::default()
             };
             st.push(row);
-            st.body(&c.body, c.minimized.as_deref(), w - 26.0, ctx.mono, RAIL_W + 26.0, Rail::Line);
+            st.body(&c.body, c.minimized.as_deref(), &c.id, Some(k), w - 26.0, ctx.mono, RAIL_W + 26.0, Rail::Line);
+            self.comment_controls(st, k, &c.id, &c.meta, Vec::new(), (RAIL_W + 26.0, None, Rail::Line));
+        }
+        // Reply and resolve, as GitHub ends a thread.
+        st.space(4.0, None, Rail::Line);
+        let reply = ItemControl::Button { button: button("Reply…", Some("r"), ButtonKind::Default), hit: item_code(tk, C_REPLY) };
+        let right = vec![reply, resolve_button("Resolve conversation")];
+        st.push(PullRow { height: 28.0, indent: RAIL_W, rail: Rail::Line, kind: PullKind::Controls { left: Vec::new(), right }, ..PullRow::default() });
+    }
+
+    /// The row under comment `id` (stop `k`): its reactions (with those on
+    /// their way), ☺ when the viewer may react, "edited", and Edit and
+    /// Delete where the viewer may; then the reaction picker when it is
+    /// open on it. `at` is the rows' indent, card part and rail.
+    /// Request a review, and the picker under it while it is open.
+    fn ask_rows(&self, d: &PullRequestDetail, st: &mut Stack) {
+        let label = if self.asking.is_some() { "Close" } else { "Request a review" };
+        let b = ItemControl::Button { button: button(label, Some("⇧A"), ButtonKind::Default), hit: ASK_CODE };
+        st.push(PullRow { height: 30.0, card: Some(CardPart::Middle), kind: PullKind::Controls { left: vec![b], right: Vec::new() }, ..PullRow::default() });
+        let Some(a) = &self.asking else {
+            return;
+        };
+        let typed = if a.query.is_empty() { "Type a name or login…".to_string() } else { format!("{}▏", a.query) };
+        let spans = vec![Span::plain("Ask: ").tone(Tone::Dim), Span::mono(&typed)];
+        st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: PullKind::Text { spans, size: 13.0, bold: false }, ..PullRow::default() });
+        let people = candidates(d, a);
+        if people.is_empty() {
+            st.push(PullRow { height: 24.0, card: Some(CardPart::Middle), kind: note(Icon::Search, Tone::Dim, "No one found yet."), ..PullRow::default() });
+        }
+        for (i, who) in people.iter().enumerate() {
+            let name = if who.display_name() == who.login { who.login.clone() } else { format!("{} ({})", who.display_name(), who.login) };
+            let busy = self.requesting.contains(&who.login);
+            let kind = PullKind::MenuItem { label: name, keys: (i == a.selected).then(|| "⌘↩".to_string()), selected: i == a.selected, off: busy.then(|| "Requesting…".to_string()), hit: PICK_CODE + i as u32, danger: false };
+            st.push(PullRow { height: 28.0, card: Some(CardPart::Middle), kind, ..PullRow::default() });
+        }
+    }
+
+    fn comment_controls(&self, st: &mut Stack, k: usize, id: &str, meta: &CommentMeta, right: Vec<ItemControl>, at: (f32, Option<CardPart>, Rail)) {
+        let (indent, card, rail) = at;
+        let mine = |c: ReactionContent| -> (u32, bool) {
+            let (count, viewer) = meta.reactions.iter().find(|r| r.content == c).map_or((0, false), |r| (r.count, r.viewer));
+            match self.reacting.get(&(id.to_string(), c)) {
+                Some(true) if !viewer => (count + 1, true),
+                Some(false) if viewer => (count.saturating_sub(1), false),
+                _ => (count, viewer),
+            }
+        };
+        let mut left = Vec::new();
+        for (i, c) in ReactionContent::ALL.into_iter().enumerate() {
+            let (count, viewer) = mine(c);
+            if count > 0 {
+                left.push(ItemControl::Reaction { emoji: c.emoji().into(), count, mine: viewer, hit: item_code(k, C_REACT + i as u32), key: None });
+            }
+        }
+        if meta.can_react {
+            left.push(ItemControl::Button { button: button("☺", None, ButtonKind::Ghost), hit: item_code(k, C_PICK) });
+        }
+        if meta.edited {
+            left.push(ItemControl::Text("edited".into()));
+        }
+        let mut right = right;
+        // Anyone's comment can be quoted in a reply.
+        right.push(ItemControl::Button { button: button("Quote reply", None, ButtonKind::Ghost), hit: item_code(k, C_QUOTE) });
+        if meta.can_update {
+            right.push(ItemControl::Button { button: button("Edit", None, ButtonKind::Ghost), hit: item_code(k, C_EDIT) });
+        }
+        if meta.can_delete {
+            let deleting = self.deleting.contains(id);
+            let b = ButtonView { disabled: deleting, ..button(if deleting { "Deleting…" } else { "Delete" }, None, ButtonKind::Ghost) };
+            right.push(ItemControl::Button { button: b, hit: item_code(k, C_DELETE) });
+        }
+        if left.is_empty() && right.is_empty() {
+            return;
+        }
+        st.space(4.0, card, rail);
+        st.push(PullRow { height: 28.0, indent, card, rail, kind: PullKind::Controls { left, right }, ..PullRow::default() });
+        if self.picker.as_deref() == Some(id) {
+            let left = ReactionContent::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| ItemControl::Reaction { emoji: c.emoji().into(), count: 0, mine: mine(c).1, hit: item_code(k, C_REACT + i as u32), key: Some((i + 1).to_string()) })
+                .collect();
+            let close = ItemControl::Button { button: button("Close", Some("Esc"), ButtonKind::Ghost), hit: item_code(k, C_UNPICK) };
+            st.push(PullRow { height: 30.0, indent, card, rail, kind: PullKind::Controls { left, right: vec![close] }, ..PullRow::default() });
         }
     }
 
@@ -878,19 +1569,31 @@ impl Pull {
             // A merged or closed pull request has no merge box for `m`; a
             // comment on it is still taken (`r`), as GitHub takes it.
             let open = self.detail().is_none_or(|d| d.summary.state.is_open());
-            [
-                Some(Hint::new(&["j", "k"], "scroll")),
-                Some(Hint::new(&["[", "]"], "tabs")),
-                open.then(|| Hint::new(&["m"], "merge box")),
-                Some(Hint::new(&["r"], "reply")),
-                Some(Hint::new(&["c"], "checkout")),
-                Some(Hint::new(&["Esc"], "back to list")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect()
+            let comment = self.selected_comment(ctx).and_then(|(id, kind, _)| self.detail().and_then(|d| find_comment(d, &id)).map(|c| (c.2.clone(), kind)));
+            if self.menu.is_some() {
+                vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "choose"), Hint::new(&["Esc"], "close")]
+            } else if self.picker.is_some() {
+                vec![Hint::new(&["1–8"], "react"), Hint::new(&["Esc"], "close")]
+            } else {
+                [
+                    Some(Hint::new(&["j", "k"], "scroll")),
+                    Some(Hint::new(&["[", "]"], "tabs")),
+                    open.then(|| Hint::new(&["m"], "merge box")),
+                    Some(Hint::new(&["r"], "reply")),
+                    comment.as_ref().map(|_| Hint::new(&["q"], "quote")),
+                    comment.as_ref().filter(|c| c.0.can_update).map(|_| Hint::new(&["e"], "edit")),
+                    comment.as_ref().filter(|c| c.0.can_react).map(|_| Hint::new(&["+"], "react")),
+                    comment.as_ref().filter(|c| c.0.can_delete && c.1.is_some()).map(|_| Hint::new(&["⌫"], "delete")),
+                    Some(Hint::new(&["."], "more")),
+                    Some(Hint::new(&["c"], "checkout")),
+                    Some(Hint::new(&["Esc"], "back to list")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
+            }
         };
-        if let Some(body) = access_notice(&ctx.github.access, "Pull requests") {
+        if let Some(body) = access_notice(&ctx.github.access) {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }
         let Some(laid) = self.laid(ctx) else {
@@ -919,7 +1622,16 @@ impl Pull {
             .iter()
             .enumerate()
             .filter(|(_, (y, r))| *y >= top - 0.5 && y + r.height <= top + room + 0.5)
-            .map(|(i, (y, r))| (y - top, PullRow { selected: Some(i) == selected, ..r.clone() }))
+            .map(|(i, (y, r))| {
+                let mut row = PullRow { selected: Some(i) == selected, ..r.clone() };
+                // The link or fold selected shows so on its line.
+                if let PullKind::Rich { line, focus } = &mut row.kind
+                    && let Some(f) = self.inner.filter(|f| line.runs().any(|run| run.stop == Some(*f as u32)))
+                {
+                    *focus = Some(f as u32);
+                }
+                (y - top, row)
+            })
             .collect();
         let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room });
         let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
@@ -958,6 +1670,7 @@ impl Pull {
         let Some(laid) = self.laid(ctx) else {
             return;
         };
+        self.inner = None;
         let room = self.room(ctx, self.banner(ctx).is_some());
         let next = match (self.stop, dir > 0) {
             (None, true) => laid.stops.iter().position(|(_, r)| laid.rows[*r].0 + laid.rows[*r].1.height > self.scroll),
@@ -992,6 +1705,7 @@ impl Pull {
             self.tab = tab;
             self.scroll = 0.0;
             self.stop = None;
+            self.inner = None;
         }
         if tab == Tab::Files && self.number.is_some_and(|n| !self.files.contains_key(&n)) {
             self.load_files(ctx);
@@ -1003,17 +1717,221 @@ impl Pull {
         self.stop.and_then(|k| laid.stops.get(k)).map(|(s, _)| s.clone())
     }
 
+    /// A reply in thread `id`, as `r` writes it.
+    fn thread_target(&self, id: &str) -> Option<Target> {
+        let t = self.detail()?.threads.iter().find(|t| t.id == id)?;
+        let who = t.comments.first().map(|c| c.author.display_name().to_string()).unwrap_or_default();
+        Some(Target::Thread { id: t.id.clone(), who, path: t.path.clone() })
+    }
+
+    /// Esc: the ⋯ menu or the reaction picker closes first.
+    pub fn escape(&mut self) -> bool {
+        if self.asking.is_some() {
+            self.asking = None;
+            self.rev += 1;
+            return true;
+        }
+        if self.menu.is_some() || self.picker.is_some() {
+            self.menu = None;
+            self.picker = None;
+            self.rev += 1;
+            return true;
+        }
+        false
+    }
+
+    /// A click on control `code` (`item_code`, `MENU_CODE`).
+    pub fn item(&mut self, code: u32, ctx: &Ctx) -> Reply {
+        if self.detail().is_none() {
+            return Reply::Handled;
+        }
+        if code >= MENU_CODE {
+            return self.menu_pick((code - MENU_CODE) as usize);
+        }
+        if code == ASK_CODE {
+            return self.toggle_asking(ctx);
+        }
+        if (PICK_CODE..PICK_CODE + 10).contains(&code) {
+            if let Some(a) = self.asking.as_mut() {
+                a.selected = (code - PICK_CODE) as usize;
+            }
+            return self.request_selected(ctx);
+        }
+        let Some(k) = ((code >> 8) as usize).checked_sub(1) else {
+            return Reply::Ignored;
+        };
+        let Some(stop) = self.laid(ctx).and_then(|l| l.stops.get(k).map(|s| s.0.clone())) else {
+            return Reply::Handled;
+        };
+        self.stop = Some(k);
+        let control = code & 0xFF;
+        match (control, stop) {
+            (C_REPLY, Stop::Thread { id, .. }) => match self.thread_target(&id) {
+                Some(t) => self.compose(t),
+                None => Reply::Handled,
+            },
+            (C_RESOLVE, Stop::Thread { .. }) => self.resolve(ctx),
+            (C_EDIT, Stop::Comment { id, kind, .. }) => self.compose(Target::Edit { id, kind }),
+            (C_QUOTE, Stop::Comment { id, thread, .. }) => self.quote(&id, thread.as_deref()),
+            (C_REREQUEST, Stop::Reviewer(h)) => self.request(&h, ctx),
+            (C_UNREQUEST, Stop::Reviewer(h)) => self.ask_unrequest(&h),
+            (C_DELETE, Stop::Comment { .. }) => self.ask_delete(ctx),
+            (C_PICK, Stop::Comment { id, .. }) => {
+                self.toggle_picker(Some(id));
+                Reply::Handled
+            }
+            (C_UNPICK, _) => {
+                self.toggle_picker(None);
+                Reply::Handled
+            }
+            (C_LOG, Stop::Check { .. }) => self.show_log(ctx),
+            (C_UNLOG, _) => {
+                self.log = None;
+                self.rev += 1;
+                Reply::Handled
+            }
+            (C_RERUN_FAILED, Stop::Check { .. }) => self.ask_rerun(true, ctx),
+            (C_RERUN, Stop::Check { .. }) => self.ask_rerun(false, ctx),
+            (c, Stop::Comment { id, .. }) if (C_REACT..C_REACT + 8).contains(&c) => self.react(&id, ReactionContent::ALL[(c - C_REACT) as usize], ctx),
+            _ => Reply::Handled,
+        }
+    }
+
     /// ↩: what the selected stop opens.
     pub fn enter(&mut self, ctx: &Ctx) -> Reply {
         if self.detail().is_none() {
             return Reply::Handled;
         }
+        // ↩ in the ⋯ menu picks its entry: the title's field, or a
+        // question; nothing that acts at once.
+        if let Some(sel) = self.menu {
+            return self.menu_pick(sel);
+        }
+        // A link or fold selected in the entry: it, not the entry.
+        if let Some(i) = self.inner {
+            return self.act(i, ctx);
+        }
         match self.stop_at(ctx) {
             Some(Stop::Check { url: Some(url), .. }) => Reply::Command(Command::OpenUrl(url)),
             Some(Stop::File(path)) => self.open_file(path),
             Some(Stop::Thread { id, who, path, .. }) => self.compose(Target::Thread { id, who, path }),
+            // A commit: its page in Commits.
+            Some(Stop::Commit(sha)) => Reply::Command(Command::Show(super::Section::Commits, Page::Detail(sha))),
             _ => Reply::Handled,
         }
+    }
+
+    /// Tab (`dir` 1) or ⇧Tab (-1): the next link or fold of the bodies,
+    /// from the one selected, else from the entry selected, else from
+    /// what is in view; its entry is selected with it.
+    fn next_inner(&mut self, dir: i32, ctx: &Ctx) {
+        let Some(laid) = self.laid(ctx) else {
+            return;
+        };
+        let n = laid.inner.len();
+        let room = self.room(ctx, self.banner(ctx).is_some());
+        let entry = self.stop.and_then(|k| laid.stops.get(k).map(|s| (k, s.1)));
+        let next = match (self.inner, dir > 0) {
+            (Some(i), true) => (i + 1 < n).then_some(i + 1),
+            (Some(i), false) => i.checked_sub(1),
+            (None, true) => match entry {
+                Some((k, r)) => laid.inner.iter().position(|s| s.owner == Some(k)).or_else(|| laid.inner.iter().position(|s| s.row >= r)),
+                None => laid.inner.iter().position(|s| laid.rows[s.row].0 >= self.scroll - 0.5),
+            },
+            (None, false) => match entry {
+                Some((k, r)) => laid.inner.iter().rposition(|s| s.owner == Some(k)).or_else(|| laid.inner.iter().rposition(|s| s.row <= r)),
+                None => laid.inner.iter().rposition(|s| laid.rows[s.row].0 + laid.rows[s.row].1.height <= self.scroll + room + 0.5),
+            },
+        };
+        if let Some(i) = next {
+            self.inner = Some(i);
+            if let Some(o) = laid.inner[i].owner {
+                self.stop = Some(o);
+            }
+            self.reveal(&laid, laid.inner[i].row, room);
+        }
+    }
+
+    /// A click on link or fold `index` of a body (`Hit::GitLink`).
+    pub fn link(&mut self, index: u32, ctx: &Ctx) -> Reply {
+        if self.detail().is_none() {
+            return Reply::Handled;
+        }
+        self.act(index as usize, ctx)
+    }
+
+    /// `#123` was followed to another pull request or issue (taken once).
+    pub fn take_jump(&mut self) -> Option<u32> {
+        self.jump.take()
+    }
+
+    /// Link or fold `i` of the bodies, selected and acted on: a fold folds
+    /// or unfolds, a hidden comment shows or hides, a link opens (`follow`).
+    fn act(&mut self, i: usize, ctx: &Ctx) -> Reply {
+        let (Some(laid), Some(n)) = (self.laid(ctx), self.number) else {
+            return Reply::Handled;
+        };
+        let Some(s) = laid.inner.get(i).cloned() else {
+            return Reply::Handled;
+        };
+        self.inner = Some(i);
+        if let Some(o) = s.owner {
+            self.stop = Some(o);
+        }
+        let toggled = match &s.act {
+            Inner::Link(target) => return self.follow(target, &laid, ctx),
+            Inner::Fold(key, f, open) => {
+                self.folds.insert((n, key.clone(), *f), !open);
+                Inner::Fold(key.clone(), *f, !open)
+            }
+            Inner::Unhide(key, open) => {
+                if *open {
+                    self.unhidden.remove(&(n, key.clone()));
+                } else {
+                    self.unhidden.insert((n, key.clone()));
+                }
+                Inner::Unhide(key.clone(), !open)
+            }
+        };
+        // Laid out again: the selection stays on the fold, in view.
+        self.rev += 1;
+        if let Some(laid) = self.laid(ctx) {
+            self.inner = laid.inner.iter().position(|x| x.act.same(&toggled));
+            if let Some(k) = self.inner {
+                let room = self.room(ctx, self.banner(ctx).is_some());
+                self.reveal(&laid, laid.inner[k].row, room);
+            }
+        }
+        Reply::Handled
+    }
+
+    /// Follow link `target`: a review thread, comment or review of this
+    /// pull request is selected on the page when it is on it; `#123` of
+    /// this repository goes to `Pulls`; anything else opens as the panel
+    /// opens links (`Panel::may_open`).
+    fn follow(&mut self, target: &str, laid: &Laid, ctx: &Ctx) -> Reply {
+        let Some(pr) = self.pr().cloned() else {
+            return Reply::Handled;
+        };
+        if let Some(n) = target.strip_prefix('#').and_then(|t| t.parse::<u32>().ok()) {
+            if Some(n) != self.number {
+                self.jump = Some(n);
+            }
+            return Reply::Handled;
+        }
+        let Some(url) = resolve_link(target, &pr.url, &pr.base) else {
+            return Reply::Handled;
+        };
+        if let Some(a) = page_anchor(&url, &pr.url)
+            && let Some(&(_, k)) = laid.anchors.iter().find(|(x, _)| *x == a)
+        {
+            self.stop = Some(k);
+            self.inner = None;
+            let room = self.room(ctx, self.banner(ctx).is_some());
+            self.reveal(laid, laid.stops[k].1, room);
+            return Reply::Handled;
+        }
+        Reply::Command(Command::OpenUrl(url))
     }
 
     /// ↩ on a changed file: the review, at that file.
@@ -1050,15 +1968,382 @@ impl Pull {
     }
 
     /// Write a reply to `target`: its draft comes back if there is one.
+    /// An edit starts from the text as GitHub has it.
     fn compose(&mut self, target: Target) -> Reply {
-        if self.detail().is_none() {
+        let Some(d) = self.detail().cloned() else {
             return Reply::Handled;
-        }
+        };
+        let start = match &target {
+            Target::Edit { id, .. } => match find_comment(&d, id) {
+                Some((_, _, meta)) if !meta.can_update => {
+                    self.fail(d.summary.number, "Not editable.", "GitHub does not let this account edit it.".into());
+                    return Reply::Handled;
+                }
+                Some((_, body, _)) => Some(body.to_string()),
+                None => return Reply::Handled,
+            },
+            Target::Title if !d.body_meta.can_update => {
+                self.fail(d.summary.number, "Not editable.", "Only its author and the repository's writers can edit the title.".into());
+                return Reply::Handled;
+            }
+            Target::Title => Some(d.summary.title.clone()),
+            _ => None,
+        };
         self.merge_focus = false;
+        self.picker = None;
         self.reply = Some(target);
         self.typing = true;
         self.clear_failed();
+        if let (Some(text), Some(key)) = (start, self.draft_key())
+            && !self.drafts.contains_key(&key)
+        {
+            let cursor = text.len();
+            self.drafts.insert(key, TextArea { text, cursor, ..TextArea::default() });
+        }
         Reply::Handled
+    }
+
+    /// The selected comment's subject: its id, kind and thread.
+    fn selected_comment(&self, ctx: &Ctx) -> Option<(String, Option<CommentKind>, Option<String>)> {
+        match self.stop_at(ctx)? {
+            Stop::Comment { id, kind, thread } => Some((id, kind, thread)),
+            _ => None,
+        }
+    }
+
+    /// ⇧A, or Request a review: the picker of people, with the keys; again,
+    /// it closes.
+    fn toggle_asking(&mut self, ctx: &Ctx) -> Reply {
+        let Some(d) = self.detail() else {
+            return Reply::Handled;
+        };
+        if self.asking.is_some() {
+            self.asking = None;
+        } else if !d.body_meta.can_update {
+            let n = d.summary.number;
+            self.fail(n, "No review requested.", "Only the author and the repository's writers can ask for reviews.".into());
+        } else if !d.summary.state.is_open() {
+            let n = d.summary.number;
+            self.fail(n, "No review requested.", format!("#{n} is {}.", d.summary.state.label().to_lowercase()));
+        } else {
+            self.asking = Some(Asking { typing: true, ..Asking::default() });
+            self.search(ctx);
+        }
+        self.rev += 1;
+        Reply::Handled
+    }
+
+    /// Ask GitHub for the people who match what is typed.
+    fn search(&mut self, ctx: &Ctx) {
+        let (Some(a), Some(gh)) = (self.asking.as_ref(), ctx.github.handle().cloned()) else {
+            return;
+        };
+        let q = a.query.trim().to_string();
+        ctx.run(Job::new(PULL_LANE, "pr-who", move |_| Ok::<_, Error>((q.clone(), gh.assignable_users(&q)))).coalesced());
+    }
+
+    /// The keys of the picker: text, ↑ ↓, ⌘↩ asks, Esc closes.
+    fn asking_key(&mut self, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        let n = self.detail().zip(self.asking.as_ref()).map_or(0, |(d, a)| candidates(d, a).len());
+        let Some(a) = self.asking.as_mut() else {
+            return Reply::Handled;
+        };
+        if m.cmd {
+            return match key {
+                Key::Enter if !m.shift && !m.alt && !m.ctrl => self.request_selected(ctx),
+                Key::Char(c) if c.eq_ignore_ascii_case("v") => Reply::Paste,
+                _ => Reply::Handled,
+            };
+        }
+        let mut changed = false;
+        match key {
+            Key::Escape => {
+                self.asking = None;
+            }
+            Key::Down => a.selected = (a.selected + 1).min(n.saturating_sub(1)),
+            Key::Up => a.selected = a.selected.saturating_sub(1),
+            Key::Backspace => {
+                changed = a.query.pop().is_some();
+            }
+            Key::Char(c) if !m.ctrl => {
+                a.query.push_str(c);
+                changed = true;
+            }
+            _ => {}
+        }
+        if changed && let Some(a) = self.asking.as_mut() {
+            a.selected = 0;
+        }
+        self.rev += 1;
+        if changed {
+            self.search(ctx);
+        }
+        Reply::Handled
+    }
+
+    /// The person selected in the picker is asked for a review.
+    fn request_selected(&mut self, ctx: &Ctx) -> Reply {
+        let who = self.detail().zip(self.asking.as_ref()).and_then(|(d, a)| candidates(d, a).into_iter().nth(a.selected));
+        match who {
+            Some(p) => {
+                let r = self.request(&p.login, ctx);
+                self.asking = None;
+                self.rev += 1;
+                r
+            }
+            None => Reply::Handled,
+        }
+    }
+
+    /// Ask `handle` (a login, or a team's `org/slug`) for a review, again
+    /// if they gave one: once while on its way.
+    fn request(&mut self, handle: &str, ctx: &Ctx) -> Reply {
+        let (Some(d), Some(gh)) = (self.detail().cloned(), ctx.github.handle().cloned()) else {
+            return Reply::Handled;
+        };
+        let n = d.summary.number;
+        if !d.body_meta.can_update {
+            self.fail(n, "No review requested.", "Only the author and the repository's writers can ask for reviews.".into());
+            return Reply::Handled;
+        }
+        if handle.is_empty() || !self.requesting.insert(handle.to_string()) {
+            return Reply::Handled;
+        }
+        self.clear_failed();
+        self.rev += 1;
+        let h = handle.to_string();
+        let (users, teams) = if h.contains('/') { (Vec::new(), vec![h.clone()]) } else { (vec![h.clone()], Vec::new()) };
+        ctx.run(Job::new(WRITE_LANE, "pr-request", move |_| Ok::<_, Error>((n, h.clone(), gh.request_reviews(&d.summary.id, &users, &teams)))));
+        Reply::Handled
+    }
+
+    /// ⌫ on a reviewer, or Remove request: asks first.
+    fn ask_unrequest(&mut self, handle: &str) -> Reply {
+        let Some(d) = self.detail() else {
+            return Reply::Handled;
+        };
+        let n = d.summary.number;
+        let Some(r) = d.reviewers.iter().find(|r| r.handle == handle && r.requested) else {
+            return Reply::Handled;
+        };
+        if !d.body_meta.can_update || self.requesting.contains(handle) {
+            return Reply::Handled;
+        }
+        let title = vec![Span::plain("Stop asking "), Span::mono(r.who.display_name()), Span::plain(" for a review?")];
+        let text = vec![Span::plain(&format!("The request on #{n} goes; you can ask again later."))];
+        Reply::Confirm(Dialog::new(&format!("unrequest:{n}:{handle}"), title, text, "Remove request", Confirm::CmdBackspace))
+    }
+
+    /// `q`, or Quote reply: comment `id` quoted (`> ` on each line, a
+    /// blank line after) in the composer of its thread, else of the pull
+    /// request; after what a kept draft already holds.
+    fn quote(&mut self, id: &str, thread: Option<&str>) -> Reply {
+        let Some(body) = self.detail().and_then(|d| find_comment(d, id)).map(|c| c.1.to_string()) else {
+            return Reply::Handled;
+        };
+        let quoted: String = body.trim_end().lines().map(|l| if l.trim().is_empty() { ">\n".to_string() } else { format!("> {l}\n") }).collect::<String>() + "\n";
+        let target = thread.and_then(|t| self.thread_target(t)).unwrap_or(Target::Comment);
+        let r = self.compose(target);
+        if let Some(key) = self.draft_key() {
+            let d = self.drafts.entry(key).or_default();
+            d.text = if d.text.trim().is_empty() { quoted } else { format!("{}\n\n{quoted}", d.text.trim_end()) };
+            d.cursor = d.text.len();
+            d.all = false;
+        }
+        r
+    }
+
+    /// `e`, or Edit: the selected comment (or description) in the field.
+    fn edit(&mut self, ctx: &Ctx) -> Reply {
+        match self.selected_comment(ctx) {
+            Some((id, kind, _)) => self.compose(Target::Edit { id, kind }),
+            None => Reply::Handled,
+        }
+    }
+
+    /// ⌫, or Delete: asks before deleting the selected comment.
+    fn ask_delete(&mut self, ctx: &Ctx) -> Reply {
+        let (Some((id, Some(kind), _)), Some(d)) = (self.selected_comment(ctx), self.detail().cloned()) else {
+            return Reply::Handled;
+        };
+        let Some((who, body, meta)) = find_comment(&d, &id) else {
+            return Reply::Handled;
+        };
+        if !meta.can_delete || kind == CommentKind::Review {
+            self.fail(d.summary.number, "Not deleted.", "GitHub does not let this account delete it.".into());
+            return Reply::Handled;
+        }
+        if self.deleting.contains(&id) {
+            return Reply::Handled;
+        }
+        let first: String = markdown::reduce(body).first().map(|p| p.spans.iter().map(|s| s.text.as_str()).collect()).unwrap_or_default();
+        let first = if first.chars().count() > 80 { format!("{}…", first.chars().take(80).collect::<String>()) } else { first };
+        let who = if find_login(&d, &id).as_deref() == Some(d.viewer.as_str()) { "your".to_string() } else { format!("{who}’s") };
+        let title = vec![Span::plain(&format!("Delete {who} comment?"))];
+        let text = vec![Span::plain(&format!("“{first}” goes from #{} on GitHub. This cannot be undone.", d.summary.number))];
+        let tag = format!("delete:{}:{}:{id}", d.summary.number, kind_tag(kind));
+        Reply::Confirm(Dialog::new(&tag, title, text, "Delete", Confirm::CmdBackspace))
+    }
+
+    /// Toggle the viewer's `content` reaction on comment `id`; once while
+    /// it is on its way.
+    fn react(&mut self, id: &str, content: ReactionContent, ctx: &Ctx) -> Reply {
+        let (Some(d), Some(gh)) = (self.detail().cloned(), ctx.github.handle().cloned()) else {
+            return Reply::Handled;
+        };
+        let Some((_, _, meta)) = find_comment(&d, id) else {
+            return Reply::Handled;
+        };
+        let n = d.summary.number;
+        if !meta.can_react {
+            self.fail(n, "No reaction.", "GitHub does not take reactions here from this account (a locked conversation, an archived repository).".into());
+            return Reply::Handled;
+        }
+        let key = (id.to_string(), content);
+        if self.reacting.contains_key(&key) {
+            return Reply::Handled;
+        }
+        let had = meta.reactions.iter().any(|r| r.content == content && r.viewer);
+        self.reacting.insert(key, !had);
+        self.picker = None;
+        self.clear_failed();
+        self.rev += 1;
+        let subject = id.to_string();
+        ctx.run(Job::new(WRITE_LANE, "pr-react", move |_| Ok::<_, Error>((n, subject.clone(), content, gh.react(&subject, content, !had)))));
+        Reply::Handled
+    }
+
+    /// The selected check, from the detail shown.
+    fn selected_check(&self, ctx: &Ctx) -> Option<Check> {
+        let Some(Stop::Check { name, .. }) = self.stop_at(ctx) else {
+            return None;
+        };
+        self.detail()?.checks.iter().find(|c| c.name == name).cloned()
+    }
+
+    /// `l`, or Log: the selected failed check's log under it, read once;
+    /// again, it closes.
+    fn show_log(&mut self, ctx: &Ctx) -> Reply {
+        let (Some(c), Some(n)) = (self.selected_check(ctx), self.number) else {
+            return Reply::Handled;
+        };
+        let Some(run) = c.run.filter(|r| r.job_id != 0 && c.state == CheckState::Failed) else {
+            let why = if c.run.is_none() { "Only a GitHub Actions job's log shows here; its page is on GitHub (↩)." } else { "Only a failed job's log shows here; its page is on GitHub (↩)." };
+            self.fail(n, "No log.", why.into());
+            return Reply::Handled;
+        };
+        if self.log.as_ref().is_some_and(|l| l.number == n && l.job == run.job_id) {
+            self.log = None;
+            self.rev += 1;
+            return Reply::Handled;
+        }
+        let Some(gh) = ctx.github.handle().cloned() else {
+            self.fail(n, "No log.", "GitHub can't be reached from here now.".into());
+            return Reply::Handled;
+        };
+        self.log = Some(CheckLog { number: n, job: run.job_id, lines: None });
+        self.rev += 1;
+        let job = run.job_id;
+        ctx.run(Job::new(FILES_LANE, "pr-log", move |_| Ok::<_, Error>((n, job, gh.job_log(job)))));
+        Reply::Handled
+    }
+
+    /// `u` / ⇧U, or a Re-run button: asks before running the selected
+    /// failed check's workflow run again (its failed jobs, or all).
+    fn ask_rerun(&mut self, failed: bool, ctx: &Ctx) -> Reply {
+        let (Some(c), Some(d)) = (self.selected_check(ctx), self.detail().cloned()) else {
+            return Reply::Handled;
+        };
+        let n = d.summary.number;
+        let Some(run) = c.run else {
+            self.fail(n, "Not re-run.", "Only GitHub Actions checks run again from NyX; its page is on GitHub (↩).".into());
+            return Reply::Handled;
+        };
+        if c.state != CheckState::Failed && failed {
+            self.fail(n, "Not re-run.", "It did not fail.".into());
+            return Reply::Handled;
+        }
+        if !d.viewer_can_push {
+            self.fail(n, "Not re-run.", "Re-running takes write access to the repository.".into());
+            return Reply::Handled;
+        }
+        if self.rerunning.contains(&run.run_id) {
+            return Reply::Handled;
+        }
+        let what = if failed { "the failed jobs" } else { "all jobs" };
+        let workflow = c.workflow.clone().unwrap_or_else(|| c.name.clone());
+        let mut title = vec![Span::plain(&format!("Re-run {what} of "))];
+        title.push(Span::mono(&workflow));
+        title.push(Span::plain("?"));
+        let text = vec![Span::plain(&format!("The run of #{n} goes again on GitHub Actions; its checks are pending until it is done."))];
+        let tag = format!("rerun:{n}:{}:{}", run.run_id, u8::from(failed));
+        Reply::Confirm(Dialog::new(&tag, title, text, "Re-run", Confirm::CmdEnter).primary())
+    }
+
+    /// `+`, or ☺: the reaction picker of the selected comment, or closes it.
+    fn toggle_picker(&mut self, id: Option<String>) {
+        self.picker = match (id, &self.picker) {
+            (Some(id), Some(open)) if *open == id => None,
+            (id, _) => id,
+        };
+        self.rev += 1;
+    }
+
+    /// `.`, or ⋯: the menu of the pull request's other actions.
+    fn toggle_menu(&mut self) {
+        self.menu = match self.menu {
+            Some(_) => None,
+            None if self.detail().is_some() => {
+                self.scroll = 0.0;
+                Some(0)
+            }
+            None => None,
+        };
+        self.rev += 1;
+    }
+
+    /// Entry `k` of the ⋯ menu: the title in the field, or a question
+    /// before a change of state.
+    fn menu_pick(&mut self, k: usize) -> Reply {
+        let Some(d) = self.detail().cloned() else {
+            return Reply::Handled;
+        };
+        let Some((entry, _, _, off, _)) = menu_entries(&d).into_iter().nth(k) else {
+            return Reply::Handled;
+        };
+        self.menu = None;
+        self.rev += 1;
+        if let Some(why) = off {
+            self.fail(d.summary.number, "Not available.", why);
+            return Reply::Handled;
+        }
+        match entry {
+            MenuEntry::EditTitle => self.compose(Target::Title),
+            MenuEntry::Change(c) => self.ask_change(&d, c),
+        }
+    }
+
+    /// Ask before closing, reopening, converting to draft or marking
+    /// ready; the dialog names the pull request and the state it was in.
+    fn ask_change(&mut self, d: &PullRequestDetail, change: PrChange) -> Reply {
+        let pr = &d.summary;
+        if self.changing.is_some() {
+            return Reply::Handled;
+        }
+        let number = vec![Span::mono(&format!("#{}", pr.number))];
+        let (verb, text) = match change {
+            PrChange::Close => ("Close", "It stays on GitHub with its conversation, and can be reopened."),
+            PrChange::Reopen => ("Reopen", "It is open again for reviews and merging."),
+            PrChange::ToDraft => ("Convert to draft", "It cannot be merged until it is marked ready, and reviewers are no longer notified of pushes."),
+            PrChange::Ready => ("Mark ready", "Its reviewers are asked for their review, and it can be merged."),
+        };
+        let mut title = vec![Span::plain(&format!("{verb} "))];
+        title.extend(number);
+        title.push(Span::plain("?"));
+        let text = vec![Span::plain(&format!("“{}”. {text}", pr.title))];
+        let tag = format!("state:{}:{}:{}", pr.number, change_tag(change), state_tag(pr.state));
+        let dialog = Dialog::new(&tag, title, text, change.label(), Confirm::CmdEnter);
+        Reply::Confirm(if change == PrChange::Close { dialog } else { dialog.primary() })
     }
 
     /// Ask before merging; nothing while blocked. The dialog is for the
@@ -1070,6 +2355,13 @@ impl Pull {
         let mb = merge_box(d);
         let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
         let available = mb.methods.iter().any(|m| m.method == chosen && m.available);
+        if d.summary.state.is_open() && self.reply.is_none() {
+            match auto_state(d, available) {
+                Some(Auto::On(_)) => return self.ask_auto(false),
+                Some(Auto::Off) if mb.blocked => return self.ask_auto(true),
+                _ => {}
+            }
+        }
         // The reply box hides the merge box: nothing to confirm from.
         if !d.summary.state.is_open() || mb.blocked || !available || self.merging_this() || d.head_sha.is_empty() || self.reply.is_some() {
             return Reply::Handled;
@@ -1087,7 +2379,81 @@ impl Pull {
             Span::mono(&pr.base),
             Span::plain(" on GitHub. This cannot be undone from NyX."),
         ];
-        Reply::Confirm(Dialog::new(&ask.tag(), title, text, chosen.label(), Confirm::CmdEnter))
+        let mut dialog = Dialog::new(&ask.tag(), title, text, chosen.label(), Confirm::CmdEnter);
+        // Delete the branch after, as the repository prefers; only a
+        // branch of this repository the viewer may push to.
+        if d.head_ref_id.is_some() && d.viewer_can_push {
+            dialog.check = Some((format!("Delete {} after the merge", pr.head), d.delete_branch_on_merge));
+        }
+        // The commit's message, as GitHub would write it, to edit.
+        if let Some(m) = d.merge_message(chosen) {
+            let text = if m.body.trim().is_empty() { m.title.clone() } else { format!("{}\n\n{}", m.title, m.body.trim_end()) };
+            dialog = dialog.with_field("The commit's title on the first line, then its message");
+            if let Some(f) = dialog.field.as_mut() {
+                f.0 = TextArea { cursor: text.len(), text, ..TextArea::default() };
+            }
+        }
+        Reply::Confirm(dialog)
+    }
+
+    /// Ask before turning auto-merge on (with the method chosen, for the
+    /// head shown) or off.
+    fn ask_auto(&mut self, on: bool) -> Reply {
+        let Some(d) = self.detail() else {
+            return Reply::Handled;
+        };
+        if self.autoing.is_some() || (on && !d.auto_merge.can_enable) || (!on && !d.auto_merge.can_disable) {
+            return Reply::Handled;
+        }
+        let mb = merge_box(d);
+        let chosen = self.method.or(mb.default).unwrap_or(MergeMethod::Squash);
+        let pr = &d.summary;
+        let n = pr.number;
+        let mut title = vec![Span::plain(if on { "Merge " } else { "Stop auto-merge of " }), Span::mono(&format!("#{n}"))];
+        title.push(Span::plain(if on { " when it can be?" } else { "?" }));
+        let text = if on {
+            vec![Span::plain(&format!("“{}”: GitHub merges it ({}) into ", pr.title, chosen.label().to_lowercase())), Span::mono(&pr.base), Span::plain(" once its checks and reviews allow, unless new commits come first.")]
+        } else {
+            vec![Span::plain(&format!("“{}” is no longer merged by itself; it stays open.", pr.title))]
+        };
+        let tag = if on { format!("auto:{n}:on:{}:{}", method_tag(chosen), d.head_sha) } else { format!("auto:{n}:off") };
+        Reply::Confirm(Dialog::new(&tag, title, text, if on { "Enable auto-merge" } else { "Disable auto-merge" }, Confirm::CmdEnter).primary())
+    }
+
+    /// "N:on:method:head" or "N:off" was confirmed: only for the head and
+    /// state the dialog showed.
+    fn confirmed_auto(&mut self, rest: &str, ctx: &Ctx) -> Reply {
+        let mut it = rest.splitn(4, ':');
+        let (Some(n), Some(on)) = (it.next().and_then(|n| n.parse::<u32>().ok()), it.next().map(|w| w == "on")) else {
+            return Reply::Handled;
+        };
+        let method = it.next().and_then(method_of);
+        let head = it.next().unwrap_or_default().to_string();
+        if self.number != Some(n) || self.autoing.is_some() {
+            return Reply::Handled;
+        }
+        let Some(d) = self.details.get(&n).map(|l| Arc::clone(&l.detail)) else {
+            return Reply::Handled;
+        };
+        if on && d.head_sha != head {
+            self.fail(n, "Auto-merge not on.", format!("#{n} has new commits since you asked. Look them over, then ask again."));
+            self.load(ctx);
+            return Reply::Handled;
+        }
+        let Some(gh) = ctx.github.handle().cloned() else {
+            self.fail(n, "Not changed.", "GitHub can't be reached from here now.".into());
+            return Reply::Handled;
+        };
+        self.autoing = Some(n);
+        self.clear_failed();
+        let id = d.summary.id.clone();
+        let job = match (on, method) {
+            (true, Some(m)) => Job::new(WRITE_LANE, "pr-auto", move |_| Ok::<_, Error>((n, gh.enable_auto_merge(&id, m, &head)))),
+            (true, None) => return Reply::Handled,
+            (false, _) => Job::new(WRITE_LANE, "pr-auto", move |_| Ok::<_, Error>((n, gh.disable_auto_merge(&id)))),
+        };
+        ctx.run(job.changing());
+        Reply::Handled
     }
 
     fn method_step(&mut self, by: isize) {
@@ -1121,7 +2487,8 @@ impl Pull {
         let (Some(target), Some(gh), Some(d), Some(key)) = (self.reply.clone(), ctx.github.handle().cloned(), self.detail().cloned(), self.draft_key()) else {
             return Reply::Handled;
         };
-        let Some(body) = self.draft().map(|a| a.text.trim().to_string()).filter(|t| !t.is_empty()) else {
+        let emptied = matches!(target, Target::Edit { kind: None, .. });
+        let Some(body) = self.draft().map(|a| a.text.trim().to_string()).filter(|t| emptied || !t.is_empty()) else {
             return Reply::Handled;
         };
         if !self.sending.insert(key.clone()) {
@@ -1131,6 +2498,12 @@ impl Pull {
         let job = match target {
             Target::Comment => Job::new(WRITE_LANE, "pr-comment", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.comment(&d.summary.id, &body)))),
             Target::Thread { id, .. } => Job::new(WRITE_LANE, "pr-reply", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.reply(&id, &body)))),
+            Target::Edit { id, kind: Some(kind) } => Job::new(WRITE_LANE, "pr-edit", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.edit_comment(kind, &id, &body)))),
+            Target::Edit { kind: None, .. } => Job::new(WRITE_LANE, "pr-edit", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.update_pull_request(&d.summary.id, None, Some(&body))))),
+            Target::Title => {
+                let title = body.split_whitespace().collect::<Vec<_>>().join(" ");
+                Job::new(WRITE_LANE, "pr-edit", move |_| Ok::<_, Error>((key.0, key.1.clone(), gh.update_pull_request(&d.summary.id, Some(&title), None))))
+            }
         };
         ctx.run(job);
         Reply::Handled
@@ -1172,11 +2545,13 @@ impl Pull {
             }
             return Reply::Handled;
         }
+        let title = self.reply == Some(Target::Title);
         let Some(d) = self.draft_mut() else {
             return Reply::Handled;
         };
         match key {
-            // Return is a new line: only ⌘↩ sends.
+            // Return is a new line: only ⌘↩ sends. A title has one line.
+            Key::Enter if title => {}
             Key::Enter => d.newline(),
             Key::Left => d.left(),
             Key::Right => d.right(),
@@ -1198,8 +2573,14 @@ impl Pull {
     }
 
     pub fn key(&mut self, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        if self.asking.as_ref().is_some_and(|a| a.typing) {
+            return self.asking_key(key, m, ctx);
+        }
         if self.editing() {
             return self.field_key(key, m, ctx);
+        }
+        if *key == Key::Char("A".into()) && !m.cmd && !m.alt && !m.ctrl {
+            return self.toggle_asking(ctx);
         }
         if m.cmd {
             if *key != Key::Enter || m.shift || m.alt || m.ctrl {
@@ -1215,6 +2596,57 @@ impl Pull {
         }
         if *key == Key::Char("R".into()) {
             return self.open_review(None);
+        }
+        // The ⋯ menu has the moving keys while it is open.
+        if let (Some(sel), Some(d)) = (self.menu, self.detail()) {
+            let n = menu_entries(d).len();
+            let step = match key {
+                Key::Down | Key::Tab => Some(1),
+                Key::Up => Some(-1),
+                Key::Char(c) if c == "j" => Some(1),
+                Key::Char(c) if c == "k" => Some(-1),
+                _ => None,
+            };
+            if let Some(by) = step {
+                self.menu = Some((sel as isize + by).rem_euclid(n.max(1) as isize) as usize);
+                self.rev += 1;
+                return Reply::Handled;
+            }
+            if *key == Key::Char(".".into()) {
+                self.toggle_menu();
+                return Reply::Handled;
+            }
+            // Another key closes it and goes on.
+            self.menu = None;
+            self.rev += 1;
+        }
+        // The picker takes its digits: one reaction each, once per press.
+        if let Some(id) = self.picker.clone()
+            && let Key::Char(c) = key
+            && let Some(i) = c.parse::<usize>().ok().filter(|i| (1..=8).contains(i))
+        {
+            return self.react(&id, ReactionContent::ALL[i - 1], ctx);
+        }
+        // The links and folds of the bodies: Tab and ⇧Tab move between
+        // them in reading order; Space folds the selected fold, `y` copies
+        // the selected link.
+        if *key == Key::Tab && !self.merge_focus {
+            self.next_inner(if m.shift { -1 } else { 1 }, ctx);
+            return Reply::Handled;
+        }
+        if let Some(i) = self.inner
+            && let Some(s) = self.laid(ctx).and_then(|l| l.inner.get(i).cloned())
+        {
+            match (key, &s.act) {
+                (Key::Char(c), Inner::Fold(..) | Inner::Unhide(..)) if c == " " => return self.act(i, ctx),
+                (Key::Char(c), Inner::Link(l)) if c == "y" => {
+                    return match self.pr().and_then(|p| resolve_link(l, &p.url, &p.base)) {
+                        Some(url) => Reply::Command(Command::Copy(url)),
+                        None => Reply::Handled,
+                    };
+                }
+                _ => {}
+            }
         }
         let room = || self.room(ctx, self.banner(ctx).is_some());
         match key {
@@ -1235,15 +2667,21 @@ impl Pull {
                 self.scroll(if *key == Key::PageDown { r - STEP } else { STEP - r }, ctx);
                 Reply::Handled
             }
+            Key::Backspace if !m.shift => match self.stop_at(ctx) {
+                Some(Stop::Reviewer(h)) => self.ask_unrequest(&h),
+                _ => self.ask_delete(ctx),
+            },
             Key::Home => {
                 self.scroll = 0.0;
                 self.stop = None;
+                self.inner = None;
                 Reply::Handled
             }
             Key::End => {
                 self.scroll = f32::MAX;
                 self.scroll(0.0, ctx);
                 self.stop = None;
+                self.inner = None;
                 Reply::Handled
             }
             Key::Char(c) => match c.as_str() {
@@ -1278,12 +2716,55 @@ impl Pull {
                     }
                     let target = match self.stop_at(ctx) {
                         Some(Stop::Thread { id, who, path, resolved: false }) => Target::Thread { id, who, path },
+                        Some(Stop::Comment { thread: Some(t), .. }) => self.thread_target(&t).unwrap_or(Target::Comment),
                         _ => Target::Comment,
                     };
                     self.compose(target)
                 }
                 "x" => self.resolve(ctx),
+                "e" => self.edit(ctx),
+                "a" => match self.stop_at(ctx) {
+                    Some(Stop::Reviewer(h)) => self.request(&h, ctx),
+                    _ => Reply::Handled,
+                },
+                "q" => match self.selected_comment(ctx) {
+                    Some((id, _, thread)) => self.quote(&id, thread.as_deref()),
+                    None => Reply::Handled,
+                },
+                "l" if matches!(self.stop_at(ctx), Some(Stop::Check { .. })) => self.show_log(ctx),
+                "u" if matches!(self.stop_at(ctx), Some(Stop::Check { .. })) => self.ask_rerun(true, ctx),
+                "U" if matches!(self.stop_at(ctx), Some(Stop::Check { .. })) => self.ask_rerun(false, ctx),
+                "t" => self.compose(Target::Title),
+                "+" => {
+                    let id = self.selected_comment(ctx).map(|c| c.0);
+                    match id {
+                        Some(id) if self.detail().and_then(|d| find_comment(d, &id)).is_some_and(|c| c.2.can_react) => self.toggle_picker(Some(id)),
+                        Some(_) => {
+                            if let Some(n) = self.number {
+                                self.fail(n, "No reaction.", "GitHub does not take reactions here from this account.".into());
+                            }
+                        }
+                        None => {}
+                    }
+                    Reply::Handled
+                }
+                "." => {
+                    self.toggle_menu();
+                    Reply::Handled
+                }
                 "o" | "y" => {
+                    // `y` on a check copies the check's link.
+                    if c == "y"
+                        && let Some(Stop::Check { url: Some(url), .. }) = self.stop_at(ctx)
+                    {
+                        return Reply::Command(Command::Copy(url));
+                    }
+                    // `y` on a commit copies its SHA.
+                    if c == "y"
+                        && let Some(Stop::Commit(sha)) = self.stop_at(ctx)
+                    {
+                        return Reply::Command(Command::Copy(sha));
+                    }
                     let Some(url) = self.pr().map(|p| p.url.clone()) else {
                         return Reply::Handled;
                     };
@@ -1298,12 +2779,19 @@ impl Pull {
     /// `x`: resolve the selected thread, or unresolve it; once while it is
     /// on its way.
     fn resolve(&mut self, ctx: &Ctx) -> Reply {
-        let (Some(Stop::Thread { id, resolved, .. }), Some(gh), Some(n)) = (self.stop_at(ctx), ctx.github.handle().cloned(), self.number) else {
+        let thread = match self.stop_at(ctx) {
+            Some(Stop::Thread { id, resolved, .. }) => Some((id, resolved)),
+            Some(Stop::Comment { thread: Some(t), .. }) => self.detail().and_then(|d| d.threads.iter().find(|x| x.id == t)).map(|x| (x.id.clone(), x.resolved)),
+            _ => None,
+        };
+        let (Some((id, resolved)), Some(gh), Some(n)) = (thread, ctx.github.handle().cloned(), self.number) else {
             return Reply::Handled;
         };
         if !self.resolving.insert(id.clone()) {
             return Reply::Handled;
         }
+        // Its button says it is on its way.
+        self.rev += 1;
         self.clear_failed();
         ctx.run(Job::new(WRITE_LANE, "pr-resolve", move |_| Ok::<_, Error>((n, id.clone(), gh.resolve_thread(&id, !resolved)))));
         Reply::Handled
@@ -1340,8 +2828,19 @@ impl Pull {
                 self.merge_focus = true;
                 Reply::Handled
             }
-            MERGE => self.ask_merge(),
+            MERGE | AUTO => self.ask_merge(),
             SEND => self.send(ctx),
+            COMPOSE => self.compose(Target::Comment),
+            MORE => {
+                self.toggle_menu();
+                Reply::Handled
+            }
+            CANCEL => {
+                // The field goes; its draft stays for the next time.
+                self.typing = false;
+                self.reply = None;
+                Reply::Handled
+            }
             FIELD => {
                 self.typing = true;
                 Reply::Handled
@@ -1379,7 +2878,52 @@ impl Pull {
     /// it showed are merged, or nothing is. A head that moved under the
     /// dialog (a push read since) is refused with a banner and read again:
     /// GitHub would merge it, and those commits were never shown.
-    pub fn confirmed(&mut self, tag: &str, ctx: &Ctx) -> Reply {
+    pub fn confirmed(&mut self, tag: &str, check: bool, text: &str, ctx: &Ctx) -> Reply {
+        if let Some(rest) = tag.strip_prefix("auto:") {
+            return self.confirmed_auto(rest, ctx);
+        }
+        if let Some((n, handle)) = tag.strip_prefix("unrequest:").and_then(|r| r.split_once(':')) {
+            let Some(n) = n.parse::<u32>().ok().filter(|n| self.number == Some(*n)) else {
+                return Reply::Handled;
+            };
+            let Some(gh) = ctx.github.handle().cloned() else {
+                return Reply::Handled;
+            };
+            if !self.requesting.insert(handle.to_string()) {
+                return Reply::Handled;
+            }
+            self.rev += 1;
+            self.clear_failed();
+            let h = handle.to_string();
+            let (users, teams) = if h.contains('/') { (Vec::new(), vec![h.clone()]) } else { (vec![h.clone()], Vec::new()) };
+            ctx.run(Job::new(WRITE_LANE, "pr-request", move |_| Ok::<_, Error>((n, h.clone(), gh.remove_review_requests(n, &users, &teams)))));
+            return Reply::Handled;
+        }
+        if let Some(rest) = tag.strip_prefix("delete:") {
+            return self.confirmed_delete(rest, ctx);
+        }
+        if let Some(rest) = tag.strip_prefix("state:") {
+            return self.confirmed_change(rest, ctx);
+        }
+        if let Some(rest) = tag.strip_prefix("rerun:") {
+            let mut it = rest.splitn(3, ':');
+            let (Some(n), Some(run), Some(failed)) = (it.next().and_then(|n| n.parse::<u32>().ok()), it.next().and_then(|r| r.parse::<u64>().ok()), it.next()) else {
+                return Reply::Handled;
+            };
+            if self.number != Some(n) || !self.rerunning.insert(run) {
+                return Reply::Handled;
+            }
+            let Some(gh) = ctx.github.handle().cloned() else {
+                self.rerunning.remove(&run);
+                self.fail(n, "Not re-run.", "GitHub can't be reached from here now.".into());
+                return Reply::Handled;
+            };
+            self.rev += 1;
+            self.clear_failed();
+            let failed = failed == "1";
+            ctx.run(Job::new(WRITE_LANE, "pr-rerun", move |_| Ok::<_, Error>((n, run, gh.rerun(run, failed)))));
+            return Reply::Handled;
+        }
         let Some(ask) = MergeAsk::parse(tag) else {
             return Reply::Handled;
         };
@@ -1395,7 +2939,7 @@ impl Pull {
             return Reply::Handled;
         };
         if d.head_sha != ask.head {
-            let short: String = d.head_sha.chars().take(7).collect();
+            let short = short_sha(&d.head_sha);
             self.fail(n, "Not merged.", format!("#{n} has new commits since you asked (its head is {short} now). Look them over, then merge again."));
             self.load(ctx);
             return Reply::Handled;
@@ -1409,10 +2953,62 @@ impl Pull {
         self.merging.insert(n);
         self.clear_failed();
         self.merge_focus = false;
-        let mut opts = MergeOptions::new(ask.method);
-        // GitHub refuses the merge if the branch moved since the dialog.
-        opts.expected_head = Some(ask.head);
+        let opts = merge_options(ask.method, ask.head, check, text, &d);
         ctx.run(Job::new(WRITE_LANE, "pr-merge", move |_| Ok::<_, Error>((n, gh.merge(&d.summary.id, d.head_ref_id.as_deref(), &opts)))).changing());
+        Reply::Handled
+    }
+
+    /// "N:kind:id" was confirmed: that comment of pull request N is
+    /// deleted, once, while it is still on the page.
+    fn confirmed_delete(&mut self, rest: &str, ctx: &Ctx) -> Reply {
+        let mut it = rest.splitn(3, ':');
+        let (Some(n), Some(kind), Some(id)) = (it.next().and_then(|n| n.parse::<u32>().ok()), it.next().and_then(kind_of), it.next()) else {
+            return Reply::Handled;
+        };
+        if self.number != Some(n) || self.deleting.contains(id) {
+            return Reply::Handled;
+        }
+        let Some(gh) = ctx.github.handle().cloned() else {
+            self.fail(n, "Not deleted.", "GitHub can't be reached from here now.".into());
+            return Reply::Handled;
+        };
+        if self.detail().and_then(|d| find_comment(d, id)).is_none() {
+            self.fail(n, "Not deleted.", "That comment is no longer on the pull request.".into());
+            return Reply::Handled;
+        }
+        self.deleting.insert(id.to_string());
+        self.clear_failed();
+        self.rev += 1;
+        let id = id.to_string();
+        ctx.run(Job::new(WRITE_LANE, "pr-delete", move |_| Ok::<_, Error>((n, id.clone(), gh.delete_comment(kind, &id)))));
+        Reply::Handled
+    }
+
+    /// "N:change:state" was confirmed: pull request N changes state, only
+    /// when it is still in the state the dialog showed.
+    fn confirmed_change(&mut self, rest: &str, ctx: &Ctx) -> Reply {
+        let mut it = rest.splitn(3, ':');
+        let (Some(n), Some(change), Some(was)) = (it.next().and_then(|n| n.parse::<u32>().ok()), it.next().and_then(change_of), it.next()) else {
+            return Reply::Handled;
+        };
+        if self.number != Some(n) || self.changing.is_some() {
+            return Reply::Handled;
+        }
+        let Some(d) = self.details.get(&n).map(|l| Arc::clone(&l.detail)) else {
+            return Reply::Handled;
+        };
+        if state_tag(d.summary.state) != was {
+            self.fail(n, "Not changed.", format!("#{n} is {} now; look again before you change it.", d.summary.state.label()));
+            self.load(ctx);
+            return Reply::Handled;
+        }
+        let Some(gh) = ctx.github.handle().cloned() else {
+            self.fail(n, "Not changed.", "GitHub can't be reached from here now.".into());
+            return Reply::Handled;
+        };
+        self.changing = Some(n);
+        self.clear_failed();
+        ctx.run(Job::new(WRITE_LANE, "pr-state", move |_| Ok::<_, Error>((n, gh.change_pull_request(&d.summary.id, change)))).changing());
         Reply::Handled
     }
 
@@ -1425,12 +3021,20 @@ impl Pull {
                         // What was selected, found again by what it is: a
                         // thread or check added above it moves its index.
                         let before = if Some(n) == self.number { self.stop_at(ctx) } else { None };
+                        let inner = if Some(n) == self.number { self.inner.and_then(|i| self.laid(ctx).and_then(|l| l.inner.get(i).map(|s| s.act.clone()))) } else { None };
+                        // Reactions sent show as GitHub has them now.
+                        self.reacting.retain(|(id, _), _| detail.summary.id != *id && find_comment(&detail, id).is_none());
                         self.details.insert(n, Loaded { detail: Arc::new(detail), at: SystemTime::now() });
                         self.rev += 1;
                         if Some(n) == self.number {
                             self.error = None;
                             self.stop = match (before, self.laid(ctx)) {
                                 (Some(s), Some(laid)) => laid.stops.iter().position(|(t, _)| t.same(&s)),
+                                _ => None,
+                            };
+                            // The link or fold selected, found again in its entry.
+                            self.inner = match (inner, self.laid(ctx)) {
+                                (Some(a), Some(laid)) => laid.inner.iter().position(|s| s.act.same(&a) && s.owner == self.stop),
                                 _ => None,
                             };
                         }
@@ -1459,6 +3063,22 @@ impl Pull {
                     }
                 }
             }
+            "pr-auto" => {
+                match d.take::<(u32, Result<(), Error>)>() {
+                    Ok((n, r)) => match r {
+                        Ok(()) if Some(n) == self.number => self.load(ctx),
+                        Ok(()) => {}
+                        Err(e) => self.fail(n, "Auto-merge not changed.", e.to_string()),
+                    },
+                    Err(e) => {
+                        if let Some(n) = self.autoing {
+                            self.fail(n, "Auto-merge not changed.", e.to_string());
+                        }
+                    }
+                }
+                self.autoing = None;
+                self.changed = true;
+            }
             "pr-merge" => match d.take::<(u32, Result<(), Error>)>() {
                 Ok((n, r)) => {
                     self.merging.remove(&n);
@@ -1482,7 +3102,7 @@ impl Pull {
                     }
                 }
             },
-            "pr-comment" | "pr-reply" => match d.take::<(u32, String, Result<(), Error>)>() {
+            "pr-comment" | "pr-reply" | "pr-edit" => match d.take::<(u32, String, Result<(), Error>)>() {
                 Ok((n, target, r)) => {
                     let key = (n, target);
                     self.sending.remove(&key);
@@ -1511,16 +3131,131 @@ impl Pull {
                     }
                 }
             },
+            "pr-react" => match d.take::<(u32, String, ReactionContent, Result<(), Error>)>() {
+                Ok((n, id, content, r)) => {
+                    match r {
+                        // It shows as asked until the page is read again.
+                        Ok(()) if Some(n) == self.number => self.load(ctx),
+                        Ok(()) => {
+                            self.reacting.remove(&(id, content));
+                        }
+                        Err(e) => {
+                            self.reacting.remove(&(id, content));
+                            self.fail(n, "No reaction.", e.to_string());
+                        }
+                    }
+                    self.rev += 1;
+                }
+                Err(_) => {
+                    self.reacting.clear();
+                    self.rev += 1;
+                }
+            },
+            "pr-log" => {
+                if let Ok((n, job, r)) = d.take::<(u32, u64, Result<(String, bool), Error>)>()
+                    && let Some(log) = self.log.as_mut().filter(|l| l.number == n && l.job == job)
+                {
+                    log.lines = Some(r.map(|(raw, cut)| {
+                        let (lines, earlier) = clean_log(&raw);
+                        (lines, earlier, cut)
+                    }).map_err(|e| e.to_string()));
+                    self.rev += 1;
+                }
+            }
+            "pr-rerun" => match d.take::<(u32, u64, Result<(), Error>)>() {
+                Ok((n, run, r)) => {
+                    self.rerunning.remove(&run);
+                    self.rev += 1;
+                    match r {
+                        Ok(()) if Some(n) == self.number => {
+                            self.log = None;
+                            self.load(ctx);
+                        }
+                        Ok(()) => {}
+                        Err(e) => self.fail(n, "Not re-run.", e.to_string()),
+                    }
+                }
+                Err(_) => {
+                    self.rerunning.clear();
+                    self.rev += 1;
+                }
+            },
+            "pr-delete" => match d.take::<(u32, String, Result<(), Error>)>() {
+                Ok((n, id, r)) => {
+                    self.deleting.remove(&id);
+                    self.rev += 1;
+                    match r {
+                        Ok(()) => {
+                            self.changed = true;
+                            if Some(n) == self.number {
+                                self.stop = None;
+                                self.load(ctx);
+                            }
+                        }
+                        Err(e) => self.fail(n, "Not deleted.", e.to_string()),
+                    }
+                }
+                Err(_) => {
+                    self.deleting.clear();
+                    self.rev += 1;
+                }
+            },
+            "pr-state" => match d.take::<(u32, Result<(), Error>)>() {
+                Ok((n, r)) => {
+                    self.changing = None;
+                    match r {
+                        Ok(()) => {
+                            self.changed = true;
+                            if Some(n) == self.number {
+                                self.load(ctx);
+                            }
+                        }
+                        Err(e) => self.fail(n, "Not changed.", e.to_string()),
+                    }
+                }
+                Err(e) => {
+                    if let Some(n) = self.changing.take() {
+                        self.fail(n, "Not changed.", e.to_string());
+                    }
+                }
+            },
+            "pr-who" => {
+                if let Ok((q, Ok(people))) = d.take::<(String, Result<Vec<nyx_git::github::Person>, Error>)>()
+                    && let Some(a) = self.asking.as_mut().filter(|a| a.query.trim() == q)
+                {
+                    a.found = people;
+                    self.rev += 1;
+                }
+            }
+            "pr-request" => match d.take::<(u32, String, Result<(), Error>)>() {
+                Ok((n, h, r)) => {
+                    self.requesting.remove(&h);
+                    self.rev += 1;
+                    match r {
+                        Ok(()) if Some(n) == self.number => self.load(ctx),
+                        Ok(()) => {}
+                        Err(e) => self.fail(n, "Reviewers not changed.", e.to_string()),
+                    }
+                }
+                Err(_) => {
+                    self.requesting.clear();
+                    self.rev += 1;
+                }
+            },
             "pr-resolve" => match d.take::<(u32, String, Result<(), Error>)>() {
                 Ok((n, id, r)) => {
                     self.resolving.remove(&id);
+                    self.rev += 1;
                     match r {
                         Ok(()) if Some(n) == self.number => self.load(ctx),
                         Ok(()) => {}
                         Err(e) => self.fail(n, "Not changed.", e.to_string()),
                     }
                 }
-                Err(_) => self.resolving.clear(),
+                Err(_) => {
+                    self.resolving.clear();
+                    self.rev += 1;
+                }
             },
             _ => return Reply::Ignored,
         }
@@ -1531,7 +3266,14 @@ impl Pull {
         Reply::Handled
     }
 
-    pub fn insert(&mut self, text: &str, _ctx: &Ctx) {
+    pub fn insert(&mut self, text: &str, ctx: &Ctx) {
+        if let Some(a) = self.asking.as_mut().filter(|a| a.typing) {
+            a.query.push_str(&text.replace(['\n', '\r'], " "));
+            a.selected = 0;
+            self.rev += 1;
+            self.search(ctx);
+            return;
+        }
         if self.editing()
             && let Some(d) = self.draft_mut()
         {
@@ -1560,10 +3302,57 @@ impl Pull {
 
     pub fn leave_field(&mut self) {
         self.typing = false;
+        if let Some(a) = self.asking.as_mut() {
+            a.typing = false;
+        }
         if let Some(d) = self.draft_mut() {
             d.preedit.clear();
         }
     }
+}
+
+/// The address link `target` of a body of pull request `pr_url` (into
+/// `base`) goes to: a reference to the repository's issue (GitHub sends a
+/// pull request's on), a mention to the person or team, a path to the
+/// host or the base branch. `None` for what goes nowhere (an anchor of
+/// the body, `mailto:`).
+pub fn resolve_link(target: &str, pr_url: &str, base: &str) -> Option<String> {
+    let repo = pr_url.split("/pull/").next().unwrap_or(pr_url).trim_end_matches('/');
+    let host = match pr_url.find("://") {
+        Some(i) => &pr_url[..pr_url[i + 3..].find('/').map_or(pr_url.len(), |j| i + 3 + j)],
+        None => "https://github.com",
+    };
+    let t = target.trim();
+    if let Some(n) = t.strip_prefix('#') {
+        return n.parse::<u32>().ok().map(|n| format!("{repo}/issues/{n}"));
+    }
+    if let Some(who) = t.strip_prefix('@') {
+        return Some(match who.split_once('/') {
+            Some((org, team)) => format!("{host}/orgs/{org}/teams/{team}"),
+            None => format!("{host}/{who}"),
+        });
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(t.to_string());
+    }
+    if t.starts_with("//") || lower.contains(':') {
+        return None;
+    }
+    if t.starts_with('/') {
+        return Some(format!("{host}{t}"));
+    }
+    Some(format!("{repo}/blob/{base}/{}", t.trim_start_matches("./")))
+}
+
+/// The anchor of `url` when it is of the page of pull request `pr_url`
+/// (its conversation or its files).
+fn page_anchor(url: &str, pr_url: &str) -> Option<String> {
+    let (page, a) = url.split_once('#')?;
+    let page = page.trim_end_matches('/');
+    let pr = pr_url.trim_end_matches('/');
+    let rest = page.strip_prefix(pr)?;
+    matches!(rest, "" | "/files" | "/changes").then(|| a.to_string())
 }
 
 /// The hit of stop `k`: past what a `u8` holds, a stop is not clickable
@@ -1581,15 +3370,30 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
     let k = |keys: &[&str], what: &str| (keys.iter().map(|s| s.to_string()).collect(), what.to_string());
     vec![
         k(&["j", "k"], "Scroll, stopping on checks, threads, commits and files"),
+        k(&["Space"], "Page down"),
+        k(&["PageUp", "PageDown"], "Page up / down"),
+        k(&["Home", "End", "⇧G"], "Top / bottom of the page"),
         k(&["[", "]"], "Previous / next tab"),
-        k(&["↩"], "Open the check's page, review the file, or reply in the thread"),
+        k(&["↩"], "Open the check's page or the commit, review the file, or reply in the thread"),
+        k(&["Tab", "⇧Tab"], "Next / previous link or fold in the bodies"),
+        k(&["↩", "Space"], "Follow the link, or open or shut the fold"),
         k(&["⇧R"], "Review the changes"),
-        k(&["m"], "Go to merge box  (← → choose how)"),
-        k(&["⌘↩"], "Merge (asks first)"),
-        k(&["r"], "Reply  (⌘↩ sends, Esc keeps the draft)"),
+        k(&["m"], "Go to merge box  (← → or Tab choose how)"),
+        k(&["⌘↩"], "Merge, or auto-merge on / off (asks first)"),
+        k(&["r"], "Comment, or reply in the thread  (⌘↩ sends, Esc keeps the draft)"),
         k(&["x"], "Resolve or unresolve the thread"),
+        k(&["q"], "Quote the selected comment in a reply"),
+        k(&["⇧A"], "Request a review (type a name, ⌘↩ asks)"),
+        k(&["a"], "Re-request the selected reviewer's review"),
+        k(&["e"], "Edit the selected comment or description"),
+        k(&["⌫"], "Delete the selected comment, or a reviewer's request (asks first)"),
+        k(&["+"], "React to the selected comment  (1–8 pick)"),
+        k(&["t"], "Edit the title"),
+        k(&["."], "More: title, draft, ready, close, reopen"),
+        k(&["l"], "The selected failed check's log"),
+        k(&["u", "⇧U"], "Re-run its failed jobs / all jobs (asks first)"),
         k(&["c"], "Check out branch"),
         k(&["o"], "Open on GitHub"),
-        k(&["y"], "Copy link"),
+        k(&["y"], "Copy link  (of the check or the link selected; a commit's SHA)"),
     ]
 }

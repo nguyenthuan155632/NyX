@@ -26,8 +26,9 @@ use nyx_git::{Diff, DiffLimits, Error, FileDiff, LineKind};
 use super::dialog::{Confirm, Dialog};
 use super::github::{Access, DIFF_LANE, FILES_LANE, WRITE_LANE};
 use super::input::Input;
-use super::markdown::{self, ParaKind};
-use super::pulls::short_age;
+use super::flow::{self, Act};
+use super::rich;
+use super::shared::short_age;
 use super::screen::{self, Command, Ctx, Reply};
 use super::textarea::{Edit, TextArea};
 use super::worker::{Done, Job};
@@ -80,7 +81,8 @@ const STEP: f32 = split::LINE_H;
 /// thread. Drafts are kept for the session.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Draft {
-    Line { number: u32, path: String, side: Side, line: u32 },
+    /// On `line` of `side`; on a range, `start` is its first line.
+    Line { number: u32, path: String, side: Side, line: u32, start: Option<(Side, u32)> },
     Reply { thread: String },
 }
 
@@ -179,6 +181,19 @@ struct Built {
     tree: Vec<usize>,
     lines: Vec<usize>,
     threads: Vec<String>,
+    /// What the links and folds of the cards in view do (`Hit::GitLink`).
+    links: Vec<CardAct>,
+}
+
+/// What a link or fold of a thread's comment does.
+#[derive(Clone, Debug, PartialEq)]
+enum CardAct {
+    /// A link, as written.
+    Link(String),
+    /// Fold `n` of comment `id`, and whether it shows open.
+    Fold(String, usize, bool),
+    /// Show or hide comment `id`, which GitHub hides.
+    Unhide(String, bool),
 }
 
 #[derive(Default)]
@@ -205,6 +220,9 @@ pub struct Review {
     cursor: Option<(usize, usize)>,
     /// In split mode the cursor is on the old side.
     left: bool,
+    /// The other end of a range of lines (⇧J / ⇧K, ⇧-click), as
+    /// (hunk, line), and its side in split mode.
+    anchor: Option<(usize, usize, bool)>,
     top: f32,
     layout: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
     drafts: HashMap<Draft, TextArea>,
@@ -231,6 +249,10 @@ pub struct Review {
     changed: bool,
     /// The pull request's detail (threads, pending review) reads again.
     reload: bool,
+    /// Folds of comments opened or closed by hand (comment, fold), and
+    /// hidden comments shown.
+    folds: HashMap<(String, usize), bool>,
+    unhidden: HashSet<String>,
 }
 
 fn button(label: &str, keys: Option<&str>, kind: ButtonKind) -> ButtonView {
@@ -367,11 +389,15 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
     vec![
         k(&["n", "p"], "Next / previous file"),
         k(&["]", "["], "Next / previous change"),
-        k(&["j", "k"], "Next / previous line"),
-        k(&["←", "→"], "Old or new side (split)"),
+        k(&["j", "k", "⌃N", "⌃P"], "Next / previous line"),
+        k(&["Space", "⇧Space"], "Page down / up"),
+        k(&["PageUp", "PageDown"], "Page up / down"),
+        k(&["Home", "End", "⇧G"], "Top / bottom"),
+        k(&["←", "→", "h", "l"], "Old or new side (split)"),
         k(&["v"], "Mark file viewed"),
-        k(&["c"], "Comment on line"),
-        k(&["r"], "Reply to the line's thread"),
+        k(&["c"], "Comment on line, or on the range chosen"),
+        k(&["⇧J", "⇧K"], "Choose a range of lines (⇧-click too)"),
+        k(&["r"], "Reply to the line's thread  (read again after an error)"),
         k(&["x"], "Resolve the line's thread"),
         k(&["d"], "Unified / split"),
         k(&["t"], "Filter files"),
@@ -681,7 +707,11 @@ impl Review {
 
     /// The card of thread `t` at `width` points of card: its parts, and
     /// its row's height.
-    fn card(&self, t: &ReviewThread, d: &PullRequestDetail, width: f32, top: bool, ctx: &Ctx) -> Card {
+    /// With `links`, the card's links and folds are numbered after those
+    /// in it, and added to it.
+    fn card(&self, t: &ReviewThread, d: &PullRequestDetail, width: f32, top: bool, links: Option<&mut Vec<CardAct>>, ctx: &Ctx) -> Card {
+        use crate::ui::git::rich::{Cell, RichLine, Run};
+        let mut acts: Vec<CardAct> = Vec::new();
         let mut parts = Vec::new();
         let mut y = 0.0;
         let push = |parts: &mut Vec<(f32, CardLine)>, y: &mut f32, l: CardLine| {
@@ -710,24 +740,50 @@ impl Review {
                 }
                 push(&mut parts, &mut y, CardLine::Head { avatar: c.author.display_name().into(), name, pending: c.pending, age: short_age(c.created_at, ctx.now) });
                 y += CARD_GAP;
-                // Folded when GitHub hides it; "No text" when nothing is
-                // left of it (only markup), so it is still seen.
-                let paras = if c.minimized.is_some() { Vec::new() } else { markdown::reduce(&c.body) };
-                if paras.is_empty() {
-                    let note = match c.minimized.as_deref() {
-                        Some("hidden") => "Hidden on GitHub.".to_string(),
-                        Some(why) => format!("Hidden on GitHub as {why}."),
-                        None => "No text".to_string(),
-                    };
-                    push(&mut parts, &mut y, CardLine::Text(vec![Span::plain(&note).tone(Tone::Dim)]));
+                // Folded when GitHub hides it, with Show; "No text" when
+                // nothing of it shows (only markup), so it is still seen.
+                let text_w = (width - CARD_TEXT_X).max(60.0);
+                if let Some(why) = c.minimized.as_deref() {
+                    let open = self.unhidden.contains(&c.id);
+                    let note = if why == "hidden" { "Hidden on GitHub. ".to_string() } else { format!("Hidden on GitHub as {why}. ") };
+                    let stop = acts.len() as u32;
+                    acts.push(CardAct::Unhide(c.id.clone(), open));
+                    let runs = vec![
+                        Run { text: note, size: 13.0, tone: Tone::Dim, ..Run::default() },
+                        Run { text: if open { "Hide".into() } else { "Show".into() }, size: 13.0, tone: Tone::Blue, stop: Some(stop), ..Run::default() },
+                    ];
+                    let line = RichLine { height: 20.0, frames: Vec::new(), cells: vec![Cell { x: 0.0, w: text_w, runs, ..Cell::default() }] };
+                    push(&mut parts, &mut y, CardLine::Rich(line));
+                    if !open {
+                        y += CARD_BETWEEN;
+                        continue;
+                    }
+                    y += 6.0;
                 }
-                for (k, p) in paras.iter().enumerate() {
-                    if k > 0 && p.kind != ParaKind::Code {
-                        y += 4.0;
+                let blocks = rich::parse(&c.body);
+                let open = |n: usize, start: bool| self.folds.get(&(c.id.clone(), n)).copied().unwrap_or(start);
+                let f = flow::lay_out(&blocks, &flow::Opts { width: text_w, mono: ctx.mono, open: &open });
+                if f.lines.is_empty() {
+                    push(&mut parts, &mut y, CardLine::Text(vec![Span::plain("No text").tone(Tone::Dim)]));
+                }
+                let base = acts.len();
+                let mut shown = vec![false; f.stops.len()];
+                for mut line in f.lines {
+                    for r in line.runs() {
+                        if let Some(k) = r.stop
+                            && r.text == "▼"
+                        {
+                            shown[k as usize] = true;
+                        }
                     }
-                    for line in markdown::wrap(&p.spans, 13.0, (width - CARD_TEXT_X).max(60.0), ctx.mono) {
-                        push(&mut parts, &mut y, CardLine::Text(line));
-                    }
+                    line.offset(base as u32);
+                    push(&mut parts, &mut y, CardLine::Rich(line));
+                }
+                for (k, a) in f.stops.into_iter().enumerate() {
+                    acts.push(match a {
+                        Act::Link(l) => CardAct::Link(l),
+                        Act::Fold(n) => CardAct::Fold(c.id.clone(), n, shown[k]),
+                    });
                 }
                 y += CARD_BETWEEN;
             }
@@ -740,6 +796,15 @@ impl Review {
             let label = if t.resolved { "Unresolve" } else { "Resolve" };
             let resolve = ActionView { button: ButtonView { icon: Some(Icon::Check), ..button(label, None, ButtonKind::Ghost) }, action: 0 };
             push(&mut parts, &mut y, CardLine::Actions { reply: (!t.resolved).then_some(0), resolve: Some(resolve) });
+        }
+        if let Some(links) = links {
+            let base = links.len() as u32;
+            for (_, part) in &mut parts {
+                if let CardLine::Rich(line) = part {
+                    line.offset(base);
+                }
+            }
+            links.extend(acts);
         }
         Card { column: Column::Full, height: CARD_TOP + 2.0 * CARD_PAD + y + CARD_BOTTOM, parts, selected: false, resolved: t.resolved }
     }
@@ -771,7 +836,7 @@ impl Review {
                 let label = if top.iter().all(|&k| threads[k].outdated) { "Outdated" } else { "Not in the diff shown" };
                 inserts.push(Insert { after: None, height: 28.0, item: Item::Label(label.into()) });
                 for &k in &top {
-                    let h = self.card(threads[k], d, card_w(Column::Full), true, ctx).height;
+                    let h = self.card(threads[k], d, card_w(Column::Full), true, None, ctx).height;
                     let index = d.threads.iter().position(|t| t.id == threads[k].id).unwrap_or(0);
                     inserts.push(Insert { after: None, height: h, item: Item::Thread { index, column: Column::Full, stop: None } });
                 }
@@ -782,7 +847,7 @@ impl Review {
                     (true, Side::Left) => Column::Left,
                     (true, Side::Right) => Column::Right,
                 };
-                let h = self.card(threads[k], d, card_w(column), false, ctx).height;
+                let h = self.card(threads[k], d, card_w(column), false, None, ctx).height;
                 let index = d.threads.iter().position(|t| t.id == threads[k].id).unwrap_or(0);
                 inserts.push(Insert { after: Some(layout.stops[stop].end), height: h, item: Item::Thread { index, column, stop: Some(stop) } });
             }
@@ -952,6 +1017,23 @@ impl Review {
         self.reveal(&c, next, room);
     }
 
+    /// ⇧J (1) / ⇧K (-1): a range of lines from where the cursor was; `c`
+    /// comments on all of them.
+    fn extend(&mut self, dir: isize, d: Option<&PullRequestDetail>, ctx: &Ctx) {
+        if self.anchor.is_none() {
+            if self.cursor.is_none() {
+                self.step_line(dir, d, ctx);
+            }
+            self.anchor = self.cursor.map(|(h, l)| (h, l, self.left));
+        }
+        self.step_line(dir, d, ctx);
+    }
+
+    /// Esc with a range chosen: the range goes, the review stays.
+    pub fn escape(&mut self) -> bool {
+        self.anchor.take().is_some()
+    }
+
     /// `]` (1) / `[` (-1): the next run of changes.
     fn step_change(&mut self, dir: isize, d: Option<&PullRequestDetail>, ctx: &Ctx) {
         let (Some((c, room, _)), Some(file)) = (self.laid(d, ctx), self.file_diff()) else {
@@ -1038,12 +1120,42 @@ impl Review {
             return self.refuse("Pick a line.", "Move to the line with j / k, then c.");
         };
         let s = c.layout.stops[k];
+        // A range: from its first line to its last, in one hunk.
+        let from = self.anchor.and_then(|(h, l, left)| c.layout.stop_of(h, l).map(|a| (a, left))).filter(|(a, _)| *a != k);
+        let start = match from {
+            Some((a, left)) => {
+                let sa = c.layout.stops[a];
+                let side_a = match (mode, sa.left, sa.right) {
+                    (Mode::Unified, _, _) => Side::Right,
+                    (_, Some(_), None) => Side::Left,
+                    (_, None, Some(_)) => Side::Right,
+                    _ if left => Side::Left,
+                    _ => Side::Right,
+                };
+                if sa.hunk != s.hunk {
+                    return self.refuse("Can't comment on these lines.", "GitHub takes a comment on lines of one hunk: choose lines between two @@ headers.");
+                }
+                match target(file, &sa, side_a) {
+                    Ok(t) => Some((t, a)),
+                    Err(why) => return self.refuse("Can't comment here.", why),
+                }
+            }
+            None => None,
+        };
         match target(file, &s, self.cursor_side(&s, mode)) {
             Ok(t) => {
+                // The last line of the range is where the comment goes.
+                let (first, t) = match start {
+                    Some((a, ka)) if ka > k => (Some(t), a),
+                    Some((a, _)) => (Some(a), t),
+                    None => (None, t),
+                };
                 // The cursor on the very line the comment is for.
                 self.cursor = Some((t.hunk, t.index));
                 self.left = t.side == Side::Left;
-                self.composing = Some(Draft::Line { number: n, path, side: t.side, line: t.line });
+                self.anchor = first.as_ref().map(|f| (f.hunk, f.index, f.side == Side::Left));
+                let start = first.map(|f| (f.side, f.line));
+                self.composing = Some(Draft::Line { number: n, path, side: t.side, line: t.line, start });
                 self.typing = true;
                 self.failed = None;
                 Reply::Handled
@@ -1105,11 +1217,11 @@ impl Review {
         };
         let n = self.number.unwrap_or_default();
         let job = match &key {
-            Draft::Line { path, side, line, .. } => {
+            Draft::Line { path, side, line, start, .. } => {
                 let Some(pr_id) = d.map(|d| d.summary.id.clone()) else {
                     return self.refuse("Not sent.", "The pull request is still loading. The draft is kept.");
                 };
-                let comment = LineComment { path: path.clone(), line: *line, side: *side, start: None, body };
+                let comment = LineComment { path: path.clone(), line: *line, side: *side, start: start.map(|(s, l)| (l, s)), body };
                 let k = key.clone();
                 Job::new(WRITE_LANE, "rv-comment", move |_| Ok::<_, Error>((n, k, gh.add_review_comment(&pr_id, &comment))))
             }
@@ -1282,7 +1394,7 @@ impl Review {
         reply
     }
 
-    fn answer(&mut self, done: Done, ctx: &Ctx) -> Reply {
+    fn answer(&mut self, done: Done, _ctx: &Ctx) -> Reply {
         match done.tag {
             "rv-files" => {
                 match done.take::<(u32, Option<String>, PrFiles)>() {
@@ -1409,7 +1521,6 @@ impl Review {
             }
             _ => return Reply::Ignored,
         }
-        let _ = ctx;
         Reply::Handled
     }
 
@@ -1517,8 +1628,16 @@ impl Review {
         }
         let room = || self.laid(d, ctx).map_or(400.0, |c| c.1);
         match key {
-            Key::Down => self.step_line(1, d, ctx),
-            Key::Up => self.step_line(-1, d, ctx),
+            Key::Down if m.shift => self.extend(1, d, ctx),
+            Key::Up if m.shift => self.extend(-1, d, ctx),
+            Key::Down => {
+                self.anchor = None;
+                self.step_line(1, d, ctx);
+            }
+            Key::Up => {
+                self.anchor = None;
+                self.step_line(-1, d, ctx);
+            }
             Key::Char(c) if m.ctrl && c.eq_ignore_ascii_case("n") => self.step_line(1, d, ctx),
             Key::Char(c) if m.ctrl && c.eq_ignore_ascii_case("p") => self.step_line(-1, d, ctx),
             Key::Char(_) if m.ctrl => return Reply::Ignored,
@@ -1542,8 +1661,16 @@ impl Review {
                 }
             }
             Key::Char(c) => match c.as_str() {
-                "j" => self.step_line(1, d, ctx),
-                "k" => self.step_line(-1, d, ctx),
+                "j" => {
+                    self.anchor = None;
+                    self.step_line(1, d, ctx);
+                }
+                "k" => {
+                    self.anchor = None;
+                    self.step_line(-1, d, ctx);
+                }
+                "J" => self.extend(1, d, ctx),
+                "K" => self.extend(-1, d, ctx),
                 " " => {
                     let r = room() - 2.0 * STEP;
                     self.scroll_by(if m.shift { -r } else { r }, d, ctx);
@@ -1618,6 +1745,36 @@ impl Review {
         if self.diff.is_none() {
             self.load_diff(ctx);
         }
+    }
+
+    /// A click on link or fold `index` of a thread's card in view: a fold
+    /// folds or unfolds, a hidden comment shows or hides, a link opens as
+    /// the panel opens links.
+    pub fn link(&mut self, index: u32, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
+        let d = self.own(d);
+        let Some(act) = self.build(d, ctx).links.get(index as usize).cloned() else {
+            return Reply::Handled;
+        };
+        let reply = match act {
+            CardAct::Fold(id, n, open) => {
+                self.folds.insert((id, n), !open);
+                Reply::Handled
+            }
+            CardAct::Unhide(id, open) => {
+                if open {
+                    self.unhidden.remove(&id);
+                } else {
+                    self.unhidden.insert(id);
+                }
+                Reply::Handled
+            }
+            CardAct::Link(t) => match d.and_then(|d| super::pull::resolve_link(&t, &d.summary.url, &d.summary.base)) {
+                Some(url) => Reply::Command(Command::OpenUrl(url)),
+                None => Reply::Handled,
+            },
+        };
+        self.settle(d, ctx);
+        reply
     }
 
     pub fn action(&mut self, index: u8, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Reply {
@@ -1709,6 +1866,12 @@ impl Review {
                 // it had (a click does not say which half; ← → change it).
                 if let (Some(&k), Some((c, _, _))) = (built.lines.get((i - LINE) as usize), self.laid(d, ctx)) {
                     let layout = Rc::clone(&c.layout);
+                    // ⇧-click: a range from where the cursor was.
+                    if !ctx.shift {
+                        self.anchor = None;
+                    } else if self.anchor.is_none() {
+                        self.anchor = self.cursor.map(|(h, l)| (h, l, self.left));
+                    }
                     self.set_cursor(&layout, k);
                 }
                 Reply::Handled
@@ -1765,12 +1928,11 @@ impl Review {
 
     // The view ------------------------------------------------------------------
 
-    fn has_bar(&self, d: Option<&PullRequestDetail>, ctx: &Ctx) -> bool {
-        let _ = ctx;
+    fn has_bar(&self, d: Option<&PullRequestDetail>, _ctx: &Ctx) -> bool {
         d.is_some_and(|d| self.pending_review(Some(d)).is_some() || matches!(d.summary.state, PrState::Open | PrState::Draft))
     }
 
-    fn banner(&self, d: Option<&PullRequestDetail>, ctx: &Ctx) -> Option<BannerView> {
+    fn banner(&self, _d: Option<&PullRequestDetail>, ctx: &Ctx) -> Option<BannerView> {
         if let Some((strong, why)) = &self.failed {
             return Some(BannerView { strong: strong.clone(), text: why.clone(), action: None });
         }
@@ -1784,7 +1946,6 @@ impl Review {
                 action: Some(button("Retry", None, ButtonKind::Default)),
             });
         }
-        let _ = d;
         match (&self.files_error, &self.diff_error) {
             (Some(e), _) if self.files.is_some() => Some(BannerView { strong: "Files not updated.".into(), text: e.to_string(), action: None }),
             (_, Some(e)) if self.diff.is_some() => Some(BannerView { strong: "Diff not updated.".into(), text: e.to_string(), action: None }),
@@ -1925,8 +2086,10 @@ impl Review {
         }
     }
 
-    fn diff_part(&self, d: Option<&PullRequestDetail>, g: &Geometry, mode: Mode, ctx: &Ctx) -> (DiffPart, Vec<usize>, Vec<String>) {
-        let none = (Vec::new(), Vec::new());
+    /// The diff in view, with what its slots of clicks stand for: the
+    /// lines, the threads, and the links and folds of their cards.
+    fn diff_part(&self, d: Option<&PullRequestDetail>, g: &Geometry, mode: Mode, ctx: &Ctx) -> (DiffPart, Vec<usize>, Vec<String>, Vec<CardAct>) {
+        let none = (Vec::new(), Vec::new(), Vec::new());
         let Some(path) = self.current.clone() else {
             let part = match (&self.files, &self.files_error) {
                 (None, Some(e)) => DiffPart::Notice(error_notice("Could not read the files", e)),
@@ -1940,7 +2103,7 @@ impl Review {
                 }),
                 _ => DiffPart::Loading("Reading the changed files…".into()),
             };
-            return (part, none.0, none.1);
+            return (part, none.0, none.1, none.2);
         };
         let Some(diff) = &self.diff else {
             let part = match &self.diff_error {
@@ -1955,7 +2118,7 @@ impl Review {
                 }),
                 None => DiffPart::Loading(format!("Reading the changes to {}…", split_path(&path).1)),
             };
-            return (part, none.0, none.1);
+            return (part, none.0, none.1, none.2);
         };
         let mut area = DiffArea { file: self.file_head(), split: mode == Mode::Split, rows: Vec::new() };
         let open = Some(ActionView { button: button("Open on GitHub", Some("o"), ButtonKind::Default), action: OPEN_FILE });
@@ -1967,7 +2130,7 @@ impl Review {
             };
             area.rows.push((0.0, Row::Note { text: text.into(), button: open }));
             area.rows.push((split::NOTE_H, self.next_row()));
-            return (DiffPart::Diff(area), none.0, none.1);
+            return (DiffPart::Diff(area), none.0, none.1, none.2);
         };
         let layout = self.layout(file, mode, g.diff_rows.w, ctx.mono);
         let c = self.content(file, layout, d, mode == Mode::Split, g.diff_rows.w, ctx);
@@ -1975,8 +2138,11 @@ impl Review {
         let top = self.top.clamp(0.0, (c.total - room).max(0.0));
         let in_view = |y: f32, h: f32| y >= top - 0.5 && y + h <= top + room + 0.5;
         let cursor = self.cursor_stop(&c.layout);
+        // The lines of a range being chosen, both ends included.
+        let range = self.anchor.and_then(|(h, l, _)| c.layout.stop_of(h, l)).zip(cursor).map(|(a, b)| (a.min(b), a.max(b)));
         let mut lines = Vec::new();
         let mut threads = Vec::new();
+        let links: RefCell<Vec<CardAct>> = RefCell::new(Vec::new());
         let mut rows: Vec<(f32, Row)> = Vec::new();
         // What goes above the first row.
         let mut y = 0.0;
@@ -1992,7 +2158,7 @@ impl Review {
                     };
                     let t = &d.threads[*index];
                     let width = if *column == Column::Full { g.diff_rows.w - 24.0 - 2.0 * CARD_PAD } else { g.diff_rows.w / 2.0 - 18.0 - 2.0 * CARD_PAD };
-                    let mut card = self.card(t, d, width, stop.is_none(), ctx);
+                    let mut card = self.card(t, d, width, stop.is_none(), Some(&mut *links.borrow_mut()), ctx);
                     card.column = *column;
                     card.selected = stop.is_some() && *stop == cursor;
                     let slot = threads.len();
@@ -2014,7 +2180,15 @@ impl Review {
                     };
                     let rows_n = self.drafts.get(&key).map_or(1, TextArea::line_count).clamp(FIELD_MIN, FIELD_MAX);
                     let title = match &key {
-                        Draft::Line { side, line, .. } => format!("Comment on line {line} · {}", if *side == Side::Left { "old side" } else { "new side" }),
+                        Draft::Line { side, line, start: None, .. } => format!("Comment on line {line} · {}", if *side == Side::Left { "old side" } else { "new side" }),
+                        Draft::Line { side, line, start: Some((from_side, from)), .. } => {
+                            let where_ = |s: &Side| if *s == Side::Left { "old" } else { "new" };
+                            if from_side == side {
+                                format!("Comment on lines {from}–{line} · {} side", where_(side))
+                            } else {
+                                format!("Comment on lines {} {from} – {} {line}", where_(from_side), where_(side))
+                            }
+                        }
                         Draft::Reply { .. } => "Reply".into(),
                     };
                     Row::Composer(Composer {
@@ -2059,7 +2233,7 @@ impl Review {
                         LINE + (lines.len() - 1) as u8
                     })
                 });
-                let on = stop.is_some() && stop == cursor;
+                let on = stop.is_some() && (stop == cursor || stop.zip(range).is_some_and(|(k, (a, b))| (a..=b).contains(&k)));
                 if let Some(row) = self.row(file, part, mode, on, hit) {
                     rows.push((ry - top, row));
                 }
@@ -2078,7 +2252,7 @@ impl Review {
             rows.push((ny - top, self.next_row()));
         }
         area.rows = rows;
-        (DiffPart::Diff(area), lines, threads)
+        (DiffPart::Diff(area), lines, threads, links.into_inner())
     }
 
     /// Row `part` of the file as drawn.
@@ -2132,7 +2306,7 @@ impl Review {
         let bar = self.bar(d, ctx);
         let (g, mode) = self.geo(ctx, banner.is_some(), bar.is_some());
         let (tree, tree_slots) = self.tree_view(&g, ctx.github.handle().is_some());
-        let (diff, lines, threads) = self.diff_part(d, &g, mode, ctx);
+        let (diff, lines, threads, links) = self.diff_part(d, &g, mode, ctx);
         let pr = d.map(|d| &d.summary);
         let head = HeadView {
             close: ActionView { button: button("Close review", Some("Esc"), ButtonKind::Ghost), action: CLOSE },
@@ -2144,12 +2318,12 @@ impl Review {
             totals: self.totals(),
         };
         let stale = matches!(ctx.github.access, Access::Offline(_));
-        Built { view: ReviewView { head, banner, tree, diff, bar, stale }, tree: tree_slots, lines, threads }
+        Built { view: ReviewView { head, banner, tree, diff, bar, stale }, tree: tree_slots, lines, threads, links }
     }
 
     pub fn view(&self, d: Option<&PullRequestDetail>, summary: Option<&PullRequest>, ctx: &Ctx) -> ScreenView {
         let d = self.own(d);
-        if let Some(body) = super::pulls::access_notice(&ctx.github.access, "Pull requests") {
+        if let Some(body) = super::pulls::access_notice(&ctx.github.access) {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }
         let mut built = self.build(d, ctx);

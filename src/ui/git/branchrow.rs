@@ -8,7 +8,7 @@
 use super::widgets::{self, DIM, DIM_RAISED, DIM_SELECTED, HOVER, SELECTED, SELECTED_BORDER, TEXT_2, framed, quad, text, text_cut};
 use super::{ChipView, Icon, Span, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba};
-use crate::ui::Ui;
+use crate::ui::{Hit, Ui};
 
 /// A branch row's height.
 pub const ROW_H: f32 = 30.0;
@@ -120,6 +120,9 @@ pub struct BranchRow {
     /// The branch's pull request: its number and state. The slot keeps its
     /// width when there is none.
     pub pr: Option<(u32, PrMark)>,
+    /// The screen's action that opens the pull request: its number takes
+    /// a click.
+    pub pr_action: Option<u8>,
 }
 
 /// One line of the Branches list.
@@ -164,8 +167,9 @@ fn color(t: Tone, selected: bool, hover: bool) -> Rgba {
     if t == Tone::Dim { dim_on(selected, hover) } else { widgets::tone(t) }
 }
 
-/// Draw `line` in `r`.
-pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, line: &Line, selected: bool, hover: bool) {
+/// Draw `line` in `r`; the rect of its pull request's number, when that
+/// takes a click, with the action.
+pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, line: &Line, selected: bool, hover: bool) -> Option<(Rect, u8)> {
     let s = ui.s;
     match line {
         Line::Gap(_) => {}
@@ -191,8 +195,9 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, line: &Line
                 x += text_cut(ui, out, x, cy, &sp.text, (font, 12.0 * s, c), right - x);
             }
         }
-        Line::Branch(b) => branch(ui, out, r, b, selected, hover),
+        Line::Branch(b) => return branch(ui, out, r, b, selected, hover),
     }
+    None
 }
 
 /// Where the columns of a row `w` points wide start, from its left: name,
@@ -208,7 +213,7 @@ pub fn columns(w: f32, subject: bool) -> [(f32, f32); 5] {
     [name, sync, (sx, sw), age, pr]
 }
 
-fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bool, hover: bool) {
+fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bool, hover: bool) -> Option<(Rect, u8)> {
     let (s, hair) = (ui.s, ui.hair);
     if selected {
         framed(out, r, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
@@ -267,16 +272,23 @@ fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bo
     let w = ui.width(&shown, Font::Ui, size);
     text(out, ax + aw - w, cy, shown, (Font::Ui, size, dim_on(selected, hover)), None);
     // The pull request, right-aligned in its slot.
-    if let Some((n, mark)) = b.pr {
-        let (px, pw) = at(cols[4]);
-        let (icon, tone) = mark.icon();
-        let c = color(tone, selected, hover);
-        let t = format!("#{n}");
-        let tw = ui.width(&t, Font::Mono, size);
-        let x = px + pw - tw;
-        text(out, x, cy, t, (Font::Mono, size, c), None);
-        widgets::icon(out, icon, x - 17.0 * s, cy - 6.5 * s, 13.0 * s, c);
+    let (n, mark) = b.pr?;
+    let (px, pw) = at(cols[4]);
+    let (icon, tone) = mark.icon();
+    let c = color(tone, selected, hover);
+    let t = format!("#{n}");
+    let tw = ui.width(&t, Font::Mono, size);
+    let x = px + pw - tw;
+    // Under the pointer the number, a link to its page, is underlined.
+    let link = b.pr_action.map(|a| (Rect::new(x - 21.0 * s, cy - 11.0 * s, tw + 25.0 * s, 22.0 * s), a));
+    let on = link.is_some_and(|(_, a)| matches!(ui.hover, Hit::GitRowAction(_, h) if h == a));
+    let c = if on { widgets::TEXT } else { c };
+    text(out, x, cy, t, (Font::Mono, size, c), None);
+    if on {
+        widgets::quad(out, Rect::new(x, cy + 7.0 * s, tw, ui.hair.max(1.0)), 0.0, c);
     }
+    widgets::icon(out, icon, x - 17.0 * s, cy - 6.5 * s, 13.0 * s, c);
+    link
 }
 
 #[cfg(test)]

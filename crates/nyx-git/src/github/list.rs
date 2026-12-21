@@ -301,11 +301,6 @@ pub fn filter_prs<'a>(prs: &'a [PullRequest], filter: &str) -> Vec<&'a PullReque
     prs.iter().filter(|pr| pr.matches(filter)).collect()
 }
 
-/// Sorts most recently updated first, then by number, newest first.
-pub fn sort_by_updated(prs: &mut [PullRequest]) {
-    prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.number.cmp(&a.number)));
-}
-
 /// A filter chip of the Pull requests screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PrFilter {
@@ -360,7 +355,77 @@ impl PrFilter {
 
     /// The search query for the chip in `owner/name`, newest update first.
     pub(crate) fn search(self, owner: &str, name: &str) -> String {
-        format!("repo:{owner}/{name} is:pr {} sort:updated-desc", self.qualifiers())
+        self.search_sorted(owner, name, PrSort::Updated)
+    }
+
+    /// The search query for the chip in `owner/name`, in the order `sort`.
+    pub(crate) fn search_sorted(self, owner: &str, name: &str, sort: PrSort) -> String {
+        format!("repo:{owner}/{name} is:pr {} {}", self.qualifiers(), sort.qualifier())
+    }
+}
+
+/// The order of a list of pull requests, as GitHub's search sorts it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrSort {
+    /// Most recently updated first.
+    #[default]
+    Updated,
+    /// Most recently opened first.
+    Newest,
+    /// Opened longest ago first.
+    Oldest,
+    /// Most comments first.
+    MostCommented,
+    /// Updated longest ago first.
+    LeastUpdated,
+}
+
+impl PrSort {
+    /// The menu's entries in order.
+    pub const ALL: [PrSort; 5] = [PrSort::Updated, PrSort::Newest, PrSort::Oldest, PrSort::MostCommented, PrSort::LeastUpdated];
+
+    /// The menu's text.
+    pub fn label(self) -> &'static str {
+        match self {
+            PrSort::Updated => "Recently updated",
+            PrSort::Newest => "Newest",
+            PrSort::Oldest => "Oldest",
+            PrSort::MostCommented => "Most commented",
+            PrSort::LeastUpdated => "Least recently updated",
+        }
+    }
+
+    /// The sort button's text.
+    pub fn short(self) -> &'static str {
+        match self {
+            PrSort::Updated => "Updated",
+            PrSort::Newest => "Newest",
+            PrSort::Oldest => "Oldest",
+            PrSort::MostCommented => "Comments",
+            PrSort::LeastUpdated => "Least updated",
+        }
+    }
+
+    /// A short stable name, for cache file names.
+    pub fn key(self) -> &'static str {
+        match self {
+            PrSort::Updated => "updated",
+            PrSort::Newest => "newest",
+            PrSort::Oldest => "oldest",
+            PrSort::MostCommented => "comments",
+            PrSort::LeastUpdated => "least-updated",
+        }
+    }
+
+    /// GitHub's search qualifier for it.
+    fn qualifier(self) -> &'static str {
+        match self {
+            PrSort::Updated => "sort:updated-desc",
+            PrSort::Newest => "sort:created-desc",
+            PrSort::Oldest => "sort:created-asc",
+            PrSort::MostCommented => "sort:comments-desc",
+            PrSort::LeastUpdated => "sort:updated-asc",
+        }
     }
 }
 
@@ -607,25 +672,8 @@ const LIST_QUERY: &str = concat!(
     pr_fragment!()
 );
 
-const ATTENTION_QUERY: &str = concat!(
-    "query($requested: String!, $mine: String!) {
-  viewer { login }
-  requested: search(query: $requested, type: ISSUE, first: 50) { nodes { ...Pr } }
-  mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ...Pr } }
-}
-",
-    pr_fragment!()
-);
-
-const BRANCH_PRS_QUERY: &str = "query($q: String!, $first: Int!) {
-  search(query: $q, type: ISSUE, first: $first) {
-    nodes { ... on PullRequest { number state isDraft headRefName isCrossRepository headRepository { name owner { login } } updatedAt url } }
-  }
-}";
-
-/// "Needs your attention" and the branches' pull requests in one request:
-/// the fields of `ATTENTION_QUERY` and `BRANCH_PRS_QUERY`, read by their
-/// own parsers.
+/// "Needs your attention" and the branches' pull requests in one request,
+/// each part read by its own parser.
 const WATCH_QUERY: &str = concat!(
     "query($requested: String!, $mine: String!, $q: String!, $first: Int!) {
   viewer { login }
@@ -661,16 +709,8 @@ pub(crate) fn counts_request(owner: &str, name: &str) -> Request {
     )
 }
 
-pub(crate) fn list_request(owner: &str, name: &str, filter: PrFilter, after: Option<&str>) -> Request {
-    Request::query(LIST_QUERY, json!({ "q": filter.search(owner, name), "first": PAGE_SIZE, "after": after }))
-}
-
-pub(crate) fn attention_request(owner: &str, name: &str) -> Request {
-    Request::query(ATTENTION_QUERY, json!({ "requested": PrFilter::ReviewRequested.search(owner, name), "mine": PrFilter::Mine.search(owner, name) }))
-}
-
-pub(crate) fn branch_prs_request(owner: &str, name: &str) -> Request {
-    Request::query(BRANCH_PRS_QUERY, json!({ "q": format!("repo:{owner}/{name} is:pr sort:updated-desc"), "first": BRANCH_PRS }))
+pub(crate) fn list_request(owner: &str, name: &str, filter: PrFilter, sort: PrSort, after: Option<&str>) -> Request {
+    Request::query(LIST_QUERY, json!({ "q": filter.search_sorted(owner, name, sort), "first": PAGE_SIZE, "after": after }))
 }
 
 pub(crate) fn watch_request(owner: &str, name: &str) -> Request {
@@ -796,9 +836,9 @@ pub(crate) fn parse_branch_prs(data: &Value, checkout_repos: &[String]) -> Resul
 /// attention" and each branch's pull request ([`GitHub::watch`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
-    /// As [`GitHub::needs_attention`] reads it.
+    /// The open pull requests that need you, most pressing first.
     pub attention: Vec<Attention>,
-    /// As [`GitHub::branch_pull_requests`] reads it.
+    /// The most recently updated pull requests, for [`find_branch_pr`].
     pub branches: Vec<BranchPr>,
 }
 
@@ -817,27 +857,17 @@ impl GitHub {
         parse_counts(&self.graphql(&counts_request(&self.owner, &self.name))?)
     }
 
-    /// A page of the list for `filter`, most recently updated first; `after`
-    /// is the previous page's [`PrPage::next`], `None` for the first page.
-    pub fn pull_requests(&self, filter: PrFilter, after: Option<&str>) -> Result<PrPage> {
-        parse_page(&self.graphql(&list_request(&self.owner, &self.name, filter, after))?, filter)
+    /// A page of the list for `filter` in the order `sort`; `after` is the
+    /// previous page's [`PrPage::next`], `None` for the first page.
+    pub fn pull_requests(&self, filter: PrFilter, sort: PrSort, after: Option<&str>) -> Result<PrPage> {
+        parse_page(&self.graphql(&list_request(&self.owner, &self.name, filter, sort, after))?, filter)
     }
 
-    /// "Needs your attention": the open pull requests waiting for your
+    /// "Needs your attention" (the open pull requests waiting for your
     /// review and your own open ones with failing checks or changes
-    /// requested (up to 50 of each), in one request.
-    pub fn needs_attention(&self) -> Result<Vec<Attention>> {
-        parse_attention(&self.graphql(&attention_request(&self.owner, &self.name))?)
-    }
-
-    /// The 100 most recently updated pull requests, for showing each
-    /// branch's with [`find_branch_pr`].
-    pub fn branch_pull_requests(&self) -> Result<Vec<BranchPr>> {
-        parse_branch_prs(&self.graphql(&branch_prs_request(&self.owner, &self.name))?, &self.checkout_repos)
-    }
-
-    /// [`GitHub::needs_attention`] and [`GitHub::branch_pull_requests`] in
-    /// one request: one gh and one round trip instead of two in a row.
+    /// requested, up to 50 of each) and the most recently updated pull
+    /// requests, for showing each branch's with [`find_branch_pr`]: one
+    /// gh and one round trip.
     pub fn watch(&self) -> Result<Watch> {
         parse_watch(&self.graphql(&watch_request(&self.owner, &self.name))?, &self.checkout_repos)
     }
@@ -866,10 +896,20 @@ pub(crate) mod tests {
 
     #[test]
     fn requests_name_the_repository_and_filter() {
-        let req = list_request("nyx-term", "nyx", PrFilter::Mine, None);
+        let req = list_request("nyx-term", "nyx", PrFilter::Mine, PrSort::Updated, None);
         assert!(!req.mutation);
         assert_eq!(req.variables, json!({ "q": "repo:nyx-term/nyx is:pr is:open author:@me sort:updated-desc", "first": 30, "after": null }));
-        let req = list_request("nyx-term", "nyx", PrFilter::Merged, Some("Y3Vyc29yOjMw"));
+        // Each order is GitHub's search sort, on the query, not the page.
+        for (sort, q) in [
+            (PrSort::Newest, "sort:created-desc"),
+            (PrSort::Oldest, "sort:created-asc"),
+            (PrSort::MostCommented, "sort:comments-desc"),
+            (PrSort::LeastUpdated, "sort:updated-asc"),
+        ] {
+            assert_eq!(list_request("nyx-term", "nyx", PrFilter::Open, sort, None).variables["q"], format!("repo:nyx-term/nyx is:pr is:open {q}"));
+        }
+        assert_eq!(PrSort::ALL.map(PrSort::label), ["Recently updated", "Newest", "Oldest", "Most commented", "Least recently updated"]);
+        let req = list_request("nyx-term", "nyx", PrFilter::Merged, PrSort::Updated, Some("Y3Vyc29yOjMw"));
         assert_eq!(req.variables["after"], "Y3Vyc29yOjMw");
         assert_eq!(req.variables["q"], "repo:nyx-term/nyx is:pr is:merged sort:updated-desc");
         assert!(req.query.contains("...Pr") && req.query.contains("fragment Pr on PullRequest"));
@@ -989,14 +1029,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sorting() {
-        let mut prs = open_page().prs;
-        prs.reverse();
-        sort_by_updated(&mut prs);
-        assert_eq!(prs.iter().map(|p| p.number).collect::<Vec<_>>(), [418, 409, 412, 405, 407]);
-    }
-
-    #[test]
     fn needs_attention() {
         let rows = parse_attention(&fixture("attention.json")).unwrap();
         let shown: Vec<(u32, String)> = rows.iter().map(|a| (a.pr.number, a.text())).collect();
@@ -1031,7 +1063,7 @@ pub(crate) mod tests {
         let req = watch_request("nyx-term", "nyx");
         assert_eq!(req.variables["q"], "repo:nyx-term/nyx is:pr sort:updated-desc");
         assert_eq!(req.variables["first"], BRANCH_PRS);
-        assert_eq!(req.variables["requested"], attention_request("nyx-term", "nyx").variables["requested"]);
+        assert_eq!(req.variables["requested"], "repo:nyx-term/nyx is:pr is:open review-requested:@me sort:updated-desc");
         assert!(req.query.contains("requested: search") && req.query.contains("mine: search") && req.query.contains("fragment Pr on PullRequest"));
         let mut data = fixture("attention.json");
         data["search"] = fixture("branch-prs.json")["search"].clone();

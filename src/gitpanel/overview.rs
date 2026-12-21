@@ -21,7 +21,7 @@ use super::{BANNER, BANNER_H, GAP, Key, Mods};
 use crate::ui::git::cards::{BranchCard, CardHead, FieldView, HEAD_H};
 use crate::ui::git::{
     ActionView, BannerView, Block, BlockView, Body, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Hint, Icon, Inline, Lead, NoticeView, OneLine, RowView,
-    RowWindow, ScreenView, Span, Status as Letter, Tone,
+    RowButton, RowWindow, ScreenView, Span, Status as Letter, Tone,
 };
 
 /// What a click on the Overview's buttons is (`Screen::action`): the
@@ -33,6 +33,14 @@ pub const ACT_STAGE_ALL: u8 = 3;
 pub const ACT_COMMIT_FIELD: u8 = 4;
 pub const ACT_FIELD: u8 = 5;
 pub const ACT_COMMIT: u8 = 6;
+/// A file row's button under the pointer, and the diff page's: stage or
+/// unstage the file, as `s` and `u` do.
+pub const ACT_STAGE: u8 = 7;
+pub const ACT_UNSTAGE: u8 = 8;
+/// The branch card's pull request chip: its page (`v`).
+pub const ACT_OPEN_PR: u8 = 9;
+/// New pull request of the branch, when it has none (`v`).
+pub const ACT_NEW_PR: u8 = 10;
 
 /// Room under the branch card, before the working tree's card.
 const CARD_GAP: f32 = 10.0;
@@ -299,7 +307,7 @@ pub fn branch_card(st: &Status, has_remote: bool, running: Option<&str>) -> Bran
     let sync = sync_state(st, has_remote, running);
     let (name, chip) = match &st.head {
         Head::Branch { name, .. } => (name.clone(), ChipView { text: "current".into(), style: ChipStyle::Selected, icon: Some(Icon::Check), ..ChipView::default() }),
-        Head::Detached { sha } => (sha[..sha.len().min(7)].to_string(), ChipView { text: "detached".into(), style: ChipStyle::Word, tone: Tone::Amber, ..ChipView::default() }),
+        Head::Detached { sha } => (super::shared::short_sha(sha).to_string(), ChipView { text: "detached".into(), style: ChipStyle::Word, tone: Tone::Amber, ..ChipView::default() }),
     };
     let pull_label = if running == Some("pull") { "Pulling…" } else { "Pull" };
     let push_label = if matches!(running, Some("push" | "force_push")) { "Pushing…" } else { "Push" };
@@ -339,16 +347,20 @@ pub fn branch_card(st: &Status, has_remote: bool, running: Option<&str>) -> Bran
             }
         }
     }
-    BranchCard { name, chip: Some(chip), buttons, ahead, behind, upstream, base: st.base.clone(), github: Vec::new(), notes }
+    BranchCard { name, chip: Some(chip), buttons, ahead, behind, upstream, base: st.base.clone(), github: Vec::new(), pr_action: None, notes }
 }
 
-/// The row of file `f` in group `g`.
+/// The button that stages a file of group `g`, or unstages a staged one.
+pub fn stage_button(g: Group) -> RowButton {
+    let (label, keys, action) = if g == Group::Staged { ("Unstage", "u", ACT_UNSTAGE) } else { ("Stage", "s", ACT_STAGE) };
+    RowButton { button: ButtonView { label: label.into(), kind: ButtonKind::Default, icon: None, keys: Some(keys.into()), disabled: false }, action }
+}
+
+/// The row of file `f` in group `g`; a rename shows where it came from
+/// ("old → new").
 pub fn file_row(g: Group, f: &FileChange) -> OneLine {
     let path = f.display_path();
-    let (dir, name) = match path.rfind('/') {
-        Some(i) => (path[..=i].to_string(), path[i + 1..].to_string()),
-        None => (String::new(), path),
-    };
+    let (dir, name) = super::shared::split_path(&path);
     let mut right = Vec::new();
     if f.conflicted {
         right.push(Inline::Chip(ChipView { text: "conflict".into(), style: ChipStyle::Word, tone: Tone::Danger, ..ChipView::default() }));
@@ -363,11 +375,14 @@ pub fn file_row(g: Group, f: &FileChange) -> OneLine {
         _ => vec![Hint::new(&["s"], "stage"), Hint::new(&["↩"], "diff")],
     };
     let mut text = Vec::new();
-    if !dir.is_empty() {
-        text.push(Span::mono(&dir).tone(Tone::Dim));
+    if let Some(from) = &f.orig_path {
+        text.push(Span::mono(&format!("{} → ", from.to_string_lossy())).tone(Tone::Dim));
     }
-    text.push(Span::mono(&name));
-    OneLine { lead: Lead::Status(Letter::of(f.status)), text, right, hints, keep_last: true }
+    if !dir.is_empty() {
+        text.push(Span::mono(dir).tone(Tone::Dim));
+    }
+    text.push(Span::mono(name));
+    OneLine { lead: Lead::Status(Letter::of(f.status)), text, right, hints, keep_last: true, button: Some(stage_button(g)) }
 }
 
 /// The file shown in the detail page.
@@ -523,10 +538,10 @@ impl Overview {
                     Group::Unstaged => "Unstaged",
                     Group::Untracked => "Untracked",
                 };
-                RowView::Label { text: text.into(), count: Some(files(st, g).len()) }.in_card(CardPart::Middle)
+                RowView::Label { text: text.into(), count: Some(files(st, g).len()) }.in_card()
             }
             Item::File(g, i) => match files(st, g).get(i) {
-                Some(f) => RowView::One(file_row(g, f)).in_card(CardPart::Middle),
+                Some(f) => RowView::One(file_row(g, f)).in_card(),
                 None => block(Block::Space, 28.0, Some(CardPart::Middle)),
             },
             Item::Clean => block(Block::Notice(self.clean(st, ctx)), CLEAN_H, Some(CardPart::Middle)),
@@ -537,7 +552,7 @@ impl Overview {
                 block(Block::Head(head), HEAD_H, Some(CardPart::Top))
             }
             Item::Attention(i) => match attention(ctx).get(i) {
-                Some(a) => RowView::Pr(crate::ui::git::pr::Line::Attention(attention_row(a, ctx))).in_card(CardPart::Middle),
+                Some(a) => RowView::Pr(crate::ui::git::pr::Line::Attention(attention_row(a, ctx))).in_card(),
                 None => block(Block::Space, crate::ui::git::pr::ATTENTION_H, Some(CardPart::Middle)),
             },
             Item::AttentionEnd => block(Block::Space, END_H, Some(CardPart::Bottom)),
@@ -569,7 +584,7 @@ impl Overview {
                 false
             }
             (Head::Detached { sha }, _) => {
-                text.extend([Span::plain("Nothing to commit at "), Span::mono(&sha[..sha.len().min(7)]), Span::plain(".")]);
+                text.extend([Span::plain("Nothing to commit at "), Span::mono(super::shared::short_sha(sha)), Span::plain(".")]);
                 false
             }
         };
@@ -663,7 +678,10 @@ impl Overview {
             )
         } else if let Some(p) = &d.pane {
             let room = (ctx.room - if v.banner.is_some() { BANNER_H + GAP } else { 0.0 }).max(0.0);
-            p.body(ctx.width, room, ctx.mono)
+            let mut diff = p.view(ctx.width, room, ctx.mono);
+            // Its header stages or unstages the file, as `s` and `u` do.
+            diff.button = d.group.map(stage_button);
+            Body::Diff(diff)
         } else if d.error.is_some() {
             screen::read_failed("The diff could not be read.")
         } else {
@@ -735,6 +753,23 @@ impl Overview {
             _ => s.fetch.is_ok(),
         };
         if ok { self.run(op, None, ctx) } else { Reply::Handled }
+    }
+
+    /// The page of the current branch's pull request (`v`, a click on its
+    /// chip on the branch card).
+    /// Without one, the form of a new one (`v`, New pull request).
+    fn open_pr(&self, ctx: &Ctx) -> Reply {
+        let Some(st) = Self::status(ctx) else {
+            return Reply::Handled;
+        };
+        let Some(branch) = st.head.branch() else {
+            return Reply::Handled;
+        };
+        match ctx.github.branch_pull_request(branch) {
+            Some(bp) => Reply::Command(Command::Show(super::Section::PullRequests, Page::Detail(bp.number.to_string()))),
+            None if ctx.github.access == super::github::Access::Ready && st.base.as_deref() != Some(branch) => Reply::Command(Command::Show(super::Section::PullRequests, super::create::page(branch))),
+            None => Reply::Handled,
+        }
     }
 
     fn commit(&mut self, ctx: &Ctx) -> Reply {
@@ -951,6 +986,7 @@ impl Screen for Overview {
                 "p" => self.try_sync(Op::Push, ctx),
                 "P" => self.try_sync(Op::Pull, ctx),
                 "f" => self.try_sync(Op::Fetch, ctx),
+                "v" => self.open_pr(ctx),
                 "r" => match self.problem.take().and_then(|p| p.retry) {
                     Some(op) => self.try_sync(op, ctx),
                     None => Reply::Command(Command::Retry),
@@ -985,6 +1021,23 @@ impl Screen for Overview {
             ACT_STAGE_ALL => self.key(page, None, &Key::Char("S".into()), Mods::default(), ctx),
             ACT_COMMIT_FIELD | ACT_FIELD => self.open_field(),
             ACT_COMMIT => self.commit(ctx),
+            ACT_OPEN_PR | ACT_NEW_PR => self.open_pr(ctx),
+            ACT_STAGE | ACT_UNSTAGE => {
+                let stage = index == ACT_STAGE;
+                match page {
+                    Page::Detail(_) => match self.detail.group {
+                        Some(g) if !self.detail.gone => {
+                            let path = self.detail.path.clone();
+                            self.stage_file(stage, g, &path, ctx)
+                        }
+                        _ => Reply::Handled,
+                    },
+                    Page::List => match ctx.selected.and_then(|r| self.file_at(r, ctx)) {
+                        Some((g, f)) => self.stage_file(stage, g, &f.path, ctx),
+                        None => Reply::Handled,
+                    },
+                }
+            }
             _ => Reply::Ignored,
         }
     }
@@ -1041,7 +1094,7 @@ impl Screen for Overview {
                 self.force = None;
                 match read {
                     Ok((target, lost)) => {
-                        let d = force_dialog("force_push", &branch, &target, &lost, true);
+                        let d = force_dialog(&branch, &target, &lost, true);
                         self.force = Some(Force::Asking { branch, target });
                         Reply::Confirm(d)
                     }
@@ -1181,6 +1234,7 @@ impl Screen for Overview {
             k(&["p"], "Push"),
             k(&["⇧P"], "Pull"),
             k(&["f"], "Fetch"),
+            k(&["v"], "The branch's pull request, or a new one"),
             k(&["r"], "Refresh, or retry"),
         ]
     }
@@ -1221,7 +1275,7 @@ fn attention_row(a: &nyx_git::github::Attention, ctx: &Ctx) -> crate::ui::git::p
         tone,
         title: pr.title.clone(),
         number: format!("#{}", pr.number),
-        age: super::pulls::short_age(pr.updated_at, ctx.now),
+        age: super::shared::short_age(pr.updated_at, ctx.now),
         author: if pr.viewer_is_author { "you".into() } else { pr.author.display_name().into() },
         reason: ChipView { text: a.text(), style, icon: Some(icon), tone, ..ChipView::default() },
     }
@@ -1236,10 +1290,15 @@ fn branch_card_in(st: &Status, ctx: &Ctx) -> BranchCard {
         return card;
     };
     let Some(bp) = ctx.github.branch_pull_request(name).filter(|_| matches!(ctx.github.access, super::github::Access::Ready | super::github::Access::Checking)) else {
+        // No pull request yet: one can be opened, but not of the base.
+        if ctx.github.access == super::github::Access::Ready && st.base.as_deref() != Some(name.as_str()) {
+            card.buttons.push(button("New pull request", ButtonKind::Ghost, Some(Icon::PullRequest), "v", false, ACT_NEW_PR));
+        }
         return card;
     };
     let (icon, tone) = super::pulls::state_icon(bp.state);
     card.github.push(ChipView { text: bp.label(), style: ChipStyle::Plain, icon: Some(icon), tone, mono: true, ..ChipView::default() });
+    card.pr_action = Some(ACT_OPEN_PR);
     let failing = attention(ctx).iter().find_map(|a| match &a.reason {
         nyx_git::github::AttentionReason::CheckFailed(names) if a.pr.number == bp.number => Some(names.clone()),
         _ => None,
@@ -1347,6 +1406,11 @@ mod tests {
     fn done(p: &mut Panel, lane: &'static str, tag: &'static str, result: Result<worker::Payload, Error>) {
         let stamp = Stamp { generation: 0, seq: 0 };
         p.deliver(Done { to: To::Screen(Section::Overview), lane, tag, coalesce: false, changes: false, stamp, result });
+    }
+
+    /// The diff page's read came back (an empty diff).
+    fn give_diff(p: &mut Panel) {
+        done(p, "diff", "file_diff", Ok(Box::new(Arc::new(Diff::default()))));
     }
 
     #[test]
@@ -1499,6 +1563,97 @@ mod tests {
         assert_eq!(selected_file(&p).map(|f| f.1), Some("gen/file4999.txt".into()));
     }
 
+    /// `f` fetches from every section, and so does a click on the
+    /// header's sync line; the header says "fetching…" meanwhile.
+    #[test]
+    fn f_fetches_from_every_section() {
+        use crate::ui::Hit;
+        for s in [Section::PullRequests, Section::Commits, Section::Overview] {
+            let mut p = panel(status(), true);
+            p.go(s);
+            p.key(&ch("f"), NONE);
+            assert!(waiting(&p).contains(&("remote", "fetch")), "{s:?}: {:?}", waiting(&p));
+            assert_eq!(p.section, s, "it stays where it is");
+            assert!(p.view(1.0).sync.is_some_and(|v| v.fetching), "{s:?}");
+        }
+        // The Overview's file page: its `f` is the panel's too.
+        let mut p = panel(status(), true);
+        p.key(&ch("j"), NONE);
+        p.key(&Key::Enter, NONE);
+        assert!(matches!(p.stacks[0].top().page, Page::Detail(_)));
+        p.manual.tasks.lock().unwrap().clear();
+        p.key(&ch("f"), NONE);
+        assert!(p.hub.pending("remote", "fetch") || waiting(&p).contains(&("remote", "fetch")));
+        // A click on the sync line, from the Commits.
+        let mut p = panel(status(), true);
+        p.go(Section::Commits);
+        assert_eq!(p.press(Hit::GitFetch, std::time::Instant::now()), Outcome::Handled);
+        assert!(waiting(&p).contains(&("remote", "fetch")));
+        // With no remote it does nothing, from anywhere.
+        let mut p = panel(status(), false);
+        p.go(Section::Commits);
+        p.key(&ch("f"), NONE);
+        p.press(Hit::GitFetch, std::time::Instant::now());
+        assert!(!waiting(&p).contains(&("remote", "fetch")));
+    }
+
+    /// A file's row shows Stage or Unstage under the pointer, its diff page
+    /// the same on its header: a click does what `s` or `u` does, on that
+    /// file. A rename shows where it came from.
+    #[test]
+    fn stage_and_unstage_by_mouse() {
+        use crate::ui::Hit;
+        let t = std::time::Instant::now();
+        let st = status();
+        let row_of = |path: &str| {
+            items(&st, false).iter().position(|i| matches!(i, Item::File(g, k) if files(&st, *g)[*k].display_path() == path)).unwrap()
+        };
+        let mut p = panel(status(), true);
+        let rows = window(&p).rows;
+        let one = |r: &RowView| match r {
+            RowView::InCard { row, .. } => match &**row {
+                RowView::One(o) => o.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        let (staged, unstaged) = (row_of("src/palette/history.rs"), row_of("src/palette/mod.rs"));
+        let w = window(&p);
+        let at = |r: usize| one(&rows[r - w.first]);
+        assert_eq!(at(staged).button.map(|b| (b.button.label, b.action)), Some(("Unstage".to_string(), ACT_UNSTAGE)));
+        assert_eq!(at(unstaged).button.map(|b| (b.button.label, b.action)), Some(("Stage".to_string(), ACT_STAGE)));
+        // A click on a row's Stage: that row is selected and staged.
+        assert_eq!(p.press(Hit::GitRowAction(unstaged, ACT_STAGE), t), Outcome::Handled);
+        assert_eq!(selected(&p), Some(unstaged));
+        assert_eq!(waiting(&p), [("index", "stage")]);
+        p.manual.tasks.lock().unwrap().clear();
+        // Unstage on a staged row.
+        p.press(Hit::GitRowAction(staged, ACT_UNSTAGE), t);
+        assert_eq!(selected(&p), Some(staged));
+        assert!(p.hub.pending("index", "unstage") || waiting(&p).contains(&("index", "unstage")));
+        // On the diff page, its header's button.
+        let mut p = panel(status(), true);
+        p.click_row(unstaged, t);
+        p.click_row(unstaged, t);
+        assert!(matches!(p.stacks[0].top().page, Page::Detail(_)));
+        p.manual.tasks.lock().unwrap().clear();
+        p.env.git.running.clear();
+        give_diff(&mut p);
+        match view(&p).body {
+            Body::Diff(d) => assert_eq!(d.button.map(|b| b.action), Some(ACT_STAGE)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(p.press(Hit::GitAction(ACT_STAGE), t), Outcome::Handled);
+        assert!(p.hub.pending("index", "stage") || waiting(&p).contains(&("index", "stage")), "{:?}", waiting(&p));
+        // A rename: "old → new", the name kept whole.
+        let mut f = change("src/new_name.rs", FileStatus::Renamed);
+        f.orig_path = Some(PathBuf::from("src/old_name.rs"));
+        let row = file_row(Group::Staged, &f);
+        let text: Vec<&str> = row.text.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(text, ["src/old_name.rs → ", "src/", "new_name.rs"]);
+        assert!(row.keep_last);
+    }
+
     #[test]
     fn keys_move_over_files_and_stage() {
         let mut p = panel(status(), true);
@@ -1617,12 +1772,10 @@ mod tests {
         p.key(&Key::Enter, CMD);
         assert_eq!(waiting(&p), [("index", "commit")]);
         // The draft is per repository.
-        let root = p.env.repo.root.clone().unwrap();
         let ov = |p: &Panel| p.screens[0].editing(&Page::List);
         assert!(ov(&p));
         p.click();
         assert!(!ov(&p), "a click elsewhere leaves the field");
-        let _ = root;
     }
 
     #[test]

@@ -140,6 +140,8 @@ pub(crate) struct RawActorName {
 #[serde(default)]
 pub(crate) struct RawWorkflowRun {
     pub workflow: Option<RawActorName>,
+    #[serde(rename = "databaseId")]
+    pub database_id: Option<u64>,
 }
 
 /// A check run (GitHub Actions and other apps) or a commit status context.
@@ -160,6 +162,7 @@ pub(crate) struct RawContext {
     pub annotations: Option<Nodes<RawAnnotation>>,
     pub check_suite: Option<RawCheckSuite>,
     pub is_required: Option<bool>,
+    pub database_id: Option<u64>,
     // StatusContext
     pub context: Option<String>,
     pub state: Option<String>,

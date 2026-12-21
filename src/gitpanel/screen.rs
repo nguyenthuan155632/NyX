@@ -81,6 +81,8 @@ pub struct Ctx<'a> {
     /// GitHub: sign-in, "Needs your attention", each branch's pull
     /// request (`github::Store::branch_pr`).
     pub github: &'a super::github::Store,
+    /// ⇧ is held for the click being handled.
+    pub shift: bool,
 }
 
 impl Ctx<'_> {
@@ -154,6 +156,24 @@ pub trait Screen {
     /// A click on button `index` of the view: the notice's buttons in
     /// order, `BANNER` for the banner's.
     fn action(&mut self, _page: &Page, _index: u8, _ctx: &Ctx) -> Reply {
+        Reply::Ignored
+    }
+
+    /// Esc on `page` with no field open: whether the page closed
+    /// something of its own (a menu, a picker) rather than going back.
+    fn escape(&mut self, _page: &Page) -> bool {
+        false
+    }
+
+    /// A click on control `code` of an item of the view (`Hit::GitItem`):
+    /// a code the screen put in its view.
+    fn item(&mut self, _page: &Page, _code: u32, _ctx: &Ctx) -> Reply {
+        Reply::Ignored
+    }
+
+    /// A click on link or fold `index` of a body in the view
+    /// (`Hit::GitLink`): a number the screen put in its view.
+    fn link(&mut self, _page: &Page, _index: u32, _ctx: &Ctx) -> Reply {
         Reply::Ignored
     }
 
@@ -247,6 +267,13 @@ pub trait Screen {
     fn full(&self, _page: &Page) -> bool {
         false
     }
+
+    /// `page` has a `/` filter of its own (a picker over the list), not
+    /// the list's: its text is the page's while it shows (`Ctx::filter`),
+    /// and typing in it leaves the page where it is.
+    fn own_filter(&self, _page: &Page) -> bool {
+        false
+    }
 }
 
 /// Rows of the shortcuts sheet: keys and what they do.
@@ -257,7 +284,7 @@ pub const BANNER: u8 = u8::MAX;
 
 /// The footer of a screen with no list of its own yet.
 pub fn section_hints() -> Vec<Hint> {
-    vec![Hint::new(&["g"], "go to section"), Hint::new(&["⌘K"], "command"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "terminal")]
+    vec![Hint::new(&["g"], "go to section"), Hint::new(&["?"], "shortcuts"), Hint::new(&["Esc"], "terminal")]
 }
 
 /// The footer of a list: move, open, filter, shortcuts (tests).

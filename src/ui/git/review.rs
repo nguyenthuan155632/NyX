@@ -11,7 +11,7 @@
 use super::diff::{ADDED, ADDED_WORD, HUNK, Kind, NUMBER_PAD, NUMBER_W, REMOVED, REMOVED_WORD, SIZE, text_x};
 use super::split::{SPLIT_NUMBER_W, SPLIT_TEXT_X};
 use super::widgets::{
-    self, AMBER, AMBER_BORDER, BLUE, BORDER, ButtonSize, DANGER, DIM, DIM_RAISED, HOVER, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, SURFACE_2, TEXT, TEXT_2,
+    self, BLUE, BORDER, ButtonSize, DANGER, DIM, DIM_RAISED, HOVER, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, SURFACE_2, TEXT, TEXT_2,
     WINDOW, framed, icon, quad, text, text_cut,
 };
 use super::{ActionView, BannerView, ButtonView, ChipStyle, ChipView, Icon, InputView, NoticeView, Span, Status, Tone};
@@ -248,6 +248,8 @@ pub enum CardLine {
     Head { avatar: String, name: String, pending: bool, age: String },
     /// A line of a comment's text (inline code in mono spans).
     Text(Vec<Span>),
+    /// A line of a comment's body as GitHub renders it (`rich`).
+    Rich(super::rich::RichLine),
     /// "Reply…" (a click starts a reply) and Resolve.
     Actions { reply: Option<u8>, resolve: Option<ActionView> },
     /// The reply being written.
@@ -259,6 +261,7 @@ impl CardLine {
         match self {
             CardLine::Place { .. } | CardLine::Head { .. } => CARD_HEAD,
             CardLine::Text(_) => CARD_LINE,
+            CardLine::Rich(l) => l.height,
             CardLine::Actions { .. } => CARD_ACTIONS,
             CardLine::Field(f) => super::cards::FieldView::height(f.rows),
         }
@@ -310,7 +313,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, body: Rect, v: &Revi
     tree(ui, out, &g, at, &v.tree);
     diff(ui, out, at(g.diff), at(g.diff_rows), &v.diff);
     if v.stale {
-        super::fade(&mut out[start..], 0.55);
+        super::fade(&mut out[start..]);
     }
     if let (Some(b), Some(r)) = (&v.bar, g.bar) {
         bar(ui, out, at(r), b);
@@ -391,10 +394,8 @@ fn tree(ui: &mut Ui, out: &mut Vec<Prim>, g: &Geometry, at: impl Fn(Rect) -> Rec
     let right = col.x + col.w - 10.0 * s;
     let cy = col.y + (PAD + 9.0) * s;
     if let Some(tot) = &t.totals {
-        let mut x = x0;
-        x += text_cut(ui, out, x, cy, &format!("{} of {} viewed", tot.viewed, tot.files), (Font::UiBold, 13.0 * s, TEXT), right - x) + 10.0 * s;
-        let cw = widgets::draw_counts(ui, out, right, cy, tot.added.min(u32::MAX as u64) as u32, tot.removed.min(u32::MAX as u64) as u32);
-        let _ = (x, cw);
+        text_cut(ui, out, x0, cy, &format!("{} of {} viewed", tot.viewed, tot.files), (Font::UiBold, 13.0 * s, TEXT), right - x0);
+        widgets::draw_counts(ui, out, right, cy, tot.added.min(u32::MAX as u64) as u32, tot.removed.min(u32::MAX as u64) as u32);
         let bar = Rect::new(x0, col.y + (PAD + 18.0 + 8.0) * s, (right - x0).max(0.0), 4.0 * s);
         quad(out, bar, 2.0 * s, SURFACE_2);
         if tot.files > 0 && tot.viewed > 0 {
@@ -535,8 +536,7 @@ fn file_head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FileHead) {
         framed(out, vr, 7.0 * s, if ui.hover == hit { HOVER } else { NONE }, if f.is_viewed { SELECTED_BORDER } else { BORDER }, hair);
         widgets::checkbox(out, vr.x + 6.0 * s, cy, f.is_viewed, s);
         let b = ButtonView { kind: super::ButtonKind::Ghost, ..viewed };
-        let inner = widgets::button(ui, out, vr.x + 18.0 * s, cy, &b, ButtonSize::Toolbar, false);
-        let _ = inner;
+        widgets::button(ui, out, vr.x + 18.0 * s, cy, &b, ButtonSize::Toolbar, false);
         ui.hits.push((vr, hit));
         right -= vw + 8.0 * s;
         let cw = widgets::button_width(ui, &f.comment.button, ButtonSize::Toolbar);
@@ -771,6 +771,10 @@ fn card(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, c: &Card, split: bool) {
                 }
             }
             CardLine::Text(sps) => super::pr::text_line(ui, out, x + CARD_TEXT_X * s, cy, right, sps, (13.0, false)),
+            CardLine::Rich(line) => {
+                let lx = x + CARD_TEXT_X * s;
+                super::rich::draw_line(ui, out, Rect::new(lx, top, (right - lx).max(0.0), h), line, None);
+            }
             CardLine::Actions { reply, resolve } => {
                 let mut end = right;
                 if let Some(a) = resolve {
@@ -826,8 +830,7 @@ fn bar(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView) {
         let ch = ChipView { text: "Pending review".into(), style: ChipStyle::Word, icon: Some(Icon::Clock), tone: Tone::Amber, ..ChipView::default() };
         let w = widgets::chip_width(ui, &ch);
         if x + w < right {
-            let cr = widgets::chip(ui, out, x, cy, &ch);
-            let _ = (cr, AMBER, AMBER_BORDER);
+            widgets::chip(ui, out, x, cy, &ch);
             x += w + 10.0 * s;
         }
     }

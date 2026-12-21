@@ -13,7 +13,7 @@ const INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/loc
 /// folders of `path` (a `PATH` value), then in `/opt/homebrew/bin`,
 /// `/usr/local/bin` and `/opt/local/bin`. Relative and empty `PATH` entries
 /// are skipped, so the current folder never supplies a gh.
-pub fn find_gh(path: Option<&OsStr>, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+pub(crate) fn find_gh(path: Option<&OsStr>, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let from_path = path.map(|p| std::env::split_paths(p).collect::<Vec<_>>()).unwrap_or_default();
     from_path.into_iter().chain(INSTALL_DIRS.iter().map(PathBuf::from)).filter(|dir| dir.is_absolute()).map(|dir| dir.join("gh")).find(|candidate| is_executable(candidate))
 }

@@ -1,5 +1,4 @@
-//! A one-line text field of the Git panel (the ⌘K command field, a
-//! screen's `/` filter): caret and selection by whole characters, an input
+//! A one-line text field of the Git panel (a screen's `/` filter): caret and selection by whole characters, an input
 //! method's composition shown at the caret.
 
 use unicode_segmentation::UnicodeSegmentation;

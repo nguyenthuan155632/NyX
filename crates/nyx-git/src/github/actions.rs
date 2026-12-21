@@ -11,9 +11,10 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::detail::ReactionContent;
 use super::raw::{Nodes, at, items};
 use super::repo::MergeMethod;
-use super::{GitHub, Invocation, Request};
+use super::{GitHub, Invocation, Request, errors};
 use crate::error::{Error, Result};
 
 /// A side of a diff.
@@ -277,6 +278,165 @@ pub(crate) fn discard_request(review_id: &str) -> Request {
     Request::mutation("mutation($input: DeletePullRequestReviewInput!) { deletePullRequestReview(input: $input) { clientMutationId } }", json!({ "input": { "pullRequestReviewId": review_id } }))
 }
 
+/// What kind of comment an edit or a delete is for: GitHub has a mutation
+/// for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommentKind {
+    /// A comment on the conversation (`IssueComment`).
+    Issue,
+    /// A submitted review's text (`PullRequestReview`): edited, never
+    /// deleted.
+    Review,
+    /// A comment in a review thread (`PullRequestReviewComment`).
+    ReviewComment,
+}
+
+pub(crate) fn edit_comment_request(kind: CommentKind, id: &str, body: &str) -> Request {
+    match kind {
+        CommentKind::Issue => Request::mutation("mutation($input: UpdateIssueCommentInput!) { updateIssueComment(input: $input) { clientMutationId } }", json!({ "input": { "id": id, "body": body } })),
+        CommentKind::Review => Request::mutation(
+            "mutation($input: UpdatePullRequestReviewInput!) { updatePullRequestReview(input: $input) { clientMutationId } }",
+            json!({ "input": { "pullRequestReviewId": id, "body": body } }),
+        ),
+        CommentKind::ReviewComment => Request::mutation(
+            "mutation($input: UpdatePullRequestReviewCommentInput!) { updatePullRequestReviewComment(input: $input) { clientMutationId } }",
+            json!({ "input": { "pullRequestReviewCommentId": id, "body": body } }),
+        ),
+    }
+}
+
+/// `None` for a review: a submitted one cannot be deleted.
+pub(crate) fn delete_comment_request(kind: CommentKind, id: &str) -> Option<Request> {
+    let query = match kind {
+        CommentKind::Issue => "mutation($input: DeleteIssueCommentInput!) { deleteIssueComment(input: $input) { clientMutationId } }",
+        CommentKind::ReviewComment => "mutation($input: DeletePullRequestReviewCommentInput!) { deletePullRequestReviewComment(input: $input) { clientMutationId } }",
+        CommentKind::Review => return None,
+    };
+    Some(Request::mutation(query, json!({ "input": { "id": id } })))
+}
+
+/// The title, the description or both of a pull request.
+pub(crate) fn update_pr_request(pr_id: &str, title: Option<&str>, body: Option<&str>) -> Request {
+    let mut input = json!({ "pullRequestId": pr_id });
+    if let Some(t) = title {
+        input["title"] = json!(t);
+    }
+    if let Some(b) = body {
+        input["body"] = json!(b);
+    }
+    Request::mutation("mutation($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }", json!({ "input": input }))
+}
+
+pub(crate) fn reaction_request(subject_id: &str, content: ReactionContent, add: bool) -> Request {
+    let query = if add {
+        "mutation($input: AddReactionInput!) { addReaction(input: $input) { clientMutationId } }"
+    } else {
+        "mutation($input: RemoveReactionInput!) { removeReaction(input: $input) { clientMutationId } }"
+    };
+    Request::mutation(query, json!({ "input": { "subjectId": subject_id, "content": content.graphql() } }))
+}
+
+/// A change of a pull request's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrChange {
+    Close,
+    Reopen,
+    /// Convert to draft.
+    ToDraft,
+    /// Ready for review.
+    Ready,
+}
+
+impl PrChange {
+    /// The button and menu text.
+    pub fn label(self) -> &'static str {
+        match self {
+            PrChange::Close => "Close pull request",
+            PrChange::Reopen => "Reopen pull request",
+            PrChange::ToDraft => "Convert to draft",
+            PrChange::Ready => "Ready for review",
+        }
+    }
+}
+
+pub(crate) fn change_request(pr_id: &str, change: PrChange) -> Request {
+    let query = match change {
+        PrChange::Close => "mutation($input: ClosePullRequestInput!) { closePullRequest(input: $input) { clientMutationId } }",
+        PrChange::Reopen => "mutation($input: ReopenPullRequestInput!) { reopenPullRequest(input: $input) { clientMutationId } }",
+        PrChange::ToDraft => "mutation($input: ConvertPullRequestToDraftInput!) { convertPullRequestToDraft(input: $input) { clientMutationId } }",
+        PrChange::Ready => "mutation($input: MarkPullRequestReadyForReviewInput!) { markPullRequestReadyForReview(input: $input) { clientMutationId } }",
+    };
+    Request::mutation(query, json!({ "input": { "pullRequestId": pr_id } }))
+}
+
+/// Asks `users` (logins) and `teams` (`org/slug`) for a review, keeping
+/// those already asked; asks again someone who already reviewed.
+pub(crate) fn request_reviews_request(pr_id: &str, users: &[String], teams: &[String]) -> Request {
+    Request::mutation(
+        "mutation($input: RequestReviewsByLoginInput!) { requestReviewsByLogin(input: $input) { clientMutationId } }",
+        json!({ "input": { "pullRequestId": pr_id, "userLogins": users, "teamSlugs": teams, "union": true } }),
+    )
+}
+
+/// The argv and the JSON body of taking review requests back (GitHub's
+/// GraphQL has no mutation for it): `DELETE …/requested_reviewers`, the
+/// logins and team slugs in the body on stdin.
+pub(crate) fn remove_requests_invocation(repo: &str, number: u32, users: &[String], teams: &[String]) -> (Vec<String>, Vec<u8>) {
+    let args = ["api", "--method", "DELETE", &format!("repos/{repo}/pulls/{number}/requested_reviewers"), "--input", "-"].map(String::from).to_vec();
+    let slugs: Vec<&str> = teams.iter().map(|t| t.rsplit('/').next().unwrap_or(t)).collect();
+    let body = serde_json::to_vec(&json!({ "reviewers": users, "team_reviewers": slugs })).expect("a JSON value serializes");
+    (args, body)
+}
+
+/// Enables auto-merge with `method`, of the head shown.
+pub(crate) fn auto_merge_request(pr_id: &str, method: MergeMethod, expected_head: &str) -> Request {
+    Request::mutation(
+        "mutation($input: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input: $input) { clientMutationId } }",
+        json!({ "input": { "pullRequestId": pr_id, "mergeMethod": method.graphql(), "expectedHeadOid": expected_head } }),
+    )
+}
+
+pub(crate) fn disable_auto_merge_request(pr_id: &str) -> Request {
+    Request::mutation("mutation($input: DisablePullRequestAutoMergeInput!) { disablePullRequestAutoMerge(input: $input) { clientMutationId } }", json!({ "input": { "pullRequestId": pr_id } }))
+}
+
+/// A pull request to open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPullRequest {
+    /// The branch to merge into, on the repository.
+    pub base: String,
+    /// The branch with the changes, on the repository.
+    pub head: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+pub(crate) fn create_pr_request(repo_id: &str, new: &NewPullRequest) -> Request {
+    Request::mutation(
+        "mutation($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { number url } } }",
+        json!({ "input": { "repositoryId": repo_id, "baseRefName": new.base, "headRefName": new.head, "title": new.title, "body": new.body, "draft": new.draft } }),
+    )
+}
+
+/// The argv of re-running a workflow run's jobs: all of them, or only
+/// the failed ones (and what depends on them).
+pub(crate) fn rerun_args(repo: &str, run_id: u64, failed_only: bool) -> Vec<String> {
+    let mut args = vec!["run".to_string(), "rerun".into(), run_id.to_string(), "--repo".into(), repo.into()];
+    if failed_only {
+        args.push("--failed".into());
+    }
+    args
+}
+
+/// The argv of a job's log, its failed steps only.
+pub(crate) fn log_args(repo: &str, job_id: u64) -> Vec<String> {
+    vec!["run".into(), "view".into(), "--job".into(), job_id.to_string(), "--log-failed".into(), "--repo".into(), repo.into()]
+}
+
+/// How much of a job's log is read.
+pub const LOG_LIMIT: usize = 2 * 1024 * 1024;
+
 pub(crate) fn parse_pending(data: &Value) -> Result<Option<PendingReview>> {
     let reviews: Nodes<RawPending> = at(data, &["node", "reviews"])?;
     Ok(items(Some(reviews)).into_iter().next().map(PendingReview::from_raw))
@@ -346,17 +506,6 @@ impl GitHub {
         }
     }
 
-    /// Submits the viewer's review: the pending one with its comments, or,
-    /// when there is none, a review with just `body`.
-    pub fn submit_review(&self, pr_id: &str, event: ReviewEvent, body: Option<&str>) -> Result<()> {
-        let body = body.filter(|b| !b.trim().is_empty());
-        let req = match self.pending_review(pr_id)? {
-            Some(review) => submit_request(&review.id, event, body),
-            None => review_request(pr_id, None, event, body),
-        };
-        self.graphql(&req).map(drop)
-    }
-
     /// Submits the viewer's review as they were shown it, never reading
     /// the pending review again: `target.pending` is submitted by its id
     /// (with its comments, which are on the commits they were written on),
@@ -375,6 +524,83 @@ impl GitHub {
     /// Discards the viewer's pending review and its comments.
     pub fn discard_review(&self, review_id: &str) -> Result<()> {
         self.graphql(&discard_request(review_id)).map(drop)
+    }
+
+    /// Replaces the text of a comment, a review's text or a thread's
+    /// comment.
+    pub fn edit_comment(&self, kind: CommentKind, id: &str, body: &str) -> Result<()> {
+        self.graphql(&edit_comment_request(kind, id, body)).map(drop)
+    }
+
+    /// Deletes a comment or a thread's comment; a review cannot be.
+    pub fn delete_comment(&self, kind: CommentKind, id: &str) -> Result<()> {
+        let req = delete_comment_request(kind, id).ok_or_else(|| Error::Other("A submitted review cannot be deleted".into()))?;
+        self.graphql(&req).map(drop)
+    }
+
+    /// Replaces a pull request's title, its description, or both.
+    pub fn update_pull_request(&self, pr_id: &str, title: Option<&str>, body: Option<&str>) -> Result<()> {
+        self.graphql(&update_pr_request(pr_id, title, body)).map(drop)
+    }
+
+    /// Adds the viewer's reaction to a comment or a pull request, or takes
+    /// it back.
+    pub fn react(&self, subject_id: &str, content: ReactionContent, add: bool) -> Result<()> {
+        self.graphql(&reaction_request(subject_id, content, add)).map(drop)
+    }
+
+    /// Closes, reopens, converts to draft or marks ready for review.
+    pub fn change_pull_request(&self, pr_id: &str, change: PrChange) -> Result<()> {
+        self.graphql(&change_request(pr_id, change)).map(drop)
+    }
+
+    /// Asks people (logins) and teams (`org/slug`) for a review, again for
+    /// those who already reviewed.
+    pub fn request_reviews(&self, pr_id: &str, users: &[String], teams: &[String]) -> Result<()> {
+        self.graphql(&request_reviews_request(pr_id, users, teams)).map(drop)
+    }
+
+    /// Takes back the review requests of `users` and `teams` on pull
+    /// request `number`.
+    pub fn remove_review_requests(&self, number: u32, users: &[String], teams: &[String]) -> Result<()> {
+        let (args, body) = remove_requests_invocation(&self.name_with_owner(), number, users, teams);
+        let mut args = args;
+        args.splice(1..1, ["--hostname".to_string(), self.host().to_string()]);
+        self.run_ok(Invocation { args, stdin: Some(body) }, self.write_timeout()).map(drop)
+    }
+
+    /// Turns auto-merge on with `method`, for the head shown: GitHub
+    /// refuses when the branch moved since.
+    pub fn enable_auto_merge(&self, pr_id: &str, method: MergeMethod, expected_head: &str) -> Result<()> {
+        self.graphql(&auto_merge_request(pr_id, method, expected_head)).map(drop)
+    }
+
+    pub fn disable_auto_merge(&self, pr_id: &str) -> Result<()> {
+        self.graphql(&disable_auto_merge_request(pr_id)).map(drop)
+    }
+
+    /// Opens a pull request on the repository (`repo_id`, from
+    /// [`PullRequestDetail::repo_id`](super::PullRequestDetail::repo_id)
+    /// or [`RepoInfo::id`](super::RepoInfo::id)); its number.
+    pub fn create_pull_request(&self, repo_id: &str, new: &NewPullRequest) -> Result<u32> {
+        let data = self.graphql(&create_pr_request(repo_id, new))?;
+        data.pointer("/createPullRequest/pullRequest/number").and_then(Value::as_u64).map(|n| n as u32).ok_or_else(|| Error::Other("GitHub sent no pull request".into()))
+    }
+
+    /// Re-runs a GitHub Actions run: its failed jobs, or all of them.
+    pub fn rerun(&self, run_id: u64, failed_only: bool) -> Result<()> {
+        self.run_ok(Invocation { args: rerun_args(&self.repo_arg(), run_id, failed_only), stdin: None }, self.write_timeout()).map(drop)
+    }
+
+    /// The log of a GitHub Actions job's failed steps, as gh prints it (at
+    /// most [`LOG_LIMIT`] bytes), with whether it was cut.
+    pub fn job_log(&self, job_id: u64) -> Result<(String, bool)> {
+        let out = self.run(Invocation { args: log_args(&self.repo_arg(), job_id), stdin: None }, self.read_timeout(), Some(LOG_LIMIT))?;
+        if !out.status.success() && !out.truncated {
+            return Err(errors::classify(&out.stderr, out.status.code()));
+        }
+        let cut = out.truncated;
+        Ok((String::from_utf8_lossy(&out.stdout).into_owned(), cut))
     }
 }
 
@@ -410,6 +636,11 @@ mod tests {
                 (add_thread_request("PRR_1", &comment), "/input/body"),
                 (merge_request("PR_1", &opts), "/input/commitHeadline"),
                 (merge_request("PR_1", &opts), "/input/commitBody"),
+                (edit_comment_request(CommentKind::Issue, "IC_1", text), "/input/body"),
+                (edit_comment_request(CommentKind::ReviewComment, "RC_1", text), "/input/body"),
+                (update_pr_request("PR_1", Some(text), None), "/input/title"),
+                (update_pr_request("PR_1", None, Some(text)), "/input/body"),
+                (create_pr_request("R_1", &NewPullRequest { base: "main".into(), head: "x".into(), title: text.into(), body: text.into(), draft: false }), "/input/title"),
             ] {
                 assert_eq!(sent(&req).pointer(pointer), Some(&Value::String(text.into())), "{text:?} at {pointer}");
                 assert!(req.mutation);
@@ -475,6 +706,51 @@ mod tests {
         assert_eq!(parse_pending(&json!({ "node": { "reviews": { "nodes": [] } } })).unwrap(), None);
         let empty = PendingReview { id: "x".into(), body: String::new(), comments: 0, files: 0 };
         assert_eq!(empty.summary(), "No comments yet");
+    }
+
+    /// Edits, deletes, reactions, state changes, review requests, auto-merge
+    /// and a new pull request: each mutation and its variables, as the
+    /// schema names them (checked against GitHub's introspection).
+    #[test]
+    fn conversation_mutations() {
+        for (kind, name, field) in [(CommentKind::Issue, "updateIssueComment(", "/input/id"), (CommentKind::Review, "updatePullRequestReview(", "/input/pullRequestReviewId"), (CommentKind::ReviewComment, "updatePullRequestReviewComment(", "/input/pullRequestReviewCommentId")] {
+            let req = edit_comment_request(kind, "C_1", "new text");
+            assert!(req.mutation && req.query.contains(name), "{kind:?}");
+            assert_eq!(sent(&req).pointer(field), Some(&json!("C_1")));
+            assert_eq!(sent(&req).pointer("/input/body"), Some(&json!("new text")));
+        }
+        assert!(delete_comment_request(CommentKind::Issue, "IC_1").unwrap().query.contains("deleteIssueComment("));
+        assert!(delete_comment_request(CommentKind::ReviewComment, "RC_1").unwrap().query.contains("deletePullRequestReviewComment("));
+        assert_eq!(sent(&delete_comment_request(CommentKind::Issue, "IC_1").unwrap()), json!({ "input": { "id": "IC_1" } }));
+        assert_eq!(delete_comment_request(CommentKind::Review, "PRR_1"), None, "a submitted review is never deleted");
+        assert_eq!(sent(&update_pr_request("PR_1", Some("Title"), None)), json!({ "input": { "pullRequestId": "PR_1", "title": "Title" } }));
+        assert_eq!(sent(&update_pr_request("PR_1", None, Some(""))), json!({ "input": { "pullRequestId": "PR_1", "body": "" } }));
+        let add = reaction_request("IC_1", ReactionContent::Heart, true);
+        assert!(add.query.contains("addReaction(") && reaction_request("IC_1", ReactionContent::Heart, false).query.contains("removeReaction("));
+        assert_eq!(sent(&add), json!({ "input": { "subjectId": "IC_1", "content": "HEART" } }));
+        assert_eq!(ReactionContent::ALL.map(ReactionContent::graphql), ["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"]);
+        for (change, name) in [(PrChange::Close, "closePullRequest("), (PrChange::Reopen, "reopenPullRequest("), (PrChange::ToDraft, "convertPullRequestToDraft("), (PrChange::Ready, "markPullRequestReadyForReview(")] {
+            let req = change_request("PR_1", change);
+            assert!(req.mutation && req.query.contains(name));
+            assert_eq!(sent(&req), json!({ "input": { "pullRequestId": "PR_1" } }));
+        }
+        assert_eq!(
+            sent(&request_reviews_request("PR_1", &["kenji-m".into()], &["nyx-term/core".into()])),
+            json!({ "input": { "pullRequestId": "PR_1", "userLogins": ["kenji-m"], "teamSlugs": ["nyx-term/core"], "union": true } })
+        );
+        let (args, body) = remove_requests_invocation("nyx-term/nyx", 418, &["kenji-m".into()], &["nyx-term/core".into()]);
+        assert_eq!(args, ["api", "--method", "DELETE", "repos/nyx-term/nyx/pulls/418/requested_reviewers", "--input", "-"]);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "reviewers": ["kenji-m"], "team_reviewers": ["core"] }));
+        assert_eq!(sent(&auto_merge_request("PR_1", MergeMethod::Squash, "a3f9c21")), json!({ "input": { "pullRequestId": "PR_1", "mergeMethod": "SQUASH", "expectedHeadOid": "a3f9c21" } }));
+        assert!(disable_auto_merge_request("PR_1").query.contains("disablePullRequestAutoMerge("));
+        let new = NewPullRequest { base: "main".into(), head: "feat/x".into(), title: "--draft".into(), body: "@/etc/passwd".into(), draft: true };
+        assert_eq!(
+            sent(&create_pr_request("R_1", &new)),
+            json!({ "input": { "repositoryId": "R_1", "baseRefName": "main", "headRefName": "feat/x", "title": "--draft", "body": "@/etc/passwd", "draft": true } })
+        );
+        assert_eq!(rerun_args("github.com/nyx-term/nyx", 42, true), ["run", "rerun", "42", "--repo", "github.com/nyx-term/nyx", "--failed"]);
+        assert_eq!(rerun_args("github.com/nyx-term/nyx", 42, false), ["run", "rerun", "42", "--repo", "github.com/nyx-term/nyx"]);
+        assert_eq!(log_args("github.com/nyx-term/nyx", 7), ["run", "view", "--job", "7", "--log-failed", "--repo", "github.com/nyx-term/nyx"]);
     }
 
     #[test]

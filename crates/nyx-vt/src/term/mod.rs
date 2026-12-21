@@ -315,6 +315,19 @@ impl Screen {
     }
 }
 
+/// What the shell redraws of its prompt when the width changes, as its
+/// latest prompt start (`OSC 133 ; A`) tells with `redraw=`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PromptRedraw {
+    /// The whole prompt (zsh, fish): the default.
+    #[default]
+    All,
+    /// Only its last line (`redraw=last`).
+    Last,
+    /// Nothing (`redraw=0`).
+    Off,
+}
+
 /// Synchronized-output bookkeeping.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Sync {
@@ -377,6 +390,8 @@ pub struct Terminal {
     pub(crate) alt_clears: u64,
     /// Times the terminal was reset to its power-on state (RIS).
     pub(crate) resets: u64,
+    /// What the shell redraws of the prompt it is at on a width change.
+    pub(crate) prompt_redraw: PromptRedraw,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -435,6 +450,7 @@ impl Terminal {
             sync: None,
             alt_clears: 0,
             resets: 0,
+            prompt_redraw: PromptRedraw::All,
         };
         t.reset_tabs();
         t
@@ -505,6 +521,9 @@ impl Terminal {
         let old_cols = self.cols;
         let compat = self.config.quirks.resize_lines_first;
         self.selection = None;
+        if cols != old_cols && self.active == 0 && !compat {
+            self.clear_prompt_for_redraw();
+        }
         for i in 0..2 {
             let scr = &mut self.screens[i];
             let (cx, mut cy) = (scr.cursor.x.min(old_cols - 1), scr.cursor.y);
@@ -605,6 +624,71 @@ impl Terminal {
         self.full_damage = true;
         if self.mode.contains(TermMode::IN_BAND_RESIZE) {
             self.report_size_in_band();
+        }
+    }
+
+    /// Before a width change, with the shell at its prompt (its latest mark
+    /// at or above the cursor, on the screen, starts a prompt): clear the
+    /// prompt from its first row to the end of the screen, leaving the
+    /// cursor at column 0 as many rows below that row as it was.
+    ///
+    /// On SIGWINCH a shell at its prompt redraws it (zsh, fish): back up by
+    /// as many rows as the prompt took when it drew it, then erase below
+    /// and draw it again for the new width. Rewrapped, the old prompt takes
+    /// another number of rows (a row filled up to a right-aligned clock
+    /// becomes two when the pane narrows), so the redraw starts on the wrong
+    /// row and leaves pieces of the old prompt and blank rows behind. The
+    /// blank rows kept between the prompt's start and the cursor stay one
+    /// row each through the reflow, so the shell's count lands on the
+    /// prompt's start whatever the width. Everything above is reflowed as
+    /// usual. Without marks, or with a command running (its output start
+    /// is the nearest mark), nothing changes.
+    fn clear_prompt_for_redraw(&mut self) {
+        let redraw = self.prompt_redraw;
+        if redraw == PromptRedraw::Off {
+            return;
+        }
+        let lines = self.lines;
+        let scr = &self.screens[0];
+        let cy = scr.cursor.y.min(lines - 1);
+        let mut start = None;
+        for y in (0..=cy).rev() {
+            match scr.grid.row(y).mark {
+                SemanticMark::None | SemanticMark::InputStart => {}
+                SemanticMark::PromptStart => {
+                    start = Some(y);
+                    break;
+                }
+                _ => return,
+            }
+        }
+        let Some(mut start) = start else {
+            return;
+        };
+        if redraw == PromptRedraw::Last {
+            // Only the cursor's line is redrawn: the rows before it rewrap.
+            let mut y = cy;
+            while y > start && scr.grid.row(y - 1).wrapped {
+                y -= 1;
+            }
+            start = y;
+        }
+        let mark = scr.grid.row(start).mark;
+        let scr = &mut self.screens[0];
+        for y in start..lines {
+            scr.grid.row_mut(y).clear(Cell::BLANK);
+        }
+        // The prompt's start keeps its mark: the redraw does not send it again.
+        scr.grid.row_mut(start).mark = mark;
+        if start > 0 {
+            // Nothing above goes on into the cleared rows.
+            scr.grid.row_mut(start - 1).wrapped = false;
+        }
+        scr.cursor.x = 0;
+        scr.cursor.pending_wrap = false;
+        if !scr.placements.is_empty() {
+            let base = scr.grid.scrolled();
+            scr.placements.clear_lines(base + start as u64, base + lines as u64);
         }
     }
 

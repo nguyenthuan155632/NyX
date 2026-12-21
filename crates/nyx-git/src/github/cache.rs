@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::GitHub;
-use super::list::{PrFilter, PrPage};
+use super::list::{PrFilter, PrPage, PrSort};
 use crate::error::{Error, Result};
 
 /// The file format's version. A file of another version is ignored.
@@ -78,27 +78,29 @@ fn load<T: DeserializeOwned>(path: &Path, repo: &str) -> Option<Cached<T>> {
 }
 
 impl GitHub {
-    /// The file the list for `filter` is cached in, under `dir`.
-    pub fn cache_path(&self, dir: &Path, filter: PrFilter) -> PathBuf {
-        dir.join(format!("{}_{}_{}_{}.json", safe(&self.host), safe(&self.owner), safe(&self.name), filter.key()))
+    /// The file the list for `filter` in the order `sort` is cached in,
+    /// under `dir` (the default order's keeps the name it always had).
+    pub(crate) fn cache_path(&self, dir: &Path, filter: PrFilter, sort: PrSort) -> PathBuf {
+        let order = if sort == PrSort::Updated { String::new() } else { format!("_{}", sort.key()) };
+        dir.join(format!("{}_{}_{}_{}{order}.json", safe(&self.host), safe(&self.owner), safe(&self.name), filter.key()))
     }
 
-    /// Saves the list for `filter` under `dir`, replacing the last one
-    /// atomically. The folder is created if needed.
-    pub fn save_list(&self, dir: &Path, filter: PrFilter, list: &Cached<PrPage>) -> Result<()> {
-        save(&self.cache_path(dir, filter), &self.repo_arg(), list)
+    /// Saves the list for `filter` in the order `sort` under `dir`,
+    /// replacing the last one atomically. The folder is created if needed.
+    pub fn save_list(&self, dir: &Path, filter: PrFilter, sort: PrSort, list: &Cached<PrPage>) -> Result<()> {
+        save(&self.cache_path(dir, filter, sort), &self.repo_arg(), list)
     }
 
-    /// The list for `filter` saved under `dir`; `None` when there is none
-    /// or the file is corrupt, of an older format, or for another
-    /// repository.
-    pub fn load_list(&self, dir: &Path, filter: PrFilter) -> Option<Cached<PrPage>> {
-        load(&self.cache_path(dir, filter), &self.repo_arg())
+    /// The list for `filter` in the order `sort` saved under `dir`; `None`
+    /// when there is none or the file is corrupt, of an older format, or
+    /// for another repository.
+    pub fn load_list(&self, dir: &Path, filter: PrFilter, sort: PrSort) -> Option<Cached<PrPage>> {
+        load(&self.cache_path(dir, filter, sort), &self.repo_arg())
     }
 
     /// The file another value of this repository (`key`: `counts`,
     /// `watch`) is cached in, under `dir`. Never the file of a list.
-    pub fn value_path(&self, dir: &Path, key: &str) -> PathBuf {
+    pub(crate) fn value_path(&self, dir: &Path, key: &str) -> PathBuf {
         dir.join(format!("{}_{}_{}_{}.value.json", safe(&self.host), safe(&self.owner), safe(&self.name), safe(key)))
     }
 
@@ -147,18 +149,19 @@ mod tests {
         let t = Temp::new("round-trip");
         let gh = crate::github::tests::gh();
         let dir = t.0.join("nested/folder");
-        assert_eq!(gh.load_list(&dir, PrFilter::Open), None);
-        gh.save_list(&dir, PrFilter::Open, &list()).unwrap();
-        assert_eq!(gh.load_list(&dir, PrFilter::Open), Some(list()));
-        assert_eq!(gh.load_list(&dir, PrFilter::Mine), None, "per filter");
+        assert_eq!(gh.load_list(&dir, PrFilter::Open, PrSort::Updated), None);
+        gh.save_list(&dir, PrFilter::Open, PrSort::Updated, &list()).unwrap();
+        assert_eq!(gh.load_list(&dir, PrFilter::Open, PrSort::Updated), Some(list()));
+        assert_eq!(gh.load_list(&dir, PrFilter::Mine, PrSort::Updated), None, "per filter");
+        assert_eq!(gh.load_list(&dir, PrFilter::Open, PrSort::Oldest), None, "per order");
         let other = crate::github::GitHub::new("github.com", "someone", "else").unwrap();
-        assert_eq!(other.load_list(&dir, PrFilter::Open), None, "per repository");
+        assert_eq!(other.load_list(&dir, PrFilter::Open, PrSort::Updated), None, "per repository");
 
         let mut newer = list();
         newer.value.prs.truncate(1);
         newer.fetched_at += 60;
-        gh.save_list(&dir, PrFilter::Open, &newer).unwrap();
-        assert_eq!(gh.load_list(&dir, PrFilter::Open), Some(newer));
+        gh.save_list(&dir, PrFilter::Open, PrSort::Updated, &newer).unwrap();
+        assert_eq!(gh.load_list(&dir, PrFilter::Open, PrSort::Updated), Some(newer));
         let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["github.com_nyx-term_nyx_open.json"], "no temporary file is left behind");
     }
@@ -168,13 +171,13 @@ mod tests {
         let t = Temp::new("bad");
         let gh = crate::github::tests::gh();
         std::fs::create_dir_all(&t.0).unwrap();
-        let path = gh.cache_path(&t.0, PrFilter::Draft);
+        let path = gh.cache_path(&t.0, PrFilter::Draft, PrSort::Updated);
         for content in ["", "{", "[]", r#"{"format":0,"repo":"github.com/nyx-term/nyx","value":{"prs":[],"total":0,"next":null},"fetched_at":1}"#, r#"{"format":1,"repo":"github.com/nyx-term/nyx","value":{"rows":[]},"fetched_at":1}"#] {
             std::fs::write(&path, content).unwrap();
-            assert_eq!(gh.load_list(&t.0, PrFilter::Draft), None, "{content}");
+            assert_eq!(gh.load_list(&t.0, PrFilter::Draft, PrSort::Updated), None, "{content}");
         }
         std::fs::write(&path, r#"{"format":1,"repo":"github.com/nyx-term/nyx","value":{"prs":[],"total":0,"next":null},"fetched_at":5}"#).unwrap();
-        assert_eq!(gh.load_list(&t.0, PrFilter::Draft), Some(Cached { value: PrPage { prs: vec![], total: 0, next: None }, fetched_at: 5 }));
+        assert_eq!(gh.load_list(&t.0, PrFilter::Draft, PrSort::Updated), Some(Cached { value: PrPage { prs: vec![], total: 0, next: None }, fetched_at: 5 }));
     }
 
     #[test]
@@ -199,12 +202,12 @@ mod tests {
                 let (gh, dir) = (&gh, &t.0);
                 s.spawn(move || {
                     for _ in 0..20 {
-                        gh.save_list(dir, PrFilter::Open, l).unwrap();
+                        gh.save_list(dir, PrFilter::Open, PrSort::Updated, l).unwrap();
                     }
                 });
             }
         });
-        let loaded = gh.load_list(&t.0, PrFilter::Open).expect("a whole file");
+        let loaded = gh.load_list(&t.0, PrFilter::Open, PrSort::Updated).expect("a whole file");
         assert!(lists.contains(&loaded));
         assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 1, "no temporary file is left behind");
     }
@@ -216,7 +219,7 @@ mod tests {
         let counts = Cached { value: crate::github::PrCounts { open: 3, mine: 1, review_requested: 2, draft: 0, merged: 9 }, fetched_at: 7 };
         assert_eq!(gh.load_value::<crate::github::PrCounts>(&t.0, "counts"), None);
         gh.save_value(&t.0, "counts", &counts).unwrap();
-        gh.save_list(&t.0, PrFilter::Open, &list()).unwrap();
+        gh.save_list(&t.0, PrFilter::Open, PrSort::Updated, &list()).unwrap();
         assert_eq!(gh.load_value(&t.0, "counts"), Some(counts));
         assert_eq!(gh.load_value::<PrPage>(&t.0, "open"), None, "a value never reads a list's file");
         assert_eq!(gh.load_value::<crate::github::Watch>(&t.0, "counts"), None, "nor another type");
@@ -227,13 +230,15 @@ mod tests {
     #[test]
     fn unwritable_folder_is_an_error() {
         let gh = crate::github::tests::gh();
-        assert!(gh.save_list(Path::new("/dev/null/x"), PrFilter::Open, &list()).is_err());
+        assert!(gh.save_list(Path::new("/dev/null/x"), PrFilter::Open, PrSort::Updated, &list()).is_err());
     }
 
     #[test]
     fn names_are_file_safe() {
         assert_eq!(safe("ghe.example.com:8443"), "ghe.example.com_8443");
         let gh = crate::github::GitHub::new("ghe.example.com:8443", "a", "b").unwrap();
-        assert_eq!(gh.cache_path(Path::new("/c"), PrFilter::ReviewRequested), Path::new("/c/ghe.example.com_8443_a_b_review-requested.json"));
+        assert_eq!(gh.cache_path(Path::new("/c"), PrFilter::ReviewRequested, PrSort::Updated), Path::new("/c/ghe.example.com_8443_a_b_review-requested.json"));
+        // Another order is kept apart; the default keeps the old name.
+        assert_eq!(gh.cache_path(Path::new("/c"), PrFilter::Open, PrSort::Oldest), Path::new("/c/ghe.example.com_8443_a_b_open_oldest.json"));
     }
 }

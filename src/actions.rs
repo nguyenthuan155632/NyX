@@ -63,8 +63,6 @@ pub enum Action {
     ToggleGit,
     /// The Git panel over the whole width, or back beside the panes.
     ExpandGit,
-    /// The Git panel's command field, when the panel is shown.
-    GitCommand,
 }
 
 impl Action {
@@ -121,7 +119,6 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         // The previous match while a search field is open (`in_search`).
         ("g", true) => Action::ToggleGit,
         ("\\" | "|", true) => Action::ExpandGit,
-        ("k", false) => Action::GitCommand,
         ("p", false) => Action::ToggleFinder,
         ("f", true) => Action::SearchFiles,
         ("h", true) => Action::ToggleHistory,
@@ -177,7 +174,8 @@ mod tests {
     fn shortcuts() {
         let shortcut = |key, shift| shortcut(key, shift, false);
         assert_eq!(shortcut("p", false), Some(Action::ToggleFinder));
-        assert_eq!(shortcut("k", false), Some(Action::GitCommand));
+        // ⌘K is no command: the Git panel has no command field.
+        assert_eq!(shortcut("k", false), None);
         assert_eq!(shortcut("K", true), Some(Action::ClearScrollback));
         assert_eq!(shortcut("d", true), Some(Action::SplitDown));
         assert_eq!(shortcut("1", false), Some(Action::SelectTab(0)));
@@ -280,7 +278,6 @@ mod tests {
             Action::Reload,
             Action::ToggleGit,
             Action::ExpandGit,
-            Action::GitCommand,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }
@@ -293,7 +290,7 @@ mod tests {
         for action in [Action::Find, Action::FindNext, Action::FindPrev, in_search(Action::ToggleGit)] {
             assert!(action.searches(), "{action:?}");
         }
-        for action in [Action::ToggleGit, Action::GitCommand, Action::SearchFiles, Action::ToggleFinder, Action::NewTab, Action::Paste] {
+        for action in [Action::ToggleGit, Action::ExpandGit, Action::SearchFiles, Action::ToggleFinder, Action::NewTab, Action::Paste] {
             assert!(!action.searches(), "{action:?}");
         }
     }

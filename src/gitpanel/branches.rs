@@ -14,7 +14,6 @@
 //! the new name, after a delete it goes to the branch beside it.
 
 use std::collections::{HashMap, HashSet};
-use std::time::UNIX_EPOCH;
 
 use nyx_git::{Branch, Branches as Data, Commit, Error, Head, PushMode, PushTarget, RemoteBranch, Repo, Status, UniqueCommits};
 
@@ -22,6 +21,7 @@ use super::dialog::Dialog;
 use super::input::Input;
 use super::list::Page;
 use super::screen::{self, Command, Ctx, Reply, Screen};
+use super::shared::{epoch, plural, short_secs, short_sha};
 use super::worker::{Done, INDEX, Job, READ, REMOTE};
 use super::{BANNER, Key, Mods};
 use crate::ui::git::bar::{BarKind, BarView, LineItem};
@@ -41,31 +41,15 @@ pub const ACT_DELETE: u8 = 7;
 pub const ACT_FIELD: u8 = 8;
 pub const ACT_SUBMIT: u8 = 9;
 pub const ACT_CANCEL: u8 = 10;
+/// A row's pull request number: its page (`v`).
+pub const ACT_OPEN_PR: u8 = 11;
+/// New pull request of the selected local branch, when it has none (`v`).
+pub const ACT_NEW_PR: u8 = 12;
 
 /// The lane the list is read on: never behind a push or a checkout.
 const LIST: &str = "branches";
 /// Room between the local and remote sections.
 const GAP_H: f32 = 8.0;
-
-/// "now", "5m", "2h", "1d", "1w", "4mo", "2y": how long ago, as short as
-/// the age column is narrow.
-pub fn short_age(secs: u64) -> String {
-    const DAY: u64 = 86_400;
-    match secs {
-        0..60 => "now".into(),
-        60..3_600 => format!("{}m", secs / 60),
-        3_600..DAY => format!("{}h", secs / 3_600),
-        DAY..604_800 => format!("{}d", secs / DAY),
-        604_800..2_592_000 => format!("{}w", secs / 604_800),
-        2_592_000..31_536_000 => format!("{}mo", secs / 2_592_000),
-        _ => format!("{}y", secs / 31_536_000),
-    }
-}
-
-/// Seconds since the Unix epoch at `t`.
-fn epoch(t: std::time::SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
 
 /// The filter keeps branches whose name holds its text, in any case.
 pub fn matches(name: &str, filter: &str) -> bool {
@@ -212,10 +196,10 @@ pub fn force_push(branch: String, target: PushTarget, mode: PushMode) -> impl Fn
 
 /// The force push dialog for `branch`, from where it writes and what it
 /// removes; `refused` when a push was just refused.
-pub fn force_dialog(tag: &str, branch: &str, target: &PushTarget, lost: &[Commit], refused: bool) -> Dialog {
+pub fn force_dialog(branch: &str, target: &PushTarget, lost: &[Commit], refused: bool) -> Dialog {
     let at = format!("{}/{}", target.remote, target.branch);
     let lease = if target.tracking.is_some() { format!("Stops if {at} changed since your last fetch.") } else { format!("Stops if {at} exists: you have not fetched it.") };
-    screen::confirm_force_push(tag, branch, force_text(target, lost, refused), &lease)
+    screen::confirm_force_push("force_push", branch, force_text(target, lost, refused), &lease)
 }
 
 /// What the bar's actions can do for the selected branch, and why not.
@@ -344,8 +328,9 @@ pub fn local_row(b: &Branch, now: i64, narrow: bool, pr: Option<(u32, PrMark)>) 
         sync,
         subject: (!narrow).then(|| b.subject.clone()),
         subject_tone: if faded { Tone::Dim } else { Tone::Text2 },
-        age: short_age((now - b.time).max(0) as u64),
+        age: short_secs((now - b.time).max(0) as u64),
         pr,
+        pr_action: pr.map(|_| ACT_OPEN_PR),
     }
 }
 
@@ -361,8 +346,9 @@ pub fn remote_row(r: &RemoteBranch, now: i64, narrow: bool, pr: Option<(u32, PrM
         sync: SyncCell::Text("—".into(), Tone::Dim),
         subject: (!narrow).then(|| r.subject.clone()),
         subject_tone: Tone::Text2,
-        age: short_age((now - r.time).max(0) as u64),
+        age: short_secs((now - r.time).max(0) as u64),
         pr,
+        pr_action: pr.map(|_| ACT_OPEN_PR),
     }
 }
 
@@ -377,10 +363,6 @@ pub fn legend(base: Option<&str>) -> Vec<LineItem> {
         LineItem::Chip(stale_chip()),
         LineItem::Text(Span::plain("no commits for 3 months").tone(Tone::Dim)),
     ]
-}
-
-fn plural(n: u32, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
 /// What the Delete dialog says deleting `b` loses, from `u`: the commits
@@ -611,6 +593,28 @@ impl Branches {
     /// GitHub's open or latest one. An open one's checks show when the
     /// store has read them (the pull requests that need you carry them;
     /// the branch list does not), else its state.
+    /// The page of `t`'s pull request, in Pull requests (`v`, a click on
+    /// its number).
+    fn open_pr(&self, t: Option<Target>, ctx: &Ctx) -> Reply {
+        let branch = match &t {
+            Some(Target::Local(b)) => b.name.clone(),
+            Some(Target::Remote(r)) => r.branch.clone(),
+            None => return Reply::Handled,
+        };
+        match self.pr(&branch, ctx) {
+            Some((n, _)) => Reply::Command(Command::Show(super::Section::PullRequests, Page::Detail(n.to_string()))),
+            // A local branch without one: the form of a new one.
+            None if matches!(t, Some(Target::Local(_))) && self.can_new_pr(&branch, ctx) => Reply::Command(Command::Show(super::Section::PullRequests, super::create::page(&branch))),
+            None => Reply::Handled,
+        }
+    }
+
+    /// A pull request can be opened of local branch `branch`: GitHub is
+    /// signed in to and it is not the base branch.
+    fn can_new_pr(&self, branch: &str, ctx: &Ctx) -> bool {
+        ctx.github.access == super::github::Access::Ready && self.data.as_ref().and_then(|d| d.base.as_deref()) != Some(branch)
+    }
+
     fn pr(&self, branch: &str, ctx: &Ctx) -> Option<(u32, PrMark)> {
         let (n, st) = ctx.github.branch_pr(branch)?;
         let checks = ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).and_then(|a| a.pr.checks.state);
@@ -623,7 +627,7 @@ impl Branches {
 
     fn detached(ctx: &Ctx) -> Option<String> {
         match Self::status(ctx).map(|s| &s.head) {
-            Some(Head::Detached { sha }) => Some(sha[..sha.len().min(7)].to_string()),
+            Some(Head::Detached { sha }) => Some(short_sha(sha).to_string()),
             _ => None,
         }
     }
@@ -796,6 +800,13 @@ impl Branches {
             button(push, ButtonKind::Ghost, None, "p", a.push.is_err(), ACT_PUSH),
             button("Delete", ButtonKind::Danger, None, "⌫", a.delete.is_err(), ACT_DELETE),
         ];
+        let mut buttons = buttons;
+        if let Target::Local(b) = &t
+            && self.pr(&b.name, ctx).is_none()
+            && self.can_new_pr(&b.name, ctx)
+        {
+            buttons.insert(1, button("New pull request", ButtonKind::Ghost, None, "v", false, ACT_NEW_PR));
+        }
         Some(BarView { line, kind: BarKind::Item { icon: Icon::Branch, name: t.name(), buttons } })
     }
 
@@ -1179,6 +1190,7 @@ impl Screen for Branches {
                 "p" => self.push(t, ctx),
                 "P" => self.pull(t, ctx),
                 "f" => self.fetch(ctx),
+                "v" => self.open_pr(t, ctx),
                 _ => Reply::Handled,
             },
             _ => Reply::Handled,
@@ -1203,6 +1215,7 @@ impl Screen for Branches {
             ACT_PULL => self.pull(t, ctx),
             ACT_PUSH => self.push(t, ctx),
             ACT_DELETE => self.delete(t, ctx),
+            ACT_OPEN_PR | ACT_NEW_PR => self.open_pr(t, ctx),
             ACT_FIELD => {
                 if let Some(f) = self.field.as_mut() {
                     f.editing = true;
@@ -1322,7 +1335,7 @@ impl Screen for Branches {
                 };
                 match read {
                     Ok((target, lost)) => {
-                        let d = force_dialog("force_push", &branch, &target, &lost, refused);
+                        let d = force_dialog(&branch, &target, &lost, refused);
                         self.asked = Some(Asked::Force { branch, target });
                         Reply::Confirm(d)
                     }
@@ -1468,6 +1481,7 @@ impl Screen for Branches {
             k(&["⇧P"], "Pull"),
             k(&["⌥⌘P"], "Force push…"),
             k(&["f"], "Fetch"),
+            k(&["v"], "Its pull request, or a new one"),
         ]
     }
 }
@@ -1514,10 +1528,10 @@ pub(crate) mod tests {
         let mut t = target("feat/x", true);
         t.remote = "upstream".into();
         t.branch = "feat/x-remote".into();
-        let d = force_dialog("force_push", "feat/x", &t, &[], false);
+        let d = force_dialog("feat/x", &t, &[], false);
         assert_eq!(d.radios, [("With lease".to_string(), Some("Stops if upstream/feat/x-remote changed since your last fetch.".to_string())), ("Force".to_string(), None)]);
         t.tracking = None;
-        let d = force_dialog("force_push", "feat/x", &t, &[], false);
+        let d = force_dialog("feat/x", &t, &[], false);
         assert_eq!(d.radios[0].1.as_deref(), Some("Stops if upstream/feat/x-remote exists: you have not fetched it."));
         assert!(d.radios.iter().all(|(label, note)| !label.contains("origin") && !note.as_deref().unwrap_or("").contains("origin")));
         // Whoever asks says which remote branch it is about.
@@ -1686,7 +1700,7 @@ pub(crate) mod tests {
 
     #[test]
     fn ages_are_short() {
-        let t = |s: i64| short_age(s as u64);
+        let t = |s: i64| short_secs(s as u64);
         assert_eq!([t(5), t(5 * 60), t(2 * HOUR), t(DAY), t(7 * DAY), t(120 * DAY), t(800 * DAY)], ["now", "5m", "2h", "1d", "1w", "4mo", "2y"]);
     }
 
@@ -1724,6 +1738,38 @@ pub(crate) mod tests {
         assert!(line_text(&p).contains("in main, safe to delete"), "the legend");
     }
 
+    /// A branch's pull request number is a link to its page, and `v` on the
+    /// row goes there too.
+    #[test]
+    fn a_rows_pull_request_opens_its_page() {
+        use crate::gitpanel::list::Page as P;
+        use crate::ui::Hit;
+        use nyx_git::github::{BranchPr, PrState};
+        let mut p = panel();
+        let pr = BranchPr { number: 418, state: PrState::Open, branch: "feat/history-palette".into(), from_fork: false, updated_at: 0, url: String::new() };
+        p.env.github.branch_prs = vec![pr];
+        assert_eq!(row_named(&p, "feat/history-palette").pr_action, Some(ACT_OPEN_PR));
+        assert_eq!(row_named(&p, "main").pr_action, None, "no pull request, no link");
+        let row = |p: &Panel, name: &str| match view(p).body {
+            Body::Window(w) => w.first + w.rows.iter().position(|r| matches!(r, RowView::Branch(Line::Branch(b)) if b.name == name)).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let i = row(&p, "origin/feat/history-palette");
+        assert_eq!(p.press(Hit::GitRowAction(i, ACT_OPEN_PR), std::time::Instant::now()), Outcome::Handled);
+        assert_eq!((p.section, p.stacks[Section::PullRequests.index()].top().page.clone()), (Section::PullRequests, P::Detail("418".into())));
+        // `v` on the row.
+        let mut p = panel();
+        p.env.github.branch_prs = p.env.github.branch_prs.iter().cloned().chain([BranchPr { number: 7, state: PrState::Draft, branch: "feat/history-palette".into(), from_fork: false, updated_at: 0, url: String::new() }]).collect();
+        select(&mut p, &local_id("feat/history-palette"));
+        p.key(&ch("v"), NONE);
+        assert_eq!((p.section, p.stacks[Section::PullRequests.index()].top().page.clone()), (Section::PullRequests, P::Detail("7".into())));
+        // On a branch without one, nothing.
+        let mut p = panel();
+        select(&mut p, &local_id("main"));
+        p.key(&ch("v"), NONE);
+        assert_eq!(p.section, Section::Branches);
+    }
+
     /// Below 1180 points of window the subject column goes; the pull
     /// request slot shows GitHub's pull request of the branch, with its
     /// checks when the store has them.
@@ -1735,7 +1781,7 @@ pub(crate) mod tests {
         let pr = BranchPr { number: 418, state: PrState::Open, branch: "feat/history-palette".into(), from_fork: false, updated_at: 0, url: String::new() };
         p.env.github.branch_prs = vec![pr];
         assert_eq!(row_named(&p, "feat/history-palette").pr, Some((418, PrMark::Open)));
-        let mut attention: Vec<nyx_git::github::Attention> = crate::gitpanel::github::tests::parsed("attention.json", |gh| gh.needs_attention().unwrap());
+        let mut attention: Vec<nyx_git::github::Attention> = crate::gitpanel::github::tests::parsed("watch.json", |gh| gh.watch().unwrap()).attention;
         attention.retain(|a| a.pr.number == 418);
         assert_eq!(attention[0].pr.checks.state, Some(CheckState::Failed));
         p.env.github.attention = Some(attention);

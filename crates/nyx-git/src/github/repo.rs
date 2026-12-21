@@ -69,6 +69,8 @@ impl MergeMethods {
 /// The signed-in account and the repository's settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoInfo {
+    /// The repository's node id (creating a pull request takes it).
+    pub id: String,
     /// The account gh is signed in with.
     pub viewer: Person,
     /// `owner/name` as GitHub spells it (the remote may differ in case).
@@ -95,7 +97,7 @@ pub struct RepoInfo {
 const INFO_QUERY: &str = "query($owner: String!, $name: String!) {
   viewer { login name }
   repository(owner: $owner, name: $name) {
-    nameWithOwner url isArchived
+    id nameWithOwner url isArchived
     parent { nameWithOwner }
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed deleteBranchOnMerge viewerPermission
     defaultBranchRef { name refUpdateRule { requiredApprovingReviewCount } }
@@ -109,6 +111,7 @@ pub(crate) fn info_request(owner: &str, name: &str) -> Request {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct RawInfo {
+    id: String,
     name_with_owner: String,
     url: String,
     is_archived: bool,
@@ -145,6 +148,7 @@ pub(crate) fn parse_info(data: &Value) -> Result<RepoInfo> {
     let raw: RawInfo = at(data, &["repository"])?;
     let required_approvals = raw.default_branch_ref.as_ref().and_then(|b| b.ref_update_rule.as_ref()).and_then(|r| r.required_approving_review_count);
     Ok(RepoInfo {
+        id: raw.id,
         viewer: Person::from_raw(Some(viewer)),
         name_with_owner: raw.name_with_owner,
         url: raw.url,
@@ -213,7 +217,7 @@ impl GitHub {
     }
 
     /// The signed-in account and the repository's settings, in one request.
-    pub fn repo_info(&self) -> Result<RepoInfo> {
+    pub(crate) fn repo_info(&self) -> Result<RepoInfo> {
         parse_info(&self.graphql(&info_request(&self.owner, &self.name))?)
     }
 

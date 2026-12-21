@@ -558,6 +558,15 @@ impl Terminal {
             Some(b"A") => {
                 // The shell is back at its prompt: no editor runs.
                 self.mode.remove(TermMode::EDITOR);
+                // Whether it redraws the prompt for a new width.
+                self.prompt_redraw = super::PromptRedraw::All;
+                for opt in it.by_ref() {
+                    match opt {
+                        b"redraw=0" => self.prompt_redraw = super::PromptRedraw::Off,
+                        b"redraw=last" => self.prompt_redraw = super::PromptRedraw::Last,
+                        _ => {}
+                    }
+                }
                 SemanticMark::PromptStart
             }
             Some(b"B") => SemanticMark::InputStart,

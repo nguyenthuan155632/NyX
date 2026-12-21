@@ -8,9 +8,8 @@
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
 | ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
-| ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown (in the search field and NyX's editor: the previous match) |
+| ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown. From the panel it always hides it. It is the previous match instead in a pane's search field (⌘F), and in NyX's editor: with the keys in the editor's pane, or in the sidebar, finder, history palette or a tab's name over it |
 | ⇧⌘\ | The Git panel over the whole window, and back |
-| ⌘K | The Git panel's command field, while the panel is shown |
 | ⌘T / ⌘N | New tab / new window (with the sidebar's keys on a folder: a terminal tab there / a new file in it, see below) |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
 | ⌘Q | Quit; asks first if a program is running in any pane (so do Quit in the menu and the Dock, and the window's close button for its own panes) |
@@ -58,9 +57,11 @@ While the [Git panel](git.md#keys) has the keys, single letters move and
 switch sections, and none reach the pane: `g` then `o`, `p`, `c` or `b`
 goes to Overview, Pull requests, Commits or Branches; `j` / `k` move; `g g`
 and ⇧G go to the first and last row; ↩ opens; Esc goes back, then gives the
-keys to the pane; `/` filters; `?` lists the keys; `r` reads the
-repository again. While one of its fields has the keys, letters type. ⌘
-shortcuts keep their meaning.
+keys to the pane (an expanded panel narrows, and one lying over the panes
+of a narrow window closes, so the pane is in sight); `/` filters; `?` lists
+the keys; `r` reads the repository again. While one of its fields has the
+keys, letters type. ⌘ shortcuts keep their meaning; with NyX's editor in
+the focused pane, ⌘S, ⌘W, ⌘F and ⌘G go to the editor.
 
 In the Overview, `s` and `u` stage and unstage the selected file, ⇧S
 stages all, `c` opens the commit message field (where ↩ is a new line and

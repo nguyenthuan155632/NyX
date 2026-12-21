@@ -23,16 +23,19 @@ pub mod branches;
 #[cfg(test)]
 mod click_tests;
 pub mod commits;
+pub mod create;
 pub mod dialog;
 pub mod diffpane;
 pub mod github;
 mod input;
 pub mod list;
+pub mod flow;
 mod markdown;
 pub mod overview;
 pub mod pull;
 pub mod pulls;
 pub mod review;
+pub mod rich;
 pub mod screen;
 pub mod shared;
 pub mod textarea;
@@ -63,9 +66,9 @@ pub const NARROW_BELOW: f32 = 1180.0;
 pub const OVERLAY_BELOW: f32 = 1000.0;
 /// The sections' rail on the panel's left.
 pub const RAIL_W: f32 = 56.0;
-/// The header (name, branch, sync, ⌘K field) and its rule; the footer
-/// of key hints.
-pub const HEADER_H: f32 = 93.0;
+/// The header (name, branch, sync) and its rule; the footer of key
+/// hints.
+pub const HEADER_H: f32 = 50.0;
 pub const FOOTER_H: f32 = 34.0;
 /// Around the body, and between its parts (filter, banner, list).
 pub const PAD: f32 = 14.0;
@@ -243,8 +246,6 @@ impl Key {
 /// The text field that has the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-    /// The ⌘K command field in the header.
-    Command,
     /// The current screen's `/` filter.
     Filter,
 }
@@ -279,6 +280,8 @@ struct Env {
     mono: f32,
     /// GitHub, as every screen shares it.
     github: github::Store,
+    /// ⇧ was held for the click being handled (a range of lines).
+    shift: bool,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -296,6 +299,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         mono: env.mono,
         now: SystemTime::now(),
         github: &env.github,
+        shift: env.shift,
     }
 }
 
@@ -342,8 +346,10 @@ pub struct Panel {
     section: Section,
     stacks: [Stack; 4],
     screens: Vec<Box<dyn Screen>>,
-    command: Input,
     filters: [Input; 4],
+    /// The filter of the page shown when the page has its own
+    /// (`Screen::own_filter`); emptied when another page shows.
+    page_filter: Input,
     field: Option<Field>,
     /// `g` was typed: the next key picks a section (or `g` the first row).
     pending: bool,
@@ -365,6 +371,9 @@ pub struct Panel {
     /// The screen ignored the last click on a button (`click_action`).
     #[cfg(test)]
     click_ignored: bool,
+    /// The screen ignored the last key the panel gave it.
+    #[cfg(test)]
+    key_ignored: bool,
     /// The repository root of each directory seen in one.
     roots: HashMap<PathBuf, PathBuf>,
     /// The window's size in points.
@@ -378,13 +387,18 @@ pub struct Panel {
     /// commit, a pull) ended since `take_changed`: what the window shows
     /// of the panes' branch is read again.
     changed: bool,
+    /// A word from the app over the list (`notify`): its strong part and
+    /// the rest; it goes at the next key or click.
+    notice: Option<(String, String)>,
 }
 
+#[cfg(test)]
 impl Default for Panel {
-    /// A panel whose jobs wait until run by hand (tests).
+    /// A panel whose jobs wait until run by hand.
     fn default() -> Self {
-        let (hub, _manual) = Hub::manual();
-        let mut p = Panel::with_hub(hub, _manual);
+        let (hub, manual) = Hub::manual();
+        let mut p = Panel::with_hub(hub);
+        p.manual = manual;
         // A test's panel reaches GitHub only when the test says how.
         p.env.github = github::Store::idle();
         p
@@ -395,10 +409,10 @@ impl Panel {
     /// The panel of a window: jobs run on threads, and `wake` is called
     /// from them when answers wait for `poll`.
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Panel {
-        Panel::with_hub(Hub::threads(wake), worker::Manual::default())
+        Panel::with_hub(Hub::threads(wake))
     }
 
-    fn with_hub(hub: Hub, _manual: worker::Manual) -> Panel {
+    fn with_hub(hub: Hub) -> Panel {
         let screens = Section::ALL
             .iter()
             .map(|&section| match section {
@@ -415,26 +429,29 @@ impl Panel {
             section: Section::Overview,
             stacks: Default::default(),
             screens,
-            command: Input::default(),
             filters: Default::default(),
+            page_filter: Input::default(),
             field: None,
             pending: false,
             sheet: None,
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default() },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false },
             hub,
             tick_at: None,
             #[cfg(test)]
-            manual: _manual,
+            manual: worker::Manual::default(),
             #[cfg(test)]
             click_ignored: false,
+            #[cfg(test)]
+            key_ignored: false,
             roots: HashMap::new(),
             window: (WIDTH * 2.0, 900.0),
             last_click: None,
             full_restore: None,
             changed: false,
+            notice: None,
         }
     }
 
@@ -516,9 +533,35 @@ impl Panel {
         self.leave_field();
     }
 
+    /// The keys go to what the panel may lie over: they leave it, and it
+    /// stops hiding what gets them. Expanded, it narrows (a review it
+    /// widened stays narrowed after, as when narrowed by hand); over the
+    /// panes in a narrow window (`overlay_too`), it closes. Docked, it
+    /// stays as it is. Whether it closed, and whether it narrowed.
+    pub fn let_go(&mut self, overlay_too: bool) -> (bool, bool) {
+        self.blur();
+        if !self.open {
+            return (false, false);
+        }
+        let narrowed = self.expanded;
+        if narrowed {
+            self.toggle_expanded();
+        }
+        let closed = overlay_too && self.mode() == Mode::Overlay;
+        if closed {
+            self.toggle();
+        }
+        (closed, narrowed)
+    }
+
+    /// Say `strong` and `text` over the list until the next key or click.
+    pub fn notify(&mut self, strong: &str, text: &str) {
+        self.notice = Some((strong.into(), text.into()));
+    }
+
     fn leave_field(&mut self) {
         self.field = None;
-        self.command.preedit.clear();
+        self.page_filter.preedit.clear();
         for f in &mut self.filters {
             f.preedit.clear();
         }
@@ -529,12 +572,12 @@ impl Panel {
 
     /// Drop what an input method is composing; whether there was any.
     pub fn end_composition(&mut self) -> bool {
-        let mut had = !self.command.preedit.is_empty() || self.filters.iter().any(|f| !f.preedit.is_empty());
+        let mut had = !self.page_filter.preedit.is_empty() || self.filters.iter().any(|f| !f.preedit.is_empty());
         if let Some((a, _)) = self.dialog.as_mut().and_then(|d| d.field.as_deref_mut()) {
             had |= !a.preedit.is_empty();
             a.preedit.clear();
         }
-        self.command.preedit.clear();
+        self.page_filter.preedit.clear();
         for f in &mut self.filters {
             f.preedit.clear();
         }
@@ -648,30 +691,42 @@ impl Panel {
         self.sync_running();
     }
 
-    /// Start what the GitHub store asks for, while the panel shows.
-    fn github_jobs(&mut self) {
+    /// Start what the GitHub store asks for, while the panel shows; how
+    /// many jobs that was.
+    fn github_jobs(&mut self) -> usize {
         if !self.open || self.env.repo.root.is_none() {
-            return;
+            return 0;
         }
-        for j in self.env.github.jobs() {
+        let jobs = self.env.github.jobs();
+        let n = jobs.len();
+        for j in jobs {
             self.hub.submit(j, To::Panel);
         }
+        n
     }
 
     /// The GitHub store's next read, every few minutes while the panel
     /// shows in a window that has the focus (`focused`): when it is due,
-    /// as a deadline for the event loop.
+    /// as a deadline for the event loop. The app calls it through
+    /// `Watched::github_due` (tests).
+    #[cfg(test)]
     pub fn github_due(&mut self, now: Instant, focused: bool) -> Option<Instant> {
+        self.github_due_started(now, focused).0
+    }
+
+    /// `github_due`, and whether a read was started (the view changes).
+    fn github_due_started(&mut self, now: Instant, focused: bool) -> (Option<Instant>, bool) {
         let live = focused && self.open && self.env.repo.root.is_some();
         let at = self.env.github.due(now, live);
+        let mut started = false;
         if live {
-            self.github_jobs();
+            started = self.github_jobs() > 0;
             self.sync_running();
         }
         // A read due while the last is still out gives no deadline: one
         // that has passed would wake the event loop over and over. The
         // answer wakes it anyway.
-        at.filter(|&at| at > now)
+        (at.filter(|&at| at > now), started)
     }
 
     /// Whether a link from the panel opens in the browser: an `https`
@@ -780,7 +835,7 @@ impl Panel {
                 let Some(row) = f.list.selected else {
                     continue;
                 };
-                let c = ctx(&self.env, &self.filters[i].text, self.narrow(), &f.list, size);
+                let c = ctx(&self.env, self.filter_of(i, &f.page), self.narrow(), &f.list, size);
                 if let Some(id) = self.screens[i].row_id(&f.page, row, &c) {
                     kept.push((i, k, id));
                 }
@@ -798,7 +853,7 @@ impl Panel {
             let Some(f) = self.stacks[i].frames().get(k) else {
                 continue;
             };
-            let c = ctx(&self.env, &self.filters[i].text, narrow, &f.list, size);
+            let c = ctx(&self.env, self.filter_of(i, &f.page), narrow, &f.list, size);
             let at = self.screens[i].row_of(&f.page, &id, &c);
             if let Some(row) = at {
                 self.stacks[i].frames_mut()[k].list.selected = Some(row);
@@ -837,8 +892,13 @@ impl Panel {
     fn screen_view(&self) -> ScreenView {
         let i = self.section.index();
         let frame = self.stacks[i].top();
-        let c = ctx(&self.env, &self.filters[i].text, self.narrow(), &frame.list, self.body_size());
-        self.screens[i].view(&frame.page, &c)
+        let c = ctx(&self.env, self.filter_of(i, &frame.page), self.narrow(), &frame.list, self.body_size());
+        let mut view = self.screens[i].view(&frame.page, &c);
+        // The app's word goes over the screen's own banner while it shows.
+        if let Some((strong, text)) = &self.notice {
+            view.banner = Some(crate::ui::git::BannerView { strong: strong.clone(), text: text.clone(), action: None });
+        }
+        view
     }
 
     /// Run `f` on the current list with its rows' heights and the room
@@ -865,7 +925,8 @@ impl Panel {
         let i = section.index();
         let frame = self.stacks[i].top();
         let r = {
-            let c = ctx(&self.env, &self.filters[i].text, narrow, &frame.list, size);
+            let filter = if self.screens[i].own_filter(&frame.page) { &self.page_filter.text } else { &self.filters[i].text };
+            let c = ctx(&self.env, filter, narrow, &frame.list, size);
             f(self.screens[i].as_mut(), &frame.page, frame.list.selected, &c)
         };
         self.drain(section);
@@ -937,6 +998,7 @@ impl Panel {
     /// the width it had when it is left (Esc, another section, another
     /// repository).
     fn sync_full(&mut self) {
+        self.page_changed();
         let i = self.section.index();
         let want = self.open && self.screens[i].full(&self.stacks[i].top().page);
         match (want, self.full_restore) {
@@ -950,6 +1012,11 @@ impl Panel {
             }
             _ => {}
         }
+    }
+
+    /// The section shown.
+    pub fn section(&self) -> Section {
+        self.section
     }
 
     /// Go to `section`, as `g` and its letter or a click on the rail do.
@@ -984,28 +1051,16 @@ impl Panel {
         Outcome::Handled
     }
 
-    /// ⌘K: the command field has the keys.
-    pub fn focus_command(&mut self) {
-        if !self.open {
-            self.open = true;
-            self.reload();
-        }
-        self.leave_field();
-        self.focused = true;
-        self.pending = false;
-        self.sheet = None;
-        self.field = Some(Field::Command);
-    }
-
     fn input(&mut self, field: Field) -> &mut Input {
         match field {
-            Field::Command => &mut self.command,
+            Field::Filter if self.own_filter() => &mut self.page_filter,
             Field::Filter => &mut self.filters[self.section.index()],
         }
     }
 
     /// A key while the panel has them.
     pub fn key(&mut self, key: &Key, m: Mods) -> Outcome {
+        self.notice = None;
         let out = self.key_inner(key, m);
         self.sync_full();
         out
@@ -1040,7 +1095,6 @@ impl Panel {
     }
 
     fn key_inner(&mut self, key: &Key, m: Mods) -> Outcome {
-        let plain_cmd = m.cmd && !m.shift && !m.alt && !m.ctrl;
         // A dialog takes every key but the app's ⌘ shortcuts.
         if let Some(d) = self.dialog.as_mut() {
             return match d.key(key, m) {
@@ -1054,10 +1108,6 @@ impl Panel {
                 DialogReply::Confirmed { tag, check, radio, text } => self.confirm(tag, check, radio, text),
             };
         }
-        if plain_cmd && key.is("k") {
-            self.focus_command();
-            return Outcome::Handled;
-        }
         if self.sheet.is_some() {
             return self.sheet_key(key, m);
         }
@@ -1068,8 +1118,16 @@ impl Panel {
             let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, key, m, ctx));
             return if reply == Reply::Ignored { Outcome::Unhandled } else { self.apply(reply) };
         }
+        #[cfg(test)]
+        {
+            self.key_ignored = false;
+        }
         if m.cmd {
             let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, key, m, ctx));
+            #[cfg(test)]
+            {
+                self.key_ignored = reply == Reply::Ignored;
+            }
             return if reply == Reply::Ignored { Outcome::Unhandled } else { self.apply(reply) };
         }
         let plain = !m.ctrl && !m.alt;
@@ -1103,6 +1161,8 @@ impl Panel {
             return self.apply(reply);
         }
         match key {
+            // A menu or a picker of the page closes before the page.
+            Key::Escape if self.with_screen(|s, page, _, _| s.escape(page)) => {}
             Key::Escape => {
                 if !self.stacks[self.section.index()].pop() {
                     return Outcome::ToPanes;
@@ -1127,14 +1187,47 @@ impl Panel {
                 }
             }
             Key::Char(c) if plain && c == "?" => self.sheet = Some(0.0),
+            Key::Char(c) if plain && c == "f" => return self.fetch(),
             _ => {
                 // The screen's own keys; what it does not take goes
                 // nowhere, the panes included.
                 let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, key, m, ctx));
+                #[cfg(test)]
+                {
+                    self.key_ignored = reply == Reply::Ignored;
+                }
                 return self.apply(reply);
             }
         }
         Outcome::Handled
+    }
+
+    /// The page shown fetches on `f` itself, with what it shows of it
+    /// (the Overview's list, the Branches' Fetch button).
+    fn fetches_itself(&self) -> bool {
+        let page = &self.stacks[self.section.index()].top().page;
+        self.section == Section::Branches || (self.section == Section::Overview && *page == Page::List)
+    }
+
+    /// Fetch (`f` or a click on the header's sync line), from any section:
+    /// the Overview runs it, so its card shows a fetch that cannot run and
+    /// one that failed; the header says "fetching…" meanwhile.
+    fn fetch(&mut self) -> Outcome {
+        if self.fetches_itself() {
+            // Branches not read yet leaves it to the Overview.
+            let reply = self.with_screen(|s, page, row, ctx| s.key(page, row, &Key::Char("f".into()), Mods::default(), ctx));
+            if reply != Reply::Ignored {
+                return self.apply(reply);
+            }
+        }
+        let i = Section::Overview.index();
+        let reply = {
+            let f = &self.stacks[i].frames()[0];
+            let c = ctx(&self.env, &self.filters[i].text, self.narrow(), &f.list, self.body_size());
+            self.screens[i].key(&f.page, None, &Key::Char("f".into()), Mods::default(), &c)
+        };
+        self.drain(Section::Overview);
+        self.apply_in(Section::Overview, reply)
     }
 
     fn sheet_key(&mut self, key: &Key, m: Mods) -> Outcome {
@@ -1179,6 +1272,7 @@ impl Panel {
 
     fn field_key(&mut self, field: Field, key: &Key, m: Mods) -> Outcome {
         let plain_cmd = m.cmd && !m.shift && !m.alt && !m.ctrl;
+        let own = self.own_filter();
         let input = self.input(field);
         if m.cmd {
             match key {
@@ -1200,32 +1294,41 @@ impl Panel {
                 self.leave_field();
                 return Outcome::Handled;
             }
+            Key::Enter if own => {
+                // A page's own filter (a picker): ↩ picks the row it
+                // selects, the first one if none.
+                self.leave_field();
+                self.on_list(1, |l, h, v| {
+                    if l.selected.is_none() {
+                        l.first(h, v);
+                    }
+                });
+                return self.open_selected();
+            }
             Key::Enter => {
-                // The command field runs nothing yet; the filter's ↩ gives
-                // the keys to its list, on its first row.
-                if field == Field::Filter {
-                    self.leave_field();
-                    self.back_to_list();
-                    self.on_list(1, |l, h, v| {
-                        if l.selected.is_none() {
-                            l.first(h, v);
-                        }
-                    });
-                }
+                // The filter's ↩ gives the keys to its list, on its first
+                // row.
+                self.leave_field();
+                self.back_to_list();
+                self.on_list(1, |l, h, v| {
+                    if l.selected.is_none() {
+                        l.first(h, v);
+                    }
+                });
                 return Outcome::Handled;
             }
-            Key::Down if field == Field::Filter => {
+            Key::Down => {
                 self.on_list(1, |l, h, v| l.step(1, h, v));
                 return Outcome::Handled;
             }
-            Key::Up if field == Field::Filter => {
+            Key::Up => {
                 self.on_list(-1, |l, h, v| l.step(-1, h, v));
                 return Outcome::Handled;
             }
             Key::Left => input.left(),
             Key::Right => input.right(),
-            Key::Home | Key::Up => input.home(),
-            Key::End | Key::Down => input.end(),
+            Key::Home => input.home(),
+            Key::End => input.end(),
             Key::Backspace if m.alt => input.delete_word(),
             Key::Backspace => input.backspace(),
             Key::Delete => input.delete(),
@@ -1242,8 +1345,31 @@ impl Panel {
     /// The text of `field` changed: a filter's list may have other rows.
     fn edited(&mut self, field: Field) {
         if field == Field::Filter {
+            if self.own_filter() {
+                // The page's rows are others now: the first of them.
+                self.on_list(1, |l, h, v| l.first(h, v));
+                return;
+            }
             self.back_to_list();
             self.on_list(1, |l, h, v| l.reveal(h, v));
+        }
+    }
+
+    /// The page shown has a filter of its own (`Screen::own_filter`).
+    fn own_filter(&self) -> bool {
+        let i = self.section.index();
+        self.screens[i].own_filter(&self.stacks[i].top().page)
+    }
+
+    /// The filter text `page` of section `i` is read with.
+    fn filter_of(&self, i: usize, page: &Page) -> &str {
+        if self.screens[i].own_filter(page) { &self.page_filter.text } else { &self.filters[i].text }
+    }
+
+    /// A page shows that was not shown: a page's own filter starts empty.
+    fn page_changed(&mut self) {
+        if !self.own_filter() {
+            self.page_filter = Input::default();
         }
     }
 
@@ -1341,9 +1467,7 @@ impl Panel {
 
     pub fn click_field(&mut self, field: Field) {
         self.click();
-        if field == Field::Command {
-            self.focus_command();
-        } else if self.screen_view().filter.is_some() {
+        if self.screen_view().filter.is_some() {
             self.field = Some(field);
         }
     }
@@ -1365,8 +1489,10 @@ impl Panel {
         let depth = self.stacks[self.section.index()].depth();
         let here = (self.section, depth, row);
         let double = self.last_click.take().is_some_and(|(at, s, d, r)| (s, d, r) == here && now.saturating_duration_since(at) < DOUBLE_CLICK);
+        // A double-click is ↩ on the row: a page whose rows are not pages
+        // (a pull request's commit, check or file) acts on it the same.
         if double {
-            return self.open_row(row);
+            return self.open_selected();
         }
         self.last_click = Some((now, here.0, here.1, here.2));
         Outcome::Handled
@@ -1376,6 +1502,32 @@ impl Panel {
     pub fn click_action(&mut self, index: u8) -> Outcome {
         self.click();
         let reply = self.with_screen(|s, page, _, ctx| s.action(page, index, ctx));
+        #[cfg(test)]
+        {
+            self.click_ignored = matches!(reply, Reply::Ignored);
+        }
+        let out = self.apply(reply);
+        self.sync_full();
+        out
+    }
+
+    /// A click on control `code` of an item of the page (`Hit::GitItem`).
+    pub fn click_item(&mut self, code: u32) -> Outcome {
+        self.click();
+        let reply = self.with_screen(|s, page, _, ctx| s.item(page, code, ctx));
+        #[cfg(test)]
+        {
+            self.click_ignored = matches!(reply, Reply::Ignored);
+        }
+        let out = self.apply(reply);
+        self.sync_full();
+        out
+    }
+
+    /// A click on a link or a fold of a body (`Hit::GitLink`).
+    pub fn click_link(&mut self, index: u32) -> Outcome {
+        self.click();
+        let reply = self.with_screen(|s, page, _, ctx| s.link(page, index, ctx));
         #[cfg(test)]
         {
             self.click_ignored = matches!(reply, Reply::Ignored);
@@ -1407,8 +1559,15 @@ impl Panel {
     /// under the pointer does, as its key would. With a dialog open only
     /// its own controls act, so a click never reaches what lies under
     /// the scrim. Hits that are not the panel's only give it the keys.
+    /// Whether ⇧ is held for the next press (a click that extends a range
+    /// of lines in a review).
+    pub fn set_shift(&mut self, on: bool) {
+        self.env.shift = on;
+    }
+
     pub fn press(&mut self, hit: crate::ui::Hit, now: Instant) -> Outcome {
         use crate::ui::Hit;
+        self.notice = None;
         if self.dialog.is_some() && !matches!(hit, Hit::GitDialog(_)) {
             self.focused = true;
             return Outcome::Handled;
@@ -1420,9 +1579,26 @@ impl Panel {
                 self.click();
                 self.toggle_expanded();
             }
+            Hit::GitFetch => {
+                self.click();
+                self.sheet = None;
+                let out = self.fetch();
+                self.sync_full();
+                return out;
+            }
             Hit::GitField(field) => self.click_field(field),
             Hit::GitRow(row) => return self.click_row(row, now),
+            Hit::GitRowAction(row, index) => {
+                // The row is selected first: the action is on it.
+                self.click();
+                if stops(&self.screen_view()).get(row).copied().unwrap_or(false) {
+                    self.on_list(1, |l, h, v| l.select(row, h, v));
+                    return self.click_action(index);
+                }
+            }
             Hit::GitAction(index) => return self.click_action(index),
+            Hit::GitItem(code) => return self.click_item(code),
+            Hit::GitLink(index) => return self.click_link(index),
             Hit::GitDialog(control) => return self.click_dialog(control),
             _ => self.click(),
         }
@@ -1451,7 +1627,6 @@ impl Panel {
                 rows: vec![
                     k(&["⇧⌘G"], "Show or hide the Git panel"),
                     k(&["⇧⌘\\"], "Expand or collapse the panel"),
-                    k(&["⌘K"], "Command field"),
                     k(&["g", "o"], "Overview"),
                     k(&["g", "p"], "Pull requests"),
                     k(&["g", "c"], "Commits"),
@@ -1467,14 +1642,39 @@ impl Panel {
                     k(&["k"], "Previous row  (or ↑)"),
                     k(&["g", "g"], "First row"),
                     k(&["⇧G"], "Last row"),
-                    k(&["↩"], "Open"),
+                    k(&["PageUp", "PageDown"], "A page up / down"),
+                    k(&["Home", "End"], "First / last row"),
+                    k(&["↩"], "Open  (or a double click)"),
                     k(&["Esc"], "Back"),
                     k(&["/"], "Filter the list"),
+                    k(&["f"], "Fetch  (or a click on the sync line)"),
+                    k(&["⌘↩"], "Start a repository, where there is none"),
+                ],
+            },
+            SheetGroup {
+                title: "In a field".into(),
+                rows: vec![
+                    k(&["↑", "↓"], "Move in the list"),
+                    k(&["↩"], "To the list"),
+                    k(&["⌃A", "⌃E"], "Start / end of the text"),
+                    k(&["⌃U", "⌘⌫"], "Delete to the start"),
+                    k(&["⌥⌫"], "Delete a word"),
+                    k(&["Esc"], "Leave the field"),
                 ],
             },
             SheetGroup {
                 title: "Dialogs".into(),
-                rows: vec![k(&["Esc"], "Cancel (focused first)"), k(&["Tab"], "Next control"), k(&["⌘⌫"], "Confirm delete"), k(&["⌥⌘P"], "Confirm force push")],
+                rows: vec![
+                    k(&["Esc"], "Cancel (focused first)"),
+                    k(&["Tab"], "Next control"),
+                    k(&["↑", "↓"], "Choose an option"),
+                    k(&["Space"], "Tick the box, or press the focused button"),
+                    k(&["⌘↩"], "Confirm a merge or an approval"),
+                    k(&["⇧⌘↩"], "Confirm requesting changes"),
+                    k(&["⌥↩"], "Confirm a review that only comments"),
+                    k(&["⌘⌫"], "Confirm a delete"),
+                    k(&["⌥⌘P"], "Confirm a force push"),
+                ],
             },
         ];
         for s in Section::ALL {
@@ -1499,7 +1699,6 @@ impl Panel {
             return vec![Hint::new(&["j", "k"], "scroll"), Hint::new(&["?"], "close"), Hint::new(&["Esc"], "close")];
         }
         match self.field.filter(|_| self.focused) {
-            Some(Field::Command) => vec![Hint::new(&["Esc"], "leave the field")],
             Some(Field::Filter) => vec![Hint::new(&["↑", "↓"], "move"), Hint::new(&["↩"], "to the list"), Hint::new(&["Esc"], "leave the field")],
             None => screen.footer.clone(),
         }
@@ -1507,6 +1706,8 @@ impl Panel {
 
     /// What `ui` draws, at `scale` pixels per point.
     pub fn view(&self, scale: f32) -> GitView {
+        #[cfg(test)]
+        VIEWS.with(|n| n.set(n.get() + 1));
         let (w, _) = self.window;
         let mode = self.mode();
         let width = match mode {
@@ -1537,10 +1738,9 @@ impl Panel {
             focused: self.focused,
             repo: self.env.repo.name(),
             branch,
-            sync: status.map(|st| shared::sync_view(st, now)),
+            sync: status.map(|st| crate::ui::git::SyncView { fetching: self.env.git.running(worker::REMOTE) == Some("fetch"), ..shared::sync_view(st, now) }),
             expanded: self.expanded,
-            command: self.command.view(field == Some(Field::Command), "Search pull requests, commits and branches, or run a Git command"),
-            filter: screen.filter.as_ref().map(|hint| self.filters[i].view(field == Some(Field::Filter), hint)),
+            filter: screen.filter.as_ref().map(|hint| if self.own_filter() { &self.page_filter } else { &self.filters[i] }.view(field == Some(Field::Filter), hint)),
             section: self.section,
             pending: self.pending,
             depth: self.stacks[i].depth(),
@@ -1551,6 +1751,107 @@ impl Panel {
             sheet: groups.map(|groups| SheetView { top: self.sheet.unwrap_or(0.0), groups }),
             dialog: self.dialog.as_ref().map(Dialog::view),
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Views built on this thread (`Panel::view`), so a test sees when one
+    /// is.
+    pub static VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The window's panel with a count of its changes, so its view is built
+/// only when the chrome is laid out after one, not at every frame. Every
+/// way in that can change the panel goes through `DerefMut`, which counts
+/// a change; the few calls made at every turn of the event loop or every
+/// frame are wrapped here, and count one only when something changed.
+pub struct Watched {
+    panel: Panel,
+    rev: u64,
+}
+
+impl std::ops::Deref for Watched {
+    type Target = Panel;
+
+    fn deref(&self) -> &Panel {
+        &self.panel
+    }
+}
+
+impl std::ops::DerefMut for Watched {
+    fn deref_mut(&mut self) -> &mut Panel {
+        self.rev = self.rev.wrapping_add(1);
+        &mut self.panel
+    }
+}
+
+impl Watched {
+    pub fn new(panel: Panel) -> Watched {
+        Watched { panel, rev: 0 }
+    }
+
+    /// Changes so far: the view is the same while this is.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    fn touch_if(&mut self, changed: bool) {
+        if changed {
+            self.rev = self.rev.wrapping_add(1);
+        }
+    }
+
+    /// `Panel::follow`, at every frame: a change only when the directory or
+    /// the branch is another.
+    pub fn follow(&mut self, dir: Option<&Path>, branch: Option<&str>) {
+        let same_dir = dir.is_none_or(|d| self.panel.env.repo.dir.as_deref() == Some(d));
+        let same_branch = self.panel.env.repo.branch.as_deref() == branch;
+        if !(same_dir && same_branch) {
+            self.panel.follow(dir, branch);
+            self.rev = self.rev.wrapping_add(1);
+        }
+    }
+
+    /// `Panel::poll`: a change when answers came.
+    pub fn poll(&mut self) -> bool {
+        let any = self.panel.poll();
+        self.touch_if(any);
+        any
+    }
+
+    /// `Panel::take_changed`, which changes nothing shown.
+    pub fn take_changed(&mut self) -> Option<PathBuf> {
+        self.panel.take_changed()
+    }
+
+    /// `Panel::due`: a change when the header's age says something else.
+    pub fn due(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let (fire, at) = self.panel.due(now);
+        self.touch_if(fire);
+        (fire, at)
+    }
+
+    /// `Panel::github_due`: a change when a read starts.
+    pub fn github_due(&mut self, now: Instant, focused: bool) -> Option<Instant> {
+        let (at, started) = self.panel.github_due_started(now, focused);
+        self.touch_if(started);
+        at
+    }
+
+    /// `Panel::set_window`: a change when the size is another.
+    pub fn set_window(&mut self, width: f32, height: f32) {
+        if self.panel.window != (width, height) {
+            self.panel.set_window(width, height);
+            self.rev = self.rev.wrapping_add(1);
+        }
+    }
+
+    /// `Panel::end_composition`: a change when something was composed.
+    pub fn end_composition(&mut self) -> bool {
+        let had = self.panel.end_composition();
+        self.touch_if(had);
+        had
     }
 }
 
@@ -1781,20 +2082,32 @@ mod tests {
         assert_eq!(p.filters[2].text, "1", "the filter stays");
         keys(&mut p, &[ch("j"), ch("j"), ch("j")]);
         assert_eq!(selected(&p), Some(2), "three rows match");
-        // ⌘K: the command field, from the list or the filter.
-        assert_eq!(p.key(&ch("k"), CMD), Outcome::Handled);
-        assert_eq!(p.field, Some(Field::Command));
-        keys(&mut p, &[ch("g"), ch("b")]);
-        assert_eq!((p.command.text.as_str(), p.section), ("gb", Section::Commits));
+        // The filter again: ⌘V pastes its first line, ⌘A selects it all,
+        // other ⌘ keys run as the app's shortcuts.
+        p.key(&ch("/"), NONE);
         assert_eq!(p.key(&ch("v"), CMD), Outcome::Paste);
         p.paste("main\nnext");
-        assert_eq!(p.command.text, "gbmain");
+        assert_eq!(p.filters[2].text, "1main");
         assert_eq!(p.key(&ch("a"), CMD), Outcome::Handled);
         p.key(&ch("x"), NONE);
-        assert_eq!(p.command.text, "x", "⌘A selected it all");
+        assert_eq!(p.filters[2].text, "x", "⌘A selected it all");
         assert_eq!(p.key(&ch("t"), CMD), Outcome::Unhandled, "other ⌘ keys run as shortcuts");
         assert_eq!(p.key(&Key::Escape, NONE), Outcome::Handled);
         assert_eq!(p.key(&Key::Escape, NONE), Outcome::ToPanes);
+    }
+
+    /// The panel has no command field: ⌘K is the app's, from the list and
+    /// from the filter alike, and opens no field.
+    #[test]
+    fn cmd_k_is_not_the_panels() {
+        let mut p = panel(3);
+        assert_eq!(p.key(&ch("k"), CMD), Outcome::Unhandled);
+        assert_eq!((p.field, p.editing()), (None, false));
+        p.key(&ch("/"), NONE);
+        assert_eq!(p.key(&ch("k"), CMD), Outcome::Unhandled);
+        assert_eq!(p.field, Some(Field::Filter), "the filter keeps the keys");
+        assert!(p.sheet_groups().iter().all(|g| g.rows.iter().all(|(k, _)| k.iter().all(|k| k != "⌘K"))), "the sheet lists no ⌘K");
+        assert!(p.view(1.0).footer.iter().all(|h| h.keys.iter().all(|k| k != "⌘K")));
     }
 
     /// The window lets an input method compose only while a field of the
@@ -1808,8 +2121,7 @@ mod tests {
         assert!(p.editing(), "the filter composes");
         p.key(&Key::Escape, NONE);
         assert!(p.keys() && !p.editing(), "out of the field, letters are keys again");
-        p.key(&ch("k"), CMD);
-        assert!(p.editing(), "the command field composes");
+        p.key(&ch("/"), NONE);
         p.blur();
         assert!(!p.editing(), "the panes have the keys");
         p.click();
@@ -1913,10 +2225,6 @@ mod tests {
         assert_eq!(p.stacks[2].depth(), 1);
         p.click_section(Section::Branches);
         assert_eq!(p.section, Section::Branches);
-        p.click_field(Field::Command);
-        assert_eq!(p.field, Some(Field::Command));
-        p.click();
-        assert_eq!(p.field, None);
         // The placeholder has no filter to click into.
         p.click_field(Field::Filter);
         assert_eq!(p.field, None);
@@ -1964,6 +2272,25 @@ mod tests {
         assert!(matches!(v.screen.body, Body::Loading { .. }));
         assert_eq!((v.repo.as_str(), v.branch.as_deref()), (dir.file_name().unwrap().to_str().unwrap(), Some("main")));
         assert_eq!(p.key(&Key::Enter, CMD), Outcome::Unhandled, "in a repository ⌘↩ is not git init");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ⌘↩ is `git init` in every section that says "Not a Git
+    /// repository", the pull requests' included.
+    #[test]
+    fn cmd_return_starts_a_repository_in_every_section() {
+        let dir = std::env::temp_dir().join(format!("nyx-gitpanel-init-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for s in Section::ALL {
+            let mut p = Panel::default();
+            p.toggle();
+            p.follow(Some(&dir), None);
+            p.go(s);
+            assert!(matches!(&p.view(1.0).screen.body, Body::Notice(v) if v.title == "Not a Git repository"), "{s:?}");
+            assert_eq!(p.key(&Key::Enter, CMD), Outcome::Handled, "{s:?}");
+            assert_eq!(p.manual.waiting(), [("index", "init")], "{s:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2234,5 +2561,172 @@ mod tests {
         p.run_jobs();
         assert_eq!(rows(&p).0, 1, "pasted");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A watched panel as `panel` makes it.
+    fn watched(rows: usize) -> Watched {
+        Watched::new(panel(rows))
+    }
+
+    /// What the app does with the panel at every frame and every turn of
+    /// the event loop while a pane is typed in: none of it is a change,
+    /// so the chrome builds no view for the panel.
+    #[test]
+    fn a_frame_with_nothing_new_is_no_change() {
+        let mut w = watched(30);
+        let dir = std::env::temp_dir();
+        w.follow(Some(&dir), Some("main"));
+        let (rev, views) = (w.rev(), VIEWS.with(std::cell::Cell::get));
+        let now = Instant::now();
+        for _ in 0..50 {
+            w.follow(Some(&dir), Some("main"));
+            w.follow(None, Some("main"));
+            assert!(!w.poll());
+            assert!(w.take_changed().is_none());
+            let _ = w.due(now);
+            let _ = w.github_due(now, true);
+            w.set_window(1440.0, 900.0);
+            assert!(!w.end_composition());
+            // Reading it is no change either.
+            let _ = (w.keys(), w.editing(), w.open, w.expanded, w.section(), w.may_open("https://github.com/a"));
+        }
+        assert_eq!(w.rev(), rev);
+        assert_eq!(VIEWS.with(std::cell::Cell::get), views, "no view was built");
+    }
+
+    /// Every kind of change counts, so the panel is never drawn stale.
+    #[test]
+    fn every_change_counts() {
+        let mut w = watched(30);
+        let dir = std::env::temp_dir();
+        w.follow(Some(&dir), Some("main"));
+        let mut last = w.rev();
+        let mut changed = |w: &Watched, what: &str| {
+            assert_ne!(w.rev(), last, "{what}");
+            last = w.rev();
+        };
+        w.key(&Key::Down, NONE);
+        changed(&w, "a key");
+        let _ = w.held(&Key::Down, NONE);
+        changed(&w, "a key held");
+        w.press(crate::ui::Hit::GitHelp, Instant::now());
+        changed(&w, "a click");
+        w.scroll(WHEEL_LINE);
+        changed(&w, "the wheel");
+        w.set_window(1200.0, 800.0);
+        changed(&w, "a resize");
+        w.follow(Some(&dir), Some("topic"));
+        changed(&w, "another branch");
+        w.follow(Some(&dir.join("nyx-watched-other")), Some("topic"));
+        changed(&w, "another directory");
+        w.blur();
+        changed(&w, "the keys gone");
+        w.focused = true;
+        changed(&w, "the keys back");
+        w.toggle_expanded();
+        changed(&w, "expanded");
+        w.notify("Copied", "why");
+        changed(&w, "a notice");
+        w.paste("text");
+        changed(&w, "a paste");
+        let _ = w.preedit("a".into());
+        changed(&w, "composing");
+        let _ = w.commit("a");
+        changed(&w, "committed text");
+        w.go(Section::Branches);
+        changed(&w, "another section");
+        w.refresh();
+        changed(&w, "a status read asked");
+        let _ = w.let_go(true);
+        changed(&w, "the keys to the panes");
+        w.toggle();
+        changed(&w, "shown or hidden");
+    }
+
+    /// The header's age ticking over, and an answer coming, are changes.
+    #[test]
+    fn ticks_and_answers_count() {
+        let mut w = watched(3);
+        // The clock's tick fires only once a fetch time is known: as
+        // `due` keeps it, a tick in the past.
+        w.panel.tick_at = Some(Instant::now() - Duration::from_secs(1));
+        let rev = w.rev();
+        let (fire, _) = w.due(Instant::now());
+        assert!(fire);
+        assert_ne!(w.rev(), rev, "the tick");
+        // A real answer, from a thread: the status of this repository.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let mut p = Panel::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        p.env.github = github::Store::idle();
+        p.set_window(1440.0, 900.0);
+        let mut w = Watched::new(p);
+        w.follow(Some(Path::new(env!("CARGO_MANIFEST_DIR"))), None);
+        w.toggle();
+        let rev = w.rev();
+        rx.recv_timeout(Duration::from_secs(30)).expect("an answer");
+        let mut came = false;
+        for _ in 0..300 {
+            if w.poll() {
+                came = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(came);
+        assert_ne!(w.rev(), rev, "the answer");
+    }
+
+    /// Esc to the panes: docked, the panel stays as it is; expanded, it
+    /// narrows; over the panes of a narrow window it closes, unless the
+    /// sidebar, which it leaves in sight, gets the keys.
+    #[test]
+    fn letting_go_uncovers_what_gets_the_keys() {
+        let mut p = panel(3);
+        assert_eq!(p.let_go(true), (false, false));
+        assert!(p.open && !p.focused && p.mode() == Mode::Docked);
+
+        let mut p = panel(3);
+        p.toggle_expanded();
+        assert_eq!(p.mode(), Mode::Full);
+        assert_eq!(p.let_go(true), (false, true));
+        assert!(p.open && !p.focused && p.mode() == Mode::Docked);
+
+        let mut p = panel(3);
+        p.set_window(900.0, 700.0);
+        assert_eq!(p.mode(), Mode::Overlay);
+        assert_eq!(p.let_go(false), (false, false), "for the sidebar");
+        assert!(p.open);
+        p.focused = true;
+        assert_eq!(p.let_go(true), (true, false));
+        assert!(!p.open && !p.focused);
+
+        // Expanded in a narrow window: it narrows, then closes.
+        let mut p = panel(3);
+        p.set_window(900.0, 700.0);
+        p.toggle_expanded();
+        assert_eq!(p.let_go(true), (true, true));
+        assert!(!p.open && !p.expanded);
+
+        // Hidden, nothing changes.
+        let mut p = panel(3);
+        p.toggle();
+        assert_eq!(p.let_go(true), (false, false));
+    }
+
+    /// The app's notice shows over the list until the next key or click.
+    #[test]
+    fn a_notice_shows_until_the_next_key() {
+        let mut p = panel(3);
+        p.notify("Copied: gh auth login", "Paste it at a shell prompt.");
+        let b = p.view(1.0).screen.banner.expect("the notice");
+        assert_eq!((b.strong.as_str(), b.text.as_str(), b.action.is_none()), ("Copied: gh auth login", "Paste it at a shell prompt.", true));
+        p.key(&Key::Down, NONE);
+        assert!(p.view(1.0).screen.banner.is_none());
+        p.notify("a", "b");
+        p.press(crate::ui::Hit::GitHelp, Instant::now());
+        assert!(p.view(1.0).screen.banner.is_none());
     }
 }

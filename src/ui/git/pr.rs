@@ -10,7 +10,7 @@ use super::widgets::{
     self, BORDER, ButtonSize, DANGER, DIM, DIM_RAISED, DIM_SELECTED, HOVER, MINT, SELECTED, SELECTED_BORDER, SURFACE_1, SURFACE_2, TEXT, TEXT_2, WINDOW, chip,
     chip_width, framed, icon, quad, text, text_cut, tone,
 };
-use super::{ActionView, Block, BlockView, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Icon, Span, Tone};
+use super::{ActionView, Block, BlockView, ButtonKind, ButtonView, CardPart, ChipStyle, ChipView, Icon, RowButton, Span, Tone};
 use crate::scene::{Font, Prim, Rect, Rgba};
 use crate::ui::{Hit, Ui, ellipsize};
 
@@ -79,6 +79,8 @@ pub struct Head {
     /// "Updated 2m ago · 7 open · nyx-term/nyx on GitHub" (the repository
     /// in mono).
     pub meta: Vec<Span>,
+    /// The sort button at the right of the meta line ("Updated ▾").
+    pub sort: Option<RowButton>,
 }
 
 /// A right-hand column of a row: an icon and a text in a tone.
@@ -168,6 +170,9 @@ pub struct ReplyView {
     /// "Comment on #418", "Reply to Kenji Mori on rank.rs".
     pub title: String,
     pub field: FieldView,
+    /// "Cancel Esc" at the right of the title: lets the field go and
+    /// keeps the draft.
+    pub cancel: Option<ActionView>,
 }
 
 impl ReplyView {
@@ -288,6 +293,28 @@ pub enum PullKind {
     /// A line of state inside the page ("Loading the pull request…", an
     /// error), with an icon and a button.
     Note { icon: Icon, tone: Tone, text: String, button: Option<ActionView> },
+    /// A line of a comment's or the description's body as GitHub renders
+    /// it (`rich`), with the stop of its links and folds that is selected.
+    Rich { line: super::rich::RichLine, focus: Option<u32> },
+    /// The controls under a comment or a thread: reactions and the
+    /// picker's ☺ from the left, buttons (Reply…, Resolve conversation,
+    /// Edit, Delete) from the right.
+    Controls { left: Vec<ItemControl>, right: Vec<ItemControl> },
+    /// An entry of a menu over the page (the pull request's ⋯): its text,
+    /// its key, whether it has the keys' selection, why it is off.
+    MenuItem { label: String, keys: Option<String>, selected: bool, off: Option<String>, hit: u32, danger: bool },
+}
+
+/// A control on an item of the page; its clicks come as `Hit::GitItem`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemControl {
+    /// A reaction: its emoji and how many reacted (none in the picker),
+    /// lit when the viewer is one of them.
+    Reaction { emoji: String, count: u32, mine: bool, hit: u32, key: Option<String> },
+    /// A small button ("Reply…", "Edit", "☺").
+    Button { button: ButtonView, hit: u32 },
+    /// A dim word ("edited").
+    Text(String),
 }
 
 /// An item of a `Field` row.
@@ -300,6 +327,8 @@ pub enum FieldItem {
 }
 
 const NONE: Rgba = [0.0; 4];
+/// Height of a reaction's pill.
+const PILL_H: f32 = 22.0;
 /// Room between the items of a row's second line, and its padding.
 const GAP: f32 = 10.0;
 const PAD: f32 = 10.0;
@@ -505,9 +534,21 @@ fn head(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, h: &Head) {
     let my = r.y + (FILTER_H + 8.0 + 9.0) * s;
     let x = r.x + PAD * s;
     let size = 12.0 * s;
+    // The sort button at the line's right; the line keeps what is left.
+    let mut end = right - PAD * s;
+    if let Some(b) = &h.sort {
+        let bw = widgets::button_width(ui, &b.button, widgets::ButtonSize::Toolbar);
+        if bw < r.w / 2.0 {
+            let hit = Hit::GitAction(b.action);
+            let on = ui.hover == hit;
+            let br = widgets::button(ui, out, right - bw, my, &b.button, widgets::ButtonSize::Toolbar, on);
+            ui.hits.push((br, hit));
+            end = br.x - 8.0 * s;
+        }
+    }
     let mut at = x;
     for sp in &h.meta {
-        let room = right - PAD * s - at;
+        let room = end - at;
         if room <= 4.0 * s {
             break;
         }
@@ -780,6 +821,7 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
         }
         PullKind::Tabs(tabs) => tab_row(ui, out, c, tabs),
         PullKind::Text { spans: sps, size, bold } => text_line(ui, out, c.x, cy, right, sps, (*size, *bold)),
+        PullKind::Rich { line, focus } => super::rich::draw_line(ui, out, c, line, *focus),
         PullKind::Heading { title, note } => {
             let tw = text_cut(ui, out, c.x, cy, title, (Font::UiBold, 13.0 * s, TEXT), c.w);
             let at = c.x + tw + 8.0 * s;
@@ -914,6 +956,123 @@ fn pull_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &PullRow) {
             }
             if end - at > 8.0 * s {
                 text_cut(ui, out, at, cy, note, (Font::Ui, 12.5 * s, TEXT_2), end - at);
+            }
+        }
+        PullKind::Controls { left, right } => controls(ui, out, c, left, right),
+        PullKind::MenuItem { label, keys, selected, off, hit, danger } => {
+            let h = Hit::GitItem(*hit);
+            let hov = ui.hover == h;
+            if *selected {
+                framed(out, c, 7.0 * s, SELECTED, SELECTED_BORDER, hair);
+            } else if hov && off.is_none() {
+                quad(out, c, 7.0 * s, HOVER);
+            }
+            ui.hits.push((c, h));
+            let color = if off.is_some() {
+                DIM_RAISED
+            } else if *danger {
+                DANGER
+            } else {
+                TEXT
+            };
+            let x = c.x + PAD * s;
+            let mut end = right - PAD * s;
+            if let Some(k) = keys {
+                let kw = widgets::keycap_width(ui, k);
+                if end - kw > x + 40.0 * s {
+                    widgets::keycap(ui, out, end - kw, cy, k, DIM);
+                    end -= kw + 10.0 * s;
+                }
+            }
+            let at = x + text_cut(ui, out, x, cy, label, (Font::UiMedium, 12.5 * s, color), (end - x).max(0.0)) + 10.0 * s;
+            if let Some(why) = off
+                && end - at > 8.0 * s
+            {
+                text_cut(ui, out, at, cy, why, (Font::Ui, 12.0 * s, DIM), end - at);
+            }
+        }
+    }
+}
+
+/// Width of a reaction's pill: the emoji, then its count when it has one.
+fn pill_width(ui: &mut Ui, emoji: &str, count: u32, key: Option<&str>) -> f32 {
+    let s = ui.s;
+    let mut w = 8.0 * s + ui.width(emoji, Font::Ui, 13.0 * s) + 8.0 * s;
+    if count > 0 {
+        w += 5.0 * s + ui.width(&count.to_string(), Font::Mono, 11.5 * s);
+    }
+    if let Some(k) = key {
+        w += 5.0 * s + widgets::keycap_width(ui, k);
+    }
+    w
+}
+
+/// The controls of a comment or a thread in `r`: reactions from the left,
+/// buttons from the right; what does not fit is left out, the buttons
+/// first kept.
+fn controls(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, left: &[ItemControl], right: &[ItemControl]) {
+    let (s, hair) = (ui.s, ui.hair);
+    let cy = r.y + r.h / 2.0;
+    let mut end = r.x + r.w;
+    for c in right.iter().rev() {
+        let ItemControl::Button { button, hit } = c else { continue };
+        let w = widgets::button_width(ui, button, ButtonSize::Toolbar);
+        if end - w < r.x {
+            break;
+        }
+        end -= w;
+        let h = Hit::GitItem(*hit);
+        let hov = ui.hover == h;
+        let br = widgets::button(ui, out, end, cy, button, ButtonSize::Toolbar, hov);
+        ui.hits.push((br, h));
+        end -= 6.0 * s;
+    }
+    let mut at = r.x;
+    for c in left {
+        match c {
+            ItemControl::Reaction { emoji, count, mine, hit, key } => {
+                let w = pill_width(ui, emoji, *count, key.as_deref());
+                if at + w > end - 4.0 * s {
+                    break;
+                }
+                let h = Hit::GitItem(*hit);
+                let hov = ui.hover == h;
+                let pr = Rect::new(at, cy - PILL_H * s / 2.0, w, PILL_H * s);
+                let (fill, border) = if *mine {
+                    (SELECTED, SELECTED_BORDER)
+                } else {
+                    (if hov { HOVER } else { NONE }, BORDER)
+                };
+                framed(out, pr, PILL_H * s / 2.0, fill, border, hair);
+                let mut x = at + 8.0 * s;
+                text(out, x, cy, emoji.clone(), (Font::Ui, 13.0 * s, TEXT), None);
+                x += ui.width(emoji, Font::Ui, 13.0 * s) + 5.0 * s;
+                if *count > 0 {
+                    let t = count.to_string();
+                    text(out, x, cy, t.clone(), (Font::Mono, 11.5 * s, if *mine { MINT } else { TEXT_2 }), None);
+                    x += ui.width(&t, Font::Mono, 11.5 * s) + 5.0 * s;
+                }
+                if let Some(k) = key {
+                    widgets::keycap(ui, out, x, cy, k, DIM);
+                }
+                ui.hits.push((pr, h));
+                at += w + 6.0 * s;
+            }
+            ItemControl::Button { button, hit } => {
+                let w = widgets::button_width(ui, button, ButtonSize::Toolbar);
+                if at + w > end - 4.0 * s {
+                    break;
+                }
+                let h = Hit::GitItem(*hit);
+                let hov = ui.hover == h;
+                let br = widgets::button(ui, out, at, cy, button, ButtonSize::Toolbar, hov);
+                ui.hits.push((br, h));
+                at += w + 6.0 * s;
+            }
+            ItemControl::Text(t) => {
+                if end - 4.0 * s - at > 8.0 * s {
+                    at += text_cut(ui, out, at, cy, t, (Font::Ui, 12.0 * s, DIM), end - 4.0 * s - at) + 8.0 * s;
+                }
             }
         }
     }
@@ -1125,7 +1284,15 @@ fn reply(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, rv: &ReplyView) {
     let pad = 12.0 * s;
     let x = r.x + pad;
     let w = (r.w - 2.0 * pad).max(0.0);
-    text_cut(ui, out, x, r.y + pad + 12.0 * s, &rv.title, (Font::UiBold, 13.0 * s, TEXT), w);
+    let mut tw = w;
+    if let Some(c) = &rv.cancel {
+        let bw = widgets::button_width(ui, &c.button, ButtonSize::Toolbar);
+        if bw + 80.0 * s < w {
+            action(ui, out, x + w - bw, r.y + pad + 10.0 * s, &c.button, c.action, ButtonSize::Toolbar);
+            tw -= bw + 10.0 * s;
+        }
+    }
+    text_cut(ui, out, x, r.y + pad + 12.0 * s, &rv.title, (Font::UiBold, 13.0 * s, TEXT), tw);
     let height = FieldView::height(rv.field.rows);
     let fr = Rect::new(x, r.y + pad + 24.0 * s, w, height * s);
     cards::block(ui, out, fr, &BlockView { height, card: None, kind: Block::Field(rv.field.clone()) });
@@ -1236,6 +1403,7 @@ mod tests {
         let head = Head {
             chips: (0..5).map(|k| FilterChip { label: format!("Filter {k}"), short: String::new(), count: Some(k * 7), key: (k + 1).to_string(), selected: k == 0, action: k as u8 }).collect(),
             meta: vec![Span::plain("Updated 2m ago · 7 open · ").tone(Tone::Dim), Span::mono("nyx-term/nyx on GitHub").tone(Tone::Dim)],
+            sort: None,
         };
         let lines = [
             Line::Row(row()),
@@ -1290,6 +1458,7 @@ mod tests {
         let head = Head {
             chips: (0..3).map(|k| FilterChip { label: "Open".into(), short: String::new(), count: Some(3), key: (k + 1).to_string(), selected: k == 1, action: 10 + k as u8 }).collect(),
             meta: vec![],
+            sort: None,
         };
         let mut out = Vec::new();
         draw_line(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, HEAD_H), &Line::Head(head.clone()), false, false);
@@ -1318,7 +1487,7 @@ mod tests {
                 action: 20 + k as u8,
             })
             .collect();
-        Head { chips, meta: vec![] }
+        Head { chips, meta: vec![], sort: None }
     }
 
     /// In the narrow (520 pt) and the wide (640 pt) panel, with counts or
@@ -1583,13 +1752,13 @@ mod tests {
         let mut u = ui(&mut m, 1.0);
         let mut out = Vec::new();
         let field = FieldView { rows: 3, action: 30, button: Some(act("Comment", 31)), placeholder: "Leave a comment".into(), ..FieldView::default() };
-        let rv = ReplyView { title: "Comment on #418".into(), field };
+        let rv = ReplyView { title: "Comment on #418".into(), field, cancel: Some(act("Cancel", 32)) };
         let h = rv.height();
         let v = PullView { rows: vec![], dock: Some(Dock::Reply(rv)), room: 100.0 };
         let body = Rect::new(0.0, 0.0, 500.0, 400.0);
         draw_pull(&mut u, &mut out, body, &v);
         let a = actions(&u);
-        assert!(a.contains(&30) && a.contains(&31), "{a:?}");
+        assert!(a.contains(&30) && a.contains(&31) && a.contains(&32), "{a:?}");
         assert!(labels(&out).iter().any(|l| l == "Comment on #418"));
         let field = u.hits.iter().find(|(_, h)| *h == Hit::GitAction(30)).unwrap().0;
         assert!(field.y >= 400.0 - h && field.y + field.h <= 400.0);

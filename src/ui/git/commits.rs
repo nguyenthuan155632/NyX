@@ -183,8 +183,10 @@ pub fn diff_size(width: f32, below: f32, rows: usize, field: bool, error: bool) 
 /// The Commits screen's body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommitsView {
-    /// "All branches" or the current branch: left of the filter.
+    /// "All branches", the current branch or the one picked: left of the
+    /// filter; the ▾ beside it picks another.
     pub scope: ActionView,
+    pub pick: ActionView,
     /// Every row's height and stop, and the rows from `first`.
     pub heights: Vec<f32>,
     pub stops: Vec<bool>,
@@ -205,18 +207,25 @@ pub struct CommitsView {
     pub detail: Option<DetailView>,
 }
 
-/// The scope button at the left of `filter`; the rect left for the field.
+/// The scope button and its ▾ at the left of `filter`; the rect left for
+/// the field.
 pub(in crate::ui) fn toolbar(ui: &mut Ui, out: &mut Vec<Prim>, filter: Rect, c: &CommitsView) -> Rect {
     let s = ui.s;
     let w = widgets::button_width(ui, &c.scope.button, ButtonSize::Regular);
-    if w + 8.0 * s > filter.w / 2.0 {
+    let pw = widgets::button_width(ui, &c.pick.button, ButtonSize::Regular);
+    if w + pw + 12.0 * s > filter.w / 2.0 {
         return filter;
     }
-    let hit = Hit::GitAction(c.scope.action);
-    let hover = ui.hover == hit;
-    let r = widgets::button(ui, out, filter.x, filter.y + filter.h / 2.0, &c.scope.button, ButtonSize::Regular, hover);
-    ui.hits.push((r, hit));
-    Rect { x: filter.x + w + 8.0 * s, w: filter.w - w - 8.0 * s, ..filter }
+    let mut x = filter.x;
+    for b in [&c.scope, &c.pick] {
+        let hit = Hit::GitAction(b.action);
+        let hover = ui.hover == hit;
+        let r = widgets::button(ui, out, x, filter.y + filter.h / 2.0, &b.button, ButtonSize::Regular, hover);
+        ui.hits.push((r, hit));
+        x = r.x + r.w + 4.0 * s;
+    }
+    let x = x + 4.0 * s;
+    Rect { x, w: filter.w - (x - filter.x), ..filter }
 }
 
 /// Draw `c` in `area` (the list's rect; the detail takes its bottom).
@@ -226,7 +235,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &GitV
     let start = out.len();
     draw_list(ui, out, list, v, c);
     if v.screen.stale {
-        super::fade(&mut out[start..], 0.55);
+        super::fade(&mut out[start..]);
     }
     if let Some(d) = &c.detail
         && c.below > GAP
@@ -609,10 +618,15 @@ fn file_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, f: &FileLine, sel: bool, 
     }
 }
 
-/// The button of the scope: "All branches", or the branch the log is of.
-pub fn scope_button(all: bool, branch: &str) -> ButtonView {
-    let label = if all { "All branches".to_string() } else { branch.to_string() };
-    ButtonView { label, kind: super::ButtonKind::Default, icon: Some(super::Icon::Branch), keys: Some("a".into()), disabled: false }
+/// The button of the scope: "All branches", or the branch the log is of
+/// (`a` goes between every branch and the current one).
+pub fn scope_button(label: &str) -> ButtonView {
+    ButtonView { label: label.into(), kind: super::ButtonKind::Default, icon: Some(super::Icon::Branch), keys: Some("a".into()), disabled: false }
+}
+
+/// The ▾ beside the scope: the branch picker.
+pub fn pick_button() -> ButtonView {
+    ButtonView { label: String::new(), kind: super::ButtonKind::Default, icon: Some(super::Icon::ChevronDown), keys: Some("⇧B".into()), disabled: false }
 }
 
 /// The detail's text for a commit's parents: one, none, or a merge's
@@ -643,12 +657,7 @@ mod tests {
         assert_eq!(chips_fit(&[100.0, 30.0], 80.0, 6.0, more), 0, "the first is cut");
     }
 
-    struct Fake;
-    impl crate::scene::Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn chips_shown(out: &[Prim]) -> Vec<String> {
         out.iter().filter_map(|p| if let Prim::Label(l) = p && l.size == CHIP_SIZE { Some(l.text.clone()) } else { None }).collect()

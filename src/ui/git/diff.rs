@@ -339,7 +339,7 @@ impl DiffLayout {
             };
             rows.push(DiffRowView { y: self.tops[i] - top, h: row.part.height(), card: self.card(i), kind });
         }
-        DiffView { rows, top, total: self.total }
+        DiffView { rows, top, total: self.total, button: None }
     }
 }
 
@@ -394,6 +394,9 @@ pub struct DiffView {
     /// Scrolled this far, and the whole height, in points.
     pub top: f32,
     pub total: f32,
+    /// A button on the first file's header (a working-tree file's Stage or
+    /// Unstage): the screen's action.
+    pub button: Option<super::RowButton>,
 }
 
 /// Draw `v` in `area`.
@@ -402,6 +405,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
     let size = SIZE * s;
     // Mono advance at the diff's size: what the layout counted columns in.
     let adv = ui.width("0000000000", Font::Mono, size) / 10.0;
+    let mut button = v.button.as_ref();
     for row in &v.rows {
         let r = Rect::new(area.x, area.y + row.y * s, area.w, row.h * s);
         if r.y < area.y - 0.5 || r.y + r.h > area.y + area.h + 0.5 {
@@ -422,7 +426,17 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, v: &Diff
                 let right = r.x + r.w - 12.0 * s;
                 let cw = widgets::draw_counts(ui, out, right, cy, *added, *removed);
                 let mut x = r.x + 38.0 * s;
-                let end = right - cw - 12.0 * s;
+                let mut end = right - cw - 12.0 * s;
+                if let Some(b) = button.take() {
+                    let bw = widgets::button_width(ui, &b.button, widgets::ButtonSize::Toolbar);
+                    if end - bw - 10.0 * s > x + 80.0 * s {
+                        let hit = crate::ui::Hit::GitAction(b.action);
+                        let on = ui.hover == hit;
+                        let br = widgets::button(ui, out, end - bw, cy, &b.button, widgets::ButtonSize::Toolbar, on);
+                        ui.hits.push((br, hit));
+                        end -= bw + 10.0 * s;
+                    }
+                }
                 // The folder is cut before the name.
                 let name_w = path.last().map_or(0.0, |sp| ui.width(&sp.text, Font::Mono, size)).min((end - x).max(0.0));
                 for (i, sp) in path.iter().enumerate() {

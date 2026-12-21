@@ -515,13 +515,8 @@ fn span_color(sp: &Span, selected: bool, hover: bool) -> Rgba {
     if sp.tone == Tone::Dim { dim_on(selected, hover) } else { tone(sp.tone) }
 }
 
-fn span_font(sp: &Span, size_bold: bool) -> Font {
-    match (sp.mono, size_bold) {
-        (true, true) => Font::MonoBold,
-        (true, false) => Font::Mono,
-        (false, true) => Font::UiMedium,
-        (false, false) => Font::Ui,
-    }
+fn span_font(sp: &Span) -> Font {
+    if sp.mono { Font::Mono } else { Font::Ui }
 }
 
 /// What an inline item may go past its room by, in points: rounding.
@@ -544,7 +539,7 @@ fn inlines(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, right: f32, items:
         }
         match item {
             Inline::Text(sp) => {
-                let font = span_font(sp, false);
+                let font = span_font(sp);
                 at += text_cut(ui, out, at, cy, &sp.text, (font, size, span_color(sp, selected, hover)), room);
             }
             // Measured as `inlines_width` measures them, with a hair to
@@ -577,7 +572,7 @@ fn inlines_width(ui: &mut Ui, items: &[Inline]) -> f32 {
     let mut w = 8.0 * s * items.len().saturating_sub(1) as f32;
     for item in items {
         w += match item {
-            Inline::Text(sp) => ui.width(&sp.text, span_font(sp, false), size),
+            Inline::Text(sp) => ui.width(&sp.text, span_font(sp), size),
             Inline::Chip(c) => chip_width(ui, c),
             Inline::Counts(a, r) => {
                 let parts = counts(*a, *r);
@@ -589,8 +584,9 @@ fn inlines_width(ui: &mut Ui, items: &[Inline]) -> f32 {
 }
 
 /// A one-line row (28pt): a status letter or icon, the text (a path's
-/// folder dim, its name bright), and right-aligned items.
-pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &OneLine, selected: bool, hover: bool) {
+/// folder dim, its name bright), and right-aligned items. Under the
+/// pointer its button shows in place of the hints: its rect.
+pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row: &OneLine, selected: bool, hover: bool) -> Option<Rect> {
     let s = ui.s;
     row_fill(ui, out, r, selected, hover);
     let cy = r.y + r.h / 2.0;
@@ -608,9 +604,18 @@ pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row
         inlines(ui, out, right - rw, cy, right, &row.right, (selected, hover));
     }
     let mut end = right - rw - if row.right.is_empty() { 0.0 } else { 10.0 * s };
+    let mut shown = None;
+    if let Some(b) = row.button.as_ref().filter(|_| hover) {
+        let bw = button_width(ui, &b.button, ButtonSize::Toolbar);
+        if end - bw - 10.0 * s > x + 120.0 * s {
+            let on = matches!(ui.hover, Hit::GitRowAction(_, a) if a == b.action);
+            shown = Some(button(ui, out, end - bw, cy, &b.button, ButtonSize::Toolbar, on));
+            end -= bw + 10.0 * s;
+        }
+    }
     // The hints of a selected row, left of the right-hand items, while the
     // text keeps room.
-    if selected && !row.hints.is_empty() {
+    if selected && shown.is_none() && !row.hints.is_empty() {
         let hw = hints_width(ui, &row.hints);
         if end - hw - 10.0 * s > x + 120.0 * s {
             hints(ui, out, end - hw, cy, &row.hints);
@@ -638,6 +643,7 @@ pub(in crate::ui) fn one_line_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, row
         }
         at += text_cut(ui, out, at, cy, &sp.text, (font(sp), size, span_color(sp, selected, hover)), room);
     }
+    shown
 }
 
 /// Keycaps with a word each ("u unstage ↩ diff"), in dim-selected.
@@ -862,7 +868,6 @@ pub(in crate::ui) fn notice(ui: &mut Ui, out: &mut Vec<Prim>, area: Rect, n: &No
         let lines = lines.into_iter().map(|(runs, w)| (runs.into_iter().map(|r| Run { color: if r.font == Font::Mono { TEXT_2 } else { DIM }, ..r }).collect(), w)).collect();
         draw_flow(out, lines, cx, area.y + area.h - 14.0 * s - 8.0 * s, 12.0 * s, 17.0 * s, true);
     }
-    let _ = hair;
 }
 
 /// The amber banner over cached content, in `r` (`BANNER_H` tall): the
@@ -1225,12 +1230,7 @@ mod tests {
     use super::*;
     use crate::scene::Measure;
 
-    struct Fake;
-    impl Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn ui(m: &mut Fake, s: f32) -> Ui<'_> {
         Ui { s, hair: s.round().max(1.0), hover: Hit::None, m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None }
@@ -1283,6 +1283,7 @@ mod tests {
                     right: vec![Inline::Counts(a, r)],
                     hints: Vec::new(),
                     keep_last: true,
+                    button: None,
                 };
                 for s in [1.0, 2.0] {
                     let mut u = ui(&mut m, s);

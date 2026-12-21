@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nyx_git::Error;
 use nyx_git::github::{Attention, BranchPr, Cached, GitHub, PrState, RepoInfo, Watch, find_branch_pr};
 
+use super::shared::epoch;
 use super::worker::{Done, Job};
 
 /// The lane of the sign-in check and of what the store reads.
@@ -123,11 +124,6 @@ fn unknown(gh: &GitHub) {
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|(g, _, _)| g != gh);
 }
 
-/// Seconds since the epoch.
-fn epoch(t: SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
 /// Read what the screens share, and keep it on disk for the next start.
 fn watch(gh: &GitHub, cache: Option<&Path>) -> Result<Watch, Error> {
     let w = gh.watch()?;
@@ -173,8 +169,6 @@ pub struct Store {
     /// Bumped at each read the store starts: screens showing GitHub data
     /// read theirs again when it moves.
     pub round: u64,
-    /// The gh to run in place of the one found (tests).
-    program: Option<PathBuf>,
     /// Where lists are cached for offline use.
     cache: Option<PathBuf>,
     /// A read was asked for (`refresh`), not started yet.
@@ -209,7 +203,6 @@ impl Store {
             kept: false,
             error: None,
             round: 0,
-            program: None,
             cache,
             wanted: Cell::new(false),
             reading: false,
@@ -220,6 +213,7 @@ impl Store {
     }
 
     /// A store that reads nothing (the panels of tests).
+    #[cfg(test)]
     pub fn idle() -> Store {
         Store { idle: true, ..Store::new(None) }
     }
@@ -338,13 +332,10 @@ impl Store {
             self.access = Access::Checking;
             self.step = Step::Locating;
             self.round += 1;
-            let (program, cache) = (self.program.clone(), self.cache.clone());
+            let cache = self.cache.clone();
             // Local only (git config, files): answers at once.
             let job = Job::on_repo(LANE, "gh-locate", move |repo| {
-                let mut gh = GitHub::for_repo(repo)?;
-                if program.is_some() {
-                    gh.set_program(program);
-                }
+                let gh = GitHub::for_repo(repo)?;
                 let kept = cache.as_deref().and_then(|dir| gh.load_value::<Watch>(dir, WATCH_KEY));
                 Ok(Located { known: known(&gh), kept, gh })
             });
@@ -467,9 +458,8 @@ impl Store {
 
     /// The panel follows another repository: nothing of this one is kept.
     pub fn forget(&mut self) {
-        let (program, cache) = (self.program.take(), self.cache.take());
+        let cache = self.cache.take();
         *self = Store::new(cache);
-        self.program = program;
     }
 
     /// Every few minutes while the panel shows in a focused window
@@ -625,8 +615,8 @@ pub mod tests {
     fn last_known_first_then_one_round_trip_then_none() {
         let now = Instant::now();
         let gh = own_handle("known-once");
-        let branches = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
-        let attention = parsed("attention.json", |gh| gh.needs_attention().unwrap());
+        let branches = parsed("watch.json", |gh| gh.watch().unwrap()).branches;
+        let attention = parsed("watch.json", |gh| gh.watch().unwrap()).attention;
         let mut old = Watch { attention: attention.clone(), branches: branches.clone() };
         old.attention.truncate(1);
         let mut st = Store::new(None);
@@ -693,9 +683,7 @@ pub mod tests {
         assert_eq!(jobs.iter().map(|j| (j.lane, j.tag)).collect::<Vec<_>>(), [(LANE, "gh-watch")]);
         assert!(st.busy());
         // Its answer, made from the fixtures.
-        let branches = parsed("branch-prs.json", |gh| gh.branch_pull_requests().unwrap());
-        let attention = parsed("attention.json", |gh| gh.needs_attention().unwrap());
-        st.done(answer(To::Panel, LANE, "gh-watch", Ok(Watch { attention, branches })), now);
+        st.done(answer(To::Panel, LANE, "gh-watch", Ok(parsed("watch.json", |gh| gh.watch().unwrap()))), now);
         assert!(!st.busy());
         assert_eq!(st.branch_pr("feat/history-palette"), Some((418, PrState::Open)));
         assert_eq!(st.branch_pr("fix/scrollback-clamp"), Some((396, PrState::Merged)));

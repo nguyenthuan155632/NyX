@@ -1,0 +1,566 @@
+//! A pull request's conversation as the web page has it: mouse targets
+//! for writing, replying and resolving, editing and deleting comments,
+//! reactions, and the ⋯ menu's changes of state. Through the panel, with
+//! the answers given as the worker would; nothing reaches GitHub.
+
+use nyx_git::Error;
+use nyx_git::github::{PullRequestDetail, Reaction, ReactionContent, TimelineItem};
+
+use super::super::github::{PULL_LANE, WRITE_LANE};
+use super::super::list::Page;
+use super::super::pull::{self, C_DELETE, C_EDIT, C_PICK, C_REACT, C_REPLY, C_RESOLVE, MENU_CODE};
+use super::super::{Key, Mods, Panel};
+use super::tests::{cmd, detail, drop_tasks, give, key, opened, page, waiting};
+use crate::gitpanel::github::tests::Temp;
+use crate::ui::git::pr::{Dock, ItemControl, PullKind, PullRow};
+
+/// Every row of the page (the window tall enough for all of them).
+fn rows(p: &mut Panel) -> Vec<PullRow> {
+    p.set_window(1440.0, 20_000.0);
+    let rows = page(p).rows.into_iter().map(|(_, r)| r).collect();
+    p.set_window(1440.0, 900.0);
+    rows
+}
+
+/// The code of the first control labelled `label` (a button's text or a
+/// reaction's emoji) on the page.
+fn control(p: &mut Panel, label: &str) -> Option<u32> {
+    rows(p).into_iter().find_map(|r| match r.kind {
+        PullKind::Controls { left, right } => left.into_iter().chain(right).find_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == label => Some(hit),
+            ItemControl::Reaction { emoji, hit, .. } if emoji == label => Some(hit),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+/// The reactions of the first controls row that has any: emoji, count,
+/// the viewer's.
+fn reactions(p: &mut Panel) -> Vec<(String, u32, bool)> {
+    rows(p)
+        .into_iter()
+        .find_map(|r| match r.kind {
+            PullKind::Controls { left, .. } => {
+                let v: Vec<_> = left.into_iter().filter_map(|c| if let ItemControl::Reaction { emoji, count, mine, .. } = c { Some((emoji, count, mine)) } else { None }).collect();
+                (!v.is_empty()).then_some(v)
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn dock_title(p: &Panel) -> Option<String> {
+    match page(p).dock {
+        Some(Dock::Reply(r)) => Some(r.title),
+        _ => None,
+    }
+}
+
+/// #418 with the viewer allowed to edit, delete and react to the
+/// description and the conversation's comment.
+fn yours(t: &Temp) -> PullRequestDetail {
+    let mut d = detail(t);
+    d.body_meta.can_update = true;
+    d.body_meta.can_react = true;
+    d.body_meta.reactions = vec![Reaction { content: ReactionContent::ThumbsUp, count: 2, viewer: true }];
+    d.viewer_can_close = true;
+    for item in &mut d.timeline {
+        if let TimelineItem::Comment(c) = item {
+            c.meta.can_update = true;
+            c.meta.can_delete = true;
+            c.meta.can_react = true;
+            c.meta.edited = true;
+        }
+    }
+    d
+}
+
+fn yours_page(t: &Temp) -> Panel {
+    let mut p = opened(t);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, yours(t))));
+    drop_tasks(&mut p);
+    p
+}
+
+/// "Write a comment", Reply… and Resolve conversation on a thread,
+/// Unresolve on a resolved one, and the field's Send and Cancel: each a
+/// click, as `r`, `x`, ⌘↩ and Esc are keys.
+#[test]
+fn the_conversation_has_mouse_targets() {
+    let t = Temp::new("conv-mouse");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    let all = rows(&mut p);
+    assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Note { button: Some(b), .. } if b.action == pull::COMPOSE && b.button.label == "Write a comment")));
+    p.click_action(pull::COMPOSE);
+    assert!(p.editing());
+    assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.cancel.map(|c| (c.button.label, c.action)), Some(("Cancel".to_string(), pull::CANCEL)));
+    for c in ["h", "i"] {
+        key(&mut p, c);
+    }
+    // Cancel: the field goes, the merge box is back, the draft stays.
+    p.click_action(pull::CANCEL);
+    assert!(!p.editing());
+    assert!(matches!(page(&p).dock, Some(Dock::Merge(_))));
+    p.click_action(pull::COMPOSE);
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.field.area.lines, ["hi"]);
+    p.click_action(pull::SEND);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-comment")]);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-comment", Ok((418u32, String::new(), Ok::<(), Error>(()))));
+    drop_tasks(&mut p);
+
+    // The open thread ends with Reply… and Resolve conversation.
+    let reply = control(&mut p, "Reply…").expect("Reply…");
+    assert_eq!(reply & 0xFF, C_REPLY);
+    p.click_item(reply);
+    assert_eq!(dock_title(&p).as_deref(), Some("Reply to Zoë Ångström on rank.rs"));
+    p.click_action(pull::CANCEL);
+    let resolve = control(&mut p, "Resolve conversation").expect("Resolve conversation");
+    assert_eq!(resolve & 0xFF, C_RESOLVE);
+    p.click_item(resolve);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-resolve")]);
+    // While on its way it says so, and a second click is nothing.
+    assert!(control(&mut p, "Working…").is_some());
+    drop_tasks(&mut p);
+    p.click_item(resolve);
+    assert!(waiting(&p).is_empty(), "{:?}", waiting(&p));
+    // The resolved thread can be opened again.
+    let unresolve = control(&mut p, "Unresolve").expect("Unresolve");
+    give(&mut p, WRITE_LANE, "pr-resolve", Ok((418u32, "PRRT_kwDOAAAAAM5rank".to_string(), Ok::<(), Error>(()))));
+    drop_tasks(&mut p);
+    p.click_item(unresolve);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-resolve")]);
+}
+
+/// Edit opens the field with the text as GitHub has it; ⌘↩ (or Save)
+/// saves it. Delete asks, naming the comment; only ⌘⌫ or a click deletes.
+/// Others' comments have neither.
+#[test]
+fn own_comments_are_edited_and_deleted() {
+    let t = Temp::new("conv-edit");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    assert_eq!(control(&mut p, "Edit"), None, "nothing is the viewer's to edit");
+    assert_eq!(control(&mut p, "Delete"), None);
+    let mut p = yours_page(&t);
+    let comment = yours(&t)
+        .timeline
+        .into_iter()
+        .find_map(|i| if let TimelineItem::Comment(c) = i { Some(c) } else { None })
+        .unwrap();
+    // The description's Edit comes first, then the comment's.
+    let edits: Vec<u32> = rows(&mut p)
+        .into_iter()
+        .flat_map(|r| match r.kind {
+            PullKind::Controls { right, .. } => right,
+            _ => Vec::new(),
+        })
+        .filter_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == "Edit" => Some(hit),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits.len(), 2);
+    assert!(edits.iter().all(|h| h & 0xFF == C_EDIT));
+    p.click_item(edits[1]);
+    assert_eq!(dock_title(&p).as_deref(), Some("Edit comment"));
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.field.area.lines.join("\n"), comment.body.trim_end());
+    assert_eq!(r.field.button.as_ref().map(|b| b.button.label.as_str()), Some("Save"));
+    // "edited" shows under it.
+    assert!(rows(&mut p).iter().any(|r| matches!(&r.kind, PullKind::Controls { left, .. } if left.contains(&ItemControl::Text("edited".into())))));
+    key(&mut p, "!");
+    p.key(&Key::Enter, Mods::default());
+    assert!(waiting(&p).is_empty(), "Return is a new line");
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-edit")]);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-edit", Ok((418u32, format!("edit:{}", comment.id), Ok::<(), Error>(()))));
+    assert!(!p.editing() && dock_title(&p).is_none(), "saved: the field closes");
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    drop_tasks(&mut p);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, yours(&t))));
+
+    // Delete asks; Return on Cancel cancels.
+    let delete = control(&mut p, "Delete").unwrap();
+    assert_eq!(delete & 0xFF, C_DELETE);
+    p.click_item(delete);
+    let tag = format!("delete:418:issue:{}", comment.id);
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.clone()), Some(tag.clone()));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    // By keys: the comment selected, ⌫ asks, ⌘⌫ deletes.
+    p.click_item(delete);
+    p.key(&Key::Escape, Mods::default());
+    p.key(&Key::Backspace, Mods::default());
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.clone()), Some(tag));
+    p.key(&Key::Backspace, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-delete")]);
+    assert!(control(&mut p, "Deleting…").is_some());
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-delete", Ok((418u32, comment.id.clone(), Err::<(), Error>(Error::Other("Resource not accessible by integration".into())))));
+    let v = p.view(1.0).screen;
+    assert_eq!(v.banner.map(|b| (b.strong, b.text)), Some(("Not deleted.".to_string(), "Resource not accessible by integration".to_string())));
+    // `e` on the selected comment edits it too.
+    p.key(&Key::Char("e".into()), Mods::default());
+    assert_eq!(dock_title(&p).as_deref(), Some("Edit comment"));
+}
+
+/// Reactions show with their counts, lit where the viewer reacted; a click
+/// toggles one at once (and once while it is on its way); ☺ or `+` opens
+/// the picker, whose 1–8 react and Esc closes, the page staying.
+#[test]
+fn reactions_toggle_from_a_click_or_the_picker() {
+    let t = Temp::new("conv-react");
+    let mut p = yours_page(&t);
+    assert_eq!(reactions(&mut p), [("👍".to_string(), 2, true)]);
+    let thumbs = control(&mut p, "👍").unwrap();
+    assert_eq!(thumbs & 0xFF, C_REACT);
+    p.click_item(thumbs);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-react")]);
+    assert_eq!(reactions(&mut p), [("👍".to_string(), 1, false)], "taken back at once");
+    drop_tasks(&mut p);
+    p.click_item(thumbs);
+    assert!(waiting(&p).is_empty(), "once while on its way");
+    // GitHub refuses: as it was, and why.
+    let pr_id = detail(&t).summary.id;
+    give(&mut p, WRITE_LANE, "pr-react", Ok((418u32, pr_id.clone(), ReactionContent::ThumbsUp, Err::<(), Error>(Error::Other("locked".into())))));
+    assert_eq!(reactions(&mut p), [("👍".to_string(), 2, true)]);
+    // The picker: ☺, then a digit.
+    let pick = control(&mut p, "☺").unwrap();
+    assert_eq!(pick & 0xFF, C_PICK);
+    p.click_item(pick);
+    let picker: Vec<(String, Option<String>)> = rows(&mut p)
+        .into_iter()
+        .find_map(|r| match r.kind {
+            PullKind::Controls { left, .. } if left.len() == 8 => {
+                Some(left.into_iter().filter_map(|c| if let ItemControl::Reaction { emoji, key, .. } = c { Some((emoji, key)) } else { None }).collect())
+            }
+            _ => None,
+        })
+        .expect("the picker's row");
+    assert_eq!(picker[2], ("😄".to_string(), Some("3".to_string())));
+    key(&mut p, "3");
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-react")]);
+    assert!(reactions(&mut p).contains(&("😄".to_string(), 1, true)));
+    // Esc closes a picker, not the page.
+    p.click_item(pick);
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    assert!(rows(&mut p).iter().all(|r| !matches!(&r.kind, PullKind::Controls { left, .. } if left.len() == 8)));
+    // `+` on a comment the viewer may not react to says why.
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    for _ in 0..10 {
+        key(&mut p, "k");
+    }
+    p.key(&Key::Home, Mods::default());
+    key(&mut p, "j");
+    key(&mut p, "+");
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("No reaction.".into()));
+}
+
+/// The ⋯ menu: Edit title, Convert to draft and Close, each with its
+/// key's place; Close asks first and goes only with ⌘↩ or a click, for
+/// the state the dialog showed.
+#[test]
+fn the_menu_edits_the_title_and_closes_after_asking() {
+    let t = Temp::new("conv-menu");
+    let mut p = yours_page(&t);
+    key(&mut p, ".");
+    let entries: Vec<(String, bool, Option<String>)> = page(&p)
+        .rows
+        .into_iter()
+        .filter_map(|(_, r)| if let PullKind::MenuItem { label, selected, off, .. } = r.kind { Some((label, selected, off)) } else { None })
+        .collect();
+    assert_eq!(entries.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Edit title", "Convert to draft", "Close pull request"]);
+    assert!(entries[0].1 && entries.iter().all(|e| e.2.is_none()));
+    // j to Close; ↩ asks.
+    key(&mut p, "j");
+    key(&mut p, "j");
+    p.key(&Key::Enter, Mods::default());
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.as_str()), Some("state:418:close:open"));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty(), "Return on Cancel cancels");
+    // A click on its entry asks too; ⌘↩ closes.
+    key(&mut p, ".");
+    p.click_item(MENU_CODE + 2);
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-state")]);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-state", Ok((418u32, Ok::<(), Error>(()))));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    drop_tasks(&mut p);
+    // Closed meanwhile: a dialog of the open one changes nothing.
+    key(&mut p, ".");
+    p.click_item(MENU_CODE + 2);
+    let mut closed = yours(&t);
+    closed.summary.state = nyx_git::github::PrState::Closed;
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, closed)));
+    drop_tasks(&mut p);
+    p.key(&Key::Enter, cmd());
+    assert!(!waiting(&p).contains(&(WRITE_LANE, "pr-state")));
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not changed.".into()));
+    // The title: `t`, one line, ⌘↩ saves.
+    let mut p = yours_page(&t);
+    key(&mut p, "t");
+    assert_eq!(dock_title(&p).as_deref(), Some("Edit the title of #418"));
+    p.key(&Key::Enter, Mods::default());
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    assert_eq!(r.field.area.lines, ["Add fuzzy history palette (⌃R) with per-directory ranking"], "Return adds no line");
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-edit")]);
+    // Esc closes the menu, not the page; others may not close it.
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    key(&mut p, ".");
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    assert!(page(&p).rows.iter().all(|(_, r)| !matches!(r.kind, PullKind::MenuItem { .. })));
+    key(&mut p, ".");
+    let off: Vec<Option<String>> = page(&p).rows.into_iter().filter_map(|(_, r)| if let PullKind::MenuItem { off, .. } = r.kind { Some(off) } else { None }).collect();
+    assert!(off.iter().all(Option::is_some), "{off:?}");
+    p.click_item(MENU_CODE + 2);
+    assert!(p.dialog.is_none());
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Not available.".into()));
+}
+
+/// #418 with a failed GitHub Actions job the viewer may re-run.
+fn failing(t: &Temp) -> PullRequestDetail {
+    let mut d = yours(t);
+    d.viewer_can_push = true;
+    let c = &mut d.checks[0];
+    c.state = nyx_git::github::CheckState::Failed;
+    c.workflow = Some("CI".into());
+    c.required = true;
+    c.run = Some(nyx_git::github::ActionsRun { run_id: 42, job_id: 7 });
+    d
+}
+
+/// A failed Actions job shows its workflow and "Required"; Log (`l`) reads
+/// its failed steps into the page, cleaned; Re-run failed jobs (`u`) and
+/// Re-run all jobs (⇧U) ask, run once with ⌘↩ and read the page again.
+#[test]
+fn a_failed_check_shows_its_log_and_runs_again() {
+    let t = Temp::new("conv-checks");
+    let mut p = opened(&t);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, failing(&t))));
+    drop_tasks(&mut p);
+    let name = failing(&t).checks[0].name.clone();
+    let check = rows(&mut p).into_iter().find_map(|r| if let PullKind::Check { name, note, .. } = r.kind { Some((name, note)) } else { None }).unwrap();
+    assert_eq!(check.0, format!("CI / {name}"));
+    assert!(check.1.starts_with("Required"), "{}", check.1);
+    let log = control(&mut p, "Log").expect("Log");
+    assert_eq!(log & 0xFF, pull::C_LOG);
+    p.click_item(log);
+    assert_eq!(waiting(&p), [(super::super::github::FILES_LANE, "pr-log")]);
+    drop_tasks(&mut p);
+    let raw = "build\tRun tests\t2026-05-02T10:11:12.1234567Z \u{1b}[31merror\u{1b}[0m: test failed\u{7}\nbuild\tRun tests\t2026-05-02T10:11:13.0000000Z \u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\ \u{202e}txt";
+    give(&mut p, super::super::github::FILES_LANE, "pr-log", Ok((418u32, 7u64, Ok::<(String, bool), Error>((raw.to_string(), false)))));
+    let code: Vec<String> = rows(&mut p).into_iter().filter_map(|r| if let PullKind::Code { text, .. } = r.kind { Some(text) } else { None }).collect();
+    assert!(code.starts_with(&["error: test failed".to_string(), "link txt".to_string()]), "{code:?}");
+    // Hide log closes it; `l` on the check opens it again.
+    let hide = control(&mut p, "Hide log").unwrap();
+    p.click_item(hide);
+    assert!(rows(&mut p).iter().all(|r| !(matches!(r.kind, PullKind::Code { .. }) && r.card.is_some())));
+
+    // Re-run failed jobs: asks, Return cancels, ⌘↩ runs once.
+    let rerun = control(&mut p, "Re-run failed jobs").unwrap();
+    p.click_item(rerun);
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.as_str()), Some("rerun:418:42:1"));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    key(&mut p, "U");
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.as_str()), Some("rerun:418:42:0"));
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-rerun")]);
+    assert!(control(&mut p, "Re-running…").is_some());
+    drop_tasks(&mut p);
+    key(&mut p, "u");
+    assert!(p.dialog.is_none(), "not while it is on its way");
+    give(&mut p, WRITE_LANE, "pr-rerun", Ok((418u32, 42u64, Ok::<(), Error>(()))));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    // Without write access: off, and why.
+    let mut p = opened(&t);
+    let mut d = failing(&t);
+    d.viewer_can_push = false;
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d)));
+    drop_tasks(&mut p);
+    let off = rows(&mut p).into_iter().find_map(|r| match r.kind {
+        PullKind::Controls { left, right } => right.into_iter().find_map(|c| match c {
+            ItemControl::Button { button, .. } if button.label == "Re-run failed jobs" => Some((button.disabled, left.clone())),
+            _ => None,
+        }),
+        _ => None,
+    });
+    assert_eq!(off, Some((true, vec![ItemControl::Text("Re-running takes write access to the repository.".into())])));
+}
+
+#[test]
+fn a_log_is_cleaned_and_kept_to_its_end() {
+    let (lines, earlier) = pull::clean_log("a\tb\t2026-05-02T10:11:12.1234567Z one\ttwo\u{0}\u{1b}[2K\nplain");
+    assert_eq!((lines, earlier), (vec!["one    two".to_string(), "plain".to_string()], 0));
+    let long: String = (0..1000).map(|i| format!("j\ts\tline {i}\n")).collect();
+    let (lines, earlier) = pull::clean_log(&long);
+    assert_eq!((lines.len(), earlier, lines.last().map(String::as_str)), (400, 600, Some("line 999")));
+}
+
+/// Quote reply, on anyone's comment, the description and a thread's
+/// comment: the composer of the pull request (or of the thread) opens with
+/// the text quoted, after what a kept draft holds; `q` does the same on
+/// the selected comment.
+#[test]
+fn quote_reply_quotes_into_the_right_composer() {
+    let t = Temp::new("conv-quote");
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    let d = detail(&t);
+    let quotes: Vec<u32> = rows(&mut p)
+        .into_iter()
+        .flat_map(|r| match r.kind {
+            PullKind::Controls { right, .. } => right,
+            _ => Vec::new(),
+        })
+        .filter_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == "Quote reply" => Some(hit),
+            _ => None,
+        })
+        .collect();
+    assert!(quotes.len() >= 3, "{quotes:?}");
+    assert!(quotes.iter().all(|h| h & 0xFF == pull::C_QUOTE));
+    // The description, first.
+    p.click_item(quotes[0]);
+    assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    let first = d.body.trim_end().lines().next().unwrap();
+    assert_eq!(r.field.area.lines.first().map(String::as_str), Some(format!("> {first}").trim_end()));
+    // Typed after it, kept (Esc); another quote goes after the draft.
+    for c in ["o", "k"] {
+        key(&mut p, c);
+    }
+    p.key(&Key::Escape, Mods::default());
+    p.click_item(quotes[1]);
+    assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));
+    let Some(Dock::Reply(r)) = page(&p).dock else { panic!() };
+    let text = r.field.area.lines.join("\n");
+    assert!(text.contains("ok\n\n> "), "{text}");
+    p.click_action(pull::CANCEL);
+    // A thread's comment: that thread's composer.
+    let mut titles = Vec::new();
+    for &q in &quotes {
+        p.click_item(q);
+        titles.push(dock_title(&p).unwrap_or_default());
+        p.click_action(pull::CANCEL);
+    }
+    assert!(titles.iter().any(|t| t == "Reply to Zoë Ångström on rank.rs"), "{titles:?}");
+    // `q` on the selected comment.
+    let mut p = opened(&t);
+    drop_tasks(&mut p);
+    key(&mut p, "j");
+    key(&mut p, "q");
+    assert_eq!(dock_title(&p).as_deref(), Some("Comment on #418"));
+}
+
+/// #418 with Kenji asked (not answered) and Zoë having approved, the
+/// viewer allowed to change who reviews.
+fn reviewed(t: &Temp) -> PullRequestDetail {
+    use nyx_git::github::{Person, ReviewState};
+    let mut d = yours(t);
+    d.reviewers.truncate(2);
+    d.reviewers[0].who = Person { login: "kenji-m".into(), name: Some("Kenji Mori".into()) };
+    d.reviewers[0].handle = "kenji-m".into();
+    d.reviewers[0].requested = true;
+    d.reviewers[0].state = ReviewState::Pending;
+    d.reviewers[0].team = false;
+    d.reviewers[1].who = Person { login: "zoe-a".into(), name: Some("Zoë Ångström".into()) };
+    d.reviewers[1].handle = "zoe-a".into();
+    d.reviewers[1].requested = false;
+    d.reviewers[1].state = ReviewState::Approved;
+    d.suggested_reviewers = vec![Person { login: "ines-r".into(), name: Some("Inès Roy".into()) }, Person { login: "kenji-m".into(), name: None }];
+    d
+}
+
+/// Re-request review asks again at once (once while on its way); Remove
+/// request asks first and goes with ⌘⌫; Request a review (⇧A) opens a
+/// picker that takes typing, offers GitHub's suggestions and the people it
+/// finds, and asks the selected one with ⌘↩ or a click.
+#[test]
+fn reviewers_are_asked_again_asked_and_let_go() {
+    let t = Temp::new("conv-reviewers");
+    let mut p = opened(&t);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, reviewed(&t))));
+    drop_tasks(&mut p);
+    let again = control(&mut p, "Re-request review").expect("Re-request review");
+    assert_eq!(again & 0xFF, pull::C_REREQUEST);
+    p.click_item(again);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")]);
+    assert!(control(&mut p, "Requesting…").is_some());
+    p.click_item(again);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")], "once");
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-request", Ok((418u32, "zoe-a".to_string(), Ok::<(), Error>(()))));
+    assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")));
+    drop_tasks(&mut p);
+    // Remove request: asks; Return cancels, ⌘⌫ removes.
+    let remove = control(&mut p, "Remove request").expect("Remove request");
+    p.click_item(remove);
+    assert_eq!(p.dialog.as_ref().map(|d| d.tag.as_str()), Some("unrequest:418:kenji-m"));
+    p.key(&Key::Enter, Mods::default());
+    assert!(p.dialog.is_none() && waiting(&p).is_empty());
+    p.click_item(remove);
+    p.key(&Key::Backspace, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")]);
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-request", Ok((418u32, "kenji-m".to_string(), Err::<(), Error>(Error::Other("Reviews may only be requested from collaborators.".into())))));
+    assert_eq!(p.view(1.0).screen.banner.map(|b| b.strong), Some("Reviewers not changed.".into()));
+    drop_tasks(&mut p);
+    // The picker: suggestions first (never someone already asked).
+    p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
+    assert!(p.editing());
+    assert_eq!(waiting(&p), [(PULL_LANE, "pr-who")]);
+    drop_tasks(&mut p);
+    let entries = |p: &mut Panel| -> Vec<(String, bool)> { rows(p).into_iter().filter_map(|r| if let PullKind::MenuItem { label, selected, .. } = r.kind { Some((label, selected)) } else { None }).collect() };
+    assert_eq!(entries(&mut p), [("Inès Roy (ines-r)".to_string(), true)]);
+    // Typed: what GitHub finds for it, `g` and `?` included as text.
+    for c in ["g", "?"] {
+        key(&mut p, c);
+    }
+    p.key(&Key::Backspace, Mods::default());
+    p.key(&Key::Backspace, Mods::default());
+    for c in ["m", "a"] {
+        key(&mut p, c);
+    }
+    assert_eq!(waiting(&p).last(), Some(&(PULL_LANE, "pr-who")));
+    drop_tasks(&mut p);
+    let found = vec![nyx_git::github::Person { login: "mara-k".into(), name: Some("Mara Kim".into()) }, nyx_git::github::Person { login: "kenji-m".into(), name: None }];
+    give(&mut p, PULL_LANE, "pr-who", Ok(("ma".to_string(), Ok::<_, Error>(found))));
+    assert_eq!(entries(&mut p), [("Mara Kim (mara-k)".to_string(), true)]);
+    p.key(&Key::Enter, cmd());
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")]);
+    assert!(!p.editing(), "asked: the picker closes");
+    // A click on an entry asks too; Esc closes the picker, not the page.
+    drop_tasks(&mut p);
+    give(&mut p, WRITE_LANE, "pr-request", Ok((418u32, "mara-k".to_string(), Ok::<(), Error>(()))));
+    drop_tasks(&mut p);
+    let ask = rows(&mut p).into_iter().find_map(|r| match r.kind {
+        PullKind::Controls { left, .. } => left.into_iter().find_map(|c| match c {
+            ItemControl::Button { button, hit } if button.label == "Request a review" => Some(hit),
+            _ => None,
+        }),
+        _ => None,
+    });
+    p.click_item(ask.expect("Request a review"));
+    drop_tasks(&mut p);
+    p.click_item(pull::PICK_CODE);
+    assert_eq!(waiting(&p), [(WRITE_LANE, "pr-request")]);
+    drop_tasks(&mut p);
+    p.key(&Key::Char("A".into()), Mods { shift: true, ..Mods::default() });
+    p.key(&Key::Escape, Mods::default());
+    assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
+    assert!(!p.editing());
+}

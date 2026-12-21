@@ -47,10 +47,21 @@ adds this to `~/.zshrc` (see [Setup](#setup)); or add it yourself:
 
 ```zsh
 _nyx_preexec() { printf '\e]133;C\a' }
-_nyx_precmd() { printf '\e]133;D;%s\a' "$?" }
+_nyx_precmd() { printf '\e]133;D;%s\a\e]133;A\a' "$?" }
 preexec_functions+=(_nyx_preexec)
 precmd_functions=(_nyx_precmd $precmd_functions)
 ```
+
+The `A` mark (where the prompt starts) also keeps the prompt whole when the
+pane's width changes, for example when the Git panel opens: NyX clears the
+prompt and the shell draws it again for the new width, instead of the old
+prompt being rewrapped (a right-aligned clock would land on a row of its own
+and the redraw would leave blank rows behind). A shell that sends
+`OSC 133 ; A ; redraw=0` keeps its prompt rewrapped as before; with
+`redraw=last` only the prompt's last line is cleared. Without the mark, or
+while a command runs, rows are rewrapped as usual. `nyx setup zsh` updates a
+block an older NyX added; shells already open keep the old functions until
+they are restarted.
 
 ## Segments from programs
 

@@ -31,9 +31,6 @@ pub struct GraphRow {
     pub color: usize,
     /// The commit has more than one parent: drawn as a square, not a dot.
     pub merge: bool,
-    /// A line comes into the commit from the row above. False for a branch
-    /// tip (the newest commit of its line).
-    pub from_above: bool,
     /// Segments from this row to the next: lines passing by, and the lines
     /// from the commit to its parents. Sorted by `from`, then `to`.
     pub edges: Vec<Edge>,
@@ -93,7 +90,6 @@ impl Graph {
     /// The row for the next commit, given its full SHA and parents' SHAs.
     pub fn row(&mut self, sha: &str, parents: &[String]) -> GraphRow {
         let expected = self.lane_of(sha);
-        let from_above = expected.is_some();
         let (lane, color) = match expected {
             Some(i) => {
                 let line = self.lanes[i].take().expect("lane_of found it");
@@ -142,7 +138,7 @@ impl Graph {
         }
         edges.sort_by_key(|e| (e.from, e.to));
         let width = edges.iter().map(|e| e.from.max(e.to) + 1).fold(lane + 1, usize::max);
-        GraphRow { lane, color, merge: parents.len() > 1, from_above, edges, width }
+        GraphRow { lane, color, merge: parents.len() > 1, edges, width }
     }
 }
 
@@ -175,7 +171,6 @@ mod tests {
         assert_eq!(edges(&rows[1]), [(0, 0)]);
         // The root commit ends its line.
         assert_eq!(edges(&rows[2]), []);
-        assert!(!rows[0].from_above && rows[1].from_above && rows[2].from_above);
         assert_eq!(rows.iter().map(|r| r.width).collect::<Vec<_>>(), [1, 1, 1]);
     }
 
@@ -211,10 +206,10 @@ mod tests {
     fn two_open_branches() {
         // Two tips that are not merged anywhere, both from a.
         let rows = layout(&[("x2", "x1"), ("y1", "a"), ("x1", "a"), ("a", "")]);
-        assert_eq!((rows[0].lane, rows[0].from_above), (0, false));
+        assert_eq!(rows[0].lane, 0);
         assert_eq!(edges(&rows[0]), [(0, 0)]);
         // y1 starts a new line in the next free lane, with a new colour.
-        assert_eq!((rows[1].lane, rows[1].from_above), (1, false));
+        assert_eq!(rows[1].lane, 1);
         assert_ne!(rows[1].color, rows[0].color);
         assert_eq!(edges(&rows[1]), [(0, 0), (1, 1)]);
         // x1 → a, which lane 1 awaits already: lane 1 joins lane 0, so the

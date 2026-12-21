@@ -851,9 +851,10 @@ fn osc133_mark_on_a_wrapped_row_survives_reflow() {
     t.resize(8, 3);
     assert_eq!(t.semantic_marks(), vec![(0, SemanticMark::InputStart)]);
 
-    // A line with marks on both its rows keeps both when they stay apart.
+    // A line with marks on both its rows keeps both when they stay apart
+    // (a prompt the shell does not redraw, so it is rewrapped).
     let mut t = term(4, 3);
-    feed(&mut t, "\x1b]133;A\x07abcde\x1b]133;B\x07fgh");
+    feed(&mut t, "\x1b]133;A;redraw=0\x07abcde\x1b]133;B\x07fgh");
     t.resize(2, 4);
     let marks = t.semantic_marks();
     assert_eq!(marks.len(), 2, "{marks:?}");
@@ -4092,4 +4093,155 @@ fn detected_urls_keep_query_and_balanced_parens() {
     feed(&mut t, "[docs](https://en.wikipedia.org/wiki/Foo_(bar)).");
     let l = t.link_at(Point::new(0, 10)).unwrap();
     assert_eq!(l.uri, "https://en.wikipedia.org/wiki/Foo_(bar)");
+}
+
+// ----- prompt on a width change -------------------------------------------
+
+/// The first row of a two-row prompt as starship draws it: pills on the
+/// left, a clock right-aligned so the row is exactly `cols` wide.
+fn prompt_pills(cols: usize) -> String {
+    let (left, right) = ("NyX ~/nyx main", "@ 10:49");
+    format!("{left}{}\x1b[2m{right}\x1b[0m", " ".repeat(cols - left.len() - right.len()))
+}
+
+fn prompt_pills_text(cols: usize) -> String {
+    let (left, right) = ("NyX ~/nyx main", "@ 10:49");
+    format!("{left}{}{right}", " ".repeat(cols - left.len() - right.len()))
+}
+
+/// zsh drawing the prompt at `cols`: precmd's marks (`marks`), then the
+/// prompt with its leading blank row, the pill row and "❯ ".
+fn zsh_prompt(cols: usize, marks: &str) -> String {
+    format!("{marks}\r\x1b[0m\x1b[J\r\n{}\r\n\x1b[1m❯\x1b[0m ", prompt_pills(cols))
+}
+
+/// zsh on SIGWINCH at that prompt, as captured from zsh 5.9 with starship:
+/// back up the two rows the prompt took above the cursor when it drew it,
+/// erase below and draw it again for `cols`, with the line typed so far.
+fn zsh_redraw(cols: usize, typed: &str) -> String {
+    format!("\r\r\x1b[A\x1b[A\x1b[0m\x1b[J\r\n{}\r\n\x1b[1m❯\x1b[0m {typed}", prompt_pills(cols))
+}
+
+const ZSH_MARKS: &str = "\x1b]133;D;0\x07\x1b]133;A\x07";
+
+/// With the shell at a marked prompt, a width change clears the prompt and
+/// keeps the cursor as many rows below its start as it was, so the shell's
+/// redraw lands on the prompt's first row: the clock stays on the pill row
+/// at the right edge, "❯" right below it, no blank rows are added and the
+/// lines above are as they were. Several width changes before one redraw
+/// (a window dragged) do the same.
+#[test]
+fn width_change_at_a_marked_prompt_leaves_one_clean_prompt() {
+    let mut t = term(60, 8);
+    feed(&mut t, "out 1\r\nout 2\r\n");
+    feed(&mut t, &zsh_prompt(60, ZSH_MARKS));
+    feed(&mut t, "novelty");
+    assert_eq!(screen(&t)[..5], ["out 1", "out 2", "", prompt_pills_text(60).as_str(), "❯ novelty"]);
+    let check = |t: &Terminal, cols: usize| {
+        let mut want = vec!["out 1".to_string(), "out 2".into(), String::new(), prompt_pills_text(cols), "❯ novelty".into()];
+        want.resize(8, String::new());
+        assert_eq!(screen(t), want, "at {cols} columns");
+        assert_eq!(cursor(t), (9, 4), "at {cols} columns");
+        assert_eq!(t.history_len(), 0, "at {cols} columns");
+        assert_eq!(t.row(2).unwrap().mark(), SemanticMark::PromptStart);
+    };
+    for cols in [40, 70, 25, 60] {
+        t.resize(cols, 8);
+        // Cleared, the cursor two rows below the prompt's start.
+        assert_eq!(screen(&t)[..3], ["out 1", "out 2", ""]);
+        assert!(screen(&t)[3..].iter().all(String::is_empty), "{:?}", screen(&t));
+        assert_eq!(cursor(&t), (0, 4));
+        feed(&mut t, &zsh_redraw(cols, "novelty"));
+        check(&t, cols);
+    }
+    // Quick changes in a row, one redraw at the end.
+    t.resize(30, 8);
+    t.resize(45, 8);
+    t.resize(26, 8);
+    t.resize(50, 8);
+    feed(&mut t, &zsh_redraw(50, "novelty"));
+    check(&t, 50);
+}
+
+/// The prompt at the top of an empty screen, and at the bottom of a full
+/// one: no row of scrollback is lost and nothing scrolls.
+#[test]
+fn width_change_at_a_marked_prompt_at_the_top_or_bottom() {
+    let mut t = term(60, 6);
+    feed(&mut t, &zsh_prompt(60, ZSH_MARKS));
+    t.resize(40, 6);
+    feed(&mut t, &zsh_redraw(40, ""));
+    assert_eq!(screen(&t), ["", prompt_pills_text(40).as_str(), "❯", "", "", ""]);
+    assert_eq!(cursor(&t), (2, 2));
+    assert_eq!(t.history_len(), 0);
+
+    let mut t = term(60, 6);
+    for i in 0..20 {
+        feed(&mut t, &format!("output line {i}\r\n"));
+    }
+    feed(&mut t, &zsh_prompt(60, ZSH_MARKS));
+    let history = t.history_len();
+    let before: Vec<String> = (-(history as i32)..3).map(|y| text(&t, y)).collect();
+    for cols in [40, 80, 33] {
+        t.resize(cols, 6);
+        feed(&mut t, &zsh_redraw(cols, "ls"));
+        assert_eq!(t.history_len(), history, "at {cols} columns");
+        let after: Vec<String> = (-(history as i32)..3).map(|y| text(&t, y)).collect();
+        assert_eq!(after, before, "at {cols} columns");
+        assert_eq!(screen(&t)[3..], ["", prompt_pills_text(cols).as_str(), "❯ ls"]);
+        assert_eq!(cursor(&t), (4, 5));
+    }
+}
+
+/// Without a prompt start mark (no shell integration, or a shell that only
+/// marks commands), with `redraw=0`, and while a command runs, rows are
+/// rewrapped as before: the old prompt's clock goes to a row of its own.
+#[test]
+fn width_change_without_a_prompt_mark_rewraps_as_before() {
+    for marks in ["", "\x1b]133;D;0\x07", "\x1b]133;A;redraw=0\x07"] {
+        let mut t = term(60, 8);
+        feed(&mut t, "out 1\r\n");
+        feed(&mut t, &zsh_prompt(60, marks));
+        feed(&mut t, "novelty");
+        t.resize(40, 8);
+        let pills = prompt_pills_text(60);
+        assert_eq!(screen(&t)[..5], ["out 1", "", pills[..40].trim_end(), pills[40..].trim_end(), "❯ novelty"], "{marks:?}");
+        assert_eq!(cursor(&t), (9, 4));
+        // zsh's redraw backs up two rows, one too few: a blank row is left.
+        feed(&mut t, &zsh_redraw(40, "novelty"));
+        assert_eq!(screen(&t)[..5], ["out 1", "", "", prompt_pills_text(40).as_str(), "❯ novelty"], "{marks:?}");
+    }
+
+    // A command runs: its output start is the nearest mark, nothing is cleared.
+    let mut t = term(60, 8);
+    feed(&mut t, &zsh_prompt(60, ZSH_MARKS));
+    feed(&mut t, "make\r\n\x1b]133;C\x07building\r\n");
+    t.resize(40, 8);
+    let pills = prompt_pills_text(60);
+    assert_eq!(screen(&t)[..5], ["", pills[..40].trim_end(), pills[40..].trim_end(), "❯ make", "building"]);
+    assert_eq!(cursor(&t), (0, 5));
+
+    // A full-screen program on the alternate screen: the main screen is
+    // rewrapped as before.
+    let mut t = term(60, 8);
+    feed(&mut t, &zsh_prompt(60, ZSH_MARKS));
+    feed(&mut t, "\x1b[?1049h");
+    t.resize(40, 8);
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(screen(&t)[..4], ["", pills[..40].trim_end(), pills[40..].trim_end(), "❯"]);
+}
+
+/// `redraw=last`: only the prompt's last line is cleared; the rows before
+/// it are rewrapped.
+#[test]
+fn width_change_with_redraw_last_clears_only_the_last_line() {
+    let mut t = term(20, 6);
+    feed(&mut t, "\x1b]133;A;redraw=last\x07top line\r\n$ ");
+    feed(&mut t, &"x".repeat(25));
+    assert_eq!(screen(&t)[..3], ["top line", &format!("$ {}", "x".repeat(18)), "xxxxxxx"]);
+    assert_eq!(cursor(&t), (7, 2));
+    t.resize(10, 6);
+    assert_eq!(screen(&t)[..3], ["top line", "", ""]);
+    assert_eq!(cursor(&t), (0, 2));
+    assert_eq!(t.row(0).unwrap().mark(), SemanticMark::PromptStart);
 }

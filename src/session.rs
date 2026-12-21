@@ -62,10 +62,17 @@ pub struct SidebarState {
 }
 
 /// A window's Git panel.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GitState {
     #[serde(default)]
     pub open: bool,
+    /// The section shown, by its letter after `g` ("o", "p", "c", "b");
+    /// none, or one not known, is the Overview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<char>,
+    /// Expanded over the panes (⇧⌘\).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expanded: bool,
 }
 
 fn sidebar_width() -> f32 {
@@ -563,13 +570,19 @@ mod tests {
     #[test]
     fn git_panel_is_kept_per_window() {
         let mut saved = session();
-        saved.windows[1].git = Some(GitState { open: true });
+        saved.windows[1].git = Some(GitState { open: true, ..GitState::default() });
         let text = saved.to_text().unwrap();
         let loaded = Session::parse(&text).unwrap();
-        assert_eq!((loaded.windows[0].git, loaded.windows[1].git), (None, Some(GitState { open: true })));
+        assert_eq!((loaded.windows[0].git, loaded.windows[1].git), (None, Some(GitState { open: true, ..GitState::default() })));
         let bad = text.replace("[windows.git]\nopen = true\n", "git = \"open\"\n");
         assert_ne!(bad, text);
         assert_eq!(Session::parse(&bad).unwrap().windows[1].git, None);
+        // The section and the expanded panel come back too; a session of
+        // before them reads as the Overview, not expanded.
+        saved.windows[1].git = Some(GitState { open: true, section: Some('p'), expanded: true });
+        let loaded = Session::parse(&saved.to_text().unwrap()).unwrap();
+        assert_eq!(loaded.windows[1].git, Some(GitState { open: true, section: Some('p'), expanded: true }));
+        assert!(text.contains("[windows.git]\nopen = true\n") && !text.contains("section"), "{text}");
     }
 
     #[test]

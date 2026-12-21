@@ -112,6 +112,17 @@ pub trait Measure {
     fn text_width(&mut self, text: &str, font: Font, size: f32) -> f32;
 }
 
+/// A measure for tests: every character 0.6 of the size wide.
+#[cfg(test)]
+pub struct FakeMeasure;
+
+#[cfg(test)]
+impl Measure for FakeMeasure {
+    fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
+        text.chars().count() as f32 * size * 0.6
+    }
+}
+
 /// One terminal pane to draw.
 pub struct PaneView<'a> {
     /// Stable id of the pane, used as the key of the renderer's row cache.

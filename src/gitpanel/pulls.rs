@@ -6,17 +6,18 @@
 //! with a banner when GitHub cannot be reached. Without `gh`, signed out,
 //! or off GitHub, the section says so and what to do.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use nyx_git::Error;
-use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, PrState, PullRequest, ReviewSummary, filter_prs};
+use nyx_git::github::{Cached, CheckState, GitHub, PrCounts, PrFilter, PrPage, PrSort, PrState, PullRequest, ReviewSummary, filter_prs};
 
 use super::github::{Access, CACHE_LANE, COUNTS_LANE, LIST_LANE};
 use super::list::Page;
 use super::pull::{self, Pull};
+use super::create::{self, Create};
 use super::review::{self, Review};
 use super::screen::{self, BANNER, Command, Ctx, Reply, Screen};
-use super::shared::ago;
+use super::shared::{ago, epoch, short_age};
 use super::worker::{Done, Job};
 use super::{Key, Mods};
 use crate::ui::git::pr::{Cell, FilterChip, Head, Line, Row};
@@ -24,6 +25,10 @@ use crate::ui::git::{BannerView, Block, BlockView, Body, ButtonKind, ButtonView,
 
 /// The index `action` gets for a click on filter chip `k`.
 pub const CHIP: u8 = 10;
+/// The sort button over the list: its menu (`s`).
+pub const SORT: u8 = 20;
+/// New pull request (`n`), on the list.
+pub const NEW: u8 = 21;
 /// A list's first page is read again after this long when the section
 /// shows again (or the store read GitHub again).
 const FRESH: std::time::Duration = std::time::Duration::from_secs(60);
@@ -50,6 +55,7 @@ struct Listed {
 /// What was kept on disk of a filter's list and of the counts.
 struct Kept {
     filter: PrFilter,
+    sort: PrSort,
     list: Option<Cached<PrPage>>,
     counts: Option<PrCounts>,
 }
@@ -58,8 +64,10 @@ struct Kept {
 const COUNTS_KEY: &str = "counts";
 
 /// The answer of a list read.
-struct Listing {
+pub(crate) struct Listing {
     filter: PrFilter,
+    /// The order it was read in: an answer of another order is dropped.
+    sort: PrSort,
     page: PrPage,
     /// It is the page after the rows shown.
     more: bool,
@@ -73,6 +81,12 @@ struct Listing {
 #[derive(Default)]
 pub struct Pulls {
     filter: Filter,
+    /// The order the lists are read in, and what was chosen in each
+    /// repository this session (by its root).
+    sort: PrSort,
+    sorts: std::collections::HashMap<std::path::PathBuf, PrSort>,
+    /// The sort menu is open over the list.
+    sorting: bool,
     lists: [Option<Listed>; 5],
     /// A read of each filter's list is out.
     reading: [bool; 5],
@@ -100,6 +114,8 @@ pub struct Pulls {
     pull: Pull,
     /// The review of the pull request open (`N:review`).
     review: Review,
+    /// The form of a new pull request (`new:BRANCH`).
+    create: Create,
 }
 
 /// The filter shown, `Open` at first.
@@ -123,21 +139,6 @@ fn list_tag(f: PrFilter) -> &'static str {
         PrFilter::ReviewRequested => "prs-review",
         PrFilter::Draft => "prs-draft",
         PrFilter::Merged => "prs-merged",
-    }
-}
-
-/// Seconds since the epoch.
-pub fn epoch(t: SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
-/// "2h", "3d", "now": how old something of `then` (seconds since the
-/// epoch) is, short.
-pub fn short_age(then: i64, now: SystemTime) -> String {
-    let secs = (epoch(now) - then).max(0) as u64;
-    match ago(secs).strip_suffix(" ago") {
-        Some(a) => a.to_string(),
-        None => "now".into(),
     }
 }
 
@@ -217,8 +218,8 @@ fn retry() -> ButtonView {
 }
 
 /// The section's notice when GitHub cannot be used, if it cannot.
-pub fn access_notice(access: &Access, what: &str) -> Option<Body> {
-    let lower = what.to_lowercase();
+pub fn access_notice(access: &Access) -> Option<Body> {
+    let (what, lower) = ("Pull requests", "pull requests");
     match access {
         Access::Unknown | Access::Checking | Access::Ready | Access::Offline(_) => None,
         Access::NotGitHub => Some(screen::empty(
@@ -288,7 +289,65 @@ impl Pulls {
 
     /// The pull request of list row `row` (row 0 is the chips).
     fn at(&self, row: usize, ctx: &Ctx) -> Option<&PullRequest> {
+        if self.sorting {
+            return None;
+        }
         row.checked_sub(1).and_then(|i| self.visible(ctx).get(i).copied())
+    }
+
+    /// The order chosen in this repository, if it is not the one the
+    /// lists are of: they are dropped, to be read in it.
+    fn sync_sort(&mut self, ctx: &Ctx) {
+        let want = ctx.repo.root.as_ref().and_then(|r| self.sorts.get(r)).copied().unwrap_or_default();
+        if want != self.sort {
+            self.sort = want;
+            self.lists = Default::default();
+            self.kept = [false; 5];
+            self.errors = Default::default();
+            self.reading = [false; 5];
+            self.more = false;
+            self.asked = None;
+            for r in &mut self.reads {
+                *r += 1;
+            }
+        }
+    }
+
+    /// Read the lists in the order `sort` from now on, in this repository.
+    fn set_sort(&mut self, sort: PrSort, ctx: &Ctx) {
+        if let Some(root) = &ctx.repo.root {
+            self.sorts.insert(root.clone(), sort);
+        }
+        if sort == self.sort {
+            return;
+        }
+        self.sync_sort(ctx);
+        self.load_kept(ctx);
+        if reachable(ctx) {
+            self.load(ctx);
+        }
+    }
+
+    /// The sort menu, open or shut (`s`, the sort button); open, its
+    /// current entry is selected.
+    fn toggle_sorting(&mut self) -> Reply {
+        self.sorting = !self.sorting;
+        if self.sorting {
+            let at = PrSort::ALL.iter().position(|&s| s == self.sort).unwrap_or(0);
+            return Reply::Select(1 + at);
+        }
+        Reply::Handled
+    }
+
+    /// The menu's rows: an entry per order, the current one marked.
+    fn sort_rows(&self) -> Vec<RowView> {
+        PrSort::ALL
+            .iter()
+            .map(|&s| {
+                let right = if s == self.sort { vec![crate::ui::git::Inline::Text(Span::plain("current").tone(Tone::Mint))] } else { Vec::new() };
+                RowView::One(crate::ui::git::OneLine { text: vec![Span::plain(s.label())], right, hints: vec![Hint::new(&["↩"], "sort")], ..Default::default() })
+            })
+            .collect()
     }
 
     /// Read the counts and the shown list's first page.
@@ -304,6 +363,7 @@ impl Pulls {
         let read = self.reads[index(f)];
         self.more = false;
         let cache = ctx.github.cache().map(std::path::Path::to_path_buf);
+        let sort = self.sort;
         let (counts, dir) = (gh.clone(), cache.clone());
         ctx.run(
             Job::new(COUNTS_LANE, "prs-counts", move |_| {
@@ -315,7 +375,7 @@ impl Pulls {
             })
             .coalesced(),
         );
-        ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, cache.as_deref(), read)).coalesced());
+        ctx.run(Job::new(LIST_LANE, list_tag(f), move |_| read_list(&gh, f, sort, cache.as_deref(), read)).coalesced());
     }
 
     /// Show the shown filter's list as it was last read, kept on disk,
@@ -330,9 +390,9 @@ impl Pulls {
             return;
         }
         self.kept[i] = true;
-        let (f, counts) = (self.filter.0, self.counts.is_none());
+        let (f, sort, counts) = (self.filter.0, self.sort, self.counts.is_none());
         ctx.run(Job::new(CACHE_LANE, "prs-kept", move |_| {
-            Ok::<_, Error>(Kept { filter: f, list: gh.load_list(&dir, f), counts: if counts { gh.load_value(&dir, COUNTS_KEY).map(|c| c.value) } else { None } })
+            Ok::<_, Error>(Kept { filter: f, sort, list: gh.load_list(&dir, f, sort), counts: if counts { gh.load_value(&dir, COUNTS_KEY).map(|c| c.value) } else { None } })
         }));
     }
 
@@ -365,15 +425,15 @@ impl Pulls {
         let Some(gh) = ctx.github.handle().cloned() else {
             return;
         };
-        if self.more || row.is_none_or(|r| r + AHEAD < n + 1) || !ctx.filter.trim().is_empty() {
+        if self.more || self.sorting || row.is_none_or(|r| r + AHEAD < n + 1) || !ctx.filter.trim().is_empty() {
             return;
         }
         self.more = true;
-        let f = self.filter.0;
+        let (f, sort) = (self.filter.0, self.sort);
         let read = self.reads[index(f)];
         ctx.run(Job::new(LIST_LANE, "prs-more", move |_| {
-            let page = gh.pull_requests(f, Some(&next))?;
-            Ok(Listing { filter: f, page, more: true, read, fetched_at: epoch(SystemTime::now()), offline: None })
+            let page = gh.pull_requests(f, sort, Some(&next))?;
+            Ok(Listing { filter: f, sort, page, more: true, read, fetched_at: epoch(SystemTime::now()), offline: None })
         }));
     }
 
@@ -430,7 +490,8 @@ impl Pulls {
             meta.push(Span::mono(&name).tone(Tone::Dim));
             meta.push(Span::plain(" on GitHub").tone(Tone::Dim));
         }
-        Head { chips, meta }
+        let sort = ButtonView { label: self.sort.short().into(), kind: ButtonKind::Ghost, icon: Some(Icon::ChevronDown), keys: Some("s".into()), disabled: false };
+        Head { chips, meta, sort: Some(crate::ui::git::RowButton { button: sort, action: SORT }) }
     }
 
     fn list_view(&self, ctx: &Ctx) -> ScreenView {
@@ -442,7 +503,10 @@ impl Pulls {
             Hint::new(&["1–5"], "filters"),
             Hint::new(&["/"], "filter"),
         ];
-        let base = ScreenView { footer: footer.clone(), ..ScreenView::default() };
+        // New pull request, of the branch checked out.
+        let new = ButtonView { label: "New pull request".into(), kind: ButtonKind::Default, icon: Some(Icon::Plus), keys: Some("n".into()), disabled: self.new_head(ctx).is_none() };
+        let tools = vec![crate::ui::git::ActionView { button: new, action: NEW }];
+        let base = ScreenView { footer: footer.clone(), tools, ..ScreenView::default() };
         if ctx.repo.root.is_none() {
             let body = match &ctx.repo.dir {
                 Some(_) => screen::not_a_repo(&ctx.repo.shown_dir()),
@@ -452,7 +516,7 @@ impl Pulls {
         }
         let access = &ctx.github.access;
         let cached = self.current().is_some();
-        if let Some(body) = access_notice(access, "Pull requests") {
+        if let Some(body) = access_notice(access) {
             return ScreenView { body, footer: screen::section_hints(), ..ScreenView::default() };
         }
         let i = index(self.filter.0);
@@ -476,6 +540,11 @@ impl Pulls {
             return ScreenView { body, ..base };
         }
         let mut rows = vec![RowView::Pr(Line::Head(self.head(ctx)))];
+        if self.sorting {
+            rows.extend(self.sort_rows());
+            let footer = vec![Hint::new(&["j", "k"], "move"), Hint::new(&["↩"], "sort by it"), Hint::new(&["s"], "close"), Hint::new(&["Esc"], "close")];
+            return ScreenView { filter: Some("Filter by title, author, branch or #number".into()), body: Body::Rows(rows), footer, ..base };
+        }
         let shown = self.visible(ctx);
         for pr in &shown {
             rows.push(RowView::Pr(Line::Row(row(pr, ctx))));
@@ -534,6 +603,10 @@ impl Pulls {
     }
 
     fn list_key(&mut self, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
+        // Not a repository: ⌘↩ starts one, as the notice's button does.
+        if *key == Key::Enter && m.cmd && !m.shift && !m.alt && !m.ctrl && ctx.repo.root.is_none() && ctx.repo.dir.is_some() {
+            return Reply::Command(Command::InitRepo);
+        }
         if m.cmd || m.ctrl || m.alt {
             return Reply::Ignored;
         }
@@ -546,6 +619,8 @@ impl Pulls {
                 self.refresh(ctx);
                 Reply::Handled
             }
+            "s" if !signed_out && ctx.repo.root.is_some() => self.toggle_sorting(),
+            "n" if !signed_out => self.new_pr(ctx),
             d if d.len() == 1 && ("1"..="5").contains(&d) => {
                 let k = d.parse::<usize>().unwrap_or(1) - 1;
                 self.set_filter(PrFilter::ALL[k], ctx);
@@ -584,6 +659,12 @@ impl Pulls {
     /// one loaded (from the Overview).
     fn sync_page(&mut self, page: &Page, ctx: &Ctx) {
         if let Page::Detail(id) = page
+            && let Some(head) = create::head_of(id)
+        {
+            self.create.open(head, ctx);
+            return;
+        }
+        if let Page::Detail(id) = page
             && let Ok(n) = id.split(':').next().unwrap_or_default().parse::<u32>()
         {
             if self.pull.number() != Some(n) {
@@ -594,6 +675,43 @@ impl Pulls {
             if is_review(id) && self.review.number() != Some(n) {
                 self.review.open(n, None, self.pull.detail_ref(), self.pull.files_of(), ctx);
             }
+        }
+    }
+
+    /// The branch a new pull request is of: the one checked out.
+    fn new_head(&self, ctx: &Ctx) -> Option<String> {
+        if ctx.repo.root.is_none() || matches!(ctx.github.access, Access::NotSignedIn(_) | Access::GhMissing) {
+            return None;
+        }
+        ctx.git.status.as_ref()?.head.branch().map(str::to_string)
+    }
+
+    /// `n`, or New pull request: the form for the branch checked out.
+    fn new_pr(&mut self, ctx: &Ctx) -> Reply {
+        let Some(head) = self.new_head(ctx) else {
+            return Reply::Handled;
+        };
+        self.create.open(&head, ctx);
+        Reply::Push(create::page(&head))
+    }
+
+    /// A `#123` of a body was followed: the page of that pull request
+    /// when it is one this repository's lists or "Needs your attention"
+    /// read, over this one (Esc comes back); else GitHub's page of it,
+    /// which goes on to a pull request when it is one.
+    fn take_jump(&mut self, reply: Reply, ctx: &Ctx) -> Reply {
+        let Some(n) = self.pull.take_jump() else {
+            return reply;
+        };
+        let summary = self.lists.iter().flatten().flat_map(|l| l.prs.iter()).find(|p| p.number == n).cloned();
+        let summary = summary.or_else(|| ctx.github.attention.iter().flatten().find(|a| a.pr.number == n).map(|a| a.pr.clone()));
+        if let Some(pr) = summary {
+            self.pull.open(n, Some(pr), ctx);
+            return Reply::Push(Page::Detail(n.to_string()));
+        }
+        match self.pull.summary().and_then(|p| pull::resolve_link(&format!("#{n}"), &p.url, &p.base)) {
+            Some(url) => Reply::Command(Command::OpenUrl(url)),
+            None => reply,
         }
     }
 
@@ -622,20 +740,27 @@ impl Pulls {
     }
 }
 
-/// The first page of filter `f`, cached in `cache` when read, and read
-/// from it when GitHub cannot be reached.
-fn read_list(gh: &GitHub, f: PrFilter, cache: Option<&std::path::Path>, read: u64) -> Result<Listing, Error> {
-    match gh.pull_requests(f, None) {
+/// The open list's answer of `page`, read `fetched_at` (tests of other
+/// sections give it as the worker would).
+#[cfg(test)]
+pub(crate) fn open_listing(page: PrPage, fetched_at: i64) -> Listing {
+    Listing { filter: PrFilter::Open, sort: PrSort::Updated, page, more: false, read: 0, fetched_at, offline: None }
+}
+
+/// The first page of filter `f` in the order `sort`, cached in `cache`
+/// when read, and read from it when GitHub cannot be reached.
+fn read_list(gh: &GitHub, f: PrFilter, sort: PrSort, cache: Option<&std::path::Path>, read: u64) -> Result<Listing, Error> {
+    match gh.pull_requests(f, sort, None) {
         Ok(page) => {
             let fetched_at = epoch(SystemTime::now());
             if let Some(dir) = cache {
                 // A cache that cannot be written is only a loss offline.
-                let _ = gh.save_list(dir, f, &Cached { value: page.clone(), fetched_at });
+                let _ = gh.save_list(dir, f, sort, &Cached { value: page.clone(), fetched_at });
             }
-            Ok(Listing { filter: f, page, more: false, read, fetched_at, offline: None })
+            Ok(Listing { filter: f, sort, page, more: false, read, fetched_at, offline: None })
         }
-        Err(e @ (Error::Offline(_) | Error::TimedOut)) => match cache.and_then(|dir| gh.load_list(dir, f)) {
-            Some(c) => Ok(Listing { filter: f, page: c.value, more: false, read, fetched_at: c.fetched_at, offline: Some(e.to_string()) }),
+        Err(e @ (Error::Offline(_) | Error::TimedOut)) => match cache.and_then(|dir| gh.load_list(dir, f, sort)) {
+            Some(c) => Ok(Listing { filter: f, sort, page: c.value, more: false, read, fetched_at: c.fetched_at, offline: Some(e.to_string()) }),
             None => Err(e),
         },
         Err(e) => Err(e),
@@ -646,6 +771,7 @@ impl Screen for Pulls {
     fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         match page {
             Page::List => self.list_view(ctx),
+            Page::Detail(id) if is_new(id) => self.create.view(ctx),
             Page::Detail(id) if is_review(id) => self.review.view(self.pull.detail_ref(), self.pull.summary(), ctx),
             Page::Detail(_) => {
                 let extra = self.banner(ctx).filter(|_| self.checkout.is_some() || self.checkout_failed.is_some());
@@ -666,15 +792,23 @@ impl Screen for Pulls {
 
     fn enter(&mut self, page: &Page, row: Option<usize>, ctx: &Ctx) -> Reply {
         match page {
+            Page::Detail(id) if is_new(id) => self.create.enter(ctx),
             Page::Detail(id) if is_review(id) => self.review.enter(),
             Page::Detail(_) => {
                 let reply = self.pull.enter(ctx);
                 self.take_review(ctx);
-                reply
+                self.take_jump(reply, ctx)
+            }
+            // The sort menu: ↩ sorts by the entry selected.
+            Page::List if self.sorting => {
+                self.sorting = false;
+                if let Some(&s) = row.and_then(|r| r.checked_sub(1)).and_then(|i| PrSort::ALL.get(i)) {
+                    self.set_sort(s, ctx);
+                }
+                Reply::Handled
             }
             // Signed out, ↩ is the notice's button.
             Page::List if matches!(ctx.github.access, Access::NotSignedIn(_)) && ctx.repo.root.is_some() => {
-                let _ = row;
                 Reply::Command(Command::TypeAtPrompt(SIGN_IN.into()))
             }
             Page::List => Reply::Ignored,
@@ -684,6 +818,7 @@ impl Screen for Pulls {
     fn key(&mut self, page: &Page, row: Option<usize>, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
         match page {
             Page::List => self.list_key(row, key, m, ctx),
+            Page::Detail(id) if is_new(id) => self.create.key(key, m, ctx),
             Page::Detail(id) if is_review(id) => {
                 let reply = self.review.key(key, m, self.pull.detail_ref(), ctx);
                 self.follow_review(ctx);
@@ -699,13 +834,16 @@ impl Screen for Pulls {
                 }
                 let reply = self.pull.key(key, m, ctx);
                 self.take_review(ctx);
-                reply
+                self.take_jump(reply, ctx)
             }
         }
     }
 
     fn action(&mut self, page: &Page, index: u8, ctx: &Ctx) -> Reply {
         if let Page::Detail(id) = page {
+            if is_new(id) {
+                return self.create.action(index, ctx);
+            }
             if is_review(id) {
                 let reply = self.review.action(index, self.pull.detail_ref(), ctx);
                 self.follow_review(ctx);
@@ -730,6 +868,8 @@ impl Screen for Pulls {
                 self.set_filter(PrFilter::ALL[(i - CHIP) as usize], ctx);
                 Reply::Handled
             }
+            SORT => self.toggle_sorting(),
+            NEW => self.new_pr(ctx),
             0 => match &ctx.github.access {
                 Access::NotSignedIn(_) => Reply::Command(Command::TypeAtPrompt(SIGN_IN.into())),
                 _ if ctx.repo.root.is_none() && ctx.repo.dir.is_some() => Reply::Command(Command::InitRepo),
@@ -746,19 +886,42 @@ impl Screen for Pulls {
         }
     }
 
-    fn confirmed(&mut self, tag: &str, _check: bool, _radio: usize, text: &str, ctx: &Ctx) -> Reply {
+    fn item(&mut self, page: &Page, code: u32, ctx: &Ctx) -> Reply {
+        match page {
+            Page::Detail(id) if is_new(id) => self.create.item(code, ctx),
+            Page::Detail(id) if !is_review(id) => self.pull.item(code, ctx),
+            _ => Reply::Ignored,
+        }
+    }
+
+    fn link(&mut self, page: &Page, index: u32, ctx: &Ctx) -> Reply {
+        match page {
+            Page::Detail(id) if is_review(id) => {
+                let reply = self.review.link(index, self.pull.detail_ref(), ctx);
+                self.follow_review(ctx);
+                reply
+            }
+            Page::Detail(_) => {
+                let reply = self.pull.link(index, ctx);
+                self.take_jump(reply, ctx)
+            }
+            Page::List => Reply::Ignored,
+        }
+    }
+
+    fn confirmed(&mut self, tag: &str, check: bool, _radio: usize, text: &str, ctx: &Ctx) -> Reply {
         if tag.starts_with("rv-") {
             let reply = self.review.confirmed(tag, text, self.pull.detail_ref(), ctx);
             self.follow_review(ctx);
             return reply;
         }
-        self.pull.confirmed(tag, ctx)
+        self.pull.confirmed(tag, check, text, ctx)
     }
 
     fn done(&mut self, d: Done, ctx: &Ctx) -> Reply {
         match d.tag {
             "prs-kept" => {
-                if let Ok(k) = d.take::<Kept>() {
+                if let Ok(k) = d.take::<Kept>().map_err(drop).and_then(|k| if k.sort == self.sort { Ok(k) } else { Err(()) }) {
                     let i = index(k.filter);
                     // Only until GitHub answered: what it said wins.
                     if self.lists[i].is_none()
@@ -781,6 +944,11 @@ impl Screen for Pulls {
             "prs-open" | "prs-mine" | "prs-review" | "prs-draft" | "prs-merged" | "prs-more" => {
                 let tag = d.tag;
                 let r = d.take::<Listing>();
+                // Read in another order than the one shown now: dropped
+                // (the read in this order is out).
+                if r.as_ref().is_ok_and(|l| l.sort != self.sort) {
+                    return Reply::Handled;
+                }
                 if tag == "prs-more" {
                     // A page after the rows of an older read is dropped (the
                     // list was read again since it was asked); a newer one
@@ -825,6 +993,14 @@ impl Screen for Pulls {
                 ctx.github.refresh();
                 Reply::Handled
             }
+            t if t.starts_with("pr-new-") => {
+                let created = t == "pr-new-create";
+                let reply = self.create.done(d, ctx);
+                if created && ctx.github.access == Access::Ready {
+                    self.load(ctx);
+                }
+                reply
+            }
             t if t.starts_with("rv-") => {
                 let reply = self.review.done(d, self.pull.detail_ref(), ctx);
                 self.follow_review(ctx);
@@ -848,11 +1024,10 @@ impl Screen for Pulls {
         }
     }
 
-    fn reload(&mut self, page: &Page, ctx: &Ctx) {
+    fn reload(&mut self, _page: &Page, _ctx: &Ctx) {
         // Read again when shown; the panel opened on this section reads
         // at once (`shown`).
         self.asked = None;
-        let _ = (page, ctx);
     }
 
     fn changed(&mut self, page: &Page, ctx: &Ctx) {
@@ -864,6 +1039,7 @@ impl Screen for Pulls {
 
     fn shown(&mut self, page: &Page, ctx: &Ctx) {
         self.seen = true;
+        self.sync_sort(ctx);
         // Signed in since, gh installed, back online: checked again; and a
         // read of the store that failed is tried again (never by itself).
         if matches!(ctx.github.access, Access::NotSignedIn(_) | Access::GhMissing | Access::Offline(_) | Access::Failed(_)) || ctx.github.error.is_some() {
@@ -887,7 +1063,21 @@ impl Screen for Pulls {
     }
 
     fn forget(&mut self) {
-        *self = Pulls::default();
+        // The order chosen in each repository stays for the session.
+        *self = Pulls { sorts: std::mem::take(&mut self.sorts), ..Pulls::default() };
+    }
+
+    fn escape(&mut self, page: &Page) -> bool {
+        if *page == Page::List && self.sorting {
+            self.sorting = false;
+            return true;
+        }
+        match page {
+            Page::Detail(id) if is_new(id) => self.create.escape(),
+            Page::Detail(id) if is_review(id) => self.review.escape(),
+            Page::Detail(_) => self.pull.escape(),
+            Page::List => false,
+        }
     }
 
     fn row_id(&self, page: &Page, row: usize, ctx: &Ctx) -> Option<String> {
@@ -914,6 +1104,7 @@ impl Screen for Pulls {
 
     fn editing(&self, page: &Page) -> bool {
         match page {
+            Page::Detail(id) if is_new(id) => self.create.editing(),
             Page::Detail(id) if is_review(id) => self.review.editing(),
             Page::Detail(_) => self.pull.editing(),
             Page::List => false,
@@ -921,7 +1112,9 @@ impl Screen for Pulls {
     }
 
     fn insert(&mut self, text: &str, ctx: &Ctx) {
-        if self.review.editing() {
+        if self.create.editing() {
+            self.create.insert(text);
+        } else if self.review.editing() {
             self.review.insert(text);
         } else {
             self.pull.insert(text, ctx);
@@ -929,7 +1122,9 @@ impl Screen for Pulls {
     }
 
     fn preedit(&mut self, text: String, ctx: &Ctx) {
-        if self.review.editing() {
+        if self.create.editing() {
+            self.create.preedit(text);
+        } else if self.review.editing() {
             self.review.preedit(text);
         } else {
             self.pull.preedit(text, ctx);
@@ -941,6 +1136,7 @@ impl Screen for Pulls {
     }
 
     fn leave_field(&mut self) {
+        self.create.leave_field();
         self.review.leave_field();
         self.pull.leave_field();
     }
@@ -953,6 +1149,8 @@ impl Screen for Pulls {
         let k = |keys: &[&str], what: &str| (keys.iter().map(|s| s.to_string()).collect(), what.to_string());
         vec![
             k(&["1–5"], "Switch filter"),
+            k(&["s"], "Sort…"),
+            k(&["n"], "New pull request, of the branch checked out"),
             k(&["c"], "Check out branch"),
             k(&["o"], "Open on GitHub"),
             k(&["y"], "Copy link"),
@@ -961,8 +1159,13 @@ impl Screen for Pulls {
     }
 
     fn more_shortcuts(&self) -> Vec<(String, screen::Shortcuts)> {
-        vec![("Pull request".into(), pull::shortcuts()), ("Review".into(), review::shortcuts())]
+        vec![("Pull request".into(), pull::shortcuts()), ("Review".into(), review::shortcuts()), ("New pull request".into(), create::shortcuts())]
     }
+}
+
+/// The form of a new pull request ("new:feat/x").
+fn is_new(id: &str) -> bool {
+    create::head_of(id).is_some()
 }
 
 /// The review of a pull request ("418:review").
@@ -974,3 +1177,11 @@ fn is_review(id: &str) -> bool {
 mod tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod conversation_tests;
+#[cfg(test)]
+mod create_tests;
+#[cfg(test)]
+mod merge_tests;
+#[cfg(test)]
+mod rich_tests;

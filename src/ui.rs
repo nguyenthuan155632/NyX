@@ -285,13 +285,24 @@ pub enum Hit {
     GitHelp,
     /// The header's expand button (⇧⌘\).
     GitExpand,
-    /// The ⌘K field or the screen's filter.
+    /// The header's sync line: fetch (`f`).
+    GitFetch,
+    /// The screen's filter.
     GitField(crate::gitpanel::Field),
     /// A row of the screen's list, by its index in the list.
     GitRow(usize),
+    /// The button a row of the list shows under the pointer: the row, and
+    /// the screen's action.
+    GitRowAction(usize, u8),
     /// A button of the screen: of its notice by place, or the banner's
     /// (`gitpanel::BANNER`).
     GitAction(u8),
+    /// A control on an item of a long page (a comment's reaction or Edit
+    /// button), by a code the screen made: more than `GitAction` holds.
+    GitItem(u32),
+    /// A link or a fold in a body of the screen (a comment's text), by
+    /// the number the screen gave it.
+    GitLink(u32),
     /// A control of the confirmation dialog.
     GitDialog(crate::gitpanel::Control),
     /// The shortcuts sheet (swallows the click).
@@ -1859,12 +1870,7 @@ mod tests {
         assert_eq!(agent_color("vim"), agent_color("cargo"));
     }
 
-    struct Fake;
-    impl Measure for Fake {
-        fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-            text.chars().count() as f32 * size * 0.6
-        }
-    }
+    use crate::scene::FakeMeasure as Fake;
 
     fn tabs(n: usize) -> Vec<TabInfo> {
         (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, ..Default::default() }).collect()

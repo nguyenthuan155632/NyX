@@ -6,7 +6,7 @@
 //! ```ignore
 //! // A screen with `pane: DiffPane`:
 //! fn view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
-//!     ScreenView { body: self.pane.body(ctx.width, ctx.room, ctx.mono), ..ScreenView::default() }
+//!     ScreenView { body: Body::Diff(self.pane.view(ctx.width, ctx.room, ctx.mono)), ..ScreenView::default() }
 //! }
 //! fn key(&mut self, …, key: &Key, m: Mods, ctx: &Ctx) -> Reply {
 //!     if self.pane.key(key, m, ctx.width, ctx.room, ctx.mono) { return Reply::Handled; }
@@ -26,7 +26,7 @@ use nyx_git::Diff;
 
 use super::{Key, Mods};
 use crate::ui::git::diff::{self, DiffLayout, LINE_H};
-use crate::ui::git::{Body, DiffView};
+use crate::ui::git::DiffView;
 
 #[derive(Debug, Default)]
 pub struct DiffPane {
@@ -35,8 +35,6 @@ pub struct DiffPane {
     layout: RefCell<Option<Rc<DiffLayout>>>,
     /// Scrolled this far, in points.
     pub top: f32,
-    /// `g` was typed: a second `g` goes to the top.
-    pending_g: bool,
 }
 
 impl DiffPane {
@@ -78,10 +76,6 @@ impl DiffPane {
         self.layout(width, mono).view(&self.diff, self.top, room)
     }
 
-    pub fn body(&self, width: f32, room: f32, mono: f32) -> Body {
-        Body::Diff(self.view(width, room, mono))
-    }
-
     /// Scroll by `points` (down when positive), within the diff.
     pub fn scroll(&mut self, points: f32, width: f32, room: f32, mono: f32) {
         let l = self.layout(width, mono);
@@ -89,14 +83,13 @@ impl DiffPane {
     }
 
     /// The keys that scroll: `j` / `k` and the arrows a line, PageUp /
-    /// PageDown and Space a view, Home / End or `g g` / ⇧G the ends. True
-    /// when `key` was one.
+    /// PageDown and Space a view, Home / End or ⇧G the ends (the panel
+    /// makes `g g` Home). True when `key` was one.
     pub fn key(&mut self, key: &Key, m: Mods, width: f32, room: f32, mono: f32) -> bool {
         if m.cmd || m.alt {
             return false;
         }
         let page = (room - 2.0 * LINE_H).max(LINE_H);
-        let g = std::mem::take(&mut self.pending_g);
         let by = match key {
             Key::Char(c) if c == "j" && !m.ctrl => LINE_H,
             Key::Char(c) if c == "k" && !m.ctrl => -LINE_H,
@@ -111,11 +104,6 @@ impl DiffPane {
             Key::Home => f32::NEG_INFINITY,
             Key::End => f32::INFINITY,
             Key::Char(c) if c == "G" => f32::INFINITY,
-            Key::Char(c) if c == "g" && g => f32::NEG_INFINITY,
-            Key::Char(c) if c == "g" => {
-                self.pending_g = true;
-                return true;
-            }
             _ => return false,
         };
         let l = self.layout(width, mono);
@@ -165,9 +153,7 @@ mod tests {
         k(&mut p, Key::End);
         let most = p.layout(w, 0.6).most(room);
         assert_eq!(p.top, most);
-        k(&mut p, Key::Char("g".into()));
-        assert_eq!(p.top, most, "one g waits for the second");
-        k(&mut p, Key::Char("g".into()));
+        k(&mut p, Key::Home);
         assert_eq!(p.top, 0.0);
         assert!(!k(&mut p, Key::Char("s".into())), "not a scrolling key");
         p.scroll(1e6, w, room, 0.6);

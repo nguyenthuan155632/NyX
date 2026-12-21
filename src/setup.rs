@@ -63,7 +63,7 @@ const ZSH_BEGIN: &str = "# >>> nyx shell integration >>>";
 const ZSH_END: &str = "# <<< nyx shell integration <<<";
 const ZSH_BODY: &str = r#"if [[ $TERM_PROGRAM == nyx ]]; then
   _nyx_preexec() { printf '\e]133;C\a' }
-  _nyx_precmd() { printf '\e]133;D;%s\a' "$?" }
+  _nyx_precmd() { printf '\e]133;D;%s\a\e]133;A\a' "$?" }
   preexec_functions+=(_nyx_preexec)
   precmd_functions=(_nyx_precmd $precmd_functions)
 fi
@@ -1111,9 +1111,19 @@ fn zsh_block() -> String {
 }
 
 /// Append the OSC 133 block, unless it, or marks set up by hand, are there.
+/// A block from an older NyX is brought up to date in place.
 pub fn zsh_install(text: &str) -> Edit {
     if text.contains(ZSH_BEGIN) {
-        return Edit::Unchanged("already set up".into());
+        if text.contains(&zsh_block()) {
+            return Edit::Unchanged("already set up".into());
+        }
+        return match zsh_remove(text) {
+            Edit::Changed(rest, _) => match zsh_install(&rest) {
+                Edit::Changed(out, _) => Edit::Changed(out, "update OSC 133 marks".into()),
+                other => other,
+            },
+            _ => Edit::Refused("skipped: the nyx block is damaged; remove it by hand".into()),
+        };
     }
     if text.contains("133;C") {
         return Edit::Unchanged("skipped: the file already sends OSC 133 marks".into());
@@ -1444,6 +1454,15 @@ command = "docs-mcp"
         assert!(matches!(zsh_remove("export A=1\n"), Edit::Unchanged(_)));
         let Edit::Changed(fresh, _) = zsh_install("") else { panic!() };
         assert!(fresh.starts_with(ZSH_BEGIN));
+        // The prompt start is marked, right after the command end, so a
+        // width change can clear the prompt for the shell to redraw it.
+        assert!(ZSH_BODY.contains(r"\e]133;D;%s\a\e]133;A\a"));
+        // A block from an older NyX (without the prompt start) is updated in place.
+        let old = format!("export A=1\n\n{ZSH_BEGIN}\nif [[ $TERM_PROGRAM == nyx ]]; then\n  _nyx_precmd() {{ printf '\\e]133;D;%s\\a' \"$?\" }}\nfi\n{ZSH_END}\nexport B=2\n");
+        let Edit::Changed(updated, why) = zsh_install(&old) else { panic!() };
+        assert_eq!(why, "update OSC 133 marks");
+        assert_eq!(updated, format!("export A=1\nexport B=2\n\n{}", super::zsh_block()));
+        assert_eq!(zsh_install(&updated), Edit::Unchanged("already set up".into()));
     }
 
     #[test]

@@ -285,7 +285,7 @@ const HTML_BLOCKS: &[&str] = &[
 ];
 
 /// Tags whose content is not text: left out with it.
-const HTML_HIDDEN: &[&str] = &["script", "style", "template", "noscript", "iframe", "object", "svg", "math"];
+pub(super) const HTML_HIDDEN: &[&str] = &["script", "style", "template", "noscript", "iframe", "object", "svg", "math"];
 
 /// The text of HTML `src` in lines, each with its kind: tags go and their
 /// text stays, comments go, entities are decoded and runs of spaces and
@@ -366,20 +366,22 @@ fn html_lines(src: &str) -> Vec<(HtmlLine, String)> {
 }
 
 /// A tag read from HTML.
-struct HtmlTag {
+pub(super) struct HtmlTag {
     /// Its name, in lower case.
-    name: String,
+    pub name: String,
     /// An end tag (`</p>`).
-    close: bool,
+    pub close: bool,
     /// It closes itself (`<br/>`).
-    empty: bool,
+    pub empty: bool,
     /// Its `alt` attribute, decoded.
-    alt: Option<String>,
+    pub alt: Option<String>,
+    /// Its attributes as written (`html_attr` reads one).
+    pub attrs: String,
 }
 
 /// The tag at the start of `s`, with its length: `None` when `s` starts
 /// with no tag (no `<`, no name after it, or no `>` to end it).
-fn html_tag(s: &str) -> Option<(HtmlTag, usize)> {
+pub(super) fn html_tag(s: &str) -> Option<(HtmlTag, usize)> {
     let b = s.as_bytes();
     if b.first() != Some(&b'<') {
         return None;
@@ -408,12 +410,12 @@ fn html_tag(s: &str) -> Option<(HtmlTag, usize)> {
     }
     let end = end?;
     let attrs = &s[name_end..end];
-    let tag = HtmlTag { empty: attrs.trim_end().ends_with('/'), alt: html_attr(attrs, "alt"), name, close };
+    let tag = HtmlTag { empty: attrs.trim_end().ends_with('/'), alt: html_attr(attrs, "alt"), name, close, attrs: attrs.to_string() };
     Some((tag, end + 1))
 }
 
 /// The value of attribute `want` in a tag's attributes `attrs`, decoded.
-fn html_attr(attrs: &str, want: &str) -> Option<String> {
+pub(super) fn html_attr(attrs: &str, want: &str) -> Option<String> {
     let mut rest = attrs;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
@@ -467,7 +469,7 @@ fn inline_html(t: &str) -> Option<Option<String>> {
 
 /// `s` with its HTML entities decoded: the named ones bots use and numeric
 /// ones; an unknown one is kept as written.
-fn decode_entities(s: &str) -> String {
+pub(super) fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }

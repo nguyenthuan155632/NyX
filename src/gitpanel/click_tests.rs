@@ -7,24 +7,20 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use nyx_git::github::{PrFilter, PrSort};
 use nyx_git::{Head, Status};
 
 use super::branches::tests::{commit, git, real_repo};
-use super::github::tests::{Temp, fake_gh, fixture, handle};
+use super::github::tests::{Temp, fake_gh, handle, parsed};
 use super::github::{COUNTS_LANE, DIFF_LANE, FILES_LANE, LIST_LANE, PULL_LANE};
 use super::list::Page;
 use super::screen::Repo;
 use super::shared::Loaded;
 use super::{Control, Key, Mods, Outcome, Panel, Section};
-use crate::scene::{Font, Measure, Prim, Rect};
+use crate::scene::{Prim, Rect};
 use crate::ui::{Hit, Layout, StatusInfo, UiState, build};
 
-struct Fake;
-impl Measure for Fake {
-    fn text_width(&mut self, text: &str, _font: Font, size: f32) -> f32 {
-        text.chars().count() as f32 * size * 0.6
-    }
-}
+use crate::scene::FakeMeasure as Fake;
 
 /// Window widths (points) that give the docked panel its two widths.
 const WINDOWS: [(f32, f32); 2] = [(1440.0, super::WIDTH), (1100.0, super::NARROW_WIDTH)];
@@ -81,7 +77,7 @@ fn words_in(l: &Layout, r: Rect) -> String {
 }
 
 fn is_control(h: Hit) -> bool {
-    matches!(h, Hit::GitSection(_) | Hit::GitHelp | Hit::GitExpand | Hit::GitField(_) | Hit::GitRow(_) | Hit::GitAction(_) | Hit::GitDialog(_))
+    matches!(h, Hit::GitSection(_) | Hit::GitHelp | Hit::GitExpand | Hit::GitFetch | Hit::GitField(_) | Hit::GitRow(_) | Hit::GitRowAction(..) | Hit::GitAction(_) | Hit::GitItem(_) | Hit::GitLink(_) | Hit::GitDialog(_))
 }
 
 /// Every control of the panel takes a click at its centre (a row, at
@@ -266,8 +262,6 @@ fn the_frame_takes_its_clicks() {
         assert!(p.expanded);
         click(&mut p, Hit::GitExpand);
         assert!(!p.expanded);
-        click(&mut p, Hit::GitField(super::Field::Command));
-        assert_eq!(p.field, Some(super::Field::Command));
     }
     let _ = std::fs::remove_dir_all(top);
 }
@@ -309,19 +303,19 @@ fn a_dialog_takes_every_click_on_the_panel() {
 // --- GitHub through a gh that answers fixtures: Pull requests, a pull
 // request's page, its review. ---
 
-/// Make the fake gh answer `body` from now on.
-fn answer(t: &Temp, body: &str) {
-    std::fs::write(t.0.join("response"), body).unwrap();
-}
-
-/// Run the waiting job `lane`/`tag` and give its answer.
-fn run(p: &mut Panel, lane: &str, tag: &str) {
+/// Give the waiting job `lane`/`tag` answer `v`, as the worker would:
+/// a fixture read once per test run (`parsed`) instead of a gh started
+/// for each panel the audits make.
+fn give<T: std::any::Any + Send>(p: &mut Panel, to: Section, lane: &'static str, tag: &'static str, v: T) {
     let task = {
         let mut ts = p.manual.tasks.lock().unwrap();
         let i = ts.iter().position(|t| t.lane() == lane && t.tag() == tag).unwrap_or_else(|| panic!("no {lane}/{tag} in {:?}", ts.iter().map(|t| (t.lane(), t.tag())).collect::<Vec<_>>()));
         ts.remove(i)
     };
-    if let Some(d) = p.hub.receive(task.run()) {
+    let mut d = super::github::tests::answer(super::worker::To::Screen(to), lane, tag, Ok::<T, nyx_git::Error>(v));
+    d.stamp = task.stamp;
+    d.to = task.to;
+    if let Some(d) = p.hub.receive(d) {
         p.deliver(d);
     }
 }
@@ -365,10 +359,12 @@ fn pulls(t: &Temp, window: f32) -> Panel {
     p.env.github = super::github::Store::new(None);
     p.env.github.set_ready(handle(fake_gh(t, "counts.json")), "you-dev");
     p.go(Section::PullRequests);
-    run(&mut p, COUNTS_LANE, "prs-counts");
-    answer(t, &fixture("list-open.json"));
-    run(&mut p, LIST_LANE, "prs-open");
+    let counts = parsed("counts.json", |gh| gh.pr_counts().unwrap());
+    give(&mut p, Section::PullRequests, COUNTS_LANE, "prs-counts", counts);
+    let page = parsed("list-open.json", |gh| gh.pull_requests(PrFilter::Open, PrSort::Updated, None).unwrap());
+    give(&mut p, Section::PullRequests, LIST_LANE, "prs-open", super::pulls::open_listing(page, super::shared::epoch(std::time::SystemTime::now()) - 120));
     drop_tasks(&mut p);
+    let _ = t;
     p
 }
 
@@ -377,8 +373,8 @@ fn pull_page(t: &Temp, window: f32) -> Panel {
     let mut p = pulls(t, window);
     p.key(&Key::Char("j".into()), Mods::default());
     p.key(&Key::Enter, Mods::default());
-    answer(t, &fixture("pr-418.json"));
-    run(&mut p, PULL_LANE, "pr-detail");
+    let detail = parsed("pr-418.json", |gh| gh.pull_request(418).unwrap());
+    give(&mut p, Section::PullRequests, PULL_LANE, "pr-detail", (418u32, detail));
     drop_tasks(&mut p);
     assert_eq!(p.stacks[Section::PullRequests.index()].top().page, Page::Detail("418".into()));
     p
@@ -400,10 +396,10 @@ index 2222222..3333333 100644
 fn reviewing(t: &Temp, window: f32) -> Panel {
     let mut p = pull_page(t, window);
     p.key(&Key::Char("R".into()), Mods { shift: true, ..Mods::default() });
-    answer(t, &fixture("files-412.json"));
-    run(&mut p, FILES_LANE, "rv-files");
-    answer(t, DIFF);
-    run(&mut p, DIFF_LANE, "rv-diff");
+    let files = parsed("files-412.json", |gh| gh.pull_request_files(418).unwrap());
+    give(&mut p, Section::PullRequests, FILES_LANE, "rv-files", (418u32, None::<String>, files));
+    let diff = std::sync::Arc::new(nyx_git::parse_diff(DIFF.as_bytes(), nyx_git::DiffLimits::default()));
+    give(&mut p, Section::PullRequests, DIFF_LANE, "rv-diff", (418u32, None::<String>, diff));
     drop_tasks(&mut p);
     p
 }
