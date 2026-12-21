@@ -208,6 +208,7 @@ nyx ~/work/project                                    # open a directory from an
 | [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
 | [Command history](docs/history.md) | ⌘⇧H: your shell's past commands, newest first, put back at the prompt |
 | [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
+| [Git panel](docs/git.md) | ⇧⌘G: the working tree, commits, branches and pull requests in a side panel |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
