@@ -22,6 +22,8 @@ rare. No high issue is known to be open.
 
 ## Low, open
 
+- The review's file tree shows no bar or mark that more files lie below
+  what fits (the wheel and n / p reach them).
 - A check's row cuts its name before it drops the duration.
 - A side lane in the commit graph is not the colour of its branch's chip.
 - The filter chips are missing while the pull request list is first read,

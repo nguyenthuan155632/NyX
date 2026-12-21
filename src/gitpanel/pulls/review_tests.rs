@@ -124,7 +124,7 @@ fn threaded(t: &Temp) -> PullRequestDetail {
     d
 }
 
-fn review(p: &Panel) -> ReviewView {
+pub(super) fn review(p: &Panel) -> ReviewView {
     match p.view(1.0).screen.body {
         Body::Review(v) => *v,
         other => panic!("{other:?}"),

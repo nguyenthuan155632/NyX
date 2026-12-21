@@ -457,6 +457,12 @@ pub fn shortcuts() -> Vec<(Vec<String>, String)> {
     ]
 }
 
+/// The viewer's latest review approves and no review has been asked of
+/// them since.
+fn approval_stands(d: &PullRequestDetail) -> bool {
+    d.reviewers.iter().any(|r| !r.team && !r.requested && r.who.login == d.viewer && r.state == nyx_git::github::ReviewState::Approved)
+}
+
 impl Review {
     pub fn number(&self) -> Option<u32> {
         self.number
@@ -1419,6 +1425,9 @@ impl Review {
         if pr.viewer_is_author && what != SUBMIT_COMMENT {
             return self.refuse("Not on your own pull request.", own_reason(what));
         }
+        if what == SUBMIT_APPROVE && pending.is_none() && approval_stands(d) {
+            return self.refuse("Already approved.", "Your approval stands on this pull request.");
+        }
         let (tag, label, shortcut, verb) = match what {
             SUBMIT_APPROVE => ("rv-approve", "Approve", Confirm::CmdEnter, "Approve "),
             SUBMIT_CHANGES => ("rv-changes", "Request changes", Confirm::ShiftCmdEnter, "Request changes on "),
@@ -2159,8 +2168,12 @@ impl Review {
         let own = d.summary.viewer_is_author;
         let text = match pending {
             Some(p) => format!("{} · only you can see it until you submit", p.summary()),
+            None if approval_stands(d) => "You approved this pull request · c comments on a line".into(),
             None => "No pending review · c comments on a line; a review can also go without line comments".into(),
         };
+        // An approval that stands is not given twice (a pending review, or
+        // being asked again, opens it).
+        let approved = pending.is_none() && approval_stands(d);
         let busy = self.number.and_then(|n| self.busy.get(&n).copied());
         // "Submitting…" on the button that was used, not always Approve.
         let said = |action: u8, label: &'static str| busy.filter(|b| b.0 == action).map_or(label, |b| b.1);
@@ -2174,7 +2187,7 @@ impl Review {
         }
         buttons.push(b("Comment", "⌥↩", ButtonKind::Default, SUBMIT_COMMENT, false));
         buttons.push(ActionView { button: ButtonView { icon: Some(Icon::Pencil), ..b("Request changes", "⇧⌘↩", ButtonKind::Default, SUBMIT_CHANGES, own).button }, action: SUBMIT_CHANGES });
-        buttons.push(ActionView { button: ButtonView { icon: Some(Icon::Check), ..b("Approve", "⌘↩", ButtonKind::Primary, SUBMIT_APPROVE, own).button }, action: SUBMIT_APPROVE });
+        buttons.push(ActionView { button: ButtonView { icon: Some(Icon::Check), ..b(if approved { "Approved" } else { "Approve" }, "⌘↩", if approved { ButtonKind::Default } else { ButtonKind::Primary }, SUBMIT_APPROVE, own || approved).button }, action: SUBMIT_APPROVE });
         Some(BarView { pending: pending.is_some(), text, buttons })
     }
 

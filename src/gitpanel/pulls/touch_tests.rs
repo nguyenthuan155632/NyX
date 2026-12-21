@@ -13,7 +13,7 @@ use super::super::list::Page;
 use super::super::touch::{self, Patch, Touches};
 use super::super::worker::{self, To};
 use super::super::{Key, Mods, Section};
-use super::review_tests::reviewing;
+use super::review_tests::{review, reviewing};
 use super::tests::{all_rows, back_to_list, cmd, counts, detail, drop_tasks, give, head, key, listing, open_page, opened, panel, pr_rows, waiting};
 use crate::gitpanel::github::tests::{Temp, answer};
 use crate::gitpanel::shared::epoch;
@@ -97,6 +97,14 @@ fn an_approval_shows_everywhere_at_once_and_stays() {
     assert_eq!(p.env.github.rechecks().len(), touch::RECHECKS.len());
     // The page under the review, before any read came: Approved, and the
     // review in the Conversation.
+    // The review's bar, at once: the approval stands, so its button is off
+    // and ⌘↩ asks nothing.
+    let bar = review(&p).bar.unwrap();
+    let approve = bar.buttons.last().unwrap();
+    assert!(approve.button.disabled && approve.button.label == "Approved", "{approve:?}");
+    assert!(bar.text.starts_with("You approved"), "{}", bar.text);
+    p.key(&Key::Enter, cmd());
+    assert!(p.dialog.is_none() && !waiting(&p).contains(&(WRITE_LANE, "rv-submit")));
     p.key(&Key::Escape, Mods::default());
     assert_eq!(p.stacks[1].top().page, Page::Detail("418".into()));
     let you = |p: &mut crate::gitpanel::Panel| reviewers(p).into_iter().find(|(n, _)| n == "You Dev").map(|(_, w)| w);
