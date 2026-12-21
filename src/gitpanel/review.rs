@@ -246,6 +246,9 @@ pub struct Review {
     read_at: Option<SystemTime>,
     current: Option<String>,
     sel: Option<Sel>,
+    /// Where the wheel left the tree, and the selection it was turned at:
+    /// the tree goes back to following the selection once that moves.
+    tree_top: Option<(Option<Sel>, f32)>,
     /// Directories folded or unfolded by hand.
     folded: HashMap<String, bool>,
     filter: Input,
@@ -2065,6 +2068,15 @@ impl Review {
 
     pub fn scroll(&mut self, points: f32, d: Option<&PullRequestDetail>, ctx: &Ctx) -> bool {
         let d = self.own(d);
+        // Over the tree, the wheel turns the tree.
+        let (g, _) = self.geo(ctx, self.banner(d, ctx).is_some(), self.bar(d, ctx).is_some());
+        let body = ctx.width + 2.0 * BODY_PAD;
+        if ctx.wheel.is_some_and(|r| body - r < g.tree.x + g.tree.w) {
+            let (room, total) = (g.tree_rows.h, self.entries().len() as f32 * TREE_PITCH);
+            let top = (self.tree_start(room) + points).clamp(0.0, (total - room).max(0.0));
+            self.tree_top = Some((self.sel.clone(), top));
+            return true;
+        }
         self.scroll_by(points, d, ctx);
         self.settle(d, ctx);
         true
@@ -2171,16 +2183,30 @@ impl Review {
         Some(Totals { files: f.count(), viewed: f.viewed(), added: f.additions(), removed: f.deletions() })
     }
 
-    /// The tree's rows in view: scrolled only as far as keeps the
-    /// selection in view.
+    /// How far the tree is scrolled: where the wheel left it while the
+    /// selection stays, else only as far as keeps the selection in view.
+    fn tree_start(&self, room: f32) -> f32 {
+        let (kept, from) = match &self.tree_top {
+            Some((sel, top)) => (*sel == self.sel, *top),
+            None => (false, 0.0),
+        };
+        if kept {
+            return from;
+        }
+        // The selection moved: no further than brings it into view.
+        match self.sel_entry(&self.entries()) {
+            Some(k) => from.min(k as f32 * TREE_PITCH).max((k + 1) as f32 * TREE_PITCH - room),
+            None => from,
+        }
+    }
+
+    /// The tree's rows in view: where the wheel left them, or scrolled
+    /// only as far as keeps the selection in view.
     fn tree_view(&self, g: &Geometry, reading: bool) -> (TreeView, Vec<usize>) {
         let entries = self.entries();
         let room = g.tree_rows.h;
         let total = entries.len() as f32 * TREE_PITCH;
-        let top = match self.sel_entry(&entries) {
-            Some(k) => ((k + 1) as f32 * TREE_PITCH - room).max(0.0),
-            None => 0.0,
-        };
+        let top = self.tree_start(room);
         let (mut v, slots) = self.tree_rows(&entries, room, top.clamp(0.0, (total - room).max(0.0)));
         if v.loading && !reading {
             v.loading = false;

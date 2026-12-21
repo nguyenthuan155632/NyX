@@ -316,6 +316,9 @@ struct Env {
     github: github::Store,
     /// ⇧ was held for the click being handled (a range of lines).
     shift: bool,
+    /// The pointer's distance from the panel's right edge while the wheel
+    /// turns.
+    wheel: Option<f32>,
 }
 
 /// The `Ctx` of a screen call, from the panel's parts.
@@ -334,6 +337,7 @@ fn ctx<'a>(env: &'a Env, filter: &'a str, narrow: bool, list: &ListState, size: 
         now: SystemTime::now(),
         github: &env.github,
         shift: env.shift,
+        wheel: env.wheel,
     }
 }
 
@@ -488,7 +492,7 @@ impl Panel {
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
-            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false },
+            env: Env { repo: Repo::default(), git: Shared::default(), jobs: RefCell::default(), mono: 0.6, github: github::Store::default(), shift: false, wheel: None },
             hub,
             tick_at: None,
             #[cfg(test)]
@@ -1880,6 +1884,14 @@ impl Panel {
             _ => self.click(),
         }
         Outcome::Handled
+    }
+
+    /// The wheel over the panel with the pointer `from_right` points from
+    /// its right edge.
+    pub fn scroll_at(&mut self, points: f32, from_right: f32) {
+        self.env.wheel = Some(from_right);
+        self.scroll(points);
+        self.env.wheel = None;
     }
 
     /// The wheel over the panel: `points` down the list, or the sheet.

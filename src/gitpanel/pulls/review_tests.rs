@@ -58,6 +58,46 @@ index 4444444..0000000
 
 const CELL: &str = "crates/nyx-term/src/grid/cell.rs";
 
+/// The wheel over the tree turns the tree and leaves the file shown; over
+/// the diff it leaves the tree. A file chosen after that stays where it is.
+#[test]
+fn the_wheel_over_the_tree_scrolls_the_tree() {
+    let t = Temp::new("rv-wheel");
+    let mut d = detail(&t);
+    d.threads.clear();
+    let mut p = opened(&t);
+    give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, d.clone())));
+    drop_tasks(&mut p);
+    p.key(&Key::Char("R".into()), shift());
+    let mut fs = files();
+    for k in 0..60 {
+        fs.files.push(PrFile { path: format!("zz{k:02}/f.rs"), status: FileStatus::Added, additions: 1, deletions: 0, viewed: FileViewed::Unviewed });
+    }
+    give(&mut p, FILES_LANE, "rv-files", Ok((418u32, Some(d.head_sha.clone()), fs)));
+    give(&mut p, DIFF_LANE, "rv-diff", Ok((418u32, Some(d.head_sha.clone()), diff())));
+    let (before, shown) = (tree(&review(&p)), shown_file(&review(&p)));
+    assert!(!before.iter().any(|r| r.contains("zz59")), "{before:?}");
+    // Over the diff (near the panel's right edge): the tree stays.
+    p.scroll_at(400.0, 20.0);
+    assert_eq!(tree(&review(&p)), before);
+    // Over the tree (far from the right edge): down to its end.
+    p.scroll_at(1.0e6, 1.0e6);
+    let after = tree(&review(&p));
+    assert!(after.last().unwrap().ends_with("f.rs"), "{after:?}");
+    assert!(after.iter().any(|r| r.contains("zz59")), "{after:?}");
+    assert_eq!(shown_file(&review(&p)), shown, "the file shown stays");
+    // A file chosen there: the rows do not move.
+    let slot = after.len() - 1;
+    p.click_action(review::TREE + slot as u8);
+    let chosen = tree(&review(&p));
+    assert_eq!(chosen.len(), after.len());
+    assert!(chosen.last().unwrap().starts_with('>'), "{chosen:?}");
+    assert_eq!(chosen.iter().map(|r| &r[1..]).collect::<Vec<_>>(), after.iter().map(|r| &r[1..]).collect::<Vec<_>>());
+    // And back up.
+    p.scroll_at(-1.0e6, 1.0e6);
+    assert_eq!(tree(&review(&p)).first().map(|r| &r[1..]), before.first().map(|r| &r[1..]));
+}
+
 /// The five files of files-412.json (the fake gh gives the same page for
 /// every page asked, so only the first is kept).
 fn files() -> PrFiles {

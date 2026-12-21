@@ -83,6 +83,10 @@ pub struct Ctx<'a> {
     pub github: &'a super::github::Store,
     /// ⇧ is held for the click being handled.
     pub shift: bool,
+    /// For a turn of the wheel: how far the pointer is from the panel's
+    /// right edge, in points (a screen with two columns scrolls the one
+    /// under it).
+    pub wheel: Option<f32>,
 }
 
 impl Ctx<'_> {

@@ -6204,7 +6204,8 @@ impl App {
                 MouseScrollDelta::LineDelta(_, y) => -y * gitpanel::WHEEL_LINE,
                 MouseScrollDelta::PixelDelta(p) => -p.y as f32 / win.scale(),
             };
-            win.git.scroll(points);
+            let from_right = (win.size.width as f32 - x as f32) / win.scale();
+            win.git.scroll_at(points, from_right);
             win.window.request_redraw();
             return;
         }

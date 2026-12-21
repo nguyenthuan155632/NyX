@@ -1273,6 +1273,7 @@ mod tests {
             now: time_of(1_700_000_000),
             github: &e.github,
             shift: false,
+            wheel: None,
         }
     }
 
