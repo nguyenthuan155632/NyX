@@ -528,6 +528,8 @@ pub struct GitView {
     /// Sections with nothing to show here (not a repository, not on
     /// GitHub): their rail icons are dimmed.
     pub off: Vec<Section>,
+    /// The action bar's "⋯" popover, of the buttons left out, is open.
+    pub bar_more: bool,
 }
 
 /// The panel's rect in a window of `st`'s size.
@@ -990,7 +992,7 @@ fn body(ui: &mut Ui, out: &mut Vec<Prim>, a: &Areas, v: &GitView) {
         };
         let line_y = content.map(|h| list.y + (h - v.top + GAP) * s).filter(|&y| y > list.y && y < a.bar.y);
         let hover = ui.hover;
-        bar::draw(ui, out, a.bar, b, hover, line_y);
+        bar::draw(ui, out, a.bar, b, (hover, v.bar_more && v.sheet.is_none() && v.dialog.is_none()), line_y);
     }
 }
 

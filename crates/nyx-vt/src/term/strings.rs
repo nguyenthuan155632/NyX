@@ -576,7 +576,7 @@ impl Terminal {
                 // gone (a shell integration may send only C and D).
                 self.mode.remove(TermMode::EDITOR);
                 if self.prompt_open {
-                    self.finish_prompt();
+                    self.finish_prompt(false);
                 }
                 self.prompt_open = false;
                 self.command_marks = true;
@@ -592,10 +592,12 @@ impl Terminal {
                 self.mode.remove(TermMode::EDITOR);
                 // Right after a prompt, with a shell that marks command
                 // starts, no command ran (an empty line, ^C): the prompt is
-                // finished. Without those marks the rows since the prompt
-                // may be a command's output.
-                if self.prompt_open && self.command_marks {
-                    self.finish_prompt();
+                // finished. Without those marks (a shell that sends none, or
+                // one that has run no command yet) the rows since the prompt
+                // may be a command's output: only the prompt's first lines
+                // are taken.
+                if self.prompt_open {
+                    self.finish_prompt(!self.command_marks);
                 }
                 self.prompt_open = false;
                 self.events.push(Event::CommandFinished { exit });

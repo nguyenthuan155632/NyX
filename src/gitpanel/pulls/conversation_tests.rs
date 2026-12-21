@@ -830,7 +830,7 @@ fn a_reread_says_so_until_it_is_answered() {
             p.click_action(pull::REFRESH);
         }
         assert!(waiting(&p).contains(&(PULL_LANE, "pr-detail")), "{how}: {:?}", waiting(&p));
-        assert_eq!(refresh(&mut p), Some(("↻ Refreshing…".to_string(), true)), "{how}");
+        assert_eq!(refresh(&mut p), Some(("↻".to_string(), true)), "{how}: dim, as wide as before");
         drop_tasks(&mut p);
         give(&mut p, PULL_LANE, "pr-detail", Ok((418u32, yours(&t))));
         assert_eq!(refresh(&mut p), Some(("↻".to_string(), false)), "{how}: not after the answer");

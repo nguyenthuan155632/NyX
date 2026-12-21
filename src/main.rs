@@ -630,15 +630,25 @@ struct ChromeKey {
 }
 
 /// When to draw again a frame that was not shown, the `missed`th in a row:
-/// 8 ms after the first, then backing off to a second; never while the
-/// window is out of sight (its `Occluded(false)` asks for a frame).
+/// 8 ms after the first, then backing off to a second. Said to be out of
+/// sight, every second, for the first `OCCLUDED_TRIES` misses: macOS can
+/// say a window at the back is occluded while it is still in view (or
+/// captured), and its `Occluded(false)` may never come, so an answer or a
+/// timer that asked for a frame would otherwise show only at the next
+/// input. After that it waits for the next request.
 fn retry_at(missed: u32, occluded: bool, now: Instant) -> Option<Instant> {
-    if missed == 0 || occluded {
+    if missed == 0 || (occluded && missed > OCCLUDED_TRIES) {
         return None;
+    }
+    if occluded {
+        return Some(now + Duration::from_millis(1000));
     }
     let ms = 8u64 << missed.min(8).saturating_sub(1);
     Some(now + Duration::from_millis(ms.min(1000)))
 }
+
+/// Frames tried again, a second apart, for a window said to be occluded.
+const OCCLUDED_TRIES: u32 = 16;
 
 /// What the Git panel's view depends on beyond the window's size: its
 /// changes (`gitpanel::Watched::rev`), and the minute, as the ages it shows
@@ -4583,7 +4593,10 @@ impl App {
         let cwd = pane.and_then(|p| p.cwd.clone().or_else(|| p.git.cwd.clone()));
         let files = pane.and_then(|p| p.git.files.clone());
         let git_cwd = pane.and_then(|p| p.git.cwd.clone());
-        let branch = pane.and_then(|p| p.git.branch.clone());
+        // The branch read for the directory the pane is in now: just after
+        // a `cd` it is still the last directory's, which the Git panel
+        // would show for the new repository until the next read.
+        let branch = pane.and_then(|p| p.git.branch.clone().filter(|_| p.git.cwd.is_none() || p.git.cwd == cwd));
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -5925,7 +5938,8 @@ impl App {
             | Hit::GitDialog(_)
             | Hit::GitSheet
             | Hit::GitScrim
-            | Hit::GitPopover => {}
+            | Hit::GitPopover
+            | Hit::GitMore => {}
         }
         true
     }
@@ -6916,22 +6930,20 @@ impl ApplicationHandler<UserEvent> for App {
                     let focus = self.focused_pane(wid);
                     self.end_composition(wid, focus);
                     self.end_drags(wid);
-                    // A menu closes when the app or window goes to the back.
+                    // The sidebar's context menu closes when the app or
+                    // window goes to the back, as a system menu does.
                     if let Some(win) = self.windows.get_mut(&wid) {
                         win.sidebar.menu = None;
-                        // The Git panel's too (sort, ⋯, base, pickers).
-                        win.git.close_menus();
                     }
                 }
                 let Some(win) = self.windows.get_mut(&wid) else {
                     return;
                 };
                 win.focused = focused;
+                // The Git panel's popovers stay (see `Panel::window_focus`).
+                win.git.window_focus(focused);
                 if focused {
                     win.focused_at = Instant::now();
-                    // Back from another app: the repository may have changed,
-                    // and GitHub (a pull request shown, read a while ago).
-                    win.git.came_back();
                     // A window with the focus is in sight, whatever the last
                     // occlusion event said: its previews show again.
                     win.occluded = false;
@@ -7156,6 +7168,7 @@ fn on_git(hit: Hit) -> bool {
             | Hit::GitSheet
             | Hit::GitScrim
             | Hit::GitPopover
+            | Hit::GitMore
     )
 }
 
@@ -7543,7 +7556,8 @@ mod tests {
     /// redraws with the same key, and the chrome is not laid out again.
     /// A frame that was not shown (a drawable timed out, the window was
     /// behind another) is drawn again soon, with no input event: 8 ms,
-    /// then twice as long each time, up to a second; not while occluded.
+    /// then twice as long each time, up to a second; said to be occluded,
+    /// every second for a while, then not.
     #[test]
     fn a_frame_not_shown_is_drawn_again() {
         let now = Instant::now();
@@ -7551,7 +7565,8 @@ mod tests {
         assert_eq!(retry_at(1, false, now), Some(now + Duration::from_millis(8)));
         assert_eq!(retry_at(2, false, now), Some(now + Duration::from_millis(16)));
         assert_eq!(retry_at(40, false, now), Some(now + Duration::from_millis(1000)));
-        assert_eq!(retry_at(3, true, now), None, "out of sight");
+        assert_eq!(retry_at(3, true, now), Some(now + Duration::from_millis(1000)), "said to be out of sight, maybe in view");
+        assert_eq!(retry_at(OCCLUDED_TRIES + 1, true, now), None, "out of sight for long: the next request draws");
     }
 
     /// A change of the panel, or of the minute its ages are counted in,

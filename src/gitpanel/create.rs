@@ -286,8 +286,8 @@ impl Create {
 
     /// Characters a line of the field holds at `width` points of body: it
     /// wraps there (the interface font, 12.5 points, in the dock's padding).
-    fn field_cols(ctx: &Ctx) -> usize {
-        super::textarea::cols_for(ctx.width - 2.0 * 12.0, 12.5, super::markdown::ui_advance())
+    fn field_cols(ctx: &Ctx) -> super::textarea::Wrap {
+        super::textarea::ui_wrap(ctx.width - 2.0 * 12.0, 12.5)
     }
 
     /// Rows of the field: its text's, wrapped, between 3 and as many as

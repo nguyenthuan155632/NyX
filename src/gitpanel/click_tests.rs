@@ -622,9 +622,17 @@ fn the_sort_button_opens_its_menu_where_it_is_clicked() {
 
 /// The ☺ `code` is a thread comment's: its row is indented in the box.
 fn in_thread(p: &Panel, code: u32) -> bool {
+    use crate::ui::git::CardPart;
     use crate::ui::git::pr::{ItemControl, PullKind};
     let crate::ui::git::Body::Pull(v) = p.view(1.0).screen.body else { return false };
-    v.rows.iter().any(|(_, r)| r.indent > 0.0 && matches!(&r.kind, PullKind::Controls { left, .. } if left.iter().any(|c| matches!(c, ItemControl::React { hit } if *hit == code))))
+    let has = |cs: &[ItemControl]| cs.iter().any(|c| matches!(c, ItemControl::React { hit } if *hit == code));
+    // In its reactions' row, indented in the thread's box; with none yet,
+    // in its head strip, inside the box (not a box's own top).
+    v.rows.iter().any(|(_, r)| match &r.kind {
+        PullKind::Controls { left, .. } => r.indent > 0.0 && has(left),
+        PullKind::Event { controls, .. } => r.card == Some(CardPart::Middle) && has(controls),
+        _ => false,
+    })
 }
 
 /// The ☺ of a comment inside a review thread opens the reaction picker on
@@ -682,4 +690,195 @@ fn a_threads_comment_opens_its_picker_where_its_smiley_is_clicked() {
         }
         assert!(done > 0, "{width} pt: no thread comment with a ☺ was found");
     }
+}
+
+/// A left click at `(x, y)` replayed as the window gives it, and what
+/// follows it in the app before the next look (`main.rs`): the pointer
+/// moves there and each frame is drawn with what the last one found under
+/// it (`cursor_moved`, `refresh_hover`); the press goes to what the frame
+/// shows there (`mouse_input`, `chrome_click`, `git_click`: ⇧ read, then
+/// `Panel::press`); the release, the chrome's, is swallowed; a window at
+/// the back gets the focus and may lose it again at once
+/// (`WindowEvent::Focused`, `Panel::window_focus`); answers are taken
+/// (`Watched::poll`) and the next frame is drawn; the pointer moves by a
+/// point. What the frame then shows under the pointer.
+fn app_click(p: &mut Panel, x: f32, y: f32) -> (Hit, Layout) {
+    p.set_shift(false);
+    let (found, _) = press_at(p, x, y);
+    p.window_focus(true);
+    p.window_focus(false);
+    p.window_focus(true);
+    p.poll();
+    drop_tasks(p);
+    let frame = layout_with(p, found);
+    let hover = frame.hit(x + 1.0, y);
+    (found, layout_with(p, hover))
+}
+
+/// Click `hit` where it is drawn, as the app does (`app_click`); its
+/// popover must show after.
+fn opens_popover(p: &mut Panel, hit: Hit, what: &str) {
+    let l = layout_with(p, hit);
+    let r = rect_of(&l, hit).unwrap_or_else(|| panic!("{what}: {hit:?} is not drawn"));
+    let (x, y) = centre(r);
+    let (found, after) = app_click(p, x, y);
+    assert_eq!(found, hit, "{what}: a click on it finds {found:?}");
+    assert!(rect_of(&after, Hit::GitPopover).is_some(), "{what}: a click opens nothing");
+}
+
+/// The pull request's merge box, open or folded.
+fn merge_open(p: &Panel) -> Option<bool> {
+    use crate::ui::git::pr::Dock;
+    let crate::ui::git::Body::Pull(v) = p.view(1.0).screen.body else { return None };
+    match v.dock {
+        Some(Dock::Merge(m)) => Some(m.open),
+        _ => None,
+    }
+}
+
+/// Every button that opens a popover (or the merge box) opens it on a
+/// click as the app replays it, the focus of a window at the back coming
+/// and going included: ☺ on a thread comment and on a top-level comment,
+/// ⋯, the list's sort, the reviewer picker's button, the new pull
+/// request's base, the merge bar's ▾.
+#[test]
+fn a_click_as_the_app_gives_it_opens_each_popover() {
+    let t = Temp::new("clicks-app");
+    for (window, width) in WINDOWS {
+        // The list's sort.
+        let mut p = pulls(&t, window);
+        opens_popover(&mut p, Hit::GitAction(super::pulls::SORT), &format!("sort at {width} pt"));
+        // ⋯ of the page.
+        let mut p = page_of_yours(&t, window);
+        opens_popover(&mut p, Hit::GitAction(super::pull::MORE), &format!("⋯ at {width} pt"));
+        // ☺ of comments: in a thread and not, wherever on the page.
+        let (mut thread, mut top) = (false, false);
+        for step in 0..60 {
+            if thread && top {
+                break;
+            }
+            let mut p = page_of_yours(&t, window);
+            p.scroll(step as f32 * 300.0);
+            let l = layout(&p);
+            let boxes: Vec<(Rect, Hit)> = l.hits.iter().filter(|(r, h)| matches!(h, Hit::GitAction(a) if *a >= super::pull::ITEM) && r.w > 0.5 && r.h > 20.0).copied().collect();
+            for (br, bh) in boxes {
+                let on_box = layout_with(&p, bh);
+                let smiley = on_box.hits.iter().rev().find(|(r, h)| matches!(h, Hit::GitItem(c) if c & 0xFF == super::pull::C_PICK && *c < super::pull::PICK_CODE) && br.contains(centre(*r).0, centre(*r).1)).copied();
+                let Some((_, Hit::GitItem(code))) = smiley else { continue };
+                let inside = in_thread(&p, code);
+                if (inside && thread) || (!inside && top) {
+                    continue;
+                }
+                let mut q = page_of_yours(&t, window);
+                q.scroll(step as f32 * 300.0);
+                opens_popover(&mut q, Hit::GitItem(code), &format!("☺ {} at {width} pt", if inside { "in a thread" } else { "of a comment" }));
+                if inside {
+                    thread = true;
+                } else {
+                    top = true;
+                }
+            }
+        }
+        assert!(thread && top, "{width} pt: ☺ in a thread {thread}, of a comment {top}");
+        // The reviewer picker's button, for a viewer who may ask.
+        let mut p = pulls(&t, window);
+        p.key(&Key::Char("j".into()), Mods::default());
+        p.key(&Key::Enter, Mods::default());
+        let mut d = parsed("pr-418.json", |gh| gh.pull_request(418).unwrap());
+        d.viewer_can_triage = true;
+        give(&mut p, Section::PullRequests, PULL_LANE, "pr-detail", (418u32, d));
+        drop_tasks(&mut p);
+        for _ in 0..40 {
+            if rect_of(&layout(&p), Hit::GitItem(super::pull::ASK_CODE)).is_some() {
+                break;
+            }
+            p.scroll(300.0);
+        }
+        opens_popover(&mut p, Hit::GitItem(super::pull::ASK_CODE), &format!("the reviewer picker at {width} pt"));
+        // The merge bar's ▾ opens the box.
+        let mut p = page_of_yours(&t, window);
+        if let Some(Hit::GitAction(a)) = layout(&p).hits.iter().map(|&(_, h)| h).find(|h| *h == Hit::GitAction(super::pull::EXPAND)) {
+            let r = rect_of(&layout(&p), Hit::GitAction(a)).unwrap();
+            let (x, y) = centre(r);
+            let (found, _) = app_click(&mut p, x, y);
+            assert_eq!(found, Hit::GitAction(a));
+            assert_eq!(merge_open(&p), Some(true), "{width} pt: the merge bar's ▾ opens no box");
+        }
+        // The new pull request's base.
+        let mut p = pulls(&t, window);
+        p.env.github.info = Some(nyx_git::github::RepoInfo {
+            id: "R_nyx".into(),
+            viewer: nyx_git::github::Person { login: "you-dev".into(), ..Default::default() },
+            name_with_owner: "nyx-term/nyx".into(),
+            url: "https://github.com/nyx-term/nyx".into(),
+            default_branch: Some("main".into()),
+            merge_methods: Default::default(),
+            delete_branch_on_merge: false,
+            required_approvals: None,
+            viewer_can_push: true,
+            archived: false,
+            parent: None,
+        });
+        drop_tasks(&mut p);
+        p.key(&Key::Char("n".into()), Mods::default());
+        let prep = super::create::Prep {
+            head: "feat/history-palette".into(),
+            base: "main".into(),
+            commits: Vec::new(),
+            bases: vec!["main".into(), "release/1.0".into()],
+            pushed: super::create::Pushed::Yes { behind: 0 },
+            remote: "origin/feat/history-palette".into(),
+            template: None,
+        };
+        give(&mut p, Section::PullRequests, super::worker::READ, "pr-new-prep", ("feat/history-palette".to_string(), Ok::<super::create::Prep, nyx_git::Error>(prep)));
+        drop_tasks(&mut p);
+        p.key(&Key::Escape, Mods::default());
+        opens_popover(&mut p, Hit::GitItem(super::create::BASE as u32), &format!("the base at {width} pt"));
+    }
+}
+
+/// The keys stay in the panel while it has something to close: Esc that
+/// closes a menu (opened by a click on a window at the back) or puts a
+/// notice away is the panel's, and so is what is typed after; a notice
+/// timing out or an answer coming changes nothing of who has the keys.
+/// Only Esc at the list, the documented way out, gives them to the
+/// terminal. `Panel::keys` is what the app routes keys by (`Win::git_keys`).
+#[test]
+fn esc_that_closes_a_menu_or_a_notice_keeps_the_keys() {
+    let t = Temp::new("keys-esc");
+    let none = Mods::default();
+    let mut p = pulls(&t, 1440.0);
+    opens_popover(&mut p, Hit::GitAction(super::pulls::SORT), "sort");
+    assert!(p.keys());
+    assert_eq!(p.key(&Key::Escape, none), Outcome::Handled);
+    assert!(p.keys(), "Esc closing the sort menu gave the keys away");
+    assert!(rect_of(&layout(&p), Hit::GitPopover).is_none(), "Esc closes the menu");
+    // "/4852": the filter, typed into.
+    assert_eq!(p.key(&Key::Char("/".into()), none), Outcome::Handled);
+    for c in ["4", "8", "5", "2"] {
+        assert_eq!(p.key(&Key::Char(c.into()), none), Outcome::Handled);
+    }
+    assert!(p.keys());
+    assert_eq!(p.key(&Key::Escape, none), Outcome::Handled, "Esc leaves the field");
+    assert!(p.keys());
+    // A notice: Esc puts it away, nothing more.
+    p.notify("Copied", "a line");
+    assert_eq!(p.key(&Key::Escape, none), Outcome::Handled);
+    assert!(p.keys(), "Esc on a notice gave the keys away");
+    assert!(p.notice.is_none());
+    // A notice going by itself, an answer: the keys stay.
+    p.notify("Copied", "a line");
+    let (gone, _) = p.due(Instant::now() + std::time::Duration::from_secs(30));
+    assert!(gone && p.notice.is_none());
+    p.window_focus(false);
+    p.poll();
+    p.window_focus(true);
+    drop_tasks(&mut p);
+    assert!(p.keys(), "a timer or an answer moved the keys");
+    for c in ["A", "j"] {
+        p.key(&Key::Char(c.into()), Mods { shift: c == "A", ..none });
+        assert!(p.keys(), "{c} after a notice went to the terminal");
+    }
+    // Esc at the list: the way out.
+    assert_eq!(p.key(&Key::Escape, none), Outcome::ToPanes);
 }

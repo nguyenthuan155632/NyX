@@ -568,8 +568,9 @@ fn the_conversation_has_checks_reviewers_labels_and_threads() {
         .collect();
     // Named as GitHub names it, with its workflow; branch protection needs it.
     assert_eq!(checks[0], ("CI / Build NyX.app".into(), "Failed".into(), "Required · after 1m 48s · error[E0432]: unresolved import `nyx_ui::palette::Ranker`".into(), true));
-    // The Conversation shows what needs eyes; the rest behind "Show all".
-    assert_eq!(checks.len(), 1);
+    // The Conversation lists a few checks whole (more: what needs eyes,
+    // the rest behind "Show all").
+    assert_eq!(checks.len(), 2);
     assert!(all.iter().any(|r| matches!(&r.kind, PullKind::Heading { note, .. } if note == "1 failing, 1 passed")));
     let people: Vec<(String, String)> = all
         .iter()
@@ -635,17 +636,10 @@ fn j_and_k_stop_on_checks_and_threads_and_enter_opens_a_check() {
     }
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Build NyX.app"));
     assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::OpenUrl("https://github.com/nyx-term/nyx/actions/runs/1/job/11".into()));
-    // A passing check that is not required waits behind "Show all".
+    // A few checks are all listed, a passing one too: no "Show all".
     key(&mut p, "j");
-    let say = |k: Option<PullKind>| match k {
-        Some(PullKind::Text { spans, .. }) => spans.iter().map(|s| s.text.as_str()).collect::<String>(),
-        _ => String::new(),
-    };
-    assert_eq!(say(selected(&p)), "Show all 2 checks");
-    assert_eq!(p.key(&Key::Enter, Mods::default()), Outcome::Handled);
-    assert_eq!(say(selected(&p)), "Show fewer checks", "the selection stays on it");
-    key(&mut p, "k");
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Test"));
+    assert!(!kinds(&p).iter().any(|k| matches!(k, PullKind::Text { spans, .. } if spans.iter().any(|s| s.text.starts_with("Show all")))));
     key(&mut p, "k");
     assert!(matches!(selected(&p), Some(PullKind::Check { name, .. }) if name == "CI / Build NyX.app"));
     // `]` goes to Commits, where commits are the stops.

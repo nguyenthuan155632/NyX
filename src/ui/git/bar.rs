@@ -6,7 +6,8 @@
 //! are off too, so the screen can say why.
 
 use super::widgets::{self, BORDER, ButtonSize, DIM, MINT, SELECTED_BORDER, SURFACE_2, TEXT, WINDOW, framed, quad, text_cut};
-use super::{ActionView, ChipView, Icon, InputView, Span, Tone};
+use super::popover::{PopRow, Popover};
+use super::{ActionView, ButtonKind, ButtonView, ChipView, Icon, InputView, Span, Tone};
 use crate::gitpanel::GAP;
 use crate::scene::{Font, Prim, Rect, rgb};
 use crate::ui::{Hit, Ui};
@@ -52,7 +53,7 @@ impl BarView {
 /// Draw `b` in `r` (its `height`): the line, then the bar at the bottom.
 /// The line goes at `line_y` (pixels) when given: right under a list
 /// shorter than its room, rather than over the bar.
-pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView, hover: Hit, line_y: Option<f32>) {
+pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView, (hover, more): (Hit, bool), line_y: Option<f32>) {
     let (s, hair) = (ui.s, ui.hair);
     let bar = Rect::new(r.x, r.y + r.h - BAR_H * s, r.w, BAR_H * s);
     if !b.line.is_empty() {
@@ -70,13 +71,13 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView
             let nx = x0 + 20.0 * s;
             // The name keeps at least this much; buttons that do not fit
             // after it are left out from the end (their keys still work).
-            let start = row_of_buttons(ui, out, nx + 80.0 * s, right, cy, buttons, hover);
+            let start = row_of_buttons(ui, out, nx + 80.0 * s, right, cy, buttons, (hover, more));
             text_cut(ui, out, nx, cy, name, (Font::MonoBold, 12.5 * s, TEXT), (start - 10.0 * s - nx).max(0.0));
         }
         BarKind::Field { icon, input, action, buttons } => {
             widgets::icon(out, *icon, x0, cy - 7.0 * s, 14.0 * s, widgets::TEXT_2);
             let fx = x0 + 20.0 * s;
-            let start = row_of_buttons(ui, out, fx + 120.0 * s, right, cy, buttons, hover);
+            let start = row_of_buttons(ui, out, fx + 120.0 * s, right, cy, buttons, (hover, more));
             let fr = Rect::new(fx, cy - 15.0 * s, (start - 8.0 * s - fx).max(0.0), 30.0 * s);
             field(ui, out, fr, input);
             ui.hits.push((fr, Hit::GitAction(*action)));
@@ -84,25 +85,55 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BarView
     }
 }
 
-/// Buttons as wide as they are, packed against `right`, the first that does
-/// not fit after `min_x` and those after it left out; where they start.
-fn row_of_buttons(ui: &mut Ui, out: &mut Vec<Prim>, min_x: f32, right: f32, cy: f32, bs: &[ActionView], hover: Hit) -> f32 {
+/// Buttons as wide as they are, packed against `right`, after `min_x`.
+/// Short of room they give up their keycaps first (the keys still work);
+/// then those that do not fit go behind a "⋯" at the end (`Hit::GitMore`),
+/// whose popover (`more`: open) lists them. Where they start.
+fn row_of_buttons(ui: &mut Ui, out: &mut Vec<Prim>, min_x: f32, right: f32, cy: f32, bs: &[ActionView], (hover, more): (Hit, bool)) -> f32 {
     let s = ui.s;
-    let widths: Vec<f32> = bs.iter().map(|b| widgets::button_width(ui, &b.button, ButtonSize::Toolbar)).collect();
-    let mut n = bs.len();
-    let total = |n: usize| widths[..n].iter().sum::<f32>() + 6.0 * s * n.saturating_sub(1) as f32;
-    while n > 0 && right - total(n) < min_x {
-        n -= 1;
+    let total = |ui: &mut Ui, bs: &[ActionView]| bs.iter().map(|b| widgets::button_width(ui, &b.button, ButtonSize::Toolbar)).sum::<f32>() + 6.0 * s * bs.len().saturating_sub(1) as f32;
+    let mut shown: Vec<ActionView> = bs.to_vec();
+    if right - total(ui, &shown) < min_x {
+        for b in &mut shown {
+            b.button.keys = None;
+        }
     }
-    let mut x = right - total(n);
+    let dots = ButtonView { label: "⋯".into(), ..ButtonView::default() };
+    let dots_w = widgets::button_width(ui, &dots, ButtonSize::Toolbar) + 6.0 * s;
+    let mut rest: Vec<ActionView> = Vec::new();
+    while !shown.is_empty() && right - total(ui, &shown) - if rest.is_empty() { 0.0 } else { dots_w } < min_x {
+        rest.insert(0, shown.pop().unwrap());
+    }
+    if shown.is_empty() && rest.is_empty() {
+        return right;
+    }
+    let mut x = right - total(ui, &shown) - if rest.is_empty() { 0.0 } else { dots_w };
     let start = x;
-    for (b, w) in bs.iter().zip(&widths).take(n) {
+    for b in &shown {
         let hit = Hit::GitAction(b.action);
         let r = widgets::button(ui, out, x, cy, &b.button, ButtonSize::Toolbar, hover == hit && !b.button.disabled);
         ui.hits.push((r, hit));
-        x += w + 6.0 * s;
+        x += r.w + 6.0 * s;
     }
-    if n == 0 { right } else { start }
+    if !rest.is_empty() {
+        let lit = more || hover == Hit::GitMore;
+        let r = widgets::button(ui, out, x, cy, &dots, ButtonSize::Toolbar, lit);
+        ui.hits.push((r, Hit::GitMore));
+        if more {
+            // The buttons left out, with their keys, over the page.
+            let rows = bs
+                .iter()
+                .filter(|b| rest.iter().any(|r| r.action == b.action))
+                .map(|b| PopRow::Item { label: b.button.label.clone(), keys: b.button.keys.clone(), note: None, selected: false, off: b.button.disabled, danger: b.button.kind == ButtonKind::Danger, current: false, hit: Hit::GitAction(b.action) })
+                .collect();
+            let p = Popover { anchor: Hit::GitMore, rows, width: 220.0 };
+            let bounds = Rect::new(start.min(right - 240.0 * s), cy - 600.0 * s, right - start.min(right - 240.0 * s) + 10.0 * s, 600.0 * s - 22.0 * s);
+            let mut top = Vec::new();
+            super::popover::draw(ui, &mut top, bounds, &p);
+            ui.over.extend(top);
+        }
+    }
+    start
 }
 
 /// The line: chips and words, 6 points apart; what does not fit is left
@@ -237,18 +268,37 @@ mod tests {
         let mut u = ui(&mut m);
         let mut out = Vec::new();
         let r = Rect::new(0.0, 100.0, 1112.0 * 2.0, b.height() * 2.0);
-        draw(&mut u, &mut out, r, &b, Hit::None, None);
+        draw(&mut u, &mut out, r, &b, (Hit::None, false), None);
         let hits: Vec<(Rect, u8)> = u.hits.iter().filter_map(|(r, h)| if let Hit::GitAction(a) = h { Some((*r, *a)) } else { None }).collect();
         assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), [3, 4, 5, 6, 7]);
         assert!(hits.windows(2).all(|w| w[0].0.x + w[0].0.w <= w[1].0.x));
         assert!(hits.iter().all(|(h, _)| h.y >= r.y + r.h - BAR_H * 2.0 && h.y + h.h <= r.y + r.h));
-        // Narrow: buttons that do not fit are left out from the end.
+        // Narrow: the keycaps go first, then the buttons that do not fit
+        // go behind "⋯", never silently.
         let mut u = ui(&mut m);
         let mut out = Vec::new();
-        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, b.height() * 2.0), &b, Hit::None, None);
-        let n = u.hits.len();
-        assert!(n < 5 && n > 0, "{n} buttons in a narrow bar");
-        assert!(matches!(u.hits[0].1, Hit::GitAction(3)), "the first action stays");
+        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 600.0, b.height() * 2.0), &b, (Hit::None, false), None);
+        let shown: Vec<u8> = u.hits.iter().filter_map(|(_, h)| if let Hit::GitAction(a) = h { Some(*a) } else { None }).collect();
+        assert!(shown.len() < 5 && !shown.is_empty(), "{shown:?} in a narrow bar");
+        assert_eq!(shown[0], 3, "the first action stays");
+        assert!(u.hits.iter().any(|(_, h)| *h == Hit::GitMore), "the rest behind ⋯");
+        let labels = |out: &[Prim]| out.iter().filter_map(|p| if let Prim::Label(t) = p { Some(t.text.clone()) } else { None }).collect::<Vec<_>>();
+        assert!(!labels(&out).iter().any(|l| l == "r" || l == "↩"), "keycaps dropped first: {:?}", labels(&out));
+        // Open: its popover lists the others, each hitting as its button.
+        let mut u = ui(&mut m);
+        let mut out = Vec::new();
+        draw(&mut u, &mut out, Rect::new(0.0, 400.0, 600.0, b.height() * 2.0), &b, (Hit::None, true), None);
+        let all: Vec<u8> = u.hits.iter().filter_map(|(_, h)| if let Hit::GitAction(a) = h { Some(*a) } else { None }).collect();
+        assert_eq!(all.len(), 5, "every action reachable: {all:?}");
+        assert!(u.hits.iter().any(|(_, h)| *h == Hit::GitPopover));
+        assert!(labels(&u.over).iter().any(|l| l == "Delete"), "{:?}", labels(&u.over));
+        // Wide enough without keycaps: no ⋯.
+        let mut u = ui(&mut m);
+        let mut out = Vec::new();
+        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 900.0, b.height() * 2.0), &b, (Hit::None, false), None);
+        if !u.hits.iter().any(|(_, h)| *h == Hit::GitMore) {
+            assert_eq!(u.hits.iter().filter(|(_, h)| matches!(h, Hit::GitAction(_))).count(), 5);
+        }
     }
 
     /// A field gives the input method its caret, and a click on it is the
@@ -261,7 +311,7 @@ mod tests {
         let mut m = Fake;
         let mut u = ui(&mut m);
         let mut out = Vec::new();
-        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 1112.0, b.height() * 2.0), &b, Hit::None, None);
+        draw(&mut u, &mut out, Rect::new(0.0, 0.0, 1112.0, b.height() * 2.0), &b, (Hit::None, false), None);
         assert!(u.caret.is_some());
         assert!(u.hits.iter().any(|(_, h)| *h == Hit::GitAction(8)) && u.hits.iter().any(|(_, h)| *h == Hit::GitAction(9)));
     }

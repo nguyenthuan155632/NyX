@@ -19,15 +19,92 @@ pub struct TextArea {
     pub all: bool,
     /// What an input method is composing, shown at the caret.
     pub preedit: String,
-    /// Characters a row of the field holds when it wraps (`view_wrapped`):
-    /// ↑ and ↓ then move by the rows shown. 0: by lines.
-    pub wrap: usize,
+    /// Where a row of the field wraps when it does (`view_wrapped`): ↑
+    /// and ↓ then move by the rows shown. `Wrap::Off`: by lines.
+    pub wrap: Wrap,
 }
 
-/// The byte ranges of `line` wrapped at `cols` characters: after the last
-/// space of a row that would be longer, else in the word; one empty range
-/// for an empty line.
-fn wrap_points(line: &str, cols: usize) -> Vec<(usize, usize)> {
+/// Where the rows of a field wrap.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Wrap {
+    /// They do not: ↑ and ↓ move by lines.
+    #[default]
+    Off,
+    /// At this many characters: a mono font's field.
+    Cols(usize),
+    /// Where the text, measured in the interface font at `size` points
+    /// (`markdown::ui_width`), would be wider than `room` points.
+    Ui { room: f32, size: f32 },
+}
+
+impl From<usize> for Wrap {
+    fn from(cols: usize) -> Wrap {
+        if cols == 0 { Wrap::Off } else { Wrap::Cols(cols) }
+    }
+}
+
+/// How a field `width` points wide, its text in the interface font at
+/// `size` points, wraps: by the characters' measured widths, inside its
+/// padding (as `cols_for` takes it off).
+pub fn ui_wrap(width: f32, size: f32) -> Wrap {
+    Wrap::Ui { room: (width - 20.0).max(8.0 * size * 0.5), size }
+}
+
+/// The byte ranges of `line` wrapped as `w` says: after the last space of
+/// a row that would be longer, else in the word; one empty range for an
+/// empty line.
+fn wrap_points(line: &str, w: Wrap) -> Vec<(usize, usize)> {
+    match w {
+        Wrap::Off => vec![(0, line.len())],
+        Wrap::Cols(cols) => wrap_cols(line, cols),
+        Wrap::Ui { room, size } => wrap_ui(line, room, size),
+    }
+}
+
+/// `line` wrapped where its measured width would pass `room`: after the
+/// last space that keeps the row's next word off it (a space ends a row
+/// and is not counted against it), else in a word longer than a row.
+fn wrap_ui(line: &str, room: f32, size: f32) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    // The row's width so far, and where its last space ends (with the
+    // width up to it).
+    let mut used = 0.0;
+    let mut space: Option<(usize, f32)> = None;
+    let gs: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
+    let mut k = 0;
+    while k < gs.len() {
+        let (i, g) = gs[k];
+        if g == " " {
+            // A space may hang past the edge: the row breaks after it.
+            used += super::markdown::ui_width(g, size);
+            space = Some((i + 1, used));
+            k += 1;
+            continue;
+        }
+        let gw = super::markdown::ui_width(g, size);
+        if used + gw > room && i > from {
+            let to = match space {
+                Some((at, _)) if at > from => at,
+                _ => i,
+            };
+            out.push((from, to));
+            from = to;
+            space = None;
+            used = 0.0;
+            // The row starts again at `to`: what lies between is measured
+            // anew.
+            k = gs.partition_point(|&(j, _)| j < to);
+            continue;
+        }
+        used += gw;
+        k += 1;
+    }
+    out.push((from, line.len()));
+    out
+}
+
+fn wrap_cols(line: &str, cols: usize) -> Vec<(usize, usize)> {
     let cols = cols.max(8);
     let marks: Vec<usize> = line.grapheme_indices(true).map(|(i, _)| i).chain(std::iter::once(line.len())).collect();
     let mut out = Vec::new();
@@ -208,11 +285,11 @@ impl TextArea {
 
     /// The rows the text shows wrapped at `cols`: each one's byte range
     /// and whether it ends its line.
-    fn visual_rows(&self, cols: usize) -> Vec<(usize, usize, bool)> {
+    fn visual_rows(&self, w: Wrap) -> Vec<(usize, usize, bool)> {
         let mut rows = Vec::new();
         let mut base = 0;
         for line in self.text.split('\n') {
-            let points = wrap_points(line, cols);
+            let points = wrap_points(line, w);
             let n = points.len();
             for (j, (a, b)) in points.into_iter().enumerate() {
                 rows.push((base + a, base + b, j + 1 == n));
@@ -225,9 +302,9 @@ impl TextArea {
     /// ↑ (`dir` -1) or ↓ (1) by the rows shown wrapped at `cols`: the row
     /// above or below at the same column, or its end; the start or the
     /// end of the text past the first or the last.
-    pub fn step_wrapped(&mut self, cols: usize, dir: isize) {
+    pub fn step_wrapped(&mut self, w: impl Into<Wrap>, dir: isize) {
         self.all = false;
-        let rows = self.visual_rows(cols);
+        let rows = self.visual_rows(w.into());
         let r = rows.iter().position(|&(a, b, last)| self.cursor >= a && (self.cursor < b || (last && self.cursor == b))).unwrap_or(0);
         let col = self.text[rows[r].0..self.cursor].graphemes(true).count();
         let t = r as isize + dir;
@@ -295,7 +372,8 @@ impl TextArea {
     /// field of a mono font `cols` characters wide shows it, rather than
     /// cut with "…": at most `rows` of the rows that makes, the caret's
     /// among them.
-    pub fn view_wrapped(&self, rows: usize, cols: usize) -> TextAreaView {
+    pub fn view_wrapped(&self, rows: usize, w: impl Into<Wrap>) -> TextAreaView {
+        let w = w.into();
         let rows = rows.max(1);
         let caret_line = self.text[..self.cursor].matches('\n').count();
         let col = self.cursor - self.line_start(self.cursor);
@@ -309,7 +387,7 @@ impl TextArea {
                 comp = Some((col, col + self.preedit.len()));
             }
             let at = col + self.preedit.len();
-            let points = wrap_points(&line, cols);
+            let points = wrap_points(&line, w);
             let n = points.len();
             for (j, (start, end)) in points.into_iter().enumerate() {
                 if k == caret_line && caret.is_none() && at >= start && (at < end || j + 1 == n) {
@@ -325,9 +403,10 @@ impl TextArea {
         TextAreaView { lines: shown, first, caret: (caret.0 - first, caret.1), preedit, all: self.all }
     }
 
-    /// Rows the text takes wrapped at `cols` characters (`view_wrapped`).
-    pub fn rows_wrapped(&self, cols: usize) -> usize {
-        self.text.split('\n').map(|l| wrap_points(l, cols).len()).sum::<usize>().max(1)
+    /// Rows the text takes wrapped as `w` says (`view_wrapped`).
+    pub fn rows_wrapped(&self, w: impl Into<Wrap>) -> usize {
+        let w = w.into();
+        self.text.split('\n').map(|l| wrap_points(l, w).len()).sum::<usize>().max(1)
     }
 
     /// The editing keys of a multi-line field: Return is a new line, the
@@ -361,8 +440,8 @@ impl TextArea {
             Key::Enter if !m.alt && !m.ctrl => self.newline(),
             Key::Left => self.left(),
             Key::Right => self.right(),
-            Key::Up if self.wrap > 0 => self.step_wrapped(self.wrap, -1),
-            Key::Down if self.wrap > 0 => self.step_wrapped(self.wrap, 1),
+            Key::Up if self.wrap != Wrap::Off => self.step_wrapped(self.wrap, -1),
+            Key::Down if self.wrap != Wrap::Off => self.step_wrapped(self.wrap, 1),
             Key::Up => self.up(),
             Key::Down => self.down(),
             Key::Home => self.home(),
@@ -419,6 +498,48 @@ mod tests {
         let word = area(&"x".repeat(25));
         assert_eq!(word.view_wrapped(5, 10).lines, ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"]);
         assert_eq!(area("").view_wrapped(3, 10).lines, [""]);
+    }
+
+    /// A field in the interface font wraps by its characters' measured
+    /// widths: at the panel's two widths each row ends where its next word
+    /// would no longer fit, not short of the edge as a count of average
+    /// columns did; the caret and ↑ ↓ follow those rows.
+    #[test]
+    fn ui_fields_wrap_where_the_next_word_would_not_fit() {
+        use crate::gitpanel::markdown::{set_ui_advances, ui_width};
+        // Narrow and wide letters, as a proportional font has them.
+        let table: Vec<f32> = (0x20u8..=0x7E)
+            .map(|c| match c as char {
+                'i' | 'l' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ';' | ' ' => 0.27,
+                'm' | 'w' | 'M' | 'W' => 0.86,
+                _ => 0.55,
+            })
+            .collect();
+        set_ui_advances(table);
+        let text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua; mmm www illicit fill till lilt. ".repeat(3);
+        for panel in [crate::gitpanel::WIDTH, crate::gitpanel::NARROW_WIDTH] {
+            let width = panel - crate::gitpanel::RAIL_W - 2.0 * crate::gitpanel::PAD - 2.0 * 12.0;
+            let w = ui_wrap(width, 12.5);
+            let Wrap::Ui { room, size } = w else { unreachable!() };
+            let rows = wrap_points(text.trim_end(), w);
+            assert!(rows.len() > 3, "{panel}: {rows:?}");
+            for pair in rows.windows(2) {
+                let (row, next) = (&text[pair[0].0..pair[0].1], &text[pair[1].0..pair[1].1]);
+                assert!(ui_width(row.trim_end(), size) <= room, "{panel}: {row:?} is too wide");
+                let word = next.split(' ').next().unwrap();
+                assert!(ui_width(row, size) + ui_width(word, size) > room, "{panel}: {word:?} would fit after {row:?}");
+            }
+            // The caret at the end is on the last row; ↑ goes a row up.
+            let mut a = area(text.trim_end());
+            let v = a.view_wrapped(40, w);
+            assert_eq!(v.lines.len(), rows.len());
+            assert_eq!(v.caret.0, rows.len() - 1);
+            a.step_wrapped(w, -1);
+            let up = a.view_wrapped(40, w);
+            assert_eq!(up.caret.0, rows.len() - 2, "{panel}");
+            assert_eq!(a.rows_wrapped(w), rows.len());
+        }
+        set_ui_advances(Vec::new());
     }
 
     #[test]
@@ -497,7 +618,7 @@ mod tests {
         a.step_wrapped(20, -1);
         assert_eq!(a.cursor, 0, "past the first row: the start");
         // Through `key` once the field says it wraps.
-        a.wrap = 20;
+        a.wrap = Wrap::Cols(20);
         a.key(&super::super::Key::Down, super::super::Mods::default());
         assert_eq!(&a.text[..a.cursor], "Ranks the history ");
     }

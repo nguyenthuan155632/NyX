@@ -359,6 +359,9 @@ pub struct Panel {
     pending: bool,
     /// The shortcuts sheet is open, scrolled this far (points).
     sheet: Option<f32>,
+    /// The action bar's "⋯" popover (the buttons it had no room for) is
+    /// open.
+    bar_more: bool,
     dialog: Option<Dialog>,
     /// The section whose screen asked for the dialog.
     dialog_section: Section,
@@ -442,6 +445,7 @@ impl Panel {
             field: None,
             pending: false,
             sheet: None,
+            bar_more: false,
             dialog: None,
             dialog_section: Section::Overview,
             repeating: false,
@@ -560,6 +564,7 @@ impl Panel {
 
     /// Close every screen's menus and pickers.
     pub fn close_menus(&mut self) {
+        self.bar_more = false;
         for s in &mut self.screens {
             s.close_menu();
         }
@@ -591,6 +596,11 @@ impl Panel {
     pub fn notify(&mut self, strong: &str, text: &str) {
         self.notice = Some((strong.into(), text.into()));
         self.notice_until = Some(Instant::now() + NOTICE_FOR);
+    }
+
+    /// A notice shows over the page: the panel's own or the screen's.
+    fn notice_shown(&self) -> bool {
+        self.notice.is_some() || self.screen_view().notice.is_some()
     }
 
     /// A key or a click: the notices of the panel and of the screen shown go.
@@ -899,6 +909,19 @@ impl Panel {
             self.with_section(s, |sc, page, _, ctx| sc.touched(&t, page, ctx));
         }
         self.env.github.settle(Instant::now());
+    }
+
+    /// The window got (`true`) or lost the focus. Back in front, what
+    /// shows is read again (`came_back`). Neither way closes a popover,
+    /// changes the selection or moves the keys: a click on a window at
+    /// the back can come with the focus going to it and away again
+    /// (macOS may not let the app come forward), and a sort, ⋯ or ☺
+    /// menu that click opened closed behind the user's back, so the next
+    /// Esc found nothing to close and gave the keys to the terminal.
+    pub fn window_focus(&mut self, focused: bool) {
+        if focused {
+            self.came_back();
+        }
     }
 
     /// The window came back to the front: the status, and what the
@@ -1229,7 +1252,14 @@ impl Panel {
 
     /// A key while the panel has them.
     pub fn key(&mut self, key: &Key, m: Mods) -> Outcome {
+        // Esc over a notice only puts it away: the keys stay in the panel
+        // (it does not also go back a page, or give them to the terminal).
+        let noticed = *key == Key::Escape && self.dialog.is_none() && self.sheet.is_none() && self.notice_shown();
         self.dismiss();
+        if noticed && !self.notice_shown() {
+            self.focused = true;
+            return Outcome::Handled;
+        }
         let out = self.key_inner(key, m);
         self.sync_full();
         out
@@ -1264,6 +1294,11 @@ impl Panel {
     }
 
     fn key_inner(&mut self, key: &Key, m: Mods) -> Outcome {
+        // The bar's "⋯" popover: Esc closes it, nothing more; another key
+        // closes it and goes on.
+        if std::mem::take(&mut self.bar_more) && *key == Key::Escape {
+            return Outcome::Handled;
+        }
         // A dialog takes every key but the app's ⌘ shortcuts.
         if let Some(d) = self.dialog.as_mut() {
             return match d.key(key, m) {
@@ -1760,6 +1795,15 @@ impl Panel {
             self.focused = true;
             return Outcome::Handled;
         }
+        // The action bar's "⋯" opens or closes the popover of the buttons
+        // it had no room for; any other click closes it (one on an entry
+        // of it then acts as the button would).
+        if hit == Hit::GitMore {
+            self.click();
+            self.bar_more = !self.bar_more;
+            return Outcome::Handled;
+        }
+        self.bar_more = false;
         // A click outside an open menu closes it, then does what it does
         // there; one on the menu (an entry, what opened it) is the menu's.
         let i = self.section.index();
@@ -1962,6 +2006,7 @@ impl Panel {
             sheet: groups.map(|groups| SheetView { top: self.sheet.unwrap_or(0.0), groups }),
             dialog: self.dialog.as_ref().map(Dialog::view),
             off: self.off_sections(),
+            bar_more: self.bar_more,
         }
     }
 

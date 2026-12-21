@@ -347,11 +347,19 @@ pub(in crate::ui) fn branch_chip(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f
     if max <= 2.0 * pad + 8.0 * s {
         return 0.0;
     }
-    let shown = cut_middle(ui, name, Font::Mono, size, max - 2.0 * pad);
+    let shown = cut_middle_keep(ui, name, Font::Mono, size, max - 2.0 * pad, CHIP_KEEP);
     let w = ui.width(&shown, Font::Mono, size).min(max - 2.0 * pad) + 2.0 * pad;
     quad(out, Rect::new(x, cy - h / 2.0, w, h), 6.0 * s, SURFACE_2);
     text(out, x + pad, cy, shown, (Font::Mono, size, BLUE), None);
     w
+}
+
+/// Characters of each end a branch chip keeps before cutting into them.
+pub const CHIP_KEEP: usize = 12;
+
+/// Width of `name`'s branch chip, uncut.
+pub(in crate::ui) fn branch_chip_width(ui: &mut Ui, name: &str) -> f32 {
+    ui.width(name, Font::Mono, 11.5 * ui.s) + 12.0 * ui.s
 }
 
 /// A counter pill (a filter's count): surface-2, corners of 10, no border.
@@ -369,8 +377,19 @@ pub(in crate::ui) fn counter(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, 
 
 /// `t` cut in its middle with "…" to `max`: a path keeps its last part
 /// (the file name, a branch's last word) and as much of its start as
-/// fits; one with no "/" keeps its end's last third.
+/// fits; one with no "/" keeps its end's last third. Where the last part
+/// does not fit, the start stays too ("feature/…-abseil"): at least
+/// `CUT_KEEP` characters of each end (`cut_middle_keep`).
 pub(in crate::ui) fn cut_middle(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32) -> String {
+    cut_middle_keep(ui, t, font, size, max, CUT_KEEP)
+}
+
+/// Characters of each end a middle cut keeps before cutting into them.
+pub const CUT_KEEP: usize = 8;
+
+/// `cut_middle`, keeping at least `keep` characters of each end (fewer
+/// only where even that does not fit), never a cut at the front alone.
+pub(in crate::ui) fn cut_middle_keep(ui: &mut Ui, t: &str, font: Font, size: f32, max: f32, keep: usize) -> String {
     if ui.width(t, font, size) <= max {
         return t.to_string();
     }
@@ -380,33 +399,52 @@ pub(in crate::ui) fn cut_middle(ui: &mut Ui, t: &str, font: Font, size: f32, max
         Some(i) if i > 0 => t[..i].chars().count(),
         _ => n - n / 3,
     };
-    let tail: String = chars[tail_from..].iter().collect();
-    let shown = |k: usize| -> String { chars[..k].iter().copied().chain(std::iter::once('…')).chain(tail.chars()).collect() };
-    if ui.width(&shown(0), font, size) > max {
-        // Not even the last part: its end, as a cut at the front.
-        let (mut lo, mut hi) = (1, n);
-        let front = |k: usize| -> String { std::iter::once('…').chain(chars[k..].iter().copied()).collect() };
+    let cut = |head: usize, tail: usize| -> String { chars[..head].iter().copied().chain(std::iter::once('…')).chain(chars[n - tail..].iter().copied()).collect() };
+    let fits = |ui: &mut Ui, s: &str| ui.width(s, font, size) <= max;
+    // The last part whole, and the most of the start that fits with it.
+    if fits(ui, &cut(keep.min(tail_from), n - tail_from)) {
+        let (mut lo, mut hi) = (keep.min(tail_from), tail_from);
         while lo < hi {
-            let mid = (lo + hi) / 2;
-            if ui.width(&front(mid), font, size) <= max {
-                hi = mid;
+            let mid = (lo + hi).div_ceil(2);
+            if fits(ui, &cut(mid, n - tail_from)) {
+                lo = mid;
             } else {
-                lo = mid + 1;
+                hi = mid - 1;
             }
         }
-        return if lo < n { front(lo) } else { String::new() };
+        return cut(lo, n - tail_from);
     }
-    // The most of the start that fits.
-    let (mut lo, mut hi) = (0, tail_from);
+    // The start (a path's first part, "feature/", when short, else
+    // `keep` characters), and the most of the end that fits.
+    let first = match t.find('/') {
+        Some(i) if i > 0 && t[..=i].chars().count() <= keep + 4 => t[..=i].chars().count(),
+        _ => keep,
+    }
+    .min(n / 2);
+    let most = n - first;
+    if fits(ui, &cut(first, keep.min(most))) {
+        let (mut lo, mut hi) = (keep.min(most), most);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if fits(ui, &cut(first, mid)) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return cut(first, lo);
+    }
+    // Narrower still: as much of each end, alike.
+    let (mut lo, mut hi) = (0, n / 2);
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if ui.width(&shown(mid), font, size) <= max {
+        if fits(ui, &cut(mid, mid)) {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
-    shown(lo)
+    if lo == 0 && !fits(ui, "…") { String::new() } else { cut(lo, lo) }
 }
 
 /// A pill's outline in dashes: straight dashes along the top and bottom,

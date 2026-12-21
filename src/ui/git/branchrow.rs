@@ -207,12 +207,15 @@ pub(in crate::ui) fn draw(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, line: &Line
 /// ahead/behind, subject (with its width, 0 when left out), age, pull
 /// request. In points.
 pub fn columns(w: f32, subject: bool) -> [(f32, f32); 5] {
-    // The name takes at most 40% of the row, and gives the message its
-    // least room before that.
+    // The name takes at most 40% of the row. It gives the message its
+    // least room, but only down to `NAME_MIN` (or 40% of a narrower row):
+    // a name is what a row is read by, so a wider row never has a
+    // narrower name column; the message is left out first.
     let pr = (w - PAD - PR_W, PR_W);
     let age = (pr.0 - COL_GAP - AGE_W, AGE_W);
     let fixed = PAD + 20.0 + COL_GAP + SYNC_W + COL_GAP + COL_GAP + AGE_W + COL_GAP + PR_W + PAD;
-    let most = if subject { w - fixed - SUBJECT_MIN } else { w - fixed };
+    let least = NAME_MIN.min(w * 0.4);
+    let most = if subject { (w - fixed - SUBJECT_MIN).max(least) } else { w - fixed };
     let nw = NAME_W.min(w * 0.4).min(most).max(80.0);
     let name = (PAD, nw);
     let sync = (PAD + nw + COL_GAP, SYNC_W);
@@ -223,7 +226,9 @@ pub fn columns(w: f32, subject: bool) -> [(f32, f32); 5] {
 }
 
 /// The least room of the last commit's message; less, it is left out.
-pub const SUBJECT_MIN: f32 = 160.0;
+pub const SUBJECT_MIN: f32 = 120.0;
+/// The name column's least width where the row has room for it.
+pub const NAME_MIN: f32 = 200.0;
 
 fn branch(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, b: &BranchRow, selected: bool, hover: bool) -> Option<(Rect, u8)> {
     let s = ui.s;
@@ -320,6 +325,14 @@ mod tests {
         assert!(columns(1200.0, true)[2].1 > 600.0, "the message takes the rest");
         assert_eq!(narrow[2].1, 0.0);
         assert!(narrow[3].0 > narrow[1].0 + SYNC_W, "the age still fits at 520 points");
+        // The name is never narrower in a wider row, and has 200 points
+        // where the row has room.
+        assert!(wide[0].1 >= NAME_MIN, "{wide:?}");
+        for w in (300..1300).step_by(10) {
+            let (a, b) = (columns(w as f32, true)[0].1, columns(w as f32 + 10.0, true)[0].1);
+            assert!(b >= a, "{w}: {a} then {b}");
+            assert!(columns(w as f32, true)[0].1 >= columns(w as f32, false)[0].1.min(NAME_MIN.min(w as f32 * 0.4)) - 0.01);
+        }
         assert_eq!(Line::Branch(BranchRow::default()).height(), ROW_H);
         assert!(!Line::Gap(8.0).selectable() && !Line::Label { text: "Local".into(), count: 1, note: String::new() }.selectable());
     }

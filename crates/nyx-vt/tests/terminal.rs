@@ -4428,7 +4428,39 @@ fn width_change_rewraps_padded_lines_that_are_no_finished_prompt() {
         assert_eq!(all_rows(&t)[1..5], [line[..80].trim_end(), &line[80..], "❯ ls", "out"], "{marks:?}");
     };
     unmarked("");
-    unmarked("\x1b]133;D;0\x07\x1b]133;A\x07");
+
+    // A shell that marks its prompts but no command start: only the
+    // prompt's first line is known, and it keeps its right part at the edge.
+    let mut t = term(120, 10);
+    for _ in 0..2 {
+        feed(&mut t, &format!("\x1b]133;D;0\x07\x1b]133;A\x07\r\n{}\r\n❯ ls\r\n{padded}\r\n", starship_pills(120)));
+    }
+    t.resize(80, 10);
+    assert_eq!(all_rows(&t)[1..5], [starship_pills_rows(80)[0].as_str(), "❯ ls", padded[..80].trim_end(), &padded[80..]]);
+}
+
+/// A shell that has run no command yet (a new one, Return on empty lines)
+/// has sent no command start: its finished prompts are known all the same.
+#[test]
+fn width_change_keeps_the_prompts_of_a_shell_that_ran_nothing_aligned() {
+    let mut t = term(120, 12);
+    for _ in 0..3 {
+        feed(&mut t, &starship_prompt(120));
+        feed(&mut t, "\r\n");
+    }
+    feed(&mut t, &starship_prompt(120));
+    // The prompt the shell is at is cleared for zsh to draw again; the
+    // three above it are the terminal's to keep.
+    let before = all_rows(&t)[..9].to_vec();
+    for cols in [80, 160] {
+        t.resize(cols, 12);
+        let rows = all_rows(&t);
+        let pills = starship_pills_rows(cols)[0].clone();
+        let block = [String::new(), pills, "❯".to_string()];
+        assert_eq!(rows[..9], [block.clone(), block.clone(), block].concat(), "{cols}");
+    }
+    t.resize(120, 12);
+    assert_eq!(all_rows(&t)[..9], before);
 }
 
 /// The alternate screen is not reflowed: a full-screen program's rows are

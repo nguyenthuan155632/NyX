@@ -108,6 +108,9 @@ pub const PICK_CODE: u32 = 0xFC00_0000;
 const LOG_LINES: usize = 400;
 pub const MENU_CODE: u32 = 0xFF00_0000;
 
+/// Checks the Conversation lists all of, with no "Show all".
+const FEW_CHECKS: usize = 5;
+
 /// The code of control `c` of stop `k`.
 pub fn item_code(k: usize, c: u32) -> u32 {
     ((k as u32 + 1) << 8) | c
@@ -1213,8 +1216,8 @@ impl Pull {
 
     /// Characters a row of the reply field holds: it wraps there (the
     /// interface font, 12.5 points, in the dock's padding).
-    fn field_cols(ctx: &Ctx) -> usize {
-        super::textarea::cols_for(ctx.width - 2.0 * 12.0, 12.5, super::markdown::ui_advance())
+    fn field_cols(ctx: &Ctx) -> super::textarea::Wrap {
+        super::textarea::ui_wrap(ctx.width - 2.0 * 12.0, 12.5)
     }
 
     /// Rows of the reply field: its text's, wrapped, from 3 up to
@@ -1312,9 +1315,13 @@ impl Pull {
         let mut b = ButtonView { disabled: off, ..button(&label, (!off).then_some("⌘↩"), ButtonKind::Primary) };
         let mut message = if mb.message.is_empty() { "This branch can be merged.".to_string() } else { mb.message.clone() };
         let mut action = MERGE;
+        let auto = auto_state(d, available);
+        // The methods can be chosen when it can be merged, or GitHub can
+        // merge it later (auto-merge offered or on).
+        let live = !mb.blocked || auto.is_some();
         // Blocked by what is still to come (checks, reviews): GitHub can
         // merge it then, when auto-merge is on.
-        match auto_state(d, available) {
+        match auto {
             Some(Auto::On(m)) => {
                 message = format!("Auto-merge is on: GitHub merges it ({}) once it can. {message}", m.label().to_lowercase());
                 let label = if self.autoing.is_some() { "Working…" } else { "Disable auto-merge" };
@@ -1329,12 +1336,21 @@ impl Pull {
             _ => {}
         }
         if draft && !d.body_meta.can_update {
-            message.push_str(" Only its author and the repository's writers can mark it ready.");
+            message.push_str(" You can't change this pull request.");
         }
-        // The sentence beside the button, after the word that leads its
-        // first line (as `ui::git::pr` draws it).
-        let word = if mb.blocked { "Blocked." } else if mb.ready { "Ready." } else { "Can merge." };
-        let room = (ctx.width - 2.0 * 12.0 - 25.0 - 190.0).max(120.0);
+        // The sentence over the box's width (its button is under it),
+        // after the word that leads its first line (as `ui::git::pr`
+        // draws it).
+        let word = if draft {
+            "Draft."
+        } else if mb.blocked {
+            "Blocked."
+        } else if mb.ready {
+            "Ready."
+        } else {
+            "Can merge."
+        };
+        let room = (ctx.width - 2.0 * 12.0 - 25.0).max(120.0);
         let mut lines: Vec<String> = wrap_plain(&format!("{word} {message}"), 12.5, room);
         if let Some(first) = lines.first_mut() {
             *first = first.trim_start_matches(word).trim_start().to_string();
@@ -1351,18 +1367,16 @@ impl Pull {
         // The method is named on its segment above the open box's button:
         // the button says only what it does.
         let open_label = (action == MERGE && !merging).then(|| "Merge".to_string());
-        let note = if draft {
-            Some("A draft cannot be merged: mark it ready for review first.".to_string())
-        } else {
-            methods.is_empty().then(|| "No merge method is allowed in this repository.".to_string())
-        };
+        // A draft's message says it cannot be merged: no line above it.
+        let note = (!draft && methods.is_empty()).then(|| "No merge method is allowed in this repository.".to_string());
         let open = self.merge_focus;
         Some(Dock::Merge(MergeView {
+            height: if open { MergeView::height_for(lines.len(), !methods.is_empty(), note.is_some()) } else { BAR_H },
             methods,
             blocked: mb.blocked,
             ready: mb.ready,
             state,
-            height: if open { MergeView::height_for(lines.len()) } else { BAR_H },
+            live: live && !draft,
             message: lines,
             button: ActionView { button: b, action },
             open_label,
@@ -1420,9 +1434,10 @@ impl Pull {
                 ActionView { button: button("Review", Some("⇧R"), ButtonKind::Default), action: REVIEW },
                 ActionView { button: button("Checkout", Some("c"), ButtonKind::Default), action: CHECKOUT },
                 ActionView { button: ButtonView { icon: Some(Icon::Repo), ..button("GitHub", Some("o"), ButtonKind::Default) }, action: GITHUB },
-                // Read it again from GitHub (⌃R); while it reads, it says so.
+                // Read it again from GitHub (⌃R); while it reads, it is dim,
+                // as wide as ever: the buttons keep their keycaps and place.
                 if self.loading {
-                    ActionView { button: ButtonView { disabled: true, ..button(if ctx.width >= 500.0 { "↻ Refreshing…" } else { "↻ …" }, None, ButtonKind::Default) }, action: REFRESH }
+                    ActionView { button: ButtonView { disabled: true, ..button("↻", None, ButtonKind::Default) }, action: REFRESH }
                 } else {
                     ActionView { button: button("↻", None, ButtonKind::Default), action: REFRESH }
                 },
@@ -1643,7 +1658,9 @@ impl Pull {
         // Required ones first within each group; the order GitHub gave
         // otherwise (the sort is stable).
         shown.sort_by_key(|c| (rank(c), !c.required));
-        let every = all || self.all_checks;
+        // A few checks are listed, whatever they say: "2 passed" with
+        // nothing under it would hide them behind "Show all".
+        let every = all || self.all_checks || d.checks.len() <= FEW_CHECKS;
         if !every {
             shown.retain(|c| matches!(c.state, CheckState::Failed | CheckState::Pending) || c.required);
         }
@@ -1714,7 +1731,7 @@ impl Pull {
                 }
             }
         }
-        if !all && d.checks.len() > 1 {
+        if !all && d.checks.len() > FEW_CHECKS {
             // As many as the tab says; GitHub gives the first 100 of more.
             let (read, total) = (d.checks.len(), d.tab_counts().checks as usize);
             let label = match () {
@@ -1984,6 +2001,12 @@ impl Pull {
             let b = ButtonView { disabled: deleting, ..button(if deleting { "Deleting…" } else { "Delete" }, None, ButtonKind::Ghost) };
             right.push(ItemControl::Button { button: b, hit: item_code(k, C_DELETE) });
         }
+        // With no reaction yet the comment has no row for them: its ☺ is
+        // here, last (kept first where the strip is narrow), so selecting
+        // the comment changes no height.
+        if meta.can_react && !self.has_reactions(id, meta) {
+            right.push(ItemControl::React { hit: item_code(k, C_PICK) });
+        }
         right
     }
 
@@ -2000,14 +2023,21 @@ impl Pull {
                 left.push(ItemControl::Reaction { emoji: c.emoji().into(), count, mine: viewer, hit: item_code(k, C_REACT + i as u32), key: None });
             }
         }
-        if meta.can_react {
-            left.push(ItemControl::React { hit: item_code(k, C_PICK) });
-        }
+        // No reaction yet: no row (its ☺ is in the head strip,
+        // `head_controls`), so the box has no empty band under the text.
         if left.is_empty() {
             return;
         }
+        if meta.can_react {
+            left.push(ItemControl::React { hit: item_code(k, C_PICK) });
+        }
         st.space(8.0, card, rail);
         st.push(PullRow { height: 26.0, indent, card, rail, kind: PullKind::Controls { left, right: Vec::new() }, ..PullRow::default() });
+    }
+
+    /// Comment `id` has a reaction, counting those on their way.
+    fn has_reactions(&self, id: &str, meta: &CommentMeta) -> bool {
+        ReactionContent::ALL.into_iter().any(|c| self.reaction_of(id, meta, c).0 > 0)
     }
 
     /// How many of reaction `c` comment `id` has and whether the viewer

@@ -678,17 +678,21 @@ pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
                 }
                 continue;
             }
-            // The word is measured once; what is left of it after each cut
-            // by the columns cut off, so a long word costs its length, not
-            // its length times its lines.
-            let unit = adv.unwrap_or_else(ui_advance) * at;
-            let mut left: usize = word.chars().map(cols).sum();
+            // The word is measured once (by its characters' measured
+            // widths in the interface font); what is left of it after each
+            // cut by what was cut off, so a long word costs its length,
+            // not its length times its lines.
+            let char_w = |c: char| match adv {
+                Some(a) => cols(c) as f32 * a * at,
+                None => ui_width(c.encode_utf8(&mut [0; 4]), at),
+            };
+            let mut left = width(word, at, adv);
             let mut start = 0;
             let mut lead = lead;
             while start < word.len() {
                 let rest = &word[start..];
                 let gap = if lead && lines.last().unwrap().1 > 0.0 { space } else { 0.0 };
-                let w = left as f32 * unit + pad;
+                let w = left + pad;
                 let used = lines.last().unwrap().1;
                 if used + gap + w <= max {
                     let line = lines.last_mut().unwrap();
@@ -707,22 +711,21 @@ pub fn wrap(spans: &[Span], size: f32, max: f32, mono: f32) -> Vec<Vec<Span>> {
                 // Longer than a line: as much as fits, the rest on the next.
                 let mut cut = 0;
                 let mut cw = pad;
-                let mut taken = 0;
+                let mut taken = 0.0;
                 for (i, c) in rest.char_indices() {
-                    let n = cols(c);
-                    let w = n as f32 * unit;
+                    let w = char_w(c);
                     if cw + w > max && cut > 0 {
                         break;
                     }
                     cw += w;
-                    taken += n;
+                    taken += w;
                     cut = i + c.len_utf8();
                 }
                 let line = lines.last_mut().unwrap();
                 add(&mut line.0, &rest[..cut], sp);
                 line.1 = cw;
                 start += cut;
-                left -= taken;
+                left = (left - taken).max(0.0);
                 lines.push((Vec::new(), 0.0));
                 lead = false;
             }

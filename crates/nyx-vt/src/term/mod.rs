@@ -705,7 +705,10 @@ impl Terminal {
     /// right edge, so a width change keeps their right part there. Its rows
     /// run from its start (`OSC 133 ; A`) to the cursor, or to its input's
     /// start (`B`) when the shell marks that. Main screen only.
-    pub(crate) fn finish_prompt(&mut self) {
+    pub(crate) fn finish_prompt(&mut self, head_only: bool) {
+        /// Rows of a prompt taken when what follows may be output: a blank
+        /// row before it and its first line.
+        const HEAD_ROWS: usize = 2;
         /// Rows looked through for the prompt's start.
         const MAX_PROMPT_ROWS: usize = 256;
         if self.active != 0 {
@@ -731,7 +734,9 @@ impl Terminal {
             }
             i -= 1;
         }
-        grid.mark_prompt_lines(i..end.unwrap_or(cursor + 1));
+        let end = end.unwrap_or(cursor + 1);
+        let end = if head_only { end.min(i + HEAD_ROWS) } else { end };
+        grid.mark_prompt_lines(i..end);
     }
 
     // ----- content ------------------------------------------------------

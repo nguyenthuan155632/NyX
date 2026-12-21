@@ -232,7 +232,7 @@ pub struct Submitted {
 pub struct Review {
     /// Characters a row of the comment field holds, as last laid out
     /// (its column's width): the field wraps there. 0 until laid out.
-    wrap: std::cell::Cell<usize>,
+    wrap: std::cell::Cell<super::textarea::Wrap>,
     number: Option<u32>,
     /// The head the files and the diff are of.
     head: Option<String>,
@@ -846,7 +846,7 @@ impl Review {
         }
         let key = Draft::Reply { thread: t.id.clone() };
         if self.composing.as_ref() == Some(&key) {
-            self.wrap.set(super::textarea::cols_for(width, 12.5, super::markdown::ui_advance()));
+            self.wrap.set(super::textarea::ui_wrap(width, 12.5));
             let rows = self.rows_of(&key);
             push(&mut parts, &mut y, CardLine::Field(self.field(&key, rows, "Write a reply", "Reply")));
         } else {
@@ -879,8 +879,8 @@ impl Review {
 
     fn wrapped_rows(&self, d: &TextArea) -> usize {
         match self.wrap.get() {
-            0 => d.line_count(),
-            cols => d.rows_wrapped(cols),
+            super::textarea::Wrap::Off => d.line_count(),
+            w => d.rows_wrapped(w),
         }
     }
 
@@ -889,8 +889,8 @@ impl Review {
         let sending = self.sending.contains(key);
         let label = if sending { "Sending…" } else { label };
         let view = |d: &TextArea| match self.wrap.get() {
-            0 => d.view(rows),
-            cols => d.view_wrapped(rows, cols),
+            super::textarea::Wrap::Off => d.view(rows),
+            w => d.view_wrapped(rows, w),
         };
         FieldView {
             area: self.drafts.get(key).map(view).unwrap_or_else(|| view(&TextArea::default())),
@@ -942,7 +942,7 @@ impl Review {
                 (true, Side::Right) => Column::Right,
             };
             // The field wraps at its column's width.
-            self.wrap.set(super::textarea::cols_for(card_w(column) - 2.0 * CARD_PAD, 12.5, super::markdown::ui_advance()));
+            self.wrap.set(super::textarea::ui_wrap(card_w(column) - 2.0 * CARD_PAD, 12.5));
             let rows = self.composing.as_ref().map_or(FIELD_MIN, |c| self.rows_of(c));
             inserts.push(Insert { after: Some(layout.stops[k].end), height: Composer::height_for(rows), item: Item::Composer(column) });
         }

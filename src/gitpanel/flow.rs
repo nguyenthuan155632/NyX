@@ -376,10 +376,28 @@ impl Lay<'_, '_> {
     /// or a piece of code longer than a line cut in pieces that fit.
     fn wrap(&self, atoms: Vec<Atom>, max: f32) -> Vec<Vec<Run>> {
         let mut lines: Vec<(Vec<Run>, f32)> = vec![(Vec::new(), 0.0)];
-        for a in atoms {
+        // Atoms with no space between them are one word: "(" and the code
+        // after it, the code and the ")" or "," after it go to the next
+        // line together, never one of them left at a line's end.
+        let glued: Vec<f32> = (0..atoms.len())
+            .map(|i| {
+                let more = atoms[i + 1..].iter().take_while(|b| !b.space && !b.brk);
+                let n = more.clone().count();
+                if n == 0 { 0.0 } else { atoms[i].w + more.map(|b| b.w).sum::<f32>() }
+            })
+            .collect();
+        for (i, a) in atoms.into_iter().enumerate() {
             if a.brk {
                 lines.push((Vec::new(), 0.0));
                 continue;
+            }
+            let word = glued[i];
+            let used = lines.last().unwrap().1;
+            if a.space && word > 0.0 && used > 0.0 && word <= max + 0.01 {
+                let gap = self.est(" ", &Run { text: " ".into(), font: RunFont::Ui, size: a.run.size, ..Run::default() });
+                if used + gap + word > max + 0.01 {
+                    lines.push((Vec::new(), 0.0));
+                }
             }
             // A space is the text's: a chip's (smaller) size is not the
             // space's beside it, the text's before it on the line is.
@@ -829,6 +847,24 @@ mod tests {
         // Before the first and after the last: a space joined to the text.
         assert_eq!(runs[solid[0] - 1].text, "x ");
         assert_eq!(runs[solid[5] + 1].text, " y");
+    }
+
+    /// An opening bracket stays with the code after it, a closing one
+    /// and a comma with the code before it: none is left alone at a
+    /// line's end or start, at any width.
+    #[test]
+    fn punctuation_stays_with_its_code() {
+        let md = "Runs the whole suite of the workspace and then the narrow ones (`cargo test --workspace --all-targets`), so it is slow.";
+        for width in (320..=520).step_by(4) {
+            let f = lay(md, width as f32, &as_written);
+            let lines: Vec<String> = f.lines.iter().map(|l| l.text()).collect();
+            for (k, l) in lines.iter().enumerate() {
+                assert!(!l.trim_end().ends_with('('), "{width}: \"(\" alone at the end of {l:?} in {lines:?}");
+                if k > 0 {
+                    assert!(!l.trim_start().starts_with(')') && !l.trim_start().starts_with(','), "{width}: {l:?} starts with what closes the line before, in {lines:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -311,6 +311,9 @@ pub enum Hit {
     GitScrim,
     /// A popover menu's body around its entries (swallows the click).
     GitPopover,
+    /// "⋯" at the end of an action bar too narrow for its buttons: the
+    /// popover of those left out.
+    GitMore,
 }
 
 pub struct Layout {

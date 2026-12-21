@@ -44,6 +44,13 @@ read GitHub, through the [GitHub CLI](https://cli.github.com) (`gh`):
 NyX keeps no token of its own. Outside a repository each section says the
 directory is not one. The footer says which keys work where you are.
 
+The panel keeps the keys while it is focused: Esc that closes a menu, a
+popover or a notice does only that, and an answer from GitHub, a timer or
+the window coming back never hands the keys to the terminal. A menu or
+popover stays open when the window loses focus. A bar of actions too
+narrow for its buttons drops their keycaps first (the keys still work),
+then puts those that do not fit behind "⋯", a menu of them.
+
 ### When it reads the repository
 
 Git runs in the background, never while you wait: the panel shows what it
@@ -214,8 +221,8 @@ itself: only on `r` or Retry, when the section shows again, or at the next
 three-minute read. `r` on any screen reads GitHub itself, never what the
 session holds; on a pull request's page and its review, where `r`
 writes, it is ⌃R, or the ↻ button in the page's header (⌘R stays the
-app's Reload); while that read is out the button says "↻ Refreshing…"
-and takes no click. When the window comes back to the front, what the
+app's Reload); while that read is out the button is dim, as wide as
+ever, and takes no click. When the window comes back to the front, what the
 section shows of GitHub is read again if it was read more than 30 seconds
 ago, so a change made on github.com meanwhile shows.
 
@@ -293,11 +300,11 @@ Checkout, which ⋯ also has; Review always stays), the title and number, its st
 want to merge 4 commits into main from feat/history-palette", then the tabs
 Conversation, Commits, Checks and Files (`[` and `]` move between them).
 
-Conversation has the description, the checks that need eyes (failing,
-running or required, the required failing ones first) with "Show all N
-checks" under them (↩ or a click shows the rest, again shows fewer; N is
+Conversation has the description, then the checks: five or fewer are
+all listed; more, the ones that need eyes (failing, running or required,
+the required failing ones first) with "Show all N checks" under them (↩ or a click shows the rest, again shows fewer; N is
 the tab's count, "Show all 100 of 102 checks" when GitHub gave the first
-100 of more). A check's Details ↩ (and its Log and Re-run) show on the
+100 of more; GitHub is read on, a hundred at a time, up to 500). A check's Details ↩ (and its Log and Re-run) show on the
 one selected or under the pointer; a long name is cut, never its state
 word. The Checks tab lists them all, failing, then running, passed and
 skipped; with several workflows (or apps) they are grouped under a head
@@ -388,7 +395,8 @@ under it. Its reactions show as on GitHub, an emoji and a count, lit when
 one is the viewer's: a click on one adds it or takes it back at once (one
 at a time for each; it shows as asked until the page is read again, and
 as it was if GitHub refuses). ☺ shows on the comment selected or under
-the pointer (always where it has reactions); it (or `+` on the selected comment) opens the
+the pointer, in its head strip beside Quote reply (in its reactions' row
+where it has some, so a comment with none has no empty band under it); it (or `+` on the selected comment) opens the
 eight reactions in a small menu by the ☺ (above it near the bottom of the
 page), `1`–`8` or a click toggling one; Esc or a click outside closes it,
 not the page. Quote reply (or `q` on the selected comment), on anyone's comment,
@@ -449,13 +457,15 @@ and Merge. `m` or Esc folds it again. In the open box ← / → or Tab choose
 the method. A merged or closed pull request has only its bar, in its
 colour ("Merged.", "Closed."). A draft has no merge button and no ⌘↩
 merge: its one button, the primary one, is Ready for review, which asks
-first as the menu's does. Merging cannot be undone: it takes ⌘↩ or a click on the
+first as the menu's does; to a viewer who cannot change the pull request
+it shows disabled, with "You can't change this pull request." Merging cannot be undone: it takes ⌘↩ or a click on the
 button, then a confirmation naming the pull request, the method and the
 base, which also takes ⌘↩ or a click. A plain Return never merges. A
 blocked pull request (failing required checks, changes requested,
 conflicts, a review required, behind its base) cannot be merged from
-NyX: its button shows dim, without ▾ or keys, beside the reason, and
-neither ⌘↩ nor a click does anything (a disabled button has a faint
+NyX: its button shows dim, without ▾ or keys, under the reason, its merge
+methods are drawn plain (no fill, no ring, no clicks), and neither ⌘↩ nor
+a click does anything (a disabled button has a faint
 border, dim words and a dim keycap). The merge is of the head
 and the method the confirmation showed: when a push came in while it was
 open, NyX does not merge, says the pull request has new commits, and reads
