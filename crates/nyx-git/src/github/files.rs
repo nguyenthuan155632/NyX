@@ -142,9 +142,25 @@ pub(crate) fn parse_files(data: &Value) -> Result<(Vec<PrFile>, Option<String>)>
     Ok((files, next))
 }
 
-/// The argv of `gh pr diff`, without colour.
-pub(crate) fn diff_args(repo: &str, number: u32) -> Vec<String> {
-    vec!["pr".into(), "diff".into(), number.to_string(), "--repo".into(), repo.into(), "--color".into(), "never".into()]
+/// The flag that makes `gh pr diff` print a diff that holds terminal
+/// escape sequences (a changed file with such bytes in it) and not refuse
+/// it: the diff is parsed and drawn here, never written to a terminal.
+const ALLOW_ESCAPES: &str = "--allow-escape-sequences";
+
+/// The argv of `gh pr diff`, without colour. `verbatim` asks for the diff
+/// as it is, escape sequences included.
+pub(crate) fn diff_args(repo: &str, number: u32, verbatim: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec!["pr".into(), "diff".into(), number.to_string(), "--repo".into(), repo.into(), "--color".into(), "never".into()];
+    if verbatim {
+        args.push(ALLOW_ESCAPES.into());
+    }
+    args
+}
+
+/// An older `gh` does not know the flag (and refuses no diff either).
+fn flag_unknown(stderr: &[u8]) -> bool {
+    let m = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    m.contains("unknown flag") && m.contains(ALLOW_ESCAPES)
 }
 
 /// The argv for the per-file patches (REST), every page.
@@ -253,7 +269,11 @@ impl GitHub {
     /// per-file patches instead, where GitHub leaves out the patches of
     /// files that are binary or very large (those files have no hunks).
     pub fn pull_request_diff(&self, number: u32, limits: DiffLimits) -> Result<Diff> {
-        let out = self.run(Invocation { args: diff_args(&self.repo_arg(), number), stdin: None }, self.read_timeout(), Some(limits.max_bytes))?;
+        let read = |verbatim| self.run(Invocation { args: diff_args(&self.repo_arg(), number, verbatim), stdin: None }, self.read_timeout(), Some(limits.max_bytes));
+        let mut out = read(true)?;
+        if !out.status.success() && !out.truncated && flag_unknown(&out.stderr) {
+            out = read(false)?;
+        }
         if out.truncated || out.status.success() {
             let mut diff = parse_diff(&out.stdout, limits);
             mark_cut(&mut diff, out.truncated);
@@ -289,7 +309,10 @@ mod tests {
     fn requests() {
         let req = files_request("nyx-term", "nyx", 412, Some("MTAw"));
         assert_eq!(req.variables, json!({ "owner": "nyx-term", "name": "nyx", "number": 412, "first": 100, "after": "MTAw" }));
-        assert_eq!(diff_args("github.com/nyx-term/nyx", 412), ["pr", "diff", "412", "--repo", "github.com/nyx-term/nyx", "--color", "never"]);
+        assert_eq!(diff_args("github.com/nyx-term/nyx", 412, false), ["pr", "diff", "412", "--repo", "github.com/nyx-term/nyx", "--color", "never"]);
+        assert_eq!(diff_args("github.com/nyx-term/nyx", 412, true).last().map(String::as_str), Some("--allow-escape-sequences"));
+        assert!(flag_unknown(b"unknown flag: --allow-escape-sequences\n\nUsage:  gh pr diff"));
+        assert!(!flag_unknown(b"the diff contains terminal escape sequences; pass --allow-escape-sequences to output it anyway"));
         assert_eq!(patches_args("github.com", "nyx-term", "nyx", 412), ["api", "--hostname", "github.com", "--paginate", "repos/nyx-term/nyx/pulls/412/files?per_page=100"]);
     }
 
