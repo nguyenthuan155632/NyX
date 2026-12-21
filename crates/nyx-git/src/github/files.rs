@@ -18,7 +18,7 @@ const FILES_PAGE: u32 = 100;
 const MAX_FILES: usize = 3000;
 
 /// Whether the viewer marked a file as viewed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FileViewed {
     /// Marked viewed.
     Viewed,
@@ -29,7 +29,7 @@ pub enum FileViewed {
 }
 
 /// A changed file of a pull request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrFile {
     /// The path, `/`-separated.
     pub path: String,
@@ -45,7 +45,7 @@ pub struct PrFile {
 }
 
 /// The file list of the review screen with its totals.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrFiles {
     /// The files in GitHub's order (by path).
     pub files: Vec<PrFile>,

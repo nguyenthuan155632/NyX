@@ -65,6 +65,40 @@ Only the first read shows the loading state. A read that fails later keeps
 what was read before under a red banner with the reason and Retry (`r`).
 When `git` cannot be run at all, the panel says so, with Retry.
 
+### What is kept on disk
+
+Every screen shows at once what was read the last time, for every
+repository, even after NyX was quit, and reads it again in the
+background; what is read takes its place. A copy on disk never stands in
+for a read: the screen is read when it shows, as without it. Going back
+from a pull request to the list, or from one section to another and
+back, shows what the session read, with no loading state.
+
+| What | Kept | Read again |
+|---|---|---|
+| The status (Overview) | the last status read | at once; the copy shows faded until it comes, and nothing is staged, committed, pushed or pulled from it |
+| Branches | the last list read | when the panel opens; faded until then, and no branch is checked out, made or deleted from it |
+| Commits | the first 200 commits of HEAD's log and of every branch's | when the section shows; faded until then |
+| Pull request lists | each filter and order, every page read | when the section or the filter shows, with "refreshing…" |
+| A pull request's page | its last 50 opened, as shown (a write the panel made included) | when it opens; ↻ is dim while it is read |
+| A review's files | the last 50 read, with their viewed marks | when the review opens |
+| A review's diff | the last 20, by pull request and head commit | never again at the same head (⌃R reads it anyway); a new head is read |
+
+The files are in `~/Library/Application Support/Nyx/github` (GitHub's,
+one per repository and value, named after the host, the owner and the
+repository) and its `local` folder (the status, branches and log, named
+after the repository's folder and a hash of its path, so two checkouts
+never share one). Each is written whole to a temporary file and renamed
+into place. A file older than 30 days goes; the details, files and diffs
+of one repository keep the most recently opened 50, 50 and 20, and the
+local folder 150 files in all. A diff of more than 4 MB, or a page of
+more than 8 MB, is not kept. A file that cannot be read (written by an
+older NyX, cut short) is ignored and written over by the next read.
+
+A write the panel makes shows at once and is kept on disk as it shows; a
+read GitHub answers from before the write, in the seconds after it,
+neither takes it back on screen nor on disk.
+
 Outside a repository every section (Overview, Pull requests, Commits and
 Branches alike, their icons on the rail all dim) says the directory is
 not one, with "git

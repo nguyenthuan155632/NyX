@@ -29,7 +29,7 @@ impl Default for DiffLimits {
 }
 
 /// A parsed diff: one entry per file.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Diff {
     /// The files, in git's order.
     pub files: Vec<FileDiff>,
@@ -38,7 +38,7 @@ pub struct Diff {
 }
 
 /// One file's part of a diff.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileDiff {
     /// The path before the change; `None` for an added file, or when the
     /// diff text names no files (a bare list of hunks).
@@ -97,7 +97,7 @@ impl FileDiff {
 }
 
 /// A changed region of a file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hunk {
     /// The whole header line, such as `@@ -12,9 +12,15 @@ impl Ranker {`.
     pub header: String,
@@ -114,7 +114,7 @@ pub struct Hunk {
 }
 
 /// What a diff line is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LineKind {
     /// Unchanged, shown for context.
     Context,
@@ -125,7 +125,7 @@ pub enum LineKind {
 }
 
 /// One line of a hunk.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DiffLine {
     /// Context, added or removed.
     pub kind: LineKind,

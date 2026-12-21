@@ -2,8 +2,9 @@
 //! filter (Open, Mine, Review requested, Draft, Merged), filtered further
 //! by the `/` field, read a page at a time; ↩ opens one (`pull`).
 //!
-//! Lists come through `gh`. Each first page is cached on disk, and shown
-//! with a banner when GitHub cannot be reached. Without `gh`, signed out,
+//! Lists come through `gh`. Each list is kept on disk with every page
+//! read, shown while GitHub is read, and with a banner when GitHub cannot
+//! be reached. Without `gh`, signed out,
 //! or off GitHub, the section says so and what to do.
 
 use std::time::{Instant, SystemTime};
@@ -798,6 +799,7 @@ impl Pulls {
         if self.review.take_reload() {
             self.pull.reload(ctx);
         }
+        self.review.flush(ctx);
         for (n, sub) in self.review.take_submitted() {
             let viewer = self.pull.detail_ref().filter(|d| d.summary.number == n).map(|d| d.viewer.clone()).filter(|v| !v.is_empty()).or_else(|| ctx.github.login.clone());
             if let Some(viewer) = viewer {
@@ -822,6 +824,8 @@ impl Pulls {
             }
             self.relay_detail();
         }
+        // What shows, kept on disk as it shows.
+        self.pull.flush(ctx);
     }
 
     /// Pull request `n` changed so (`p`): it shows at once on its page, in
@@ -843,6 +847,7 @@ impl Pulls {
         for i in 0..self.lists.len() {
             self.relay(i);
         }
+        self.pull.flush(ctx);
     }
 
     /// Lay what writes changed over list `i` as read.
@@ -1117,6 +1122,7 @@ impl Screen for Pulls {
                 }
                 Reply::Handled
             }
+            "prs-save" => Reply::Handled,
             "prs-counts" => {
                 if let Ok(c) = d.take::<PrCounts>() {
                     self.counts = Some(self.relay_counts(c));
@@ -1166,6 +1172,18 @@ impl Screen for Pulls {
                         }
                         cur.next = l.page.next;
                         cur.total = l.page.total;
+                        // Every page read so far, kept for the next time
+                        // the list shows before GitHub answers.
+                        if cur.offline.is_none()
+                            && let Some((gh, dir)) = ctx.github.kept()
+                        {
+                            let (f, sort) = (l.filter, l.sort);
+                            let list = Cached { value: PrPage { prs: cur.prs.clone(), total: cur.total, next: cur.next.clone() }, fetched_at: cur.fetched_at };
+                            ctx.run(Job::new(CACHE_LANE, "prs-save", move |_| {
+                                let _ = gh.save_list(&dir, f, sort, &list);
+                                Ok::<_, Error>(())
+                            }));
+                        }
                     }
                 } else {
                     self.lists[i] = Some(Listed { prs: l.page.prs, total: l.page.total, next: l.page.next, fetched_at: l.fetched_at, offline: l.offline, kept: false });
@@ -1191,7 +1209,7 @@ impl Screen for Pulls {
                 reply
             }
             _ => {
-                let detail = d.tag == "pr-detail";
+                let detail = matches!(d.tag, "pr-detail" | "pr-kept");
                 let reply = self.pull.done(d, ctx);
                 if detail {
                     // A read from before a write GitHub has not caught up
@@ -1473,3 +1491,5 @@ mod merge_tests;
 mod rich_tests;
 #[cfg(test)]
 mod touch_tests;
+#[cfg(test)]
+mod cache_tests;

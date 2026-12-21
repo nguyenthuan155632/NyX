@@ -8,13 +8,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use nyx_git::github::{Bound, Cached, LocalRepo};
 use nyx_git::{Error, Head, Status};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use super::worker::{self, Job};
 use crate::ui::git::SyncView;
 
 /// The status as the panel's status job reads it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Loaded {
     pub status: Status,
     /// The repository has a remote at all (push and pull need one).
@@ -35,6 +38,30 @@ pub fn status_job() -> Job {
         Ok(Loaded { status, has_remote })
     })
     .coalesced()
+}
+
+/// How many of the repositories' own values are kept on disk, all
+/// repositories together (a few each), and for how long.
+pub const LOCAL_BOUND: Bound = Bound::month(150, usize::MAX);
+
+/// The job that saves `value` as `key` of the repository at `root` under
+/// `dir` (`Store::local`), tagged `local-save`; none without a folder.
+pub fn save_local<T: Serialize + Send + 'static>(root: Option<&Path>, dir: Option<&Path>, key: String, value: T) -> Option<Job> {
+    let (root, dir) = (root?.to_path_buf(), dir?.to_path_buf());
+    Some(Job::new(worker::CACHE, "local-save", move |_| {
+        // A cache that cannot be written only loses the next quick start.
+        let _ = LocalRepo::new(&root).save(&dir, &key, &Cached { value, fetched_at: epoch(SystemTime::now()) });
+        LocalRepo::prune_all(&dir, LOCAL_BOUND);
+        Ok::<_, Error>(())
+    }))
+}
+
+/// The job that reads `key` of the repository at `root` kept under `dir`,
+/// tagged `tag`: it answers `Option<Cached<T>>`, `None` when nothing
+/// readable was kept. None without a folder.
+pub fn load_local<T: DeserializeOwned + Send + 'static>(root: Option<&Path>, dir: Option<&Path>, tag: &'static str, key: String) -> Option<Job> {
+    let (root, dir) = (root?.to_path_buf(), dir?.to_path_buf());
+    Some(Job::new(worker::CACHE, tag, move |_| Ok::<_, Error>(LocalRepo::new(&root).load::<T>(&dir, &key))))
 }
 
 /// Whether the repository at `root` has a remote. nyx-git has no cheap
@@ -62,6 +89,9 @@ pub struct Shared {
     pub running: HashMap<&'static str, &'static str>,
     /// Changes with every status read, so screens can tell new data.
     pub version: u64,
+    /// `status` is the one kept on disk from the last time, shown while
+    /// it is read: nothing is done with it but showing it.
+    pub kept: bool,
 }
 
 impl Shared {
@@ -72,10 +102,24 @@ impl Shared {
                 self.status = Some(Arc::new(l.status));
                 self.has_remote = l.has_remote;
                 self.error = None;
+                self.kept = false;
             }
             Err(e) => self.error = Some(e),
         }
         self.version += 1;
+    }
+
+    /// Show `kept`, the status kept on disk, until the first read
+    /// answers; false when one already did.
+    pub fn show_kept(&mut self, kept: Loaded) -> bool {
+        if self.status.is_some() || self.error.is_some() {
+            return false;
+        }
+        self.status = Some(Arc::new(kept.status));
+        self.has_remote = kept.has_remote;
+        self.kept = true;
+        self.version += 1;
+        true
     }
 
     /// Nothing read yet, nothing failed yet: the first load.

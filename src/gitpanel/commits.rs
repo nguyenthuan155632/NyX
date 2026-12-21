@@ -144,6 +144,15 @@ pub struct LogAnswer {
     commits: Vec<Commit>,
 }
 
+/// The first read of the log, answering `commits` (tests of other
+/// modules give it as the worker would).
+#[cfg(test)]
+impl LogAnswer {
+    pub fn for_tests(commits: Vec<Commit>) -> LogAnswer {
+        LogAnswer { round: 1, skip: 0, limit: PAGE, commits }
+    }
+}
+
 /// The answer to a commit's detail.
 pub struct DetailAnswer {
     sha: String,
@@ -252,6 +261,24 @@ pub struct Commits {
     /// The branches were read again after a write to see whether the
     /// branch the log is of is still one.
     check_scope: bool,
+    /// The rows are the log kept on disk from last time, shown while it
+    /// is read.
+    kept: bool,
+    /// The log kept on disk was asked for, in this repository.
+    kept_asked: bool,
+    /// The first page last saved to disk, by its name: an unchanged one
+    /// is not written again.
+    saved: Option<(String, Vec<Commit>)>,
+}
+
+/// The name the first page of the log of `scope` is kept on disk under:
+/// HEAD's and every branch's only (one branch's is picked for a moment).
+fn kept_key(scope: &LogScope) -> Option<String> {
+    match scope {
+        LogScope::Head => Some("log-head".into()),
+        LogScope::All => Some("log-all".into()),
+        LogScope::Rev(_) => None,
+    }
 }
 
 impl Commits {
@@ -273,6 +300,31 @@ impl Commits {
         let limit = if keep { self.rows.len().clamp(PAGE, MAX_RELOAD) } else { PAGE };
         let (q, round) = (self.query(0, limit), self.round);
         ctx.run(Job::on_repo(LOG, "log", move |r| r.log(&q).map(|commits| LogAnswer { round, skip: 0, limit, commits })).coalesced());
+        // The first time in a repository, the log as it was last time
+        // shows while it is read.
+        if !self.loaded
+            && self.filter.is_empty()
+            && !std::mem::replace(&mut self.kept_asked, true)
+            && let Some(job) = kept_key(&self.scope).and_then(|k| shared::load_local::<Vec<Commit>>(ctx.repo.root.as_deref(), ctx.github.local(), "log-kept", k))
+        {
+            ctx.run(job);
+        }
+    }
+
+    /// Keep `commits`, the first rows of the log just read from the
+    /// start, on disk for the next time.
+    fn keep(&mut self, commits: &[Commit], ctx: &Ctx) {
+        let Some(key) = kept_key(&self.scope).filter(|_| self.filter.is_empty()) else {
+            return;
+        };
+        let first = &commits[..commits.len().min(PAGE)];
+        if self.saved.as_ref().is_some_and(|(k, c)| *k == key && c.as_slice() == first) {
+            return;
+        }
+        if let Some(job) = shared::save_local(ctx.repo.root.as_deref(), ctx.github.local(), key.clone(), first.to_vec()) {
+            self.saved = Some((key, first.to_vec()));
+            ctx.run(job);
+        }
     }
 
     /// Read the next page, unless one is out or there is no more.
@@ -746,7 +798,7 @@ impl Commits {
     /// The list and the detail.
     fn split_view(&self, page: &Page, ctx: &Ctx) -> ScreenView {
         let back = matches!(page, Page::Detail(_)).then(|| screen::back_button("← Commits", ACT_BACK));
-        let mut v = ScreenView { filter: Some("Message, author or SHA".into()), banner: self.banner(), footer: self.footer(page), stale: self.loading, back, ..ScreenView::default() };
+        let mut v = ScreenView { filter: Some("Message, author or SHA".into()), banner: self.banner(), footer: self.footer(page), stale: self.loading || self.kept, back, ..ScreenView::default() };
         let (list_h, below) = self.split(ctx);
         let on_list = *page == Page::List;
         let top = if on_list { ctx.top } else { self.top };
@@ -943,6 +995,22 @@ impl Screen for Commits {
                 self.names = Some(names);
                 Reply::Handled
             }
+            // From disk: only until the log is read, and for the scope
+            // shown.
+            "log-kept" => {
+                if let Ok(Some(c)) = done.take::<Option<nyx_git::github::Cached<Vec<Commit>>>>()
+                    && !self.loaded
+                    && self.rows.is_empty()
+                    && self.filter.is_empty()
+                {
+                    self.take(c.value, false);
+                    self.loaded = true;
+                    self.kept = true;
+                    self.more = false;
+                }
+                Reply::Handled
+            }
+            "local-save" => Reply::Handled,
             "log" | "log_page" => {
                 let page = done.tag == "log_page";
                 let a = match done.take::<LogAnswer>() {
@@ -971,6 +1039,8 @@ impl Screen for Commits {
                 }
                 self.loading = false;
                 self.loaded = true;
+                self.kept = false;
+                self.keep(&a.commits, ctx);
                 self.take(a.commits, false);
                 // The selection stays on its commit, else the first row.
                 let at = self.selected.as_ref().and_then(|s| self.index.get(s).copied()).or((!self.rows.is_empty()).then_some(0));
@@ -1255,7 +1325,7 @@ mod tests {
 
     fn env() -> Env {
         let root = PathBuf::from("/nonexistent/nyx-commits-test");
-        Env { repo: Repo { dir: Some(root.clone()), root: Some(root), branch: Some("main".into()) }, git: Shared::default(), jobs: RefCell::default(), github: Default::default() }
+        Env { repo: Repo { dir: Some(root.clone()), root: Some(root), branch: Some("main".into()) }, git: Shared::default(), jobs: RefCell::default(), github: crate::gitpanel::github::Store::idle() }
     }
 
     fn ctx<'a>(e: &'a Env, filter: &'a str, top: f32) -> Ctx<'a> {

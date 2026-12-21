@@ -12,7 +12,7 @@ use crate::run::{bytes_to_path, line};
 
 /// How a file changed. [`letter`](FileStatus::letter) gives the one-letter
 /// form shown in the panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FileStatus {
     /// Content changed (`M`).
     Modified,
@@ -64,7 +64,7 @@ impl FileStatus {
 }
 
 /// Lines added and removed in a text file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LineCounts {
     /// Lines added.
     pub added: u32,
@@ -73,7 +73,7 @@ pub struct LineCounts {
 }
 
 /// One changed file, in the working tree or in a commit.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileChange {
     /// The path relative to the repository root (the new path of a rename).
     pub path: PathBuf,
@@ -117,7 +117,7 @@ pub enum Group {
 }
 
 /// Where HEAD points.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Head {
     /// On a branch. `sha` is `None` before the branch's first commit.
     Branch {
@@ -157,7 +157,7 @@ impl Head {
 }
 
 /// A branch's upstream and how far apart they are.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Upstream {
     /// The upstream's short name, such as `origin/main`.
     pub name: String,
@@ -171,7 +171,7 @@ pub struct Upstream {
 }
 
 /// An operation that stopped half way and waits for the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Operation {
     /// A merge with conflicts to resolve.
     Merge,
@@ -186,7 +186,7 @@ pub enum Operation {
 }
 
 /// Everything the overview shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     /// Where HEAD points.
     pub head: Head,

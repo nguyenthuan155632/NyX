@@ -17,7 +17,7 @@ use crate::error::Result;
 const THREAD_CONTEXT: usize = 4;
 
 /// A commit of a pull request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrCommit {
     /// The full SHA.
     pub sha: String,
@@ -33,7 +33,7 @@ pub struct PrCommit {
 }
 
 /// A check on the head commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Check {
     /// The check's name, such as `Build NyX.app`.
     pub name: String,
@@ -61,7 +61,7 @@ pub struct Check {
 }
 
 /// The GitHub Actions run and job behind a check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ActionsRun {
     /// The workflow run's database id.
     pub run_id: u64,
@@ -70,7 +70,7 @@ pub struct ActionsRun {
 }
 
 /// A reaction GitHub offers on a comment, in the order of its picker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ReactionContent {
     ThumbsUp,
     ThumbsDown,
@@ -143,7 +143,7 @@ impl ReactionContent {
 }
 
 /// How many reacted with one reaction, and whether the viewer did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reaction {
     pub content: ReactionContent,
     pub count: u32,
@@ -153,7 +153,7 @@ pub struct Reaction {
 
 /// What the viewer may do with a comment (a review's text, the
 /// description) and what GitHub says of it besides its text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommentMeta {
     /// The viewer may edit it.
     pub can_update: bool,
@@ -169,14 +169,14 @@ pub struct CommentMeta {
 
 /// GitHub's commit message for a merge of the pull request: the title and
 /// the body it would write itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MergeMessage {
     pub title: String,
     pub body: String,
 }
 
 /// Auto-merge: what the repository allows and what the viewer may do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AutoMerge {
     /// The repository allows auto-merge.
     pub allowed: bool,
@@ -189,7 +189,7 @@ pub struct AutoMerge {
 }
 
 /// Where a reviewer stands, or what a review said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ReviewState {
     /// Approved.
     Approved,
@@ -229,7 +229,7 @@ impl ReviewState {
 }
 
 /// A reviewer in the Reviewers section.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reviewer {
     /// The person, or for a team its slug and name.
     pub who: Person,
@@ -245,7 +245,7 @@ pub struct Reviewer {
 }
 
 /// A label.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Label {
     /// Its name.
     pub name: String,
@@ -267,7 +267,7 @@ pub struct TabCounts {
 }
 
 /// A comment on the conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrComment {
     /// Node id.
     pub id: String,
@@ -288,7 +288,7 @@ pub struct PrComment {
 }
 
 /// A submitted review.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Review {
     /// Node id.
     pub id: String,
@@ -310,7 +310,7 @@ pub struct Review {
 }
 
 /// A comment in a review thread.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadComment {
     /// Node id.
     pub id: String,
@@ -332,7 +332,7 @@ pub struct ThreadComment {
 }
 
 /// A review thread on a line (or lines) of a file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ReviewThread {
     /// Node id, which reply and resolve take.
     pub id: String,
@@ -374,7 +374,7 @@ impl ReviewThread {
 }
 
 /// An entry of the conversation timeline.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TimelineItem {
     /// Consecutive commits by one author ("you pushed 2 commits").
     Commits {
@@ -409,7 +409,7 @@ impl TimelineItem {
 }
 
 /// Whether GitHub can merge the head into the base without conflicts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mergeable {
     /// No conflicts.
     Mergeable,
@@ -420,7 +420,7 @@ pub enum Mergeable {
 }
 
 /// GitHub's merge state (`mergeStateStatus`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MergeState {
     /// Mergeable, and every requirement is met.
     Clean,
@@ -441,7 +441,7 @@ pub enum MergeState {
 }
 
 /// Everything the Pull request screen shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestDetail {
     /// The row: number, title, state, author, branches, counts, checks and
     /// review summaries.

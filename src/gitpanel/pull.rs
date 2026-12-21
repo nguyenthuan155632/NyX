@@ -18,14 +18,14 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use nyx_git::github::{
-    Check, CheckState, CommentKind, CommentMeta, GitHub, MergeMethod, MergeOptions, Person, PrChange, PrFiles, PrState, PullRequest, PullRequestDetail, ReactionContent, ReviewState,
+    Cached, Check, CheckState, CommentKind, CommentMeta, GitHub, MergeMethod, MergeOptions, Person, PrChange, PrFiles, PrState, PullRequest, PullRequestDetail, ReactionContent, ReviewState,
     ReviewThread, TimelineItem, merge_box,
 };
 use nyx_git::{Error, LineKind};
 
 use super::dialog::{Confirm, Dialog};
 use super::flow::{self, Act};
-use super::github::{Access, FILES_LANE, PULL_LANE, WRITE_LANE};
+use super::github::{Access, CACHE_LANE, DETAIL_BOUND, DETAIL_GROUP, FILES_LANE, PULL_LANE, WRITE_LANE};
 use super::markdown::{self, wrap, wrap_plain};
 use super::list::Page;
 use super::pulls::{access_notice, state_icon};
@@ -574,6 +574,9 @@ struct Pending {
 struct Loaded {
     detail: Arc<PullRequestDetail>,
     at: SystemTime,
+    /// Read from disk, kept from an earlier read: shown until GitHub
+    /// answers.
+    kept: bool,
 }
 
 /// The picker of reviewers: what is typed (it has the keys while
@@ -770,6 +773,14 @@ pub struct Pull {
     inner: Option<usize>,
     /// `#123` was followed: `Pulls` opens it, or GitHub does.
     jump: Option<u32>,
+    /// The details kept on disk were asked for, by number (once each).
+    kept_asked: HashSet<u32>,
+    /// Details changed since they were last saved to disk (`flush`).
+    unsaved: HashSet<u32>,
+    /// What was last saved of each: the same read again (a merge state
+    /// GitHub is still working out is read every few seconds) is not
+    /// written again.
+    saved: HashMap<u32, Arc<PullRequestDetail>>,
 }
 
 #[cfg(test)]
@@ -1054,7 +1065,51 @@ impl Pull {
         }
         self.number = Some(number);
         self.summary = summary;
+        self.load_kept(ctx);
         self.load(ctx);
+    }
+
+    /// Show the detail kept on disk at once, while GitHub is read: asked
+    /// once per pull request, and only when none was read this session.
+    fn load_kept(&mut self, ctx: &Ctx) {
+        let Some(n) = self.number else {
+            return;
+        };
+        if self.details.contains_key(&n) || !self.kept_asked.insert(n) {
+            return;
+        }
+        let Some((gh, dir)) = ctx.github.kept() else {
+            return;
+        };
+        ctx.run(Job::new(CACHE_LANE, "pr-kept", move |_| Ok::<_, Error>((n, gh.load_in_group::<PullRequestDetail>(&dir, DETAIL_GROUP, &n.to_string())))));
+    }
+
+    /// Save the details changed since the last call, as they show (what
+    /// writes laid over them included), so a copy read from disk is never
+    /// older than what was shown.
+    pub fn flush(&mut self, ctx: &Ctx) {
+        if self.unsaved.is_empty() {
+            return;
+        }
+        let Some((gh, dir)) = ctx.github.kept() else {
+            self.unsaved.clear();
+            return;
+        };
+        for n in std::mem::take(&mut self.unsaved) {
+            let Some(l) = self.details.get(&n) else {
+                continue;
+            };
+            if self.saved.get(&n).is_some_and(|s| Arc::ptr_eq(s, &l.detail) || **s == *l.detail) {
+                continue;
+            }
+            self.saved.insert(n, Arc::clone(&l.detail));
+            let (detail, at, gh, dir) = (Arc::clone(&l.detail), epoch(l.at), gh.clone(), dir.clone());
+            ctx.run(Job::new(CACHE_LANE, "pr-save", move |_| {
+                // A cache that cannot be written only loses the next quick open.
+                let _ = gh.save_in_group(&dir, DETAIL_GROUP, &n.to_string(), &Cached { value: &*detail, fetched_at: at }, DETAIL_BOUND);
+                Ok::<_, Error>(())
+            }));
+        }
     }
 
     fn load(&mut self, ctx: &Ctx) {
@@ -1240,6 +1295,7 @@ impl Pull {
                     _ => read = true,
                 }
             }
+            self.unsaved.insert(n);
             self.rev += 1;
         }
         // The writes made after it, laid again over what came back.
@@ -1291,6 +1347,7 @@ impl Pull {
             && !p.reflected(&l.detail)
         {
             p.detail(Arc::make_mut(&mut l.detail));
+            self.unsaved.insert(n);
             self.rev += 1;
         }
     }
@@ -2356,7 +2413,9 @@ impl Pull {
         let popover = self.popover(&laid, ctx);
         let pinned = self.pinned(&laid, top);
         let body = Body::Pull(PullView { rows, dock: self.dock(ctx), room, pinned });
-        let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut));
+        // Offline, or a copy kept from before that GitHub could not confirm.
+        let kept = self.number.and_then(|n| self.details.get(&n)).is_some_and(|l| l.kept);
+        let stale = matches!(self.error, Some(Error::Offline(_) | Error::TimedOut)) || (kept && self.error.is_some());
         ScreenView { banner, notice: self.notice(), body, footer, stale, popover, ..ScreenView::default() }
     }
 
@@ -4087,7 +4146,8 @@ impl Pull {
                         let inner = if Some(n) == self.number { self.inner.and_then(|i| self.laid(ctx).and_then(|l| l.inner.get(i).map(|s| s.act.clone()))) } else { None };
                         // Reactions sent show as GitHub has them now.
                         self.reacting.retain(|(id, _), _| detail.summary.id != *id && find_comment(&detail, id).is_none());
-                        self.details.insert(n, Loaded { detail: Arc::new(detail), at: SystemTime::now() });
+                        self.details.insert(n, Loaded { detail: Arc::new(detail), at: SystemTime::now(), kept: false });
+                        self.unsaved.insert(n);
                         self.rev += 1;
                         if Some(n) == self.number {
                             self.error = None;
@@ -4109,6 +4169,19 @@ impl Pull {
                     Err(e) => self.error = Some(e),
                 }
             }
+            // From disk: only while GitHub has not answered for it.
+            "pr-kept" => {
+                if let Ok((n, Some(c))) = d.take::<(u32, Option<Cached<PullRequestDetail>>)>()
+                    && !self.details.contains_key(&n)
+                {
+                    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(c.fetched_at.max(0) as u64);
+                    let detail = Arc::new(c.value);
+                    // As it is on disk already.
+                    self.saved.insert(n, Arc::clone(&detail));
+                    self.details.insert(n, Loaded { detail, at, kept: true });
+                }
+            }
+            "pr-save" => {}
             "pr-files" => {
                 self.rev += 1;
                 match d.take::<(u32, PrFiles)>() {

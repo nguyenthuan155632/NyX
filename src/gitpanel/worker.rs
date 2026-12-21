@@ -51,6 +51,9 @@ pub const REMOTE: &str = "remote";
 pub const DIFF: &str = "diff";
 /// Reads that wait on nothing else (what a force push would lose).
 pub const READ: &str = "read";
+/// What is kept on disk of the repository's own reads (its status,
+/// branches, log): read and written beside git, never behind it.
+pub const CACHE: &str = "cache";
 
 /// What a job returns, boxed; `Done::take` unboxes it.
 pub type Payload = Box<dyn Any + Send>;

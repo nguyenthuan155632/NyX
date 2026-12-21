@@ -58,6 +58,10 @@ GitHub. Faults are most likely here.
   reviewer; re-running a check; turning auto-merge on and off; submitting
   a review as Approve or Request changes in the current build; merging
   with merge commit or rebase (squash was tried).
+- **What is kept on disk, tests only:** a pull request's page, a review's
+  files and diff, the status, the branches and the log shown from disk at
+  start; a diff kept under a head GitHub moved past while it was read
+  (it would show only if the head came back to that commit).
 - **Latest round, tests only:** a notice clearing by itself in a window
   without focus; a comment shown as "Sending…" before GitHub answers and
   put back when refused; the strip pinned over a long page; the filter

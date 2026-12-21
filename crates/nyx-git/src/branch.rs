@@ -12,7 +12,7 @@ use crate::status::Upstream;
 const STALE_AFTER: i64 = 90 * 24 * 60 * 60;
 
 /// A local branch.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Branch {
     /// The name, such as `feat/history-palette`.
     pub name: String,
@@ -47,7 +47,7 @@ pub struct Branch {
 }
 
 /// A remote-tracking branch.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteBranch {
     /// The remote's name, such as `origin`.
     pub remote: String,
@@ -69,7 +69,7 @@ impl RemoteBranch {
 }
 
 /// Where a remote's repository is hosted, from its URL.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteUrl {
     /// The host, lower case, without user or port: `github.com`.
     pub host: String,
@@ -87,7 +87,7 @@ impl RemoteUrl {
 }
 
 /// A remote and its branches.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Remote {
     /// The remote's name, such as `origin`.
     pub name: String,
@@ -100,7 +100,7 @@ pub struct Remote {
 }
 
 /// Everything the Branches screen lists.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Branches {
     /// Local branches: the current one first, then by most recent commit,
     /// merged and stale branches last.

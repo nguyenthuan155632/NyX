@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nyx_git::Error;
-use nyx_git::github::{Attention, BranchPr, Cached, GitHub, PrState, RepoInfo, Watch, find_branch_pr};
+use nyx_git::github::{Attention, Bound, BranchPr, Cached, GitHub, PrState, RepoInfo, Watch, find_branch_pr};
 
 use super::shared::epoch;
 use super::touch::{self, Patch};
@@ -42,6 +42,18 @@ pub const WRITE_LANE: &str = "github-write";
 
 /// How often the store reads again while the panel shows.
 pub const EVERY: Duration = Duration::from_secs(180);
+
+/// The pull requests' details kept on disk, per repository: the last 50
+/// opened.
+pub const DETAIL_GROUP: &str = "pr-";
+pub const DETAIL_BOUND: Bound = Bound::month(50, 8 << 20);
+/// Their files (the viewed marks with them), as last read.
+pub const FILES_GROUP: &str = "files-";
+pub const FILES_BOUND: Bound = Bound::month(50, 2 << 20);
+/// Their diffs, by head: a diff at one head never changes. Fewer, and none
+/// too big to read back at once.
+pub const DIFF_GROUP: &str = "diff-";
+pub const DIFF_BOUND: Bound = Bound::month(20, 4 << 20);
 
 /// How GitHub can be reached from this repository.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -172,6 +184,9 @@ pub struct Store {
     pub round: u64,
     /// Where lists are cached for offline use.
     cache: Option<PathBuf>,
+    /// Where what the panel reads of the repository itself (its status,
+    /// branches, log) is kept, for every repository, on GitHub or not.
+    local: Option<PathBuf>,
     /// A read was asked for (`refresh`), not started yet.
     wanted: Cell<bool>,
     /// A read is out.
@@ -210,6 +225,7 @@ impl Store {
             kept: false,
             error: None,
             round: 0,
+            local: cache.as_ref().map(|c| c.join("local")),
             cache,
             wanted: Cell::new(false),
             reading: false,
@@ -225,6 +241,13 @@ impl Store {
     #[cfg(test)]
     pub fn idle() -> Store {
         Store { idle: true, ..Store::new(None) }
+    }
+
+    /// A store that reads nothing, keeping the repository's own reads
+    /// under `cache` (tests).
+    #[cfg(test)]
+    pub fn idle_with(cache: PathBuf) -> Store {
+        Store { idle: true, ..Store::new(Some(cache)) }
     }
 
     /// The handle for jobs to clone, once signed in.
@@ -247,6 +270,18 @@ impl Store {
     /// The folder lists are cached in.
     pub fn cache(&self) -> Option<&Path> {
         self.cache.as_deref()
+    }
+
+    /// The folder the repository's own reads are kept in
+    /// (`nyx_git::github::LocalRepo`).
+    pub fn local(&self) -> Option<&Path> {
+        self.local.as_deref()
+    }
+
+    /// The folder and the handle what was kept of GitHub is read and
+    /// written with: as soon as the handle is found.
+    pub fn kept(&self) -> Option<(GitHub, PathBuf)> {
+        Some((self.located()?.clone(), self.cache.clone()?))
     }
 
     /// `owner/name`, once known.

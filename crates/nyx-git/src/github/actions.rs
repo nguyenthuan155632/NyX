@@ -18,7 +18,7 @@ use super::{GitHub, Invocation, Request, errors};
 use crate::error::{Error, Result};
 
 /// A side of a diff.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Side {
     /// The old file: removed lines and the context lines' old numbers.
     Left,
@@ -106,7 +106,7 @@ impl ReviewEvent {
 
 /// The viewer's review in progress: only they see it until it is
 /// submitted.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingReview {
     /// Node id.
     pub id: String,

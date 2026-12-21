@@ -22,6 +22,8 @@
 pub mod branches;
 #[cfg(test)]
 mod click_tests;
+#[cfg(test)]
+mod kept_tests;
 pub mod commits;
 pub mod create;
 pub mod dialog;
@@ -45,6 +47,7 @@ pub mod worker;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 pub use dialog::{Control, Dialog, Reply as DialogReply};
@@ -432,6 +435,11 @@ pub struct Panel {
     /// the rest; it goes at the next key or click, or after `NOTICE_FOR`.
     notice: Option<(String, String)>,
     notice_until: Option<Instant>,
+    /// The status kept on disk was asked for, in this repository.
+    status_kept: bool,
+    /// The status last saved to disk, so an unchanged one is not written
+    /// again at every read.
+    status_saved: Option<(Arc<nyx_git::Status>, bool)>,
 }
 
 /// How long a notice shows when no key or click comes.
@@ -508,6 +516,8 @@ impl Panel {
             changed: false,
             notice: None,
             notice_until: None,
+            status_kept: false,
+            status_saved: None,
         }
     }
 
@@ -710,6 +720,8 @@ impl Panel {
             let place = self.env.repo.root.clone().or_else(|| self.env.repo.dir.clone());
             if self.hub.set_place(place) {
                 self.env.git = Shared::default();
+                self.status_kept = false;
+                self.status_saved = None;
                 self.stacks = Default::default();
                 // A filter typed for one repository's lists is not another's.
                 self.filters = Default::default();
@@ -748,6 +760,14 @@ impl Panel {
         }
         if self.open && self.env.repo.root.is_some() {
             self.hub.submit(shared::status_job(), To::Panel);
+            // The status as it was last time shows while it is read: asked
+            // after the read, never in its place.
+            if self.env.git.first_load()
+                && !std::mem::replace(&mut self.status_kept, true)
+                && let Some(job) = shared::load_local::<Loaded>(self.env.repo.root.as_deref(), self.env.github.local(), "status-kept", "status".into())
+            {
+                self.hub.submit(job, To::Panel);
+            }
             self.sync_running();
         }
     }
@@ -879,7 +899,9 @@ impl Panel {
                 let kept = self.remember();
                 let files = |g: &shared::Shared| g.status.as_ref().map(|st| (st.staged.len() + st.unstaged.len() + st.untracked.len(), st.head.clone()));
                 let before = files(&self.env.git);
-                self.env.git.loaded(d.take::<Loaded>());
+                let read = d.take::<Loaded>();
+                self.keep_status(read.as_ref().ok());
+                self.env.git.loaded(read);
                 // The files changed outside the shell (an editor, another
                 // app; seen by the panel's watch): the status bar's "±n" of
                 // the panes in this repository is read again too.
@@ -889,6 +911,13 @@ impl Panel {
                 self.restore(kept);
                 for s in Section::ALL {
                     self.with_section(s, |sc, page, _, ctx| sc.changed(page, ctx));
+                }
+            }
+            To::Panel if d.tag == "status-kept" => {
+                // Shown as it is (faded) until the read answers; the
+                // screens follow the status when that one comes.
+                if let Ok(Some(c)) = d.take::<Option<nyx_git::github::Cached<Loaded>>>() {
+                    self.env.git.show_kept(c.value);
                 }
             }
             To::Panel if d.tag == "init" => match d.result {
@@ -932,6 +961,21 @@ impl Panel {
             self.refresh();
         }
         self.ensure_selection();
+    }
+
+    /// Keep `read`, a status just read, on disk for the next time the
+    /// repository shows, unless it is the one saved last.
+    fn keep_status(&mut self, read: Option<&Loaded>) {
+        let Some(l) = read else {
+            return;
+        };
+        if self.status_saved.as_ref().is_some_and(|(st, remote)| **st == l.status && *remote == l.has_remote) {
+            return;
+        }
+        if let Some(job) = shared::save_local(self.env.repo.root.as_deref(), self.env.github.local(), "status".into(), l.clone()) {
+            self.status_saved = Some((Arc::new(l.status.clone()), l.has_remote));
+            self.hub.submit(job, To::Panel);
+        }
     }
 
     /// A write answered (`touch`): the GitHub store reads again now and

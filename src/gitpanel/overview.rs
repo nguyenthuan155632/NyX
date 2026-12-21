@@ -641,7 +641,8 @@ impl Overview {
             (None, Some(e)) => screen::read_failed(&e.to_string()),
             (None, None) => screen::loading("Reading the working tree…", Icon::Grid),
             (Some(st), _) => {
-                let mut v = ScreenView { banner: self.banner(ctx), footer, ..ScreenView::default() };
+                // Kept from last time, read again now: faded until then.
+                let mut v = ScreenView { banner: self.banner(ctx), footer, stale: ctx.git.kept, ..ScreenView::default() };
                 v.body = Body::Window(self.window(st, ctx, &v));
                 return v;
             }
@@ -719,6 +720,11 @@ impl Overview {
 
     /// Run `op` on the files `paths` (stage, unstage) or the whole tree.
     fn run(&mut self, op: Op, change: Option<FileChange>, ctx: &Ctx) -> Reply {
+        // The status kept from last time shows while it is read: nothing
+        // is staged, committed or synced from it.
+        if ctx.git.kept {
+            return Reply::Handled;
+        }
         self.problem = None;
         let tag = op.tag();
         // Pull and push act on the branch the card names, even if HEAD

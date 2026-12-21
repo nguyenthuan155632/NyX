@@ -11,7 +11,7 @@ use crate::run::{bytes_to_path, check_rev, line};
 use crate::status::{DIFF_OPTIONS, FileChange, FileStatus, numstat_record};
 
 /// What kind of ref a label names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum RefKind {
     /// `HEAD`: the commit that is checked out.
     Head,
@@ -24,7 +24,7 @@ pub enum RefKind {
 }
 
 /// A ref pointing at a commit, as a chip in the log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RefLabel {
     /// What it is.
     pub kind: RefKind,
@@ -35,7 +35,7 @@ pub struct RefLabel {
 }
 
 /// One commit of the log.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     /// The full SHA, ready to copy.
     pub sha: String,

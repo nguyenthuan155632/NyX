@@ -586,7 +586,17 @@ pub struct Branches {
     /// Where the selection goes from a branch renamed or deleted: its id
     /// to the id of the new name, or of the branch beside it.
     moved: HashMap<String, String>,
+    /// `data` is the list kept on disk from last time, shown (faded)
+    /// while it is read.
+    kept: bool,
+    /// The list kept on disk was asked for, in this repository.
+    kept_asked: bool,
+    /// The list last saved to disk: an unchanged one is not written again.
+    saved: Option<Data>,
 }
+
+/// The name the branch list is kept on disk under.
+const KEPT_KEY: &str = "branches";
 
 impl Branches {
     /// The pull request of a branch (its name without the remote):
@@ -659,13 +669,20 @@ impl Branches {
         Some(actions(t, d, Self::status(ctx), self.has_remote(ctx), ctx.git.running(REMOTE)))
     }
 
-    /// Read the list.
-    fn load(&self, ctx: &Ctx) {
+    /// Read the list; the first time in a repository, the list kept on
+    /// disk from last time shows while it is read.
+    fn load(&mut self, ctx: &Ctx) {
         if ctx.repo.root.is_none() {
             return;
         }
         let now = epoch(ctx.now);
         ctx.run(Job::on_repo(LIST, "branches", move |r| r.branches(now)).coalesced());
+        if self.data.is_none()
+            && !std::mem::replace(&mut self.kept_asked, true)
+            && let Some(job) = super::shared::load_local::<Data>(ctx.repo.root.as_deref(), ctx.github.local(), "branches-kept", KEPT_KEY.into())
+        {
+            ctx.run(job);
+        }
     }
 
     fn row(&self, item: Item, d: &Data, ctx: &Ctx) -> RowView {
@@ -877,12 +894,19 @@ impl Branches {
         }
         v.bar = self.bar(ctx);
         v.body = Body::Window(self.window(d, &all, ctx, &v));
+        v.stale = self.kept;
         v
     }
 
     /// Run `job`, which changes the repository; a failure before shows no
     /// more.
     fn run(&mut self, job: Job, ctx: &Ctx) -> Reply {
+        // The list kept from last time shows while it is read: nothing is
+        // done to a branch from it.
+        if self.kept {
+            self.note = Some("Wait for the branches to be read".into());
+            return Reply::Handled;
+        }
         self.problem = None;
         if matches!(job.tag, "checkout" | "create" | "rename") {
             self.inflight.insert(job.tag);
@@ -1284,13 +1308,31 @@ impl Screen for Branches {
             "branches" => {
                 match done.take::<Data>() {
                     Ok(d) => {
+                        if self.saved.as_ref() != Some(&d)
+                            && let Some(job) = super::shared::save_local(ctx.repo.root.as_deref(), ctx.github.local(), KEPT_KEY.into(), d.clone())
+                        {
+                            self.saved = Some(d.clone());
+                            ctx.run(job);
+                        }
                         self.data = Some(d);
+                        self.kept = false;
                         self.error = None;
                     }
                     Err(e) => self.error = Some(e),
                 }
                 Reply::Handled
             }
+            // From disk: only until the list is read.
+            "branches-kept" => {
+                if let Ok(Some(c)) = done.take::<Option<nyx_git::github::Cached<Data>>>()
+                    && self.data.is_none()
+                {
+                    self.data = Some(c.value);
+                    self.kept = true;
+                }
+                Reply::Handled
+            }
+            "local-save" => Reply::Handled,
             "unique" => {
                 // Only the answer for the branch being counted now.
                 let (name, counted) = match done.take::<(String, Result<UniqueCommits, Error>)>() {

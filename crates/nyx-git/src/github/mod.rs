@@ -50,7 +50,7 @@ use crate::repo::Repo;
 use crate::run::{Program, REPO_ENV, run_process};
 
 pub use actions::{CommentKind, LOG_LIMIT, LineComment, MergeOptions, NewPullRequest, PendingReview, PrChange, ReviewEvent, ReviewTarget, Side};
-pub use cache::Cached;
+pub use cache::{Bound, Cached, LocalRepo};
 pub use detail::{
     ActionsRun, AutoMerge, Check, CommentMeta, Label, MergeBox, MergeMessage, MergeMethodOption, MergeState, Mergeable, PrComment, PrCommit, PullRequestDetail, Reaction,
     ReactionContent, Review, ReviewState, ReviewThread, Reviewer, TabCounts, ThreadComment, TimelineItem, merge_box,
@@ -307,6 +307,11 @@ mod tests {
         let mut gh = GitHub::new("github.com", "nyx-term", "nyx").unwrap();
         gh.set_program(None);
         gh
+    }
+
+    /// The detail of the fixture pull request #418.
+    pub(crate) fn detail() -> PullRequestDetail {
+        detail::parse_detail(&list::tests::fixture("pr-418.json")).unwrap()
     }
 
     #[test]
