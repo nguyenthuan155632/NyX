@@ -322,6 +322,8 @@ pub fn parse_command(args: &[String]) -> Result<Command, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Load(String),
+    /// Show what the page made itself, in its place: the page's own doing.
+    Made(String),
     Back,
     Forward,
     Reload,
@@ -663,6 +665,9 @@ pub struct Page {
     /// When the person last clicked in the page, or went to another, unless
     /// it sent a file or came since. It counts for a while (see `clicked`).
     touched: Option<Instant>,
+    /// When the person last clicked in the page or pressed a key there, until
+    /// that had its effect: only that starts another app.
+    pressed: Option<Instant>,
     /// The page is on its way to where such a click led, however long that
     /// takes.
     going: bool,
@@ -749,6 +754,7 @@ impl Page {
             offered: None,
             saving: Vec::new(),
             touched: None,
+            pressed: None,
             going: false,
             taken: None,
             driven: None,
@@ -1076,7 +1082,7 @@ impl Page {
     pub fn refused(&mut self, url: &str, why: &str, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if !matches!(self.driver, Driver::Agent(_)) {
-            if for_another_app(url) && self.clicked(now) {
+            if for_another_app(url) && self.pressed.is_some_and(|at| now.saturating_duration_since(at) <= CLICK) {
                 self.unclick();
                 return vec![Effect::OpenSystem(url.to_string())];
             }
@@ -1113,6 +1119,7 @@ impl Page {
     /// file it sends next is theirs, and so is a window it opens.
     pub fn touched(&mut self, now: Instant) {
         self.touched = Some(now);
+        self.pressed = Some(now);
         self.window = None;
     }
 
@@ -1124,6 +1131,7 @@ impl Page {
     /// The person's click had its effect.
     fn unclick(&mut self) {
         self.touched = None;
+        self.pressed = None;
         self.going = false;
     }
 
@@ -1350,7 +1358,7 @@ impl Page {
             if own {
                 self.window = Some(now);
                 let mut out = Vec::new();
-                self.load(url, &mut out);
+                self.show_made(url, &mut out);
                 return Window::Here(self.settle(out, now));
             }
             let opener = Opener { clicked: asked || self.clicked(now), sent: self.sent };
@@ -1364,7 +1372,7 @@ impl Page {
             let opens = own && !self.theirs && self.asked.is_none() && made.is_some_and(|site| self.reachable(&site));
             let mut out = Vec::new();
             if opens {
-                self.load(url, &mut out);
+                self.show_made(url, &mut out);
             }
             return Window::Here(self.settle(out, now));
         }
@@ -1815,6 +1823,12 @@ impl Page {
         self.steer(|page, out| page.load(&url, out))
     }
 
+    /// The page at `url` of an earlier run of NyX. What a page made is not
+    /// there any more, but the pages before it are.
+    pub fn resume(&mut self, url: &str) -> Vec<Effect> {
+        if is_blob(url) { self.steer(|page, out| page.load(url, out)) } else { self.go(url) }
+    }
+
     /// The first address of a tab that a page opened.
     pub fn go_from(&mut self, url: &str, opener: Opener) -> Vec<Effect> {
         let out = self.go(url);
@@ -1997,6 +2011,8 @@ impl Page {
         let now = Instant::now();
         let mut out = self.take_over(now);
         self.touched(now);
+        // That was not in the page.
+        self.pressed = None;
         // The start of another load is not told while one is under way.
         self.going = self.state.loading;
         act(self, &mut out);
@@ -2009,6 +2025,13 @@ impl Page {
         self.notice = None;
         out.push(Effect::Load(url.to_string()));
         out.push(Effect::Redraw);
+    }
+
+    /// Shows what the page made itself in place of it.
+    fn show_made(&mut self, url: &str, out: &mut Vec<Effect>) {
+        self.shown = Shown::Page;
+        self.notice = None;
+        out.extend([Effect::Made(url.to_string()), Effect::Redraw]);
     }
 
     /// Loads the page again. One that failed never became the web view's.
@@ -2924,7 +2947,14 @@ fn is_blob(url: &str) -> bool {
 
 /// The host of the page that made what is at `url`.
 fn made_by(url: &str) -> Option<String> {
-    host(url.get(5..).filter(|_| is_blob(url))?)
+    host(&maker(url)?)
+}
+
+/// The address of the site whose page made what is at `url`.
+pub fn maker(url: &str) -> Option<String> {
+    let page = url.get(5..).filter(|_| is_blob(url))?;
+    let (scheme, rest) = page.split_once("://")?;
+    host(page).map(|_| format!("{scheme}://{}/", rest.split(['/', '?', '#']).next().unwrap_or_default()))
 }
 
 /// The host of a URL, lower case, without `www.`.
@@ -4486,6 +4516,17 @@ mod tests {
         assert!(refused(&mut p, mail).is_empty());
         p.page.touched(p.now);
         assert!(!refused(&mut p, "slack://open").iter().any(|e| matches!(e, Effect::OpenSystem(_))));
+        // Going elsewhere is no click in the page, also while that loads.
+        type Goes = fn(&mut Page) -> Vec<Effect>;
+        for goes in [(|p| p.go("https://b.test/")) as Goes, Page::back, Page::forward, Page::reload] {
+            let mut p = persons();
+            p.page.touched(p.now);
+            goes(&mut p.page);
+            let state = State { loading: true, ..p.page.state.clone() };
+            p.page.changed(state, p.now);
+            assert!(p.page.clicked(p.now), "a file is theirs");
+            assert!(!refused(&mut p, mail).iter().any(|e| matches!(e, Effect::OpenSystem(_))));
+        }
         // Nor for an agent, whatever was clicked before.
         let mut p = Pane::open();
         p.page.touched(p.now);
@@ -4493,9 +4534,21 @@ mod tests {
     }
 
     #[test]
+    fn what_a_page_made_comes_back_as_its_site() {
+        let blob = "blob:https://www.bank.test:8443/1-2";
+        assert_eq!(maker(blob).as_deref(), Some("https://www.bank.test:8443/"));
+        for none in ["blob:null/1", "https://bank.test/a", "blob:", ""] {
+            assert_eq!(maker(none), None, "{none}");
+        }
+        let resumes = |url: &str| Page::new(Profile::Person, None, &shared()).resume(url);
+        assert_eq!(resumes(blob), [Effect::Load(blob.into()), Effect::Redraw]);
+        assert_eq!(resumes("https://a.test/"), [Effect::Load("https://a.test/".into()), Effect::Redraw]);
+    }
+
+    #[test]
     fn what_a_page_made_opens_in_its_place() {
         let blob = "blob:https://bank.test/1-2";
-        let load = |url: &str| Window::Here(vec![Effect::Load(url.into()), Effect::Redraw]);
+        let load = |url: &str| Window::Here(vec![Effect::Made(url.into()), Effect::Redraw]);
         let mut p = persons();
         p.page.touched(p.now);
         let pops = |p: &mut Pane, url: &str| p.page.new_window(url, false, p.now);

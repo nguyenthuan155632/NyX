@@ -7331,7 +7331,7 @@ impl App {
     ) -> Result<Pane, Box<dyn Error>> {
         let profile = if page.agent { browsing::Profile::Agent } else { browsing::Profile::Person };
         let mut web = Web::new(profile, None, &self.browsing);
-        if browsing::host(&page.url).is_some() {
+        if browsing::host(&page.url).is_some() || browsing::maker(&page.url).is_some() {
             web.later = true;
             web.asked = page.url.clone();
             web.keeps.revisits = true;
@@ -7339,7 +7339,7 @@ impl App {
                 web.keeps.state = key.to_string();
                 web.keeps.restores = true;
             }
-            web.waiting = web.page.go(&page.url).into_iter().filter(|e| *e != browsing::Effect::Redraw).collect();
+            web.waiting = web.page.resume(&page.url).into_iter().filter(|e| *e != browsing::Effect::Redraw).collect();
         }
         self.spawn_web_pane(window, id, metrics, rect, cwd, web)
     }
@@ -7432,7 +7432,10 @@ impl App {
                 }
             }
             match effect {
+                Effect::Made(url) => browser.load_made(&url),
                 Effect::Load(url) => {
+                    // What a page made is gone with it; its site is not.
+                    let url = browsing::maker(&url).unwrap_or(url);
                     // Before the page asks for anything of others.
                     if let Some(host) = browsing::host(&url) {
                         browser.rules(block_ads && !web.ads_off(&self.stores.sites, &host));
@@ -8219,7 +8222,7 @@ impl App {
                 Event::DownloadDone { pane, id, path } => self.download_over(pane, id, Ok(&path)),
                 Event::DownloadFailed { pane, id, why } => self.download_over(pane, id, Err(&why)),
                 Event::PermissionAsked { pane, id, host, kind } => self.permission_asked(pane, id, host, kind),
-                Event::DialogAsked { pane, id, host, kind, message, default } => {
+                Event::DialogAsked { pane, id, host, kind, message, default, ours } => {
                     self.look_at_page(pane);
                     let Some(web) = self.web_mut(pane) else {
                         continue;
@@ -8232,7 +8235,7 @@ impl App {
                     if !web.page.view().loading {
                         web.dialogs.at_rest(Instant::now());
                     }
-                    let told = web.dialogs.ask(id, host, kind, message, &default);
+                    let told = web.dialogs.ask(id, host, kind, message, &default, ours);
                     let stays = kind == webview::browser::Dialog::Leave && told.as_ref().is_some_and(|t| t.1 == webview::browser::Answer::Cancel);
                     self.tell_dialogs(pane, told.into_iter().collect());
                     if stays && self.page_is_kept(pane) {

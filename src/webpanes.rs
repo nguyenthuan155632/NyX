@@ -535,7 +535,7 @@ pub fn title(title: &str, url: &str, asked: &str) -> String {
         return end.map_or_else(|| title.clone(), |end| format!("{}…", &title[..end]));
     }
     let url = if url.is_empty() { asked } else { url };
-    browsing::host(url).unwrap_or_else(|| NEW_TAB.into())
+    browsing::host(url).or_else(|| browsing::host(&browsing::maker(url)?)).unwrap_or_else(|| NEW_TAB.into())
 }
 
 /// The badge of a tab that holds these pages. That one is private is said
@@ -966,6 +966,7 @@ mod tests {
         assert_eq!(title("", "", "http://later.test/"), "later.test");
         assert_eq!(title(" \u{7}", "", ""), "New tab");
         assert_eq!(title("", "about:blank", ""), "New tab");
+        assert_eq!(title("", "", "blob:https://a.test/1"), "a.test");
         assert_eq!(title("\u{202e}knab\u{200b} My\u{2066} bank\u{feff}", "", ""), "knab My bank");
         assert_eq!(title("\u{200b}\u{202e}", "https://a.test/", ""), "a.test", "nothing to be seen is no title");
         assert_eq!(title("👩\u{200d}💻", "", ""), "👩\u{200d}💻");

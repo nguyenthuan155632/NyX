@@ -257,7 +257,7 @@
       if (SILENT.has(name) || CONTROLS.has(name)) return;
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
       const style = styleOf(node);
-      if (style.display === 'none') return;
+      if (style.display === 'none' && !(names && node === el)) return;
       shows = all || style.visibility === 'visible';
       if (name === 'img') {
         if (shows) out += ` ${attr(node, 'alt') ?? ''} `;

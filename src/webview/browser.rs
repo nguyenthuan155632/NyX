@@ -29,7 +29,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use block2::{Block, RcBlock};
 use objc2::encode::{Encode, Encoding};
@@ -189,7 +189,8 @@ pub enum Event {
     PermissionAsked { pane: u64, id: u64, host: String, kind: Permission },
     /// The page stands still until `dialog_answer`. `default`: what a prompt
     /// starts with.
-    DialogAsked { pane: u64, id: u64, host: String, kind: Dialog, message: String, default: String },
+    /// `ours`: it is whether to leave the page for a load NyX asked for.
+    DialogAsked { pane: u64, id: u64, host: String, kind: Dialog, message: String, default: String, ours: bool },
     /// The page waits for `files_answer`. `many`: more than one may be
     /// chosen. `folders`: a folder may be.
     FilesAsked { pane: u64, id: u64, host: String, many: bool, folders: bool },
@@ -212,6 +213,11 @@ const SAFARI: &str = "18.6";
 
 /// What is asked before a page is left that wants that.
 const LEAVES: &str = "What you typed in it may not be saved.";
+/// How long a dialog is there before the page is said to have stood in it.
+const STOOD: Duration = Duration::from_millis(500);
+/// How long a page has after a dialog to answer WebKit again. WebKit tells of
+/// a hang only once, so what it said while the dialog was there is kept.
+const CATCHES_UP: Duration = Duration::from_secs(3);
 /// The most text of a page's dialog that is passed on, in characters.
 const MAX_MESSAGE: usize = 4000;
 /// The most matches of a search that are counted.
@@ -230,6 +236,7 @@ const AUDIO: usize = 1;
 /// `WKNavigationType`: a form sent, by its button or by a script. One sent
 /// with fetch is no navigation, and is not seen here.
 const FORM_SUBMITTED: isize = 1;
+const BACK_FORWARD: isize = 2;
 const RELOAD: isize = 3;
 /// A page that came from a form, asked for again with what the form sent.
 const FORM_RESUBMITTED: isize = 4;
@@ -322,9 +329,16 @@ struct Entry {
     /// A navigation of the page itself was let through and has not begun:
     /// what is asked before leaving is about that one, else about a frame.
     leaves: bool,
+    /// It is the one NyX asked for, not the page's own doing.
+    ours: bool,
+    /// The navigation NyX asked for last.
+    asked: Option<Retained<AnyObject>>,
     /// The page answers nothing any more, says WebKit: a load would wait for
     /// it for good.
     hangs: bool,
+    /// When the person last answered a dialog it stood still in: until then it
+    /// could not answer WebKit, which may have taken that for a hang.
+    freed: Option<Instant>,
     /// NyX ends its process for that, for a load of its own that comes next.
     ended: bool,
 }
@@ -339,7 +353,8 @@ enum Handler {
     Confirm(Reply<Bool>),
     Prompt(Reply<*mut AnyObject>),
     /// Whether the page in `view` may be left, or only a frame in it.
-    Leave { done: Reply<Bool>, view: usize, frame: bool },
+    /// `ours`: for a load NyX asked for.
+    Leave { done: Reply<Bool>, view: usize, frame: bool, ours: bool },
     Files { done: Reply<*mut AnyObject>, many: bool },
 }
 
@@ -361,6 +376,7 @@ struct Waiting {
     /// The view, by address, and its pane.
     view: usize,
     pane: u64,
+    asked: Instant,
     handler: Handler,
 }
 
@@ -522,7 +538,8 @@ const DESELECT: &str = r#"(() => {
   return "";
 })()"#;
 
-/// Notes where the caret is in the field or the editor that has the focus.
+/// Notes where the caret is in the field or the editor that has the focus, or
+/// what is selected there and from which end.
 /// WebKit forgets that of an editor once the page has not the keys, and puts
 /// it at the very start when they come back.
 const KEEP_CARET: &str = r#"(() => {
@@ -530,8 +547,8 @@ const KEEP_CARET: &str = r#"(() => {
   while (d.activeElement?.contentDocument) d = d.activeElement.contentDocument;
   const a = d.activeElement, s = d.getSelection();
   let kept = null;
-  if (a?.isContentEditable) kept = s?.rangeCount ? { a, range: s.getRangeAt(0).cloneRange() } : null;
-  else if (typeof a?.selectionStart === "number") kept = { a, from: a.selectionStart, to: a.selectionEnd, long: a.value.length };
+  if (a?.isContentEditable) kept = s?.rangeCount ? { a, range: s.getRangeAt(0).cloneRange(), back: s.anchorNode !== s.getRangeAt(0).startContainer || s.anchorOffset !== s.getRangeAt(0).startOffset } : null;
+  else if (typeof a?.selectionStart === "number") kept = { a, from: a.selectionStart, to: a.selectionEnd, way: a.selectionDirection, long: a.value.length };
   globalThis.__nyxCaret = kept;
   return "";
 })()"#;
@@ -547,11 +564,11 @@ const PUT_CARET: &str = r#"(() => {
   // A match outside the frame took the keys to where it is.
   if (d !== document) d.defaultView.focus();
   if (!k.range) {
-    if (k.a.value.length === k.long) k.a.setSelectionRange(k.from, k.to);
+    if (k.a.value.length === k.long) k.a.setSelectionRange(k.from, k.to, k.way);
   } else if (k.a.contains(k.range.startContainer) && k.a.contains(k.range.endContainer)) {
-    const s = d.getSelection();
-    s.removeAllRanges();
-    s.addRange(k.range);
+    const { startContainer: from, startOffset: at, endContainer: to, endOffset: end } = k.range;
+    if (k.back) d.getSelection().setBaseAndExtent(to, end, from, at);
+    else d.getSelection().setBaseAndExtent(from, at, to, end);
   }
   return "";
 })()"#;
@@ -792,6 +809,7 @@ fn failure(domain: &str, code: isize, text: &str) -> Option<Failure> {
         ("NSURLErrorDomain", -1009) => Some(Failure::Offline),
         ("NSURLErrorDomain", -1004) => Some(Failure::Refused),
         ("NSURLErrorDomain", -1204..=-1201) => Some(Failure::Certificate(text.to_string())),
+        ("WebKitBlobResource", _) => Some(Failure::Other("What the page had made is gone".into())),
         _ => Some(Failure::Other(text.to_string())),
     }
 }
@@ -1031,7 +1049,7 @@ fn ask(view: *const AnyObject, asks: impl FnOnce(&Entry) -> bool, handler: Handl
         return handler.refuse();
     };
     let id = next_id();
-    WAITING.with(|w| w.borrow_mut().insert(id, Waiting { view: view as usize, pane, handler }));
+    WAITING.with(|w| w.borrow_mut().insert(id, Waiting { view: view as usize, pane, asked: Instant::now(), handler }));
     push(event(pane, id));
 }
 
@@ -1073,12 +1091,20 @@ pub fn permission_answer(id: u64, allow: bool) -> bool {
 
 /// Answers an `Event::DialogAsked`, once. False as in `permission_answer`.
 pub fn dialog_answer(id: u64, answer: Answer) -> bool {
-    match answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_) | Handler::Leave { .. })) {
-        Some(Handler::Leave { done, view, frame }) => {
+    let now = Instant::now();
+    let since = WAITING.with(|w| w.borrow().get(&id).map(|w| (w.view, w.asked)));
+    let handler = answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_) | Handler::Leave { .. }));
+    // One answered at once held nothing up, or a page that asks without end
+    // would never count as one that hangs.
+    if let Some((view, _)) = since.filter(|(_, asked)| handler.is_some() && now.saturating_duration_since(*asked) >= STOOD) {
+        entry(view as *const AnyObject, |e| e.freed = Some(now));
+    }
+    match handler {
+        Some(Handler::Leave { done, view, frame, ours }) => {
             let leaves = answer != Answer::Cancel;
             let view = view as *const AnyObject;
             // The pass is let go only out here: it holds an object.
-            let _over = if leaves || frame { None } else { entry(view, stays).flatten() };
+            let _over = if leaves || frame { None } else { entry(view, |e| stays(e, ours)).flatten() };
             done.call((Bool::new(leaves),));
             if !leaves {
                 changed(view);
@@ -1099,8 +1125,12 @@ pub fn dialog_answer(id: u64, answer: Answer) -> bool {
     true
 }
 
-/// The page is not left after all: no load is under way.
-fn stays(entry: &mut Entry) -> Option<Pass> {
+/// The page is not left after all: no load is under way. `ours`: it was to be
+/// left for a load of NyX's; else one of those that comes next goes on.
+fn stays(entry: &mut Entry, ours: bool) -> Option<Pass> {
+    if !ours && entry.pass.is_some() {
+        return None;
+    }
     entry.stayed = true;
     entry.leaves = false;
     entry.started = None;
@@ -1310,7 +1340,10 @@ impl Browser {
                 composing: false,
                 stayed: false,
                 leaves: false,
+                ours: false,
+                asked: None,
                 hangs: false,
+                freed: None,
                 ended: false,
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
@@ -1406,9 +1439,29 @@ impl Browser {
             }
             self.entry(|e| {
                 if let Some(pass) = &mut e.pass {
-                    pass.navigation = navigation;
+                    pass.navigation.clone_from(&navigation);
                 }
             });
+            self.asks(navigation);
+        }
+    }
+
+    /// Notes the load NyX asks for, to tell it from what the page does.
+    fn asks(&self, navigation: Option<Retained<AnyObject>>) {
+        // The one before is let go only out here: it holds an object.
+        let _before = self.entry(|e| std::mem::replace(&mut e.asked, navigation));
+    }
+
+    /// Goes to `url`, which the page made and wanted a window for: its own
+    /// doing, so it is asked about as such.
+    pub fn load_made(&self, url: &str) {
+        // SAFETY: as in `load`.
+        unsafe {
+            let address: Option<Retained<AnyObject>> = msg_send_id![class!(NSURL), URLWithString: &*nsstring(url)];
+            if let Some(address) = address {
+                let request: Retained<AnyObject> = msg_send_id![class!(NSURLRequest), requestWithURL: &*address];
+                let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, loadRequest: &*request];
+            }
         }
     }
 
@@ -1419,7 +1472,7 @@ impl Browser {
         // It takes and answers nothing, and tells `content_died`.
         unsafe {
             let known: bool = msg_send![&self.view, respondsToSelector: sel!(_killWebContentProcessAndResetState)];
-            if known && self.entry(ends) == Some(true) {
+            if known && self.entry(|e| ends(e, Instant::now())) == Some(true) {
                 let _: () = msg_send![&self.view, _killWebContentProcessAndResetState];
             }
         }
@@ -1428,14 +1481,14 @@ impl Browser {
     pub fn back(&self) {
         // SAFETY: on the main thread; nil when there is nowhere to go.
         unsafe {
-            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, goBack];
+            self.asks(msg_send_id![&self.view, goBack]);
         }
     }
 
     pub fn forward(&self) {
         // SAFETY: as in `back`.
         unsafe {
-            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, goForward];
+            self.asks(msg_send_id![&self.view, goForward]);
         }
     }
 
@@ -1444,7 +1497,7 @@ impl Browser {
         self.entry(|e| e.deaths.clear());
         // SAFETY: as in `back`.
         unsafe {
-            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, reload];
+            self.asks(msg_send_id![&self.view, reload]);
         }
     }
 
@@ -2584,7 +2637,13 @@ pub fn is_new_press(at: f64, code: u16) -> bool {
 /// it is still there.
 extern "C" fn resign_keys(this: &AnyObject, _sel: Sel) -> Bool {
     // Not of a view that is let go.
-    if entry(this, |_| ()).is_some() {
+    if let Some(composing) = entry(this, |e| e.composing) {
+        if composing {
+            // WebKit ends it anyway, but only after the note, and a place in
+            // an editor would then be the one before the word.
+            // SAFETY: on the main thread; it takes and answers nothing.
+            let _: () = unsafe { msg_send![this, unmarkText] };
+        }
         run(this, KEEP_CARET, false, |_| {});
     }
     // SAFETY: as in `mouse_down`; it takes nothing and answers a BOOL.
@@ -2636,14 +2695,17 @@ fn arrives(entry: &mut Entry) {
     entry.composing = false;
     entry.stayed = false;
     entry.leaves = false;
+    entry.ours = false;
     entry.hangs = false;
+    entry.freed = None;
     entry.ended = false;
 }
 
 /// Whether the page's process is to end before a load of the person's: noted,
 /// so that its end is not taken for a crash.
-fn ends(entry: &mut Entry) -> bool {
-    let ends = entry.hosts.is_none() && std::mem::take(&mut entry.hangs);
+fn ends(entry: &mut Entry, now: Instant) -> bool {
+    let freed = entry.freed.is_some_and(|at| now.saturating_duration_since(at) < CATCHES_UP);
+    let ends = entry.hosts.is_none() && !freed && std::mem::take(&mut entry.hangs);
     entry.ended |= ends;
     ends
 }
@@ -2723,6 +2785,12 @@ fn view_class() -> Option<&'static AnyClass> {
     Some(builder.register())
 }
 
+/// Whether a navigation is the one NyX `asked` for last; `None` when WebKit
+/// does not tell which it is.
+fn is_asked(navigation: Option<*const AnyObject>, asked: Option<&Retained<AnyObject>>) -> Option<bool> {
+    navigation.map(|n| !n.is_null() && asked.is_some_and(|a| Retained::as_ptr(a) == n))
+}
+
 extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, action: *mut AnyObject, handler: *mut Decision) {
     // SAFETY: WebKit passes a WKNavigationAction and a handler that must
     // be called once. `_isRedirect` is WebKit's own and asked for first.
@@ -2752,6 +2820,9 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
             };
             let known: bool = msg_send![action, respondsToSelector: sel!(_isRedirect)];
             let redirect: bool = known && msg_send![action, _isRedirect];
+            // WebKit's own, asked for first: the very object a load answers.
+            let known: bool = msg_send![action, respondsToSelector: sel!(_mainFrameNavigation)];
+            let navigation = known.then(|| forwarded(action, sel!(_mainFrameNavigation)));
             let to = host_of(&url);
             let (verdict, event) = entry(view, |e| {
                 let pane = e.pane;
@@ -2790,6 +2861,7 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                 if goes == Goes::Page && !redirect && verdict == Verdict::Allow {
                     e.stayed = false;
                     e.leaves = true;
+                    e.ours = is_asked(navigation, e.asked.as_ref()).unwrap_or(ours || matches!(kind, BACK_FORWARD | RELOAD));
                     e.started = to.map(|host| Started { host, url: url.clone() });
                 }
                 if form && kind == FORM_SUBMITTED && verdict == Verdict::Allow {
@@ -3011,7 +3083,7 @@ extern "C" fn alert(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, text: *m
             return;
         };
         let (host, message) = (frame_host(frame), message_text(text));
-        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Alert, message, default: String::new() };
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Alert, message, default: String::new(), ours: false };
         ask(view, |e| e.dialogs, Handler::Alert(done), event);
     }
 }
@@ -3023,7 +3095,7 @@ extern "C" fn confirm(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, text: 
             return;
         };
         let (host, message) = (frame_host(frame), message_text(text));
-        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Confirm, message, default: String::new() };
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Confirm, message, default: String::new(), ours: false };
         ask(view, |e| e.dialogs, Handler::Confirm(done), event);
     }
 }
@@ -3043,7 +3115,7 @@ extern "C" fn prompt(
             return;
         };
         let (host, message, default) = (frame_host(frame), message_text(text), message_text(default));
-        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Prompt, message, default };
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Prompt, message, default, ours: false };
         ask(view, |e| e.dialogs, Handler::Prompt(done), event);
     }
 }
@@ -3059,9 +3131,9 @@ extern "C" fn before_leaving(_this: &AnyObject, _sel: Sel, view: *mut AnyObject,
         let host = frame_host(frame);
         // The frame WebKit names is the one that has the guard, also when the
         // whole page is to be left.
-        let frame = entry(view, |e| e.leaves) != Some(true);
-        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Leave, message: LEAVES.into(), default: String::new() };
-        ask(view, |e| e.dialogs, Handler::Leave { done, view: view as usize, frame }, event);
+        let (leaves, ours) = entry(view, |e| (e.leaves, e.leaves && e.ours)).unwrap_or_default();
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Leave, message: LEAVES.into(), default: String::new(), ours };
+        ask(view, |e| e.dialogs, Handler::Leave { done, view: view as usize, frame: !leaves, ours }, event);
     }
 }
 
@@ -3420,6 +3492,10 @@ fn store_delegate() -> Option<Retained<AnyObject>> {
 /// The navigation and UI delegate of every browser view, the delegate of
 /// every download and the target of NyX's menu entries.
 fn delegate_class() -> Option<&'static AnyClass> {
+    // One at a time: two threads that both find none would both make it,
+    // and the second would fail. The app asks on the main thread only.
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(made) = AnyClass::get("NyXBrowserDelegate") {
         return Some(made);
     }
@@ -3723,7 +3799,7 @@ mod tests {
             entry(Retained::as_ptr(&view), |e| {
                 e.pass = Some(Pass { host: Some("b.test".into()), navigation: None });
                 e.started = Some(Started { host: "b.test".into(), url: "https://b.test/".into() });
-                e.leaves = true;
+                (e.leaves, e.ours) = (true, true);
             });
         };
         load();
@@ -3751,7 +3827,7 @@ mod tests {
     fn a_page_that_hangs_is_ended_only_for_the_person() {
         let view = stand_in();
         let at = Retained::as_ptr(&view);
-        let ends = || entry(at, ends).unwrap();
+        let ends = || entry(at, |e| ends(e, Instant::now())).unwrap();
         let hang = || hangs(&view, sel!(_webViewWebProcessDidBecomeUnresponsive:), at.cast_mut());
         assert!(!ends(), "it answers");
         hang();
@@ -3771,6 +3847,29 @@ mod tests {
         assert!(ends());
         entry(at, arrives);
         assert_eq!(entry(at, |e| (e.hangs, e.ended)), Some((false, false)));
+    }
+
+    #[test]
+    fn a_page_that_stood_in_a_dialog_does_not_hang() {
+        let view = stand_in();
+        let at = Retained::as_ptr(&view);
+        let now = Instant::now();
+        // WebKit's news comes while the dialog is there.
+        let answers = |stood: Duration| {
+            let (id, told) = asks_to_leave(&view);
+            let id = id.unwrap();
+            WAITING.with(|w| w.borrow_mut().get_mut(&id).unwrap().asked = now.checked_sub(stood).unwrap());
+            hangs(&view, sel!(_webViewWebProcessDidBecomeUnresponsive:), at.cast_mut());
+            assert!(dialog_answer(id, Answer::Cancel) && told.get() == Some(false));
+        };
+        let after = |wait: Duration| entry(at, |e| ends(e, Instant::now() + wait)).unwrap();
+        answers(STOOD * 2);
+        assert!(!after(Duration::ZERO), "a load just then asks whether to leave");
+        assert!(after(CATCHES_UP), "it hangs after all, and WebKit says so only once");
+        // A page that asks without end is answered at once, and may be ended.
+        entry(at, arrives);
+        answers(Duration::ZERO);
+        assert!(after(Duration::ZERO));
     }
 
     #[test]
@@ -3794,6 +3893,33 @@ mod tests {
         entry(at, |e| (e.stayed, e.leaves) = (true, true));
         entry(at, arrives);
         assert!(of(|e| !e.stayed && !e.leaves));
+    }
+
+    #[test]
+    fn a_load_of_nyxs_is_told_from_the_pages_own() {
+        let view = stand_in();
+        let at = Retained::as_ptr(&view);
+        let (nyxs, pages) = (stand_in(), stand_in());
+        let is = |n: &Retained<AnyObject>| is_asked(Some(Retained::as_ptr(n)), Some(&nyxs));
+        assert_eq!((is(&nyxs), is(&pages)), (Some(true), Some(false)));
+        assert_eq!((is_asked(Some(std::ptr::null()), None), is_asked(None, Some(&nyxs))), (Some(false), None));
+        // `leaves`, `ours`: what is let through as the page asks.
+        let asks = |leaves, ours| {
+            entry(at, |e| {
+                (e.leaves, e.ours, e.stayed) = (leaves, ours, false);
+                e.pass = Some(Pass { host: Some("b.test".into()), navigation: None });
+            });
+            asks_to_leave(&view).0.unwrap();
+            let id = LAST.get();
+            WAITING.with(|w| matches!(w.borrow()[&id].handler, Handler::Leave { frame, ours: true, .. } if !frame))
+        };
+        assert!(asks(true, true) && !asks(true, false));
+        assert!(!asks(false, true), "a frame's is not NyX's, whatever was before");
+        // The page's own way out ends no load of NyX's that comes next.
+        assert!(!asks(true, false));
+        assert!(dialog_answer(LAST.get(), Answer::Cancel));
+        assert_eq!(entry(at, |e| (e.pass.is_some(), e.stayed)), Some((true, false)));
+        take_events();
     }
 
     #[test]
@@ -3881,6 +4007,7 @@ mod tests {
         for code in -1204..=-1201 {
             assert_eq!(url(code), Some(Failure::Certificate("why".into())), "{code}");
         }
+        assert_eq!(failure("WebKitBlobResource", 1, "why"), Some(Failure::Other("What the page had made is gone".into())));
         // A connection that broke, or a certificate asked of the person.
         for code in [-1200, -1205, -1206] {
             assert_eq!(url(code), Some(Failure::Other("why".into())), "{code}");
@@ -4065,7 +4192,10 @@ mod tests {
             composing: false,
             stayed: false,
             leaves: false,
+            ours: false,
+            asked: None,
             hangs: false,
+            freed: None,
             ended: false,
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));

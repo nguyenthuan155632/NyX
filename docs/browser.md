@@ -24,7 +24,9 @@ Pages are shown by the system's WebKit, the engine of Safari.
 
 The session keeps web pages: after a restart they load again where they
 were, with the pages to go back and forward to and how far you had
-scrolled, and with you driving. Private tabs are not kept.
+scrolled, and with you driving. What a page made itself, such as a PDF it
+showed you, is gone by then: a page says so, and ⌘[ goes back to the one that
+made it. Private tabs are not kept.
 
 A right-click on a page or a link has NyX's own entries too: open the link
 in a new tab, copy the page's address, print, view the source, inspect. A PDF
@@ -249,8 +251,10 @@ goes.
 
 A page that keeps going off by itself has the box **Stop this page asking**
 here as well. Tick it with **Stay** and the page no longer leaves by itself,
-nor by a link you click in it; the line under the page says so. An address
-you type, back, forward and reload then leave it without the question.
+nor by a link you click in it or by something it made and shows you; the line
+under the page says so. An address you type, back, forward and reload then
+leave it without the question. A page that goes off many times a second can
+still get in the way of that: do it again, or close its tab.
 
 A long message is cut after eight lines, or fewer in a small pane, and ends
 with "…". A page in a tab you do not see waits, and its tab says
