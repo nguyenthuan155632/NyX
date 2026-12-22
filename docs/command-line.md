@@ -117,7 +117,9 @@ but not past the time the command waits. A page can still add to itself later:
 
 When NyX stopped something the page tried by itself, such as sending a form,
 the next reply that starts with `ok` ends with a line that starts with `note`
-and says so, also when the `open` was answered before.
+and says so, also when the `open` was answered before. It is not told once
+another page has taken that page's place, unless NyX stops the same there or
+the `open` was still under way.
 
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,

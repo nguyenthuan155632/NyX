@@ -906,6 +906,10 @@ impl Page {
         // another one, which was refused nothing yet.
         let mut other = !matches!(self.driver, Driver::Agent(_)) || self.late.take().is_some();
         if let Some(job) = &mut self.job {
+            if !job.arrived {
+                // That was the page before the one being opened.
+                job.aside = None;
+            }
             job.arrived = !self.theirs;
             job.empty = None;
             if job.leads() {
@@ -1130,13 +1134,16 @@ impl Page {
         }
         if leads {
             self.finish(no_answer(why), &mut out);
-        } else if self.first_told(&tidy(why)) {
-            // The page's own doing, or a step that ended.
+        } else {
+            // The page's own doing, or a step that ended. The log tells of it
+            // once, but the agent may not have heard of it from the page before.
             if !aside && !self.theirs {
                 self.untold = Some(tidy(why));
             }
-            self.write(Verb::Ask, tidy(why), "stopped");
-            out.push(Effect::Redraw);
+            if self.first_told(&tidy(why)) {
+                self.write(Verb::Ask, tidy(why), "stopped");
+                out.push(Effect::Redraw);
+            }
         }
         self.settle(out, now)
     }
@@ -4575,6 +4582,49 @@ mod tests {
         p.answer_eval(changes(&[], None));
         p.run(3, Command::Status);
         assert!(p.said(3).starts_with("ok") && !p.said(3).ends_with(NOTE));
+    }
+
+    #[test]
+    fn a_form_stopped_again_on_the_next_page_is_told_though_the_log_has_it() {
+        const NOTE: &str = "\nnote  the form was not sent";
+        let stop = |p: &mut Pane| p.out = p.page.refused("https://docs.nyx.test/", "the form was not sent", p.now);
+        let stopped = |p: &Pane| p.log().iter().filter(|l| l.2 == "stopped").count();
+        let mut p = Pane::open();
+        stop(&mut p);
+        // The page loads itself again before the agent asks anything.
+        p.arrive(URL, "Surface");
+        stop(&mut p);
+        assert_eq!(stopped(&p), 1);
+        p.run(2, Command::Status);
+        assert!(p.said(2).ends_with(NOTE));
+        p.run(3, Command::Status);
+        assert!(!p.said(3).ends_with(NOTE), "once");
+    }
+
+    #[test]
+    fn an_open_tells_nothing_of_the_page_before_it() {
+        let to = "https://docs.nyx.test/pay";
+        let open = |before: bool| {
+            let mut p = Pane::open();
+            p.run(2, Command::Open(to.into()));
+            p.state(to, "", true);
+            if before {
+                p.out = p.page.refused(URL, "the form was not sent", p.now);
+            }
+            p.out = p.page.committed(p.now);
+            if !before {
+                p.out = p.page.refused(to, "the form was not sent", p.now);
+                // It goes on to another by itself: still this `open`.
+                p.out = p.page.committed(p.now);
+            }
+            p.state(to, "Pay", false);
+            p.out = p.page.finished(p.now);
+            p.settle();
+            p.answer_eval(snapshot(4, 6, "Pay"));
+            p.said(2)
+        };
+        assert!(open(true).starts_with("ok  “Pay”") && !open(true).contains("\nnote  "));
+        assert!(open(false).ends_with("\nnote  the form was not sent"));
     }
 
     #[test]

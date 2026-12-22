@@ -826,6 +826,14 @@ fn is_part_of(url: &str, page: &str) -> bool {
     url.contains('#') && whole(url) == whole(page)
 }
 
+/// Whether a navigation of the page at `page` to `url` is one `Forms` is to
+/// know of. Going to a part of the page is not: it ends no form on its way.
+/// A reload is, also at the address of a part. Going back to one is left out:
+/// WebKit may load nothing for it, and a form on its way must stay known.
+fn goes_on(url: &str, page: &str, kind: isize) -> bool {
+    matches!(kind, FORM_SUBMITTED | RELOAD) || !is_part_of(url, page)
+}
+
 /// `url` without the part of the page it names.
 fn whole(url: &str) -> &str {
     url.split('#').next().unwrap_or_default()
@@ -3031,8 +3039,7 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                     e.leaves = true;
                     e.ours = is_asked(navigation, e.asked.as_ref()).unwrap_or(ours || matches!(kind, BACK_FORWARD | RELOAD));
                     e.started = to.map(|host| Started { host, url: url.clone() });
-                    // Going to a part of the page ends no form on its way.
-                    if kind == FORM_SUBMITTED || !is_part_of(&url, &e.url) {
+                    if goes_on(&url, &e.url, kind) {
                         e.forms.goes(&url, &e.url, kind, &method, own, e.ours);
                     }
                 }
@@ -3456,14 +3463,21 @@ extern "C" fn did_fail(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navig
     }
 }
 
+/// The pass of a load that went with the page's process: WebKit tells of no
+/// end of it. Not when NyX `ended` that process, for a load that comes next.
+fn lost_pass(entry: &mut Entry, ended: bool) -> Option<Pass> {
+    if ended { None } else { entry.pass.take() }
+}
+
 extern "C" fn content_died(_this: &AnyObject, _sel: Sel, view: *mut AnyObject) {
     // Loaded again, unless it keeps dying. A page that came from a form is
     // not: `decide_action` stops that, and says why.
-    let Some((pane, ended, revive)) = entry(view, |e| {
+    // The pass is let go only out here: it holds an object.
+    let Some((pane, ended, revive, _over)) = entry(view, |e| {
         e.dead = true;
         e.hangs = false;
         let ended = std::mem::take(&mut e.ended);
-        (e.pane, ended, !ended && may_revive(&mut e.deaths, Instant::now()))
+        (e.pane, ended, !ended && may_revive(&mut e.deaths, Instant::now()), lost_pass(e, ended))
     }) else {
         return;
     };
@@ -4266,6 +4280,42 @@ mod tests {
         assert!(on(answer(), true));
         assert!(on(Forms { acted: true, ..answer() }, false));
         assert!(on(Forms { touched: true, ..answer() }, false));
+    }
+
+    #[test]
+    fn a_page_that_loads_itself_again_at_a_part_of_it_does_not_start_anew() {
+        let (page, part) = ("https://docs.test/q", "https://docs.test/q#x");
+        // As `decide_action` and `did_commit` do.
+        let again = |mut by: Forms, ours: bool| {
+            if goes_on(part, page, RELOAD) {
+                by.goes(part, page, RELOAD, "GET", false, ours);
+            }
+            by.arrives(part);
+            by
+        };
+        let strict = || Forms { answer: true, from_form: true, ..Forms::default() };
+        let twice = again(again(strict(), false), false);
+        assert!(twice.answer && twice.from_form && !twice.may_send(page, part));
+        assert!(!again(Forms { sent: true, ..Forms::default() }, false).may_send(page, part));
+        assert!(again(Forms::default(), false).may_send(page, part), "none was sent");
+        assert!(again(strict(), true).may_send(page, part), "NyX asked for it");
+        // What may load nothing leaves a form on its way as it is.
+        for kind in [LINK_ACTIVATED, BACK_FORWARD] {
+            assert!(!goes_on(part, page, kind) && goes_on("https://docs.test/r", page, kind));
+        }
+        assert!(goes_on(part, page, FORM_SUBMITTED));
+    }
+
+    #[test]
+    fn a_load_ends_with_the_process_of_its_page() {
+        let view = stand_in();
+        let at = Retained::as_ptr(&view);
+        entry(at, |e| e.pass = Some(Pass { host: Some("b.test".into()), navigation: None }));
+        // NyX ended the process for the load that comes next.
+        assert!(entry(at, |e| lost_pass(e, true)).unwrap().is_none());
+        assert_eq!(entry(at, |e| e.pass.is_some()), Some(true));
+        assert!(entry(at, |e| lost_pass(e, false)).unwrap().is_some());
+        assert_eq!(entry(at, |e| e.pass.is_none()), Some(true));
     }
 
     #[test]
