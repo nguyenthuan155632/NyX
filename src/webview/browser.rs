@@ -113,6 +113,10 @@ pub struct State {
     /// The page that is there is being left: a load that takes its place is
     /// decided, and has not brought its page yet.
     pub leaving: bool,
+    /// Something is still being fetched that the page asked for while it
+    /// loaded, or because of a click or a key. A stream it keeps open counts
+    /// as well.
+    pub fetches: bool,
     /// 0.0..=1.0
     pub progress: f64,
     pub can_back: bool,
@@ -168,6 +172,9 @@ pub enum Event {
     /// what. `url`: where it was to go.
     Refused { pane: u64, url: String, why: String },
     Evaluated { pane: u64, tag: u64, result: Result<String, String> },
+    /// What the script with this tag waits for in the page is so now (see
+    /// `pagescript::wait`).
+    Holds { pane: u64, tag: u64 },
     Shot { pane: u64, tag: u64, png: Option<Vec<u8>> },
     /// The page asked for a new window, or a link was clicked with ⌘ or the
     /// middle button; NyX opens it as a tab. A `blob:` address, which the page
@@ -225,6 +232,9 @@ pub enum Event {
 const AGENT_STORE: &str = "6E1B2A54-8C1D-4B6F-9D3E-7A0C5F4E21B8";
 /// The content world NyX's own scripts run in, apart from the page's.
 const WORLD: &str = "NyX";
+/// What those scripts send word to, as `webkit.messageHandlers.nyx`. The
+/// page's own scripts have no such thing.
+const TELLS: &str = "nyx";
 /// The Safari version sites are told when the one installed is not known.
 const SAFARI: &str = "18.6";
 
@@ -1554,6 +1564,7 @@ impl Browser {
                 inContentWorld: &*world
             ];
             let _: () = msg_send![&controller, addUserScript: &*script];
+            let _: () = msg_send![&controller, addScriptMessageHandler: &*delegate, contentWorld: &*world, name: &*nsstring(TELLS)];
             let alloc: Allocated<AnyObject> = msg_send_id![view_class, alloc];
             let view: Retained<AnyObject> = msg_send_id![alloc, initWithFrame: Frame::default(), configuration: &*config];
             let key = Retained::as_ptr(&view) as usize;
@@ -1801,7 +1812,11 @@ impl Browser {
             let only_secure: bool = msg_send![&self.view, hasOnlySecureContent];
             let secure = only_secure && url_scheme(&url) == "https";
             let leaving = self.entry(|e| e.going.as_ref().is_some_and(|g| g.is_under_way(Instant::now()))) == Some(true);
+            // WebKit's own, asked for first.
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(_networkRequestsInProgress)];
+            let fetches: bool = known && msg_send![&self.view, _networkRequestsInProgress];
             State {
+                fetches,
                 url,
                 shown,
                 title: title.and_then(|t| ns_text(&t)).unwrap_or_default(),
@@ -3836,6 +3851,23 @@ extern "C" fn did_ready(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _nav
     });
 }
 
+/// Word from NyX's own script in a page: the tag of a wait that is over.
+extern "C" fn script_tells(_this: &AnyObject, _sel: Sel, _controller: *mut AnyObject, message: *mut AnyObject) {
+    // SAFETY: WebKit passes a WKScriptMessage, whose body is any object and
+    // whose view may be gone.
+    let (view, body) = unsafe {
+        let Some(message) = message.as_ref() else { return };
+        let view: *mut AnyObject = msg_send![message, webView];
+        let body: *mut AnyObject = msg_send![message, body];
+        (view, body.as_ref().and_then(ns_text))
+    };
+    if let Some(tag) = body.and_then(|text| text.parse().ok())
+        && let Some(pane) = entry(view, |e| e.pane)
+    {
+        push(Event::Holds { pane, tag });
+    }
+}
+
 /// The load NyX asked for is over, if `navigation` is that one.
 fn end_pass(entry: &mut Entry, navigation: *const AnyObject) -> Option<Pass> {
     let over = |p: &Pass| navigation.is_null() || p.navigation.as_ref().is_some_and(|n| Retained::as_ptr(n) == navigation);
@@ -4127,9 +4159,14 @@ fn delegate_class() -> Option<&'static AnyClass> {
     }
     let mut builder = ClassBuilder::new("NyXBrowserDelegate", class!(NSObject))?;
     // SAFETY: each function has the signature its selector has in WebKit's
-    // WKNavigationDelegate, WKUIDelegate and WKDownloadDelegate; those that
-    // start with an underscore are of WebKit's own versions of the first two.
+    // WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate and
+    // WKScriptMessageHandler; those that start with an underscore are of
+    // WebKit's own versions of the first two.
     unsafe {
+        builder.add_method(
+            sel!(userContentController:didReceiveScriptMessage:),
+            script_tells as extern "C" fn(_, _, _, _),
+        );
         builder.add_method(
             sel!(webView:decidePolicyForNavigationAction:decisionHandler:),
             decide_action as extern "C" fn(_, _, _, _, _),
@@ -5456,7 +5493,7 @@ mod tests {
         assert!(delegate.responds_to(sel!(_webView:contextMenuDidCreateDownload:)));
         // The page's own Print and fullscreen buttons.
         let its = view.superclass().unwrap();
-        for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:)] {
+        for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:), sel!(_networkRequestsInProgress)] {
             assert!(its.responds_to(sel), "{sel:?}");
         }
         assert!(delegate.responds_to(sel!(webView:navigationResponse:didBecomeDownload:)));

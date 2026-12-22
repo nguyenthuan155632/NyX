@@ -82,16 +82,26 @@ Usage:
                              wait for the answer to PROMPT, or for the
                              person to hand the page back; with no PROMPT
                              also ends once the person has to answer
+  nyx web wait --text TEXT   wait until TEXT is in the page's text, as read
+                             prints it; capitals count
+  nyx web wait --gone TEXT   wait until TEXT is not in it any more
+  nyx web wait --quiet       wait until nothing loads and the page has not
+                             changed for 0.3 seconds
   nyx web back               go back a page
   nyx web forward            go forward a page
   nyx web reload             load the page again
   nyx web shot FILE          save the visible page to FILE as a PNG
   nyx web status             say where the page is and who drives it
 
+A command that loads or changes the page answers once the page has stopped
+changing, or with a note if it still does after 3 seconds (1.5 if no page was
+loaded). wait --text, --gone and --quiet wait longer.
+
 The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.
 References look like e14 (from open and read), prompts like p2 (from
-needs-permission). --timeout works with every command (default: 30).
+needs-permission). --timeout works with every command (default: 30, and 10
+for wait with --text, --gone or --quiet).
 ";
 
 /// The arguments of the program a web pane holds (see `web_pane`). A
@@ -508,13 +518,15 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
             .map(Duration::from_secs)
             .ok_or("--timeout takes a whole number of seconds")
     };
-    let mut words = Vec::new();
+    let mut words: Vec<String> = Vec::new();
     let mut timeout = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let word = arg.to_str().ok_or_else(|| format!("{}: not UTF-8 text", arg.to_string_lossy()))?;
         // What comes after `type e4` is typed, whatever it looks like.
-        if words.len() == 2 && words[0] == "type" {
+        // So is what comes after `wait --text` waited for.
+        let awaited = words.len() == 2 && words[0] == "wait" && matches!(words[1].as_str(), "--text" | "--gone");
+        if awaited || (words.len() == 2 && words[0] == "type") {
             words.push(word.to_string());
         } else if word == "--timeout" {
             timeout = Some(seconds(args.next().and_then(|n| n.to_str()))?);
@@ -540,6 +552,21 @@ fn web_poll(elapsed: Duration) -> Duration {
     (elapsed / 10).clamp(Duration::from_millis(5), Duration::from_millis(most))
 }
 
+/// What a command of `nyx web` waits for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WaitsFor {
+    /// What it did, or a page to load.
+    Page,
+    /// The person.
+    Person,
+    /// The page to change. The app says when time is up: it ends the wait
+    /// then, and the next command does not stand in line behind it.
+    Change,
+}
+
+/// How much longer than the app this waits for a page to change.
+const WEB_GRACE: Duration = Duration::from_secs(1);
+
 /// What `nyx web` does with a reply.
 #[derive(Debug, PartialEq)]
 enum WebStep {
@@ -550,9 +577,8 @@ enum WebStep {
 }
 
 /// What to do with `reply`, received `elapsed` after the command was sent,
-/// when `--timeout` gave `timeout`. `person`: the command waits for the
-/// person, not for a page.
-fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, person: bool) -> WebStep {
+/// when `--timeout` gave `timeout`.
+fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, waits: WaitsFor) -> WebStep {
     let ticket = reply
         .strip_prefix("pending ")
         .map(str::trim_end)
@@ -560,11 +586,16 @@ fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, person:
     let Some(ticket) = ticket else {
         return WebStep::Print(reply);
     };
-    let left = timeout.unwrap_or(WEB_WAIT).saturating_sub(elapsed);
+    let most = match waits {
+        WaitsFor::Change => timeout.unwrap_or(crate::browsing::CHANGES).saturating_add(WEB_GRACE),
+        WaitsFor::Page | WaitsFor::Person => timeout.unwrap_or(WEB_WAIT),
+    };
+    let left = most.saturating_sub(elapsed);
     if left.is_zero() {
         return WebStep::Print(match timeout {
+            _ if waits == WaitsFor::Change => "timed-out  no answer yet; see what is there with nyx web read".into(),
             Some(_) => "timed-out  no answer yet".into(),
-            None if person => "timed-out  no answer yet".into(),
+            None if waits == WaitsFor::Person => "timed-out  no answer yet".into(),
             None => format!("loading  still loading after {} s", WEB_WAIT.as_secs()),
         });
     }
@@ -602,7 +633,11 @@ fn web_reply(
     let pane = pane.to_str().ok_or(OUTSIDE)?;
     let words = web_words(words, current_dir)?;
     let start = Instant::now();
-    let person = words.first().is_some_and(|w| w == "wait");
+    let waits = match words.first().map(String::as_str) {
+        Some("wait") if crate::browsing::waits_for_page(&words) => WaitsFor::Change,
+        Some("wait") => WaitsFor::Person,
+        _ => WaitsFor::Page,
+    };
     let encode = |words: &[String]| instance::encode_web(pane, words, instance::Timing { sent: Some(instance::uptime()), timeout });
     let mut request = encode(&words)?;
     let mut waiting: Option<String> = None;
@@ -629,7 +664,7 @@ fn web_reply(
             (Err(err), _) if err.kind() == ErrorKind::Other => format!("error  {err}"),
             (Err(err), _) => return Err(err.to_string()),
         };
-        match web_step(reply, start.elapsed(), timeout, person) {
+        match web_step(reply, start.elapsed(), timeout, waits) {
             WebStep::Print(text) => return Ok(text),
             WebStep::Ask { ticket, after } => {
                 std::thread::sleep(after);
@@ -1255,7 +1290,7 @@ mod tests {
     #[test]
     fn web_waits_for_pending_replies_until_the_deadline() {
         let ms = Duration::from_millis;
-        let step = |reply: &str, elapsed, timeout| web_step(reply.to_string(), elapsed, timeout, false);
+        let step = |reply: &str, elapsed, timeout| web_step(reply.to_string(), elapsed, timeout, WaitsFor::Page);
         let print = |text: &str| WebStep::Print(text.into());
         let ask = |after| WebStep::Ask { ticket: "17".into(), after };
         // A final reply is printed as it is, however late.
@@ -1278,7 +1313,31 @@ mod tests {
         assert_eq!(step("pending 17", ms(90_000), Some(ms(90_000))), print("timed-out  no answer yet"));
         assert_eq!(step("pending 17", ms(0), Some(ms(0))), print("timed-out  no answer yet"));
         // Nothing loads while the person is waited for.
-        assert_eq!(web_step("pending 17".into(), ms(30_000), None, true), print("timed-out  no answer yet"));
+        assert_eq!(web_step("pending 17".into(), ms(30_000), None, WaitsFor::Person), print("timed-out  no answer yet"));
+        // The app has a second more to say that a page did not change.
+        let change = |elapsed, timeout| web_step("pending 17".into(), elapsed, timeout, WaitsFor::Change);
+        let late = print("timed-out  no answer yet; see what is there with nyx web read");
+        assert_eq!(change(ms(10_970), None), ask(ms(30)));
+        assert_eq!(change(ms(11_000), None), late);
+        assert_eq!(change(ms(2_990), Some(ms(2000))), ask(ms(10)));
+        assert_eq!(change(ms(3_000), Some(ms(2000))), late);
+        assert_eq!(change(ms(0), Some(Duration::MAX)), ask(ms(5)));
+    }
+
+    #[test]
+    fn web_leaves_the_text_waited_for_alone() {
+        let web = |list: &[&str], timeout: Option<u64>| {
+            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs) })
+        };
+        let shell = |list: &[&str]| parse(&args(list), SHELL);
+        for flag in ["--text", "--gone"] {
+            assert_eq!(shell(&["web", "wait", flag, "Loaded result", "--timeout", "5"]), web(&["wait", flag, "Loaded result"], Some(5)));
+            assert_eq!(shell(&["web", "wait", "--timeout", "5", flag, "x"]), web(&["wait", flag, "x"], Some(5)));
+            for text in ["--timeout", "--timeout=9", "--quiet", ""] {
+                assert_eq!(shell(&["web", "wait", flag, text]), web(&["wait", flag, text], None));
+            }
+        }
+        assert_eq!(shell(&["web", "wait", "--quiet", "--timeout=3"]), web(&["wait", "--quiet"], Some(3)));
     }
 
     #[test]

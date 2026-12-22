@@ -1221,6 +1221,7 @@
   // --- The mark on the page ---------------------------------------------
 
   let mark = null;
+  const hosts = new WeakSet(); // The marks' own elements: no change of the page.
 
   // Set one by one: the page's rules may forbid style sheets, not this.
   const styled = (parent, styles) => {
@@ -1311,12 +1312,132 @@
       const bar = styled(track, { width: '100%', height: '100%', background: '#fff', 'transform-origin': 'left' });
       bar.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: ms, fill: 'forwards' });
     }
+    hosts.add(host);
     appendChild(root(document), host);
     mark = { els, host, outline, label: tab, timer: ms > 0 ? setTimeout(unmark, ms) : 0 };
     addEventListener('scroll', place, { capture: true, passive: true });
     addEventListener('resize', place, true);
     place();
     return { done: true };
+  };
+
+  // --- Waiting ----------------------------------------------------------
+
+  const OFTEN = 50; // The text is not looked at more often than this,
+  const SHARE = 4; // nor for more than one part in this many and one of the time,
+  const SELDOM = 1000; // but this often also when no change was told.
+
+  let waiting = null;
+
+  const endWait = () => {
+    if (waiting) {
+      waiting.observer.disconnect();
+      clearTimeout(waiting.timer);
+      waiting = null;
+    }
+    return { done: true };
+  };
+
+  // Tells NyX once, as wait `n`, that `text` is on the page or, with `gone`,
+  // no longer is; without a text, that the page has not changed for `rest`
+  // milliseconds. The answer says whether that is so already: of the second
+  // only with `fresh`, for a page just loaded that has no script to change it.
+  // One wait at a time.
+  const startWait = (n, text, gone, rest, fresh) => {
+    endWait();
+    if (fresh && document.scripts.length === 0) return { holds: true };
+    const flat = (s) => s.replace(/\s+/g, ' ');
+    const want = text === null ? null : flat(text.replace(UNSAFE, ' ')).trim();
+    // What `read` shows, on one line.
+    const holds = () => flat(render(root(document), false, MOST_PAGE).text).includes(want) !== gone;
+    if (want !== null && holds()) return { holds: true };
+
+    const now = () => performance.now();
+    const told = () => {
+      endWait();
+      webkit.messageHandlers.nyx.postMessage(String(n));
+    };
+    const plan = (look, ms) => {
+      clearTimeout(waiting.timer);
+      waiting.timer = setTimeout(look, ms);
+    };
+
+    // An observer sees nothing of a shadow root it was not given, and nobody
+    // tells of a new one. Whether there was one.
+    const observed = new WeakSet();
+    const follow = () => {
+      let fresh = false;
+      const add = (top, all) => {
+        if (!observed.has(top)) {
+          observed.add(top);
+          fresh = true;
+          waiting.observer.observe(top, {
+            subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true,
+          });
+        }
+        for (const el of all(top, '*')) {
+          const inner = shadowRoot(el);
+          if (inner) add(inner, findInShadow);
+        }
+      };
+      add(document, findInPage);
+      return fresh;
+    };
+
+    const ours = ({ type, target, addedNodes, removedNodes }) => hosts.has(target)
+      || (type === 'childList' && [...addedNodes, ...removedNodes].every((node) => hosts.has(node)));
+    // Styles that move or colour something, as many pages do all the time,
+    // change nothing that `read` shows.
+    const shows = (style) => (style ?? '').match(/(^|;)\s*(display|visibility|content-visibility)\s*:[^;]*/gi)?.join() ?? '';
+    const moves = ({ attributeName, target, oldValue }) =>
+      attributeName === 'style' && shows(oldValue) === shows(attr(target, 'style'));
+    const onChange = (changed) => new MutationObserver((records) => {
+      if (waiting && !records.every((record) => ours(record) || moves(record))) changed();
+    });
+
+    if (want === null) {
+      let last = now();
+      const look = () => {
+        // What is in a new shadow root may have come just now.
+        const left = last + rest - now();
+        if (left > 0) return plan(look, left);
+        if (!follow()) return told();
+        last = now();
+        plan(look, rest);
+      };
+      waiting = { observer: onChange(() => { last = now(); }), timer: 0 };
+      follow();
+      plan(look, rest);
+    } else {
+      let free = now() + OFTEN; // When the text may be looked at again.
+      let soon = false; // It will be then.
+      const look = () => {
+        const from = now();
+        soon = false;
+        let there = false;
+        try {
+          follow();
+          there = holds();
+        } catch {
+          // A page can be in a state that cannot be read; it is looked at again.
+        }
+        if (there) return told();
+        const pause = Math.max(OFTEN, SHARE * (now() - from));
+        free = now() + pause;
+        plan(look, Math.max(SELDOM, pause));
+      };
+      const changed = () => {
+        if (soon) return;
+        soon = true;
+        plan(look, Math.max(free - now(), 0));
+      };
+      waiting = { observer: onChange(changed), timer: 0 };
+      follow();
+      plan(look, SELDOM);
+    }
+    // One kept to go back to must not go on then.
+    addEventListener('pagehide', endWait, true);
+    return { holds: false };
   };
 
   // --- What the person edits --------------------------------------------
@@ -1411,6 +1532,8 @@
       read: answer(read),
       mark: answer(setMark),
       unmark: answer(unmark),
+      wait: answer(startWait),
+      endWait: answer(endWait),
       watch: answer(watch),
       changes: answer(changes),
     }),

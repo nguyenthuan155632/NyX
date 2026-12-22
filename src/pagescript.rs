@@ -6,6 +6,8 @@
 //! answers with. The page can shape much of what an answer says, so nothing
 //! in one is taken on trust.
 
+use std::time::Duration;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -288,6 +290,33 @@ pub fn parse_read(json: &str) -> Result<Found<String>, String> {
     })
 }
 
+/// Asks whether `text` is in what `read` shows of the page or, with `gone`,
+/// is not. If that is not so yet the script tells, once, when it is: with a
+/// message that says `n`. It takes the place of a wait before it.
+pub fn wait(n: u64, text: &str, gone: bool) -> String {
+    call("wait", &[quote(&n), quote(text), quote(&gone), "0".into(), "false".into()])
+}
+
+/// The same for a page that has not changed for `rest`. `fresh`: the page was
+/// just loaded, and one with no script of its own is at rest at once.
+pub fn rest(n: u64, rest: Duration, fresh: bool) -> String {
+    call("wait", &[quote(&n), "null".into(), "false".into(), quote(&(rest.as_millis() as u64)), quote(&fresh)])
+}
+
+/// Ends that; the page is looked at no more.
+pub fn end_wait() -> String {
+    call("endWait", &[])
+}
+
+/// The answer of `wait`: whether it is so already.
+pub fn parse_holds(json: &str) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Holds {
+        holds: bool,
+    }
+    present(parse::<Holds>(json)?).map(|answer| answer.holds)
+}
+
 /// Start noting which fields the person edits (trusted events only).
 pub fn watch() -> String {
     call("watch", &[])
@@ -396,7 +425,8 @@ mod tests {
     #[test]
     fn the_script_offers_every_call() {
         for name in [
-            "snapshot", "describe", "click", "describeKey", "pressKey", "fill", "read", "mark", "unmark", "watch", "changes",
+            "snapshot", "describe", "click", "describeKey", "pressKey", "fill", "read", "mark", "unmark", "wait", "endWait", "watch",
+            "changes",
         ] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
@@ -493,6 +523,21 @@ mod tests {
         assert_eq!(arguments(&describe_key(None, Key::BackTab, 1), "describeKey"), serde_json::json!([null, "Shift+Tab", 1]));
         assert_eq!(arguments(&press(Some(4), Key::Space, true), "pressKey"), serde_json::json!([4, "Space", true]));
         assert_eq!(arguments(&press(None, Key::Escape, false), "pressKey"), serde_json::json!([null, "Escape", false]));
+    }
+
+    #[test]
+    fn a_wait_carries_its_number_and_text() {
+        assert_eq!(arguments(&wait(7, HOSTILE, true), "wait"), serde_json::json!([7, HOSTILE, true, 0, false]));
+        assert_eq!(arguments(&rest(8, Duration::from_millis(150), true), "wait"), serde_json::json!([8, null, false, 150, true]));
+        assert_eq!(arguments(&end_wait(), "endWait"), serde_json::json!([]));
+        assert_eq!(parse_holds(r#"{"holds":true}"#), Ok(true));
+        assert_eq!(parse_holds(r#"{"holds":false}"#), Ok(false));
+        assert_eq!(parse_holds(r#"{"error":"the page is not ready"}"#), Err("the page is not ready".into()));
+        for bad in ["", "null", r#"{"done":true}"#, r#"{"stale":true}"#, r#"{"holds":1}"#] {
+            assert!(parse_holds(bad).is_err(), "{bad}");
+        }
+        // It tells through what `webview::browser` gives NyX's own scripts.
+        assert!(SOURCE.contains("webkit.messageHandlers.nyx.postMessage(String(n))"));
     }
 
     #[test]

@@ -386,6 +386,12 @@ references such as `e14`, and you see the same names.
 It reads a long page in parts, one after the other. If the page changes
 meanwhile so that the parts no longer fit together, it is told to start again.
 
+After each thing it does it waits for the page to stop changing, for 3 seconds
+at most, so that it does not read a page that is half built. It can also wait
+longer: until a text is there, until one is gone, or until
+the page stops changing. While it does, the bar says what it waits for. It
+does nothing in the page then and asks you nothing, and taking over ends it.
+
 It can press Return, Tab, Escape, Space, Backspace, Delete, the arrows, Page
 Up, Page Down, Home and End, but no shortcuts: a key it presses goes only to
 the page, never to NyX or a terminal. The page can tell that it was not you
