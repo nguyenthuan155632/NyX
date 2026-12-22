@@ -438,6 +438,11 @@ declare_class!(
         #[method(keyDown:)]
         fn key_down(&self, event: &NSEvent) {
             trace_scope!("keyDown:");
+            // Nyx: see `set_key_down_filter`.
+            let keep = crate::platform::macos::KEY_DOWN_FILTER.get();
+            if keep.is_some_and(|keep| !keep(unsafe { event.timestamp() }, unsafe { event.keyCode() })) {
+                return;
+            }
             {
                 let mut prev_input_source = self.ivars().input_source.borrow_mut();
                 let current_input_source = self.current_input_source();

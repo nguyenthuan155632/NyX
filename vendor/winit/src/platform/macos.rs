@@ -82,6 +82,7 @@
 //! }
 //! ```
 
+use std::cell::Cell;
 use std::os::raw::c_void;
 
 #[cfg(feature = "serde")]
@@ -517,6 +518,17 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
     fn on_terminate_request(&self, handler: impl Fn() + 'static) {
         self.p.on_terminate_request(handler)
     }
+}
+
+thread_local! {
+    pub(crate) static KEY_DOWN_FILTER: Cell<Option<fn(f64, u16) -> bool>> = const { Cell::new(None) };
+}
+
+/// Nyx: ask `keep` about each `keyDown:` a window's view gets, with the
+/// event's timestamp and key code; one it refuses is ignored. Call it on the
+/// main thread.
+pub fn set_key_down_filter(keep: fn(f64, u16) -> bool) {
+    KEY_DOWN_FILTER.set(Some(keep));
 }
 
 /// Option as alt behavior.
