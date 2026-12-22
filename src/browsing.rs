@@ -742,6 +742,9 @@ pub struct Page {
     /// The page is on its way to where such a click led, however long that
     /// takes.
     going: bool,
+    /// The page came of such a click, and has not printed yet: it may once
+    /// without another.
+    may_print: bool,
     /// When the person got the page from an agent: a file on its way since
     /// before is none of theirs.
     taken: Option<Instant>,
@@ -836,6 +839,7 @@ impl Page {
             touched: None,
             pressed: None,
             going: false,
+            may_print: false,
             taken: None,
             driven: None,
             clicks: Vec::new(),
@@ -1008,6 +1012,7 @@ impl Page {
         if self.clicked(now) || matches!(self.driver, Driver::Agent(_)) {
             self.sent = 0;
         }
+        self.may_print = self.clicked(now) && !matches!(self.driver, Driver::Agent(_));
         self.unclick();
         for want in std::mem::take(&mut self.wants) {
             self.outcome(want.prompt.id, PAGE_WENT);
@@ -1291,6 +1296,7 @@ impl Page {
     /// is no click of theirs, nor is there a first file for free.
     fn taken(&mut self, now: Instant) {
         self.unclick();
+        self.may_print = false;
         self.sent = self.sent.max(1);
         self.untold = None;
         self.taken = Some(now);
@@ -1305,6 +1311,31 @@ impl Page {
                 self.clicks.push(id);
             }
         }
+    }
+
+    /// The person chose download `id` in the page's menu, however long that was
+    /// open. While an agent drives they are asked as about any other.
+    pub fn chose(&mut self, id: u64) {
+        self.touched = None;
+        self.pressed = None;
+        if !matches!(self.driver, Driver::Agent(_)) {
+            self.clicks.push(id);
+        }
+    }
+
+    /// Whether the page, which wants to print, may: once for each click of the
+    /// person, also for the one that led to it, and not while an agent drives.
+    pub fn prints(&mut self, now: Instant) -> bool {
+        if matches!(self.driver, Driver::Agent(_)) {
+            self.may_print = false;
+            return false;
+        }
+        if self.clicked(now) {
+            self.unclick();
+            self.may_print = false;
+            return true;
+        }
+        std::mem::take(&mut self.may_print)
     }
 
     /// Whether what the page began at `at` is the doing of the agent that
@@ -4566,6 +4597,52 @@ mod tests {
         assert_eq!(p.page.new_window("about:blank", false, p.now), Window::Here(vec![]));
         p.now += CLICK + Duration::from_millis(1);
         assert_eq!(pops(&mut p, false), Window::Tab(Opener { clicked: false, sent: 2 }));
+    }
+
+    #[test]
+    fn a_click_prints_once() {
+        let mut p = persons();
+        p.page.touched(p.now);
+        assert!(p.page.prints(p.now) && !p.page.prints(p.now), "one panel");
+        p.page.touched(p.now);
+        p.now += CLICK + Duration::from_millis(1);
+        assert!(!p.page.prints(p.now), "too late");
+        // A page a click led to prints as it comes, however slow it is.
+        p.page.touched(p.now);
+        p.state("https://bank.test/print", "", true);
+        p.now += CLICK * 3;
+        p.arrive("https://bank.test/print", "Print");
+        assert!(p.page.prints(p.now) && !p.page.prints(p.now));
+        // One it goes on to by itself does not start anew.
+        p.arrive("https://bank.test/again", "Again");
+        assert!(!p.page.prints(p.now));
+        // Not under an agent, nor for what it clicked before.
+        let mut p = Pane::open();
+        p.page.touched(p.now);
+        assert!(!p.page.prints(p.now));
+        p.take_over();
+        assert!(!p.page.prints(p.now));
+    }
+
+    #[test]
+    fn a_file_chosen_in_the_menu_is_the_persons() {
+        let mut p = persons();
+        assert!(sends(&mut p, 1, false), "the first");
+        let began = p.now;
+        // The menu can be open for long.
+        p.page.touched(p.now);
+        p.now += CLICK * 3;
+        p.page.chose(2);
+        assert_eq!(p.page.download(2, "cat.png", "files.test", true, began, p.now), None);
+        // The click was for that one.
+        p.page.touched(p.now);
+        p.page.chose(3);
+        assert!(!sends(&mut p, 4, false));
+        // An agent's page asks all the same.
+        let mut p = Pane::open();
+        p.page.chose(5);
+        assert!(p.page.download(5, "cat.png", "files.test", false, p.now, p.now).is_some());
+        assert!(p.prompt().is_some());
     }
 
     #[test]

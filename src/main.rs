@@ -7431,6 +7431,7 @@ impl App {
                     webview::browser::dialog_answer(dialog, answer);
                     left = true;
                 }
+                browser.end_prints();
             }
             match effect {
                 Effect::Made(url) => browser.load_made(&url),
@@ -7486,6 +7487,11 @@ impl App {
 
     /// The bands of web pane `id` in its tab, and the scale.
     fn web_bands(&mut self, id: u64) -> Option<(ui::webpane::Bands, f32)> {
+        self.web_bands_with(id, None)
+    }
+
+    /// The same as if the page showed `dialog` too.
+    fn web_bands_with(&mut self, id: u64, dialog: Option<&ui::webextras::Dialog>) -> Option<(ui::webpane::Bands, f32)> {
         let pane = self.panes.get(&id)?;
         let win = self.windows.get(&pane.window)?;
         let tab = win.tabs.iter().find(|t| t.tree.contains(id))?;
@@ -7494,7 +7500,8 @@ impl App {
         let (_, rect) = shown.or_else(|| tab.tree.layout(win.content(), PANE_GAP).into_iter().find(|(p, _)| *p == id))?;
         let web = pane.web.as_ref()?;
         let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
-        let extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
+        let mut extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
+        extras.dialog = extras.dialog.or(dialog);
         Some((ui::webpane::bands(rect, &web.page.view(), &extras, win.scale(), self.gpu.as_mut()?), win.scale()))
     }
 
@@ -7541,6 +7548,14 @@ impl App {
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
+        // A page on the whole screen hides the window, and stays: it gives the
+        // screen back when its pane goes out of sight behind it.
+        for (id, browser) in &self.browsers {
+            let here = self.panes.get(id).is_some_and(|p| p.window == wid);
+            if here && !win.rects.iter().any(|(p, _)| p == id) {
+                browser.leave_full();
+            }
+        }
         let pages: Vec<(u64, bool)> = win
             .tabs
             .iter()
@@ -8224,9 +8239,9 @@ impl App {
                 },
                 // What was cleared is gone by itself; nothing waits for it.
                 Event::Cleared { .. } => {}
-                Event::DownloadBegan { pane, id, began } => {
+                Event::DownloadBegan { pane, id, began, chosen } => {
                     if let Some(web) = self.web_mut(pane) {
-                        web.page.began(id, began);
+                        if chosen { web.page.chose(id) } else { web.page.began(id, began) }
                     }
                 }
                 Event::DownloadAsked { pane, id, host, name, foreign, began, .. } => self.download_asked(pane, id, host, &name, (foreign, began)),
@@ -8254,6 +8269,12 @@ impl App {
                     }
                 }
                 Event::FilesAsked { pane, id, host, many, folders } => self.files_asked(pane, id, &host, many, folders),
+                Event::PrintAsked { pane, id } => self.print_asked(pane, id),
+                Event::Returned(id) => {
+                    if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+                        self.page_returned(wid, id);
+                    }
+                }
                 Event::Withdrawn { pane, id } => {
                     webview::filepanel::close(id);
                     self.on_page(pane, |page, _| page.withdrawn(id));
@@ -9216,6 +9237,42 @@ impl App {
             let why = "the page asked for a file, which only the person can choose, once they take over";
             self.on_page(pane, |page, now| page.refused("", why, now));
         }
+    }
+
+    /// Pane `pane`'s page wants to print, and waits: question `id`. It may once
+    /// for each click of the person, where it could show a message too.
+    fn print_asked(&mut self, pane: u64, id: u64) {
+        let room = self.web_bands_with(pane, Some(&Default::default())).is_some_and(|(b, _)| b.dialog.is_some());
+        let shown = self.browsers.get(&pane).is_some_and(webview::browser::Browser::visible);
+        let may = room && shown && self.web_mut(pane).is_some_and(|w| w.page.prints(Instant::now()));
+        if may && self.browsers.get(&pane).is_some_and(|b| b.print_asked(id)) {
+            return;
+        }
+        webview::browser::print_over(id);
+        let driven = self.web(pane).is_some_and(|w| matches!(w.page.view().driver, browsing::Driver::Agent(_)));
+        let why = if driven {
+            "the page wanted to print, which only the person can, once they take over"
+        } else {
+            "The page wanted to print; \u{2325}\u{2318}P prints it"
+        };
+        self.on_page(pane, |page, now| page.refused("", why, now));
+    }
+
+    /// The view of pane `id`'s page is back from the whole screen: it goes
+    /// where the pane has it now, and gets the keys back.
+    fn page_returned(&mut self, wid: WindowId, id: u64) {
+        // It is in no window for a moment on its way there too.
+        if self.browsers.get(&id).is_none_or(webview::browser::Browser::is_full) {
+            return;
+        }
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        // In sight again, whatever the last occlusion event said.
+        win.occluded = false;
+        self.sync_browsers(wid);
+        self.sync_ime(wid);
+        self.web_redraw(id);
     }
 
     /// Opens the system's print panel for pane `id`'s page. Not while an
