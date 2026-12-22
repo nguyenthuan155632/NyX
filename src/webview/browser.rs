@@ -43,6 +43,7 @@ use super::{ABOVE, ALLOW, AT_DOCUMENT_START, CANCEL, Decision, Frame};
 use super::{DENY, LINK_ACTIVATED};
 use super::{file_url, may_revive, ns_text, nsstring, url_parts, webkit};
 use crate::input;
+use crate::webmarks::{Area, COLOURS, Marks};
 
 /// Whose cookies and logins a page has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +406,9 @@ const MOST_UNASKED: usize = 32;
 struct Forms {
     /// An agent clicked, typed or pressed a key in the page since it got here.
     acted: bool,
+    /// An agent clicked in a frame of it: what those of its site send is held
+    /// to the same as what the page itself sends.
+    inside: bool,
     /// The person clicked in it, or pressed a key that does the same.
     touched: bool,
     /// The page sent itself the one form it may while an agent drives.
@@ -451,6 +455,12 @@ impl Forms {
     /// own site, when the agent did nothing in it that could be behind it.
     fn may_send(&self, to: &str, page: &str) -> bool {
         !self.acted && !self.sent && !self.answer && same_origin(to, page)
+    }
+
+    /// Whether a frame of `host` in the page of `page` may send no form the
+    /// person was not asked about, as the page itself may not.
+    fn holds_frame(&self, host: &str, page: Option<&str>) -> bool {
+        self.inside && page.is_some_and(|page| same_site(host, page))
     }
 
     /// The page at `page` goes on to `to`; `kind` and `method` are the
@@ -1849,11 +1859,22 @@ impl Browser {
     }
 
     /// Takes a picture of the visible page: it comes as `Event::Shot`.
-    pub fn shot(&self, tag: u64) {
+    /// `marks`: drawn in the picture; the page has none of it.
+    pub fn shot(&self, tag: u64, marks: Option<Marks>) {
         let pane = self.pane;
+        // SAFETY: on the main thread; the view is an NSView.
+        let bounds: Frame = unsafe { msg_send![&self.view, bounds] };
         let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
-            // SAFETY: WebKit passes an NSImage or nil, alive during the call.
-            let png = unsafe { image.as_ref().and_then(|image| png_data(image)) };
+            // SAFETY: WebKit passes an NSImage or nil, alive during the call,
+            // on the main thread.
+            let png = unsafe {
+                image.as_ref().and_then(|image| {
+                    if let Some(marks) = &marks {
+                        draw_marks(image, marks, bounds);
+                    }
+                    png_data(image)
+                })
+            };
             push(Event::Shot { pane, tag, png });
         });
         // SAFETY: on the main thread; a nil configuration takes what is
@@ -1904,6 +1925,11 @@ impl Browser {
     /// is asked about a form of it: one it sends from then on may come of that.
     pub fn acts(&self) {
         self.entry(|e| e.forms.acted = true);
+    }
+
+    /// The same for a click in a frame of the page's site.
+    pub fn acts_inside(&self) {
+        self.entry(|e| e.forms.inside = true);
     }
 
     /// Makes the page take the keys. Does nothing while it is hidden: keys
@@ -2738,6 +2764,62 @@ unsafe fn png_data(image: &AnyObject) -> Option<Vec<u8>> {
     }
 }
 
+/// The colours of the marks, dark enough for white letters.
+const MARKS: [[f64; 3]; COLOURS] =
+    [[0.76, 0.09, 0.36], [0.08, 0.36, 0.75], [0.14, 0.45, 0.17], [0.42, 0.11, 0.60], [0.72, 0.25, 0.0], [0.0, 0.39, 0.42]];
+
+/// Draws `marks` in `image`, a picture of a page in a view with these bounds.
+unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame) {
+    if marks.list.is_empty() || marks.width <= 0.0 {
+        return;
+    }
+    // The page counts from the top, in pixels that a zoom makes larger.
+    let scale = bounds.w / marks.width;
+    let area = |[x, y, w, h]: Area, more: f64| Frame {
+        x: x * scale - more,
+        y: bounds.h - (y + h) * scale - more,
+        w: w * scale + 2.0 * more,
+        h: h * scale + 2.0 * more,
+    };
+    // SAFETY: the caller passes an NSImage, on the main thread. The drawing is
+    // AppKit's, with the argument types it declares, between the two that make
+    // the image what is drawn in.
+    unsafe {
+        let _: () = msg_send![image, lockFocus];
+        let color = |[r, g, b]: [f64; 3]| -> Retained<AnyObject> {
+            msg_send_id![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64]
+        };
+        let white = color([1.0; 3]);
+        let font: Retained<AnyObject> = msg_send_id![class!(NSFont), monospacedSystemFontOfSize: 11.0 * scale, weight: 0.4f64];
+        let words: Retained<AnyObject> = msg_send_id![class!(NSMutableDictionary), dictionary];
+        let _: () = msg_send![&words, setObject: &*font, forKey: &*nsstring("NSFont")];
+        let _: () = msg_send![&words, setObject: &*white, forKey: &*nsstring("NSColor")];
+        for mark in &marks.list {
+            let own = color(MARKS[mark.colour % COLOURS]);
+            for outline in &mark.outlines {
+                // The white one makes it stand out from a page of its colour.
+                for (color, width) in [(&white, 2.5), (&own, 1.5)] {
+                    let path: Retained<AnyObject> = msg_send_id![class!(NSBezierPath), bezierPathWithRect: area(*outline, scale)];
+                    let _: () = msg_send![&path, setLineWidth: width * scale];
+                    let _: () = msg_send![&**color, set];
+                    let _: () = msg_send![&path, stroke];
+                }
+            }
+        }
+        // Over all outlines, so that none crosses a number.
+        for mark in &marks.list {
+            let own = color(MARKS[mark.colour % COLOURS]);
+            for (color, more) in [(&white, 1.0), (&own, 0.0)] {
+                let _: () = msg_send![&**color, set];
+                let _: () = msg_send![class!(NSBezierPath), fillRect: area(mark.tag, more)];
+            }
+            let [x, y, w, h] = mark.tag;
+            let _: () = msg_send![&*nsstring(&mark.text), drawInRect: area([x + 3.0, y, w, h], 0.0), withAttributes: &*words];
+        }
+        let _: () = msg_send![image, unlockFocus];
+    }
+}
+
 /// A key press as the filter asks about it.
 struct Press {
     chars: String,
@@ -3305,6 +3387,7 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
             // A frame of another site sends its own forms, which no agent
             // can reach.
             let from_page = source.is_null() || msg_send![source, isMainFrame];
+            let frame_of = if from_page { String::new() } else { frame_host(source) };
             let flags: usize = msg_send![action, modifierFlags];
             let button: isize = msg_send![action, buttonNumber];
             let tab = in_new_tab(flags, button).filter(|_| kind == LINK_ACTIVATED);
@@ -3362,7 +3445,8 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                     let why = "a form the page sent by itself was to go on to another site, so it was stopped there";
                     return (Verdict::Cancel, refused(why.into()));
                 }
-                let form = !redirect && is_web(&url) && (from_page || goes != Goes::Frame);
+                let inside = e.forms.holds_frame(&frame_of, e.host.as_deref());
+                let form = !redirect && is_web(&url) && (from_page || inside || goes != Goes::Frame);
                 // Not in place of a load NyX asked for.
                 let own = goes == Goes::Page && from_page && kind == FORM_SUBMITTED && e.hosts.is_some() && e.pass.is_none() && e.forms.may_send(&url, &e.url);
                 if form && !own && sends_unasked(&url, kind, e.hosts.is_some(), e.form.as_deref()) {
@@ -4714,6 +4798,11 @@ mod tests {
         assert!(Forms::default().may_send("https://docs.test/check?a=1", page), "its own site");
         // Clicked or typed in by an agent; the person's click is not that.
         assert!(!Forms { acted: true, ..Forms::default() }.may_send(page, page));
+        // A frame of the page's site is held once an agent clicked in one.
+        let inside = Forms { inside: true, ..Forms::default() };
+        assert!(inside.holds_frame("docs.test", Some("docs.test")) && inside.holds_frame("a.docs.test", Some("docs.test")));
+        assert!(!inside.holds_frame("ads.test", Some("docs.test")) && !inside.holds_frame("", Some("docs.test")));
+        assert!(!Forms { acted: true, ..Forms::default() }.holds_frame("docs.test", Some("docs.test")));
         assert!(Forms { touched: true, ..Forms::default() }.may_send(page, page));
         // The first only, whether or not a page comes of it.
         let mut forms = Forms::default();

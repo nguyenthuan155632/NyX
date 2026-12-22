@@ -391,6 +391,13 @@ Up, Page Down, Home and End, but no shortcuts: a key it presses goes only to
 the page, never to NyX or a terminal. The page can tell that it was not you
 who pressed it, and some pages ignore such a key.
 
+It can also scroll, take a picture of what shows with the references written on
+it, and click a point of that picture, for what has no reference, such as a
+map. The references are in the picture only, not on your page. A click at a
+point asks you all that a click on a reference does, and is outlined and
+labelled the same. Scrolling asks nothing, and counts as pressing Page Down
+does: after it the page may send no form by itself.
+
 A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.md);
 [skills](../skills/README.md) says how to give it to one.
 
@@ -465,6 +472,9 @@ site, when the agent has not clicked, typed or pressed a key in that page. If
 the site's server sends it on to another site, or to another port, it is
 stopped there.
 The three lines under the page do not tell of a form that goes through.
+
+Once an agent clicked a point in a frame of the page's own site, a form such a
+frame sends by itself is stopped as well.
 
 These pages may not send one, and theirs is stopped as above:
 

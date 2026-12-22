@@ -199,9 +199,10 @@
     return secrets.has(el);
   };
 
-  const absolute = (url) => {
+  // `by`: what names the address, which may be in a page inside this one.
+  const absolute = (url, by = document) => {
     try {
-      return new URL(url, baseUrl(document)).href;
+      return new URL(url, baseUrl(by)).href;
     } catch {
       return plain(url).trim();
     }
@@ -231,7 +232,7 @@
   const STALE = Symbol('stale');
   const element = (id) => {
     const el = byNumber.get(id)?.deref();
-    if (!el || !isConnected(el) || ownerDocument(el) !== document) {
+    if (!el || !inPage(el)) {
       byNumber.delete(id);
       if (el) {
         numbers.delete(el);
@@ -290,7 +291,7 @@
     const tries = [
       () => attr(el, 'aria-label'),
       () => (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 8)
-        .map((id) => byId(document, id)).filter(Boolean).map((by) => words(by, true)).join(' '),
+        .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => words(by, true)).join(' '),
       () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => words(by, true)).join(' ') : ''),
       () => {
         if (name === 'input' && kind === 'button') {
@@ -655,6 +656,7 @@
     if (!visible(el)) return false;
     if (['checkbox', 'radio', 'file'].includes(typeOf(el))) return true; // Often drawn by the page instead.
     const { width, height, right, bottom } = box(el);
+    const { scrollX, scrollY } = viewOf(el) ?? window;
     return width > 2 && height > 2 && right + scrollX > 0 && bottom + scrollY > 0
       && opacityOf(el) > 0.05;
   };
@@ -725,7 +727,7 @@
     // An empty one of the button counts too: the form goes to the page itself.
     const action = ((button && attr(button, 'formaction')) ?? attr(form, 'action') ?? '').trim();
     return {
-      action: action ? absolute(action) : location.href,
+      action: action ? absolute(action, form) : (viewOf(form) ?? window).location.href,
       method: button && hasAttr(button, 'formmethod') ? button.formMethod : formMethod(form),
       fields,
     };
@@ -748,7 +750,7 @@
     return {
       kind: kindOf(el) ?? 'other',
       name: nameOf(el),
-      href: isLink ? absolute(attr(actor, 'href')) : null,
+      href: isLink ? absolute(attr(actor, 'href'), actor) : null,
       password: secret(el),
       submit: submission(actor),
     };
@@ -766,7 +768,7 @@
   // --- Acting -----------------------------------------------------------
 
   const reveal = (el) => {
-    const { top, bottom, left, right } = box(el);
+    const { top, bottom, left, right } = boxHere(el);
     if (top < 0 || left < 0 || bottom > innerHeight || right > innerWidth) {
       scrollTo(el, { block: 'center', inline: 'nearest', behavior: 'instant' });
     }
@@ -793,44 +795,57 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    addEventListener('submit', check, true);
+    // The one of a page inside this one is heard only there.
+    const view = (form && viewOf(form)) || window;
+    view.addEventListener('submit', check, true);
     try {
       act();
     } finally {
-      removeEventListener('submit', check, true);
+      view.removeEventListener('submit', check, true);
     }
     if (changed) throw new Error('what the form sends has changed, so it was not sent');
   };
 
   // Presses `el`. `at`: the click for what is no HTML element, such as an
-  // icon in a button.
-  const pressAsTold = (el, told, at) => {
+  // icon in a button. `placed`: for anything that asks where it was clicked.
+  const pressAsTold = (el, told, at, placed = false) => {
     const button = acting(el);
     sendAsTold(button.form, button, told, () => {
-      if (el instanceof HTMLElement) press(el);
+      if (isHtml(el) && !placed) press(el);
       else send(el, new MouseEvent('click', at));
     });
   };
 
-  const click = (id) => {
-    const el = usable(id);
-    const told = described.get(el);
-    described.delete(el); // One answer from the person is for one press.
+  // `x`, `y`: where on the page as it shows, for a click at a point; without
+  // them it goes to the middle of the element.
+  const click = (id, x = null, y = null) => {
+    const owner = usable(id);
+    const told = described.get(owner);
+    described.delete(owner); // One answer from the person is for one press.
+    const point = x === null ? null : pointIn(owner, x, y);
+    const el = point ? point.el : owner;
     unchanged(el, told);
-    reveal(el);
-    if (el instanceof HTMLElement) focus(el, { preventScroll: true });
+    if (!point) reveal(el);
+    if (isHtml(owner)) focus(owner, { preventScroll: true });
     const { left, top, width, height } = box(el);
     const at = {
       bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
-      clientX: left + width / 2, clientY: top + height / 2,
+      clientX: point ? point.x : left + width / 2, clientY: point ? point.y : top + height / 2,
     };
     const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    if (point) {
+      // What draws itself follows the mouse to know where it is pressed.
+      send(el, new PointerEvent('pointermove', pointer));
+      send(el, new MouseEvent('mousemove', { ...at, detail: 0 }));
+    }
     send(el, new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
     send(el, new MouseEvent('mousedown', { ...at, buttons: 1 }));
     send(el, new PointerEvent('pointerup', pointer));
     send(el, new MouseEvent('mouseup', at));
     unchanged(el, told); // The page has just had a chance to change it.
-    pressAsTold(el, told, at);
+    // A button, a link and a field are pressed as ever.
+    const placed = point !== null && acting(el) === el && !NATIVE.has(tag(el));
+    pressAsTold(el, told, at, placed);
     return { done: true };
   };
 
@@ -881,6 +896,7 @@
   // `password`: the person allowed typing into a password field.
   const fill = (id, text, password) => {
     const el = usable(id);
+    onlyHere(el, id);
     const guarded = () => {
       if (secret(el) && password !== true) {
         throw new Error(`e${id} is a password field now, so nothing was typed; type again to ask the person`);
@@ -1023,6 +1039,7 @@
   const describeKey = (id, key, next) => {
     unused = Math.max(unused, next, 1);
     const el = id === null ? focused() : element(id);
+    onlyHere(el, id);
     if (isFrame(el)) throw new Error('a page inside this one has the keys, which NyX cannot reach; name an element');
     const sent = sentBy(el, key);
     const submit = sent && sending(sent.form, sent.button);
@@ -1232,7 +1249,7 @@
 
   const place = () => {
     if (!mark) return;
-    const boxes = mark.els.filter((el) => isConnected(el)).map((el) => box(el))
+    const boxes = mark.els.filter((el) => isConnected(el)).map((el) => boxHere(el))
       .filter((b) => b.width > 0 || b.height > 0);
     let edge;
     if (mark.els.length === 0) {
@@ -1280,7 +1297,7 @@
     if (!root(document)) return { done: true };
     // A mark nobody can see tells nobody anything.
     const inView = els.some((el) => {
-      const b = box(el);
+      const b = boxHere(el);
       return b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth;
     });
     if (els.length > 0 && !inView) reveal(els[0]);
@@ -1387,6 +1404,290 @@
     return target;
   };
 
+  // --- Pages inside this one --------------------------------------------
+
+  // Only a click at a point gets into one, and only into one of the same
+  // site: the elements there have no number until then.
+
+  const windowOf = getter(Document, 'defaultView');
+  const viewOf = (node) => windowOf(ownerDocument(node));
+  // The frame that `node` is in; null for what is in this page itself.
+  const frameAround = (node) =>
+    (ownerDocument(node) === document ? null : viewOf(node)?.frameElement ?? null);
+  const inPage = (el) => {
+    let node = el;
+    while (node && isConnected(node) && ownerDocument(node) !== document) node = frameAround(node);
+    return Boolean(node) && isConnected(node);
+  };
+  const onlyHere = (el, id) => {
+    if (ownerDocument(el) !== document) {
+      throw new Error(`e${id} is in a page inside this one, where NyX can only click`);
+    }
+  };
+
+  // Where the page in `frame` starts, in the page that has the frame, and how
+  // much larger it is drawn than it is laid out.
+  const originOf = (frame) => {
+    const b = box(frame);
+    const style = styleOf(frame);
+    const by = (drawn, laid) => (laid > 0 ? drawn / laid : 1);
+    const wide = by(b.width, frame.offsetWidth);
+    const high = by(b.height, frame.offsetHeight);
+    return {
+      left: b.left + wide * (frame.clientLeft + parseFloat(style.paddingLeft)),
+      top: b.top + high * (frame.clientTop + parseFloat(style.paddingTop)),
+      wide,
+      high,
+    };
+  };
+
+  // The box of `el` as this page has it, also of one in a frame.
+  const boxHere = (el) => {
+    let { left, top, width, height } = box(el);
+    for (let frame = frameAround(el); frame; frame = frameAround(frame)) {
+      const from = originOf(frame);
+      left = from.left + left * from.wide;
+      top = from.top + top * from.high;
+      width *= from.wide;
+      height *= from.high;
+    }
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  };
+
+  // --- A point of the page ----------------------------------------------
+
+  const pointed = method(Document, 'elementFromPoint');
+  const pointedInShadow = method(ShadowRoot, 'elementFromPoint');
+  // What the browser itself acts on when it is clicked.
+  const NATIVE = new Set(['a', 'area', 'button', 'input', 'option', 'select', 'summary', 'textarea']);
+
+  // The part of the page that shows, which is less once it is magnified.
+  const shownPart = () => {
+    const near = visualViewport;
+    return near && near.scale !== 1
+      ? { left: near.offsetLeft, top: near.offsetTop, width: near.width, height: near.height }
+      : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  };
+
+  // The innermost element at a point of the window, with the point as the
+  // page that has it counts. `far`: it is a frame of another site.
+  const hit = (x, y) => {
+    let from = document;
+    let el = null;
+    for (;;) {
+      const inner = nodeType(from) === 9 ? pointed(from, x, y) : pointedInShadow(from, x, y);
+      // A shadow root also tells of what is around it.
+      if (!inner || (el !== null && rootOf(inner) !== from)) return el && { el, x, y, far: false };
+      el = inner;
+      const shadow = shadowRoot(el);
+      if (shadow) {
+        from = shadow;
+      } else if (isFrame(el)) {
+        const page = el.contentDocument;
+        if (!page) return { el, x, y, far: true };
+        const { left, top, wide, high } = originOf(el);
+        x = (x - left) / wide;
+        y = (y - top) / high;
+        from = page;
+      } else {
+        return { el, x, y, far: false };
+      }
+    }
+  };
+
+  const within = (el, outer) => {
+    for (let node = el; node; node = parentOf(node)) if (node === outer) return true;
+    return false;
+  };
+
+  // Where a click at `x`, `y` lands in `owner`, which was told of. Null when
+  // that is no longer there: what has a reference is clicked in its middle
+  // then, as ever.
+  const pointIn = (owner, x, y) => {
+    const part = shownPart();
+    const at = hit(part.left + x, part.top + y);
+    if (at && !at.far && within(at.el, owner)) return at;
+    if (kindOf(owner)) return null;
+    throw new Error(`the page moved, so nothing was clicked at ${x},${y}; look at it again`);
+  };
+
+  // As `describe` and `describeKey`, for what is at a point: the element with
+  // a reference there, which gets one from `next` on when it has none, else
+  // whatever is drawn there, named by `what`.
+  const describeAt = (x, y, next) => {
+    unused = Math.max(unused, next, 1);
+    const part = shownPart();
+    if (x >= part.width || y >= part.height) {
+      const size = `${Math.round(part.width)}x${Math.round(part.height)}`;
+      throw new Error(`${x},${y} is outside the page as it shows, which is ${size} px; scroll first`);
+    }
+    const at = hit(part.left + x, part.top + y);
+    if (!at) throw new Error(`there is nothing at ${x},${y}`);
+    if (at.far) {
+      throw new Error(`at ${x},${y} is a page of another site inside this one, which NyX cannot reach`);
+    }
+    let owner = at.el;
+    while (owner && !kindOf(owner)) owner = parentOf(owner);
+    const what = owner ? null : localName(at.el);
+    owner ??= at.el;
+    // What the click itself lands on tells what it does.
+    const target = targetOf(at.el);
+    if (target.submit) described.set(owner, digest(target.submit));
+    else described.delete(owner);
+    return {
+      ...target,
+      id: number(owner),
+      next: unused,
+      kind: kindOf(owner) ?? 'other',
+      name: nameOf(owner),
+      password: secret(owner),
+      what,
+      inside: ownerDocument(owner) !== document,
+    };
+  };
+
+  // --- What a picture shows ---------------------------------------------
+
+  const MOST_MARKS = 300;
+  const cross = (a, b) => {
+    const left = Math.max(a.left, b.left);
+    const top = Math.max(a.top, b.top);
+    return {
+      left, top,
+      width: Math.min(a.left + a.width, b.left + b.width) - left,
+      height: Math.min(a.top + a.height, b.top + b.height) - top,
+    };
+  };
+  const some = (b) => b.width >= 2 && b.height >= 2;
+
+  // What is left of `part` of the page once all that `el` is in cut it off.
+  const leftOf = (el, part) => {
+    let position = styleOf(el).position;
+    for (let up = parentOf(el); up && !isPage(up) && position !== 'fixed'; up = parentOf(up)) {
+      const style = styleOf(up);
+      // It is laid out by the next one around it that is placed.
+      if (position === 'absolute' && style.position === 'static') continue;
+      if (style.display !== 'inline' && style.display !== 'contents'
+        && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
+        part = cross(part, box(up));
+      }
+      position = style.position;
+    }
+    return part;
+  };
+
+  // Whether anything of `el` in `b` is not under something else.
+  const uncovered = (el, b) =>
+    [[0.5, 0.5], [0.15, 0.2], [0.85, 0.2], [0.15, 0.8], [0.85, 0.8]].some(([x, y]) => {
+      const at = hit(b.left + b.width * x, b.top + b.height * y)?.el;
+      return at && (within(at, el) || within(el, at) || acting(at) === acting(el));
+    });
+
+  // How large the page shows, and how far it is scrolled. `next`: also where
+  // each element with a reference is, numbered from there on as a `snapshot`
+  // does; null for none.
+  const look = (next) => {
+    const part = shownPart();
+    const things = [];
+    const flat = (b) => [b.left - part.left, b.top - part.top, b.width, b.height];
+    if (next !== null) {
+      if (mark?.timer) unmark(); // Of a step that is over.
+      unused = Math.max(unused, next, 1);
+      render(root(document), true, MOST_PAGE);
+      for (const [id, ref] of byNumber) {
+        const el = ref.deref();
+        if (things.length >= MOST_MARKS) break;
+        if (!el || !isConnected(el) || ownerDocument(el) !== document || !kindOf(el) || !visible(el)) continue;
+        const left = leftOf(el, part);
+        const boxes = [...clientRects(el)].slice(0, 4).map((b) => cross(b, left)).filter(some);
+        if (boxes.length === 0 || !boxes.some((b) => uncovered(el, b))) continue;
+        let texts = boxes;
+        if (!CONTROLS.has(tag(el))) {
+          const range = createRange(document);
+          range.selectNodeContents(el);
+          texts = [...range.getClientRects()].slice(0, 12).map((b) => cross(b, left)).filter(some);
+        }
+        things.push({ id, boxes: boxes.map(flat), texts: texts.map(flat) });
+      }
+    }
+    return { width: part.width, height: part.height, y: Math.round(scrollY), things, next: unused > 0 ? unused : null };
+  };
+
+  // --- Scrolling --------------------------------------------------------
+
+  let rolling = null; // The way that is under way, until `rolled` ends it.
+
+  const canRoll = (el) =>
+    !isPage(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(styleOf(el).overflowY);
+  const pageView = () => document.scrollingElement ?? root(document);
+  const pageRolls = () => {
+    const view = pageView();
+    if (view.scrollHeight <= view.clientHeight + 1) return false;
+    // The rule of the body goes for the page when the root has none.
+    const own = styleOf(root(document)).overflowY;
+    const body = bodyOf(document);
+    return !/hidden|clip/.test(own === 'visible' && body ? styleOf(body).overflowY : own);
+  };
+  // What scrolls: `el` or the nearest one around it; without `el` the page,
+  // or what is in the middle of one that stands still.
+  const rollerOf = (el) => {
+    let up = el;
+    if (!up && !pageRolls()) up = hit(innerWidth / 2, innerHeight / 2)?.el;
+    while (up && !canRoll(up)) up = parentOf(up);
+    return up ?? pageView();
+  };
+
+  const edgeOf = (view) => {
+    const most = view.scrollHeight - view.clientHeight;
+    if (most <= 1) return 'all';
+    if (view.scrollTop >= most - 1) return 'bottom';
+    return view.scrollTop <= 1 ? 'top' : null;
+  };
+
+  // Starts to scroll `screens` of them `way`. `ms`: when to ask `rolled`.
+  const roll = (id, way, screens) => {
+    const view = rollerOf(id === null ? null : element(id));
+    const from = view.scrollTop;
+    // A little of what was there stays, as with Page Down.
+    const far = screens * Math.max(view.clientHeight * 0.875, 40);
+    const end = () => {
+      const most = Math.max(view.scrollHeight - view.clientHeight, 0);
+      const to = { top: 0, bottom: most, up: from - far, down: from + far }[way];
+      return Math.min(Math.max(to, 0), most);
+    };
+    const go = (top) => view.scrollTo({ top, behavior: 'instant' });
+    if (Math.abs(end() - from) < 1) {
+      rolling = null;
+      return { done: true, ms: 0, edge: edgeOf(view) };
+    }
+    const ms = Math.min(240 + 60 * Math.abs(end() - from) / Math.max(view.clientHeight, 40), 900);
+    const began = performance.now();
+    const mine = { view, over: false, finish: () => go(end()) };
+    rolling = mine;
+    const step = () => {
+      if (rolling !== mine) return;
+      const t = Math.min((performance.now() - began) / ms, 1);
+      go(from + (end() - from) * (t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t)));
+      if (t < 1) requestAnimationFrame(step);
+      else mine.over = true;
+    };
+    requestAnimationFrame(step);
+    return { done: true, ms: Math.ceil(ms), edge: null };
+  };
+
+  // Ends it, also where nothing moves by itself as the page is hidden.
+  const rolled = () => {
+    const mine = rolling;
+    rolling = null;
+    if (!mine || !isConnected(mine.view)) return { done: true, ms: 0, edge: null };
+    if (!mine.over) mine.finish();
+    return { done: true, ms: 0, edge: edgeOf(mine.view) };
+  };
+  const stay = () => {
+    rolling = null;
+    return { done: true };
+  };
+
   // --- Answers ----------------------------------------------------------
 
   // Half of a character pair is not valid text and would spoil the JSON.
@@ -1413,6 +1714,11 @@
       unmark: answer(unmark),
       watch: answer(watch),
       changes: answer(changes),
+      describeAt: answer(describeAt),
+      look: answer(look),
+      roll: answer(roll),
+      rolled: answer(rolled),
+      stay: answer(stay),
     }),
   });
 })();

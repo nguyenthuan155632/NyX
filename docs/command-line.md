@@ -101,6 +101,11 @@ nyx web forward                      # go forward a page
 nyx web reload                       # load the page again
 nyx web shot page.png                # save the visible page as a PNG
 nyx web status                       # where the page is and who drives it
+nyx web click e14 --read             # click, and give the page as text after it
+nyx web scroll                       # scroll a screen down
+nyx web scroll bottom e7             # scroll a list or a box to its end
+nyx web shot --marks page.png        # the picture with the references on it
+nyx web click --at 300,200           # click a point of the picture
 ```
 
 When `open` goes to a pane that holds a page of yours, the program is not
@@ -154,6 +159,52 @@ entry, as its menu is for you alone. Tab goes to the first element after the
 last one, never out of the page. A page can tell such a key from one of yours,
 and may ignore it. When a key moves the focus, the reply names the element
 that has it now. There are no shortcuts: keys with ⌘ are yours.
+
+`--read` goes with `open`, `click`, `type`, `press`, `scroll`, `back`,
+`forward` and `reload`. Once the command is done, the reply goes on with the
+page as `read` gives it, its first part when it is long:
+
+```
+$ nyx web click e3 --read
+ok  “Present modes”, 1 table
+# Present modes
+…
+```
+
+Nothing is read when the command ends with anything but `ok`. After a prompt,
+`wait` gives the result alone: `read` then. If the page cannot be read, the
+reply still starts with the result of the command, and a `note` says why. In
+`type e4 --read`, `--read` is the text: put it before the reference or after
+the text.
+
+`scroll` moves the page a screen down, less a little so that nothing is
+skipped. `up`, `top` and `bottom` go elsewhere, a number says how many screens,
+and a reference scrolls that element, or the nearest thing around it that
+scrolls. Where the page itself stands still, what is in the middle of it is
+scrolled. The command answers when it stands again, with `note  at the bottom`
+or `note  at the top` when it got there. You are asked nothing.
+
+`shot` says how large the page is and how far it is scrolled:
+
+```
+$ nyx web shot --marks page.png
+ok  /Users/me/page.png
+note  1280x900 px, page scrolled to y=640; the picture has 2 dots to a px, so divide what you measure in it by 2 for click --at
+```
+
+With `--marks` each element with a reference that is in view has an outline
+and a tag with the reference. They are drawn in the picture only, never on
+your page. Elements that were not read yet get a reference first, which works
+in the other commands.
+
+`click --at X,Y` clicks what is at that point, for what has no reference, such
+as a map or a drawing. The point is counted in the page's px from the top left
+of what shows, whatever the screen: on a Retina screen the picture has two dots
+to each px, as its `note` says. If something with a reference is there it is
+that which is clicked, and you are asked the same as for its reference. The
+reply names it: `ok  “Surface”, clicked e14 “Save”`, or `clicked <canvas> at
+300,200`. The point can be in a frame of the page's own site, but not in one of
+another site.
 
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,

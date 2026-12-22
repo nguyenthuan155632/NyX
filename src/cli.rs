@@ -73,6 +73,12 @@ Usage:
   nyx web read [REF...]      print the page's text, or only these elements'
   nyx web read --part N      print part N of a page too long for one reply
   nyx web click REF          click an element
+  nyx web click --at X,Y     click what is at that point of the page as it
+                             shows, in the px that shot tells, from its top
+                             left; for what has no reference
+  nyx web scroll [up|down|top|bottom] [N] [REF]
+                             scroll the page N screens (default: down, 1), or
+                             the element REF or what scrolls around it
   nyx web type REF TEXT      type TEXT into a field
   nyx web press KEY [REF]    press a key on an element, or where the focus
                              is: Return, Tab, Shift+Tab, Escape, Space,
@@ -86,7 +92,12 @@ Usage:
   nyx web forward            go forward a page
   nyx web reload             load the page again
   nyx web shot FILE          save the visible page to FILE as a PNG
+  nyx web shot --marks FILE  the same with the reference of each element on it
   nyx web status             say where the page is and who drives it
+
+  --read                     with open, click, type, press, scroll, back,
+                             forward and reload: print the page's text as
+                             well once that is done, as nyx web read does
 
 The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.
@@ -514,7 +525,8 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     while let Some(arg) = args.next() {
         let word = arg.to_str().ok_or_else(|| format!("{}: not UTF-8 text", arg.to_string_lossy()))?;
         // What comes after `type e4` is typed, whatever it looks like.
-        if words.len() == 2 && words[0] == "type" {
+        let before = if words.get(1).is_some_and(|w| w == "--read") { 3 } else { 2 };
+        if words.len() == before && words[0] == "type" {
             words.push(word.to_string());
         } else if word == "--timeout" {
             timeout = Some(seconds(args.next().and_then(|n| n.to_str()))?);
@@ -575,8 +587,9 @@ fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, person:
 /// `words` as the app takes them: the file of `shot` made absolute, since
 /// the app does not run in this shell's directory.
 fn web_words(mut words: Vec<String>, cwd: impl FnOnce() -> Result<PathBuf, String>) -> Result<Vec<String>, String> {
-    if let [verb, file] = &mut words[..]
-        && verb == "shot"
+    let shot = words.first().is_some_and(|w| w == "shot");
+    let mut files = words.iter_mut().skip(1).filter(|w| *w != "--marks");
+    if let (true, Some(file), None) = (shot, files.next(), files.next())
         && !file.is_empty()
     {
         *file = normalize(&cwd()?, Path::new(file.as_str()))
@@ -1234,6 +1247,7 @@ mod tests {
             assert_eq!(parse(&args(&["web", "type", "e4", text, "--timeout", "9"]), SHELL), web(&["type", "e4", text], Some(9)));
         }
         assert_eq!(parse(&args(&["web", "type", "--timeout", "9", "e4", "x"]), SHELL), web(&["type", "e4", "x"], Some(9)));
+        assert_eq!(parse(&args(&["web", "type", "--read", "e4", "--timeout"]), SHELL), web(&["type", "--read", "e4", "--timeout"], None));
         for bad in [
             &["web", "wait", "--timeout"][..],
             &["web", "wait", "--timeout", "p2"],
@@ -1288,6 +1302,9 @@ mod tests {
         assert_eq!(run(&["shot", "../out/x.png"]), ["shot", "/w/out/x.png"]);
         assert_eq!(run(&["shot", "/tmp/x.png"]), ["shot", "/tmp/x.png"]);
         // Everything else is the app's to judge.
+        assert_eq!(run(&["shot", "--marks", "a.png"]), ["shot", "--marks", "/w/site/a.png"]);
+        assert_eq!(run(&["shot", "a.png", "--marks"]), ["shot", "/w/site/a.png", "--marks"]);
+        assert_eq!(run(&["shot", "--marks"]), ["shot", "--marks"]);
         assert_eq!(run(&["shot"]), ["shot"]);
         assert_eq!(run(&["shot", ""]), ["shot", ""]);
         assert_eq!(run(&["shot", "a", "b"]), ["shot", "a", "b"]);

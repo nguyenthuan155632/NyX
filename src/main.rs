@@ -39,6 +39,7 @@ mod watermark;
 mod webdialogs;
 mod webdownloads;
 mod webhistory;
+mod webmarks;
 mod webpanes;
 mod webreading;
 mod webstores;
@@ -7453,7 +7454,8 @@ impl App {
                 Effect::Stop => browser.stop(),
                 Effect::Acts => browser.acts(),
                 Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
-                Effect::Shot { tag } => browser.shot(tag),
+                Effect::ActsInside => browser.acts_inside(),
+                Effect::Shot { tag, marks } => browser.shot(tag, marks),
                 Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
                 Effect::Form(to) => browser.allow_form(to.as_deref()),
                 // Done at once (see `web_effects`).
@@ -8044,6 +8046,11 @@ impl App {
             Ok(command) => command,
             Err(err) => return format!("error  {err}"),
         };
+        // An `open` is one also when the page is to be read after it.
+        let (command, reads) = match command {
+            browsing::Command::AndRead(command) => (*command, true),
+            command => (command, false),
+        };
         // The person is asked about the address as WebKit reads it.
         let command = match command {
             browsing::Command::Open(text) => match webview::browser::plain_url(&browsing::address(&text, &self.browsing.search)) {
@@ -8076,6 +8083,7 @@ impl App {
         if matches!(command, browsing::Command::Open(_)) {
             self.uncover_page(id);
         }
+        let command = if reads { browsing::Command::AndRead(Box::new(command)) } else { command };
         let ticket = self.tickets.open(id, now);
         self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
         self.tickets.first(ticket)
@@ -8206,7 +8214,11 @@ impl App {
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
                 Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
                 Event::Shot { pane, tag, png } => {
-                    let write = |file: &std::path::Path| png.is_some_and(|png| std::fs::write(file, png).is_ok());
+                    let write = |file: &std::path::Path| {
+                        let png = png?;
+                        std::fs::write(file, &png).ok()?;
+                        Some(webmarks::png_size(&png).unwrap_or_default().0)
+                    };
                     self.on_page(pane, |page, now| page.shot(tag, write, now));
                 }
                 Event::NewTab { pane, url, front, asked } => {

@@ -184,6 +184,79 @@ pub struct Target {
     pub password: bool,
     /// Set when clicking it, or the key, submits a form.
     pub submit: Option<Submit>,
+    /// For a point: what is drawn there (`canvas`), when that is nothing with
+    /// a reference.
+    #[serde(default)]
+    pub what: Option<String>,
+    /// For a point: it is in a frame.
+    #[serde(default)]
+    pub inside: bool,
+}
+
+/// Where to scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
+impl Way {
+    /// Its name, for people and for the script.
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Up => "up",
+            Way::Down => "down",
+            Way::Top => "top",
+            Way::Bottom => "bottom",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Way> {
+        [Way::Up, Way::Down, Way::Top, Way::Bottom].into_iter().find(|way| way.name() == name)
+    }
+}
+
+/// Where what was scrolled stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Bottom,
+    /// All of it is in view.
+    All,
+}
+
+/// The answer of `roll` and `rolled`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Rolled {
+    /// How long it still takes, in milliseconds; 0 once it ended.
+    pub ms: u32,
+    #[serde(default)]
+    pub edge: Option<Edge>,
+}
+
+/// How much of a page shows, in its own pixels, and where.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Look {
+    pub width: f64,
+    pub height: f64,
+    /// How far the page is scrolled.
+    pub y: f64,
+    /// The elements with a reference that are in view, when asked for.
+    #[serde(default)]
+    pub things: Vec<Thing>,
+}
+
+/// Where an element is: boxes of left, top, width and height.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Thing {
+    pub id: u32,
+    pub boxes: Vec<[f64; 4]>,
+    /// Those of what is written in it.
+    #[serde(default)]
+    pub texts: Vec<[f64; 4]>,
 }
 
 /// An answer about one element: it may have left the page.
@@ -316,6 +389,47 @@ pub fn parse_changes(json: &str) -> Result<Vec<(u32, String)>, String> {
     Ok(answer.changes.into_iter().map(|c| (c.id, c.name)).collect())
 }
 
+/// `describe` for what is at a point of the page as it shows, in its pixels.
+/// The answer names the element, which gets a number from `next` on.
+pub fn describe_at(x: f64, y: f64, next: u32) -> String {
+    call("describeAt", &[quote(&x), quote(&y), quote(&next)])
+}
+
+/// `click` at a point that `describe_at` found the element at.
+pub fn click_at(id: u32, x: f64, y: f64) -> String {
+    call("click", &[quote(&id), quote(&x), quote(&y)])
+}
+
+/// Starts to scroll: element `id`, or what scrolls around it, or the page.
+/// `rolled` has to follow once the time it answers with is over.
+pub fn roll(id: Option<u32>, way: Way, screens: u32) -> String {
+    call("roll", &[quote(&id), quote(way.name()), quote(&screens)])
+}
+
+/// Ends the scrolling, and asks where it got.
+pub fn rolled() -> String {
+    call("rolled", &[])
+}
+
+/// Stops it where it is.
+pub fn stay() -> String {
+    call("stay", &[])
+}
+
+pub fn parse_rolled(json: &str) -> Result<Found<Rolled>, String> {
+    parse(json)
+}
+
+/// Asks how much of the page shows. `next`: also where its elements are,
+/// numbered from there on as by `snapshot`.
+pub fn look(next: Option<u32>) -> String {
+    call("look", &[quote(&next)])
+}
+
+pub fn parse_look(json: &str) -> Result<Look, String> {
+    present(parse(json)?)
+}
+
 /// A call to the script that also answers where the script is missing, as
 /// on a page that failed to load.
 fn call(name: &str, args: &[String]) -> String {
@@ -400,6 +514,29 @@ mod tests {
         ] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
+    }
+
+    #[test]
+    fn points_scrolling_and_pictures_have_their_calls() {
+        assert_eq!(arguments(&describe_at(300.0, 20.5, 9), "describeAt"), serde_json::json!([300.0, 20.5, 9]));
+        assert_eq!(arguments(&click_at(4, 300.0, 200.0), "click"), serde_json::json!([4, 300.0, 200.0]));
+        assert_eq!(arguments(&roll(Some(4), Way::Up, 3), "roll"), serde_json::json!([4, "up", 3]));
+        assert_eq!(arguments(&roll(None, Way::Bottom, 1), "roll"), serde_json::json!([null, "bottom", 1]));
+        assert_eq!(arguments(&look(None), "look"), serde_json::json!([null]));
+        assert_eq!(arguments(&look(Some(7)), "look"), serde_json::json!([7]));
+        for name in ["describeAt", "roll", "rolled", "stay", "look"] {
+            assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
+        }
+        for (name, way) in [("up", Way::Up), ("down", Way::Down), ("top", Way::Top), ("bottom", Way::Bottom)] {
+            assert_eq!((Way::named(name), way.name()), (Some(way), name));
+        }
+        assert_eq!(Way::named("left"), None);
+        assert_eq!(parse_rolled(r#"{"done":true,"ms":240,"edge":null}"#), Ok(Found::Yes(Rolled { ms: 240, edge: None })));
+        assert_eq!(parse_rolled(r#"{"ms":0,"edge":"bottom"}"#), Ok(Found::Yes(Rolled { ms: 0, edge: Some(Edge::Bottom) })));
+        assert_eq!(parse_rolled(r#"{"stale":true}"#), Ok(Found::Stale));
+        let seen = parse_look(r#"{"width":1280,"height":900,"y":12,"things":[{"id":3,"boxes":[[1,2,3,4.5]],"texts":[]}],"next":4}"#).unwrap();
+        assert_eq!((seen.width, seen.y, seen.things[0].boxes[0][3]), (1280.0, 12.0, 4.5));
+        assert!(parse_look(r#"{"error":"the page is not ready"}"#).is_err());
     }
 
     #[test]
