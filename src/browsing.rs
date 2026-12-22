@@ -25,11 +25,16 @@ fn patience(timeout: Option<Duration>) -> Duration {
     timeout.map_or(PATIENCE, |t| t.min(MOST_PATIENCE) + Duration::from_secs(1)).max(PATIENCE)
 }
 
-/// How long a click is shown on the page before it lands.
+/// How long the page shows where a click landed. The click does not wait.
 pub const LANDS: Duration = Duration::from_millis(800);
 /// How long after a step a load may still start before the page counts as
-/// settled.
+/// settled, where nothing tells sooner: going back, a load that was stopped,
+/// a page that shows nothing yet.
 const QUIET: Duration = Duration::from_millis(400);
+/// The same once a page is there, or was clicked. The web view tells that a
+/// load is decided within a moment of the click or the script behind it (see
+/// `State::leaving`), so this is only for what the page itself puts off.
+const SOON: Duration = Duration::from_millis(150);
 /// The same after typing, which seldom leads anywhere.
 const QUIET_TYPED: Duration = Duration::from_millis(150);
 /// How long a page opened that shows nothing yet is looked at again: some
@@ -87,6 +92,8 @@ const NOT_ITS_OWN: &str = "NyX does not open this window";
 const NO_INSPECTOR: &str = "WebKit did not open its inspector";
 /// What an agent is told of a page that is the person's.
 const NOT_YOURS: &str = "error  no page is open: the one here is the person’s; run nyx web open URL first";
+/// What an agent is told that would click or type in a page that is being left.
+const GOES_ON: &str = "stale-ref  the page is going on to another; read it again once that one is there";
 /// Log lines kept.
 const LOG: usize = 100;
 /// Most different things a page is refused that the log tells of, until the
@@ -205,7 +212,7 @@ pub struct LogLine {
     pub at: (u8, u8),
     pub verb: Verb,
     pub text: String,
-    /// Right-hand note: `ok`, `waiting for you`, `not pressed`, `now`, `lands in 0.8 s`.
+    /// Right-hand note: `ok`, `waiting for you`, `not pressed`, `now`.
     pub note: String,
 }
 
@@ -512,8 +519,6 @@ impl Act {
 enum Stage {
     /// The element is asked what acting on it would do.
     Describe(u64),
-    /// The click is shown on the page and lands at this time.
-    Lands(Instant),
     /// The click itself. The script refuses it when what a form sends is no
     /// longer what the last `describe` told.
     Press(u64),
@@ -549,6 +554,9 @@ struct Job {
     press: Option<u64>,
     /// For an address opened: whether its page got here.
     arrived: bool,
+    /// A page came since the step reached the one before: an end that is told
+    /// earlier is that one's.
+    came: bool,
     /// For the same: until when the page that is there is asked again while
     /// it shows nothing, and the latest that may be for any page.
     empty: Option<Instant>,
@@ -703,6 +711,10 @@ pub struct Page {
     /// What the dialog says that the page waits in.
     dialog: Option<String>,
     job: Option<Job>,
+    /// The document of the page that is there is complete (see `ready`).
+    ready: bool,
+    /// An agent was told of the page that is there while it still loaded.
+    early: bool,
     /// Ticket, agent, step, how long the step is waited for, and when it had
     /// better be answered.
     queue: VecDeque<(u64, String, Act, Duration, Instant)>,
@@ -783,6 +795,8 @@ impl Page {
             unwanted: Vec::new(),
             dialog: None,
             job: None,
+            ready: false,
+            early: false,
             queue: VecDeque::new(),
             pause: None,
             resumed: None,
@@ -865,6 +879,9 @@ impl Page {
         }
         let started = state.loading && !self.state.loading;
         let stopped = !state.loading && self.state.loading;
+        // Another load can begin while the page still loads, and end so.
+        let leaves = started || (state.leaving && !self.state.leaving);
+        let stays = stopped || (!state.leaving && self.state.leaving);
         self.state = state;
         if started {
             self.shown = Shown::Page;
@@ -875,14 +892,14 @@ impl Page {
         }
         if let Some(job) = &mut self.job {
             match &mut job.stage {
-                Stage::Load { quiet } if started => {
+                Stage::Load { quiet } if leaves => {
                     *quiet = None;
                     job.until = now + job.patience;
                     job.error = None;
                 }
                 // Its end or its failure is told next; a load that was
                 // stopped has neither.
-                Stage::Load { quiet } if stopped && quiet.is_none() => *quiet = Some(now + QUIET),
+                Stage::Load { quiet } if stays && !self.state.leaving && quiet.is_none() => *quiet = Some(now + QUIET),
                 _ => {}
             }
         }
@@ -916,8 +933,18 @@ impl Page {
                 // The form was sent, or its page is gone.
                 job.sends = None;
                 other = true;
+                job.came = !matches!(job.act, Act::Open { .. }) || !self.theirs;
+                // Its own end is waited for, whatever the one before was at:
+                // also when that one was being looked at.
+                if job.came && matches!(job.stage, Stage::Load { .. } | Stage::Number(_)) {
+                    job.stage = Stage::Load { quiet: (!self.state.loading).then(|| now + QUIET) };
+                    job.until = now + job.patience;
+                    job.error = None;
+                }
             }
         }
+        self.ready = false;
+        self.early = false;
         if other {
             self.calm();
         }
@@ -952,22 +979,44 @@ impl Page {
         self.settle(out, now)
     }
 
+    /// The document of the page that is there is complete, though pictures and
+    /// the like may still load: whoever waits for the page is answered soon.
+    pub fn ready(&mut self, now: Instant) -> Vec<Effect> {
+        self.ready = true;
+        if !self.state.leaving
+            && let Some(job) = &mut self.job
+            && job.came
+            && let Stage::Load { quiet } = &mut job.stage
+        {
+            job.error = None;
+            // Not when the command would not wait for that.
+            let soon = if matches!(job.act, Act::Open { .. }) { (now + SOON).min(job.by.max(now)) } else { now + SOON };
+            *quiet = Some(soon);
+            job.until = job.until.max(soon);
+        }
+        self.settle(Vec::new(), now)
+    }
+
     /// The main frame finished loading.
     pub fn finished(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = vec![Effect::Redraw];
+        self.early = false;
         // The end of the page before the one being opened.
         if self.job.as_ref().is_some_and(|job| matches!((&job.act, job.stage), (Act::Open { .. }, Stage::Load { .. })) && !job.arrived) {
             return self.settle(out, now);
         }
         self.rests(now);
         self.shown = Shown::Page;
-        if let Some(job) = &mut self.job {
+        // The end of the page from before the step, or of one that goes on to
+        // another already, answers nothing.
+        let leaving = self.state.leaving;
+        if let Some(job) = self.job.as_mut().filter(|job| job.came && !leaving) {
             match job.stage {
                 // Some pages go on to another by themselves at once.
                 Stage::Load { .. } if matches!(job.act, Act::Open { .. }) => {
                     job.error = None;
                     // Not when the command would not wait for that.
-                    let quiet = (now + QUIET).min(job.by.max(now));
+                    let quiet = (now + SOON).min(job.by.max(now));
                     job.stage = Stage::Load { quiet: Some(quiet) };
                     job.until = job.until.max(quiet);
                 }
@@ -975,8 +1024,8 @@ impl Page {
                     job.error = None;
                     self.loaded(now, &mut out);
                 }
-                // The end of a load from before the click, or of one the
-                // click started before it was answered: a moment tells.
+                // The end of a load the click started before it was
+                // answered: a moment tells.
                 Stage::Press(tag) => {
                     job.press = Some(tag);
                     job.stage = Stage::Load { quiet: Some(now + QUIET) };
@@ -1533,22 +1582,12 @@ impl Page {
         self.settle(out, now)
     }
 
-    /// Time passed: delays before a click lands, loads that take too long.
+    /// Time passed: pages that settled, loads that take too long.
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if let Some(job) = &self.job {
-            let (stage, line, late) = (job.stage, job.line, job.until <= now);
+            let (stage, late) = (job.stage, job.until <= now);
             match stage {
-                Stage::Lands(at) if at <= now => {
-                    if let Act::Click { id, .. } = job.act {
-                        let tag = self.press(id, &mut out);
-                        self.stage(Stage::Press(tag), now);
-                    }
-                    if let Some(line) = line {
-                        self.note(line, "now");
-                    }
-                    out.push(Effect::Redraw);
-                }
                 Stage::Load { quiet: Some(at) } if at <= now => {
                     if matches!(job.act, Act::Open { .. }) && !job.arrived {
                         // Stopped, or answered with nothing to show: what is
@@ -1579,7 +1618,7 @@ impl Page {
     /// When `tick` next has something to do.
     pub fn wake(&self) -> Option<Instant> {
         let job = self.job.as_ref().map(|job| match job.stage {
-            Stage::Lands(at) | Stage::Load { quiet: Some(at) } => at.min(job.until),
+            Stage::Load { quiet: Some(at) } => at.min(job.until),
             _ => job.until,
         });
         job.into_iter().chain(self.looks()).chain(self.late.as_ref().and_then(|l| l.until)).min()
@@ -1680,6 +1719,7 @@ impl Page {
             error: None,
             press: None,
             arrived,
+            came: false,
             empty: None,
             by: now + patience,
             sends: match prompt.ask {
@@ -1853,6 +1893,7 @@ impl Page {
             error: None,
             press: None,
             arrived: false,
+            came: false,
             empty: None,
             by: now,
             sends: None,
@@ -2213,7 +2254,7 @@ impl Page {
     }
 
     fn status_text(&self) -> String {
-        if let Some(Job { act: Act::Click { href: Some(href), .. }, stage: Stage::Lands(_), .. }) = &self.job {
+        if let Some(Job { act: Act::Click { href: Some(href), .. }, stage: Stage::Press(_), .. }) = &self.job {
             return href.clone();
         }
         match &self.shown {
@@ -2266,6 +2307,7 @@ impl Page {
             error: None,
             press: None,
             arrived: false,
+            came: false,
             empty: None,
             by: now,
             sends: None,
@@ -2309,6 +2351,7 @@ impl Page {
                     job.arrived = same;
                 }
             }
+            Act::Click { .. } | Act::Type { .. } if self.goes_on() => self.finish(GOES_ON.into(), out),
             Act::Click { id, .. } | Act::Type { id, .. } => {
                 let tag = self.eval(pagescript::describe(id), out);
                 self.stage(Stage::Describe(tag), now);
@@ -2346,6 +2389,12 @@ impl Page {
         }
     }
 
+    /// Whether the page an agent was told of before it was all there is on
+    /// its way to another: nothing is to be done in it any more.
+    fn goes_on(&self) -> bool {
+        self.early && self.state.leaving
+    }
+
     /// The step under way goes on with `stage`, given up when nothing comes
     /// of it `from` then on.
     fn stage(&mut self, stage: Stage, from: Instant) {
@@ -2358,6 +2407,9 @@ impl Page {
     /// What acting on the element would do is known: ask the person, show
     /// the click, or act.
     fn described(&mut self, target: Target, now: Instant, out: &mut Vec<Effect>) {
+        if self.goes_on() {
+            return self.finish(GOES_ON.into(), out);
+        }
         let Some(job) = &mut self.job else { return };
         let label = tidy(&target.name);
         let line = job.line;
@@ -2403,20 +2455,21 @@ impl Page {
                     return self.ask_site(Some((id, label)), href, out);
                 }
                 self.eval(pagescript::mark(&[id], &format!("Click e{id}"), LANDS.as_millis() as u32), out);
-                self.stage(Stage::Lands(now + LANDS), now + LANDS);
-                if let Some(line) = line {
-                    self.note(line, "lands in 0.8 s");
-                }
+                let tag = self.press(id, out);
+                self.stage(Stage::Press(tag), now);
             }
             _ => {}
         }
     }
 
-    /// The click landed: the page settles.
+    /// The click landed: the page settles. What the page still loaded before
+    /// the click is not waited for, only a page the click leads to.
     fn pressed(&mut self, error: Option<String>, now: Instant) {
-        let quiet = (!self.state.loading).then(|| now + QUIET);
+        let came = self.job.as_ref().is_some_and(|job| job.came);
+        let waits = self.state.leaving || (came && self.state.loading && !self.ready);
+        let quiet = (!waits).then(|| now + SOON);
         if let Some(job) = &mut self.job {
-            job.error = error.filter(|_| quiet.is_some());
+            job.error = error.filter(|_| !waits && !came);
         }
         self.stage(Stage::Load { quiet }, now);
     }
@@ -2454,13 +2507,18 @@ impl Page {
     /// The elements are numbered: the result of an `open` or a `read`.
     fn numbered(&mut self, s: &Snapshot, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
+        // It went on to the next page before it answered.
+        if matches!(job.act, Act::Open { .. }) && self.state.leaving {
+            return self.stage(Stage::Load { quiet: None }, now);
+        }
         if matches!(job.act, Act::Open { .. }) && s.elements.is_empty() && s.text.trim().is_empty() {
-            // It went on to the next page before it answered.
-            if self.state.loading {
+            // Its script may still make it, or go on to the page itself. The
+            // time for that begins once all it loads is there.
+            let loading = self.state.loading;
+            let until = if loading { job.by } else { (*job.empty.get_or_insert(now + EMPTY)).min(job.by) };
+            if loading && now + QUIET > until {
                 return self.stage(Stage::Load { quiet: None }, now);
             }
-            // Its script may still make it, or go on to the page itself.
-            let until = (*job.empty.get_or_insert(now + EMPTY)).min(job.by);
             if now + QUIET <= until {
                 job.stage = Stage::Load { quiet: Some(now + QUIET) };
                 job.until = job.until.max(now + QUIET);
@@ -2508,6 +2566,7 @@ impl Page {
         if word == "ok" && matches!(job.act, Act::Click { .. }) && !job.arrived {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
+        self.early |= word == "ok" && job.came && self.state.loading;
         // One it has no room for is told with the next.
         self.untold = job.aside.take().or(self.untold.take()).filter(|_| !self.theirs);
         self.tell(&mut text);
@@ -3149,6 +3208,24 @@ mod tests {
             self.out = self.page.changed(state, self.now);
         }
 
+        /// The page that is there, which still loads or not, is being left
+        /// for `url`.
+        fn leaves(&mut self, url: &str, loading: bool) {
+            let state = State { url: url.into(), loading, leaving: true, ..self.page.state.clone() };
+            self.out = self.page.changed(state, self.now);
+        }
+
+        /// The page at `url` got here, and still loads.
+        fn comes(&mut self, url: &str, title: &str) {
+            self.state(url, title, true);
+            self.out = self.page.committed(self.now);
+        }
+
+        /// Its document is complete.
+        fn is_ready(&mut self) {
+            self.out = self.page.ready(self.now);
+        }
+
         fn pass(&mut self, ms: u64) {
             self.now += Duration::from_millis(ms);
             self.out = self.page.tick(self.now);
@@ -3320,28 +3397,24 @@ mod tests {
     }
 
     #[test]
-    fn a_click_is_shown_then_lands_then_waits_for_the_page() {
+    fn a_click_is_shown_as_it_lands_then_waits_for_the_page() {
         let mut p = Pane::open();
         p.run(2, Command::Click(3));
         assert!(p.ran(pagescript::describe(3)));
         let to = "https://docs.nyx.test/surface/modes";
         p.answer_eval(link("Present modes", to));
-        assert!(p.ran(pagescript::mark(&[3], "Click e3", 800)) && !p.ran(pagescript::click(3)));
-        assert_eq!(p.log()[1], (Verb::Click, "e3 “Present modes”", "lands in 0.8 s"));
+        assert!(p.ran(pagescript::mark(&[3], "Click e3", 800)) && p.ran(pagescript::click(3)));
+        assert_eq!(p.log()[1], (Verb::Click, "e3 “Present modes”", "now"));
         assert_eq!(p.page.view().now, "click e3, opens docs.nyx.test/surface/modes");
         assert_eq!(p.page.view().status, to);
-        assert_eq!(p.page.wake(), Some(p.now + LANDS));
-        p.pass(799);
-        assert!(p.out.is_empty());
-        p.pass(1);
-        assert!(p.ran(pagescript::click(3)));
         p.answer_eval(done());
         assert!(p.silent());
         // A load starts in time and takes a while.
-        p.pass(300);
+        p.pass(100);
         p.state(to, "", true);
         p.pass(5000);
         assert!(p.silent());
+        p.out = p.page.committed(p.now);
         p.state(to, "Present modes", false);
         p.out = p.page.finished(p.now);
         assert_eq!(p.said(2), "ok  “Present modes”");
@@ -3349,9 +3422,8 @@ mod tests {
         // The same without a load: a moment later it is done.
         p.run(3, Command::Click(5));
         p.answer_eval(json!({ "kind": "button", "name": "Fold", "href": null, "password": false, "submit": null }));
-        p.pass(800);
         p.answer_eval(done());
-        p.pass(399);
+        p.pass(149);
         assert!(p.silent());
         p.pass(1);
         assert_eq!(p.said(3), "ok  “Present modes”");
@@ -3362,7 +3434,6 @@ mod tests {
         let click = |p: &mut Pane| {
             p.run(2, Command::Click(3));
             p.answer_eval(link("Modes", URL));
-            p.pass(800);
             p.tag_of("click")
         };
         // It left before it could answer.
@@ -3402,10 +3473,9 @@ mod tests {
         p.run(3, Command::Type(3, "x".into()));
         p.answer_eval(json!({ "stale": true }));
         assert_eq!(p.said(3), "stale-ref  e3 has left the page; read it again");
-        // Gone between the announcement and the click.
+        // Gone between the look at it and the click.
         p.run(4, Command::Click(3));
         p.answer_eval(link("Modes", URL));
-        p.pass(800);
         p.answer_eval(json!({ "stale": true }));
         assert_eq!(p.said(4), "stale-ref  e3 has left the page; read it again");
     }
@@ -3860,7 +3930,6 @@ mod tests {
         let mut p = Pane::open();
         let says = "the page shows a dialog that only the person can answer: “Are you sure?”";
         p.run(2, Command::Click(1));
-        p.answer_eval(link("Delete", URL));
         p.out = p.page.dialog(Some("Are\nyou sure?"), p.now);
         assert_eq!(p.said(2), format!("error  {says}; e1 was not pressed"));
         assert!(p.page.view().dialog);
@@ -3880,7 +3949,6 @@ mod tests {
         p.page.dialog(None, p.now);
         p.run(7, Command::Click(1));
         p.answer_eval(link("Delete", URL));
-        p.pass(800);
         p.out = p.page.dialog(Some("Sure?"), p.now);
         assert!(p.said(7).starts_with("ok  the page shows a dialog"), "it was pressed");
     }
@@ -4371,7 +4439,6 @@ mod tests {
     fn pressed(p: &mut Pane, ticket: u64) -> u64 {
         p.run(ticket, Command::Click(3));
         p.answer_eval(json!({ "kind": "button", "name": "Go", "href": null, "password": false, "submit": null }));
-        p.pass(800);
         p.tag_of("click")
     }
 
@@ -4632,8 +4699,8 @@ mod tests {
         let mut p = Pane::new(&shared());
         p.run(1, Command::Open(URL.into()));
         p.arrive_only(URL, "Just a moment");
-        assert_eq!(p.page.wake(), Some(p.now + QUIET));
-        p.pass(399);
+        assert_eq!(p.page.wake(), Some(p.now + SOON));
+        p.pass(149);
         assert!(p.out.is_empty());
         p.state("https://docs.nyx.test/surface?x=1", "", true);
         p.pass(5000);
@@ -4641,6 +4708,242 @@ mod tests {
         p.arrive("https://docs.nyx.test/surface?x=1", "Surface");
         p.answer_eval(snapshot(1, 4, "Surface"));
         assert!(p.said(1).starts_with("ok  “Surface”, 3 references"));
+    }
+
+    /// A page opened at `URL` whose document is complete, while a picture of it
+    /// still loads.
+    fn still_loading() -> Pane {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.comes(URL, "Surface");
+        p.is_ready();
+        p
+    }
+
+    /// The same, once the agent was told of it.
+    fn told_early() -> Pane {
+        let mut p = still_loading();
+        p.pass(150);
+        p.answer_eval(snapshot(1, 4, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 3 references"));
+        p
+    }
+
+    const NEXT: &str = "https://docs.nyx.test/next";
+
+    #[test]
+    fn a_step_is_answered_before_the_pictures_are_there() {
+        let mut p = still_loading();
+        p.pass(149);
+        assert!(p.out.is_empty());
+        told_early();
+        // Its end is no news, and neither is that of its document again.
+        let mut p = told_early();
+        p.state(URL, "Surface", false);
+        p.out = p.page.finished(p.now);
+        assert!(p.silent() && p.page.wake().is_none());
+        // A page all there meanwhile may go on by itself as it ends.
+        let mut p = still_loading();
+        p.pass(100);
+        p.state(URL, "Surface", false);
+        p.out = p.page.finished(p.now);
+        p.pass(149);
+        assert!(p.out.is_empty());
+        // The same for loading again, and for a click.
+        let mut p = told_early();
+        p.run(2, Command::Reload);
+        p.is_ready();
+        p.out = p.page.finished(p.now);
+        assert!(p.silent() && p.page.wake() == Some(p.now + PATIENCE), "that was the page before");
+        p.leaves(URL, true);
+        p.comes(URL, "Surface");
+        p.is_ready();
+        p.pass(150);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        let mut p = Pane::open();
+        let tag = pressed(&mut p, 2);
+        p.leaves(NEXT, false);
+        p.answer_tag(tag, done());
+        p.pass(5000);
+        assert!(p.silent());
+        p.comes(NEXT, "Next");
+        p.is_ready();
+        p.pass(150);
+        assert_eq!(p.said(2), "ok  “Next”");
+        // Without that news it is the end that counts, as ever.
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.comes(URL, "Surface");
+        p.pass(5000);
+        assert!(p.out.is_empty());
+    }
+
+    #[test]
+    fn a_page_that_goes_on_while_it_loads_is_not_the_answer() {
+        // Before it was looked at.
+        let mut p = still_loading();
+        p.pass(100);
+        p.leaves(NEXT, true);
+        p.out = p.page.finished(p.now);
+        p.is_ready();
+        p.pass(5000);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        p.arrive(NEXT, "Next");
+        p.answer_eval(snapshot(1, 3, "Next"));
+        assert!(p.said(1).starts_with("ok  “Next”, 2 references"));
+        // While it is looked at, however much it shows.
+        let mut p = still_loading();
+        p.pass(150);
+        let look = p.tag_of("snapshot");
+        p.leaves(NEXT, true);
+        p.answer_tag(look, snapshot(1, 4, "Surface"));
+        assert!(p.silent());
+        p.arrive(NEXT, "Next");
+        p.answer_eval(snapshot(4, 6, "Next"));
+        assert!(p.said(1).starts_with("ok  “Next”, 2 references"));
+        // The next one is there before the look at this one is answered, and
+        // nothing told that it was coming.
+        let mut p = still_loading();
+        p.pass(150);
+        let look = p.tag_of("snapshot");
+        p.comes(NEXT, "Next");
+        p.answer_tag(look, snapshot(1, 4, "Surface"));
+        assert!(p.silent());
+        p.is_ready();
+        p.pass(150);
+        p.answer_eval(snapshot(4, 6, "Next"));
+        assert!(p.said(1).starts_with("ok  “Next”, 2 references"));
+        // It stays after all, as when a file came instead.
+        for loading in [true, false] {
+            let mut p = still_loading();
+            p.leaves(NEXT, true);
+            p.pass(5000);
+            assert!(p.silent());
+            p.state(URL, "Surface", loading);
+            p.pass(400);
+            p.answer_eval(snapshot(1, 4, "Surface"));
+            assert!(p.said(1).starts_with("ok  “Surface”"));
+        }
+    }
+
+    #[test]
+    fn a_click_does_not_wait_for_what_the_page_before_it_loads() {
+        let fold = json!({ "kind": "button", "name": "Fold", "href": null, "password": false, "submit": null });
+        let mut p = told_early();
+        let tag = pressed(&mut p, 2);
+        // The end of what was loading, while the click is on its way.
+        p.out = p.page.finished(p.now);
+        p.answer_tag(tag, done());
+        p.pass(149);
+        assert!(p.silent());
+        p.pass(1);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        let mut p = told_early();
+        let tag = pressed(&mut p, 2);
+        p.answer_tag(tag, done());
+        p.pass(150);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        // One that leads somewhere does wait for that.
+        let mut p = told_early();
+        let tag = pressed(&mut p, 2);
+        p.leaves(NEXT, true);
+        p.answer_tag(tag, done());
+        p.pass(5000);
+        assert!(p.silent());
+        p.arrive(NEXT, "Next");
+        assert_eq!(p.said(2), "ok  “Next”");
+        // It failed: the page was still loading, but not because of it.
+        let mut p = told_early();
+        let tag = pressed(&mut p, 2);
+        p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
+        p.pass(150);
+        assert_eq!(p.said(2), "error  gone");
+        // The next page got here before the click was answered.
+        let mut p = told_early();
+        let tag = pressed(&mut p, 2);
+        p.comes(NEXT, "Next");
+        p.is_ready();
+        p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
+        p.pass(150);
+        assert_eq!(p.said(2), "ok  “Next”");
+        // Nothing is done in a page told of early that is being left since.
+        let mut p = told_early();
+        p.leaves(NEXT, true);
+        for (ticket, command) in [(2, Command::Click(3)), (3, Command::Type(3, "a".into()))] {
+            p.run(ticket, command);
+            assert_eq!(p.said(ticket), GOES_ON);
+        }
+        let mut p = told_early();
+        p.run(2, Command::Click(3));
+        let look = p.tag_of("describe");
+        p.leaves(NEXT, true);
+        p.answer_tag(look, fold);
+        assert!(p.said(2) == GOES_ON && !p.ran(pagescript::click(3)));
+        p.comes(NEXT, "Next");
+        p.run(3, Command::Click(3));
+        assert!(p.ran(pagescript::describe(3)));
+    }
+
+    #[test]
+    fn a_page_its_script_makes_is_waited_for_while_it_loads() {
+        let mut p = still_loading();
+        p.pass(150);
+        // As long as it takes: its script may not be there yet.
+        for _ in 0..20 {
+            p.answer_eval(empty());
+            assert!(p.silent());
+            p.pass(400);
+        }
+        p.answer_eval(snapshot(1, 3, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
+        // Once all is there it has as long as ever.
+        let mut p = still_loading();
+        p.pass(150);
+        p.answer_eval(empty());
+        p.state(URL, "Surface", false);
+        p.out = p.page.finished(p.now);
+        p.pass(150);
+        let mut looks = 1;
+        loop {
+            p.answer_eval(empty());
+            if !p.silent() {
+                break;
+            }
+            p.pass(400);
+            looks += 1;
+        }
+        assert_eq!((looks, p.said(1).as_str()), (8, "ok  “Just a moment”, 0 references"));
+        // One that still loads when time is up is told as loading.
+        let mut p = still_loading();
+        p.pass(150);
+        let look = p.tag_of("snapshot");
+        p.pass(28_700);
+        p.answer_tag(look, empty());
+        assert!(p.silent());
+        p.pass(30_000);
+        assert!(p.said(1).starts_with("loading  still loading"));
+    }
+
+    #[test]
+    fn a_page_that_checks_the_browser_goes_on_undisturbed() {
+        // It shows something, sends itself a form, and loads again.
+        let mut p = still_loading();
+        p.pass(20);
+        p.leaves(URL, true);
+        p.comes(URL, "Checked");
+        assert!(p.page.wake() == Some(p.now + PATIENCE), "that one's own end is waited for");
+        p.is_ready();
+        p.pass(100);
+        p.leaves(URL, false);
+        p.pass(1000);
+        assert!(p.silent());
+        // Nothing was done in either: no agent acted there.
+        assert!(!p.out.contains(&Effect::Acts));
+        p.comes(URL, "Surface");
+        p.is_ready();
+        p.pass(150);
+        p.answer_eval(snapshot(1, 3, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
     }
 
     fn empty() -> serde_json::Value {
@@ -4724,7 +5027,6 @@ mod tests {
         let mut p = Pane::open();
         p.run(2, Command::Click(3));
         p.answer_eval(link("Modes", URL));
-        p.pass(800);
         assert!(before(&p.out, pagescript::click(3)));
         // A form that is asked about: the page may not send it meanwhile, nor
         // once the person said no.
@@ -4742,7 +5044,7 @@ mod tests {
             p.run(1, Command::Open(URL.into()));
             p.arrive(URL, "Just a moment");
             let look = p.tag_of("");
-            p.state(URL, "Just a moment", true);
+            p.leaves(URL, true);
             p.answer_tag(look, empty());
             p
         };
@@ -4898,13 +5200,13 @@ mod tests {
     fn a_page_going_off_by_itself_does_not_take_a_step_with_it() {
         let mut p = Pane::open();
         p.run(2, Command::Click(3));
-        p.answer_eval(link("Docs", URL));
-        // While the click is only announced.
+        let look = p.tag_of("describe");
+        // While the element is only looked at.
         for n in 0..3 {
             p.out = p.page.blocked(format!("https://evil.example/{n}"), p.now);
             assert!(p.silent() && p.prompt().is_none());
         }
-        p.pass(800);
+        p.answer_tag(look, link("Docs", URL));
         p.answer_eval(done());
         p.pass(400);
         assert!(p.said(2).starts_with("ok"));
@@ -5076,7 +5378,8 @@ mod tests {
         assert_eq!(gestures(&p), [false, false]);
         p.answer_eval(snapshot(4, 5, "Surface"));
         pressed(&mut p, 3);
-        assert_eq!(gestures(&p), [true]);
+        // The mark first, then the click.
+        assert_eq!(gestures(&p), [false, true]);
         p.take_over();
         assert!(!gestures(&p).contains(&true));
     }
@@ -5179,18 +5482,19 @@ mod tests {
     fn a_click_under_way_is_dropped_by_taking_over() {
         let mut p = Pane::open();
         p.run(2, Command::Click(3));
-        p.answer_eval(link("Modes", URL));
+        let look = p.tag_of("describe");
         p.run(3, Command::Read(vec![]));
         p.take_over();
         assert_eq!(p.said(2), "paused  the person took over, e3 was not pressed");
         assert_eq!(p.said(3), "paused  the person took over, the page was not read");
+        p.answer_tag(look, link("Modes", URL));
+        assert!(!p.ran(pagescript::click(3)));
         p.pass(5000);
         assert!(!p.ran(pagescript::click(3)));
         // One that landed is told as landed.
         let mut p = Pane::open();
         p.run(2, Command::Click(3));
         p.answer_eval(link("Modes", URL));
-        p.pass(800);
         let tag = p.tag_of("click");
         p.take_over();
         assert_eq!(p.said(2), "paused  the person took over, e3 was already pressed");

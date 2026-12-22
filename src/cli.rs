@@ -527,8 +527,13 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
 
 /// How long `nyx web` waits for a reply without `--timeout`.
 const WEB_WAIT: Duration = Duration::from_secs(30);
-/// How long it waits before asking again for a reply that was not ready.
-const WEB_POLL: Duration = Duration::from_millis(100);
+/// How long it waits before asking again for a reply that was not ready: most
+/// are within a few milliseconds, and the longer one took, the less a little
+/// more matters.
+fn web_poll(elapsed: Duration) -> Duration {
+    let most = if elapsed < Duration::from_secs(10) { 50 } else { 100 };
+    (elapsed / 10).clamp(Duration::from_millis(5), Duration::from_millis(most))
+}
 
 /// What `nyx web` does with a reply.
 #[derive(Debug, PartialEq)]
@@ -559,7 +564,7 @@ fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, person:
         });
     }
     // Shortened at the end, so the last look is at the deadline.
-    WebStep::Ask { ticket: ticket.to_string(), after: WEB_POLL.min(left) }
+    WebStep::Ask { ticket: ticket.to_string(), after: web_poll(elapsed).min(left) }
 }
 
 /// `words` as the app takes them: the file of `shot` made absolute, since
@@ -1257,7 +1262,10 @@ mod tests {
         for reply in ["pending", "pending ", "pending x", "pending 1 2", "pending  17"] {
             assert_eq!(step(reply, ms(0), None), print(reply));
         }
-        assert_eq!(step("pending 17", ms(0), None), ask(ms(100)));
+        // Soon at first, then less often.
+        for (elapsed, after) in [(0, 5), (50, 5), (200, 20), (500, 50), (9_999, 50), (10_000, 100)] {
+            assert_eq!(step("pending 17", ms(elapsed), None), ask(ms(after)), "{elapsed} ms");
+        }
         assert_eq!(step("pending 17\n", ms(29_000), None), ask(ms(100)));
         assert_eq!(step("pending 17", ms(29_970), None), ask(ms(30)));
         assert_eq!(step("pending 17", ms(30_000), None), print("loading  still loading after 30 s"));

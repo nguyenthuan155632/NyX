@@ -8163,6 +8163,10 @@ impl App {
                     self.page_came(id);
                 }
                 Event::Refused { pane, url, why } => self.on_page(pane, |page, now| page.refused(&url, &why, now)),
+                Event::Ready(id) => {
+                    self.look_at_page(id);
+                    self.on_page(id, browsing::Page::ready);
+                }
                 Event::Finished(id) => {
                     self.look_at_page(id);
                     self.on_page(id, browsing::Page::finished);
