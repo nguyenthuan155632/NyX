@@ -854,8 +854,8 @@ struct ChromeKey {
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
-/// and whether it has the focus.
-type WebKey = (u64, u64, bool);
+/// whether it has the focus, and whether it has the keys too.
+type WebKey = (u64, u64, bool, bool);
 
 /// When to draw again a frame that was not shown, the `missed`th in a row:
 /// 8 ms after the first, then backing off to a second. Said to be out of
@@ -2936,7 +2936,7 @@ impl App {
                     // Only a file with a source to go back to has the chip.
                     let chip = pane
                         .and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some()));
-                    let web = pane.and_then(|p| p.web.as_ref()).map(|w| (id, w.rev, Some(id) == focus));
+                    let web = pane.and_then(|p| p.web.as_ref()).map(|w| (id, w.rev, Some(id) == focus, Some(id) == focus && !win.busy()));
                     (r, !dim || Some(id) == focus, chip, web)
                 })
                 .collect(),
@@ -2990,12 +2990,12 @@ impl App {
             .panes
             .iter()
             .map(|&(rect, focused, chip, web)| {
-                let web = web.and_then(|(id, _, focused)| {
+                let web = web.and_then(|(id, _, focused, keys)| {
                     let web = self.panes.get(&id)?.web.as_ref()?;
                     let tab = win.tabs.get(win.active)?;
                     let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
                     let extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
-                    Some(ui::WebChrome { view: web.page.view(), extras, focused })
+                    Some(ui::WebChrome { view: web.page.view(), extras, focused, keys })
                 });
                 ui::PaneChrome { rect, focused, chip, web }
             })
@@ -7584,6 +7584,11 @@ impl App {
             let takes = webpanes::Takes { asking: web.page.view().prompt.is_some(), closing: filled || web.tools.find.is_some() };
             webpanes::set_takes(id, takes);
         }
+        let here = |id: &u64| self.panes.get(id).filter(|p| p.window == wid);
+        // An inspector that cannot be moved out keeps the keys it has.
+        if self.browsers.iter().any(|(id, b)| here(id).and_then(|p| p.web.as_ref()).is_some_and(|w| w.inspectable) && b.undock()) {
+            return;
+        }
         let page = focused.and_then(|(id, web)| {
             let browser = self.browsers.get(&id)?;
             webpanes::page_has_keys(browser.visible(), web.has_keys(), win.busy()).then_some(browser)
@@ -7594,8 +7599,7 @@ impl App {
             }
             return;
         }
-        let here = |id: &u64| self.panes.get(id).is_some_and(|p| p.window == wid);
-        if self.browsers.iter().any(|(id, b)| here(id) && b.has_keys())
+        if self.browsers.iter().any(|(id, b)| here(id).is_some() && b.has_keys())
             && let Some(content) = content_view(&win.window)
         {
             webview::browser::release_keys(&content);
@@ -8178,6 +8182,11 @@ impl App {
                 },
                 // What was cleared is gone by itself; nothing waits for it.
                 Event::Cleared { .. } => {}
+                Event::DownloadBegan { pane, id, began } => {
+                    if let Some(web) = self.web_mut(pane) {
+                        web.page.began(id, began);
+                    }
+                }
                 Event::DownloadAsked { pane, id, host, name, foreign, began, .. } => self.download_asked(pane, id, host, &name, (foreign, began)),
                 Event::DownloadDone { pane, id, path } => self.download_over(pane, id, Ok(&path)),
                 Event::DownloadFailed { pane, id, why } => self.download_over(pane, id, Err(&why)),
@@ -8489,10 +8498,12 @@ impl App {
             return;
         }
         if let Some(browser) = self.browsers.get(&id) {
-            web.inspectable = browser.set_inspectable(true);
-            if !web.inspectable || !browser.inspect() {
-                eprintln!("nyx: WebKit has no inspector to open");
+            web.inspectable = browser.set_inspectable(true) && browser.inspect();
+            if !web.inspectable {
+                browser.set_inspectable(false);
             }
+            web.page.inspected(web.inspectable);
+            self.web_redraw(id);
         }
     }
 
@@ -8559,6 +8570,8 @@ impl App {
         match webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks) {
             FieldKey::Commit => self.search_page(id, !mods.shift_key()),
             FieldKey::Step(by) => self.search_page(id, by > 0),
+            // Held down, it closed something else before.
+            key if event.repeat && !webpanes::find_repeats(key) => {}
             FieldKey::Cancel => self.close_web_find(id),
             FieldKey::Pane(used) => self.use_key(event_loop, wid, id, used, event.repeat),
             key => self.web_field_key(id, key, event),
@@ -10032,6 +10045,7 @@ fn main() {
         let _ = proxy.send_event(UserEvent::Browser);
     });
     webview::browser::set_key_filter(webpanes::takes_key);
+    winit::platform::macos::set_key_down_filter(webview::browser::is_new_press);
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
     if let Some(lock) = lock {

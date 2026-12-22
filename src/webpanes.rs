@@ -404,6 +404,12 @@ pub fn field_repeats(key: FieldKey) -> bool {
     !matches!(key, FieldKey::Commit | FieldKey::Cancel)
 }
 
+/// The same in the search of a page, where Return held down goes on from
+/// match to match.
+pub fn find_repeats(key: FieldKey) -> bool {
+    !matches!(key, FieldKey::Cancel)
+}
+
 /// What `Step` and `Page` do in a field with no rows under it, as in a tab's
 /// name.
 pub fn ends(by: isize) -> fn(&mut Rename) {
@@ -832,6 +838,7 @@ mod tests {
         let key = |k| field_key(&named(k), None, ModifiersState::empty(), None, false);
         assert!(!field_repeats(key(NamedKey::Escape)) && !field_repeats(key(NamedKey::Enter)));
         assert!(field_repeats(key(NamedKey::Backspace)) && field_repeats(key(NamedKey::ArrowDown)));
+        assert!(!find_repeats(key(NamedKey::Escape)) && find_repeats(key(NamedKey::Enter)), "from match to match");
     }
 
     /// `text|` with the caret at the bar, after `key`.

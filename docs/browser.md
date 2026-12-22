@@ -170,8 +170,10 @@ that was there is removed.
 
 A page may send one file without a click of yours. For another one you are
 asked: **Don't allow** or **Allow once**. A click in the page, or Return or
-Space, counts for the next file only, and for five seconds, so a page cannot
-fill the folder from one click. A slow server does not use that time up. A
+Space, counts for the next download that begins only, and for five seconds, so
+a page cannot fill the folder from one click. A slow server does not use that
+time up, and a file you clicked for stays yours when an agent starts to drive
+before it is there. A
 file that an agent's click led to is asked about, also when it comes after
 you took over. A frame of another site is asked about from its first file on.
 After **Don't allow**, or 20 files without a click, the page is refused more
@@ -273,8 +275,10 @@ a copy in NyX's cache folder that only your user can read; changing it
 changes nothing on the page, and it is deleted after about a week, when you
 next look at a source.
 
-⌥⌘I opens WebKit's inspector. It does not open while an agent drives the
-page: take over first.
+⌥⌘I opens WebKit's inspector in a window of its own; docked into NyX's
+window it goes back to its own at once. It does not open while an agent
+drives the page: take over first. One that is open closes when an agent
+starts to drive. If WebKit opens none, the status line says so.
 
 ## Logins
 
@@ -327,7 +331,8 @@ terminal of the same tab opens an address: that goes in the same pane too.
 
 An agent that opens an address in a pane with a page of yours sees nothing of
 yours. Until a page it may open is there, also when its address fails, turns
-out to be a file or is refused by you, it is told that no page is open.
+out to be a file or is refused by you, it is told that no page is open. It
+cannot go back to your pages behind its first one either.
 **Hand back** gives it the page that is there, whatever it is.
 
 ### What you see

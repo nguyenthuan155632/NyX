@@ -104,6 +104,8 @@ When `open` goes to a pane that holds a page of yours, the program sees
 nothing of that page. Until its own page has loaded, `read`, `click`, `type`,
 `shot`, `back`, `forward` and `reload` end with `error  no page is open`, or
 with why its address did not load, and `status` says that no page is open.
+After that, `back` goes no further than the first page the program opened there.
+Handing the page back lifts all of this.
 
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,

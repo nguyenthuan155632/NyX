@@ -110,6 +110,8 @@ pub struct State {
     pub progress: f64,
     pub can_back: bool,
     pub can_forward: bool,
+    /// How many pages there are to go back to.
+    pub behind: usize,
     /// The page came over https with a certificate the system trusts.
     pub secure: bool,
 }
@@ -161,6 +163,9 @@ pub enum Event {
     /// and in view. `count`: how many the page has, and `at` which of them
     /// (from 1) is selected; `None` when that is not known.
     Found { pane: u64, text: String, matched: bool, at: Option<u32>, count: Option<u32> },
+    /// A download began, at that time: `DownloadAsked` follows once its server
+    /// answered.
+    DownloadBegan { pane: u64, id: u64, began: Instant },
     /// A download waits for `download_to` or `download_cancel`. `host`: where
     /// it comes from, or the page that made it; empty when unknown. `name`:
     /// what the site calls it, not to be used as a path as it is. `size`: in
@@ -1347,6 +1352,8 @@ impl Browser {
             let can_back: bool = msg_send![&self.view, canGoBack];
             let can_forward: bool = msg_send![&self.view, canGoForward];
             let list: Option<Retained<AnyObject>> = msg_send_id![&self.view, backForwardList];
+            let before: Option<Retained<AnyObject>> = list.as_ref().and_then(|l| msg_send_id![l, backList]);
+            let behind: usize = before.map_or(0, |b| msg_send![&b, count]);
             let item: Option<Retained<AnyObject>> = list.and_then(|l| msg_send_id![&l, currentItem]);
             let item = item.and_then(|item| {
                 let url: *mut AnyObject = msg_send![&item, URL];
@@ -1365,6 +1372,7 @@ impl Browser {
                 progress: progress.clamp(0.0, 1.0),
                 can_back,
                 can_forward,
+                behind,
                 secure,
             }
         }
@@ -1611,15 +1619,22 @@ impl Browser {
     }
 
     /// Lets WebKit's inspector look at the page, which adds Inspect Element
-    /// to its menu, or not. False when WebKit cannot be told.
+    /// to its menu, or not, which closes an open one. False when WebKit
+    /// cannot be told.
     pub fn set_inspectable(&self, on: bool) -> bool {
-        // SAFETY: on the main thread; both setters take a BOOL and are asked
-        // for first. The second is WebKit's own, for before macOS 13.3.
+        // SAFETY: on the main thread; both setters take a BOOL and all
+        // messages are asked for first. The first setter alone lets only
+        // Safari look: an inspector in the app needs WebKit's own.
         unsafe {
+            if !on
+                && let Some(inspector) = self.inspector()
+                && msg_send![&inspector, respondsToSelector: sel!(close)]
+            {
+                let _: () = msg_send![&inspector, close];
+            }
             let known: bool = msg_send![&self.view, respondsToSelector: sel!(setInspectable:)];
             if known {
                 let _: () = msg_send![&self.view, setInspectable: Bool::new(on)];
-                return true;
             }
             let config: Retained<AnyObject> = msg_send_id![&self.view, configuration];
             let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
@@ -1631,25 +1646,78 @@ impl Browser {
         }
     }
 
-    /// Opens WebKit's inspector on the page, after `set_inspectable(true)`.
-    /// False when WebKit has no way to.
-    pub fn inspect(&self) -> bool {
-        // SAFETY: on the main thread; WebKit's own messages, each asked for
-        // first. `show` takes and answers nothing.
+    /// WebKit's own object for the page's inspector, open or not.
+    fn inspector(&self) -> Option<Retained<AnyObject>> {
+        // SAFETY: on the main thread; the message is asked for first and
+        // answers an object or nil.
         unsafe {
             let known: bool = msg_send![&self.view, respondsToSelector: sel!(_inspector)];
+            if known { msg_send_id![&self.view, _inspector] } else { None }
+        }
+    }
+
+    /// Opens WebKit's inspector on the page, after `set_inspectable(true)`,
+    /// in a window of its own, or brings it to the front. The window comes a
+    /// moment later. False when WebKit does not open one.
+    pub fn inspect(&self) -> bool {
+        let Some(inspector) = self.inspector() else {
+            return false;
+        };
+        // SAFETY: on the main thread; WebKit's own messages, each asked for
+        // first. `show` takes and answers nothing, `isConnected` is a BOOL.
+        // The defaults registered are not written anywhere.
+        unsafe {
+            let known: bool = msg_send![&inspector, respondsToSelector: sel!(show)];
             if !known {
                 return false;
             }
-            let inspector: Option<Retained<AnyObject>> = msg_send_id![&self.view, _inspector];
-            let Some(inspector) = inspector else {
+            // Else the first one opens in NyX's window (see `undock`).
+            let defaults: Retained<AnyObject> = msg_send_id![class!(NSUserDefaults), standardUserDefaults];
+            let no: Retained<AnyObject> = msg_send_id![class!(NSNumber), numberWithBool: Bool::NO];
+            let start: Retained<AnyObject> =
+                msg_send_id![class!(NSDictionary), dictionaryWithObject: &*no, forKey: &*nsstring(STARTS_DOCKED)];
+            let _: () = msg_send![&defaults, registerDefaults: &*start];
+            let _: () = msg_send![&inspector, show];
+            // `show` does nothing, and says nothing, when WebKit refuses.
+            let known: bool = msg_send![&inspector, respondsToSelector: sel!(isConnected)];
+            !known || msg_send![&inspector, isConnected]
+        }
+    }
+
+    /// Puts an inspector that is docked in the page's window (its own button
+    /// does that) in a window of its own: WebKit would share the whole NyX
+    /// window out between it and the page. True when it stays and has the
+    /// window's keys.
+    pub fn undock(&self) -> bool {
+        let Some(inspector) = self.inspector() else {
+            return false;
+        };
+        // SAFETY: on the main thread; WebKit's own messages, each asked for
+        // first. `inspectorWebView` is a view or nil.
+        unsafe {
+            let known: bool = msg_send![&inspector, respondsToSelector: sel!(inspectorWebView)];
+            if !known {
+                return false;
+            }
+            let view: Option<Retained<AnyObject>> = msg_send_id![&inspector, inspectorWebView];
+            let Some(view) = view else {
                 return false;
             };
-            let known: bool = msg_send![&inspector, respondsToSelector: sel!(show)];
-            if known {
-                let _: () = msg_send![&inspector, show];
+            let its: Option<Retained<AnyObject>> = msg_send_id![&view, window];
+            let ours: Option<Retained<AnyObject>> = msg_send_id![&self.view, window];
+            if its.is_none() || its.map(|w| Retained::as_ptr(&w)) != ours.map(|w| Retained::as_ptr(&w)) {
+                return false;
             }
-            known
+            let known: bool = msg_send![&inspector, respondsToSelector: sel!(detach)];
+            if !known {
+                return holds_keys(&view);
+            }
+            let _: () = msg_send![&inspector, detach];
+            // WebKit gave the page all of the window.
+            if let Some(frame) = self.frame.get() {
+                let _: () = msg_send![&self.view, setFrame: frame];
+            }
+            false
         }
     }
 
@@ -2034,6 +2102,9 @@ unsafe fn press(event: *mut AnyObject) -> Option<Press> {
     }
 }
 
+/// WebKit's setting, in the app's defaults, for where an inspector opens.
+const STARTS_DOCKED: &str = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached";
+
 /// Hands a key press to NyX's own view if NyX takes it. True when it did.
 unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> bool {
     let Some(pane) = entry(this, |e| e.pane) else {
@@ -2044,6 +2115,7 @@ unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> b
         return false;
     }
     HELD.set(HELD.get().taken(Some(press.at)));
+    let _handing = Handing::start();
     // SAFETY: `this` is a live view and `event` the key event AppKit gave
     // it; every NSView answers `keyDown:`.
     unsafe {
@@ -2244,17 +2316,89 @@ impl Held {
     }
 }
 
-thread_local! {
-    static HELD: Cell<Held> = const { Cell::new(Held { key: None, at: 0.0 }) };
+/// The last few key presses that went to a page. WebKit sends one the page
+/// made nothing of round the app once more, as the same event, when the page
+/// has answered: by then something else may have the keys.
+#[derive(Clone, Copy, Debug)]
+struct Given {
+    /// The pane, when the key went down and its code; the oldest at `next`.
+    presses: [(u64, f64, u16); 128],
+    next: usize,
 }
 
-/// Whether the page in `view` gets this press (see `Held::press`).
+impl Given {
+    const NONE: Given = Given { presses: [(0, 0.0, 0); 128], next: 0 };
+
+    /// Whose page got the press of `code` at `at`. Nobody's when the event
+    /// does not say when it was, as one made by a program may not: all of
+    /// those would be the same press.
+    fn to(&self, at: f64, code: u16) -> Option<u64> {
+        self.presses.iter().find(|p| at > 0.0 && (p.1, p.2) == (at, code)).map(|p| p.0)
+    }
+
+    /// The page of `pane` gets a press. False when it went to a page before.
+    fn give(&mut self, pane: u64, at: f64, code: u16) -> bool {
+        if self.to(at, code).is_some() {
+            return false;
+        }
+        self.presses[self.next] = (pane, at, code);
+        self.next = (self.next + 1) % self.presses.len();
+        true
+    }
+}
+
+thread_local! {
+    static HELD: Cell<Held> = const { Cell::new(Held { key: None, at: 0.0 }) };
+    static GIVEN: Cell<Given> = const { Cell::new(Given::NONE) };
+    /// Those that were an `Event::Pressed`.
+    static TOLD: Cell<Given> = const { Cell::new(Given::NONE) };
+    /// `hand_over` is giving NyX's view a press, maybe one sent round again.
+    static HANDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `HANDING` for as long as it lives.
+struct Handing(bool);
+
+impl Handing {
+    fn start() -> Handing {
+        Handing(HANDING.replace(true))
+    }
+}
+
+impl Drop for Handing {
+    fn drop(&mut self) {
+        HANDING.set(self.0);
+    }
+}
+
+/// Notes a press in `list` (see `Given::give`).
+fn give(list: &'static std::thread::LocalKey<Cell<Given>>, pane: u64, press: &Press) -> bool {
+    let mut given = list.get();
+    let first = given.give(pane, press.at, press.code);
+    list.set(given);
+    first
+}
+
+/// Whether NyX's own view takes the press of `code` at `at`: not one a page
+/// had, unless `hand_over` gives it. For winit's `set_key_down_filter`.
+pub fn is_new_press(at: f64, code: u16) -> bool {
+    HANDING.get() || GIVEN.get().to(at, code).is_none()
+}
+
+/// Whether the page in `view` gets this press (see `Held::press`). One that
+/// another page had is not for this one.
 fn goes_on(view: &AnyObject, press: &Press) -> bool {
     let Some(pane) = entry(view, |e| e.pane) else {
         return true;
     };
+    if GIVEN.get().to(press.at, press.code).is_some_and(|had| had != pane) {
+        return false;
+    }
     let (held, goes) = HELD.get().press((pane, press.code), press.at, press.repeat);
     HELD.set(held);
+    if goes {
+        give(&GIVEN, pane, press);
+    }
     goes
 }
 
@@ -2269,6 +2413,7 @@ extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
             if PRESSES.contains(&p.code)
                 && !p.repeat
                 && let Some(pane) = entry(this, |e| e.pane)
+                && give(&TOLD, pane, &p)
             {
                 push(Event::Pressed(pane));
             }
@@ -2462,8 +2607,10 @@ extern "C" fn became_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject
         let _: () = msg_send![&object, setDelegate: &*delegate];
         if let Some((pane, page)) = entry(view, |e| (e.pane, e.host.clone().unwrap_or_default())) {
             let (from, foreign) = started_by(&object, from, page);
-            let download = Download { view: view as usize, pane, object, from, foreign, began: Instant::now(), decide: None, to: None };
-            DOWNLOADS.with(|d| d.borrow_mut().insert(next_id(), download));
+            let (id, began) = (next_id(), Instant::now());
+            let download = Download { view: view as usize, pane, object, from, foreign, began, decide: None, to: None };
+            DOWNLOADS.with(|d| d.borrow_mut().insert(id, download));
+            push(Event::DownloadBegan { pane, id, began });
         }
     }
 }
@@ -3091,6 +3238,40 @@ mod tests {
         held = held.taken(Some(6.0));
         assert!(!press(&mut held, RETURN, 6.5, true));
         assert!(press(&mut held, (1, 0), 7.0, false) && !press(&mut held, RETURN, 7.5, true));
+    }
+
+    #[test]
+    fn a_press_a_page_had_is_known_when_it_comes_round_again() {
+        let mut given = Given::NONE;
+        assert!(given.give(1, 5.0, 36), "the first time");
+        assert!(!given.give(1, 5.0, 36), "sent round again: no second Return");
+        assert_eq!(given.to(5.0, 36), Some(1));
+        assert_eq!((given.to(5.1, 36), given.to(5.0, 49)), (None, None), "another press, another key");
+        // Without a time every press would be the same one.
+        assert!(given.give(1, 0.0, 36) && given.give(1, 0.0, 36));
+        assert_eq!(given.to(0.0, 36), None);
+        // The page may answer after more keys, but not after any number.
+        for n in 0..100 {
+            given.give(1, 6.0 + f64::from(n), 0);
+        }
+        assert_eq!(given.to(5.0, 36), Some(1));
+        for n in 100..200 {
+            given.give(1, 6.0 + f64::from(n), 0);
+        }
+        assert_eq!((given.to(5.0, 36), given.to(205.0, 0)), (None, Some(1)));
+    }
+
+    #[test]
+    fn nyx_ignores_a_press_a_page_had_unless_it_is_handed_over() {
+        let mut given = Given::NONE;
+        given.give(1, 5.0, 11);
+        GIVEN.set(given);
+        assert!(!is_new_press(5.0, 11) && is_new_press(5.5, 11));
+        let handing = Handing::start();
+        assert!(is_new_press(5.0, 11), "a shortcut NyX takes from the page");
+        drop(handing);
+        assert!(!is_new_press(5.0, 11));
+        GIVEN.set(Given::NONE);
     }
 
     #[test]

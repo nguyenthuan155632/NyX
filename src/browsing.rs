@@ -73,6 +73,8 @@ const MOST_WANTS: usize = 32;
 const NO_MORE_FILES: &str = "This page may send no more files by itself";
 /// Why a page's window does not open.
 const ONE_WINDOW: &str = "This page may open one window for each click";
+/// Why ⌥⌘I shows nothing.
+const NO_INSPECTOR: &str = "WebKit did not open its inspector";
 /// What an agent is told of a page that is the person's.
 const NOT_YOURS: &str = "error  no page is open: the one here is the person’s; run nyx web open URL first";
 /// Log lines kept.
@@ -662,6 +664,11 @@ pub struct Page {
     /// When the person got the page from an agent: a file on its way since
     /// before is none of theirs.
     taken: Option<Instant>,
+    /// When an agent last got the page from the person: a file on its way
+    /// since before is none of the agent's.
+    driven: Option<Instant>,
+    /// The downloads on their way that the person clicked for, by number.
+    clicks: Vec<u64>,
     /// When the page last opened a window, until the next click.
     window: Option<Instant>,
     /// The files the page sent by itself, counting the first in any case.
@@ -685,6 +692,11 @@ pub struct Page {
     /// The page there is the person's, who did not hand it over: an agent
     /// came for the pane, and no page it may open is there yet.
     theirs: bool,
+    /// How many pages back the agent's first one is: those behind it are the
+    /// person's.
+    floor: Option<usize>,
+    /// The host of the address an agent opens, until a page is there.
+    coming: Option<String>,
     /// Whether an agent opened an address yet, and the host the first named.
     opened: bool,
     home: Option<String>,
@@ -733,6 +745,8 @@ impl Page {
             touched: None,
             going: false,
             taken: None,
+            driven: None,
+            clicks: Vec::new(),
             window: None,
             sent: 0,
             wants: VecDeque::new(),
@@ -745,6 +759,8 @@ impl Page {
             resumed: None,
             outcomes: VecDeque::new(),
             theirs: false,
+            floor: None,
+            coming: None,
             opened: false,
             home: None,
             once: None,
@@ -844,8 +860,16 @@ impl Page {
     /// The page of a load took the place of the one before.
     pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
-        // Not when the person's own page went on by itself.
-        self.theirs &= !host(self.here()).is_some_and(|to| self.allowed(&to));
+        let coming = self.coming.take();
+        if matches!(self.driver, Driver::Agent(_)) && self.floor.is_some_and(|floor| self.state.behind < floor) {
+            // The page itself went back to one of the person's.
+            self.theirs = true;
+            self.floor = None;
+        } else if self.theirs && host(self.here()).is_some_and(|to| self.allowed(&to) || coming.as_deref() == Some(to.as_str())) {
+            // Not when the person's own page went on by itself.
+            self.theirs = false;
+            self.floor = Some(self.state.behind);
+        }
         // A page the person went to, or the last click led to after all, is
         // another one, which was refused nothing yet.
         let mut other = !matches!(self.driver, Driver::Agent(_)) || self.late.take().is_some();
@@ -932,6 +956,7 @@ impl Page {
     pub fn failed(&mut self, url: String, failure: Failure, now: Instant) -> Vec<Effect> {
         let mut out = vec![Effect::Redraw];
         self.rests(now);
+        self.coming = None;
         let url = if url.is_empty() { self.url().to_string() } else { url };
         let text = failure_reply(&url, &failure);
         self.shown = Shown::Failed { url, failure };
@@ -939,6 +964,17 @@ impl Page {
             self.finish(text, &mut out);
         }
         self.settle(out, now)
+    }
+
+    /// The person asked for the inspector: whether WebKit opens it. Said in
+    /// the status line when it does not.
+    pub fn inspected(&mut self, opens: bool) {
+        if !opens {
+            self.notice = Some(NO_INSPECTOR.into());
+        } else if self.notice.as_deref() == Some(NO_INSPECTOR) {
+            self.notice = None;
+        }
+        self.status = self.status_text();
     }
 
     /// The page was not loaded again, for the reason `why` (it would send a
@@ -1070,18 +1106,36 @@ impl Page {
         self.taken = Some(now);
     }
 
+    /// Download `id` began at `at`. A click of the person is for the first
+    /// that begins after it, however long the servers take.
+    pub fn began(&mut self, id: u64, at: Instant) {
+        if self.clicked(at) && self.taken.is_none_or(|t| at >= t) {
+            self.unclick();
+            if !self.driven_at(at) {
+                self.clicks.push(id);
+            }
+        }
+    }
+
+    /// Whether what the page began at `at` is the doing of the agent that
+    /// drives now.
+    fn driven_at(&self, at: Instant) -> bool {
+        matches!(self.driver, Driver::Agent(_)) && self.driven.is_none_or(|t| at >= t)
+    }
+
     /// The page sends a file: download `id`, to be saved as `name`. While an
     /// agent drives, the person is asked first: the effects. `None`: it is
-    /// saved, as the person clicked for it, or it is the page's first.
+    /// saved, as the person clicked for it (see `began`), or it is the page's
+    /// first.
     /// `foreign`: a frame of another site sends it. `began`: when it did, as
     /// a server can take its time.
     pub fn download(&mut self, id: u64, name: &str, from: &str, foreign: bool, began: Instant, now: Instant) -> Option<Vec<Effect>> {
-        let clicked = self.clicked(began) && self.taken.is_none_or(|at| began >= at);
-        if clicked {
-            self.unclick();
-        }
-        if !matches!(self.driver, Driver::Agent(_)) {
-            return self.sends(id, name, from, clicked, foreign, now);
+        let clicked = self.clicks.contains(&id);
+        self.clicks.retain(|&c| c != id);
+        if !self.driven_at(began) {
+            // None is free once an agent drives.
+            let free = !foreign && !matches!(self.driver, Driver::Agent(_));
+            return self.sends(id, name, from, clicked, free, now);
         }
         let mut out = Vec::new();
         // A file that a page sends once it is there is not what was opened.
@@ -1104,9 +1158,10 @@ impl Page {
         Some(self.settle(out, now))
     }
 
-    /// The same while the person has the page.
-    fn sends(&mut self, id: u64, name: &str, from: &str, clicked: bool, foreign: bool, now: Instant) -> Option<Vec<Effect>> {
-        if clicked || (self.sent == 0 && !foreign) {
+    /// The same for a file that no agent led to. `free`: it needs no click
+    /// when it is the page's first.
+    fn sends(&mut self, id: u64, name: &str, from: &str, clicked: bool, free: bool, now: Instant) -> Option<Vec<Effect>> {
+        if clicked || (self.sent == 0 && free) {
             self.sent = self.sent.max(1);
             return None;
         }
@@ -1129,6 +1184,7 @@ impl Page {
     pub fn downloaded(&mut self, id: u64, result: Result<&Path, &str>, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         self.offered.take_if(|o| o.0 == id);
+        self.clicks.retain(|&c| c != id);
         if let Some(want) = self.wants.iter().position(|w| w.id == id).and_then(|at| self.wants.remove(at)) {
             // It broke off before the person answered.
             let text = format!("error  the file was not downloaded: {}", tidy(result.err().unwrap_or_default()));
@@ -1376,6 +1432,7 @@ impl Page {
                     if matches!(job.act, Act::Open { .. }) && !job.arrived {
                         // Stopped, or answered with nothing to show: what is
                         // there is the page before.
+                        self.coming = None;
                         self.finish("error  the page did not load".into(), &mut out);
                     } else {
                         self.loaded(now, &mut out);
@@ -1433,7 +1490,7 @@ impl Page {
         if answer == Answer::Always && !site {
             return out;
         }
-        let Some(Asked { prompt, held, line, waiters, unasked, patience, .. }) = self.asked.take() else { return out };
+        let Some(Asked { prompt, mut held, line, waiters, unasked, patience, .. }) = self.asked.take() else { return out };
         self.eval(pagescript::unmark(), &mut out);
         out.push(Effect::Redraw);
         let to = match &prompt.ask {
@@ -1474,6 +1531,9 @@ impl Page {
         let line = self.write(held.verb(), held.subject(), "now");
         self.now = held.doing();
         let mut arrived = false;
+        if let Act::Open { url, .. } = &mut held {
+            self.anew(url);
+        }
         let stage = match &held {
             // Not described again: the script compares the form with what it
             // said when the person was asked.
@@ -1481,6 +1541,7 @@ impl Page {
             Act::Type { id, text, password, .. } => Stage::Fill(self.eval(pagescript::fill(*id, text, *password), &mut out)),
             Act::Open { url, .. } => {
                 arrived = self.same_page(url);
+                self.coming = host(url);
                 self.load(url, &mut out);
                 Stage::Load { quiet: arrived.then(|| now + QUIET) }
             }
@@ -1632,6 +1693,7 @@ impl Page {
         pause.waiters.append(&mut waiters);
         self.driver = Driver::Paused(name);
         self.taken(now);
+        self.coming = None;
         self.resumed = None;
         self.wanted = None;
         self.late = None;
@@ -1648,6 +1710,8 @@ impl Page {
         self.driver = Driver::Agent(name.clone());
         // Given on purpose, whatever page it is.
         self.theirs = false;
+        self.floor = None;
+        self.driven = Some(now);
         self.eval(pagescript::unmark(), &mut out);
         let tag = self.changes(&mut out);
         let mut tickets = Vec::new();
@@ -1798,6 +1862,8 @@ impl Page {
         }
         self.driver = Driver::Person;
         self.theirs = false;
+        self.floor = None;
+        self.coming = None;
         self.resumed = None;
         self.wanted = None;
         self.late = None;
@@ -1846,6 +1912,13 @@ impl Page {
     fn same_page(&self, url: &str) -> bool {
         let page = |u: &str| u.split('#').next().unwrap_or_default().to_string();
         url.contains('#') && page(url) == page(&self.state.url)
+    }
+
+    /// An agent's page is to load anew, not to be a part of the person's.
+    fn anew(&self, url: &mut String) {
+        if self.theirs && self.same_page(url) {
+            url.truncate(url.find('#').unwrap_or(url.len()));
+        }
     }
 
     /// Runs `act` for the person, who has the page from then on.
@@ -2011,7 +2084,11 @@ impl Page {
 
     /// Starts a command of the agent `name`, which drives from now on.
     fn start(&mut self, ticket: u64, name: String, mut act: Act, patience: Duration, now: Instant, out: &mut Vec<Effect>) {
-        self.theirs |= self.driver == Driver::Person && self.shown != Shown::Blank;
+        if self.driver == Driver::Person {
+            self.theirs = self.shown != Shown::Blank;
+            self.floor = None;
+            self.driven = Some(now);
+        }
         self.driver = Driver::Agent(name);
         self.resumed = None;
         self.notice = None;
@@ -2022,10 +2099,7 @@ impl Page {
         if let Act::Open { url, .. } = &mut act {
             self.calm();
             *url = address(url, &self.shared.search);
-            if self.theirs && self.same_page(url) {
-                // Its page is to load anew, not to be a part of theirs.
-                url.truncate(url.find('#').unwrap_or(url.len()));
-            }
+            self.anew(url);
         }
         let line = self.write(act.verb(), act.subject(), "now");
         self.now = act.doing();
@@ -2075,6 +2149,7 @@ impl Page {
                     return self.ask_site(None, url, out);
                 }
                 let same = self.same_page(&url);
+                self.coming = Some(to);
                 self.load(&url, out);
                 self.stage(Stage::Load { quiet: quiet.filter(|_| same) }, now);
                 if let Some(job) = &mut self.job {
@@ -2099,7 +2174,8 @@ impl Page {
                 self.shown = Shown::Page;
                 self.loaded(now, out);
             }
-            Act::Back if !self.state.can_back => self.finish("error  there is no page before this one".into(), out),
+            // Behind the agent's first page are the person's.
+            Act::Back if !self.state.can_back || self.floor.is_some_and(|floor| self.state.behind <= floor) => self.finish("error  there is no page before this one".into(), out),
             Act::Forward if !self.state.can_forward => self.finish("error  there is no page after this one".into(), out),
             Act::Back | Act::Forward => {
                 out.push(if matches!(act, Act::Back) { Effect::Back } else { Effect::Forward });
@@ -2198,6 +2274,10 @@ impl Page {
         }
         if matches!(job.act, Act::Type { .. }) {
             return self.finish("ok".into(), out);
+        }
+        // It led back to the person's page.
+        if self.theirs && !matches!(job.act, Act::Open { .. }) {
+            return self.finish(NOT_YOURS.into(), out);
         }
         if matches!(job.act, Act::Open { link: None, .. }) {
             let tag = self.number(out);
@@ -3232,6 +3312,7 @@ mod tests {
         }
 
         fn sends_file(&mut self, id: u64) {
+            self.page.began(id, self.now);
             self.out = self.page.download(id, "report.pdf", "files.test", false, self.now, self.now).expect("an agent drives");
         }
     }
@@ -3292,7 +3373,13 @@ mod tests {
 
     /// Whether the page's file `id` is saved without asking.
     fn sends(p: &mut Pane, id: u64, foreign: bool) -> bool {
-        let out = p.page.download(id, "report.pdf", "files.test", foreign, p.now, p.now);
+        p.page.began(id, p.now);
+        arrives(p, id, foreign, p.now)
+    }
+
+    /// The same for one that began at `began`.
+    fn arrives(p: &mut Pane, id: u64, foreign: bool, began: Instant) -> bool {
+        let out = p.page.download(id, "report.pdf", "files.test", foreign, began, p.now);
         let saved = out.is_none();
         p.out = out.unwrap_or_default();
         saved
@@ -3707,6 +3794,15 @@ mod tests {
     }
 
     #[test]
+    fn an_inspector_that_does_not_open_is_said() {
+        let mut p = persons();
+        p.page.inspected(false);
+        assert_eq!(p.page.view().status, NO_INSPECTOR);
+        p.page.inspected(true);
+        assert_eq!(p.page.view().status, "Loaded");
+    }
+
+    #[test]
     fn a_click_opens_one_window() {
         let mut p = persons();
         p.page.touched(p.now);
@@ -3755,6 +3851,7 @@ mod tests {
         let mut p = persons();
         p.page.touched(p.now);
         let began = p.now;
+        p.page.began(3, began);
         p.now += CLICK * 3;
         assert_eq!(p.page.download(3, "report.pdf", "files.test", true, began, p.now), None);
         // A page that is slow to come is still where the click led.
@@ -3778,9 +3875,65 @@ mod tests {
             assert!(p.prompt().is_some(), "asked about");
             // Nor by a click that came after it began.
             p.page.touched(p.now);
+            p.page.began(2, began);
             assert!(p.page.download(2, "report.pdf", "files.test", false, began, p.now).is_some());
             assert!(sends(&mut p, 3, false), "but one they clicked for");
         }
+    }
+
+    #[test]
+    fn each_click_is_for_the_file_that_began_with_it() {
+        let mut p = persons();
+        assert!(sends(&mut p, 1, false), "the free one");
+        let first = p.now;
+        p.page.touched(p.now);
+        p.page.began(2, p.now);
+        p.now += Duration::from_secs(1);
+        let second = p.now;
+        p.page.touched(p.now);
+        p.page.began(3, p.now);
+        // One the page sends meanwhile, and answers at once.
+        assert!(!sends(&mut p, 4, false));
+        p.now += CLICK * 2;
+        assert!(arrives(&mut p, 3, false, second) && arrives(&mut p, 2, false, first));
+        assert!(!sends(&mut p, 5, false));
+        // It broke off with no question asked.
+        p.page.touched(p.now);
+        p.page.began(6, p.now);
+        p.out = p.page.downloaded(6, Err("The network went"), p.now);
+        assert!(p.page.clicks.is_empty());
+    }
+
+    #[test]
+    fn a_file_the_person_clicked_for_stays_theirs_when_an_agent_drives() {
+        // Handed back meanwhile.
+        let mut p = Pane::open();
+        p.take_over();
+        p.pass(100);
+        let began = p.now;
+        p.page.touched(began);
+        p.page.began(5, began);
+        p.page.began(6, began);
+        p.pass(100);
+        p.hand_back();
+        p.answer_eval(changes(&[], None));
+        assert!(arrives(&mut p, 5, false, began));
+        assert!(!arrives(&mut p, 6, false, began), "no click was for it");
+        // An agent came for the pane: its step goes on, and it hears nothing.
+        let mut p = persons();
+        let began = p.now;
+        p.page.touched(began);
+        p.page.began(5, began);
+        p.page.began(6, began);
+        p.pass(100);
+        p.run(20, Command::Open(URL.into()));
+        assert!(arrives(&mut p, 5, false, began));
+        assert!(!arrives(&mut p, 6, false, began) && p.silent());
+        p.run(21, Command::Status);
+        assert!(p.said(21).ends_with("the person’s page asks them something"), "{:?}", p.out);
+        p.arrive(URL, "Surface");
+        p.answer_eval(snapshot(4, 6, "Surface"));
+        assert!(p.said(20).starts_with("ok  “Surface”"));
     }
 
     /// The person's page, with `claude` about to open `url` in its pane.
@@ -3844,6 +3997,104 @@ mod tests {
         p.answer_eval(changes(&[], None));
         p.run(50, Command::Read(vec![]));
         assert!(p.ran(pagescript::snapshot(4)), "{:?}", p.out);
+    }
+
+    impl Pane {
+        /// As `arrive`, with so many pages behind.
+        fn arrive_at(&mut self, url: &str, behind: usize) {
+            for loading in [true, false] {
+                let state = State { url: url.into(), title: "A page".into(), loading, can_back: true, behind, ..State::default() };
+                self.out = self.page.changed(state, self.now);
+                self.out = if loading { self.page.committed(self.now) } else { self.page.finished(self.now) };
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_does_not_go_back_to_the_persons_page() {
+        const NONE: &str = "error  there is no page before this one";
+        for theirs in ["https://docs.nyx.test/private", "https://bank.test/"] {
+            let mut p = persons();
+            p.page.touched(p.now);
+            p.arrive_at(theirs, 3);
+            p.run(20, Command::Open(URL.into()));
+            p.arrive_at(URL, 4);
+            p.answer_eval(snapshot(4, 6, "Surface"));
+            assert!(p.said(20).starts_with("ok"));
+            p.run(21, Command::Back);
+            assert_eq!(p.said(21), NONE, "{theirs}");
+            assert!(!p.out.contains(&Effect::Back) && p.prompt().is_none());
+            // Its own it may.
+            p.run(22, Command::Open("https://docs.nyx.test/report".into()));
+            p.arrive_at("https://docs.nyx.test/report", 5);
+            p.answer_eval(snapshot(6, 8, "Report"));
+            p.run(23, Command::Back);
+            assert!(p.out.contains(&Effect::Back));
+            p.arrive_at(URL, 4);
+            assert!(p.said(23).starts_with("ok"));
+            p.run(24, Command::Back);
+            assert_eq!(p.said(24), NONE);
+            // Handed over, all of it is.
+            p.take_over();
+            p.hand_back();
+            p.answer_eval(changes(&[], None));
+            p.run(25, Command::Back);
+            assert!(p.out.contains(&Effect::Back) && p.silent());
+        }
+    }
+
+    #[test]
+    fn a_page_that_goes_back_itself_shows_the_agent_nothing_of_the_persons() {
+        let mut p = persons();
+        p.page.touched(p.now);
+        p.arrive_at("https://docs.nyx.test/private", 3);
+        p.run(20, Command::Open(URL.into()));
+        p.arrive_at(URL, 4);
+        p.answer_eval(snapshot(4, 6, "Surface"));
+        let tag = pressed(&mut p, 21);
+        p.answer_tag(tag, done());
+        p.arrive_at("https://docs.nyx.test/private", 3);
+        assert_eq!(p.said(21), NOT_YOURS);
+        sees_nothing(&mut p);
+        // Its next page is its own again.
+        p.run(50, Command::Open(URL.into()));
+        p.arrive_at(URL, 4);
+        p.answer_eval(snapshot(6, 8, "Surface"));
+        assert!(p.said(50).starts_with("ok"));
+        p.run(51, Command::Read(vec![]));
+        assert!(p.silent());
+    }
+
+    #[test]
+    fn a_page_allowed_once_that_came_late_is_the_agents() {
+        let mut p = comes_for("https://slow.example/");
+        p.answer(Answer::Once);
+        p.state("https://slow.example/", "", true);
+        p.pass(PATIENCE.as_millis() as u64);
+        p.arrive("https://slow.example/", "Slow");
+        p.run(21, Command::Read(vec![]));
+        assert!(p.ran(pagescript::snapshot(4)), "{:?}", p.out);
+        // Another page than that one is still the person's.
+        let mut p = comes_for("https://slow.example/");
+        p.answer(Answer::Once);
+        p.pass(PATIENCE.as_millis() as u64);
+        p.arrive("https://bank.test/again", "Balance");
+        sees_nothing(&mut p);
+    }
+
+    #[test]
+    fn a_part_of_the_persons_page_loads_anew_for_an_agent() {
+        let mut p = persons();
+        p.state("https://app.test/#/inbox", "Inbox", false);
+        p.run(20, Command::Open(URL.into()));
+        // The server sends it on.
+        p.out = p.page.blocked("https://app.test/#/".into(), p.now);
+        p.answer(Answer::Once);
+        assert_eq!(p.loads(), ["https://app.test/"]);
+        p.pass(400);
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Eval { .. })), "{:?}", p.out);
+        p.arrive("https://app.test/", "App");
+        assert!(p.ran(pagescript::snapshot(4)));
     }
 
     /// The tag of a click that just landed on a button that sends no form.

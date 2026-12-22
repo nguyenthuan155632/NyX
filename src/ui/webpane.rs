@@ -135,8 +135,9 @@ pub fn bands(pane: Rect, view: &View, extras: &Extras, scale: f32, measure: &mut
 
 /// Draws the pane's chrome and registers its hit regions. `index` is the
 /// pane's place in the window's pane list, as other pane hits use it.
-/// Everything goes under the palettes and popovers.
-pub(super) fn draw(ui: &mut Ui, pane: Rect, focused: bool, index: usize, view: &View, extras: &Extras) {
+/// Everything goes under the palettes and popovers. A pane with the focus
+/// can be without the keys, while a tab gets its name.
+pub(super) fn draw(ui: &mut Ui, pane: Rect, (focused, keys): (bool, bool), index: usize, view: &View, extras: &Extras) {
     let plan = plan(ui, pane, view, extras);
     let hover = match ui.hover {
         Hit::WebExtra(i, hit) if i == index => hit,
@@ -145,7 +146,7 @@ pub(super) fn draw(ui: &mut Ui, pane: Rect, focused: bool, index: usize, view: &
     let b = plan.bands;
     let mood = Mood::of(view);
     // The address has the keys while it is edited, whatever else is open.
-    let keys = focused && view.editing.is_none();
+    let (typing, keys) = (keys, keys && view.editing.is_none());
     let mut out = Vec::new();
     let (border, width) = match (mood, focused) {
         (Mood::You, false) => (BORDER, ui.hair),
@@ -155,7 +156,7 @@ pub(super) fn draw(ui: &mut Ui, pane: Rect, focused: bool, index: usize, view: &
     // leave a notch between the frame and the page.
     framed(&mut out, pane, 0.0, SURFACE_1, border, width);
     if b.address.h > 0.0 {
-        address_row(ui, &mut out, b.address, plan.narrow, index, view, (extras, hover));
+        address_row(ui, &mut out, b.address, plan.narrow, index, view, (extras, hover, typing));
     }
     if let (Some(r), Some(v)) = (b.suggestions, extras.suggestions) {
         let hits = draw_suggestions(ui, &mut out, r, v, hover);
@@ -722,7 +723,7 @@ fn tool(ui: &mut Ui, out: &mut Vec<Prim>, (x, cy): (f32, f32), g: Glyph, hit: Hi
     }
 }
 
-fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: usize, view: &View, (extras, hover): (&Extras, webextras::Hit)) {
+fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: usize, view: &View, (extras, hover, keys): (&Extras, webextras::Hit, bool)) {
     let (s, hair) = (ui.s, ui.hair);
     quad(out, Rect::new(r.x, r.y + r.h - hair, r.w, hair), 0.0, BORDER);
     let cy = r.y + (r.h - hair) / 2.0;
@@ -766,6 +767,11 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
     if let Some(edit) = view.editing
         && field.w >= 24.0 * s
     {
+        if !keys {
+            webextras::still_field(ui, out, &edit.view(), field, "");
+            ui.hits.push((field, hit));
+            return;
+        }
         // The tabs' field draws in the layer itself: after what is there.
         ui.under.append(out);
         tab_field(ui, &edit.view(), field, 13.0 * s);
@@ -1731,6 +1737,11 @@ mod tests {
     }
 
     fn drawn_with(page: &Page, extras: &Extras, pane: Rect, scale: f32, focused: bool) -> Drawn {
+        drawn_as(page, extras, pane, scale, (focused, focused))
+    }
+
+    /// `focus`: whether the pane has it, and whether it has the keys.
+    fn drawn_as(page: &Page, extras: &Extras, pane: Rect, scale: f32, focus: (bool, bool)) -> Drawn {
         let mut m = Fake;
         let mut ui = Ui {
             s: scale,
@@ -1742,7 +1753,7 @@ mod tests {
             hits: Vec::new(),
             caret: None,
         };
-        draw(&mut ui, pane, focused, 3, &page.view(), extras);
+        draw(&mut ui, pane, focus, 3, &page.view(), extras);
         let (mut labels, mut quads) = (Vec::new(), Vec::new());
         assert!(ui.over.is_empty(), "nothing over the palettes");
         for p in ui.under {
@@ -2322,6 +2333,24 @@ mod tests {
             assert_eq!(drawn_with(&editing, &extras, at, 1.0, true).caret, address);
             assert_eq!(drawn_with(&page, &extras, at, 1.0, false).caret, None);
         }
+    }
+
+    #[test]
+    fn a_pane_without_the_keys_shows_no_caret_while_a_tab_gets_its_name() {
+        let editing = Page { editing: Some(Rename::new("docs.nyx.test", true)), ..Page::person() };
+        let find = Find::default();
+        let extras = Extras { find: Some(&find), find_keys: true, ..Extras::default() };
+        let at = pane(744.0, 500.0);
+        for (page, extras) in [(&editing, &Extras::default()), (&Page::person(), &extras)] {
+            let with = drawn_as(page, extras, at, 1.0, (true, true));
+            let without = drawn_as(page, extras, at, 1.0, (true, false));
+            assert_eq!((with.caret.is_some(), without.caret), (true, None));
+            // It still looks like the focused pane, and a click works.
+            assert_eq!(without.quads[0], with.quads[0]);
+            assert!(without.has(Hit::WebAddress(3)));
+        }
+        let still = drawn_as(&editing, &Extras::default(), at, 1.0, (true, false));
+        assert!(still.labels.iter().any(|l| l.text.contains("docs.nyx.test")), "what was typed stays");
     }
 
     #[test]

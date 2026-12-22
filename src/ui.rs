@@ -204,6 +204,8 @@ pub struct WebChrome<'a> {
     pub extras: webpane::Extras<'a>,
     /// The pane has the focus, whether or not the others are dimmed.
     pub focused: bool,
+    /// It has the keys too: no tab's name, say, is being typed.
+    pub keys: bool,
 }
 
 pub struct UiState<'a> {
@@ -1349,7 +1351,7 @@ fn overlaps(a: &Rect, b: &Rect) -> bool {
 fn pane_chrome(ui: &mut Ui, st: &UiState, clear: &dyn Fn(Rect) -> bool) {
     for (i, p) in st.panes.iter().enumerate() {
         if let Some(web) = &p.web {
-            webpane::draw(ui, p.rect, web.focused, i, &web.view, &web.extras);
+            webpane::draw(ui, p.rect, (web.focused, web.keys), i, &web.view, &web.extras);
         }
         if let Some(on) = p.chip
             && clear(crate::previewing::chip_rect(p.rect, ui.s, CHIP_W))

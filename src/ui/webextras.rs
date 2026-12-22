@@ -197,7 +197,7 @@ fn field(ui: &mut Ui, out: &mut Vec<Prim>, hits: &mut Hits, edit: &TabEdit, r: R
 }
 
 /// A field that does not have the keys.
-fn still_field(ui: &mut Ui, out: &mut Vec<Prim>, edit: &TabEdit, r: Rect, empty: &str) {
+pub(super) fn still_field(ui: &mut Ui, out: &mut Vec<Prim>, edit: &TabEdit, r: Rect, empty: &str) {
     let s = ui.s;
     framed(out, r, 6.0 * s, WINDOW, BORDER, ui.hair);
     let (says, c) = if edit.text.is_empty() { (empty.to_string(), DIM) } else { (head(&clean(&edit.text), LINE_CHARS), TEXT_2) };
