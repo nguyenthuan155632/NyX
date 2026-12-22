@@ -1424,6 +1424,7 @@ fn verb(v: Verb) -> (&'static str, Glyph, Rgba) {
         Verb::Press => ("Press", Glyph::Letter, PURPLE),
         Verb::Read => ("Read", Glyph::Lines, PURPLE),
         Verb::Scroll => ("Scroll", Glyph::Lines, PURPLE),
+        Verb::Wait => ("Wait", Glyph::Lines, PURPLE),
         Verb::Ask => ("Ask", Glyph::Ask, ORANGE),
         Verb::You => ("You", Glyph::Person, MINT),
         Verb::Back => ("Back", Glyph::Back, PURPLE),

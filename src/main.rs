@@ -8084,6 +8084,8 @@ impl App {
             self.uncover_page(id);
         }
         let command = if reads { browsing::Command::AndRead(Box::new(command)) } else { command };
+        // What it fetches already is not the doing of the command.
+        self.look_at_page(id);
         let ticket = self.tickets.open(id, now);
         self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
         self.tickets.first(ticket)
@@ -8213,6 +8215,11 @@ impl App {
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
                 Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
+                Event::Holds { pane, tag } => {
+                    // Whether it still fetches something is only known by looking.
+                    self.look_at_page(pane);
+                    self.on_page(pane, |page, now| page.holds(tag, now));
+                }
                 Event::Shot { pane, tag, png } => {
                     let write = |file: &std::path::Path| {
                         let png = png?;
@@ -8342,9 +8349,7 @@ impl App {
             }
         }
         for (page, ticket) in self.tickets.sweep(now) {
-            if let Some(web) = self.web_mut(page) {
-                web.page.forget(ticket);
-            }
+            self.on_page(page, |page, now| page.forget(ticket, now));
         }
         if let Some(at) = self.tickets.due() {
             sooner(at);

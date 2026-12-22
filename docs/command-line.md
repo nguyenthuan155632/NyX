@@ -96,6 +96,9 @@ nyx web press Return e4              # press a key in a field, or on an element
 nyx web press PageDown               # press a key where the focus is
 nyx web wait p2 --timeout 90         # wait for the answer to a prompt
 nyx web wait                         # wait until the page is handed back or needs you
+nyx web wait --text "3 results"      # wait until this text is on the page
+nyx web wait --gone "Loading…"       # wait until this text is gone
+nyx web wait --quiet                 # wait until the page stops changing
 nyx web back                         # go back a page
 nyx web forward                      # go forward a page
 nyx web reload                       # load the page again
@@ -118,10 +121,30 @@ After that, `back` goes no further than that first page; `forward` can reach a
 page of yours that was ahead. Handing the page back lifts all of this.
 [Known limits](browser.md#a-pane-that-held-a-page-of-yours) has the details.
 
-`open` answers once the page has loaded and starts no other load for 0.4
-seconds. One that shows nothing by then is looked at again for up to 3 seconds,
-but not past the time the command waits. A page can still add to itself later:
-`read` it again.
+`open`, `reload`, `back`, `forward`, `click`, `press`, `type` and `scroll`
+answer once the page has come to rest: nothing loads, and nothing in it has changed for 0.15
+seconds. A page that is still from the start is answered as soon as that is
+sure. One that goes on changing or loading is answered all the same, with a
+`note` that says so:
+
+- after a page has loaded, 3 seconds after its document was there;
+- after a click, a key or typing that loads no other page, or once a scroll
+  is over, after 1.5 seconds;
+- never later than `--timeout` allows.
+
+```
+$ nyx web click e9
+ok  “Prices”
+note  the page was still changing; nyx web wait --text or --quiet waits longer
+```
+
+What an element's style does to its place or colour does not count as a change,
+nor does the mark NyX puts on what the agent points at. What a click or a key
+asks the server for is waited for as well, up to the same limit. A page
+that does something only later, on a timer, looks as if it were done: `wait` for
+that (see below) and `read` it again. A page opened that shows nothing by then
+is looked at again for up to 3 seconds after it has loaded, but not past the
+time the command waits.
 
 When NyX stopped something the page tried by itself, such as sending a form,
 the next reply that starts with `ok` ends with a line that starts with `note`
@@ -181,8 +204,12 @@ the text.
 skipped. `up`, `top` and `bottom` go elsewhere, a number says how many screens,
 and a reference scrolls that element, or the nearest thing around it that
 scrolls. Where the page itself stands still, what is in the middle of it is
-scrolled. The command answers when it stands again, with `note  at the bottom`
-or `note  at the top` when it got there. You are asked nothing.
+scrolled. The command answers when it stands again and the page has stopped
+changing, with `note  at the bottom` or `note  at the top` when that is where
+it is then. A page that has grown meanwhile is not at its bottom any more. One
+that asks its server for more because it was scrolled is not waited for unless
+it changes at once: what comes later is there for the next `read` or `scroll`.
+You are asked nothing.
 
 `shot` says how large the page is and how far it is scrolled:
 
@@ -222,6 +249,32 @@ denied  the person chose Don’t allow
 the text of a message or question the page puts up. While you have the page
 it waits for you to hand it back.
 
+With `--text`, `--gone` or `--quiet`, `wait` waits for the page, not for you.
+It is for what the other commands do not wait for by themselves: a page that
+takes longer than their limit, or that does something only after a pause.
+
+- `wait --text TEXT` ends when TEXT is in the text of the page as `read` prints
+  it, at once if it is there already. Small and capital letters are told apart;
+  spaces and line breaks count as one space. TEXT is one argument: quote it.
+- `wait --gone TEXT` ends when TEXT is not there, also at once if it never was.
+- `wait --quiet` ends when nothing loads and nothing in the page has changed
+  for 0.3 seconds. A page that only waits for a timer does not change meanwhile,
+  so it counts as quiet; so may one that waits for its server.
+
+```
+$ nyx web click e7
+ok  “Orders”
+$ nyx web wait --text "3 results"
+ok  “3 results” is on the page
+```
+
+These wait 10 seconds, or as long as `--timeout` says, and then print
+`timed-out` with the reason. If the page goes on to another meanwhile, they go
+on in that one. They do nothing in the page and ask you nothing. When you take
+over they end with `paused`; when a prompt opens, with `needs-permission`; when
+the page puts up a message, with `error`. Other commands for the page stand in
+line until the wait is over.
+
 A download works the same way. Once you allow it, `wait` returns when the
 file is there, with its path. The page can be used meanwhile, and a download
 goes on when the `wait` for it runs out.
@@ -247,7 +300,7 @@ detail; more lines may follow.
 | `ok` | the command finished |
 | `needs-permission` | you have to answer first; the action has not run |
 | `denied` | you chose Don't allow |
-| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait`, ended with no answer; a prompt stays |
+| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait` (10 with `--text`, `--gone` or `--quiet`), ended with no answer; a prompt stays |
 | `paused` | you took over; nothing runs until you hand back |
 | `resumed` | you handed back; lists what you changed |
 | `stale-ref` | that reference has left the page, or the page changed between two parts; read it again |
@@ -259,10 +312,11 @@ detail; more lines may follow.
 | `error` | anything else, with the reason |
 
 A command waits up to 30 seconds for its result and then prints `loading`,
-or `timed-out` for a `wait`. `--timeout SECONDS`, with any command, waits
+or `timed-out` for a `wait`; one with `--text`, `--gone` or `--quiet` waits 10.
+`--timeout SECONDS`, with any command, waits
 that long instead, also for a slow page, and then prints `timed-out`. It can
-stand anywhere but right after the reference of `type`: what comes there is
-the text. The exit status is 0 for every result, so read the first word; it
+stand anywhere but right after the reference of `type`, or after `--text` or
+`--gone`: what comes there is the text. The exit status is 0 for every result, so read the first word; it
 is 1 when NyX cannot be reached or the command cannot be sent (more than
 64 KiB of text), and 2 when `--timeout` has no whole number after it or a word
 is not UTF-8 text, with the reason on standard error. `nyx web` works only
@@ -288,7 +342,8 @@ Nothing may follow the request line of the `tab` requests. For `web`,
 clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
 were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
 `pending <ticket>`, ask again with the words `["result","<ticket>"]` until
-the answer is something else; `nyx web` does so every 100 ms. A pane of a NyX
+the answer is something else; `nyx web` does so after 5 ms at first and every
+100 ms at the slowest. A pane of a NyX
 that has quit gets `ok\n` and nothing more. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is
