@@ -154,8 +154,9 @@ pub enum Event {
     Shot { pane: u64, tag: u64, ok: bool },
     /// The page asked for a new window, or a link was clicked with ⌘ or the
     /// middle button; NyX opens it as a tab. `front`: it is the one to show,
-    /// which it is not for such a click without ⇧.
-    NewTab { pane: u64, url: String, front: bool },
+    /// which it is not for such a click without ⇧. `asked`: it was one, on a
+    /// link.
+    NewTab { pane: u64, url: String, front: bool, asked: bool },
     /// The end of a `find`: whether there is a match, which is then selected
     /// and in view. `count`: how many the page has, and `at` which of them
     /// (from 1) is selected; `None` when that is not known.
@@ -164,8 +165,8 @@ pub enum Event {
     /// it comes from, or the page that made it; empty when unknown. `name`:
     /// what the site calls it, not to be used as a path as it is. `size`: in
     /// bytes, when the site says. `foreign`: a frame of another site than the
-    /// page's started it.
-    DownloadAsked { pane: u64, id: u64, host: String, name: String, size: Option<u64>, foreign: bool },
+    /// page's started it. `began`: when it became one.
+    DownloadAsked { pane: u64, id: u64, host: String, name: String, size: Option<u64>, foreign: bool, began: Instant },
     /// The file is all there.
     DownloadDone { pane: u64, id: u64, path: PathBuf },
     DownloadFailed { pane: u64, id: u64, why: String },
@@ -341,6 +342,7 @@ struct Download {
     from: String,
     /// That was a frame of another site than the page's.
     foreign: bool,
+    began: Instant,
     /// Told where the file goes, once.
     decide: Option<Reply<*mut AnyObject>>,
     /// Where it goes, and when that was said: no file was there then.
@@ -596,7 +598,7 @@ fn not_again(pane: u64, url: &str, dead: bool) -> Event {
 /// address.
 fn window_wanted(pane: u64, url: String, method: &str, front: bool) -> Event {
     if method.is_empty() || method.eq_ignore_ascii_case("GET") {
-        Event::NewTab { pane, url, front }
+        Event::NewTab { pane, url, front, asked: false }
     } else {
         Event::Unsent { pane, why: "NyX cannot send a form to a new window, so it was not sent".into() }
     }
@@ -1427,6 +1429,8 @@ impl Browser {
                 let _: bool = msg_send![&window, makeFirstResponder: &*self.view];
             }
         }
+        // What is held down now went to what had them until now.
+        HELD.set(HELD.get().taken(None));
     }
 
     pub fn has_keys(&self) -> bool {
@@ -1981,6 +1985,8 @@ struct Press {
     /// AppKit's `keyCode`, and whether the key is held down.
     code: u16,
     repeat: bool,
+    /// When it was, in seconds since the Mac started.
+    at: f64,
 }
 
 /// The characters a key press is known by: for a shortcut those NyX finds
@@ -2023,6 +2029,7 @@ unsafe fn press(event: *mut AnyObject) -> Option<Press> {
             ctrl: flags & CONTROL != 0,
             code,
             repeat: msg_send![event, isARepeat],
+            at: msg_send![event, timestamp],
         })
     }
 }
@@ -2036,6 +2043,7 @@ unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> b
     if !takes {
         return false;
     }
+    HELD.set(HELD.get().taken(Some(press.at)));
     // SAFETY: `this` is a live view and `event` the key event AppKit gave
     // it; every NSView answers `keyDown:`.
     unsafe {
@@ -2189,7 +2197,7 @@ extern "C" fn key_equivalent(this: &AnyObject, _sel: Sel, event: *mut AnyObject)
     // responder chain, as a menu item's action does.
     unsafe {
         let press = press(event);
-        if press.as_ref().is_some_and(|p| hand_over(this, p, event)) {
+        if press.as_ref().is_some_and(|p| hand_over(this, p, event) || !goes_on(this, p)) {
             return Bool::YES;
         }
         let Some(superclass) = AnyClass::get("WKWebView") else {
@@ -2208,19 +2216,46 @@ extern "C" fn key_equivalent(this: &AnyObject, _sel: Sel, event: *mut AnyObject)
     }
 }
 
-thread_local! {
-    /// The key a page was last given, by its pane and its code.
-    static HELD: Cell<Option<(u64, u16)>> = const { Cell::new(None) };
+/// The key that went down last.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// The pane whose page got it, and its code; `None` when NyX did.
+    key: Option<(u64, u16)>,
+    /// When it went down (see `Press::at`).
+    at: f64,
 }
 
-/// Whether the page gets this press of `key`. One held down since before
-/// the page had the keys is not the page's: the Return that went to an
-/// address would press the page's button too.
-fn goes_on(held: &Cell<Option<(u64, u16)>>, key: (u64, u16), repeat: bool) -> bool {
-    if !repeat {
-        held.set(Some(key));
+impl Held {
+    /// Whether the page gets a press of `key` at `at`, and what is held
+    /// then. One held down since before the page had the keys is not the
+    /// page's: the Return that went to an address would press the page's
+    /// button too. WebKit sends a press the page made nothing of round
+    /// again, maybe after another key went down: that one stays the last.
+    fn press(self, key: (u64, u16), at: f64, repeat: bool) -> (Held, bool) {
+        if repeat {
+            return (self, self.key == Some(key));
+        }
+        (if at >= self.at { Held { key: Some(key), at } } else { self }, true)
     }
-    held.get() == Some(key)
+
+    /// NyX took a key, at `at` when that is known.
+    fn taken(self, at: Option<f64>) -> Held {
+        Held { key: None, at: at.map_or(self.at, |at| at.max(self.at)) }
+    }
+}
+
+thread_local! {
+    static HELD: Cell<Held> = const { Cell::new(Held { key: None, at: 0.0 }) };
+}
+
+/// Whether the page in `view` gets this press (see `Held::press`).
+fn goes_on(view: &AnyObject, press: &Press) -> bool {
+    let Some(pane) = entry(view, |e| e.pane) else {
+        return true;
+    };
+    let (held, goes) = HELD.get().press((pane, press.code), press.at, press.repeat);
+    HELD.set(held);
+    goes
 }
 
 /// Keys AppKit does not offer as shortcuts (Escape, plain letters).
@@ -2228,12 +2263,7 @@ extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
     // SAFETY: as in `key_equivalent`.
     unsafe {
         if let Some(p) = press(event) {
-            if hand_over(this, &p, event) {
-                return;
-            }
-            if let Some(pane) = entry(this, |e| e.pane)
-                && !HELD.with(|held| goes_on(held, (pane, p.code), p.repeat))
-            {
+            if hand_over(this, &p, event) || !goes_on(this, &p) {
                 return;
             }
             if PRESSES.contains(&p.code)
@@ -2329,7 +2359,7 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                     return aside(Verdict::Download, None);
                 }
                 if let Some(front) = tab.filter(|_| !redirect && to.is_some()) {
-                    return aside(Verdict::Cancel, Some(Event::NewTab { pane, url: url.clone(), front }));
+                    return aside(Verdict::Cancel, Some(Event::NewTab { pane, url: url.clone(), front, asked: true }));
                 }
                 // A redirect goes on with what was let through.
                 if goes == Goes::Page && !redirect && sends_again(kind, &method) {
@@ -2432,7 +2462,7 @@ extern "C" fn became_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject
         let _: () = msg_send![&object, setDelegate: &*delegate];
         if let Some((pane, page)) = entry(view, |e| (e.pane, e.host.clone().unwrap_or_default())) {
             let (from, foreign) = started_by(&object, from, page);
-            let download = Download { view: view as usize, pane, object, from, foreign, decide: None, to: None };
+            let download = Download { view: view as usize, pane, object, from, foreign, began: Instant::now(), decide: None, to: None };
             DOWNLOADS.with(|d| d.borrow_mut().insert(next_id(), download));
         }
     }
@@ -2485,10 +2515,10 @@ extern "C" fn download_place(
                 let mut downloads = d.borrow_mut();
                 let download = downloads.get_mut(&id)?;
                 download.decide = Some(done.clone());
-                Some((download.pane, id, download.from.clone(), download.foreign))
+                Some((download.pane, id, download.from.clone(), download.foreign, download.began))
             })
         });
-        let Some((pane, id, from, foreign)) = asked else {
+        let Some((pane, id, from, foreign, began)) = asked else {
             // The view went before it came to this.
             return done.call((std::ptr::null_mut(),));
         };
@@ -2503,7 +2533,7 @@ extern "C" fn download_place(
             // Made by the page itself (`data:`).
             host = from;
         }
-        push(Event::DownloadAsked { pane, id, host, name, size, foreign });
+        push(Event::DownloadAsked { pane, id, host, name, size, foreign, began });
     }
 }
 
@@ -3041,13 +3071,40 @@ mod tests {
     #[test]
     fn a_page_gets_no_key_held_down_since_before_it_had_the_keys() {
         const RETURN: (u64, u16) = (1, 36);
-        let held = Cell::new(None);
+        let mut held = Held { key: None, at: 0.0 };
+        let press = |held: &mut Held, key, at, repeat| {
+            let (now, goes) = held.press(key, at, repeat);
+            *held = now;
+            goes
+        };
         // It went to the address: only the repeats come here.
-        assert!(!goes_on(&held, RETURN, true) && !goes_on(&held, RETURN, true));
+        assert!(!press(&mut held, RETURN, 1.0, true));
         // Pressed again it is the page's, for as long as it is held.
-        assert!(goes_on(&held, RETURN, false) && goes_on(&held, RETURN, true));
-        assert!(!goes_on(&held, (2, 36), true), "another page");
-        assert!(goes_on(&held, (1, 0), false) && !goes_on(&held, RETURN, true));
+        assert!(press(&mut held, RETURN, 2.0, false) && press(&mut held, RETURN, 2.5, true));
+        assert!(!press(&mut held, (2, 36), 2.6, true), "another page");
+        // The page had Return last, then the address had the keys and its
+        // Return gave them back.
+        held = held.taken(None);
+        assert!(!press(&mut held, RETURN, 4.0, true));
+        // The same when NyX took the key from the page, as an answer.
+        assert!(press(&mut held, RETURN, 5.0, false));
+        held = held.taken(Some(6.0));
+        assert!(!press(&mut held, RETURN, 6.5, true));
+        assert!(press(&mut held, (1, 0), 7.0, false) && !press(&mut held, RETURN, 7.5, true));
+    }
+
+    #[test]
+    fn a_press_sent_round_again_does_not_end_the_key_held_since() {
+        let (a, b) = ((1, 0), (1, 11));
+        let held = Held { key: None, at: 0.0 };
+        let (held, _) = held.press(a, 1.0, false);
+        let (held, _) = held.press(b, 1.1, false);
+        let (held, goes) = held.press(a, 1.0, false);
+        assert!(goes, "WebKit waits for it");
+        assert!(held.press(b, 1.6, true).1);
+        // Nor does it undo that NyX took a key since.
+        let (held, _) = held.taken(Some(2.0)).press(b, 1.1, false);
+        assert!(!held.press(b, 2.5, true).1);
     }
 
     #[test]
@@ -3164,7 +3221,7 @@ mod tests {
     #[test]
     fn a_form_for_a_new_window_is_not_sent_without_what_it_holds() {
         let url = || "https://a.test/pay".to_string();
-        assert_eq!(window_wanted(3, url(), "GET", true), Event::NewTab { pane: 3, url: url(), front: true });
+        assert_eq!(window_wanted(3, url(), "GET", true), Event::NewTab { pane: 3, url: url(), front: true, asked: false });
         assert!(matches!(window_wanted(3, url(), "POST", true), Event::Unsent { pane: 3, .. }));
     }
 
@@ -3416,7 +3473,7 @@ mod tests {
             // SAFETY: a plain NSObject in place of the WKDownload, which is
             // sent nothing before it has a place.
             let object: Retained<AnyObject> = unsafe { msg_send_id![class!(NSObject), new] };
-            let download = Download { view: Retained::as_ptr(&view) as usize, pane: 7, object, from: String::new(), foreign: false, decide: Some(decide), to: None };
+            let download = Download { view: Retained::as_ptr(&view) as usize, pane: 7, object, from: String::new(), foreign: false, began: Instant::now(), decide: Some(decide), to: None };
             DOWNLOADS.with(|d| d.borrow_mut().insert(id, download));
         };
         let dir = std::env::temp_dir().join(format!("nyx-download-{}", std::process::id()));
@@ -3483,6 +3540,7 @@ mod tests {
                 object: object.clone(),
                 from: "docs.test".into(),
                 foreign: false,
+                began: Instant::now(),
                 decide: None,
                 to: None,
             };
@@ -3505,8 +3563,9 @@ mod tests {
                 completionHandler: &*done
             ];
         }
-        let asked = Event::DownloadAsked { pane: 7, id: 1, host: "docs.test".into(), name: "x.txt".into(), size: Some(1), foreign: false };
-        assert_eq!(take_events(), [asked]);
+        let events = take_events();
+        let [Event::DownloadAsked { pane: 7, id: 1, host, name, size: Some(1), foreign: false, .. }] = &events[..] else { panic!("{events:?}") };
+        assert_eq!((host.as_str(), name.as_str()), ("docs.test", "x.txt"));
     }
 
     #[test]

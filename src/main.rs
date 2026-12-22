@@ -61,6 +61,7 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId};
 
 use git::{GitInfo, GitRequest};
@@ -4144,6 +4145,7 @@ impl App {
         // Option characters are typed.
         if mods.alt_key() && !ctrl {
             let k = input::shortcut_key(event, mods).map(|k| k.to_ascii_lowercase());
+            let k = k.filter(|k| !input::types_symbol(event.text.as_deref(), k));
             if let Some(k) = k.and_then(|k| ["c", "w", "r"].iter().position(|o| *o == k)) {
                 finder.toggle(|o| finder_option(o, k as u8));
                 win.window.request_redraw();
@@ -7216,6 +7218,16 @@ impl App {
     /// with its address being edited. Not `front`: the tab in front stays,
     /// and the page loads behind it.
     fn open_web_tab(&mut self, wid: WindowId, profile: browsing::Profile, url: Option<&str>, front: bool) -> Option<u64> {
+        let id = self.add_web_tab(wid, profile, front)?;
+        match url {
+            Some(url) => self.on_page(id, |page, _| page.go(url)),
+            None => self.edit_address(id),
+        }
+        Some(id)
+    }
+
+    /// A new tab holding one web pane with nothing in it yet.
+    fn add_web_tab(&mut self, wid: WindowId, profile: browsing::Profile, front: bool) -> Option<u64> {
         let before = self.focused_pane(wid);
         let cwd = before.and_then(|id| self.pane_cwd(id));
         let win = self.windows.get(&wid)?;
@@ -7241,10 +7253,6 @@ impl App {
         } else {
             self.mark_session();
             self.redraw(wid);
-        }
-        match url {
-            Some(url) => self.on_page(id, |page, _| page.go(url)),
-            None => self.edit_address(id),
         }
         Some(id)
     }
@@ -7408,7 +7416,7 @@ impl App {
         for effect in waiting {
             if matches!(effect, Effect::Load(_) | Effect::Back | Effect::Forward | Effect::Reload) {
                 // A page that waits in a dialog would not go.
-                for (dialog, answer) in web.dialogs.leave() {
+                for (dialog, answer) in web.dialogs.leave(Instant::now()) {
                     webview::browser::dialog_answer(dialog, answer);
                     left = true;
                 }
@@ -7669,7 +7677,8 @@ impl App {
                 Some(webpanes::Candidate { pane, driver: view.driver, asking: view.prompt.is_some() || view.dialog, focused: focus == Some(pane) })
             })
             .collect();
-        let Some(id) = webpanes::acted_on(key, &pages) else {
+        let shifted = input::shifted_period(&event.key_without_modifiers(), event.physical_key);
+        let Some((key, id)) = webpanes::page_key_on(key, shifted, &pages) else {
             return false;
         };
         if event.repeat {
@@ -7831,6 +7840,7 @@ impl App {
         let asks = self.web(id).is_some_and(|w| w.page.view().prompt.is_some());
         let key = webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks);
         match key {
+            key if event.repeat && !webpanes::field_repeats(key) => {}
             FieldKey::Commit => {
                 self.close_web_list(id);
                 let chosen = self.web_mut(id).and_then(|w| {
@@ -8097,12 +8107,12 @@ impl App {
             match event {
                 Event::Pressed(id) => {
                     if let Some(web) = self.web_mut(id) {
-                        web.page.touched();
+                        web.page.touched(Instant::now());
                     }
                 }
                 Event::Clicked(id) => {
                     if let Some(web) = self.web_mut(id) {
-                        web.page.touched();
+                        web.page.touched(Instant::now());
                     }
                     if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
                         self.leave_web_fields(id);
@@ -8138,7 +8148,7 @@ impl App {
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
                 Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
                 Event::Shot { pane, tag, ok } => self.on_page(pane, |page, now| page.shot(tag, ok, now)),
-                Event::NewTab { pane, url, front } => {
+                Event::NewTab { pane, url, front, asked } => {
                     let Some(wid) = self.panes.get(&pane).map(|p| p.window) else {
                         continue;
                     };
@@ -8146,11 +8156,13 @@ impl App {
                         continue;
                     };
                     let profile = web.profile;
-                    match web.page.new_window(&url, Instant::now()) {
-                        Some(effects) => self.web_effects(pane, effects),
-                        None if browsing::host(&url).is_some() => self.open_web_tab(wid, profile, Some(&url), front).map_or((), |_| ()),
-                        // An empty window for a script to fill: nothing to show.
-                        None => {}
+                    match web.page.new_window(&url, asked, Instant::now()) {
+                        browsing::Window::Here(effects) => self.web_effects(pane, effects),
+                        browsing::Window::Tab(opener) => {
+                            if let Some(id) = self.add_web_tab(wid, profile, front) {
+                                self.on_page(id, |page, _| page.go_from(&url, opener));
+                            }
+                        }
                     }
                 }
                 Event::Found { pane, text, matched, at, count } => {
@@ -8166,14 +8178,18 @@ impl App {
                 },
                 // What was cleared is gone by itself; nothing waits for it.
                 Event::Cleared { .. } => {}
-                Event::DownloadAsked { pane, id, host, name, foreign, .. } => self.download_asked(pane, id, host, &name, foreign),
+                Event::DownloadAsked { pane, id, host, name, foreign, began, .. } => self.download_asked(pane, id, host, &name, (foreign, began)),
                 Event::DownloadDone { pane, id, path } => self.download_over(pane, id, Ok(&path)),
                 Event::DownloadFailed { pane, id, why } => self.download_over(pane, id, Err(&why)),
                 Event::PermissionAsked { pane, id, host, kind } => self.permission_asked(pane, id, host, kind),
                 Event::DialogAsked { pane, id, host, kind, message, default } => {
+                    self.look_at_page(pane);
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
+                    if !web.page.view().loading {
+                        web.dialogs.at_rest(Instant::now());
+                    }
                     let told = web.dialogs.ask(id, host, kind, message, &default);
                     self.tell_dialogs(pane, told.into_iter().collect());
                 }
@@ -8902,15 +8918,15 @@ impl App {
     // Downloads
 
     /// Pane `pane`'s page sends the file `name`: download `id`. `foreign`: a
-    /// frame of another site does.
-    fn download_asked(&mut self, pane: u64, id: u64, host: String, name: &str, foreign: bool) {
+    /// frame of another site does. `began`: when.
+    fn download_asked(&mut self, pane: u64, id: u64, host: String, name: &str, (foreign, began): (bool, Instant)) {
         let name = webdownloads::file_name(name);
         let Some(web) = self.web_mut(pane) else {
             webview::browser::download_cancel(id);
             return;
         };
         let private = web.private();
-        let asked = web.page.download(id, &name, &host, foreign, Instant::now());
+        let asked = web.page.download(id, &name, &host, foreign, began, Instant::now());
         self.downloads.offer(webdownloads::Offer { id, pane, name, host, private });
         match asked {
             Some(effects) => self.web_effects(pane, effects),
@@ -9078,7 +9094,7 @@ impl App {
         use webpanes::FieldKey;
         let asks = self.web_offers(wid, id).open;
         match webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks) {
-            FieldKey::Commit if event.repeat => {}
+            key if event.repeat && !webpanes::field_repeats(key) => {}
             FieldKey::Commit => self.answer_dialog(wid, id, true),
             FieldKey::Cancel => self.answer_dialog(wid, id, false),
             FieldKey::Pane(used) => self.use_key(event_loop, wid, id, used, event.repeat),

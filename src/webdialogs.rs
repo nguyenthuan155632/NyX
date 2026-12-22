@@ -15,6 +15,8 @@ const TYPED: usize = 4_000;
 /// How long a dialog is shown before OK answers it: ↩ meant for the page
 /// must not land on what came up under it.
 const READ_FIRST: Duration = Duration::from_millis(500);
+/// How long a load the person asked for may take to begin.
+const BEGINS: Duration = Duration::from_secs(1);
 
 /// An answer for WebKit: the dialog's number, and what is said.
 pub type Told = (u64, Answer);
@@ -43,15 +45,15 @@ pub struct Dialogs {
     stop: bool,
     /// The person asked for no more: the rest are answered at once.
     stopped: bool,
-    /// The person is on their way to another page: the same until it is known
-    /// what came of that.
-    leaving: bool,
+    /// Since when the person is on their way to another page: the same until
+    /// it is known what came of that.
+    leaving: Option<Instant>,
 }
 
 impl Dialogs {
     /// The page asks. The answer, when the person is not to be bothered.
     pub fn ask(&mut self, id: u64, host: String, kind: browser::Dialog, message: String, default: &str) -> Option<Told> {
-        if self.stopped || self.leaving {
+        if self.stopped || self.leaving.is_some() {
             return Some((id, unheard(kind)));
         }
         self.count += 1;
@@ -130,8 +132,10 @@ impl Dialogs {
 
     /// The person goes to another page: what this one asks is cancelled, and
     /// it asks no more on its way out, or it could hold them back.
-    pub fn leave(&mut self) -> Vec<Told> {
-        self.leaving |= !self.is_empty();
+    pub fn leave(&mut self, now: Instant) -> Vec<Told> {
+        if !self.is_empty() {
+            self.leaving = Some(now);
+        }
         self.cancel()
     }
 
@@ -151,13 +155,20 @@ impl Dialogs {
     pub fn new_page(&mut self) {
         self.count = self.asked.len();
         self.stopped = false;
-        self.leaving = false;
+        self.leaving = None;
     }
 
     /// The page stays after all. What it was told holds: it could have made
     /// the navigation that failed itself, to be allowed to ask again.
     pub fn stays(&mut self) {
-        self.leaving = false;
+        self.leaving = None;
+    }
+
+    /// Nothing loads. Not every way out ends with news of it: going back
+    /// within a page, a load that was stopped and one that became a file have
+    /// none. So the page stays, unless the load has yet to begin.
+    pub fn at_rest(&mut self, now: Instant) {
+        self.leaving.take_if(|since| now.saturating_duration_since(*since) >= BEGINS);
     }
 
     /// What is drawn says what the field holds, also what an input method
@@ -272,11 +283,18 @@ mod tests {
     #[test]
     fn leaving_a_page_ends_its_dialogs() {
         let mut d = Dialogs::default();
-        assert!(d.leave().is_empty());
+        let now = Instant::now();
+        assert!(d.leave(now).is_empty());
         assert_eq!(ask(&mut d, 1, Confirm, ""), None, "a page that asked nothing may still ask");
         ask(&mut d, 2, Alert, "");
-        assert_eq!(d.leave(), [(1, Answer::Cancel), (2, Answer::Ok)]);
+        assert_eq!(d.leave(now), [(1, Answer::Cancel), (2, Answer::Ok)]);
         assert_eq!(ask(&mut d, 3, Confirm, ""), Some((3, Answer::Cancel)));
+        // Nothing told what came of it, as after going back within a page.
+        d.at_rest(now);
+        assert!(ask(&mut d, 8, Confirm, "").is_some(), "the load has yet to begin");
+        d.at_rest(now + BEGINS);
+        assert_eq!(ask(&mut d, 9, Confirm, ""), None);
+        d.leave(now);
         d.stays();
         assert_eq!(ask(&mut d, 7, Confirm, ""), None, "it is still there");
         assert_eq!(d.shown().unwrap().stop, Some(false), "and asked before");

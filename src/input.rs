@@ -338,6 +338,20 @@ pub fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: Physical
     us.map(String::from)
 }
 
+/// Whether the period typed by this key is one that needs Shift, as on a
+/// French keyboard. Not a key at the period's own place, which ⌘ can make
+/// one on a layout without Latin letters. `without`: the key with no
+/// modifiers.
+pub fn shifted_period(without: &Key, physical: PhysicalKey) -> bool {
+    physical != PhysicalKey::Code(KeyCode::Period) && !matches!(without, Key::Character(c) if c == ".")
+}
+
+/// Whether Option makes the key found as `key` type plain ASCII of its own,
+/// `text`: ⌥W is "|" on a Croatian keyboard.
+pub fn types_symbol(text: Option<&str>, key: &str) -> bool {
+    text.is_some_and(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_graphic() && !t.eq_ignore_ascii_case(key))
+}
+
 /// The character of the key at `physical` on a US keyboard, unshifted.
 fn us_key(physical: PhysicalKey) -> Option<char> {
     let PhysicalKey::Code(code) = physical else {
@@ -717,6 +731,22 @@ mod tests {
         assert_eq!(shortcut_key_of(None, &ch("ö"), code(KeyCode::Semicolon), false), None);
         // Without a Latin mapping the period is found by its place too.
         assert_eq!(shortcut_key_of(None, &ch("ץ"), code(KeyCode::Period), false).as_deref(), Some("."));
+    }
+
+    #[test]
+    fn a_period_that_needs_shift_is_known() {
+        let shifted = |without: &str, key| shifted_period(&ch(without), PhysicalKey::Code(key));
+        // French, against US, Dvorak and Russian.
+        assert!(shifted(";", KeyCode::Comma));
+        assert!(!shifted(".", KeyCode::Period) && !shifted(".", KeyCode::KeyE) && !shifted("ю", KeyCode::Period));
+    }
+
+    #[test]
+    fn an_ascii_symbol_of_option_is_told_from_a_letter() {
+        // Croatian and Turkish.
+        assert!(types_symbol(Some("|"), "w") && types_symbol(Some("^"), "r"));
+        // US, Option as Alt, and a dead key.
+        assert!(!types_symbol(Some("∑"), "w") && !types_symbol(Some("W"), "w") && !types_symbol(None, "w"));
     }
 
     /// What macOS gives for ⌥⌘ and a key, read with `UCKeyTranslate`: on

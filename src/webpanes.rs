@@ -334,6 +334,17 @@ pub fn page_key(shortcut: Option<&str>, mods: ModifiersState) -> Option<PageKey>
     }
 }
 
+/// What `key` does, and to which of `panes` (see `acted_on`). `shifted`: the
+/// layout types its period with Shift (see `input::shifted_period`), so ⌘.
+/// and ⇧⌘. are one key: it takes over what an agent drives, else hands back.
+pub fn page_key_on(key: PageKey, shifted: bool, panes: &[Candidate]) -> Option<(PageKey, u64)> {
+    let on = |key| acted_on(key, panes).map(|id| (key, id));
+    if shifted && key == PageKey::HandBack {
+        return on(PageKey::TakeOver).or_else(|| on(key));
+    }
+    on(key)
+}
+
 /// A web pane of the window, for `acted_on`.
 #[derive(Clone, Debug)]
 pub struct Candidate<'a> {
@@ -385,6 +396,12 @@ pub enum FieldKey {
     /// Not the field's: what the key does in a web pane.
     Pane(KeyUse),
     Nothing,
+}
+
+/// Whether a key held down does `key` again and again: not what ends the
+/// field, or it would end what gets the keys next too.
+pub fn field_repeats(key: FieldKey) -> bool {
+    !matches!(key, FieldKey::Commit | FieldKey::Cancel)
 }
 
 /// What `Step` and `Page` do in a field with no rows under it, as in a tab's
@@ -802,6 +819,19 @@ mod tests {
         assert_eq!(acted_on(PageKey::GoTo, &own), Some(2));
         assert_eq!(acted_on(PageKey::TakeOver, &own), Some(1));
         assert_eq!(acted_on(PageKey::TakeOver, &own[1..]), None);
+        // A period typed with Shift is both keys: an agent is stopped first.
+        assert_eq!(page_key_on(PageKey::HandBack, true, &all), Some((PageKey::TakeOver, 3)));
+        assert_eq!(page_key_on(PageKey::HandBack, true, &all[3..]), Some((PageKey::HandBack, 4)));
+        assert_eq!(page_key_on(PageKey::HandBack, false, &all), Some((PageKey::HandBack, 4)));
+        assert_eq!(page_key_on(PageKey::HandBack, true, &all[..1]), None);
+        assert_eq!(page_key_on(PageKey::GoTo, true, &all), Some((PageKey::GoTo, 3)));
+    }
+
+    #[test]
+    fn a_key_held_down_ends_one_field_only() {
+        let key = |k| field_key(&named(k), None, ModifiersState::empty(), None, false);
+        assert!(!field_repeats(key(NamedKey::Escape)) && !field_repeats(key(NamedKey::Enter)));
+        assert!(field_repeats(key(NamedKey::Backspace)) && field_repeats(key(NamedKey::ArrowDown)));
     }
 
     /// `text|` with the caret at the bar, after `key`.

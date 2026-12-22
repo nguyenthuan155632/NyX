@@ -170,8 +170,10 @@ that was there is removed.
 
 A page may send one file without a click of yours. For another one you are
 asked: **Don't allow** or **Allow once**. A click in the page, or Return or
-Space, counts for the next file only, so a page cannot fill the folder from
-one click. A frame of another site is asked about from its first file on.
+Space, counts for the next file only, and for five seconds, so a page cannot
+fill the folder from one click. A slow server does not use that time up. A
+file that an agent's click led to is asked about, also when it comes after
+you took over. A frame of another site is asked about from its first file on.
 After **Don't allow**, or 20 files without a click, the page is refused more
 of them, and the line under the page says so once. One you click for is
 always saved.
@@ -323,6 +325,11 @@ terminal. The agent has that one page: the next address it opens goes in the
 same pane. After a restart of NyX the page is yours, until an agent in a
 terminal of the same tab opens an address: that goes in the same pane too.
 
+An agent that opens an address in a pane with a page of yours sees nothing of
+yours. Until a page it may open is there, also when its address fails, turns
+out to be a file or is refused by you, it is told that no page is open.
+**Hand back** gives it the page that is there, whatever it is.
+
 ### What you see
 
 - **Who is driving.** A bar under the address names the program, the step it
@@ -418,7 +425,9 @@ sent.
 - **Notifications.** A page that asks to send them is refused without asking
   you.
 - **Windows of a page's own.** One opens as a tab instead, or in the same
-  pane while an agent drives. A form that opens its answer in a new window
+  pane while an agent drives. A page may open one for each click of yours;
+  the line under the page says when it wanted more. Links you open as tabs
+  yourself are not counted. A form that opens its answer in a new window
   is not sent, unless all it sends is in the address.
 
 ---
