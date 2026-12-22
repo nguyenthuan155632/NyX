@@ -423,9 +423,16 @@ work that way: take over to get through them, then hand back.
 
 One such form goes through without a question, as some sites check the
 browser that way before they show anything: the first a page sends, to its own
-site, when the agent has not clicked or typed in that page. The page that
-comes of it may not go on with another. The three lines under the page do not
-tell of it.
+site, when the agent has not clicked or typed in that page. If the site's
+server sends it on to another site, or to another port, it is stopped there.
+The three lines under the page do not tell of a form that goes through.
+
+These pages may not send one, and theirs is stopped as above:
+
+- a page that came from a form, whether you allowed that one or it went
+  through by itself, and any page it goes on to by itself;
+- a page with a form you are being asked about, or said no to;
+- a page the agent went back or forward to.
 
 What a page's own script sends in the background, without going to another
 page, NyX cannot see, so it neither asks about it nor stops it.
@@ -471,8 +478,13 @@ sent.
 
 Reload does that by itself for a page that came from a form the site sent to
 its own address before anybody clicked in it or pressed ↩ or Space there, as
-sites do that check the browser first. If you clicked during such a check,
-reload refuses as above.
+sites do that check the browser first. Reload refuses as above if you clicked
+during such a check, if you had gone back or forward to it, or if a form of
+yours led there, as with a shop's "Processing…" page after you press Buy.
+
+NyX cannot tell such a page from a check when a plain link or its address led
+to it. Reload then loads that page again, and it may send its form a second
+time. If what you see is a receipt or the like, do not reload it.
 
 ## Not there yet
 

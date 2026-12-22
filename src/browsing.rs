@@ -334,7 +334,8 @@ pub enum Effect {
     Forward,
     Reload,
     Stop,
-    /// The script that comes next clicks or types in the page.
+    /// The script that comes next clicks or types in the page, or the person
+    /// is asked about a form of it.
     Acts,
     /// `gesture`: the page may do what it may after a click of the person,
     /// such as open a window.
@@ -2385,6 +2386,8 @@ impl Page {
             }
             Act::Click { id, .. } => {
                 if let Some(submit) = target.submit {
+                    // The page may not send by itself what is asked about.
+                    out.push(Effect::Acts);
                     return self.ask(Ask::Submit { id, name: label, submit }, None, out);
                 }
                 if let Some(href) = target.href
@@ -2445,6 +2448,10 @@ impl Page {
     fn numbered(&mut self, s: &Snapshot, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
         if matches!(job.act, Act::Open { .. }) && s.elements.is_empty() && s.text.trim().is_empty() {
+            // It went on to the next page before it answered.
+            if self.state.loading {
+                return self.stage(Stage::Load { quiet: None }, now);
+            }
             // Its script may still make it, or go on to the page itself.
             let until = (*job.empty.get_or_insert(now + EMPTY)).min(job.by);
             if now + QUIET <= until {
@@ -4669,6 +4676,38 @@ mod tests {
         p.answer_eval(link("Modes", URL));
         p.pass(800);
         assert!(before(&p.out, pagescript::click(3)));
+        // A form that is asked about: the page may not send it meanwhile, nor
+        // once the person said no.
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(form("https://docs.nyx.test/pay"));
+        assert!(p.prompt().is_some() && p.out.contains(&Effect::Acts));
+    }
+
+    #[test]
+    fn an_open_does_not_answer_with_an_empty_page_that_is_being_left() {
+        // The next load starts before the look at the page is answered.
+        let leaving = || {
+            let mut p = Pane::new(&shared());
+            p.run(1, Command::Open(URL.into()));
+            p.arrive(URL, "Just a moment");
+            let look = p.tag_of("");
+            p.state(URL, "Just a moment", true);
+            p.answer_tag(look, empty());
+            p
+        };
+        let mut p = leaving();
+        p.pass(5000);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        p.arrive(URL, "Surface");
+        p.answer_eval(snapshot(1, 3, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
+        // One that ends with no page: what is there is looked at again.
+        let mut p = leaving();
+        p.state(URL, "Just a moment", false);
+        p.pass(400);
+        p.answer_eval(snapshot(1, 3, "Surface"));
+        assert!(p.said(1).starts_with("ok"));
     }
 
     #[test]
