@@ -686,7 +686,8 @@ pub struct Page {
     pause: Option<Pause>,
     /// The tickets, among those that wait, of a `wait` that named no prompt.
     plain: Vec<u64>,
-    /// What a hand back nobody was waiting for changed.
+    /// What the last hand back changed, for one `wait` that comes after it
+    /// and before any other command.
     resumed: Option<String>,
     /// What became of the answered prompts.
     outcomes: VecDeque<(u32, String)>,
@@ -994,6 +995,15 @@ impl Page {
             self.write(Verb::Ask, tidy(why), "stopped");
         }
         self.settle(out, now)
+    }
+
+    /// The person was asked whether to leave the page, and stays: the load
+    /// they or the page began is over, and nothing came of it.
+    pub fn stayed(&mut self, now: Instant) -> Vec<Effect> {
+        self.state.loading = false;
+        // No file comes of it either (see `rests`).
+        self.going = false;
+        self.settle(vec![Effect::Redraw], now)
     }
 
     /// The guard stopped a navigation the page started.
@@ -2599,9 +2609,9 @@ impl Page {
         }
         let text = if changes.is_empty() { "resumed  nothing changed".into() } else { format!("resumed  the person {}", changes.join(", ")) };
         self.write(Verb::You, "handed back".into(), "");
-        if self.job.as_ref().is_some_and(|job| job.tickets.is_empty()) {
-            self.resumed = Some(text.clone());
-        }
+        // Kept also when someone waits: that may be a `wait` that gave up a
+        // moment ago, which nothing here tells from one that listens.
+        self.resumed = Some(text.clone());
         // The prompts the take over ended are over, and so is the pause.
         for (_, outcome) in &mut self.outcomes {
             if let Some(what) = outcome.strip_prefix("paused  the person took over, ") {
@@ -4731,6 +4741,31 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_back_is_told_again_once_after_a_wait_that_gave_up() {
+        let mut p = Pane::open();
+        let edited = "resumed  the person edited e4";
+        let hand_back = |p: &mut Pane, ticket| {
+            p.take_over();
+            p.run(ticket, Command::Wait(None));
+            p.hand_back();
+            p.answer_eval(changes(&[(4, "What is wrong")], Some(9)));
+            assert_eq!(p.said(ticket), edited);
+        };
+        // Its command ended before that: the next `wait` is told, one time.
+        hand_back(&mut p, 2);
+        p.run(3, Command::Wait(None));
+        assert_eq!(p.said(3), edited);
+        p.run(4, Command::Wait(None));
+        assert_eq!(p.said(4), "ok  nothing to wait for");
+        // The agent went on: it is old news by then.
+        hand_back(&mut p, 5);
+        p.run(6, Command::Read(vec![3]));
+        p.answer_eval(r#"{"text":"Page"}"#.into());
+        p.run(7, Command::Wait(None));
+        assert_eq!(p.said(7), "ok  nothing to wait for");
+    }
+
+    #[test]
     fn a_load_that_takes_too_long_is_told() {
         let mut p = Pane::new(&shared());
         p.run(1, Command::Open(URL.into()));
@@ -4774,6 +4809,20 @@ mod tests {
         assert!(p.silent());
         p.pass(1000);
         assert_eq!((p.said(3), p.said(4)), ("loading  still loading after 61 s".into(), "loading  still loading after 61 s".into()));
+    }
+
+    #[test]
+    fn a_page_the_person_stays_on_is_at_rest() {
+        let mut p = persons();
+        p.page.touched(p.now);
+        p.out = p.page.go("https://b.test/");
+        let mut state = p.page.state.clone();
+        state.loading = true;
+        p.out = p.page.changed(state, p.now);
+        assert!(p.page.going && p.page.view().loading);
+        p.out = p.page.stayed(p.now);
+        assert!(p.silent() && !p.page.going && !p.page.view().loading);
+        assert_eq!((p.page.view().shown, p.page.view().url), (&Shown::Page, "https://bank.test/"));
     }
 
     #[test]

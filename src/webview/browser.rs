@@ -76,6 +76,9 @@ pub enum Dialog {
     Confirm,
     /// A line of text.
     Prompt,
+    /// The page wants to be asked before it is left: yes leaves it. The words
+    /// it has for that are not passed on.
+    Leave,
 }
 
 /// The answer to a JavaScript panel.
@@ -162,7 +165,8 @@ pub enum Event {
     NewTab { pane: u64, url: String, front: bool, asked: bool },
     /// The end of a `find`: whether there is a match, which is then selected
     /// and in view. `count`: how many the page has, and `at` which of them
-    /// (from 1) is selected; `None` when that is not known.
+    /// (from 1) is selected; `None` when that is not known. A count above
+    /// `MOST_COUNTED` says only that there are more than that.
     Found { pane: u64, text: String, matched: bool, at: Option<u32>, count: Option<u32> },
     /// A download began, at that time: `DownloadAsked` follows once its server
     /// answered.
@@ -205,8 +209,12 @@ const WORLD: &str = "NyX";
 /// The Safari version sites are told when the one installed is not known.
 const SAFARI: &str = "18.6";
 
+/// What is asked before a page is left that wants that.
+const LEAVES: &str = "What you typed in it may not be saved.";
 /// The most text of a page's dialog that is passed on, in characters.
 const MAX_MESSAGE: usize = 4000;
+/// The most matches of a search that are counted.
+pub const MOST_COUNTED: u32 = 10_000;
 /// The most of a page's source, in bytes.
 const MAX_SOURCE: usize = 5 << 20;
 
@@ -306,6 +314,10 @@ struct Entry {
     under: Option<Option<String>>,
     /// An input method composes text in the page (see `composes`).
     composing: bool,
+    /// The person chose to stay on the page when it was to be left. WebKit
+    /// tells nobody that the load is over, and its view says for good that it
+    /// loads the other address.
+    stayed: bool,
 }
 
 type Reply<A> = RcBlock<dyn Fn(A)>;
@@ -317,16 +329,20 @@ enum Handler {
     Alert(RcBlock<dyn Fn()>),
     Confirm(Reply<Bool>),
     Prompt(Reply<*mut AnyObject>),
+    /// Whether the page in `view` may be left.
+    Leave { done: Reply<Bool>, view: usize },
     Files { done: Reply<*mut AnyObject>, many: bool },
 }
 
 impl Handler {
-    /// What the page is told when nobody says yes.
+    /// What the page is told when nobody says yes. None can hold on to the
+    /// person.
     fn refuse(self) {
         match self {
             Handler::Permit(done) => done.call((DENY,)),
             Handler::Notify(done) | Handler::Confirm(done) => done.call((Bool::NO,)),
             Handler::Alert(done) => done.call(()),
+            Handler::Leave { done, .. } => done.call((Bool::YES,)),
             Handler::Prompt(done) | Handler::Files { done, .. } => done.call((std::ptr::null_mut(),)),
         }
     }
@@ -399,7 +415,7 @@ pub fn set_key_filter(takes: fn(u64, &str, bool, bool, bool, bool) -> bool) {
 }
 
 /// Gives the keys back to NyX's view (`content`: the window's content view).
-pub fn release_keys(content: &AnyObject) {
+fn release_keys(content: &AnyObject) {
     // SAFETY: on the main thread; `content` is a live NSView, and a view
     // may be made its own window's first responder.
     unsafe {
@@ -481,9 +497,55 @@ enum Slot {
     Line,
 }
 
-/// Selects nothing any more. A caret stays: a field without it takes no key,
-/// though it has the focus.
-const DESELECT: &str = "{ const s = getSelection(); if (s && !s.isCollapsed) s.removeAllRanges(); } ''";
+/// Selects nothing any more, in the frames of the page's own site too. A
+/// caret stays: a field without it takes no key, though it has the focus.
+/// What is selected in a text field is no part of the selection told, and
+/// ends in a caret where it began: a search goes on from there.
+const DESELECT: &str = r#"(() => {
+  const drop = (d) => {
+    const s = d.getSelection();
+    if (s && !s.isCollapsed) s.removeAllRanges();
+    const a = d.activeElement;
+    if (typeof a?.selectionStart === "number" && a.selectionStart !== a.selectionEnd) a.setSelectionRange(a.selectionStart, a.selectionStart);
+    for (const f of d.querySelectorAll("iframe, frame")) if (f.contentDocument) drop(f.contentDocument);
+  };
+  drop(document);
+  return "";
+})()"#;
+
+/// Notes where the caret is in the field or the editor that has the focus.
+/// WebKit forgets that of an editor once the page has not the keys, and puts
+/// it at the very start when they come back.
+const KEEP_CARET: &str = r#"(() => {
+  let d = document;
+  while (d.activeElement?.contentDocument) d = d.activeElement.contentDocument;
+  const a = d.activeElement, s = d.getSelection();
+  let kept = null;
+  if (a?.isContentEditable) kept = s?.rangeCount ? { a, range: s.getRangeAt(0).cloneRange() } : null;
+  else if (typeof a?.selectionStart === "number") kept = { a, from: a.selectionStart, to: a.selectionEnd, long: a.value.length };
+  globalThis.__nyxCaret = kept;
+  return "";
+})()"#;
+
+/// Puts the caret back where `KEEP_CARET` found it, if the focus is still
+/// there and the text too.
+const PUT_CARET: &str = r#"(() => {
+  const k = globalThis.__nyxCaret;
+  globalThis.__nyxCaret = null;
+  let d = document;
+  while (d.activeElement?.contentDocument) d = d.activeElement.contentDocument;
+  if (!k || d.activeElement !== k.a) return "";
+  // A match outside the frame took the keys to where it is.
+  if (d !== document) d.defaultView.focus();
+  if (!k.range) {
+    if (k.a.value.length === k.long) k.a.setSelectionRange(k.from, k.to);
+  } else if (k.a.contains(k.range.startContainer) && k.a.contains(k.range.endContainer)) {
+    const s = d.getSelection();
+    s.removeAllRanges();
+    s.addRange(k.range);
+  }
+  return "";
+})()"#;
 
 /// The identifiers of WebKit's menu entries all start so.
 const MENU_PREFIX: &str = "WKMenuItemIdentifier";
@@ -1002,7 +1064,17 @@ pub fn permission_answer(id: u64, allow: bool) -> bool {
 
 /// Answers an `Event::DialogAsked`, once. False as in `permission_answer`.
 pub fn dialog_answer(id: u64, answer: Answer) -> bool {
-    match answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_))) {
+    match answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_) | Handler::Leave { .. })) {
+        Some(Handler::Leave { done, view }) => {
+            let leaves = answer != Answer::Cancel;
+            let view = view as *const AnyObject;
+            // The pass is let go only out here: it holds an object.
+            let _over = if leaves { None } else { entry(view, stays).flatten() };
+            done.call((Bool::new(leaves),));
+            if !leaves {
+                changed(view);
+            }
+        }
         Some(Handler::Alert(done)) => done.call(()),
         Some(Handler::Confirm(done)) => done.call((Bool::new(answer != Answer::Cancel),)),
         Some(Handler::Prompt(done)) => {
@@ -1016,6 +1088,13 @@ pub fn dialog_answer(id: u64, answer: Answer) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The page is not left after all: no load is under way.
+fn stays(entry: &mut Entry) -> Option<Pass> {
+    entry.stayed = true;
+    entry.started = None;
+    entry.pass.take()
 }
 
 /// Answers an `Event::FilesAsked`, once: `None` or no files is Cancel. Only
@@ -1219,6 +1298,7 @@ impl Browser {
                 search: 0,
                 under: None,
                 composing: false,
+                stayed: false,
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
@@ -1261,9 +1341,7 @@ impl Browser {
                 }
                 _ => {
                     if !self.hidden.replace(true) {
-                        if self.has_keys() {
-                            release_keys(content);
-                        }
+                        self.give_keys(content);
                         let _: () = msg_send![&self.view, setHidden: Bool::YES];
                     }
                 }
@@ -1304,6 +1382,7 @@ impl Browser {
             // The one before is let go only out here: it holds an object.
             let _before = self.entry(|e| {
                 e.deaths.clear();
+                e.stayed = false;
                 std::mem::replace(&mut e.pass, pass)
             });
             let navigation: Option<Retained<AnyObject>> = msg_send_id![&self.view, loadRequest: &*request];
@@ -1367,9 +1446,11 @@ impl Browser {
                 let url: *mut AnyObject = msg_send![&item, URL];
                 url_parts(url).map(|(text, _)| text)
             });
-            let (ours, at) = self.entry(|e| (e.pass.is_some(), e.url.clone())).unwrap_or_default();
+            let (ours, stayed, at) = self.entry(|e| (e.pass.is_some(), e.stayed, e.url.clone())).unwrap_or_default();
             let shown = shown_url(url.clone(), false, loading, item.clone(), &at);
             let url = shown_url(url, ours, loading, item, &at);
+            // The address of the page that is there is already the one shown.
+            let (loading, progress) = if stayed { (false, 1.0) } else { (loading, progress) };
             let only_secure: bool = msg_send![&self.view, hasOnlySecureContent];
             let secure = only_secure && url_scheme(&url) == "https";
             State {
@@ -1444,8 +1525,18 @@ impl Browser {
                 let _: bool = msg_send![&window, makeFirstResponder: &*self.view];
             }
         }
+        run(&self.view, PUT_CARET, false, |_| {});
         // What is held down now went to what had them until now.
         LAST_PRESS.set(LAST_PRESS.get().let_go());
+    }
+
+    /// Gives the keys back to `content` (the window's content view) if the
+    /// page has them; `take_keys` finds the caret where it was.
+    pub fn give_keys(&self, content: &AnyObject) {
+        if self.has_keys() {
+            run(&self.view, KEEP_CARET, false, |_| {});
+            release_keys(content);
+        }
     }
 
     pub fn has_keys(&self) -> bool {
@@ -1457,6 +1548,15 @@ impl Browser {
         // SAFETY: on the main thread; `pageZoom` is there from macOS 11.
         unsafe {
             let _: () = msg_send![&self.view, setPageZoom: zoom];
+        }
+    }
+
+    /// Undoes what two fingers on the trackpad zoomed, which `set_zoom` does
+    /// not know of.
+    pub fn unpinch(&self) {
+        // SAFETY: on the main thread; a CGFloat.
+        unsafe {
+            let _: () = msg_send![&self.view, setMagnification: 1.0f64];
         }
     }
 
@@ -1794,8 +1894,8 @@ unsafe fn data_bytes(data: &AnyObject) -> Option<Vec<u8>> {
 /// Counts the matches of a text in what can be seen of the page, as WebKit
 /// finds them, and which one is selected: `[at, count]`. WebKit does not say
 /// either. It does not see into frames and shadow trees, and gives up on a
-/// page that takes long.
-const COUNT: &str = r####"((want) => {
+/// page that takes long. One more than `most` stands for all above it.
+const COUNT: &str = r####"((want, most) => {
   // Each character in lower case, and the letter under its marks: a plain
   // letter asked for finds one with marks, and not the other way round.
   const bare = new Map([["\u0111", "d"], ["\u00f8", "o"], ["\u0142", "l"], ["\u2018", "'"], ["\u2019", "'"], ["\u201c", '"'], ["\u201d", '"']]);
@@ -1860,17 +1960,17 @@ const COUNT: &str = r####"((want) => {
     return true;
   };
   let count = 0, at = null;
-  for (let i = text.indexOf(plain); i >= 0 && count < 10000; ) {
+  for (let i = text.indexOf(plain); i >= 0 && count <= most; ) {
     const hit = fits(i);
     if (hit) count++;
-    if (hit && i === start) at = count;
+    if (hit && i === start && count <= most) at = count;
     i = text.indexOf(plain, i + (hit ? plain.length : 1));
   }
   return JSON.stringify([at, count]);
 })"####;
 
 fn count_script(text: &str) -> String {
-    format!("{COUNT}({})", serde_json::Value::from(text))
+    format!("{COUNT}({}, {MOST_COUNTED})", serde_json::Value::from(text))
 }
 
 /// What `COUNT` answered, unless WebKit found otherwise: then a match is
@@ -2604,6 +2704,7 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                 let ours = !redirect && e.pass.as_ref().is_some_and(|p| p.host == to);
                 let verdict = decide(&url, goes, ours, home, e.hosts.as_deref());
                 if goes == Goes::Page && !redirect && verdict == Verdict::Allow {
+                    e.stayed = false;
                     e.started = to.map(|host| Started { host, url: url.clone() });
                 }
                 if form && kind == FORM_SUBMITTED && verdict == Verdict::Allow {
@@ -2859,6 +2960,20 @@ extern "C" fn prompt(
         let (host, message, default) = (frame_host(frame), message_text(text), message_text(default));
         let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Prompt, message, default };
         ask(view, |e| e.dialogs, Handler::Prompt(done), event);
+    }
+}
+
+/// WebKit's own question, which its public delegate does not have: the page
+/// has something the person typed, and is to be left.
+extern "C" fn before_leaving(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _text: *mut AnyObject, frame: *mut AnyObject, done: *mut Block<dyn Fn(Bool)>) {
+    // SAFETY: as in `alert`.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let host = frame_host(frame);
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Leave, message: LEAVES.into(), default: String::new() };
+        ask(view, |e| e.dialogs, Handler::Leave { done, view: view as usize }, event);
     }
 }
 
@@ -3253,6 +3368,10 @@ fn delegate_class() -> Option<&'static AnyClass> {
             prompt as extern "C" fn(_, _, _, _, _, _, _),
         );
         builder.add_method(
+            sel!(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:),
+            before_leaving as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(
             sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:),
             open_panel as extern "C" fn(_, _, _, _, _, _),
         );
@@ -3460,6 +3579,62 @@ mod tests {
         composes(&view, true);
         entry(Retained::as_ptr(&view), arrives);
         assert_eq!(composing(), Some(false));
+    }
+
+    /// Asks whether the page in `view` may be left: the question's number, and
+    /// what WebKit is told of it.
+    fn asks_to_leave(view: &AnyObject) -> (Option<u64>, std::rc::Rc<Cell<Option<bool>>>) {
+        let told = std::rc::Rc::new(Cell::new(None));
+        let to = told.clone();
+        let done: Reply<Bool> = RcBlock::new(move |leaves: Bool| to.set(Some(leaves.as_bool())));
+        // SAFETY: the delegate's own method, with its types; a page's words and
+        // its frame may be nil.
+        unsafe {
+            let nil = std::ptr::null::<AnyObject>();
+            let _: () = msg_send![
+                &delegate().unwrap(),
+                _webView: view,
+                runBeforeUnloadConfirmPanelWithMessage: nil,
+                initiatedByFrame: nil,
+                completionHandler: &*done
+            ];
+        }
+        let id = take_events().into_iter().find_map(|e| match e {
+            Event::DialogAsked { id, kind: Dialog::Leave, message, .. } if message == LEAVES => Some(id),
+            _ => None,
+        });
+        (id, told)
+    }
+
+    #[test]
+    fn a_page_that_is_not_left_ends_its_load() {
+        let view = stand_in();
+        let of = |f: fn(&Entry) -> bool| entry(Retained::as_ptr(&view), |e| f(e)).unwrap();
+        let load = || {
+            entry(Retained::as_ptr(&view), |e| {
+                e.pass = Some(Pass { host: Some("b.test".into()), navigation: None });
+                e.started = Some(Started { host: "b.test".into(), url: "https://b.test/".into() });
+            });
+        };
+        load();
+        let (id, told) = asks_to_leave(&view);
+        assert_eq!(told.get(), None, "it waits for the person");
+        assert!(dialog_answer(id.unwrap(), Answer::Ok));
+        assert_eq!(told.get(), Some(true));
+        assert!(of(|e| e.pass.is_some() && e.started.is_some() && !e.stayed), "the load goes on");
+        assert!(take_events().is_empty());
+        let (id, told) = asks_to_leave(&view);
+        assert!(dialog_answer(id.unwrap(), Answer::Cancel));
+        assert_eq!(told.get(), Some(false));
+        assert!(of(|e| e.pass.is_none() && e.started.is_none() && e.stayed));
+        assert_eq!(take_events(), [Event::Changed(7)]);
+        // Nobody answers for it: the page holds no one back.
+        let (id, told) = asks_to_leave(&view);
+        withdraw(Retained::as_ptr(&view), false);
+        assert_eq!((told.get(), dialog_answer(id.unwrap(), Answer::Cancel)), (Some(true), false));
+        entry(Retained::as_ptr(&view), |e| e.dialogs = false);
+        let (id, told) = asks_to_leave(&view);
+        assert_eq!((id, told.get()), (None, Some(true)));
     }
 
     #[test]
@@ -3729,6 +3904,7 @@ mod tests {
             search: 0,
             under: None,
             composing: false,
+            stayed: false,
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
         view
@@ -3997,7 +4173,7 @@ mod tests {
         }
         assert_eq!(matches_of(Err("gone".into()), true), (None, None));
         // What is looked for is a string of the script, whatever is in it.
-        assert!(count_script("a\"); alert(\"\\").ends_with(r#"("a\"); alert(\"\\")"#));
+        assert!(count_script("a\"); alert(\"\\").ends_with(r#"("a\"); alert(\"\\", 10000)"#));
     }
 
     #[test]

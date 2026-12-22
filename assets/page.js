@@ -243,33 +243,35 @@
   // The words an element shows, without the values of fields inside it.
   const words = (el) => {
     let out = '';
-    const walk = (node) => {
+    // `shows`: whether text right here is visible.
+    const walk = (node, shows) => {
       if (out.length > 4 * MOST_NAME) return;
       if (nodeType(node) === 3) {
-        out += node.data;
+        if (shows) out += node.data;
         return;
       }
       if (!isElement(node)) return;
       const name = tag(node);
       if (SILENT.has(name) || CONTROLS.has(name)) return;
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
+      const style = styleOf(node);
+      if (style.display === 'none') return;
+      shows = style.visibility === 'visible';
       if (name === 'img') {
-        out += ` ${attr(node, 'alt') ?? ''} `;
+        if (shows) out += ` ${attr(node, 'alt') ?? ''} `;
         return;
       }
       if (localName(node) === 'svg') {
         const label = attr(node, 'aria-label') ?? findAll(node, 'title')[0]?.textContent ?? '';
-        out += ` ${label} `;
+        if (shows) out += ` ${label} `;
         return;
       }
-      const style = styleOf(node);
-      if (style.display === 'none') return;
       const apart = style.display !== 'inline' && style.display !== 'contents';
       if (apart || name === 'br') out += ' ';
-      for (const child of childrenOf(node)) walk(child);
+      for (const child of childrenOf(node)) walk(child, shows);
       if (apart) out += ' ';
     };
-    walk(el);
+    walk(el, true);
     return tidy(out);
   };
 

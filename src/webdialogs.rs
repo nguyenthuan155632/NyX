@@ -1,5 +1,5 @@
-//! What a page says or asks with `alert`, `confirm` and `prompt`: one at a
-//! time, the others in line behind it. The page stands still until it is
+//! What a page says or asks with `alert`, `confirm` and `prompt`, and
+//! whether it may be left when it wants that asked: one at a time, the others in line behind it. The page stands still until it is
 //! answered. Plain state, so it can be tested without a window; `ui`'s
 //! `webextras` draws it.
 
@@ -53,15 +53,18 @@ pub struct Dialogs {
 impl Dialogs {
     /// The page asks. The answer, when the person is not to be bothered.
     pub fn ask(&mut self, id: u64, host: String, kind: browser::Dialog, message: String, default: &str) -> Option<Told> {
-        if self.stopped || self.leaving.is_some() {
+        // Whether to leave is asked on the way out too: that is when it
+        // matters. It is NyX's question, and none a page can go on asking.
+        let leave = kind == browser::Dialog::Leave;
+        if self.stopped || (self.leaving.is_some() && !leave) {
             return Some((id, unheard(kind)));
         }
-        self.count += 1;
+        self.count += usize::from(!leave);
         // Typed in, so that it holds only what a line of text can.
         let mut field = Rename::new("", true).holding(TYPED);
         field.insert(default);
         field.select_all();
-        self.asked.push_back(Asked { id, host, message, kind, field, more: self.count > 1, seen: None });
+        self.asked.push_back(Asked { id, host, message, kind, field, more: !leave && self.count > 1, seen: None });
         self.refresh();
         None
     }
@@ -111,6 +114,8 @@ impl Dialogs {
         let answer = match (ok, asked.kind) {
             (true, browser::Dialog::Prompt) => Answer::Text(asked.field.text),
             (true, _) => Answer::Ok,
+            // The page stays.
+            (false, browser::Dialog::Leave) => Answer::Cancel,
             (false, kind) => unheard(kind),
         };
         let mut told = vec![(asked.id, answer)];
@@ -131,12 +136,23 @@ impl Dialogs {
     }
 
     /// The person goes to another page: what this one asks is cancelled, and
-    /// it asks no more on its way out, or it could hold them back.
+    /// it asks no more on its way out, or it could hold them back. If it was
+    /// to be left already, that ends: the new way out asks for itself.
     pub fn leave(&mut self, now: Instant) -> Vec<Told> {
         if !self.is_empty() {
             self.leaving = Some(now);
         }
-        self.cancel()
+        let on_way: Vec<u64> = self.asked.iter().filter(|a| a.kind == browser::Dialog::Leave).map(|a| a.id).collect();
+        let mut told = self.cancel();
+        for (_, answer) in told.iter_mut().filter(|(id, _)| on_way.contains(id)) {
+            *answer = Answer::Cancel;
+        }
+        told
+    }
+
+    /// The one shown asks whether to leave the page.
+    pub fn asks_to_leave(&self) -> bool {
+        self.asked.front().is_some_and(|a| a.kind == browser::Dialog::Leave)
     }
 
     /// WebKit answered `id` by itself: its page is gone. Whether it was here.
@@ -184,20 +200,23 @@ impl Dialogs {
         self.shown.kind = match asked.kind {
             browser::Dialog::Alert => DialogKind::Alert,
             browser::Dialog::Confirm => DialogKind::Confirm,
+            browser::Dialog::Leave => DialogKind::Leave,
             browser::Dialog::Prompt => DialogKind::Prompt(asked.field.view()),
         };
     }
 }
 
-/// The answer to a dialog nobody says yes to. An alert has only one.
+/// The answer to a dialog nobody says yes to. An alert has only one. A page
+/// that cannot ask whether to leave it is left, as the person wanted: else
+/// they would be held there and not know why.
 fn unheard(kind: browser::Dialog) -> Answer {
-    if kind == browser::Dialog::Alert { Answer::Ok } else { Answer::Cancel }
+    if matches!(kind, browser::Dialog::Alert | browser::Dialog::Leave) { Answer::Ok } else { Answer::Cancel }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser::Dialog::{Alert, Confirm, Prompt};
+    use browser::Dialog::{Alert, Confirm, Leave, Prompt};
 
     fn ask(d: &mut Dialogs, id: u64, kind: browser::Dialog, default: &str) -> Option<Told> {
         d.ask(id, "a.test".into(), kind, format!("Message {id}"), default)
@@ -278,6 +297,35 @@ mod tests {
         d.new_page();
         assert_eq!(ask(&mut d, 7, Confirm, ""), None);
         assert_eq!(d.shown().unwrap().stop, None);
+    }
+
+    #[test]
+    fn whether_to_leave_a_page_is_asked_each_time() {
+        let (mut d, now) = (Dialogs::default(), Instant::now());
+        ask(&mut d, 1, Leave, "");
+        assert!(d.asks_to_leave() && !d.takes_text());
+        assert_eq!((d.shown().unwrap().kind.clone(), d.shown().unwrap().stop), (DialogKind::Leave, None));
+        assert_eq!(answer(&mut d, false), [(1, Answer::Cancel)], "it stays");
+        ask(&mut d, 2, Leave, "");
+        assert_eq!(d.shown().unwrap().stop, None, "no box for NyX's own question");
+        assert_eq!(answer(&mut d, true), [(2, Answer::Ok)]);
+        ask(&mut d, 3, Confirm, "");
+        assert_eq!(d.shown().unwrap().stop, None, "nor does it count as the page's");
+        // Another address while the page asks something: whether to leave is
+        // still asked, the rest is not.
+        assert_eq!(d.leave(now), [(3, Answer::Cancel)]);
+        assert_eq!(ask(&mut d, 4, Confirm, ""), Some((4, Answer::Cancel)));
+        assert_eq!(ask(&mut d, 5, Leave, ""), None);
+        // And another while that is open: the first way out ends.
+        assert_eq!(d.leave(now), [(5, Answer::Cancel)]);
+        assert_eq!(ask(&mut d, 6, Leave, ""), None);
+        // No room to ask in: it is left.
+        assert_eq!(d.cancel(), [(6, Answer::Ok)]);
+        d.stays();
+        ask(&mut d, 7, Alert, "");
+        d.tick();
+        answer(&mut d, true);
+        assert_eq!(ask(&mut d, 8, Leave, ""), Some((8, Answer::Ok)), "it is to ask no more");
     }
 
     #[test]

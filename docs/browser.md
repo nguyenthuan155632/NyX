@@ -121,6 +121,7 @@ one that waits for your answer, else one an agent drives.
 ⌘T, ⌘W, ⌘1 – ⌘9 and the other window and tab shortcuts work as usual.
 
 The zoom is kept for each site and is there again the next time you open it.
+What you zoom with two fingers on the trackpad is not; ⌘0 undoes that too.
 
 A pane that fills its tab goes back by itself when another pane gets the
 focus, and when an agent opens an address in a pane behind it. The panes
@@ -157,8 +158,9 @@ as everywhere in NyX.)
 
 ⌘F opens a field under the address row and searches as you type. ↩ or ⌘G
 goes to the next match, ⇧↩ or ⇧⌘G to the one before. The count is left out
-where NyX cannot tell it. Esc closes the field and clears the marks. Click
-the page to use it with the search open. ⇧⌘G shows the
+where NyX cannot tell it, and stops at `10000+`. Esc closes the field and
+clears the marks, except in a frame of another site; the caret is back where
+you were writing. Click the page to use it with the search open. ⇧⌘G shows the
 [Git panel](git.md) again once the search is closed.
 
 ## Downloads
@@ -232,10 +234,17 @@ answered with Cancel until another page loads; a page that fails to load, or
 is not loaded again, does not count. Going to another address or
 reloading cancels what is open too.
 
+A page that has something you typed can want to be asked before it is left.
+**Leave this page?** then shows in the same band, in NyX's words: ↩ or
+**Leave** goes on, Esc or **Stay** keeps the page as it is. It comes when you
+go to another address, reload, or go back or forward, and when the page goes
+off by itself. The page is left without the question while an agent drives
+it, after **Stop this page asking**, and in a pane too small to ask in.
+
 A long message is cut after eight lines, or fewer in a small pane, and ends
 with "…". A page in a tab you do not see waits, and its tab says
 **Needs you**. In a pane with no room for the buttons and one line of the
-message, it is answered with Cancel.
+message, it is answered with Cancel, or the page is left.
 
 ## Files for a page
 
@@ -437,6 +446,10 @@ sent.
 - **Saved passwords.** Nothing is filled in for you.
 - **Notifications.** A page that asks to send them is refused without asking
   you.
+- **A site's own fullscreen button.** It does nothing, or says that it does
+  not work. ⇧⌘↩ gives the page all of its tab.
+- **A question before a page is closed.** Closing its pane, tab or window, or
+  quitting NyX, does not ask about what you typed in it.
 - **Windows of a page's own.** One opens as a tab instead, or in the same
   pane while an agent drives. A page may open one for each click of yours;
   the line under the page says when it wanted more. Links you open as tabs

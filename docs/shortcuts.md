@@ -241,7 +241,7 @@ While a [web pane](browser.md) has the focus:
 | ⌘↩ | Allow once, while a prompt is open |
 | ⇧⌘↩ | Always allow this site, while a prompt asks about one |
 | ⌘⌫ | Don't allow, while a prompt is open |
-| ↩ / Esc | OK / Cancel, while the page shows a [message or question](browser.md#messages-of-a-page) |
+| ↩ / Esc | OK / Cancel, while the page shows a [message or question](browser.md#messages-of-a-page); Leave / Stay, when it asks before it is left |
 
 In the lists of history, bookmarks and downloads, ↑ ↓ PageUp PageDown choose, ↩ opens,
 ⌘⌫ removes and Esc closes; letters filter. While the address is edited, ↑ ↓

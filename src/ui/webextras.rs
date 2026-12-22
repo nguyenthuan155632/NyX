@@ -19,6 +19,7 @@ use super::git::{ButtonView, Icon};
 use super::webpane::{BUTTON_H, Button, DISABLED, Glyph, LINE_CHARS, Look, NARROW, Pen, Runs, clean, draw_runs, glyph, head, keep_end, parts, wrap};
 use super::{Hit as UiHit, TabEdit, Ui, tab_field};
 use crate::scene::{Font, Measure, Prim, Rect, Rgba};
+use crate::webview::browser::MOST_COUNTED;
 
 // Design sizes, in points; they are multiplied by the scale at use.
 
@@ -404,6 +405,12 @@ pub(super) fn find_height(ui: &Ui, w: f32, max_h: f32) -> f32 {
     if w >= LEAST_W * ui.s && h <= max_h + 0.5 { h } else { 0.0 }
 }
 
+/// How many matches there are, as far as they are counted.
+fn matches(of: usize) -> String {
+    let most = MOST_COUNTED as usize;
+    if of > most { format!("{most}+") } else { of.to_string() }
+}
+
 /// `keys`: its field has the keyboard.
 pub(super) fn draw_find(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, v: &Find, hover: Hit, keys: bool) -> Hits {
     let (s, hair) = (ui.s, ui.hair);
@@ -435,8 +442,8 @@ pub(super) fn draw_find(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, v: &Find, hov
         _ if v.field.text.is_empty() => (String::new(), DIM_RAISED),
         None => (String::new(), DIM_RAISED),
         Some((_, 0)) => ("No matches".to_string(), ORANGE),
-        Some((0, of)) => (format!("{of} found"), DIM_RAISED),
-        Some((at, of)) => (format!("{at} of {of}"), DIM_RAISED),
+        Some((0, of)) => (format!("{} found", matches(of)), DIM_RAISED),
+        Some((at, of)) => (format!("{at} of {}", matches(of)), DIM_RAISED),
     };
     let style = (Font::Ui, 12.5 * s, c);
     let w = ui.width(&says, style.0, style.1);
@@ -604,6 +611,8 @@ pub enum DialogKind {
     Confirm,
     /// With the text typed so far, which starts as what the page suggests.
     Prompt(TabEdit),
+    /// Whether to leave the page. NyX's own words, not the page's.
+    Leave,
 }
 
 /// What a page says or asks with `alert`, `confirm` or `prompt`.
@@ -618,6 +627,8 @@ pub struct Dialog {
 
 const CANCEL: Button = Button { glyph: None, label: "Cancel", keys: "Esc", look: Look::Outline(TEXT), hit: UiHit::WebDeny };
 const OK: Button = Button { glyph: None, label: "OK", keys: "↩", look: Look::Outline(MINT), hit: UiHit::WebOnce };
+const STAY: Button = Button { label: "Stay", ..CANCEL };
+const LEAVE: Button = Button { label: "Leave", ..OK };
 const STOP: &str = "Stop this page asking";
 
 /// A dialog laid out for a width, from its own top left corner.
@@ -685,7 +696,9 @@ fn dialog_plan(ui: &mut Ui, w: f32, max_h: f32, v: &Dialog) -> Option<DialogPlan
     let (pad, inner) = (PAD * s, w - 2.0 * PAD * s);
     let (word, mono) = ((Font::UiMedium, 15.0 * s, TEXT), (Font::MonoBold, 15.0 * 0.94 * s, TEXT));
     let host = clean(&v.host);
-    let title: Runs = if host.trim().is_empty() {
+    let title: Runs = if v.kind == DialogKind::Leave {
+        vec![("Leave this page?".to_string(), word)]
+    } else if host.trim().is_empty() {
         vec![("This page says".to_string(), word)]
     } else {
         let says = " says";
@@ -694,6 +707,7 @@ fn dialog_plan(ui: &mut Ui, w: f32, max_h: f32, v: &Dialog) -> Option<DialogPlan
     };
     let answers: &[(Button, Hit)] = match v.kind {
         DialogKind::Alert => &[(OK, Hit::DialogOk)],
+        DialogKind::Leave => &[(STAY, Hit::DialogCancel), (LEAVE, Hit::DialogOk)],
         DialogKind::Confirm | DialogKind::Prompt(_) => &[(CANCEL, Hit::DialogCancel), (OK, Hit::DialogOk)],
     };
     let buttons: Vec<Button> = answers.iter().map(|a| a.0).collect();
@@ -1466,6 +1480,7 @@ mod tests {
             Band::Downloads(Downloads { rows: some_downloads().rows.split_off(3) }),
             Band::Dialog(dialog(DialogKind::Alert, None)),
             Band::Dialog(dialog(DialogKind::Confirm, Some(true))),
+            Band::Dialog(dialog(DialogKind::Leave, None)),
             Band::Dialog(dialog(DialogKind::Prompt(typed("a name")), Some(false))),
             Band::Dialog(Dialog { host, message: hostile(), kind: DialogKind::Prompt(typed(&hostile())), stop: Some(true) }),
             Band::Dialog(Dialog::default()),
@@ -1562,6 +1577,10 @@ mod tests {
             assert!(d.has(hit), "{hit:?}");
         }
         assert!(d.caret.is_some(), "the input method needs it");
+        // Not all are counted: no number is told as if it were all.
+        let says = |count| shown(&find(Some(count)), 744.0, 1.0).text();
+        assert!(says((3, 10_000)).contains("3 of 10000") && !says((3, 10_000)).contains('+'));
+        assert!(says((3, 10_001)).contains("3 of 10000+") && says((0, 10_001)).contains("10000+ found"));
         let d = shown(&find(Some((0, 0))), 744.0, 1.0);
         assert!(d.text().contains("No matches"));
         assert!(!d.has(Hit::FindNext) && !d.has(Hit::FindPrevious) && d.has(Hit::FindClose));
@@ -1656,6 +1675,10 @@ mod tests {
         assert!(t.contains("example.com saysLeave this page?What you typed is lost."), "{t}");
         assert!(t.contains("Stop this page asking") && t.contains("Esc") && t.contains("↩"), "{t}");
         assert!(d.caret.is_none());
+        let d = shown(&Band::Dialog(dialog(DialogKind::Leave, None)), 744.0, 1.0);
+        let (t, hits) = (d.text(), d.hits.iter().map(|h| h.1).collect::<Vec<_>>());
+        assert!(t.starts_with("Leave this page?") && t.contains("Stay") && t.contains("Leave") && !t.contains("example.com"), "{t}");
+        assert_eq!(hits, [Hit::DialogCancel, Hit::DialogOk]);
         let d = shown(&Band::Dialog(dialog(DialogKind::Prompt(typed("x")), None)), 744.0, 1.0);
         assert!(d.caret.is_some(), "the input method needs it");
     }

@@ -7609,10 +7609,10 @@ impl App {
             }
             return;
         }
-        if self.browsers.iter().any(|(id, b)| here(id).is_some() && b.has_keys())
+        if let Some((_, browser)) = self.browsers.iter().find(|(id, b)| here(id).is_some() && b.has_keys())
             && let Some(content) = content_view(&win.window)
         {
-            webview::browser::release_keys(&content);
+            browser.give_keys(&content);
         }
     }
 
@@ -7828,6 +7828,9 @@ impl App {
                     return;
                 };
                 browser.set_zoom(zoom);
+                if dir == 0 {
+                    browser.unpinch();
+                }
                 let Some(host) = browser.host() else {
                     return;
                 };
@@ -8221,6 +8224,11 @@ impl App {
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
+                    if kind == webview::browser::Dialog::Leave && matches!(web.page.view().driver, browsing::Driver::Agent(_)) {
+                        // What is there is the agent's, which goes on.
+                        webview::browser::dialog_answer(id, webview::browser::Answer::Ok);
+                        continue;
+                    }
                     if !web.page.view().loading {
                         web.dialogs.at_rest(Instant::now());
                     }
@@ -9111,9 +9119,15 @@ impl App {
         if self.web(id).is_some_and(Web::dialog_keys) {
             self.end_composition(wid, Some(id));
         }
+        let stays = !ok && self.web(id).is_some_and(|w| w.dialogs.asks_to_leave());
         let told = self.web_mut(id).map(|w| w.dialogs.answer(ok, Instant::now())).unwrap_or_default();
         if !told.is_empty() {
             self.tell_dialogs(id, told);
+            if stays {
+                self.page_stays(id);
+                self.on_page(id, browsing::Page::stayed);
+                self.look_at_page(id);
+            }
         }
     }
 
