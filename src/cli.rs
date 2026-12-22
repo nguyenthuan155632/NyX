@@ -1,7 +1,8 @@
 //! The command line: `nyx [DIR]` opens a window in DIR (in the running app
 //! when there is one), `nyx setup` installs the status bar integrations,
 //! `nyx tabs` and `nyx tab` list and select the running app's tabs, `nyx
-//! edit` runs the editor in this terminal.
+//! web` drives the web page beside this terminal, `nyx edit` runs the
+//! editor in this terminal.
 //! Decided at the top of `main`, before any window or GPU work; started with
 //! no arguments from Finder or the Dock, NyX runs as it always has.
 
@@ -9,6 +10,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::instance::{self, Open, SelectTab, Sent};
 use crate::setup;
@@ -28,6 +30,7 @@ Usage:
   nyx segment KEY [TEXT]
   nyx tabs
   nyx tab WINDOW INDEX | --id ID
+  nyx web COMMAND [ARGS...] [--timeout SECONDS]
   nyx --help | --version
 
 Opening:
@@ -52,6 +55,8 @@ Commands:
   tab      make tab INDEX the active tab of window WINDOW, or the tab
            with id ID (as listed by nyx tabs), without bringing the
            window to the front
+  web      open, read and act on a web page beside this terminal, from a
+           program running in it (nyx web help)
 
 Options:
   --window     open a new window (the default)
@@ -59,6 +64,34 @@ Options:
   -h, --help   show this help
   -V, --version  show the version
 ";
+
+pub const WEB_HELP: &str = "\
+Drive the web page beside this terminal
+
+Usage:
+  nyx web open URL           open URL and list its references
+  nyx web read [REF...]      print the page's text, or only these elements'
+  nyx web click REF          click an element
+  nyx web type REF TEXT      type TEXT into a field
+  nyx web wait [PROMPT] [--timeout SECONDS]
+                             wait for the answer to PROMPT, or for the
+                             person to hand the page back; with no PROMPT
+                             also ends once the person has to answer
+  nyx web back               go back a page
+  nyx web forward            go forward a page
+  nyx web reload             load the page again
+  nyx web shot FILE          save the visible page to FILE as a PNG
+  nyx web status             say where the page is and who drives it
+
+The first word of every reply is the result: ok when the command finished,
+needs-permission when the person has to answer first, or what went wrong.
+References look like e14 (from open and read), prompts like p2 (from
+needs-permission). --timeout works with every command (default: 30).
+";
+
+/// The arguments of the program a web pane holds (see `web_pane`). A
+/// directory named `web-pane` still opens by its name alone.
+pub const WEB_PANE: [&str; 2] = ["web-pane", "--hold"];
 
 #[derive(Debug, PartialEq)]
 pub enum Cli {
@@ -73,12 +106,17 @@ pub enum Cli {
     Preview(PathBuf),
     /// Internal: hold the pane of an image NyX shows as a preview.
     View(PathBuf),
+    /// Internal: hold a web pane.
+    WebPane,
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
     /// List the running app's tabs.
     Tabs,
     /// Select a tab of the running app.
     SelectTab(SelectTab),
+    /// Drive the web page beside this terminal: the words after `nyx web`,
+    /// and how long to wait for the reply when `--timeout` says so.
+    Web { words: Vec<String>, timeout: Option<Duration> },
     Help(&'static str),
     Version,
 }
@@ -156,6 +194,12 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "tab" {
         return parse_select_tab(&args[1..]);
+    }
+    if first.as_os_str() == "web" {
+        return parse_web(&args[1..]);
+    }
+    if args.iter().map(|a| a.as_os_str()).eq(WEB_PANE.iter().map(std::ffi::OsStr::new)) {
+        return Ok(Cli::WebPane);
     }
     let launch = first.as_os_str() == LAUNCH;
     let mut tab = false;
@@ -324,6 +368,27 @@ pub fn view(file: PathBuf) -> i32 {
     0
 }
 
+/// `nyx web-pane --hold`: the program of a web pane, whose page lies over
+/// it. Prints nothing and takes no notice of keys; ends with its terminal.
+/// Returns the exit status.
+pub fn web_pane() -> i32 {
+    use std::io::Read;
+    // Raw, so a ^C or ^D that reaches it ends nothing.
+    let raw = RawMode::new();
+    let mut input = std::io::stdin();
+    let mut bytes = [0u8; 256];
+    loop {
+        match input.read(&mut bytes) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    drop(raw);
+    0
+}
+
 /// The text `nyx view` shows for a file named `name` of `size` bytes
 /// (`None` when it cannot be read): control characters in the name are
 /// shown as `?`, so a name cannot drive the terminal.
@@ -425,6 +490,166 @@ fn parse_select_tab(args: &[&OsString]) -> Result<Cli, String> {
     match (number(first), number(second)) {
         (Some(window), Some(index)) => Ok(Cli::SelectTab(SelectTab::At { window, index })),
         _ => Err(format!("WINDOW and INDEX must be numbers\n{USAGE}")),
+    }
+}
+
+/// `nyx web WORD...`: takes `--timeout SECONDS` out, wherever it stands but
+/// as the text to type, and leaves the other words as they are, for the app
+/// to check.
+fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
+    let seconds = |text: Option<&str>| {
+        text.filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse().ok())
+            .map(Duration::from_secs)
+            .ok_or("--timeout takes a whole number of seconds")
+    };
+    let mut words = Vec::new();
+    let mut timeout = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let word = arg.to_str().ok_or_else(|| format!("{}: not UTF-8 text", arg.to_string_lossy()))?;
+        // What comes after `type e4` is typed, whatever it looks like.
+        if words.len() == 2 && words[0] == "type" {
+            words.push(word.to_string());
+        } else if word == "--timeout" {
+            timeout = Some(seconds(args.next().and_then(|n| n.to_str()))?);
+        } else if let Some(n) = word.strip_prefix("--timeout=") {
+            timeout = Some(seconds(Some(n))?);
+        } else {
+            words.push(word.to_string());
+        }
+    }
+    match words.first().map(String::as_str) {
+        None | Some("help" | "-h" | "--help") => Ok(Cli::Help(WEB_HELP)),
+        Some(_) => Ok(Cli::Web { words, timeout }),
+    }
+}
+
+/// How long `nyx web` waits for a reply without `--timeout`.
+const WEB_WAIT: Duration = Duration::from_secs(30);
+/// How long it waits before asking again for a reply that was not ready.
+const WEB_POLL: Duration = Duration::from_millis(100);
+
+/// What `nyx web` does with a reply.
+#[derive(Debug, PartialEq)]
+enum WebStep {
+    /// Print this and stop.
+    Print(String),
+    /// Sleep this long, then ask for the reply with this ticket.
+    Ask { ticket: String, after: Duration },
+}
+
+/// What to do with `reply`, received `elapsed` after the command was sent,
+/// when `--timeout` gave `timeout`. `person`: the command waits for the
+/// person, not for a page.
+fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, person: bool) -> WebStep {
+    let ticket = reply
+        .strip_prefix("pending ")
+        .map(str::trim_end)
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+    let Some(ticket) = ticket else {
+        return WebStep::Print(reply);
+    };
+    let left = timeout.unwrap_or(WEB_WAIT).saturating_sub(elapsed);
+    if left.is_zero() {
+        return WebStep::Print(match timeout {
+            Some(_) => "timed-out  no answer yet".into(),
+            None if person => "timed-out  no answer yet".into(),
+            None => format!("loading  still loading after {} s", WEB_WAIT.as_secs()),
+        });
+    }
+    // Shortened at the end, so the last look is at the deadline.
+    WebStep::Ask { ticket: ticket.to_string(), after: WEB_POLL.min(left) }
+}
+
+/// `words` as the app takes them: the file of `shot` made absolute, since
+/// the app does not run in this shell's directory.
+fn web_words(mut words: Vec<String>, cwd: impl FnOnce() -> Result<PathBuf, String>) -> Result<Vec<String>, String> {
+    if let [verb, file] = &mut words[..]
+        && verb == "shot"
+        && !file.is_empty()
+    {
+        *file = normalize(&cwd()?, Path::new(file.as_str()))
+            .into_os_string()
+            .into_string()
+            .map_err(|path| format!("{}: not UTF-8 text", path.to_string_lossy()))?;
+    }
+    Ok(words)
+}
+
+/// Send `words` to the app this shell runs in and wait for the reply. An
+/// error when the app could not be reached or the words cannot be sent.
+fn web_reply(
+    words: Vec<String>,
+    timeout: Option<Duration>,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<String, String> {
+    use std::io::ErrorKind;
+    const OUTSIDE: &str = "run it in a NyX pane";
+    let (Some(pane), Some(socket)) = (env("NYX_PANE"), env("NYX_SOCKET")) else {
+        return Err(OUTSIDE.into());
+    };
+    let pane = pane.to_str().ok_or(OUTSIDE)?;
+    let words = web_words(words, current_dir)?;
+    let start = Instant::now();
+    let person = words.first().is_some_and(|w| w == "wait");
+    let encode = |words: &[String]| instance::encode_web(pane, words, instance::Timing { sent: Some(instance::uptime()), timeout });
+    let mut request = encode(&words)?;
+    let mut waiting: Option<String> = None;
+    loop {
+        let reply = match (instance::ask(Path::new(&socket), &request), &waiting) {
+            // Another app has the socket now: this shell outlived its own.
+            (Ok(reply), _) if reply.is_empty() => {
+                return Err("the NyX this shell was started in is no longer running".into());
+            }
+            (Ok(reply), _) => reply,
+            // It did not come to the command in time, and will not carry it
+            // out later (see `instance::too_late`).
+            (Err(err), None) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                format!("error  {}", instance::BUSY)
+            }
+            // The app was slow to answer this once; the command goes on.
+            (Err(err), Some(ticket))
+                if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    || err.kind() == ErrorKind::Other && err.to_string() == instance::BUSY =>
+            {
+                format!("pending {ticket}")
+            }
+            // The app's own refusal is a reply like the others.
+            (Err(err), _) if err.kind() == ErrorKind::Other => format!("error  {err}"),
+            (Err(err), _) => return Err(err.to_string()),
+        };
+        match web_step(reply, start.elapsed(), timeout, person) {
+            WebStep::Print(text) => return Ok(text),
+            WebStep::Ask { ticket, after } => {
+                std::thread::sleep(after);
+                request = encode(&["result".to_string(), ticket.clone()])?;
+                waiting = Some(ticket);
+            }
+        }
+    }
+}
+
+/// `nyx web WORD...`: carry out a command on the web page this terminal
+/// drives and print the reply, whose first word is the result. The app is
+/// found from `NYX_PANE` and `NYX_SOCKET` (read through `env`) and never
+/// started. Returns the exit status: 0 for every reply of the app.
+pub fn web(words: Vec<String>, timeout: Option<Duration>, env: impl Fn(&str) -> Option<OsString>) -> i32 {
+    use std::io::Write;
+    match web_reply(words, timeout, env) {
+        Ok(mut text) => {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            // A reader that stopped early (`| head -1`) is not an error.
+            let mut out = std::io::stdout();
+            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            0
+        }
+        Err(err) => {
+            eprintln!("nyx web: {err}");
+            1
+        }
     }
 }
 
@@ -772,6 +997,11 @@ mod tests {
         // again and lose it. Launch Services starts apps in `/`.
         assert_eq!(parse(&args(&["."]), FINDER), Ok(app(Some("/"), false)));
         assert_eq!(parse(&args(&["."]), SCRIPT), Ok(open(Some("."), false)));
+        // Only what NyX itself runs holds a web pane: a directory of that
+        // name opens.
+        assert_eq!(parse(&args(&WEB_PANE), SCRIPT), Ok(Cli::WebPane));
+        assert_eq!(parse(&args(&["web-pane"]), SCRIPT), Ok(open(Some("web-pane"), false)));
+        assert_eq!(parse(&args(&["web-pane", "--tab"]), SCRIPT), Ok(open(Some("web-pane"), true)));
         assert_eq!(parse(&args(&["--tab", "src"]), SHELL), Ok(open(Some("src"), true)));
         assert_eq!(parse(&args(&["--tab", "--window", "a"]), SHELL), Ok(open(Some("a"), false)));
         assert_eq!(parse(&args(&["--tab"]), DEV), Ok(open(None, true)));
@@ -967,6 +1197,161 @@ mod tests {
         }
         // A directory of that name is still reachable.
         assert_eq!(parse(&args(&["./tabs"]), SHELL), Ok(open(Some("./tabs"), false)));
+    }
+
+    #[test]
+    fn web_is_a_command() {
+        let web = |list: &[&str], timeout: Option<u64>| {
+            Ok(Cli::Web { words: list.iter().map(|w| w.to_string()).collect(), timeout: timeout.map(Duration::from_secs) })
+        };
+        for ctx in [SHELL, FINDER, DEV, SCRIPT] {
+            assert_eq!(parse(&args(&["web", "open", "docs.nyx.test"]), ctx), web(&["open", "docs.nyx.test"], None));
+            for help in [&["web"][..], &["web", "help"], &["web", "--help"], &["web", "-h"]] {
+                assert_eq!(parse(&args(help), ctx), Ok(Cli::Help(WEB_HELP)));
+            }
+        }
+        // Words go through as they are, whatever they look like.
+        assert_eq!(parse(&args(&["web", "type", "e4", " --help\n\"x\" "]), SHELL), web(&["type", "e4", " --help\n\"x\" "], None));
+        assert_eq!(parse(&args(&["web", "type", "e4", ""]), SHELL), web(&["type", "e4", ""], None));
+        assert_eq!(parse(&args(&["web", "type", "e4", "--help"]), SHELL), web(&["type", "e4", "--help"], None));
+        // `--timeout` is taken out, wherever it stands.
+        assert_eq!(parse(&args(&["web", "wait", "p2", "--timeout", "90"]), SHELL), web(&["wait", "p2"], Some(90)));
+        assert_eq!(parse(&args(&["web", "wait", "--timeout=5", "p2"]), SHELL), web(&["wait", "p2"], Some(5)));
+        assert_eq!(parse(&args(&["web", "wait", "--timeout", "0"]), SHELL), web(&["wait"], Some(0)));
+        // But not as the text to type.
+        for text in ["--timeout", "--timeout=5", "--timeout=x"] {
+            assert_eq!(parse(&args(&["web", "type", "e4", text]), SHELL), web(&["type", "e4", text], None));
+            assert_eq!(parse(&args(&["web", "type", "e4", text, "--timeout", "9"]), SHELL), web(&["type", "e4", text], Some(9)));
+        }
+        assert_eq!(parse(&args(&["web", "type", "--timeout", "9", "e4", "x"]), SHELL), web(&["type", "e4", "x"], Some(9)));
+        for bad in [
+            &["web", "wait", "--timeout"][..],
+            &["web", "wait", "--timeout", "p2"],
+            &["web", "wait", "--timeout", "-1"],
+            &["web", "wait", "--timeout", "+1"],
+            &["web", "wait", "--timeout", ""],
+            &["web", "wait", "--timeout="],
+            &["web", "wait", "--timeout=1.5"],
+            &["web", "wait", "--timeout", "99999999999999999999999"],
+        ] {
+            assert!(parse(&args(bad), SHELL).is_err(), "{bad:?}");
+        }
+        use std::os::unix::ffi::OsStringExt;
+        assert!(parse(&["web".into(), "open".into(), OsString::from_vec(vec![0xff])], SHELL).is_err());
+        // A directory of that name is still reachable.
+        assert_eq!(parse(&args(&["./web"]), SHELL), Ok(open(Some("./web"), false)));
+    }
+
+    #[test]
+    fn web_waits_for_pending_replies_until_the_deadline() {
+        let ms = Duration::from_millis;
+        let step = |reply: &str, elapsed, timeout| web_step(reply.to_string(), elapsed, timeout, false);
+        let print = |text: &str| WebStep::Print(text.into());
+        let ask = |after| WebStep::Ask { ticket: "17".into(), after };
+        // A final reply is printed as it is, however late.
+        for reply in ["ok  “Surface”, 9 references\ne2  link  Resizing", "needs-permission p2  submit form", "ok  a\npending 3", "\n"] {
+            assert_eq!(step(reply, ms(0), None), print(reply));
+            assert_eq!(step(reply, ms(99_000), Some(ms(1000))), print(reply));
+        }
+        // Only `pending` and a number is a ticket.
+        for reply in ["pending", "pending ", "pending x", "pending 1 2", "pending  17"] {
+            assert_eq!(step(reply, ms(0), None), print(reply));
+        }
+        assert_eq!(step("pending 17", ms(0), None), ask(ms(100)));
+        assert_eq!(step("pending 17\n", ms(29_000), None), ask(ms(100)));
+        assert_eq!(step("pending 17", ms(29_970), None), ask(ms(30)));
+        assert_eq!(step("pending 17", ms(30_000), None), print("loading  still loading after 30 s"));
+        assert_eq!(step("pending 17", ms(30_000), Some(ms(90_000))), ask(ms(100)));
+        assert_eq!(step("pending 17", ms(90_000), Some(ms(90_000))), print("timed-out  no answer yet"));
+        assert_eq!(step("pending 17", ms(0), Some(ms(0))), print("timed-out  no answer yet"));
+        // Nothing loads while the person is waited for.
+        assert_eq!(web_step("pending 17".into(), ms(30_000), None, true), print("timed-out  no answer yet"));
+    }
+
+    #[test]
+    fn web_makes_the_file_of_a_shot_absolute() {
+        let run = |list: &[&str]| web_words(list.iter().map(|w| w.to_string()).collect(), || Ok("/w/site".into())).unwrap();
+        assert_eq!(run(&["shot", "a b.png"]), ["shot", "/w/site/a b.png"]);
+        assert_eq!(run(&["shot", "../out/x.png"]), ["shot", "/w/out/x.png"]);
+        assert_eq!(run(&["shot", "/tmp/x.png"]), ["shot", "/tmp/x.png"]);
+        // Everything else is the app's to judge.
+        assert_eq!(run(&["shot"]), ["shot"]);
+        assert_eq!(run(&["shot", ""]), ["shot", ""]);
+        assert_eq!(run(&["shot", "a", "b"]), ["shot", "a", "b"]);
+        assert_eq!(run(&["open", "a"]), ["open", "a"]);
+    }
+
+    #[test]
+    fn web_needs_a_pane_and_an_app() {
+        let run = |pane: Option<&str>, socket: Option<&str>, words: &[&str]| {
+            let (pane, socket) = (pane.map(OsString::from), socket.map(OsString::from));
+            web_reply(words.iter().map(|w| w.to_string()).collect(), None, |name| match name {
+                "NYX_PANE" => pane.clone(),
+                "NYX_SOCKET" => socket.clone(),
+                _ => None,
+            })
+        };
+        let missing = "/tmp/nyx-web-no-such.sock";
+        assert_eq!(run(None, None, &["read"]).unwrap_err(), "run it in a NyX pane");
+        assert_eq!(run(Some("1:2"), None, &["read"]).unwrap_err(), "run it in a NyX pane");
+        assert_eq!(run(None, Some(missing), &["read"]).unwrap_err(), "run it in a NyX pane");
+        assert!(run(Some("1:2"), Some(missing), &["read"]).unwrap_err().contains("not running"));
+        let long = "x".repeat(100_000);
+        assert!(run(Some("1:2"), Some(missing), &["type", "e4", &long]).unwrap_err().contains("too long"));
+    }
+
+    /// Against a stand-in for the app: asks again with the ticket until the
+    /// reply is there, over a new connection each time.
+    #[test]
+    fn web_asks_again_until_the_reply_is_there() {
+        use std::io::{Read, Write};
+        let base = PathBuf::from(format!("/tmp/nyx-webok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let socket = base.join("nyx.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Answers each connection in turn, and gives back the words it got.
+        let app = |answers: &'static [&'static str]| {
+            let listener = listener.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                for answer in answers {
+                    let mut stream = listener.accept().unwrap().0;
+                    let mut bytes = Vec::new();
+                    stream.read_to_end(&mut bytes).unwrap();
+                    let Ok(instance::Request::Web(web)) = instance::decode_request(&bytes) else { panic!() };
+                    assert_eq!((web.pid, web.pane), (std::process::id(), 3));
+                    assert!(web.timing.sent.is_some_and(|at| at <= instance::uptime()));
+                    got.push(web.args.join("|"));
+                    stream.write_all(answer.as_bytes()).unwrap();
+                }
+                got
+            })
+        };
+        let env = |name: &str| match name {
+            "NYX_PANE" => Some(OsString::from(instance::pane_ref(3))),
+            "NYX_SOCKET" => Some(socket.clone().into()),
+            _ => None,
+        };
+        let click = || vec!["click".to_string(), "e 3".to_string()];
+        // An app too busy to answer one of the questions is asked again.
+        let seen = app(&["ok\npending 8", "ok\npending 8", "error NyX is busy\n", "ok\nok  “Present modes”\n"]);
+        assert_eq!(web_reply(click(), None, env), Ok("ok  “Present modes”\n".into()));
+        assert_eq!(seen.join().unwrap(), ["click|e 3", "result|8", "result|8", "result|8"]);
+        // With no time given, the reply is looked at once and not waited for.
+        let seen = app(&["ok\npending 9", "ok\npending 9"]);
+        let start = Instant::now();
+        let zero = web_reply(click(), Some(Duration::ZERO), env);
+        assert_eq!(zero, Ok("timed-out  no answer yet".into()));
+        assert_eq!(web_reply(click(), Some(Duration::ZERO), env), zero);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        seen.join().unwrap();
+        // A refusal is a reply; an empty one comes from another app.
+        let seen = app(&["error web: not ready\n", "ok\n"]);
+        assert_eq!(web_reply(click(), None, env), Ok("error  web: not ready".into()));
+        assert!(web_reply(click(), None, env).unwrap_err().contains("no longer running"));
+        seen.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

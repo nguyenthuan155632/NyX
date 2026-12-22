@@ -47,7 +47,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         hover,
         tab_scroll: 0,
         reveal_active: true,
-        recent: [None; 2],
+        recent: Default::default(),
     };
     build(&st, &mut Fake)
 }

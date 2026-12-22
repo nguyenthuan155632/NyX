@@ -9,6 +9,7 @@ nyx ~/work/project     # open a directory
 nyx --tab src          # as a tab in the front window instead
 nyx edit FILE[:LINE]   # edit a file in this terminal
 nyx preview FILE       # show a file as a preview in a new tab
+nyx web open URL       # open a web page beside this terminal
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -51,15 +52,16 @@ nyx tab --id 17       # make the tab with id 17 the active one
 ```
 
 `nyx tabs` prints a line per tab, windows from front to back and each
-window's tabs in tab bar order (sessions, then files: see
+window's tabs in tab bar order (sessions, then files, then web pages: see
 [tab groups](shortcuts.md#tab-groups)), with six fields separated by tab
 characters: the window's number (the `windowNumber` macOS gives it, which is
 also its CGWindowID, so window lists and screen capture find the same
 window), the tab's place in the tab bar from 0, `1` for the window's active
 tab or `0`, and the title the tab bar shows (its name, the file being
-edited or the directory, see [tab titles](shortcuts.md#tab-titles)), with
+edited or the directory, see [tab titles](shortcuts.md#tab-titles); only
+`Private` for a [private tab](browser.md#private-tabs)), with
 tabs, newlines and other control characters turned into spaces, and the
-tab's group, `session` or `file`, and the tab's id. The group and the id
+tab's group, `session`, `file` or `web`, and the tab's id. The group and the id
 came last, after the first four, so scripts that read those keep working.
 A window not on screen yet is not listed.
 
@@ -71,10 +73,97 @@ A window not on screen yet is not listed.
 
 `nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it
 does not bring the window to the front. A tab's place can change between
-`nyx tabs` and `nyx tab` (a tab closed, or moved to the other group);
+`nyx tabs` and `nyx tab` (a tab closed, or moved to another group);
 `nyx tab --id ID` selects by the id from the sixth field instead, which
 stays with its tab until the tab closes and is never reused while NyX runs.
 Neither command starts NyX; with no app running they fail.
+
+## Web pages
+
+`nyx web` drives the web page beside your terminal from a program running in
+it, such as an agent. You watch the page, are asked before the program opens
+a new site, submits a form, fills in a password or downloads a file, and can take over at any
+time. [Browser](browser.md) says what you see and what each prompt shows.
+
+```sh
+nyx web open docs.nyx.test/surface   # open a page and list its references
+nyx web read                         # the page as text
+nyx web read e3 e4                   # only the text of these elements
+nyx web click e14                    # click a link or a button
+nyx web type e4 "Present modes"      # type into a field
+nyx web wait p2 --timeout 90         # wait for the answer to a prompt
+nyx web wait                         # wait until the page is handed back or needs you
+nyx web back                         # go back a page
+nyx web forward                      # go forward a page
+nyx web reload                       # load the page again
+nyx web shot page.png                # save the visible page as a PNG
+nyx web status                       # where the page is and who drives it
+```
+
+`open` and `read` give the things on the page references such as `e14`, which
+the other commands take. A command that needs your answer names its prompt,
+such as `p2`, and returns at once; `nyx web wait p2` waits for the answer.
+
+```
+$ nyx web click e5
+needs-permission p2  submit form
+$ nyx web wait p2 --timeout 90
+denied  the person chose Don’t allow
+```
+
+`nyx web wait` with no prompt returns as soon as the page needs you: with
+`needs-permission` and the prompt's name when one is open or opens, and with
+the text of a message or question the page puts up. While you have the page
+it waits for you to hand it back.
+
+A download works the same way. Once you allow it, `wait` returns when the
+file is there, with its path. The page can be used meanwhile, and a download
+goes on when the `wait` for it runs out.
+
+```
+$ nyx web click e9
+needs-permission p3  download “report.pdf” from files.nyx.test
+$ nyx web wait p3 --timeout 300
+ok  saved /Users/me/Downloads/report.pdf
+```
+
+A message or a question a page puts up (an alert) is for you to answer. Until
+then the page answers nothing: `read`, `click`, `type` and `shot` end with
+`error` and say so with the message's text, and so does `status`. Going to
+another address closes it. A file a page asks for is yours to choose, too:
+the click that led there ends with `error`.
+
+The first word of the reply is the result, the rest of the line a short
+detail; more lines may follow.
+
+| Result | Meaning |
+| --- | --- |
+| `ok` | the command finished |
+| `needs-permission` | you have to answer first; the action has not run |
+| `denied` | you chose Don't allow |
+| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait`, ended with no answer; a prompt stays |
+| `paused` | you took over; nothing runs until you hand back |
+| `resumed` | you handed back; lists what you changed |
+| `stale-ref` | that reference has left the page; read it again |
+| `loading` | the page was still loading when the command ended |
+| `port-closed` | nothing answers at that port of this Mac |
+| `host-not-found` | no site has that name |
+| `offline` | this Mac has no network |
+| `bad-certificate` | the site can't prove who it is, so NyX does not open it |
+| `error` | anything else, with the reason |
+
+A command waits up to 30 seconds for its result and then prints `loading`,
+or `timed-out` for a `wait`. `--timeout SECONDS`, with any command, waits
+that long instead, also for a slow page, and then prints `timed-out`. It can
+stand anywhere but right after the reference of `type`: what comes there is
+the text. The exit status is 0 for every result, so read the first word; it
+is 1 when NyX cannot be reached or the command cannot be sent (more than
+64 KiB of text), and 2 when `--timeout` has no whole number after it or a word
+is not UTF-8 text, with the reason on standard error. `nyx web` works only
+in a shell NyX started, and never starts NyX. `nyx web help` lists the
+commands.
+
+## Requests over the socket
 
 The same requests go straight over `nyx.sock`, one per connection: write the
 request, shut down the writing side, read the answer to the end.
@@ -84,11 +173,20 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
+| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
 
-Nothing may follow the request line. A request the app cannot carry out (an
+Nothing may follow the request line of the `tab` requests. For `web`,
+`<pane>` is the shell's `NYX_PANE`, the words are sent as in
+`["type","e4","two\nlines"]`, and a whole request is at most 64 KiB. After
+`<pane>` may come ` sent=<ms>`, the time it was sent by the system's uptime
+clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
+were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
+`pending <ticket>`, ask again with the words `["result","<ticket>"]` until
+the answer is something else; `nyx web` does so every 100 ms. A pane of a NyX
+that has quit gets `ok\n` and nothing more. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is
-busy`). A NyX older than these requests answers both with `error unknown
+busy`). A NyX older than these requests answers them with `error unknown
 request …`.
 
 ---

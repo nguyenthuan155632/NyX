@@ -63,6 +63,26 @@ pub enum Action {
     ToggleGit,
     /// The Git panel over the whole width, or back beside the panes.
     ExpandGit,
+    /// Edit the address of the focused web pane, or open an empty web tab.
+    WebPage,
+    /// The pages visited, listed in a web pane.
+    WebHistory,
+    /// The bookmarks, listed in a web pane.
+    Bookmarks,
+    /// Add the page of the focused web pane to the bookmarks, or take it out.
+    Bookmark,
+    /// Open an empty private web tab.
+    PrivateTab,
+    /// Show the source of the focused web pane's page.
+    PageSource,
+    /// Prints the page of the focused web pane.
+    Print,
+    /// The list of downloads, in a web pane.
+    Downloads,
+    /// Open the inspector on the focused web pane's page.
+    Inspect,
+    /// The focused web pane over its whole tab, or back in its place.
+    Bigger,
 }
 
 impl Action {
@@ -126,6 +146,10 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("o", true) => Action::ToggleGlass,
         ("r", true) => Action::RenameTab,
         ("b", false) => Action::ToggleSidebar,
+        ("b", true) => Action::Bookmarks,
+        ("y", false) => Action::WebHistory,
+        ("j", true) => Action::Downloads,
+        ("l", false) => Action::WebPage,
         ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
@@ -137,6 +161,22 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
             Ok(n @ 1..=8) => Action::SelectTab(n - 1),
             _ => return None,
         },
+    };
+    Some(action)
+}
+
+/// Action for Cmd + Option + `key`: what browsers have there. ⌘D and ⇧⌘N,
+/// their keys for a bookmark and a private tab, are taken by panes and
+/// windows here, and ⌥⌘D shows or hides the Dock.
+pub fn option_shortcut(key: &str) -> Option<Action> {
+    let action = match key.to_lowercase().as_str() {
+        "b" => Action::Bookmark,
+        "n" => Action::PrivateTab,
+        "u" => Action::PageSource,
+        // ⌘P finds files. The Git panel's own while it has the keys.
+        "p" => Action::Print,
+        "i" => Action::Inspect,
+        _ => return None,
     };
     Some(action)
 }
@@ -201,12 +241,31 @@ mod tests {
         assert_eq!(shortcut("|", true), Some(Action::ExpandGit));
         assert_eq!(shortcut("\\", false), None);
         assert_eq!(shortcut("b", false), Some(Action::ToggleSidebar));
-        assert_eq!(shortcut("B", true), None);
+        assert_eq!(shortcut("B", true), Some(Action::Bookmarks));
+        assert_eq!(shortcut("y", false), Some(Action::WebHistory));
+        assert_eq!(shortcut("J", true), Some(Action::Downloads));
+        assert_eq!(shortcut("j", false), None);
+        assert_eq!(shortcut("Y", true), None);
+        assert_eq!(shortcut("l", false), Some(Action::WebPage));
+        assert_eq!(shortcut("L", true), None);
         assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));
         assert_eq!(shortcut("e", false), None);
         assert_eq!(shortcut("H", true), Some(Action::ToggleHistory));
         // ⌘H hides the app.
         assert_eq!(shortcut("h", false), None);
+    }
+
+    #[test]
+    fn option_shortcuts() {
+        assert_eq!(option_shortcut("b"), Some(Action::Bookmark));
+        assert_eq!(option_shortcut("N"), Some(Action::PrivateTab));
+        assert_eq!(option_shortcut("u"), Some(Action::PageSource));
+        assert_eq!(option_shortcut("i"), Some(Action::Inspect));
+        assert_eq!(option_shortcut("p"), Some(Action::Print));
+        // The system's: ⌥⌘D the Dock, ⌥⌘W all windows.
+        for key in ["d", "w", "o", "."] {
+            assert_eq!(option_shortcut(key), None, "{key}");
+        }
     }
 
     #[test]
@@ -278,6 +337,16 @@ mod tests {
             Action::Reload,
             Action::ToggleGit,
             Action::ExpandGit,
+            Action::WebPage,
+            Action::WebHistory,
+            Action::Bookmarks,
+            Action::Bookmark,
+            Action::PrivateTab,
+            Action::PageSource,
+            Action::Print,
+            Action::Downloads,
+            Action::Inspect,
+            Action::Bigger,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

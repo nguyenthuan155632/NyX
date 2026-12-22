@@ -1,0 +1,426 @@
+# Browser
+
+A web pane shows a web page in NyX, in a tab of its own or beside a
+terminal. You browse in it as in any browser, and a program in a terminal
+pane, such as a coding agent, can drive it while you watch.
+
+Pages are shown by the system's WebKit, the engine of Safari.
+
+## Opening a page
+
+- ⌘L opens a new tab with an empty page and the address ready to type. In
+  NyX's editor ⌘L stays the editor's.
+- The + of the web pages' tray in the [tab bar](shortcuts.md#tab-groups)
+  does the same. The tray shows once the window has a web page tab; a page
+  beside a terminal is part of the terminal's tab.
+- ⌘-click a web link in a terminal, with `links = "nyx"` under `[browser]`
+  in the [config](configuration.md). Without it the link opens in your
+  default browser.
+- ⌘-click a link in a page: it opens in a tab behind the one you read. A
+  link that asks for a window of its own opens in front.
+- ⌥⌘N opens a [private tab](#private-tabs).
+- `nyx web open ADDRESS` in a terminal opens the page to the right of that
+  terminal, for the program that ran it (see [Agents](#agents)).
+
+The session keeps web pages: after a restart they load again where they
+were, with the pages to go back and forward to and how far you had
+scrolled, and with you driving. Private tabs are not kept.
+
+A right-click on a page or a link has NyX's own entries too: open the link
+in a new tab, copy the page's address, print, view the source, inspect.
+
+## The address row
+
+From left to right: back, forward, reload, the address, a shield, a star, a
+button that makes the pane fill its tab, and one that opens the page in your
+default browser. The shield says whether [ads](#ads) are blocked on the
+site, the star whether the page is a [bookmark](#bookmarks). The site's name is in bold. When
+the row is short the path goes first, then the start of a long site name;
+its end, which says whose site it is, always stays. Before the address gets
+too short the shield goes, then the star, then the button for a bigger pane.
+A narrow pane keeps only the address.
+
+The icon before the address is a lock for a page that came over https with
+a certificate your Mac trusts, a server for a page on this Mac, and a globe
+for anything else.
+
+Click the address or press ⌘L to edit it, ↩ to go there, Esc to leave it as
+it was. What you type is taken like this:
+
+| You type | It opens |
+|---|---|
+| A whole address, `https://…` or `http://…` | That address |
+| A site, `docs.rs/wgpu` | The site over `https://` |
+| `localhost:3000` | That port of this Mac, over `http://` |
+| Anything else | A web search for it (`search` under `[browser]` in the [config](configuration.md)) |
+
+While you type, pages from your bookmarks and your history that match show
+under the row. ↓ and ↑ choose one and ↩ opens it, or click it. ↩ with none
+chosen opens what you typed.
+
+An address can be up to 2,048 characters long. ⌘C copies the address while
+all of it is selected, as it is after ⌘L, and ⌘X cuts it.
+
+The line under the page says whether it is loading and who drives it.
+
+## Keys
+
+In a web pane with the focus, also while its address is edited. What NyX
+does not take goes to the page, such as ⌘C, ⌘V and ⌘Z. ⌘F is NyX's, so a
+page's own search opens only from the page.
+
+| Keys | Action |
+|---|---|
+| ⌘L | Edit the address (elsewhere: a new web page) |
+| ⌘R | Load the page again |
+| ⌘. | Stop loading, when no agent has a page in the window |
+| ⌘[ / ⌘] | Back / forward |
+| ⌥⌘O | Open the page in your default browser |
+| ⌘= / ⌘− / ⌘0 | Zoom in / out / back to 100% |
+| ⌘F | Search the page |
+| ⌘G / ⇧⌘G | Next / previous match, while the search is open |
+| ⌥⌘B | Bookmark the page, or take the bookmark away |
+| ⌥⌘U | The page's source |
+| ⌥⌘I | WebKit's inspector |
+| ⌥⌘P | [Print](#printing) the page |
+| ⇧⌘↩ | The pane over its whole tab, and back |
+| Esc | Close the search, else put a pane that fills its tab back; else it goes to the page |
+
+While a prompt is open and the web pane has the focus:
+
+| Keys | Action |
+|---|---|
+| ⌘↩ | Allow once |
+| ⇧⌘↩ | Always allow this site |
+| ⌘⌫ | Don't allow |
+
+While you edit the address these keys are the address's, and the buttons
+show them dimmed: ⌥⌘. or Esc leaves the address first.
+
+While a page's own [message or question](#messages-of-a-page) shows, ↩ is
+**OK** and Esc is **Cancel**.
+
+From any pane of the window:
+
+| Keys | Action |
+|---|---|
+| ⌘. | Take over |
+| ⇧⌘. | Hand back |
+| ⌥⌘. | Go to the prompt |
+| ⌘Y | History |
+| ⇧⌘B | Bookmarks |
+| ⇧⌘J | Downloads |
+| ⌥⌘N | A new private tab |
+
+⌘. takes over the page in the focused pane when an agent drives it, else the
+one that waits for your answer, else one an agent drives.
+
+⌘T, ⌘W, ⌘1 – ⌘9 and the other window and tab shortcuts work as usual.
+
+The zoom is kept for each site and is there again the next time you open it.
+
+A pane that fills its tab goes back by itself when another pane gets the
+focus, and when an agent opens an address in a pane behind it. The panes
+behind it go on running.
+
+## History
+
+⌘Y lists the pages you and your agents opened, by day, in the web pane in
+place of its page. A page an agent opened says so. Type to filter, ↑ ↓
+PageUp PageDown or the wheel to move, ↩ or a click to open one, ⌘⌫ to
+remove the chosen one, Esc or ⌘Y to close. With the focus in a terminal the
+list opens in the tab's web pane, or in a new one.
+
+NyX keeps the last 20,000 pages. A page whose address changes without
+loading, as some web apps do it, is there once, at the address that loaded.
+
+**Clear…** in the list asks what to clear: the history, cookies and what
+sites stored (that signs you out everywhere), and the cache. With
+`agent_profile = "separate"` a box adds the agents' cookies and cache. Pages
+that are open stay open, and can still go back. In a pane too small to ask,
+the line at its bottom says to make it bigger.
+
+History, bookmarks, the list of downloads and what is set for each site are
+files only your user can read, in NyX's data folder. When several NyX run at once, the first one
+writes them; what you do in the others is not kept.
+
+## Bookmarks
+
+⌥⌘B or the star keeps the page you are on, and takes it out again. ⇧⌘B
+lists the bookmarks; its keys are those of the history. (⌘D splits the pane,
+as everywhere in NyX.)
+
+## Find in page
+
+⌘F opens a field under the address row and searches as you type. ↩ or ⌘G
+goes to the next match, ⇧↩ or ⇧⌘G to the one before. The count is left out
+where NyX cannot tell it. Esc closes the field and clears the marks. Click
+the page to use it with the search open. ⇧⌘G shows the
+[Git panel](git.md) again once the search is closed.
+
+## Downloads
+
+A file you download goes straight to your Downloads folder. If its name is
+taken there, it gets a number, as in `report (2).pdf`; nothing is ever
+overwritten. A band under the page shows how far each download is, with
+**Cancel**, and **Show in Finder** once the file is there. The × clears the
+band; what is still on its way goes on, and shows again when it is done.
+Closing the tab does not stop a download. Quitting NyX does, and the part
+that was there is removed.
+
+A page may send one file without a click of yours. For another one you are
+asked: **Don't allow** or **Allow once**. A click in the page, or Return or
+Space, counts for the next file only, so a page cannot fill the folder from
+one click. A frame of another site is asked about from its first file on.
+After **Don't allow**, or 20 files without a click, the page is refused more
+of them, and the line under the page says so once. One you click for is
+always saved.
+
+When an [agent](#agents) drives the page, you are asked first.
+
+⇧⌘J lists the last 1,000 downloads, by day. Its keys are those of the
+history: ↩ or a click opens the file in its app, ⌘⌫ takes the entry off the
+list and leaves the file where it is. **Show in Finder** is in the chosen row
+and in the one under the pointer,
+**Clear** empties the list, and a file you moved or deleted is shown as gone.
+
+What a private tab downloads is kept in the Downloads folder but not in the
+list.
+
+## Camera, microphone and location
+
+When a page wants to use your camera or your microphone, or to know where you
+are, it waits for your answer in a prompt over the page:
+
+- **Don't allow** refuses, and the page is not asked about again until it
+  goes to another page. Nothing is stored.
+- **Allow once** allows this one request.
+- **Always allow this site** is remembered for the site and what it asked
+  for, also after a restart. An agent that opens the site later gets it too.
+
+macOS asks as well, the first time NyX itself uses one of them. A private tab
+asks every time and has no **Always**. While an agent drives, the question is
+still yours; the agent's work goes on meanwhile. Your answer other than **Allow
+once** also goes for the same question already in line.
+
+To forget a site's answer, quit NyX and delete the site's entry in
+`site-permissions.json` in NyX's data folder,
+`~/Library/Application Support/Nyx`. The entry also holds whether its ads are
+blocked and its zoom.
+
+A page that asks to send notifications is always refused, without a prompt.
+
+## Messages of a page
+
+A page can put up a message, a question, or a question with a field to type
+in. It shows in a band over the page, with the name of the site, and the page
+stands still until you answer: ↩ or **OK**, Esc or **Cancel**. ↩ counts only
+after half a second, so that one you meant for the page does not answer.
+
+From the second one of a page on there is a box, **Stop this page asking**.
+With it ticked, your answer is the last you have to give: the rest are
+answered with Cancel until another page loads; a page that fails to load, or
+is not loaded again, does not count. Going to another address or
+reloading cancels what is open too.
+
+A page in a tab you do not see waits, and its tab says **Needs you**. In a
+pane too small to show the message whole, it is answered with Cancel.
+
+## Files for a page
+
+A page's button to choose a file opens the system's panel over the window.
+The page gets the files you choose there and nothing else. An agent cannot
+choose files: it is told that the page asked, and you can take over and press
+the button yourself.
+
+## Printing
+
+⌥⌘P opens the system's print panel for the page in the focused web pane, as
+does **Print** in the page's menu. Not while an agent drives the page. (⌘P is
+the [file finder](finder.md) everywhere in NyX, and ⌥⌘P belongs to the
+[Git panel](git.md) while that has the keys.)
+
+## Private tabs
+
+⌥⌘N opens one. The first starts signed in nowhere. Private tabs open at the
+same time share their cookies, which are gone when the last of them closes.
+NyX writes down nothing of it: it is not in the history, not in
+the session, and what you set for a site in it (zoom, ads) counts for that
+tab only. The address row and the tab say **Private**. A tab opened from a
+private page is private too.
+
+A bookmark you add there is kept, as you asked for it, and so is a file you
+download. The source of a
+private page cannot be shown, because that needs a file. A private tab hides
+nothing from the sites themselves or from your network.
+
+## Ads
+
+Pages do not load anything from some 600 hosts known for ads and tracking.
+This only stops requests: an empty space may stay, and ads a site serves
+itself still show. If a site does not work, click the shield: its page loads
+again without blocking, and NyX remembers that for the site. `block_ads =
+false` in the [config](configuration.md) turns it off for all.
+
+The first page opened after an update may load before the list is ready.
+
+## Source and inspector
+
+⌥⌘U opens the page's HTML, as it is now, in NyX's editor in a new tab. It is
+a copy in NyX's cache folder that only your user can read; changing it
+changes nothing on the page, and it is deleted after about a week, when you
+next look at a source.
+
+⌥⌘I opens WebKit's inspector. It does not open while an agent drives the
+page: take over first.
+
+## Logins
+
+A page you open keeps you signed in: its cookies are still there the next
+time NyX starts. They are NyX's own, not those of your other browsers, so
+you sign in to a site once more here.
+
+A login a site keeps only "until the browser closes" is gone when NyX quits:
+WebKit drops cookies that have no end date. So some sites ask you to sign in
+again after a restart, unless you tick their "Keep me signed in".
+
+**A page an agent opens has your logins.** On a site you are signed in to,
+the agent is you: once that site is allowed it can read what you can read
+there, such as your mail, and click what you can click. NyX asks before the
+agent goes to another site, submits a form or types a password, but **the
+first site an agent opens is not asked about**, and reading a page or
+clicking a button that is not a form's never is. Text on a page can also
+mislead an agent into doing something you did not ask for. So let agents
+work on sites where that is acceptable, sign out of the others, or keep the
+logins apart:
+
+```toml
+[browser]
+agent_profile = "separate"
+```
+
+Then the pages agents open have logins of their own, shared among them and
+never yours. If you sign in on such a page yourself, agents can use that
+login. On macOS 14 and later those logins are kept too; on macOS 13 they are
+gone when NyX quits.
+
+No agent opens a private tab.
+
+Some sites make a secret key and store it in the browser, for example to
+encrypt messages. Such keys last only until NyX quits, on your pages and on
+those of agents. A site that needs its key again may ask you to set it up
+once more.
+
+## Agents
+
+An agent here is a program in a terminal pane that drives a page with
+[`nyx web`](command-line.md#web-pages): it opens an address, reads the page
+as text, clicks and types. It names the things on the page by references
+such as `e14`, and you see the same names.
+
+The page opens beside the agent's terminal, and the keys stay with the
+terminal. The agent has that one page: the next address it opens goes in the
+same pane. After a restart of NyX the page is yours, until an agent in a
+terminal of the same tab opens an address: that goes in the same pane too.
+
+### What you see
+
+- **Who is driving.** A bar under the address names the program, the step it
+  finished last and what it does now. The pane's outline is purple while an
+  agent drives, orange while it waits for you, and mint while you drive. The
+  tab says it too: the program's name, **Needs you** or **You**.
+- **The last steps.** Three lines under the page, with the time and how each
+  ended. A small pane shows one line, or none.
+- **The mark on the page.** What the agent is about to click is outlined and
+  labelled, as in `Click e14`, for 0.8 seconds before the click lands.
+
+The marks on the page are a convenience: a page can draw something that
+looks the same. The bars of NyX, above and under the page, are what to
+trust, as no page can draw there.
+
+When the tab that needs you is folded away in the tab bar, the chip or the
+"+N" that hides it has an orange dot.
+
+### What it must ask first
+
+| It wants to | The prompt shows |
+|---|---|
+| Open a new site | The link it follows, or that it opens an address, and the whole address |
+| Submit a form | The button, where the form is sent, and every field with its value, hidden ones included. A password is named, never shown |
+| Type into a password field | How many characters, into which field, on which site |
+| Download a file | The file's name and the site it comes from |
+
+- A new site is one other than the site the agent opened first, which is not
+  asked about, whether you are signed in there or not. Pages on
+  this Mac (`localhost`) never ask.
+- **Don't allow** drops the step and tells the agent.
+- **Allow once** lets this one step go on.
+- **Always allow this site** is there for new sites only. It counts for
+  every page agents drive, until NyX quits.
+- Forms, passwords and downloads ask every time. The agent is told where a
+  file you allowed was saved.
+
+Read the address before you allow it: the part after the `?` can carry text
+from the page or the terminal to that site. When the pane is too small to
+show all of an address, or all that a form sends, the prompt says how much
+is missing and the only answer is **Don't allow**. Make the pane bigger and
+the other answers appear.
+
+If a form changes while you are being asked, it is not submitted. This is a
+check, not a guarantee: a page can still change what it sends at the last
+moment, as the button is pressed.
+
+A form the page sends by itself, with no button the agent asked you about,
+is stopped while an agent drives. Some sign-in pages work that way: take
+over to get through them, then hand back.
+
+What a page's own script sends in the background, without going to another
+page, NyX cannot see, so it neither asks about it nor stops it.
+
+While a prompt is open the agent can do nothing else on the page. A prompt
+stays until you answer it or take over.
+
+### Take over and hand back
+
+**Take over** (⌘.) stops the agent at once: a click that has not landed is
+dropped, and so is an open prompt. The page is yours, and every command of
+the agent is told that you took over. Going to another page from
+the address row while an agent drives takes over too, and so does opening
+one from the history or the bookmarks. Searching the page, looking through
+the lists, adding a bookmark or making the pane bigger does not: the agent
+goes on.
+
+**Hand back** (⇧⌘.) gives the page back. The agent is told which fields you
+edited; the bar shows what it will be told before you do.
+
+## When a page does not load
+
+| Page | What it means |
+|---|---|
+| Nothing on port 3000 | No server runs at that port of this Mac. Start it, then **Try again** |
+| … refused the connection | The site is there but does not answer |
+| Can't find … | No site has that name. **Edit address** to check the spelling |
+| You're offline | This Mac has no network. Pages on this Mac still open |
+| This site can't prove who it is | Its certificate is expired or not trusted. **Go back** is the only button; an agent cannot pass it either |
+| This page didn't load | Anything else, with the reason |
+
+⌘R tries again on any of them.
+
+A page that came from sending a form is not loaded again, by reload or by
+going back to it: that would send the form a second time. NyX refuses
+instead, for you and for an agent, and says so in the line under the page,
+which stays as it is. ⌘L and ↩ load the address alone, without what the form
+sent.
+
+## Not there yet
+
+- **Saved passwords.** Nothing is filled in for you.
+- **Notifications.** A page that asks to send them is refused without asking
+  you.
+- **Windows of a page's own.** One opens as a tab instead, or in the same
+  pane while an agent drives. A form that opens its answer in a new window
+  is not sent, unless all it sends is in the address.
+
+---
+
+[Back to the README](../README.md)

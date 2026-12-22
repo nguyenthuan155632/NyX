@@ -1,7 +1,7 @@
-//! Property tests of the tab bar's two trays: a text measurer whose
+//! Property tests of the tab bar's trays: a text measurer whose
 //! widths vary by character, widths from 360 to 2000 CSS px, scales 1 to
 //! 3, 0 to 40 tabs of each group, odd titles, a rename field in either
-//! tray. The sweeps step through the widths; `NYX_FULL_SWEEP=1` (with
+//! tray, and web pages and badges beside them. The sweeps step through the widths; `NYX_FULL_SWEEP=1` (with
 //! `--ignored`) runs every width.
 
 use super::*;
@@ -68,9 +68,35 @@ fn make(ns: usize, nf: usize, active: usize, variant: usize, rename: Option<usiz
                 modified: file && i % 2 == 0,
                 tag: if file { TAGS[(i + variant) % TAGS.len()].to_string() } else { String::new() },
                 previewing: file && i % 4 == 3,
+                badge: None,
             }
         })
         .collect()
+}
+
+/// `make`'s tabs, then `nw` web pages; with `badges`, two tabs of three
+/// have one, of each sort in turn.
+fn make_web(counts: (usize, usize, usize), active: usize, variant: usize, badges: bool) -> Vec<TabInfo> {
+    let (ns, nf, nw) = counts;
+    let mut t = make(ns, nf, active, variant, None);
+    t.extend((ns + nf..ns + nf + nw).map(|i| TabInfo {
+        title: TITLES[(i + variant) % TITLES.len()].to_string(),
+        active: i == active,
+        kind: Kind::Web,
+        ..Default::default()
+    }));
+    if badges {
+        for (i, tab) in t.iter_mut().enumerate() {
+            tab.badge = match (i + variant) % 6 {
+                0 => Some(Badge::Driving("claude".into())),
+                1 => Some(Badge::NeedsYou),
+                3 => Some(Badge::You),
+                4 => Some(Badge::Driving("a-program-with-a-very-long-name".into())),
+                _ => None,
+            };
+        }
+    }
+    t
 }
 
 fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiState<'a> {
@@ -92,7 +118,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         hover: Hit::None,
         tab_scroll: 0,
         reveal_active: true,
-        recent: [None; 2],
+        recent: Default::default(),
     }
 }
 
@@ -111,7 +137,7 @@ fn labels(prims: &[Prim]) -> Vec<&Label> {
 }
 
 fn strip_hit(h: &Hit) -> bool {
-    matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsMore(_) | Hit::Group(_) | Hit::NewTab | Hit::NewFile | Hit::Rename)
+    matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabsMore(_) | Hit::Group(_) | Hit::NewTab | Hit::NewFile | Hit::NewWebTab | Hit::Rename)
 }
 
 /// Everything wrong with one layout of the tab bar; the active tab must
@@ -196,7 +222,7 @@ fn problems(l: &Layout, t: &[TabInfo], scale: f32, width: f32, reveal: bool, m: 
         bad.push(format!("{} +N labels for {} +N hits", more_labels.len(), mores.len()));
     }
     // Each group's count label shows the group's size.
-    let counts = [Kind::Session, Kind::File].map(|k| t.iter().filter(|x| x.kind == k).count());
+    let counts = Kind::ALL.map(|k| t.iter().filter(|x| x.kind == k).count());
     for lb in labels(&l.under) {
         if lb.y < bar_h
             && lb.font == Font::MonoBold
@@ -209,7 +235,7 @@ fn problems(l: &Layout, t: &[TabInfo], scale: f32, width: f32, reveal: bool, m: 
     }
     // Reachable: shown, counted in a "+N", or behind a group's header/chip
     // with none of its tabs shown.
-    let folded: usize = [Kind::Session, Kind::File]
+    let folded: usize = Kind::ALL
         .into_iter()
         .filter(|&k| strip.iter().any(|(_, h)| *h == Hit::Group(k)))
         .filter(|&k| !shown.iter().any(|i| t[*i].kind == k))
@@ -273,7 +299,7 @@ fn sweep(m: &mut dyn Measure, step: usize) -> Vec<String> {
                         let mut st = state(width, scale, &t, &status);
                         st.tab_scroll = (variant * 7) % (ns + nf);
                         st.reveal_active = reveal;
-                        st.recent = [Some((variant * 3) % (ns + nf)), Some((variant * 5) % (ns + nf))];
+                        st.recent = [Some((variant * 3) % (ns + nf)), Some((variant * 5) % (ns + nf)), None];
                         let l = build(&st, m);
                         for p in problems(&l, &t, scale, width, reveal, m) {
                             bad.push(format!("scale {scale} width {w} {ns}+{nf} active {active} rename {rename:?} variant {variant}: {p}"));
@@ -458,4 +484,205 @@ fn the_wheel_scrolls_past_the_active_tab() {
         st.reveal_active = true;
         assert!(shown(&build(&st, &mut Fake6)), "{ns}+{nf} active {active}");
     }
+}
+
+/// Tabs of each group, some groups empty.
+const TRIPLES: [(usize, usize, usize); 9] =
+    [(1, 0, 1), (0, 0, 1), (0, 3, 2), (2, 2, 2), (1, 5, 1), (7, 2, 3), (3, 0, 12), (15, 15, 15), (2, 1, 40)];
+
+/// Three groups at many widths, the active tab in each of them, with
+/// badges and without: nothing overlaps or leaves the bar, and every tab
+/// can be got to.
+#[test]
+fn three_trays_hold_at_many_widths() {
+    let status = StatusInfo::default();
+    let mut bad = Vec::new();
+    let mut variant = 0;
+    for scale in [1.0f32, 2.0] {
+        for counts @ (ns, nf, nw) in TRIPLES {
+            let n = ns + nf + nw;
+            let mut at = vec![0, ns.min(n - 1), ns + nf, n - 1];
+            at.dedup();
+            for active in at {
+                for badges in [false, true] {
+                    variant += 1;
+                    let t = make_web(counts, active, variant, badges);
+                    let reveal = variant % 3 != 0;
+                    for w in (360 + variant % 31..=2400).step_by(31) {
+                        let width = w as f32 * scale;
+                        let mut st = state(width, scale, &t, &status);
+                        st.tab_scroll = (variant * 7) % n;
+                        st.reveal_active = reveal;
+                        st.recent = [Some(0), None, Some(n - 1)];
+                        let l = build(&st, &mut Varied);
+                        for p in problems(&l, &t, scale, width, reveal, &mut Varied) {
+                            bad.push(format!("scale {scale} width {w} {counts:?} active {active} badges {badges}: {p}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", summary(&bad));
+}
+
+/// As `more_room_never_shows_fewer_tabs`, with web pages.
+#[test]
+fn more_room_never_shows_fewer_tabs_of_three_groups() {
+    let status = StatusInfo::default();
+    for counts @ (ns, nf, nw) in [(2usize, 2usize, 2usize), (7, 2, 3), (1, 0, 9), (15, 15, 15)] {
+        for active in [0, ns + nf, ns + nf + nw - 1] {
+            let t = make_web(counts, active, 1, false);
+            let mut last = 0;
+            for w in 360..=2400 {
+                let l = build(&state(w as f32, 1.0, &t, &status), &mut Varied);
+                let shown = l.hits.iter().filter(|(_, h)| matches!(h, Hit::Tab(_))).count();
+                assert!(shown >= last, "{counts:?} active {active}: {last} tabs, then {shown} at {w}px");
+                last = shown;
+            }
+        }
+    }
+}
+
+fn rect_of(l: &Layout, hit: Hit) -> Option<Rect> {
+    l.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r)
+}
+
+/// The web pages' tray is last and has its own "+"; it folds like the
+/// others, and without web pages nothing of it shows.
+#[test]
+fn web_pages_have_the_last_tray() {
+    let status = StatusInfo::default();
+    let t = make_web((1, 1, 2), 0, 1, false);
+    let l = build(&state(2000.0, 1.0, &t, &status), &mut Varied);
+    let x = |h| rect_of(&l, h).unwrap_or_else(|| panic!("no {h:?}")).x;
+    let order = [
+        Hit::Group(Kind::Session),
+        Hit::Tab(0),
+        Hit::NewTab,
+        Hit::Group(Kind::File),
+        Hit::Tab(1),
+        Hit::NewFile,
+        Hit::Group(Kind::Web),
+        Hit::Tab(2),
+        Hit::Tab(3),
+        Hit::NewWebTab,
+    ];
+    assert!(order.map(x).is_sorted(), "{:?}", order.map(x));
+
+    // Narrower: the groups without the active tab fold, their "+" gone.
+    let l = build(&state(900.0, 1.0, &t, &status), &mut Varied);
+    assert!(rect_of(&l, Hit::Tab(0)).is_some() && rect_of(&l, Hit::NewTab).is_some());
+    for h in [Hit::Group(Kind::File), Hit::Group(Kind::Web)] {
+        assert!(rect_of(&l, h).is_some(), "{h:?}");
+    }
+    for h in [Hit::Tab(1), Hit::Tab(2), Hit::Tab(3), Hit::NewFile, Hit::NewWebTab] {
+        assert!(rect_of(&l, h).is_none(), "{h:?}");
+    }
+
+    // No web pages, at any width: no tray, chip or "+" of theirs. No
+    // files: the web pages come right after the sessions.
+    let t = make_web((3, 3, 0), 0, 1, false);
+    for w in (360..=2000).step_by(10) {
+        let l = build(&state(w as f32, 1.0, &t, &status), &mut Varied);
+        assert!(rect_of(&l, Hit::NewWebTab).or(rect_of(&l, Hit::Group(Kind::Web))).is_none(), "width {w}");
+    }
+    let t = make_web((1, 0, 1), 1, 1, false);
+    let l = build(&state(2000.0, 1.0, &t, &status), &mut Varied);
+    assert!(rect_of(&l, Hit::Group(Kind::File)).or(rect_of(&l, Hit::NewFile)).is_none());
+    assert!(rect_of(&l, Hit::NewWebTab).is_some());
+}
+
+/// A badge makes its tab wider, stands whole inside it after the title,
+/// and stays when the title is cut.
+#[test]
+fn a_badge_outlasts_the_title() {
+    let status = StatusInfo::default();
+    for kind in Kind::ALL {
+        for (badge, text) in [
+            (Badge::Driving("claude".into()), "claude"),
+            (Badge::NeedsYou, "Needs you"),
+            (Badge::You, "You"),
+            (Badge::Private, "Private"),
+        ] {
+            let title = "a title that is much too long for it";
+            let mut t: Vec<TabInfo> = (0..4)
+                .map(|i| TabInfo { title: title.into(), active: i == 0, kind, ..Default::default() })
+                .collect();
+            let plain = rect_of(&build(&state(2400.0, 1.0, &t, &status), &mut Varied), Hit::Tab(0)).unwrap();
+            t[0].badge = Some(badge);
+            let wide = rect_of(&build(&state(2400.0, 1.0, &t, &status), &mut Varied), Hit::Tab(0)).unwrap();
+            assert!(wide.w > plain.w + Varied.text_width(text, Font::Mono, 10.0), "{kind:?} {text}");
+            let mut narrowest = wide.w;
+            for w in 600..=2400 {
+                let what = format!("{kind:?} {text} width {w}");
+                let l = build(&state(w as f32, 1.0, &t, &status), &mut Varied);
+                let tab = rect_of(&l, Hit::Tab(0)).expect("the active tab");
+                let close = rect_of(&l, Hit::TabClose(0)).expect("its close button");
+                narrowest = narrowest.min(tab.w);
+                let all = labels(&l.under);
+                let b = all.iter().find(|lb| lb.text == text).unwrap_or_else(|| panic!("{what}: no badge"));
+                let name = all.iter().find(|lb| lb.x >= tab.x && lb.text.starts_with("a t")).unwrap_or_else(|| panic!("{what}: no title"));
+                assert!(name.text.ends_with('…'), "{what}");
+                assert!(name.x + Varied.text_width(&name.text, name.font, name.size) < b.x, "{what}");
+                assert!(b.x + Varied.text_width(text, b.font, b.size) < close.x, "{what}");
+            }
+            assert!(narrowest < wide.w, "{kind:?} {text}: the title gave way");
+            // While the tab is renamed its field takes the badge's place.
+            t[0].edit = Some(TabEdit::default());
+            let l = build(&state(2400.0, 1.0, &t, &status), &mut Varied);
+            assert!(!labels(&l.under).iter().any(|lb| lb.text == text), "{kind:?} {text}");
+        }
+    }
+}
+
+/// A tab waiting for the person is never out of sight without a word: its
+/// own badge shows, or an orange dot on the chip or the "+N" that hides it.
+/// The dot takes no room.
+#[test]
+fn a_hidden_tab_that_needs_you_leaves_a_dot() {
+    let status = StatusInfo::default();
+    let (mut on_chip, mut on_more, mut alone) = (0, 0, 0);
+    for scale in [1.0f32, 2.0] {
+        for (counts, active, waiting) in [((2, 2, 3), 0, 5), ((2, 2, 3), 0, 6), ((9, 0, 2), 1, 8), ((1, 1, 14), 2, 15), ((1, 1, 14), 15, 3)] {
+            let plain = make_web(counts, active, 1, false);
+            let mut t = plain.clone();
+            t[waiting].badge = Some(Badge::NeedsYou);
+            let kind = Hit::Group(t[waiting].kind);
+            for w in (360..=2400).step_by(7) {
+                let what = format!("scale {scale} {counts:?} active {active} waiting {waiting} width {w}");
+                let l = build(&state(w as f32 * scale, scale, &t, &status), &mut Varied);
+                let without = build(&state(w as f32 * scale, scale, &plain, &status), &mut Varied);
+                let dots = |l: &Layout| -> Vec<Rect> {
+                    let dot = |q: &Quad| (q.rect.w - 6.0 * scale).abs() < 0.01 && q.rect.h == q.rect.w && q.fill == ORANGE;
+                    let quads = l.under.iter().filter_map(|p| if let Prim::Quad(q) = p { Some(q) } else { None });
+                    quads.filter(|q| q.rect.y < TITLE_H * scale && dot(q)).map(|q| q.rect).collect()
+                };
+                assert!(dots(&without).is_empty(), "{what}: nothing waits");
+                let found = dots(&l);
+                if rect_of(&l, Hit::Tab(waiting)).is_some() {
+                    assert!(found.is_empty(), "{what}: the tab has its badge");
+                    continue;
+                }
+                let [dot] = found[..] else { panic!("{what}: {} dots", found.len()) };
+                let more = l.hits.iter().find(|(_, h)| matches!(h, Hit::TabsMore(_))).map(|(r, _)| *r);
+                let inside = |r: Rect| dot.x >= r.x && dot.x + dot.w <= r.x + r.w && dot.y >= r.y && dot.y + dot.h <= r.y + r.h;
+                if t[waiting].kind != t[active].kind
+                    && let Some(chip) = rect_of(&l, kind)
+                {
+                    assert!(inside(chip), "{what}: {dot:?} not on {chip:?}");
+                    on_chip += 1;
+                    if l.hits.len() == without.hits.len() {
+                        assert_eq!(l.hits, without.hits, "{what}: the dot moved something");
+                    }
+                } else {
+                    let more = more.unwrap_or_else(|| panic!("{what}: nothing to put the dot on"));
+                    assert!(inside(more), "{what}: {dot:?} not on {more:?}");
+                    on_more += 1;
+                    alone += usize::from(rect_of(&l, Hit::Group(Kind::Session)).is_none());
+                }
+            }
+        }
+    }
+    assert!(on_chip > 0 && on_more > 0 && alone > 0, "{on_chip} {on_more} {alone}");
 }

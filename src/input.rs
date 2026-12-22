@@ -299,12 +299,14 @@ fn keypad_application(code: KeyCode) -> Option<&'static str> {
     })
 }
 
-/// The key a Cmd shortcut is looked up by (see `actions::shortcut`).
-pub fn shortcut_key(event: &KeyEvent) -> Option<String> {
+/// The key a Cmd shortcut is looked up by (see `actions::shortcut`), with
+/// `mods` held.
+pub fn shortcut_key(event: &KeyEvent, mods: ModifiersState) -> Option<String> {
     shortcut_key_of(
         event.text_with_all_modifiers(),
         &event.key_without_modifiers(),
         event.physical_key,
+        mods.alt_key(),
     )
 }
 
@@ -312,13 +314,19 @@ pub fn shortcut_key(event: &KeyEvent) -> Option<String> {
 /// (`with_all`: Dvorak-QWERTY⌘ gives QWERTY, Russian and Greek layouts give
 /// Latin letters), else the layout's own unmodified character, both when they
 /// are plain ASCII; else the US key at that position, so shortcuts still work
-/// on a layout with no Latin letters.
-fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: PhysicalKey) -> Option<String> {
+/// on a layout with no Latin letters. With Option down (`option`) a key can
+/// type a symbol of its own that is plain ASCII: ⌥⌘N is "~" and ⌥⌘I "^" on
+/// a US keyboard, ⌥⌘L "@" on a German one. So `with_all` counts then only
+/// where it is the US key at that position, as the layouts that change under
+/// Cmd have it.
+pub fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: PhysicalKey, option: bool) -> Option<String> {
     let ascii = |s: &str| {
         let mut chars = s.chars();
         matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_graphic())
     };
-    if let Some(s) = with_all.filter(|s| ascii(s)) {
+    let us = us_key(physical);
+    let typed = |s: &str| option && !us.is_some_and(|c| s.eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4])));
+    if let Some(s) = with_all.filter(|s| ascii(s) && !typed(s)) {
         return Some(s.to_string());
     }
     match without {
@@ -327,6 +335,11 @@ fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: PhysicalKey)
         Key::Named(_) => return None,
         _ => {}
     }
+    us.map(String::from)
+}
+
+/// The character of the key at `physical` on a US keyboard, unshifted.
+fn us_key(physical: PhysicalKey) -> Option<char> {
     let PhysicalKey::Code(code) = physical else {
         return None;
     };
@@ -371,9 +384,10 @@ fn shortcut_key_of(with_all: Option<&str>, without: &Key, physical: PhysicalKey)
         KeyCode::Equal => '=',
         KeyCode::BracketLeft => '[',
         KeyCode::BracketRight => ']',
+        KeyCode::Period => '.',
         _ => return None,
     };
-    Some(c.to_string())
+    Some(c)
 }
 
 /// Encode a mouse report. `button` is the xterm button code (0 left, 1 middle,
@@ -677,30 +691,53 @@ mod tests {
     fn shortcut_keys_on_any_layout() {
         let code = PhysicalKey::Code;
         // US.
-        assert_eq!(shortcut_key_of(Some("t"), &ch("t"), code(KeyCode::KeyT)).as_deref(), Some("t"));
-        assert_eq!(shortcut_key_of(Some("}"), &ch("]"), code(KeyCode::BracketRight)).as_deref(), Some("}"));
+        assert_eq!(shortcut_key_of(Some("t"), &ch("t"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(Some("}"), &ch("]"), code(KeyCode::BracketRight), false).as_deref(), Some("}"));
         // Dvorak-QWERTY⌘: the layout types "y" at QWERTY's T, Cmd maps it to "t".
-        assert_eq!(shortcut_key_of(Some("t"), &ch("y"), code(KeyCode::KeyT)).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(Some("t"), &ch("y"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
         // Plain Dvorak: Cmd keeps the Dvorak letter, wherever the key is.
-        assert_eq!(shortcut_key_of(Some("w"), &ch("w"), code(KeyCode::Comma)).as_deref(), Some("w"));
+        assert_eq!(shortcut_key_of(Some("w"), &ch("w"), code(KeyCode::Comma), false).as_deref(), Some("w"));
         // Dvorak's "'" sits on QWERTY's Q: Cmd+' must not quit.
-        assert_eq!(shortcut_key_of(Some("'"), &ch("'"), code(KeyCode::KeyQ)).as_deref(), Some("'"));
+        assert_eq!(shortcut_key_of(Some("'"), &ch("'"), code(KeyCode::KeyQ), false).as_deref(), Some("'"));
         // Russian: Cmd maps to Latin.
-        assert_eq!(shortcut_key_of(Some("t"), &ch("е"), code(KeyCode::KeyT)).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(Some("t"), &ch("е"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
         // Russian, Greek, Hebrew, Arabic without a Latin Cmd mapping: the key's position.
-        assert_eq!(shortcut_key_of(Some("й"), &ch("й"), code(KeyCode::KeyQ)).as_deref(), Some("q"));
-        assert_eq!(shortcut_key_of(Some("ς"), &ch("ς"), code(KeyCode::KeyW)).as_deref(), Some("w"));
-        assert_eq!(shortcut_key_of(None, &ch("ש"), code(KeyCode::KeyA)).as_deref(), Some("a"));
-        assert_eq!(shortcut_key_of(Some("ة"), &ch("ة"), code(KeyCode::KeyT)).as_deref(), Some("t"));
-        assert_eq!(shortcut_key_of(None, &ch("х"), code(KeyCode::BracketLeft)).as_deref(), Some("["));
+        assert_eq!(shortcut_key_of(Some("й"), &ch("й"), code(KeyCode::KeyQ), false).as_deref(), Some("q"));
+        assert_eq!(shortcut_key_of(Some("ς"), &ch("ς"), code(KeyCode::KeyW), false).as_deref(), Some("w"));
+        assert_eq!(shortcut_key_of(None, &ch("ש"), code(KeyCode::KeyA), false).as_deref(), Some("a"));
+        assert_eq!(shortcut_key_of(Some("ة"), &ch("ة"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(None, &ch("х"), code(KeyCode::BracketLeft), false).as_deref(), Some("["));
         // Ctrl gives a control character: the unmodified key is used.
-        assert_eq!(shortcut_key_of(Some("\u{14}"), &ch("t"), code(KeyCode::KeyT)).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(Some("\u{14}"), &ch("t"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
         // Option characters are not ASCII: the unmodified key is used.
-        assert_eq!(shortcut_key_of(Some("†"), &ch("t"), code(KeyCode::KeyT)).as_deref(), Some("t"));
+        assert_eq!(shortcut_key_of(Some("†"), &ch("t"), code(KeyCode::KeyT), false).as_deref(), Some("t"));
         // Named keys are not character shortcuts.
         let enter = Key::Named(NamedKey::Enter);
-        assert_eq!(shortcut_key_of(Some("\r"), &enter, code(KeyCode::Enter)), None);
-        assert_eq!(shortcut_key_of(None, &ch("ö"), code(KeyCode::Semicolon)), None);
+        assert_eq!(shortcut_key_of(Some("\r"), &enter, code(KeyCode::Enter), false), None);
+        assert_eq!(shortcut_key_of(None, &ch("ö"), code(KeyCode::Semicolon), false), None);
+        // Without a Latin mapping the period is found by its place too.
+        assert_eq!(shortcut_key_of(None, &ch("ץ"), code(KeyCode::Period), false).as_deref(), Some("."));
+    }
+
+    /// What macOS gives for ⌥⌘ and a key, read with `UCKeyTranslate`: on
+    /// some keys the symbol Option types is plain ASCII.
+    #[test]
+    fn option_shortcuts_are_the_key_not_the_symbol_it_types() {
+        let key = |with_all: &str, without: &str, key| shortcut_key_of(Some(with_all), &ch(without), PhysicalKey::Code(key), true);
+        // US: ⌥N and ⌥I are dead keys as ⌥U is, but only ⌥U is not ASCII.
+        for (with_all, without, code) in [("~", "n", KeyCode::KeyN), ("^", "i", KeyCode::KeyI), ("¨", "u", KeyCode::KeyU), ("π", "p", KeyCode::KeyP)] {
+            assert_eq!(key(with_all, without, code).as_deref(), Some(without));
+        }
+        // German, ABC Extended, Greek and Colemak.
+        assert_eq!(key("@", "l", KeyCode::KeyL).as_deref(), Some("l"));
+        assert_eq!(key(",", "p", KeyCode::KeyP).as_deref(), Some("p"));
+        assert_eq!(key("~", "ν", KeyCode::KeyN).as_deref(), Some("n"));
+        assert_eq!(key("~", "k", KeyCode::KeyN).as_deref(), Some("k"));
+        // Dvorak with QWERTY under ⌘, and Russian: ⌘ still says which key.
+        assert_eq!(key("n", "b", KeyCode::KeyN).as_deref(), Some("n"));
+        assert_eq!(key(".", "v", KeyCode::Period).as_deref(), Some("."));
+        assert_eq!(key("N", "т", KeyCode::KeyN).as_deref(), Some("N"));
+        assert_eq!(key(".", "ю", KeyCode::Period).as_deref(), Some("."));
     }
 
     /// xterm normal tracking (1000) keeps the modifier bits on a release:

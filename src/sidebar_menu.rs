@@ -783,7 +783,7 @@ impl Job {
 }
 
 /// NSFileManager and NSWorkspace, by message.
-mod appkit {
+pub(crate) mod appkit {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;

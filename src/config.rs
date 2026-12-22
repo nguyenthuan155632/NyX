@@ -50,6 +50,7 @@ pub struct Config {
     pub finder: Finder,
     pub editor: Editor,
     pub preview: Preview,
+    pub browser: Browser,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -139,6 +140,41 @@ pub enum PreviewOpen {
     Preview,
 }
 
+/// Web pages in panes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Browser {
+    /// Where a web link ⌘-clicked in a terminal opens.
+    pub links: Links,
+    /// What goes before the words typed in the address row to search for
+    /// them; starts with `http://` or `https://`.
+    pub search: String,
+    /// Whose logins the pages of agents have.
+    pub agent_profile: AgentProfile,
+    /// Refuse what pages load from known ad and tracker hosts.
+    pub block_ads: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentProfile {
+    /// The person's: an agent is signed in where the person is.
+    #[default]
+    Shared,
+    /// A store of their own.
+    Separate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Links {
+    /// The system's default browser.
+    #[default]
+    System,
+    /// A web pane in NyX.
+    Nyx,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Wrap {
@@ -180,7 +216,19 @@ impl Default for Config {
             finder: Finder::default(),
             editor: Editor::default(),
             preview: Preview::default(),
+            browser: Browser::default(),
             warnings: Vec::new(),
+        }
+    }
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        Self {
+            links: Links::default(),
+            search: "https://duckduckgo.com/?q=".into(),
+            agent_profile: AgentProfile::default(),
+            block_ads: true,
         }
     }
 }
@@ -347,7 +395,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass" | "finder" | "editor" | "preview"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder" | "editor" | "preview" | "browser"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -409,6 +457,14 @@ fn parse(text: &str) -> (Config, Vec<String>) {
         warnings.push("finder.editor: contains a NUL character; using NyX's editor".into());
     }
     cfg.finder.editor.take_if(|e| e.trim().is_empty());
+    let search = &mut cfg.browser.search;
+    if !search.starts_with("http://") && !search.starts_with("https://") {
+        let default = Browser::default().search;
+        warnings.push(format!(
+            "browser.search: {search:?} does not start with http:// or https://; using {default}"
+        ));
+        *search = default;
+    }
     (cfg, warnings)
 }
 
@@ -814,6 +870,37 @@ mod tests {
         let (cfg, warnings) = super::parse("[preview]\nnetwork = \"yes\"\n");
         assert!(!cfg.preview.network);
         assert!(warnings[0].starts_with("preview.network"), "{warnings:?}");
+    }
+
+    #[test]
+    fn browser_table() {
+        let default = "https://duckduckgo.com/?q=";
+        let cfg = parse("").unwrap();
+        assert_eq!(
+            cfg.browser,
+            Browser { links: Links::System, search: default.into(), agent_profile: AgentProfile::Shared, block_ads: true }
+        );
+        let cfg = parse("[browser]\nlinks = \"nyx\"\nsearch = \"http://localhost:8080/?q=\"\n").unwrap();
+        assert_eq!(cfg.browser, Browser { links: Links::Nyx, search: "http://localhost:8080/?q=".into(), ..Browser::default() });
+        let cfg = parse("[browser]\nagent_profile = \"separate\"\nblock_ads = false\n").unwrap();
+        assert_eq!((cfg.browser.agent_profile, cfg.browser.block_ads), (AgentProfile::Separate, false));
+        let (cfg, warnings) = super::parse("[browser]\nagent_profile = \"mine\"\nblock_ads = 0\n");
+        assert_eq!((cfg.browser.agent_profile, cfg.browser.block_ads), (AgentProfile::Shared, true));
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(parse("[browser]\nlinks = \"system\"\n").unwrap().browser.links, Links::System);
+        // A bad value costs only that value.
+        let (cfg, warnings) = super::parse("cols = 90\n[browser]\nlinks = \"safari\"\nsearch = \"https://s.test/?q=\"\n");
+        assert_eq!((cfg.cols, cfg.browser.links, cfg.browser.search.as_str()), (90, Links::System, "https://s.test/?q="));
+        assert!(warnings.len() == 1 && warnings[0].starts_with("browser.links"), "{warnings:?}");
+        for bad in ["", "duckduckgo.com/?q=", "file:///etc/", "javascript:https://", "\\u001b[31m"] {
+            let (cfg, warnings) = super::parse(&format!("[browser]\nlinks = \"nyx\"\nsearch = \"{bad}\"\n"));
+            assert_eq!(cfg.browser, Browser { links: Links::Nyx, ..Browser::default() });
+            assert!(warnings.len() == 1 && warnings[0].starts_with("browser.search"), "{warnings:?}");
+            assert!(!warnings[0].contains('\u{1b}'), "{warnings:?}");
+        }
+        let (cfg, warnings) = super::parse("[browser]\nsearch = 3\n");
+        assert_eq!(cfg.browser.search, default);
+        assert!(warnings[0].starts_with("browser.search"), "{warnings:?}");
     }
 
     #[test]

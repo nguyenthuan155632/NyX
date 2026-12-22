@@ -1,0 +1,3693 @@
+//! The web views pages are browsed in (see `browsing` for what a page
+//! does and `pagescript` for the script NyX runs in it). The AppKit side of
+//! the browser, as `webview` is for previews.
+//!
+//! How it differs from a preview:
+//! - Pages run their scripts, use the network and keep cookies: the
+//!   person's pages in WebKit's default store, the pages an agent opened in
+//!   a store of their own (see `Profile`).
+//! - The view takes the keys, so typing, input methods, copy and paste work
+//!   as in any browser. NyX asks for its own shortcuts back through
+//!   `set_key_filter`; those presses go to the window's content view.
+//! - `Browser::guard` holds a page to the sites allowed so far.
+//!
+//! Downloads, file pickers, the camera and the like, and JavaScript panels
+//! are refused until the app says it answers for them (`Browser::downloads`,
+//! `permissions`, `dialogs`). From then on the page's question is an event
+//! with a number, and WebKit waits for the answer to that number. Each is
+//! answered once: a page that is left or a view let go is told no.
+//! A new window is reported, never made. Certificates are checked by the
+//! system alone; nothing here can pass a bad one.
+//!
+//! Nothing here reads or writes the Keychain: sign-ins and certificates it
+//! would supply are declined (see `challenged`), and so is the key WebKit
+//! keeps there for the ones pages store (see `store_key`).
+//!
+//! Everything here runs on the main thread, where web views live.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
+
+use block2::{Block, RcBlock};
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+use objc2::{class, msg_send, msg_send_id, sel};
+use winit::keyboard::{Key, PhysicalKey};
+use winit::platform::scancode::PhysicalKeyExtScancode;
+
+use super::{ABOVE, ALLOW, AT_DOCUMENT_START, CANCEL, Decision, Frame};
+use super::{DENY, LINK_ACTIVATED};
+use super::{file_url, may_revive, ns_text, nsstring, url_parts, webkit};
+use crate::input;
+
+/// Whose cookies and logins a page has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// The person's own cookies and logins, kept between launches.
+    Person,
+    /// A separate store for pages an agent opened: none of the person's
+    /// logins.
+    Agent,
+    /// Kept in memory only: one store for the private views there are, gone
+    /// with the last of them.
+    Private,
+}
+
+/// What a page may ask to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Camera,
+    Microphone,
+    CameraAndMicrophone,
+    Location,
+    Notifications,
+}
+
+/// A JavaScript panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    /// Something to read: any answer ends it.
+    Alert,
+    /// Yes or no.
+    Confirm,
+    /// A line of text.
+    Prompt,
+}
+
+/// The answer to a JavaScript panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Ok,
+    Cancel,
+    /// What was typed, for a `Dialog::Prompt`.
+    Text(String),
+}
+
+/// NyX's own entries in a page's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItem {
+    OpenLinkInNewTab,
+    /// The page's address, not the link's: WebKit has its own Copy Link.
+    CopyAddress,
+    Print,
+    ViewSource,
+    InspectElement,
+}
+
+/// What a page is at now, for the address row.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub url: String,
+    /// The address of the page that is there: another than `url` while a
+    /// load NyX asked for is under way.
+    pub shown: String,
+    pub title: String,
+    pub loading: bool,
+    /// 0.0..=1.0
+    pub progress: f64,
+    pub can_back: bool,
+    pub can_forward: bool,
+    /// The page came over https with a certificate the system trusts.
+    pub secure: bool,
+}
+
+/// Why a page did not load.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    HostNotFound,
+    Offline,
+    /// Nothing answers at that address (a closed port).
+    Refused,
+    /// The site's certificate is not trusted; the text says why.
+    Certificate(String),
+    Other(String),
+}
+
+/// What happened in the browser's web views, for the app to act on. Each
+/// names its pane.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The mouse went down in the page: the pane takes the focus.
+    Clicked(u64),
+    /// The page got a Return or a Space, which press what a click would.
+    Pressed(u64),
+    /// Address, title, loading, progress or history changed: read `state`.
+    Changed(u64),
+    /// A page took the place of the one before.
+    Committed(u64),
+    /// The main frame finished loading.
+    Finished(u64),
+    Failed { pane: u64, url: String, failure: Failure },
+    /// The page was not loaded again, as `why` says, and is still there.
+    Kept { pane: u64, why: String },
+    /// A form for a new window was not sent, as `why` says.
+    Unsent { pane: u64, why: String },
+    /// The guard stopped a navigation to another site (see `guard`).
+    Blocked { pane: u64, url: String },
+    /// The page wanted something NyX does not do, and stays: the text says
+    /// what.
+    Refused { pane: u64, why: String },
+    Evaluated { pane: u64, tag: u64, result: Result<String, String> },
+    Shot { pane: u64, tag: u64, ok: bool },
+    /// The page asked for a new window, or a link was clicked with ⌘ or the
+    /// middle button; NyX opens it as a tab. `front`: it is the one to show,
+    /// which it is not for such a click without ⇧.
+    NewTab { pane: u64, url: String, front: bool },
+    /// The end of a `find`: whether there is a match, which is then selected
+    /// and in view. `count`: how many the page has, and `at` which of them
+    /// (from 1) is selected; `None` when that is not known.
+    Found { pane: u64, text: String, matched: bool, at: Option<u32>, count: Option<u32> },
+    /// A download waits for `download_to` or `download_cancel`. `host`: where
+    /// it comes from, or the page that made it; empty when unknown. `name`:
+    /// what the site calls it, not to be used as a path as it is. `size`: in
+    /// bytes, when the site says. `foreign`: a frame of another site than the
+    /// page's started it.
+    DownloadAsked { pane: u64, id: u64, host: String, name: String, size: Option<u64>, foreign: bool },
+    /// The file is all there.
+    DownloadDone { pane: u64, id: u64, path: PathBuf },
+    DownloadFailed { pane: u64, id: u64, why: String },
+    /// An entry of NyX's in the page's menu was chosen. `link`: the one that
+    /// was clicked, for `OpenLinkInNewTab`.
+    Menu { pane: u64, item: MenuItem, link: Option<String> },
+    /// The page waits for `permission_answer`. `host`: who asks, which may be
+    /// a frame's.
+    PermissionAsked { pane: u64, id: u64, host: String, kind: Permission },
+    /// The page stands still until `dialog_answer`. `default`: what a prompt
+    /// starts with.
+    DialogAsked { pane: u64, id: u64, host: String, kind: Dialog, message: String, default: String },
+    /// The page waits for `files_answer`. `many`: more than one may be
+    /// chosen. `folders`: a folder may be.
+    FilesAsked { pane: u64, id: u64, host: String, many: bool, folders: bool },
+    /// The page that asked `id` (a permission, a dialog, files) is gone, and
+    /// was told no: there is nothing left to answer.
+    Withdrawn { pane: u64, id: u64 },
+    /// `clear_data` is done.
+    Cleared { profile: Profile },
+    /// The end of `rules_compile`.
+    RulesReady { identifier: String, result: Result<(), String> },
+}
+
+/// The store of the pages agents open. Fixed, so it is the same one at
+/// every launch.
+const AGENT_STORE: &str = "6E1B2A54-8C1D-4B6F-9D3E-7A0C5F4E21B8";
+/// The content world NyX's own scripts run in, apart from the page's.
+const WORLD: &str = "NyX";
+/// The Safari version sites are told when the one installed is not known.
+const SAFARI: &str = "18.6";
+
+/// The most text of a page's dialog that is passed on, in characters.
+const MAX_MESSAGE: usize = 4000;
+/// The most of a page's source, in bytes.
+const MAX_SOURCE: usize = 5 << 20;
+
+/// `WKNavigationActionPolicyDownload` and `WKNavigationResponsePolicyDownload`.
+const DOWNLOAD: isize = 2;
+/// `WKPermissionDecisionGrant`.
+const GRANT: isize = 1;
+/// The middle button in a navigation action, which counts them as bits.
+const MIDDLE: isize = 4;
+/// `WKAudiovisualMediaTypeAudio`.
+const AUDIO: usize = 1;
+/// `WKNavigationType`: a form sent, by its button or by a script. One sent
+/// with fetch is no navigation, and is not seen here.
+const FORM_SUBMITTED: isize = 1;
+const RELOAD: isize = 3;
+/// A page that came from a form, asked for again with what the form sent.
+const FORM_RESUBMITTED: isize = 4;
+/// `NSURLSessionAuthChallengeDisposition`.
+const DEFAULT_HANDLING: isize = 1;
+const REJECT_SPACE: isize = 3;
+/// The codes of the keys that press a button or a link: Return, Space, and the
+/// keypad's Enter.
+const PRESSES: [u16; 3] = [36, 49, 76];
+/// `NSBitmapImageFileTypePNG`.
+const PNG: usize = 4;
+/// `NSEventTypeKeyDown`.
+const KEY_DOWN: usize = 10;
+/// `NSEventModifierFlags`.
+const SHIFT: usize = 1 << 17;
+const CONTROL: usize = 1 << 18;
+const OPTION: usize = 1 << 19;
+const COMMAND: usize = 1 << 20;
+
+type KeyFilter = fn(u64, &str, bool, bool, bool, bool) -> bool;
+
+thread_local! {
+    /// What each live web view (by address) is doing.
+    static VIEWS: RefCell<HashMap<usize, Entry>> = RefCell::new(HashMap::new());
+    static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    static WAKE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    static KEYS: Cell<Option<KeyFilter>> = const { Cell::new(None) };
+    static DELEGATE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static STORE_DELEGATE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    /// The last number given to a question, a download or a search.
+    static LAST: Cell<u64> = const { Cell::new(0) };
+    /// What pages wait for an answer to.
+    static WAITING: RefCell<HashMap<u64, Waiting>> = RefCell::new(HashMap::new());
+    static DOWNLOADS: RefCell<HashMap<u64, Download>> = RefCell::new(HashMap::new());
+    /// The pane and the link of the page menu opened last.
+    static MENU: RefCell<Option<(u64, Option<String>)>> = const { RefCell::new(None) };
+    /// The agents' store where macOS keeps none by name (before 14): made
+    /// once, so that their pages share it.
+    static AGENTS: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    /// The private views' store, and how many of them there are.
+    static PRIVATE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static PRIVATE_VIEWS: Cell<usize> = const { Cell::new(0) };
+    /// The compiled content rules.
+    static RULES: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+}
+
+fn next_id() -> u64 {
+    LAST.set(LAST.get() + 1);
+    LAST.get()
+}
+
+struct Entry {
+    pane: u64,
+    /// The host of the page shown: the one a page may always go to.
+    host: Option<String>,
+    /// Its address, as it was when the page got here.
+    url: String,
+    /// The navigation under way.
+    started: Option<Started>,
+    /// WebKit put an empty page where `started` led: its end is no news.
+    lost: bool,
+    /// Where the one form goes that may be sent while there is a guard.
+    form: Option<String>,
+    /// The other hosts allowed, while there is a guard.
+    hosts: Option<Vec<String>>,
+    /// The load NyX itself asked for, until it shows or fails.
+    pass: Option<Pass>,
+    /// When its content process ended lately (see `may_revive`).
+    deaths: Vec<Instant>,
+    /// It ended, and no page is there again yet.
+    dead: bool,
+    /// Whether the app answers for downloads, permissions and dialogs; what
+    /// it does not answer for is refused.
+    downloads: bool,
+    permissions: bool,
+    dialogs: bool,
+    /// It has the content rules, or gets them once they are compiled.
+    rules: bool,
+    /// The number of the last search.
+    search: u64,
+    /// What WebKit said is under the mouse as a menu opens: a link or none.
+    /// `None` when it did not say.
+    under: Option<Option<String>>,
+}
+
+type Reply<A> = RcBlock<dyn Fn(A)>;
+
+/// A handler of WebKit's that must be called once.
+enum Handler {
+    Permit(Reply<isize>),
+    Notify(Reply<Bool>),
+    Alert(RcBlock<dyn Fn()>),
+    Confirm(Reply<Bool>),
+    Prompt(Reply<*mut AnyObject>),
+    Files { done: Reply<*mut AnyObject>, many: bool },
+}
+
+impl Handler {
+    /// What the page is told when nobody says yes.
+    fn refuse(self) {
+        match self {
+            Handler::Permit(done) => done.call((DENY,)),
+            Handler::Notify(done) | Handler::Confirm(done) => done.call((Bool::NO,)),
+            Handler::Alert(done) => done.call(()),
+            Handler::Prompt(done) | Handler::Files { done, .. } => done.call((std::ptr::null_mut(),)),
+        }
+    }
+}
+
+struct Waiting {
+    /// The view, by address, and its pane.
+    view: usize,
+    pane: u64,
+    handler: Handler,
+}
+
+/// A file on its way. It may outlive the view it started in: a tab opened
+/// only for it is closed at once.
+struct Download {
+    view: usize,
+    pane: u64,
+    /// The WKDownload.
+    object: Retained<AnyObject>,
+    /// The host of the page or frame that started it.
+    from: String,
+    /// That was a frame of another site than the page's.
+    foreign: bool,
+    /// Told where the file goes, once.
+    decide: Option<Reply<*mut AnyObject>>,
+    /// Where it goes, and when that was said: no file was there then.
+    to: Option<(PathBuf, SystemTime)>,
+}
+
+/// Where a navigation started for: a redirect may still lead to its host.
+struct Started {
+    host: String,
+    url: String,
+}
+
+/// A load NyX asked for: the guard lets it through, but not where a server
+/// sends it on to.
+struct Pass {
+    host: Option<String>,
+    /// The WKNavigation WebKit made for it, to tell its end from another's.
+    navigation: Option<Retained<AnyObject>>,
+}
+
+/// `wake` is called (on the main thread) when there are events to take.
+pub fn set_waker(wake: impl Fn() + 'static) {
+    WAKE.with(|w| *w.borrow_mut() = Some(Box::new(wake)));
+}
+
+/// The events since the last call.
+pub fn take_events() -> Vec<Event> {
+    EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()))
+}
+
+fn push(event: Event) {
+    EVENTS.with(|e| e.borrow_mut().push(event));
+    WAKE.with(|w| {
+        if let Some(wake) = w.borrow().as_ref() {
+            wake();
+        }
+    });
+}
+
+/// Which key presses NyX takes from a focused page instead of the page: its
+/// pane, the characters (see `key_chars`), then ⌘ ⇧ ⌥ ⌃. Those are handed to
+/// NyX's own view as ordinary key presses. Shift can still be in them: ⇧⌘T
+/// may ask about "T".
+pub fn set_key_filter(takes: fn(u64, &str, bool, bool, bool, bool) -> bool) {
+    KEYS.set(Some(takes));
+}
+
+/// Gives the keys back to NyX's view (`content`: the window's content view).
+pub fn release_keys(content: &AnyObject) {
+    // SAFETY: on the main thread; `content` is a live NSView, and a view
+    // may be made its own window's first responder.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send_id![content, window];
+        if let Some(window) = window {
+            let _: bool = msg_send![&window, makeFirstResponder: content];
+        }
+    }
+}
+
+/// What to do with a navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Allow,
+    Cancel,
+    /// Cancelled by the guard, and reported.
+    Block,
+    /// Not shown but kept as a file.
+    Download,
+}
+
+/// Whether a click with these `flags` and this `button` (see `MIDDLE`) asks
+/// for a new tab: `Some(true)` for one in front.
+fn in_new_tab(flags: usize, button: isize) -> Option<bool> {
+    (flags & COMMAND != 0 || button == MIDDLE).then_some(flags & SHIFT != 0)
+}
+
+/// Whether a Content-Disposition header says to keep a file, not to show it.
+fn is_attachment(header: &str) -> bool {
+    header.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("attachment")
+}
+
+/// Where a download of `url` comes from; a page makes `blob:` ones itself.
+fn download_host(url: &str) -> String {
+    host_of(url.strip_prefix("blob:").unwrap_or(url)).unwrap_or_default()
+}
+
+/// Whether two hosts are one site's: the same, or one is a part of the other,
+/// as `files.a.test` is of `a.test`.
+fn same_site(a: &str, b: &str) -> bool {
+    let part = |of: &str, all: &str| of.strip_suffix(all).is_some_and(|rest| rest.ends_with('.'));
+    !a.is_empty() && !b.is_empty() && (a == b || part(a, b) || part(b, a))
+}
+
+/// The first `most` bytes of `text`, or fewer: no character is cut.
+fn cut(mut text: String, most: usize) -> String {
+    text.truncate(text.floor_char_boundary(most));
+    text
+}
+
+/// The kinds of data to remove, of `all` a store can have. What a page keeps
+/// in a cache of its own goes with its data, not with the browser's cache.
+/// What Screen Time counted is not NyX's to clear.
+fn data_types(all: Vec<String>, site: bool, cache: bool) -> Vec<String> {
+    let wanted = |kind: &String| match kind.as_str() {
+        "WKWebsiteDataTypeScreenTime" => false,
+        "WKWebsiteDataTypeDiskCache" | "WKWebsiteDataTypeMemoryCache" | "WKWebsiteDataTypeOfflineWebApplicationCache" => cache,
+        _ => site,
+    };
+    all.into_iter().filter(wanted).collect()
+}
+
+/// A row of the menu WebKit made: its identifier, or a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row<'a> {
+    Item(&'a str),
+    Line,
+}
+
+/// A row of the menu shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    /// WebKit's, by its place.
+    Kept(usize),
+    /// WebKit's Open Link in New Window under NyX's name: what it asks for
+    /// is an `Event::NewTab`.
+    AsTab(usize),
+    Own(MenuItem),
+    Line,
+}
+
+/// The identifiers of WebKit's menu entries all start so.
+const MENU_PREFIX: &str = "WKMenuItemIdentifier";
+
+/// The page's menu: WebKit's without the entries that open windows or
+/// download, and NyX's. `under`: the link that was clicked, `None` when it is
+/// not known whether there is one.
+fn page_menu(rows: &[Row], under: Option<Option<&str>>) -> Vec<Slot> {
+    let to_web = under.flatten().is_some_and(|url| matches!(url_scheme(url).as_str(), "http" | "https"));
+    let mut slots = Vec::new();
+    let mut inspect = Slot::Own(MenuItem::InspectElement);
+    // One line between entries, none at the top.
+    let line = |slots: &mut Vec<Slot>| {
+        if !matches!(slots.last(), None | Some(Slot::Line)) {
+            slots.push(Slot::Line);
+        }
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let Row::Item(id) = row else {
+            line(&mut slots);
+            continue;
+        };
+        match id.strip_prefix(MENU_PREFIX).unwrap_or_default() {
+            "OpenLinkInNewWindow" if under.is_none() => slots.push(Slot::AsTab(i)),
+            "OpenLinkInNewWindow" if to_web => slots.push(Slot::Own(MenuItem::OpenLinkInNewTab)),
+            "OpenLinkInNewWindow" | "OpenImageInNewWindow" | "OpenMediaInNewWindow" | "OpenFrameInNewWindow" => {}
+            "DownloadLinkedFile" | "DownloadImage" | "DownloadMedia" => {}
+            // WebKit's own goes to the very element.
+            "InspectElement" => inspect = Slot::Kept(i),
+            _ => slots.push(Slot::Kept(i)),
+        }
+    }
+    if to_web && !slots.contains(&Slot::Own(MenuItem::OpenLinkInNewTab)) {
+        slots.insert(0, Slot::Own(MenuItem::OpenLinkInNewTab));
+    }
+    line(&mut slots);
+    slots.extend([MenuItem::CopyAddress, MenuItem::Print, MenuItem::ViewSource].map(Slot::Own));
+    slots.push(inspect);
+    slots
+}
+
+impl MenuItem {
+    /// Each in its place: the entry's tag is that place.
+    const ALL: [MenuItem; 5] =
+        [MenuItem::OpenLinkInNewTab, MenuItem::CopyAddress, MenuItem::Print, MenuItem::ViewSource, MenuItem::InspectElement];
+
+    fn title(self) -> &'static str {
+        match self {
+            MenuItem::OpenLinkInNewTab => "Open Link in New Tab",
+            MenuItem::CopyAddress => "Copy Address",
+            MenuItem::Print => "Print\u{2026}",
+            MenuItem::ViewSource => "View Source",
+            MenuItem::InspectElement => "Inspect Element",
+        }
+    }
+}
+
+/// Where a navigation goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goes {
+    /// The page itself.
+    Page,
+    /// A frame in it.
+    Frame,
+    /// A window to be made: WebKit asks for it next (see `new_window`).
+    Window,
+}
+
+/// Whether a navigation to `url` goes ahead. `ours`: it is the load NyX
+/// asked for. `host`: where it may go under any guard (see `home`).
+/// `hosts`: the guard, if any.
+fn decide(url: &str, goes: Goes, ours: bool, host: Option<&str>, hosts: Option<&[String]>) -> Verdict {
+    if !is_web(url) {
+        return Verdict::Cancel;
+    }
+    let to = match url_scheme(url).as_str() {
+        "http" | "https" => host_of(url),
+        // Pages made in place (`about:blank`, `blob:`): no site to go to.
+        _ => return Verdict::Allow,
+    };
+    let Some(hosts) = hosts.filter(|_| goes == Goes::Page && !ours) else {
+        return Verdict::Allow;
+    };
+    let Some(to) = to else {
+        return Verdict::Block;
+    };
+    if host == Some(to.as_str()) || hosts.iter().any(|h| plain_host(h) == to) { Verdict::Allow } else { Verdict::Block }
+}
+
+/// The host a navigation may always go to: the page's own, or for a
+/// server's redirect the one the navigation `started` for. A redirect is
+/// not let back to the page's host for being there: the page may be one
+/// the guard would not open.
+fn home<'a>(redirect: bool, page: Option<&'a str>, started: Option<&'a str>) -> Option<&'a str> {
+    if redirect { started } else { page }
+}
+
+/// Whether a navigation sends a form it may not. `kind`: its
+/// `WKNavigationType`. `guarded`: an agent drives. `form`: where the form
+/// goes that the person allowed.
+fn sends_unasked(url: &str, kind: isize, guarded: bool, form: Option<&str>) -> bool {
+    // What a form that gets its page sends is in the address.
+    let place = |u: &str| u.split(['?', '#']).next().unwrap_or_default().to_string();
+    // A page may ask that what it sends goes over https instead.
+    let safer = |form: &str| form.strip_prefix("http://").map(|rest| format!("https://{rest}"));
+    let fits = |form: &str| place(form) == place(url) || safer(form).is_some_and(|form| place(&form) == place(url));
+    guarded && kind == FORM_SUBMITTED && !form.is_some_and(fits)
+}
+
+/// Whether a navigation of the page itself would send a form again.
+fn sends_again(kind: isize, method: &str) -> bool {
+    kind == FORM_RESUBMITTED || (kind == RELOAD && method.eq_ignore_ascii_case("POST"))
+}
+
+/// What is told of a load that would send a form again: the page stays as it
+/// is, unless its process is `dead` and nothing of it is left to see.
+fn not_again(pane: u64, url: &str, dead: bool) -> Event {
+    let why = "Loading it again would send the form again".to_string();
+    if dead { Event::Failed { pane, url: url.to_string(), failure: Failure::Other(why) } } else { Event::Kept { pane, why } }
+}
+
+/// What comes of a window a page wants for `url`. It opens as a load of its
+/// own, which cannot take along what a form sends in another way than in the
+/// address.
+fn window_wanted(pane: u64, url: String, method: &str, front: bool) -> Event {
+    if method.is_empty() || method.eq_ignore_ascii_case("GET") {
+        Event::NewTab { pane, url, front }
+    } else {
+        Event::Unsent { pane, why: "NyX cannot send a form to a new window, so it was not sent".into() }
+    }
+}
+
+/// Whether `url` is a part of the page at `page`: going there loads nothing,
+/// and WebKit tells of no end. The address of that very part loads it again,
+/// but leads to no other site either.
+fn is_part_of(url: &str, page: &str) -> bool {
+    let whole = |u: &str| u.split('#').next().unwrap_or_default().to_string();
+    url.contains('#') && whole(url) == whole(page)
+}
+
+/// Why a navigation to `url` is refused, by its scheme.
+fn not_opened(url: &str) -> String {
+    match url_scheme(url).as_str() {
+        "" => "NyX does not open this address".into(),
+        "file" => "NyX does not open files as web pages".into(),
+        scheme => format!("NyX does not open {scheme}: links"),
+    }
+}
+
+/// Whether WebKit put an empty page (`url`) where an address was to load.
+fn is_lost(url: &str, started: Option<&Started>) -> bool {
+    started.is_some() && matches!(url, "" | "about:blank")
+}
+
+/// The address to show. `url`: the view's own, which during a load is where
+/// it goes. `ours`: NyX asked for that load. `item`: the history's entry,
+/// `at`: the page's address when it got here. A page that starts a load does
+/// not get to name the site before it is there.
+fn shown_url(url: String, ours: bool, loading: bool, item: Option<String>, at: &str) -> String {
+    if ours || !loading {
+        return url;
+    }
+    // Going back moves the history first; the page is still the old one.
+    match item {
+        Some(item) if at.is_empty() || host_of(&item) == host_of(at) => item,
+        _ if !at.is_empty() => at.to_string(),
+        _ => url,
+    }
+}
+
+/// `url` as WebKit writes it, its host in ASCII (`xn--…`), so that what the
+/// person is asked, what is kept and what the guard compares are the same.
+/// `None` for what is no address, or has a host that stays unclear.
+pub fn plain_url(url: &str) -> Option<String> {
+    // SAFETY: Foundation's messages; `URLWithString:` answers nil for what
+    // is not a URL.
+    let text = unsafe {
+        let address: Option<Retained<AnyObject>> = msg_send_id![class!(NSURL), URLWithString: &*nsstring(url)];
+        url_parts(Retained::as_ptr(&address?).cast_mut())?.0
+    };
+    match url_scheme(&text).as_str() {
+        "http" | "https" => {}
+        "" => return None,
+        _ => return Some(text),
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
+    host_of(&text).is_some_and(|h| h.chars().all(plain)).then_some(text)
+}
+
+fn url_scheme(url: &str) -> String {
+    url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Whether the browser goes to `url` at all: not to mail, files or other
+/// apps.
+fn is_web(url: &str) -> bool {
+    matches!(url_scheme(url).as_str(), "http" | "https" | "about" | "blob" | "data")
+}
+
+/// The host of an http or https URL as WebKit writes it, in the form hosts
+/// are compared in (see `plain_host`).
+fn host_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let address = authority.rsplit('@').next()?;
+    let host = match address.find(']') {
+        // An IPv6 address, whose colons are not a port's.
+        Some(end) if address.starts_with('[') => &address[..=end],
+        _ => address.split(':').next()?,
+    };
+    let host = plain_host(host);
+    (!host.is_empty()).then_some(host)
+}
+
+/// A host as it is compared: lower case, without `www.`, the brackets of an
+/// IPv6 address or a final dot.
+fn plain_host(host: &str) -> String {
+    let host = host.trim().to_ascii_lowercase();
+    let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// What an error WebKit reports means; `None` when nothing went wrong: the
+/// load was stopped or replaced, or NyX refused it and said so already.
+fn failure(domain: &str, code: isize, text: &str) -> Option<Failure> {
+    match (domain, code) {
+        ("NSURLErrorDomain", -999) => None,
+        // Cancelled by the policy, or handed to a media player.
+        ("WebKitErrorDomain", 102 | 204) => None,
+        // No such name, or the lookup failed.
+        ("NSURLErrorDomain", -1003 | -1006) => Some(Failure::HostNotFound),
+        ("NSURLErrorDomain", -1009) => Some(Failure::Offline),
+        ("NSURLErrorDomain", -1004) => Some(Failure::Refused),
+        ("NSURLErrorDomain", -1204..=-1201) => Some(Failure::Certificate(text.to_string())),
+        _ => Some(Failure::Other(text.to_string())),
+    }
+}
+
+/// The editing command of a key press with ⌘, as an Edit menu has it. NyX
+/// has no such menu, and WebKit leaves these to it.
+fn edit_action(chars: &str, cmd: bool, shift: bool, option: bool, ctrl: bool) -> Option<&'static str> {
+    if !cmd || option || ctrl {
+        return None;
+    }
+    match (chars.to_lowercase().as_str(), shift) {
+        ("c", false) => Some("copy:"),
+        ("x", false) => Some("cut:"),
+        ("v", false) => Some("paste:"),
+        ("a", false) => Some("selectAll:"),
+        ("z", false) => Some("undo:"),
+        ("z", true) => Some("redo:"),
+        _ => None,
+    }
+}
+
+/// The part Safari adds to the user agent WKWebView has: without it some
+/// sites take the view for an old browser.
+fn agent_suffix(version: Option<&str>) -> String {
+    let good = |v: &&str| v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || c == '.');
+    format!("Version/{} Safari/605.1.15", version.filter(good).unwrap_or(SAFARI))
+}
+
+/// The version of the Safari installed.
+fn safari_version() -> Option<String> {
+    // SAFETY: Foundation's messages; both may answer nil.
+    unsafe {
+        let bundle: Option<Retained<AnyObject>> = msg_send_id![class!(NSBundle), bundleWithPath: &*nsstring("/Applications/Safari.app")];
+        let version: Option<Retained<AnyObject>> =
+            msg_send_id![&bundle?, objectForInfoDictionaryKey: &*nsstring("CFBundleShortVersionString")];
+        ns_text(&*version?)
+    }
+}
+
+/// The store of `profile`, with NyX's answers for what it asks.
+fn data_store(profile: Profile) -> Option<Retained<AnyObject>> {
+    let store = find_store(profile)?;
+    // SAFETY: on the main thread; WebKit's own message, asked for first. The
+    // store does not hold its delegate, which is kept for good.
+    unsafe {
+        let known: bool = msg_send![&store, respondsToSelector: sel!(set_delegate:)];
+        if known && let Some(delegate) = store_delegate() {
+            let _: () = msg_send![&store, set_delegate: &*delegate];
+        }
+    }
+    Some(store)
+}
+
+/// The store a profile's cookies and logins are in.
+fn find_store(profile: Profile) -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get("WKWebsiteDataStore")?;
+    // SAFETY: on the main thread; class methods of WKWebsiteDataStore, the
+    // one that is not in every macOS (14 and later) asked for first.
+    unsafe {
+        match profile {
+            Profile::Person => return msg_send_id![class, defaultDataStore],
+            Profile::Private => return in_memory(&PRIVATE, class),
+            Profile::Agent => {}
+        }
+        let known: bool = msg_send![class, respondsToSelector: sel!(dataStoreForIdentifier:)];
+        if known {
+            let alloc: Allocated<AnyObject> = msg_send_id![class!(NSUUID), alloc];
+            let id: Option<Retained<AnyObject>> = msg_send_id![alloc, initWithUUIDString: &*nsstring(AGENT_STORE)];
+            // A nil identifier would raise.
+            if let Some(id) = id {
+                let store: Option<Retained<AnyObject>> = msg_send_id![class, dataStoreForIdentifier: &*id];
+                if store.is_some() {
+                    return store;
+                }
+            }
+        }
+        in_memory(&AGENTS, class)
+    }
+}
+
+/// The store in `kept`, one that writes nothing down; made when there is
+/// none.
+fn in_memory(kept: &'static Kept, class: &AnyClass) -> Option<Retained<AnyObject>> {
+    if let Some(store) = kept.with(|k| k.borrow().clone()) {
+        return Some(store);
+    }
+    // SAFETY: on the main thread; a class method of WKWebsiteDataStore.
+    let made: Option<Retained<AnyObject>> = unsafe { msg_send_id![class, nonPersistentDataStore] };
+    kept.with(|k| k.borrow_mut().clone_from(&made));
+    made
+}
+
+/// Lets the private store go once no private view is left.
+fn sweep_private() {
+    if PRIVATE_VIEWS.get() == 0 {
+        let store = PRIVATE.with(|p| p.borrow_mut().take());
+        drop(store);
+    }
+}
+
+/// Removes what `profile`'s store has: cookies and all that sites keep, the
+/// cache, or both. `Event::Cleared` follows, also when there was nothing to
+/// remove. Pages that are open keep what they hold in memory.
+pub fn clear_data(profile: Profile, cookies_and_site_data: bool, cache: bool) {
+    let nothing = || push(Event::Cleared { profile });
+    let none_private = profile == Profile::Private && PRIVATE.with(|p| p.borrow().is_none());
+    if none_private || !webkit() {
+        return nothing();
+    }
+    let (Some(store), Some(class)) = (data_store(profile), AnyClass::get("WKWebsiteDataStore")) else {
+        return nothing();
+    };
+    // SAFETY: on the main thread; WebKit's and Foundation's messages. The
+    // types are a set of strings, and WebKit copies the block, which takes
+    // nothing.
+    unsafe {
+        let all: Retained<AnyObject> = msg_send_id![class, allWebsiteDataTypes];
+        let all: Retained<AnyObject> = msg_send_id![&all, allObjects];
+        let count: usize = msg_send![&all, count];
+        let all = (0..count).filter_map(|i| {
+            let kind: Retained<AnyObject> = msg_send_id![&all, objectAtIndex: i];
+            ns_text(&kind)
+        });
+        let types: Retained<AnyObject> = msg_send_id![class!(NSMutableSet), set];
+        for kind in data_types(all.collect(), cookies_and_site_data, cache) {
+            let _: () = msg_send![&types, addObject: &*nsstring(&kind)];
+        }
+        let since: Retained<AnyObject> = msg_send_id![class!(NSDate), distantPast];
+        let done = RcBlock::new(move || push(Event::Cleared { profile }));
+        let _: () = msg_send![&store, removeDataOfTypes: &*types, modifiedSince: &*since, completionHandler: &*done];
+    }
+}
+
+fn rules_store() -> Option<Retained<AnyObject>> {
+    // SAFETY: a class method of WKContentRuleListStore, on the main thread.
+    unsafe { msg_send_id![AnyClass::get("WKContentRuleListStore")?, defaultStore] }
+}
+
+fn no_rules(identifier: &str, why: &str) {
+    push(Event::RulesReady { identifier: identifier.to_string(), result: Err(why.to_string()) });
+}
+
+/// Gets the content rules `json` ready, from what WebKit compiled earlier
+/// under `identifier` when it has that: other rules need another identifier.
+/// `Event::RulesReady` follows. The views that asked for rules (see
+/// `Browser::rules`) have these from then on, in place of the ones before.
+pub fn rules_compile(identifier: &str, json: &str) {
+    if !webkit() {
+        return no_rules(identifier, "WebKit cannot be had");
+    }
+    let Some(store) = rules_store() else {
+        return no_rules(identifier, "WebKit has no place for content rules");
+    };
+    let (name, json, to) = (identifier.to_string(), json.to_string(), store.clone());
+    let found = RcBlock::new(move |list: *mut AnyObject, _error: *mut AnyObject| {
+        // SAFETY: WebKit passes a WKContentRuleList or nil.
+        match unsafe { Retained::retain(list) } {
+            Some(list) => use_rules(&name, list),
+            None => compile(&to, &name, &json),
+        }
+    });
+    // SAFETY: on the main thread, where WebKit calls back; it copies the
+    // block, whose two arguments are objects.
+    unsafe {
+        let _: () = msg_send![&store, lookUpContentRuleListForIdentifier: &*nsstring(identifier), completionHandler: &*found];
+    }
+}
+
+fn compile(store: &AnyObject, identifier: &str, json: &str) {
+    let name = identifier.to_string();
+    let made = RcBlock::new(move |list: *mut AnyObject, error: *mut AnyObject| {
+        // SAFETY: WebKit passes the list or an NSError, the other nil.
+        unsafe {
+            match Retained::retain(list) {
+                Some(list) => use_rules(&name, list),
+                None => no_rules(&name, &error.as_ref().map(|e| rules_error(e)).unwrap_or_default()),
+            }
+        }
+    });
+    // SAFETY: as in `rules_compile`.
+    unsafe {
+        let _: () = msg_send![
+            store,
+            compileContentRuleListForIdentifier: &*nsstring(identifier),
+            encodedContentRuleList: &*nsstring(json),
+            completionHandler: &*made
+        ];
+    }
+}
+
+/// Why rules did not compile. WebKit leaves its words for it where a help
+/// anchor would be; the error's own text is only a number.
+unsafe fn rules_error(error: &AnyObject) -> String {
+    // SAFETY: the caller passes an NSError; what is there is read as text
+    // only when it is.
+    unsafe {
+        let why: Option<Retained<AnyObject>> = msg_send_id![error, helpAnchor];
+        why.and_then(|why| ns_text(&why)).filter(|why| !why.is_empty()).unwrap_or_else(|| error_text(error))
+    }
+}
+
+/// Gives `list` to the views that want rules, in place of the one before.
+fn use_rules(identifier: &str, list: Retained<AnyObject>) {
+    let old = RULES.with(|r| r.borrow_mut().replace(list.clone()));
+    let views: Vec<usize> = VIEWS.with(|v| v.borrow().iter().filter(|(_, e)| e.rules).map(|(&view, _)| view).collect());
+    for view in views {
+        // SAFETY: a view in `VIEWS` is alive; this is the main thread.
+        if let Some(view) = unsafe { (view as *const AnyObject).as_ref() } {
+            if let Some(old) = &old {
+                give_rules(view, old, false);
+            }
+            give_rules(view, &list, true);
+        }
+    }
+    push(Event::RulesReady { identifier: identifier.to_string(), result: Ok(()) });
+}
+
+fn give_rules(view: &AnyObject, list: &AnyObject, on: bool) {
+    // SAFETY: on the main thread; `view` is a WKWebView, whose configuration
+    // is a copy with the same controller, and `list` a WKContentRuleList.
+    unsafe {
+        let config: Retained<AnyObject> = msg_send_id![view, configuration];
+        let controller: Retained<AnyObject> = msg_send_id![&config, userContentController];
+        if on {
+            let _: () = msg_send![&controller, addContentRuleList: list];
+        } else {
+            let _: () = msg_send![&controller, removeContentRuleList: list];
+        }
+    }
+}
+
+/// Keeps `handler` for the app to answer and tells it with the event made of
+/// the pane and the number; refuses when `asks` says the app does not answer
+/// for this, or the view was let go.
+fn ask(view: *const AnyObject, asks: impl FnOnce(&Entry) -> bool, handler: Handler, event: impl FnOnce(u64, u64) -> Event) {
+    let Some(pane) = entry(view, |e| asks(e).then_some(e.pane)).flatten() else {
+        return handler.refuse();
+    };
+    let id = next_id();
+    WAITING.with(|w| w.borrow_mut().insert(id, Waiting { view: view as usize, pane, handler }));
+    push(event(pane, id));
+}
+
+/// Takes the handler of question `id` when it is one `fits` names. Another
+/// kind's stays.
+fn answered(id: u64, fits: impl FnOnce(&Handler) -> bool) -> Option<Handler> {
+    WAITING.with(|w| {
+        let mut waiting = w.borrow_mut();
+        if !waiting.get(&id).is_some_and(|w| fits(&w.handler)) {
+            return None;
+        }
+        waiting.remove(&id).map(|w| w.handler)
+    })
+}
+
+/// Says no to all a view's page asked. `tell`: the app hears of each.
+fn withdraw(view: *const AnyObject, tell: bool) {
+    let view = view as usize;
+    // Taken out first: a handler may come back here.
+    let gone: Vec<(u64, Waiting)> = WAITING.with(|w| w.borrow_mut().extract_if(|_, w| w.view == view).collect());
+    for (id, waiting) in gone {
+        waiting.handler.refuse();
+        if tell {
+            push(Event::Withdrawn { pane: waiting.pane, id });
+        }
+    }
+}
+
+/// Answers an `Event::PermissionAsked`, once. False when `id` waits for no
+/// such answer (any more).
+pub fn permission_answer(id: u64, allow: bool) -> bool {
+    match answered(id, |h| matches!(h, Handler::Permit(_) | Handler::Notify(_))) {
+        Some(Handler::Permit(done)) => done.call((if allow { GRANT } else { DENY },)),
+        Some(Handler::Notify(done)) => done.call((Bool::new(allow),)),
+        _ => return false,
+    }
+    true
+}
+
+/// Answers an `Event::DialogAsked`, once. False as in `permission_answer`.
+pub fn dialog_answer(id: u64, answer: Answer) -> bool {
+    match answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_))) {
+        Some(Handler::Alert(done)) => done.call(()),
+        Some(Handler::Confirm(done)) => done.call((Bool::new(answer != Answer::Cancel),)),
+        Some(Handler::Prompt(done)) => {
+            let text = match answer {
+                Answer::Ok => Some(nsstring("")),
+                Answer::Text(text) => Some(nsstring(&text)),
+                Answer::Cancel => None,
+            };
+            done.call((text.as_ref().map_or(std::ptr::null_mut(), |t| Retained::as_ptr(t).cast_mut()),));
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Answers an `Event::FilesAsked`, once: `None` or no files is Cancel. Only
+/// the first counts where one was asked for. False as in `permission_answer`.
+pub fn files_answer(id: u64, files: Option<Vec<PathBuf>>) -> bool {
+    let Some(Handler::Files { done, many }) = answered(id, |h| matches!(h, Handler::Files { .. })) else {
+        return false;
+    };
+    let files = files.unwrap_or_default();
+    let most = if many { files.len() } else { 1 };
+    // SAFETY: Foundation's messages; the array is held during the call.
+    unsafe {
+        let urls: Retained<AnyObject> = msg_send_id![class!(NSMutableArray), array];
+        for url in files.iter().take(most).filter_map(|f| file_url(f, f.is_dir())) {
+            let _: () = msg_send![&urls, addObject: &*url];
+        }
+        let count: usize = msg_send![&urls, count];
+        done.call((if count == 0 { std::ptr::null_mut() } else { Retained::as_ptr(&urls).cast_mut() },));
+    }
+    true
+}
+
+/// Has download `id` written to `path`: a name nothing has yet, in a folder
+/// that is there. False, and the download waits on, when something is at
+/// `path`; false too when `id` waits for no place.
+pub fn download_to(id: u64, path: &Path) -> bool {
+    if path.symlink_metadata().is_ok() {
+        return false;
+    }
+    // SAFETY: Foundation's message; `None` for a path with a zero byte.
+    let Some(url) = (unsafe { file_url(path, false) }) else {
+        return false;
+    };
+    let decide = DOWNLOADS.with(|d| {
+        let mut downloads = d.borrow_mut();
+        let download = downloads.get_mut(&id)?;
+        let decide = download.decide.take()?;
+        download.to = Some((path.to_path_buf(), SystemTime::now()));
+        Some(decide)
+    });
+    let Some(decide) = decide else {
+        return false;
+    };
+    decide.call((Retained::as_ptr(&url).cast_mut(),));
+    true
+}
+
+/// Stops download `id`, asked about or under way, and removes what of it was
+/// written. No event follows. False when there is no such download.
+pub fn download_cancel(id: u64) -> bool {
+    let Some(download) = DOWNLOADS.with(|d| d.borrow_mut().remove(&id)) else {
+        return false;
+    };
+    end_download(download);
+    true
+}
+
+/// Stops a download that is off the list.
+fn end_download(download: Download) {
+    if let Some(decide) = download.decide {
+        return decide.call((std::ptr::null_mut(),));
+    }
+    let to = download.to;
+    let done = RcBlock::new(move |_resume: *mut AnyObject| {
+        if let Some((path, asked)) = &to {
+            remove_partial(path, *asked);
+        }
+    });
+    // SAFETY: a WKDownload, on the main thread; WebKit copies the block,
+    // which takes an NSData or nil.
+    unsafe {
+        let _: () = msg_send![&download.object, cancel: &*done];
+    }
+}
+
+/// How much of download `id` is there, and of how much when that is known,
+/// in bytes. `None` once it is over.
+pub fn download_progress(id: u64) -> Option<(u64, Option<u64>)> {
+    let object = DOWNLOADS.with(|d| d.borrow().get(&id).map(|d| d.object.clone()))?;
+    // SAFETY: a WKDownload, on the main thread; its progress is an
+    // NSProgress.
+    unsafe {
+        let progress: Option<Retained<AnyObject>> = msg_send_id![&object, progress];
+        let progress = progress?;
+        let done: i64 = msg_send![&progress, completedUnitCount];
+        let total: i64 = msg_send![&progress, totalUnitCount];
+        Some((done.max(0) as u64, (total > 0).then_some(total as u64)))
+    }
+}
+
+/// Removes the piece of a file a download left at `path`: only what was made
+/// after the download was sent there, when nothing had that name.
+fn remove_partial(path: &Path, asked: SystemTime) {
+    let ours = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.created().is_ok_and(|at| at >= asked));
+    if ours {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The number of the download `object` is.
+fn download_id(object: *const AnyObject) -> Option<u64> {
+    DOWNLOADS.with(|d| d.borrow().iter().find(|(_, d)| Retained::as_ptr(&d.object) == object).map(|(&id, _)| id))
+}
+
+/// Takes the download `object` is off the list, with its number.
+fn take_download(object: *const AnyObject) -> Option<(u64, Download)> {
+    let id = download_id(object)?;
+    DOWNLOADS.with(|d| d.borrow_mut().remove(&id)).map(|download| (id, download))
+}
+
+/// Stops the downloads of a view let go that were not told where to go:
+/// nobody is left to say.
+fn drop_unanswered(view: *const AnyObject) {
+    let view = view as usize;
+    let gone: Vec<Download> =
+        DOWNLOADS.with(|d| d.borrow_mut().extract_if(|_, d| d.view == view && d.to.is_none()).map(|(_, d)| d).collect());
+    gone.into_iter().for_each(end_download);
+}
+
+/// NyX's content world: WebKit gives the same one for the same name.
+fn world() -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get("WKContentWorld")?;
+    // SAFETY: on the main thread; there from macOS 11.
+    unsafe { msg_send_id![class, worldWithName: &*nsstring(WORLD)] }
+}
+
+/// A web view pages are browsed in, over a pane. Dropping it takes it off
+/// the window.
+pub struct Browser {
+    view: Retained<AnyObject>,
+    pane: u64,
+    profile: Profile,
+    /// Where it is in its superview.
+    frame: Cell<Option<Frame>>,
+    hidden: Cell<bool>,
+}
+
+impl Browser {
+    /// A web view for pane `pane` over `content` (the window's content
+    /// view), hidden until it has a frame. `None` when WebKit cannot be had
+    /// or `content` is in no window.
+    pub fn new(content: &AnyObject, pane: u64, profile: Profile) -> Option<Browser> {
+        if !webkit() {
+            return None;
+        }
+        let made = Browser::make(content, pane, profile);
+        // A private store made for a view that was not.
+        sweep_private();
+        made
+    }
+
+    fn make(content: &AnyObject, pane: u64, profile: Profile) -> Option<Browser> {
+        // SAFETY: on the main thread (only the main thread has a content
+        // view to give); the messages are WebKit's and AppKit's, with the
+        // argument types they declare.
+        unsafe {
+            let superview: Option<Retained<AnyObject>> = msg_send_id![content, superview];
+            let superview = superview?;
+            let view_class = view_class()?;
+            let delegate = delegate()?;
+            let world = world()?;
+            let config: Retained<AnyObject> = msg_send_id![AnyClass::get("WKWebViewConfiguration")?, new];
+            let store = data_store(profile)?;
+            let _: () = msg_send![&config, setWebsiteDataStore: &*store];
+            let name = nsstring(&agent_suffix(safari_version().as_deref()));
+            let _: () = msg_send![&config, setApplicationNameForUserAgent: &*name];
+            let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
+            // A window only from something the person or NyX did.
+            let _: () = msg_send![&prefs, setJavaScriptCanOpenWindowsAutomatically: Bool::NO];
+            // Sound waits for a click, as in Safari.
+            let _: () = msg_send![&config, setMediaTypesRequiringUserActionForPlayback: AUDIO];
+            let controller: Retained<AnyObject> = msg_send_id![&config, userContentController];
+            let source = nsstring(crate::pagescript::SOURCE);
+            let alloc: Allocated<AnyObject> = msg_send_id![AnyClass::get("WKUserScript")?, alloc];
+            let script: Retained<AnyObject> = msg_send_id![
+                alloc,
+                initWithSource: &*source,
+                injectionTime: AT_DOCUMENT_START,
+                forMainFrameOnly: Bool::YES,
+                inContentWorld: &*world
+            ];
+            let _: () = msg_send![&controller, addUserScript: &*script];
+            let alloc: Allocated<AnyObject> = msg_send_id![view_class, alloc];
+            let view: Retained<AnyObject> = msg_send_id![alloc, initWithFrame: Frame::default(), configuration: &*config];
+            let key = Retained::as_ptr(&view) as usize;
+            let entry = Entry {
+                pane,
+                host: None,
+                url: String::new(),
+                started: None,
+                lost: false,
+                form: None,
+                hosts: None,
+                pass: None,
+                deaths: Vec::new(),
+                dead: false,
+                downloads: false,
+                permissions: false,
+                dialogs: false,
+                rules: false,
+                search: 0,
+                under: None,
+            };
+            VIEWS.with(|v| v.borrow_mut().insert(key, entry));
+            let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
+            let _: () = msg_send![&view, setUIDelegate: &*delegate];
+            let _: () = msg_send![&view, setAllowsBackForwardNavigationGestures: Bool::YES];
+            let _: () = msg_send![&view, setAllowsMagnification: Bool::YES];
+            let _: () = msg_send![&view, setHidden: Bool::YES];
+            let _: () = msg_send![&superview, addSubview: &*view, positioned: ABOVE, relativeTo: content];
+            if profile == Profile::Private {
+                PRIVATE_VIEWS.set(PRIVATE_VIEWS.get() + 1);
+            }
+            Some(Browser { view, pane, profile, frame: Cell::new(None), hidden: Cell::new(true) })
+        }
+    }
+
+    /// Puts the view at `frame`, in points from the top left of `content`
+    /// (the window's content view), and shows or hides it. Hiding it gives
+    /// the keys back to `content` if the page had them.
+    pub fn place(&self, content: &AnyObject, frame: Option<Frame>) {
+        // SAFETY: on the main thread; AppKit's view messages.
+        unsafe {
+            match frame {
+                Some(frame) if frame.w >= 1.0 && frame.h >= 1.0 => {
+                    let flipped: bool = msg_send![content, isFlipped];
+                    let bounds: Frame = msg_send![content, bounds];
+                    let local = if flipped { frame } else { Frame { y: bounds.h - frame.y - frame.h, ..frame } };
+                    let superview: Option<Retained<AnyObject>> = msg_send_id![content, superview];
+                    if let Some(superview) = superview {
+                        // The superview counts from the bottom: the same
+                        // `frame` is elsewhere in it once the window's
+                        // height changed.
+                        let to: Frame = msg_send![content, convertRect: local, toView: &*superview];
+                        if self.frame.replace(Some(to)) != Some(to) {
+                            let _: () = msg_send![&self.view, setFrame: to];
+                        }
+                    }
+                    if self.hidden.replace(false) {
+                        let _: () = msg_send![&self.view, setHidden: Bool::NO];
+                    }
+                }
+                _ => {
+                    if !self.hidden.replace(true) {
+                        if self.has_keys() {
+                            release_keys(content);
+                        }
+                        let _: () = msg_send![&self.view, setHidden: Bool::YES];
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shown now (placed and not hidden).
+    pub fn visible(&self) -> bool {
+        !self.hidden.get()
+    }
+
+    fn entry<T>(&self, f: impl FnOnce(&mut Entry) -> T) -> Option<T> {
+        entry(Retained::as_ptr(&self.view), f)
+    }
+
+    /// Goes to `url`, whatever the guard says of it (see `guard` for where it
+    /// redirects). One the browser does not go
+    /// to (`mailto:`, `file:`) is an `Event::Failed`.
+    pub fn load(&self, url: &str) {
+        let refuse = |why: &str| {
+            push(Event::Failed { pane: self.pane, url: url.to_string(), failure: Failure::Other(why.to_string()) });
+        };
+        // SAFETY: on the main thread; Foundation's and WebKit's messages.
+        // `URLWithString:` answers nil for what is not a URL.
+        unsafe {
+            let address: Option<Retained<AnyObject>> = msg_send_id![class!(NSURL), URLWithString: &*nsstring(url)];
+            let Some(address) = address else {
+                return refuse("This is not an address");
+            };
+            let text = url_parts(Retained::as_ptr(&address).cast_mut()).map(|(text, _)| text).unwrap_or_default();
+            if !is_web(&text) {
+                return refuse("Only web pages open here");
+            }
+            let request: Retained<AnyObject> = msg_send_id![class!(NSURLRequest), requestWithURL: &*address];
+            // Nothing would end the pass of a load that is none.
+            let pass = (!is_part_of(&text, &self.state().shown)).then(|| Pass { host: host_of(&text), navigation: None });
+            // The one before is let go only out here: it holds an object.
+            let _before = self.entry(|e| {
+                e.deaths.clear();
+                std::mem::replace(&mut e.pass, pass)
+            });
+            let navigation: Option<Retained<AnyObject>> = msg_send_id![&self.view, loadRequest: &*request];
+            if navigation.is_none() {
+                self.entry(|e| e.pass = None);
+                return refuse("The page did not start to load");
+            }
+            self.entry(|e| {
+                if let Some(pass) = &mut e.pass {
+                    pass.navigation = navigation;
+                }
+            });
+        }
+    }
+
+    pub fn back(&self) {
+        // SAFETY: on the main thread; nil when there is nowhere to go.
+        unsafe {
+            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, goBack];
+        }
+    }
+
+    pub fn forward(&self) {
+        // SAFETY: as in `back`.
+        unsafe {
+            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, goForward];
+        }
+    }
+
+    pub fn reload(&self) {
+        self.entry(|e| e.deaths.clear());
+        // SAFETY: as in `back`.
+        unsafe {
+            let _: Option<Retained<AnyObject>> = msg_send_id![&self.view, reload];
+        }
+    }
+
+    pub fn stop(&self) {
+        // SAFETY: on the main thread.
+        unsafe {
+            let _: () = msg_send![&self.view, stopLoading];
+        }
+    }
+
+    /// What the page is at now, read from the view.
+    pub fn state(&self) -> State {
+        // SAFETY: on the main thread; properties of WKWebView, with the
+        // types it declares.
+        unsafe {
+            let url = view_url(&self.view);
+            let title: Option<Retained<AnyObject>> = msg_send_id![&self.view, title];
+            let loading: bool = msg_send![&self.view, isLoading];
+            let progress: f64 = msg_send![&self.view, estimatedProgress];
+            let can_back: bool = msg_send![&self.view, canGoBack];
+            let can_forward: bool = msg_send![&self.view, canGoForward];
+            let list: Option<Retained<AnyObject>> = msg_send_id![&self.view, backForwardList];
+            let item: Option<Retained<AnyObject>> = list.and_then(|l| msg_send_id![&l, currentItem]);
+            let item = item.and_then(|item| {
+                let url: *mut AnyObject = msg_send![&item, URL];
+                url_parts(url).map(|(text, _)| text)
+            });
+            let (ours, at) = self.entry(|e| (e.pass.is_some(), e.url.clone())).unwrap_or_default();
+            let shown = shown_url(url.clone(), false, loading, item.clone(), &at);
+            let url = shown_url(url, ours, loading, item, &at);
+            let only_secure: bool = msg_send![&self.view, hasOnlySecureContent];
+            let secure = only_secure && url_scheme(&url) == "https";
+            State {
+                url,
+                shown,
+                title: title.and_then(|t| ns_text(&t)).unwrap_or_default(),
+                loading,
+                progress: progress.clamp(0.0, 1.0),
+                can_back,
+                can_forward,
+                secure,
+            }
+        }
+    }
+
+    /// Runs `script` in NyX's content world; the answer comes as
+    /// `Event::Evaluated`: its text, or an empty one for a value that is
+    /// not a string. `gesture`: the page may do what it may after a click of
+    /// the person; WebKit's public call always lets it.
+    pub fn eval(&self, tag: u64, script: &str, gesture: bool) {
+        let pane = self.pane;
+        run(&self.view, script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
+    }
+
+    /// Writes the visible page as a PNG; the answer comes as `Event::Shot`.
+    pub fn shot(&self, tag: u64, file: &Path) {
+        let (pane, file) = (self.pane, file.to_path_buf());
+        let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+            // SAFETY: WebKit passes an NSImage or nil, alive during the call.
+            let png = unsafe { image.as_ref().and_then(|image| png_data(image)) };
+            let ok = png.is_some_and(|png| std::fs::write(&file, png).is_ok());
+            push(Event::Shot { pane, tag, ok });
+        });
+        // SAFETY: on the main thread; a nil configuration takes what is
+        // visible, and WebKit copies the block, whose two arguments are
+        // objects.
+        unsafe {
+            let _: () = msg_send![
+                &self.view,
+                takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(),
+                completionHandler: &*done
+            ];
+        }
+    }
+
+    /// `Some(hosts)`: a main-frame navigation the page starts to a host
+    /// that is neither the page's own nor in `hosts` is cancelled and
+    /// reported as `Event::Blocked`. So is a server's redirect, also of a
+    /// `load`, to a host that is neither the one the navigation started for
+    /// nor in `hosts`. The address given to `load` always passes. `None`:
+    /// no guard.
+    pub fn guard(&self, hosts: Option<&[String]>) {
+        self.entry(|e| e.hosts = hosts.map(<[String]>::to_vec));
+    }
+
+    /// The one form the page may send while there is a guard: where it goes.
+    pub fn allow_form(&self, to: Option<&str>) {
+        self.entry(|e| e.form = to.map(str::to_string));
+    }
+
+    /// Makes the page take the keys. Does nothing while it is hidden: keys
+    /// must not go where nobody sees them.
+    pub fn take_keys(&self) {
+        if !self.visible() {
+            return;
+        }
+        // SAFETY: on the main thread; a view may be made its own window's
+        // first responder.
+        unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send_id![&self.view, window];
+            if let Some(window) = window {
+                let _: bool = msg_send![&window, makeFirstResponder: &*self.view];
+            }
+        }
+    }
+
+    pub fn has_keys(&self) -> bool {
+        holds_keys(&self.view)
+    }
+
+    /// Zooms the page; 1 is its own size.
+    pub fn set_zoom(&self, zoom: f64) {
+        // SAFETY: on the main thread; `pageZoom` is there from macOS 11.
+        unsafe {
+            let _: () = msg_send![&self.view, setPageZoom: zoom];
+        }
+    }
+
+    /// The host of the page that is there, as hosts are compared: without
+    /// `www.`. Already the new page's at its `Event::Committed`.
+    pub fn host(&self) -> Option<String> {
+        self.entry(|e| e.host.clone()).flatten()
+    }
+
+    /// Opens the system's print panel for the page, as a sheet of its window.
+    /// False, and nothing happens, when the page is not to be seen.
+    pub fn print(&self) -> bool {
+        if !self.visible() {
+            return false;
+        }
+        // SAFETY: on the main thread; `printOperationWithPrintInfo:` is there
+        // from macOS 11. Nobody is told of the end, so the selector and the
+        // context are nil; AppKit holds the operation while it runs.
+        unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send_id![&self.view, window];
+            let Some(window) = window else {
+                return false;
+            };
+            let info: Retained<AnyObject> = msg_send_id![class!(NSPrintInfo), sharedPrintInfo];
+            let operation: Option<Retained<AnyObject>> = msg_send_id![&self.view, printOperationWithPrintInfo: &*info];
+            let Some(operation) = operation else {
+                return false;
+            };
+            // WebKit's printing view starts with no size, and AppKit draws
+            // nothing of such a one.
+            let printed: Option<Retained<AnyObject>> = msg_send_id![&operation, view];
+            if let Some(printed) = printed {
+                let bounds: Frame = msg_send![&self.view, bounds];
+                let _: () = msg_send![&printed, setFrame: bounds];
+            }
+            let _: () = msg_send![
+                &operation,
+                runOperationModalForWindow: &*window,
+                delegate: std::ptr::null::<AnyObject>(),
+                didRunSelector: None::<Sel>,
+                contextInfo: std::ptr::null_mut::<c_void>()
+            ];
+        }
+        true
+    }
+
+    /// Selects the next match of `text` after what is selected, or the one
+    /// before it, and scrolls to it: letters of either case, from the other
+    /// end once there is none left. `Event::Found` follows, but not for a
+    /// search that another took the place of.
+    pub fn find(&self, text: &str, forward: bool) {
+        let pane = self.pane;
+        if text.is_empty() {
+            self.find_clear();
+            return push(Event::Found { pane, text: String::new(), matched: false, at: None, count: Some(0) });
+        }
+        let search = next_id();
+        self.entry(|e| e.search = search);
+        let view = Retained::as_ptr(&self.view);
+        let sought = text.to_string();
+        let done = RcBlock::new(move |result: *mut AnyObject| {
+            // SAFETY: WebKit passes a WKFindResult; `matchFound` is a BOOL.
+            let matched = !result.is_null() && unsafe { unchecked::<Bool>(result, sel!(matchFound)) }.as_bool();
+            if entry(view, |e| e.search) != Some(search) {
+                return;
+            }
+            // SAFETY: a view that has an entry is alive.
+            let Some(page) = (unsafe { view.as_ref() }) else {
+                return;
+            };
+            let sought = sought.clone();
+            run(page, &count_script(&sought), false, move |counted| {
+                if entry(view, |e| e.search) == Some(search) {
+                    let (at, count) = matches_of(counted, matched);
+                    push(Event::Found { pane, text: sought, matched, at, count });
+                }
+            });
+        });
+        // SAFETY: on the main thread; WebKit's messages, there from macOS 11.
+        // It copies the block, whose argument is an object.
+        unsafe {
+            let Some(class) = AnyClass::get("WKFindConfiguration") else {
+                return push(Event::Found { pane, text: text.to_string(), matched: false, at: None, count: None });
+            };
+            let how: Retained<AnyObject> = msg_send_id![class, new];
+            let _: () = msg_send![&how, setBackwards: Bool::new(!forward)];
+            let _: () = msg_send![&how, setCaseSensitive: Bool::NO];
+            let _: () = msg_send![&how, setWraps: Bool::YES];
+            let _: () = msg_send![&self.view, findString: &*nsstring(text), withConfiguration: &*how, completionHandler: &*done];
+        }
+    }
+
+    /// Ends the search: nothing is selected any more, and what is still
+    /// looked for is not reported.
+    pub fn find_clear(&self) {
+        self.entry(|e| e.search = 0);
+        run(&self.view, "getSelection()?.removeAllRanges(); ''", false, |_| {});
+    }
+
+    /// Whether the app answers for this page's downloads: each is then an
+    /// `Event::DownloadAsked`. Off at first: a link that downloads is an
+    /// `Event::Refused`, a file that cannot be shown an `Event::Failed`.
+    pub fn downloads(&self, on: bool) {
+        self.entry(|e| e.downloads = on);
+    }
+
+    /// Whether the app answers for the camera and the like: each is then an
+    /// `Event::PermissionAsked`. Off at first: refused, and nobody is told.
+    pub fn permissions(&self, ask: bool) {
+        self.entry(|e| e.permissions = ask);
+    }
+
+    /// `auto`, as it is at first: dialogs are answered at once (an alert is
+    /// done with, the others are cancelled) and no files are chosen, as for a
+    /// page an agent drives. Otherwise each is an `Event::DialogAsked` or an
+    /// `Event::FilesAsked`. What is already asked still waits.
+    pub fn dialogs(&self, auto: bool) {
+        self.entry(|e| e.dialogs = !auto);
+    }
+
+    /// Where the page is, for `restore_state` at another launch: the history,
+    /// how far it is scrolled, what is typed in it. `None` for a private
+    /// page, a view with no page, or a WebKit that does not tell.
+    pub fn state_bytes(&self) -> Option<Vec<u8>> {
+        if self.profile == Profile::Private {
+            return None;
+        }
+        // SAFETY: on the main thread; `interactionState` (macOS 12) is asked
+        // for first, and may be any object: `archive` takes only an NSData.
+        unsafe {
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(interactionState)];
+            if !known || view_url(&self.view).is_empty() {
+                return None;
+            }
+            let state: Option<Retained<AnyObject>> = msg_send_id![&self.view, interactionState];
+            archive(&*state?)
+        }
+    }
+
+    /// Puts back what `state_bytes` gave and loads the page it was at, under
+    /// the guard there is. False when it is not such, or has no page: the
+    /// view is then as it was.
+    pub fn restore_state(&self, bytes: &[u8]) -> bool {
+        // SAFETY: on the main thread; the setter is asked for first. WebKit
+        // checks the data itself, and leaves the view alone when it is none
+        // of its own.
+        unsafe {
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(setInteractionState:)];
+            let Some(state) = unarchive(bytes).filter(|_| known) else {
+                return false;
+            };
+            self.entry(|e| e.deaths.clear());
+            let _: () = msg_send![&self.view, setInteractionState: &*state];
+            let list: Option<Retained<AnyObject>> = msg_send_id![&self.view, backForwardList];
+            let item: Option<Retained<AnyObject>> = list.and_then(|l| msg_send_id![&l, currentItem]);
+            item.is_some()
+        }
+    }
+
+    /// The page's HTML as it is now, scripts' changes and all, as an
+    /// `Event::Evaluated` with this tag: at most 5 MB of it.
+    pub fn source(&self, tag: u64) {
+        let pane = self.pane;
+        run(&self.view, &source_script(), false, move |html| {
+            push(Event::Evaluated { pane, tag, result: html.map(|html| cut(html, MAX_SOURCE)) });
+        });
+    }
+
+    /// Lets WebKit's inspector look at the page, which adds Inspect Element
+    /// to its menu, or not. False when WebKit cannot be told.
+    pub fn set_inspectable(&self, on: bool) -> bool {
+        // SAFETY: on the main thread; both setters take a BOOL and are asked
+        // for first. The second is WebKit's own, for before macOS 13.3.
+        unsafe {
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(setInspectable:)];
+            if known {
+                let _: () = msg_send![&self.view, setInspectable: Bool::new(on)];
+                return true;
+            }
+            let config: Retained<AnyObject> = msg_send_id![&self.view, configuration];
+            let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
+            let known: bool = msg_send![&prefs, respondsToSelector: sel!(_setDeveloperExtrasEnabled:)];
+            if known {
+                let _: () = msg_send![&prefs, _setDeveloperExtrasEnabled: Bool::new(on)];
+            }
+            known
+        }
+    }
+
+    /// Opens WebKit's inspector on the page, after `set_inspectable(true)`.
+    /// False when WebKit has no way to.
+    pub fn inspect(&self) -> bool {
+        // SAFETY: on the main thread; WebKit's own messages, each asked for
+        // first. `show` takes and answers nothing.
+        unsafe {
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(_inspector)];
+            if !known {
+                return false;
+            }
+            let inspector: Option<Retained<AnyObject>> = msg_send_id![&self.view, _inspector];
+            let Some(inspector) = inspector else {
+                return false;
+            };
+            let known: bool = msg_send![&inspector, respondsToSelector: sel!(show)];
+            if known {
+                let _: () = msg_send![&inspector, show];
+            }
+            known
+        }
+    }
+
+    /// Whether the page is held to the rules of `rules_compile`: at once, or
+    /// as soon as they are ready. What is already loaded stays.
+    pub fn rules(&self, on: bool) {
+        let was = self.entry(|e| std::mem::replace(&mut e.rules, on));
+        let list = RULES.with(|r| r.borrow().clone());
+        if let Some(list) = list.filter(|_| was == Some(!on)) {
+            give_rules(&self.view, &list, on);
+        }
+    }
+}
+
+/// An NSData as the bytes of an archive; `None` for another object.
+unsafe fn archive(state: &AnyObject) -> Option<Vec<u8>> {
+    // SAFETY: the caller passes a live object. WebKit's is an NSData of a
+    // class of its own, so a plain copy is what goes in the archive.
+    unsafe {
+        let is_data: bool = msg_send![state, isKindOfClass: class!(NSData)];
+        if !is_data {
+            return None;
+        }
+        let plain: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithData: state];
+        let archive: Option<Retained<AnyObject>> = msg_send_id![
+            class!(NSKeyedArchiver),
+            archivedDataWithRootObject: &*plain,
+            requiringSecureCoding: Bool::YES,
+            error: std::ptr::null_mut::<*mut AnyObject>()
+        ];
+        data_bytes(&*archive?)
+    }
+}
+
+/// The NSData in an archive `archive` made. Anything else, also bytes that
+/// are no archive, is `None`: this message answers nil and does not raise.
+fn unarchive(bytes: &[u8]) -> Option<Retained<AnyObject>> {
+    // SAFETY: NSData copies the bytes. A string gets past the class asked
+    // for, so what comes out is looked at before it is let out.
+    unsafe {
+        let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: bytes.as_ptr().cast::<c_void>(), length: bytes.len()];
+        let kept: Option<Retained<AnyObject>> = msg_send_id![
+            class!(NSKeyedUnarchiver),
+            unarchivedObjectOfClass: class!(NSData),
+            fromData: &*data,
+            error: std::ptr::null_mut::<*mut AnyObject>()
+        ];
+        kept.filter(|kept| msg_send![kept, isKindOfClass: class!(NSData)])
+    }
+}
+
+/// The bytes of an NSData; `None` when it has none.
+unsafe fn data_bytes(data: &AnyObject) -> Option<Vec<u8>> {
+    // SAFETY: the caller passes an NSData, held while they are copied.
+    unsafe {
+        let len: usize = msg_send![data, length];
+        let bytes: *const c_void = msg_send![data, bytes];
+        (!bytes.is_null() && len > 0).then(|| std::slice::from_raw_parts(bytes.cast::<u8>(), len).to_vec())
+    }
+}
+
+/// Counts the matches of a text in what can be seen of the page, as WebKit
+/// finds them, and which one is selected: `[at, count]`. WebKit does not say
+/// either. It does not see into frames and shadow trees, and gives up on a
+/// page that takes long.
+const COUNT: &str = r####"((want) => {
+  // Each character in lower case, and the letter under its marks: a plain
+  // letter asked for finds one with marks, and not the other way round.
+  const bare = new Map([["\u0111", "d"], ["\u00f8", "o"], ["\u0142", "l"], ["\u2018", "'"], ["\u2019", "'"], ["\u201c", '"'], ["\u201d", '"']]);
+  const known = new Map();
+  const letter = (c) => {
+    if (known.has(c)) return known.get(c);
+    const low = c.toLowerCase().length === c.length ? c.toLowerCase() : c;
+    const base = bare.get(low) || low.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const pair = [/['"]/.test(base) ? base : low, base.length === low.length ? base : low];
+    known.set(c, pair);
+    return pair;
+  };
+  const fold = (s) => {
+    s = s.normalize("NFC").replace(/[\s\u00a0]+/g, " ");
+    if (/^[\x00-\x7f]*$/.test(s)) return [s.toLowerCase(), s.toLowerCase()];
+    const pairs = Array.from(s, letter);
+    return [pairs.map((p) => p[0]).join(""), pairs.map((p) => p[1]).join("")];
+  };
+  const [exact, plain] = fold(want);
+  if (!plain || !document.body) return "[null,0]";
+  const until = performance.now() + 300;
+  const picked = getSelection();
+  const from = picked && picked.rangeCount ? picked.getRangeAt(0) : null;
+  const seen = new Map();
+  // The block an element's text is in, or null when it cannot be seen.
+  const block = (el) => {
+    if (seen.has(el)) return seen.get(el);
+    const style = getComputedStyle(el);
+    const shown = el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : style.visibility === "visible" && el.getClientRects().length > 0;
+    let at = el;
+    while (at.parentElement && /^(inline|contents)$/.test(getComputedStyle(at).display)) at = at.parentElement;
+    seen.set(el, shown ? at : null);
+    return shown ? at : null;
+  };
+  let text = "", marked = "", last = null, start = -1, n = 0;
+  const add = ([m, t]) => {
+    marked += m;
+    text += t;
+  };
+  const all = NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT;
+  const walk = document.createTreeWalker(document.body, all, (node) => (node.nodeName === "SELECT" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+  while (walk.nextNode()) {
+    if (++n % 512 === 0 && (performance.now() > until || text.length > 2e7)) return "[null,null]";
+    const node = walk.currentNode;
+    if (node.nodeType === 1) {
+      if (node.nodeName === "BR") add(["\n", "\n"]);
+      const typed = node.nodeName === "TEXTAREA" || (node.nodeName === "INPUT" && /^(text|search|url|tel|email|number)$/.test(node.type));
+      if (typed && node.value && block(node)) ["\n", node.value, "\n"].forEach((t) => add(t === "\n" ? [t, t] : fold(t)));
+      continue;
+    }
+    const parent = node.parentElement;
+    if (!parent || parent.nodeName === "TEXTAREA") continue;
+    const here = block(parent);
+    if (!here) continue;
+    if (here !== last) add(["\n", "\n"]);
+    last = here;
+    if (from && from.startContainer === node) start = text.length + fold(node.data.slice(0, from.startOffset))[1].length;
+    add(fold(node.data));
+  }
+  const fits = (i) => {
+    for (let k = 0; k < plain.length; k++) if (exact[k] !== plain[k] && marked[i + k] !== exact[k]) return false;
+    return true;
+  };
+  let count = 0, at = null;
+  for (let i = text.indexOf(plain); i >= 0 && count < 10000; ) {
+    const hit = fits(i);
+    if (hit) count++;
+    if (hit && i === start) at = count;
+    i = text.indexOf(plain, i + (hit ? plain.length : 1));
+  }
+  return JSON.stringify([at, count]);
+})"####;
+
+fn count_script(text: &str) -> String {
+    format!("{COUNT}({})", serde_json::Value::from(text))
+}
+
+/// What `COUNT` answered, unless WebKit found otherwise: then a match is
+/// where the script does not look, and its count is wrong.
+fn matches_of(counted: Result<String, String>, matched: bool) -> (Option<u32>, Option<u32>) {
+    let (at, count): (Option<u32>, Option<u32>) =
+        counted.ok().and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    if count.is_some_and(|n| (n > 0) == matched) { (at, count) } else { (None, None) }
+}
+
+const SOURCE_OF: &str = r#"((most) => {
+  const type = document.doctype ? new XMLSerializer().serializeToString(document.doctype) + "\n" : "";
+  const html = (type + (document.documentElement?.outerHTML ?? "")).slice(0, most);
+  // Half a character would leave no text at all.
+  return html.toWellFormed ? html.toWellFormed() : html.replace(/[\ud800-\udbff]$/, "");
+})"#;
+
+fn source_script() -> String {
+    format!("{SOURCE_OF}({MAX_SOURCE})")
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let view = Retained::as_ptr(&self.view);
+        let entry = VIEWS.with(|v| v.borrow_mut().remove(&(view as usize)));
+        drop(entry);
+        withdraw(view, false);
+        drop_unanswered(view);
+        // SAFETY: on the main thread, where web views are made and kept.
+        unsafe {
+            // Taken off the window with the keys, it would leave them with
+            // no view at all.
+            if self.has_keys() {
+                let content = content_of(&self.view);
+                if let Some(content) = content {
+                    release_keys(&content);
+                }
+            }
+            let _: () = msg_send![&self.view, stopLoading];
+            let _: () = msg_send![&self.view, setNavigationDelegate: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![&self.view, setUIDelegate: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![&self.view, removeFromSuperview];
+        }
+        if self.profile == Profile::Private {
+            PRIVATE_VIEWS.set(PRIVATE_VIEWS.get().saturating_sub(1));
+            sweep_private();
+        }
+    }
+}
+
+/// Runs `script` in NyX's content world of the page in `view`, and hands
+/// what `Browser::eval` answers to `then`.
+fn run(view: &AnyObject, script: &str, gesture: bool, then: impl FnOnce(Result<String, String>) + 'static) {
+    let Some(world) = world() else {
+        return then(Err("WebKit has no content worlds".into()));
+    };
+    let then = Cell::new(Some(then));
+    let done = RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
+        // SAFETY: WebKit passes the script's value and an NSError, either
+        // of them nil, alive during the call.
+        let result = unsafe {
+            match error.as_ref() {
+                Some(error) => Err(error_text(error)),
+                None => Ok(value.as_ref().and_then(ns_text).unwrap_or_default()),
+            }
+        };
+        if let Some(then) = then.take() {
+            then(result);
+        }
+    });
+    // SAFETY: on the main thread; a nil frame is the main one, and WebKit
+    // copies the block, whose two arguments are objects.
+    unsafe {
+        let quiet = sel!(_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:);
+        let known: bool = !gesture && msg_send![view, respondsToSelector: quiet];
+        if known {
+            let _: () = msg_send![
+                view,
+                _evaluateJavaScript: &*nsstring(script),
+                withSourceURL: std::ptr::null::<AnyObject>(),
+                inFrame: std::ptr::null::<AnyObject>(),
+                inContentWorld: &*world,
+                withUserGesture: Bool::NO,
+                completionHandler: &*done
+            ];
+            return;
+        }
+        let _: () = msg_send![
+            view,
+            evaluateJavaScript: &*nsstring(script),
+            inFrame: std::ptr::null::<AnyObject>(),
+            inContentWorld: &*world,
+            completionHandler: &*done
+        ];
+    }
+}
+
+/// Runs `f` on what is kept for `view`; `None` for a view let go. No
+/// message may be sent from `f`: it could come back here.
+fn entry<T>(view: *const AnyObject, f: impl FnOnce(&mut Entry) -> T) -> Option<T> {
+    VIEWS.with(|v| v.borrow_mut().get_mut(&(view as usize)).map(f))
+}
+
+/// The address of the page in a web view, empty when it has none.
+unsafe fn view_url(view: &AnyObject) -> String {
+    // SAFETY: the caller passes a WKWebView, on the main thread.
+    unsafe {
+        let url: *mut AnyObject = msg_send![view, URL];
+        url_parts(url).map(|(text, _)| text).unwrap_or_default()
+    }
+}
+
+/// The content view of the window `view` is in: NyX's own view.
+unsafe fn content_of(view: &AnyObject) -> Option<Retained<AnyObject>> {
+    // SAFETY: the caller passes an NSView, on the main thread.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send_id![view, window];
+        msg_send_id![&window?, contentView]
+    }
+}
+
+/// Whether `view`, or a view in it, gets its window's keys.
+fn holds_keys(view: &AnyObject) -> bool {
+    // SAFETY: on the main thread; `view` is a live NSView. The first
+    // responder may be the window itself, which is no view.
+    unsafe {
+        let window: Option<Retained<AnyObject>> = msg_send_id![view, window];
+        let Some(window) = window else {
+            return false;
+        };
+        let responder: Option<Retained<AnyObject>> = msg_send_id![&window, firstResponder];
+        let Some(responder) = responder else {
+            return false;
+        };
+        let is_view: bool = msg_send![&responder, isKindOfClass: class!(NSView)];
+        is_view && msg_send![&responder, isDescendantOf: view]
+    }
+}
+
+/// What an NSError says; for a script that threw, what it threw.
+unsafe fn error_text(error: &AnyObject) -> String {
+    // SAFETY: the caller passes an NSError; its user info is a dictionary
+    // or nil.
+    unsafe {
+        let info: Option<Retained<AnyObject>> = msg_send_id![error, userInfo];
+        let thrown: Option<Retained<AnyObject>> =
+            info.and_then(|info| msg_send_id![&info, objectForKey: &*nsstring("WKJavaScriptExceptionMessage")]);
+        if let Some(text) = thrown.and_then(|t| ns_text(&t)) {
+            return text;
+        }
+        let text: Option<Retained<AnyObject>> = msg_send_id![error, localizedDescription];
+        text.and_then(|t| ns_text(&t)).unwrap_or_default()
+    }
+}
+
+/// The URL an NSError is about.
+unsafe fn error_url(error: &AnyObject) -> Option<String> {
+    // SAFETY: the caller passes an NSError; under this key is an NSURL,
+    // checked before it is read as one.
+    unsafe {
+        let info: Option<Retained<AnyObject>> = msg_send_id![error, userInfo];
+        let url: Option<Retained<AnyObject>> = msg_send_id![&info?, objectForKey: &*nsstring("NSErrorFailingURLKey")];
+        let url = url?;
+        let is_url: bool = msg_send![&url, isKindOfClass: class!(NSURL)];
+        if !is_url {
+            return None;
+        }
+        url_parts(Retained::as_ptr(&url).cast_mut()).map(|(text, _)| text)
+    }
+}
+
+/// An NSImage as the bytes of a PNG file.
+unsafe fn png_data(image: &AnyObject) -> Option<Vec<u8>> {
+    // SAFETY: the caller passes an NSImage; each step may answer nil. The
+    // bytes are copied while the NSData that has them is held.
+    unsafe {
+        let tiff: Option<Retained<AnyObject>> = msg_send_id![image, TIFFRepresentation];
+        let rep: Option<Retained<AnyObject>> = msg_send_id![class!(NSBitmapImageRep), imageRepWithData: &*tiff?];
+        let none: Retained<AnyObject> = msg_send_id![class!(NSDictionary), dictionary];
+        let data: Option<Retained<AnyObject>> = msg_send_id![&rep?, representationUsingType: PNG, properties: &*none];
+        data_bytes(&*data?)
+    }
+}
+
+/// A key press as the filter asks about it.
+struct Press {
+    chars: String,
+    cmd: bool,
+    shift: bool,
+    option: bool,
+    ctrl: bool,
+    /// AppKit's `keyCode`, and whether the key is held down.
+    code: u16,
+    repeat: bool,
+}
+
+/// The characters a key press is known by: for a shortcut those NyX finds
+/// it by in a terminal too (see `input::shortcut_key_of`), or a layout
+/// without Latin letters, and one that is another under ⌘, would have other
+/// shortcuts here. `with_all` and `without`: AppKit's `characters` and
+/// `charactersIgnoringModifiers`; `code`: its `keyCode`.
+fn key_chars(with_all: &str, without: String, code: u16, cmd: bool, option: bool) -> String {
+    // Return, Delete, the arrows and the like are no character.
+    let named = without.chars().any(|c| c.is_control() || matches!(c, '\u{f700}'..='\u{f8ff}'));
+    if !cmd || named {
+        return without;
+    }
+    let physical = PhysicalKey::from_scancode(code.into());
+    input::shortcut_key_of(Some(with_all), &Key::Character(without.as_str().into()), physical, option).unwrap_or(without)
+}
+
+/// `None` for an event that is no key going down: it has no characters.
+unsafe fn press(event: *mut AnyObject) -> Option<Press> {
+    // SAFETY: the caller passes the NSEvent AppKit gave it; its characters
+    // are read only from a key event, as AppKit demands.
+    unsafe {
+        let event = event.as_ref()?;
+        let kind: usize = msg_send![event, type];
+        if kind != KEY_DOWN {
+            return None;
+        }
+        let chars: Option<Retained<AnyObject>> = msg_send_id![event, charactersIgnoringModifiers];
+        let chars = chars.and_then(|c| ns_text(&c)).unwrap_or_default();
+        let with_all: Option<Retained<AnyObject>> = msg_send_id![event, characters];
+        let with_all = with_all.and_then(|c| ns_text(&c)).unwrap_or_default();
+        let code: u16 = msg_send![event, keyCode];
+        let flags: usize = msg_send![event, modifierFlags];
+        let (cmd, option) = (flags & COMMAND != 0, flags & OPTION != 0);
+        Some(Press {
+            chars: key_chars(&with_all, chars, code, cmd, option),
+            cmd,
+            shift: flags & SHIFT != 0,
+            option,
+            ctrl: flags & CONTROL != 0,
+            code,
+            repeat: msg_send![event, isARepeat],
+        })
+    }
+}
+
+/// Hands a key press to NyX's own view if NyX takes it. True when it did.
+unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> bool {
+    let Some(pane) = entry(this, |e| e.pane) else {
+        return false;
+    };
+    let takes = KEYS.get().is_some_and(|takes| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl));
+    if !takes {
+        return false;
+    }
+    // SAFETY: `this` is a live view and `event` the key event AppKit gave
+    // it; every NSView answers `keyDown:`.
+    unsafe {
+        let Some(content) = content_of(this) else {
+            return false;
+        };
+        // The key may close this pane: the view must outlive the calls
+        // AppKit is still in.
+        if let Some(this) = Retained::retain((this as *const AnyObject).cast_mut()) {
+            let _ = Retained::autorelease_ptr(this);
+        }
+        let _: () = msg_send![&content, keyDown: event];
+    }
+    true
+}
+
+fn clicked(view: &AnyObject) {
+    if let Some(pane) = entry(view, |e| e.pane) {
+        push(Event::Clicked(pane));
+    }
+}
+
+extern "C" fn right_mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    clicked(this);
+    // SAFETY: as in `mouse_down`.
+    unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), rightMouseDown: event];
+        }
+    }
+}
+
+extern "C" fn mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    clicked(this);
+    // SAFETY: `event` is the NSEvent AppKit passes; the superclass is
+    // WKWebView (named, not `this.class()`'s parent, which may be this
+    // class again under a subclass the runtime made).
+    unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), mouseDown: event];
+        }
+    }
+}
+
+/// AppKit is about to show the menu WebKit made for the page: what of it
+/// stays is put back in, with NyX's entries (see `page_menu`).
+extern "C" fn will_open_menu(this: &AnyObject, _sel: Sel, menu: *mut AnyObject, event: *mut AnyObject) {
+    // SAFETY: AppKit passes an NSMenu and the NSEvent that opens it; the
+    // superclass is as in `mouse_down`. The items are held while they are
+    // out of the menu.
+    unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), willOpenMenu: menu, withEvent: event];
+        }
+        let Some((pane, under)) = entry(this, |e| (e.pane, e.under.take())) else {
+            return;
+        };
+        let (Some(menu), Some(target)) = (menu.as_ref(), delegate()) else {
+            return;
+        };
+        let count: isize = msg_send![menu, numberOfItems];
+        let items: Vec<Retained<AnyObject>> = (0..count).map(|i| msg_send_id![menu, itemAtIndex: i]).collect();
+        let name = |item: &Retained<AnyObject>| {
+            let line: bool = msg_send![item, isSeparatorItem];
+            let id: Option<Retained<AnyObject>> = msg_send_id![item, identifier];
+            (!line).then(|| id.and_then(|id| ns_text(&id)).unwrap_or_default())
+        };
+        let names: Vec<Option<String>> = items.iter().map(name).collect();
+        // Another menu than a page's, such as a list to choose from.
+        if !names.iter().flatten().any(|n| n.starts_with(MENU_PREFIX)) {
+            return;
+        }
+        let rows: Vec<Row> = names.iter().map(|n| n.as_deref().map_or(Row::Line, Row::Item)).collect();
+        let slots = page_menu(&rows, under.as_ref().map(Option::as_deref));
+        let _: () = msg_send![menu, removeAllItems];
+        for slot in slots {
+            let item = match slot {
+                Slot::Kept(i) => items[i].clone(),
+                Slot::AsTab(i) => {
+                    let _: () = msg_send![&items[i], setTitle: &*nsstring(MenuItem::OpenLinkInNewTab.title())];
+                    items[i].clone()
+                }
+                Slot::Line => msg_send_id![class!(NSMenuItem), separatorItem],
+                Slot::Own(own) => {
+                    let alloc: Allocated<AnyObject> = msg_send_id![class!(NSMenuItem), alloc];
+                    let item: Retained<AnyObject> = msg_send_id![
+                        alloc,
+                        initWithTitle: &*nsstring(own.title()),
+                        action: sel!(nyxPageMenu:),
+                        keyEquivalent: &*nsstring("")
+                    ];
+                    let _: () = msg_send![&item, setTarget: &*target];
+                    let _: () = msg_send![&item, setTag: own as isize];
+                    item
+                }
+            };
+            let _: () = msg_send![menu, addItem: &*item];
+        }
+        MENU.with(|m| *m.borrow_mut() = Some((pane, under.flatten())));
+    }
+}
+
+/// An entry of NyX's was chosen in the menu opened last.
+extern "C" fn menu_chosen(_this: &AnyObject, _sel: Sel, item: *mut AnyObject) {
+    // SAFETY: AppKit passes the NSMenuItem.
+    let tag: isize = unsafe { msg_send![item, tag] };
+    let item = usize::try_from(tag).ok().and_then(|tag| MenuItem::ALL.get(tag).copied());
+    if let (Some(item), Some((pane, link))) = (item, MENU.with(|m| m.borrow_mut().take())) {
+        push(Event::Menu { pane, item, link: link.filter(|_| item == MenuItem::OpenLinkInNewTab) });
+    }
+}
+
+/// WebKit's own way to say what a menu is opened on: the link is noted for
+/// `will_open_menu`, which comes next, and the menu stays as it is.
+extern "C" fn menu_for(
+    _this: &AnyObject,
+    _sel: Sel,
+    view: *mut AnyObject,
+    menu: *mut AnyObject,
+    element: *mut AnyObject,
+    _info: *mut AnyObject,
+    done: *mut KeyDone,
+) {
+    // SAFETY: WebKit passes a _WKContextMenuElementInfo and a handler to be
+    // called once with an NSMenu. Its classes are its own: each message is
+    // asked for first.
+    unsafe {
+        let get = |from: *const AnyObject, sel: Sel| -> Option<*const AnyObject> {
+            let known: bool = !from.is_null() && msg_send![from, respondsToSelector: sel];
+            known.then(|| forwarded(from, sel))
+        };
+        let under = get(element, sel!(hitTestResult)).and_then(|hit| get(hit, sel!(absoluteLinkURL)));
+        let under = under.map(|url| url_parts(url.cast_mut()).map(|(text, _)| text));
+        entry(view, |e| e.under = under);
+        if let Some(done) = done.as_ref() {
+            done.call((menu,));
+        }
+    }
+}
+
+/// AppKit offers a shortcut to every view of the window in turn, whichever
+/// has the keys: the page answers only for its own. NyX's keys go to NyX,
+/// then the page has its turn; WebKit sends the event round again when the
+/// page made nothing of it, and only then is it an editing command.
+extern "C" fn key_equivalent(this: &AnyObject, _sel: Sel, event: *mut AnyObject) -> Bool {
+    if !holds_keys(this) {
+        return Bool::NO;
+    }
+    // SAFETY: `event` is the NSEvent AppKit passes; the superclass is as in
+    // `mouse_down`. `sendAction:to:from:` with no target goes along the
+    // responder chain, as a menu item's action does.
+    unsafe {
+        let press = press(event);
+        if press.as_ref().is_some_and(|p| hand_over(this, p, event)) {
+            return Bool::YES;
+        }
+        let Some(superclass) = AnyClass::get("WKWebView") else {
+            return Bool::NO;
+        };
+        let used: bool = msg_send![super(this, superclass), performKeyEquivalent: event];
+        if used {
+            return Bool::YES;
+        }
+        let Some(action) = press.and_then(|p| edit_action(&p.chars, p.cmd, p.shift, p.option, p.ctrl)) else {
+            return Bool::NO;
+        };
+        let app: Retained<AnyObject> = msg_send_id![class!(NSApplication), sharedApplication];
+        let sent: bool = msg_send![&app, sendAction: Sel::register(action), to: std::ptr::null::<AnyObject>(), from: this];
+        Bool::new(sent)
+    }
+}
+
+thread_local! {
+    /// The key a page was last given, by its pane and its code.
+    static HELD: Cell<Option<(u64, u16)>> = const { Cell::new(None) };
+}
+
+/// Whether the page gets this press of `key`. One held down since before
+/// the page had the keys is not the page's: the Return that went to an
+/// address would press the page's button too.
+fn goes_on(held: &Cell<Option<(u64, u16)>>, key: (u64, u16), repeat: bool) -> bool {
+    if !repeat {
+        held.set(Some(key));
+    }
+    held.get() == Some(key)
+}
+
+/// Keys AppKit does not offer as shortcuts (Escape, plain letters).
+extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    // SAFETY: as in `key_equivalent`.
+    unsafe {
+        if let Some(p) = press(event) {
+            if hand_over(this, &p, event) {
+                return;
+            }
+            if let Some(pane) = entry(this, |e| e.pane)
+                && !HELD.with(|held| goes_on(held, (pane, p.code), p.repeat))
+            {
+                return;
+            }
+            if PRESSES.contains(&p.code)
+                && !p.repeat
+                && let Some(pane) = entry(this, |e| e.pane)
+            {
+                push(Event::Pressed(pane));
+            }
+        }
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), keyDown: event];
+        }
+    }
+}
+
+/// A modifier went down or up: NyX's view hears of it too, or it would
+/// think ⌘ still held after a shortcut it was handed.
+extern "C" fn flags_changed(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    // SAFETY: as in `key_equivalent`; every NSView answers `flagsChanged:`.
+    unsafe {
+        if let Some(content) = content_of(this) {
+            let _: () = msg_send![&content, flagsChanged: event];
+        }
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), flagsChanged: event];
+        }
+    }
+}
+
+/// A WKWebView that reports clicks and gives NyX its own keys, made once.
+fn view_class() -> Option<&'static AnyClass> {
+    if let Some(made) = AnyClass::get("NyXBrowserWebView") {
+        return Some(made);
+    }
+    let mut builder = ClassBuilder::new("NyXBrowserWebView", AnyClass::get("WKWebView")?)?;
+    // SAFETY: each function has the signature its selector has in AppKit.
+    unsafe {
+        builder.add_method(sel!(mouseDown:), mouse_down as extern "C" fn(_, _, _));
+        builder.add_method(sel!(rightMouseDown:), right_mouse_down as extern "C" fn(_, _, _));
+        builder.add_method(sel!(performKeyEquivalent:), key_equivalent as extern "C" fn(_, _, _) -> _);
+        builder.add_method(sel!(keyDown:), key_down as extern "C" fn(_, _, _));
+        builder.add_method(sel!(flagsChanged:), flags_changed as extern "C" fn(_, _, _));
+        builder.add_method(sel!(willOpenMenu:withEvent:), will_open_menu as extern "C" fn(_, _, _, _));
+    }
+    Some(builder.register())
+}
+
+extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, action: *mut AnyObject, handler: *mut Decision) {
+    // SAFETY: WebKit passes a WKNavigationAction and a handler that must
+    // be called once. `_isRedirect` is WebKit's own and asked for first.
+    unsafe {
+        let verdict = (|| {
+            let request: Retained<AnyObject> = msg_send_id![action, request];
+            let url: *mut AnyObject = msg_send![&request, URL];
+            let (url, _) = url_parts(url)?;
+            let method: Option<Retained<AnyObject>> = msg_send_id![&request, HTTPMethod];
+            let method = method.and_then(|m| ns_text(&m)).unwrap_or_default();
+            let kind: isize = msg_send![action, navigationType];
+            let source: *mut AnyObject = msg_send![action, sourceFrame];
+            // A frame of another site sends its own forms, which no agent
+            // can reach.
+            let from_page = source.is_null() || msg_send![source, isMainFrame];
+            let flags: usize = msg_send![action, modifierFlags];
+            let button: isize = msg_send![action, buttonNumber];
+            let tab = in_new_tab(flags, button).filter(|_| kind == LINK_ACTIVATED);
+            // `<a download>`.
+            let download: bool = msg_send![action, shouldPerformDownload];
+            let target: *mut AnyObject = msg_send![action, targetFrame];
+            let goes = if target.is_null() {
+                Goes::Window
+            } else {
+                let main: bool = msg_send![target, isMainFrame];
+                if main { Goes::Page } else { Goes::Frame }
+            };
+            let known: bool = msg_send![action, respondsToSelector: sel!(_isRedirect)];
+            let redirect: bool = known && msg_send![action, _isRedirect];
+            let to = host_of(&url);
+            let (verdict, event) = entry(view, |e| {
+                let pane = e.pane;
+                let refused = |why: String| Some(Event::Refused { pane, why });
+                let home = home(redirect, e.host.as_deref(), e.started.as_ref().map(|s| s.host.as_str()));
+                // What leaves the page where it is is still held to where the
+                // page may go.
+                let aside = |then: Verdict, event: Option<Event>| match decide(&url, Goes::Page, false, home, e.hosts.as_deref()) {
+                    Verdict::Block => (Verdict::Block, Some(Event::Blocked { pane, url: url.clone() })),
+                    Verdict::Cancel => (Verdict::Cancel, refused(not_opened(&url)).filter(|_| from_page)),
+                    _ => (then, event),
+                };
+                if download && !e.downloads {
+                    return (Verdict::Cancel, refused("NyX does not download files".into()).filter(|_| from_page));
+                }
+                if download {
+                    return aside(Verdict::Download, None);
+                }
+                if let Some(front) = tab.filter(|_| !redirect && to.is_some()) {
+                    return aside(Verdict::Cancel, Some(Event::NewTab { pane, url: url.clone(), front }));
+                }
+                // A redirect goes on with what was let through.
+                if goes == Goes::Page && !redirect && sends_again(kind, &method) {
+                    return (Verdict::Cancel, Some(not_again(pane, &url, e.dead)));
+                }
+                let form = !redirect && is_web(&url) && (from_page || goes != Goes::Frame);
+                if form && sends_unasked(&url, kind, e.hosts.is_some(), e.form.as_deref()) {
+                    let why = "the page tried to send a form the person was not asked about, so it was not sent";
+                    return (Verdict::Cancel, refused(why.into()));
+                }
+                // Until the load NyX asked for shows, it is what goes to
+                // its host. Without `_isRedirect` a redirect is taken for
+                // the page's own doing, and held to the page's host.
+                let ours = !redirect && e.pass.as_ref().is_some_and(|p| p.host == to);
+                let verdict = decide(&url, goes, ours, home, e.hosts.as_deref());
+                if goes == Goes::Page && !redirect && verdict == Verdict::Allow {
+                    e.started = to.map(|host| Started { host, url: url.clone() });
+                }
+                if form && kind == FORM_SUBMITTED && verdict == Verdict::Allow {
+                    // Allowed once.
+                    e.form = None;
+                }
+                let event = match verdict {
+                    Verdict::Block => Some(Event::Blocked { pane, url: url.clone() }),
+                    // The load NyX asked for was sent on to it.
+                    Verdict::Cancel if goes == Goes::Page && redirect && e.pass.is_some() => {
+                        Some(Event::Failed { pane, url: url.clone(), failure: Failure::Other(not_opened(&url)) })
+                    }
+                    Verdict::Cancel if goes != Goes::Frame => refused(not_opened(&url)),
+                    _ => None,
+                };
+                (verdict, event)
+            })?;
+            if let Some(event) = event {
+                push(event);
+            }
+            Some(verdict)
+        })();
+        let answer = match verdict {
+            Some(Verdict::Allow) => ALLOW,
+            Some(Verdict::Download) => DOWNLOAD,
+            _ => CANCEL,
+        };
+        if let Some(handler) = handler.as_ref() {
+            handler.call((answer,));
+        }
+    }
+}
+
+extern "C" fn decide_response(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, response: *mut AnyObject, handler: *mut Decision) {
+    // SAFETY: WebKit passes a WKNavigationResponse and a handler that must
+    // be called once. The answer it holds is an NSURLResponse.
+    unsafe {
+        let shows: bool = msg_send![response, canShowMIMEType];
+        let main: bool = msg_send![response, isForMainFrame];
+        let answer: Option<Retained<AnyObject>> = msg_send_id![response, response];
+        let keeps = entry(view, |e| e.downloads) == Some(true) && (!shows || answer.as_deref().is_some_and(|a| to_keep(a)));
+        if keeps && main {
+            // It ends here: no page comes of it.
+            entry(view, |e| e.started = None);
+        }
+        if !shows && !keeps && main {
+            let url: *mut AnyObject = answer.as_ref().map_or(std::ptr::null_mut(), |a| msg_send![a, URL]);
+            let url = url_parts(url).map(|(text, _)| text).unwrap_or_default();
+            if let Some(pane) = entry(view, |e| e.pane) {
+                push(Event::Failed { pane, url, failure: Failure::Other("NyX can\u{2019}t show this kind of file".into()) });
+            }
+        }
+        if let Some(handler) = handler.as_ref() {
+            let policy = if keeps { DOWNLOAD } else if shows { ALLOW } else { CANCEL };
+            handler.call((policy,));
+        }
+    }
+}
+
+/// Whether a server says that what it answers is to be kept.
+unsafe fn to_keep(answer: &AnyObject) -> bool {
+    // SAFETY: the caller passes an NSURLResponse; the header is asked for
+    // only of the kind that has any.
+    unsafe {
+        let http: bool = msg_send![answer, isKindOfClass: class!(NSHTTPURLResponse)];
+        if !http {
+            return false;
+        }
+        let header: Option<Retained<AnyObject>> = msg_send_id![answer, valueForHTTPHeaderField: &*nsstring("Content-Disposition")];
+        header.and_then(|h| ns_text(&h)).is_some_and(|h| is_attachment(&h))
+    }
+}
+
+/// A navigation, or the answer to one, became a download: it is kept, and
+/// asks where to go next (see `download_place`).
+extern "C" fn became_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, from: *mut AnyObject, download: *mut AnyObject) {
+    // SAFETY: WebKit passes a WKDownload, which does not hold its delegate:
+    // that one is kept for good. `from` is the WKNavigationAction or the
+    // WKNavigationResponse.
+    unsafe {
+        let (Some(object), Some(delegate)) = (Retained::retain(download), delegate()) else {
+            return;
+        };
+        let _: () = msg_send![&object, setDelegate: &*delegate];
+        if let Some((pane, page)) = entry(view, |e| (e.pane, e.host.clone().unwrap_or_default())) {
+            let (from, foreign) = started_by(&object, from, page);
+            let download = Download { view: view as usize, pane, object, from, foreign, decide: None, to: None };
+            DOWNLOADS.with(|d| d.borrow_mut().insert(next_id(), download));
+        }
+    }
+}
+
+/// The host that started `download`, and whether it is a frame's of another
+/// site than `page`, the host of the page. Before macOS 15.2 the download does
+/// not tell its frame, but what it came `from` does.
+unsafe fn started_by(download: &AnyObject, from: *const AnyObject, page: String) -> (String, bool) {
+    // SAFETY: the caller passes a WKDownload, and a WKNavigationAction, a
+    // WKNavigationResponse or nil. Each message is asked for first; each
+    // answers a WKFrameInfo or nil.
+    unsafe {
+        let get = |of: *const AnyObject, sel: Sel| -> Option<*const AnyObject> {
+            let known: bool = !of.is_null() && msg_send![of, respondsToSelector: sel];
+            known.then(|| forwarded(of, sel)).filter(|frame| !frame.is_null())
+        };
+        let frame = get(download, sel!(originatingFrame)).or_else(|| get(from, sel!(sourceFrame))).or_else(|| get(from, sel!(_frame)));
+        let Some(frame) = frame else {
+            return (page, false);
+        };
+        let main: bool = msg_send![frame, isMainFrame];
+        let host = frame_host(frame);
+        if main || same_site(&host, &page) {
+            return (page, false);
+        }
+        // One with no host of its own, such as a sandboxed one, is no site's.
+        (if host.is_empty() { page } else { host }, true)
+    }
+}
+
+/// The app says where a download goes, not the page.
+extern "C" fn download_place(
+    _this: &AnyObject,
+    _sel: Sel,
+    download: *mut AnyObject,
+    response: *mut AnyObject,
+    name: *mut AnyObject,
+    done: *mut KeyDone,
+) {
+    // SAFETY: WebKit passes a WKDownload, an NSURLResponse, an NSString and a
+    // handler to be called once, which is copied to be kept. The response is
+    // sent unchecked messages, in case it is a stand-in as a challenge is.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let asked = download_id(download).and_then(|id| {
+            DOWNLOADS.with(|d| {
+                let mut downloads = d.borrow_mut();
+                let download = downloads.get_mut(&id)?;
+                download.decide = Some(done.clone());
+                Some((download.pane, id, download.from.clone(), download.foreign))
+            })
+        });
+        let Some((pane, id, from, foreign)) = asked else {
+            // The view went before it came to this.
+            return done.call((std::ptr::null_mut(),));
+        };
+        let (mut host, mut size) = (String::new(), None);
+        if !response.is_null() {
+            let url = url_parts(forwarded(response, sel!(URL)).cast_mut()).map(|(text, _)| text).unwrap_or_default();
+            host = download_host(&url);
+            size = u64::try_from(unchecked::<i64>(response, sel!(expectedContentLength))).ok();
+        }
+        let name = name.as_ref().and_then(|n| ns_text(n)).unwrap_or_default();
+        if host.is_empty() {
+            // Made by the page itself (`data:`).
+            host = from;
+        }
+        push(Event::DownloadAsked { pane, id, host, name, size, foreign });
+    }
+}
+
+extern "C" fn download_finished(_this: &AnyObject, _sel: Sel, download: *mut AnyObject) {
+    if let Some((id, download)) = take_download(download)
+        && let Some((path, _)) = download.to
+    {
+        push(Event::DownloadDone { pane: download.pane, id, path });
+    }
+}
+
+extern "C" fn download_failed(_this: &AnyObject, _sel: Sel, download: *mut AnyObject, error: *mut AnyObject, _resume: *mut AnyObject) {
+    // One NyX cancelled is not in the list any more.
+    let Some((id, download)) = take_download(download) else {
+        return;
+    };
+    if let Some(decide) = download.decide {
+        decide.call((std::ptr::null_mut(),));
+    }
+    // A piece under the file's own name would be taken for the whole.
+    if let Some((path, asked)) = &download.to {
+        remove_partial(path, *asked);
+    }
+    // SAFETY: WebKit passes an NSError.
+    let why = unsafe { error.as_ref().map(|e| error_text(e)).unwrap_or_default() };
+    push(Event::DownloadFailed { pane: download.pane, id, why });
+}
+
+/// The host of the frame that asks.
+unsafe fn frame_host(frame: *const AnyObject) -> String {
+    // SAFETY: the caller passes a WKFrameInfo or nil; its origin is a
+    // WKSecurityOrigin.
+    unsafe { if frame.is_null() { String::new() } else { origin_host(forwarded(frame, sel!(securityOrigin))) } }
+}
+
+unsafe fn origin_host(origin: *const AnyObject) -> String {
+    // SAFETY: the caller passes a WKSecurityOrigin or nil; its host is an
+    // NSString.
+    unsafe {
+        if origin.is_null() {
+            return String::new();
+        }
+        forwarded(origin, sel!(host)).as_ref().and_then(|h| ns_text(h)).map(|h| plain_host(&h)).unwrap_or_default()
+    }
+}
+
+/// The text of a dialog, as much as is passed on.
+unsafe fn message_text(text: *const AnyObject) -> String {
+    // SAFETY: the caller passes an NSString or nil.
+    let text = unsafe { text.as_ref().and_then(|t| ns_text(t)).unwrap_or_default() };
+    text.chars().take(MAX_MESSAGE).collect()
+}
+
+extern "C" fn alert(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, text: *mut AnyObject, frame: *mut AnyObject, done: *mut Block<dyn Fn()>) {
+    // SAFETY: WebKit passes an NSString, a WKFrameInfo and a handler to be
+    // called once, which is copied to be kept.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let (host, message) = (frame_host(frame), message_text(text));
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Alert, message, default: String::new() };
+        ask(view, |e| e.dialogs, Handler::Alert(done), event);
+    }
+}
+
+extern "C" fn confirm(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, text: *mut AnyObject, frame: *mut AnyObject, done: *mut Block<dyn Fn(Bool)>) {
+    // SAFETY: as in `alert`.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let (host, message) = (frame_host(frame), message_text(text));
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Confirm, message, default: String::new() };
+        ask(view, |e| e.dialogs, Handler::Confirm(done), event);
+    }
+}
+
+extern "C" fn prompt(
+    _this: &AnyObject,
+    _sel: Sel,
+    view: *mut AnyObject,
+    text: *mut AnyObject,
+    default: *mut AnyObject,
+    frame: *mut AnyObject,
+    done: *mut KeyDone,
+) {
+    // SAFETY: as in `alert`; the default is an NSString or nil.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let (host, message, default) = (frame_host(frame), message_text(text), message_text(default));
+        let event = |pane, id| Event::DialogAsked { pane, id, host, kind: Dialog::Prompt, message, default };
+        ask(view, |e| e.dialogs, Handler::Prompt(done), event);
+    }
+}
+
+extern "C" fn open_panel(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, params: *mut AnyObject, frame: *mut AnyObject, done: *mut KeyDone) {
+    // SAFETY: as in `alert`; the parameters are a WKOpenPanelParameters, with
+    // two BOOLs.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let host = frame_host(frame);
+        let is = |sel: Sel| !params.is_null() && unchecked::<Bool>(params, sel).as_bool();
+        let (many, folders) = (is(sel!(allowsMultipleSelection)), is(sel!(allowsDirectories)));
+        ask(view, |e| e.dialogs, Handler::Files { done, many }, |pane, id| Event::FilesAsked { pane, id, host, many, folders });
+    }
+}
+
+/// The devices of a `WKMediaCaptureType`.
+fn capture(kind: isize) -> Permission {
+    match kind {
+        0 => Permission::Camera,
+        1 => Permission::Microphone,
+        // Of a kind not known, the most is said.
+        _ => Permission::CameraAndMicrophone,
+    }
+}
+
+extern "C" fn media(
+    _this: &AnyObject,
+    _sel: Sel,
+    view: *mut AnyObject,
+    origin: *mut AnyObject,
+    _frame: *mut AnyObject,
+    kind: isize,
+    done: *mut Decision,
+) {
+    // SAFETY: WebKit passes a WKSecurityOrigin and a handler to be called
+    // once with a WKPermissionDecision, which is copied to be kept.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let host = origin_host(origin);
+        ask(view, |e| e.permissions, Handler::Permit(done), |pane, id| Event::PermissionAsked { pane, id, host, kind: capture(kind) });
+    }
+}
+
+/// WebKit's own question, which its public delegate does not have.
+extern "C" fn location(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, origin: *mut AnyObject, _frame: *mut AnyObject, done: *mut Decision) {
+    // SAFETY: as in `media`.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let host = origin_host(origin);
+        let event = |pane, id| Event::PermissionAsked { pane, id, host, kind: Permission::Location };
+        ask(view, |e| e.permissions, Handler::Permit(done), event);
+    }
+}
+
+/// As `location`; this handler takes a BOOL.
+extern "C" fn notifications(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, origin: *mut AnyObject, done: *mut Block<dyn Fn(Bool)>) {
+    // SAFETY: as in `media`.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let host = origin_host(origin);
+        let event = |pane, id| Event::PermissionAsked { pane, id, host, kind: Permission::Notifications };
+        ask(view, |e| e.permissions, Handler::Notify(done), event);
+    }
+}
+
+fn changed(view: *const AnyObject) {
+    if let Some(pane) = entry(view, |e| e.pane) {
+        push(Event::Changed(pane));
+    }
+}
+
+/// `didStartProvisionalNavigation:`, and a server's redirect after it.
+extern "C" fn did_start(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _navigation: *mut AnyObject) {
+    changed(view);
+}
+
+/// The load NyX asked for is over, if `navigation` is that one.
+fn end_pass(entry: &mut Entry, navigation: *const AnyObject) -> Option<Pass> {
+    let over = |p: &Pass| navigation.is_null() || p.navigation.as_ref().is_some_and(|n| Retained::as_ptr(n) == navigation);
+    if entry.pass.as_ref().is_some_and(over) { entry.pass.take() } else { None }
+}
+
+extern "C" fn did_commit(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navigation: *mut AnyObject) {
+    // SAFETY: `view` is one of ours, alive while WebKit calls its delegate.
+    let url = unsafe { view.as_ref().map(|v| view_url(v)).unwrap_or_default() };
+    // The pass is let go only out here: it holds an object.
+    let Some((pane, lost, _over)) = entry(view, |e| {
+        e.dead = false;
+        e.host = host_of(&url);
+        // An address WebKit will not load (a port it keeps from pages) ends
+        // as an empty page, and with no error.
+        let lost = if is_lost(&url, e.started.as_ref()) { e.started.take().map(|s| s.url) } else { None };
+        e.lost = lost.is_some();
+        if e.started.as_ref().is_some_and(|s| Some(&s.host) == e.host.as_ref()) {
+            e.started = None;
+        }
+        e.url = url;
+        (e.pane, lost, end_pass(e, navigation))
+    }) else {
+        return;
+    };
+    // What the page before asked is moot.
+    withdraw(view, true);
+    changed(view);
+    push(Event::Committed(pane));
+    if let Some(url) = lost {
+        push(Event::Failed { pane, url, failure: Failure::Other("WebKit does not open this address or port".into()) });
+    }
+}
+
+extern "C" fn did_finish(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _navigation: *mut AnyObject) {
+    changed(view);
+    if let Some((pane, false)) = entry(view, |e| (e.pane, std::mem::take(&mut e.lost))) {
+        push(Event::Finished(pane));
+    }
+}
+
+/// `didFailProvisionalNavigation:` (nothing shown yet) and
+/// `didFailNavigation:` (part of the page is).
+extern "C" fn did_fail(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navigation: *mut AnyObject, error: *mut AnyObject) {
+    let Some((pane, _over)) = entry(view, |e| (e.pane, end_pass(e, navigation))) else {
+        return;
+    };
+    changed(view);
+    // SAFETY: WebKit passes a live view of ours and an NSError.
+    unsafe {
+        let (Some(view), Some(error)) = (view.as_ref(), error.as_ref()) else {
+            return;
+        };
+        let domain: Option<Retained<AnyObject>> = msg_send_id![error, domain];
+        let domain = domain.and_then(|d| ns_text(&d)).unwrap_or_default();
+        let code: isize = msg_send![error, code];
+        if let Some(failure) = failure(&domain, code, &error_text(error)) {
+            let url = error_url(error).unwrap_or_else(|| view_url(view));
+            push(Event::Failed { pane, url, failure });
+        }
+    }
+}
+
+extern "C" fn content_died(_this: &AnyObject, _sel: Sel, view: *mut AnyObject) {
+    // Loaded again, unless it keeps dying. A page that came from a form is
+    // not: `decide_action` stops that, and says why.
+    let Some((pane, revive)) = entry(view, |e| {
+        e.dead = true;
+        (e.pane, may_revive(&mut e.deaths, Instant::now()))
+    }) else {
+        return;
+    };
+    withdraw(view, true);
+    // SAFETY: `view` is one of ours, alive while WebKit calls its delegate.
+    unsafe {
+        if revive {
+            let _: Option<Retained<AnyObject>> = msg_send_id![view, reload];
+            changed(view);
+        } else if let Some(view) = view.as_ref() {
+            let url = view_url(view);
+            push(Event::Failed { pane, url, failure: Failure::Other("The page keeps crashing".into()) });
+        }
+    }
+}
+
+/// A page's new window: no view is made, NyX hears where it leads.
+extern "C" fn new_window(
+    _this: &AnyObject,
+    _sel: Sel,
+    view: *mut AnyObject,
+    _config: *mut AnyObject,
+    action: *mut AnyObject,
+    _features: *mut AnyObject,
+) -> *mut AnyObject {
+    // SAFETY: WebKit passes a WKNavigationAction.
+    unsafe {
+        let request: Retained<AnyObject> = msg_send_id![action, request];
+        let url: *mut AnyObject = msg_send![&request, URL];
+        if let Some((url, _)) = url_parts(url).filter(|(url, _)| matches!(url_scheme(url).as_str(), "http" | "https"))
+            && let Some(pane) = entry(view, |e| e.pane)
+        {
+            let flags: usize = msg_send![action, modifierFlags];
+            let button: isize = msg_send![action, buttonNumber];
+            let method: Option<Retained<AnyObject>> = msg_send_id![&request, HTTPMethod];
+            let method = method.and_then(|m| ns_text(&m)).unwrap_or_default();
+            push(window_wanted(pane, url, &method, in_new_tab(flags, button).unwrap_or(true)));
+        }
+    }
+    std::ptr::null_mut()
+}
+
+type Answered = Block<dyn Fn(isize, *mut AnyObject)>;
+type KeyDone = Block<dyn Fn(*mut AnyObject)>;
+
+/// What is done about a challenge: the system checks a server's certificate
+/// itself; anything else (a password, a certificate of the person's) could
+/// come from the Keychain, and is declined.
+fn disposition(method: &str) -> isize {
+    if method == "NSURLAuthenticationMethodServerTrust" { DEFAULT_HANDLING } else { REJECT_SPACE }
+}
+
+unsafe extern "C" {
+    fn objc_msgSend();
+}
+
+/// Sends a message that takes nothing and answers an object, without the
+/// check of the receiver's class that `msg_send!` makes in a debug build.
+///
+/// # Safety
+/// `to` is a live object that answers `sel` with an object or nil.
+unsafe fn forwarded(to: *const AnyObject, sel: Sel) -> *const AnyObject {
+    // SAFETY: the caller vouches for it.
+    unsafe { unchecked(to, sel) }
+}
+
+/// The same for a message that answers a number, a BOOL or a pointer.
+///
+/// # Safety
+/// `to` is a live object that answers `sel` with an `R`, which is no struct
+/// and no floating point number.
+unsafe fn unchecked<R>(to: *const AnyObject, sel: Sel) -> R {
+    // SAFETY: that is the shape of such a method; the caller vouches for it.
+    unsafe {
+        let send: unsafe extern "C" fn(*const AnyObject, Sel) -> R = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        send(to, sel)
+    }
+}
+
+unsafe fn answer_challenge(challenge: *mut AnyObject, done: *mut Answered) {
+    // SAFETY: the caller passes what WebKit gave it: an
+    // NSURLAuthenticationChallenge, and a handler that must be called once.
+    unsafe {
+        let method = challenge.as_ref().and_then(|challenge| {
+            // WebKit's challenge is a stand-in that forwards what it is
+            // asked to the real one, so its class has no such method to be
+            // checked against: these two are sent unchecked.
+            let space = forwarded(challenge, sel!(protectionSpace)).as_ref()?;
+            let method = forwarded(space, sel!(authenticationMethod)).as_ref()?;
+            ns_text(method)
+        });
+        if let Some(done) = done.as_ref() {
+            done.call((disposition(&method.unwrap_or_default()), std::ptr::null_mut()));
+        }
+    }
+}
+
+extern "C" fn challenged(_this: &AnyObject, _sel: Sel, _view: *mut AnyObject, challenge: *mut AnyObject, done: *mut Answered) {
+    // SAFETY: as WebKit passes them.
+    unsafe { answer_challenge(challenge, done) }
+}
+
+/// The same for what is asked outside a page, as by a service worker.
+extern "C" fn store_challenged(_this: &AnyObject, _sel: Sel, challenge: *mut AnyObject, done: *mut Answered) {
+    // SAFETY: as WebKit passes them.
+    unsafe { answer_challenge(challenge, done) }
+}
+
+/// WebKit wraps the keys a page stores with one it keeps in the login
+/// Keychain, unless it is given another. None here.
+extern "C" fn page_key(_this: &AnyObject, _sel: Sel, _view: *mut AnyObject) -> *mut AnyObject {
+    std::ptr::null_mut()
+}
+
+extern "C" fn page_key_later(_this: &AnyObject, _sel: Sel, _view: *mut AnyObject, done: *mut KeyDone) {
+    // SAFETY: the handler WebKit passes, called once.
+    if let Some(done) = unsafe { done.as_ref() } {
+        done.call((std::ptr::null_mut(),));
+    }
+}
+
+/// The store is asked for that key first, and for a worker it is the only
+/// one asked: without an answer WebKit goes to the Keychain. So it gets one,
+/// made for this run and kept nowhere. What a page wrapped with it cannot
+/// be read at the next launch.
+extern "C" fn store_key(_this: &AnyObject, _sel: Sel, done: *mut KeyDone) {
+    thread_local! {
+        static KEY: [u8; 16] = {
+            let mut key = [0; 16];
+            // SAFETY: writes the 16 bytes it is given; it cannot fail.
+            unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+            key
+        };
+    }
+    KEY.with(|key| {
+        // SAFETY: NSData copies the bytes; the handler WebKit passes is
+        // called once.
+        unsafe {
+            let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: key.as_ptr().cast::<c_void>(), length: key.len()];
+            if let Some(done) = done.as_ref() {
+                done.call((Retained::as_ptr(&data).cast_mut(),));
+            }
+        }
+    });
+}
+
+/// The delegate of the stores.
+fn store_delegate_class() -> Option<&'static AnyClass> {
+    if let Some(made) = AnyClass::get("NyXBrowserStoreDelegate") {
+        return Some(made);
+    }
+    let mut builder = ClassBuilder::new("NyXBrowserStoreDelegate", class!(NSObject))?;
+    // SAFETY: each function has the signature its selector has in WebKit's
+    // _WKWebsiteDataStoreDelegate.
+    unsafe {
+        builder.add_method(sel!(webCryptoMasterKey:), store_key as extern "C" fn(_, _, _));
+        builder.add_method(sel!(didReceiveAuthenticationChallenge:completionHandler:), store_challenged as extern "C" fn(_, _, _, _));
+    }
+    Some(builder.register())
+}
+
+type Kept = std::thread::LocalKey<RefCell<Option<Retained<AnyObject>>>>;
+
+/// The one object of `class`, made once and kept in `kept`.
+fn only(kept: &'static Kept, class: Option<&'static AnyClass>) -> Option<Retained<AnyObject>> {
+    if let Some(d) = kept.with(|d| d.borrow().clone()) {
+        return Some(d);
+    }
+    let class = class?;
+    // SAFETY: a plain NSObject subclass.
+    let made: Retained<AnyObject> = unsafe { msg_send_id![class, new] };
+    kept.with(|d| *d.borrow_mut() = Some(made.clone()));
+    Some(made)
+}
+
+fn delegate() -> Option<Retained<AnyObject>> {
+    only(&DELEGATE, delegate_class())
+}
+
+fn store_delegate() -> Option<Retained<AnyObject>> {
+    only(&STORE_DELEGATE, store_delegate_class())
+}
+
+/// The navigation and UI delegate of every browser view, the delegate of
+/// every download and the target of NyX's menu entries.
+fn delegate_class() -> Option<&'static AnyClass> {
+    if let Some(made) = AnyClass::get("NyXBrowserDelegate") {
+        return Some(made);
+    }
+    let mut builder = ClassBuilder::new("NyXBrowserDelegate", class!(NSObject))?;
+    // SAFETY: each function has the signature its selector has in WebKit's
+    // WKNavigationDelegate, WKUIDelegate and WKDownloadDelegate; those that
+    // start with an underscore are of WebKit's own versions of the first two.
+    unsafe {
+        builder.add_method(
+            sel!(webView:decidePolicyForNavigationAction:decisionHandler:),
+            decide_action as extern "C" fn(_, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:decidePolicyForNavigationResponse:decisionHandler:),
+            decide_response as extern "C" fn(_, _, _, _, _),
+        );
+        builder.add_method(sel!(webView:didStartProvisionalNavigation:), did_start as extern "C" fn(_, _, _, _));
+        builder.add_method(
+            sel!(webView:didReceiveServerRedirectForProvisionalNavigation:),
+            did_start as extern "C" fn(_, _, _, _),
+        );
+        builder.add_method(sel!(webView:didCommitNavigation:), did_commit as extern "C" fn(_, _, _, _));
+        builder.add_method(sel!(webView:didFinishNavigation:), did_finish as extern "C" fn(_, _, _, _));
+        builder.add_method(
+            sel!(webView:didFailProvisionalNavigation:withError:),
+            did_fail as extern "C" fn(_, _, _, _, _),
+        );
+        builder.add_method(sel!(webView:didFailNavigation:withError:), did_fail as extern "C" fn(_, _, _, _, _));
+        builder.add_method(sel!(webViewWebContentProcessDidTerminate:), content_died as extern "C" fn(_, _, _));
+        builder.add_method(
+            sel!(webView:didReceiveAuthenticationChallenge:completionHandler:),
+            challenged as extern "C" fn(_, _, _, _, _),
+        );
+        builder.add_method(sel!(_webCryptoMasterKeyForWebView:), page_key as extern "C" fn(_, _, _) -> _);
+        builder.add_method(
+            sel!(_webCryptoMasterKeyForWebView:completionHandler:),
+            page_key_later as extern "C" fn(_, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:),
+            new_window as extern "C" fn(_, _, _, _, _, _) -> _,
+        );
+        builder.add_method(
+            sel!(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:),
+            alert as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:),
+            confirm as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:),
+            prompt as extern "C" fn(_, _, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:),
+            open_panel as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
+            media as extern "C" fn(_, _, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:),
+            location as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(_webView:requestNotificationPermissionForSecurityOrigin:decisionHandler:),
+            notifications as extern "C" fn(_, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:),
+            menu_for as extern "C" fn(_, _, _, _, _, _, _),
+        );
+        builder.add_method(sel!(nyxPageMenu:), menu_chosen as extern "C" fn(_, _, _));
+        builder.add_method(sel!(webView:navigationAction:didBecomeDownload:), became_download as extern "C" fn(_, _, _, _, _));
+        builder.add_method(sel!(webView:navigationResponse:didBecomeDownload:), became_download as extern "C" fn(_, _, _, _, _));
+        builder.add_method(
+            sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:),
+            download_place as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(sel!(downloadDidFinish:), download_finished as extern "C" fn(_, _, _));
+        builder.add_method(sel!(download:didFailWithError:resumeData:), download_failed as extern "C" fn(_, _, _, _, _));
+        // Left out, every challenge of a download is declined.
+        builder.add_method(
+            sel!(download:didReceiveAuthenticationChallenge:completionHandler:),
+            challenged as extern "C" fn(_, _, _, _, _),
+        );
+    }
+    Some(builder.register())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hosts(list: &[&str]) -> Vec<String> {
+        list.iter().map(|h| h.to_string()).collect()
+    }
+
+    #[test]
+    fn a_page_gets_no_key_held_down_since_before_it_had_the_keys() {
+        const RETURN: (u64, u16) = (1, 36);
+        let held = Cell::new(None);
+        // It went to the address: only the repeats come here.
+        assert!(!goes_on(&held, RETURN, true) && !goes_on(&held, RETURN, true));
+        // Pressed again it is the page's, for as long as it is held.
+        assert!(goes_on(&held, RETURN, false) && goes_on(&held, RETURN, true));
+        assert!(!goes_on(&held, (2, 36), true), "another page");
+        assert!(goes_on(&held, (1, 0), false) && !goes_on(&held, RETURN, true));
+    }
+
+    #[test]
+    fn the_host_of_a_url_is_the_one_it_leads_to() {
+        let host = |url| host_of(url).unwrap_or_default();
+        assert_eq!(host("https://Docs.NyX.test/surface?x=1#a"), "docs.nyx.test");
+        assert_eq!(host("https://www.example.com"), "example.com");
+        assert_eq!(host("http://localhost:3000/"), "localhost");
+        assert_eq!(host("http://[::1]:8080/a"), "::1");
+        assert_eq!(host("https://example.com./"), "example.com");
+        // The name before `@` is not the host.
+        assert_eq!(host("https://docs.nyx.test@evil.test/"), "evil.test");
+        assert_eq!(host("https://docs.nyx.test:pw@evil.test:443/@docs.nyx.test"), "evil.test");
+        assert_eq!(host("https://evil.test?@docs.nyx.test"), "evil.test");
+        assert_eq!(host("https://evil.test\\@docs.nyx.test"), "evil.test");
+        for none in ["about:blank", "https://", "https:///x", "", "about:blank#://evil.test/", "blob:https://a.test/1", "ftp://a.test/"] {
+            assert_eq!(host_of(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn the_guard_holds_a_page_to_the_hosts_allowed() {
+        let allowed = hosts(&["www.Allowed.test", "[::1]"]);
+        let go = |url, goes, ours| decide(url, goes, ours, Some("docs.test"), Some(&allowed));
+        assert_eq!(go("https://docs.test/b", Goes::Page, false), Verdict::Allow);
+        assert_eq!(go("https://www.docs.test/b", Goes::Page, false), Verdict::Allow);
+        assert_eq!(go("https://allowed.test/", Goes::Page, false), Verdict::Allow);
+        assert_eq!(go("http://[::1]:3000/", Goes::Page, false), Verdict::Allow);
+        // Another site, also one whose name only looks alike.
+        for url in ["https://evil.test/", "https://sub.docs.test/", "https://docs.test.evil.test/", "https://docs.test@evil.test/", "http:///"] {
+            assert_eq!(go(url, Goes::Page, false), Verdict::Block, "{url}");
+        }
+        // What NyX loads, frames and new windows are not held.
+        assert_eq!(go("https://evil.test/", Goes::Page, true), Verdict::Allow);
+        assert_eq!(go("https://ads.test/", Goes::Frame, false), Verdict::Allow);
+        assert_eq!(go("https://evil.test/", Goes::Window, false), Verdict::Allow);
+        // No page yet: only the hosts allowed.
+        assert_eq!(decide("https://docs.test/", Goes::Page, false, None, Some(&allowed)), Verdict::Block);
+    }
+
+    #[test]
+    fn a_redirect_is_held_to_where_the_navigation_started() {
+        let allowed = hosts(&["allowed.test"]);
+        // A page at `page.test`, and a navigation started for `docs.test`.
+        let go = |url, guard| decide(url, Goes::Page, false, home(true, Some("page.test"), Some("docs.test")), guard);
+        assert_eq!(go("https://www.docs.test/in", Some(&allowed[..])), Verdict::Allow);
+        assert_eq!(go("https://allowed.test/", Some(&allowed[..])), Verdict::Allow);
+        assert_eq!(go("https://evil.test/", Some(&allowed[..])), Verdict::Block);
+        assert_eq!(go("https://page.test/", Some(&allowed[..])), Verdict::Block);
+        assert_eq!(go("https://evil.test/", None), Verdict::Allow);
+        // Nothing known to have started: only the hosts allowed.
+        assert_eq!(decide("https://docs.test/", Goes::Page, false, home(true, Some("docs.test"), None), Some(&allowed)), Verdict::Block);
+        // What is no redirect is held to the page's own host.
+        assert_eq!(home(false, Some("page.test"), Some("docs.test")), Some("page.test"));
+    }
+
+    #[test]
+    fn without_a_guard_every_web_address_is_open() {
+        for url in ["https://a.test/", "http://b.test/", "about:blank", "about:srcdoc", "blob:https://a.test/1", "data:text/html,x"] {
+            assert_eq!(decide(url, Goes::Page, false, None, None), Verdict::Allow, "{url}");
+        }
+    }
+
+    #[test]
+    fn mail_files_and_other_apps_are_never_opened() {
+        for url in ["mailto:a@b.test", "file:///etc/passwd", "tel:1", "itms-apps://x", "nyx-file:x", "javascript:1", ""] {
+            for goes in [Goes::Page, Goes::Frame, Goes::Window] {
+                assert_eq!(decide(url, goes, true, None, None), Verdict::Cancel, "{url}");
+            }
+        }
+    }
+
+    #[test]
+    fn errors_are_told_apart() {
+        let url = |code| failure("NSURLErrorDomain", code, "why");
+        assert_eq!(url(-1003), Some(Failure::HostNotFound));
+        assert_eq!(url(-1009), Some(Failure::Offline));
+        assert_eq!(url(-1004), Some(Failure::Refused));
+        for code in -1204..=-1201 {
+            assert_eq!(url(code), Some(Failure::Certificate("why".into())), "{code}");
+        }
+        // A connection that broke, or a certificate asked of the person.
+        for code in [-1200, -1205, -1206] {
+            assert_eq!(url(code), Some(Failure::Other("why".into())), "{code}");
+        }
+        assert_eq!(url(-1001), Some(Failure::Other("why".into())));
+        assert_eq!(url(-1199), Some(Failure::Other("why".into())));
+        // The same number elsewhere means something else.
+        assert_eq!(failure("NSPOSIXErrorDomain", -1003, "why"), Some(Failure::Other("why".into())));
+    }
+
+    #[test]
+    fn a_form_is_sent_only_where_the_person_allowed_it() {
+        let to = "https://docs.test/report";
+        assert!(sends_unasked(to, FORM_SUBMITTED, true, None));
+        assert!(!sends_unasked(to, FORM_SUBMITTED, true, Some(to)));
+        assert!(!sends_unasked("https://docs.test/report?a=1", FORM_SUBMITTED, true, Some("https://docs.test/report?old#x")));
+        assert!(sends_unasked("https://docs.test/delete", FORM_SUBMITTED, true, Some(to)));
+        // A page that asks for https instead (`upgrade-insecure-requests`),
+        // but not the other way round, nor another site or port.
+        let plain = "http://docs.test:8080/report";
+        assert!(!sends_unasked("https://docs.test:8080/report?a=1", FORM_SUBMITTED, true, Some(plain)));
+        assert!(!sends_unasked(to, FORM_SUBMITTED, true, Some("http://docs.test/report")));
+        assert!(sends_unasked("http://docs.test/report", FORM_SUBMITTED, true, Some(to)));
+        assert!(sends_unasked(to, FORM_SUBMITTED, true, Some(plain)));
+        assert!(sends_unasked("https://evil.test/report", FORM_SUBMITTED, true, Some("http://docs.test/report")));
+        // The person's own, and what is no form.
+        assert!(!sends_unasked(to, FORM_SUBMITTED, false, None));
+        for kind in [-1, 0, 2, RELOAD] {
+            assert!(!sends_unasked(to, kind, true, None), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_form_for_a_new_window_is_not_sent_without_what_it_holds() {
+        let url = || "https://a.test/pay".to_string();
+        assert_eq!(window_wanted(3, url(), "GET", true), Event::NewTab { pane: 3, url: url(), front: true });
+        assert!(matches!(window_wanted(3, url(), "POST", true), Event::Unsent { pane: 3, .. }));
+    }
+
+    #[test]
+    fn going_to_a_part_of_the_page_is_no_load() {
+        let page = "https://a.test/p?x=1#one";
+        assert!(is_part_of("https://a.test/p?x=1#two", page) && is_part_of("https://a.test/p?x=1#", page));
+        for load in ["https://a.test/p?x=1", "https://a.test/p#two", "https://b.test/p?x=1#two"] {
+            assert!(!is_part_of(load, page), "{load}");
+        }
+        assert!(!is_part_of("https://a.test/#a", ""));
+    }
+
+    #[test]
+    fn a_form_is_never_sent_again_by_a_reload() {
+        assert!(sends_again(FORM_RESUBMITTED, "GET") && sends_again(RELOAD, "POST"));
+        // Going back to such a page may show it from the cache.
+        assert!(!sends_again(RELOAD, "GET") && !sends_again(2, "POST") && !sends_again(FORM_SUBMITTED, "POST"));
+    }
+
+    #[test]
+    fn a_page_not_loaded_again_stays_unless_nothing_is_left_of_it() {
+        assert!(matches!(not_again(3, "https://a.test/", false), Event::Kept { pane: 3, .. }));
+        assert!(matches!(not_again(3, "https://a.test/", true), Event::Failed { pane: 3, url, .. } if url == "https://a.test/"));
+    }
+
+    #[test]
+    fn a_shortcut_is_the_same_key_on_every_layout() {
+        let key = |with_all: &str, without: &str, code| key_chars(with_all, without.into(), code, true, false);
+        let option = |with_all: &str, without: &str, code| key_chars(with_all, without.into(), code, true, true);
+        // US: ⌘T, ⇧⌘T, ⌥⌘O, ⌥⌘. and those where Option types plain ASCII,
+        // ⌥⌘N and ⌥⌘I.
+        assert_eq!((key("t", "t", 17), key("t", "T", 17)), ("t".into(), "t".into()));
+        assert_eq!((option("ø", "o", 31), option("≥", ".", 47)), ("o".into(), ".".into()));
+        assert_eq!((option("~", "n", 45), option("^", "i", 34)), ("n".into(), "i".into()));
+        // Russian, whether or not ⌘ gives Latin letters; and a dead key.
+        assert_eq!((key("w", "ц", 13), key("ц", "ц", 13), key("", "", 13)), ("w".into(), "w".into(), "w".into()));
+        // Dvorak, QWERTY under ⌘: the W key, and the comma.
+        assert_eq!((key("w", ",", 13), key(",", "w", 43)), ("w".into(), ",".into()));
+        // Return, Delete and the arrows are what they are, as is any key
+        // without ⌘.
+        for (chars, code) in [("\r", 36), ("\u{7f}", 51), ("\u{f702}", 123)] {
+            assert_eq!(key(chars, chars, code), chars);
+        }
+        assert_eq!(key_chars("ц", "ц".into(), 13, false, false), "ц");
+    }
+
+    #[test]
+    fn what_is_not_opened_says_so() {
+        assert_eq!(not_opened("mailto:a@b.test"), "NyX does not open mailto: links");
+        assert_eq!(not_opened("TEL:1"), "NyX does not open tel: links");
+        assert_eq!(not_opened("file:///etc/passwd"), "NyX does not open files as web pages");
+    }
+
+    #[test]
+    fn an_empty_page_in_place_of_an_address_is_a_failure() {
+        let started = Started { host: "127.0.0.1".into(), url: "http://127.0.0.1:1/".into() };
+        assert!(is_lost("about:blank", Some(&started)) && is_lost("", Some(&started)));
+        assert!(!is_lost("http://127.0.0.1:1/", Some(&started)));
+        // A page may go to an empty one.
+        assert!(!is_lost("about:blank", None));
+    }
+
+    #[test]
+    fn a_page_does_not_name_a_site_before_it_is_there() {
+        let (bank, evil, evil2) = ("https://bank.test/", "https://evil.test/", "https://evil.test/#2");
+        let show = |ours, loading, item: Option<&str>| shown_url(bank.into(), ours, loading, item.map(Into::into), evil);
+        assert_eq!(show(false, true, Some(evil2)), evil2);
+        assert_eq!(show(false, true, None), evil);
+        // Going back moves the history before the page.
+        assert_eq!(show(false, true, Some(bank)), evil);
+        assert_eq!(show(true, true, Some(evil)), bank);
+        assert_eq!(show(false, false, Some(evil)), bank);
+        assert_eq!(shown_url(bank.into(), false, true, None, ""), bank);
+    }
+
+    #[test]
+    fn an_address_gets_its_host_in_ascii() {
+        assert_eq!(plain_url("https://docs.nyx.test/a?b=c#d").as_deref(), Some("https://docs.nyx.test/a?b=c#d"));
+        // A Cyrillic а: another site than apple.com.
+        for url in ["https://\u{430}pple.com/x", "https://b\u{fc}cher.test/"] {
+            let plain = plain_url(url);
+            assert!(plain.as_ref().is_none_or(|u| u.is_ascii() && u.starts_with("https://xn--")), "{plain:?}");
+        }
+        assert_eq!(plain_url("https://b\u{fc}cher.test/").as_deref(), Some("https://xn--bcher-kva.test/"));
+        for bad in ["https://", "https:///x", "http://a.test:port/", "https://a%2etest/", ""] {
+            assert_eq!(plain_url(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_servers_certificate_is_left_to_the_system() {
+        assert_eq!(disposition("NSURLAuthenticationMethodServerTrust"), DEFAULT_HANDLING);
+        for method in ["NSURLAuthenticationMethodClientCertificate", "NSURLAuthenticationMethodHTTPBasic", "NSURLAuthenticationMethodNTLM", "NSURLAuthenticationMethodNegotiate", ""] {
+            assert_eq!(disposition(method), REJECT_SPACE, "{method}");
+        }
+    }
+
+    #[test]
+    fn keys_of_pages_are_wrapped_without_the_keychain() {
+        let ask = |delegate: Retained<AnyObject>, page: bool| {
+            let got = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let into = got.clone();
+            let done = RcBlock::new(move |data: *mut AnyObject| {
+                // SAFETY: an NSData or nil, alive during the call.
+                let len = unsafe { data.as_ref().map(|d| -> usize { msg_send![d, length] }) };
+                into.borrow_mut().push(len);
+            });
+            // SAFETY: the delegates' own methods, with their types.
+            unsafe {
+                if page {
+                    let nil = std::ptr::null::<AnyObject>();
+                    let _: () = msg_send![&delegate, _webCryptoMasterKeyForWebView: nil, completionHandler: &*done];
+                } else {
+                    let _: () = msg_send![&delegate, webCryptoMasterKey: &*done];
+                }
+            }
+            got.take()
+        };
+        assert_eq!(ask(delegate().unwrap(), true), [None]);
+        assert_eq!(ask(store_delegate().unwrap(), false), [Some(16)]);
+    }
+
+    /// An object with an entry, as a view of pane 7 has: enough for what
+    /// only looks the view up.
+    fn stand_in() -> Retained<AnyObject> {
+        // SAFETY: a plain NSObject.
+        let view: Retained<AnyObject> = unsafe { msg_send_id![class!(NSObject), new] };
+        let entry = Entry {
+            pane: 7,
+            host: None,
+            url: String::new(),
+            started: None,
+            lost: false,
+            form: None,
+            hosts: None,
+            pass: None,
+            deaths: Vec::new(),
+            dead: false,
+            downloads: true,
+            permissions: true,
+            dialogs: true,
+            rules: false,
+            search: 0,
+            under: None,
+        };
+        VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
+        view
+    }
+
+    type Said<T> = std::rc::Rc<RefCell<Vec<T>>>;
+
+    /// Has the delegate ask with a confirm panel; the answers it gets.
+    fn confirm_panel(view: &AnyObject) -> Said<bool> {
+        let said = Said::default();
+        let into = said.clone();
+        let done = RcBlock::new(move |yes: Bool| into.borrow_mut().push(yes.as_bool()));
+        let nil = std::ptr::null::<AnyObject>();
+        // SAFETY: the delegate's own method, with its types.
+        unsafe {
+            let _: () = msg_send![
+                &delegate().unwrap(),
+                webView: view,
+                runJavaScriptConfirmPanelWithMessage: &*nsstring(&"m".repeat(MAX_MESSAGE + 1)),
+                initiatedByFrame: nil,
+                completionHandler: &*done
+            ];
+        }
+        said
+    }
+
+    #[test]
+    fn a_question_is_answered_once() {
+        let view = stand_in();
+        let said = confirm_panel(&view);
+        let events = take_events();
+        let [Event::DialogAsked { pane: 7, id, kind: Dialog::Confirm, message, .. }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(message.len(), MAX_MESSAGE);
+        assert!(said.borrow().is_empty());
+        // Not by an answer to something else.
+        assert!(!permission_answer(*id, true) && !files_answer(*id, None) && !dialog_answer(id + 1, Answer::Ok));
+        assert!(dialog_answer(*id, Answer::Ok) && !dialog_answer(*id, Answer::Cancel));
+        withdraw(Retained::as_ptr(&view), true);
+        assert_eq!(*said.borrow(), [true]);
+        assert_eq!(take_events(), []);
+    }
+
+    #[test]
+    fn a_page_that_leaves_is_told_no() {
+        let (view, other) = (stand_in(), stand_in());
+        let (said, others) = (confirm_panel(&view), confirm_panel(&other));
+        assert_eq!(take_events().len(), 2);
+        withdraw(Retained::as_ptr(&view), true);
+        assert_eq!((said.take(), others.take()), (vec![false], vec![]));
+        assert!(matches!(take_events()[..], [Event::Withdrawn { pane: 7, .. }]));
+        withdraw(Retained::as_ptr(&other), false);
+        assert_eq!((others.take(), take_events()), (vec![false], vec![]));
+    }
+
+    #[test]
+    fn what_the_app_does_not_answer_for_is_refused_at_once() {
+        let view = stand_in();
+        entry(Retained::as_ptr(&view), |e| (e.dialogs, e.permissions) = (false, false));
+        assert_eq!(confirm_panel(&view).take(), [false]);
+        let said: Said<isize> = Said::default();
+        let into = said.clone();
+        let done = RcBlock::new(move |answer: isize| into.borrow_mut().push(answer));
+        let ask = |view: &AnyObject| {
+            let nil = std::ptr::null::<AnyObject>();
+            // SAFETY: the delegate's own method, with its types.
+            unsafe {
+                let _: () = msg_send![
+                    &delegate().unwrap(),
+                    _webView: view,
+                    requestGeolocationPermissionForOrigin: nil,
+                    initiatedByFrame: nil,
+                    decisionHandler: &*done
+                ];
+            }
+        };
+        ask(&view);
+        assert_eq!((said.take(), take_events()), (vec![DENY], vec![]));
+        entry(Retained::as_ptr(&view), |e| e.permissions = true);
+        ask(&view);
+        let events = take_events();
+        let [Event::PermissionAsked { id, kind: Permission::Location, .. }] = events[..] else {
+            panic!("{events:?}");
+        };
+        assert!(permission_answer(id, true));
+        assert_eq!(said.take(), [GRANT]);
+        // A view that is gone.
+        VIEWS.with(|v| v.borrow_mut().clear());
+        ask(&view);
+        assert_eq!((said.take(), take_events()), (vec![DENY], vec![]));
+    }
+
+    #[test]
+    fn a_download_goes_only_where_nothing_is() {
+        let view = stand_in();
+        let said: Said<Option<String>> = Said::default();
+        let start = |id: u64| {
+            let into = said.clone();
+            let decide = RcBlock::new(move |url: *mut AnyObject| {
+                // SAFETY: an NSURL or nil.
+                into.borrow_mut().push(unsafe { url_parts(url) }.map(|(text, _)| text));
+            });
+            // SAFETY: a plain NSObject in place of the WKDownload, which is
+            // sent nothing before it has a place.
+            let object: Retained<AnyObject> = unsafe { msg_send_id![class!(NSObject), new] };
+            let download = Download { view: Retained::as_ptr(&view) as usize, pane: 7, object, from: String::new(), foreign: false, decide: Some(decide), to: None };
+            DOWNLOADS.with(|d| d.borrow_mut().insert(id, download));
+        };
+        let dir = std::env::temp_dir().join(format!("nyx-download-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let taken = dir.join("taken");
+        std::fs::write(&taken, "theirs").unwrap();
+        start(1);
+        assert!(!download_to(1, &taken) && !download_to(2, &dir.join("x")));
+        assert!(said.borrow().is_empty());
+        let free = dir.join("free");
+        assert!(download_to(1, &free) && !download_to(1, &free));
+        assert!(said.take()[0].as_ref().is_some_and(|url| url.starts_with("file:///") && url.ends_with("/free")));
+        // One not told where: cancelled, or its view gone.
+        start(3);
+        assert!(download_cancel(3) && !download_cancel(3));
+        start(4);
+        drop_unanswered(Retained::as_ptr(&view));
+        assert_eq!(said.take(), [None, None]);
+        assert!(DOWNLOADS.with(|d| d.borrow().keys().eq([&1])));
+        // Only a piece the download made itself is removed.
+        let (before, after) = (SystemTime::UNIX_EPOCH, SystemTime::now() + std::time::Duration::from_secs(60));
+        remove_partial(&taken, after);
+        assert!(taken.exists());
+        remove_partial(&taken, before);
+        assert!(!taken.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_click_opens_a_tab_with_command_or_the_middle_button() {
+        assert_eq!(in_new_tab(0, 1), None);
+        assert_eq!(in_new_tab(SHIFT | OPTION | CONTROL, 1), None);
+        assert_eq!(in_new_tab(COMMAND, 1), Some(false));
+        assert_eq!(in_new_tab(COMMAND | SHIFT, 1), Some(true));
+        assert_eq!((in_new_tab(0, MIDDLE), in_new_tab(SHIFT, MIDDLE)), (Some(false), Some(true)));
+        // The right one.
+        assert_eq!(in_new_tab(0, 2), None);
+    }
+
+    #[test]
+    fn a_file_to_keep_says_so() {
+        assert!(is_attachment("attachment") && is_attachment(" Attachment ; filename=\"a;b\""));
+        assert!(!is_attachment("inline; filename=attachment") && !is_attachment("") && !is_attachment("attachments"));
+        assert_eq!(download_host("https://www.a.test/x.zip"), "a.test");
+        assert_eq!(download_host("blob:https://a.test/1-2"), "a.test");
+        assert_eq!(download_host("data:text/plain,x"), "");
+    }
+
+    #[test]
+    fn a_download_that_names_no_site_is_its_pages() {
+        let view = stand_in();
+        let key = Retained::as_ptr(&view) as usize;
+        VIEWS.with(|v| v.borrow_mut().get_mut(&key).unwrap().host = Some("docs.test".into()));
+        let nil = std::ptr::null_mut::<AnyObject>();
+        // SAFETY: plain NSObjects in place of WebKit's; the delegate's own
+        // methods, with their types.
+        unsafe {
+            let object: Retained<AnyObject> = msg_send_id![class!(NSObject), new];
+            assert_eq!(started_by(&object, nil, "docs.test".into()), ("docs.test".into(), false));
+            let object: Retained<AnyObject> = msg_send_id![class!(NSObject), new];
+            let download = Download {
+                view: key,
+                pane: 7,
+                object: object.clone(),
+                from: "docs.test".into(),
+                foreign: false,
+                decide: None,
+                to: None,
+            };
+            DOWNLOADS.with(|d| d.borrow_mut().insert(1, download));
+            let url: Retained<AnyObject> = msg_send_id![class!(NSURL), URLWithString: &*nsstring("data:text/plain,x")];
+            let alloc: Allocated<AnyObject> = msg_send_id![class!(NSURLResponse), alloc];
+            let response: Retained<AnyObject> = msg_send_id![
+                alloc,
+                initWithURL: &*url,
+                MIMEType: std::ptr::null::<AnyObject>(),
+                expectedContentLength: 1isize,
+                textEncodingName: std::ptr::null::<AnyObject>()
+            ];
+            let done = RcBlock::new(|_: *mut AnyObject| {});
+            let _: () = msg_send![
+                &delegate().unwrap(),
+                download: &*object,
+                decideDestinationUsingResponse: &*response,
+                suggestedFilename: &*nsstring("x.txt"),
+                completionHandler: &*done
+            ];
+        }
+        let asked = Event::DownloadAsked { pane: 7, id: 1, host: "docs.test".into(), name: "x.txt".into(), size: Some(1), foreign: false };
+        assert_eq!(take_events(), [asked]);
+    }
+
+    #[test]
+    fn a_part_of_a_site_is_that_site() {
+        assert!(same_site("a.test", "a.test") && same_site("files.a.test", "a.test") && same_site("a.test", "files.a.test"));
+        assert!(!same_site("bada.test", "a.test") && !same_site("b.test", "a.test") && !same_site("", "a.test") && !same_site("", ""));
+    }
+
+    #[test]
+    fn clearing_the_cache_leaves_what_sites_keep() {
+        let kinds = |site, cache| {
+            let all = ["Cookies", "DiskCache", "LocalStorage", "MemoryCache", "FetchCache", "ScreenTime", "NewKind"];
+            let all = all.iter().map(|k| format!("WKWebsiteDataType{k}")).collect();
+            data_types(all, site, cache).iter().map(|k| k["WKWebsiteDataType".len()..].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(false, true), ["DiskCache", "MemoryCache"]);
+        assert_eq!(kinds(true, false), ["Cookies", "LocalStorage", "FetchCache", "NewKind"]);
+        assert_eq!(kinds(true, true).len(), 6);
+        assert!(kinds(false, false).is_empty());
+    }
+
+    fn menu(ids: &[&str], under: Option<Option<&str>>) -> Vec<String> {
+        let ids: Vec<String> = ids.iter().map(|id| if id.is_empty() { String::new() } else { format!("{MENU_PREFIX}{id}") }).collect();
+        let rows: Vec<Row> = ids.iter().map(|id| if id.is_empty() { Row::Line } else { Row::Item(id) }).collect();
+        let name = |slot: &Slot| match slot {
+            Slot::Kept(i) => ids[*i][MENU_PREFIX.len()..].to_string(),
+            Slot::AsTab(i) => format!("{} as tab", &ids[*i][MENU_PREFIX.len()..]),
+            Slot::Own(own) => own.title().to_string(),
+            Slot::Line => "-".to_string(),
+        };
+        page_menu(&rows, under).iter().map(name).collect()
+    }
+
+    #[test]
+    fn a_pages_menu_opens_no_windows_and_saves_nothing() {
+        let own = ["Copy Address", "Print\u{2026}", "View Source", "Inspect Element"];
+        let link = ["OpenLink", "OpenLinkInNewWindow", "DownloadLinkedFile", "CopyLink", "", "ShareMenu"];
+        let with = |first: &[&str]| first.iter().chain(&own).map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(menu(&link, Some(Some("https://a.test/"))), with(&["OpenLink", "Open Link in New Tab", "CopyLink", "-", "ShareMenu", "-"]));
+        // Not known what is under the mouse: WebKit's own does it.
+        assert_eq!(menu(&link, None), with(&["OpenLink", "OpenLinkInNewWindow as tab", "CopyLink", "-", "ShareMenu", "-"]));
+        // A link no tab opens.
+        assert_eq!(menu(&link, Some(Some("mailto:a@b.test"))), with(&["OpenLink", "CopyLink", "-", "ShareMenu", "-"]));
+        // An image, whose entries all go, and with them the line.
+        assert_eq!(menu(&["OpenImageInNewWindow", "DownloadImage", "", "ShareMenu"], Some(None)), with(&["ShareMenu", "-"]));
+        assert_eq!(menu(&["Reload", ""], Some(None)), with(&["Reload", "-"]));
+        // WebKit's inspector entry goes to the element: there is one of them.
+        let last = menu(&["Reload", "", "InspectElement"], Some(None));
+        assert_eq!(last, ["Reload", "-", "Copy Address", "Print\u{2026}", "View Source", "InspectElement"]);
+    }
+
+    #[test]
+    fn a_menu_entry_is_known_by_its_place() {
+        for (i, item) in MenuItem::ALL.into_iter().enumerate() {
+            assert_eq!(item as usize, i);
+        }
+    }
+
+    #[test]
+    fn what_was_counted_must_agree_with_what_was_found() {
+        let counted = |json: &str, matched| matches_of(Ok(json.into()), matched);
+        assert_eq!(counted("[3,17]", true), (Some(3), Some(17)));
+        assert_eq!(counted("[null,17]", true), (None, Some(17)));
+        assert_eq!(counted("[null,0]", false), (None, Some(0)));
+        for (json, matched) in [("[null,0]", true), ("[1,2]", false), ("[null,null]", true), ("", true), ("{}", false)] {
+            assert_eq!(counted(json, matched), (None, None), "{json}");
+        }
+        assert_eq!(matches_of(Err("gone".into()), true), (None, None));
+        // What is looked for is a string of the script, whatever is in it.
+        assert!(count_script("a\"); alert(\"\\").ends_with(r#"("a\"); alert(\"\\")"#));
+    }
+
+    #[test]
+    fn a_text_is_cut_between_characters() {
+        assert_eq!(cut("a\u{e9}b".into(), 2), "a");
+        assert_eq!(cut("a\u{e9}b".into(), 3), "a\u{e9}");
+        assert_eq!(cut("ab".into(), 9), "ab");
+    }
+
+    #[test]
+    fn a_kept_state_comes_back_and_nothing_else_does() {
+        // SAFETY: Foundation's messages, with the types they declare.
+        unsafe {
+            let bytes = b"history";
+            let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: bytes.as_ptr().cast::<c_void>(), length: bytes.len()];
+            let kept = archive(&data).unwrap();
+            assert_eq!(data_bytes(&unarchive(&kept).unwrap()).unwrap(), bytes);
+            // Bytes that are damaged, and an archive of something else.
+            for bad in [&b""[..], b"garbage", b"bplist00", &kept[..kept.len() / 2]] {
+                assert!(unarchive(bad).is_none(), "{bad:?}");
+            }
+            for i in 0..kept.len() {
+                let mut bad = kept.clone();
+                bad[i] ^= 0xff;
+                let _ = unarchive(&bad);
+            }
+            assert!(archive(&nsstring("text")).is_none());
+            let text: Retained<AnyObject> = msg_send_id![
+                class!(NSKeyedArchiver),
+                archivedDataWithRootObject: &*nsstring("text"),
+                requiringSecureCoding: Bool::YES,
+                error: std::ptr::null_mut::<*mut AnyObject>()
+            ];
+            assert!(unarchive(&data_bytes(&text).unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn a_load_that_was_stopped_did_not_fail() {
+        assert_eq!(failure("NSURLErrorDomain", -999, "cancelled"), None);
+        assert_eq!(failure("WebKitErrorDomain", 102, "Frame load interrupted"), None);
+    }
+
+    #[test]
+    fn editing_keys_are_those_of_an_edit_menu() {
+        assert_eq!(edit_action("c", true, false, false, false), Some("copy:"));
+        assert_eq!(edit_action("v", true, false, false, false), Some("paste:"));
+        assert_eq!(edit_action("Z", true, true, false, false), Some("redo:"));
+        assert_eq!(edit_action("C", true, true, false, false), None);
+        assert_eq!(edit_action("c", false, false, false, true), None);
+        assert_eq!(edit_action("c", true, false, true, false), None);
+        assert_eq!(edit_action("t", true, false, false, false), None);
+    }
+
+    #[test]
+    fn sites_are_told_a_safari_version() {
+        assert_eq!(agent_suffix(Some("26.6.2")), "Version/26.6.2 Safari/605.1.15");
+        for bad in [None, Some(""), Some("beta"), Some("26 (x)")] {
+            assert_eq!(agent_suffix(bad), "Version/18.6 Safari/605.1.15");
+        }
+    }
+
+    /// The Objective-C side that needs no window: registering a class checks
+    /// each method against its selector.
+    #[test]
+    fn the_classes_are_made_and_answer_their_selectors() {
+        assert!(webkit());
+        let (view, delegate) = (view_class().unwrap(), delegate_class().unwrap());
+        assert!(view.responds_to(sel!(performKeyEquivalent:)));
+        assert!(delegate.responds_to(sel!(webView:didFailProvisionalNavigation:withError:)));
+        assert!(view.responds_to(sel!(willOpenMenu:withEvent:)));
+        assert!(delegate.responds_to(sel!(webView:navigationResponse:didBecomeDownload:)));
+        assert!(delegate.responds_to(sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:)));
+        assert!(delegate.responds_to(sel!(download:didReceiveAuthenticationChallenge:completionHandler:)));
+        // Nothing is left to WebKit's own way, which is the Keychain.
+        assert!(delegate.responds_to(sel!(webView:didReceiveAuthenticationChallenge:completionHandler:)));
+        assert!(delegate.responds_to(sel!(_webCryptoMasterKeyForWebView:)));
+        assert!(delegate.responds_to(sel!(_webCryptoMasterKeyForWebView:completionHandler:)));
+        let store = store_delegate_class().unwrap();
+        assert!(store.responds_to(sel!(webCryptoMasterKey:)));
+        assert!(store.responds_to(sel!(didReceiveAuthenticationChallenge:completionHandler:)));
+    }
+
+    #[test]
+    fn an_error_says_what_was_thrown_and_where() {
+        // SAFETY: Foundation's messages, with the types they declare.
+        unsafe {
+            let error = |key: &str, value: &AnyObject| -> Retained<AnyObject> {
+                let info: Retained<AnyObject> = msg_send_id![class!(NSDictionary), dictionaryWithObject: value, forKey: &*nsstring(key)];
+                msg_send_id![class!(NSError), errorWithDomain: &*nsstring("NSURLErrorDomain"), code: -1003isize, userInfo: &*info]
+            };
+            let thrown = error("WKJavaScriptExceptionMessage", &nsstring("ReferenceError: x"));
+            assert_eq!(error_text(&thrown), "ReferenceError: x");
+            assert_eq!(error_url(&thrown), None);
+            let plain = error("NSLocalizedDescription", &nsstring("No such host"));
+            assert_eq!(error_text(&plain), "No such host");
+            let url: Retained<AnyObject> = msg_send_id![class!(NSURL), URLWithString: &*nsstring("https://gone.test/a")];
+            assert_eq!(error_url(&error("NSErrorFailingURLKey", &url)).as_deref(), Some("https://gone.test/a"));
+        }
+    }
+
+    #[test]
+    fn an_image_becomes_a_png() {
+        // SAFETY: AppKit's messages, with the types they declare; drawing
+        // nothing, the bitmap needs no window.
+        unsafe {
+            let alloc: Allocated<AnyObject> = msg_send_id![class!(NSImage), alloc];
+            let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x01D\x00;";
+            let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: gif.as_ptr().cast::<c_void>(), length: gif.len()];
+            let image: Retained<AnyObject> = msg_send_id![alloc, initWithData: &*data];
+            assert!(png_data(&image).unwrap().starts_with(b"\x89PNG\r\n"));
+        }
+    }
+}

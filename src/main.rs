@@ -1,5 +1,8 @@
 mod actions;
+mod adblock;
 mod backdrop;
+mod bookmarks;
+mod browsing;
 mod cli;
 mod closing;
 mod config;
@@ -13,6 +16,7 @@ mod groups;
 mod history;
 mod input;
 mod instance;
+mod pagescript;
 mod panes;
 mod paths;
 mod preview;
@@ -25,12 +29,19 @@ mod session;
 mod setup;
 mod sidebar;
 mod sidebar_menu;
+mod sitesettings;
 mod startup;
 mod status;
 mod tabs;
 mod terminal;
 mod ui;
 mod watermark;
+mod webdialogs;
+mod webdownloads;
+mod webhistory;
+mod webpanes;
+mod webstores;
+mod webtools;
 mod webview;
 
 use std::borrow::Cow;
@@ -99,6 +110,11 @@ enum UserEvent {
     Paths,
     /// Something happened in a preview's web view (see `webview::Event`).
     Preview,
+    /// Something happened in a web pane's view (see `browser::Event`).
+    Browser,
+    /// `nyx web` was run in one of this app's panes: send the reply back.
+    /// `.2`: when it was asked (see `instance::too_late`).
+    Web(instance::Web, mpsc::SyncSender<instance::Answer>, Instant),
     /// The page for pane `.0`'s preview, made for its render `.1`.
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.
@@ -314,6 +330,179 @@ struct Pane {
     own_editor: Option<Trust>,
     /// The pane shows its file as a preview (see `App::start_preview`).
     preview: Option<Shown>,
+    /// The pane shows a web page; its program only waits (`nyx web-pane`).
+    web: Option<Web>,
+}
+
+/// A web pane's page, and what the app keeps beside it. Its view is in
+/// `App::browsers`.
+struct Web {
+    page: browsing::Page,
+    profile: browsing::Profile,
+    /// The terminal pane whose `nyx web` commands the page takes.
+    owner: Option<u64>,
+    zoom: f64,
+    /// The address asked for last, for a page that has not begun to load.
+    asked: String,
+    /// What the view is to do once there is one, in order.
+    waiting: Vec<browsing::Effect>,
+    /// Opened from the session: loads when it is first shown.
+    later: bool,
+    /// Counts the changes of what the pane's chrome shows.
+    rev: u64,
+    /// The prompt in the last frame shown: the one the person answers.
+    drawn: Option<u32>,
+    /// When the view was last read (see `webpanes::look_every`).
+    looked: Instant,
+    /// What the pane shows for the person beside the page.
+    tools: webtools::Tools,
+    /// What the page says or asks with its own dialogs.
+    dialogs: webdialogs::Dialogs,
+    keeps: Keeps,
+    /// WebKit's inspector may look at the page.
+    inspectable: bool,
+}
+
+/// What is remembered of a web pane's page, in the history and between runs.
+#[derive(Default)]
+struct Keeps {
+    /// The name its history and scroll are saved under (see `webstores`);
+    /// empty for a private page, of which nothing is saved.
+    state: String,
+    /// What was saved last under it, by its hash.
+    saved: Option<u64>,
+    /// Opened from the session: goes on where it was when it first loads.
+    restores: bool,
+    /// The first page from the session was visited in an earlier run.
+    revisits: bool,
+    /// The page last put in the history, and its title there.
+    visited: Option<(String, String)>,
+    /// What was set for a site on a private page: whether its ads are let
+    /// through, and its zoom. It counts for this tab and is not stored.
+    ads: HashMap<String, bool>,
+    zooms: HashMap<String, f64>,
+}
+
+impl Web {
+    fn new(profile: browsing::Profile, agent: Option<(u64, String)>, shared: &browsing::Shared) -> Web {
+        let (owner, name) = agent.unzip();
+        Web {
+            page: browsing::Page::new(profile, name, shared),
+            profile,
+            owner,
+            zoom: 1.0,
+            asked: String::new(),
+            waiting: Vec::new(),
+            later: false,
+            rev: 0,
+            drawn: None,
+            looked: Instant::now(),
+            tools: Default::default(),
+            dialogs: Default::default(),
+            keeps: Keeps {
+                state: if profile == browsing::Profile::Private { String::new() } else { webstores::new_key() },
+                ..Keeps::default()
+            },
+            inspectable: false,
+        }
+    }
+
+    /// The page's address, or the one it is to load.
+    fn url(&self) -> &str {
+        let url = self.page.view().url;
+        if url.is_empty() { &self.asked } else { url }
+    }
+
+    fn title(&self) -> String {
+        let view = self.page.view();
+        webpanes::title(view.title, view.url, &self.asked)
+    }
+
+    fn editing(&self) -> bool {
+        self.page.view().editing.is_some()
+    }
+
+    fn private(&self) -> bool {
+        self.profile == browsing::Profile::Private
+    }
+
+    /// The pane has the keys, and not its page: a field of it or a list.
+    fn has_keys(&self) -> bool {
+        self.editing() || self.tools.has_keys() || self.dialog_keys()
+    }
+
+    /// The page's dialog has them: the pane's own fields go first, so one
+    /// that comes up takes no letter from what is typed there.
+    fn dialog_keys(&self) -> bool {
+        !self.editing() && !self.tools.has_keys() && !self.dialogs.is_empty()
+    }
+
+    /// Letters typed go to a field of the pane.
+    fn takes_text(&self) -> bool {
+        self.editing() || self.tools.takes_text() || (self.dialog_keys() && self.dialogs.takes_text())
+    }
+
+    /// The field they go to.
+    fn field_mut(&mut self) -> Option<&mut tabs::Rename> {
+        if self.editing() {
+            self.page.edit_field()
+        } else if self.dialog_keys() {
+            self.dialogs.field_mut()
+        } else {
+            self.tools.field_mut()
+        }
+    }
+
+    /// What is drawn says what the fields hold.
+    fn refresh(&mut self) {
+        self.tools.refresh();
+        self.dialogs.refresh();
+    }
+
+    /// Whether the ads of `host` are let through on this page.
+    fn ads_off(&self, sites: &sitesettings::Sites, host: &str) -> bool {
+        self.keeps.ads.get(host).copied().unwrap_or_else(|| sites.ads_off(host))
+    }
+
+    /// How far the pages of `host` are zoomed here.
+    fn zoom_of(&self, sites: &sitesettings::Sites, host: &str) -> f64 {
+        self.keeps.zooms.get(host).copied().unwrap_or_else(|| sites.zoom(host))
+    }
+
+    /// What the chrome shows beside the page. `bigger`: whether the pane
+    /// fills its tab, `None` when it is alone there; `downloads`: those shown
+    /// here (see `downloads_band`).
+    fn extras<'a>(
+        &'a self,
+        stores: &webstores::WebStores,
+        block_ads: bool,
+        bigger: Option<bool>,
+        downloads: Option<&'a ui::webextras::Downloads>,
+    ) -> ui::webpane::Extras<'a> {
+        let host = browsing::host(self.url());
+        let suggestions = Some(&self.tools.suggest.shown).filter(|s| self.editing() && !s.rows.is_empty());
+        ui::webpane::Extras {
+            suggestions,
+            find: self.tools.find.as_ref().map(|f| &f.shown),
+            find_keys: self.tools.has_keys() && !self.editing(),
+            dialog: self.dialogs.shown(),
+            dialog_keys: self.dialog_keys(),
+            downloads,
+            list: self.tools.list.as_ref().map(|l| &l.shown),
+            star: host.as_ref().map(|_| stores.bookmarks.has(self.url())),
+            shield: host.filter(|_| block_ads).map(|host| !self.ads_off(&stores.sites, &host)),
+            bigger,
+        }
+    }
+}
+
+/// The downloads, if web pane `id` is the one of its tab `tab` to show them:
+/// the focused one, else the first. They are no pane's own.
+fn downloads_band<'a>(downloads: &'a webdownloads::Tray, panes: &HashMap<u64, Pane>, tab: &Tab, id: u64) -> Option<&'a ui::webextras::Downloads> {
+    let ids = tab.filled().map_or_else(|| tab.tree.ids(), |id| vec![id]);
+    let web = |id: &u64| panes.get(id).is_some_and(|p| p.web.is_some());
+    let shows = Some(tab.focus).filter(web).or_else(|| ids.into_iter().find(web));
+    downloads.band().filter(|_| shows == Some(id))
 }
 
 /// A pane's file shown as a preview.
@@ -334,6 +523,18 @@ struct Shown {
 }
 
 impl Pane {
+    /// The kind of tab this pane makes when it is the tab's first (see
+    /// `groups::kind`).
+    fn kind(&self) -> groups::Kind {
+        if self.web.is_some() {
+            groups::Kind::Web
+        } else if groups::opens_file(self.editor) {
+            groups::Kind::File
+        } else {
+            groups::Kind::Session
+        }
+    }
+
     /// What the pane's file is, when NyX opened the pane on a file it can
     /// preview: in its editor, or `nyx view` on an image.
     fn previewable(&self) -> Option<(preview::Kind, &Path)> {
@@ -571,6 +772,9 @@ struct Tab {
     name: Option<String>,
     /// The tab is being renamed (only ever the active tab).
     rename: Option<tabs::Rename>,
+    /// The web pane that fills the tab, over its other panes, for as long as
+    /// it has the focus (see `webpanes::fills`).
+    bigger: Option<u64>,
 }
 
 impl Tab {
@@ -582,6 +786,25 @@ impl Tab {
             focus,
             name: None,
             rename: None,
+            bigger: None,
+        }
+    }
+
+    /// The pane that fills the tab now.
+    fn filled(&self) -> Option<u64> {
+        self.bigger.filter(|_| webpanes::fills(self.bigger, self.focus, &self.tree.ids()))
+    }
+
+    /// Whether pane `id` fills the tab; `None` when there is no other.
+    fn bigger(&self, id: u64) -> Option<bool> {
+        (self.tree.len() > 1).then(|| self.filled() == Some(id))
+    }
+
+    /// The panes that show, and where, in `content`.
+    fn layout(&self, content: Rect) -> Vec<(u64, Rect)> {
+        match self.filled() {
+            Some(id) => vec![(id, content)],
+            None => self.tree.layout(content, PANE_GAP),
         }
     }
 }
@@ -610,7 +833,7 @@ struct ChromeKey {
     focused: bool,
     tabs: Vec<ui::TabInfo>,
     status: StatusKey,
-    panes: Vec<(Rect, bool, Option<bool>)>,
+    panes: Vec<(Rect, bool, Option<bool>, Option<WebKey>)>,
     /// The finder: what its list shows (`Finder::rev`), selected, scroll.
     finder: Option<(u64, usize, usize)>,
     /// The history palette: the same.
@@ -626,8 +849,12 @@ struct ChromeKey {
     hover: Hit,
     tab_scroll: usize,
     reveal_active: bool,
-    recent: [Option<usize>; 2],
+    recent: [Option<usize>; groups::Kind::COUNT],
 }
+
+/// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
+/// and whether it has the focus.
+type WebKey = (u64, u64, bool);
 
 /// When to draw again a frame that was not shown, the `missed`th in a row:
 /// 8 ms after the first, then backing off to a second. Said to be out of
@@ -686,14 +913,14 @@ struct Win {
     window: Arc<Window>,
     size: PhysicalSize<u32>,
     metrics: CellMetrics,
-    /// Sessions first, then files (see `groups`).
+    /// Sessions first, then files, then web pages (see `groups`).
     tabs: Vec<Tab>,
     active: usize,
     /// The tab of each group that was active last.
     recent: groups::Recent,
     /// Per group (by `Kind::index`), the first of its tabs shown when they
     /// do not all fit, counted in the group.
-    tab_scroll: [usize; 2],
+    tab_scroll: [usize; groups::Kind::COUNT],
     /// Bring the active tab into view at the next layout: set when the
     /// active tab, the size or a rename changes, cleared by scrolling.
     reveal_active: bool,
@@ -820,7 +1047,8 @@ impl Win {
     }
 
     /// Whether an input method may compose what is typed in this window,
-    /// `preview` telling whether the focused pane shows a preview. Not
+    /// `preview` telling whether the focused pane shows a preview (or a web
+    /// page whose address is not being edited). Not
     /// while chrome that takes letters as keys has them with no text field
     /// open in it (the Git panel's lists, the sidebar's tree and menu, a
     /// preview): an input method such as Vietnamese Telex would hold those
@@ -844,6 +1072,39 @@ impl Win {
             return false;
         }
         self.find.is_some() || !preview
+    }
+
+    /// Whether something of NyX other than the focused pane has the keys:
+    /// a field, a list or an overlay.
+    fn busy(&self) -> bool {
+        self.tabs.iter().any(|t| t.rename.is_some())
+            || self.sidebar.menu.is_some()
+            || self.sidebar.edit.is_some()
+            || self.finder.is_some()
+            || self.history.is_some()
+            || self.glass_open
+            || self.find.is_some()
+            || self.git_keys()
+            || self.sidebar_keys()
+    }
+
+    /// Whether something NyX draws lies over the panes, or the window is
+    /// out of sight: a web view would hide it, so none shows.
+    fn panes_covered(&self) -> bool {
+        self.all_covered() || (self.git.open && self.git.mode() == ui::git::Mode::Overlay)
+    }
+
+    /// The same, but for the Git panel over the panes' right side only.
+    fn all_covered(&self) -> bool {
+        let over = self.finder.is_some() || self.history.is_some() || self.sidebar.menu.is_some();
+        let git = self.git.open && self.git.mode() == ui::git::Mode::Full;
+        !previewing::shown(true, over || git, self.glass_open, self.occluded)
+    }
+
+    /// Where the Git panel lies over the panes, when it does.
+    fn git_over(&self) -> Option<Rect> {
+        let (_, layout) = self.chrome.as_ref().filter(|_| self.git.open && self.git.mode() == ui::git::Mode::Overlay)?;
+        layout.hits.iter().find(|(_, hit)| *hit == Hit::Git).map(|(rect, _)| *rect)
     }
 
     fn pos(&self) -> (f32, f32) {
@@ -892,7 +1153,7 @@ impl Win {
     }
 
     fn divider_at(&self, x: f32, y: f32) -> Option<Divider> {
-        let tab = self.tabs.get(self.active)?;
+        let tab = self.tabs.get(self.active).filter(|t| t.filled().is_none())?;
         let grab = 3.0 * self.scale();
         tab.tree
             .dividers(self.content(), PANE_GAP)
@@ -964,6 +1225,19 @@ struct App {
     preview_looked: Option<Instant>,
     /// Counts renders, so a page made for an older one is dropped.
     renders: u64,
+    /// The views of the web panes. Never let go before their panes: they
+    /// hold live pages.
+    browsers: HashMap<u64, webview::browser::Browser>,
+    /// What all pages are given.
+    browsing: browsing::Shared,
+    /// The commands of `nyx web` and the replies to them.
+    tickets: webpanes::Tickets,
+    /// What is remembered of web pages between runs.
+    stores: webstores::WebStores,
+    /// The downloads of all pages.
+    downloads: webdownloads::Tray,
+    /// The rules that block ads were asked for: once, with the first page.
+    ads_asked: bool,
 }
 
 /// A preview's web view.
@@ -1187,7 +1461,7 @@ impl App {
                 tabs: Vec::new(),
                 active: 0,
                 recent: groups::Recent::default(),
-                tab_scroll: [0; 2],
+                tab_scroll: [0; groups::Kind::COUNT],
                 reveal_active: true,
                 tab_scroll_px: 0.0,
                 rects: Vec::new(),
@@ -1522,6 +1796,7 @@ impl App {
             modified: false,
             own_editor: None,
             preview: None,
+            web: None,
         })
     }
 
@@ -1533,8 +1808,8 @@ impl App {
     fn running(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Option<String>> {
         ids.into_iter()
             .filter_map(|id| self.panes.get(&id))
-            // `nyx view` holds nothing to lose.
-            .filter(|p| !p.ended && p.editor != Some(startup::Editor::View))
+            // `nyx view` and a web pane's program hold nothing to lose.
+            .filter(|p| !p.ended && p.web.is_none() && p.editor != Some(startup::Editor::View))
             .filter_map(|p| match p.pty.live_shell_pid().and_then(git::foreground_job) {
                 Some(name) => Some(Some(name).filter(|n| !n.is_empty())),
                 // A pane whose own program is an editor (from the finder)
@@ -1949,14 +2224,19 @@ impl App {
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
+        let ids = self.window_panes(wid);
+        self.leave_pages(&ids);
+        self.end_questions(&ids);
         if let Some(win) = self.windows.remove(&wid) {
             for tab in &win.tabs {
                 for id in tab.tree.ids() {
                     self.panes.remove(&id);
                     self.views.remove(&id);
+                    self.browsers.remove(&id);
                 }
             }
         }
+        self.forget_private_downloads();
         if self.windows.is_empty() {
             // The editors of a quit closed every window: keep the session.
             if self.quit_session.pending() {
@@ -1970,16 +2250,28 @@ impl App {
         }
     }
 
+    /// The panes `ids` close: what their pages asked goes with them.
+    fn end_questions(&mut self, ids: &[u64]) {
+        for &id in ids {
+            self.downloads.pane_gone(id);
+            webview::filepanel::close_for(id);
+        }
+    }
+
     fn drop_panes(&mut self, wid: WindowId, ids: &[u64]) {
+        self.leave_pages(ids);
+        self.end_questions(ids);
         let mut win = self.windows.get_mut(&wid);
         for &id in ids {
             self.panes.remove(&id);
             self.views.remove(&id);
+            self.browsers.remove(&id);
             if let Some(win) = win.as_mut() {
                 win.surface.forget_pane(id);
                 win.captured.forget(id);
             }
         }
+        self.forget_private_downloads();
     }
 }
 
@@ -1996,6 +2288,9 @@ impl App {
     fn snapshot(&self) -> Session {
         let mut wins: Vec<&Win> = self.windows.values().collect();
         wins.sort_by_key(|w| w.recency());
+        // Nothing is kept of a private page.
+        let private = |id: u64| self.web(id).is_some_and(Web::private);
+        let kept = |tab: &Tab| session::saved_panes(&tab.tree, tab.focus, private);
         let windows = wins
             .iter()
             .map(|win| WindowState {
@@ -2005,13 +2300,20 @@ impl App {
                     let g = session::GitState { open: win.git.open, section: Some(win.git.section()).filter(|&s| s != gitpanel::Section::Overview).and_then(|s| s.key().chars().next()), expanded: win.git.expanded };
                     (g != session::GitState::default()).then_some(g)
                 },
-                active: win.active,
+                active: session::saved_active(&win.tabs.iter().map(|t| kept(t).is_some()).collect::<Vec<_>>(), win.active),
                 tabs: win
                     .tabs
                     .iter()
-                    .map(|tab| {
-                        TabState::capture(&tab.tree, tab.focus, tab.name.as_deref(), |id| {
-                            (self.pane_cwd(id), self.pane_edit(id))
+                    .filter_map(|tab| Some((kept(tab)?, tab)))
+                    .map(|((tree, focus), tab)| {
+                        TabState::capture(&tree, focus, tab.name.as_deref(), |id| {
+                            match self.panes.get(&id).and_then(|p| p.web.as_ref()) {
+                                Some(web) => {
+                                    let agent = web.profile == browsing::Profile::Agent;
+                                    session::Saved::Web(self.pane_cwd(id), session::WebPage { url: web.url().to_string(), agent, state: web.keeps.state.clone() })
+                                }
+                                None => (self.pane_cwd(id), self.pane_edit(id)).into(),
+                            }
                         })
                     })
                     .collect(),
@@ -2027,15 +2329,45 @@ impl App {
         if !self.config.restore_session || (self.windows.is_empty() && !self.quit_session.pending()) {
             return;
         }
-        let Some(text) = self.quit_session.to_save(|| self.snapshot()).to_text() else {
+        let session = self.quit_session.to_save(|| self.snapshot()).into_owned();
+        let Some(text) = session.to_text() else {
             return;
         };
+        let states: std::collections::HashSet<&str> = session.web_states().collect();
+        self.keep_states(&states);
         if self.session_text.as_ref() == Some(&text) {
             return;
         }
         match session::store(Some(&text)) {
-            Ok(()) => self.session_text = Some(text),
+            Ok(()) => {
+                self.session_text = Some(text);
+                self.stores.sweep_states(&states);
+            }
             Err(err) => eprintln!("nyx: cannot save session: {err}"),
+        }
+    }
+
+    /// Saves where the web panes named in `states` are, those that have a
+    /// view: one not shown since the start is still where its file says.
+    fn keep_states(&mut self, states: &std::collections::HashSet<&str>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        for (id, browser) in &self.browsers {
+            let Some(web) = self.panes.get_mut(id).and_then(|p| p.web.as_mut()) else {
+                continue;
+            };
+            if web.private() || !states.contains(web.keeps.state.as_str()) {
+                continue;
+            }
+            let Some(bytes) = browser.state_bytes() else {
+                continue;
+            };
+            let mut hash = DefaultHasher::new();
+            bytes.hash(&mut hash);
+            let hash = Some(hash.finish());
+            if web.keeps.saved != hash {
+                self.stores.keep_state(&web.keeps.state, &bytes);
+                web.keeps.saved = hash;
+            }
         }
     }
 
@@ -2060,6 +2392,7 @@ impl App {
         {
             eprintln!("nyx: cannot clear session: {err}");
         }
+        self.stores.sweep_states(&Default::default());
     }
 
     /// Open the windows of a saved session. False if none could be opened.
@@ -2161,6 +2494,7 @@ impl App {
                 .iter()
                 .find(|(p, _)| *p == id)
                 .map_or(Rect::default(), |(_, r)| r.inset(pad));
+            let page = restored.pages.iter().find(|(p, _)| *p == id).map(|(_, page)| page);
             let pane = match self.prespawned.take_if(|p| p.id == id) {
                 Some(mut pane) => {
                     pane.window = wid;
@@ -2168,6 +2502,7 @@ impl App {
                     pane.force_resize(grid_of(metrics, rect), metrics);
                     Ok(pane)
                 }
+                None if let Some(page) = page => self.restore_web_pane(wid, id, metrics, rect, cwd, page),
                 None => match &edit {
                     // Saved from NyX's own editor: back in it, whatever
                     // `[finder] editor` says now.
@@ -2265,12 +2600,18 @@ impl App {
         }
         let s = win.scale();
         win.git.set_window(win.size.width as f32 / s, win.size.height as f32 / s);
-        let Some(tab) = win.tabs.get(win.active) else {
+        let content = win.content();
+        let Some(tab) = win.tabs.get_mut(win.active) else {
             win.rects.clear();
             return;
         };
-        let pad = self.config.padding * win.scale();
-        win.rects = tab.tree.layout(win.content(), PANE_GAP);
+        // Once another pane has the focus all of them show again, also when
+        // the focus comes back.
+        if tab.filled().is_none() {
+            tab.bigger = None;
+        }
+        let pad = self.config.padding * s;
+        win.rects = tab.layout(content);
         for &(id, rect) in &win.rects {
             if let Some(pane) = self.panes.get_mut(&id) {
                 pane.rect = rect.inset(pad);
@@ -2304,6 +2645,10 @@ impl App {
         let now = self.focused_pane(wid);
         if now != before {
             self.drop_sidebar_popups(wid);
+            // An address left half edited stays as it was.
+            if let Some(id) = before {
+                self.leave_web_fields(id);
+            }
             self.end_composition(wid, before);
             // Another pane has the focus: the keys are the pane's again.
             if let Some(win) = self.windows.get_mut(&wid) {
@@ -2338,14 +2683,33 @@ impl App {
         self.redraw(wid);
     }
 
-    /// The title the tab strip, the window and `nyx tabs` show for a tab
-    /// (see `tabs::title`).
+    /// The title `nyx tabs` tells for a tab: any program can ask, so of a
+    /// private page only that it is one.
+    fn listed_title(&self, tab: &Tab) -> String {
+        if self.title_page(tab).is_some_and(Web::private) { "Private".into() } else { self.tab_title(tab) }
+    }
+
+    /// The page a tab is called after, if it is.
+    fn title_page(&self, tab: &Tab) -> Option<&Web> {
+        let id = match self.tab_kind(tab) {
+            groups::Kind::Web => tab.tree.ids().first().copied()?,
+            _ => tab.focus,
+        };
+        self.web(id)
+    }
+
+    /// The title the tab strip and the window show for a tab (see
+    /// `tabs::title`), and `nyx tabs` unless it is private.
     fn tab_title(&self, tab: &Tab) -> String {
         // A file's tab: its name, or the file's.
         if self.tab_kind(tab) == groups::Kind::File
             && let Some(file) = tab.tree.ids().first().and_then(|id| self.panes.get(id)).and_then(|p| p.file.as_deref())
         {
             return tabs::title(&tabs::TitleParts { name: tab.name.as_deref(), editing: true, file: Some(file), ..Default::default() });
+        }
+        // A page's tab: its name, or the page's title.
+        if let Some(web) = self.title_page(tab) {
+            return tab.name.clone().unwrap_or_else(|| web.title());
         }
         let pane = self.panes.get(&tab.focus);
         tabs::title(&tabs::TitleParts {
@@ -2359,13 +2723,12 @@ impl App {
         })
     }
 
-    /// A tab's group: a file's when its first pane is an editor NyX
-    /// started on a file (see `groups::kind`).
+    /// A tab's group: its first pane's kind (see `groups::kind`).
     fn tab_kind(&self, tab: &Tab) -> groups::Kind {
-        groups::kind(tab.tree.ids().iter().map(|id| groups::opens_file(self.panes.get(id).and_then(|p| p.editor))))
+        groups::kind(tab.tree.ids().iter().map(|id| self.panes.get(id).map_or(groups::Kind::Session, Pane::kind)))
     }
 
-    /// Put the window's sessions before its files again, after a tab was
+    /// Put the window's groups of tabs in order again, after a tab was
     /// added or one changed group; the active tab stays active.
     fn regroup(&mut self, wid: WindowId) {
         let Some(win) = self.windows.get(&wid) else {
@@ -2417,6 +2780,14 @@ impl App {
         let mut composing = false;
         if let Some(pane) = id.and_then(|id| self.panes.get_mut(&id)) {
             composing |= !std::mem::take(&mut pane.preedit).is_empty();
+            if let Some(web) = pane.web.as_mut()
+                && let Some(field) = web.field_mut()
+                && !std::mem::take(&mut field.preedit).is_empty()
+            {
+                web.refresh();
+                web.rev += 1;
+                composing = true;
+            }
         }
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
@@ -2460,17 +2831,19 @@ impl App {
     /// every event of the window, so the next key press finds it right;
     /// winit does nothing when it does not change.
     fn sync_ime(&mut self, wid: WindowId) {
-        let preview = self.focused(wid).is_some_and(|p| p.preview.is_some());
+        self.sync_keys(wid);
+        let preview = self.focused(wid).is_some_and(|p| p.preview.is_some() || p.web.as_ref().is_some_and(|w| !w.takes_text()));
         if let Some(win) = self.windows.get(&wid) {
             win.window.set_ime_allowed(win.ime_wanted(preview));
         }
     }
 
     fn update_ime_area(&self, wid: WindowId) {
-        // A tab being renamed, or the sidebar's field: at its caret, once
-        // the chrome shows it.
+        // A tab being renamed, the sidebar's field or a web page's address:
+        // at its caret, once the chrome shows it.
+        let address = self.focused(wid).and_then(|p| p.web.as_ref()).is_some_and(Web::takes_text);
         if let Some(win) = self.windows.get(&wid)
-            && (win.tabs.iter().any(|t| t.rename.is_some()) || win.sidebar.edit.is_some() || win.git.editing())
+            && (win.tabs.iter().any(|t| t.rename.is_some()) || win.sidebar.edit.is_some() || win.git.editing() || address)
         {
             if let Some(caret) = win.chrome.as_ref().and_then(|(_, l)| l.caret) {
                 win.window.set_ime_cursor_area(
@@ -2501,6 +2874,8 @@ impl App {
     fn chrome_key(&self, win: &Win) -> ChromeKey {
         let focus = win.tabs.get(win.active).map(|t| t.focus);
         let pane = focus.and_then(|id| self.panes.get(&id));
+        // A web pane has no shell for the status bar to tell of.
+        let shell = pane.filter(|p| p.web.is_none());
         let dim = self.config.glass.dim_inactive;
         let active_kind = win.tabs.get(win.active).map_or(groups::Kind::Session, |t| self.tab_kind(t));
         ChromeKey {
@@ -2525,22 +2900,25 @@ impl App {
                         modified: file && first.is_some_and(|p| p.modified && !p.ended),
                         tag: first.and_then(|p| p.file.as_deref()).filter(|_| file).map(file_badge).unwrap_or_default(),
                         previewing: file && first.is_some_and(|p| p.preview.is_some()),
+                        badge: webpanes::badge(
+                            t.tree.ids().iter().filter_map(|id| self.panes.get(id)?.web.as_ref()).map(|w| w.page.view()),
+                        ),
                     }
                 })
                 .collect(),
             status: StatusKey {
-                branch: pane.and_then(|p| p.git.branch.clone()),
-                changed: pane.map_or(0, |p| p.git.changed),
-                process: pane
+                branch: shell.and_then(|p| p.git.branch.clone()),
+                changed: shell.map_or(0, |p| p.git.changed),
+                process: shell
                     .and_then(|p| p.git.process.as_deref())
                     .map(status::clean)
                     .filter(|p| !p.is_empty()),
-                command: pane
+                command: shell
                     .and_then(|p| p.commands.last)
                     .map(|c| (c.label(), c.failed())),
-                segments: pane.map_or_else(Vec::new, |p| p.segments.texts()),
-                cols: pane.map_or(0, |p| p.grid.0),
-                lines: pane.map_or(0, |p| p.grid.1),
+                segments: shell.map_or_else(Vec::new, |p| p.segments.texts()),
+                cols: shell.map_or(0, |p| p.grid.0),
+                lines: shell.map_or(0, |p| p.grid.1),
                 pane_count: win.rects.len(),
                 glass: self
                     .glass_flash
@@ -2557,7 +2935,8 @@ impl App {
                     // Only a file with a source to go back to has the chip.
                     let chip = pane
                         .and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some()));
-                    (r, !dim || Some(id) == focus, chip)
+                    let web = pane.and_then(|p| p.web.as_ref()).map(|w| (id, w.rev, Some(id) == focus));
+                    (r, !dim || Some(id) == focus, chip, web)
                 })
                 .collect(),
             finder: win.finder.as_ref().map(|f| (f.rev, f.selected, f.scroll)),
@@ -2577,7 +2956,7 @@ impl App {
             hover: win.hover,
             tab_scroll: win.tab_scroll[active_kind.index()],
             reveal_active: win.reveal_active,
-            recent: [groups::Kind::Session, groups::Kind::File].map(|k| self.recent_tab(win, k)),
+            recent: groups::Kind::ALL.map(|k| self.recent_tab(win, k)),
         }
     }
 
@@ -2609,7 +2988,16 @@ impl App {
         let panes: Vec<ui::PaneChrome> = key
             .panes
             .iter()
-            .map(|&(rect, focused, chip)| ui::PaneChrome { rect, focused, chip })
+            .map(|&(rect, focused, chip, web)| {
+                let web = web.and_then(|(id, _, focused)| {
+                    let web = self.panes.get(&id)?.web.as_ref()?;
+                    let tab = win.tabs.get(win.active)?;
+                    let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
+                    let extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
+                    Some(ui::WebChrome { view: web.page.view(), extras, focused })
+                });
+                ui::PaneChrome { rect, focused, chip, web }
+            })
             .collect();
         let rows = ui::finder_rows(key.height, key.scale);
         let finder = key.finder.and(win.finder.as_ref()).map(|f| finder_view(f, rows));
@@ -2684,7 +3072,7 @@ impl App {
             .rects
             .iter()
             .filter_map(|(id, area)| self.panes.get(id).map(|p| (p, *area)))
-            .filter(|(p, _)| !(covered && p.preview.is_some()))
+            .filter(|(p, _)| !(covered && p.preview.is_some()) && p.web.is_none())
             .map(|(p, area)| PaneView {
                 id: p.id,
                 term: &p.term,
@@ -2716,7 +3104,11 @@ impl App {
         if let Some(at) = retry_at(win.missed, win.occluded, Instant::now()) {
             win.sync_redraw = Some(win.sync_redraw.map_or(at, |d| d.min(at)));
         }
+        if stats.presented {
+            self.prompts_shown(wid);
+        }
         self.sync_previews(wid);
+        self.sync_browsers(wid);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -2837,7 +3229,7 @@ impl App {
     /// Paste `text` into the focused pane of `wid`, as ⌘V does: bracketed
     /// when its program asked for it, at the bottom of its screen.
     fn paste(&mut self, wid: WindowId, text: &str) {
-        if let Some(pane) = self.focused(wid)
+        if let Some(pane) = self.focused(wid).filter(|p| p.web.is_none())
             && !text.is_empty()
         {
             let mode = {
@@ -2864,6 +3256,10 @@ impl App {
         match event {
             // Sent after the last of the child's output was parsed.
             nyx_pty::Event::Exit(status) => {
+                // A web pane does not need its program: the page stays.
+                if self.panes.get(&id).is_some_and(|p| p.web.is_some()) {
+                    return;
+                }
                 let pane = match self.panes.get_mut(&id) {
                     Some(pane) => Some(pane),
                     None => self.prespawned.as_mut().filter(|p| p.id == id),
@@ -2875,6 +3271,7 @@ impl App {
                         end_pane(pane, &exit_notice(status));
                         let wid = pane.window;
                         self.redraw(wid);
+                        self.leave_pages(&[id]);
                     }
                     _ => self.close_pane(event_loop, id),
                 }
@@ -3180,6 +3577,18 @@ impl App {
     }
 
     fn run(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
+        if let Some(id) = self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) {
+            // From the sidebar or the Git panel; the pane's own keys come to
+            // `web_key`.
+            if action.searches() {
+                self.give_keys_to_pane(wid);
+                self.web_find(id);
+                return;
+            }
+            if webpanes::acts_on_text(action) {
+                return;
+            }
+        }
         // The search field gets the keys: the Git panel lets go of them,
         // or what is typed there would go to the panel; nor does the panel
         // hide the field (expanded, or over the panes).
@@ -3323,8 +3732,39 @@ impl App {
                     self.toggle_preview(id);
                 }
             }
-            // Only a preview reloads (see `preview_key`).
+            // Only a preview and a web page reload (see `preview_key` and
+            // `web_key`).
             Action::Reload => {}
+            Action::WebPage => match self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) {
+                Some(id) => {
+                    // From the sidebar or the Git panel: what is typed goes
+                    // to the address now.
+                    self.give_keys_to_pane(wid);
+                    self.edit_address(id);
+                }
+                None => {
+                    self.open_web_tab(wid, browsing::Profile::Person, None, true);
+                }
+            },
+            Action::PrivateTab => {
+                self.give_keys_to_pane(wid);
+                self.open_web_tab(wid, browsing::Profile::Private, None, true);
+            }
+            Action::WebHistory => self.web_list(wid, ui::webextras::ListKind::History),
+            Action::Bookmarks => self.web_list(wid, ui::webextras::ListKind::Bookmarks),
+            Action::Downloads => self.web_list(wid, ui::webextras::ListKind::Downloads),
+            Action::Bookmark | Action::PageSource | Action::Inspect | Action::Print | Action::Bigger => {
+                let Some(id) = self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) else {
+                    return;
+                };
+                match action {
+                    Action::Bookmark => self.bookmark_page(id),
+                    Action::PageSource => self.ask_source(id),
+                    Action::Inspect => self.inspect_page(id),
+                    Action::Print => self.print_page(id),
+                    _ => self.toggle_bigger(wid, id),
+                }
+            }
         }
     }
 
@@ -3385,7 +3825,7 @@ impl App {
                     window: number,
                     index,
                     selected: index == win.active,
-                    title: self.tab_title(tab),
+                    title: self.listed_title(tab),
                     kind: self.tab_kind(tab).name(),
                     id: tab.id,
                 });
@@ -3436,6 +3876,12 @@ impl App {
     }
 
     fn move_focus(&mut self, wid: WindowId, dir: Dir) {
+        // The panes behind one that fills the tab are there to go to.
+        if let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.get_mut(w.active))
+            && tab.bigger.take().is_some()
+        {
+            self.relayout(wid);
+        }
         let (Some(win), Some(from)) = (self.windows.get(&wid), self.focused_pane(wid)) else {
             return;
         };
@@ -3483,6 +3929,14 @@ impl App {
             return;
         };
         let mods = win.mods;
+        // From anywhere in the window: taking a page over cannot wait for a
+        // field to be closed.
+        if self.any_page_key(wid, &event, mods) {
+            return;
+        }
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
         if win.tabs.iter().any(|t| t.rename.is_some()) {
             self.rename_key(event_loop, wid, &event);
             return;
@@ -3530,10 +3984,15 @@ impl App {
             self.preview_key(event_loop, wid, id, &event, mods);
             return;
         }
+        // So does a web pane, for what its page does not have.
+        if let Some(id) = self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) {
+            self.web_key(event_loop, wid, id, &event, mods);
+            return;
+        }
         // An editor that asked for them (?5522) gets ⌘S, ⌘Z, ⌘/⌥ arrows
         // and the like as keys instead of NyX's actions. Not once its
         // program has ended: ⌘W then closes the pane.
-        let shortcut = input::shortcut_key(&event);
+        let shortcut = input::shortcut_key(&event, mods);
         if let Some(pane) = self.focused(wid).filter(|p| !p.ended)
             && let Some(bytes) = input::editor_key(pane.mode(), &event.logical_key, shortcut.as_deref(), mods)
         {
@@ -3611,7 +4070,7 @@ impl App {
         if event.repeat || !mods.super_key() || matches!(event.logical_key, Key::Named(_)) {
             return None;
         }
-        let shortcut = input::shortcut_key(event)?;
+        let shortcut = input::shortcut_key(event, mods)?;
         if !input::field_passes(&shortcut) {
             return None;
         }
@@ -3684,7 +4143,7 @@ impl App {
         // Option with C, W or R flips a toggle, in either mode; other
         // Option characters are typed.
         if mods.alt_key() && !ctrl {
-            let k = input::shortcut_key(event).map(|k| k.to_ascii_lowercase());
+            let k = input::shortcut_key(event, mods).map(|k| k.to_ascii_lowercase());
             if let Some(k) = k.and_then(|k| ["c", "w", "r"].iter().position(|o| *o == k)) {
                 finder.toggle(|o| finder_option(o, k as u8));
                 win.window.request_redraw();
@@ -3730,6 +4189,12 @@ impl App {
         };
         // Nothing typed reaches an editor under its preview.
         let pane = focus.and_then(|id| self.panes.get_mut(&id)).filter(|p| p.preview.is_none());
+        // Nor the program under a web page: only its fields take text.
+        let mut typed = None;
+        let (pane, mut web) = match pane {
+            Some(pane) if pane.web.is_some() => (None, pane.web.as_mut().filter(|w| w.takes_text())),
+            pane => (pane, None),
+        };
         let side = win.sidebar_keys();
         let rows = ui::sidebar_rows(win.size.height as f32, win.scale());
         let rename = win.tabs.iter_mut().find_map(|t| t.rename.as_mut());
@@ -3757,6 +4222,12 @@ impl App {
                     return;
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit = text;
+                } else if let Some(web) = web {
+                    if let Some(field) = web.field_mut() {
+                        field.preedit = text;
+                    }
+                    web.refresh();
+                    web.rev += 1;
                 } else if let Some(pane) = pane {
                     pane.preedit = text;
                 } else {
@@ -3793,6 +4264,12 @@ impl App {
                 } else if let Some(find) = win.find.as_mut() {
                     find.preedit.clear();
                     find.push(&text);
+                } else if let Some(web) = web {
+                    if let Some(field) = web.field_mut() {
+                        field.preedit.clear();
+                        field.insert(&text);
+                    }
+                    typed = focus;
                 } else if let Some(pane) = pane {
                     pane.preedit.clear();
                     // Committed text is typing: like a key press, it shows
@@ -3830,6 +4307,13 @@ impl App {
                     find.preedit.clear();
                 }
                 win.git.end_composition();
+                if let Some(web) = web.as_mut() {
+                    if let Some(field) = web.field_mut() {
+                        field.preedit.clear();
+                    }
+                    web.refresh();
+                    web.rev += 1;
+                }
                 if let Some(pane) = pane {
                     pane.preedit.clear();
                 }
@@ -3837,6 +4321,9 @@ impl App {
             Ime::Enabled => return,
         }
         self.redraw(wid);
+        if let Some(id) = typed {
+            self.web_typed(id);
+        }
     }
 }
 
@@ -4527,7 +5014,8 @@ impl App {
                     self.git_lets_go(wid, true);
                     self.send_to_editor(wid, bytes);
                 } else if let Some(event) = event.filter(|_| mods.super_key())
-                    && let Some(action) = cmd_action(event, mods).filter(|&a| !sidebar_ignores(a))
+                    // ⌥⌘P is the panel's, also where it does nothing.
+                    && let Some(action) = cmd_action(event, mods).filter(|&a| !sidebar_ignores(a) && a != Action::Print)
                 {
                     self.run(event_loop, wid, action);
                 }
@@ -4557,7 +5045,7 @@ impl App {
             // which keeps the keys, says so.
             Outcome::TypeAtPrompt(text) => {
                 let at_prompt = self.focused(wid).is_some_and(|p| {
-                    let shell = !p.ended && p.editor.is_none() && p.preview.is_none() && !input::editor_mode(p.mode());
+                    let shell = !p.ended && p.editor.is_none() && p.preview.is_none() && p.web.is_none() && !input::editor_mode(p.mode());
                     shell && self.running([p.id]).is_empty()
                 });
                 if at_prompt {
@@ -4868,7 +5356,7 @@ fn menu_shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<sidebar_menu:
         Key::Named(NamedKey::Backspace) => Press::Backspace,
         Key::Named(_) => return None,
         _ if m.cmd => {
-            key = input::shortcut_key(event)?;
+            key = input::shortcut_key(event, mods)?;
             Press::Char(&key)
         }
         _ => return None,
@@ -5510,11 +5998,14 @@ impl App {
             win.window.request_redraw();
         }
         let over_pane = win.pane_at(x, y);
-        let icon = match (hit, win.divider_at(x, y), over_pane) {
+        // Around a page there is no text to select.
+        let text = over_pane.filter(|id| self.panes.get(id).is_some_and(|p| p.web.is_none()));
+        let icon = match (hit, win.divider_at(x, y), text) {
             (Hit::SidebarEdge, _, _) => CursorIcon::ColResize,
             (Hit::None, Some(d), _) if d.split == Split::Right => CursorIcon::ColResize,
             (Hit::None, Some(_), _) => CursorIcon::RowResize,
-            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField, _, _) => CursorIcon::Text,
+            (Hit::None, None, Some(_)) | (Hit::Rename | Hit::SidebarField | Hit::WebAddress(_), _, _) => CursorIcon::Text,
+            (Hit::WebExtra(_, ui::webextras::Hit::FindField | ui::webextras::Hit::ListFilter | ui::webextras::Hit::DialogField), _, _) => CursorIcon::Text,
             (Hit::GitLink(_), _, _) => CursorIcon::Pointer,
             _ => CursorIcon::Default,
         };
@@ -5771,9 +6262,12 @@ impl App {
         if pressed {
             self.focus_pane(wid, id);
         }
-        // Around a preview (its chip's band, the padding) a click only
-        // focuses the pane.
-        if self.panes.get(&id).is_some_and(|p| p.preview.is_some()) {
+        // Around a preview (its chip's band, the padding) or a web page a
+        // click only focuses the pane.
+        if self.panes.get(&id).is_some_and(|p| p.preview.is_some() || p.web.is_some()) {
+            if pressed {
+                self.cancel_address(id);
+            }
             return;
         }
         self.pane_button(wid, id, pressed, button);
@@ -5878,12 +6372,19 @@ impl App {
             Hit::Group(kind) => match self.windows.get(&wid).and_then(|w| self.recent_tab(w, kind)) {
                 Some(index) => self.select_tab(wid, index),
                 // No tab in the group: what its "+" does.
-                None if kind == groups::Kind::Session => self.run(event_loop, wid, Action::NewTab),
-                None => self.run(event_loop, wid, Action::ToggleFinder),
+                None => match kind {
+                    groups::Kind::Session => self.run(event_loop, wid, Action::NewTab),
+                    groups::Kind::File => self.run(event_loop, wid, Action::ToggleFinder),
+                    // A group without web pages does not show.
+                    groups::Kind::Web => {}
+                },
             },
             Hit::TabClose(index) => self.ask_close_tab(event_loop, wid, index),
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
             Hit::NewFile => self.run(event_loop, wid, Action::ToggleFinder),
+            Hit::NewWebTab => {
+                self.open_web_tab(wid, browsing::Profile::Person, None, true);
+            }
             Hit::FinderButton => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::HistoryButton => self.run(event_loop, wid, Action::ToggleHistory),
             Hit::SplitButton => self.run(event_loop, wid, Action::SplitRight),
@@ -5940,6 +6441,22 @@ impl App {
             | Hit::GitScrim
             | Hit::GitPopover
             | Hit::GitMore => {}
+            Hit::WebBack(i)
+            | Hit::WebForward(i)
+            | Hit::WebReload(i)
+            | Hit::WebAddress(i)
+            | Hit::WebSystem(i)
+            | Hit::WebTakeOver(i)
+            | Hit::WebHandBack(i)
+            | Hit::WebDeny(i)
+            | Hit::WebOnce(i)
+            | Hit::WebAlways(i)
+            | Hit::WebExtra(i, _)
+            | Hit::WebRetry(i) => {
+                if let Some(&(id, _)) = win.rects.get(i) {
+                    self.web_click(event_loop, wid, id, hit);
+                }
+            }
         }
         true
     }
@@ -6046,8 +6563,8 @@ impl App {
             }
             let link = openable_link(&pane.term.lock().term, point);
             if let Some(link) = link {
-                open_link(&link.uri);
                 pane.link_opened = Some((now, abs));
+                self.follow_link(wid, &link.uri);
                 return;
             }
             // Else a file or directory named in the text.
@@ -6250,15 +6767,26 @@ impl App {
             }
             return;
         }
+        if let Some(id) = win.pane_at(x, y)
+            && matches!(hit, Hit::None | Hit::WebExtra(..))
+            && self.panes.get(&id).and_then(|p| p.web.as_ref()).is_some_and(|w| w.tools.list.is_some())
+        {
+            let points = match delta {
+                MouseScrollDelta::LineDelta(_, y) => -y * gitpanel::WHEEL_LINE,
+                MouseScrollDelta::PixelDelta(p) => -p.y as f32 / win.scale(),
+            };
+            self.scroll_web_list(id, points);
+            return;
+        }
         if hit != Hit::None {
             return;
         }
         let Some(pane) = win.pane_at(x, y).and_then(|id| self.panes.get_mut(&id)) else {
             return;
         };
-        // Around a preview (its chip's band, the padding) the wheel does
-        // nothing: the program under it is not shown.
-        if pane.preview.is_some() {
+        // Around a preview (its chip's band, the padding) or a web page the
+        // wheel does nothing: the program under it is not shown.
+        if pane.preview.is_some() || pane.web.is_some() {
             return;
         }
         let delta = if win.mods.shift_key() { shift_wheel(delta) } else { delta };
@@ -6646,6 +7174,1961 @@ impl App {
     }
 }
 
+/// Web panes: pages over panes, driven by the person or by a program in a
+/// terminal pane (see `browsing`, `webpanes` and `webview::browser`).
+impl App {
+    fn web(&self, id: u64) -> Option<&Web> {
+        self.panes.get(&id)?.web.as_ref()
+    }
+
+    fn web_mut(&mut self, id: u64) -> Option<&mut Web> {
+        self.panes.get_mut(&id)?.web.as_mut()
+    }
+
+    /// A pane for `web`, its program (which only waits) in `cwd`: what is
+    /// opened from it, a tab or the finder, goes there.
+    fn spawn_web_pane(
+        &self,
+        window: WindowId,
+        id: u64,
+        metrics: CellMetrics,
+        rect: Rect,
+        cwd: Option<PathBuf>,
+        web: Web,
+    ) -> Result<Pane, Box<dyn Error>> {
+        let grid = grid_of(metrics, rect);
+        let size = window_size(grid, metrics);
+        let command = startup::web_command(&self.config, cwd.clone(), &self.reach, id);
+        let pty = Pty::spawn(&command, size, nyx_pty::Options::default()).or_else(|err| {
+            // The page does not need NyX's own program: any that waits does.
+            eprintln!("nyx: cannot start the program of a web pane: {err}");
+            let mut hold = nyx_pty::Command::new("/bin/sleep");
+            hold.arg("2147483647");
+            Pty::spawn(&hold, size, nyx_pty::Options::default())
+        })?;
+        let mut pane = self.start_pane(window, id, grid, rect, pty)?;
+        pane.cwd = cwd;
+        pane.web = Some(web);
+        Ok(pane)
+    }
+
+    /// A new tab holding one web pane, in front: loading `url`, or empty
+    /// with its address being edited. Not `front`: the tab in front stays,
+    /// and the page loads behind it.
+    fn open_web_tab(&mut self, wid: WindowId, profile: browsing::Profile, url: Option<&str>, front: bool) -> Option<u64> {
+        let before = self.focused_pane(wid);
+        let cwd = before.and_then(|id| self.pane_cwd(id));
+        let win = self.windows.get(&wid)?;
+        let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let web = Web::new(profile, None, &self.browsing);
+        match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
+            Ok(pane) => self.panes.insert(id, pane),
+            Err(err) => {
+                eprintln!("nyx: cannot open a web tab: {err}");
+                return None;
+            }
+        };
+        let win = self.windows.get_mut(&wid)?;
+        win.tabs.push(Tab::new(Tree::new(id), id));
+        if front {
+            win.active = win.tabs.len() - 1;
+        }
+        self.regroup(wid);
+        if front {
+            self.after_focus(wid, before);
+        } else {
+            self.mark_session();
+            self.redraw(wid);
+        }
+        match url {
+            Some(url) => self.on_page(id, |page, _| page.go(url)),
+            None => self.edit_address(id),
+        }
+        Some(id)
+    }
+
+    /// The page for the program `name` in terminal pane `owner`: a web pane
+    /// on its right, in its tab. The focus stays where it is.
+    fn open_agent_page(&mut self, owner: u64, name: &str) -> Option<u64> {
+        let wid = self.panes.get(&owner)?.window;
+        let cwd = self.pane_cwd(owner);
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let win = self.windows.get_mut(&wid)?;
+        let (content, metrics, pad) = (win.content(), win.metrics, self.config.padding * win.scale());
+        let tab = win.tabs.iter_mut().find(|t| t.tree.contains(owner))?;
+        let tab_id = tab.id;
+        tab.tree.split(owner, id, Split::Right);
+        // Not behind a page of the person's that fills the tab.
+        tab.bigger = None;
+        let rect = tab.tree.layout(content, PANE_GAP).iter().find(|(p, _)| *p == id).map_or(Rect::default(), |(_, r)| r.inset(pad));
+        let web = Web::new(browsing::Profile::Agent, Some((owner, name.to_string())), &self.browsing);
+        match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
+            Ok(pane) => self.panes.insert(id, pane),
+            Err(err) => {
+                eprintln!("nyx: cannot open a web pane: {err}");
+                if let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.iter_mut().find(|t| t.id == tab_id)) {
+                    tab.tree.remove(id);
+                }
+                return None;
+            }
+        };
+        self.relayout(wid);
+        self.update_ime_area(wid);
+        self.mark_session();
+        self.redraw(wid);
+        Some(id)
+    }
+
+    /// A page an agent opened that no terminal drives any more (NyX was
+    /// started again, or its terminal ended), in the tab of terminal pane
+    /// `owner`: that terminal's from now on.
+    fn adopt_page(&mut self, owner: u64) -> Option<u64> {
+        let win = self.windows.get(&self.panes.get(&owner)?.window)?;
+        let ids = win.tabs.iter().find(|t| t.tree.contains(owner))?.tree.ids();
+        let id = webpanes::adopted(ids.into_iter().filter_map(|id| self.web(id).map(|w| (id, w.profile, w.owner))))?;
+        let web = self.web_mut(id)?;
+        web.owner = Some(owner);
+        // The page of the session that was never shown: another opens now.
+        if std::mem::take(&mut web.later) {
+            web.waiting.clear();
+            web.keeps.restores = false;
+            web.keeps.revisits = false;
+        }
+        Some(id)
+    }
+
+    /// The web pane saved as `page`, the person driving it. Its page loads
+    /// when it is first shown.
+    fn restore_web_pane(
+        &self,
+        window: WindowId,
+        id: u64,
+        metrics: CellMetrics,
+        rect: Rect,
+        cwd: Option<PathBuf>,
+        page: &session::WebPage,
+    ) -> Result<Pane, Box<dyn Error>> {
+        let profile = if page.agent { browsing::Profile::Agent } else { browsing::Profile::Person };
+        let mut web = Web::new(profile, None, &self.browsing);
+        if browsing::host(&page.url).is_some() {
+            web.later = true;
+            web.asked = page.url.clone();
+            web.keeps.revisits = true;
+            if let Some(key) = webstores::state_key(&page.state) {
+                web.keeps.state = key.to_string();
+                web.keeps.restores = true;
+            }
+            web.waiting = web.page.go(&page.url).into_iter().filter(|e| *e != browsing::Effect::Redraw).collect();
+        }
+        self.spawn_web_pane(window, id, metrics, rect, cwd, web)
+    }
+
+    /// A ⌘-clicked link of a terminal: in a web tab when the config says
+    /// so, else where the system opens it.
+    fn follow_link(&mut self, wid: WindowId, url: &str) {
+        if self.config.browser.links == config::Links::Nyx && browsing::host(url).is_some() {
+            self.open_web_tab(wid, browsing::Profile::Person, Some(url), true);
+        } else {
+            open_link(url);
+        }
+    }
+
+    /// Call into pane `id`'s page and carry out what it asks for.
+    fn on_page(&mut self, id: u64, act: impl FnOnce(&mut browsing::Page, Instant) -> Vec<browsing::Effect>) {
+        if let Some(web) = self.web_mut(id) {
+            let effects = act(&mut web.page, Instant::now());
+            self.web_effects(id, effects);
+        }
+    }
+
+    /// Carry out `effects` of pane `id`'s page, in order. What needs its
+    /// view waits for there to be one.
+    fn web_effects(&mut self, id: u64, effects: Vec<browsing::Effect>) {
+        use browsing::Effect;
+        let now = Instant::now();
+        let (mut redraw, mut loads) = (false, false);
+        for effect in effects {
+            match effect {
+                Effect::Reply { ticket, text } => self.tickets.reply(ticket, text, now),
+                Effect::OpenSystem(url) => open_link(&url),
+                Effect::Redraw => redraw = true,
+                Effect::Download { id, go: true } => self.start_download(id),
+                Effect::Download { id, go: false } => self.drop_download(id),
+                Effect::Permit { id: asked, host, kind, allow, keep } => {
+                    webview::browser::permission_answer(asked, allow);
+                    if keep && self.web(id).is_some_and(|w| !w.private()) {
+                        for kind in webpanes::permitted(kind) {
+                            self.stores.sites.allow(&host, *kind);
+                        }
+                        self.stores.settled(now);
+                    }
+                }
+                effect => {
+                    if let Some(web) = self.web_mut(id) {
+                        if let Effect::Load(url) = &effect {
+                            web.asked = url.clone();
+                            loads = true;
+                        }
+                        web.waiting.push(effect);
+                    }
+                }
+            }
+        }
+        self.send_waiting(id);
+        if loads {
+            // Its address is worth keeping before it has loaded, or cannot.
+            self.mark_session();
+        }
+        if redraw {
+            self.web_redraw(id);
+        }
+    }
+
+    /// Give pane `id`'s view what waits for it, making the view first.
+    fn send_waiting(&mut self, id: u64) {
+        use browsing::Effect;
+        if self.web(id).is_none_or(|w| w.waiting.is_empty() || w.later) {
+            return;
+        }
+        if !self.browsers.contains_key(&id) && !self.make_browser(id) {
+            return;
+        }
+        let block_ads = self.config.browser.block_ads;
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        let waiting = std::mem::take(&mut web.waiting);
+        let Some(browser) = self.browsers.get(&id) else {
+            return;
+        };
+        let mut left = false;
+        for effect in waiting {
+            if matches!(effect, Effect::Load(_) | Effect::Back | Effect::Forward | Effect::Reload) {
+                // A page that waits in a dialog would not go.
+                for (dialog, answer) in web.dialogs.leave() {
+                    webview::browser::dialog_answer(dialog, answer);
+                    left = true;
+                }
+            }
+            match effect {
+                Effect::Load(url) => {
+                    // Before the page asks for anything of others.
+                    if let Some(host) = browsing::host(&url) {
+                        browser.rules(block_ads && !web.ads_off(&self.stores.sites, &host));
+                    }
+                    let state = if std::mem::take(&mut web.keeps.restores) { self.stores.state(&web.keeps.state) } else { None };
+                    if !state.is_some_and(|bytes| browser.restore_state(&bytes)) {
+                        browser.load(&url);
+                    }
+                }
+                Effect::Back => browser.back(),
+                Effect::Forward => browser.forward(),
+                Effect::Reload => browser.reload(),
+                Effect::Stop => browser.stop(),
+                Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
+                Effect::Shot { tag, file } => browser.shot(tag, &file),
+                Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
+                Effect::Form(to) => browser.allow_form(to.as_deref()),
+                // Done at once (see `web_effects`).
+                Effect::Reply { .. } | Effect::OpenSystem(_) | Effect::Download { .. } | Effect::Permit { .. } | Effect::Redraw => {}
+            }
+        }
+        if left {
+            self.dialogs_changed(id);
+        }
+    }
+
+    /// What pane `id` shows around its page changed.
+    fn web_redraw(&mut self, id: u64) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let wid = pane.window;
+        if let Some(web) = pane.web.as_mut() {
+            web.rev += 1;
+        }
+        self.sync_title(wid);
+        self.redraw(wid);
+    }
+
+    /// Where pane `id`'s page goes in its tab, whether or not that is the
+    /// active one. `None` when there is no room for it.
+    fn web_frame(&mut self, id: u64) -> Option<webview::Frame> {
+        let (bands, scale) = self.web_bands(id)?;
+        webpanes::frame(bands.page, scale)
+    }
+
+    /// The bands of web pane `id` in its tab, and the scale.
+    fn web_bands(&mut self, id: u64) -> Option<(ui::webpane::Bands, f32)> {
+        let pane = self.panes.get(&id)?;
+        let win = self.windows.get(&pane.window)?;
+        let tab = win.tabs.iter().find(|t| t.tree.contains(id))?;
+        let shown = tab.layout(win.content()).into_iter().find(|(p, _)| *p == id);
+        // One behind a pane that fills the tab is laid out in its own place.
+        let (_, rect) = shown.or_else(|| tab.tree.layout(win.content(), PANE_GAP).into_iter().find(|(p, _)| *p == id))?;
+        let web = pane.web.as_ref()?;
+        let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
+        let extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
+        Some((ui::webpane::bands(rect, &web.page.view(), &extras, win.scale(), self.gpu.as_mut()?), win.scale()))
+    }
+
+    /// A view for pane `id`'s page, hidden. False when it cannot be made
+    /// yet.
+    fn make_browser(&mut self, id: u64) -> bool {
+        let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
+            return false;
+        };
+        let shared = self.config.browser.agent_profile == config::AgentProfile::Shared;
+        let (profile, zoom) = (webpanes::store_of(web.profile, shared), web.zoom);
+        let Some(content) = self.windows.get(&wid).and_then(|w| content_view(&w.window)) else {
+            return false;
+        };
+        let Some(browser) = webview::browser::Browser::new(&content, id, profile) else {
+            return false;
+        };
+        browser.downloads(true);
+        browser.permissions(true);
+        browser.dialogs(false);
+        if zoom != 1.0 {
+            browser.set_zoom(zoom);
+        }
+        // Not when NyX starts: that would load WebKit for one who only wants
+        // a terminal. Pages do not wait for the rules.
+        if self.config.browser.block_ads && !std::mem::replace(&mut self.ads_asked, true) {
+            let hosts = adblock::hosts(adblock::HOSTS);
+            webview::browser::rules_compile(&format!("nyx-ads-{}", adblock::version(adblock::HOSTS)), &adblock::rules(&hosts));
+        }
+        // A page loading out of sight is laid out as it will show: in a
+        // view with no size its elements would have none either.
+        if let Some(frame) = self.web_frame(id) {
+            browser.place(&content, Some(frame));
+            browser.place(&content, None);
+        }
+        self.browsers.insert(id, browser);
+        true
+    }
+
+    /// Put the views of window `wid`'s web panes where their pages go, or
+    /// hide them (see `Win::panes_covered`), and give those that were
+    /// waiting to be shown their work.
+    fn sync_browsers(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let pages: Vec<(u64, bool)> = win
+            .tabs
+            .iter()
+            .flat_map(|t| t.tree.ids())
+            .filter_map(|id| {
+                let web = self.web(id)?;
+                let shows = *web.page.view().shown == browsing::Shown::Page && web.tools.list.is_none();
+                Some((id, shows && !win.panes_covered() && win.rects.iter().any(|(p, _)| *p == id)))
+            })
+            .collect();
+        if pages.is_empty() {
+            return;
+        }
+        let Some(content) = content_view(&win.window) else {
+            return;
+        };
+        // A dialog there is no room for would hold its page up unseen.
+        let asks: Vec<u64> = win.rects.iter().map(|(id, _)| *id).filter(|&id| self.web(id).is_some_and(|w| !w.dialogs.is_empty())).collect();
+        for id in asks {
+            if self.web_bands(id).is_some_and(|(b, _)| b.dialog.is_none()) {
+                let told = self.web_mut(id).map(|w| w.dialogs.cancel()).unwrap_or_default();
+                self.tell_dialogs(id, told);
+            }
+        }
+        for (id, shows) in pages {
+            let frame = if shows { self.web_frame(id) } else { None };
+            if frame.is_some() {
+                if !self.browsers.contains_key(&id) && !self.make_browser(id) {
+                    continue;
+                }
+                if let Some(web) = self.web_mut(id) {
+                    web.later = false;
+                }
+            }
+            if let Some(browser) = self.browsers.get(&id) {
+                browser.place(&content, frame);
+            }
+            self.send_waiting(id);
+        }
+    }
+
+    /// Give the keys of window `wid` to the focused pane's page, or back to
+    /// NyX (see `webpanes::page_has_keys`). The one place that decides it.
+    fn sync_keys(&mut self, wid: WindowId) {
+        if self.browsers.is_empty() {
+            return;
+        }
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let focused = self.focused(wid).and_then(|p| Some((p.id, p.web.as_ref()?)));
+        // Whether or not the window is in front: keys can be sent to one
+        // behind, and its page has them all the same.
+        if let Some((id, web)) = focused {
+            let filled = win.tabs.get(win.active).and_then(Tab::filled).is_some();
+            let takes = webpanes::Takes { asking: web.page.view().prompt.is_some(), closing: filled || web.tools.find.is_some() };
+            webpanes::set_takes(id, takes);
+        }
+        let page = focused.and_then(|(id, web)| {
+            let browser = self.browsers.get(&id)?;
+            webpanes::page_has_keys(browser.visible(), web.has_keys(), win.busy()).then_some(browser)
+        });
+        if let Some(browser) = page {
+            if !browser.has_keys() {
+                browser.take_keys();
+            }
+            return;
+        }
+        let here = |id: &u64| self.panes.get(id).is_some_and(|p| p.window == wid);
+        if self.browsers.iter().any(|(id, b)| here(id) && b.has_keys())
+            && let Some(content) = content_view(&win.window)
+        {
+            webview::browser::release_keys(&content);
+        }
+    }
+
+    /// Edit the address of pane `id`, all of it selected.
+    fn edit_address(&mut self, id: u64) {
+        // What is composed belongs to the field that has the keys until now.
+        if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+            self.end_composition(wid, Some(id));
+        }
+        let Some(web) = self.web_mut(id) else {
+            return;
+        };
+        if let Some(find) = &mut web.tools.find {
+            find.keys = false;
+        }
+        web.page.edit();
+        let url = web.page.edit_field().map(|f| f.text.clone()).unwrap_or_default();
+        web.tools.suggest.start(&url);
+        self.web_redraw(id);
+    }
+
+    /// The fields of web pane `id` let go of the keys: the address stays as
+    /// it was, the search stays open.
+    fn leave_web_fields(&mut self, id: u64) {
+        self.cancel_address(id);
+        let wid = self.panes.get(&id).map(|p| p.window);
+        if let Some(wid) = wid.filter(|_| self.web(id).is_some_and(|w| w.tools.find.as_ref().is_some_and(|f| f.keys))) {
+            self.end_composition(wid, Some(id));
+            if let Some(find) = self.web_mut(id).and_then(|w| w.tools.find.as_mut()) {
+                find.keys = false;
+            }
+            self.web_redraw(id);
+        }
+    }
+
+    /// Stop editing the address of pane `id`: it stays as it was.
+    fn cancel_address(&mut self, id: u64) {
+        let Some(wid) = self.panes.get(&id).filter(|p| p.web.as_ref().is_some_and(Web::editing)).map(|p| p.window) else {
+            return;
+        };
+        self.end_composition(wid, Some(id));
+        if let Some(web) = self.web_mut(id) {
+            web.page.edit_cancel();
+            web.tools.suggest = Default::default();
+        }
+        self.web_redraw(id);
+    }
+
+    /// ⌘. ⇧⌘. and ⌥⌘. act on a page of window `wid` whichever pane has the
+    /// focus. False when the key is none of them, or no page is there for
+    /// it.
+    fn any_page_key(&mut self, wid: WindowId, event: &KeyEvent, mods: ModifiersState) -> bool {
+        if !mods.super_key() {
+            return false;
+        }
+        let Some(key) = webpanes::page_key(input::shortcut_key(event, mods).as_deref(), mods) else {
+            return false;
+        };
+        let Some(win) = self.windows.get(&wid) else {
+            return false;
+        };
+        // The nearest first: the focused pane, its tab, the other tabs.
+        let focus = self.focused_pane(wid);
+        let here = win.tabs.get(win.active).map(|t| t.tree.ids()).unwrap_or_default();
+        let all = win.tabs.iter().flat_map(|t| t.tree.ids());
+        let mut ids: Vec<u64> = Vec::new();
+        for id in focus.into_iter().chain(here).chain(all) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let pages: Vec<webpanes::Candidate> = ids
+            .iter()
+            .filter_map(|&pane| {
+                let view = self.web(pane)?.page.view();
+                Some(webpanes::Candidate { pane, driver: view.driver, asking: view.prompt.is_some() || view.dialog, focused: focus == Some(pane) })
+            })
+            .collect();
+        let Some(id) = webpanes::acted_on(key, &pages) else {
+            return false;
+        };
+        if event.repeat {
+            return true;
+        }
+        match key {
+            webpanes::PageKey::TakeOver => self.on_page(id, browsing::Page::take_over),
+            webpanes::PageKey::HandBack => self.on_page(id, browsing::Page::hand_back),
+            webpanes::PageKey::GoTo => {
+                // The prompt's keys are its own, not the address's.
+                self.cancel_address(id);
+                self.reveal_pane(id);
+            }
+        }
+        true
+    }
+
+    /// A frame of window `wid` is on screen: the person can read, and
+    /// answer, what its web panes ask in it, unless something lies over it.
+    fn prompts_shown(&mut self, wid: WindowId) {
+        let now = Instant::now();
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let (covered, panel) = (win.all_covered(), win.git_over());
+        for (id, rect) in &win.rects {
+            if let Some(web) = self.panes.get_mut(id).and_then(|p| p.web.as_mut()) {
+                web.drawn = web.page.view().prompt.map(|p| p.id);
+                if !webpanes::readable(*rect, covered, panel) {
+                    continue;
+                }
+                if let Some(prompt) = web.drawn {
+                    web.page.seen(prompt, now);
+                }
+                web.dialogs.seen(now);
+            }
+        }
+    }
+
+    /// The answers pane `id`'s prompt has buttons for now.
+    fn web_offers(&self, wid: WindowId, id: u64) -> webpanes::Offers {
+        let Some(win) = self.windows.get(&wid) else {
+            return Default::default();
+        };
+        let Some(i) = win.rects.iter().position(|(p, _)| *p == id) else {
+            return Default::default();
+        };
+        let has = |hit: Hit| win.chrome.as_ref().is_some_and(|(_, l)| l.hits.iter().any(|(_, h)| *h == hit));
+        let open = self.web(id).is_some_and(|w| w.page.view().prompt.is_some());
+        webpanes::Offers { open, deny: has(Hit::WebDeny(i)), once: has(Hit::WebOnce(i)), always: has(Hit::WebAlways(i)) }
+    }
+
+    /// A key while web pane `id` is focused: one the page gave back, or any
+    /// while it does not have them.
+    fn web_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, event: &KeyEvent, mods: ModifiersState) {
+        let mut action = if mods.super_key() { cmd_action(event, mods) } else { None };
+        let Some(web) = self.web(id) else {
+            return;
+        };
+        // ⇧⌘G is the match before while a search is open here, as in a
+        // terminal's; else it stays the Git panel.
+        if web.tools.find.is_some() {
+            action = action.map(actions::in_search);
+        }
+        if web.editing() {
+            self.address_key(event_loop, wid, id, event, mods, action);
+            return;
+        }
+        let (listed, finding, dialog) = (web.tools.list.is_some(), web.tools.has_keys(), web.dialog_keys());
+        self.update_chrome(wid);
+        let used = webpanes::key_use(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, self.web_offers(wid, id));
+        // A prompt is answered whatever is open beside it.
+        if matches!(used, webpanes::KeyUse::Answer(_)) {
+            self.use_key(event_loop, wid, id, used, event.repeat);
+        } else if listed {
+            self.web_list_key(event_loop, wid, id, event, mods, action);
+        } else if finding {
+            self.web_find_key(event_loop, wid, id, event, mods, action);
+        } else if dialog {
+            self.web_dialog_key(event_loop, wid, id, event, mods, action);
+        } else if event.logical_key == Key::Named(NamedKey::Escape) && mods.is_empty() {
+            // Held down it does one of these, not the next too.
+            if event.repeat {
+                return;
+            }
+            if self.web(id).is_some_and(|w| w.tools.find.is_some()) {
+                self.close_web_find(id);
+            } else if self.fills_tab(wid, id) {
+                self.toggle_bigger(wid, id);
+            }
+        } else {
+            self.use_key(event_loop, wid, id, used, event.repeat);
+        }
+    }
+
+    /// Do what a key does in web pane `id`.
+    fn use_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, used: webpanes::KeyUse, repeat: bool) {
+        use webpanes::KeyUse;
+        if repeat && !webpanes::repeats(used) {
+            return;
+        }
+        // Another page takes the list's place.
+        if matches!(used, KeyUse::Reload | KeyUse::Back | KeyUse::Forward) {
+            self.close_web_list(id);
+        }
+        match used {
+            KeyUse::Answer(answer) => self.web_answer(id, answer),
+            KeyUse::Reload => self.on_page(id, |page, _| page.reload()),
+            KeyUse::Stop => self.on_page(id, |page, _| page.stop()),
+            KeyUse::Back => self.web_back(event_loop, id),
+            KeyUse::Forward => self.web_forward(id),
+            KeyUse::Address => self.edit_address(id),
+            KeyUse::System => self.on_page(id, |page, _| page.open_system()),
+            KeyUse::Zoom(dir) => {
+                let Some(web) = self.web_mut(id) else {
+                    return;
+                };
+                web.zoom = previewing::zoom_step(web.zoom, dir);
+                let (zoom, private) = (web.zoom, web.private());
+                let Some(browser) = self.browsers.get(&id) else {
+                    return;
+                };
+                browser.set_zoom(zoom);
+                let Some(host) = browser.host() else {
+                    return;
+                };
+                if private {
+                    if let Some(web) = self.web_mut(id) {
+                        web.keeps.zooms.insert(host, zoom);
+                    }
+                } else if self.stores.sites.set_zoom(&host, zoom) {
+                    self.stores.settled(Instant::now());
+                }
+            }
+            KeyUse::Find => self.web_find(id),
+            KeyUse::FindStep(forward) => {
+                if self.web(id).is_some_and(|w| w.tools.find.is_some()) {
+                    self.search_page(id, forward);
+                } else {
+                    self.web_find(id);
+                }
+            }
+            KeyUse::Run(action) => self.run(event_loop, wid, action),
+            KeyUse::Nothing => {}
+        }
+    }
+
+    /// A key while the address of web pane `id` is edited.
+    fn address_key(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        wid: WindowId,
+        id: u64,
+        event: &KeyEvent,
+        mods: ModifiersState,
+        action: Option<Action>,
+    ) {
+        use webpanes::FieldKey;
+        let asks = self.web(id).is_some_and(|w| w.page.view().prompt.is_some());
+        let key = webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks);
+        match key {
+            FieldKey::Commit => {
+                self.close_web_list(id);
+                let chosen = self.web_mut(id).and_then(|w| {
+                    let chosen = w.tools.suggest.chosen().map(str::to_string);
+                    w.tools.suggest = Default::default();
+                    chosen
+                });
+                match chosen {
+                    Some(url) => self.on_page(id, |page, _| page.go(&url)),
+                    None => self.on_page(id, |page, _| page.edit_commit()),
+                }
+            }
+            FieldKey::Cancel => self.cancel_address(id),
+            // ⌘L again.
+            FieldKey::Pane(webpanes::KeyUse::Address) => self.web_field_key(id, FieldKey::Edit(tabs::Rename::select_all), event),
+            FieldKey::Step(by) if self.web_mut(id).is_some_and(|w| w.tools.suggest.step(by)) => self.web_redraw(id),
+            FieldKey::Pane(used) => {
+                if !webpanes::keeps_address(used) {
+                    self.cancel_address(id);
+                }
+                self.use_key(event_loop, wid, id, used, event.repeat);
+            }
+            key => self.web_field_key(id, key, event),
+        }
+    }
+
+    /// A key that edits the field of web pane `id` that has the keys.
+    fn web_field_key(&mut self, id: u64, key: webpanes::FieldKey, event: &KeyEvent) {
+        use webpanes::FieldKey;
+        let pasted = matches!(key, FieldKey::Paste).then(|| self.clipboard_text());
+        let Some(field) = self.web_mut(id).and_then(Web::field_mut) else {
+            return;
+        };
+        match key {
+            FieldKey::Edit(edit) => edit(field),
+            FieldKey::Step(by) | FieldKey::Page(by) => webpanes::ends(by)(field),
+            FieldKey::Type => match &event.text {
+                Some(text) => field.insert(text),
+                None => return,
+            },
+            // One line of it, as the field is.
+            FieldKey::Paste => field.insert(tabs::first_line(&pasted.unwrap_or_default())),
+            FieldKey::Copy | FieldKey::Cut => {
+                let Some(text) = field.selection().map(str::to_string) else {
+                    return;
+                };
+                if matches!(key, FieldKey::Cut) {
+                    field.backspace();
+                }
+                self.set_clipboard(text);
+            }
+            FieldKey::Commit | FieldKey::Cancel | FieldKey::Pane(_) | FieldKey::Nothing => return,
+        }
+        self.web_typed(id);
+    }
+
+    /// The field of web pane `id` that has the keys may hold another text:
+    /// what goes with it follows.
+    fn web_typed(&mut self, id: u64) {
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        if let Some(field) = web.page.edit_field() {
+            web.tools.suggest.typed(&field.text, &self.stores.history, &self.stores.bookmarks);
+        } else if web.tools.list.is_none()
+            && web.tools.has_keys()
+            && let Some(find) = &mut web.tools.find
+        {
+            find.typed(Instant::now());
+        }
+        web.refresh();
+        self.update_web_list(id);
+        self.web_redraw(id);
+    }
+
+    /// The person answers the prompt of web pane `id` that is on screen. One
+    /// that came since is not answered: nobody has read it.
+    fn web_answer(&mut self, id: u64, answer: browsing::Answer) {
+        if let Some(prompt) = self.web(id).and_then(|w| w.drawn) {
+            self.on_page(id, |page, now| page.answer(answer, prompt, now));
+        }
+    }
+
+    /// Back a page. "Go back" of a bad certificate's error page leaves it
+    /// also when there is no page before: the pane closes.
+    fn web_back(&mut self, event_loop: &ActiveEventLoop, id: u64) {
+        let Some(web) = self.web(id) else {
+            return;
+        };
+        let view = web.page.view();
+        if view.can_back {
+            self.on_page(id, |page, _| page.back());
+        } else if matches!(view.shown, browsing::Shown::Failed { failure: browsing::Failure::Certificate(_), .. }) {
+            self.ask_close_pane(event_loop, id);
+        }
+    }
+
+    fn web_forward(&mut self, id: u64) {
+        if self.web(id).is_some_and(|w| w.page.view().can_forward) {
+            self.on_page(id, |page, _| page.forward());
+        }
+    }
+
+    /// A click on `hit` in the chrome of web pane `id`, which gets the
+    /// focus.
+    fn web_click(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, hit: Hit) {
+        self.focus_pane(wid, id);
+        if let Hit::WebAddress(_) = hit {
+            if self.web(id).is_some_and(Web::editing) {
+                // Clicked again: nothing selected, to type on.
+                self.end_composition(wid, Some(id));
+                if let Some(field) = self.web_mut(id).and_then(|w| w.page.edit_field()) {
+                    field.end();
+                }
+                self.web_redraw(id);
+            } else {
+                self.edit_address(id);
+            }
+            return;
+        }
+        if let Hit::WebExtra(_, hit) = hit {
+            return self.web_extra_click(wid, id, hit);
+        }
+        self.cancel_address(id);
+        if matches!(hit, Hit::WebBack(_) | Hit::WebForward(_) | Hit::WebReload(_) | Hit::WebRetry(_)) {
+            self.close_web_list(id);
+        }
+        match hit {
+            Hit::WebBack(_) => self.web_back(event_loop, id),
+            Hit::WebForward(_) => self.web_forward(id),
+            Hit::WebReload(_) | Hit::WebRetry(_) => self.on_page(id, |page, _| page.reload()),
+            Hit::WebSystem(_) => self.on_page(id, |page, _| page.open_system()),
+            Hit::WebTakeOver(_) => self.on_page(id, browsing::Page::take_over),
+            Hit::WebHandBack(_) => self.on_page(id, browsing::Page::hand_back),
+            Hit::WebDeny(_) => self.web_answer(id, browsing::Answer::Deny),
+            Hit::WebOnce(_) => self.web_answer(id, browsing::Answer::Once),
+            Hit::WebAlways(_) => self.web_answer(id, browsing::Answer::Always),
+            _ => {}
+        }
+    }
+
+    /// The answer to a `nyx web` command: its reply when there is one at
+    /// once, else a ticket to ask about.
+    fn web_request(&mut self, web: &instance::Web) -> String {
+        let now = Instant::now();
+        if let [word, ticket] = &web.args[..]
+            && word == "result"
+        {
+            return self.tickets.ask(ticket, now);
+        }
+        let command = match browsing::parse_command(&web.args) {
+            Ok(command) => command,
+            Err(err) => return format!("error  {err}"),
+        };
+        // The person is asked about the address as WebKit reads it.
+        let command = match command {
+            browsing::Command::Open(text) => match webview::browser::plain_url(&browsing::address(&text, &self.browsing.search)) {
+                Some(url) => browsing::Command::Open(url),
+                None => return "error  this is not an address NyX can open".into(),
+            },
+            command => command,
+        };
+        let Some(pane) = self.panes.get(&web.pane).filter(|p| !p.ended && p.web.is_none()) else {
+            return "error  this terminal is not a pane of NyX any more".into();
+        };
+        // What the status bar shows can be from before the program started.
+        let program = pane.git.process.clone().or_else(|| pane.pty.live_shell_pid().and_then(git::foreground_job));
+        let name = webpanes::agent_name(program.as_deref());
+        let page = self.panes.values().find(|p| p.web.as_ref().is_some_and(|w| w.owner == Some(web.pane))).map(|p| p.id);
+        let id = match page {
+            Some(id) => id,
+            None if let browsing::Command::Open(url) = &command => {
+                // No pane is made for what will not open in it.
+                if browsing::host(url).is_none() {
+                    return "error  only http and https addresses open here".into();
+                }
+                match self.adopt_page(web.pane).or_else(|| self.open_agent_page(web.pane, &name)) {
+                    Some(id) => id,
+                    None => return "error  NyX could not open a web pane".into(),
+                }
+            }
+            None => return "error  no page yet: run nyx web open URL first".into(),
+        };
+        if matches!(command, browsing::Command::Open(_)) {
+            self.uncover_page(id);
+        }
+        let ticket = self.tickets.open(id, now);
+        self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
+        self.tickets.first(ticket)
+    }
+
+    /// An agent opens an address in web pane `id`: another page that fills
+    /// its tab goes back in its place, or this one would open unseen.
+    fn uncover_page(&mut self, id: u64) {
+        if self.web(id).is_none_or(|w| matches!(w.page.view().driver, browsing::Driver::Paused(_))) {
+            return;
+        }
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.iter_mut().find(|t| t.tree.contains(id))) else {
+            return;
+        };
+        if webpanes::covers(tab.filled(), id) {
+            tab.bigger = None;
+            self.relayout(wid);
+            self.update_ime_area(wid);
+            self.redraw(wid);
+        }
+    }
+
+    /// The panes `gone` close, or their programs ended: the pages among
+    /// them, and those their programs drove, answer what is still waited
+    /// for. A page whose terminal went stays, as the person's.
+    fn leave_pages(&mut self, gone: &[u64]) {
+        let pages: Vec<u64> = self
+            .panes
+            .values()
+            .filter(|p| p.web.as_ref().is_some_and(|w| gone.contains(&p.id) || w.owner.is_some_and(|o| gone.contains(&o))))
+            .map(|p| p.id)
+            .collect();
+        for id in pages {
+            let closes = gone.contains(&id);
+            let Some(web) = self.web_mut(id) else {
+                continue;
+            };
+            web.owner = None;
+            if closes {
+                webpanes::set_takes(id, webpanes::Takes::default());
+            }
+            let why = if closes { "the page was closed" } else { "the terminal of this page ended" };
+            let mut effects = web.page.leave(why, Instant::now());
+            if closes {
+                // Nothing more is asked of its view.
+                effects.retain(|e| matches!(e, browsing::Effect::Reply { .. }));
+            }
+            self.web_effects(id, effects);
+        }
+    }
+
+    /// Read what pane `id`'s page is at now from its view.
+    fn look_at_page(&mut self, id: u64) {
+        let Some(mut state) = self.browsers.get(&id).map(webview::browser::Browser::state) else {
+            return;
+        };
+        state.progress = webpanes::step(state.progress);
+        let Some(web) = self.web_mut(id) else {
+            return;
+        };
+        web.looked = Instant::now();
+        let before = web.url().to_string();
+        self.on_page(id, |page, now| page.changed(state, now));
+        self.page_looked_at(id);
+        if self.web(id).is_some_and(|w| w.url() != before) {
+            self.mark_session();
+        }
+    }
+
+    /// What happened in the web panes' views. Events of a pane that is gone
+    /// do nothing.
+    fn browser_events(&mut self) {
+        use webview::browser::Event;
+        for event in webview::browser::take_events() {
+            match event {
+                Event::Pressed(id) => {
+                    if let Some(web) = self.web_mut(id) {
+                        web.page.touched();
+                    }
+                }
+                Event::Clicked(id) => {
+                    if let Some(web) = self.web_mut(id) {
+                        web.page.touched();
+                    }
+                    if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+                        self.leave_web_fields(id);
+                        self.give_keys_to_pane(wid);
+                        self.focus_pane(wid, id);
+                        self.sync_ime(wid);
+                        self.redraw(wid);
+                    }
+                }
+                Event::Changed(id) => self.look_at_page(id),
+                Event::Committed(id) => {
+                    self.look_at_page(id);
+                    self.may_ask_again(id);
+                    self.on_page(id, browsing::Page::committed);
+                    self.page_came(id);
+                }
+                Event::Refused { pane, why } => self.on_page(pane, |page, now| page.refused(&why, now)),
+                Event::Finished(id) => {
+                    self.look_at_page(id);
+                    self.on_page(id, browsing::Page::finished);
+                }
+                Event::Kept { pane, why } => {
+                    self.look_at_page(pane);
+                    self.page_stays(pane);
+                    self.on_page(pane, |page, now| page.kept(&why, now));
+                }
+                Event::Unsent { pane, why } => self.on_page(pane, |page, now| page.kept(&why, now)),
+                Event::Failed { pane, url, failure } => {
+                    self.page_stays(pane);
+                    self.on_page(pane, |page, now| page.failed(url, failure, now));
+                }
+                Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
+                Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
+                Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
+                Event::Shot { pane, tag, ok } => self.on_page(pane, |page, now| page.shot(tag, ok, now)),
+                Event::NewTab { pane, url, front } => {
+                    let Some(wid) = self.panes.get(&pane).map(|p| p.window) else {
+                        continue;
+                    };
+                    let Some(web) = self.web_mut(pane) else {
+                        continue;
+                    };
+                    let profile = web.profile;
+                    match web.page.new_window(&url, Instant::now()) {
+                        Some(effects) => self.web_effects(pane, effects),
+                        None if browsing::host(&url).is_some() => self.open_web_tab(wid, profile, Some(&url), front).map_or((), |_| ()),
+                        // An empty window for a script to fill: nothing to show.
+                        None => {}
+                    }
+                }
+                Event::Found { pane, text, matched, at, count } => {
+                    if let Some(find) = self.web_mut(pane).and_then(|w| w.tools.find.as_mut()) {
+                        find.found(&text, matched, at, count);
+                        self.web_redraw(pane);
+                    }
+                }
+                Event::Menu { pane, item, link } => self.page_menu(pane, item, link),
+                Event::RulesReady { identifier, result } => match result {
+                    Ok(()) => eprintln!("nyx: ad blocking is ready ({identifier})"),
+                    Err(why) => eprintln!("nyx: ads are not blocked: {why}"),
+                },
+                // What was cleared is gone by itself; nothing waits for it.
+                Event::Cleared { .. } => {}
+                Event::DownloadAsked { pane, id, host, name, foreign, .. } => self.download_asked(pane, id, host, &name, foreign),
+                Event::DownloadDone { pane, id, path } => self.download_over(pane, id, Ok(&path)),
+                Event::DownloadFailed { pane, id, why } => self.download_over(pane, id, Err(&why)),
+                Event::PermissionAsked { pane, id, host, kind } => self.permission_asked(pane, id, host, kind),
+                Event::DialogAsked { pane, id, host, kind, message, default } => {
+                    let Some(web) = self.web_mut(pane) else {
+                        continue;
+                    };
+                    let told = web.dialogs.ask(id, host, kind, message, &default);
+                    self.tell_dialogs(pane, told.into_iter().collect());
+                }
+                Event::FilesAsked { pane, id, host, many, folders } => self.files_asked(pane, id, &host, many, folders),
+                Event::Withdrawn { pane, id } => {
+                    webview::filepanel::close(id);
+                    self.on_page(pane, |page, _| page.withdrawn(id));
+                    if self.web_mut(pane).is_some_and(|w| w.dialogs.withdrawn(id)) {
+                        self.dialogs_changed(pane);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Does what is due at `now` for the web panes: a page's own delays, a
+    /// look at the views that need one, tickets that ran out. When the next
+    /// is due; `None` when nothing is.
+    fn web_time(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        let mut sooner = |at: Instant| next = Some(next.map_or(at, |n| n.min(at)));
+        let ids: Vec<u64> = self.panes.iter().filter(|(_, p)| p.web.is_some()).map(|(&id, _)| id).collect();
+        for id in ids {
+            let wake = |app: &App| {
+                let page = &app.web(id)?.page;
+                let shown = app.browsers.get(&id).is_some_and(webview::browser::Browser::visible);
+                page.wake().filter(|_| webpanes::wakes(page.view().driver, shown))
+            };
+            if wake(self).is_some_and(|at| at <= now) {
+                self.on_page(id, |page, _| page.tick(now));
+            }
+            let search = |app: &App| app.web(id)?.tools.find.as_ref()?.due;
+            if search(self).is_some_and(|at| at <= now) {
+                self.search_page(id, true);
+            }
+            if let Some(at) = search(self) {
+                sooner(at);
+            }
+            // A page visited meanwhile, or another day.
+            if self.update_web_list(id) {
+                self.web_redraw(id);
+            }
+            let every = |app: &App| {
+                let shown = app.browsers.get(&id)?.visible();
+                let web = app.web(id)?;
+                Some(web.looked + webpanes::look_every(shown, web.page.view().loading)?)
+            };
+            if every(self).is_some_and(|at| at <= now) {
+                self.look_at_page(id);
+            }
+            if let Some(at) = every(self) {
+                sooner(at);
+            }
+            // Never at once: something always due would spin the loop.
+            if let Some(at) = wake(self) {
+                sooner(at.max(now + Duration::from_millis(10)));
+            }
+        }
+        for (page, ticket) in self.tickets.sweep(now) {
+            if let Some(web) = self.web_mut(page) {
+                web.page.forget(ticket);
+            }
+        }
+        if let Some(at) = self.tickets.due() {
+            sooner(at);
+        }
+        if self.downloads.due().is_some_and(|at| at <= now) && self.downloads.look(now, webview::browser::download_progress) {
+            self.redraw_webs();
+        }
+        if let Some(at) = self.downloads.due() {
+            sooner(at);
+        }
+        if self.stores.due().is_some_and(|at| at <= now) {
+            self.stores.save();
+        }
+        if let Some(at) = self.stores.due() {
+            sooner(at);
+        }
+        next
+    }
+}
+
+/// The tag `Browser::source` answers with: a page counts its own from 1.
+const SOURCE_TAG: u64 = u64::MAX;
+/// How long the files that sources are shown from are kept.
+const SOURCE_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// What web panes have for the person beside the page: what is remembered of
+/// it, the search in it, the lists, and the buttons of the toolbar. An agent
+/// that drives the page goes on meanwhile; only going to another page takes
+/// it over, as from the address row.
+impl App {
+    /// Another page is in pane `id`'s view.
+    fn page_came(&mut self, id: u64) {
+        let Some(browser) = self.browsers.get(&id) else {
+            return;
+        };
+        let block_ads = self.config.browser.block_ads;
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        if let Some(host) = browser.host() {
+            let zoom = web.zoom_of(&self.stores.sites, &host);
+            if web.zoom != zoom {
+                web.zoom = zoom;
+                browser.set_zoom(zoom);
+            }
+            // A link led to another site than the one asked for.
+            browser.rules(block_ads && !web.ads_off(&self.stores.sites, &host));
+        }
+        if let Some(find) = &mut web.tools.find {
+            find.new_page();
+            web.rev += 1;
+        }
+        if web.private() {
+            return;
+        }
+        let view = web.page.view();
+        let (url, agent) = (view.url.to_string(), matches!(view.driver, browsing::Driver::Agent(_)));
+        web.keeps.visited = Some((url.clone(), String::new()));
+        // Coming back after a restart is no visit.
+        if std::mem::take(&mut web.keeps.revisits) && self.stores.history.has(&url) {
+            return;
+        }
+        // Its title comes later (see `page_looked_at`).
+        self.stores.history.visit(&url, "", history::now(), agent);
+        self.stores.visited(Instant::now());
+    }
+
+    /// Pane `id`'s view was read: the history learns the page's title, and
+    /// the inspector goes from a page an agent drives.
+    fn page_looked_at(&mut self, id: u64) {
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        let view = web.page.view();
+        if web.inspectable
+            && matches!(view.driver, browsing::Driver::Agent(_))
+            && let Some(browser) = self.browsers.get(&id)
+        {
+            browser.set_inspectable(false);
+            web.inspectable = false;
+        }
+        let view = web.page.view();
+        let title = view.title.to_string();
+        if let Some((url, known)) = &mut web.keeps.visited
+            && url == view.url
+            && !title.is_empty()
+            && *known != title
+        {
+            let told = self.stores.history.retitle(url, &title);
+            *known = title;
+            if told {
+                self.stores.visited(Instant::now());
+            }
+        }
+    }
+
+    /// The chrome of every web pane may show something else (a star, a
+    /// shield).
+    fn redraw_webs(&mut self) {
+        let ids: Vec<u64> = self.panes.iter().filter(|(_, p)| p.web.is_some()).map(|(&id, _)| id).collect();
+        for id in ids {
+            self.web_redraw(id);
+        }
+    }
+
+    // The toolbar
+
+    /// Adds pane `id`'s page to the bookmarks, or takes it out.
+    fn bookmark_page(&mut self, id: u64) {
+        let Some(web) = self.web(id) else {
+            return;
+        };
+        let (url, title) = (web.url().to_string(), web.title());
+        let had = self.stores.bookmarks.has(&url);
+        if self.stores.bookmarks.toggle(&url, &title, history::now()) || had {
+            self.stores.bookmarked(Instant::now());
+            self.redraw_webs();
+        }
+    }
+
+    /// Lets the ads of pane `id`'s site through, or blocks them again, and
+    /// loads its page anew.
+    fn toggle_ads(&mut self, id: u64) {
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        let Some(host) = browsing::host(web.url()).filter(|_| self.config.browser.block_ads) else {
+            return;
+        };
+        let (off, private) = (!web.ads_off(&self.stores.sites, &host), web.private());
+        if private {
+            // Which sites were open in a private tab is not written down.
+            web.keeps.ads.insert(host.clone(), off);
+        } else {
+            self.stores.sites.set_ads_off(&host, off);
+            self.stores.settled(Instant::now());
+        }
+        // The site's other pages follow with what they load next.
+        for (at, browser) in &self.browsers {
+            let own = self.panes.get(at).and_then(|p| p.web.as_ref()).is_some_and(|w| !w.private());
+            if *at == id || (!private && own && browser.host().as_ref() == Some(&host)) {
+                browser.rules(!off);
+            }
+        }
+        self.close_web_list(id);
+        self.on_page(id, |page, _| page.reload());
+        self.redraw_webs();
+    }
+
+    fn fills_tab(&self, wid: WindowId, id: u64) -> bool {
+        self.windows.get(&wid).and_then(|w| w.tabs.get(w.active)).is_some_and(|t| t.filled() == Some(id))
+    }
+
+    /// Web pane `id`, which has the focus, over its whole tab, or back in
+    /// its place. The other panes go on behind it.
+    fn toggle_bigger(&mut self, wid: WindowId, id: u64) {
+        let fills = self.fills_tab(wid, id);
+        let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.get_mut(w.active)) else {
+            return;
+        };
+        tab.bigger = (!fills).then_some(id);
+        self.relayout(wid);
+        self.web_redraw(id);
+        self.update_ime_area(wid);
+    }
+
+    /// An entry of NyX's was chosen in the menu of pane `id`'s page.
+    fn page_menu(&mut self, id: u64, item: webview::browser::MenuItem, link: Option<String>) {
+        use webview::browser::MenuItem;
+        let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
+            return;
+        };
+        let profile = web.profile;
+        match item {
+            MenuItem::OpenLinkInNewTab => {
+                if let Some(url) = link.filter(|url| browsing::host(url).is_some()) {
+                    self.open_web_tab(wid, profile, Some(&url), false);
+                }
+            }
+            MenuItem::CopyAddress => {
+                let url = web.url().to_string();
+                self.set_clipboard(url);
+            }
+            MenuItem::ViewSource => self.ask_source(id),
+            MenuItem::InspectElement => self.inspect_page(id),
+            MenuItem::Print => self.print_page(id),
+        }
+    }
+
+    // Source and inspector
+
+    /// Asks pane `id`'s page for its source, which `show_source` gets. Not a
+    /// private page: it is shown from a file, and nothing of it is written.
+    fn ask_source(&mut self, id: u64) {
+        if self.web(id).is_some_and(|w| !w.private())
+            && let Some(browser) = self.browsers.get(&id)
+        {
+            browser.source(SOURCE_TAG);
+        }
+    }
+
+    /// Shows the source of pane `id`'s page in a new tab. NyX shows text
+    /// only from a file, so it goes in one of its own in the cache folder.
+    fn show_source(&mut self, id: u64, html: Result<String, String>) {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
+            return;
+        };
+        let html = match html {
+            Ok(html) => html,
+            Err(why) => return eprintln!("nyx: cannot read the source of a page: {why}"),
+        };
+        let Some(dir) = dirs::cache_dir().map(|d| d.join("Nyx/page-source")) else {
+            return;
+        };
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = webtools::source_name(browsing::host(web.url()).as_deref(), count, history::now());
+        if let Err(err) = webhistory::write(&dir.join(&name), html) {
+            return eprintln!("nyx: cannot write the source of a page: {err}");
+        }
+        forget_sources(&dir);
+        // As text whatever the config says: a preview would show the page.
+        if let Err(err) = self.add_tab_at(wid, Some(dir), Some((&name, startup::Editor::Builtin)), None) {
+            eprintln!("nyx: cannot show the source of a page: {err}");
+        }
+    }
+
+    /// Opens WebKit's inspector on pane `id`'s page. Not while an agent
+    /// drives it: what is changed there would be under its hands.
+    fn inspect_page(&mut self, id: u64) {
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
+        if matches!(web.page.view().driver, browsing::Driver::Agent(_)) {
+            return;
+        }
+        if let Some(browser) = self.browsers.get(&id) {
+            web.inspectable = browser.set_inspectable(true);
+            if !web.inspectable || !browser.inspect() {
+                eprintln!("nyx: WebKit has no inspector to open");
+            }
+        }
+    }
+
+    // Find in page
+
+    /// Opens the search in pane `id`'s page, or gives its field the keys,
+    /// what is there selected.
+    fn web_find(&mut self, id: u64) {
+        // An empty pane has nothing to search.
+        if !self.browsers.contains_key(&id) {
+            return;
+        }
+        self.cancel_address(id);
+        self.close_web_list(id);
+        // Of the page's dialog, which has the keys until now.
+        if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+            self.end_composition(wid, Some(id));
+        }
+        let Some(web) = self.web_mut(id) else {
+            return;
+        };
+        let find = web.tools.find.get_or_insert_default();
+        find.keys = true;
+        find.field.select_all();
+        web.tools.refresh();
+        self.web_redraw(id);
+    }
+
+    /// Closes the search and takes its marks off the page.
+    fn close_web_find(&mut self, id: u64) {
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        self.end_composition(wid, Some(id));
+        if self.web_mut(id).and_then(|w| w.tools.find.take()).is_some() {
+            if let Some(browser) = self.browsers.get(&id) {
+                browser.find_clear();
+            }
+            self.web_redraw(id);
+        }
+    }
+
+    /// Goes to the next match of what is in the search field, or the one
+    /// before.
+    fn search_page(&mut self, id: u64, forward: bool) {
+        let Some(browser) = self.browsers.get(&id) else {
+            return;
+        };
+        let Some(find) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()?.tools.find.as_mut()) else {
+            return;
+        };
+        let (text, new) = find.ask();
+        if new {
+            browser.find_clear();
+        }
+        browser.find(&text, forward);
+        self.web_redraw(id);
+    }
+
+    /// A key while the search field of web pane `id` has them.
+    fn web_find_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, event: &KeyEvent, mods: ModifiersState, action: Option<Action>) {
+        use webpanes::FieldKey;
+        let asks = self.web_offers(wid, id).open;
+        match webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks) {
+            FieldKey::Commit => self.search_page(id, !mods.shift_key()),
+            FieldKey::Step(by) => self.search_page(id, by > 0),
+            FieldKey::Cancel => self.close_web_find(id),
+            FieldKey::Pane(used) => self.use_key(event_loop, wid, id, used, event.repeat),
+            key => self.web_field_key(id, key, event),
+        }
+    }
+
+    // Lists
+
+    /// Shows the list `kind` in the focused web pane, else in one of the
+    /// tab, else in a new web tab; or closes it where it is open already.
+    fn web_list(&mut self, wid: WindowId, kind: ui::webextras::ListKind) {
+        let focus = self.focused_pane(wid);
+        let here = self.windows.get(&wid).and_then(|w| w.tabs.get(w.active)).map(|t| t.tree.ids()).unwrap_or_default();
+        let web = focus.into_iter().chain(here).find(|&id| self.web(id).is_some());
+        self.give_keys_to_pane(wid);
+        let Some(id) = web.or_else(|| self.open_web_tab(wid, browsing::Profile::Person, None, true)) else {
+            return;
+        };
+        let open = self.web(id).and_then(|w| w.tools.list.as_ref()).is_some_and(|l| l.shown.kind == kind);
+        if open && focus == Some(id) {
+            return self.close_web_list(id);
+        }
+        self.focus_pane(wid, id);
+        self.cancel_address(id);
+        self.close_web_find(id);
+        if !open {
+            self.close_web_list(id);
+            if let Some(web) = self.web_mut(id) {
+                web.tools.list = Some(webtools::Listing::new(kind));
+                web.tools.refresh();
+            }
+            self.update_web_list(id);
+        }
+        self.web_redraw(id);
+    }
+
+    fn close_web_list(&mut self, id: u64) {
+        let Some(wid) = self.panes.get(&id).filter(|p| p.web.as_ref().is_some_and(|w| w.tools.list.is_some())).map(|p| p.window) else {
+            return;
+        };
+        self.end_composition(wid, Some(id));
+        if let Some(web) = self.web_mut(id) {
+            web.tools.list = None;
+        }
+        self.web_redraw(id);
+    }
+
+    /// Makes the rows of pane `id`'s list again if what they are made from
+    /// changed; whether it did.
+    fn update_web_list(&mut self, id: u64) -> bool {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return false;
+        };
+        let scale = self.windows.get(&pane.window).map_or(1.0, Win::scale);
+        let Some(list) = pane.web.as_mut().and_then(|w| w.tools.list.as_mut()) else {
+            return false;
+        };
+        let s = &self.stores;
+        list.update_in_place(&s.history, &s.bookmarks, &s.downloads, s.rev(), (webtools::Clock::read(), scale))
+    }
+
+    /// The height of the rows' part of pane `id`'s list and the scale, in
+    /// pixels.
+    fn web_list_room(&mut self, id: u64) -> Option<(f32, f32)> {
+        let pane = self.panes.get(&id)?;
+        let win = self.windows.get(&pane.window)?;
+        let (_, rect) = *win.rects.iter().find(|(p, _)| *p == id)?;
+        let web = pane.web.as_ref()?;
+        let list = web.tools.list.as_ref()?;
+        let tab = win.tabs.get(win.active)?;
+        let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
+        let extras = web.extras(&self.stores, self.config.browser.block_ads, tab.bigger(id), downloads);
+        let (scale, gpu) = (win.scale(), self.gpu.as_mut()?);
+        let page = ui::webpane::bands(rect, &web.page.view(), &extras, scale, gpu).page;
+        Some((ui::webextras::list_bands(page, &list.shown, scale, gpu).rows.h, scale))
+    }
+
+    /// Moves the choice in pane `id`'s list by `by` rows, or pages, and
+    /// scrolls to it.
+    fn step_web_list(&mut self, id: u64, by: isize, pages: bool) {
+        let Some((room, scale)) = self.web_list_room(id) else {
+            return;
+        };
+        let Some(list) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()) else {
+            return;
+        };
+        let row = ui::webextras::list_row_place(&list.shown, 0, scale).map_or(1.0, |(_, h)| h.max(1.0));
+        let rows = if pages { ((room / row) as isize - 1).max(1) } else { 1 };
+        list.step(by * rows);
+        if let Some(place) = list.shown.chosen.and_then(|c| ui::webextras::list_row_place(&list.shown, c, scale)) {
+            // From where it is drawn: the list may have got shorter.
+            let from = webtools::scroll_within(list.shown.scroll, ui::webextras::list_content_height(&list.shown, scale), room);
+            list.shown.scroll = webtools::scroll_to(from, place, room);
+        }
+        self.web_redraw(id);
+    }
+
+    /// The wheel moved over pane `id`'s list, by `points`.
+    fn scroll_web_list(&mut self, id: u64, points: f32) {
+        let Some((room, scale)) = self.web_list_room(id) else {
+            return;
+        };
+        let Some(list) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()) else {
+            return;
+        };
+        let content = ui::webextras::list_content_height(&list.shown, scale);
+        let from = webtools::scroll_within(list.shown.scroll, content, room);
+        let to = webtools::scroll_within(from + points * scale, content, room);
+        if to != list.shown.scroll {
+            list.shown.scroll = to;
+            self.web_redraw(id);
+        }
+    }
+
+    /// Opens row `row` of pane `id`'s list there; a file, in its app.
+    fn open_listed(&mut self, id: u64, row: usize) {
+        if self.lists_downloads(id) {
+            return self.on_file(id, row, sidebar_menu::appkit::open);
+        }
+        let Some(url) = self.web(id).and_then(|w| w.tools.list.as_ref()?.url(row)).map(str::to_string) else {
+            return;
+        };
+        self.close_web_list(id);
+        self.on_page(id, |page, _| page.go(&url));
+    }
+
+    /// Takes the chosen row out of what pane `id` lists.
+    fn remove_listed(&mut self, id: u64) {
+        use ui::webextras::ListKind;
+        let Some((kind, url)) = self.web(id).and_then(|w| w.tools.list.as_ref()).and_then(|l| Some((l.shown.kind, l.chosen()?.to_string()))) else {
+            return;
+        };
+        let now = Instant::now();
+        match kind {
+            ListKind::History if self.stores.history.remove(&url) => self.stores.visited(now),
+            ListKind::Bookmarks if self.stores.bookmarks.remove(&url) => self.stores.bookmarked(now),
+            ListKind::Downloads if url.parse().is_ok_and(|n| self.stores.downloads.remove(n)) => self.stores.downloaded(now),
+            _ => return,
+        }
+        self.update_web_list(id);
+        self.redraw_webs();
+    }
+
+    /// A key while web pane `id` shows a list: its filter has the keys, or
+    /// the sheet that asks what to clear.
+    fn web_list_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, event: &KeyEvent, mods: ModifiersState, action: Option<Action>) {
+        use webpanes::{FieldKey, KeyUse};
+        let shortcut = input::shortcut_key(event, mods);
+        if self.web(id).and_then(|w| w.tools.list.as_ref()).is_some_and(|l| l.shown.clear.is_some()) {
+            match event.logical_key {
+                Key::Named(NamedKey::Escape) => self.set_clear_sheet(id, None),
+                Key::Named(NamedKey::Enter) if mods.is_empty() && !event.repeat => {
+                    // Only what is on screen to be read is agreed to.
+                    let go = ui::webextras::Hit::ClearGo;
+                    let shown = |w: &Win| w.chrome.as_ref().is_some_and(|(_, l)| l.hits.iter().any(|(_, h)| matches!(h, Hit::WebExtra(_, h) if *h == go)));
+                    if self.windows.get(&wid).is_some_and(shown) {
+                        self.clear_browsing_data(id);
+                    }
+                }
+                _ => {
+                    let used = webpanes::key_use(&event.logical_key, shortcut.as_deref(), mods, action, self.web_offers(wid, id));
+                    if matches!(used, KeyUse::Run(_)) {
+                        self.use_key(event_loop, wid, id, used, event.repeat);
+                    }
+                }
+            }
+            return;
+        }
+        if event.logical_key == Key::Named(NamedKey::Backspace) && mods == ModifiersState::SUPER {
+            if !event.repeat {
+                self.remove_listed(id);
+            }
+            return;
+        }
+        let asks = self.web_offers(wid, id).open;
+        match webpanes::field_key(&event.logical_key, shortcut.as_deref(), mods, action, asks) {
+            FieldKey::Step(by) => self.step_web_list(id, by, false),
+            FieldKey::Page(by) => self.step_web_list(id, by, true),
+            // Held down, Esc closed the sheet, or left the address.
+            FieldKey::Commit | FieldKey::Cancel if event.repeat => {}
+            FieldKey::Commit => {
+                if let Some(row) = self.web(id).and_then(|w| w.tools.list.as_ref()?.shown.chosen) {
+                    self.open_listed(id, row);
+                }
+            }
+            FieldKey::Cancel => self.close_web_list(id),
+            // The page is not to be seen: it is not zoomed either.
+            FieldKey::Pane(KeyUse::Zoom(_)) => {}
+            FieldKey::Pane(used) => self.use_key(event_loop, wid, id, used, event.repeat),
+            key => self.web_field_key(id, key, event),
+        }
+    }
+
+    fn set_clear_sheet(&mut self, id: u64, sheet: Option<ui::webextras::Clear>) {
+        let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
+            return;
+        };
+        self.end_composition(wid, Some(id));
+        if let Some(list) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()) {
+            list.shown.clear = sheet;
+            self.web_redraw(id);
+        }
+    }
+
+    /// Whether pane `id` can show `sheet`: one not seen would only take the
+    /// keys.
+    fn sheet_has_room(&mut self, id: u64, sheet: ui::webextras::Clear) -> bool {
+        let Some((bands, scale)) = self.web_bands(id) else {
+            return false;
+        };
+        let asks = ui::webextras::List { clear: Some(sheet), ..Default::default() };
+        self.gpu.as_mut().is_some_and(|gpu| ui::webextras::list_bands(bands.page, &asks, scale, gpu).sheet.is_some())
+    }
+
+    /// Clears what is ticked in the sheet of pane `id`'s list.
+    fn clear_browsing_data(&mut self, id: u64) {
+        use browsing::Profile;
+        let Some(what) = self.web(id).and_then(|w| w.tools.list.as_ref()?.shown.clear).filter(ui::webextras::Clear::any) else {
+            return;
+        };
+        self.set_clear_sheet(id, None);
+        if what.history {
+            self.stores.history.clear();
+            self.stores.visited(Instant::now());
+            // Not in a while: it is to be gone now.
+            self.stores.save();
+        }
+        if what.cookies || what.cache {
+            webview::browser::clear_data(Profile::Person, what.cookies, what.cache);
+            if what.agents == Some(true) {
+                webview::browser::clear_data(Profile::Agent, what.cookies, what.cache);
+            }
+        }
+        self.update_web_list(id);
+        self.web_redraw(id);
+    }
+
+    /// A click on something `ui::webextras` drew in web pane `id`.
+    fn web_extra_click(&mut self, wid: WindowId, id: u64, hit: ui::webextras::Hit) {
+        use ui::webextras::Hit as Extra;
+        if let Extra::Suggestion(row) = hit {
+            let url = self.web(id).and_then(|w| w.tools.suggest.url(row)).map(str::to_string);
+            self.cancel_address(id);
+            self.close_web_list(id);
+            if let Some(url) = url {
+                self.on_page(id, |page, _| page.go(&url));
+            }
+            return;
+        }
+        self.cancel_address(id);
+        match hit {
+            Extra::Star => self.bookmark_page(id),
+            Extra::Shield => self.toggle_ads(id),
+            Extra::Bigger => self.toggle_bigger(wid, id),
+            Extra::FindField | Extra::ListFilter => {
+                self.end_composition(wid, Some(id));
+                if let Some(web) = self.web_mut(id) {
+                    if let Some(find) = &mut web.tools.find {
+                        find.keys = true;
+                    }
+                    // Clicked: nothing selected, to type on.
+                    if let Some(field) = web.tools.field_mut() {
+                        field.end();
+                    }
+                    web.tools.refresh();
+                }
+                self.web_redraw(id);
+            }
+            Extra::FindNext => self.search_page(id, true),
+            Extra::FindPrevious => self.search_page(id, false),
+            Extra::FindClose => self.close_web_find(id),
+            Extra::ListRow(row) => self.open_listed(id, row),
+            Extra::ListClear if self.lists_downloads(id) => {
+                self.stores.downloads.clear();
+                self.stores.downloaded(Instant::now());
+                // Not in a while: it is to be gone now.
+                self.stores.save();
+                self.update_web_list(id);
+                self.redraw_webs();
+            }
+            Extra::ListClear => {
+                let separate = self.config.browser.agent_profile == config::AgentProfile::Separate;
+                let sheet = webtools::clear_sheet(separate);
+                let room = self.sheet_has_room(id, sheet);
+                if let Some(list) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()) {
+                    list.shown.cramped = (!room).then_some(sheet);
+                }
+                if room {
+                    self.set_clear_sheet(id, Some(sheet));
+                } else {
+                    // The status line says to make the pane bigger.
+                    self.web_redraw(id);
+                }
+            }
+            Extra::ClearHistory | Extra::ClearCookies | Extra::ClearCache | Extra::ClearAgents => {
+                if let Some(clear) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()?.shown.clear.as_mut()) {
+                    match hit {
+                        Extra::ClearHistory => clear.history ^= true,
+                        Extra::ClearCookies => clear.cookies ^= true,
+                        Extra::ClearCache => clear.cache ^= true,
+                        _ => clear.agents = clear.agents.map(|on| !on),
+                    }
+                    self.web_redraw(id);
+                }
+            }
+            Extra::ClearCancel => self.set_clear_sheet(id, None),
+            Extra::ClearGo => self.clear_browsing_data(id),
+            Extra::ListShow(row) => self.on_file(id, row, sidebar_menu::appkit::reveal),
+            Extra::DownloadCancel(row) => {
+                if let Some(row) = self.downloads.row(row) {
+                    webview::browser::download_cancel(row.id);
+                    self.downloads.drop(row.id);
+                    self.on_page(row.pane, |page, now| page.downloaded(row.id, Err("the person cancelled it"), now));
+                    self.redraw_webs();
+                }
+            }
+            Extra::DownloadShow(row) => {
+                if let Some(row) = self.downloads.row(row)
+                    && let Err(why) = sidebar_menu::appkit::reveal(&row.path)
+                {
+                    eprintln!("nyx: cannot show {}: {why}", row.path.display());
+                }
+            }
+            Extra::DownloadsClear => {
+                self.downloads.clear();
+                self.redraw_webs();
+            }
+            Extra::DialogField => {
+                self.leave_web_fields(id);
+                self.close_web_list(id);
+                self.end_composition(wid, Some(id));
+                if let Some(web) = self.web_mut(id) {
+                    if let Some(field) = web.dialogs.field_mut() {
+                        field.end();
+                    }
+                    web.refresh();
+                }
+                self.web_redraw(id);
+            }
+            Extra::DialogOk => self.answer_dialog(wid, id, true),
+            Extra::DialogCancel => self.answer_dialog(wid, id, false),
+            Extra::DialogStop => {
+                if let Some(web) = self.web_mut(id) {
+                    web.dialogs.tick();
+                }
+                self.web_redraw(id);
+            }
+            Extra::None | Extra::Suggestion(_) => {}
+        }
+    }
+}
+
+/// What a page asks of the person beside its content: files to keep, things of
+/// this Mac to use, its dialogs, files to send. An agent that drives the page
+/// answers none of it.
+impl App {
+    // Downloads
+
+    /// Pane `pane`'s page sends the file `name`: download `id`. `foreign`: a
+    /// frame of another site does.
+    fn download_asked(&mut self, pane: u64, id: u64, host: String, name: &str, foreign: bool) {
+        let name = webdownloads::file_name(name);
+        let Some(web) = self.web_mut(pane) else {
+            webview::browser::download_cancel(id);
+            return;
+        };
+        let private = web.private();
+        let asked = web.page.download(id, &name, &host, foreign, Instant::now());
+        self.downloads.offer(webdownloads::Offer { id, pane, name, host, private });
+        match asked {
+            Some(effects) => self.web_effects(pane, effects),
+            None => self.start_download(id),
+        }
+    }
+
+    /// Lets download `id` go to the Downloads folder, under a name nothing
+    /// there has.
+    fn start_download(&mut self, id: u64) {
+        let Some(offer) = self.downloads.take_offer(id) else {
+            return;
+        };
+        let (pane, now) = (offer.pane, Instant::now());
+        let dir = dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_default();
+        let made = std::fs::create_dir_all(&dir);
+        let free = webdownloads::names(&offer.name)
+            .map(|name| dir.join(name))
+            // One on its way there may not have made its file yet.
+            .find(|path| made.is_ok() && !self.downloads.writes(path) && webview::browser::download_to(id, path));
+        let there = free.is_some();
+        let path = free.unwrap_or_else(|| dir.join(&offer.name));
+        self.downloads.start(offer, path, now);
+        if there {
+            self.redraw_webs();
+        } else {
+            webview::browser::download_cancel(id);
+            self.download_over(pane, id, Err("NyX could not write to the Downloads folder"));
+        }
+    }
+
+    /// Download `id` is not wanted.
+    fn drop_download(&mut self, id: u64) {
+        self.downloads.take_offer(id);
+        webview::browser::download_cancel(id);
+    }
+
+    /// Download `id` of pane `pane` is over; the pane may be gone.
+    fn download_over(&mut self, pane: u64, id: u64, result: Result<&Path, &str>) {
+        let size = result.map(|path| path.metadata().map_or(0, |m| m.len())).map_err(str::to_string);
+        self.downloads.take_offer(id);
+        if let Some(Some(record)) = self.downloads.end(id, size, history::now()) {
+            self.stores.downloads.add(record);
+            self.stores.downloaded(Instant::now());
+        }
+        self.on_page(pane, |page, now| page.downloaded(id, result, now));
+        self.forget_private_downloads();
+        self.redraw_webs();
+    }
+
+    /// Once no private tab is open, nothing says what they downloaded.
+    fn forget_private_downloads(&mut self) {
+        let private = self.panes.values().any(|p| p.web.as_ref().is_some_and(Web::private));
+        if !private && self.downloads.forget_private() {
+            self.redraw_webs();
+        }
+    }
+
+    /// NyX quits: what is under way ends, and the list says so.
+    fn end_downloads(&mut self) {
+        for row in self.downloads.going() {
+            let stopped = webview::browser::download_cancel(row.id);
+            if let Some(Some(record)) = self.downloads.end(row.id, webdownloads::at_quit(&row.path, stopped), history::now()) {
+                self.stores.downloads.add(record);
+                self.stores.downloaded(Instant::now());
+            }
+        }
+    }
+
+    fn lists_downloads(&self, id: u64) -> bool {
+        self.web(id).and_then(|w| w.tools.list.as_ref()).is_some_and(|l| l.shown.kind == ui::webextras::ListKind::Downloads)
+    }
+
+    /// Does `act` with the file of row `row` of pane `id`'s list, or lets the
+    /// list say that it is gone.
+    fn on_file(&mut self, id: u64, row: usize, act: fn(&Path) -> Result<(), String>) {
+        let number = self.web(id).and_then(|w| w.tools.list.as_ref()?.url(row)?.parse().ok());
+        let Some(record) = number.and_then(|n| self.stores.downloads.get(n)) else {
+            return;
+        };
+        if record.failed.is_some() {
+            // Nothing of it was kept: a file there now is another.
+            return;
+        }
+        if record.path.symlink_metadata().is_err() {
+            self.stores.look_again();
+            self.update_web_list(id);
+            return self.redraw_webs();
+        }
+        if let Err(why) = act(&record.path) {
+            eprintln!("nyx: cannot open {}: {why}", record.path.display());
+        }
+    }
+
+    // Permissions
+
+    /// The page of `host` in pane `pane` asks to use `kind`. The person is
+    /// asked unless they always allow it there; a private tab always asks.
+    fn permission_asked(&mut self, pane: u64, id: u64, host: String, kind: webview::browser::Permission) {
+        let Some(web) = self.web(pane) else {
+            webview::browser::permission_answer(id, false);
+            return;
+        };
+        let kinds = webpanes::permitted(kind);
+        if !web.private() && !kinds.is_empty() && kinds.iter().all(|k| self.stores.sites.allowed(&host, *k)) {
+            webview::browser::permission_answer(id, true);
+            return;
+        }
+        self.on_page(pane, |page, now| page.permission(id, host, kind, now));
+    }
+
+    // Dialogs
+
+    /// Gives WebKit the answers to dialogs of pane `id`'s page, and shows the
+    /// next one.
+    fn tell_dialogs(&mut self, id: u64, told: Vec<webdialogs::Told>) {
+        for (dialog, answer) in told {
+            webview::browser::dialog_answer(dialog, answer);
+        }
+        self.dialogs_changed(id);
+    }
+
+    /// Another dialog of pane `id`'s page is shown, or none: the page's side
+    /// hears of it, and the keys follow.
+    fn dialogs_changed(&mut self, id: u64) {
+        let Some(web) = self.web(id) else {
+            return;
+        };
+        let says = web.dialogs.shown().map(|d| d.message.clone());
+        self.on_page(id, |page, now| page.dialog(says.as_deref(), now));
+        self.web_redraw(id);
+        if let Some(wid) = self.panes.get(&id).map(|p| p.window) {
+            self.sync_ime(wid);
+        }
+    }
+
+    /// The person answers the dialog of web pane `id`.
+    fn answer_dialog(&mut self, wid: WindowId, id: u64, ok: bool) {
+        if self.web(id).is_some_and(Web::dialog_keys) {
+            self.end_composition(wid, Some(id));
+        }
+        let told = self.web_mut(id).map(|w| w.dialogs.answer(ok, Instant::now())).unwrap_or_default();
+        if !told.is_empty() {
+            self.tell_dialogs(id, told);
+        }
+    }
+
+    /// Pane `id`'s page stays after all: its dialogs are shown again, unless
+    /// the person stopped them.
+    fn page_stays(&mut self, id: u64) {
+        if let Some(web) = self.web_mut(id) {
+            web.dialogs.stays();
+        }
+    }
+
+    /// Another page is in pane `id`: its dialogs are shown again.
+    fn may_ask_again(&mut self, id: u64) {
+        if let Some(web) = self.web_mut(id) {
+            web.dialogs.new_page();
+        }
+    }
+
+    /// A key while the dialog of web pane `id` has them.
+    fn web_dialog_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, event: &KeyEvent, mods: ModifiersState, action: Option<Action>) {
+        use webpanes::FieldKey;
+        let asks = self.web_offers(wid, id).open;
+        match webpanes::field_key(&event.logical_key, input::shortcut_key(event, mods).as_deref(), mods, action, asks) {
+            FieldKey::Commit if event.repeat => {}
+            FieldKey::Commit => self.answer_dialog(wid, id, true),
+            FieldKey::Cancel => self.answer_dialog(wid, id, false),
+            FieldKey::Pane(used) => self.use_key(event_loop, wid, id, used, event.repeat),
+            key => self.web_field_key(id, key, event),
+        }
+    }
+
+    // Files and paper
+
+    /// Pane `pane`'s page asks for files of the person's: only they choose.
+    fn files_asked(&mut self, pane: u64, id: u64, host: &str, many: bool, folders: bool) {
+        let driven = self.web(pane).is_some_and(|w| matches!(w.page.view().driver, browsing::Driver::Agent(_)));
+        let shown = self.browsers.get(&pane).is_some_and(webview::browser::Browser::visible);
+        let content = self.panes.get(&pane).and_then(|p| self.windows.get(&p.window)).and_then(|w| content_view(&w.window));
+        let opens = !driven
+            && shown
+            && content.is_some_and(|c| webview::filepanel::choose(&c, (pane, id), &webpanes::choose_files(host, many), many, folders));
+        if opens {
+            return;
+        }
+        webview::browser::files_answer(id, None);
+        if driven {
+            let why = "the page asked for a file, which only the person can choose, once they take over";
+            self.on_page(pane, |page, now| page.refused(why, now));
+        }
+    }
+
+    /// Opens the system's print panel for pane `id`'s page. Not while an
+    /// agent drives it: the page could change under the panel.
+    fn print_page(&mut self, id: u64) {
+        let driven = self.web(id).is_none_or(|w| matches!(w.page.view().driver, browsing::Driver::Agent(_)));
+        if let Some(browser) = self.browsers.get(&id).filter(|_| !driven) {
+            browser.print();
+        }
+    }
+}
+
+/// Removes the files in `dir` that sources were shown from a while ago.
+fn forget_sources(dir: &Path) {
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for file in files.flatten() {
+        let old = file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > SOURCE_KEPT));
+        if old {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         startup::mark_once("resumed");
@@ -6747,6 +9230,17 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Files(wid, job, result) => self.files_done(wid, job, result),
             UserEvent::Preview => self.preview_events(),
+            UserEvent::Browser => self.browser_events(),
+            UserEvent::Web(web, reply, asked) => {
+                // Held up (a question of NyX's was open), its sender was
+                // told that NyX is busy: it must not run after all.
+                let answer = if web.is_result() || !instance::too_late(asked, Instant::now()) {
+                    Ok(self.web_request(&web))
+                } else {
+                    Err(instance::BUSY.to_string())
+                };
+                let _ = reply.try_send(answer);
+            }
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
@@ -6765,6 +9259,9 @@ impl ApplicationHandler<UserEvent> for App {
     /// Wakes the loop for synchronized updates that are about to time out;
     /// otherwise it sleeps until the next event.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A click in a page moves the focus before who has the keys is
+        // looked at below.
+        self.browser_events();
         let now = Instant::now();
         let mut next: Option<Instant> = None;
         for win in self.windows.values_mut() {
@@ -6817,6 +9314,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
         }
+        // Pages whose time has come, before the keys and the session are
+        // looked at: they can change both.
+        if let Some(at) = self.web_time(now) {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         // Whatever moved the keys outside a window's own events (a pane
         // that ended, a reply from git) left the input method set for
         // what had them before.
@@ -6854,6 +9356,12 @@ impl ApplicationHandler<UserEvent> for App {
     /// Quitting (also at logout or restart): keep the windows still open.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.save_session();
+        if !self.config.restore_session {
+            // Of the sessions before that was turned off.
+            self.stores.sweep_states(&Default::default());
+        }
+        self.end_downloads();
+        self.stores.save();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
@@ -6963,6 +9471,7 @@ impl ApplicationHandler<UserEvent> for App {
                     win.window.request_redraw();
                 } else {
                     self.sync_previews(wid);
+                    self.sync_browsers(wid);
                 }
             }
             _ => {}
@@ -7195,7 +9704,7 @@ fn git_key_of(event: &KeyEvent, mods: ModifiersState) -> gitpanel::Key {
             NamedKey::Space => K::Char(" ".into()),
             _ => K::Other,
         },
-        Key::Character(_) if mods.super_key() => input::shortcut_key(event).map_or(K::Other, K::Char),
+        Key::Character(_) if mods.super_key() => input::shortcut_key(event, mods).map_or(K::Other, K::Char),
         Key::Character(c) => K::Char(c.to_string()),
         _ => K::Other,
     }
@@ -7213,7 +9722,7 @@ fn cmd_action(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             _ => None,
         },
         (Key::Named(key), false) => actions::named_shortcut(*key, mods.shift_key()),
-        _ => char_action(&input::shortcut_key(event)?, mods),
+        _ => char_action(&input::shortcut_key(event, mods)?, mods),
     }?;
     (!event.repeat || action.repeats()).then_some(action)
 }
@@ -7234,12 +9743,12 @@ fn extend_keeps_start(start: Point, end: Point, click: Point, cols: usize) -> bo
     (at(click) - at(start)).abs() >= (at(click) - at(end)).abs()
 }
 
-/// The action for Cmd + a character key. No character shortcut uses
-/// Option, so with Option down (⌘⌥W) the key runs nothing rather than
-/// the command of the same key without it.
+/// The action for Cmd + a character key. With Option down it is one of
+/// Option's own (`actions::option_shortcut`), never the command of the
+/// same key without it (⌘⌥W).
 fn char_action(key: &str, mods: ModifiersState) -> Option<Action> {
     if mods.alt_key() {
-        return None;
+        return actions::option_shortcut(key).filter(|_| !mods.shift_key() && !mods.control_key());
     }
     actions::shortcut(key, mods.shift_key(), mods.control_key())
 }
@@ -7379,8 +9888,10 @@ fn main() {
         Ok(cli::Cli::Edit { path, line, col, wrap }) => std::process::exit(cli::edit(path, line, col, wrap)),
         Ok(cli::Cli::Preview(file)) => std::process::exit(cli::preview(&file)),
         Ok(cli::Cli::View(file)) => std::process::exit(cli::view(file)),
+        Ok(cli::Cli::WebPane) => std::process::exit(cli::web_pane()),
         Ok(cli::Cli::Tabs) => std::process::exit(cli::tabs(None)),
         Ok(cli::Cli::SelectTab(select)) => std::process::exit(cli::tabs(Some(select))),
+        Ok(cli::Cli::Web { words, timeout }) => std::process::exit(cli::web(words, timeout, |name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
@@ -7414,6 +9925,9 @@ fn main() {
         socket: listener.as_ref().map(|l| l.path().to_path_buf()),
         exe: std::env::current_exe().ok(),
     };
+    // Read beside the rest of the start: the history can be megabytes.
+    let owner = lock.is_some();
+    let stores = std::thread::spawn(move || webstores::WebStores::load(instance::state_dir(), owner));
     let restore = if config.restore_session {
         session::load()
     } else {
@@ -7450,6 +9964,7 @@ fn main() {
     {
         eprintln!("nyx: git status unavailable: {err}");
     }
+    let browsing = browsing::Shared { search: config.browser.search.clone(), ..Default::default() };
     let mut app = App {
         theme: config.colors.theme(),
         glass: config.glass,
@@ -7488,7 +10003,19 @@ fn main() {
         views: HashMap::new(),
         preview_looked: None,
         renders: 0,
+        browsers: HashMap::new(),
+        browsing,
+        tickets: Default::default(),
+        stores: stores.join().unwrap_or_default(),
+        downloads: Default::default(),
+        ads_asked: false,
     };
+    // Neither loads WebKit: the first page does.
+    let proxy = event_loop.create_proxy();
+    webview::browser::set_waker(move || {
+        let _ = proxy.send_event(UserEvent::Browser);
+    });
+    webview::browser::set_key_filter(webpanes::takes_key);
     // Take `nyx DIR` requests from now on; they wait for the GPU like the
     // first window does.
     if let Some(lock) = lock {
@@ -7497,7 +10024,7 @@ fn main() {
         let server = listener.and_then(|listener| {
             listener
                 .serve(move |request| {
-                    // `tabs` and `tab` are answered by the event loop, on a
+                    // `tabs`, `tab` and `web` are answered by the event loop, on a
                     // channel that goes with the request; the others are
                     // only handed over.
                     let (event, answer) = match request {
@@ -7515,6 +10042,12 @@ fn main() {
                         instance::Request::SelectTab(select) => {
                             let (reply, answer) = mpsc::sync_channel(1);
                             (UserEvent::SelectTab(select, reply), Some(answer))
+                        }
+                        instance::Request::Web(web) if web.pid != pid => return Ok(String::new()),
+                        instance::Request::Web(web) => {
+                            let (reply, answer) = mpsc::sync_channel(1);
+                            let asked = web.asked(Instant::now(), instance::uptime());
+                            (UserEvent::Web(web, reply, asked), Some(answer))
                         }
                     };
                     proxy
@@ -7592,6 +10125,23 @@ mod tests {
         assert_ne!(git_key(&git, now + Duration::from_secs(60)), key, "a minute later");
         git.blur();
         assert_ne!(git_key(&git, now), key, "a change");
+    }
+
+    #[test]
+    fn a_private_tab_keeps_what_was_set_for_each_site() {
+        let mut sites = sitesettings::Sites::default();
+        sites.set_ads_off("b.test", true);
+        sites.set_zoom("b.test", 1.5);
+        let mut web = Web::new(browsing::Profile::Private, None, &browsing::Shared::default());
+        assert_eq!((web.ads_off(&sites, "b.test"), web.zoom_of(&sites, "b.test")), (true, 1.5), "what is stored holds here too");
+        for (host, off, zoom) in [("a.test", true, 2.0), ("b.test", false, 1.0)] {
+            web.keeps.ads.insert(host.into(), off);
+            web.keeps.zooms.insert(host.into(), zoom);
+        }
+        // Another site in between does not make it forget the first.
+        assert_eq!((web.ads_off(&sites, "a.test"), web.zoom_of(&sites, "a.test")), (true, 2.0));
+        assert_eq!((web.ads_off(&sites, "b.test"), web.zoom_of(&sites, "b.test")), (false, 1.0));
+        assert_eq!((web.ads_off(&sites, "c.test"), web.zoom_of(&sites, "c.test")), (false, 1.0));
     }
 
     #[test]
@@ -7734,6 +10284,10 @@ mod tests {
         assert_eq!(char_action("w", cmd_alt), None);
         assert_eq!(char_action("q", cmd_alt), None);
         assert_eq!(char_action("1", cmd_alt), None);
+        // But those of web pages, whose plain ones split and open windows.
+        assert_eq!(char_action("b", cmd_alt), Some(Action::Bookmark));
+        assert_eq!(char_action("n", cmd_alt), Some(Action::PrivateTab));
+        assert_eq!(char_action("n", cmd_alt | ModifiersState::SHIFT), None);
         assert_eq!(char_action("k", cmd_alt | ModifiersState::SHIFT), None);
         assert_eq!(char_action("f", cmd | ModifiersState::CONTROL), Some(Action::ToggleFullscreen));
     }

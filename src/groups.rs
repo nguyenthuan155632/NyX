@@ -1,9 +1,10 @@
-//! Tab groups: every tab is a terminal session or a file. A window keeps
-//! one list of tabs, all its sessions first, then all its files, so the
-//! tab bar, ⌘1–9, `nyx tabs` and the saved session share one order.
+//! Tab groups: every tab is a terminal session, a file or a web page. A
+//! window keeps one list of tabs, all its sessions first, then all its
+//! files, then its web pages, so the tab bar, ⌘1–9, `nyx tabs` and the
+//! saved session share one order.
 
 /// The group a tab is in.
-/// Sessions come first: they order before files.
+/// The order here is the order they show in: sessions, files, web pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// A shell, or anything else that is not a file NyX opened.
@@ -12,14 +13,22 @@ pub enum Kind {
     /// A file NyX opened in an editor or shows as a preview (finder,
     /// sidebar, ⌘-click, `nyx preview`, or restored from the session).
     File,
+    /// A web page.
+    Web,
 }
 
 impl Kind {
+    /// Every group, in the order they show in.
+    pub const ALL: [Kind; 3] = [Kind::Session, Kind::File, Kind::Web];
+    /// How many groups there are: the size of a table by `index`.
+    pub const COUNT: usize = Kind::ALL.len();
+
     /// As `nyx tabs` prints it.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Session => "session",
             Kind::File => "file",
+            Kind::Web => "web",
         }
     }
 
@@ -28,24 +37,20 @@ impl Kind {
     }
 }
 
-/// A tab's group from its panes in reading order, each true when NyX
-/// started an editor on a file in it: a file tab when the first one is.
-/// A split made beside the editor keeps the tab a file tab; once the
-/// editor's pane is gone it is a session.
-pub fn kind(editors: impl IntoIterator<Item = bool>) -> Kind {
-    match editors.into_iter().next() {
-        Some(true) => Kind::File,
-        _ => Kind::Session,
-    }
+/// A tab's group from the kinds of its panes in reading order: the first
+/// pane's. A split made beside an editor or a page keeps the tab in its
+/// group; once that pane is gone the next one decides.
+pub fn kind(panes: impl IntoIterator<Item = Kind>) -> Kind {
+    panes.into_iter().next().unwrap_or_default()
 }
 
-/// Whether a pane NyX started counts as a file's for `kind`: it runs an
+/// Whether a pane NyX started is of the kind `File`: it runs an
 /// editor on a file, or `nyx view` on an image (a preview with no source).
 pub fn opens_file(editor: Option<crate::startup::Editor>) -> bool {
     editor.is_some()
 }
 
-/// Puts the sessions before the files, each group keeping its order;
+/// Puts the groups in the order of `Kind`, each keeping its own order;
 /// `active` follows its tab. True if a tab moved.
 pub fn regroup<T>(tabs: &mut Vec<T>, active: &mut usize, kind: impl Fn(&T) -> Kind) -> bool {
     let kinds: Vec<Kind> = tabs.iter().map(&kind).collect();
@@ -90,7 +95,7 @@ pub fn after_close(kinds: &[Kind], active: usize, closed: usize) -> Option<usize
 /// from that group's folded chip.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Recent {
-    last: [Option<u64>; 2],
+    last: [Option<u64>; Kind::COUNT],
 }
 
 impl Recent {
@@ -115,15 +120,26 @@ mod tests {
 
     #[test]
     fn the_first_pane_decides() {
-        assert_eq!(kind([true]), Kind::File);
-        assert_eq!(kind([false]), Kind::Session);
-        // A shell split beside the editor: still the file's tab.
-        assert_eq!(kind([true, false]), Kind::File);
-        // The editor's pane closed, or a shell on the left: a session.
-        assert_eq!(kind([false, true]), Kind::Session);
+        for k in Kind::ALL {
+            assert_eq!(kind([k]), k);
+        }
+        // A shell split beside the editor or the page: still its tab.
+        assert_eq!(kind([Kind::File, Kind::Session]), Kind::File);
+        assert_eq!(kind([Kind::Web, Kind::Session, Kind::File]), Kind::Web);
+        // That pane closed, or a shell on the left: a session.
+        assert_eq!(kind([Kind::Session, Kind::File]), Kind::Session);
+        assert_eq!(kind([Kind::Session, Kind::Web]), Kind::Session);
         assert_eq!(kind(std::iter::empty()), Kind::Session);
-        assert_eq!(Kind::Session.name(), "session");
-        assert_eq!(Kind::File.name(), "file");
+        assert_eq!(Kind::ALL.map(Kind::name), ["session", "file", "web"]);
+    }
+
+    /// `ALL` lists each group once, at its index, in the order they sort.
+    #[test]
+    fn all_is_in_order() {
+        for (i, k) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(k.index(), i);
+        }
+        assert!(Kind::ALL.is_sorted());
     }
 
     #[test]
@@ -131,19 +147,17 @@ mod tests {
         use crate::startup::Editor;
         for editor in [Editor::Builtin, Editor::External, Editor::View] {
             assert!(opens_file(Some(editor)), "{editor:?}");
-            assert_eq!(kind([opens_file(Some(editor)), opens_file(None)]), Kind::File);
         }
         assert!(!opens_file(None));
-        assert_eq!(kind([opens_file(None), opens_file(Some(Editor::View))]), Kind::Session);
     }
 
     #[test]
     fn interleaved_tabs_are_sorted_stably() {
         use Kind::*;
-        let mut tabs = vec![(0, File), (1, Session), (2, File), (3, Session), (4, Session)];
-        let mut active = 2;
+        let mut tabs = vec![(5, Web), (0, File), (1, Session), (2, File), (6, Web), (3, Session), (4, Session)];
+        let mut active = 3;
         assert!(regroup(&mut tabs, &mut active, |t| t.1));
-        assert_eq!(tabs.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 3, 4, 0, 2]);
+        assert_eq!(tabs.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 3, 4, 0, 2, 5, 6]);
         assert_eq!(tabs[active].0, 2);
         // Already in order: nothing moves.
         assert!(!regroup(&mut tabs, &mut active, |t| t.1));
@@ -173,6 +187,13 @@ mod tests {
         assert_eq!(r.pick(File, &moved), None);
         assert_eq!(r.pick(Session, &moved), Some(0));
         assert_eq!(r.pick(File, &[]), None);
+        // The web pages have their own.
+        let tabs = [(10, Session), (20, File), (30, Web), (31, Web)];
+        assert_eq!(r.pick(Web, &tabs), Some(3));
+        r.note(Web, 30);
+        assert_eq!(r.pick(Web, &tabs), Some(2));
+        assert_eq!(r.pick(File, &tabs), Some(1));
+        assert_eq!(r.pick(Web, &tabs[..2]), None);
     }
 
     #[test]
@@ -194,6 +215,12 @@ mod tests {
         assert_eq!(after_close(&k, 2, 0), Some(1));
         assert_eq!(after_close(&k, 2, 3), Some(2));
         assert_eq!(after_close(&k, 0, 3), Some(0));
+        let k = [Session, File, Web, Web];
+        assert_eq!(after_close(&k, 2, 2), Some(2));
+        assert_eq!(after_close(&k, 3, 3), Some(2));
+        // The only file: the web page after it. The only page: the file.
+        assert_eq!(after_close(&k, 1, 1), Some(1));
+        assert_eq!(after_close(&k[..3], 2, 2), Some(1));
         // The last tab, or a tab out of range.
         assert_eq!(after_close(&[File], 0, 0), None);
         assert_eq!(after_close(&[], 0, 0), None);
@@ -206,12 +233,10 @@ mod tests {
     fn after_close_matches_a_model() {
         for seed in 1..300u64 {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-            let ns = r.below(5);
-            let nf = r.below(5);
-            if ns + nf < 2 {
+            let kinds: Vec<Kind> = Kind::ALL.into_iter().flat_map(|k| std::iter::repeat_n(k, r.below(5))).collect();
+            if kinds.len() < 2 {
                 continue;
             }
-            let kinds: Vec<Kind> = (0..ns + nf).map(|i| if i < ns { Kind::Session } else { Kind::File }).collect();
             let active = r.below(kinds.len());
             let closed = r.below(kinds.len());
             let next = after_close(&kinds, active, closed).expect("a tab left");
@@ -253,7 +278,7 @@ mod tests {
             for _ in 0..80 {
                 match r.below(5) {
                     0 | 1 => {
-                        let kind = if r.below(2) == 0 { Kind::Session } else { Kind::File };
+                        let kind = Kind::ALL[r.below(Kind::COUNT)];
                         tabs.push((next, kind));
                         active = tabs.len() - 1;
                         regroup(&mut tabs, &mut active, |t| t.1);
@@ -275,14 +300,15 @@ mod tests {
                         }
                     }
                     3 if !tabs.is_empty() => {
-                        // A split tab loses its editor: a session now.
+                        // A split tab loses its editor or its page: a
+                        // session now.
                         let i = r.below(tabs.len());
                         let id = tabs[i].0;
                         tabs[i].1 = Kind::Session;
                         regroup(&mut tabs, &mut active, |t| t.1);
                         let at = model.iter().position(|t| t.0 == id).unwrap();
                         let t = model.remove(at);
-                        if t.1 == Kind::File {
+                        if t.1 != Kind::Session {
                             let to = model.iter().rposition(|t| t.1 == Kind::Session).map_or(0, |i| i + 1);
                             model.insert(to, (id, Kind::Session));
                         } else {
@@ -301,7 +327,7 @@ mod tests {
                 assert_eq!(tabs, model, "seed {seed}");
                 assert!(tabs.windows(2).all(|w| w[0].1 <= w[1].1), "seed {seed}");
                 assert_eq!(tabs.get(active).map(|t| t.0), model_active, "seed {seed}");
-                for kind in [Kind::Session, Kind::File] {
+                for kind in Kind::ALL {
                     let pick = recent.pick(kind, &tabs);
                     assert_eq!(pick.is_some(), tabs.iter().any(|t| t.1 == kind), "seed {seed}");
                     assert!(pick.is_none_or(|i| tabs[i].1 == kind), "seed {seed}");

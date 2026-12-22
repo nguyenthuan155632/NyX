@@ -1,0 +1,4470 @@
+//! The app's side of browsing: what a web pane holds, what a command from
+//! an agent leads to, and what the person is asked first. Plain functions
+//! and state, so they can be tested without a window.
+//!
+//! The app owns one `Page` per web pane. It feeds it commands, events of the
+//! web view and the time, and carries out the `Effect`s it gets back, in
+//! their order. One step runs at a time: what comes meanwhile waits in line.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use crate::actions;
+use crate::pagescript::{self, ElementKind, Found, Snapshot, Submit, Target};
+use crate::tabs::Rename;
+use crate::webpanes;
+use crate::webview::browser::Permission;
+pub use crate::webview::browser::{Failure, Profile, State};
+
+/// How long a load is waited for by a command that waits `timeout` for its
+/// reply. A little longer than that: it is the one to say that time is up.
+fn patience(timeout: Option<Duration>) -> Duration {
+    timeout.map_or(PATIENCE, |t| t.min(MOST_PATIENCE) + Duration::from_secs(1)).max(PATIENCE)
+}
+
+/// How long a click is shown on the page before it lands.
+pub const LANDS: Duration = Duration::from_millis(800);
+/// How long after a step a load may still start before the page counts as
+/// settled.
+const QUIET: Duration = Duration::from_millis(400);
+/// The same after typing, which seldom leads anywhere.
+const QUIET_TYPED: Duration = Duration::from_millis(150);
+/// How long a click that ended well may still lead somewhere: some pages
+/// check a form, or wait for a server, before they send it.
+const LATE: Duration = Duration::from_secs(5);
+/// How long a prompt is shown before it can be allowed: a press meant for
+/// the one before it, or for something else, must not land on it.
+const READ_FIRST: Duration = Duration::from_millis(500);
+/// The longest a load, or an answer from the page, is waited for, unless the
+/// command says it waits longer.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// The longest a command can make it.
+const MOST_PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often the page is asked what the person edited while they have it.
+const LOOK: Duration = Duration::from_secs(1);
+/// The longest the last of those answers is waited for after a hand back.
+const HAND_BACK: Duration = Duration::from_secs(2);
+/// Most elements an `open` lists; `read` shows all of them in the text.
+const LISTED: usize = 50;
+/// Most characters of an element's name in that list.
+const NAME: usize = 120;
+/// Most characters the address row takes.
+const MOST_ADDRESS: usize = 2048;
+/// The reply about a prompt the person refused.
+const DENIED: &str = "denied  the person chose Don’t allow";
+/// The reply about a prompt whose page went before it was answered.
+const PAGE_WENT: &str = "stale-ref  the page went on to another before the person answered; read it again";
+/// Most characters of a page's dialog that an agent is told.
+const MOST_DIALOG: usize = 300;
+/// Most bytes of a reply. The command line cuts one at 1 MiB without a
+/// word, so it is cut here, and says so.
+const REPLY: usize = 200_000;
+/// Most files a page sends with no click of the person before it is refused
+/// more: the first, and those asked about.
+const MOST_FILES: u32 = 20;
+/// Most questions of the page itself in line; more are refused.
+const MOST_WANTS: usize = 32;
+/// Why a page's file is refused by then.
+const NO_MORE_FILES: &str = "This page may send no more files by itself";
+/// Log lines kept.
+const LOG: usize = 100;
+/// Most different things a page is refused that the log tells of, until the
+/// agent goes on: a page can make up as many as it likes.
+const TOLD: usize = 8;
+/// Results of answered prompts kept, for a `wait` that comes late.
+const OUTCOMES: usize = 16;
+/// The search `address` uses unless the config names another.
+pub const SEARCH: &str = "https://duckduckgo.com/?q=";
+/// This Mac, as the host of a URL: never asked about.
+const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+/// The sites the person always allows, until NyX quits. Clones share one set.
+#[derive(Clone, Debug, Default)]
+pub struct Hosts(Rc<RefCell<BTreeSet<String>>>);
+
+impl Hosts {
+    pub fn allow(&self, host: &str) {
+        self.0.borrow_mut().insert(host.to_string());
+    }
+
+    pub fn contains(&self, host: &str) -> bool {
+        self.0.borrow().contains(host)
+    }
+
+    fn list(&self) -> Vec<String> {
+        self.0.borrow().iter().cloned().collect()
+    }
+}
+
+/// What all pages are given.
+#[derive(Clone, Debug)]
+pub struct Shared {
+    pub hosts: Hosts,
+    /// The search URL prefix of the config (see `address`).
+    pub search: String,
+    /// Hours and minutes for the log (see `local_time`).
+    pub clock: fn() -> (u8, u8),
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self { hosts: Hosts::default(), search: SEARCH.to_string(), clock: local_time }
+    }
+}
+
+/// Hours and minutes of the local time now.
+pub fn local_time() -> (u8, u8) {
+    // SAFETY: `time` accepts a null pointer and then only returns the time.
+    let t = unsafe { libc::time(std::ptr::null_mut()) };
+    // SAFETY: `tm` holds numbers and a pointer, for which all zeros is valid.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals; localtime_r writes only `tm`.
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    (tm.tm_hour as u8, tm.tm_min as u8)
+}
+
+/// Who acts on the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Driver {
+    Person,
+    /// The program in the terminal pane that sent the commands (`claude`, `codex`).
+    Agent(String),
+    /// The person took over from this program.
+    Paused(String),
+}
+
+/// What the person is asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Open a site that was not allowed yet. `link`: the element followed, if any.
+    Site { link: Option<(u32, String)>, from: String, url: String },
+    Submit { id: u32, name: String, submit: Submit },
+    Password { id: u32, name: String, chars: usize, host: String },
+    /// Keep a file the page sends. `name`: the file's, as it will be saved.
+    /// `by_page`: the page sends it by itself, and no agent waits for it.
+    Download { name: String, host: String, by_page: bool },
+    /// The page wants to use something of this Mac. `what` follows "wants
+    /// to": "use your camera".
+    Permission { host: String, what: &'static str },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prompt {
+    /// `p<id>`
+    pub id: u32,
+    pub ask: Ask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Deny,
+    Once,
+    /// Only offered for `Ask::Site`, where it lasts until NyX quits, and for
+    /// `Ask::Permission`, where whoever asked keeps it.
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Open,
+    Click,
+    Type,
+    Read,
+    Ask,
+    You,
+    Back,
+    Forward,
+    Reload,
+    Shot,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogLine {
+    /// Hours and minutes, local time.
+    pub at: (u8, u8),
+    pub verb: Verb,
+    pub text: String,
+    /// Right-hand note: `ok`, `waiting for you`, `not pressed`, `now`, `lands in 0.8 s`.
+    pub note: String,
+}
+
+/// What the page band shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    Blank,
+    Page,
+    Failed { url: String, failure: Failure },
+}
+
+/// What the pane's chrome draws. Borrowed from `Page`.
+pub struct View<'a> {
+    pub url: &'a str,
+    pub title: &'a str,
+    pub secure: bool,
+    pub loading: bool,
+    pub progress: f64,
+    pub can_back: bool,
+    pub can_forward: bool,
+    /// The address while the person edits it.
+    pub editing: Option<&'a Rename>,
+    pub driver: &'a Driver,
+    pub profile: Profile,
+    /// The driver bar's second line: the step that finished, and the one
+    /// under way. While the person has the page, `now` is what they edited
+    /// so far (`you edited e4`), or empty.
+    pub last: &'a str,
+    pub now: &'a str,
+    pub prompt: Option<&'a Prompt>,
+    /// Oldest first; the chrome shows the last three.
+    pub log: &'a [LogLine],
+    pub shown: &'a Shown,
+    /// Left text of the pane's status line: `Loaded`, `Loading`, an error
+    /// name, or where the link about to be clicked leads.
+    pub status: &'a str,
+    /// The page said or asked something, and stands still until the person
+    /// answers it.
+    pub dialog: bool,
+}
+
+/// What an agent asks of the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Open(String),
+    Read(Vec<u32>),
+    Click(u32),
+    Type(u32, String),
+    /// Wait for a prompt's answer (`Some(id)`), or for the person to hand
+    /// back; that one ends as soon as the page needs the person.
+    Wait(Option<u32>),
+    Back,
+    Forward,
+    Reload,
+    Shot(PathBuf),
+    Status,
+}
+
+/// `e14` as 14, with `letter` `e`.
+fn numbered(word: &str, letter: char) -> Option<u32> {
+    let digits = word.strip_prefix(letter)?;
+    if digits.bytes().all(|b| b.is_ascii_digit()) { digits.parse().ok() } else { None }
+}
+
+/// The words after `nyx web`, as the command line sent them.
+pub fn parse_command(args: &[String]) -> Result<Command, String> {
+    let (word, rest) = args.split_first().ok_or("no command given")?;
+    let element = |w: &String| numbered(w, 'e').ok_or_else(|| format!("{w:?} is not a reference like e14"));
+    let alone = |command: Command| if rest.is_empty() { Ok(command) } else { Err(format!("{word} takes nothing after it")) };
+    match word.as_str() {
+        "open" => {
+            let url = rest.join(" ");
+            if url.trim().is_empty() { Err("open needs an address".into()) } else { Ok(Command::Open(url)) }
+        }
+        "read" => Ok(Command::Read(rest.iter().map(element).collect::<Result<_, _>>()?)),
+        "click" => match rest {
+            [id] => Ok(Command::Click(element(id)?)),
+            _ => Err("click needs one reference, like e14".into()),
+        },
+        "type" => match rest {
+            [id, text] => Ok(Command::Type(element(id)?, text.clone())),
+            _ => Err("type needs a reference and one text, in quotes".into()),
+        },
+        "wait" => match rest {
+            [] => Ok(Command::Wait(None)),
+            [id] => numbered(id, 'p').map(|id| Command::Wait(Some(id))).ok_or_else(|| format!("{id:?} is not a prompt like p2")),
+            _ => Err("wait takes one prompt, like p2".into()),
+        },
+        "back" => alone(Command::Back),
+        "forward" => alone(Command::Forward),
+        "reload" => alone(Command::Reload),
+        "status" => alone(Command::Status),
+        "shot" => match rest {
+            [file] if file.starts_with('/') => Ok(Command::Shot(file.into())),
+            _ => Err("shot needs the full path of one file".into()),
+        },
+        _ => Err(format!("there is no command {word:?}")),
+    }
+}
+
+/// What the app carries out for a page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Load(String),
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    /// `gesture`: the page may do what it may after a click of the person,
+    /// such as open a window.
+    Eval { tag: u64, script: String, gesture: bool },
+    Shot { tag: u64, file: PathBuf },
+    Guard(Option<Vec<String>>),
+    /// The one form the page may send while there is a guard: where to.
+    Form(Option<String>),
+    /// The answer to the command that came with this ticket.
+    Reply { ticket: u64, text: String },
+    /// Open in the system's browser.
+    OpenSystem(String),
+    /// Download `id` may be saved, or not.
+    Download { id: u64, go: bool },
+    /// The answer to what the page asked with this number. `keep`: the host
+    /// may always use it from now on.
+    Permit { id: u64, host: String, kind: Permission, allow: bool, keep: bool },
+    Redraw,
+}
+
+/// What a step does.
+#[derive(Clone, Debug)]
+enum Act {
+    /// `link`: the element whose link this follows.
+    Open { url: String, link: Option<(u32, String)> },
+    Click { id: u32, name: String, href: Option<String> },
+    Type { id: u32, name: String, text: String, password: bool },
+    Read(Vec<u32>),
+    Back,
+    Forward,
+    Reload,
+    Shot(PathBuf),
+    /// Keep the file of download `id`. Not a step of its own: it is only
+    /// held by a prompt.
+    Download { id: u64, name: String },
+    /// The person handed back: what they changed is read.
+    HandBack,
+}
+
+impl Act {
+    /// The step a command asks for; `None` for those that only ask.
+    fn of(command: Command) -> Option<Act> {
+        Some(match command {
+            Command::Open(url) => Act::Open { url, link: None },
+            Command::Read(ids) => Act::Read(ids),
+            Command::Click(id) => Act::Click { id, name: String::new(), href: None },
+            Command::Type(id, text) => Act::Type { id, name: String::new(), text, password: false },
+            Command::Back => Act::Back,
+            Command::Forward => Act::Forward,
+            Command::Reload => Act::Reload,
+            Command::Shot(file) => Act::Shot(file),
+            Command::Wait(_) | Command::Status => return None,
+        })
+    }
+
+    fn verb(&self) -> Verb {
+        match self {
+            Act::Open { .. } => Verb::Open,
+            Act::Click { .. } => Verb::Click,
+            Act::Type { .. } => Verb::Type,
+            Act::Read(_) => Verb::Read,
+            Act::Back => Verb::Back,
+            Act::Forward => Verb::Forward,
+            Act::Reload => Verb::Reload,
+            Act::Shot(_) => Verb::Shot,
+            Act::Download { .. } => Verb::Ask,
+            Act::HandBack => Verb::You,
+        }
+    }
+
+    /// The step in the log, after its verb. What is typed is not shown until
+    /// the page said that the field is no password field.
+    fn subject(&self) -> String {
+        match self {
+            Act::Open { url, .. } => short(url).to_string(),
+            Act::Click { id, name, .. } => named(*id, name),
+            Act::Type { id, name, text, password } => {
+                let chars = text.chars().count();
+                let what = if *password {
+                    count(chars, "hidden character")
+                } else if name.is_empty() || chars > 40 {
+                    count(chars, "character")
+                } else {
+                    quoted(text)
+                };
+                format!("{what} into {}", format!("e{id} {name}").trim_end())
+            }
+            Act::Read(ids) if ids.is_empty() => "the page".into(),
+            Act::Read(ids) => list(ids),
+            Act::Back => "the page before".into(),
+            Act::Forward => "the page after".into(),
+            Act::Reload => "the page again".into(),
+            Act::Shot(file) => format!("the page to {}", file.file_name().unwrap_or_default().to_string_lossy()),
+            Act::Download { name, .. } => format!("download {}", quoted(name)),
+            Act::HandBack => "handed back".into(),
+        }
+    }
+
+    /// The step under way, for the driver bar.
+    fn doing(&self) -> String {
+        match self {
+            Act::Open { url, .. } => format!("opening {}", short(url)),
+            Act::Click { id, href: Some(href), .. } => format!("click e{id}, opens {}", short(href)),
+            Act::Click { id, .. } => format!("click e{id}"),
+            Act::Type { id, .. } => format!("typing into e{id}"),
+            Act::Read(_) => format!("reading {}", self.subject()),
+            Act::Back => "going back".into(),
+            Act::Forward => "going forward".into(),
+            Act::Reload => "loading the page again".into(),
+            Act::Shot(_) => "taking a picture".into(),
+            Act::Download { name, .. } => format!("downloading {}", quoted(name)),
+            Act::HandBack => "reading what you changed".into(),
+        }
+    }
+
+    /// The step once it ended, for the driver bar.
+    fn did(&self, ok: bool) -> String {
+        let (did, could_not) = match self {
+            Act::Open { url, .. } => (format!("opened {}", short(url)), format!("open {}", short(url))),
+            Act::Click { id, .. } => (format!("clicked e{id}"), format!("click e{id}")),
+            Act::Type { id, .. } => (format!("typed into e{id}"), format!("type into e{id}")),
+            Act::Read(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
+            Act::Back => ("went back".into(), "go back".into()),
+            Act::Forward => ("went forward".into(), "go forward".into()),
+            Act::Reload => ("loaded the page again".into(), "load the page again".into()),
+            Act::Shot(_) => ("took a picture".into(), "take a picture".into()),
+            Act::Download { name, .. } => (format!("downloaded {}", quoted(name)), format!("download {}", quoted(name))),
+            Act::HandBack => return "you handed back".into(),
+        };
+        if ok { did } else { format!("couldn’t {could_not}") }
+    }
+
+    /// What the agent is told of a step the person's take over ended:
+    /// `begun` when it had already reached the page.
+    fn cut(&self, begun: bool) -> String {
+        match (self, begun) {
+            (Act::Open { url, .. }, false) => format!("{} was not opened", short(url)),
+            (Act::Open { url, .. }, true) => format!("{} was loading", short(url)),
+            (Act::Click { id, .. }, false) => format!("e{id} was not pressed"),
+            (Act::Click { id, .. }, true) => format!("e{id} was already pressed"),
+            (Act::Type { id, .. }, false) => format!("nothing was typed into e{id}"),
+            (Act::Type { id, .. }, true) => format!("e{id} was already filled"),
+            (Act::Read(_), _) => "the page was not read".into(),
+            (Act::Shot(_), false) => "no picture was taken".into(),
+            (Act::Shot(_), true) => "the picture was being taken".into(),
+            (Act::Download { name, .. }, _) => format!("{} was not downloaded", quoted(name)),
+            (Act::Back | Act::Forward | Act::Reload | Act::HandBack, false) => "the page was left as it was".into(),
+            (Act::Back | Act::Forward | Act::Reload | Act::HandBack, true) => "the page was loading".into(),
+        }
+    }
+
+    /// The same, as a note in the log.
+    fn cut_note(&self) -> &'static str {
+        match self {
+            Act::Open { .. } => "not opened",
+            Act::Click { .. } => "not pressed",
+            Act::Type { .. } => "not typed",
+            Act::Download { .. } => "not downloaded",
+            _ => "stopped",
+        }
+    }
+}
+
+impl Act {
+    /// Ends the download this holds, which was not allowed.
+    fn no_download(&self) -> Option<Effect> {
+        if let Act::Download { id, .. } = self { Some(Effect::Download { id: *id, go: false }) } else { None }
+    }
+}
+
+/// Where a step stands. The numbers are the tags of the scripts it waits for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// The element is asked what acting on it would do.
+    Describe(u64),
+    /// The click is shown on the page and lands at this time.
+    Lands(Instant),
+    /// The click itself. The script refuses it when what a form sends is no
+    /// longer what the last `describe` told.
+    Press(u64),
+    Fill(u64),
+    /// The page loads. `quiet`: when it counts as settled if no load starts.
+    Load { quiet: Option<Instant> },
+    /// The page's elements are numbered and listed.
+    Number(u64),
+    Text(u64),
+    Shoot(u64),
+    Changes(u64),
+}
+
+/// The step under way.
+#[derive(Debug)]
+struct Job {
+    act: Act,
+    stage: Stage,
+    /// Who gets the result: the command's ticket, or those waiting for the
+    /// prompt that allowed it.
+    tickets: Vec<u64>,
+    /// The prompt that allowed it.
+    prompt: Option<u32>,
+    /// Its line in the log.
+    line: Option<u64>,
+    /// When it is given up, and how long after the last sign of life.
+    until: Instant,
+    patience: Duration,
+    /// What went wrong while a load may still explain it.
+    error: Option<String>,
+    /// The click whose answer is still to come though a load ended: it may
+    /// tell that nothing was pressed.
+    press: Option<u64>,
+    /// For an address opened: whether its page got here.
+    arrived: bool,
+    /// Where the form goes that the person allowed to be sent.
+    sends: Option<String>,
+    /// What the page opened tried meanwhile and was refused, told with a
+    /// result that is good.
+    aside: Option<String>,
+}
+
+/// A click that ended well and led nowhere yet.
+#[derive(Debug)]
+struct Late {
+    /// Where the form goes that the person allowed with it.
+    form: Option<String>,
+    /// `None` until the clock is known, and while a dialog holds the page.
+    until: Option<Instant>,
+}
+
+impl Job {
+    /// Whether a navigation starting now is taken for this step's doing.
+    fn leads(&self) -> bool {
+        match self.stage {
+            Stage::Press(_) | Stage::Fill(_) | Stage::Load { .. } => true,
+            // A page that sends an address opened on to another.
+            Stage::Number(_) => matches!(self.act, Act::Open { .. }),
+            _ => false,
+        }
+    }
+
+    /// Whether it already acted on the page.
+    fn begun(&self) -> bool {
+        matches!(self.stage, Stage::Press(_) | Stage::Fill(_) | Stage::Load { .. } | Stage::Number(_) | Stage::Shoot(_))
+    }
+}
+
+/// An open prompt and what happens when it is allowed.
+#[derive(Debug)]
+struct Asked {
+    prompt: Prompt,
+    held: Act,
+    line: u64,
+    waiters: Vec<u64>,
+    /// When it was first on screen.
+    seen: Option<Instant>,
+    /// How long the step it allows is waited for.
+    patience: Duration,
+    /// The page asked for it by itself, with no step of the agent leading there.
+    unasked: bool,
+}
+
+/// What a page asks by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wanted {
+    Use(Permission),
+    /// Send a file, the download of the question's number.
+    Send,
+}
+
+/// What the page itself asks. No step of the agent waits for it, only a
+/// `wait` that names its prompt.
+#[derive(Debug)]
+struct Want {
+    id: u64,
+    what: Wanted,
+    prompt: Prompt,
+    host: String,
+    /// Its line in the log, while an agent drives.
+    line: Option<u64>,
+    seen: Option<Instant>,
+    waiters: Vec<u64>,
+}
+
+/// A download the person allowed the agent, until it is over.
+#[derive(Debug)]
+struct Saving {
+    id: u64,
+    name: String,
+    prompt: u32,
+    line: u64,
+    waiters: Vec<u64>,
+}
+
+/// The time the person has the page after taking over.
+#[derive(Debug)]
+struct Pause {
+    /// The page's address when it began.
+    url: String,
+    edits: Vec<(u32, String)>,
+    /// When the page is next asked what was edited, and the tags of the
+    /// questions it has not answered: each answer tells only what is new.
+    look: Instant,
+    asked: Vec<u64>,
+    waiters: Vec<u64>,
+}
+
+/// One web pane.
+pub struct Page {
+    profile: Profile,
+    shared: Shared,
+    driver: Driver,
+    state: State,
+    shown: Shown,
+    editing: Option<Rename>,
+    last: String,
+    now: String,
+    status: String,
+    log: Vec<LogLine>,
+    /// Log lines dropped so far: line `n` is at `n - dropped`.
+    dropped: u64,
+    /// The last tag given to a script or a picture.
+    tag: u64,
+    /// The first element number not used yet in this pane.
+    next: u32,
+    /// The tags of the scripts that may hand out numbers and are not
+    /// answered yet.
+    numbering: Vec<u64>,
+    /// The last prompt number given.
+    prompts: u32,
+    asked: Option<Asked>,
+    /// A download that is asked about once the step under way ends: its
+    /// number, name and host.
+    offered: Option<(u64, String, String)>,
+    saving: Vec<Saving>,
+    /// The person clicked in the page, or went to another, since it last sent
+    /// a file or came.
+    touched: bool,
+    /// The files the page sent by itself, counting the first in any case.
+    sent: u32,
+    /// What the page wants by itself, asked one after the other.
+    wants: VecDeque<Want>,
+    /// What the person refused this page: it is not asked for again.
+    unwanted: Vec<(String, Permission)>,
+    /// What the dialog says that the page waits in.
+    dialog: Option<String>,
+    job: Option<Job>,
+    /// Ticket, agent, step, and how long the step is waited for.
+    queue: VecDeque<(u64, String, Act, Duration)>,
+    pause: Option<Pause>,
+    /// The tickets, among those that wait, of a `wait` that named no prompt.
+    plain: Vec<u64>,
+    /// What a hand back nobody was waiting for changed.
+    resumed: Option<String>,
+    /// What became of the answered prompts.
+    outcomes: VecDeque<(u32, String)>,
+    /// Whether an agent opened an address yet, and the host the first named.
+    opened: bool,
+    home: Option<String>,
+    /// The host allowed only for the step under way.
+    once: Option<String>,
+    /// The hosts the person refused since the agent last went to a page.
+    refused: BTreeSet<String>,
+    /// The person refused where the page wanted to go by itself: it asks no
+    /// more until the agent goes to another page.
+    hushed: bool,
+    /// Where the page wants to go by itself, asked once the step ends.
+    wanted: Option<String>,
+    /// What the log told of that the page was refused.
+    told: BTreeSet<String>,
+    late: Option<Late>,
+    /// The guard as the web view has it.
+    guard: Option<Vec<String>>,
+    /// The form that may be sent, as the web view has it.
+    form: Option<String>,
+    /// Why the page would not load again, until it does.
+    notice: Option<String>,
+}
+
+impl Page {
+    /// `agent`: the program that opened it, for a page an agent opened.
+    pub fn new(profile: Profile, agent: Option<String>, shared: &Shared) -> Page {
+        Page {
+            profile,
+            shared: shared.clone(),
+            driver: agent.map_or(Driver::Person, Driver::Agent),
+            state: State::default(),
+            shown: Shown::Blank,
+            editing: None,
+            last: String::new(),
+            now: String::new(),
+            status: String::new(),
+            log: Vec::new(),
+            dropped: 0,
+            tag: 0,
+            next: 1,
+            numbering: Vec::new(),
+            prompts: 0,
+            asked: None,
+            offered: None,
+            saving: Vec::new(),
+            touched: false,
+            sent: 0,
+            wants: VecDeque::new(),
+            plain: Vec::new(),
+            unwanted: Vec::new(),
+            dialog: None,
+            job: None,
+            queue: VecDeque::new(),
+            pause: None,
+            resumed: None,
+            outcomes: VecDeque::new(),
+            opened: false,
+            home: None,
+            once: None,
+            refused: BTreeSet::new(),
+            hushed: false,
+            wanted: None,
+            told: BTreeSet::new(),
+            late: None,
+            guard: None,
+            form: None,
+            notice: None,
+        }
+    }
+
+    pub fn view(&self) -> View<'_> {
+        let failed = matches!(self.shown, Shown::Failed { .. });
+        View {
+            url: self.url(),
+            title: if failed { "" } else { &self.state.title },
+            secure: self.state.secure && !failed,
+            loading: self.state.loading,
+            progress: self.state.progress,
+            can_back: self.state.can_back || self.covered(),
+            can_forward: self.state.can_forward,
+            editing: self.editing.as_ref(),
+            driver: &self.driver,
+            profile: self.profile,
+            last: &self.last,
+            now: &self.now,
+            prompt: self.open_prompt(),
+            log: &self.log,
+            shown: &self.shown,
+            status: &self.status,
+            dialog: self.dialog.is_some(),
+        }
+    }
+
+    /// The prompt the person sees: the agent's, else the page's own.
+    fn open_prompt(&self) -> Option<&Prompt> {
+        self.asked.as_ref().map(|a| &a.prompt).or(self.wants.front().map(|w| &w.prompt))
+    }
+
+    /// A command from the agent `name`. Every command gets exactly one `Reply`
+    /// with its ticket, now or from a later call. `timeout`: how long the
+    /// agent said it waits for that.
+    pub fn command(&mut self, ticket: u64, name: &str, command: Command, timeout: Option<Duration>, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let patience = patience(timeout);
+        match command {
+            Command::Wait(id) => self.wait(ticket, id, patience, now, &mut out),
+            Command::Status => {
+                let text = self.where_it_is();
+                reply(&mut out, &[ticket], &text);
+            }
+            command => {
+                if let Driver::Paused(_) = self.driver {
+                    reply(&mut out, &[ticket], "paused  the person has the page");
+                } else if let Some(act) = Act::of(command) {
+                    self.queue.push_back((ticket, name.to_string(), act, patience));
+                }
+            }
+        }
+        self.settle(out, now)
+    }
+
+    /// Address, title, loading, progress or history changed.
+    pub fn changed(&mut self, state: State, now: Instant) -> Vec<Effect> {
+        if state == self.state {
+            return Vec::new();
+        }
+        let started = state.loading && !self.state.loading;
+        let stopped = !state.loading && self.state.loading;
+        self.state = state;
+        if started {
+            self.shown = Shown::Page;
+        }
+        if let Some(job) = &mut self.job {
+            match &mut job.stage {
+                Stage::Load { quiet } if started => {
+                    *quiet = None;
+                    job.until = now + job.patience;
+                    job.error = None;
+                }
+                // Its end or its failure is told next; a load that was
+                // stopped has neither.
+                Stage::Load { quiet } if stopped && quiet.is_none() => *quiet = Some(now + QUIET),
+                _ => {}
+            }
+        }
+        self.settle(vec![Effect::Redraw], now)
+    }
+
+    /// The page of a load took the place of the one before.
+    pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        // A page the person went to, or the last click led to after all, is
+        // another one, which was refused nothing yet.
+        let mut other = !matches!(self.driver, Driver::Agent(_)) || self.late.take().is_some();
+        if let Some(job) = &mut self.job {
+            job.arrived = true;
+            if job.leads() {
+                // The form was sent, or its page is gone.
+                job.sends = None;
+                other = true;
+            }
+        }
+        if other {
+            self.calm();
+        }
+        self.wanted = None;
+        self.notice = None;
+        self.unwanted.clear();
+        // A page that goes on to another by itself does not start anew.
+        if std::mem::take(&mut self.touched) || matches!(self.driver, Driver::Agent(_)) {
+            self.sent = 0;
+        }
+        for want in std::mem::take(&mut self.wants) {
+            self.outcome(want.prompt.id, PAGE_WENT);
+            reply(&mut out, &want.waiters, PAGE_WENT);
+            if want.what == Wanted::Send {
+                out.push(Effect::Download { id: want.id, go: false });
+            }
+            out.push(Effect::Redraw);
+        }
+        // What was asked about is gone with its page.
+        if self.asked.as_ref().is_some_and(|a| matches!(a.prompt.ask, Ask::Submit { .. } | Ask::Password { .. }))
+            && let Some(asked) = self.asked.take()
+        {
+            self.note(asked.line, "page left");
+            self.last = asked.held.did(false);
+            self.now.clear();
+            self.outcome(asked.prompt.id, PAGE_WENT);
+            reply(&mut out, &asked.waiters, PAGE_WENT);
+            out.push(Effect::Redraw);
+        }
+        self.settle(out, now)
+    }
+
+    /// The main frame finished loading.
+    pub fn finished(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = vec![Effect::Redraw];
+        // The end of the page before the one being opened.
+        if self.job.as_ref().is_some_and(|job| matches!((&job.act, job.stage), (Act::Open { .. }, Stage::Load { .. })) && !job.arrived) {
+            return self.settle(out, now);
+        }
+        self.state.loading = false;
+        self.shown = Shown::Page;
+        if let Some(job) = &mut self.job {
+            match job.stage {
+                Stage::Load { .. } => {
+                    job.error = None;
+                    self.loaded(now, &mut out);
+                }
+                // The end of a load from before the click, or of one the
+                // click started before it was answered: a moment tells.
+                Stage::Press(tag) => {
+                    job.press = Some(tag);
+                    job.stage = Stage::Load { quiet: Some(now + QUIET) };
+                }
+                _ => {}
+            }
+        }
+        if matches!(self.driver, Driver::Paused(_)) {
+            // A new page knows nothing of the watch on the one before.
+            self.eval(pagescript::watch(), &mut out);
+            let url = self.state.url.clone();
+            if let Some(pause) = &mut self.pause {
+                pause.look = now + LOOK;
+                if pause.url != url {
+                    self.write(Verb::You, format!("opened {}", short(&url)), "");
+                }
+            }
+        }
+        self.settle(out, now)
+    }
+
+    /// The main frame could not load `url`.
+    pub fn failed(&mut self, url: String, failure: Failure, now: Instant) -> Vec<Effect> {
+        let mut out = vec![Effect::Redraw];
+        self.state.loading = false;
+        let url = if url.is_empty() { self.url().to_string() } else { url };
+        let text = failure_reply(&url, &failure);
+        self.shown = Shown::Failed { url, failure };
+        if self.job.as_ref().is_some_and(|job| !matches!(job.stage, Stage::Changes(_) | Stage::Shoot(_))) {
+            self.finish(text, &mut out);
+        }
+        self.settle(out, now)
+    }
+
+    /// The page was not loaded again, for the reason `why` (it would send a
+    /// form once more), or a form of it was not sent, and it is still there:
+    /// only the command that wanted it is told, or the person.
+    pub fn kept(&mut self, why: &str, now: Instant) -> Vec<Effect> {
+        let mut out = vec![Effect::Redraw];
+        self.state.loading = false;
+        self.notice = Some(tidy(why));
+        let leads = self.job.as_ref().is_some_and(Job::leads);
+        if leads {
+            self.finish(no_answer(why), &mut out);
+        }
+        // The person's own is told each time.
+        if self.first_told(&tidy(why)) || leads || !matches!(self.driver, Driver::Agent(_)) {
+            self.write(Verb::Ask, tidy(why), "stopped");
+        }
+        self.settle(out, now)
+    }
+
+    /// The guard stopped a navigation the page started.
+    pub fn blocked(&mut self, url: String, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if !matches!(self.driver, Driver::Agent(_)) || self.asked.is_some() {
+            return out;
+        }
+        let leads = self.job.as_ref().is_some_and(Job::leads);
+        let Some(to) = host(&url) else {
+            if leads {
+                self.finish(format!("error  the page tried to open {}, which is no web page", tidy(&url)), &mut out);
+            }
+            return self.settle(out, now);
+        };
+        if self.allowed(&to) {
+            // Allowed since the web view last heard of it.
+            if let Some(job) = &mut self.job
+                && matches!(job.stage, Stage::Load { .. } | Stage::Press(_))
+            {
+                job.stage = Stage::Load { quiet: None };
+                job.until = now + job.patience;
+            }
+            self.load(&url, &mut out);
+            return self.settle(out, now);
+        }
+        // What the agent did leads where the person said no: it is told. A
+        // page opened is there all the same.
+        if leads && self.refused.contains(&to) && self.job.as_ref().is_some_and(|job| !matches!(job.act, Act::Open { .. })) {
+            self.finish(format!("denied  the person chose Don’t allow for {to}"), &mut out);
+            return self.settle(out, now);
+        }
+        // A page that keeps trying does not keep asking.
+        if self.refused.contains(&to) || (!leads && self.hushed) {
+            return out;
+        }
+        if !leads && self.job.is_some() {
+            // The page's own doing: the step goes on, and is not blamed.
+            self.wanted = Some(url);
+            return out;
+        }
+        let link = match self.job.as_ref().map(|job| &job.act) {
+            Some(Act::Click { id, name, .. }) => Some((*id, name.clone())),
+            Some(Act::Open { link, .. }) => link.clone(),
+            _ => None,
+        };
+        self.ask_site(link, url, &mut out);
+        if let Some(asked) = &mut self.asked {
+            asked.unasked = !leads;
+        }
+        self.settle(out, now)
+    }
+
+    /// The web view refused where the page wanted to go, for the reason
+    /// `why`: an address of another app, a form nobody allowed; or a file it
+    /// asked for.
+    pub fn refused(&mut self, why: &str, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if !matches!(self.driver, Driver::Agent(_)) {
+            return out;
+        }
+        let mut leads = self.job.as_ref().is_some_and(Job::leads);
+        if let Some(job) = self.job.as_mut().filter(|job| matches!(job.act, Act::Open { .. })) {
+            // An address opened sends no form and leads to no other app: it is
+            // the page's own doing, and the page is there.
+            leads = false;
+            job.aside.get_or_insert_with(|| tidy(why));
+        }
+        if leads {
+            self.finish(no_answer(why), &mut out);
+        } else if self.first_told(&tidy(why)) {
+            // The page's own doing, or a step that ended.
+            self.write(Verb::Ask, tidy(why), "stopped");
+            out.push(Effect::Redraw);
+        }
+        self.settle(out, now)
+    }
+
+    /// The person clicked in the page, or pressed a key that does the same: a
+    /// file it sends next is theirs.
+    pub fn touched(&mut self) {
+        self.touched = true;
+    }
+
+    /// The page sends a file: download `id`, to be saved as `name`. While an
+    /// agent drives, the person is asked first: the effects. `None`: it is
+    /// saved, as the person clicked for it, or it is the page's first.
+    /// `foreign`: a frame of another site sends it.
+    pub fn download(&mut self, id: u64, name: &str, from: &str, foreign: bool, now: Instant) -> Option<Vec<Effect>> {
+        let clicked = std::mem::take(&mut self.touched);
+        if !matches!(self.driver, Driver::Agent(_)) {
+            return self.sends(id, name, from, clicked, foreign, now);
+        }
+        let mut out = Vec::new();
+        // A file that a page sends once it is there is not what was opened.
+        let leads = self.job.as_ref().is_some_and(|job| job.leads() && !(job.arrived && matches!(job.act, Act::Open { .. })));
+        // One question at a time, and a page that keeps sending files does
+        // not keep asking.
+        if self.asked.is_some() || self.offered.is_some() || (!leads && self.hushed) {
+            out.push(Effect::Download { id, go: false });
+            let text = format!("download {}", quoted(name));
+            if self.first_told(&text) {
+                self.write(Verb::Ask, text, "stopped");
+                out.push(Effect::Redraw);
+            }
+        } else if !leads && self.job.is_some() {
+            // The page's own doing: the step goes on.
+            self.offered = Some((id, name.to_string(), from.to_string()));
+        } else {
+            self.ask_download(id, name.to_string(), from.to_string(), !leads, &mut out);
+        }
+        Some(self.settle(out, now))
+    }
+
+    /// The same while the person has the page.
+    fn sends(&mut self, id: u64, name: &str, from: &str, clicked: bool, foreign: bool, now: Instant) -> Option<Vec<Effect>> {
+        if clicked || (self.sent == 0 && !foreign) {
+            self.sent = self.sent.max(1);
+            return None;
+        }
+        if self.sent >= MOST_FILES {
+            let mut out = vec![Effect::Download { id, go: false }];
+            if self.notice.as_deref() != Some(NO_MORE_FILES) {
+                self.notice = Some(NO_MORE_FILES.into());
+                out.push(Effect::Redraw);
+            }
+            return Some(self.settle(out, now));
+        }
+        self.sent += 1;
+        self.prompts += 1;
+        let prompt = Prompt { id: self.prompts, ask: Ask::Download { name: name.to_string(), host: from.to_string(), by_page: true } };
+        self.wants.push_back(Want { id, what: Wanted::Send, prompt, host: from.to_string(), line: None, seen: None, waiters: Vec::new() });
+        Some(self.settle(vec![Effect::Redraw], now))
+    }
+
+    /// Download `id` is over: where the file is, or why it is not.
+    pub fn downloaded(&mut self, id: u64, result: Result<&Path, &str>, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        self.offered.take_if(|o| o.0 == id);
+        if let Some(want) = self.wants.iter().position(|w| w.id == id).and_then(|at| self.wants.remove(at)) {
+            // It broke off before the person answered.
+            let text = format!("error  the file was not downloaded: {}", tidy(result.err().unwrap_or_default()));
+            self.outcome(want.prompt.id, &text);
+            reply(&mut out, &want.waiters, &text);
+            out.push(Effect::Redraw);
+        }
+        let over = if self.asked.as_ref().is_some_and(|a| matches!(a.held, Act::Download { id: d, .. } if d == id)) {
+            // It broke off before the person answered.
+            self.asked.take().map(|a| (a.held.did(false), a.prompt.id, a.line, a.waiters))
+        } else if let Some(at) = self.saving.iter().position(|s| s.id == id) {
+            let s = self.saving.remove(at);
+            Some((Act::Download { id, name: s.name }.did(result.is_ok()), s.prompt, s.line, s.waiters))
+        } else {
+            None
+        };
+        if let Some((did, prompt, line, waiters)) = over {
+            let text = match result {
+                Ok(path) => format!("ok  saved {}", path.display()),
+                Err(why) => format!("error  the file was not downloaded: {}", tidy(why)),
+            };
+            self.note(line, if result.is_ok() { "saved" } else { "failed" });
+            self.last = did;
+            if self.job.is_none() && !matches!(self.driver, Driver::Paused(_)) {
+                self.now.clear();
+            }
+            self.outcome(prompt, &text);
+            reply(&mut out, &waiters, &text);
+            out.push(Effect::Redraw);
+        }
+        self.settle(out, now)
+    }
+
+    /// The page of `host` asks to use `kind`, with the number `id`. The
+    /// person is asked, whoever drives; an agent's step goes on meanwhile.
+    pub fn permission(&mut self, id: u64, host: String, kind: Permission, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let what = match kind {
+            Permission::Camera => "use your camera",
+            Permission::Microphone => "use your microphone",
+            Permission::CameraAndMicrophone => "use your camera and microphone",
+            Permission::Location => "know where you are",
+            Permission::Notifications => "",
+        };
+        // Nothing shows notifications, and nobody can judge a page without
+        // a host.
+        if what.is_empty() || host.is_empty() || self.wants.len() >= MOST_WANTS || self.unwanted.iter().any(|(h, k)| *h == host && *k == kind) {
+            out.push(Effect::Permit { id, host, kind, allow: false, keep: false });
+            return out;
+        }
+        self.prompts += 1;
+        let prompt = Prompt { id: self.prompts, ask: Ask::Permission { host: host.clone(), what } };
+        let line = matches!(self.driver, Driver::Agent(_)).then(|| self.write(Verb::Ask, what.to_string(), "waiting for you"));
+        self.wants.push_back(Want { id, what: Wanted::Use(kind), prompt, host, line, seen: None, waiters: Vec::new() });
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    /// What the page asked with the number `id` needs no answer any more.
+    pub fn withdrawn(&mut self, id: u64) -> Vec<Effect> {
+        let Some(at) = self.wants.iter().position(|w| w.id == id) else { return Vec::new() };
+        let mut out = vec![Effect::Redraw];
+        if let Some(want) = self.wants.remove(at) {
+            if let Some(line) = want.line {
+                self.note(line, "page left");
+            }
+            self.outcome(want.prompt.id, PAGE_WENT);
+            reply(&mut out, &want.waiters, PAGE_WENT);
+        }
+        out
+    }
+
+    /// The page shows a dialog that says `text`, and runs nothing until the
+    /// person answers; `None`: it goes on. A step under way ends with that,
+    /// as the page cannot answer it.
+    pub fn dialog(&mut self, text: Option<&str>, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let text = text.map(|t| tidy(t).chars().take(MOST_DIALOG).collect::<String>());
+        if text == self.dialog {
+            return out;
+        }
+        self.dialog = text;
+        out.push(Effect::Redraw);
+        if let (Some(says), Some(job)) = (self.waits_in_dialog(), &self.job) {
+            match (&job.act, job.stage) {
+                (Act::HandBack, _) => self.handed(&mut out),
+                (Act::Open { .. } | Act::Back | Act::Forward | Act::Reload, _) => self.finish(format!("loading  {says}"), &mut out),
+                (_, Stage::Press(_) | Stage::Fill(_) | Stage::Load { .. }) => self.finish(format!("ok  {says}"), &mut out),
+                (act, _) => {
+                    let text = format!("error  {says}; {}", act.cut(false));
+                    self.finish(text, &mut out);
+                }
+            }
+        }
+        self.settle(out, now)
+    }
+
+    /// The page wants a new window. While an agent drives it opens in this
+    /// pane instead, asked first as any navigation: the effects. `None`: the
+    /// person's own, for the app to open as a tab.
+    pub fn new_window(&mut self, url: &str, now: Instant) -> Option<Vec<Effect>> {
+        if !matches!(self.driver, Driver::Agent(_)) {
+            return None;
+        }
+        if !self.may_open(url) {
+            return Some(self.blocked(url.to_string(), now));
+        }
+        let mut out = Vec::new();
+        if self.asked.is_none() {
+            self.load(url, &mut out);
+        }
+        Some(self.settle(out, now))
+    }
+
+    /// Whether `url` may open without asking: for whoever drives now, the
+    /// person or an agent.
+    pub fn may_open(&self, url: &str) -> bool {
+        !matches!(self.driver, Driver::Agent(_)) || host(url).is_some_and(|to| self.reachable(&to))
+    }
+
+    /// The page answered the script with this tag.
+    pub fn evaluated(&mut self, tag: u64, result: Result<String, String>, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let mut snapshot = None;
+        if let Some(at) = self.numbering.iter().position(|&t| t == tag) {
+            self.numbering.remove(at);
+            let parsed = result.clone().and_then(|json| pagescript::parse_snapshot(&json));
+            // Also when nobody wants the answer any more: these numbers are
+            // on the page.
+            let next = match (&parsed, &result) {
+                (Ok(s), _) => Some(s.next),
+                (_, Ok(json)) => pagescript::parse_changes_next(json).ok().flatten(),
+                _ => None,
+            };
+            self.next = self.next.max(next.unwrap_or(0));
+            snapshot = Some(parsed);
+        }
+        if let Some(pause) = self.pause.as_mut().filter(|p| p.asked.contains(&tag)) {
+            pause.asked.retain(|&t| t != tag);
+            pause.look = now + LOOK;
+            if self.edited(result) {
+                out.push(Effect::Redraw);
+            }
+            return self.settle(out, now);
+        }
+        let Some(stage) = self.job.as_ref().map(|job| job.stage) else { return self.settle(out, now) };
+        match stage {
+            Stage::Describe(t) if t == tag => match result.and_then(|json| pagescript::parse_target(&json)) {
+                Ok(Found::Yes(target)) => self.described(target, now, &mut out),
+                Ok(Found::Stale) => self.stale(&mut out),
+                Err(e) => self.finish(no_answer(&e), &mut out),
+            },
+            Stage::Press(t) if t == tag => match result.map(|json| pagescript::parse_done(&json)) {
+                Ok(Ok(Found::Yes(()))) => self.pressed(None, now),
+                Ok(Ok(Found::Stale)) => self.stale(&mut out),
+                // Refused, with the reason.
+                Ok(Err(e)) => self.finish(no_answer(&e), &mut out),
+                // A page that is already leaving cannot answer.
+                Err(e) => self.pressed(Some(e), now),
+            },
+            // The load ended first, and may have had nothing to do with it.
+            Stage::Load { .. } if self.job.as_ref().is_some_and(|job| job.press == Some(tag)) => {
+                if let Some(job) = &mut self.job {
+                    job.press = None;
+                }
+                match result.map(|json| pagescript::parse_done(&json)) {
+                    Ok(Ok(Found::Stale)) => self.stale(&mut out),
+                    Ok(Err(e)) => self.finish(no_answer(&e), &mut out),
+                    _ => {}
+                }
+            }
+            Stage::Fill(t) if t == tag => match result.and_then(|json| pagescript::parse_done(&json)) {
+                // A page may go somewhere when a field changes.
+                Ok(Found::Yes(())) => self.stage(Stage::Load { quiet: Some(now + QUIET_TYPED) }, now),
+                Ok(Found::Stale) => self.stale(&mut out),
+                Err(e) => self.finish(no_answer(&e), &mut out),
+            },
+            Stage::Text(t) if t == tag => match result.and_then(|json| pagescript::parse_read(&json)) {
+                Ok(Found::Yes(text)) => self.finish(format!("ok\n{text}"), &mut out),
+                Ok(Found::Stale) => self.stale(&mut out),
+                Err(e) => self.finish(no_answer(&e), &mut out),
+            },
+            Stage::Number(t) if t == tag => match snapshot {
+                Some(Ok(s)) => self.numbered(&s, &mut out),
+                Some(Err(e)) => self.unnumbered(&e, now, &mut out),
+                None => {}
+            },
+            Stage::Changes(t) if t == tag => {
+                self.edited(result);
+                self.handed(&mut out);
+            }
+            _ => {}
+        }
+        self.settle(out, now)
+    }
+
+    /// The picture with this tag was written, or could not be.
+    pub fn shot(&mut self, tag: u64, ok: bool, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if let Some(Job { act: Act::Shot(file), stage: Stage::Shoot(t), .. }) = &self.job
+            && *t == tag
+        {
+            let text = if ok { format!("ok  {}", file.display()) } else { format!("error  could not write {}", file.display()) };
+            self.finish(text, &mut out);
+        }
+        self.settle(out, now)
+    }
+
+    /// Time passed: delays before a click lands, loads that take too long.
+    pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if let Some(job) = &self.job {
+            let (stage, line, late) = (job.stage, job.line, job.until <= now);
+            match stage {
+                Stage::Lands(at) if at <= now => {
+                    if let Act::Click { id, .. } = job.act {
+                        let tag = self.press(id, &mut out);
+                        self.stage(Stage::Press(tag), now);
+                    }
+                    if let Some(line) = line {
+                        self.note(line, "now");
+                    }
+                    out.push(Effect::Redraw);
+                }
+                Stage::Load { quiet: Some(at) } if at <= now => {
+                    if matches!(job.act, Act::Open { .. }) && !job.arrived {
+                        // Stopped, or answered with nothing to show: what is
+                        // there is the page before.
+                        self.finish("error  the page did not load".into(), &mut out);
+                    } else {
+                        self.loaded(now, &mut out);
+                    }
+                }
+                Stage::Changes(_) if late => self.handed(&mut out),
+                Stage::Load { .. } if late => self.finish(format!("loading  still loading after {} s", job.patience.as_secs()), &mut out),
+                _ if late => self.finish("error  the page did not answer".into(), &mut out),
+                _ => {}
+            }
+        }
+        if self.looks().is_some_and(|at| at <= now) {
+            let tag = self.changes(&mut out);
+            // Asking ends the watch.
+            self.eval(pagescript::watch(), &mut out);
+            if let Some(pause) = &mut self.pause {
+                pause.asked.push(tag);
+            }
+        }
+        self.settle(out, now)
+    }
+
+    /// When `tick` next has something to do.
+    pub fn wake(&self) -> Option<Instant> {
+        let job = self.job.as_ref().map(|job| match job.stage {
+            Stage::Lands(at) | Stage::Load { quiet: Some(at) } => at.min(job.until),
+            _ => job.until,
+        });
+        job.into_iter().chain(self.looks()).chain(self.late.as_ref().and_then(|l| l.until)).min()
+    }
+
+    /// A frame that shows prompt `id` is on screen.
+    pub fn seen(&mut self, id: u32, now: Instant) {
+        if let Some(asked) = self.asked.as_mut().filter(|a| a.prompt.id == id) {
+            asked.seen.get_or_insert(now);
+        } else if let Some(want) = self.wants.front_mut().filter(|w| w.prompt.id == id) {
+            want.seen.get_or_insert(now);
+        }
+    }
+
+    /// The person answered prompt `id`, the one they saw. `Always` for
+    /// anything but a site or a permission does nothing, and so does an
+    /// answer to a prompt that is not open or was not shown yet (see `seen`),
+    /// or one that allows it before it could be read.
+    pub fn answer(&mut self, answer: Answer, id: u32, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let read = |seen: Option<Instant>| seen.is_some_and(|at| answer == Answer::Deny || now >= at + READ_FIRST);
+        if self.asked.is_none() {
+            return self.permit(answer, id, read, now);
+        }
+        if !self.asked.as_ref().is_some_and(|a| a.prompt.id == id && read(a.seen)) {
+            return out;
+        }
+        let site = self.asked.as_ref().is_some_and(|a| matches!(a.prompt.ask, Ask::Site { .. }));
+        if answer == Answer::Always && !site {
+            return out;
+        }
+        let Some(Asked { prompt, held, line, waiters, unasked, patience, .. }) = self.asked.take() else { return out };
+        self.eval(pagescript::unmark(), &mut out);
+        out.push(Effect::Redraw);
+        let to = match &prompt.ask {
+            Ask::Site { url, .. } => host(url),
+            Ask::Submit { submit, .. } => host(&submit.action),
+            // No site to go to.
+            Ask::Password { .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
+        };
+        if answer == Answer::Deny {
+            self.note(line, "not allowed");
+            self.last = "you chose Don’t allow".into();
+            self.now.clear();
+            self.refused.extend(to.filter(|_| site));
+            self.hushed |= unasked;
+            self.outcome(prompt.id, DENIED);
+            reply(&mut out, &waiters, DENIED);
+            out.extend(held.no_download());
+            return self.settle(out, now);
+        }
+        if let Act::Download { id, name } = held {
+            // The page is free meanwhile: only who waits for the file does.
+            self.note(line, "downloading");
+            self.last = "you allowed the download".into();
+            self.now.clear();
+            self.saving.push(Saving { id, name, prompt: prompt.id, line, waiters });
+            out.push(Effect::Download { id, go: true });
+            return self.settle(out, now);
+        }
+        if answer == Answer::Always
+            && let Some(to) = &to
+        {
+            self.shared.hosts.allow(to);
+        }
+        self.note(line, if answer == Answer::Always { "always allowed" } else { "allowed once" });
+        // Until the step ends, the site it goes to is allowed as well: the
+        // person saw where it leads.
+        self.once = to;
+        let line = self.write(held.verb(), held.subject(), "now");
+        self.now = held.doing();
+        let mut arrived = false;
+        let stage = match &held {
+            // Not described again: the script compares the form with what it
+            // said when the person was asked.
+            Act::Click { id, .. } => Stage::Press(self.press(*id, &mut out)),
+            Act::Type { id, text, password, .. } => Stage::Fill(self.eval(pagescript::fill(*id, text, *password), &mut out)),
+            Act::Open { url, .. } => {
+                arrived = self.same_page(url);
+                self.load(url, &mut out);
+                Stage::Load { quiet: arrived.then(|| now + QUIET) }
+            }
+            // Nothing else is ever asked about.
+            _ => return self.settle(out, now),
+        };
+        self.job = Some(Job {
+            act: held,
+            stage,
+            tickets: waiters,
+            prompt: Some(prompt.id),
+            line: Some(line),
+            until: now + patience,
+            patience,
+            error: None,
+            press: None,
+            arrived,
+            sends: match prompt.ask {
+                Ask::Submit { submit, .. } => Some(submit.action),
+                _ => None,
+            },
+            aside: None,
+        });
+        self.settle(out, now)
+    }
+
+    /// The person answered what the page itself asks.
+    fn permit(&mut self, answer: Answer, id: u32, read: impl Fn(Option<Instant>) -> bool, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        // A file is never for good.
+        let may = |w: &mut Want| w.prompt.id == id && read(w.seen) && (answer != Answer::Always || w.what != Wanted::Send);
+        let Some(want) = self.wants.pop_front_if(may) else { return out };
+        let (host, what) = (want.host.clone(), want.what);
+        self.told_want(want, answer, &mut out);
+        if answer == Answer::Deny {
+            match what {
+                Wanted::Use(kind) => self.unwanted.push((host.clone(), kind)),
+                Wanted::Send => self.sent = MOST_FILES,
+            }
+        }
+        // The same in line is not asked again: all the files of the page, and
+        // for the rest what this host asked.
+        if answer != Answer::Once {
+            let same = |w: &Want| w.what == what && (what == Wanted::Send || w.host == host);
+            let (same, others): (VecDeque<Want>, VecDeque<Want>) = std::mem::take(&mut self.wants).into_iter().partition(same);
+            self.wants = others;
+            for want in same {
+                self.told_want(want, answer, &mut out);
+            }
+        }
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    /// `answer` is what becomes of `want`.
+    fn told_want(&mut self, want: Want, answer: Answer, out: &mut Vec<Effect>) {
+        let allow = answer != Answer::Deny;
+        if let Some(line) = want.line {
+            self.note(line, match answer {
+                Answer::Deny => "not allowed",
+                Answer::Once => "allowed once",
+                Answer::Always => "always allowed",
+            });
+        }
+        let text = match &want.prompt.ask {
+            _ if !allow => DENIED.into(),
+            Ask::Permission { what, .. } => format!("ok  the page may {what}"),
+            _ => "ok  the file is downloaded".into(),
+        };
+        self.outcome(want.prompt.id, &text);
+        reply(out, &want.waiters, &text);
+        out.push(match want.what {
+            Wanted::Use(kind) => Effect::Permit { id: want.id, host: want.host, kind, allow, keep: answer == Answer::Always },
+            Wanted::Send => Effect::Download { id: want.id, go: allow },
+        });
+    }
+
+    /// The person takes the page from the agent that drives it.
+    pub fn take_over(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let Driver::Agent(name) = &self.driver else { return out };
+        let name = name.clone();
+        let mut waiters = Vec::new();
+        let mut wanted = None;
+        if let Some(job) = self.job.take() {
+            if matches!(job.act, Act::HandBack) {
+                waiters = job.tickets;
+                if let (Stage::Changes(tag), Some(pause)) = (job.stage, &mut self.pause) {
+                    pause.asked.push(tag);
+                }
+            } else {
+                let begun = job.begun();
+                let text = format!("paused  the person took over, {}", job.act.cut(begun));
+                if let Some(line) = job.line {
+                    self.note(line, if begun { "you took over" } else { job.act.cut_note() });
+                }
+                if let Act::Click { id, .. } = job.act
+                    && !begun
+                {
+                    wanted = Some((id, "press"));
+                }
+                if let Some(id) = job.prompt {
+                    self.outcome(id, &text);
+                }
+                reply(&mut out, &job.tickets, &text);
+            }
+        }
+        if let Some(asked) = self.asked.take() {
+            let text = format!("paused  the person took over, {}", asked.held.cut(false));
+            self.note(asked.line, asked.held.cut_note());
+            self.outcome(asked.prompt.id, &text);
+            reply(&mut out, &asked.waiters, &text);
+            out.extend(asked.held.no_download());
+            wanted = match asked.prompt.ask {
+                Ask::Submit { id, .. } | Ask::Site { link: Some((id, _)), .. } => Some((id, "press")),
+                Ask::Password { id, .. } => Some((id, "type into")),
+                Ask::Site { link: None, .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
+            };
+        }
+        if let Some((id, ..)) = self.offered.take() {
+            out.push(Effect::Download { id, go: false });
+        }
+        for (ticket, _, act, _) in std::mem::take(&mut self.queue) {
+            reply(&mut out, &[ticket], &format!("paused  the person took over, {}", act.cut(false)));
+        }
+        self.eval(pagescript::unmark(), &mut out);
+        if let Some((id, verb)) = wanted {
+            self.eval(pagescript::mark(&[id], &format!("{name} wanted to {verb} e{id}"), 0), &mut out);
+        }
+        self.eval(pagescript::watch(), &mut out);
+        self.write(Verb::You, "took over".into(), "");
+        // Taken again before the hand back ended: what was edited stays known.
+        let pause = self.pause.get_or_insert_with(|| Pause {
+            url: self.state.url.clone(),
+            edits: Vec::new(),
+            look: now,
+            asked: Vec::new(),
+            waiters: Vec::new(),
+        });
+        pause.look = now + LOOK;
+        pause.waiters.append(&mut waiters);
+        self.driver = Driver::Paused(name);
+        self.resumed = None;
+        self.wanted = None;
+        self.late = None;
+        self.last = "you took over".into();
+        self.tell_edits();
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    /// The person gives the page back to the agent they took it from.
+    pub fn hand_back(&mut self, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let Driver::Paused(name) = &self.driver else { return out };
+        self.driver = Driver::Agent(name.clone());
+        self.eval(pagescript::unmark(), &mut out);
+        let tag = self.changes(&mut out);
+        let mut tickets = Vec::new();
+        if let Some(pause) = &mut self.pause {
+            tickets = std::mem::take(&mut pause.waiters);
+        }
+        self.now = Act::HandBack.doing();
+        self.job = Some(Job {
+            act: Act::HandBack,
+            stage: Stage::Changes(tag),
+            tickets,
+            prompt: None,
+            line: None,
+            until: now + HAND_BACK,
+            patience: PATIENCE,
+            error: None,
+            press: None,
+            arrived: false,
+            sends: None,
+            aside: None,
+        });
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    /// The person's own navigation: an address typed. It takes the page over
+    /// from an agent that drives it, as do the buttons below.
+    pub fn go(&mut self, text: &str) -> Vec<Effect> {
+        let url = address(text, &self.shared.search);
+        self.editing = None;
+        self.steer(|page, out| page.load(&url, out))
+    }
+
+    /// The back button.
+    pub fn back(&mut self) -> Vec<Effect> {
+        self.steer(|page, out| {
+            if page.covered() {
+                page.shown = Shown::Page;
+            } else {
+                out.push(Effect::Back);
+            }
+        })
+    }
+
+    /// The forward button.
+    pub fn forward(&mut self) -> Vec<Effect> {
+        self.steer(|_, out| out.push(Effect::Forward))
+    }
+
+    /// The reload button, and the button of an error page.
+    pub fn reload(&mut self) -> Vec<Effect> {
+        self.steer(Page::load_again)
+    }
+
+    /// Stops the load under way; whoever drives goes on driving.
+    pub fn stop(&mut self) -> Vec<Effect> {
+        vec![Effect::Stop, Effect::Redraw]
+    }
+
+    /// Opens the page in the system's browser.
+    pub fn open_system(&self) -> Vec<Effect> {
+        match host(self.url()) {
+            Some(_) => vec![Effect::OpenSystem(self.url().to_string())],
+            None => Vec::new(),
+        }
+    }
+
+    /// The person starts editing the address, all of it selected.
+    pub fn edit(&mut self) {
+        self.editing = Some(Rename::new(self.url(), true).holding(MOST_ADDRESS));
+    }
+
+    /// The address being edited: what is typed or pasted into it is cut at
+    /// what an address holds.
+    pub fn edit_field(&mut self) -> Option<&mut Rename> {
+        self.editing.as_mut()
+    }
+
+    /// Leaves the address as it was.
+    pub fn edit_cancel(&mut self) {
+        self.editing = None;
+    }
+
+    /// Goes to the address typed; nothing typed leaves the page as it is.
+    pub fn edit_commit(&mut self) -> Vec<Effect> {
+        match self.editing.take() {
+            Some(field) if !field.text.trim().is_empty() => self.go(&field.text),
+            _ => vec![Effect::Redraw],
+        }
+    }
+
+    /// Nobody asks for this ticket any more (its command line gave up):
+    /// what waits for the person no longer answers it, and a command still
+    /// in line is not carried out. A step under way goes on.
+    pub fn forget(&mut self, ticket: u64) {
+        self.queue.retain(|(t, ..)| *t != ticket);
+        let lists = [
+            self.asked.as_mut().map(|a| &mut a.waiters),
+            self.pause.as_mut().map(|p| &mut p.waiters),
+            self.job.as_mut().map(|j| &mut j.tickets),
+        ];
+        let saving = self.saving.iter_mut().map(|s| &mut s.waiters);
+        for list in lists.into_iter().flatten().chain(saving).chain(self.wants.iter_mut().map(|w| &mut w.waiters)) {
+            list.retain(|&t| t != ticket);
+        }
+    }
+
+    /// The agent's program ended, or the pane closes: whatever it waits for
+    /// is answered with `error` and `why`, and the page is the person's.
+    pub fn leave(&mut self, why: &str, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let mut tickets: Vec<u64> = self.queue.drain(..).map(|(ticket, ..)| ticket).collect();
+        if let Some(job) = self.job.take() {
+            if let Some(line) = job.line {
+                self.note(line, "stopped");
+            }
+            tickets.extend(job.tickets);
+        }
+        if let Some(asked) = self.asked.take() {
+            self.note(asked.line, asked.held.cut_note());
+            out.extend(asked.held.no_download());
+            tickets.extend(asked.waiters);
+        }
+        if let Some((id, ..)) = self.offered.take() {
+            out.push(Effect::Download { id, go: false });
+        }
+        // What was allowed goes on; nobody waits for it now.
+        tickets.extend(self.saving.drain(..).flat_map(|s| s.waiters));
+        if let Some(pause) = self.pause.take() {
+            tickets.extend(pause.waiters);
+        }
+        // What the page itself asked stays open, for the person.
+        tickets.extend(self.wants.iter_mut().flat_map(|w| std::mem::take(&mut w.waiters)));
+        reply(&mut out, &tickets, &format!("error  {why}"));
+        if self.driver != Driver::Person {
+            self.eval(pagescript::unmark(), &mut out);
+        }
+        self.driver = Driver::Person;
+        self.resumed = None;
+        self.wanted = None;
+        self.late = None;
+        self.last.clear();
+        self.now.clear();
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    /// The address shown: the one that failed while its error page shows.
+    fn url(&self) -> &str {
+        match &self.shown {
+            Shown::Failed { url, .. } => url,
+            _ => &self.state.url,
+        }
+    }
+
+    /// Whether an error page stands over a page that is still there: going
+    /// back is showing it again. The empty page WebKit leaves in place of
+    /// one it would not load is none.
+    fn covered(&self) -> bool {
+        let there = !self.state.url.is_empty() && self.state.url != "about:blank";
+        matches!(&self.shown, Shown::Failed { url, .. } if there && self.state.url != *url)
+    }
+
+    /// The address of the page that is there, also while another loads.
+    fn here(&self) -> &str {
+        if self.state.shown.is_empty() { &self.state.url } else { &self.state.shown }
+    }
+
+    /// The agent goes to another page: what this one asked for is forgotten.
+    fn calm(&mut self) {
+        self.refused.clear();
+        self.hushed = false;
+        self.wanted = None;
+        self.told.clear();
+    }
+
+    /// Whether the log is to tell of `what` the page was refused: once.
+    fn first_told(&mut self, what: &str) -> bool {
+        self.told.len() < TOLD && self.told.insert(what.to_string())
+    }
+
+    /// Whether `url` is a part of the page that is there: going to it loads
+    /// nothing.
+    fn same_page(&self, url: &str) -> bool {
+        let page = |u: &str| u.split('#').next().unwrap_or_default().to_string();
+        url.contains('#') && page(url) == page(&self.state.url)
+    }
+
+    /// Runs `act` for the person, who has the page from then on.
+    fn steer(&mut self, act: impl FnOnce(&mut Page, &mut Vec<Effect>)) -> Vec<Effect> {
+        let now = Instant::now();
+        let mut out = self.take_over(now);
+        self.touched = true;
+        act(self, &mut out);
+        out.push(Effect::Redraw);
+        self.settle(out, now)
+    }
+
+    fn load(&mut self, url: &str, out: &mut Vec<Effect>) {
+        self.shown = Shown::Page;
+        self.notice = None;
+        out.push(Effect::Load(url.to_string()));
+        out.push(Effect::Redraw);
+    }
+
+    /// Loads the page again. One that failed never became the web view's.
+    fn load_again(&mut self, out: &mut Vec<Effect>) {
+        self.notice = None;
+        match &self.shown {
+            Shown::Failed { url, .. } => {
+                let url = url.clone();
+                self.load(&url, out);
+            }
+            _ => out.push(Effect::Reload),
+        }
+    }
+
+    /// The tag of `script`, sent to the page.
+    fn eval(&mut self, script: String, out: &mut Vec<Effect>) -> u64 {
+        self.tag += 1;
+        out.push(Effect::Eval { tag: self.tag, script, gesture: false });
+        self.tag
+    }
+
+    /// The tag of the click on element `id`, sent to the page: a click like
+    /// the person's, or a link to a new window would do nothing.
+    fn press(&mut self, id: u32, out: &mut Vec<Effect>) -> u64 {
+        self.tag += 1;
+        out.push(Effect::Eval { tag: self.tag, script: pagescript::click(id), gesture: true });
+        self.tag
+    }
+
+    /// Asks the page for its elements, numbered on from this pane's last.
+    fn number(&mut self, out: &mut Vec<Effect>) -> u64 {
+        let tag = self.eval(pagescript::snapshot(self.next), out);
+        self.numbering.push(tag);
+        tag
+    }
+
+    /// Asks the page what the person edited; it may number what they did.
+    fn changes(&mut self, out: &mut Vec<Effect>) -> u64 {
+        let tag = self.eval(pagescript::changes(), out);
+        self.numbering.push(tag);
+        tag
+    }
+
+    /// Whether an agent may open `to` without the person being asked.
+    fn allowed(&self, to: &str) -> bool {
+        LOOPBACK.contains(&to) || self.home.as_deref() == Some(to) || self.once.as_deref() == Some(to) || self.late_host().as_deref() == Some(to) || self.shared.hosts.contains(to)
+    }
+
+    /// Where the form goes that may still be sent though its click ended.
+    fn late_host(&self) -> Option<String> {
+        host(self.late.as_ref()?.form.as_deref()?)
+    }
+
+    /// The same for a navigation of the page, which may stay on its site.
+    fn reachable(&self, to: &str) -> bool {
+        self.allowed(to) || host(self.here()).as_deref() == Some(to)
+    }
+
+    /// Ends every call: starts what waits in line if it can, and brings the
+    /// guard and the status up to date. The guard goes first, before what it
+    /// must stop.
+    fn settle(&mut self, mut out: Vec<Effect>, now: Instant) -> Vec<Effect> {
+        self.late.take_if(|late| late.until.is_some_and(|at| at <= now));
+        while self.job.is_none() && !matches!(self.driver, Driver::Paused(_)) {
+            // Allowed for the step that ended, not for the next.
+            self.once = None;
+            if let Some(url) = self.wanted.take()
+                && self.asked.is_none()
+            {
+                self.ask_site(None, url, &mut out);
+                if let Some(asked) = &mut self.asked {
+                    asked.unasked = true;
+                }
+            }
+            if self.asked.is_none()
+                && let Some((id, name, from)) = self.offered.take()
+            {
+                self.ask_download(id, name, from, true, &mut out);
+            }
+            let Some((ticket, name, act, patience)) = self.queue.pop_front() else { break };
+            if let Some(asked) = &self.asked {
+                let text = needs_permission(&asked.prompt);
+                reply(&mut out, &[ticket], &text);
+            } else {
+                self.start(ticket, name, act, patience, now, &mut out);
+            }
+        }
+        if self.job.is_none() {
+            self.once = None;
+        }
+        self.end_plain_waits(&mut out);
+        let held = self.dialog.is_some();
+        if let Some(late) = &mut self.late {
+            late.until = if held { None } else { late.until.or(Some(now + LATE)) };
+        }
+        let guard = matches!(self.driver, Driver::Agent(_)).then(|| {
+            let mut hosts: Vec<String> = LOOPBACK.iter().map(|h| h.to_string()).collect();
+            for host in self.home.iter().chain(&self.once).cloned().chain(self.late_host()).chain(self.shared.hosts.list()) {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+            hosts
+        });
+        // Never given twice: the view forgets it once a form went there.
+        let form = self.job.as_ref().and_then(|job| job.sends.clone()).or(self.late.as_ref().and_then(|late| late.form.clone()));
+        if form != self.form {
+            self.form.clone_from(&form);
+            out.insert(0, Effect::Form(form));
+        }
+        if guard != self.guard {
+            self.guard.clone_from(&guard);
+            out.insert(0, Effect::Guard(guard));
+        }
+        self.status = self.status_text();
+        // One redraw is enough.
+        if out.contains(&Effect::Redraw) {
+            out.retain(|e| *e != Effect::Redraw);
+            out.push(Effect::Redraw);
+        }
+        out
+    }
+
+    fn status_text(&self) -> String {
+        if let Some(Job { act: Act::Click { href: Some(href), .. }, stage: Stage::Lands(_), .. }) = &self.job {
+            return href.clone();
+        }
+        match &self.shown {
+            Shown::Failed { url, failure } => match failure {
+                Failure::HostNotFound => "Host not found".into(),
+                Failure::Offline => "Offline".into(),
+                Failure::Refused => match local_port(url) {
+                    Some(port) => format!("Nothing on port {port}"),
+                    None => "Connection refused".into(),
+                },
+                Failure::Certificate(_) => "Certificate error".into(),
+                Failure::Other(_) => "Not loaded".into(),
+            },
+            _ if self.state.loading => "Loading".into(),
+            Shown::Page => self.notice.clone().unwrap_or_else(|| "Loaded".into()),
+            Shown::Blank => String::new(),
+        }
+    }
+
+    /// Starts a command of the agent `name`, which drives from now on.
+    fn start(&mut self, ticket: u64, name: String, mut act: Act, patience: Duration, now: Instant, out: &mut Vec<Effect>) {
+        self.driver = Driver::Agent(name);
+        self.resumed = None;
+        self.notice = None;
+        if !matches!(act, Act::Read(_) | Act::Shot(_)) {
+            self.late = None;
+        }
+        out.push(Effect::Redraw);
+        if let Act::Open { url, .. } = &mut act {
+            self.calm();
+            *url = address(url, &self.shared.search);
+        }
+        let line = self.write(act.verb(), act.subject(), "now");
+        self.now = act.doing();
+        self.job = Some(Job {
+            act: act.clone(),
+            // Replaced below, by the stage the act starts with.
+            stage: Stage::Load { quiet: None },
+            tickets: vec![ticket],
+            prompt: None,
+            line: Some(line),
+            until: now + patience,
+            patience,
+            error: None,
+            press: None,
+            arrived: false,
+            sends: None,
+            aside: None,
+        });
+        if matches!(act, Act::Read(_) | Act::Click { .. } | Act::Type { .. } | Act::Shot(_)) {
+            // The page under an error page is not the one the agent asked for.
+            match &self.shown {
+                Shown::Failed { url, failure } => return self.finish(failure_reply(url, failure), out),
+                Shown::Blank => return self.finish("error  no page is open".into(), out),
+                // An address was opened but never got here.
+                Shown::Page if self.state.url.is_empty() => return self.finish("error  no page is open".into(), out),
+                Shown::Page => {}
+            }
+            if let Some(says) = self.waits_in_dialog() {
+                return self.finish(format!("error  {says}"), out);
+            }
+        }
+        let quiet = Some(now + QUIET);
+        match act {
+            Act::Open { url, .. } => {
+                let Some(to) = host(&url) else {
+                    return self.finish("error  only http and https addresses open here".into(), out);
+                };
+                if !std::mem::replace(&mut self.opened, true) {
+                    self.home = Some(to.clone());
+                }
+                if !self.allowed(&to) {
+                    return self.ask_site(None, url, out);
+                }
+                let same = self.same_page(&url);
+                self.load(&url, out);
+                self.stage(Stage::Load { quiet: quiet.filter(|_| same) }, now);
+                if let Some(job) = &mut self.job {
+                    job.arrived = same;
+                }
+            }
+            Act::Click { id, .. } | Act::Type { id, .. } => {
+                let tag = self.eval(pagescript::describe(id), out);
+                self.stage(Stage::Describe(tag), now);
+            }
+            Act::Read(ids) if ids.is_empty() => {
+                self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
+                let tag = self.number(out);
+                self.stage(Stage::Number(tag), now);
+            }
+            Act::Read(ids) => {
+                self.eval(pagescript::mark(&ids, &format!("Reading {}", list(&ids)), 1500), out);
+                let tag = self.eval(pagescript::read(&ids), out);
+                self.stage(Stage::Text(tag), now);
+            }
+            Act::Back if self.covered() => {
+                self.shown = Shown::Page;
+                self.loaded(now, out);
+            }
+            Act::Back if !self.state.can_back => self.finish("error  there is no page before this one".into(), out),
+            Act::Forward if !self.state.can_forward => self.finish("error  there is no page after this one".into(), out),
+            Act::Back | Act::Forward => {
+                out.push(if matches!(act, Act::Back) { Effect::Back } else { Effect::Forward });
+                self.stage(Stage::Load { quiet }, now);
+            }
+            Act::Reload if self.shown == Shown::Blank => self.finish("error  no page is open".into(), out),
+            Act::Reload => self.load_again(out),
+            Act::Shot(file) => {
+                self.tag += 1;
+                out.push(Effect::Shot { tag: self.tag, file });
+                self.stage(Stage::Shoot(self.tag), now);
+            }
+            // Only `hand_back` starts the one, and a prompt holds the other.
+            Act::HandBack | Act::Download { .. } => {}
+        }
+    }
+
+    /// The step under way goes on with `stage`, given up when nothing comes
+    /// of it `from` then on.
+    fn stage(&mut self, stage: Stage, from: Instant) {
+        if let Some(job) = &mut self.job {
+            job.stage = stage;
+            job.until = from + job.patience;
+        }
+    }
+
+    /// What acting on the element would do is known: ask the person, show
+    /// the click, or act.
+    fn described(&mut self, target: Target, now: Instant, out: &mut Vec<Effect>) {
+        let Some(job) = &mut self.job else { return };
+        let label = tidy(&target.name);
+        let line = job.line;
+        match &mut job.act {
+            Act::Click { name, href, .. } => {
+                name.clone_from(&label);
+                href.clone_from(&target.href);
+            }
+            Act::Type { name, password, .. } => {
+                name.clone_from(&label);
+                *password = target.password;
+            }
+            _ => return,
+        }
+        let act = job.act.clone();
+        if let Some(line) = line {
+            self.rewrite(line, act.subject());
+        }
+        self.now = act.doing();
+        out.push(Effect::Redraw);
+        match act {
+            Act::Type { id, text, .. } => {
+                if target.submit.is_some() {
+                    return self.finish(format!("error  e{id} submits a form; click it instead"), out);
+                }
+                if target.password {
+                    let host = host(self.here()).unwrap_or_default();
+                    return self.ask(Ask::Password { id, name: label, chars: text.chars().count(), host }, None, out);
+                }
+                self.eval(pagescript::mark(&[id], &format!("Type e{id}"), LANDS.as_millis() as u32), out);
+                let tag = self.eval(pagescript::fill(id, &text, false), out);
+                self.stage(Stage::Fill(tag), now);
+            }
+            Act::Click { id, .. } => {
+                if let Some(submit) = target.submit {
+                    return self.ask(Ask::Submit { id, name: label, submit }, None, out);
+                }
+                if let Some(href) = target.href
+                    && host(&href).is_some_and(|to| !self.reachable(&to))
+                {
+                    return self.ask_site(Some((id, label)), href, out);
+                }
+                self.eval(pagescript::mark(&[id], &format!("Click e{id}"), LANDS.as_millis() as u32), out);
+                self.stage(Stage::Lands(now + LANDS), now + LANDS);
+                if let Some(line) = line {
+                    self.note(line, "lands in 0.8 s");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The click landed: the page settles.
+    fn pressed(&mut self, error: Option<String>, now: Instant) {
+        let quiet = (!self.state.loading).then(|| now + QUIET);
+        if let Some(job) = &mut self.job {
+            job.error = error.filter(|_| quiet.is_some());
+        }
+        self.stage(Stage::Load { quiet }, now);
+    }
+
+    /// The page settled after a step.
+    fn loaded(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        let Some(job) = &mut self.job else { return };
+        if let Some(e) = job.error.take() {
+            return self.finish(no_answer(&e), out);
+        }
+        if matches!(job.act, Act::Type { .. }) {
+            return self.finish("ok".into(), out);
+        }
+        if matches!(job.act, Act::Open { link: None, .. }) {
+            let tag = self.number(out);
+            return self.stage(Stage::Number(tag), now);
+        }
+        if let (Act::Back | Act::Forward, Some(line)) = (&job.act, job.line) {
+            let text = short(&self.state.url).to_string();
+            self.rewrite(line, text);
+        }
+        self.finish(format!("ok  {}", self.name()), out);
+    }
+
+    /// The page's title in quotes, or its address when it has none.
+    fn name(&self) -> String {
+        let title = tidy(&self.state.title);
+        if title.is_empty() { short(&self.state.url).to_string() } else { quoted(&title) }
+    }
+
+    /// The elements are numbered: the result of an `open` or a `read`.
+    fn numbered(&mut self, s: &Snapshot, out: &mut Vec<Effect>) {
+        let Some(job) = &self.job else { return };
+        if matches!(job.act, Act::Read(_)) {
+            let n = if s.new.is_empty() { s.elements.len() } else { s.new.len() };
+            if let Some(line) = job.line {
+                self.rewrite(line, format!("the page, {}", count(n, "reference")));
+            }
+            return self.finish(format!("ok  {}\n{}", contents(s), s.text), out);
+        }
+        let title = tidy(&s.title);
+        let title = if title.is_empty() { short(&s.url).to_string() } else { quoted(&title) };
+        let what = if s.forms > 0 { count(s.forms as usize, "form") } else { count(s.elements.len(), "reference") };
+        self.finish(format!("ok  {title}, {what}{}", listing(s)), out);
+    }
+
+    /// The elements could not be numbered. A page that went on to another
+    /// meanwhile is asked again once that one is there.
+    fn unnumbered(&mut self, e: &str, now: Instant, out: &mut Vec<Effect>) {
+        let again = self.state.loading && self.job.as_ref().is_some_and(|job| matches!(job.act, Act::Open { .. }));
+        if again {
+            self.stage(Stage::Load { quiet: None }, now);
+        } else {
+            self.finish(no_answer(e), out);
+        }
+    }
+
+    fn stale(&mut self, out: &mut Vec<Effect>) {
+        let what = match self.job.as_ref().map(|job| &job.act) {
+            Some(Act::Click { id, .. } | Act::Type { id, .. }) => format!("e{id} has left the page"),
+            Some(Act::Read(ids)) if ids.len() == 1 => format!("e{} has left the page", ids[0]),
+            _ => "one of those has left the page".into(),
+        };
+        self.finish(format!("stale-ref  {what}; read it again"), out);
+    }
+
+    /// Ends the step under way with its result.
+    fn finish(&mut self, mut text: String, out: &mut Vec<Effect>) {
+        let Some(mut job) = self.job.take() else { return };
+        let word = text.split_whitespace().next().unwrap_or_default().to_string();
+        let word = word.as_str();
+        if word == "ok" && matches!(job.act, Act::Click { .. }) && !job.arrived {
+            self.late = Some(Late { form: job.sends.take(), until: None });
+        }
+        if let Some(aside) = job.aside.take_if(|_| word == "ok") {
+            text.push_str(&format!("\nnote  {aside}"));
+        }
+        if let Some(line) = job.line {
+            self.note(line, word);
+        }
+        self.last = job.act.did(word == "ok");
+        self.now.clear();
+        if let Some(id) = job.prompt {
+            self.outcome(id, &text);
+        }
+        reply(out, &job.tickets, &text);
+        out.push(Effect::Redraw);
+    }
+
+    /// Asks whether the step under way, or the page by itself, may open `url`.
+    fn ask_site(&mut self, link: Option<(u32, String)>, url: String, out: &mut Vec<Effect>) {
+        let from = host(self.here()).unwrap_or_default();
+        let held = Act::Open { url: url.clone(), link: link.clone() };
+        self.ask(Ask::Site { link, from, url }, Some(held), out);
+    }
+
+    /// `unasked`: no step of the agent led to it.
+    fn ask_download(&mut self, id: u64, name: String, host: String, unasked: bool, out: &mut Vec<Effect>) {
+        let held = Act::Download { id, name: name.clone() };
+        self.ask(Ask::Download { name, host, by_page: false }, Some(held), out);
+        if let Some(asked) = &mut self.asked {
+            asked.unasked = unasked;
+        }
+    }
+
+    /// What an agent is told while the page waits in a dialog.
+    fn waits_in_dialog(&self) -> Option<String> {
+        let text = self.dialog.as_ref()?;
+        Some(format!("the page shows a dialog that only the person can answer: {}", quoted(text)))
+    }
+
+    /// Puts a prompt in place of the step under way: its command is told, and
+    /// nothing runs until the person answers. `held`: what an allowed prompt
+    /// does, when it is not that step itself.
+    fn ask(&mut self, ask: Ask, held: Option<Act>, out: &mut Vec<Effect>) {
+        let (line, tickets, prior, act, patience) = match self.job.take() {
+            Some(job) => (job.line, job.tickets, job.prompt, Some(job.act), job.patience),
+            None => (None, Vec::new(), None, None, PATIENCE),
+        };
+        let Some(held) = held.or(act) else { return };
+        self.prompts += 1;
+        let prompt = Prompt { id: self.prompts, ask };
+        let text = needs_permission(&prompt);
+        let (wants, next, marked) = match &prompt.ask {
+            Ask::Site { link, url, .. } => {
+                let wants = format!("open {}", host(url).unwrap_or_default());
+                (wants.clone(), wants, link.as_ref().map(|l| l.0))
+            }
+            Ask::Submit { id, name, .. } => (format!("press {}", named(*id, name)), format!("press e{id}"), Some(*id)),
+            Ask::Password { id, name, .. } => (format!("type into {}", named(*id, name)), format!("type into e{id}"), Some(*id)),
+            Ask::Download { name, .. } => (format!("download {}", quoted(&tidy(name))), "download a file".into(), None),
+            Ask::Permission { what, .. } => ((*what).to_string(), (*what).to_string(), None),
+        };
+        self.now = format!("{next}, if you allow it");
+        let line = match line {
+            Some(line) => {
+                if let Some(l) = self.line(line) {
+                    l.verb = Verb::Ask;
+                    l.text = wants;
+                    l.note = "waiting for you".into();
+                }
+                line
+            }
+            None => self.write(Verb::Ask, wants, "waiting for you"),
+        };
+        if let Some(id) = marked {
+            self.eval(pagescript::mark(&[id], &format!("e{id} waits for your answer"), 0), out);
+        }
+        if let Some(id) = prior {
+            self.outcome(id, &text);
+        }
+        reply(out, &tickets, &text);
+        out.push(Effect::Redraw);
+        // It hides what the page itself asks, which must be read again then.
+        if let Some(want) = self.wants.front_mut() {
+            want.seen = None;
+        }
+        self.asked = Some(Asked { prompt, held, line, waiters: Vec::new(), seen: None, patience, unasked: false });
+    }
+
+    /// `patience`: how long the one who waits does so, which the step waited
+    /// for then has too.
+    fn wait(&mut self, ticket: u64, id: Option<u32>, patience: Duration, now: Instant, out: &mut Vec<Effect>) {
+        let longer = |job: &mut Job| {
+            job.patience = job.patience.max(patience);
+            if patience > PATIENCE && !matches!(job.act, Act::HandBack) {
+                job.until = job.until.max(now + patience);
+            }
+            job.tickets.push(ticket);
+        };
+        if let Some(id) = id {
+            if let Some(asked) = self.asked.as_mut().filter(|a| a.prompt.id == id) {
+                asked.patience = asked.patience.max(patience);
+                asked.waiters.push(ticket);
+            } else if let Some(job) = self.job.as_mut().filter(|job| job.prompt == Some(id)) {
+                longer(job);
+            } else if let Some(saving) = self.saving.iter_mut().find(|s| s.prompt == id) {
+                saving.waiters.push(ticket);
+            } else if let Some(want) = self.wants.iter_mut().find(|w| w.prompt.id == id) {
+                want.waiters.push(ticket);
+            } else {
+                let known = self.outcomes.iter().find(|o| o.0 == id).map(|o| o.1.clone());
+                reply(out, &[ticket], &known.unwrap_or_else(|| format!("error  there is no prompt p{id}")));
+            }
+            return;
+        }
+        if let Some(text) = self.needs_person() {
+            reply(out, &[ticket], &text);
+        } else if let Some(job) = self.job.as_mut().filter(|job| job.prompt.is_some() || matches!(job.act, Act::HandBack)) {
+            longer(job);
+            self.plain.push(ticket);
+        } else if let Some(pause) = &mut self.pause {
+            pause.waiters.push(ticket);
+            self.plain.push(ticket);
+        } else if self.resumed.is_none()
+            && let Some(says) = self.waits_in_dialog()
+        {
+            reply(out, &[ticket], &format!("ok  {says}"));
+        } else if self.resumed.is_none()
+            && let Some(saving) = self.saving.last_mut()
+        {
+            saving.waiters.push(ticket);
+            self.plain.push(ticket);
+        } else {
+            let text = self.resumed.take().unwrap_or_else(|| "ok  nothing to wait for".into());
+            reply(out, &[ticket], &text);
+        }
+    }
+
+    /// What a `wait` that names no prompt is told at once while a prompt is
+    /// open. Not while the person has the page, nor until the hand back
+    /// is over: that is waited for then, and the prompt is theirs to see.
+    fn needs_person(&self) -> Option<String> {
+        let theirs = self.pause.is_some() || matches!(self.driver, Driver::Paused(_));
+        self.open_prompt().filter(|_| !theirs).map(needs_permission)
+    }
+
+    /// Ends each `wait` that named no prompt once the page needs the person:
+    /// a prompt opened, or a dialog. Whoever named a prompt waits on.
+    fn end_plain_waits(&mut self, out: &mut Vec<Effect>) {
+        if self.plain.is_empty() {
+            return;
+        }
+        let paused = self.pause.as_ref().map(|p| &p.waiters);
+        let waiting: Vec<u64> = paused.into_iter().chain(self.job.as_ref().map(|j| &j.tickets)).chain(self.saving.iter().map(|s| &s.waiters)).flatten().copied().collect();
+        self.plain.retain(|t| waiting.contains(t));
+        let text = self.needs_person().or_else(|| self.waits_in_dialog().filter(|_| self.pause.is_none()).map(|says| format!("ok  {says}")));
+        let Some(text) = text else { return };
+        let plain = std::mem::take(&mut self.plain);
+        for list in self.job.iter_mut().map(|j| &mut j.tickets).chain(self.saving.iter_mut().map(|s| &mut s.waiters)) {
+            list.retain(|t| !plain.contains(t));
+        }
+        reply(out, &plain, &text);
+    }
+
+    /// The answer to `status`.
+    fn where_it_is(&self) -> String {
+        if let Some(text) = self.needs_person() {
+            return text;
+        }
+        let driver = match &self.driver {
+            Driver::Paused(_) => return "paused  the person has the page".into(),
+            Driver::Person => "the person drives".to_string(),
+            Driver::Agent(name) => format!("{name} drives"),
+        };
+        if let Some(says) = self.waits_in_dialog() {
+            return format!("ok  {says}, {driver}");
+        }
+        match &self.shown {
+            Shown::Failed { url, failure } => failure_reply(url, failure),
+            Shown::Blank => format!("ok  no page is open, {driver}"),
+            Shown::Page if self.state.url.is_empty() => format!("ok  no page is open, {driver}"),
+            Shown::Page if self.state.loading => format!("loading  {}, {driver}", tidy(&self.state.url)),
+            Shown::Page => format!("ok  {}, {}, {driver}", self.name(), tidy(&self.state.url)),
+        }
+    }
+
+    /// Takes in what the page says was edited; whether any of it is new.
+    fn edited(&mut self, result: Result<String, String>) -> bool {
+        let Ok(changes) = result.and_then(|json| pagescript::parse_changes(&json)) else { return false };
+        let Some(pause) = &mut self.pause else { return false };
+        let new: Vec<_> = changes.into_iter().filter(|(id, name)| !pause.edits.iter().any(|e| e.0 == *id && (*id != 0 || e.1 == *name))).collect();
+        pause.edits.extend(new.iter().cloned());
+        for (id, name) in &new {
+            let text = if *id == 0 { format!("edited {}", edit(*id, name)) } else { format!("edited e{id} {}", tidy(name)) };
+            self.write(Verb::You, text.trim_end().to_string(), "");
+        }
+        if matches!(self.driver, Driver::Paused(_)) {
+            self.tell_edits();
+        }
+        !new.is_empty()
+    }
+
+    /// `you edited e4`: what the agent will be told, for the driver bar.
+    fn tell_edits(&mut self) {
+        let edits = self.pause.as_ref().map(|p| edits(&p.edits)).unwrap_or_default();
+        self.now = if edits.is_empty() { edits } else { format!("you edited {edits}") };
+    }
+
+    /// When the page is next asked what the person edited.
+    fn looks(&self) -> Option<Instant> {
+        let watched = matches!(self.driver, Driver::Paused(_)) && self.shown == Shown::Page;
+        self.pause.as_ref().filter(|p| watched && p.asked.is_empty()).map(|p| p.look)
+    }
+
+    /// What the person changed is known: the agent goes on.
+    fn handed(&mut self, out: &mut Vec<Effect>) {
+        let mut changes = Vec::new();
+        if let Some(pause) = self.pause.take() {
+            if !pause.edits.is_empty() {
+                changes.push(format!("edited {}", edits(&pause.edits)));
+            }
+            if pause.url != self.url() {
+                changes.push(format!("opened {}", short(self.url())));
+            }
+        }
+        let text = if changes.is_empty() { "resumed  nothing changed".into() } else { format!("resumed  the person {}", changes.join(", ")) };
+        self.write(Verb::You, "handed back".into(), "");
+        if self.job.as_ref().is_some_and(|job| job.tickets.is_empty()) {
+            self.resumed = Some(text.clone());
+        }
+        // The prompts the take over ended are over, and so is the pause.
+        for (_, outcome) in &mut self.outcomes {
+            if let Some(what) = outcome.strip_prefix("paused  the person took over, ") {
+                *outcome = format!("resumed  {what}");
+            }
+        }
+        self.finish(text, out);
+    }
+
+    /// Keeps what became of prompt `id`, for a `wait` that comes late.
+    fn outcome(&mut self, id: u32, text: &str) {
+        self.outcomes.retain(|o| o.0 != id);
+        self.outcomes.push_back((id, text.to_string()));
+        if self.outcomes.len() > OUTCOMES {
+            self.outcomes.pop_front();
+        }
+    }
+
+    /// Adds a line to the log: its number.
+    fn write(&mut self, verb: Verb, text: String, note: &str) -> u64 {
+        if self.log.len() >= LOG {
+            self.log.remove(0);
+            self.dropped += 1;
+        }
+        self.log.push(LogLine { at: (self.shared.clock)(), verb, text, note: note.to_string() });
+        self.dropped + self.log.len() as u64 - 1
+    }
+
+    fn line(&mut self, line: u64) -> Option<&mut LogLine> {
+        self.log.get_mut(usize::try_from(line.checked_sub(self.dropped)?).ok()?)
+    }
+
+    fn note(&mut self, line: u64, note: &str) {
+        if let Some(l) = self.line(line) {
+            l.note = note.to_string();
+        }
+    }
+
+    fn rewrite(&mut self, line: u64, text: String) {
+        if let Some(l) = self.line(line) {
+            l.text = text;
+        }
+    }
+}
+
+/// Answers these tickets. Every reply goes through here: it is printed in a
+/// terminal as it is, so nothing in it may act on that terminal.
+fn reply(out: &mut Vec<Effect>, tickets: &[u64], text: &str) {
+    if tickets.is_empty() {
+        return;
+    }
+    let text = printable(text);
+    out.extend(tickets.iter().map(|&ticket| Effect::Reply { ticket, text: text.clone() }));
+}
+
+/// `text` without control characters other than line breaks and tabs, and no
+/// longer than a reply may be.
+fn printable(text: &str) -> String {
+    let mut text: String = text.chars().filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect();
+    if text.len() > REPLY {
+        text.truncate(text.floor_char_boundary(REPLY));
+        text.push_str("\ncut here, the page is longer; nyx web read e<id> reads a part of it");
+    }
+    text
+}
+
+fn needs_permission(prompt: &Prompt) -> String {
+    let what = match &prompt.ask {
+        Ask::Site { url, .. } => format!("open {}", host(url).unwrap_or_default()),
+        Ask::Submit { .. } => "submit form".into(),
+        Ask::Password { .. } => "type into a password field".into(),
+        Ask::Download { name, host, .. } => format!("download {} from {}", quoted(&tidy(name)), tidy(host)),
+        Ask::Permission { what, .. } => (*what).to_string(),
+    };
+    format!("needs-permission p{}  {what}", prompt.id)
+}
+
+fn no_answer(e: &str) -> String {
+    format!("error  {}", tidy(e))
+}
+
+/// What an agent is told of a page that did not load.
+fn failure_reply(url: &str, failure: &Failure) -> String {
+    let site = host(url).unwrap_or_else(|| tidy(url));
+    match failure {
+        Failure::HostNotFound => format!("host-not-found  no site is named {site}"),
+        Failure::Offline => "offline  this Mac has no network".into(),
+        Failure::Refused => match local_port(url) {
+            Some(port) => format!("port-closed  nothing answers on port {port} of this Mac"),
+            None => format!("error  {site} refused the connection"),
+        },
+        Failure::Certificate(why) => format!("bad-certificate  {site} can’t prove who it is: {}", tidy(why)),
+        Failure::Other(why) => format!("error  {}", tidy(why)),
+    }
+}
+
+/// The port of a URL on this Mac.
+fn local_port(url: &str) -> Option<u16> {
+    let (host, port) = authority(url)?;
+    let default = if url.to_ascii_lowercase().starts_with("https:") { 443 } else { 80 };
+    LOOPBACK.contains(&host.as_str()).then_some(port.unwrap_or(default))
+}
+
+/// `1 table, 1 code block`: what a page read holds.
+fn contents(s: &Snapshot) -> String {
+    let parts = [(s.tables, "table"), (s.code_blocks, "code block"), (s.forms, "form")];
+    let parts: Vec<String> = parts.iter().filter(|p| p.0 > 0).map(|&(n, what)| count(n as usize, what)).collect();
+    if parts.is_empty() { count(s.elements.len(), "reference") } else { parts.join(", ") }
+}
+
+/// The elements of a page, one a line in columns, each line after a break.
+fn listing(s: &Snapshot) -> String {
+    let shown = &s.elements[..s.elements.len().min(LISTED)];
+    let ids: Vec<String> = shown.iter().map(|e| format!("e{}", e.id)).collect();
+    let id_w = ids.iter().map(String::len).max().unwrap_or(0);
+    let kind_w = shown.iter().map(|e| kind_word(e.kind).len()).max().unwrap_or(0);
+    let mut out = String::new();
+    for (id, e) in ids.iter().zip(shown) {
+        let name: String = tidy(&e.name).chars().take(NAME).collect();
+        let row = format!("\n{id:id_w$}  {:kind_w$}  {name}", kind_word(e.kind));
+        out.push_str(row.trim_end_matches(' '));
+    }
+    if s.elements.len() > LISTED {
+        out.push_str(&format!("\n{} more, in nyx web read", s.elements.len() - LISTED));
+    }
+    out
+}
+
+fn kind_word(kind: ElementKind) -> &'static str {
+    match kind {
+        ElementKind::Link => "link",
+        ElementKind::Button => "button",
+        ElementKind::Field | ElementKind::Area => "field",
+        ElementKind::Select => "select",
+        ElementKind::Check => "checkbox",
+        ElementKind::Radio => "radio",
+        ElementKind::Other => "element",
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn list(ids: &[u32]) -> String {
+    ids.iter().map(|id| format!("e{id}")).collect::<Vec<_>>().join(", ")
+}
+
+/// A field the person edited: `e4`, or its name when it has no number.
+fn edit(id: u32, name: &str) -> String {
+    match (id, tidy(name)) {
+        (0, name) if name.is_empty() => "a field".into(),
+        (0, name) => quoted(&name),
+        _ => format!("e{id}"),
+    }
+}
+
+fn edits(all: &[(u32, String)]) -> String {
+    all.iter().map(|(id, name)| edit(*id, name)).collect::<Vec<_>>().join(", ")
+}
+
+fn quoted(text: &str) -> String {
+    format!("“{}”", tidy(text))
+}
+
+/// `e14 “Fallback order”`, or `e14` for an element without a name.
+fn named(id: u32, name: &str) -> String {
+    if name.is_empty() { format!("e{id}") } else { format!("e{id} {}", quoted(name)) }
+}
+
+/// A page's own words on one line: they must not pass for a line of NyX's,
+/// nor turn the text around them.
+fn tidy(text: &str) -> String {
+    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let text: String = text.chars().filter(|&c| !turns(c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A URL as the chrome names it: without `https://` and a last `/`.
+fn short(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    rest.strip_suffix('/').unwrap_or(rest)
+}
+
+/// What the person typed in the address row as a URL to load: an address as
+/// it is, a bare host with `https://`, `localhost:3000` with `http://`,
+/// anything else as a web search, with `search` before the words.
+pub fn address(text: &str, search: &str) -> String {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    if ["http://", "https://", "file://"].iter().any(|s| lower.starts_with(s)) || lower == "about:blank" {
+        return text.to_string();
+    }
+    let place = text.split(['/', '?', '#']).next().unwrap_or_default();
+    if !text.contains(char::is_whitespace)
+        && !place.contains('@')
+        && let Some((host, _)) = authority(&format!("http://{text}"))
+    {
+        if LOOPBACK.contains(&host.as_str()) {
+            return format!("http://{text}");
+        }
+        if site_name(&host) {
+            return format!("https://{text}");
+        }
+    }
+    let mut url = search.to_string();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
+/// Whether `host` reads as a site's name (`docs.rs`) or an IPv4 address, not
+/// as words with a full stop or a number (`3.14`).
+fn site_name(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    let label = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    let numeric = |l: &&str| l.bytes().all(|b| b.is_ascii_digit());
+    labels.len() > 1 && labels.iter().all(label) && (!labels.last().is_some_and(numeric) || host.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+/// The host of an http or https URL, lower case, and its port. `None` also
+/// when the host could be read in more than one way.
+fn authority(url: &str) -> Option<(String, Option<u16>)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let whole = &rest[..end];
+    if whole.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let place = whole.rsplit_once('@').map_or(whole, |(_, place)| place);
+    let (host, port) = if place.starts_with('[') {
+        let (host, after) = place.split_at(place.find(']')? + 1);
+        (host, if after.is_empty() { "" } else { after.strip_prefix(':')? })
+    } else {
+        place.split_once(':').unwrap_or((place, ""))
+    };
+    if host.is_empty() || host.contains('%') {
+        return None;
+    }
+    let port = if port.is_empty() { None } else { Some(port.parse().ok()?) };
+    Some((host.to_lowercase(), port))
+}
+
+/// The host of a URL, lower case, without `www.`.
+pub fn host(url: &str) -> Option<String> {
+    let (host, _) = authority(url)?;
+    let host = host.strip_suffix('.').unwrap_or(&host).to_string();
+    match host.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => Some(rest.to_string()),
+        _ => Some(host),
+    }
+}
+
+/// Which key presses NyX takes from a focused page (see
+/// `browser::set_key_filter`): its own shortcuts with ⌘. Copying, pasting,
+/// undoing and moving in a text stay the page's, with all else NyX has no
+/// use for there, and so do ⌘↩ and ⌘⌫: they answer a prompt, and whether
+/// one is open is not known here. ⇧⌘↩ is NyX's either way: with no prompt
+/// it makes the pane bigger.
+pub fn takes_key(chars: &str, cmd: bool, shift: bool, option: bool, ctrl: bool) -> bool {
+    if !cmd {
+        return false;
+    }
+    let key = chars.to_lowercase();
+    // The arrows, as AppKit names them: ⌥⌘ moves the focus between panes.
+    if matches!(key.as_str(), "\u{f700}" | "\u{f701}" | "\u{f702}" | "\u{f703}") {
+        return option;
+    }
+    match (key.as_str(), shift, option, ctrl) {
+        // Take over, hand back, go to the prompt.
+        ("." | ">", _, _, false) => true,
+        // Edit the address, back and forward.
+        ("l" | "[" | "]", false, false, false) => true,
+        // Open in the system's browser.
+        ("o", false, true, false) => true,
+        ("\r" | "\u{3}", true, false, false) => true,
+        (_, shift, true, ctrl) => !shift && !ctrl && actions::option_shortcut(&key).is_some(),
+        _ => actions::shortcut(&key, shift, ctrl).is_some_and(webpanes::acts_on_page),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const URL: &str = "https://docs.nyx.test/surface";
+
+    fn shared() -> Shared {
+        Shared { clock: || (14, 6), ..Shared::default() }
+    }
+
+    /// A page with a clock of its own, and the replies it gave.
+    struct Pane {
+        page: Page,
+        now: Instant,
+        out: Vec<Effect>,
+    }
+
+    impl Pane {
+        fn new(shared: &Shared) -> Pane {
+            Pane { page: Page::new(Profile::Agent, Some("claude".into()), shared), now: Instant::now(), out: Vec::new() }
+        }
+
+        /// A page `claude` opened at `URL`, with nothing pending.
+        fn open() -> Pane {
+            Pane::open_with(&shared())
+        }
+
+        fn open_with(shared: &Shared) -> Pane {
+            let mut p = Pane::new(shared);
+            p.run(1, Command::Open(URL.into()));
+            p.arrive(URL, "Surface");
+            p.answer_eval(snapshot(1, 4, "Surface"));
+            assert!(p.said(1).starts_with("ok  “Surface”"));
+            p
+        }
+
+        fn run(&mut self, ticket: u64, command: Command) {
+            self.out = self.page.command(ticket, "claude", command, None, self.now);
+        }
+
+        /// The view tells of a load: its start, then its end.
+        fn arrive(&mut self, url: &str, title: &str) {
+            self.state(url, title, true);
+            self.out = self.page.committed(self.now);
+            self.state(url, title, false);
+            self.out = self.page.finished(self.now);
+        }
+
+        fn state(&mut self, url: &str, title: &str, loading: bool) {
+            let state = State { url: url.into(), title: title.into(), loading, can_back: true, secure: true, ..State::default() };
+            self.out = self.page.changed(state, self.now);
+        }
+
+        fn pass(&mut self, ms: u64) {
+            self.now += Duration::from_millis(ms);
+            self.out = self.page.tick(self.now);
+        }
+
+        fn answer(&mut self, answer: Answer) {
+            // Shown and read first.
+            let id = self.prompt().map_or(0, |p| p.id);
+            self.page.seen(id, self.now);
+            self.now += READ_FIRST;
+            self.out = self.page.answer(answer, id, self.now);
+        }
+
+        fn hosts_refused(&self) -> usize {
+            self.page.refused.len()
+        }
+
+        fn take_over(&mut self) {
+            self.out = self.page.take_over(self.now);
+        }
+
+        fn hand_back(&mut self) {
+            self.out = self.page.hand_back(self.now);
+        }
+
+        /// Answers the last script sent.
+        fn answer_eval(&mut self, json: serde_json::Value) {
+            let tag = self.tag_of("");
+            self.answer_tag(tag, json);
+        }
+
+        fn answer_tag(&mut self, tag: u64, json: serde_json::Value) {
+            self.out = self.page.evaluated(tag, Ok(json.to_string()), self.now);
+        }
+
+        /// The tag of the last script sent that calls `name`.
+        fn tag_of(&self, name: &str) -> u64 {
+            let call = format!("__nyx.{name}");
+            let found = self.out.iter().rev().find_map(|e| match e {
+                Effect::Eval { tag, script, .. } if script.contains(&call) => Some(*tag),
+                _ => None,
+            });
+            found.unwrap_or_else(|| panic!("no {name:?} in {:?}", self.out))
+        }
+
+        fn ran(&self, script: String) -> bool {
+            self.out.iter().any(|e| matches!(e, Effect::Eval { script: s, .. } if *s == script))
+        }
+
+        /// The only reply to `ticket` in the last effects.
+        fn said(&self, ticket: u64) -> String {
+            let said = self.replies(ticket);
+            assert_eq!(said.len(), 1, "{ticket} in {:?}", self.out);
+            said[0].clone()
+        }
+
+        fn replies(&self, ticket: u64) -> Vec<String> {
+            let of = |e: &Effect| match e {
+                Effect::Reply { ticket: t, text } if *t == ticket => Some(text.clone()),
+                _ => None,
+            };
+            self.out.iter().filter_map(of).collect()
+        }
+
+        fn silent(&self) -> bool {
+            !self.out.iter().any(|e| matches!(e, Effect::Reply { .. }))
+        }
+
+        fn loads(&self) -> Vec<&str> {
+            self.out.iter().filter_map(|e| if let Effect::Load(url) = e { Some(url.as_str()) } else { None }).collect()
+        }
+
+        fn log(&self) -> Vec<(Verb, &str, &str)> {
+            self.page.view().log.iter().map(|l| (l.verb, l.text.as_str(), l.note.as_str())).collect()
+        }
+
+        fn prompt(&self) -> Option<&Prompt> {
+            self.page.view().prompt
+        }
+    }
+
+    fn snapshot(from: u32, next: u32, title: &str) -> serde_json::Value {
+        let elements: Vec<_> = (from..next)
+            .map(|id| json!({ "id": id, "kind": "link", "name": format!("Link {id}"), "value": null, "href": URL, "password": false }))
+            .collect();
+        json!({ "title": title, "url": URL, "next": next, "elements": elements, "new": (from..next).collect::<Vec<_>>(),
+            "headings": 1, "tables": 1, "code_blocks": 1, "forms": 0, "text": "Modes\n[e2 Link 2]" })
+    }
+
+    fn link(name: &str, href: &str) -> serde_json::Value {
+        json!({ "kind": "link", "name": name, "href": href, "password": false, "submit": null })
+    }
+
+    fn field(name: &str, password: bool) -> serde_json::Value {
+        json!({ "kind": "field", "name": name, "href": null, "password": password, "submit": null })
+    }
+
+    fn form(action: &str) -> serde_json::Value {
+        json!({ "kind": "button", "name": "Send report", "href": null, "password": false, "submit": {
+            "action": action, "method": "post",
+            "fields": [{ "id": 3, "name": "Page", "value": "Present modes", "hidden": false, "password": false }] } })
+    }
+
+    fn done() -> serde_json::Value {
+        json!({ "done": true })
+    }
+
+    fn changes(list: &[(u32, &str)], next: Option<u32>) -> serde_json::Value {
+        let list: Vec<_> = list.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
+        json!({ "changes": list, "next": next })
+    }
+
+    #[test]
+    fn an_open_loads_numbers_the_page_and_lists_it() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open("docs.nyx.test/surface".into()));
+        // The guard is on before the page can go anywhere.
+        let Some(Effect::Guard(Some(hosts))) = p.out.first() else { panic!("{:?}", p.out) };
+        assert_eq!(hosts, &["localhost", "127.0.0.1", "[::1]", "docs.nyx.test"]);
+        assert_eq!(p.loads(), [URL]);
+        assert!(p.silent());
+        assert_eq!(p.page.view().now, "opening docs.nyx.test/surface");
+        p.arrive(URL, "Surface");
+        assert!(p.ran(pagescript::snapshot(1)) && p.silent());
+        let mut page = snapshot(8, 11, "Surface");
+        page["elements"][1]["kind"] = json!("button");
+        p.answer_eval(page);
+        assert_eq!(p.said(1), "ok  “Surface”, 3 references\ne8   link    Link 8\ne9   button  Link 9\ne10  link    Link 10");
+        assert_eq!(p.log(), [(Verb::Open, "docs.nyx.test/surface", "ok")]);
+        let view = p.page.view();
+        assert_eq!((view.last, view.now, view.status), ("opened docs.nyx.test/surface", "", "Loaded"));
+        assert_eq!(view.log[0].at, (14, 6));
+        assert_eq!(p.page.wake(), None);
+    }
+
+    #[test]
+    fn a_read_gives_the_text_and_numbers_never_repeat() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        assert!(p.ran(pagescript::snapshot(4)));
+        p.answer_eval(snapshot(4, 9, "Surface"));
+        assert_eq!(p.said(2), "ok  1 table, 1 code block\nModes\n[e2 Link 2]");
+        assert_eq!(p.log()[1], (Verb::Read, "the page, 5 references", "ok"));
+        // An answer nobody waits for any more still used its numbers.
+        p.run(3, Command::Read(vec![]));
+        let tag = p.tag_of("snapshot");
+        p.take_over();
+        assert_eq!(p.said(3), "paused  the person took over, the page was not read");
+        p.answer_tag(tag, snapshot(9, 20, "Surface"));
+        assert!(p.silent());
+        p.hand_back();
+        p.answer_eval(changes(&[(20, "Page")], Some(21)));
+        p.run(4, Command::Open("docs.nyx.test/report".into()));
+        p.arrive("https://docs.nyx.test/report", "Report");
+        assert!(p.ran(pagescript::snapshot(21)));
+    }
+
+    #[test]
+    fn some_elements_are_read_by_reference() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![3, 4]));
+        assert!(p.ran(pagescript::mark(&[3, 4], "Reading e3, e4", 1500)));
+        assert_eq!(p.page.view().now, "reading e3, e4");
+        p.answer_eval(json!({ "text": "e3: Present modes" }));
+        assert_eq!(p.said(2), "ok\ne3: Present modes");
+        p.run(3, Command::Read(vec![3]));
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(3), "stale-ref  e3 has left the page; read it again");
+    }
+
+    #[test]
+    fn a_click_is_shown_then_lands_then_waits_for_the_page() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        assert!(p.ran(pagescript::describe(3)));
+        let to = "https://docs.nyx.test/surface/modes";
+        p.answer_eval(link("Present modes", to));
+        assert!(p.ran(pagescript::mark(&[3], "Click e3", 800)) && !p.ran(pagescript::click(3)));
+        assert_eq!(p.log()[1], (Verb::Click, "e3 “Present modes”", "lands in 0.8 s"));
+        assert_eq!(p.page.view().now, "click e3, opens docs.nyx.test/surface/modes");
+        assert_eq!(p.page.view().status, to);
+        assert_eq!(p.page.wake(), Some(p.now + LANDS));
+        p.pass(799);
+        assert!(p.out.is_empty());
+        p.pass(1);
+        assert!(p.ran(pagescript::click(3)));
+        p.answer_eval(done());
+        assert!(p.silent());
+        // A load starts in time and takes a while.
+        p.pass(300);
+        p.state(to, "", true);
+        p.pass(5000);
+        assert!(p.silent());
+        p.state(to, "Present modes", false);
+        p.out = p.page.finished(p.now);
+        assert_eq!(p.said(2), "ok  “Present modes”");
+        assert_eq!(p.log()[1].2, "ok");
+        // The same without a load: a moment later it is done.
+        p.run(3, Command::Click(5));
+        p.answer_eval(json!({ "kind": "button", "name": "Fold", "href": null, "password": false, "submit": null }));
+        p.pass(800);
+        p.answer_eval(done());
+        p.pass(399);
+        assert!(p.silent());
+        p.pass(1);
+        assert_eq!(p.said(3), "ok  “Present modes”");
+    }
+
+    #[test]
+    fn a_click_the_page_cannot_answer_counts_by_what_follows() {
+        let click = |p: &mut Pane| {
+            p.run(2, Command::Click(3));
+            p.answer_eval(link("Modes", URL));
+            p.pass(800);
+            p.tag_of("click")
+        };
+        // It left before it could answer.
+        let mut p = Pane::open();
+        let tag = click(&mut p);
+        p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
+        assert!(p.silent());
+        p.arrive(URL, "Modes");
+        assert_eq!(p.said(2), "ok  “Modes”");
+        // It did not leave: the click failed.
+        let mut p = Pane::open();
+        let tag = click(&mut p);
+        p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
+        p.pass(400);
+        assert_eq!(p.said(2), "error  gone");
+        // The load ended before the click was answered.
+        let mut p = Pane::open();
+        click(&mut p);
+        p.arrive(URL, "Modes");
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Modes”");
+        // Refused, also while something still loads.
+        let mut p = Pane::open();
+        let tag = click(&mut p);
+        p.state(URL, "Surface", true);
+        p.answer_tag(tag, json!({ "error": "e3 is disabled" }));
+        assert_eq!(p.said(2), "error  e3 is disabled");
+        assert_eq!(p.page.view().last, "couldn’t click e3");
+    }
+
+    #[test]
+    fn a_reference_that_left_is_stale() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(2), "stale-ref  e3 has left the page; read it again");
+        p.run(3, Command::Type(3, "x".into()));
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(3), "stale-ref  e3 has left the page; read it again");
+        // Gone between the announcement and the click.
+        p.run(4, Command::Click(3));
+        p.answer_eval(link("Modes", URL));
+        p.pass(800);
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(4), "stale-ref  e3 has left the page; read it again");
+    }
+
+    fn asked_to_submit(ticket: u64, p: &mut Pane) {
+        p.run(ticket, Command::Click(5));
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        assert!(!p.ran(pagescript::click(5)));
+    }
+
+    #[test]
+    fn a_form_is_sent_only_when_the_person_allows_it() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        assert_eq!(p.said(2), "needs-permission p1  submit form");
+        assert!(p.ran(pagescript::mark(&[5], "e5 waits for your answer", 0)));
+        assert_eq!(p.log()[1], (Verb::Ask, "press e5 “Send report”", "waiting for you"));
+        assert_eq!(p.page.view().now, "press e5, if you allow it");
+        // Nothing happens by itself, however long it takes.
+        assert_eq!(p.page.wake(), None);
+        p.pass(600_000);
+        assert!(p.out.is_empty());
+        p.run(3, Command::Wait(Some(1)));
+        assert!(p.silent());
+        // `Always` is not for forms.
+        p.answer(Answer::Always);
+        assert!(p.out.is_empty() && p.prompt().is_some());
+        p.answer(Answer::Once);
+        // Pressed at once, and not described again: the script compares.
+        assert!(p.ran(pagescript::click(5)) && !p.ran(pagescript::describe(5)));
+        assert!(p.prompt().is_none());
+        p.answer_eval(done());
+        p.arrive("https://docs.nyx.test/report", "Thank you");
+        assert_eq!(p.said(3), "ok  “Thank you”");
+        assert_eq!(p.log()[1].2, "allowed once");
+        assert_eq!(p.log()[2], (Verb::Click, "e5 “Send report”", "ok"));
+        // Allowed once is once.
+        asked_to_submit(4, &mut p);
+        assert_eq!(p.said(4), "needs-permission p2  submit form");
+        p.run(5, Command::Wait(Some(2)));
+        p.answer(Answer::Deny);
+        assert_eq!(p.said(5), "denied  the person chose Don’t allow");
+        assert!(!p.ran(pagescript::click(5)));
+        // An answer to a prompt that is gone.
+        for answer in [Answer::Deny, Answer::Once, Answer::Always] {
+            p.answer(answer);
+            assert!(p.out.is_empty());
+        }
+        // A wait that comes late learns the same.
+        p.run(6, Command::Wait(Some(2)));
+        assert_eq!(p.said(6), "denied  the person chose Don’t allow");
+        p.run(7, Command::Wait(Some(9)));
+        assert_eq!(p.said(7), "error  there is no prompt p9");
+    }
+
+    #[test]
+    fn a_form_that_changed_while_the_person_looked_is_not_sent() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        p.answer(Answer::Once);
+        p.answer_eval(json!({ "error": "what the form sends has changed, so it was not pressed" }));
+        // Nobody waited yet; the wait that comes gets it.
+        p.run(3, Command::Wait(Some(1)));
+        assert_eq!(p.said(3), "error  what the form sends has changed, so it was not pressed");
+        asked_to_submit(4, &mut p);
+        assert_eq!(p.said(4), "needs-permission p2  submit form");
+    }
+
+    #[test]
+    fn a_form_may_go_where_the_person_saw_it_goes_and_no_further() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(5));
+        p.answer_eval(form("https://pay.example/send"));
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        let Some(Effect::Guard(Some(hosts))) = p.out.first() else { panic!("{:?}", p.out) };
+        assert!(hosts.contains(&"pay.example".to_string()));
+        p.answer_eval(done());
+        p.out = p.page.blocked("https://evil.example/?all=1".into(), p.now);
+        assert_eq!(p.said(3), "needs-permission p2  open evil.example");
+        // The step is over, and so is what was allowed for it.
+        let Some(Effect::Guard(Some(hosts))) = p.out.first() else { panic!("{:?}", p.out) };
+        assert!(!hosts.contains(&"pay.example".to_string()));
+    }
+
+    #[test]
+    fn a_password_is_asked_for_every_time_and_never_shown() {
+        let mut p = Pane::open();
+        for (ticket, prompt) in [(2, 1), (4, 2)] {
+            p.run(ticket, Command::Type(7, "correct horse!".into()));
+            assert!(!format!("{:?}", p.log()).contains("horse"));
+            p.answer_eval(field("Password", true));
+            assert_eq!(p.said(ticket), format!("needs-permission p{prompt}  type into a password field"));
+            let ask = Ask::Password { id: 7, name: "Password".into(), chars: 14, host: "docs.nyx.test".into() };
+            assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+            p.answer(Answer::Always);
+            assert!(p.out.is_empty());
+            p.run(ticket + 1, Command::Wait(Some(prompt)));
+            p.answer(Answer::Once);
+            assert!(p.ran(pagescript::fill(7, "correct horse!", true)));
+            p.answer_eval(done());
+            p.pass(150);
+            assert_eq!(p.said(ticket + 1), "ok");
+            assert_eq!(p.log().last(), Some(&(Verb::Type, "14 hidden characters into e7 Password", "ok")));
+        }
+        assert!(!format!("{:?}", p.log()).contains("horse"));
+    }
+
+    fn permits(p: &Pane) -> Vec<(u64, bool, bool)> {
+        p.out.iter().filter_map(|e| if let Effect::Permit { id, allow, keep, .. } = e { Some((*id, *allow, *keep)) } else { None }).collect()
+    }
+
+    fn downloads(p: &Pane) -> Vec<(u64, bool)> {
+        p.out.iter().filter_map(|e| if let Effect::Download { id, go } = e { Some((*id, *go)) } else { None }).collect()
+    }
+
+    impl Pane {
+        fn wants(&mut self, id: u64, kind: Permission) {
+            self.out = self.page.permission(id, "meet.test".into(), kind, self.now);
+        }
+
+        fn sends_file(&mut self, id: u64) {
+            self.out = self.page.download(id, "report.pdf", "files.test", false, self.now).expect("an agent drives");
+        }
+    }
+
+    #[test]
+    fn what_a_page_wants_to_use_is_the_persons_to_say_and_stops_no_step() {
+        let all = shared();
+        let mut p = Pane::open_with(&all);
+        p.run(2, Command::Read(vec![]));
+        let read = p.tag_of("");
+        p.wants(10, Permission::Camera);
+        assert!(p.silent());
+        p.wants(11, Permission::Location);
+        let ask = Ask::Permission { host: "meet.test".into(), what: "use your camera" };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask), "the first");
+        p.answer_tag(read, snapshot(1, 4, "Surface"));
+        assert!(p.said(2).starts_with("ok"), "the step went on");
+        p.answer(Answer::Always);
+        assert_eq!(permits(&p), [(10, true, true)]);
+        assert!(!all.hosts.contains("meet.test"), "agents may not open it for that");
+        // Allowed too soon does nothing.
+        let id = p.prompt().unwrap().id;
+        p.page.seen(id, p.now);
+        assert!(p.page.answer(Answer::Once, id, p.now).is_empty());
+        p.answer(Answer::Deny);
+        assert_eq!(permits(&p), [(11, false, false)]);
+        assert!(p.prompt().is_none());
+        assert_eq!(p.log().iter().map(|l| l.2).filter(|n| *n == "always allowed" || *n == "not allowed").count(), 2);
+        // Refused: not asked again until another page is there.
+        p.wants(12, Permission::Location);
+        assert_eq!(permits(&p), [(12, false, false)]);
+        p.arrive("https://docs.nyx.test/other", "Other");
+        p.wants(13, Permission::Location);
+        assert!(p.prompt().is_some() && permits(&p).is_empty());
+        p.out = p.page.withdrawn(13);
+        assert!(p.prompt().is_none());
+        p.wants(14, Permission::Notifications);
+        assert_eq!(permits(&p), [(14, false, false)]);
+        p.wants(15, Permission::Microphone);
+        p.arrive("https://docs.nyx.test/third", "Third");
+        assert!(p.prompt().is_none(), "gone with its page");
+    }
+
+    #[test]
+    fn a_prompt_of_the_agent_goes_before_what_the_page_wants() {
+        let mut p = Pane::open();
+        p.wants(10, Permission::Camera);
+        let camera = p.prompt().unwrap().id;
+        p.page.seen(camera, p.now);
+        asked_to_submit(2, &mut p);
+        assert_ne!(p.prompt().unwrap().id, camera);
+        p.answer(Answer::Deny);
+        assert_eq!(p.prompt().unwrap().id, camera);
+        assert!(p.page.answer(Answer::Once, camera, p.now).is_empty(), "it was hidden: to be read again");
+        p.answer(Answer::Once);
+        assert_eq!(permits(&p), [(10, true, false)]);
+    }
+
+    /// Whether the page's file `id` is saved without asking.
+    fn sends(p: &mut Pane, id: u64, foreign: bool) -> bool {
+        let out = p.page.download(id, "report.pdf", "files.test", foreign, p.now);
+        let saved = out.is_none();
+        p.out = out.unwrap_or_default();
+        saved
+    }
+
+    fn persons() -> Pane {
+        let mut p = Pane::open();
+        p.out = p.page.leave("the agent ended", p.now);
+        p
+    }
+
+    #[test]
+    fn a_person_is_asked_only_about_files_they_did_not_click_for() {
+        let mut p = persons();
+        assert!(sends(&mut p, 1, false), "the first");
+        for id in 2..60 {
+            p.page.touched();
+            assert!(sends(&mut p, id, true), "clicked for");
+        }
+        assert!(!sends(&mut p, 60, false) && downloads(&p).is_empty());
+        let ask = Ask::Download { name: "report.pdf".into(), host: "files.test".into(), by_page: true };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+        p.answer(Answer::Always);
+        assert!(p.out.is_empty() && p.prompt().is_some(), "never for good");
+        p.answer(Answer::Once);
+        assert_eq!(downloads(&p), [(60, true)]);
+        // Going on to another page by itself is no way round.
+        p.arrive("https://docs.nyx.test/again", "Again");
+        assert!(!sends(&mut p, 61, false));
+        p.out = p.page.committed(p.now);
+        assert_eq!((downloads(&p), p.prompt()), (vec![(61, false)], None), "gone with its page");
+        // The person going there is.
+        p.page.touched();
+        p.arrive("https://docs.nyx.test/other", "Other");
+        assert!(sends(&mut p, 62, false) && !sends(&mut p, 63, false));
+        // It broke off before the answer.
+        p.out = p.page.downloaded(63, Err("The network went"), p.now);
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn a_frame_of_another_site_always_asks_for_its_files() {
+        let mut p = persons();
+        assert!(!sends(&mut p, 1, true));
+        assert!(p.prompt().is_some());
+        // Refused, with all in line and all to come.
+        assert!(!sends(&mut p, 2, false) && !sends(&mut p, 3, false));
+        p.answer(Answer::Deny);
+        assert_eq!(downloads(&p), [(1, false), (2, false), (3, false)]);
+        assert!(!sends(&mut p, 4, false));
+        assert_eq!((downloads(&p), p.prompt()), (vec![(4, false)], None));
+        p.page.touched();
+        assert!(sends(&mut p, 5, false), "but one clicked for");
+    }
+
+    #[test]
+    fn a_page_sends_only_so_many_files_by_itself() {
+        let mut p = persons();
+        assert!(sends(&mut p, 0, false));
+        for id in 1..MOST_FILES as u64 {
+            assert!(!sends(&mut p, id, false) && downloads(&p).is_empty());
+        }
+        assert!(!sends(&mut p, 100, false));
+        assert_eq!(downloads(&p), [(100, false)]);
+        assert!(p.out.contains(&Effect::Redraw));
+        assert_eq!(p.page.view().status, NO_MORE_FILES);
+        assert!(!sends(&mut p, 101, false));
+        assert_eq!(p.out, [Effect::Download { id: 101, go: false }], "said once");
+    }
+
+    #[test]
+    fn an_answer_is_for_all_that_ask_the_same() {
+        let mut p = Pane::open();
+        for id in 10..13 {
+            p.wants(id, Permission::Location);
+        }
+        p.wants(13, Permission::Camera);
+        p.out = p.page.permission(14, "other.test".into(), Permission::Location, p.now);
+        p.answer(Answer::Deny);
+        assert_eq!(permits(&p), [(10, false, false), (11, false, false), (12, false, false)]);
+        p.answer(Answer::Once);
+        assert_eq!(permits(&p), [(13, true, false)]);
+        p.out = p.page.permission(15, "other.test".into(), Permission::Location, p.now);
+        p.answer(Answer::Always);
+        assert_eq!(permits(&p), [(14, true, true), (15, true, true)]);
+        assert!(p.prompt().is_none());
+        for id in 100..100 + MOST_WANTS as u64 {
+            p.wants(id, Permission::Camera);
+            assert!(permits(&p).is_empty());
+        }
+        p.wants(200, Permission::Camera);
+        assert_eq!(permits(&p), [(200, false, false)], "too many in line");
+    }
+
+    #[test]
+    fn an_agents_download_is_asked_about_and_told_when_it_is_saved() {
+        let mut p = Pane::open();
+        p.run(2, Command::Open("https://docs.nyx.test/report.pdf".into()));
+        p.sends_file(5);
+        assert_eq!(p.said(2), "needs-permission p1  download “report.pdf” from files.test");
+        assert!(downloads(&p).is_empty());
+        p.answer(Answer::Always);
+        assert!(p.prompt().is_some() && p.out.is_empty(), "never for good");
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        assert_eq!(downloads(&p), [(5, true)]);
+        assert!(p.silent());
+        // The page is free meanwhile.
+        p.run(4, Command::Read(vec![]));
+        p.answer_eval(snapshot(1, 4, "Surface"));
+        assert!(p.said(4).starts_with("ok"));
+        p.run(6, Command::Wait(None));
+        p.out = p.page.downloaded(5, Ok(Path::new("/Users/me/Downloads/report.pdf")), p.now);
+        for ticket in [3, 6] {
+            assert_eq!(p.said(ticket), "ok  saved /Users/me/Downloads/report.pdf");
+        }
+        assert_eq!(p.log().iter().filter(|l| **l == (Verb::Ask, "download “report.pdf”", "saved")).count(), 1);
+        p.run(7, Command::Wait(Some(1)));
+        assert_eq!(p.said(7), "ok  saved /Users/me/Downloads/report.pdf", "also later");
+    }
+
+    #[test]
+    fn a_plain_wait_tells_of_a_prompt_that_is_open_or_opens() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(5));
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        p.answer(Answer::Once);
+        // The step it allowed is waited for, until the page asks for more.
+        p.run(3, Command::Wait(None));
+        p.run(4, Command::Wait(Some(1)));
+        assert!(p.silent());
+        p.out = p.page.permission(9, "docs.nyx.test".into(), Permission::Camera, p.now);
+        assert_eq!(p.said(3), "needs-permission p2  use your camera");
+        assert!(p.replies(4).is_empty(), "it waits for p1");
+        p.run(6, Command::Status);
+        assert_eq!(p.said(6), "needs-permission p2  use your camera");
+        p.run(5, Command::Wait(None));
+        assert_eq!(p.said(5), "needs-permission p2  use your camera");
+        // Its number can be waited for as any other's.
+        p.run(7, Command::Wait(Some(2)));
+        assert!(p.silent());
+        p.answer(Answer::Once);
+        assert_eq!(p.said(7), "ok  the page may use your camera");
+        p.run(8, Command::Wait(Some(2)));
+        assert_eq!(p.said(8), "ok  the page may use your camera", "also later");
+
+        // The page offers a file after the site was allowed.
+        let mut p = Pane::open();
+        p.sends_file(5);
+        p.run(2, Command::Wait(None));
+        assert_eq!(p.said(2), "needs-permission p1  download “report.pdf” from files.test");
+        assert!(p.prompt().is_some(), "it stays open");
+        // One that waits for a file hears of the next.
+        p.answer(Answer::Once);
+        p.run(3, Command::Wait(None));
+        p.run(4, Command::Wait(Some(1)));
+        assert!(p.silent());
+        p.sends_file(6);
+        assert_eq!(p.said(3), "needs-permission p2  download “report.pdf” from files.test");
+        assert!(p.replies(4).is_empty(), "it waits for the file");
+        // Answered once, never again.
+        p.out = p.page.downloaded(5, Ok(Path::new("/tmp/report.pdf")), p.now);
+        assert_eq!(p.said(4), "ok  saved /tmp/report.pdf");
+        assert!(p.replies(3).is_empty());
+    }
+
+    #[test]
+    fn a_plain_wait_tells_of_a_dialog_that_opens() {
+        let says = "ok  the page shows a dialog that only the person can answer: “Sure?”";
+        let mut p = Pane::open();
+        p.sends_file(5);
+        p.answer(Answer::Once);
+        p.run(2, Command::Wait(None));
+        p.run(3, Command::Wait(Some(1)));
+        p.out = p.page.dialog(Some("Sure?"), p.now);
+        assert_eq!(p.said(2), says);
+        assert!(p.replies(3).is_empty());
+        p.run(4, Command::Wait(None));
+        assert_eq!(p.said(4), says);
+        // While the person has the page, the hand back is what is waited
+        // for: its dialogs and prompts are theirs.
+        p.page.dialog(None, p.now);
+        p.take_over();
+        p.run(5, Command::Wait(None));
+        p.out = p.page.dialog(Some("Sure?"), p.now);
+        assert!(p.silent());
+        p.out = p.page.permission(9, "docs.nyx.test".into(), Permission::Camera, p.now);
+        assert!(p.silent());
+        p.run(6, Command::Status);
+        assert_eq!(p.said(6), "paused  the person has the page");
+    }
+
+    #[test]
+    fn a_wait_for_what_the_page_asks_ends_with_it() {
+        let mut p = Pane::open();
+        p.out = p.page.permission(9, "docs.nyx.test".into(), Permission::Camera, p.now);
+        p.run(2, Command::Wait(Some(1)));
+        p.run(3, Command::Wait(Some(1)));
+        p.page.forget(3);
+        p.answer(Answer::Deny);
+        assert!(p.said(2).starts_with("denied") && p.replies(3).is_empty());
+        p.out = p.page.permission(10, "docs.nyx.test".into(), Permission::Location, p.now);
+        p.run(4, Command::Wait(Some(2)));
+        p.out = p.page.withdrawn(10);
+        assert!(p.said(4).starts_with("stale-ref"));
+        p.out = p.page.permission(11, "docs.nyx.test".into(), Permission::Location, p.now);
+        p.run(5, Command::Wait(Some(3)));
+        p.out = p.page.committed(p.now);
+        assert!(p.said(5).starts_with("stale-ref"));
+        p.out = p.page.permission(12, "docs.nyx.test".into(), Permission::Location, p.now);
+        p.run(6, Command::Wait(Some(4)));
+        p.out = p.page.leave("the page was closed", p.now);
+        assert_eq!(p.said(6), "error  the page was closed");
+    }
+
+    #[test]
+    fn a_download_can_be_refused_or_break_off() {
+        let mut p = Pane::open();
+        p.sends_file(5);
+        p.sends_file(6);
+        assert_eq!(downloads(&p), [(6, false)], "one question at a time");
+        p.run(2, Command::Wait(Some(1)));
+        p.answer(Answer::Deny);
+        assert!(p.said(2).starts_with("denied"));
+        assert_eq!(downloads(&p), [(5, false)]);
+        p.sends_file(7);
+        assert_eq!(downloads(&p), [(7, false)], "a page that keeps on does not ask");
+        assert!(p.prompt().is_none());
+        let mut p = Pane::open();
+        p.sends_file(5);
+        p.run(2, Command::Wait(Some(1)));
+        p.out = p.page.downloaded(5, Err("The network went"), p.now);
+        assert_eq!(p.said(2), "error  the file was not downloaded: The network went");
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn a_download_that_comes_during_a_step_is_asked_after_it() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        let read = p.tag_of("");
+        p.sends_file(5);
+        assert!(p.prompt().is_none() && p.silent());
+        p.answer_tag(read, snapshot(1, 4, "Surface"));
+        assert!(p.said(2).starts_with("ok"));
+        assert!(matches!(p.prompt().unwrap().ask, Ask::Download { .. }));
+        p.run(3, Command::Wait(Some(1)));
+        p.take_over();
+        assert_eq!(p.said(3), "paused  the person took over, “report.pdf” was not downloaded");
+        assert_eq!(downloads(&p), [(5, false)]);
+    }
+
+    #[test]
+    fn a_dialog_is_told_to_the_agent_and_ends_its_step() {
+        let mut p = Pane::open();
+        let says = "the page shows a dialog that only the person can answer: “Are you sure?”";
+        p.run(2, Command::Click(1));
+        p.answer_eval(link("Delete", URL));
+        p.out = p.page.dialog(Some("Are\nyou sure?"), p.now);
+        assert_eq!(p.said(2), format!("error  {says}; e1 was not pressed"));
+        assert!(p.page.view().dialog);
+        for (ticket, command) in [(3, Command::Read(vec![])), (4, Command::Click(1))] {
+            p.run(ticket, command);
+            assert_eq!(p.said(ticket), format!("error  {says}"));
+        }
+        p.run(5, Command::Status);
+        assert_eq!(p.said(5), format!("ok  {says}, claude drives"));
+        // Going somewhere else is always possible.
+        p.run(6, Command::Open("https://docs.nyx.test/b".into()));
+        assert_eq!(p.loads(), ["https://docs.nyx.test/b"]);
+        p.out = p.page.dialog(None, p.now);
+        assert!(!p.page.view().dialog && p.silent());
+        p.out = p.page.dialog(Some("Hi"), p.now);
+        assert!(p.said(6).starts_with("loading  the page shows a dialog"));
+        p.page.dialog(None, p.now);
+        p.run(7, Command::Click(1));
+        p.answer_eval(link("Delete", URL));
+        p.pass(800);
+        p.out = p.page.dialog(Some("Sure?"), p.now);
+        assert!(p.said(7).starts_with("ok  the page shows a dialog"), "it was pressed");
+    }
+
+    #[test]
+    fn typing_fills_a_field_at_once() {
+        let mut p = Pane::open();
+        p.run(2, Command::Type(3, "Present modes".into()));
+        p.answer_eval(field("Page", false));
+        assert!(p.ran(pagescript::fill(3, "Present modes", false)));
+        p.answer_eval(done());
+        assert!(p.silent());
+        p.pass(150);
+        assert_eq!(p.said(2), "ok");
+        assert_eq!(p.log()[1], (Verb::Type, "“Present modes” into e3 Page", "ok"));
+        assert_eq!(p.page.view().last, "typed into e3");
+        p.run(3, Command::Type(4, "x".repeat(87)));
+        p.answer_eval(field("What is wrong", false));
+        assert_eq!(p.log()[2].1, "87 characters into e4 What is wrong");
+        p.answer_eval(json!({ "error": "e4 is hidden now" }));
+        assert_eq!(p.said(3), "error  e4 is hidden now");
+    }
+
+    #[test]
+    fn a_new_site_is_asked_about_with_its_whole_address() {
+        let to = "https://gpu-notes.example/adapters?from=docs.nyx.test/surface/modes&show=metal#%E2%80%AEx";
+        let all = shared();
+        let mut p = Pane::open_with(&all);
+        p.run(2, Command::Click(21));
+        p.answer_eval(link("Adapter\n list", to));
+        assert_eq!(p.said(2), "needs-permission p1  open gpu-notes.example");
+        let ask = Ask::Site { link: Some((21, "Adapter list".into())), from: "docs.nyx.test".into(), url: to.into() };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+        assert!(p.loads().is_empty());
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        assert_eq!(p.loads(), [to]);
+        p.arrive(to, "Adapters");
+        assert_eq!(p.said(3), "ok  “Adapters”");
+        // Once is once.
+        p.run(4, Command::Open("gpu-notes.example".into()));
+        assert_eq!(p.said(4), "needs-permission p2  open gpu-notes.example");
+        p.answer(Answer::Always);
+        assert_eq!(p.loads(), ["https://gpu-notes.example"]);
+        assert!(all.hosts.contains("gpu-notes.example"));
+        p.arrive("https://gpu-notes.example/", "Notes");
+        p.answer_eval(snapshot(30, 31, "Notes"));
+        // Every other page knows it too.
+        let mut other = Pane::open_with(&all);
+        other.run(2, Command::Open("www.gpu-notes.example/a".into()));
+        assert_eq!(other.loads(), ["https://www.gpu-notes.example/a"]);
+    }
+
+    #[test]
+    fn this_mac_and_the_first_site_are_never_asked_about() {
+        let mut p = Pane::open();
+        for url in ["localhost:3000", "http://127.0.0.1/", "http://[::1]:8080/", "docs.nyx.test/other"] {
+            p.run(2, Command::Open(url.into()));
+            assert_eq!(p.loads().len(), 1, "{url}");
+            p.out = p.page.failed(String::new(), Failure::Other("stop".into()), p.now);
+            assert_eq!(p.said(2), "error  stop");
+        }
+        // Names that only look like them.
+        for url in ["https://docs.nyx.test@evil.example/", "https://localhost.evil.example", "https://sub.docs.nyx.test"] {
+            p.run(3, Command::Open(url.into()));
+            assert!(p.said(3).starts_with("needs-permission"), "{url}");
+            p.answer(Answer::Deny);
+        }
+        for url in ["file:///etc/passwd", "about:blank", "https://evil.example\\@docs.nyx.test/"] {
+            p.run(4, Command::Open(url.into()));
+            assert_eq!(p.said(4), "error  only http and https addresses open here", "{url}");
+            assert!(p.loads().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_blocked_navigation_ends_the_step_with_a_question() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.state(URL, "", true);
+        p.out = p.page.blocked("https://login.example/?next=1".into(), p.now);
+        assert_eq!(p.said(1), "needs-permission p1  open login.example");
+        // What the view tells of the load that ended gets no second reply.
+        p.state(URL, "", false);
+        assert!(p.silent());
+        p.pass(31_000);
+        assert!(p.silent());
+        // The page trying again asks nothing more.
+        p.out = p.page.blocked("https://other.example/".into(), p.now);
+        assert!(p.out.is_empty());
+        p.answer(Answer::Always);
+        assert!(matches!(&p.out[0], Effect::Guard(Some(h)) if h.contains(&"login.example".to_string())));
+        assert_eq!(p.loads(), ["https://login.example/?next=1"]);
+        p.arrive("https://login.example/?next=1", "Sign in");
+        p.answer_eval(snapshot(1, 2, "Sign in"));
+        assert!(p.silent());
+        p.run(2, Command::Wait(Some(1)));
+        assert!(p.said(2).starts_with("ok  “Sign in”"));
+        // By itself, a page asks once, then is refused quietly until the
+        // agent goes on.
+        p.out = p.page.blocked("https://ads.example/".into(), p.now);
+        assert_eq!(p.log().last(), Some(&(Verb::Ask, "open ads.example", "waiting for you")));
+        p.answer(Answer::Deny);
+        p.out = p.page.blocked("https://ads.example/2".into(), p.now);
+        assert!(p.out.is_empty() && p.prompt().is_none());
+        // Allowed by another page since: it goes on.
+        p.page.shared.hosts.allow("fine.example");
+        p.out = p.page.blocked("https://fine.example/".into(), p.now);
+        assert_eq!(p.loads(), ["https://fine.example/"]);
+    }
+
+    #[test]
+    fn new_windows_follow_the_same_rules() {
+        let mut p = Pane::open();
+        assert!(p.page.may_open("https://docs.nyx.test/x") && !p.page.may_open("https://evil.example/"));
+        p.out = p.page.new_window("https://docs.nyx.test/x", p.now).unwrap();
+        assert_eq!(p.loads(), ["https://docs.nyx.test/x"]);
+        p.out = p.page.new_window("https://evil.example/", p.now).unwrap();
+        assert!(p.loads().is_empty() && p.prompt().is_some());
+        p.take_over();
+        assert_eq!(p.page.new_window("https://evil.example/", p.now), None);
+        assert!(p.page.may_open("https://evil.example/"));
+    }
+
+    /// The tag of a click that just landed on a button that sends no form.
+    fn pressed(p: &mut Pane, ticket: u64) -> u64 {
+        p.run(ticket, Command::Click(3));
+        p.answer_eval(json!({ "kind": "button", "name": "Go", "href": null, "password": false, "submit": null }));
+        p.pass(800);
+        p.tag_of("click")
+    }
+
+    #[test]
+    fn typing_never_presses_what_sends_a_form() {
+        let mut p = Pane::open();
+        p.run(2, Command::Type(3, "true".into()));
+        let mut switch = form("https://docs.nyx.test/delete");
+        switch["kind"] = json!("check");
+        p.answer_eval(switch);
+        assert_eq!(p.said(2), "error  e3 submits a form; click it instead");
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+    }
+
+    #[test]
+    fn the_form_allowed_is_the_only_one_and_only_for_its_step() {
+        let to = "https://docs.nyx.test/report";
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Form(_))));
+        p.answer(Answer::Once);
+        // Told before the click.
+        assert_eq!(p.out[0], Effect::Form(Some(to.into())));
+        p.answer_eval(done());
+        p.out = p.page.committed(p.now);
+        assert!(p.out.contains(&Effect::Form(None)), "sent, so not once more");
+        p.arrive(to, "Thanks");
+        // A site allowed is no form allowed.
+        p.run(3, Command::Open("other.example".into()));
+        p.answer(Answer::Once);
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Form(_))));
+    }
+
+    fn forms(p: &Pane) -> Vec<Option<String>> {
+        p.out.iter().filter_map(|e| if let Effect::Form(to) = e { Some(to.clone()) } else { None }).collect()
+    }
+
+    /// A form at `to` that was allowed and pressed, with no load from it when
+    /// the click counts as over.
+    fn pressed_form(to: &str) -> Pane {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(5));
+        p.answer_eval(form(to));
+        p.answer(Answer::Once);
+        p.answer_eval(done());
+        p.pass(400);
+        assert_eq!(forms(&p), [], "still allowed, and not given twice");
+        p.run(3, Command::Wait(Some(1)));
+        assert!(p.said(3).starts_with("ok"));
+        p
+    }
+
+    #[test]
+    fn a_form_the_page_checks_first_may_still_be_sent() {
+        let to = "https://pay.example/send";
+        let mut p = pressed_form(to);
+        // Reading meanwhile takes nothing away.
+        p.run(4, Command::Read(vec![5]));
+        assert_eq!(forms(&p), []);
+        assert!(p.page.allowed("pay.example") && p.page.guard.as_ref().unwrap().contains(&"pay.example".to_string()));
+        p.out = p.page.evaluated(p.page.tag, Ok(json!({ "text": "x" }).to_string()), p.now);
+        // Sent: nothing is left of it.
+        p.out = p.page.committed(p.now);
+        assert_eq!(forms(&p), [None]);
+        assert!(!p.page.allowed("pay.example"));
+        // Not sent in time.
+        let mut p = pressed_form(to);
+        assert_eq!(p.page.wake(), Some(p.now + LATE));
+        p.pass(5000);
+        assert_eq!(forms(&p), [None]);
+        assert!(!p.page.allowed("pay.example") && p.page.wake().is_none());
+        // The agent goes on, or the person takes the page.
+        let mut p = pressed_form(to);
+        p.run(4, Command::Click(3));
+        assert_eq!(forms(&p), [None]);
+        let mut p = pressed_form(to);
+        p.take_over();
+        assert_eq!(forms(&p), [None]);
+        // Not pressed after all: nothing to wait for.
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        p.answer(Answer::Once);
+        p.answer_eval(json!({ "error": "changed" }));
+        assert_eq!(forms(&p), [None]);
+    }
+
+    #[test]
+    fn a_form_waits_for_the_persons_answer_to_the_pages_question() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        p.answer(Answer::Once);
+        p.out = p.page.dialog(Some("Really send?"), p.now);
+        p.pass(60_000);
+        assert_eq!(forms(&p), []);
+        p.out = p.page.dialog(None, p.now);
+        p.pass(1000);
+        assert_eq!(forms(&p), []);
+        p.pass(4000);
+        assert_eq!(forms(&p), [None]);
+    }
+
+    #[test]
+    fn a_step_to_a_site_that_was_refused_is_told() {
+        let mut p = Pane::open();
+        for ticket in [2, 3] {
+            let tag = pressed(&mut p, ticket);
+            p.answer_tag(tag, done());
+            p.out = p.page.blocked("https://x.example/".into(), p.now);
+            if ticket == 2 {
+                assert!(p.said(2).starts_with("needs-permission"));
+                p.answer(Answer::Deny);
+            }
+        }
+        assert_eq!(p.said(3), "denied  the person chose Don’t allow for x.example");
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn a_page_the_person_went_to_may_ask() {
+        let mut p = Pane::open();
+        p.out = p.page.blocked("https://evil.example/".into(), p.now);
+        p.answer(Answer::Deny);
+        p.take_over();
+        p.arrive("https://other.example/", "Other");
+        assert!(!p.page.hushed && p.hosts_refused() == 0);
+        // So may one that a click led to a little later.
+        let mut p = Pane::open();
+        p.out = p.page.blocked("https://evil.example/".into(), p.now);
+        p.answer(Answer::Deny);
+        let tag = pressed(&mut p, 2);
+        p.answer_tag(tag, done());
+        p.pass(400);
+        assert!(p.said(2).starts_with("ok") && p.page.hushed);
+        p.arrive("https://docs.nyx.test/next", "Next");
+        assert!(!p.page.hushed);
+    }
+
+    #[test]
+    fn a_part_of_the_page_that_is_there_opens_when_allowed() {
+        let mut p = Pane::open();
+        p.run(2, Command::Open("https://x.example/p".into()));
+        p.answer(Answer::Once);
+        p.arrive("https://x.example/p", "P");
+        p.answer_eval(snapshot(4, 5, "P"));
+        p.run(3, Command::Open("https://x.example/p#s2".into()));
+        assert!(p.said(3).starts_with("needs-permission p2"));
+        p.run(4, Command::Wait(Some(2)));
+        p.answer(Answer::Once);
+        assert_eq!(p.loads(), ["https://x.example/p#s2"]);
+        p.pass(400);
+        p.answer_eval(snapshot(5, 5, "P"));
+        assert!(p.said(4).starts_with("ok  “P”"));
+    }
+
+    #[test]
+    fn an_open_is_not_blamed_for_what_its_page_tries() {
+        let mut p = Pane::open();
+        p.run(2, Command::Open("https://docs.nyx.test/pay".into()));
+        p.state("https://docs.nyx.test/pay", "Pay", true);
+        p.out = p.page.committed(p.now);
+        p.out = p.page.refused("the form was not sent", p.now);
+        p.out.extend(p.page.download(5, "a.zip", "docs.nyx.test", false, p.now).unwrap());
+        assert!(p.silent() && p.prompt().is_none());
+        p.state("https://docs.nyx.test/pay", "Pay", false);
+        p.out = p.page.finished(p.now);
+        p.answer_eval(snapshot(4, 6, "Pay"));
+        let said = p.said(2);
+        assert!(said.starts_with("ok  “Pay”, 2 references\n") && said.ends_with("\nnote  the form was not sent"), "{said}");
+        // The file is asked about once the page is listed.
+        assert!(matches!(p.prompt().unwrap().ask, Ask::Download { .. }));
+    }
+
+    #[test]
+    fn a_page_cannot_fill_the_log_with_what_it_is_refused() {
+        let mut p = Pane::open();
+        for n in 0..50 {
+            p.out = p.page.refused(["one", "two"][n % 2], p.now);
+        }
+        assert_eq!(p.log().iter().filter(|l| l.2 == "stopped").count(), 2);
+        for n in 0..50 {
+            p.out = p.page.refused(&format!("NyX does not open a{n}: links"), p.now);
+            p.out = p.page.kept(&format!("not again {n}"), p.now);
+        }
+        assert_eq!(p.log().iter().filter(|l| l.2 == "stopped").count(), TOLD);
+        p.run(2, Command::Open(URL.into()));
+        p.arrive(URL, "Surface");
+        p.answer_eval(snapshot(4, 5, "Surface"));
+        p.out = p.page.refused("one", p.now);
+        assert_eq!(p.log().last().unwrap().1, "one");
+    }
+
+    #[test]
+    fn what_the_web_view_refuses_ends_the_step_that_led_there() {
+        for why in ["NyX does not download files", "NyX does not open mailto: links"] {
+            let mut p = Pane::open();
+            let tag = pressed(&mut p, 2);
+            p.answer_tag(tag, done());
+            p.out = p.page.refused(why, p.now);
+            assert_eq!(p.said(2), format!("error  {why}"));
+        }
+        // A list that sends its form when it changes.
+        let mut p = Pane::open();
+        p.run(2, Command::Type(3, "Vietnam".into()));
+        p.answer_eval(field("Country", false));
+        p.answer_eval(done());
+        p.out = p.page.refused("not sent", p.now);
+        assert_eq!(p.said(2), "error  not sent");
+        // Later, or by itself: in the log, once.
+        for _ in 0..3 {
+            p.out = p.page.refused("not sent", p.now);
+            assert!(p.silent());
+        }
+        assert_eq!(p.log().iter().filter(|l| l.1 == "not sent").count(), 1);
+        // A read under way is not to blame.
+        p.run(3, Command::Read(vec![]));
+        p.out = p.page.refused("NyX does not open tel: links", p.now);
+        assert!(p.silent());
+        // The person's own click is not the agent's business.
+        p.take_over();
+        p.out = p.page.refused("NyX does not download files", p.now);
+        assert!(p.out.is_empty());
+    }
+
+    #[test]
+    fn a_page_going_off_by_itself_does_not_take_a_step_with_it() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(link("Docs", URL));
+        // While the click is only announced.
+        for n in 0..3 {
+            p.out = p.page.blocked(format!("https://evil.example/{n}"), p.now);
+            assert!(p.silent() && p.prompt().is_none());
+        }
+        p.pass(800);
+        p.answer_eval(done());
+        p.pass(400);
+        assert!(p.said(2).starts_with("ok"));
+        // Asked once the step is over, and not as the click's doing.
+        let ask = Ask::Site { link: None, from: "docs.nyx.test".into(), url: "https://evil.example/2".into() };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+        p.answer(Answer::Deny);
+        // Refused once, it may try as many names as it likes.
+        for n in 0..3 {
+            p.out = p.page.blocked(format!("https://evil{n}.example/"), p.now);
+            assert!(p.out.is_empty() && p.prompt().is_none());
+        }
+        p.run(3, Command::Read(vec![]));
+        p.out = p.page.blocked("https://evil.example/".into(), p.now);
+        p.out = p.page.blocked("https://evil9.example/".into(), p.now);
+        p.answer_tag(p.page.tag, snapshot(4, 5, "Surface"));
+        assert!(p.said(3).starts_with("ok"));
+        assert!(p.prompt().is_none());
+        assert!(p.page.hushed && p.hosts_refused() == 1);
+        // The agent goes to another page: that one may ask again.
+        p.run(4, Command::Open("docs.nyx.test/b".into()));
+        assert!(!p.page.hushed && p.hosts_refused() == 0);
+    }
+
+    #[test]
+    fn a_page_that_commits_by_itself_stays_hushed() {
+        let mut p = Pane::open();
+        p.out = p.page.blocked("https://evil.example/".into(), p.now);
+        p.answer(Answer::Deny);
+        p.arrive(URL, "Surface");
+        p.out = p.page.blocked("https://evil2.example/".into(), p.now);
+        assert!(p.prompt().is_none());
+        // A page a click of the agent led to is another matter.
+        let tag = pressed(&mut p, 2);
+        p.answer_tag(tag, done());
+        p.arrive("https://docs.nyx.test/next", "Next");
+        p.out = p.page.blocked("https://login.example/".into(), p.now);
+        assert!(p.prompt().is_some());
+    }
+
+    #[test]
+    fn a_prompt_about_a_page_goes_with_it() {
+        for password in [false, true] {
+            let mut p = Pane::open();
+            if password {
+                p.run(2, Command::Type(7, "horse".into()));
+                p.answer_eval(field("Password", true));
+            } else {
+                asked_to_submit(2, &mut p);
+            }
+            p.run(3, Command::Wait(Some(1)));
+            p.out = p.page.committed(p.now);
+            assert!(p.said(3).starts_with("stale-ref  ") && p.prompt().is_none());
+            p.run(4, Command::Wait(Some(1)));
+            assert!(p.said(4).starts_with("stale-ref  "));
+        }
+        // Where to go next is still a question.
+        let mut p = Pane::open();
+        p.run(2, Command::Open("other.example".into()));
+        p.out = p.page.committed(p.now);
+        assert!(p.prompt().is_some());
+    }
+
+    #[test]
+    fn a_prompt_is_answered_by_its_number_and_once_it_could_be_read() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        // Not on screen yet, as in a tab behind: nobody answers it.
+        p.now += Duration::from_secs(9);
+        p.page.seen(2, p.now);
+        for answer in [Answer::Once, Answer::Deny] {
+            assert_eq!(p.page.answer(answer, 1, p.now), []);
+        }
+        p.page.seen(1, p.now);
+        // Drawn again: counted from the first time.
+        p.page.seen(1, p.now + Duration::from_millis(300));
+        for (id, ms) in [(1, 0), (1, 499), (2, 600)] {
+            assert_eq!(p.page.answer(Answer::Once, id, p.now + Duration::from_millis(ms)), [], "p{id} after {ms} ms");
+        }
+        assert_eq!(p.page.answer(Answer::Deny, 9, p.now), []);
+        assert!(p.prompt().is_some());
+        // Not allowing it can be done at once.
+        assert!(!p.page.answer(Answer::Deny, 1, p.now).is_empty());
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn an_open_that_shows_nothing_is_an_error_not_the_page_before() {
+        // Stopped, or answered with nothing to show.
+        let mut p = Pane::open();
+        p.run(2, Command::Open("docs.nyx.test/empty".into()));
+        p.state(URL, "Surface", true);
+        p.state(URL, "Surface", false);
+        p.pass(400);
+        assert_eq!(p.said(2), "error  the page did not load");
+        // The page before ends its own load meanwhile.
+        p.run(3, Command::Open("docs.nyx.test/b".into()));
+        p.out = p.page.finished(p.now);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        p.arrive("https://docs.nyx.test/b", "B");
+        p.answer_eval(snapshot(4, 5, "B"));
+        assert!(p.said(3).starts_with("ok  “B”"));
+        // Stopped with part of it there: that part is told.
+        p.run(4, Command::Open("docs.nyx.test/c".into()));
+        p.state("https://docs.nyx.test/c", "C", true);
+        p.out = p.page.committed(p.now);
+        p.state("https://docs.nyx.test/c", "C", false);
+        p.pass(400);
+        p.answer_eval(snapshot(5, 6, "C"));
+        assert!(p.said(4).starts_with("ok  “C”"));
+        // A place on the page that is there loads nothing.
+        p.run(5, Command::Open("docs.nyx.test/c#x".into()));
+        p.pass(400);
+        assert!(p.ran(pagescript::snapshot(6)));
+    }
+
+    #[test]
+    fn an_empty_page_left_by_a_failure_is_no_page_to_go_back_to() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open("http://127.0.0.1:1/".into()));
+        p.out = p.page.committed(p.now);
+        let state = State { url: "about:blank".into(), ..State::default() };
+        p.out = p.page.changed(state, p.now);
+        p.out = p.page.failed("http://127.0.0.1:1/".into(), Failure::Other("WebKit does not open this address or port".into()), p.now);
+        assert_eq!(p.said(1), "error  WebKit does not open this address or port");
+        assert!(!p.page.view().can_back);
+        assert_eq!(p.page.view().status, "Not loaded");
+    }
+
+    #[test]
+    fn a_command_given_up_in_line_is_not_carried_out() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        p.run(3, Command::Click(5));
+        p.page.forget(3);
+        p.answer_tag(p.page.tag, snapshot(4, 5, "Surface"));
+        assert!(p.said(2).starts_with("ok") && p.replies(3).is_empty());
+        assert!(!p.ran(pagescript::describe(5)));
+    }
+
+    #[test]
+    fn a_click_refused_is_told_though_a_load_ended_first() {
+        for (answer, said) in [
+            (json!({ "error": "what the form sends has changed, so it was not pressed" }), "error  what the form sends has changed, so it was not pressed"),
+            (json!({ "stale": true }), "stale-ref  e3 has left the page; read it again"),
+        ] {
+            let mut p = Pane::open();
+            let tag = pressed(&mut p, 2);
+            p.out = p.page.finished(p.now);
+            p.answer_tag(tag, answer);
+            assert_eq!(p.said(2), said);
+        }
+        let mut p = Pane::open();
+        let tag = pressed(&mut p, 2);
+        p.out = p.page.finished(p.now);
+        p.answer_tag(tag, done());
+        assert!(p.silent());
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Surface”");
+    }
+
+    #[test]
+    fn only_a_click_counts_as_the_persons_gesture() {
+        let gestures = |p: &Pane| -> Vec<bool> {
+            p.out.iter().filter_map(|e| if let Effect::Eval { gesture, .. } = e { Some(*gesture) } else { None }).collect()
+        };
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        assert_eq!(gestures(&p), [false, false]);
+        p.answer_eval(snapshot(4, 5, "Surface"));
+        pressed(&mut p, 3);
+        assert_eq!(gestures(&p), [true]);
+        p.take_over();
+        assert!(!gestures(&p).contains(&true));
+    }
+
+    #[test]
+    fn a_password_prompt_names_the_page_that_is_there() {
+        let mut p = Pane::open();
+        // Another load is under way that has not shown yet.
+        let state = State { url: "https://bank.example/".into(), shown: URL.into(), loading: true, ..State::default() };
+        p.out = p.page.changed(state, p.now);
+        p.run(2, Command::Type(7, "horse".into()));
+        p.answer_eval(field("Password", true));
+        let ask = Ask::Password { id: 7, name: "Password".into(), chars: 5, host: "docs.nyx.test".into() };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+        assert!(!p.page.may_open("https://bank.example/x"));
+    }
+
+    #[test]
+    fn while_a_prompt_is_open_nothing_else_runs() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        for command in [Command::Open(URL.into()), Command::Read(vec![]), Command::Click(1), Command::Back, Command::Shot("/tmp/a.png".into()), Command::Status] {
+            p.run(3, command);
+            assert_eq!(p.said(3), "needs-permission p1  submit form");
+            assert_eq!(p.out.len(), 1);
+        }
+    }
+
+    #[test]
+    fn commands_run_one_after_the_other() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        let read = p.tag_of("snapshot");
+        p.run(3, Command::Click(5));
+        p.run(4, Command::Read(vec![]));
+        assert!(p.out.is_empty());
+        p.answer_tag(read, snapshot(4, 5, "Surface"));
+        assert!(p.said(2).starts_with("ok") && p.ran(pagescript::describe(5)));
+        // The one in line meets the prompt.
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        assert_eq!(p.said(3), "needs-permission p1  submit form");
+        assert_eq!(p.said(4), "needs-permission p1  submit form");
+    }
+
+    #[test]
+    fn taking_over_stops_the_agent_and_handing_back_tells_what_changed() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        p.run(3, Command::Wait(Some(1)));
+        p.take_over();
+        assert_eq!(p.out[0], Effect::Guard(None));
+        assert_eq!(p.said(3), "paused  the person took over, e5 was not pressed");
+        assert!(p.ran(pagescript::watch()) && p.ran(pagescript::mark(&[5], "claude wanted to press e5", 0)));
+        assert_eq!(*p.page.view().driver, Driver::Paused("claude".into()));
+        assert_eq!(p.log()[1..], [(Verb::Ask, "press e5 “Send report”", "not pressed"), (Verb::You, "took over", "")]);
+        p.answer(Answer::Once);
+        assert!(p.out.is_empty());
+        // Nothing runs.
+        for command in [Command::Open(URL.into()), Command::Read(vec![]), Command::Click(1), Command::Reload, Command::Status] {
+            p.run(4, command);
+            assert_eq!(p.said(4), "paused  the person has the page");
+            assert_eq!(p.out.len(), 1);
+        }
+        p.run(5, Command::Wait(None));
+        p.run(6, Command::Wait(None));
+        assert!(p.silent());
+        p.page.forget(5);
+        // The page is asked now and then, and watched on.
+        p.pass(1000);
+        assert!(p.ran(pagescript::changes()) && p.ran(pagescript::watch()));
+        let tag = p.tag_of("changes");
+        assert_eq!(p.page.wake(), None);
+        p.answer_tag(tag, changes(&[(4, "What is wrong")], Some(9)));
+        assert_eq!(p.page.view().now, "you edited e4");
+        assert_eq!(p.log().last(), Some(&(Verb::You, "edited e4 What is wrong", "")));
+        // Asked again right before the hand back: both answers count.
+        p.pass(1000);
+        let first = p.tag_of("changes");
+        p.hand_back();
+        let last = p.tag_of("changes");
+        assert!(matches!(&p.out[0], Effect::Guard(Some(_))));
+        // A command waits for what changed.
+        p.run(7, Command::Read(vec![3]));
+        assert!(p.out.is_empty());
+        p.answer_tag(first, changes(&[(3, "Page"), (4, "What is wrong")], Some(9)));
+        p.answer_tag(last, changes(&[(0, "Notes")], None));
+        assert_eq!(p.said(6), "resumed  the person edited e4, e3, “Notes”");
+        assert!(p.replies(5).is_empty());
+        assert!(p.ran(pagescript::read(&[3])));
+        assert_eq!(*p.page.view().driver, Driver::Agent("claude".into()));
+        assert_eq!(p.page.view().last, "you handed back");
+        let texts: Vec<_> = p.log().iter().map(|l| l.1.to_string()).collect();
+        assert_eq!(texts[4..], ["edited e3 Page", "edited “Notes”", "handed back", "e3"]);
+        // The prompt it ended says so from now on.
+        p.run(8, Command::Wait(Some(1)));
+        assert_eq!(p.said(8), "resumed  e5 was not pressed");
+    }
+
+    #[test]
+    fn a_click_under_way_is_dropped_by_taking_over() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(link("Modes", URL));
+        p.run(3, Command::Read(vec![]));
+        p.take_over();
+        assert_eq!(p.said(2), "paused  the person took over, e3 was not pressed");
+        assert_eq!(p.said(3), "paused  the person took over, the page was not read");
+        p.pass(5000);
+        assert!(!p.ran(pagescript::click(3)));
+        // One that landed is told as landed.
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(link("Modes", URL));
+        p.pass(800);
+        let tag = p.tag_of("click");
+        p.take_over();
+        assert_eq!(p.said(2), "paused  the person took over, e3 was already pressed");
+        p.answer_tag(tag, done());
+        p.arrive(URL, "Modes");
+        assert!(p.silent());
+    }
+
+    #[test]
+    fn a_hand_back_without_changes_or_without_anyone_waiting() {
+        let mut p = Pane::open();
+        p.run(2, Command::Wait(None));
+        assert_eq!(p.said(2), "ok  nothing to wait for");
+        p.take_over();
+        p.run(3, Command::Wait(None));
+        p.hand_back();
+        p.answer_eval(changes(&[], Some(4)));
+        assert_eq!(p.said(3), "resumed  nothing changed");
+        // The person went elsewhere, and the page is watched again there.
+        p.take_over();
+        p.arrive("https://other.example/a", "Other");
+        assert!(p.ran(pagescript::watch()));
+        p.hand_back();
+        // The page never answers: that is no reason to wait.
+        p.pass(2000);
+        assert!(p.silent());
+        p.run(4, Command::Wait(None));
+        assert_eq!(p.said(4), "resumed  the person opened other.example/a");
+        p.run(5, Command::Wait(None));
+        assert_eq!(p.said(5), "ok  nothing to wait for");
+        // Taken again before the hand back ended: the waiter waits on.
+        p.take_over();
+        p.run(6, Command::Wait(None));
+        p.hand_back();
+        let tag = p.tag_of("changes");
+        p.take_over();
+        assert!(p.silent());
+        p.answer_tag(tag, changes(&[(2, "Page")], Some(4)));
+        p.hand_back();
+        p.answer_eval(changes(&[], Some(4)));
+        assert_eq!(p.said(6), "resumed  the person edited e2");
+    }
+
+    #[test]
+    fn a_load_that_takes_too_long_is_told() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.state(URL, "", true);
+        assert_eq!(p.page.view().status, "Loading");
+        p.pass(29_999);
+        assert!(p.silent());
+        p.pass(1);
+        assert_eq!(p.said(1), "loading  still loading after 30 s");
+        // Its end comes later and is no news to the agent.
+        p.arrive(URL, "Surface");
+        assert!(p.silent());
+        // A page that never answers a script holds nobody up either.
+        p.run(2, Command::Read(vec![]));
+        p.pass(30_000);
+        assert_eq!(p.said(2), "error  the page did not answer");
+    }
+
+    #[test]
+    fn a_command_that_waits_longer_gives_the_page_longer() {
+        let secs = Duration::from_secs;
+        assert_eq!((patience(None), patience(Some(secs(5)))), (PATIENCE, PATIENCE));
+        assert_eq!(patience(Some(secs(90))), secs(91));
+        assert_eq!(patience(Some(Duration::MAX)), MOST_PATIENCE + secs(1));
+        let mut p = Pane::new(&shared());
+        p.out = p.page.command(1, "claude", Command::Open(URL.into()), Some(secs(90)), p.now);
+        p.state(URL, "", true);
+        p.pass(90_000);
+        assert!(p.silent());
+        p.pass(1000);
+        assert_eq!(p.said(1), "loading  still loading after 91 s");
+        // The wait for a prompt does so for what the prompt allows.
+        p.run(2, Command::Open("other.example".into()));
+        p.out = p.page.command(3, "claude", Command::Wait(Some(1)), Some(secs(60)), p.now);
+        p.answer(Answer::Once);
+        p.pass(60_000);
+        assert!(p.silent());
+        // Also when it comes after the answer.
+        p.out = p.page.command(4, "claude", Command::Wait(Some(1)), Some(secs(60)), p.now);
+        p.pass(60_000);
+        assert!(p.silent());
+        p.pass(1000);
+        assert_eq!((p.said(3), p.said(4)), ("loading  still loading after 61 s".into(), "loading  still loading after 61 s".into()));
+    }
+
+    #[test]
+    fn a_page_not_loaded_again_stays_as_it_was() {
+        let why = "Loading it again would send the form again";
+        let mut p = Pane::open();
+        p.run(2, Command::Reload);
+        assert!(p.out.contains(&Effect::Reload) && p.silent());
+        p.out = p.page.kept(why, p.now);
+        assert_eq!(p.said(2), format!("error  {why}"));
+        assert_eq!(p.log().last(), Some(&(Verb::Ask, why, "stopped")));
+        assert_eq!((p.page.view().shown, p.page.view().status), (&Shown::Page, why));
+        p.run(3, Command::Status);
+        assert!(p.said(3).starts_with("ok  “Surface”, "), "{}", p.said(3));
+        p.run(4, Command::Read(vec![]));
+        assert!(p.ran(pagescript::snapshot(4)));
+        p.answer_eval(snapshot(4, 5, "Surface"));
+        assert_eq!(p.page.view().status, "Loaded");
+        // The person's own: nothing is answered, and the page is theirs.
+        for _ in 0..2 {
+            p.out = p.page.reload();
+            assert!(p.out.contains(&Effect::Reload));
+            p.out = p.page.kept(why, p.now);
+            assert!(p.silent());
+            assert_eq!((p.page.view().shown, p.page.view().status), (&Shown::Page, why));
+            assert_eq!(p.log().last(), Some(&(Verb::Ask, why, "stopped")));
+        }
+        p.arrive(URL, "Surface");
+        assert_eq!(p.page.view().status, "Loaded");
+    }
+
+    #[test]
+    fn failures_have_their_words_and_none_can_be_passed() {
+        let why = Failure::Certificate("it expired on 2 November".into());
+        let cases = [
+            ("docs.nyx.tset", Failure::HostNotFound, "host-not-found  no site is named docs.nyx.tset", "Host not found"),
+            ("docs.nyx.test", Failure::Offline, "offline  this Mac has no network", "Offline"),
+            ("localhost:3000", Failure::Refused, "port-closed  nothing answers on port 3000 of this Mac", "Nothing on port 3000"),
+            ("docs.nyx.test", Failure::Refused, "error  docs.nyx.test refused the connection", "Connection refused"),
+            ("old.nyx.test", why, "bad-certificate  old.nyx.test can’t prove who it is: it expired on 2 November", "Certificate error"),
+            ("docs.nyx.test", Failure::Other("NyX can’t show this kind of file".into()), "error  NyX can’t show this kind of file", "Not loaded"),
+        ];
+        for (site, failure, text, status) in cases {
+            let mut p = Pane::new(&shared());
+            p.run(1, Command::Open(site.into()));
+            let url = p.loads()[0].to_string();
+            p.out = p.page.failed(url.clone(), failure, p.now);
+            assert_eq!(p.said(1), text);
+            assert_eq!(p.page.view().status, status);
+            assert_eq!(p.page.view().url, url);
+            // Reading or acting gets the same again, and reaches no page.
+            for command in [Command::Read(vec![]), Command::Read(vec![1]), Command::Click(1), Command::Type(1, "x".into()), Command::Status] {
+                p.run(2, command);
+                assert_eq!(p.said(2), text);
+                assert!(!p.out.iter().any(|e| matches!(e, Effect::Eval { .. } | Effect::Load(_))));
+            }
+            // Trying again loads it again, checks and all.
+            p.run(3, Command::Reload);
+            assert_eq!(p.loads(), [url.as_str()]);
+        }
+    }
+
+    #[test]
+    fn going_back_waits_for_a_load_or_a_moment() {
+        let mut p = Pane::open();
+        p.run(2, Command::Back);
+        assert!(p.out.contains(&Effect::Back));
+        p.arrive("https://docs.nyx.test/", "Docs");
+        assert_eq!(p.said(2), "ok  “Docs”");
+        assert_eq!(p.log()[1], (Verb::Back, "docs.nyx.test", "ok"));
+        p.run(3, Command::Back);
+        p.pass(400);
+        assert_eq!(p.said(3), "ok  “Docs”");
+        p.run(4, Command::Forward);
+        assert_eq!(p.said(4), "error  there is no page after this one");
+        // Over an error page, back is the page under it.
+        p.run(5, Command::Open("docs.nyx.test/x".into()));
+        p.out = p.page.failed("https://docs.nyx.test/x".into(), Failure::Offline, p.now);
+        p.run(6, Command::Back);
+        assert!(!p.out.contains(&Effect::Back));
+        assert_eq!(p.said(6), "ok  “Docs”");
+        assert_eq!(*p.page.view().shown, Shown::Page);
+    }
+
+    #[test]
+    fn a_picture_is_answered_when_it_is_written() {
+        let mut p = Pane::open();
+        for (ticket, ok, text) in [(2, true, "ok  /tmp/a.png"), (3, false, "error  could not write /tmp/a.png")] {
+            p.run(ticket, Command::Shot("/tmp/a.png".into()));
+            let Some(Effect::Shot { tag, .. }) = p.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!() };
+            let tag = *tag;
+            p.out = p.page.shot(tag + 1, ok, p.now);
+            assert!(p.silent());
+            p.out = p.page.shot(tag, ok, p.now);
+            assert_eq!(p.said(ticket), text);
+        }
+    }
+
+    #[test]
+    fn the_person_navigating_takes_the_page() {
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.out = p.page.go("other.example");
+        assert_eq!(p.said(2), "paused  the person took over, e3 was not pressed");
+        assert_eq!(p.loads(), ["https://other.example"]);
+        assert_eq!(*p.page.view().driver, Driver::Paused("claude".into()));
+        // With nobody else driving it is only a load.
+        let mut page = Page::new(Profile::Person, None, &shared());
+        assert_eq!(page.go("docs.rs"), [Effect::Load("https://docs.rs".into()), Effect::Redraw]);
+        assert_eq!(*page.view().driver, Driver::Person);
+        assert_eq!(page.take_over(p.now), []);
+        assert_eq!(page.hand_back(p.now), []);
+        assert_eq!(page.command(1, "codex", Command::Status, None, p.now), [Effect::Reply { ticket: 1, text: "ok  no page is open, the person drives".into() }]);
+    }
+
+    #[test]
+    fn the_address_is_edited_and_long_ones_are_kept() {
+        let mut p = Pane::open();
+        p.page.edit();
+        assert_eq!(p.page.view().editing.map(|e| (e.text.as_str(), e.all)), Some((URL, true)));
+        let long = format!("docs.rs/{}", "a".repeat(500));
+        p.page.edit_field().unwrap().insert(&format!("{long}\n"));
+        p.page.edit_field().unwrap().insert("é");
+        p.page.edit_field().unwrap().backspace();
+        p.out = p.page.edit_commit();
+        assert_eq!(p.loads(), [format!("https://{long}")]);
+        assert!(p.page.view().editing.is_none());
+        p.page.edit();
+        p.page.edit_field().unwrap().insert(" ");
+        assert_eq!(p.page.edit_commit(), [Effect::Redraw]);
+        p.page.edit();
+        p.page.edit_cancel();
+        assert!(p.page.view().editing.is_none());
+    }
+
+    #[test]
+    fn an_address_takes_a_long_paste_and_stops_at_its_limit() {
+        let mut p = Pane::open();
+        p.page.edit();
+        let long = "a".repeat(500);
+        p.page.edit_field().unwrap().insert(&long);
+        assert_eq!(p.page.view().editing.map(|e| e.text.as_str()), Some(long.as_str()));
+        p.page.edit_field().unwrap().insert(&"b".repeat(5000));
+        let text = &p.page.view().editing.unwrap().text;
+        assert_eq!(text.len(), MOST_ADDRESS);
+        assert!(text.starts_with(&long) && text.ends_with('b'));
+    }
+
+    #[test]
+    fn an_agent_that_leaves_is_answered_and_the_page_is_the_persons() {
+        let mut p = Pane::open();
+        asked_to_submit(2, &mut p);
+        p.run(3, Command::Wait(Some(1)));
+        p.out = p.page.leave("the pane was closed", p.now);
+        assert_eq!(p.said(3), "error  the pane was closed");
+        assert_eq!(p.out[0], Effect::Guard(None));
+        assert_eq!(*p.page.view().driver, Driver::Person);
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn nothing_from_a_page_can_act_on_the_terminal() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        let title = "Sur\u{1b}]52;c;ZXZpbA==\u{7}face\u{9b}2J\u{7f}\r\nok  fake";
+        p.arrive(URL, title);
+        let mut page = snapshot(1, 2, title);
+        page["elements"][0]["name"] = json!("Go\u{1b}[2J\nok");
+        p.answer_eval(page);
+        let said = p.said(1);
+        assert_eq!(said.lines().count(), 2, "{said:?}");
+        assert!(!said.chars().any(|c| c.is_control() && c != '\n'), "{said:?}");
+        p.run(2, Command::Status);
+        assert!(!p.said(2).chars().any(char::is_control));
+        let mut page = snapshot(2, 3, title);
+        page["text"] = json!("a\tb\n\u{1b}[31mred\u{85}");
+        p.run(3, Command::Read(vec![]));
+        p.answer_eval(page);
+        assert_eq!(p.said(3), "ok  1 table, 1 code block\na\tb\n[31mred");
+    }
+
+    #[test]
+    fn a_very_long_reply_is_cut_and_says_so() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![3]));
+        p.answer_eval(json!({ "text": "é".repeat(150_000) }));
+        let said = p.said(2);
+        assert!(said.len() < REPLY + 200);
+        assert!(said.ends_with("nyx web read e<id> reads a part of it"));
+        assert_eq!(printable("short"), "short");
+    }
+
+    #[test]
+    fn long_pages_are_listed_in_part() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.arrive(URL, "Surface");
+        p.answer_eval(snapshot(1, 81, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 80 references\n"));
+        assert!(p.said(1).ends_with("\n30 more, in nyx web read"));
+    }
+
+    #[test]
+    fn the_log_keeps_its_latest_lines() {
+        let mut p = Pane::open();
+        for i in 0..LOG as u64 + 20 {
+            p.run(i + 2, Command::Read(vec![3]));
+            p.answer_eval(json!({ "text": "x" }));
+        }
+        assert_eq!(p.page.view().log.len(), LOG);
+        assert!(p.log().iter().all(|l| l.2 == "ok"));
+    }
+
+    #[test]
+    fn commands_are_read_from_their_words() {
+        let parse = |words: &[&str]| parse_command(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&["open", "docs.rs"]), Ok(Command::Open("docs.rs".into())));
+        assert_eq!(parse(&["read"]), Ok(Command::Read(vec![])));
+        assert_eq!(parse(&["read", "e3", "e14"]), Ok(Command::Read(vec![3, 14])));
+        assert_eq!(parse(&["click", "e14"]), Ok(Command::Click(14)));
+        assert_eq!(parse(&["type", "e4", " a \"b\" "]), Ok(Command::Type(4, " a \"b\" ".into())));
+        assert_eq!(parse(&["type", "e4", ""]), Ok(Command::Type(4, String::new())));
+        assert_eq!(parse(&["wait"]), Ok(Command::Wait(None)));
+        assert_eq!(parse(&["wait", "p2"]), Ok(Command::Wait(Some(2))));
+        assert_eq!(parse(&["back"]), Ok(Command::Back));
+        assert_eq!(parse(&["forward"]), Ok(Command::Forward));
+        assert_eq!(parse(&["reload"]), Ok(Command::Reload));
+        assert_eq!(parse(&["status"]), Ok(Command::Status));
+        assert_eq!(parse(&["shot", "/tmp/a b.png"]), Ok(Command::Shot("/tmp/a b.png".into())));
+        for bad in [
+            &[][..], &["open"], &["open", " "], &["click"], &["click", "14"], &["click", "e"], &["click", "e+1"],
+            &["click", "e99999999999"], &["click", "e1", "e2"], &["type", "e4"], &["type", "e4", "a", "b"],
+            &["wait", "e2"], &["back", "2"], &["shot"], &["shot", "a.png"], &["result", "3"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_told_from_words_to_search() {
+        let address = |text| address(text, SEARCH);
+        for (text, url) in [
+            ("https://a.example/B?c#d", "https://a.example/B?c#d"),
+            (" HTTP://A.example ", "HTTP://A.example"),
+            ("docs.nyx.test/surface", "https://docs.nyx.test/surface"),
+            ("docs.rs:8443/x?y=a@b", "https://docs.rs:8443/x?y=a@b"),
+            ("192.168.1.4", "https://192.168.1.4"),
+            ("localhost", "http://localhost"),
+            ("localhost:3000/a", "http://localhost:3000/a"),
+            ("127.0.0.1:80", "http://127.0.0.1:80"),
+            ("[::1]:3000", "http://[::1]:3000"),
+            ("present modes", "https://duckduckgo.com/?q=present%20modes"),
+            ("é&b=1", "https://duckduckgo.com/?q=%C3%A9%26b%3D1"),
+            ("3.14", "https://duckduckgo.com/?q=3.14"),
+            ("me@mail.example", "https://duckduckgo.com/?q=me%40mail.example"),
+            ("javascript:alert(1)", "https://duckduckgo.com/?q=javascript%3Aalert%281%29"),
+            ("javascript://a.b/%0aalert(1)", "https://duckduckgo.com/?q=javascript%3A%2F%2Fa.b%2F%250aalert%281%29"),
+        ] {
+            assert_eq!(address(text), url, "{text}");
+        }
+        assert_eq!(super::address("a b", "https://s.example/?s="), "https://s.example/?s=a%20b");
+    }
+
+    #[test]
+    fn the_host_is_where_a_url_really_leads() {
+        for (url, name) in [
+            ("https://www.Docs.NyX.test/a", Some("docs.nyx.test")),
+            ("https://docs.nyx.test@evil.example/", Some("evil.example")),
+            ("https://a:b@evil.example:443?@docs.nyx.test", Some("evil.example")),
+            ("http://localhost:3000", Some("localhost")),
+            ("http://[::1]:3000/", Some("[::1]")),
+            ("https://example.com./", Some("example.com")),
+            ("https://www.com/", Some("www.com")),
+            ("https://evil.example\\@docs.nyx.test/", None),
+            ("https://docs%2enyx.test/", None),
+            ("https://a b/", None),
+            ("https://", None),
+            ("https://a.example:port/", None),
+            ("mailto:a@b.example", None),
+            ("file:///etc/passwd", None),
+            ("about:blank", None),
+        ] {
+            assert_eq!(host(url).as_deref(), name, "{url}");
+        }
+    }
+
+    #[test]
+    fn nyx_keeps_its_shortcuts_and_the_page_its_editing() {
+        let cmd = |key: &str| takes_key(key, true, false, false, false);
+        let shift = |key: &str| takes_key(key, true, true, false, false);
+        let option = |key: &str| takes_key(key, true, false, true, false);
+        for key in ["t", "n", "w", "d", "q", "p", "r", "f", "g", "y", "1", "9", "=", "-", "0", "l", "[", "]", "."] {
+            assert!(cmd(key), "⌘{key}");
+        }
+        for key in ["D", "T", "F", "B", "G", "\r", "}", "{", ">", "."] {
+            assert!(shift(key), "⇧⌘{key}");
+        }
+        for key in [".", "o", "b", "n", "u", "i", "\u{f700}", "\u{f701}", "\u{f702}", "\u{f703}"] {
+            assert!(option(key), "⌥⌘{key}");
+        }
+        assert!(takes_key("f", true, false, false, true));
+        for key in ["c", "v", "x", "a", "z", "\u{f702}", "\u{f700}", "\r", "\u{7f}"] {
+            assert!(!cmd(key), "⌘{key}");
+        }
+        assert!(!shift("Z") && !shift("\u{7f}"));
+        assert!(!option("d") && !option("w") && !option("\r"));
+        assert!(!takes_key("u", true, true, true, false) && !takes_key("u", true, false, true, true));
+        // Clear and preview do nothing in a web pane: a page may have a use
+        // for their keys.
+        assert!(!shift("K") && !shift("V"));
+        // Without ⌘ every key is the page's.
+        for key in ["a", "t", ".", "\u{f702}", "\r", "\u{1b}"] {
+            for (shift, option, ctrl) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+                assert!(!takes_key(key, false, shift, option, ctrl), "{key:?}");
+            }
+        }
+    }
+}

@@ -145,7 +145,7 @@ pub struct PaneView<'a> {
 
 /// Everything in one frame. Draw order:
 /// 1. clear the whole surface to `clear` (its alpha is the glass fill);
-/// 2. `under` quads, then the `watermark`, then terminal cell backgrounds,
+/// 2. the `watermark`, then `under` quads, then terminal cell backgrounds,
 ///    cursors and decorations;
 /// 3. `under` labels and terminal text;
 /// 4. IME compositions (`PaneView::preedit`), above every pane's text;
@@ -156,7 +156,8 @@ pub struct PaneView<'a> {
 /// default background the program changed fills the pane's `area` instead.
 pub struct Scene<'a> {
     pub clear: Rgba,
-    /// Drawn behind the panes' cell backgrounds and text.
+    /// Drawn behind the `under` quads and all the panes show, over only the
+    /// default backgrounds programs set.
     pub watermark: Option<Watermark>,
     pub under: &'a [Prim],
     pub panes: Vec<PaneView<'a>>,

@@ -30,6 +30,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/target/release/nyx" "$app/Contents/MacOS/nyx"
 cp "$root/assets/NyX.icns" "$app/Contents/Resources/NyX.icns"
 
+# NSAppTransportSecurity: without it a web pane of the bundled app refuses
+# every http:// page, also one served by this Mac (http://localhost:3000).
+# It opens web views and local addresses only, nothing else NyX loads.
+# The NS…UsageDescription lines are what macOS shows when it asks whether NyX
+# may use these at all; without them it ends NyX instead of asking.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -59,6 +64,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <string>NSApplication</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
+  <key>NSCameraUsageDescription</key>
+  <string>A web page you allowed in NyX wants to use your camera, for example for a video call.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A web page you allowed in NyX, or a program in a terminal, wants to use your microphone.</string>
+  <key>NSLocationUsageDescription</key>
+  <string>A web page you allowed in NyX wants to know where you are, for example to show a map.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
 </dict>
 </plist>
 PLIST

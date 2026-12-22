@@ -62,9 +62,9 @@ How these were measured, and how to run them yourself:
 
 **A window worth looking at**
 - Translucent glass background with live fill and blur controls (⌘⇧O)
-- Tabs in the title bar, terminal sessions and files in two groups, each
-  in its own tray with its own +; the group you are not using folds into a
-  chip when room runs short. A session's dot is mint, or orange when its
+- Tabs in the title bar, in three groups: terminal sessions, files and web
+  pages, each in its own tray with its own +; the groups you are not using
+  fold into chips when room runs short. A session's dot is mint, or orange when its
   last command failed; a file shows its type (RS, MD, RB…) and a grey dot
   while it has unsaved changes. Tabs are named after the file or the current
   directory; double-click one (or ⌘⇧R) to give it a name of your own
@@ -211,6 +211,7 @@ nyx ~/work/project                                    # open a directory from an
 | [Git panel](docs/git.md) | ⇧⌘G: the working tree, commits, branches and pull requests in a side panel |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
+| [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
