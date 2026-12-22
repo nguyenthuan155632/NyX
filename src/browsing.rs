@@ -71,8 +71,12 @@ const MOST_FILES: u32 = 20;
 const MOST_WANTS: usize = 32;
 /// Why a page's file is refused by then.
 const NO_MORE_FILES: &str = "This page may send no more files by itself";
+/// Why a page is not left by a link in it.
+const HELD: &str = "You chose to stay on this page; type an address to leave it";
 /// Why a page's window does not open.
 const ONE_WINDOW: &str = "This page may open one window for each click";
+/// Why a page's window with what the page made itself does not open.
+const NOT_ITS_OWN: &str = "NyX does not open this window";
 /// Why ⌥⌘I shows nothing.
 const NO_INSPECTOR: &str = "WebKit did not open its inspector";
 /// What an agent is told of a page that is the person's.
@@ -1006,6 +1010,14 @@ impl Page {
         self.settle(vec![Effect::Redraw], now)
     }
 
+    /// The page was not left, as the person had said it is to ask no more and
+    /// stays: a link they click does nothing, so the status line says why.
+    pub fn held(&mut self, now: Instant) -> Vec<Effect> {
+        let told = self.notice.as_deref() == Some(HELD);
+        self.notice = Some(HELD.into());
+        self.settle(if told { Vec::new() } else { vec![Effect::Redraw] }, now)
+    }
+
     /// The guard stopped a navigation the page started.
     pub fn blocked(&mut self, url: String, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
@@ -1059,11 +1071,17 @@ impl Page {
 
     /// The web view refused where the page wanted to go, for the reason
     /// `why`: an address of another app, a form nobody allowed; or a file it
-    /// asked for.
-    pub fn refused(&mut self, why: &str, now: Instant) -> Vec<Effect> {
+    /// asked for. `url`: where it was to go. The person is told in the status
+    /// line; mail and phone links they clicked open in their app.
+    pub fn refused(&mut self, url: &str, why: &str, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if !matches!(self.driver, Driver::Agent(_)) {
-            return out;
+            if for_another_app(url) && self.clicked(now) {
+                self.unclick();
+                return vec![Effect::OpenSystem(url.to_string())];
+            }
+            self.notify(why, &mut out);
+            return self.settle(out, now);
         }
         let mut leads = self.job.as_ref().is_some_and(Job::leads);
         if let Some(job) = self.job.as_mut().filter(|job| matches!(job.act, Act::Open { .. })) {
@@ -1080,6 +1098,15 @@ impl Page {
             out.push(Effect::Redraw);
         }
         self.settle(out, now)
+    }
+
+    /// Tells the person `why` in the status line; again is no news.
+    fn notify(&mut self, why: &str, out: &mut Vec<Effect>) {
+        let why = tidy(why);
+        if self.notice.as_deref() != Some(why.as_str()) {
+            self.notice = Some(why);
+            out.push(Effect::Redraw);
+        }
     }
 
     /// The person clicked in the page, or pressed a key that does the same: a
@@ -1300,24 +1327,46 @@ impl Page {
     /// each click of the person: WebKit lets a page open any number from one.
     /// `asked`: the person clicked a link for a tab.
     pub fn new_window(&mut self, url: &str, asked: bool, now: Instant) -> Window {
+        let made = made_by(url);
+        // What a page made itself is only its own, and is gone with it: it
+        // opens in place of the page, which going back shows again.
+        let own = made.is_some() && made == made_by(self.here()).or_else(|| host(self.here()));
         if !matches!(self.driver, Driver::Agent(_)) {
-            if host(url).is_none() {
+            if is_blob(url) && !own {
+                let mut out = Vec::new();
+                self.notify(NOT_ITS_OWN, &mut out);
+                return Window::Here(self.settle(out, now));
+            }
+            if host(url).is_none() && !own {
                 // An empty window for a script to fill: nothing to show.
                 return Window::Here(Vec::new());
             }
             // After a while it is from a click or a key NyX was not told of.
             if !asked && self.window.is_some_and(|at| now.saturating_duration_since(at) <= CLICK) {
                 let mut out = Vec::new();
-                if self.notice.as_deref() != Some(ONE_WINDOW) {
-                    self.notice = Some(ONE_WINDOW.into());
-                    out.push(Effect::Redraw);
-                }
+                self.notify(ONE_WINDOW, &mut out);
+                return Window::Here(self.settle(out, now));
+            }
+            if own {
+                self.window = Some(now);
+                let mut out = Vec::new();
+                self.load(url, &mut out);
                 return Window::Here(self.settle(out, now));
             }
             let opener = Opener { clicked: asked || self.clicked(now), sent: self.sent };
             self.unclick();
             self.window = Some(now);
             return Window::Tab(opener);
+        }
+        if is_blob(url) {
+            // One of a frame, or of a page the agent is not shown, is none of
+            // the agent's.
+            let opens = own && !self.theirs && self.asked.is_none() && made.is_some_and(|site| self.reachable(&site));
+            let mut out = Vec::new();
+            if opens {
+                self.load(url, &mut out);
+            }
+            return Window::Here(self.settle(out, now));
         }
         if !self.may_open(url) {
             return Window::Here(self.blocked(url.to_string(), now));
@@ -2863,6 +2912,21 @@ fn authority(url: &str) -> Option<(String, Option<u16>)> {
     Some((host.to_lowercase(), port))
 }
 
+/// Whether a link leads to an app of the person's that writes mail or calls.
+fn for_another_app(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| ["mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
+}
+
+/// Whether `url` leads to something a page made itself.
+fn is_blob(url: &str) -> bool {
+    url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:"))
+}
+
+/// The host of the page that made what is at `url`.
+fn made_by(url: &str) -> Option<String> {
+    host(url.get(5..).filter(|_| is_blob(url))?)
+}
+
 /// The host of a URL, lower case, without `www.`.
 pub fn host(url: &str) -> Option<String> {
     let (host, _) = authority(url)?;
@@ -4337,7 +4401,7 @@ mod tests {
         p.run(2, Command::Open("https://docs.nyx.test/pay".into()));
         p.state("https://docs.nyx.test/pay", "Pay", true);
         p.out = p.page.committed(p.now);
-        p.out = p.page.refused("the form was not sent", p.now);
+        p.out = p.page.refused("app:x", "the form was not sent", p.now);
         p.out.extend(p.page.download(5, "a.zip", "docs.nyx.test", false, p.now, p.now).unwrap());
         assert!(p.silent() && p.prompt().is_none());
         p.state("https://docs.nyx.test/pay", "Pay", false);
@@ -4353,18 +4417,18 @@ mod tests {
     fn a_page_cannot_fill_the_log_with_what_it_is_refused() {
         let mut p = Pane::open();
         for n in 0..50 {
-            p.out = p.page.refused(["one", "two"][n % 2], p.now);
+            p.out = p.page.refused("app:x", ["one", "two"][n % 2], p.now);
         }
         assert_eq!(p.log().iter().filter(|l| l.2 == "stopped").count(), 2);
         for n in 0..50 {
-            p.out = p.page.refused(&format!("NyX does not open a{n}: links"), p.now);
+            p.out = p.page.refused("app:x", &format!("NyX does not open a{n}: links"), p.now);
             p.out = p.page.kept(&format!("not again {n}"), p.now);
         }
         assert_eq!(p.log().iter().filter(|l| l.2 == "stopped").count(), TOLD);
         p.run(2, Command::Open(URL.into()));
         p.arrive(URL, "Surface");
         p.answer_eval(snapshot(4, 5, "Surface"));
-        p.out = p.page.refused("one", p.now);
+        p.out = p.page.refused("app:x", "one", p.now);
         assert_eq!(p.log().last().unwrap().1, "one");
     }
 
@@ -4374,7 +4438,7 @@ mod tests {
             let mut p = Pane::open();
             let tag = pressed(&mut p, 2);
             p.answer_tag(tag, done());
-            p.out = p.page.refused(why, p.now);
+            p.out = p.page.refused("app:x", why, p.now);
             assert_eq!(p.said(2), format!("error  {why}"));
         }
         // A list that sends its form when it changes.
@@ -4382,22 +4446,82 @@ mod tests {
         p.run(2, Command::Type(3, "Vietnam".into()));
         p.answer_eval(field("Country", false));
         p.answer_eval(done());
-        p.out = p.page.refused("not sent", p.now);
+        p.out = p.page.refused("app:x", "not sent", p.now);
         assert_eq!(p.said(2), "error  not sent");
         // Later, or by itself: in the log, once.
         for _ in 0..3 {
-            p.out = p.page.refused("not sent", p.now);
+            p.out = p.page.refused("app:x", "not sent", p.now);
             assert!(p.silent());
         }
         assert_eq!(p.log().iter().filter(|l| l.1 == "not sent").count(), 1);
         // A read under way is not to blame.
         p.run(3, Command::Read(vec![]));
-        p.out = p.page.refused("NyX does not open tel: links", p.now);
+        p.out = p.page.refused("app:x", "NyX does not open tel: links", p.now);
         assert!(p.silent());
         // The person's own click is not the agent's business.
         p.take_over();
-        p.out = p.page.refused("NyX does not download files", p.now);
-        assert!(p.out.is_empty());
+        let before = p.log().len();
+        p.out = p.page.refused("app:x", "NyX does not download files", p.now);
+        assert_eq!((p.log().len(), p.out.as_slice()), (before, &[Effect::Redraw][..]));
+        assert_eq!(p.page.view().status, "NyX does not download files");
+    }
+
+    #[test]
+    fn the_person_is_told_what_does_not_open_and_mail_does_on_a_click() {
+        let mut p = persons();
+        let mail = "mailto:a@b.test?subject=x";
+        let refused = |p: &mut Pane, url: &str| p.page.refused(url, "NyX does not open such links", p.now);
+        // By itself a page starts no app.
+        assert_eq!(refused(&mut p, mail), [Effect::Redraw]);
+        assert_eq!(p.page.view().status, "NyX does not open such links");
+        assert!(refused(&mut p, mail).is_empty(), "said once");
+        for url in [mail, "TEL:+8490"] {
+            p.page.touched(p.now);
+            assert_eq!(refused(&mut p, url), [Effect::OpenSystem(url.into())]);
+            assert!(refused(&mut p, url).is_empty(), "one for a click");
+        }
+        // Too late, and other apps.
+        p.page.touched(p.now);
+        p.now += CLICK + Duration::from_millis(1);
+        assert!(refused(&mut p, mail).is_empty());
+        p.page.touched(p.now);
+        assert!(!refused(&mut p, "slack://open").iter().any(|e| matches!(e, Effect::OpenSystem(_))));
+        // Nor for an agent, whatever was clicked before.
+        let mut p = Pane::open();
+        p.page.touched(p.now);
+        assert!(!refused(&mut p, mail).iter().any(|e| matches!(e, Effect::OpenSystem(_))));
+    }
+
+    #[test]
+    fn what_a_page_made_opens_in_its_place() {
+        let blob = "blob:https://bank.test/1-2";
+        let load = |url: &str| Window::Here(vec![Effect::Load(url.into()), Effect::Redraw]);
+        let mut p = persons();
+        p.page.touched(p.now);
+        let pops = |p: &mut Pane, url: &str| p.page.new_window(url, false, p.now);
+        assert_eq!(pops(&mut p, blob), load(blob));
+        assert_eq!(pops(&mut p, blob), Window::Here(vec![Effect::Redraw]), "one for a click");
+        assert_eq!(p.page.view().status, ONE_WINDOW);
+        // From there too.
+        p.arrive(blob, "Invoice");
+        p.page.touched(p.now);
+        assert_eq!(pops(&mut p, "blob:https://bank.test/3"), load("blob:https://bank.test/3"));
+        // Another site's, or nobody's.
+        for url in ["blob:https://evil.example/1", "blob:null/1"] {
+            p.page.touched(p.now);
+            p.page.notice = None;
+            assert_eq!(pops(&mut p, url), Window::Here(vec![Effect::Redraw]));
+            assert_eq!(p.page.view().status, NOT_ITS_OWN);
+        }
+        // An agent gets those of the page it has, and no other site by them.
+        let mut p = Pane::open();
+        let site = host(p.page.here()).unwrap();
+        let own = format!("blob:https://{site}/1");
+        assert_eq!(pops(&mut p, &own), load(&own));
+        assert_eq!(pops(&mut p, blob), Window::Here(vec![]));
+        assert!(p.prompt().is_none());
+        p.page.theirs = true;
+        assert_eq!(pops(&mut p, &own), Window::Here(vec![]), "the person's page");
     }
 
     #[test]
@@ -4823,6 +4947,12 @@ mod tests {
         p.out = p.page.stayed(p.now);
         assert!(p.silent() && !p.page.going && !p.page.view().loading);
         assert_eq!((p.page.view().shown, p.page.view().url), (&Shown::Page, "https://bank.test/"));
+        // It asks no more: a link that leads nowhere says why, once.
+        assert_eq!(p.page.held(p.now), [Effect::Redraw]);
+        assert_eq!(p.page.view().status, HELD);
+        assert!(p.page.held(p.now).is_empty());
+        p.out = p.page.go("https://b.test/");
+        assert_ne!(p.page.view().status, HELD);
     }
 
     #[test]

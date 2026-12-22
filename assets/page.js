@@ -241,8 +241,10 @@
   const CONTROLS = new Set(['input', 'select', 'textarea']);
 
   // The words an element shows, without the values of fields inside it.
-  const words = (el) => {
+  // `names`: it is there to name another, which it does hidden as well.
+  const words = (el, names = false) => {
     let out = '';
+    const all = names && styleOf(el).visibility !== 'visible';
     // `shows`: whether text right here is visible.
     const walk = (node, shows) => {
       if (out.length > 4 * MOST_NAME) return;
@@ -256,7 +258,7 @@
       if (node !== el && (isEditor(node) || attr(node, 'aria-hidden') === 'true')) return;
       const style = styleOf(node);
       if (style.display === 'none') return;
-      shows = style.visibility === 'visible';
+      shows = all || style.visibility === 'visible';
       if (name === 'img') {
         if (shows) out += ` ${attr(node, 'alt') ?? ''} `;
         return;
@@ -281,8 +283,8 @@
     const tries = [
       () => attr(el, 'aria-label'),
       () => (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 8)
-        .map((id) => byId(document, id)).filter(Boolean).map(words).join(' '),
-      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map(words).join(' ') : ''),
+        .map((id) => byId(document, id)).filter(Boolean).map((by) => words(by, true)).join(' '),
+      () => (CONTROLS.has(name) ? [...(el.labels ?? [])].map((by) => words(by, true)).join(' ') : ''),
       () => {
         if (name === 'input' && kind === 'button') {
           const type = typeOf(el);
@@ -890,7 +892,9 @@
     if (tag(el) === 'input') return nameOf(el);
     const all = words(el);
     if (all.length <= MOST_NAME) return all || nameOf(el); // A name stands in for a picture.
-    const texts = childrenOf(el).map((n) => (isElement(n) ? render(n, false).text : tidy(n.data ?? '')));
+    // Of a comment there is nothing to see.
+    const texts = childrenOf(el)
+      .map((n) => (isElement(n) ? render(n, false).text : nodeType(n) === 3 ? tidy(n.data) : ''));
     return cut(texts.filter(Boolean).join('\n'), MOST_TEXT);
   };
 

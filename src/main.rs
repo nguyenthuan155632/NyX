@@ -8158,7 +8158,7 @@ impl App {
                     self.on_page(id, browsing::Page::committed);
                     self.page_came(id);
                 }
-                Event::Refused { pane, why } => self.on_page(pane, |page, now| page.refused(&why, now)),
+                Event::Refused { pane, url, why } => self.on_page(pane, |page, now| page.refused(&url, &why, now)),
                 Event::Finished(id) => {
                     self.look_at_page(id);
                     self.on_page(id, browsing::Page::finished);
@@ -8233,7 +8233,11 @@ impl App {
                         web.dialogs.at_rest(Instant::now());
                     }
                     let told = web.dialogs.ask(id, host, kind, message, &default);
+                    let stays = kind == webview::browser::Dialog::Leave && told.as_ref().is_some_and(|t| t.1 == webview::browser::Answer::Cancel);
                     self.tell_dialogs(pane, told.into_iter().collect());
+                    if stays && self.page_is_kept(pane) {
+                        self.on_page(pane, browsing::Page::held);
+                    }
                 }
                 Event::FilesAsked { pane, id, host, many, folders } => self.files_asked(pane, id, &host, many, folders),
                 Event::Withdrawn { pane, id } => {
@@ -8329,7 +8333,8 @@ impl App {
         let Some(browser) = self.browsers.get(&id) else {
             return;
         };
-        let block_ads = self.config.browser.block_ads;
+        // A link led to another site than the one asked for.
+        self.rule_page(id);
         let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
             return;
         };
@@ -8339,8 +8344,6 @@ impl App {
                 web.zoom = zoom;
                 browser.set_zoom(zoom);
             }
-            // A link led to another site than the one asked for.
-            browser.rules(block_ads && !web.ads_off(&self.stores.sites, &host));
         }
         if let Some(find) = &mut web.tools.find {
             find.new_page();
@@ -9124,10 +9127,32 @@ impl App {
         if !told.is_empty() {
             self.tell_dialogs(id, told);
             if stays {
-                self.page_stays(id);
-                self.on_page(id, browsing::Page::stayed);
-                self.look_at_page(id);
+                self.page_is_kept(id);
             }
+        }
+    }
+
+    /// Pane `id`'s page, or a frame in it, was not left: when it was the
+    /// page, nothing comes of the load. Whether it was.
+    fn page_is_kept(&mut self, id: u64) -> bool {
+        if !self.browsers.get(&id).is_some_and(webview::browser::Browser::rests) {
+            return false;
+        }
+        self.page_stays(id);
+        self.on_page(id, browsing::Page::stayed);
+        self.look_at_page(id);
+        self.rule_page(id);
+        // It may have been saved on its way.
+        self.mark_session();
+        true
+    }
+
+    /// Holds the page that is in pane `id` to what is set for ads on its site.
+    fn rule_page(&self, id: u64) {
+        if let (Some(web), Some(browser)) = (self.web(id), self.browsers.get(&id))
+            && let Some(host) = browser.host()
+        {
+            browser.rules(self.config.browser.block_ads && !web.ads_off(&self.stores.sites, &host));
         }
     }
 
@@ -9175,7 +9200,7 @@ impl App {
         webview::browser::files_answer(id, None);
         if driven {
             let why = "the page asked for a file, which only the person can choose, once they take over";
-            self.on_page(pane, |page, now| page.refused(why, now));
+            self.on_page(pane, |page, now| page.refused("", why, now));
         }
     }
 

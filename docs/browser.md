@@ -27,7 +27,11 @@ were, with the pages to go back and forward to and how far you had
 scrolled, and with you driving. Private tabs are not kept.
 
 A right-click on a page or a link has NyX's own entries too: open the link
-in a new tab, copy the page's address, print, view the source, inspect.
+in a new tab, copy the page's address, print, view the source, inspect. A PDF
+has WebKit's own menu, without them; the keys work there too.
+
+A mail or phone link you click opens in your mail or phone app. Links to other
+apps do not open; the line under the page says so.
 
 ## The address row
 
@@ -240,6 +244,13 @@ A page that has something you typed can want to be asked before it is left.
 go to another address, reload, or go back or forward, and when the page goes
 off by itself. The page is left without the question while an agent drives
 it, after **Stop this page asking**, and in a pane too small to ask in.
+A part of the page can have it asked too, and then only that part stays or
+goes.
+
+A page that keeps going off by itself has the box **Stop this page asking**
+here as well. Tick it with **Stay** and the page no longer leaves by itself,
+nor by a link you click in it; the line under the page says so. An address
+you type, back, forward and reload then leave it without the question.
 
 A long message is cut after eight lines, or fewer in a small pane, and ends
 with "…". A page in a tab you do not see waits, and its tab says
@@ -435,6 +446,10 @@ edited; the bar shows what it will be told before you do.
 
 ⌘R tries again on any of them.
 
+A page that hangs is ended when you press ⌘R or go to another address, once it
+has not answered for some seconds; what you typed in it is lost. If the page
+seems to go on loading, do it again. Not while an agent drives: take over first.
+
 A page that came from sending a form is not loaded again, by reload or by
 going back to it: that would send the form a second time. NyX refuses
 instead, for you and for an agent, and says so in the line under the page,
@@ -454,7 +469,17 @@ sent.
   pane while an agent drives. A page may open one for each click of yours;
   the line under the page says when it wanted more. Links you open as tabs
   yourself are not counted. A form that opens its answer in a new window
-  is not sent, unless all it sends is in the address.
+  is not sent, unless all it sends is in the address. What a page made itself,
+  such as a PDF it shows you, opens in place of the page: ⌘[ goes back.
+- **`window.close()`.** A page cannot close its tab.
+- **A page's own Print button.** One that calls `window.print()` does nothing.
+  ⌥⌘P prints the page.
+- **Saving from the menu.** There is no Save Image and no Download Linked File
+  in a page's menu.
+- **File types a page accepts.** The panel for choosing files shows all of them,
+  not only those the page takes.
+- **Sites that ask for a password before any page (HTTP Basic).** NyX does not
+  ask you for it: you see the server's refusal, which can be an empty page.
 
 ### A pane that held a page of yours
 

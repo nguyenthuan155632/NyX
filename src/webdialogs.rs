@@ -45,6 +45,12 @@ pub struct Dialogs {
     stop: bool,
     /// The person asked for no more: the rest are answered at once.
     stopped: bool,
+    /// They said so as they chose to stay: the page does not leave by itself
+    /// either.
+    held: bool,
+    /// When the person last went to another page, until that is asked about:
+    /// the page's own doing counts as its asking, theirs does not.
+    going: Option<Instant>,
     /// Since when the person is on their way to another page: the same until
     /// it is known what came of that.
     leaving: Option<Instant>,
@@ -54,17 +60,23 @@ impl Dialogs {
     /// The page asks. The answer, when the person is not to be bothered.
     pub fn ask(&mut self, id: u64, host: String, kind: browser::Dialog, message: String, default: &str) -> Option<Told> {
         // Whether to leave is asked on the way out too: that is when it
-        // matters. It is NyX's question, and none a page can go on asking.
+        // matters. A page can have it asked again and again too, by going
+        // off itself or with a frame in it.
         let leave = kind == browser::Dialog::Leave;
+        let theirs = leave && self.going.take().is_some();
+        if self.stopped && self.held && leave && !theirs {
+            return Some((id, Answer::Cancel));
+        }
         if self.stopped || (self.leaving.is_some() && !leave) {
             return Some((id, unheard(kind)));
         }
-        self.count += usize::from(!leave);
+        let before = self.count;
+        self.count += usize::from(!theirs);
         // Typed in, so that it holds only what a line of text can.
         let mut field = Rename::new("", true).holding(TYPED);
         field.insert(default);
         field.select_all();
-        self.asked.push_back(Asked { id, host, message, kind, field, more: !leave && self.count > 1, seen: None });
+        self.asked.push_back(Asked { id, host, message, kind, field, more: before > 0, seen: None });
         self.refresh();
         None
     }
@@ -121,6 +133,7 @@ impl Dialogs {
         let mut told = vec![(asked.id, answer)];
         if std::mem::take(&mut self.stop) {
             self.stopped = true;
+            self.held = asked.kind == browser::Dialog::Leave && !ok;
             told.append(&mut self.cancel());
         }
         self.refresh();
@@ -142,6 +155,7 @@ impl Dialogs {
         if !self.is_empty() {
             self.leaving = Some(now);
         }
+        self.going = Some(now);
         let on_way: Vec<u64> = self.asked.iter().filter(|a| a.kind == browser::Dialog::Leave).map(|a| a.id).collect();
         let mut told = self.cancel();
         for (_, answer) in told.iter_mut().filter(|(id, _)| on_way.contains(id)) {
@@ -171,20 +185,24 @@ impl Dialogs {
     pub fn new_page(&mut self) {
         self.count = self.asked.len();
         self.stopped = false;
-        self.leaving = None;
+        self.held = false;
+        self.stays();
     }
 
     /// The page stays after all. What it was told holds: it could have made
     /// the navigation that failed itself, to be allowed to ask again.
     pub fn stays(&mut self) {
         self.leaving = None;
+        self.going = None;
     }
 
     /// Nothing loads. Not every way out ends with news of it: going back
     /// within a page, a load that was stopped and one that became a file have
     /// none. So the page stays, unless the load has yet to begin.
     pub fn at_rest(&mut self, now: Instant) {
-        self.leaving.take_if(|since| now.saturating_duration_since(*since) >= BEGINS);
+        for since in [&mut self.leaving, &mut self.going] {
+            since.take_if(|since| now.saturating_duration_since(*since) >= BEGINS);
+        }
     }
 
     /// What is drawn says what the field holds, also what an input method
@@ -306,11 +324,17 @@ mod tests {
         assert!(d.asks_to_leave() && !d.takes_text());
         assert_eq!((d.shown().unwrap().kind.clone(), d.shown().unwrap().stop), (DialogKind::Leave, None));
         assert_eq!(answer(&mut d, false), [(1, Answer::Cancel)], "it stays");
-        ask(&mut d, 2, Leave, "");
-        assert_eq!(d.shown().unwrap().stop, None, "no box for NyX's own question");
-        assert_eq!(answer(&mut d, true), [(2, Answer::Ok)]);
+        d.new_page();
+        // The person goes elsewhere, twice: that is not the page's asking.
+        for id in [1, 2] {
+            assert!(d.leave(now).is_empty());
+            ask(&mut d, id, Leave, "");
+            assert_eq!(d.shown().unwrap().stop, None);
+            assert_eq!(answer(&mut d, false), [(id, Answer::Cancel)]);
+            d.stays();
+        }
         ask(&mut d, 3, Confirm, "");
-        assert_eq!(d.shown().unwrap().stop, None, "nor does it count as the page's");
+        assert_eq!(d.shown().unwrap().stop, None, "the page's first");
         // Another address while the page asks something: whether to leave is
         // still asked, the rest is not.
         assert_eq!(d.leave(now), [(3, Answer::Cancel)]);
@@ -326,6 +350,37 @@ mod tests {
         d.tick();
         answer(&mut d, true);
         assert_eq!(ask(&mut d, 8, Leave, ""), Some((8, Answer::Ok)), "it is to ask no more");
+    }
+
+    #[test]
+    fn a_page_that_keeps_wanting_to_go_can_be_stopped() {
+        let (mut d, now) = (Dialogs::default(), Instant::now());
+        for stay in [true, false] {
+            d.new_page();
+            ask(&mut d, 1, Leave, "");
+            assert_eq!(d.shown().unwrap().stop, None);
+            answer(&mut d, !stay);
+            ask(&mut d, 2, Leave, "");
+            assert_eq!(d.shown().unwrap().stop, Some(false), "the page's second");
+            d.tick();
+            let said = if stay { Answer::Cancel } else { Answer::Ok };
+            assert_eq!(answer(&mut d, !stay), [(2, said.clone())]);
+            // The answer holds for what the page does by itself.
+            assert_eq!(ask(&mut d, 3, Leave, ""), Some((3, said.clone())));
+            assert_eq!(ask(&mut d, 4, Confirm, ""), Some((4, Answer::Cancel)));
+            // Where the person goes themselves it holds nobody back.
+            d.leave(now);
+            assert_eq!(ask(&mut d, 5, Leave, ""), Some((5, Answer::Ok)));
+            assert_eq!(ask(&mut d, 6, Leave, ""), Some((6, said)));
+        }
+        // They went, and nothing was asked then: what comes later is the page's.
+        d.new_page();
+        d.leave(now);
+        d.at_rest(now + BEGINS);
+        ask(&mut d, 7, Leave, "");
+        answer(&mut d, false);
+        ask(&mut d, 8, Leave, "");
+        assert_eq!(d.shown().unwrap().stop, Some(false));
     }
 
     #[test]
