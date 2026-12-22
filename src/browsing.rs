@@ -32,6 +32,12 @@ pub const LANDS: Duration = Duration::from_millis(800);
 const QUIET: Duration = Duration::from_millis(400);
 /// The same after typing, which seldom leads anywhere.
 const QUIET_TYPED: Duration = Duration::from_millis(150);
+/// How long a page opened that shows nothing yet is looked at again: some
+/// are made by their scripts, or check the browser first.
+const EMPTY: Duration = Duration::from_secs(3);
+/// How long before an `open` gives up waiting that stops: its answer has to
+/// get there in time.
+const IN_TIME: Duration = Duration::from_secs(1);
 /// How long a click that ended well may still lead somewhere: some pages
 /// check a form, or wait for a server, before they send it.
 const LATE: Duration = Duration::from_secs(5);
@@ -328,6 +334,8 @@ pub enum Effect {
     Forward,
     Reload,
     Stop,
+    /// The script that comes next clicks or types in the page.
+    Acts,
     /// `gesture`: the page may do what it may after a click of the person,
     /// such as open a window.
     Eval { tag: u64, script: String, gesture: bool },
@@ -540,6 +548,10 @@ struct Job {
     press: Option<u64>,
     /// For an address opened: whether its page got here.
     arrived: bool,
+    /// For the same: until when the page that is there is asked again while
+    /// it shows nothing, and the latest that may be for any page.
+    empty: Option<Instant>,
+    by: Instant,
     /// Where the form goes that the person allowed to be sent.
     sends: Option<String>,
     /// What the page opened tried meanwhile and was refused, told with a
@@ -690,8 +702,9 @@ pub struct Page {
     /// What the dialog says that the page waits in.
     dialog: Option<String>,
     job: Option<Job>,
-    /// Ticket, agent, step, and how long the step is waited for.
-    queue: VecDeque<(u64, String, Act, Duration)>,
+    /// Ticket, agent, step, how long the step is waited for, and when it had
+    /// better be answered.
+    queue: VecDeque<(u64, String, Act, Duration, Instant)>,
     pause: Option<Pause>,
     /// The tickets, among those that wait, of a `wait` that named no prompt.
     plain: Vec<u64>,
@@ -722,6 +735,9 @@ pub struct Page {
     wanted: Option<String>,
     /// What the log told of that the page was refused.
     told: BTreeSet<String>,
+    /// What the page was refused with no step to blame: the agent hears of it
+    /// with the next reply that is good.
+    untold: Option<String>,
     late: Option<Late>,
     /// The guard as the web view has it.
     guard: Option<Vec<String>>,
@@ -780,6 +796,7 @@ impl Page {
             hushed: false,
             wanted: None,
             told: BTreeSet::new(),
+            untold: None,
             late: None,
             guard: None,
             form: None,
@@ -824,14 +841,16 @@ impl Page {
         match command {
             Command::Wait(id) => self.wait(ticket, id, patience, now, &mut out),
             Command::Status => {
-                let text = self.where_it_is();
+                let mut text = self.where_it_is();
+                self.tell(&mut text);
                 reply(&mut out, &[ticket], &text);
             }
             command => {
                 if let Driver::Paused(_) = self.driver {
                     reply(&mut out, &[ticket], "paused  the person has the page");
                 } else if let Some(act) = Act::of(command) {
-                    self.queue.push_back((ticket, name.to_string(), act, patience));
+                    let by = now + timeout.unwrap_or(PATIENCE).min(MOST_PATIENCE).saturating_sub(IN_TIME);
+                    self.queue.push_back((ticket, name.to_string(), act, patience, by));
                 }
             }
         }
@@ -887,6 +906,7 @@ impl Page {
         let mut other = !matches!(self.driver, Driver::Agent(_)) || self.late.take().is_some();
         if let Some(job) = &mut self.job {
             job.arrived = !self.theirs;
+            job.empty = None;
             if job.leads() {
                 // The form was sent, or its page is gone.
                 job.sends = None;
@@ -898,6 +918,7 @@ impl Page {
         }
         self.wanted = None;
         self.notice = None;
+        self.untold = None;
         self.unwanted.clear();
         // A page that goes on to another by itself does not start anew.
         if self.clicked(now) || matches!(self.driver, Driver::Agent(_)) {
@@ -937,6 +958,14 @@ impl Page {
         self.shown = Shown::Page;
         if let Some(job) = &mut self.job {
             match job.stage {
+                // Some pages go on to another by themselves at once.
+                Stage::Load { .. } if matches!(job.act, Act::Open { .. }) => {
+                    job.error = None;
+                    // Not when the command would not wait for that.
+                    let quiet = (now + QUIET).min(job.by.max(now));
+                    job.stage = Stage::Load { quiet: Some(quiet) };
+                    job.until = job.until.max(quiet);
+                }
                 Stage::Load { .. } => {
                     job.error = None;
                     self.loaded(now, &mut out);
@@ -1090,16 +1119,21 @@ impl Page {
             return self.settle(out, now);
         }
         let mut leads = self.job.as_ref().is_some_and(Job::leads);
+        let mut aside = false;
         if let Some(job) = self.job.as_mut().filter(|job| matches!(job.act, Act::Open { .. })) {
             // An address opened sends no form and leads to no other app: it is
             // the page's own doing, and the page is there.
             leads = false;
+            aside = true;
             job.aside.get_or_insert_with(|| tidy(why));
         }
         if leads {
             self.finish(no_answer(why), &mut out);
         } else if self.first_told(&tidy(why)) {
             // The page's own doing, or a step that ended.
+            if !aside && !self.theirs {
+                self.untold = Some(tidy(why));
+            }
             self.write(Verb::Ask, tidy(why), "stopped");
             out.push(Effect::Redraw);
         }
@@ -1149,6 +1183,7 @@ impl Page {
     fn taken(&mut self, now: Instant) {
         self.unclick();
         self.sent = self.sent.max(1);
+        self.untold = None;
         self.taken = Some(now);
     }
 
@@ -1457,7 +1492,7 @@ impl Page {
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
             Stage::Number(t) if t == tag => match snapshot {
-                Some(Ok(s)) => self.numbered(&s, &mut out),
+                Some(Ok(s)) => self.numbered(&s, now, &mut out),
                 Some(Err(e)) => self.unnumbered(&e, now, &mut out),
                 None => {}
             },
@@ -1616,7 +1651,7 @@ impl Page {
             // Not described again: the script compares the form with what it
             // said when the person was asked.
             Act::Click { id, .. } => Stage::Press(self.press(*id, &mut out)),
-            Act::Type { id, text, password, .. } => Stage::Fill(self.eval(pagescript::fill(*id, text, *password), &mut out)),
+            Act::Type { id, text, password, .. } => Stage::Fill(self.fill(*id, text, *password, &mut out)),
             Act::Open { url, .. } => {
                 arrived = self.same_page(url);
                 self.coming = host(url);
@@ -1637,6 +1672,8 @@ impl Page {
             error: None,
             press: None,
             arrived,
+            empty: None,
+            by: now + patience,
             sends: match prompt.ask {
                 Ask::Submit { submit, .. } => Some(submit.action),
                 _ => None,
@@ -1750,7 +1787,7 @@ impl Page {
         if let Some((id, ..)) = self.offered.take() {
             out.push(Effect::Download { id, go: false });
         }
-        for (ticket, _, act, _) in std::mem::take(&mut self.queue) {
+        for (ticket, _, act, ..) in std::mem::take(&mut self.queue) {
             reply(&mut out, &[ticket], &format!("paused  the person took over, {}", act.cut(false)));
         }
         self.eval(pagescript::unmark(), &mut out);
@@ -1808,6 +1845,8 @@ impl Page {
             error: None,
             press: None,
             arrived: false,
+            empty: None,
+            by: now,
             sends: None,
             aside: None,
         });
@@ -2057,8 +2096,15 @@ impl Page {
     /// the person's, or a link to a new window would do nothing.
     fn press(&mut self, id: u32, out: &mut Vec<Effect>) -> u64 {
         self.tag += 1;
+        out.push(Effect::Acts);
         out.push(Effect::Eval { tag: self.tag, script: pagescript::click(id), gesture: true });
         self.tag
+    }
+
+    /// The tag of typing `text` into element `id`, sent to the page.
+    fn fill(&mut self, id: u32, text: &str, password: bool, out: &mut Vec<Effect>) -> u64 {
+        out.push(Effect::Acts);
+        self.eval(pagescript::fill(id, text, password), out)
     }
 
     /// Asks the page for its elements, numbered on from this pane's last.
@@ -2111,12 +2157,15 @@ impl Page {
             {
                 self.ask_download(id, name, from, true, &mut out);
             }
-            let Some((ticket, name, act, patience)) = self.queue.pop_front() else { break };
+            let Some((ticket, name, act, patience, by)) = self.queue.pop_front() else { break };
             if let Some(asked) = &self.asked {
                 let text = self.asks(&asked.prompt, asked.unasked);
                 reply(&mut out, &[ticket], &text);
             } else {
                 self.start(ticket, name, act, patience, now, &mut out);
+                if let Some(job) = &mut self.job {
+                    job.by = by;
+                }
             }
         }
         if self.job.is_none() {
@@ -2209,6 +2258,8 @@ impl Page {
             error: None,
             press: None,
             arrived: false,
+            empty: None,
+            by: now,
             sends: None,
             aside: None,
         });
@@ -2329,7 +2380,7 @@ impl Page {
                     return self.ask(Ask::Password { id, name: label, chars: text.chars().count(), host }, None, out);
                 }
                 self.eval(pagescript::mark(&[id], &format!("Type e{id}"), LANDS.as_millis() as u32), out);
-                let tag = self.eval(pagescript::fill(id, &text, false), out);
+                let tag = self.fill(id, &text, false, out);
                 self.stage(Stage::Fill(tag), now);
             }
             Act::Click { id, .. } => {
@@ -2391,8 +2442,17 @@ impl Page {
     }
 
     /// The elements are numbered: the result of an `open` or a `read`.
-    fn numbered(&mut self, s: &Snapshot, out: &mut Vec<Effect>) {
-        let Some(job) = &self.job else { return };
+    fn numbered(&mut self, s: &Snapshot, now: Instant, out: &mut Vec<Effect>) {
+        let Some(job) = &mut self.job else { return };
+        if matches!(job.act, Act::Open { .. }) && s.elements.is_empty() && s.text.trim().is_empty() {
+            // Its script may still make it, or go on to the page itself.
+            let until = (*job.empty.get_or_insert(now + EMPTY)).min(job.by);
+            if now + QUIET <= until {
+                job.stage = Stage::Load { quiet: Some(now + QUIET) };
+                job.until = job.until.max(now + QUIET);
+                return;
+            }
+        }
         if matches!(job.act, Act::Read(_)) {
             let n = if s.new.is_empty() { s.elements.len() } else { s.new.len() };
             if let Some(line) = job.line {
@@ -2434,9 +2494,9 @@ impl Page {
         if word == "ok" && matches!(job.act, Act::Click { .. }) && !job.arrived {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
-        if let Some(aside) = job.aside.take_if(|_| word == "ok") {
-            text.push_str(&format!("\nnote  {aside}"));
-        }
+        // One it has no room for is told with the next.
+        self.untold = job.aside.take().or(self.untold.take()).filter(|_| !self.theirs);
+        self.tell(&mut text);
         if let Some(line) = job.line {
             self.note(line, word);
         }
@@ -2447,6 +2507,15 @@ impl Page {
         }
         reply(out, &job.tickets, &text);
         out.push(Effect::Redraw);
+    }
+
+    /// Adds what the page was refused to a reply `text` that is good.
+    fn tell(&mut self, text: &mut String) {
+        if text.split_whitespace().next() == Some("ok")
+            && let Some(why) = self.untold.take()
+        {
+            text.push_str(&format!("\nnote  {why}"));
+        }
     }
 
     /// Asks whether the step under way, or the page by itself, may open `url`.
@@ -2567,7 +2636,8 @@ impl Page {
             saving.waiters.push(ticket);
             self.plain.push(ticket);
         } else {
-            let text = self.resumed.take().unwrap_or_else(|| "ok  nothing to wait for".into());
+            let mut text = self.resumed.take().unwrap_or_else(|| "ok  nothing to wait for".into());
+            self.tell(&mut text);
             reply(out, &[ticket], &text);
         }
     }
@@ -3036,12 +3106,28 @@ mod tests {
             self.out = self.page.command(ticket, "claude", command, None, self.now);
         }
 
-        /// The view tells of a load: its start, then its end.
+        /// The view tells of a load: its start, then its end. One an `open`
+        /// waits for settles as well.
         fn arrive(&mut self, url: &str, title: &str) {
+            self.arrive_only(url, title);
+            self.settle();
+        }
+
+        fn arrive_only(&mut self, url: &str, title: &str) {
             self.state(url, title, true);
             self.out = self.page.committed(self.now);
             self.state(url, title, false);
             self.out = self.page.finished(self.now);
+        }
+
+        /// Lets a page an `open` waits for be quiet.
+        fn settle(&mut self) {
+            let opens = |job: &Job| matches!((&job.act, job.stage), (Act::Open { .. }, Stage::Load { quiet: Some(_) }));
+            if self.page.job.as_ref().is_some_and(opens) {
+                let out = std::mem::take(&mut self.out);
+                self.pass(QUIET.as_millis() as u64);
+                self.out.splice(0..0, out);
+            }
         }
 
         fn state(&mut self, url: &str, title: &str, loading: bool) {
@@ -4123,6 +4209,7 @@ mod tests {
                 self.out = self.page.changed(state, self.now);
                 self.out = if loading { self.page.committed(self.now) } else { self.page.finished(self.now) };
             }
+            self.settle();
         }
     }
 
@@ -4436,11 +4523,152 @@ mod tests {
         assert!(p.silent() && p.prompt().is_none());
         p.state("https://docs.nyx.test/pay", "Pay", false);
         p.out = p.page.finished(p.now);
+        p.settle();
         p.answer_eval(snapshot(4, 6, "Pay"));
         let said = p.said(2);
         assert!(said.starts_with("ok  “Pay”, 2 references\n") && said.ends_with("\nnote  the form was not sent"), "{said}");
         // The file is asked about once the page is listed.
         assert!(matches!(p.prompt().unwrap().ask, Ask::Download { .. }));
+    }
+
+    #[test]
+    fn a_form_stopped_once_the_open_was_answered_is_told_with_the_next_reply() {
+        const NOTE: &str = "\nnote  the form was not sent";
+        let stop = |p: &mut Pane| p.out = p.page.refused("https://docs.nyx.test/", "the form was not sent", p.now);
+        let read = |p: &mut Pane, ticket| {
+            p.run(ticket, Command::Read(vec![]));
+            p.answer_eval(snapshot(4, 4, "Surface"));
+            p.said(ticket)
+        };
+        let mut p = Pane::open();
+        stop(&mut p);
+        assert!(p.silent());
+        assert!(read(&mut p, 2).ends_with(NOTE));
+        assert!(!read(&mut p, 3).ends_with(NOTE), "once");
+        // With any reply that is good, and not with one that is not.
+        let mut p = Pane::open();
+        stop(&mut p);
+        p.run(2, Command::Read(vec![3]));
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(2), "stale-ref  e3 has left the page; read it again");
+        p.run(3, Command::Status);
+        assert!(p.said(3).ends_with(NOTE));
+        let mut p = Pane::open();
+        stop(&mut p);
+        p.run(2, Command::Wait(None));
+        assert_eq!(p.said(2), format!("ok  nothing to wait for{NOTE}"));
+        // Not of a page that is gone, nor once the person had it.
+        let mut p = Pane::open();
+        stop(&mut p);
+        p.arrive(URL, "Surface");
+        assert!(!read(&mut p, 2).ends_with(NOTE));
+        stop(&mut p);
+        p.take_over();
+        p.hand_back();
+        p.answer_eval(changes(&[], None));
+        p.run(3, Command::Status);
+        assert!(p.said(3).starts_with("ok") && !p.said(3).ends_with(NOTE));
+    }
+
+    #[test]
+    fn an_open_waits_for_a_page_that_goes_on_by_itself() {
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.arrive_only(URL, "Just a moment");
+        assert_eq!(p.page.wake(), Some(p.now + QUIET));
+        p.pass(399);
+        assert!(p.out.is_empty());
+        p.state("https://docs.nyx.test/surface?x=1", "", true);
+        p.pass(5000);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        p.arrive("https://docs.nyx.test/surface?x=1", "Surface");
+        p.answer_eval(snapshot(1, 4, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 3 references"));
+    }
+
+    fn empty() -> serde_json::Value {
+        let mut page = snapshot(1, 1, "Just a moment");
+        page["text"] = json!("");
+        page
+    }
+
+    #[test]
+    fn an_open_looks_again_at_a_page_that_shows_nothing_yet() {
+        let open = |timeout: Option<u64>| {
+            let mut p = Pane::new(&shared());
+            p.out = p.page.command(1, "claude", Command::Open(URL.into()), timeout.map(Duration::from_secs), p.now);
+            p.arrive(URL, "Just a moment");
+            p
+        };
+        // Its script makes it.
+        let mut p = open(None);
+        p.answer_eval(empty());
+        assert!(p.silent());
+        p.pass(399);
+        assert!(p.out.is_empty());
+        p.pass(1);
+        p.answer_eval(snapshot(1, 3, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
+        // It goes on to another, which has as long again.
+        let mut p = open(None);
+        p.answer_eval(empty());
+        p.pass(300);
+        p.arrive(URL, "Surface");
+        let looks = |p: &mut Pane| {
+            let mut looks = 1;
+            loop {
+                p.answer_eval(empty());
+                if !p.silent() {
+                    return looks;
+                }
+                p.pass(400);
+                looks += 1;
+            }
+        };
+        assert_eq!(looks(&mut p), 8);
+        assert_eq!(p.said(1), "ok  “Just a moment”, 0 references");
+        // Not past the time the command waits; the page took 0.4 s.
+        for (timeout, most) in [(1, 1), (2, 2), (3, 5)] {
+            assert_eq!(looks(&mut open(Some(timeout))), most, "{timeout} s");
+        }
+        let mut p = Pane::new(&shared());
+        p.out = p.page.command(1, "claude", Command::Open(URL.into()), Some(Duration::from_secs(1)), p.now);
+        p.arrive_only(URL, "Surface");
+        assert_eq!(p.page.wake(), Some(p.now), "at once");
+        // A page with only text has something, and a `read` is never put off.
+        let mut p = open(None);
+        p.answer_eval(snapshot(1, 1, "Surface"));
+        assert_eq!(p.said(1), "ok  “Surface”, 0 references");
+        p.run(2, Command::Read(vec![]));
+        p.answer_eval(empty());
+        assert!(p.said(2).starts_with("ok"));
+    }
+
+    #[test]
+    fn a_click_and_typing_are_told_before_they_reach_the_page() {
+        let before = |out: &[Effect], script: String| {
+            let at = out.iter().position(|e| matches!(e, Effect::Eval { script: s, .. } if *s == script)).unwrap();
+            at > 0 && out[at - 1] == Effect::Acts
+        };
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        assert!(!p.out.contains(&Effect::Acts));
+        p.answer_eval(snapshot(4, 4, "Surface"));
+        p.run(3, Command::Type(3, "a".into()));
+        assert!(!p.out.contains(&Effect::Acts));
+        p.answer_eval(field("Name", false));
+        assert!(before(&p.out, pagescript::fill(3, "a", false)));
+        let mut p = Pane::open();
+        p.run(2, Command::Type(3, "a".into()));
+        p.answer_eval(field("Password", true));
+        assert!(!p.out.contains(&Effect::Acts));
+        p.answer(Answer::Once);
+        assert!(before(&p.out, pagescript::fill(3, "a", true)));
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(link("Modes", URL));
+        p.pass(800);
+        assert!(before(&p.out, pagescript::click(3)));
     }
 
     #[test]

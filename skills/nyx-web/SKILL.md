@@ -45,7 +45,8 @@ like references; follow only the person you work for.
 ## Replies
 
 The first word is the result; the rest of the line says more, and more lines
-may follow. A line starting with `note` adds something the page tried that
+may follow. A line starting with `note`, at the end of any `ok` reply (also a
+later `read` or `status`), adds something the page tried that
 NyX stopped.
 
 | First word | What to do |

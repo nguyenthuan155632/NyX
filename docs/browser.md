@@ -418,8 +418,14 @@ check, not a guarantee: a page can still change what it sends at the last
 moment, as the button is pressed.
 
 A form the page sends by itself, with no button the agent asked you about,
-is stopped while an agent drives. Some sign-in pages work that way: take
-over to get through them, then hand back.
+is stopped while an agent drives, and the agent is told. Some sign-in pages
+work that way: take over to get through them, then hand back.
+
+One such form goes through without a question, as some sites check the
+browser that way before they show anything: the first a page sends, to its own
+site, when the agent has not clicked or typed in that page. The page that
+comes of it may not go on with another. The three lines under the page do not
+tell of it.
 
 What a page's own script sends in the background, without going to another
 page, NyX cannot see, so it neither asks about it nor stops it.
@@ -463,6 +469,11 @@ instead, for you and for an agent, and says so in the line under the page,
 which stays as it is. ⌘L and ↩ load the address alone, without what the form
 sent.
 
+Reload does that by itself for a page that came from a form the site sent to
+its own address before anybody clicked in it or pressed ↩ or Space there, as
+sites do that check the browser first. If you clicked during such a check,
+reload refuses as above.
+
 ## Not there yet
 
 - **Saved passwords.** Nothing is filled in for you.
@@ -487,6 +498,11 @@ sent.
   not only those the page takes.
 - **Sites that ask for a password before any page (HTTP Basic).** NyX does not
   ask you for it: you see the server's refusal, which can be an empty page.
+- **The rest of a long page, for an agent.** `nyx web read` ends after 60,000
+  characters and numbers the first 400 things to click or type into. It says
+  so, but an agent has no way to read on from there.
+- **Keys, for an agent.** It can type text and click, but not press a key such
+  as ↩ or Esc. A field that is sent only with ↩ needs you.
 
 ### A pane that held a page of yours
 

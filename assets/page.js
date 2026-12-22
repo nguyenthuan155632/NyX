@@ -555,8 +555,13 @@
           }
           return;
         }
-        case 'canvas': case 'video': case 'audio': case 'object': case 'embed':
+        case 'canvas': case 'video': case 'audio': case 'embed':
           return;
+        case 'object':
+          // What stands in it shows only when what it names does not. Some
+          // pages put a link in a link that way.
+          if (![...childNodes(node)].some((n) => isElement(n) && clientRects(n).length > 0)) return;
+          break;
         case 'pre':
           if (shows) code(node, out);
           return;

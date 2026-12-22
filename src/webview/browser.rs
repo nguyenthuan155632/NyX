@@ -149,6 +149,10 @@ pub enum Event {
     Failed { pane: u64, url: String, failure: Failure },
     /// The page was not loaded again, as `why` says, and is still there.
     Kept { pane: u64, why: String },
+    /// The page is to load again, but came of a form that it sent itself: its
+    /// address `url` is to be loaded in place of that (see `load`). `ours`:
+    /// NyX asked for it, not the page (see `load_made`).
+    Again { pane: u64, url: String, ours: bool },
     /// A form for a new window was not sent, as `why` says.
     Unsent { pane: u64, why: String },
     /// The guard stopped a navigation to another site (see `guard`).
@@ -341,6 +345,79 @@ struct Entry {
     freed: Option<Instant>,
     /// NyX ends its process for that, for a load of its own that comes next.
     ended: bool,
+    forms: Forms,
+}
+
+/// Most addresses kept in `Forms::unasked`.
+const MOST_UNASKED: usize = 32;
+
+/// What there is to know of the page's forms that nobody pressed a button
+/// for. Some sites answer with a page that checks the browser and then sends
+/// itself a form, before they show anything.
+#[derive(Default)]
+struct Forms {
+    /// An agent clicked or typed in the page since it got here.
+    acted: bool,
+    /// The person clicked in it, or pressed a key that does the same.
+    touched: bool,
+    /// The page sent itself the one form it may while an agent drives.
+    sent: bool,
+    /// It is what came of such a form: it may not go on with another.
+    answer: bool,
+    /// The form the page goes on with, until the next one is there.
+    next: Option<NextForm>,
+    /// The addresses, without the part after `#`, of the pages that came of a
+    /// form a page sent itself: those load again without it.
+    unasked: Vec<String>,
+}
+
+/// A form on its way.
+#[derive(Clone, Copy)]
+struct NextForm {
+    /// The page sent it to its own address, and nobody had touched the page.
+    unasked: bool,
+    /// It is the one a page may send while an agent drives.
+    own: bool,
+}
+
+impl Forms {
+    /// Whether the page at `page` may send a form to `to` while an agent
+    /// drives, though the person was not asked: the first it sends, to its
+    /// own site, when the agent did nothing in it that could be behind it.
+    fn may_send(&self, to: &str, page: &str) -> bool {
+        !self.acted && !self.sent && !self.answer && same_origin(to, page)
+    }
+
+    /// The page at `page` goes on to `to`; `kind` and `method` are the
+    /// navigation's. `own`: only `may_send` lets it.
+    fn goes(&mut self, to: &str, page: &str, kind: isize, method: &str, own: bool) {
+        self.sent |= own;
+        let nobody = !self.acted && !self.touched;
+        let unasked = nobody && method.eq_ignore_ascii_case("POST") && whole(to) == whole(page);
+        self.next = (kind == FORM_SUBMITTED).then_some(NextForm { unasked, own });
+    }
+
+    /// The page at `url` is there.
+    fn arrives(&mut self, url: &str) {
+        let next = self.next.take();
+        let mut unasked = std::mem::take(&mut self.unasked);
+        if let Some(form) = next {
+            unasked.retain(|u| u != whole(url));
+            if form.unasked {
+                unasked.push(whole(url).to_string());
+            }
+            if unasked.len() > MOST_UNASKED {
+                unasked.remove(0);
+            }
+        }
+        *self = Forms { answer: next.is_some_and(|form| form.own), unasked, ..Forms::default() };
+    }
+
+    /// Whether the page at `page` can load again, at `url`, without the form
+    /// it came of.
+    fn loads_without(&self, url: &str, page: &str) -> bool {
+        whole(url) == whole(page) && self.unasked.iter().any(|u| u == whole(url))
+    }
 }
 
 type Reply<A> = RcBlock<dyn Fn(A)>;
@@ -708,8 +785,25 @@ fn window_wanted(pane: u64, url: String, method: &str, front: bool) -> Event {
 /// and WebKit tells of no end. The address of that very part loads it again,
 /// but leads to no other site either.
 fn is_part_of(url: &str, page: &str) -> bool {
-    let whole = |u: &str| u.split('#').next().unwrap_or_default().to_string();
     url.contains('#') && whole(url) == whole(page)
+}
+
+/// `url` without the part of the page it names.
+fn whole(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
+}
+
+/// Whether `to` is on the site of `page`, at the same port and no less
+/// protected: a form may not leave https.
+fn same_origin(to: &str, page: &str) -> bool {
+    let port = |url: &str| {
+        let authority = url.split_once("://")?.1.split(['/', '?', '#']).next()?;
+        let (_, port) = authority.rsplit_once(':')?;
+        port.parse::<u16>().ok()
+    };
+    let host = host_of(to);
+    let safe = url_scheme(to) == "https" || url_scheme(page) != "https";
+    host.is_some() && host == host_of(page) && port(to) == port(page) && safe
 }
 
 /// Why a navigation to `url` is refused, by its scheme.
@@ -1345,6 +1439,7 @@ impl Browser {
                 hangs: false,
                 freed: None,
                 ended: false,
+                forms: Forms::default(),
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
@@ -1607,8 +1702,16 @@ impl Browser {
     }
 
     /// The one form the page may send while there is a guard: where it goes.
+    /// A page also sends one to itself before anything is done in it (see
+    /// `Forms::may_send`).
     pub fn allow_form(&self, to: Option<&str>) {
         self.entry(|e| e.form = to.map(str::to_string));
+    }
+
+    /// An agent clicks or types in the page next: a form it sends from then
+    /// on may come of that.
+    pub fn acts(&self) {
+        self.entry(|e| e.forms.acted = true);
     }
 
     /// Makes the page take the keys. Does nothing while it is hidden: keys
@@ -2044,7 +2147,14 @@ const COUNT: &str = r####"((want, most) => {
     if (node.nodeType === 1) {
       if (node.nodeName === "BR") add(["\n", "\n"]);
       const typed = node.nodeName === "TEXTAREA" || (node.nodeName === "INPUT" && /^(text|search|url|tel|email|number)$/.test(node.type));
-      if (typed && node.value && block(node)) ["\n", node.value, "\n"].forEach((t) => add(t === "\n" ? [t, t] : fold(t)));
+      if (typed && node.value && block(node)) {
+        add(["\n", "\n"]);
+        // What is selected in a field is, to the page, the place it stands in.
+        const inside = from && node === document.activeElement && from.startContainer.childNodes[from.startOffset] === node;
+        if (inside && node.selectionStart !== null) start = text.length + fold(node.value.slice(0, node.selectionStart))[1].length;
+        add(fold(node.value));
+        add(["\n", "\n"]);
+      }
       continue;
     }
     const parent = node.parentElement;
@@ -2347,6 +2457,7 @@ unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -
                 entry(this, |e| e.composing = false);
             }
             if first && !press.repeat && PRESSES.contains(&press.code) {
+                entry(this, |e| e.forms.touched = true);
                 push(Event::Pressed(pane));
             }
             true
@@ -2378,7 +2489,11 @@ unsafe fn hand_over(this: &AnyObject, event: *mut AnyObject) {
 }
 
 fn clicked(view: &AnyObject) {
-    if let Some(pane) = entry(view, |e| e.pane) {
+    let pane = entry(view, |e| {
+        e.forms.touched = true;
+        e.pane
+    });
+    if let Some(pane) = pane {
         push(Event::Clicked(pane));
     }
 }
@@ -2846,10 +2961,16 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                 }
                 // A redirect goes on with what was let through.
                 if goes == Goes::Page && !redirect && sends_again(kind, &method) {
+                    if e.forms.loads_without(&url, &e.url) {
+                        let ours = is_asked(navigation, e.asked.as_ref()).unwrap_or(true);
+                        return (Verdict::Cancel, Some(Event::Again { pane, url: whole(&url).to_string(), ours }));
+                    }
                     return (Verdict::Cancel, Some(not_again(pane, &url, e.dead)));
                 }
                 let form = !redirect && is_web(&url) && (from_page || goes != Goes::Frame);
-                if form && sends_unasked(&url, kind, e.hosts.is_some(), e.form.as_deref()) {
+                // Not in place of a load NyX asked for.
+                let own = goes == Goes::Page && from_page && kind == FORM_SUBMITTED && e.hosts.is_some() && e.pass.is_none() && e.forms.may_send(&url, &e.url);
+                if form && !own && sends_unasked(&url, kind, e.hosts.is_some(), e.form.as_deref()) {
                     let why = "the page tried to send a form the person was not asked about, so it was not sent";
                     return (Verdict::Cancel, refused(why.into()));
                 }
@@ -2863,6 +2984,10 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                     e.leaves = true;
                     e.ours = is_asked(navigation, e.asked.as_ref()).unwrap_or(ours || matches!(kind, BACK_FORWARD | RELOAD));
                     e.started = to.map(|host| Started { host, url: url.clone() });
+                    // Going to a part of the page ends no form on its way.
+                    if kind == FORM_SUBMITTED || !is_part_of(&url, &e.url) {
+                        e.forms.goes(&url, &e.url, kind, &method, own);
+                    }
                 }
                 if form && kind == FORM_SUBMITTED && verdict == Verdict::Allow {
                     // Allowed once.
@@ -3232,6 +3357,7 @@ extern "C" fn did_commit(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, nav
     // The pass is let go only out here: it holds an object.
     let Some((pane, lost, _over)) = entry(view, |e| {
         arrives(e);
+        e.forms.arrives(&url);
         e.host = host_of(&url);
         // An address WebKit will not load (a port it keeps from pages) ends
         // as an empty page, and with no error.
@@ -4041,6 +4167,84 @@ mod tests {
     }
 
     #[test]
+    fn a_page_sends_itself_one_form_before_an_agent_does_anything_in_it() {
+        let page = "https://docs.test/q/1";
+        assert!(Forms::default().may_send(page, page));
+        assert!(Forms::default().may_send("https://docs.test/check?a=1", page), "its own site");
+        // Clicked or typed in by an agent; the person's click is not that.
+        assert!(!Forms { acted: true, ..Forms::default() }.may_send(page, page));
+        assert!(Forms { touched: true, ..Forms::default() }.may_send(page, page));
+        // The first only, whether or not a page comes of it.
+        let mut forms = Forms::default();
+        forms.goes(page, page, FORM_SUBMITTED, "GET", true);
+        assert!(!forms.may_send(page, page));
+        // Nor does what comes of it send another, but the page after may.
+        forms.arrives(page);
+        assert!(!forms.may_send(page, page), "no loop");
+        forms.goes("https://docs.test/q/2", page, LINK_ACTIVATED, "GET", false);
+        forms.arrives("https://docs.test/q/2");
+        assert!(forms.may_send(page, page));
+        // What an agent did is forgotten with the page.
+        forms.acted = true;
+        forms.arrives(page);
+        assert!(forms.may_send(page, page));
+    }
+
+    #[test]
+    fn a_form_a_page_sends_itself_stays_on_its_site() {
+        let page = "https://www.docs.test/q";
+        for to in ["https://docs.test/a", "https://www.docs.test:x/", "https://www.docs.test/"] {
+            assert!(same_origin(to, page), "{to}");
+        }
+        for to in ["https://evil.test/q", "https://a.docs.test/q", "http://www.docs.test/q", "https://docs.test:8443/q", "https://docs.test@evil.test/", "about:blank", ""] {
+            assert!(!same_origin(to, page), "{to}");
+        }
+        assert!(same_origin("https://docs.test/", "http://docs.test/"), "to https it may go");
+        assert!(same_origin("http://localhost:3000/a", "http://localhost:3000/b"));
+        assert!(!same_origin("http://localhost:3001/a", "http://localhost:3000/b"));
+        assert!(!same_origin("", ""));
+    }
+
+    #[test]
+    fn a_page_that_came_of_its_own_form_loads_again_without_it() {
+        let page = "https://docs.test/q/1";
+        // What a page at `page` that `by` was done to comes to with a form.
+        let after = |by: Forms, to: &str, method: &str| {
+            let mut forms = by;
+            forms.goes(to, page, FORM_SUBMITTED, method, false);
+            forms.arrives(to);
+            forms
+        };
+        let mut forms = after(Forms::default(), page, "POST");
+        assert!(forms.loads_without("https://docs.test/q/1#a", page));
+        // Not another page of the history, which going back may ask for.
+        assert!(!forms.loads_without("https://docs.test/pay", page));
+        // Still so when it is gone back to, until a form of the person's
+        // leads to that address.
+        forms.goes("https://docs.test/q/2", page, LINK_ACTIVATED, "GET", false);
+        forms.arrives("https://docs.test/q/2");
+        forms.goes(page, "https://docs.test/q/2", BACK_FORWARD, "POST", false);
+        forms.arrives(page);
+        assert!(forms.loads_without(page, page));
+        forms.touched = true;
+        assert!(!after(forms, page, "POST").loads_without(page, page));
+        // One that somebody may have sent, or that went elsewhere.
+        assert!(!after(Forms { touched: true, ..Forms::default() }, page, "POST").loads_without(page, page));
+        assert!(!after(Forms { acted: true, ..Forms::default() }, page, "POST").loads_without(page, page));
+        let paid = "https://docs.test/pay";
+        assert!(!after(Forms::default(), paid, "POST").loads_without(paid, paid));
+        assert!(!Forms::default().loads_without(page, page));
+        // Only so many are kept.
+        let mut forms = Forms::default();
+        for n in 0..=MOST_UNASKED {
+            let page = format!("https://docs.test/{n}");
+            forms.goes(&page, &page, FORM_SUBMITTED, "POST", false);
+            forms.arrives(&page);
+        }
+        assert_eq!(forms.unasked.len(), MOST_UNASKED);
+    }
+
+    #[test]
     fn a_form_for_a_new_window_is_not_sent_without_what_it_holds() {
         let url = || "https://a.test/pay".to_string();
         assert_eq!(window_wanted(3, url(), "GET", true), Event::NewTab { pane: 3, url: url(), front: true, asked: false });
@@ -4197,6 +4401,7 @@ mod tests {
             hangs: false,
             freed: None,
             ended: false,
+            forms: Forms::default(),
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
         view

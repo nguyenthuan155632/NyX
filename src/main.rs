@@ -7449,6 +7449,7 @@ impl App {
                 Effect::Forward => browser.forward(),
                 Effect::Reload => browser.reload(),
                 Effect::Stop => browser.stop(),
+                Effect::Acts => browser.acts(),
                 Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
                 Effect::Shot { tag } => browser.shot(tag),
                 Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
@@ -8170,6 +8171,11 @@ impl App {
                     self.look_at_page(pane);
                     self.page_stays(pane);
                     self.on_page(pane, |page, now| page.kept(&why, now));
+                }
+                Event::Again { pane, url, ours } => {
+                    if let Some(browser) = self.browsers.get(&pane) {
+                        if ours { browser.load(&url) } else { browser.load_made(&url) }
+                    }
                 }
                 Event::Unsent { pane, why } => self.on_page(pane, |page, now| page.kept(&why, now)),
                 Event::Failed { pane, url, failure } => {

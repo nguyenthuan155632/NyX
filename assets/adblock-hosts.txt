@@ -525,11 +525,6 @@ podscribe.com
 pdst.fm
 trkn.us
 
-# Consent walls run by ad tech
-consensu.org
-privacy-mgmt.com
-sp-prod.net
-
 # Japan
 i-mobile.co.jp
 microad.jp

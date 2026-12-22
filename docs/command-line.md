@@ -110,6 +110,15 @@ After that, `back` goes no further than that first page; `forward` can reach a
 page of yours that was ahead. Handing the page back lifts all of this.
 [Known limits](browser.md#a-pane-that-held-a-page-of-yours) has the details.
 
+`open` answers once the page has loaded and starts no other load for 0.4
+seconds. One that shows nothing by then is looked at again for up to 3 seconds,
+but not past the time the command waits. A page can still add to itself later:
+`read` it again.
+
+When NyX stopped something the page tried by itself, such as sending a form,
+the next reply that starts with `ok` ends with a line that starts with `note`
+and says so, also when the `open` was answered before.
+
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,
 such as `p2`, and returns at once; `nyx web wait p2` waits for the answer.
