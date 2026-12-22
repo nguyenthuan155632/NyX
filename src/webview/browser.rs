@@ -110,6 +110,9 @@ pub struct State {
     pub shown: String,
     pub title: String,
     pub loading: bool,
+    /// The page that is there is being left: a load that takes its place is
+    /// decided, and has not brought its page yet.
+    pub leaving: bool,
     /// 0.0..=1.0
     pub progress: f64,
     pub can_back: bool,
@@ -144,6 +147,10 @@ pub enum Event {
     Changed(u64),
     /// A page took the place of the one before.
     Committed(u64),
+    /// All of its document is there and its scripts ran; pictures and the
+    /// like may still load. Not told of a page that sends itself on to
+    /// another once those are there.
+    Ready(u64),
     /// The main frame finished loading.
     Finished(u64),
     Failed { pane: u64, url: String, failure: Failure },
@@ -300,6 +307,12 @@ struct Entry {
     url: String,
     /// The navigation under way.
     started: Option<Started>,
+    /// The load that is to take the place of the page.
+    going: Option<Going>,
+    /// How many pages came so far: tells an answer of one gone since.
+    pages: u64,
+    /// The last page's server said that it goes on to another by itself.
+    refreshes: bool,
     /// WebKit put an empty page where `started` led: its end is no news.
     lost: bool,
     /// Where the one form goes that may be sent while there is a guard.
@@ -517,6 +530,25 @@ struct Download {
 struct Started {
     host: String,
     url: String,
+}
+
+/// A load on its way, from when it was let through. WebKit may take a while to
+/// begin it: another site gets a process of its own first.
+struct Going {
+    /// The address of the WKNavigation, only to compare.
+    navigation: usize,
+    since: Instant,
+    begun: bool,
+}
+
+/// How long one that was let through may take to begin. All do, or fail; this
+/// is so that one that does neither holds nothing up.
+const BEGINS: Duration = Duration::from_secs(3);
+
+impl Going {
+    fn is_under_way(&self, now: Instant) -> bool {
+        self.begun || now.saturating_duration_since(self.since) < BEGINS
+    }
 }
 
 /// A load NyX asked for: the guard lets it through, but not where a server
@@ -1274,6 +1306,7 @@ fn stays(entry: &mut Entry, ours: bool) -> Option<Pass> {
     entry.stayed = true;
     entry.leaves = false;
     entry.started = None;
+    entry.going = None;
     entry.pass.take()
 }
 
@@ -1465,6 +1498,9 @@ impl Browser {
                 host: None,
                 url: String::new(),
                 started: None,
+                going: None,
+                pages: 0,
+                refreshes: false,
                 lost: false,
                 form: None,
                 hosts: None,
@@ -1647,6 +1683,9 @@ impl Browser {
         unsafe {
             let _: () = msg_send![&self.view, stopLoading];
         }
+        // WebKit tells nothing of one that had not begun.
+        self.entry(|e| e.going = None);
+        changed(Retained::as_ptr(&self.view));
     }
 
     /// What the page is at now, read from the view.
@@ -1675,11 +1714,13 @@ impl Browser {
             let (loading, progress) = if stayed { (false, 1.0) } else { (loading, progress) };
             let only_secure: bool = msg_send![&self.view, hasOnlySecureContent];
             let secure = only_secure && url_scheme(&url) == "https";
+            let leaving = self.entry(|e| e.going.as_ref().is_some_and(|g| g.is_under_way(Instant::now()))) == Some(true);
             State {
                 url,
                 shown,
                 title: title.and_then(|t| ns_text(&t)).unwrap_or_default(),
                 loading,
+                leaving,
                 progress: progress.clamp(0.0, 1.0),
                 can_back,
                 can_forward,
@@ -2857,6 +2898,8 @@ fn arrives(entry: &mut Entry) {
     entry.stayed = false;
     entry.leaves = false;
     entry.ours = false;
+    entry.going = None;
+    entry.pages += 1;
     entry.hangs = false;
     entry.freed = None;
     entry.ended = false;
@@ -2985,6 +3028,8 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
             let known: bool = msg_send![action, respondsToSelector: sel!(_mainFrameNavigation)];
             let navigation = known.then(|| forwarded(action, sel!(_mainFrameNavigation)));
             let to = host_of(&url);
+            // The page may have given itself another address since it came.
+            let part = kind != RELOAD && kind != FORM_SUBMITTED && view.as_ref().is_some_and(|v| is_part_of(&url, &view_url(v)));
             let (verdict, event) = entry(view, |e| {
                 let pane = e.pane;
                 let refused = |why: String| Some(Event::Refused { pane, url: url.clone(), why });
@@ -3041,6 +3086,9 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
                     e.started = to.map(|host| Started { host, url: url.clone() });
                     if goes_on(&url, &e.url, kind) {
                         e.forms.goes(&url, &e.url, kind, &method, own, e.ours);
+                        if !part {
+                            e.going = Some(Going { navigation: navigation.map_or(0, |n| n as usize), since: Instant::now(), begun: false });
+                        }
                     }
                 }
                 if form && kind == FORM_SUBMITTED && verdict == Verdict::Allow {
@@ -3060,6 +3108,10 @@ extern "C" fn decide_action(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, 
             })?;
             if let Some(event) = event {
                 push(event);
+            } else if goes == Goes::Page && verdict == Verdict::Allow {
+                // The page is being left from now on, not only once WebKit
+                // says that the load began.
+                changed(view);
             }
             Some(verdict)
         })();
@@ -3085,6 +3137,9 @@ extern "C" fn decide_response(_this: &AnyObject, _sel: Sel, view: *mut AnyObject
         if keeps && main {
             // It ends here: no page comes of it.
             entry(view, |e| e.started = None);
+        } else if main {
+            let refreshes = answer.as_deref().is_some_and(|a| says_refresh(a));
+            entry(view, |e| e.refreshes = refreshes);
         }
         if !shows && !keeps && main {
             let url: *mut AnyObject = answer.as_ref().map_or(std::ptr::null_mut(), |a| msg_send![a, URL]);
@@ -3102,15 +3157,26 @@ extern "C" fn decide_response(_this: &AnyObject, _sel: Sel, view: *mut AnyObject
 
 /// Whether a server says that what it answers is to be kept.
 unsafe fn to_keep(answer: &AnyObject) -> bool {
+    // SAFETY: the caller passes an NSURLResponse.
+    unsafe { header(answer, "Content-Disposition") }.is_some_and(|h| is_attachment(&h))
+}
+
+/// Whether a server says that its page goes on to another by itself.
+unsafe fn says_refresh(answer: &AnyObject) -> bool {
+    // SAFETY: the caller passes an NSURLResponse.
+    unsafe { header(answer, "Refresh") }.is_some()
+}
+
+unsafe fn header(answer: &AnyObject, name: &str) -> Option<String> {
     // SAFETY: the caller passes an NSURLResponse; the header is asked for
     // only of the kind that has any.
     unsafe {
         let http: bool = msg_send![answer, isKindOfClass: class!(NSHTTPURLResponse)];
         if !http {
-            return false;
+            return None;
         }
-        let header: Option<Retained<AnyObject>> = msg_send_id![answer, valueForHTTPHeaderField: &*nsstring("Content-Disposition")];
-        header.and_then(|h| ns_text(&h)).is_some_and(|h| is_attachment(&h))
+        let header: Option<Retained<AnyObject>> = msg_send_id![answer, valueForHTTPHeaderField: &*nsstring(name)];
+        header.and_then(|h| ns_text(&h))
     }
 }
 
@@ -3393,10 +3459,44 @@ fn changed(view: *const AnyObject) {
 }
 
 /// `didStartProvisionalNavigation:`, and a server's redirect after it.
-extern "C" fn did_start(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _navigation: *mut AnyObject) {
-    // The page before was asked by now.
-    entry(view, |e| e.leaves = false);
+extern "C" fn did_start(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navigation: *mut AnyObject) {
+    entry(view, |e| {
+        // The page before was asked by now.
+        e.leaves = false;
+        e.going = Some(Going { navigation: navigation as usize, since: Instant::now(), begun: true });
+    });
     changed(view);
+}
+
+/// `navigation` failed: the page is not left for it. That of another, such as
+/// the page's own that is cut off, says nothing of the one on its way.
+fn stops_going(entry: &mut Entry, navigation: *const AnyObject) {
+    entry.going.take_if(|g| navigation.is_null() || g.navigation == 0 || g.navigation == navigation as usize);
+}
+
+/// Tells whether the page sends itself on to another. WebKit does that only
+/// once all of the page is there, and says nothing of it before.
+const GOES_ON: &str = "document.querySelector('meta[http-equiv=\"refresh\" i]') ? 'yes' : 'no'";
+
+/// WebKit's own news, which its public delegate does not have: the document
+/// is all there. Without it a page counts as ready when it is finished.
+extern "C" fn did_ready(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _navigation: *mut AnyObject) {
+    let Some((page, false)) = entry(view, |e| (e.pages, e.refreshes)) else {
+        return;
+    };
+    // SAFETY: `view` is one of ours, alive while WebKit calls its delegate.
+    let Some(live) = (unsafe { view.as_ref() }) else {
+        return;
+    };
+    run(live, GOES_ON, false, move |said| {
+        // Another page may be there by now.
+        if said.as_deref() == Ok("no")
+            && let Some((pane, true)) = entry(view, |e| (e.pane, e.pages == page))
+        {
+            changed(view);
+            push(Event::Ready(pane));
+        }
+    });
 }
 
 /// The load NyX asked for is over, if `navigation` is that one.
@@ -3444,6 +3544,7 @@ extern "C" fn did_finish(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _na
 /// `didFailProvisionalNavigation:` (nothing shown yet) and
 /// `didFailNavigation:` (part of the page is).
 extern "C" fn did_fail(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navigation: *mut AnyObject, error: *mut AnyObject) {
+    entry(view, |e| stops_going(e, navigation));
     let Some((pane, _over)) = entry(view, |e| (e.pane, end_pass(e, navigation))) else {
         return;
     };
@@ -3475,6 +3576,7 @@ extern "C" fn content_died(_this: &AnyObject, _sel: Sel, view: *mut AnyObject) {
     // The pass is let go only out here: it holds an object.
     let Some((pane, ended, revive, _over)) = entry(view, |e| {
         e.dead = true;
+        e.going = None;
         e.hangs = false;
         let ended = std::mem::take(&mut e.ended);
         (e.pane, ended, !ended && may_revive(&mut e.deaths, Instant::now()), lost_pass(e, ended))
@@ -3705,6 +3807,7 @@ fn delegate_class() -> Option<&'static AnyClass> {
             did_start as extern "C" fn(_, _, _, _),
         );
         builder.add_method(sel!(webView:didCommitNavigation:), did_commit as extern "C" fn(_, _, _, _));
+        builder.add_method(sel!(_webView:navigationDidFinishDocumentLoad:), did_ready as extern "C" fn(_, _, _, _));
         builder.add_method(sel!(webView:didFinishNavigation:), did_finish as extern "C" fn(_, _, _, _));
         builder.add_method(
             sel!(webView:didFailProvisionalNavigation:withError:),
@@ -4080,6 +4183,36 @@ mod tests {
         entry(at, |e| (e.stayed, e.leaves) = (true, true));
         entry(at, arrives);
         assert!(of(|e| !e.stayed && !e.leaves));
+    }
+
+    #[test]
+    fn a_page_is_being_left_until_the_load_comes_or_fails() {
+        let view = stand_in();
+        let at = Retained::as_ptr(&view);
+        let (one, other) = (stand_in(), stand_in());
+        let goes = || entry(at, |e| e.going.as_ref().is_some_and(|g| g.is_under_way(Instant::now()))).unwrap();
+        let start = |n: &Retained<AnyObject>| did_start(&view, sel!(webView:didStartProvisionalNavigation:), at.cast_mut(), Retained::as_ptr(n).cast_mut());
+        assert!(!goes());
+        start(&one);
+        assert!(goes());
+        // The end of another load says nothing of it.
+        entry(at, |e| stops_going(e, Retained::as_ptr(&other)));
+        assert!(goes());
+        entry(at, |e| stops_going(e, Retained::as_ptr(&one)));
+        assert!(!goes());
+        start(&one);
+        let pages = entry(at, |e| e.pages).unwrap();
+        entry(at, arrives);
+        assert!(!goes() && entry(at, |e| e.pages) == Some(pages + 1));
+        // Let through, but WebKit never begins it.
+        let now = Instant::now();
+        let going = Going { navigation: 1, since: now, begun: false };
+        assert!(going.is_under_way(now) && !going.is_under_way(now + BEGINS));
+        // The person stays.
+        start(&one);
+        entry(at, |e| stays(e, true));
+        assert!(!goes());
+        take_events();
     }
 
     #[test]
@@ -4550,6 +4683,9 @@ mod tests {
             host: None,
             url: String::new(),
             started: None,
+            going: None,
+            pages: 0,
+            refreshes: false,
             lost: false,
             form: None,
             hosts: None,
@@ -4916,6 +5052,7 @@ mod tests {
         assert_ne!(resigns(view), resigns(view.superclass().unwrap()));
         assert!(delegate.responds_to(sel!(_webViewWebProcessDidBecomeUnresponsive:)));
         assert!(delegate.responds_to(sel!(_webViewWebProcessDidBecomeResponsive:)));
+        assert!(delegate.responds_to(sel!(_webView:navigationDidFinishDocumentLoad:)));
         assert!(delegate.responds_to(sel!(webView:navigationResponse:didBecomeDownload:)));
         assert!(delegate.responds_to(sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:)));
         assert!(delegate.responds_to(sel!(download:didReceiveAuthenticationChallenge:completionHandler:)));

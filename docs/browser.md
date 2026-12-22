@@ -386,9 +386,10 @@ cannot go back to your pages behind its first one either. This has
   tab says it too: the program's name, **Needs you** or **You**.
 - **The last steps.** Three lines under the page, with the time and how each
   ended. A small pane shows one line, or none.
-- **The mark on the page.** What the agent is about to click is outlined and
-  labelled, as in `Click e14`, for 0.8 seconds before the click lands. So is
-  what gets a key, as in `Press Return in e4`.
+- **The mark on the page.** What the agent clicks is outlined and labelled, as
+  in `Click e14`, for 0.8 seconds. So is what gets a key, as in
+  `Press Return in e4`. The click or the key lands at once, so the mark goes
+  sooner when it leads to another page.
 
 The marks on the page are a convenience: a page can draw something that
 looks the same. The bars of NyX, above and under the page, are what to
@@ -452,8 +453,9 @@ stays until you answer it or take over.
 
 ### Take over and hand back
 
-**Take over** (⌘.) stops the agent at once: a click or a key that has not
-landed is dropped, and so is an open prompt. The page is yours, and every command of
+**Take over** (⌘.) stops the agent at once: a command that has not reached the
+page is dropped, and so is an open prompt. A click or a key lands at once, so
+there is no time to stop one you see marked. The page is yours, and every command of
 the agent is told that you took over. Going to another page from
 the address row while an agent drives takes over too, and so does opening
 one from the history or the bookmarks. Searching the page, looking through
