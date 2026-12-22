@@ -174,8 +174,8 @@ pub enum Event {
     /// `MOST_COUNTED` says only that there are more than that.
     Found { pane: u64, text: String, matched: bool, at: Option<u32>, count: Option<u32> },
     /// A download began, at that time: `DownloadAsked` follows once its server
-    /// answered.
-    DownloadBegan { pane: u64, id: u64, began: Instant },
+    /// answered. `chosen`: the person chose it in the page's menu.
+    DownloadBegan { pane: u64, id: u64, began: Instant, chosen: bool },
     /// A download waits for `download_to` or `download_cancel`. `host`: where
     /// it comes from, or the page that made it; empty when unknown. `name`:
     /// what the site calls it, not to be used as a path as it is. `size`: in
@@ -198,6 +198,12 @@ pub enum Event {
     /// The page waits for `files_answer`. `many`: more than one may be
     /// chosen. `folders`: a folder may be.
     FilesAsked { pane: u64, id: u64, host: String, many: bool, folders: bool },
+    /// The page wants to print, and stands still until `Browser::print_asked`
+    /// has done that or `print_over`.
+    PrintAsked { pane: u64, id: u64 },
+    /// The view of the page is back from the whole screen, or is in no window
+    /// after that: it is to be placed again (see `Browser::place`).
+    Returned(u64),
     /// The page that asked `id` (a permission, a dialog, files) is gone, and
     /// was told no: there is nothing left to answer.
     Withdrawn { pane: u64, id: u64 },
@@ -250,6 +256,13 @@ const REJECT_SPACE: isize = 3;
 /// The codes of the keys that press a button or a link: Return, Space, and the
 /// keypad's Enter.
 const PRESSES: [u16; 3] = [36, 49, 76];
+/// `WKFullscreenState`: not at all, on its way there, and there. One more is
+/// the way back.
+const NOT_FULL: isize = 0;
+const ENTERS_FULL: isize = 1;
+const FULL: isize = 2;
+/// What a view is observed for: its `WKFullscreenState`.
+const FULLSCREEN: &str = "fullscreenState";
 /// `NSBitmapImageFileTypePNG`.
 const PNG: usize = 4;
 /// `NSEventTypeKeyDown`.
@@ -285,6 +298,9 @@ thread_local! {
     static PRIVATE_VIEWS: Cell<usize> = const { Cell::new(0) };
     /// The compiled content rules.
     static RULES: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    /// The views let go while they had the whole screen: kept until that is
+    /// over (see `full_changed`).
+    static LEAVING: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn next_id() -> u64 {
@@ -346,6 +362,24 @@ struct Entry {
     /// NyX ends its process for that, for a load of its own that comes next.
     ended: bool,
     forms: Forms,
+    full: Full,
+}
+
+/// What decides whether the page may have the whole screen.
+#[derive(Default)]
+struct Full {
+    /// The last click or key in the page was the person's, not an agent's.
+    by_person: bool,
+    /// It is to end as soon as it is there: WebKit does not end it before.
+    ends: bool,
+}
+
+impl Full {
+    /// Whether the page, which just got the whole screen, has to give it back.
+    /// `driven`: an agent drives.
+    fn gives_back(&mut self, driven: bool) -> bool {
+        std::mem::take(&mut self.ends) || driven || !self.by_person
+    }
 }
 
 /// Most addresses kept in `Forms::unasked`.
@@ -471,6 +505,9 @@ enum Handler {
     /// `ours`: for a load NyX asked for.
     Leave { done: Reply<Bool>, view: usize, frame: bool, ours: bool },
     Files { done: Reply<*mut AnyObject>, many: bool },
+    /// The page goes on once it is printed. `frame`: the part of it to print,
+    /// a `_WKFrameHandle`.
+    Print { done: RcBlock<dyn Fn()>, frame: Option<Retained<AnyObject>> },
 }
 
 impl Handler {
@@ -480,7 +517,7 @@ impl Handler {
         match self {
             Handler::Permit(done) => done.call((DENY,)),
             Handler::Notify(done) | Handler::Confirm(done) => done.call((Bool::NO,)),
-            Handler::Alert(done) => done.call(()),
+            Handler::Alert(done) | Handler::Print { done, .. } => done.call(()),
             Handler::Leave { done, .. } => done.call((Bool::YES,)),
             Handler::Prompt(done) | Handler::Files { done, .. } => done.call((std::ptr::null_mut(),)),
         }
@@ -633,6 +670,8 @@ enum Slot {
     /// WebKit's Open Link in New Window under NyX's name: what it asks for
     /// is an `Event::NewTab`.
     AsTab(usize),
+    /// WebKit's Download Image under the name other browsers have for it.
+    Save(usize),
     Own(MenuItem),
     Line,
 }
@@ -690,10 +729,12 @@ const PUT_CARET: &str = r#"(() => {
 
 /// The identifiers of WebKit's menu entries all start so.
 const MENU_PREFIX: &str = "WKMenuItemIdentifier";
+const SAVE_IMAGE: &str = "Save Image";
 
-/// The page's menu: WebKit's without the entries that open windows or
-/// download, and NyX's. `under`: the link that was clicked, `None` when it is
-/// not known whether there is one.
+/// The page's menu: WebKit's without the entries that open windows or save a
+/// video, and NyX's. Those that save an image or what a link leads to start a
+/// download (see `chosen_download`). `under`: the link that was clicked, `None`
+/// when it is not known whether there is one.
 fn page_menu(rows: &[Row], under: Option<Option<&str>>) -> Vec<Slot> {
     let to_web = under.flatten().is_some_and(|url| matches!(url_scheme(url).as_str(), "http" | "https"));
     let mut slots = Vec::new();
@@ -713,7 +754,9 @@ fn page_menu(rows: &[Row], under: Option<Option<&str>>) -> Vec<Slot> {
             "OpenLinkInNewWindow" if under.is_none() => slots.push(Slot::AsTab(i)),
             "OpenLinkInNewWindow" if to_web => slots.push(Slot::Own(MenuItem::OpenLinkInNewTab)),
             "OpenLinkInNewWindow" | "OpenImageInNewWindow" | "OpenMediaInNewWindow" | "OpenFrameInNewWindow" => {}
-            "DownloadLinkedFile" | "DownloadImage" | "DownloadMedia" => {}
+            "DownloadImage" => slots.push(Slot::Save(i)),
+            "DownloadLinkedFile" if under.is_none() || to_web => slots.push(Slot::Kept(i)),
+            "DownloadLinkedFile" | "DownloadMedia" => {}
             // WebKit's own goes to the very element.
             "InspectElement" => inspect = Slot::Kept(i),
             _ => slots.push(Slot::Kept(i)),
@@ -1188,9 +1231,15 @@ fn ask(view: *const AnyObject, asks: impl FnOnce(&Entry) -> bool, handler: Handl
     let Some(pane) = entry(view, |e| asks(e).then_some(e.pane)).flatten() else {
         return handler.refuse();
     };
+    // Asked in NyX's window, which the page may cover with the whole screen.
+    // WebKit ends that itself for a dialog.
+    let covers = matches!(handler, Handler::Permit(_) | Handler::Notify(_) | Handler::Files { .. });
     let id = next_id();
     WAITING.with(|w| w.borrow_mut().insert(id, Waiting { view: view as usize, pane, asked: Instant::now(), handler }));
     push(event(pane, id));
+    if covers {
+        leave_full(view);
+    }
 }
 
 /// Takes the handler of question `id` when it is one `fits` names. Another
@@ -1294,6 +1343,21 @@ pub fn files_answer(id: u64, files: Option<Vec<PathBuf>>) -> bool {
         let count: usize = msg_send![&urls, count];
         done.call((if count == 0 { std::ptr::null_mut() } else { Retained::as_ptr(&urls).cast_mut() },));
     }
+    true
+}
+
+/// The page of an `Event::PrintAsked` goes on: it is printed, or not to be.
+/// False as in `permission_answer`.
+pub fn print_over(id: u64) -> bool {
+    let view = WAITING.with(|w| w.borrow().get(&id).map(|w| w.view));
+    let Some(handler) = answered(id, |h| matches!(h, Handler::Print { .. })) else {
+        return false;
+    };
+    // It could not answer WebKit meanwhile, as in a dialog.
+    if let Some(view) = view {
+        entry(view as *const AnyObject, |e| e.freed = Some(Instant::now()));
+    }
+    handler.refuse();
     true
 }
 
@@ -1486,8 +1550,17 @@ impl Browser {
                 freed: None,
                 ended: false,
                 forms: Forms::default(),
+                full: Full::default(),
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
+            may_be_full(&view, true);
+            let _: () = msg_send![
+                &view,
+                addObserver: &*delegate,
+                forKeyPath: &*nsstring(FULLSCREEN),
+                options: 0usize,
+                context: std::ptr::null_mut::<c_void>()
+            ];
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
             let _: () = msg_send![&view, setUIDelegate: &*delegate];
             let _: () = msg_send![&view, setAllowsBackForwardNavigationGestures: Bool::YES];
@@ -1504,9 +1577,22 @@ impl Browser {
     /// Puts the view at `frame`, in points from the top left of `content`
     /// (the window's content view), and shows or hides it. Hiding it gives
     /// the keys back to `content` if the page had them.
+    /// While the page has the whole screen its view is WebKit's, and stays as
+    /// it is: `Event::Returned` says when to place it.
     pub fn place(&self, content: &AnyObject, frame: Option<Frame>) {
         // SAFETY: on the main thread; AppKit's view messages.
         unsafe {
+            if has_whole_screen(&self.view) {
+                self.frame.set(None);
+                return;
+            }
+            // WebKit leaves it in no window when it ends that in a hurry.
+            let its: Option<Retained<AnyObject>> = msg_send_id![&self.view, superview];
+            let ours: Option<Retained<AnyObject>> = msg_send_id![content, superview];
+            if let (None, Some(ours)) = (its, ours) {
+                self.frame.set(None);
+                let _: () = msg_send![&ours, addSubview: &*self.view, positioned: ABOVE, relativeTo: content];
+            }
             match frame {
                 Some(frame) if frame.w >= 1.0 && frame.h >= 1.0 => {
                     let flipped: bool = msg_send![content, isFlipped];
@@ -1714,6 +1800,10 @@ impl Browser {
     /// the person; WebKit's public call always lets it.
     pub fn eval(&self, tag: u64, script: &str, gesture: bool) {
         let pane = self.pane;
+        if gesture {
+            // An agent's click: what comes of it is not the person's.
+            self.entry(|e| e.full.by_person = false);
+        }
         run(&self.view, script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
     }
 
@@ -1742,9 +1832,24 @@ impl Browser {
     /// reported as `Event::Blocked`. So is a server's redirect, also of a
     /// `load`, to a host that is neither the one the navigation started for
     /// nor in `hosts`. The address given to `load` always passes. `None`:
-    /// no guard.
+    /// no guard. Under a guard the page does not get the whole screen.
     pub fn guard(&self, hosts: Option<&[String]>) {
         self.entry(|e| e.hosts = hosts.map(<[String]>::to_vec));
+        may_be_full(&self.view, hosts.is_none());
+        if hosts.is_some() {
+            self.leave_full();
+        }
+    }
+
+    /// The page has the whole screen, or is on its way there or back.
+    pub fn is_full(&self) -> bool {
+        has_whole_screen(&self.view)
+    }
+
+    /// The page gives the whole screen back, if it has it: `Event::Returned`
+    /// follows.
+    pub fn leave_full(&self) {
+        leave_full(Retained::as_ptr(&self.view));
     }
 
     /// The one form the page may send while there is a guard: where it goes.
@@ -1818,19 +1923,61 @@ impl Browser {
     /// Opens the system's print panel for the page, as a sheet of its window.
     /// False, and nothing happens, when the page is not to be seen.
     pub fn print(&self) -> bool {
-        if !self.visible() {
+        self.print_frame(None, None)
+    }
+
+    /// The same for the page, or the part of it, that asked with
+    /// `Event::PrintAsked`: it goes on once the panel is gone. False, and it
+    /// waits on, also when the window has such a panel already.
+    pub fn print_asked(&self, id: u64) -> bool {
+        let frame = WAITING.with(|w| match w.borrow().get(&id).map(|w| &w.handler) {
+            Some(Handler::Print { frame, .. }) => Some(frame.clone()),
+            _ => None,
+        });
+        // SAFETY: on the main thread; both answer an object or nil.
+        let sheet: Option<Retained<AnyObject>> = unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send_id![&self.view, window];
+            window.and_then(|w| msg_send_id![&w, attachedSheet])
+        };
+        match frame {
+            Some(frame) if sheet.is_none() => self.print_frame(frame.as_deref(), Some(id)),
+            _ => false,
+        }
+    }
+
+    /// The person or an agent goes elsewhere: a page that waits to be printed
+    /// would not go.
+    pub fn end_prints(&self) {
+        let view = Retained::as_ptr(&self.view) as usize;
+        let is_one = |w: &Waiting| w.view == view && matches!(w.handler, Handler::Print { .. });
+        let ids: Vec<u64> = WAITING.with(|w| w.borrow().iter().filter(|(_, w)| is_one(w)).map(|(&id, _)| id).collect());
+        for id in ids {
+            print_over(id);
+        }
+    }
+
+    /// `frame`: the part to print, else all of it. `id`: who waits for the end
+    /// (see `print_ended`).
+    fn print_frame(&self, frame: Option<&AnyObject>, id: Option<u64>) -> bool {
+        if !self.visible() || has_whole_screen(&self.view) {
             return false;
         }
+        let delegate = delegate().filter(|_| id.is_some());
         // SAFETY: on the main thread; `printOperationWithPrintInfo:` is there
-        // from macOS 11. Nobody is told of the end, so the selector and the
-        // context are nil; AppKit holds the operation while it runs.
+        // from macOS 11, WebKit's own for a frame is asked for first. When
+        // nobody waits for the end, the selector and the context are nil;
+        // AppKit holds the operation while it runs.
         unsafe {
             let window: Option<Retained<AnyObject>> = msg_send_id![&self.view, window];
             let Some(window) = window else {
                 return false;
             };
             let info: Retained<AnyObject> = msg_send_id![class!(NSPrintInfo), sharedPrintInfo];
-            let operation: Option<Retained<AnyObject>> = msg_send_id![&self.view, printOperationWithPrintInfo: &*info];
+            let known: bool = msg_send![&self.view, respondsToSelector: sel!(_printOperationWithPrintInfo:forFrame:)];
+            let operation: Option<Retained<AnyObject>> = match frame.filter(|_| known) {
+                Some(frame) => msg_send_id![&self.view, _printOperationWithPrintInfo: &*info, forFrame: frame],
+                None => msg_send_id![&self.view, printOperationWithPrintInfo: &*info],
+            };
             let Some(operation) = operation else {
                 return false;
             };
@@ -1844,9 +1991,9 @@ impl Browser {
             let _: () = msg_send![
                 &operation,
                 runOperationModalForWindow: &*window,
-                delegate: std::ptr::null::<AnyObject>(),
-                didRunSelector: None::<Sel>,
-                contextInfo: std::ptr::null_mut::<c_void>()
+                delegate: delegate.as_ref().map_or(std::ptr::null(), Retained::as_ptr),
+                didRunSelector: delegate.as_ref().map(|_| sel!(nyxPrinted:success:context:)),
+                contextInfo: id.map_or(std::ptr::null_mut(), |id| id as usize as *mut c_void)
             ];
         }
         true
@@ -2051,6 +2198,10 @@ impl Browser {
     /// window out between it and the page. True when it stays and has the
     /// window's keys.
     pub fn undock(&self) -> bool {
+        // It gets no other frame while it has the whole screen.
+        if has_whole_screen(&self.view) {
+            return false;
+        }
         let Some(inspector) = self.inspector() else {
             return false;
         };
@@ -2269,7 +2420,19 @@ impl Drop for Browser {
             let _: () = msg_send![&self.view, stopLoading];
             let _: () = msg_send![&self.view, setNavigationDelegate: std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&self.view, setUIDelegate: std::ptr::null::<AnyObject>()];
-            let _: () = msg_send![&self.view, removeFromSuperview];
+            let state: isize = msg_send![&self.view, fullscreenState];
+            if state == NOT_FULL {
+                stop_observing(&self.view);
+                let _: () = msg_send![&self.view, removeFromSuperview];
+            } else {
+                // Taken away now, it would leave a black screen behind, or
+                // WebKit would put it back in NyX's window (see
+                // `full_changed`).
+                LEAVING.with(|l| l.borrow_mut().push(self.view.clone()));
+                if state == FULL {
+                    end_full(&self.view);
+                }
+            }
         }
         if self.profile == Profile::Private {
             PRIVATE_VIEWS.set(PRIVATE_VIEWS.get().saturating_sub(1));
@@ -2346,6 +2509,128 @@ unsafe fn content_of(view: &AnyObject) -> Option<Retained<AnyObject>> {
     unsafe {
         let window: Option<Retained<AnyObject>> = msg_send_id![view, window];
         msg_send_id![&window?, contentView]
+    }
+}
+
+/// Whether the page has the whole screen, or is on its way there or back:
+/// WebKit has its view in a window of its own then, not beside NyX's.
+fn has_whole_screen(view: &AnyObject) -> bool {
+    // SAFETY: on the main thread; `view` is a live object, asked first whether
+    // it is a view.
+    unsafe {
+        let is_view: bool = msg_send![view, isKindOfClass: class!(NSView)];
+        if !is_view {
+            return false;
+        }
+        let its: Option<Retained<AnyObject>> = msg_send_id![view, superview];
+        let beside: Option<Retained<AnyObject>> = content_of(view).and_then(|content| msg_send_id![&content, superview]);
+        its.is_some_and(|its| beside.is_none_or(|beside| Retained::as_ptr(&its) != Retained::as_ptr(&beside)))
+    }
+}
+
+/// Whether pages in `view` may ask for the whole screen. One that loaded
+/// while they may not has no way to ask until it loads again.
+fn may_be_full(view: &AnyObject, may: bool) {
+    // SAFETY: on the main thread; a BOOL of WKPreferences, there from macOS
+    // 12.3.
+    unsafe {
+        let config: Retained<AnyObject> = msg_send_id![view, configuration];
+        let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
+        let _: () = msg_send![&prefs, setElementFullscreenEnabled: Bool::new(may)];
+    }
+}
+
+/// Has the page in `view` give the whole screen back, now or once it has it.
+fn leave_full(view: *const AnyObject) {
+    // SAFETY: a view of ours, alive, on the main thread.
+    let Some(view) = (unsafe { view.as_ref() }).filter(|view| has_whole_screen(view)) else {
+        return;
+    };
+    // SAFETY: a WKWebView; an NSInteger, there from macOS 13.
+    let state: isize = unsafe { msg_send![view, fullscreenState] };
+    match state {
+        ENTERS_FULL => {
+            entry(view, |e| e.full.ends = true);
+        }
+        FULL => end_full(view),
+        _ => {}
+    }
+}
+
+/// Ends that at once, whatever the page does. Only for one that is there: on
+/// its way WebKit would never come to an end. Its view is then in no window
+/// (see `Browser::place`).
+fn end_full(view: &AnyObject) {
+    let done = RcBlock::new(|| {});
+    // SAFETY: a WKWebView, on the main thread; WebKit copies the block, which
+    // takes nothing.
+    unsafe {
+        let _: () = msg_send![view, closeAllMediaPresentationsWithCompletionHandler: &*done];
+    }
+}
+
+/// The delegate hears no more of the whole screen from `view`.
+fn stop_observing(view: &AnyObject) {
+    if let Some(delegate) = delegate() {
+        // SAFETY: added in `Browser::make`, and taken off once.
+        unsafe {
+            let _: () = msg_send![view, removeObserver: &*delegate, forKeyPath: &*nsstring(FULLSCREEN)];
+        }
+    }
+}
+
+/// A view goes to the whole screen or comes back.
+extern "C" fn full_changed(_this: &AnyObject, _sel: Sel, _path: *mut AnyObject, view: *mut AnyObject, _change: *mut AnyObject, _context: *mut c_void) {
+    // SAFETY: the object observed, a live WKWebView, on the main thread.
+    let Some(view) = (unsafe { view.as_ref() }) else {
+        return;
+    };
+    // SAFETY: as in `leave_full`.
+    let state: isize = unsafe { msg_send![view, fullscreenState] };
+    // One that is let go has no entry, and gives it back.
+    let known = entry(view, |e| (e.pane, state == FULL && e.full.gives_back(e.hosts.is_some())));
+    match (state, known) {
+        (FULL, None | Some((_, true))) => end_full(view),
+        (NOT_FULL, Some((pane, _))) => push(Event::Returned(pane)),
+        (NOT_FULL, None) => {
+            let at = |l: &Retained<AnyObject>| Retained::as_ptr(l) == view as *const AnyObject;
+            let gone = LEAVING.with(|l| {
+                let mut leaving = l.borrow_mut();
+                leaving.iter().position(at).map(|i| leaving.remove(i))
+            });
+            if let Some(gone) = gone {
+                stop_observing(&gone);
+                // After WebKit is done with it here; the message holds it.
+                // SAFETY: on the main thread; it takes and answers nothing.
+                unsafe {
+                    let _: () = msg_send![
+                        &gone,
+                        performSelectorOnMainThread: sel!(removeFromSuperview),
+                        withObject: std::ptr::null::<AnyObject>(),
+                        waitUntilDone: Bool::NO
+                    ];
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The view came to another window or to none. In none it is for WebKit's
+/// doing (see `Browser::place`).
+extern "C" fn moved_to_window(this: &AnyObject, _sel: Sel) {
+    // SAFETY: as in `mouse_down`; `window` is an object or nil.
+    let window: Option<Retained<AnyObject>> = unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), viewDidMoveToWindow];
+        }
+        msg_send_id![this, window]
+    };
+    // Not of a view that is let go.
+    if window.is_none()
+        && let Some(pane) = entry(this, |e| e.pane)
+    {
+        push(Event::Returned(pane));
     }
 }
 
@@ -2486,7 +2771,8 @@ unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -
         return true;
     };
     let takes = |takes: KeyFilter| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl);
-    let takes = leaves_composition(composing, press.cmd) && KEYS.get().is_some_and(takes);
+    // On the whole screen there is no NyX to take any, and Esc is the way back.
+    let takes = leaves_composition(composing, press.cmd) && !has_whole_screen(this) && KEYS.get().is_some_and(takes);
     let (last, to) = LAST_PRESS.get().decide(pane, (press.at, press.code), press.repeat, takes);
     LAST_PRESS.set(last);
     match to {
@@ -2501,6 +2787,9 @@ unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -
                 // It ends the composition; an input method that goes on
                 // composing says so again.
                 entry(this, |e| e.composing = false);
+            }
+            if first && !press.repeat {
+                entry(this, |e| e.full.by_person = true);
             }
             if first && !press.repeat && PRESSES.contains(&press.code) {
                 entry(this, |e| e.forms.touched = true);
@@ -2537,6 +2826,7 @@ unsafe fn hand_over(this: &AnyObject, event: *mut AnyObject) {
 fn clicked(view: &AnyObject) {
     let pane = entry(view, |e| {
         e.forms.touched = true;
+        e.full.by_person = true;
         e.pane
     });
     if let Some(pane) = pane {
@@ -2602,6 +2892,10 @@ extern "C" fn will_open_menu(this: &AnyObject, _sel: Sel, menu: *mut AnyObject, 
                 Slot::Kept(i) => items[i].clone(),
                 Slot::AsTab(i) => {
                     let _: () = msg_send![&items[i], setTitle: &*nsstring(MenuItem::OpenLinkInNewTab.title())];
+                    items[i].clone()
+                }
+                Slot::Save(i) => {
+                    let _: () = msg_send![&items[i], setTitle: &*nsstring(SAVE_IMAGE)];
                     items[i].clone()
                 }
                 Slot::Line => msg_send_id![class!(NSMenuItem), separatorItem],
@@ -2942,6 +3236,7 @@ fn view_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(unmarkText), unmark_text as extern "C" fn(_, _));
         builder.add_method(sel!(insertText:replacementRange:), insert_text as extern "C" fn(_, _, _, _));
         builder.add_method(sel!(willOpenMenu:withEvent:), will_open_menu as extern "C" fn(_, _, _, _));
+        builder.add_method(sel!(viewDidMoveToWindow), moved_to_window as extern "C" fn(_, _));
     }
     Some(builder.register())
 }
@@ -3117,9 +3412,19 @@ unsafe fn to_keep(answer: &AnyObject) -> bool {
 /// A navigation, or the answer to one, became a download: it is kept, and
 /// asks where to go next (see `download_place`).
 extern "C" fn became_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, from: *mut AnyObject, download: *mut AnyObject) {
+    begins(view, from, download, false);
+}
+
+/// WebKit's own news, which its public delegate does not have: the person
+/// chose to save an image or what a link leads to, in the page's menu.
+extern "C" fn chosen_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, download: *mut AnyObject) {
+    begins(view, std::ptr::null_mut(), download, true);
+}
+
+fn begins(view: *mut AnyObject, from: *mut AnyObject, download: *mut AnyObject, chosen: bool) {
     // SAFETY: WebKit passes a WKDownload, which does not hold its delegate:
     // that one is kept for good. `from` is the WKNavigationAction or the
-    // WKNavigationResponse.
+    // WKNavigationResponse, or nil.
     unsafe {
         let (Some(object), Some(delegate)) = (Retained::retain(download), delegate()) else {
             return;
@@ -3130,7 +3435,7 @@ extern "C" fn became_download(_this: &AnyObject, _sel: Sel, view: *mut AnyObject
             let (id, began) = (next_id(), Instant::now());
             let download = Download { view: view as usize, pane, object, from, foreign, began, decide: None, to: None };
             DOWNLOADS.with(|d| d.borrow_mut().insert(id, download));
-            push(Event::DownloadBegan { pane, id, began });
+            push(Event::DownloadBegan { pane, id, began, chosen });
         }
     }
 }
@@ -3328,6 +3633,38 @@ extern "C" fn open_panel(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, par
         let (many, folders) = (is(sel!(allowsMultipleSelection)), is(sel!(allowsDirectories)));
         ask(view, |e| e.dialogs, Handler::Files { done, many }, |pane, id| Event::FilesAsked { pane, id, host, many, folders });
     }
+}
+
+/// A CGSize.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    w: f64,
+    h: f64,
+}
+
+// SAFETY: laid out as CGSize, two doubles.
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+
+/// WebKit's own question, which its public delegate does not have: the page
+/// called `print()`, and stands still until the handler is called. A frame
+/// taken away right after that call would come out empty otherwise.
+extern "C" fn print_wanted(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, frame: *mut AnyObject, _first: Size, done: *mut Block<dyn Fn()>) {
+    // SAFETY: as in `alert`; the frame is a _WKFrameHandle.
+    unsafe {
+        let Some(done) = RcBlock::copy(done) else {
+            return;
+        };
+        let frame = Retained::retain(frame);
+        ask(view, |e| e.dialogs, Handler::Print { done, frame }, |pane, id| Event::PrintAsked { pane, id });
+    }
+}
+
+/// The print panel of `Browser::print_asked` is gone. `context`: the number.
+extern "C" fn print_ended(_this: &AnyObject, _sel: Sel, _operation: *mut AnyObject, _printed: Bool, context: *mut c_void) {
+    print_over(context as usize as u64);
 }
 
 /// The devices of a `WKMediaCaptureType`.
@@ -3764,6 +4101,16 @@ fn delegate_class() -> Option<&'static AnyClass> {
             menu_for as extern "C" fn(_, _, _, _, _, _, _),
         );
         builder.add_method(sel!(nyxPageMenu:), menu_chosen as extern "C" fn(_, _, _));
+        builder.add_method(
+            sel!(_webView:printFrame:pdfFirstPageSize:completionHandler:),
+            print_wanted as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(sel!(nyxPrinted:success:context:), print_ended as extern "C" fn(_, _, _, _, _));
+        builder.add_method(
+            sel!(observeValueForKeyPath:ofObject:change:context:),
+            full_changed as extern "C" fn(_, _, _, _, _, _),
+        );
+        builder.add_method(sel!(_webView:contextMenuDidCreateDownload:), chosen_download as extern "C" fn(_, _, _, _));
         builder.add_method(sel!(webView:navigationAction:didBecomeDownload:), became_download as extern "C" fn(_, _, _, _, _));
         builder.add_method(sel!(webView:navigationResponse:didBecomeDownload:), became_download as extern "C" fn(_, _, _, _, _));
         builder.add_method(
@@ -4571,6 +4918,7 @@ mod tests {
             freed: None,
             ended: false,
             forms: Forms::default(),
+            full: Full::default(),
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
         view
@@ -4797,6 +5145,7 @@ mod tests {
         let name = |slot: &Slot| match slot {
             Slot::Kept(i) => ids[*i][MENU_PREFIX.len()..].to_string(),
             Slot::AsTab(i) => format!("{} as tab", &ids[*i][MENU_PREFIX.len()..]),
+            Slot::Save(i) => format!("{} to save", &ids[*i][MENU_PREFIX.len()..]),
             Slot::Own(own) => own.title().to_string(),
             Slot::Line => "-".to_string(),
         };
@@ -4804,21 +5153,71 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_menu_opens_no_windows_and_saves_nothing() {
+    fn a_pages_menu_opens_no_windows_and_saves_images_and_links() {
         let own = ["Copy Address", "Print\u{2026}", "View Source", "Inspect Element"];
         let link = ["OpenLink", "OpenLinkInNewWindow", "DownloadLinkedFile", "CopyLink", "", "ShareMenu"];
         let with = |first: &[&str]| first.iter().chain(&own).map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(menu(&link, Some(Some("https://a.test/"))), with(&["OpenLink", "Open Link in New Tab", "CopyLink", "-", "ShareMenu", "-"]));
+        assert_eq!(menu(&link, Some(Some("https://a.test/"))), with(&["OpenLink", "Open Link in New Tab", "DownloadLinkedFile", "CopyLink", "-", "ShareMenu", "-"]));
         // Not known what is under the mouse: WebKit's own does it.
-        assert_eq!(menu(&link, None), with(&["OpenLink", "OpenLinkInNewWindow as tab", "CopyLink", "-", "ShareMenu", "-"]));
-        // A link no tab opens.
+        assert_eq!(menu(&link, None), with(&["OpenLink", "OpenLinkInNewWindow as tab", "DownloadLinkedFile", "CopyLink", "-", "ShareMenu", "-"]));
+        // A link no tab opens, and nothing to keep.
         assert_eq!(menu(&link, Some(Some("mailto:a@b.test"))), with(&["OpenLink", "CopyLink", "-", "ShareMenu", "-"]));
-        // An image, whose entries all go, and with them the line.
-        assert_eq!(menu(&["OpenImageInNewWindow", "DownloadImage", "", "ShareMenu"], Some(None)), with(&["ShareMenu", "-"]));
+        assert_eq!(menu(&["OpenImageInNewWindow", "DownloadImage", "", "ShareMenu"], Some(None)), with(&["DownloadImage to save", "-", "ShareMenu", "-"]));
+        // A video, whose entries all go, and with them the line.
+        assert_eq!(menu(&["OpenMediaInNewWindow", "DownloadMedia", "", "ShareMenu"], Some(None)), with(&["ShareMenu", "-"]));
         assert_eq!(menu(&["Reload", ""], Some(None)), with(&["Reload", "-"]));
         // WebKit's inspector entry goes to the element: there is one of them.
         let last = menu(&["Reload", "", "InspectElement"], Some(None));
         assert_eq!(last, ["Reload", "-", "Copy Address", "Print\u{2026}", "View Source", "InspectElement"]);
+    }
+
+    #[test]
+    fn only_the_persons_click_gets_the_whole_screen() {
+        let after = |by_person, ends| Full { by_person, ends };
+        assert!(after(false, false).gives_back(false), "nobody's click, or an agent's");
+        assert!(!after(true, false).gives_back(false));
+        assert!(after(true, false).gives_back(true), "an agent drives");
+        // It was to end before it was there: that once.
+        let mut full = after(true, true);
+        assert!(full.gives_back(false) && !full.gives_back(false));
+    }
+
+    #[test]
+    fn a_page_that_prints_waits_and_goes_on_once() {
+        let view = stand_in();
+        let key = Retained::as_ptr(&view);
+        let said = std::rc::Rc::new(Cell::new(0));
+        let prints = || {
+            let into = said.clone();
+            let done = RcBlock::new(move || into.set(into.get() + 1));
+            // SAFETY: the delegate's own method, with its types.
+            unsafe {
+                let _: () = msg_send![
+                    &delegate().unwrap(),
+                    _webView: &*view,
+                    printFrame: std::ptr::null::<AnyObject>(),
+                    pdfFirstPageSize: Size { w: 0.0, h: 0.0 },
+                    completionHandler: &*done
+                ];
+            }
+        };
+        take_events();
+        prints();
+        let [Event::PrintAsked { pane: 7, id }] = take_events()[..] else { panic!() };
+        assert!(said.get() == 0 && !dialog_answer(id, Answer::Ok), "no dialog");
+        assert!(print_over(id) && !print_over(id));
+        assert_eq!(said.get(), 1);
+        // Another page is there: the panel's end is no news then.
+        prints();
+        let [Event::PrintAsked { id, .. }] = take_events()[..] else { panic!() };
+        withdraw(key, true);
+        assert!(said.get() == 2 && !print_over(id));
+        // Nobody answers for the page's dialogs.
+        entry(key, |e| e.dialogs = false);
+        take_events();
+        prints();
+        assert!(said.get() == 3 && take_events().is_empty());
+        VIEWS.with(|v| v.borrow_mut().remove(&(key as usize)));
     }
 
     #[test]
@@ -4916,6 +5315,13 @@ mod tests {
         assert_ne!(resigns(view), resigns(view.superclass().unwrap()));
         assert!(delegate.responds_to(sel!(_webViewWebProcessDidBecomeUnresponsive:)));
         assert!(delegate.responds_to(sel!(_webViewWebProcessDidBecomeResponsive:)));
+        assert!(delegate.responds_to(sel!(_webView:printFrame:pdfFirstPageSize:completionHandler:)));
+        assert!(delegate.responds_to(sel!(_webView:contextMenuDidCreateDownload:)));
+        // The page's own Print and fullscreen buttons.
+        let its = view.superclass().unwrap();
+        for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:)] {
+            assert!(its.responds_to(sel), "{sel:?}");
+        }
         assert!(delegate.responds_to(sel!(webView:navigationResponse:didBecomeDownload:)));
         assert!(delegate.responds_to(sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:)));
         assert!(delegate.responds_to(sel!(download:didReceiveAuthenticationChallenge:completionHandler:)));

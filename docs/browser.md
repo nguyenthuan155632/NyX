@@ -29,7 +29,9 @@ showed you, is gone by then: a page says so, and ⌘[ goes back to the one that
 made it. Private tabs are not kept.
 
 A right-click on a page or a link has NyX's own entries too: open the link
-in a new tab, copy the page's address, print, view the source, inspect. A PDF
+in a new tab, copy the page's address, print, view the source, inspect. **Save
+Image** and **Download Linked File** put a [download](#downloads) in your
+Downloads folder. A PDF
 has WebKit's own menu, without them; the keys work there too.
 
 A mail or phone link you click opens in your mail or phone app. Links to other
@@ -126,12 +128,27 @@ one that waits for your answer, else one an agent drives.
 
 ⌘T, ⌘W, ⌘1 – ⌘9 and the other window and tab shortcuts work as usual.
 
+While a page has the [whole screen](#the-whole-screen) all keys are the
+page's, and Esc leaves it.
+
 The zoom is kept for each site and is there again the next time you open it.
 What you zoom with two fingers on the trackpad is not; ⌘0 undoes that too.
 
 A pane that fills its tab goes back by itself when another pane gets the
 focus, and when an agent opens an address in a pane behind it. The panes
 behind it go on running.
+
+## The whole screen
+
+A page's own fullscreen button, such as a video's, gives it the whole screen
+after a click or a key of yours in the page. Esc or the page's button brings it
+back into its pane. So do a message of the page, a question about your camera,
+your microphone or your location, a button to choose a file, and another
+address.
+
+A page an agent drives does not get it, and gives it back when an agent starts
+to drive. A page that loaded while an agent drove has no such button after
+**Take over** until you load it again (⌘R).
 
 ## History
 
@@ -191,9 +208,11 @@ is an exception to both: see the
 [known limits](#a-pane-that-held-a-page-of-yours). A frame of another site is asked about from its first file on.
 After **Don't allow**, or 20 files without a click, the page is refused more
 of them, and the line under the page says so once. One you click for is
-always saved.
+always saved, and so is one you choose with **Save Image** or **Download Linked
+File** in the page's menu.
 
-When an [agent](#agents) drives the page, you are asked first.
+When an [agent](#agents) drives the page, you are asked first, also about one
+you choose in the menu.
 
 ⇧⌘J lists the last 1,000 downloads, by day. Its keys are those of the
 history: ↩ or a click opens the file in its app, ⌘⌫ takes the entry off the
@@ -274,6 +293,15 @@ the button yourself.
 does **Print** in the page's menu. Not while an agent drives the page. (⌘P is
 the [file finder](finder.md) everywhere in NyX, and ⌥⌘P belongs to the
 [Git panel](git.md) while that has the keys.)
+
+A page's own Print button opens the same panel, for the page or for the part of
+it that asked. The page stands still until the panel is gone. It may do that
+once for each click of yours in the page, or Return or Space, and for five
+seconds; a page your click opened may do it once without another. Else nothing opens and
+the line under the page says so: ⌥⌘P prints it. The same goes for a page in a
+tab you do not see and for a pane too small for a page's
+[messages](#messages-of-a-page). While an agent drives, nothing opens and the
+agent is told.
 
 ## Private tabs
 
@@ -491,8 +519,6 @@ time. If what you see is a receipt or the like, do not reload it.
 - **Saved passwords.** Nothing is filled in for you.
 - **Notifications.** A page that asks to send them is refused without asking
   you.
-- **A site's own fullscreen button.** It does nothing, or says that it does
-  not work. ⇧⌘↩ gives the page all of its tab.
 - **A question before a page is closed.** Closing its pane, tab or window, or
   quitting NyX, does not ask about what you typed in it.
 - **Windows of a page's own.** One opens as a tab instead, or in the same
@@ -502,10 +528,8 @@ time. If what you see is a receipt or the like, do not reload it.
   is not sent, unless all it sends is in the address. What a page made itself,
   such as a PDF it shows you, opens in place of the page: ⌘[ goes back.
 - **`window.close()`.** A page cannot close its tab.
-- **A page's own Print button.** One that calls `window.print()` does nothing.
-  ⌥⌘P prints the page.
-- **Saving from the menu.** There is no Save Image and no Download Linked File
-  in a page's menu.
+- **Saving a video from the menu.** Only images and what a link leads to can be
+  saved there.
 - **File types a page accepts.** The panel for choosing files shows all of them,
   not only those the page takes.
 - **Sites that ask for a password before any page (HTTP Basic).** NyX does not
