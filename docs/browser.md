@@ -100,7 +100,8 @@ While you edit the address these keys are the address's, and the buttons
 show them dimmed: ⌥⌘. or Esc leaves the address first.
 
 While a page's own [message or question](#messages-of-a-page) shows, ↩ is
-**OK** and Esc is **Cancel**.
+**OK** and Esc is **Cancel**. When the address, the search or a list has the
+keys, ⌥⌘. gives them to the message.
 
 From any pane of the window:
 
@@ -108,7 +109,7 @@ From any pane of the window:
 |---|---|
 | ⌘. | Take over |
 | ⇧⌘. | Hand back |
-| ⌥⌘. | Go to the prompt |
+| ⌥⌘. | Go to the prompt or message |
 | ⌘Y | History |
 | ⇧⌘B | Bookmarks |
 | ⇧⌘J | Downloads |
@@ -231,8 +232,10 @@ answered with Cancel until another page loads; a page that fails to load, or
 is not loaded again, does not count. Going to another address or
 reloading cancels what is open too.
 
-A page in a tab you do not see waits, and its tab says **Needs you**. In a
-pane too small to show the message whole, it is answered with Cancel.
+A long message is cut after eight lines, or fewer in a small pane, and ends
+with "…". A page in a tab you do not see waits, and its tab says
+**Needs you**. In a pane with no room for the buttons and one line of the
+message, it is answered with Cancel.
 
 ## Files for a page
 

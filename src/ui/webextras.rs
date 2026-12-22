@@ -675,7 +675,8 @@ fn message_lines(ui: &mut Ui, message: &str, max: f32, cap: usize) -> Vec<Runs> 
 }
 
 /// The dialog in `w`, with as many lines of its message as go in `max_h`;
-/// `None` when not even its buttons do.
+/// `None` when not even its buttons and one line of it do: nobody is asked
+/// a question without its words.
 fn dialog_plan(ui: &mut Ui, w: f32, max_h: f32, v: &Dialog) -> Option<DialogPlan> {
     let s = ui.s;
     if w < LEAST_W * s {
@@ -700,7 +701,8 @@ fn dialog_plan(ui: &mut Ui, w: f32, max_h: f32, v: &Dialog) -> Option<DialogPlan
     let tick_w = 23.0 * s + ui.width(STOP, Font::Ui, 13.0 * s);
     // Beside the buttons when it fits there, else on a line of its own.
     let beside = rects.iter().all(|r| r.y == 0.0 && r.x - 14.0 * s - pad >= tick_w);
-    for cap in (0..=MESSAGE_LINES).rev() {
+    let least = usize::from(!message_lines(ui, &v.message, inner, 1).is_empty());
+    for cap in (least..=MESSAGE_LINES).rev() {
         let lines = message_lines(ui, &v.message, inner, cap);
         let mut h = (TOP + LINE) * s;
         let mut lines_y = h;
@@ -1688,6 +1690,24 @@ mod tests {
         let d = drawn(1.0, |ui, out| band.draw(ui, out, Rect::new(0.0, 0.0, 430.0, h)));
         assert_eq!(lines(&d).len(), 7);
         assert!(lines(&d)[6].ends_with('…') && d.has(Hit::DialogCancel) && d.has(Hit::DialogOk));
+    }
+
+    #[test]
+    fn a_question_never_shows_without_its_words() {
+        for kind in [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt(typed("x"))] {
+            let says = |message: &str| Band::Dialog(Dialog { message: message.into(), ..dialog(kind.clone(), None) });
+            let bare = height(&says(" \n "), 430.0, 900.0, 1.0);
+            assert!(bare > 0.0, "a message without words has only its buttons");
+            assert_eq!(height(&says(""), 430.0, bare, 1.0), bare);
+            let long = says(&"word ".repeat(1000));
+            let one = height(&says("word"), 430.0, 900.0, 1.0);
+            assert_eq!(height(&long, 430.0, one, 1.0), one);
+            let d = drawn(1.0, |ui, out| long.draw(ui, out, Rect::new(0.0, 0.0, 430.0, one)));
+            assert!(d.labels.iter().any(|l| l.text.starts_with("word") && l.text.ends_with('…')));
+            for h in [one - 1.0, bare] {
+                assert_eq!(height(&long, 430.0, h, 1.0), 0.0, "no room for a line of it");
+            }
+        }
     }
 
     #[test]

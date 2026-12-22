@@ -2365,6 +2365,11 @@ impl App {
                 continue;
             }
             let Some(bytes) = browser.state_bytes() else {
+                // What was saved is where the page no longer is, unless it
+                // only crashed there.
+                if !browser.is_dead() && web.keeps.saved.take().is_some() {
+                    self.stores.drop_state(&web.keeps.state);
+                }
                 continue;
             };
             let mut hash = DefaultHasher::new();
@@ -7442,7 +7447,7 @@ impl App {
                 Effect::Reload => browser.reload(),
                 Effect::Stop => browser.stop(),
                 Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
-                Effect::Shot { tag, file } => browser.shot(tag, &file),
+                Effect::Shot { tag } => browser.shot(tag),
                 Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
                 Effect::Form(to) => browser.allow_form(to.as_deref()),
                 // Done at once (see `web_effects`).
@@ -7699,6 +7704,11 @@ impl App {
             webpanes::PageKey::GoTo => {
                 // The prompt's keys are its own, not the address's.
                 self.cancel_address(id);
+                // The page's own message has them once no field or list does.
+                if self.web(id).is_some_and(|w| w.page.view().dialog) {
+                    self.leave_web_fields(id);
+                    self.close_web_list(id);
+                }
                 self.reveal_pane(id);
             }
         }
@@ -8163,7 +8173,10 @@ impl App {
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
                 Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
-                Event::Shot { pane, tag, ok } => self.on_page(pane, |page, now| page.shot(tag, ok, now)),
+                Event::Shot { pane, tag, png } => {
+                    let write = |file: &std::path::Path| png.is_some_and(|png| std::fs::write(file, png).is_ok());
+                    self.on_page(pane, |page, now| page.shot(tag, write, now));
+                }
                 Event::NewTab { pane, url, front, asked } => {
                     let Some(wid) = self.panes.get(&pane).map(|p| p.window) else {
                         continue;

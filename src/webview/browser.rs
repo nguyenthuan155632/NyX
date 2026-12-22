@@ -154,7 +154,7 @@ pub enum Event {
     /// what.
     Refused { pane: u64, why: String },
     Evaluated { pane: u64, tag: u64, result: Result<String, String> },
-    Shot { pane: u64, tag: u64, ok: bool },
+    Shot { pane: u64, tag: u64, png: Option<Vec<u8>> },
     /// The page asked for a new window, or a link was clicked with ⌘ or the
     /// middle button; NyX opens it as a tab. `front`: it is the one to show,
     /// which it is not for such a click without ⇧. `asked`: it was one, on a
@@ -480,6 +480,10 @@ enum Slot {
     Own(MenuItem),
     Line,
 }
+
+/// Selects nothing any more. A caret stays: a field without it takes no key,
+/// though it has the focus.
+const DESELECT: &str = "{ const s = getSelection(); if (s && !s.isCollapsed) s.removeAllRanges(); } ''";
 
 /// The identifiers of WebKit's menu entries all start so.
 const MENU_PREFIX: &str = "WKMenuItemIdentifier";
@@ -1391,14 +1395,13 @@ impl Browser {
         run(&self.view, script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
     }
 
-    /// Writes the visible page as a PNG; the answer comes as `Event::Shot`.
-    pub fn shot(&self, tag: u64, file: &Path) {
-        let (pane, file) = (self.pane, file.to_path_buf());
+    /// Takes a picture of the visible page: it comes as `Event::Shot`.
+    pub fn shot(&self, tag: u64) {
+        let pane = self.pane;
         let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
             // SAFETY: WebKit passes an NSImage or nil, alive during the call.
             let png = unsafe { image.as_ref().and_then(|image| png_data(image)) };
-            let ok = png.is_some_and(|png| std::fs::write(&file, png).is_ok());
-            push(Event::Shot { pane, tag, ok });
+            push(Event::Shot { pane, tag, png });
         });
         // SAFETY: on the main thread; a nil configuration takes what is
         // visible, and WebKit copies the block, whose two arguments are
@@ -1550,7 +1553,7 @@ impl Browser {
     /// looked for is not reported.
     pub fn find_clear(&self) {
         self.entry(|e| e.search = 0);
-        run(&self.view, "getSelection()?.removeAllRanges(); ''", false, |_| {});
+        run(&self.view, DESELECT, false, |_| {});
     }
 
     /// Whether the app answers for this page's downloads: each is then an
@@ -1591,6 +1594,11 @@ impl Browser {
             let state: Option<Retained<AnyObject>> = msg_send_id![&self.view, interactionState];
             archive(&*state?)
         }
+    }
+
+    /// The page's process ended, and no page came after it.
+    pub fn is_dead(&self) -> bool {
+        self.entry(|e| e.dead).unwrap_or(false)
     }
 
     /// Puts back what `state_bytes` gave and loads the page it was at, under
@@ -2180,7 +2188,7 @@ extern "C" fn right_mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObjec
 }
 
 extern "C" fn mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
-    clicked(this);
+    pressed(this);
     // SAFETY: `event` is the NSEvent AppKit passes; the superclass is
     // WKWebView (named, not `this.class()`'s parent, which may be this
     // class again under a subclass the runtime made).
@@ -2442,6 +2450,19 @@ struct Span {
 // SAFETY: laid out as NSRange, two NSUIntegers.
 unsafe impl Encode for Span {
     const ENCODING: Encoding = Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
+}
+
+/// The person pressed the button in the page: WebKit ends what an input
+/// method composes there itself, and tells the view nothing of it.
+fn pressed(view: &AnyObject) {
+    clicked(view);
+    composes(view, false);
+}
+
+/// Another page is there: it runs, and nothing is composed in it yet.
+fn arrives(entry: &mut Entry) {
+    entry.dead = false;
+    entry.composing = false;
 }
 
 /// Notes whether an input method composes in the page in `view`. WebKit
@@ -2933,7 +2954,7 @@ extern "C" fn did_commit(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, nav
     let url = unsafe { view.as_ref().map(|v| view_url(v)).unwrap_or_default() };
     // The pass is let go only out here: it holds an object.
     let Some((pane, lost, _over)) = entry(view, |e| {
-        e.dead = false;
+        arrives(e);
         e.host = host_of(&url);
         // An address WebKit will not load (a port it keeps from pages) ends
         // as an empty page, and with no error.
@@ -3425,6 +3446,26 @@ mod tests {
         assert_eq!(entry(Retained::as_ptr(&view), |e| e.composing), Some(true));
         composes(&view, false);
         assert_eq!(entry(Retained::as_ptr(&view), |e| e.composing), Some(false));
+    }
+
+    #[test]
+    fn a_click_or_another_page_ends_what_was_composed() {
+        let view = stand_in();
+        let composing = || entry(Retained::as_ptr(&view), |e| e.composing);
+        composes(&view, true);
+        clicked(&view);
+        assert_eq!(composing(), Some(true));
+        pressed(&view);
+        assert_eq!(composing(), Some(false));
+        composes(&view, true);
+        entry(Retained::as_ptr(&view), arrives);
+        assert_eq!(composing(), Some(false));
+    }
+
+    #[test]
+    fn the_end_of_a_search_leaves_a_caret_where_it_is() {
+        let clears = DESELECT.find("removeAllRanges").unwrap();
+        assert!(DESELECT[..clears].contains("if (s && !s.isCollapsed)"));
     }
 
     #[test]

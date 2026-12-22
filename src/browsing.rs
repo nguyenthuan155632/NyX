@@ -325,7 +325,8 @@ pub enum Effect {
     /// `gesture`: the page may do what it may after a click of the person,
     /// such as open a window.
     Eval { tag: u64, script: String, gesture: bool },
-    Shot { tag: u64, file: PathBuf },
+    /// Answered with `Page::shot`.
+    Shot { tag: u64 },
     Guard(Option<Vec<String>>),
     /// The one form the page may send while there is a guard: where to.
     Form(Option<String>),
@@ -1402,13 +1403,21 @@ impl Page {
         self.settle(out, now)
     }
 
-    /// The picture with this tag was written, or could not be.
-    pub fn shot(&mut self, tag: u64, ok: bool, now: Instant) -> Vec<Effect> {
+    /// The picture with this tag was taken: `write` puts it in the file it is
+    /// for, and says whether it could. Not called when it is no longer wanted
+    /// or may show the person's page.
+    pub fn shot(&mut self, tag: u64, write: impl FnOnce(&Path) -> bool, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if let Some(Job { act: Act::Shot(file), stage: Stage::Shoot(t), .. }) = &self.job
             && *t == tag
         {
-            let text = if ok { format!("ok  {}", file.display()) } else { format!("error  could not write {}", file.display()) };
+            let text = if self.theirs {
+                NOT_YOURS.into()
+            } else if write(file) {
+                format!("ok  {}", file.display())
+            } else {
+                format!("error  could not write {}", file.display())
+            };
             self.finish(text, &mut out);
         }
         self.settle(out, now)
@@ -2186,9 +2195,9 @@ impl Page {
             }
             Act::Reload if self.shown == Shown::Blank => self.finish("error  no page is open".into(), out),
             Act::Reload => self.load_again(out),
-            Act::Shot(file) => {
+            Act::Shot(_) => {
                 self.tag += 1;
-                out.push(Effect::Shot { tag: self.tag, file });
+                out.push(Effect::Shot { tag: self.tag });
                 self.stage(Stage::Shoot(self.tag), now);
             }
             // Only `hand_back` starts the one, and a prompt holds the other.
@@ -4856,11 +4865,47 @@ mod tests {
             p.run(ticket, Command::Shot("/tmp/a.png".into()));
             let Some(Effect::Shot { tag, .. }) = p.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!() };
             let tag = *tag;
-            p.out = p.page.shot(tag + 1, ok, p.now);
+            p.out = p.page.shot(tag + 1, |_| panic!("another picture"), p.now);
             assert!(p.silent());
-            p.out = p.page.shot(tag, ok, p.now);
+            let mut to = None;
+            p.out = p.page.shot(
+                tag,
+                |file| {
+                    to = Some(file.to_path_buf());
+                    ok
+                },
+                p.now,
+            );
             assert_eq!(p.said(ticket), text);
+            assert_eq!(to.as_deref(), Some(Path::new("/tmp/a.png")));
         }
+    }
+
+    #[test]
+    fn a_picture_of_the_persons_page_is_not_written() {
+        let shoot = || {
+            let mut p = persons();
+            p.page.touched(p.now);
+            p.arrive_at("https://docs.nyx.test/private", 3);
+            p.run(20, Command::Open(URL.into()));
+            p.arrive_at(URL, 4);
+            p.answer_eval(snapshot(4, 6, "Surface"));
+            p.run(21, Command::Shot("/tmp/a.png".into()));
+            let tag = p.page.tag;
+            assert!(p.out.contains(&Effect::Shot { tag }));
+            (p, tag)
+        };
+        // The page went back to it meanwhile.
+        let (mut p, tag) = shoot();
+        p.arrive_at("https://docs.nyx.test/private", 3);
+        assert!(p.silent());
+        p.out = p.page.shot(tag, |_| panic!("the person's page"), p.now);
+        assert_eq!(p.said(21), NOT_YOURS);
+        // The person took it over: the job is over.
+        let (mut p, tag) = shoot();
+        p.take_over();
+        p.out = p.page.shot(tag, |_| panic!("no longer asked for"), p.now);
+        assert!(p.silent());
     }
 
     #[test]

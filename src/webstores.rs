@@ -147,11 +147,25 @@ impl WebStores {
         std::fs::read(path).ok()
     }
 
+    /// One that is too big is not kept, nor is the one before it: that says
+    /// where the pane no longer is.
     pub fn keep_state(&self, key: &str, bytes: &[u8]) {
-        if let Some(path) = self.state_path(key).filter(|_| bytes.len() as u64 <= MOST_STATE)
+        if bytes.len() as u64 > MOST_STATE {
+            self.drop_state(key);
+        } else if let Some(path) = self.state_path(key)
             && let Err(err) = write(&path, bytes)
         {
             eprintln!("nyx: cannot save where a web page was: {err}");
+        }
+    }
+
+    /// Nothing is known any more of where the web pane `key` is.
+    pub fn drop_state(&self, key: &str) {
+        if let Some(path) = self.state_path(key)
+            && let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("nyx: cannot remove where a web page was: {err}");
         }
     }
 
@@ -295,6 +309,28 @@ mod tests {
         assert!(s.state(&a).is_some() && s.state(&b).is_none());
         s.sweep_states(&HashSet::new());
         assert_eq!(s.state(&a), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_too_big_to_keep_leaves_no_older_one() {
+        let dir = folder("big");
+        let s = WebStores::load(Some(dir.clone()), true);
+        let (a, b) = (new_key(), new_key());
+        s.keep_state(&a, b"before");
+        s.keep_state(&b, b"b");
+        let most = vec![7; MOST_STATE as usize];
+        s.keep_state(&a, &most);
+        assert_eq!(s.state(&a), Some(most));
+        s.keep_state(&a, &vec![7; MOST_STATE as usize + 1]);
+        assert_eq!(s.state(&a), None);
+        assert!(!dir.join(STATES).join(&a).exists() && s.state(&b).is_some());
+        s.drop_state(&a);
+        // One that only reads removes nothing.
+        WebStores::load(Some(dir.clone()), false).drop_state(&b);
+        assert!(s.state(&b).is_some());
+        s.drop_state(&b);
+        assert_eq!(s.state(&b), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
