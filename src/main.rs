@@ -1075,15 +1075,20 @@ impl Win {
         self.find.is_some() || !preview
     }
 
-    /// Whether something of NyX other than the focused pane has the keys:
-    /// a field, a list or an overlay.
+    /// Whether something of NyX other than the focused pane has the keys,
+    /// or hides its page: a field, a list or an overlay.
     fn busy(&self) -> bool {
+        self.keys_elsewhere() || self.glass_open
+    }
+
+    /// Whether what is typed goes to something of NyX other than the focused
+    /// pane. The glass controls take only Esc.
+    fn keys_elsewhere(&self) -> bool {
         self.tabs.iter().any(|t| t.rename.is_some())
             || self.sidebar.menu.is_some()
             || self.sidebar.edit.is_some()
             || self.finder.is_some()
             || self.history.is_some()
-            || self.glass_open
             || self.find.is_some()
             || self.git_keys()
             || self.sidebar_keys()
@@ -2936,7 +2941,7 @@ impl App {
                     // Only a file with a source to go back to has the chip.
                     let chip = pane
                         .and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some()));
-                    let web = pane.and_then(|p| p.web.as_ref()).map(|w| (id, w.rev, Some(id) == focus, Some(id) == focus && !win.busy()));
+                    let web = pane.and_then(|p| p.web.as_ref()).map(|w| (id, w.rev, Some(id) == focus, Some(id) == focus && !win.keys_elsewhere()));
                     (r, !dim || Some(id) == focus, chip, web)
                 })
                 .collect(),
@@ -7690,7 +7695,7 @@ impl App {
         }
         match key {
             webpanes::PageKey::TakeOver => self.on_page(id, browsing::Page::take_over),
-            webpanes::PageKey::HandBack => self.on_page(id, browsing::Page::hand_back),
+            webpanes::PageKey::HandBack => self.hand_back(id),
             webpanes::PageKey::GoTo => {
                 // The prompt's keys are its own, not the address's.
                 self.cancel_address(id);
@@ -7698,6 +7703,13 @@ impl App {
             }
         }
         true
+    }
+
+    /// The person gives pane `id`'s page back to its agent, from any tab: a
+    /// page out of sight is not looked at, so its inspector goes now.
+    fn hand_back(&mut self, id: u64) {
+        self.on_page(id, browsing::Page::hand_back);
+        self.close_driven_inspector(id);
     }
 
     /// A frame of window `wid` is on screen: the person can read, and
@@ -7978,7 +7990,7 @@ impl App {
             Hit::WebReload(_) | Hit::WebRetry(_) => self.on_page(id, |page, _| page.reload()),
             Hit::WebSystem(_) => self.on_page(id, |page, _| page.open_system()),
             Hit::WebTakeOver(_) => self.on_page(id, browsing::Page::take_over),
-            Hit::WebHandBack(_) => self.on_page(id, browsing::Page::hand_back),
+            Hit::WebHandBack(_) => self.hand_back(id),
             Hit::WebDeny(_) => self.web_answer(id, browsing::Answer::Deny),
             Hit::WebOnce(_) => self.web_answer(id, browsing::Answer::Once),
             Hit::WebAlways(_) => self.web_answer(id, browsing::Answer::Always),
@@ -8328,20 +8340,25 @@ impl App {
         self.stores.visited(Instant::now());
     }
 
-    /// Pane `id`'s view was read: the history learns the page's title, and
-    /// the inspector goes from a page an agent drives.
-    fn page_looked_at(&mut self, id: u64) {
-        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
-            return;
-        };
-        let view = web.page.view();
-        if web.inspectable
-            && matches!(view.driver, browsing::Driver::Agent(_))
+    /// The inspector goes from pane `id`'s page if an agent drives it.
+    fn close_driven_inspector(&mut self, id: u64) {
+        if let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut())
+            && web.inspectable
+            && matches!(web.page.view().driver, browsing::Driver::Agent(_))
             && let Some(browser) = self.browsers.get(&id)
         {
             browser.set_inspectable(false);
             web.inspectable = false;
         }
+    }
+
+    /// Pane `id`'s view was read: the history learns the page's title, and
+    /// the inspector goes from a page an agent drives.
+    fn page_looked_at(&mut self, id: u64) {
+        self.close_driven_inspector(id);
+        let Some(web) = self.panes.get_mut(&id).and_then(|p| p.web.as_mut()) else {
+            return;
+        };
         let view = web.page.view();
         let title = view.title.to_string();
         if let Some((url, known)) = &mut web.keeps.visited

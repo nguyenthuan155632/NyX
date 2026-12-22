@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use block2::{Block, RcBlock};
+use objc2::encode::{Encode, Encoding};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
@@ -303,6 +304,8 @@ struct Entry {
     /// What WebKit said is under the mouse as a menu opens: a link or none.
     /// `None` when it did not say.
     under: Option<Option<String>>,
+    /// An input method composes text in the page (see `composes`).
+    composing: bool,
 }
 
 type Reply<A> = RcBlock<dyn Fn(A)>;
@@ -1211,6 +1214,7 @@ impl Browser {
                 rules: false,
                 search: 0,
                 under: None,
+                composing: false,
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
@@ -1438,7 +1442,7 @@ impl Browser {
             }
         }
         // What is held down now went to what had them until now.
-        HELD.set(HELD.get().taken(None));
+        LAST_PRESS.set(LAST_PRESS.get().let_go());
     }
 
     pub fn has_keys(&self) -> bool {
@@ -2105,22 +2109,50 @@ unsafe fn press(event: *mut AnyObject) -> Option<Press> {
 /// WebKit's setting, in the app's defaults, for where an inspector opens.
 const STARTS_DOCKED: &str = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached";
 
-/// Hands a key press to NyX's own view if NyX takes it. True when it did.
-unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> bool {
-    let Some(pane) = entry(this, |e| e.pane) else {
-        return false;
+/// Gives a key press to NyX, its page or nobody (see `LastPress::decide`).
+/// True when it is the page's: only then may WebKit see it.
+unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -> bool {
+    let Some((pane, composing)) = entry(this, |e| (e.pane, e.composing)) else {
+        return true;
     };
-    let takes = KEYS.get().is_some_and(|takes| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl));
-    if !takes {
-        return false;
+    let takes = |takes: KeyFilter| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl);
+    let takes = leaves_composition(composing, press.cmd) && KEYS.get().is_some_and(takes);
+    let (last, to) = LAST_PRESS.get().decide(pane, (press.at, press.code), press.repeat, takes);
+    LAST_PRESS.set(last);
+    match to {
+        To::Nyx => {
+            // SAFETY: as the caller promises.
+            unsafe { hand_over(this, event) };
+            false
+        }
+        To::Nobody => false,
+        To::Page { first } => {
+            if first && press.chars == "\u{1b}" {
+                // It ends the composition; an input method that goes on
+                // composing says so again.
+                entry(this, |e| e.composing = false);
+            }
+            if first && !press.repeat && PRESSES.contains(&press.code) {
+                push(Event::Pressed(pane));
+            }
+            true
+        }
     }
-    HELD.set(HELD.get().taken(Some(press.at)));
-    let _handing = Handing::start();
+}
+
+/// Whether NyX may take a press from a page an input method is `composing`
+/// in: its keys are the input method's, Esc too, but for shortcuts.
+fn leaves_composition(composing: bool, cmd: bool) -> bool {
+    cmd || !composing
+}
+
+/// Hands a key press to NyX's own view.
+unsafe fn hand_over(this: &AnyObject, event: *mut AnyObject) {
     // SAFETY: `this` is a live view and `event` the key event AppKit gave
     // it; every NSView answers `keyDown:`.
     unsafe {
         let Some(content) = content_of(this) else {
-            return false;
+            return;
         };
         // The key may close this pane: the view must outlive the calls
         // AppKit is still in.
@@ -2129,7 +2161,6 @@ unsafe fn hand_over(this: &AnyObject, press: &Press, event: *mut AnyObject) -> b
         }
         let _: () = msg_send![&content, keyDown: event];
     }
-    true
 }
 
 fn clicked(view: &AnyObject) {
@@ -2269,7 +2300,7 @@ extern "C" fn key_equivalent(this: &AnyObject, _sel: Sel, event: *mut AnyObject)
     // responder chain, as a menu item's action does.
     unsafe {
         let press = press(event);
-        if press.as_ref().is_some_and(|p| hand_over(this, p, event) || !goes_on(this, p)) {
+        if press.as_ref().is_some_and(|p| !is_the_pages(this, p, event)) {
             return Bool::YES;
         }
         let Some(superclass) = AnyClass::get("WKWebView") else {
@@ -2288,138 +2319,166 @@ extern "C" fn key_equivalent(this: &AnyObject, _sel: Sel, event: *mut AnyObject)
     }
 }
 
-/// The key that went down last.
+/// Who has the key that went down last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    /// NyX took it from a page.
+    Nyx,
+    /// The page of this pane.
+    Page(u64),
+    /// The keys have moved since: whatever is held down is not the page's.
+    Nobody,
+}
+
+/// Where a key press goes. `first`: it was not seen before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum To {
+    Nyx,
+    Page { first: bool },
+    Nobody,
+}
+
+/// The last key press a page was offered. It says of the next one whether it
+/// is new, a key held down, or one sent round again: WebKit sends a press
+/// the page made nothing of through the app once more, as the same event,
+/// when the page has answered, and by then something else may have the keys.
+/// Time tells those: a press is never older than one a page had before it.
 #[derive(Clone, Copy, Debug)]
-struct Held {
-    /// The pane whose page got it, and its code; `None` when NyX did.
-    key: Option<(u64, u16)>,
-    /// When it went down (see `Press::at`).
+struct LastPress {
+    /// When it went down (see `Press::at`), and its code.
     at: f64,
+    code: u16,
+    owner: Owner,
+    /// The page that got one last, and when the first of those it got in a
+    /// row went down: older ones were another page's.
+    page: Option<(u64, f64)>,
+    /// When the first press any page got went down. One from before that was
+    /// no page's: a program that makes presses can give them any time.
+    since: f64,
 }
 
-impl Held {
-    /// Whether the page gets a press of `key` at `at`, and what is held
-    /// then. One held down since before the page had the keys is not the
-    /// page's: the Return that went to an address would press the page's
-    /// button too. WebKit sends a press the page made nothing of round
-    /// again, maybe after another key went down: that one stays the last.
-    fn press(self, key: (u64, u16), at: f64, repeat: bool) -> (Held, bool) {
-        if repeat {
-            return (self, self.key == Some(key));
+impl LastPress {
+    const NONE: LastPress = LastPress { at: 0.0, code: 0, owner: Owner::Nobody, page: None, since: f64::INFINITY };
+
+    /// Whether the press of `code` at `at` was here before. Never one
+    /// without a time.
+    fn again(&self, at: f64, code: u16) -> bool {
+        at > 0.0 && at >= self.since && (at < self.at || (at == self.at && code == self.code))
+    }
+
+    /// Who gets the press of `code` at `at` that the page of `pane` is
+    /// offered, and what is the last one then. `takes`: NyX has a use for
+    /// it. That is asked of a new press only; a key held down stays with who
+    /// got it: the Return that went to an address would press the page's
+    /// button too. One sent round again goes at most to the page that had
+    /// it, where WebKit waits for it.
+    fn decide(self, pane: u64, (at, code): (f64, u16), repeat: bool, takes: bool) -> (LastPress, To) {
+        if self.again(at, code) {
+            let had = self.page.is_some_and(|(page, from)| page == pane && at >= from);
+            return (self, if had { To::Page { first: false } } else { To::Nobody });
         }
-        (if at >= self.at { Held { key: Some(key), at } } else { self }, true)
-    }
-
-    /// NyX took a key, at `at` when that is known.
-    fn taken(self, at: Option<f64>) -> Held {
-        Held { key: None, at: at.map_or(self.at, |at| at.max(self.at)) }
-    }
-}
-
-/// The last few key presses that went to a page. WebKit sends one the page
-/// made nothing of round the app once more, as the same event, when the page
-/// has answered: by then something else may have the keys.
-#[derive(Clone, Copy, Debug)]
-struct Given {
-    /// The pane, when the key went down and its code; the oldest at `next`.
-    presses: [(u64, f64, u16); 128],
-    next: usize,
-}
-
-impl Given {
-    const NONE: Given = Given { presses: [(0, 0.0, 0); 128], next: 0 };
-
-    /// Whose page got the press of `code` at `at`. Nobody's when the event
-    /// does not say when it was, as one made by a program may not: all of
-    /// those would be the same press.
-    fn to(&self, at: f64, code: u16) -> Option<u64> {
-        self.presses.iter().find(|p| at > 0.0 && (p.1, p.2) == (at, code)).map(|p| p.0)
-    }
-
-    /// The page of `pane` gets a press. False when it went to a page before.
-    fn give(&mut self, pane: u64, at: f64, code: u16) -> bool {
-        if self.to(at, code).is_some() {
-            return false;
+        let held = repeat && (self.owner, self.code) == (Owner::Page(pane), code);
+        let mut last = LastPress { at: self.at.max(at), code, ..self };
+        if takes && !held {
+            last.owner = Owner::Nyx;
+            return (last, To::Nyx);
         }
-        self.presses[self.next] = (pane, at, code);
-        self.next = (self.next + 1) % self.presses.len();
-        true
+        if repeat && !held {
+            return (self, To::Nobody);
+        }
+        last.owner = Owner::Page(pane);
+        if self.page.is_none_or(|(page, _)| page != pane) {
+            last.page = Some((pane, last.at));
+        }
+        if at > 0.0 && self.since == f64::INFINITY {
+            last.since = at;
+        }
+        (last, To::Page { first: true })
+    }
+
+    /// The keys went to a page: what is held down now went to what had them
+    /// until now.
+    fn let_go(self) -> LastPress {
+        LastPress { owner: Owner::Nobody, ..self }
+    }
+
+    /// Whether NyX's own view takes a press: not one a page had.
+    fn is_nyxs(&self, at: f64, code: u16) -> bool {
+        !self.again(at, code) || (self.owner == Owner::Nyx && (at, code) == (self.at, self.code))
     }
 }
 
 thread_local! {
-    static HELD: Cell<Held> = const { Cell::new(Held { key: None, at: 0.0 }) };
-    static GIVEN: Cell<Given> = const { Cell::new(Given::NONE) };
-    /// Those that were an `Event::Pressed`.
-    static TOLD: Cell<Given> = const { Cell::new(Given::NONE) };
-    /// `hand_over` is giving NyX's view a press, maybe one sent round again.
-    static HANDING: Cell<bool> = const { Cell::new(false) };
+    static LAST_PRESS: Cell<LastPress> = const { Cell::new(LastPress::NONE) };
 }
 
-/// `HANDING` for as long as it lives.
-struct Handing(bool);
-
-impl Handing {
-    fn start() -> Handing {
-        Handing(HANDING.replace(true))
-    }
-}
-
-impl Drop for Handing {
-    fn drop(&mut self) {
-        HANDING.set(self.0);
-    }
-}
-
-/// Notes a press in `list` (see `Given::give`).
-fn give(list: &'static std::thread::LocalKey<Cell<Given>>, pane: u64, press: &Press) -> bool {
-    let mut given = list.get();
-    let first = given.give(pane, press.at, press.code);
-    list.set(given);
-    first
-}
-
-/// Whether NyX's own view takes the press of `code` at `at`: not one a page
-/// had, unless `hand_over` gives it. For winit's `set_key_down_filter`.
+/// Whether NyX's own view takes the press of `code` at `at` (see
+/// `LastPress::is_nyxs`). For winit's `set_key_down_filter`.
 pub fn is_new_press(at: f64, code: u16) -> bool {
-    HANDING.get() || GIVEN.get().to(at, code).is_none()
-}
-
-/// Whether the page in `view` gets this press (see `Held::press`). One that
-/// another page had is not for this one.
-fn goes_on(view: &AnyObject, press: &Press) -> bool {
-    let Some(pane) = entry(view, |e| e.pane) else {
-        return true;
-    };
-    if GIVEN.get().to(press.at, press.code).is_some_and(|had| had != pane) {
-        return false;
-    }
-    let (held, goes) = HELD.get().press((pane, press.code), press.at, press.repeat);
-    HELD.set(held);
-    if goes {
-        give(&GIVEN, pane, press);
-    }
-    goes
+    LAST_PRESS.get().is_nyxs(at, code)
 }
 
 /// Keys AppKit does not offer as shortcuts (Escape, plain letters).
 extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
     // SAFETY: as in `key_equivalent`.
     unsafe {
-        if let Some(p) = press(event) {
-            if hand_over(this, &p, event) || !goes_on(this, &p) {
-                return;
-            }
-            if PRESSES.contains(&p.code)
-                && !p.repeat
-                && let Some(pane) = entry(this, |e| e.pane)
-                && give(&TOLD, pane, &p)
-            {
-                push(Event::Pressed(pane));
-            }
+        if press(event).is_some_and(|p| !is_the_pages(this, &p, event)) {
+            return;
         }
         if let Some(superclass) = AnyClass::get("WKWebView") {
             let _: () = msg_send![super(this, superclass), keyDown: event];
+        }
+    }
+}
+
+/// An NSRange.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Span {
+    at: usize,
+    len: usize,
+}
+
+// SAFETY: laid out as NSRange, two NSUIntegers.
+unsafe impl Encode for Span {
+    const ENCODING: Encoding = Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
+}
+
+/// Notes whether an input method composes in the page in `view`. WebKit
+/// itself says it only to who waits for the answer.
+fn composes(view: &AnyObject, on: bool) {
+    entry(view, |e| e.composing = on);
+}
+
+/// An input method shows what it composes; nothing ends it.
+extern "C" fn set_marked_text(this: &AnyObject, _sel: Sel, text: *mut AnyObject, selected: Span, replaces: Span) {
+    // SAFETY: AppKit passes an NSString or an NSAttributedString: both have
+    // a length. The superclass is as in `mouse_down`.
+    unsafe {
+        let length: usize = text.as_ref().map_or(0, |text| msg_send![text, length]);
+        composes(this, length > 0);
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), setMarkedText: text, selectedRange: selected, replacementRange: replaces];
+        }
+    }
+}
+
+extern "C" fn unmark_text(this: &AnyObject, _sel: Sel) {
+    composes(this, false);
+    // SAFETY: as in `mouse_down`.
+    unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), unmarkText];
+        }
+    }
+}
+
+extern "C" fn insert_text(this: &AnyObject, _sel: Sel, text: *mut AnyObject, replaces: Span) {
+    composes(this, false);
+    // SAFETY: as in `set_marked_text`.
+    unsafe {
+        if let Some(superclass) = AnyClass::get("WKWebView") {
+            let _: () = msg_send![super(this, superclass), insertText: text, replacementRange: replaces];
         }
     }
 }
@@ -2451,6 +2510,9 @@ fn view_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(performKeyEquivalent:), key_equivalent as extern "C" fn(_, _, _) -> _);
         builder.add_method(sel!(keyDown:), key_down as extern "C" fn(_, _, _));
         builder.add_method(sel!(flagsChanged:), flags_changed as extern "C" fn(_, _, _));
+        builder.add_method(sel!(setMarkedText:selectedRange:replacementRange:), set_marked_text as extern "C" fn(_, _, _, _, _));
+        builder.add_method(sel!(unmarkText), unmark_text as extern "C" fn(_, _));
+        builder.add_method(sel!(insertText:replacementRange:), insert_text as extern "C" fn(_, _, _, _));
         builder.add_method(sel!(willOpenMenu:withEvent:), will_open_menu as extern "C" fn(_, _, _, _));
     }
     Some(builder.register())
@@ -3215,77 +3277,154 @@ mod tests {
         list.iter().map(|h| h.to_string()).collect()
     }
 
+    /// What a press comes to in `last`, which goes on from it.
+    fn offer(last: &mut LastPress, (pane, code): (u64, u16), at: f64, repeat: bool, takes: bool) -> To {
+        let (now, to) = last.decide(pane, (at, code), repeat, takes);
+        *last = now;
+        to
+    }
+
+    const NEW: To = To::Page { first: true };
+    const AGAIN: To = To::Page { first: false };
+
     #[test]
     fn a_page_gets_no_key_held_down_since_before_it_had_the_keys() {
         const RETURN: (u64, u16) = (1, 36);
-        let mut held = Held { key: None, at: 0.0 };
-        let press = |held: &mut Held, key, at, repeat| {
-            let (now, goes) = held.press(key, at, repeat);
-            *held = now;
-            goes
-        };
+        let mut last = LastPress::NONE;
         // It went to the address: only the repeats come here.
-        assert!(!press(&mut held, RETURN, 1.0, true));
+        assert_eq!(offer(&mut last, RETURN, 1.0, true, false), To::Nobody);
         // Pressed again it is the page's, for as long as it is held.
-        assert!(press(&mut held, RETURN, 2.0, false) && press(&mut held, RETURN, 2.5, true));
-        assert!(!press(&mut held, (2, 36), 2.6, true), "another page");
+        assert_eq!(offer(&mut last, RETURN, 2.0, false, false), NEW);
+        assert_eq!(offer(&mut last, RETURN, 2.5, true, false), NEW);
+        assert_eq!(offer(&mut last, (2, 36), 2.6, true, false), To::Nobody, "another page");
         // The page had Return last, then the address had the keys and its
         // Return gave them back.
-        held = held.taken(None);
-        assert!(!press(&mut held, RETURN, 4.0, true));
+        last = last.let_go();
+        assert_eq!(offer(&mut last, RETURN, 4.0, true, false), To::Nobody);
         // The same when NyX took the key from the page, as an answer.
-        assert!(press(&mut held, RETURN, 5.0, false));
-        held = held.taken(Some(6.0));
-        assert!(!press(&mut held, RETURN, 6.5, true));
-        assert!(press(&mut held, (1, 0), 7.0, false) && !press(&mut held, RETURN, 7.5, true));
+        assert_eq!(offer(&mut last, RETURN, 5.0, false, false), NEW);
+        assert_eq!(offer(&mut last, RETURN, 6.0, false, true), To::Nyx);
+        assert_eq!(offer(&mut last, RETURN, 6.5, true, false), To::Nobody);
+        assert_eq!(offer(&mut last, (1, 0), 7.0, false, false), NEW);
+        assert_eq!(offer(&mut last, RETURN, 7.5, true, false), To::Nobody);
     }
 
     #[test]
-    fn a_press_a_page_had_is_known_when_it_comes_round_again() {
-        let mut given = Given::NONE;
-        assert!(given.give(1, 5.0, 36), "the first time");
-        assert!(!given.give(1, 5.0, 36), "sent round again: no second Return");
-        assert_eq!(given.to(5.0, 36), Some(1));
-        assert_eq!((given.to(5.1, 36), given.to(5.0, 49)), (None, None), "another press, another key");
-        // Without a time every press would be the same one.
-        assert!(given.give(1, 0.0, 36) && given.give(1, 0.0, 36));
-        assert_eq!(given.to(0.0, 36), None);
-        // The page may answer after more keys, but not after any number.
-        for n in 0..100 {
-            given.give(1, 6.0 + f64::from(n), 0);
+    fn a_key_held_down_stays_with_who_got_it() {
+        let mut last = LastPress::NONE;
+        // The page had Esc; that something of NyX's opens is no reason to
+        // take the rest of it.
+        assert_eq!(offer(&mut last, (1, 53), 1.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (1, 53), 1.5, true, true), NEW);
+        // One NyX has goes on being NyX's, also from before the page had
+        // the keys: going through the tabs.
+        assert_eq!(offer(&mut last, (1, 30), 2.0, false, true), To::Nyx);
+        assert_eq!(offer(&mut last, (1, 30), 2.5, true, true), To::Nyx);
+        last = last.let_go();
+        assert_eq!(offer(&mut last, (2, 30), 3.0, true, true), To::Nyx);
+        assert!(last.is_nyxs(3.0, 30));
+    }
+
+    #[test]
+    fn a_press_sent_round_again_goes_only_to_the_page_that_had_it() {
+        let mut last = LastPress::NONE;
+        assert_eq!(offer(&mut last, (1, 36), 5.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (1, 36), 5.0, false, false), AGAIN, "no second Return");
+        // Not to NyX, though it has a use for it by now, nor to another page.
+        assert_eq!(offer(&mut last, (1, 36), 5.0, false, true), AGAIN);
+        assert_eq!(offer(&mut last, (2, 36), 5.0, false, false), To::Nobody);
+        assert!(!last.is_nyxs(5.0, 36));
+        // Another press, another key.
+        assert!(last.is_nyxs(5.1, 36) && last.is_nyxs(5.0, 49));
+        // NyX taking one in between does not lose the page's: ⌘C, then ⌘=.
+        assert_eq!(offer(&mut last, (1, 24), 6.0, false, true), To::Nyx);
+        assert_eq!(offer(&mut last, (1, 36), 5.0, false, false), AGAIN);
+        // Once another page has the keys, it does not get them.
+        assert_eq!(offer(&mut last, (2, 0), 7.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (2, 36), 5.0, false, false), To::Nobody);
+        assert_eq!(offer(&mut last, (2, 0), 7.0, false, false), AGAIN);
+    }
+
+    #[test]
+    fn a_page_that_hangs_types_nothing_in_nyx_however_much_it_was_sent() {
+        let mut last = LastPress::NONE;
+        let times = || (0..1000).map(|n| 5.0 + f64::from(n) * 0.03);
+        for at in times() {
+            assert_eq!(offer(&mut last, (1, 125), at, at > 5.0, false), NEW);
         }
-        assert_eq!(given.to(5.0, 36), Some(1));
-        for n in 100..200 {
-            given.give(1, 6.0 + f64::from(n), 0);
-        }
-        assert_eq!((given.to(5.0, 36), given.to(205.0, 0)), (None, Some(1)));
+        assert!(times().all(|at| !last.is_nyxs(at, 125)));
+        // Also when the keys went to a page in between.
+        assert!(times().all(|at| !last.let_go().is_nyxs(at, 125)));
+        assert!(last.is_nyxs(40.0, 125), "pressed since");
+    }
+
+    #[test]
+    fn nyx_drops_no_press_of_another_program() {
+        let mut last = LastPress::NONE;
+        assert!(last.is_nyxs(0.0, 36) && last.is_nyxs(5.0, 36), "no page had any");
+        assert_eq!(offer(&mut last, (1, 36), 5.0, false, false), NEW);
+        // Without a time, or with one from before any page had a key.
+        assert!(last.is_nyxs(0.0, 36) && last.is_nyxs(1.0, 36));
+        // Without a time every press is a new one, and is held as any other.
+        assert_eq!(offer(&mut last, (1, 49), 0.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (1, 49), 0.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (1, 49), 0.0, true, false), NEW);
+        assert_eq!(offer(&mut last, (1, 37), 0.0, false, true), To::Nyx);
+        assert!(last.is_nyxs(0.0, 37));
     }
 
     #[test]
     fn nyx_ignores_a_press_a_page_had_unless_it_is_handed_over() {
-        let mut given = Given::NONE;
-        given.give(1, 5.0, 11);
-        GIVEN.set(given);
+        let mut last = LastPress::NONE;
+        offer(&mut last, (1, 11), 5.0, false, false);
+        LAST_PRESS.set(last);
         assert!(!is_new_press(5.0, 11) && is_new_press(5.5, 11));
-        let handing = Handing::start();
-        assert!(is_new_press(5.0, 11), "a shortcut NyX takes from the page");
-        drop(handing);
+        offer(&mut last, (1, 11), 6.0, false, true);
+        LAST_PRESS.set(last);
+        assert!(is_new_press(6.0, 11), "a shortcut NyX takes from the page");
         assert!(!is_new_press(5.0, 11));
-        GIVEN.set(Given::NONE);
+        // That the keys moved does not make the page's last press NyX's.
+        offer(&mut last, (1, 11), 7.0, false, false);
+        LAST_PRESS.set(last.let_go());
+        assert!(!is_new_press(7.0, 11));
+        LAST_PRESS.set(LastPress::NONE);
     }
 
     #[test]
     fn a_press_sent_round_again_does_not_end_the_key_held_since() {
         let (a, b) = ((1, 0), (1, 11));
-        let held = Held { key: None, at: 0.0 };
-        let (held, _) = held.press(a, 1.0, false);
-        let (held, _) = held.press(b, 1.1, false);
-        let (held, goes) = held.press(a, 1.0, false);
-        assert!(goes, "WebKit waits for it");
-        assert!(held.press(b, 1.6, true).1);
+        let mut last = LastPress::NONE;
+        offer(&mut last, a, 1.0, false, false);
+        offer(&mut last, b, 1.1, false, false);
+        assert_eq!(offer(&mut last, a, 1.0, false, false), AGAIN, "WebKit waits for it");
+        assert_eq!(offer(&mut last, b, 1.6, true, false), NEW);
         // Nor does it undo that NyX took a key since.
-        let (held, _) = held.taken(Some(2.0)).press(b, 1.1, false);
-        assert!(!held.press(b, 2.5, true).1);
+        assert_eq!(offer(&mut last, (1, 37), 2.0, false, true), To::Nyx);
+        assert_eq!(offer(&mut last, b, 1.1, false, false), AGAIN);
+        assert_eq!(offer(&mut last, b, 2.5, true, false), To::Nobody);
+    }
+
+    #[test]
+    fn esc_is_the_input_methods_while_it_composes_in_the_page() {
+        assert!(!leaves_composition(true, false), "Esc, Return and letters");
+        assert!(leaves_composition(true, true), "a shortcut");
+        assert!(leaves_composition(false, false));
+        // The Esc that ended it, held down or sent round again, closes
+        // nothing of NyX's either; the next one does.
+        let mut last = LastPress::NONE;
+        assert_eq!(offer(&mut last, (1, 53), 1.0, false, false), NEW);
+        assert_eq!(offer(&mut last, (1, 53), 1.0, false, true), AGAIN);
+        assert_eq!(offer(&mut last, (1, 53), 1.5, true, true), NEW);
+        assert_eq!(offer(&mut last, (1, 53), 2.0, false, true), To::Nyx);
+    }
+
+    #[test]
+    fn a_view_knows_when_an_input_method_composes_in_it() {
+        let view = stand_in();
+        composes(&view, true);
+        assert_eq!(entry(Retained::as_ptr(&view), |e| e.composing), Some(true));
+        composes(&view, false);
+        assert_eq!(entry(Retained::as_ptr(&view), |e| e.composing), Some(false));
     }
 
     #[test]
@@ -3548,6 +3687,7 @@ mod tests {
             rules: false,
             search: 0,
             under: None,
+            composing: false,
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
         view
@@ -3895,6 +4035,15 @@ mod tests {
         assert!(delegate.responds_to(sel!(webView:didReceiveAuthenticationChallenge:completionHandler:)));
         assert!(delegate.responds_to(sel!(_webCryptoMasterKeyForWebView:)));
         assert!(delegate.responds_to(sel!(_webCryptoMasterKeyForWebView:completionHandler:)));
+        // WebKit has what an input method calls too, and takes the same.
+        for sel in [sel!(setMarkedText:selectedRange:replacementRange:), sel!(unmarkText), sel!(insertText:replacementRange:)] {
+            let (ours, its) = (view.instance_method(sel).unwrap(), view.superclass().unwrap().instance_method(sel).unwrap());
+            assert_ne!(ours.implementation() as usize, its.implementation() as usize);
+            assert_eq!(ours.arguments_count(), its.arguments_count());
+            for i in 0..its.arguments_count() {
+                assert_eq!(ours.argument_type(i).as_deref(), its.argument_type(i).as_deref(), "{sel:?} {i}");
+            }
+        }
         let store = store_delegate_class().unwrap();
         assert!(store.responds_to(sel!(webCryptoMasterKey:)));
         assert!(store.responds_to(sel!(didReceiveAuthenticationChallenge:completionHandler:)));

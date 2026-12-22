@@ -86,6 +86,8 @@ page's own search opens only from the page.
 | ⇧⌘↩ | The pane over its whole tab, and back |
 | Esc | Close the search, else put a pane that fills its tab back; else it goes to the page |
 
+While an input method composes text in the page, Esc is the input method's.
+
 While a prompt is open and the web pane has the focus:
 
 | Keys | Action |
@@ -175,7 +177,9 @@ a page cannot fill the folder from one click. A slow server does not use that
 time up, and a file you clicked for stays yours when an agent starts to drive
 before it is there. A
 file that an agent's click led to is asked about, also when it comes after
-you took over. A frame of another site is asked about from its first file on.
+you took over. A server that has not answered yet when the page changes hands
+is an exception to both: see the
+[known limits](#a-pane-that-held-a-page-of-yours). A frame of another site is asked about from its first file on.
 After **Don't allow**, or 20 files without a click, the page is refused more
 of them, and the line under the page says so once. One you click for is
 always saved.
@@ -329,10 +333,11 @@ terminal. The agent has that one page: the next address it opens goes in the
 same pane. After a restart of NyX the page is yours, until an agent in a
 terminal of the same tab opens an address: that goes in the same pane too.
 
-An agent that opens an address in a pane with a page of yours sees nothing of
+An agent that opens an address in a pane with a page of yours is not shown
 yours. Until a page it may open is there, also when its address fails, turns
 out to be a file or is refused by you, it is told that no page is open. It
-cannot go back to your pages behind its first one either.
+cannot go back to your pages behind its first one either. This has
+[known limits](#a-pane-that-held-a-page-of-yours).
 **Hand back** gives it the page that is there, whatever it is.
 
 ### What you see
@@ -434,6 +439,37 @@ sent.
   the line under the page says when it wanted more. Links you open as tabs
   yourself are not counted. A form that opens its answer in a new window
   is not sent, unless all it sends is in the address.
+
+### A pane that held a page of yours
+
+When an agent opens an address in a pane with a page of yours, NyX does not
+always tell your page's doings from the agent's:
+
+- **Your page loads again or goes on by itself.** If the page that comes is on
+  a site the agent may open without a question, the agent can read and use it,
+  though it did not open it. Those sites are this Mac (`localhost`), the first
+  site it opened and the ones you always allow.
+- **Pages ahead of the agent's.** If you had gone back before the agent came,
+  the pages you left can still be ahead, and `nyx web forward` can go to one.
+  Only to one on those same sites, or on the site of the page that is there:
+  for any other you are asked.
+- **Your page acts while the agent's address loads.** If it goes to another
+  site or sends a file just then, you are asked as if the agent wanted it. The
+  agent is told the name of that site, or the file's name and where it comes
+  from, whatever site that is. If you allow it, the agent gets that page, or
+  is told where the file was saved.
+
+One more goes for any page an agent drives:
+
+- **A slow file when the page changes hands.** If an agent's click leads to a
+  file and you take over before its server answers, a click of yours in the
+  page counts for that file when the answer comes within five seconds of it:
+  the file is saved without a question. The other way round, a file you
+  clicked for is asked about as the agent's if you hand back before its server
+  answers.
+
+If that matters for a page, close its pane before an agent works in that tab:
+the agent then gets a new one.
 
 ---
 

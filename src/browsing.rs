@@ -1381,6 +1381,8 @@ impl Page {
                 Ok(Found::Stale) => self.stale(&mut out),
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
+            // The page went back to the person's meanwhile: it may be that one's.
+            Stage::Text(t) | Stage::Number(t) if t == tag && self.theirs => self.finish(NOT_YOURS.into(), &mut out),
             Stage::Text(t) if t == tag => match result.and_then(|json| pagescript::parse_read(&json)) {
                 Ok(Found::Yes(text)) => self.finish(format!("ok\n{text}"), &mut out),
                 Ok(Found::Stale) => self.stale(&mut out),
@@ -1911,7 +1913,8 @@ impl Page {
     /// nothing.
     fn same_page(&self, url: &str) -> bool {
         let page = |u: &str| u.split('#').next().unwrap_or_default().to_string();
-        url.contains('#') && page(url) == page(&self.state.url)
+        // Not the address on its way: that one is still to load.
+        url.contains('#') && page(url) == page(self.here())
     }
 
     /// An agent's page is to load anew, not to be a part of the person's.
@@ -4063,6 +4066,59 @@ mod tests {
         assert!(p.said(50).starts_with("ok"));
         p.run(51, Command::Read(vec![]));
         assert!(p.silent());
+    }
+
+    #[test]
+    fn an_answer_that_comes_once_the_page_is_the_persons_again_is_not_told() {
+        let went_back = |command: Command| {
+            let mut p = persons();
+            p.page.touched(p.now);
+            p.arrive_at("https://docs.nyx.test/private", 3);
+            p.run(20, Command::Open(URL.into()));
+            p.arrive_at(URL, 4);
+            if !matches!(command, Command::Open(_)) {
+                p.answer_eval(snapshot(4, 6, "Surface"));
+                p.run(21, command);
+            }
+            let tag = p.page.tag;
+            p.arrive_at("https://docs.nyx.test/private", 3);
+            assert!(p.silent());
+            (p, tag)
+        };
+        let (mut p, tag) = went_back(Command::Read(vec![]));
+        p.answer_tag(tag, snapshot(6, 9, "Private"));
+        assert_eq!(p.said(21), NOT_YOURS);
+        assert_eq!(p.page.next, 9, "its numbers are used all the same");
+        let (mut p, tag) = went_back(Command::Read(vec![4]));
+        p.answer_tag(tag, json!({ "text": "Balance" }));
+        assert_eq!(p.said(21), NOT_YOURS);
+        let (mut p, tag) = went_back(Command::Open(URL.into()));
+        p.answer_tag(tag, snapshot(4, 6, "Private"));
+        assert_eq!(p.said(20), NOT_YOURS);
+        sees_nothing(&mut p);
+    }
+
+    #[test]
+    fn a_slow_address_with_a_part_opened_again_is_waited_for() {
+        const SLOW: &str = "https://docs.nyx.test/slow#part";
+        let mut p = Pane::open();
+        p.run(2, Command::Open(SLOW.into()));
+        let state = State { url: SLOW.into(), shown: URL.into(), title: "Surface".into(), loading: true, ..State::default() };
+        p.out = p.page.changed(state, p.now);
+        p.pass(PATIENCE.as_millis() as u64);
+        assert!(p.said(2).starts_with("loading"));
+        // The page before is still there, and is not what was asked for.
+        p.run(3, Command::Open(SLOW.into()));
+        assert_eq!(p.loads(), [SLOW]);
+        p.pass(400);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })), "{:?}", p.out);
+        p.arrive(SLOW, "Slow");
+        p.answer_eval(snapshot(4, 6, "Slow"));
+        assert!(p.said(3).starts_with("ok  “Slow”"));
+        // A part of the page that is there loads nothing, and is not waited for.
+        p.run(4, Command::Open("https://docs.nyx.test/slow#other".into()));
+        p.pass(400);
+        assert!(p.ran(pagescript::snapshot(6)), "{:?}", p.out);
     }
 
     #[test]
