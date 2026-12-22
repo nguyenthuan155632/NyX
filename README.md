@@ -216,6 +216,7 @@ nyx ~/work/project                                    # open a directory from an
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
 | [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs |
+| [Skills](skills/README.md) | Instructions that teach a coding agent to drive a web page with `nyx web` |
 | [Performance](docs/performance.md) | The full benchmarks and how to reproduce them |
 | [How NyX is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
 

@@ -62,6 +62,11 @@ NyX stopped.
 | `host-not-found`, `offline`, `bad-certificate` | The page cannot be opened. There is no way past a certificate error; report it. |
 | `error` | The reason follows. Fix the command or report it. |
 
+`error  no page is open` means this pane has no page of yours yet: run
+`nyx web open URL` first. A page that asks whether to leave it (unsaved
+work) is left without a question when you navigate, so do not navigate away
+from a form you have filled in before sending it.
+
 ## What the person is asked
 
 - opening a site other than the one you opened first (addresses on this
@@ -78,7 +83,8 @@ with `error` and quote it. A file chooser is the person's too. Ask them, then
 `nyx web wait`.
 
 If you are given a pane that already shows the person's own page, you see
-nothing of it until a page you opened has loaded.
+nothing of it until a page you opened has loaded. `back` stops at the first
+page you opened.
 
 ## Examples
 

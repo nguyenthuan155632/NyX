@@ -351,6 +351,9 @@ An agent here is a program in a terminal pane that drives a page with
 as text, clicks and types. It names the things on the page by references
 such as `e14`, and you see the same names.
 
+A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.md);
+[skills](../skills/README.md) says how to give it to one.
+
 The page opens beside the agent's terminal, and the keys stay with the
 terminal. The agent has that one page: the next address it opens goes in the
 same pane. After a restart of NyX the page is yours, until an agent in a
