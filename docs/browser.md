@@ -325,8 +325,8 @@ again after a restart, unless you tick their "Keep me signed in".
 the agent is you: once that site is allowed it can read what you can read
 there, such as your mail, and click what you can click. NyX asks before the
 agent goes to another site, submits a form or types a password, but **the
-first site an agent opens is not asked about**, and reading a page or
-clicking a button that is not a form's never is. Text on a page can also
+first site an agent opens is not asked about**, and reading a page, or a click
+or a key that does none of that, never is. Text on a page can also
 mislead an agent into doing something you did not ask for. So let agents
 work on sites where that is acceptable, sign out of the others, or keep the
 logins apart:
@@ -352,8 +352,16 @@ once more.
 
 An agent here is a program in a terminal pane that drives a page with
 [`nyx web`](command-line.md#web-pages): it opens an address, reads the page
-as text, clicks and types. It names the things on the page by references
-such as `e14`, and you see the same names.
+as text, clicks, types and presses keys. It names the things on the page by
+references such as `e14`, and you see the same names.
+
+It reads a long page in parts, one after the other. If the page changes
+meanwhile so that the parts no longer fit together, it is told to start again.
+
+It can press Return, Tab, Escape, Space, Backspace, Delete, the arrows, Page
+Up, Page Down, Home and End, but no shortcuts: a key it presses goes only to
+the page, never to NyX or a terminal. The page can tell that it was not you
+who pressed it, and some pages ignore such a key.
 
 A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.md);
 [skills](../skills/README.md) says how to give it to one.
@@ -379,7 +387,8 @@ cannot go back to your pages behind its first one either. This has
 - **The last steps.** Three lines under the page, with the time and how each
   ended. A small pane shows one line, or none.
 - **The mark on the page.** What the agent is about to click is outlined and
-  labelled, as in `Click e14`, for 0.8 seconds before the click lands.
+  labelled, as in `Click e14`, for 0.8 seconds before the click lands. So is
+  what gets a key, as in `Press Return in e4`.
 
 The marks on the page are a convenience: a page can draw something that
 looks the same. The bars of NyX, above and under the page, are what to
@@ -393,8 +402,8 @@ When the tab that needs you is folded away in the tab bar, the chip or the
 | It wants to | The prompt shows |
 |---|---|
 | Open a new site | The link it follows, or that it opens an address, and the whole address |
-| Submit a form | The button, where the form is sent, and every field with its value, hidden ones included. A password is named, never shown |
-| Type into a password field | How many characters, into which field, on which site |
+| Submit a form | The button, or the field and the key, where the form is sent, and every field with its value, hidden ones included. A password is named, never shown |
+| Type into a password field, or press a key there | How many characters or which key, into which field, on which site |
 | Download a file | The file's name and the site it comes from |
 
 - A new site is one other than the site the agent opened first, which is not
@@ -423,8 +432,9 @@ work that way: take over to get through them, then hand back.
 
 One such form goes through without a question, as some sites check the
 browser that way before they show anything: the first a page sends, to its own
-site, when the agent has not clicked or typed in that page. If the site's
-server sends it on to another site, or to another port, it is stopped there.
+site, when the agent has not clicked, typed or pressed a key in that page. If
+the site's server sends it on to another site, or to another port, it is
+stopped there.
 The three lines under the page do not tell of a form that goes through.
 
 These pages may not send one, and theirs is stopped as above:
@@ -442,8 +452,8 @@ stays until you answer it or take over.
 
 ### Take over and hand back
 
-**Take over** (⌘.) stops the agent at once: a click that has not landed is
-dropped, and so is an open prompt. The page is yours, and every command of
+**Take over** (⌘.) stops the agent at once: a click or a key that has not
+landed is dropped, and so is an open prompt. The page is yours, and every command of
 the agent is told that you took over. Going to another page from
 the address row while an agent drives takes over too, and so does opening
 one from the history or the bookmarks. Searching the page, looking through
@@ -510,11 +520,6 @@ time. If what you see is a receipt or the like, do not reload it.
   not only those the page takes.
 - **Sites that ask for a password before any page (HTTP Basic).** NyX does not
   ask you for it: you see the server's refusal, which can be an empty page.
-- **The rest of a long page, for an agent.** `nyx web read` ends after 60,000
-  characters and numbers the first 400 things to click or type into. It says
-  so, but an agent has no way to read on from there.
-- **Keys, for an agent.** It can type text and click, but not press a key such
-  as ↩ or Esc. A field that is sent only with ↩ needs you.
 
 ### A pane that held a page of yours
 

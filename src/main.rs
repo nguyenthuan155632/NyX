@@ -40,6 +40,7 @@ mod webdialogs;
 mod webdownloads;
 mod webhistory;
 mod webpanes;
+mod webreading;
 mod webstores;
 mod webtools;
 mod webview;

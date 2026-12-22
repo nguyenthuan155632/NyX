@@ -88,9 +88,12 @@ time. [Browser](browser.md) says what you see and what each prompt shows.
 ```sh
 nyx web open docs.nyx.test/surface   # open a page and list its references
 nyx web read                         # the page as text
+nyx web read --part 2                # go on reading a long page
 nyx web read e3 e4                   # only the text of these elements
 nyx web click e14                    # click a link or a button
 nyx web type e4 "Present modes"      # type into a field
+nyx web press Return e4              # press a key in a field, or on an element
+nyx web press PageDown               # press a key where the focus is
 nyx web wait p2 --timeout 90         # wait for the answer to a prompt
 nyx web wait                         # wait until the page is handed back or needs you
 nyx web back                         # go back a page
@@ -102,7 +105,7 @@ nyx web status                       # where the page is and who drives it
 
 When `open` goes to a pane that holds a page of yours, the program is not
 shown that page. Until a page it may open is there, `read`, `click`, `type`,
-`shot`, `back`, `forward` and `reload` end with `error  no page is open`, or
+`press`, `shot`, `back`, `forward` and `reload` end with `error  no page is open`, or
 with why its address did not load, and `status` says that no page is open.
 That page is mostly the one it opened, but it can be yours, when yours loads
 again or goes on by itself on a site the program may open without a question.
@@ -120,6 +123,37 @@ the next reply that starts with `ok` ends with a line that starts with `note`
 and says so, also when the `open` was answered before. It is not told once
 another page has taken that page's place, unless NyX stops the same there or
 the `open` was still under way.
+
+A long page is read in parts, each of up to 60,000 characters and 400
+references. The reply then ends with a line such as
+
+```
+note  part 1 of 3; nyx web read --part 2 reads on
+```
+
+and the last one with `part 3 of 3, the last`. References of all parts work
+until their element leaves the page. If the page changed in a way that
+`--part 2` would not follow part 1 any more, the reply is `stale-ref`: start
+again with `nyx web read`. If it changed only before that part, as when
+something was typed there, the part is given and a `note` says so. NyX reads
+no more than 3 million characters of a page, and says so in the last part.
+
+`press` takes one of these keys: Return, Tab, Shift+Tab, Escape, Space,
+Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, Home and End. With
+a reference that element gets the focus and the key; without one the key goes
+to what has the focus. In a field the first key acts at the end of the text,
+the next where that one left off. A key does what it does when you press it, and
+you are asked the same as for a click or for typing:
+
+- Return in a field that sends its form asks about the form.
+- Return on a link to a new site asks about the site.
+- Any key in a password field asks about the field.
+
+Some keys do something else than yours. Up and Down in a list choose the next
+entry, as its menu is for you alone. Tab goes to the first element after the
+last one, never out of the page. A page can tell such a key from one of yours,
+and may ignore it. When a key moves the focus, the reply names the element
+that has it now. There are no shortcuts: keys with ⌘ are yours.
 
 `open` and `read` give the things on the page references such as `e14`, which
 the other commands take. A command that needs your answer names its prompt,
@@ -149,8 +183,8 @@ ok  saved /Users/me/Downloads/report.pdf
 ```
 
 A message or a question a page puts up (an alert) is for you to answer. Until
-then the page answers nothing: `read`, `click`, `type` and `shot` end with
-`error` and say so with the message's text, and so does `status`. Going to
+then the page answers nothing: `read`, `click`, `type`, `press` and `shot` end
+with `error` and say so with the message's text, and so does `status`. Going to
 another address closes it. A file a page asks for is yours to choose, too:
 the click that led there ends with `error`.
 
@@ -165,7 +199,7 @@ detail; more lines may follow.
 | `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait`, ended with no answer; a prompt stays |
 | `paused` | you took over; nothing runs until you hand back |
 | `resumed` | you handed back; lists what you changed |
-| `stale-ref` | that reference has left the page; read it again |
+| `stale-ref` | that reference has left the page, or the page changed between two parts; read it again |
 | `loading` | the page was still loading when the command ended |
 | `port-closed` | nothing answers at that port of this Mac |
 | `host-not-found` | no site has that name |

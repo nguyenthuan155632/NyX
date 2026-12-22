@@ -1012,6 +1012,7 @@ fn full_sheet(ui: &mut Ui, w: f32, prompt: &Prompt, (name, private): (&str, bool
     let title: Runs = match &prompt.ask {
         Ask::Site { .. } => by_agent(" open a new site?"),
         Ask::Submit { .. } => by_agent(" submit this form?"),
+        Ask::Password { key: Some(_), .. } => by_agent(" press a key in a password field?"),
         Ask::Password { .. } => by_agent(" type into a password field?"),
         Ask::Download { host, by_page: true, .. } => {
             vec![(keep_end(ui, &clean(host), mono.0, mono.1, inner), mono), (" wants to download this file".into(), word)]
@@ -1160,8 +1161,9 @@ fn values(ui: &mut Ui, ask: &Ask, vw: f32, amount: Amount) -> Says {
             let cut = (!notes.is_empty()).then_some(ADDRESS);
             Says { lines: vec![("Action", Value::Lines(action)), ("Opens", Value::Boxed(shown, notes))], cut }
         }
-        Ask::Submit { id, name, submit } => {
-            let mut action: Runs = vec![("Press ".into(), plain)];
+        Ask::Submit { id, name, key, submit } => {
+            let press = key.map_or_else(|| "Press ".to_string(), |key| format!("Press {} in ", key.name()));
+            let mut action: Runs = vec![(press, plain)];
             action.extend(element(s, *id, name));
             let action = wrap(ui, &action, vw, FIELD_LINES, false).0;
             let (cap, split) = amount.address(ACTION_LINES);
@@ -1175,8 +1177,12 @@ fn values(ui: &mut Ui, ask: &Ask, vw: f32, amount: Amount) -> Says {
             to.extend(notes);
             Says { lines: vec![("Action", Value::Lines(action)), ("Sends to", Value::Lines(to)), ("Contents", Value::Lines(fields))], cut }
         }
-        Ask::Password { id, name, chars, host } => {
-            let mut action: Runs = vec![(format!("Type {} into ", count(*chars, "hidden character")), plain)];
+        Ask::Password { id, name, key, chars, host } => {
+            let does = match key {
+                Some(key) => format!("Press {} in ", key.name()),
+                None => format!("Type {} into ", count(*chars, "hidden character")),
+            };
+            let mut action: Runs = vec![(does, plain)];
             action.extend(element(s, *id, name));
             let action = wrap(ui, &action, vw, FIELD_LINES, false).0;
             let host = clean(host);
@@ -1415,6 +1421,7 @@ fn verb(v: Verb) -> (&'static str, Glyph, Rgba) {
         Verb::Open => ("Open", Glyph::Globe, PURPLE),
         Verb::Click => ("Click", Glyph::Pointer, PURPLE),
         Verb::Type => ("Type", Glyph::Letter, PURPLE),
+        Verb::Press => ("Press", Glyph::Letter, PURPLE),
         Verb::Read => ("Read", Glyph::Lines, PURPLE),
         Verb::Ask => ("Ask", Glyph::Ask, ORANGE),
         Verb::You => ("You", Glyph::Person, MINT),
@@ -1783,7 +1790,7 @@ mod tests {
 
     fn form(fields: Vec<FormField>) -> Ask {
         let submit = Submit { action: "https://docs.nyx.test/report".into(), method: "post".into(), fields };
-        Ask::Submit { id: 5, name: "Send report".into(), submit }
+        Ask::Submit { id: 5, name: "Send report".into(), key: None, submit }
     }
 
     fn download(name: &str) -> Ask {
@@ -1811,7 +1818,7 @@ mod tests {
             Page::asking(site("https://gpu-notes.example/adapters?from=docs.nyx.test/surface/modes&show=metal")),
             Page::asking(site(&long)),
             Page::asking(form(fields)),
-            Page::asking(Ask::Password { id: 7, name: "Password".into(), chars: 14, host: "docs.nyx.test".into() }),
+            Page::asking(Ask::Password { id: 7, name: "Password".into(), key: None, chars: 14, host: "docs.nyx.test".into() }),
             Page::asking(download("report.pdf")),
             Page::asking(download(&"very-long-name-".repeat(200))),
             Page { prompt: Some(Prompt { id: 2, ask: camera("maps.nyx.test") }), ..Page::person() },
@@ -1897,7 +1904,7 @@ mod tests {
         );
         let two = [Hit::WebTakeOver(3), Hit::WebDeny(3), Hit::WebOnce(3)];
         assert_eq!(answers(&Page::asking(form(vec![]))), two, "a form is asked about every time");
-        assert_eq!(answers(&Page::asking(Ask::Password { id: 7, name: "Password".into(), chars: 14, host: "a.test".into() })), two);
+        assert_eq!(answers(&Page::asking(Ask::Password { id: 7, name: "Password".into(), key: None, chars: 14, host: "a.test".into() })), two);
         assert_eq!(answers(&Page::failed("http://localhost:3000/", Failure::Refused)), [Hit::WebRetry(3)]);
         assert_eq!(answers(&Page::failed("https://a.test/", Failure::Offline)), [Hit::WebRetry(3)]);
         assert_eq!(answers(&Page::failed("https://a.test/", Failure::Certificate(String::new()))), []);
@@ -2093,10 +2100,21 @@ mod tests {
 
     #[test]
     fn the_password_prompt_counts_and_names() {
-        let ask = Ask::Password { id: 7, name: "Password".into(), chars: 14, host: "docs.nyx.test".into() };
+        let ask = Ask::Password { id: 7, name: "Password".into(), key: None, chars: 14, host: "docs.nyx.test".into() };
         let t = drawn(&Page::asking(ask), pane(744.0, 800.0), 1.0, true).text();
         assert!(t.contains("Let claude type into a password field?"), "{t}");
         assert!(t.contains("Type 14 hidden characters into e7 “Password”Ondocs.nyx.test"), "{t}");
+    }
+
+    #[test]
+    fn a_prompt_names_the_key_it_is_about() {
+        use crate::pagescript::Key;
+        let says = |ask| drawn(&Page::asking(ask), pane(744.0, 800.0), 1.0, true).text();
+        let t = says(Ask::Password { id: 7, name: "Password".into(), key: Some(Key::Backspace), chars: 0, host: "docs.nyx.test".into() });
+        assert!(t.contains("Let claude press a key in a password field?") && t.contains("Press Backspace in e7 “Password”"), "{t}");
+        let Ask::Submit { id, submit, .. } = form(vec![field(Some(4), "Search", "cats", false, false)]) else { panic!() };
+        let t = says(Ask::Submit { id, name: "Search".into(), key: Some(Key::Return), submit });
+        assert!(t.contains("submit this form?") && t.contains("Press Return in e5 “Search”"), "{t}");
     }
 
     #[test]
@@ -2143,7 +2161,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_hint_shows_from_another_pane() {
-        let page = Page::asking(Ask::Password { id: 7, name: "Password".into(), chars: 1, host: "a.test".into() });
+        let page = Page::asking(Ask::Password { id: 7, name: "Password".into(), key: None, chars: 1, host: "a.test".into() });
         let says = |focused| drawn(&page, pane(744.0, 800.0), 1.0, focused).text().contains("⌥⌘.Answer from the keyboard");
         assert!(says(false) && !says(true));
     }

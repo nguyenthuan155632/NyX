@@ -17,7 +17,15 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/nyx-web" ~/.claude/skills/nyx-web
 ```
 
-**Codex and other agents that read `AGENTS.md`**: point at the file from the
+**Codex** and **Cursor** read the same kind of folder, from `~/.codex/skills`
+and `~/.cursor/skills`:
+
+```sh
+ln -s "$PWD/skills/nyx-web" ~/.codex/skills/nyx-web
+ln -s "$PWD/skills/nyx-web" ~/.cursor/skills/nyx-web
+```
+
+**Agents that read only `AGENTS.md`**: point at the file from the
 project's `AGENTS.md`, or from `~/.codex/AGENTS.md` for every project:
 
 ```md

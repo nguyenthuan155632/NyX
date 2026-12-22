@@ -13,9 +13,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::actions;
-use crate::pagescript::{self, ElementKind, Found, Snapshot, Submit, Target};
+use crate::pagescript::{self, ElementKind, Found, Key, Snapshot, Submit, Target};
 use crate::tabs::Rename;
 use crate::webpanes;
+use crate::webreading::{Reading, Since};
 use crate::webview::browser::Permission;
 pub use crate::webview::browser::{Failure, Profile, State};
 
@@ -159,8 +160,10 @@ pub enum Driver {
 pub enum Ask {
     /// Open a site that was not allowed yet. `link`: the element followed, if any.
     Site { link: Option<(u32, String)>, from: String, url: String },
-    Submit { id: u32, name: String, submit: Submit },
-    Password { id: u32, name: String, chars: usize, host: String },
+    /// `key`: it is pressed in that element, which is no button then.
+    Submit { id: u32, name: String, key: Option<Key>, submit: Submit },
+    /// `key`: that is pressed there, and nothing typed.
+    Password { id: u32, name: String, key: Option<Key>, chars: usize, host: String },
     /// Keep a file the page sends. `name`: the file's, as it will be saved.
     /// `by_page`: the page sends it by itself, and no agent waits for it.
     Download { name: String, host: String, by_page: bool },
@@ -190,6 +193,7 @@ pub enum Verb {
     Open,
     Click,
     Type,
+    Press,
     Read,
     Ask,
     You,
@@ -270,8 +274,13 @@ pub struct Opener {
 pub enum Command {
     Open(String),
     Read(Vec<u32>),
+    /// Read on from an earlier `Read` of the page: its part of this number,
+    /// from 2 on.
+    Part(usize),
     Click(u32),
     Type(u32, String),
+    /// Press a key on an element, or on what has the focus.
+    Press(Key, Option<u32>),
     /// Wait for a prompt's answer (`Some(id)`), or for the person to hand
     /// back; that one ends as soon as the page needs the person.
     Wait(Option<u32>),
@@ -298,6 +307,19 @@ pub fn parse_command(args: &[String]) -> Result<Command, String> {
             let url = rest.join(" ");
             if url.trim().is_empty() { Err("open needs an address".into()) } else { Ok(Command::Open(url)) }
         }
+        "read" if rest.iter().any(|w| w.starts_with("--part")) => {
+            let number = match rest {
+                [flag, n] if flag == "--part" => Some(n.as_str()),
+                [word] => word.strip_prefix("--part="),
+                _ => None,
+            };
+            let number = number.filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
+            match number {
+                None | Some(0) => Err("--part takes the number of a part, like 2, and no reference goes with it".into()),
+                Some(1) => Ok(Command::Read(Vec::new())),
+                Some(n) => Ok(Command::Part(n)),
+            }
+        }
         "read" => Ok(Command::Read(rest.iter().map(element).collect::<Result<_, _>>()?)),
         "click" => match rest {
             [id] => Ok(Command::Click(element(id)?)),
@@ -306,6 +328,15 @@ pub fn parse_command(args: &[String]) -> Result<Command, String> {
         "type" => match rest {
             [id, text] => Ok(Command::Type(element(id)?, text.clone())),
             _ => Err("type needs a reference and one text, in quotes".into()),
+        },
+        "press" => match rest {
+            [key, on @ ..] if on.len() < 2 => {
+                let Some(key) = Key::named(key) else {
+                    return Err(format!("{key:?} is not a key it can press; those are {}", Key::ALL.map(Key::name).join(", ")));
+                };
+                Ok(Command::Press(key, on.first().map(element).transpose()?))
+            }
+            _ => Err("press needs a key, like Return, and at most one reference".into()),
         },
         "wait" => match rest {
             [] => Ok(Command::Wait(None)),
@@ -334,8 +365,8 @@ pub enum Effect {
     Forward,
     Reload,
     Stop,
-    /// The script that comes next clicks or types in the page, or the person
-    /// is asked about a form of it.
+    /// The script that comes next clicks, types or presses a key in the page,
+    /// or the person is asked about a form of it.
     Acts,
     /// `gesture`: the page may do what it may after a click of the person,
     /// such as open a window.
@@ -364,7 +395,11 @@ enum Act {
     Open { url: String, link: Option<(u32, String)> },
     Click { id: u32, name: String, href: Option<String> },
     Type { id: u32, name: String, text: String, password: bool },
+    /// `id`: `None` for the page itself, and until it is known what has the
+    /// focus. `href`: the link it follows. `password`: that is a password's.
+    Press { key: Key, id: Option<u32>, name: String, href: Option<String>, password: bool },
     Read(Vec<u32>),
+    Part(usize),
     Back,
     Forward,
     Reload,
@@ -383,7 +418,9 @@ impl Act {
             Command::Open(url) => Act::Open { url, link: None },
             Command::Read(ids) => Act::Read(ids),
             Command::Click(id) => Act::Click { id, name: String::new(), href: None },
+            Command::Part(n) => Act::Part(n),
             Command::Type(id, text) => Act::Type { id, name: String::new(), text, password: false },
+            Command::Press(key, id) => Act::Press { key, id, name: String::new(), href: None, password: false },
             Command::Back => Act::Back,
             Command::Forward => Act::Forward,
             Command::Reload => Act::Reload,
@@ -397,7 +434,8 @@ impl Act {
             Act::Open { .. } => Verb::Open,
             Act::Click { .. } => Verb::Click,
             Act::Type { .. } => Verb::Type,
-            Act::Read(_) => Verb::Read,
+            Act::Press { .. } => Verb::Press,
+            Act::Read(_) | Act::Part(_) => Verb::Read,
             Act::Back => Verb::Back,
             Act::Forward => Verb::Forward,
             Act::Reload => Verb::Reload,
@@ -424,6 +462,9 @@ impl Act {
                 };
                 format!("{what} into {}", format!("e{id} {name}").trim_end())
             }
+            Act::Press { key, id: Some(id), name, .. } => format!("{} in {}", key.name(), named(*id, name)),
+            Act::Press { key, id: None, .. } => key.name().into(),
+            Act::Part(n) => format!("part {n} of the page"),
             Act::Read(ids) if ids.is_empty() => "the page".into(),
             Act::Read(ids) => list(ids),
             Act::Back => "the page before".into(),
@@ -442,7 +483,9 @@ impl Act {
             Act::Click { id, href: Some(href), .. } => format!("click e{id}, opens {}", short(href)),
             Act::Click { id, .. } => format!("click e{id}"),
             Act::Type { id, .. } => format!("typing into e{id}"),
-            Act::Read(_) => format!("reading {}", self.subject()),
+            Act::Press { key, id, href: Some(href), .. } => format!("press {}, opens {}", key_in(*key, *id), short(href)),
+            Act::Press { key, id, .. } => format!("press {}", key_in(*key, *id)),
+            Act::Read(_) | Act::Part(_) =>format!("reading {}", self.subject()),
             Act::Back => "going back".into(),
             Act::Forward => "going forward".into(),
             Act::Reload => "loading the page again".into(),
@@ -458,7 +501,8 @@ impl Act {
             Act::Open { url, .. } => (format!("opened {}", short(url)), format!("open {}", short(url))),
             Act::Click { id, .. } => (format!("clicked e{id}"), format!("click e{id}")),
             Act::Type { id, .. } => (format!("typed into e{id}"), format!("type into e{id}")),
-            Act::Read(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
+            Act::Press { key, id, .. } => (format!("pressed {}", key_in(*key, *id)), format!("press {}", key_in(*key, *id))),
+            Act::Read(_) | Act::Part(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
             Act::Back => ("went back".into(), "go back".into()),
             Act::Forward => ("went forward".into(), "go forward".into()),
             Act::Reload => ("loaded the page again".into(), "load the page again".into()),
@@ -479,7 +523,9 @@ impl Act {
             (Act::Click { id, .. }, true) => format!("e{id} was already pressed"),
             (Act::Type { id, .. }, false) => format!("nothing was typed into e{id}"),
             (Act::Type { id, .. }, true) => format!("e{id} was already filled"),
-            (Act::Read(_), _) => "the page was not read".into(),
+            (Act::Press { key, .. }, false) => format!("{} was not pressed", key.name()),
+            (Act::Press { key, .. }, true) => format!("{} was already pressed", key.name()),
+            (Act::Read(_) | Act::Part(_), _) => "the page was not read".into(),
             (Act::Shot(_), false) => "no picture was taken".into(),
             (Act::Shot(_), true) => "the picture was being taken".into(),
             (Act::Download { name, .. }, _) => format!("{} was not downloaded", quoted(name)),
@@ -492,7 +538,7 @@ impl Act {
     fn cut_note(&self) -> &'static str {
         match self {
             Act::Open { .. } => "not opened",
-            Act::Click { .. } => "not pressed",
+            Act::Click { .. } | Act::Press { .. } => "not pressed",
             Act::Type { .. } => "not typed",
             Act::Download { .. } => "not downloaded",
             _ => "stopped",
@@ -512,10 +558,10 @@ impl Act {
 enum Stage {
     /// The element is asked what acting on it would do.
     Describe(u64),
-    /// The click is shown on the page and lands at this time.
+    /// The click, or the key, is shown on the page and lands at this time.
     Lands(Instant),
-    /// The click itself. The script refuses it when what a form sends is no
-    /// longer what the last `describe` told.
+    /// The click or the key itself. The script refuses it when what a form
+    /// sends is no longer what was told when it was described.
     Press(u64),
     Fill(u64),
     /// The page loads. `quiet`: when it counts as settled if no load starts.
@@ -558,9 +604,11 @@ struct Job {
     /// What the page opened tried meanwhile and was refused, told with a
     /// result that is good.
     aside: Option<String>,
+    /// What a key gave the focus to.
+    focus: Option<(u32, String)>,
 }
 
-/// A click that ended well and led nowhere yet.
+/// A click, or a key, that ended well and led nowhere yet.
 #[derive(Debug)]
 struct Late {
     /// Where the form goes that the person allowed with it.
@@ -668,6 +716,8 @@ pub struct Page {
     /// The tags of the scripts that may hand out numbers and are not
     /// answered yet.
     numbering: Vec<u64>,
+    /// The page as the agent last read it from the start, to read on in.
+    reading: Option<Reading>,
     /// The last prompt number given.
     prompts: u32,
     asked: Option<Asked>,
@@ -766,6 +816,7 @@ impl Page {
             tag: 0,
             next: 1,
             numbering: Vec::new(),
+            reading: None,
             prompts: 0,
             asked: None,
             offered: None,
@@ -892,6 +943,7 @@ impl Page {
     /// The page of a load took the place of the one before.
     pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
+        self.reading = None;
         let coming = self.coming.take();
         if matches!(self.driver, Driver::Agent(_)) && self.floor.is_some_and(|floor| self.state.behind < floor) {
             // The page itself went back to one of the person's.
@@ -1098,7 +1150,7 @@ impl Page {
             return out;
         }
         let link = match self.job.as_ref().map(|job| &job.act) {
-            Some(Act::Click { id, name, .. }) => Some((*id, name.clone())),
+            Some(Act::Click { id, name, .. } | Act::Press { id: Some(id), name, .. }) => Some((*id, name.clone())),
             Some(Act::Open { link, .. }) => link.clone(),
             _ => None,
         };
@@ -1444,11 +1496,7 @@ impl Page {
             let parsed = result.clone().and_then(|json| pagescript::parse_snapshot(&json));
             // Also when nobody wants the answer any more: these numbers are
             // on the page.
-            let next = match (&parsed, &result) {
-                (Ok(s), _) => Some(s.next),
-                (_, Ok(json)) => pagescript::parse_changes_next(json).ok().flatten(),
-                _ => None,
-            };
+            let next = result.as_deref().ok().and_then(pagescript::parse_next);
             self.next = self.next.max(next.unwrap_or(0));
             snapshot = Some(parsed);
         }
@@ -1467,11 +1515,16 @@ impl Page {
                 Ok(Found::Stale) => self.stale(&mut out),
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
-            Stage::Press(t) if t == tag => match result.map(|json| pagescript::parse_done(&json)) {
-                Ok(Ok(Found::Yes(()))) => self.pressed(None, now),
-                Ok(Ok(Found::Stale)) => self.stale(&mut out),
+            Stage::Press(t) if t == tag => match result.map(|json| (pagescript::parse_done(&json), pagescript::parse_focus(&json))) {
+                Ok((Ok(Found::Yes(())), focus)) => {
+                    if let Some(job) = &mut self.job {
+                        job.focus = focus;
+                    }
+                    self.pressed(None, now);
+                }
+                Ok((Ok(Found::Stale), _)) => self.stale(&mut out),
                 // Refused, with the reason.
-                Ok(Err(e)) => self.finish(no_answer(&e), &mut out),
+                Ok((Err(e), _)) => self.finish(no_answer(&e), &mut out),
                 // A page that is already leaving cannot answer.
                 Err(e) => self.pressed(Some(e), now),
             },
@@ -1500,7 +1553,7 @@ impl Page {
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
             Stage::Number(t) if t == tag => match snapshot {
-                Some(Ok(s)) => self.numbered(&s, now, &mut out),
+                Some(Ok(s)) => self.numbered(s, now, &mut out),
                 Some(Err(e)) => self.unnumbered(&e, now, &mut out),
                 None => {}
             },
@@ -1533,15 +1586,16 @@ impl Page {
         self.settle(out, now)
     }
 
-    /// Time passed: delays before a click lands, loads that take too long.
+    /// Time passed: delays before a click or a key lands, loads that take too
+    /// long.
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if let Some(job) = &self.job {
             let (stage, line, late) = (job.stage, job.line, job.until <= now);
             match stage {
                 Stage::Lands(at) if at <= now => {
-                    if let Act::Click { id, .. } = job.act {
-                        let tag = self.press(id, &mut out);
+                    if let Some(script) = lands(&job.act) {
+                        let tag = self.press(script, &mut out);
                         self.stage(Stage::Press(tag), now);
                     }
                     if let Some(line) = line {
@@ -1658,7 +1712,10 @@ impl Page {
         let stage = match &held {
             // Not described again: the script compares the form with what it
             // said when the person was asked.
-            Act::Click { id, .. } => Stage::Press(self.press(*id, &mut out)),
+            Act::Click { .. } | Act::Press { .. } => {
+                let Some(script) = lands(&held) else { return self.settle(out, now) };
+                Stage::Press(self.press(script, &mut out))
+            }
             Act::Type { id, text, password, .. } => Stage::Fill(self.fill(*id, text, *password, &mut out)),
             Act::Open { url, .. } => {
                 arrived = self.same_page(url);
@@ -1687,6 +1744,7 @@ impl Page {
                 _ => None,
             },
             aside: None,
+            focus: None,
         });
         self.settle(out, now)
     }
@@ -1769,7 +1827,7 @@ impl Page {
                 if let Some(line) = job.line {
                     self.note(line, if begun { "you took over" } else { job.act.cut_note() });
                 }
-                if let Act::Click { id, .. } = job.act
+                if let Act::Click { id, .. } | Act::Press { id: Some(id), .. } = job.act
                     && !begun
                 {
                     wanted = Some((id, "press"));
@@ -1788,6 +1846,7 @@ impl Page {
             out.extend(asked.held.no_download());
             wanted = match asked.prompt.ask {
                 Ask::Submit { id, .. } | Ask::Site { link: Some((id, _)), .. } => Some((id, "press")),
+                Ask::Password { id, key: Some(_), .. } => Some((id, "press a key in")),
                 Ask::Password { id, .. } => Some((id, "type into")),
                 Ask::Site { link: None, .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
             };
@@ -1857,6 +1916,7 @@ impl Page {
             by: now,
             sends: None,
             aside: None,
+            focus: None,
         });
         out.push(Effect::Redraw);
         self.settle(out, now)
@@ -1992,6 +2052,7 @@ impl Page {
             self.taken(now);
         }
         self.driver = Driver::Person;
+        self.reading = None;
         self.theirs = false;
         self.floor = None;
         self.coming = None;
@@ -2100,12 +2161,12 @@ impl Page {
         self.tag
     }
 
-    /// The tag of the click on element `id`, sent to the page: a click like
-    /// the person's, or a link to a new window would do nothing.
-    fn press(&mut self, id: u32, out: &mut Vec<Effect>) -> u64 {
+    /// The tag of `script`, a click or a key (see `lands`), sent to the page:
+    /// one like the person's, or a link to a new window would do nothing.
+    fn press(&mut self, script: String, out: &mut Vec<Effect>) -> u64 {
         self.tag += 1;
         out.push(Effect::Acts);
-        out.push(Effect::Eval { tag: self.tag, script: pagescript::click(id), gesture: true });
+        out.push(Effect::Eval { tag: self.tag, script, gesture: true });
         self.tag
     }
 
@@ -2213,7 +2274,7 @@ impl Page {
     }
 
     fn status_text(&self) -> String {
-        if let Some(Job { act: Act::Click { href: Some(href), .. }, stage: Stage::Lands(_), .. }) = &self.job {
+        if let Some(Job { act: Act::Click { href: Some(href), .. } | Act::Press { href: Some(href), .. }, stage: Stage::Lands(_), .. }) = &self.job {
             return href.clone();
         }
         match &self.shown {
@@ -2243,11 +2304,12 @@ impl Page {
         self.driver = Driver::Agent(name);
         self.resumed = None;
         self.notice = None;
-        if !matches!(act, Act::Read(_) | Act::Shot(_)) {
+        if !matches!(act, Act::Read(_) | Act::Part(_) | Act::Shot(_)) {
             self.late = None;
         }
         out.push(Effect::Redraw);
         if let Act::Open { url, .. } = &mut act {
+            self.reading = None;
             self.calm();
             *url = address(url, &self.shared.search);
             self.anew(url);
@@ -2270,13 +2332,14 @@ impl Page {
             by: now,
             sends: None,
             aside: None,
+            focus: None,
         });
         // One that failed to open for it can be tried again, and says why.
         let own = self.own_failure() && !matches!(act, Act::Back | Act::Forward);
         if self.theirs && !own && !matches!(act, Act::Open { .. }) {
             return self.finish(NOT_YOURS.into(), out);
         }
-        if matches!(act, Act::Read(_) | Act::Click { .. } | Act::Type { .. } | Act::Shot(_)) {
+        if matches!(act, Act::Read(_) | Act::Part(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(_)) {
             // The page under an error page is not the one the agent asked for.
             match &self.shown {
                 Shown::Failed { url, failure } => return self.finish(failure_reply(url, failure), out),
@@ -2312,6 +2375,23 @@ impl Page {
             Act::Click { id, .. } | Act::Type { id, .. } => {
                 let tag = self.eval(pagescript::describe(id), out);
                 self.stage(Stage::Describe(tag), now);
+            }
+            Act::Press { key, id, .. } => {
+                let tag = self.eval(pagescript::describe_key(id, key, self.next), out);
+                self.numbering.push(tag);
+                self.stage(Stage::Describe(tag), now);
+            }
+            Act::Part(n) if self.reading.is_none() => {
+                self.finish(format!("stale-ref  there is no part {n}: the page that is there was not read from its start yet; run nyx web read"), out);
+            }
+            Act::Part(n) if self.reading.as_ref().is_some_and(|r| n > r.parts()) => {
+                let parts = self.reading.as_ref().map_or(0, Reading::parts);
+                self.finish(format!("error  there is no part {n}: the page has {}", count(parts, "part")), out);
+            }
+            Act::Part(_) => {
+                self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
+                let tag = self.number(out);
+                self.stage(Stage::Number(tag), now);
             }
             Act::Read(ids) if ids.is_empty() => {
                 self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
@@ -2370,6 +2450,12 @@ impl Page {
                 name.clone_from(&label);
                 *password = target.password;
             }
+            Act::Press { id, name, href, password, .. } => {
+                *id = target.id;
+                name.clone_from(&label);
+                href.clone_from(&target.href);
+                *password = target.password;
+            }
             _ => return,
         }
         let act = job.act.clone();
@@ -2385,7 +2471,7 @@ impl Page {
                 }
                 if target.password {
                     let host = host(self.here()).unwrap_or_default();
-                    return self.ask(Ask::Password { id, name: label, chars: text.chars().count(), host }, None, out);
+                    return self.ask(Ask::Password { id, name: label, key: None, chars: text.chars().count(), host }, None, out);
                 }
                 self.eval(pagescript::mark(&[id], &format!("Type e{id}"), LANDS.as_millis() as u32), out);
                 let tag = self.fill(id, &text, false, out);
@@ -2395,20 +2481,44 @@ impl Page {
                 if let Some(submit) = target.submit {
                     // The page may not send by itself what is asked about.
                     out.push(Effect::Acts);
-                    return self.ask(Ask::Submit { id, name: label, submit }, None, out);
+                    return self.ask(Ask::Submit { id, name: label, key: None, submit }, None, out);
                 }
                 if let Some(href) = target.href
                     && host(&href).is_some_and(|to| !self.reachable(&to))
                 {
                     return self.ask_site(Some((id, label)), href, out);
                 }
-                self.eval(pagescript::mark(&[id], &format!("Click e{id}"), LANDS.as_millis() as u32), out);
-                self.stage(Stage::Lands(now + LANDS), now + LANDS);
-                if let Some(line) = line {
-                    self.note(line, "lands in 0.8 s");
+                self.lands_soon(&[id], &format!("Click e{id}"), line, now, out);
+            }
+            Act::Press { key, id, .. } => {
+                // The page itself holds no form, no password and no link.
+                if let Some(id) = id {
+                    if let Some(submit) = target.submit {
+                        out.push(Effect::Acts);
+                        return self.ask(Ask::Submit { id, name: label, key: Some(key), submit }, None, out);
+                    }
+                    if target.password {
+                        let host = host(self.here()).unwrap_or_default();
+                        return self.ask(Ask::Password { id, name: label, key: Some(key), chars: 0, host }, None, out);
+                    }
+                    if let Some(href) = target.href
+                        && host(&href).is_some_and(|to| !self.reachable(&to))
+                    {
+                        return self.ask_site(Some((id, label)), href, out);
+                    }
                 }
+                self.lands_soon(id.as_slice(), &format!("Press {}", key_in(key, id)), line, now, out);
             }
             _ => {}
+        }
+    }
+
+    /// Shows on the page what is about to be done to `ids`, before it lands.
+    fn lands_soon(&mut self, ids: &[u32], label: &str, line: Option<u64>, now: Instant, out: &mut Vec<Effect>) {
+        self.eval(pagescript::mark(ids, label, LANDS.as_millis() as u32), out);
+        self.stage(Stage::Lands(now + LANDS), now + LANDS);
+        if let Some(line) = line {
+            self.note(line, "lands in 0.8 s");
         }
     }
 
@@ -2438,11 +2548,14 @@ impl Page {
             let tag = self.number(out);
             return self.stage(Stage::Number(tag), now);
         }
+        // On another page something else has it.
+        let focus = job.focus.take().filter(|_| !job.arrived);
         if let (Act::Back | Act::Forward, Some(line)) = (&job.act, job.line) {
             let text = short(&self.state.url).to_string();
             self.rewrite(line, text);
         }
-        self.finish(format!("ok  {}", self.name()), out);
+        let focus = focus.map(|(id, name)| format!(", the focus is on {}", named(id, &tidy(&name))));
+        self.finish(format!("ok  {}{}", self.name(), focus.unwrap_or_default()), out);
     }
 
     /// The page's title in quotes, or its address when it has none.
@@ -2452,7 +2565,7 @@ impl Page {
     }
 
     /// The elements are numbered: the result of an `open` or a `read`.
-    fn numbered(&mut self, s: &Snapshot, now: Instant, out: &mut Vec<Effect>) {
+    fn numbered(&mut self, mut s: Snapshot, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
         if matches!(job.act, Act::Open { .. }) && s.elements.is_empty() && s.text.trim().is_empty() {
             // It went on to the next page before it answered.
@@ -2468,16 +2581,35 @@ impl Page {
             }
         }
         if matches!(job.act, Act::Read(_)) {
-            let n = if s.new.is_empty() { s.elements.len() } else { s.new.len() };
+            let n = if s.new.is_empty() { references(&s) } else { s.new.len() };
             if let Some(line) = job.line {
                 self.rewrite(line, format!("the page, {}", count(n, "reference")));
             }
-            return self.finish(format!("ok  {}\n{}", contents(s), s.text), out);
+            let reading = Reading::new(std::mem::take(&mut s.text));
+            let text = format!("ok  {}\n{}{}", contents(&s), reading.part(1), part_note(1, reading.parts(), s.over));
+            self.reading = Some(reading);
+            return self.finish(text, out);
+        }
+        if let Act::Part(n) = job.act {
+            let line = job.line;
+            let since = self.reading.as_mut().map_or(Since::Changed, |r| r.goes_on(n, std::mem::take(&mut s.text)));
+            let Some(reading) = self.reading.as_ref().filter(|_| since != Since::Changed) else {
+                self.reading = None;
+                let text = format!("stale-ref  the page changed since it was read, so what follows is no longer part {n}; read it from the start with nyx web read");
+                return self.finish(text, out);
+            };
+            let (parts, marks) = (reading.parts(), reading.marks(n));
+            let changed = if since == Since::Before { "\nnote  the page changed before this part since that was read; this part is as it was" } else { "" };
+            let text = format!("ok  part {n} of {parts}\n{}{changed}{}", reading.part(n), part_note(n, parts, s.over));
+            if let Some(line) = line {
+                self.rewrite(line, format!("part {n} of the page, {}", count(marks, "reference")));
+            }
+            return self.finish(text, out);
         }
         let title = tidy(&s.title);
         let title = if title.is_empty() { short(&s.url).to_string() } else { quoted(&title) };
-        let what = if s.forms > 0 { count(s.forms as usize, "form") } else { count(s.elements.len(), "reference") };
-        self.finish(format!("ok  {title}, {what}{}", listing(s)), out);
+        let what = if s.forms > 0 { count(s.forms as usize, "form") } else { count(references(&s), "reference") };
+        self.finish(format!("ok  {title}, {what}{}", listing(&s)), out);
     }
 
     /// The elements could not be numbered. A page that went on to another
@@ -2493,7 +2625,7 @@ impl Page {
 
     fn stale(&mut self, out: &mut Vec<Effect>) {
         let what = match self.job.as_ref().map(|job| &job.act) {
-            Some(Act::Click { id, .. } | Act::Type { id, .. }) => format!("e{id} has left the page"),
+            Some(Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. }) => format!("e{id} has left the page"),
             Some(Act::Read(ids)) if ids.len() == 1 => format!("e{} has left the page", ids[0]),
             _ => "one of those has left the page".into(),
         };
@@ -2505,7 +2637,7 @@ impl Page {
         let Some(mut job) = self.job.take() else { return };
         let word = text.split_whitespace().next().unwrap_or_default().to_string();
         let word = word.as_str();
-        if word == "ok" && matches!(job.act, Act::Click { .. }) && !job.arrived {
+        if word == "ok" && matches!(job.act, Act::Click { .. } | Act::Press { .. }) && !job.arrived {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
         // One it has no room for is told with the next.
@@ -2573,6 +2705,9 @@ impl Page {
             Ask::Site { link, url, .. } => {
                 let wants = format!("open {}", host(url).unwrap_or_default());
                 (wants.clone(), wants, link.as_ref().map(|l| l.0))
+            }
+            Ask::Submit { id, name, key: Some(key), .. } | Ask::Password { id, name, key: Some(key), .. } => {
+                (format!("press {} in {}", key.name(), named(*id, name)), format!("press {}", key_in(*key, Some(*id))), Some(*id))
             }
             Ask::Submit { id, name, .. } => (format!("press {}", named(*id, name)), format!("press e{id}"), Some(*id)),
             Ask::Password { id, name, .. } => (format!("type into {}", named(*id, name)), format!("type into e{id}"), Some(*id)),
@@ -2838,6 +2973,7 @@ fn needs_permission(prompt: &Prompt) -> String {
     let what = match &prompt.ask {
         Ask::Site { url, .. } => format!("open {}", host(url).unwrap_or_default()),
         Ask::Submit { .. } => "submit form".into(),
+        Ask::Password { key: Some(key), .. } => format!("press {} in a password field", key.name()),
         Ask::Password { .. } => "type into a password field".into(),
         Ask::Download { name, host, .. } => format!("download {} from {}", quoted(&tidy(name)), tidy(host)),
         Ask::Permission { what, .. } => (*what).to_string(),
@@ -2871,11 +3007,42 @@ fn local_port(url: &str) -> Option<u16> {
     LOOPBACK.contains(&host.as_str()).then_some(port.unwrap_or(default))
 }
 
+/// The script of what lands on the page after it was shown there: a click or
+/// a key.
+fn lands(act: &Act) -> Option<String> {
+    match act {
+        Act::Click { id, .. } => Some(pagescript::click(*id)),
+        Act::Press { key, id, password, .. } => Some(pagescript::press(*id, *key, *password)),
+        _ => None,
+    }
+}
+
+/// `Return in e4`, or only the key when it is for the page.
+fn key_in(key: Key, id: Option<u32>) -> String {
+    id.map_or_else(|| key.name().to_string(), |id| format!("{} in e{id}", key.name()))
+}
+
+/// How many references a page has.
+fn references(s: &Snapshot) -> usize {
+    s.elements.len() + s.more as usize
+}
+
+/// The line after part `n` of `parts` that says how to read on, or that it is
+/// the last. Nothing for a page in one part. `over`: NyX reads no further.
+fn part_note(n: usize, parts: usize, over: bool) -> String {
+    match n {
+        _ if parts < 2 => String::new(),
+        n if n < parts => format!("\nnote  part {n} of {parts}; nyx web read --part {} reads on", n + 1),
+        _ if over => format!("\nnote  part {n} of {parts}, the last NyX reads, though the page goes on"),
+        _ => format!("\nnote  part {n} of {parts}, the last"),
+    }
+}
+
 /// `1 table, 1 code block`: what a page read holds.
 fn contents(s: &Snapshot) -> String {
     let parts = [(s.tables, "table"), (s.code_blocks, "code block"), (s.forms, "form")];
     let parts: Vec<String> = parts.iter().filter(|p| p.0 > 0).map(|&(n, what)| count(n as usize, what)).collect();
-    if parts.is_empty() { count(s.elements.len(), "reference") } else { parts.join(", ") }
+    if parts.is_empty() { count(references(s), "reference") } else { parts.join(", ") }
 }
 
 /// The elements of a page, one a line in columns, each line after a break.
@@ -2890,8 +3057,8 @@ fn listing(s: &Snapshot) -> String {
         let row = format!("\n{id:id_w$}  {:kind_w$}  {name}", kind_word(e.kind));
         out.push_str(row.trim_end_matches(' '));
     }
-    if s.elements.len() > LISTED {
-        out.push_str(&format!("\n{} more, in nyx web read", s.elements.len() - LISTED));
+    if references(s) > shown.len() {
+        out.push_str(&format!("\n{} more, in nyx web read", references(s) - shown.len()));
     }
     out
 }
@@ -3410,6 +3577,296 @@ mod tests {
         assert_eq!(p.said(4), "stale-ref  e3 has left the page; read it again");
     }
 
+    /// `page` is what `describeKey` answers for element `id`.
+    fn gets_key(id: Option<u32>, next: u32, mut page: serde_json::Value) -> serde_json::Value {
+        page["id"] = json!(id);
+        page["next"] = json!(next);
+        page
+    }
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_key_and_a_part_are_parsed() {
+        let parse = |list: &[&str]| parse_command(&words(list));
+        assert_eq!(parse(&["press", "Return", "e4"]), Ok(Command::Press(Key::Return, Some(4))));
+        assert_eq!(parse(&["press", "enter"]), Ok(Command::Press(Key::Return, None)));
+        assert_eq!(parse(&["press", "shift+tab"]), Ok(Command::Press(Key::BackTab, None)));
+        assert!(parse(&["press"]).unwrap_err().starts_with("press needs a key"));
+        assert!(parse(&["press", "Return", "e4", "e5"]).unwrap_err().starts_with("press needs a key"));
+        assert!(parse(&["press", "Return", "4"]).unwrap_err().contains("not a reference"));
+        // The shortcuts of NyX and of the person are none of its keys.
+        for key in ["cmd+w", "⌘W", "ctrl+c", "a", "e4", ""] {
+            let e = parse(&["press", key]).unwrap_err();
+            assert!(e.contains("not a key it can press") && e.contains("Return, Tab, Shift+Tab"), "{e}");
+        }
+        assert_eq!(parse(&["read", "--part", "2"]), Ok(Command::Part(2)));
+        assert_eq!(parse(&["read", "--part=12"]), Ok(Command::Part(12)));
+        assert_eq!(parse(&["read", "--part", "1"]), Ok(Command::Read(vec![])));
+        assert_eq!(parse(&["read", "e3"]), Ok(Command::Read(vec![3])));
+        for bad in [&["read", "--part"][..], &["read", "--part", "0"], &["read", "--part", "-1"], &["read", "--part="], &["read", "--part", "x"], &["read", "--part", "2", "e3"], &["read", "e3", "--part", "2"], &["read", "--parts"]] {
+            assert!(parse(bad).unwrap_err().starts_with("--part takes"), "{bad:?}");
+        }
+    }
+
+    /// A page of `lines` lines, each of 100 characters.
+    fn long(lines: usize) -> serde_json::Value {
+        let mut page = snapshot(4, 4, "Surface");
+        page["text"] = json!((0..lines).map(|i| format!("{i:<99}\n")).collect::<String>());
+        page
+    }
+
+    #[test]
+    fn a_long_page_is_read_on_part_by_part() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        p.answer_eval(long(1450));
+        let said = p.said(2);
+        assert!(said.starts_with("ok  1 table, 1 code block\n0 "), "{said}");
+        assert!(said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"));
+        p.run(3, Command::Part(2));
+        // It asks the person nothing and does nothing in the page.
+        assert!(p.ran(pagescript::snapshot(4)) && !p.out.contains(&Effect::Acts));
+        p.answer_eval(long(1450));
+        let said = p.said(3);
+        assert!(said.starts_with("ok  part 2 of 3\n600 ") && said.ends_with("\nnote  part 2 of 3; nyx web read --part 3 reads on"), "{said}");
+        assert_eq!(p.log().last(), Some(&(Verb::Read, "part 2 of the page, 0 references", "ok")));
+        p.run(4, Command::Part(3));
+        p.answer_eval(long(1450));
+        let said = p.said(4);
+        assert!(said.starts_with("ok  part 3 of 3\n1200 ") && said.ends_with("1449\nnote  part 3 of 3, the last"), "{said}");
+        p.run(5, Command::Part(4));
+        assert_eq!(p.said(5), "error  there is no part 4: the page has 3 parts");
+        // Something the page was refused is told as well.
+        p.out = p.page.refused("https://docs.nyx.test/x", "no form", p.now);
+        p.run(6, Command::Part(2));
+        p.answer_eval(long(1450));
+        assert!(p.said(6).ends_with("reads on\nnote  no form"));
+    }
+
+    #[test]
+    fn a_page_longer_than_nyx_reads_says_so_at_the_end() {
+        let mut p = Pane::open();
+        let mut page = long(700);
+        page["over"] = json!(true);
+        p.run(2, Command::Read(vec![]));
+        p.answer_eval(page.clone());
+        assert!(p.said(2).ends_with("part 1 of 2; nyx web read --part 2 reads on"));
+        p.run(3, Command::Part(2));
+        p.answer_eval(page);
+        assert!(p.said(3).ends_with("\nnote  part 2 of 2, the last NyX reads, though the page goes on"));
+    }
+
+    #[test]
+    fn a_part_of_a_page_that_changed_is_never_given_as_the_next() {
+        let mut p = Pane::open();
+        // Never read from its start.
+        p.run(2, Command::Part(2));
+        assert!(p.said(2).starts_with("stale-ref  there is no part 2") && p.said(2).ends_with("run nyx web read"));
+        let read = |p: &mut Pane| {
+            p.run(3, Command::Read(vec![]));
+            p.answer_eval(long(1450));
+            assert!(p.said(3).starts_with("ok"));
+        };
+        read(&mut p);
+        p.run(4, Command::Part(2));
+        p.answer_eval(long(3));
+        assert_eq!(p.said(4), "stale-ref  the page changed since it was read, so what follows is no longer part 2; read it from the start with nyx web read");
+        // What was typed before the part leaves what follows as it was.
+        read(&mut p);
+        let mut typed = long(1450);
+        typed["text"] = json!(typed["text"].as_str().unwrap().replacen("5  ", "five", 1));
+        p.run(5, Command::Part(2));
+        p.answer_eval(typed);
+        let said = p.said(5);
+        assert!(said.starts_with("ok  part 2 of 3\n600 ") && said.contains("\nnote  the page changed before this part"), "{said}");
+        // Another page, also one with the same words.
+        read(&mut p);
+        p.arrive(URL, "Surface");
+        p.run(6, Command::Part(2));
+        assert!(p.said(6).starts_with("stale-ref"));
+        read(&mut p);
+        p.run(7, Command::Open(format!("{URL}#modes")));
+        p.pass(400);
+        p.answer_eval(long(1450));
+        p.run(8, Command::Part(2));
+        assert!(p.said(8).starts_with("stale-ref"));
+        // The person has the page.
+        read(&mut p);
+        p.take_over();
+        p.run(9, Command::Part(2));
+        assert_eq!(p.said(9), "paused  the person has the page");
+    }
+
+    #[test]
+    fn a_key_is_shown_then_lands_like_a_click() {
+        let mut p = Pane::open();
+        p.run(2, Command::Press(Key::Down, Some(3)));
+        assert!(p.ran(pagescript::describe_key(Some(3), Key::Down, 4)));
+        p.answer_eval(gets_key(Some(3), 4, field("City", false)));
+        assert!(p.ran(pagescript::mark(&[3], "Press Down in e3", 800)) && !p.out.contains(&Effect::Acts));
+        assert_eq!(p.log()[1], (Verb::Press, "Down in e3 “City”", "lands in 0.8 s"));
+        assert_eq!(p.page.view().now, "press Down in e3");
+        p.pass(800);
+        let at = p.out.iter().position(|e| matches!(e, Effect::Eval { script, gesture: true, .. } if *script == pagescript::press(Some(3), Key::Down, false)));
+        assert!(at.is_some_and(|at| at > 0 && p.out[at - 1] == Effect::Acts), "{:?}", p.out);
+        p.answer_eval(json!({ "done": true, "focus": { "id": 7, "name": "Paris" }, "next": 8 }));
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Surface”, the focus is on e7 “Paris”");
+        assert_eq!(p.page.view().last, "pressed Down in e3");
+        // What left the page, before and after it was shown.
+        p.run(3, Command::Press(Key::Tab, Some(3)));
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(3), "stale-ref  e3 has left the page; read it again");
+        p.run(4, Command::Press(Key::Tab, Some(3)));
+        p.answer_eval(gets_key(Some(3), 4, field("City", false)));
+        p.pass(800);
+        p.answer_eval(json!({ "stale": true }));
+        assert_eq!(p.said(4), "stale-ref  e3 has left the page; read it again");
+    }
+
+    #[test]
+    fn a_key_goes_to_what_has_the_focus() {
+        let mut p = Pane::open();
+        p.run(2, Command::Press(Key::Backspace, None));
+        assert!(p.ran(pagescript::describe_key(None, Key::Backspace, 4)));
+        // It had no number yet.
+        p.answer_eval(gets_key(Some(4), 5, field("City", false)));
+        p.pass(800);
+        assert!(p.ran(pagescript::press(Some(4), Key::Backspace, false)));
+        p.answer_eval(done());
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        // Nothing has it: the page itself.
+        p.run(3, Command::Press(Key::PageDown, None));
+        assert!(p.ran(pagescript::describe_key(None, Key::PageDown, 5)));
+        p.answer_eval(gets_key(None, 5, json!({ "kind": "other", "name": "", "href": null, "password": false, "submit": null })));
+        assert!(p.ran(pagescript::mark(&[], "Press PageDown", 800)));
+        assert_eq!(p.log().last(), Some(&(Verb::Press, "PageDown", "lands in 0.8 s")));
+        p.pass(800);
+        assert!(p.ran(pagescript::press(None, Key::PageDown, false)));
+        // A number given while the person took over is used up too.
+        p.answer_eval(done());
+        p.pass(400);
+        p.run(4, Command::Press(Key::Tab, None));
+        let tag = p.tag_of("describeKey");
+        p.take_over();
+        assert_eq!(p.said(4), "paused  the person took over, Tab was not pressed");
+        p.answer_tag(tag, gets_key(Some(9), 10, field("City", false)));
+        assert!(p.silent());
+        assert_eq!(p.page.next, 10);
+    }
+
+    #[test]
+    fn return_in_a_field_asks_before_it_sends_the_form() {
+        let mut p = Pane::open();
+        let asks = |p: &mut Pane, ticket| {
+            p.run(ticket, Command::Press(Key::Return, Some(5)));
+            // Also when the field is a password's: one question is enough.
+            let mut page = gets_key(Some(5), 6, form("https://docs.nyx.test/report"));
+            page["password"] = json!(true);
+            p.answer_eval(page);
+            assert!(p.out.contains(&Effect::Acts) && !p.ran(pagescript::press(Some(5), Key::Return, true)));
+        };
+        asks(&mut p, 2);
+        assert_eq!(p.said(2), "needs-permission p1  submit form");
+        assert!(matches!(p.prompt().map(|p| &p.ask), Some(Ask::Submit { id: 5, key: Some(Key::Return), .. })));
+        assert_eq!(p.log()[1], (Verb::Ask, "press Return in e5 “Send report”", "waiting for you"));
+        assert_eq!(p.page.view().now, "press Return in e5, if you allow it");
+        p.pass(600_000);
+        assert!(p.out.is_empty());
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Always);
+        assert!(p.out.is_empty());
+        p.answer(Answer::Once);
+        assert!(p.out.contains(&Effect::Form(Some("https://docs.nyx.test/report".into()))));
+        assert!(p.ran(pagescript::press(Some(5), Key::Return, true)) && p.out.contains(&Effect::Acts));
+        p.answer_eval(done());
+        p.arrive("https://docs.nyx.test/report", "Thank you");
+        assert_eq!(p.said(3), "ok  “Thank you”");
+        // Refused, and nothing is pressed.
+        asks(&mut p, 4);
+        p.run(5, Command::Wait(Some(2)));
+        p.answer(Answer::Deny);
+        assert_eq!(p.said(5), DENIED);
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Form(Some(_)))) && !p.ran(pagescript::press(Some(5), Key::Return, true)));
+    }
+
+    #[test]
+    fn any_key_in_a_password_field_asks_first() {
+        let mut p = Pane::open();
+        for (i, key) in Key::ALL.into_iter().enumerate() {
+            let (ticket, prompt) = (10 + 2 * i as u64, 1 + i as u32);
+            p.run(ticket, Command::Press(key, Some(7)));
+            p.answer_eval(gets_key(Some(7), 8, field("Password", true)));
+            assert_eq!(p.said(ticket), format!("needs-permission p{prompt}  press {} in a password field", key.name()));
+            assert!(!p.out.contains(&Effect::Acts));
+            p.run(ticket + 1, Command::Wait(Some(prompt)));
+            p.answer(Answer::Once);
+            assert!(p.ran(pagescript::press(Some(7), key, true)));
+            p.answer_eval(done());
+            p.pass(400);
+            assert!(p.said(ticket + 1).starts_with("ok"));
+        }
+    }
+
+    #[test]
+    fn a_key_that_follows_a_link_asks_for_its_site() {
+        let mut p = Pane::open();
+        p.run(2, Command::Press(Key::Return, Some(21)));
+        p.answer_eval(gets_key(Some(21), 22, link("Adapter list", "https://gpu-notes.example/adapters")));
+        assert_eq!(p.said(2), "needs-permission p1  open gpu-notes.example");
+        assert!(matches!(p.prompt().map(|p| &p.ask), Some(Ask::Site { link: Some((21, _)), .. })));
+        p.answer(Answer::Deny);
+        // Its own site: shown where it leads, as for a click. A script that
+        // goes elsewhere is asked about too.
+        p.run(3, Command::Press(Key::Return, Some(3)));
+        p.answer_eval(gets_key(Some(3), 22, link("Modes", URL)));
+        assert_eq!(p.page.view().status, URL);
+        p.pass(800);
+        p.out = p.page.blocked("https://other.example/".into(), p.now);
+        assert_eq!(p.said(3), "needs-permission p2  open other.example");
+        assert!(matches!(p.prompt().map(|p| &p.ask), Some(Ask::Site { link: Some((3, _)), .. })));
+    }
+
+    #[test]
+    fn a_file_a_key_leads_to_is_asked_about() {
+        let mut p = Pane::open();
+        p.run(2, Command::Press(Key::Return, Some(3)));
+        p.answer_eval(gets_key(Some(3), 4, link("Report", URL)));
+        p.pass(800);
+        p.sends_file(5);
+        assert_eq!(p.said(2), "needs-permission p1  download “report.pdf” from files.test");
+    }
+
+    #[test]
+    fn a_take_over_drops_a_key_that_has_not_landed() {
+        let mut p = Pane::open();
+        p.run(2, Command::Press(Key::Space, Some(3)));
+        p.answer_eval(gets_key(Some(3), 4, field("City", false)));
+        p.pass(500);
+        p.take_over();
+        assert_eq!(p.said(2), "paused  the person took over, Space was not pressed");
+        assert!(p.ran(pagescript::mark(&[3], "claude wanted to press e3", 0)));
+        p.pass(1000);
+        assert!(!p.ran(pagescript::press(Some(3), Key::Space, false)));
+        p.run(3, Command::Press(Key::Space, None));
+        assert_eq!(p.said(3), "paused  the person has the page");
+        p.hand_back();
+        p.answer_eval(changes(&[], None));
+        // The person's own page gets none, and a dialog holds the rest.
+        let mut p = comes_for(URL);
+        p.out = p.page.failed(URL.into(), Failure::Offline, p.now);
+        p.run(4, Command::Press(Key::Return, None));
+        assert!(p.said(4).starts_with("offline") && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        let mut p = Pane::open();
+        p.out = p.page.dialog(Some("Sure?"), p.now);
+        p.run(5, Command::Press(Key::Return, None));
+        assert!(p.said(5).starts_with("error  the page shows a dialog") && !p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+    }
+
     fn asked_to_submit(ticket: u64, p: &mut Pane) {
         p.run(ticket, Command::Click(5));
         p.answer_eval(form("https://docs.nyx.test/report"));
@@ -3499,7 +3956,7 @@ mod tests {
             assert!(!format!("{:?}", p.log()).contains("horse"));
             p.answer_eval(field("Password", true));
             assert_eq!(p.said(ticket), format!("needs-permission p{prompt}  type into a password field"));
-            let ask = Ask::Password { id: 7, name: "Password".into(), chars: 14, host: "docs.nyx.test".into() };
+            let ask = Ask::Password { id: 7, name: "Password".into(), key: None, chars: 14, host: "docs.nyx.test".into() };
             assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
             p.answer(Answer::Always);
             assert!(p.out.is_empty());
@@ -4161,7 +4618,7 @@ mod tests {
 
     /// `claude` is told nothing of the person's page.
     fn sees_nothing(p: &mut Pane) {
-        let commands = [Command::Read(vec![]), Command::Click(1), Command::Type(1, "x".into()), Command::Shot("/tmp/a.png".into()), Command::Back];
+        let commands = [Command::Read(vec![]), Command::Part(2), Command::Press(Key::Return, None), Command::Click(1), Command::Type(1, "x".into()), Command::Shot("/tmp/a.png".into()), Command::Back];
         for (ticket, command) in (30..).zip(commands) {
             p.run(ticket, command);
             assert_eq!(p.said(ticket), NOT_YOURS);
@@ -5089,7 +5546,7 @@ mod tests {
         p.out = p.page.changed(state, p.now);
         p.run(2, Command::Type(7, "horse".into()));
         p.answer_eval(field("Password", true));
-        let ask = Ask::Password { id: 7, name: "Password".into(), chars: 5, host: "docs.nyx.test".into() };
+        let ask = Ask::Password { id: 7, name: "Password".into(), key: None, chars: 5, host: "docs.nyx.test".into() };
         assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
         assert!(!p.page.may_open("https://bank.example/x"));
     }

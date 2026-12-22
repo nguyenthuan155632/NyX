@@ -51,8 +51,12 @@ pub struct Snapshot {
     pub url: String,
     /// The first number not used yet; pass it to the next `snapshot`.
     pub next: u32,
+    /// The first ones; the text marks them all.
     pub elements: Vec<Element>,
-    /// Ids in `elements` that were numbered by this call.
+    /// How many there are beside those.
+    #[serde(default)]
+    pub more: u32,
+    /// Ids that were given by this call.
     pub new: Vec<u32>,
     pub headings: u32,
     pub tables: u32,
@@ -60,6 +64,86 @@ pub struct Snapshot {
     pub forms: u32,
     /// The page as text, with each element marked where it stands: `[e14 Fallback order]`.
     pub text: String,
+    /// The page goes on after `text`, too long to be read whole.
+    #[serde(default)]
+    pub over: bool,
+}
+
+/// A key an agent can press in a page. None of them is a shortcut of NyX's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Return,
+    Tab,
+    BackTab,
+    Escape,
+    Space,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+}
+
+impl Key {
+    pub const ALL: [Key; 15] = [
+        Key::Return,
+        Key::Tab,
+        Key::BackTab,
+        Key::Escape,
+        Key::Space,
+        Key::Backspace,
+        Key::Delete,
+        Key::Up,
+        Key::Down,
+        Key::Left,
+        Key::Right,
+        Key::PageUp,
+        Key::PageDown,
+        Key::Home,
+        Key::End,
+    ];
+
+    /// Its name, for people and for the script.
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Return => "Return",
+            Key::Tab => "Tab",
+            Key::BackTab => "Shift+Tab",
+            Key::Escape => "Escape",
+            Key::Space => "Space",
+            Key::Backspace => "Backspace",
+            Key::Delete => "Delete",
+            Key::Up => "Up",
+            Key::Down => "Down",
+            Key::Left => "Left",
+            Key::Right => "Right",
+            Key::PageUp => "PageUp",
+            Key::PageDown => "PageDown",
+            Key::Home => "Home",
+            Key::End => "End",
+        }
+    }
+
+    /// The key called `name`, in small or capital letters; also as the web
+    /// calls it (`Enter`, `ArrowUp`).
+    pub fn named(name: &str) -> Option<Key> {
+        let name = name.to_ascii_lowercase();
+        let name = match name.as_str() {
+            "enter" => "return",
+            "esc" => "escape",
+            "arrowup" => "up",
+            "arrowdown" => "down",
+            "arrowleft" => "left",
+            "arrowright" => "right",
+            name => name,
+        };
+        Key::ALL.into_iter().find(|key| key.name().eq_ignore_ascii_case(name))
+    }
 }
 
 /// One value a form sends.
@@ -90,12 +174,15 @@ pub struct Submit {
 /// What acting on an element would do, asked before acting.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Target {
+    /// For a key: the element that gets it; `None` when that is the page.
+    #[serde(default)]
+    pub id: Option<u32>,
     pub kind: ElementKind,
     pub name: String,
-    /// Where a link leads, absolute.
+    /// Where a link leads, absolute; for a key only when it follows it.
     pub href: Option<String>,
     pub password: bool,
-    /// Set when clicking it submits a form.
+    /// Set when clicking it, or the key, submits a form.
     pub submit: Option<Submit>,
 }
 
@@ -146,7 +233,32 @@ pub fn fill(id: u32, text: &str, password: bool) -> String {
     call("fill", &[quote(&id), quote(text), quote(&password)])
 }
 
-/// The answer of `click`, `fill`, `mark`, `unmark` and `watch`.
+/// Asks what `key` would do to an element, or to what has the focus, which
+/// gets a number then, from `next` on. It has to come before `press`.
+pub fn describe_key(id: Option<u32>, key: Key, next: u32) -> String {
+    call("describeKey", &[quote(&id), quote(key.name()), quote(&next)])
+}
+
+/// Presses `key` on an element, or on the page itself. `password`: the person
+/// allowed it for a password field; without it one is left alone.
+pub fn press(id: Option<u32>, key: Key, password: bool) -> String {
+    call("pressKey", &[quote(&id), quote(key.name()), quote(&password)])
+}
+
+/// What has the focus after a `press`, when that is another element than
+/// before: its number and its name. `None` for the answer of anything else.
+pub fn parse_focus(json: &str) -> Option<(u32, String)> {
+    let focus = serde_json::from_str::<Value>(json).ok()?.get_mut("focus")?.take();
+    serde_json::from_value::<Change>(focus).ok().map(|c| (c.id, c.name))
+}
+
+/// The first number not used after a script that may give some; `None` when
+/// it does not say, or the page was never read. Keep it for the next one.
+pub fn parse_next(json: &str) -> Option<u32> {
+    serde_json::from_str::<Value>(json).ok()?.get("next")?.as_u64()?.try_into().ok()
+}
+
+/// The answer of `click`, `press`, `fill`, `mark`, `unmark` and `watch`.
 pub fn parse_done(json: &str) -> Result<Found<()>, String> {
     #[derive(Deserialize)]
     struct Done {
@@ -189,7 +301,6 @@ pub fn changes() -> String {
 #[derive(Deserialize)]
 struct Changes {
     changes: Vec<Change>,
-    next: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -203,13 +314,6 @@ struct Change {
 pub fn parse_changes(json: &str) -> Result<Vec<(u32, String)>, String> {
     let answer: Changes = present(parse(json)?)?;
     Ok(answer.changes.into_iter().map(|c| (c.id, c.name)).collect())
-}
-
-/// The first number not used after `changes`, which numbers fields that had
-/// none; `None` when the page was never read. Keep it for the next `snapshot`.
-pub fn parse_changes_next(json: &str) -> Result<Option<u32>, String> {
-    let answer: Changes = present(parse(json)?)?;
-    Ok(answer.next)
 }
 
 /// A call to the script that also answers where the script is missing, as
@@ -292,7 +396,7 @@ mod tests {
     #[test]
     fn the_script_offers_every_call() {
         for name in [
-            "snapshot", "describe", "click", "fill", "read", "mark", "unmark", "watch", "changes",
+            "snapshot", "describe", "click", "describeKey", "pressKey", "fill", "read", "mark", "unmark", "watch", "changes",
         ] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
@@ -357,8 +461,38 @@ mod tests {
         assert_eq!(parse_read(r#"{"text":"a\nb"}"#), Ok(Found::Yes("a\nb".into())));
         let json = r#"{"changes":[{"id":4,"name":"What is wrong"}],"next":9}"#;
         assert_eq!(parse_changes(json), Ok(vec![(4, "What is wrong".into())]));
-        assert_eq!(parse_changes_next(json), Ok(Some(9)));
-        assert_eq!(parse_changes_next(r#"{"changes":[],"next":null}"#), Ok(None));
+        assert_eq!(parse_next(json), Some(9));
+        for none in [r#"{"changes":[],"next":null}"#, r#"{"done":true}"#, r#"{"next":-1}"#, r#"{"next":99999999999}"#, "[]", ""] {
+            assert_eq!(parse_next(none), None, "{none}");
+        }
+        assert_eq!(parse_focus(r#"{"done":true,"focus":{"id":7,"name":"City"},"next":8}"#), Some((7, "City".into())));
+        for none in [r#"{"done":true,"focus":null}"#, r#"{"done":true}"#, r#"{"focus":{"id":"x"}}"#, "", "7"] {
+            assert_eq!(parse_focus(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_key_goes_by_its_name_and_the_script_knows_it() {
+        for key in Key::ALL {
+            assert_eq!(Key::named(key.name()), Some(key));
+            assert_eq!(Key::named(&key.name().to_uppercase()), Some(key));
+            let entry = [format!("\n    {}: {{ key:", key.name()), format!("\n    '{}': {{ key:", key.name())];
+            assert!(entry.iter().any(|e| SOURCE.contains(e)), "{key:?}");
+        }
+        for (name, key) in [("enter", Key::Return), ("Esc", Key::Escape), ("ArrowUp", Key::Up), ("shift+tab", Key::BackTab)] {
+            assert_eq!(Key::named(name), Some(key), "{name}");
+        }
+        for name in ["", "a", "cmd+w", "⌘W", "command+return", "ctrl+c", "shift+return", "F5", "return "] {
+            assert_eq!(Key::named(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_described_and_pressed_by_name() {
+        assert_eq!(arguments(&describe_key(Some(4), Key::Return, 9), "describeKey"), serde_json::json!([4, "Return", 9]));
+        assert_eq!(arguments(&describe_key(None, Key::BackTab, 1), "describeKey"), serde_json::json!([null, "Shift+Tab", 1]));
+        assert_eq!(arguments(&press(Some(4), Key::Space, true), "pressKey"), serde_json::json!([4, "Space", true]));
+        assert_eq!(arguments(&press(None, Key::Escape, false), "pressKey"), serde_json::json!([null, "Escape", false]));
     }
 
     #[test]
@@ -372,14 +506,13 @@ mod tests {
     }
 
     /// What each parser says went wrong with `json`.
-    fn errors(json: &str) -> [String; 6] {
+    fn errors(json: &str) -> [String; 5] {
         [
             parse_snapshot(json).unwrap_err(),
             parse_target(json).unwrap_err(),
             parse_done(json).unwrap_err(),
             parse_read(json).unwrap_err(),
             parse_changes(json).unwrap_err(),
-            parse_changes_next(json).unwrap_err(),
         ]
     }
 

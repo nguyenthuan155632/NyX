@@ -71,8 +71,13 @@ Drive the web page beside this terminal
 Usage:
   nyx web open URL           open URL and list its references
   nyx web read [REF...]      print the page's text, or only these elements'
+  nyx web read --part N      print part N of a page too long for one reply
   nyx web click REF          click an element
   nyx web type REF TEXT      type TEXT into a field
+  nyx web press KEY [REF]    press a key on an element, or where the focus
+                             is: Return, Tab, Shift+Tab, Escape, Space,
+                             Backspace, Delete, Up, Down, Left, Right,
+                             PageUp, PageDown, Home or End
   nyx web wait [PROMPT] [--timeout SECONDS]
                              wait for the answer to PROMPT, or for the
                              person to hand the page back; with no PROMPT

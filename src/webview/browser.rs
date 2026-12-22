@@ -356,7 +356,7 @@ const MOST_UNASKED: usize = 32;
 /// itself a form, before they show anything.
 #[derive(Default)]
 struct Forms {
-    /// An agent clicked or typed in the page since it got here.
+    /// An agent clicked, typed or pressed a key in the page since it got here.
     acted: bool,
     /// The person clicked in it, or pressed a key that does the same.
     touched: bool,
@@ -1754,8 +1754,8 @@ impl Browser {
         self.entry(|e| e.form = to.map(str::to_string));
     }
 
-    /// An agent clicks or types in the page next, or the person is asked about
-    /// a form of it: one it sends from then on may come of that.
+    /// An agent clicks, types or presses a key in the page next, or the person
+    /// is asked about a form of it: one it sends from then on may come of that.
     pub fn acts(&self) {
         self.entry(|e| e.forms.acted = true);
     }
