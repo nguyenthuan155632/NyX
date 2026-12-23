@@ -36,8 +36,11 @@ mod tabs;
 mod terminal;
 mod ui;
 mod watermark;
+mod webbatch;
+mod webchanges;
 mod webdialogs;
 mod webdownloads;
+mod webfind;
 mod webhistory;
 mod webmarks;
 mod webpanes;
@@ -8214,6 +8217,10 @@ impl App {
         }
         let command = command.and(more);
         self.look_at_page(id);
+        // What nobody took is not known to the agent.
+        for ticket in self.tickets.unheard(id) {
+            self.on_page(id, |page, _| page.unheard(ticket));
+        }
         let ticket = self.tickets.open(id, now);
         self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
         self.tickets.first(ticket)

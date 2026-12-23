@@ -68,6 +68,10 @@ pub struct Snapshot {
     /// The page goes on after `text`, too long to be read whole.
     #[serde(default)]
     pub over: bool,
+    /// Where in `text` the main content is, from and to in UTF-16 units, when
+    /// that was asked for and the page tells.
+    #[serde(default)]
+    pub main: Option<Vec<(usize, usize)>>,
 }
 
 /// A key an agent can press in a page. None of them is a shortcut of NyX's.
@@ -276,6 +280,11 @@ pub enum Found<T> {
 /// Reads the page, numbering elements that have no number from `next` on.
 pub fn snapshot(next: u32) -> String {
     call("snapshot", &[quote(&next)])
+}
+
+/// The same, which also tells where the main content is.
+pub fn snapshot_main(next: u32) -> String {
+    call("snapshot", &[quote(&next), "true".into()])
 }
 
 pub fn parse_snapshot(json: &str) -> Result<Snapshot, String> {

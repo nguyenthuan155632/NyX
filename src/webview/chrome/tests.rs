@@ -142,9 +142,40 @@ fn site(r: &Request, port: u16) -> (String, String) {
             addEventListener('keydown', (e) => document.title = `${e.key} ${e.code} ${e.keyCode} ${e.metaKey}`);
             </script>"#),
         "/frames" => html(&format!(r#"<iframe src="http://localhost:{port}/files" width=500 height=300></iframe>"#)),
+        "/parts" => html(PARTS),
+        "/long" => html(&long()),
         "/ticks" => html("<h1 id=n>0</h1><script>let n = 0; const f = () => { document.getElementById('n').textContent = ++n; requestAnimationFrame(f); }; f();</script>"),
         _ => ("404 Not Found\r\nContent-Type: text/plain".into(), "nothing here".into()),
     }
+}
+
+/// A page with all that `read --main` tells apart, and states without words.
+const PARTS: &str = r##"<header><nav><a href="/second">Home</a><a href="/second" aria-current=page>Orders</a></nav></header>
+    <div role=navigation>Menu words</div>
+    <main><nav>Bread crumbs</nav><h1>The order</h1><p>Khách sạn <a href="/second">Hà Nội</a> đã đặt</p>
+    <button id=fold aria-expanded=false onclick="this.setAttribute('aria-expanded', 'true'); more.hidden = false">Details</button><p id=more hidden>All the details</p>
+    <button disabled>Pay</button><button disabled aria-label="Only a picture"></button><input disabled aria-label=Code value=X1>
+    <button aria-pressed=true>Bold</button><button aria-pressed=false>Italic</button>
+    <div role=tab aria-selected=true>First tab</div><div role=tab aria-selected=false>Second tab</div>
+    <input aria-label=Email aria-invalid=true value=me><input aria-label=Name required>
+    <details><summary>Fold</summary>Folded words</details><table><tr aria-selected=true><td>Row<td>one</tr><tr><td>Row<td>two</tr></table>
+    <aside>Ads beside it</aside><aside>Filter <input aria-label=Filter></aside><footer>Footer of it</footer></main>
+    <aside style="position:fixed;left:0;bottom:0;width:80px;height:80px">Chat</aside><footer>Company words</footer>
+    <div id=cover style="display:none;position:fixed;inset:0;background:#0008"><div style="position:absolute;left:300px;top:200px;width:400px;height:300px;background:#fff">Really delete? <button>Yes</button></div></div>
+    <dialog id=box>Spoken for <button>Close</button></dialog>"##;
+
+/// A page of three parts, most of it its article, and the longest marks.
+fn long() -> String {
+    let links = |n: usize, what: &str| (0..n).map(|i| format!("<li><a href='/second?{what}{i}'>{what} number {i}</a>")).collect::<String>();
+    let text: String = (0..700)
+        .map(|i| format!("<p>Paragraph {i} tells of surfaces, <a href='/second?{i}'>formats</a> and the modes a window can present them in, one after the other, until all are told.</p>"))
+        .collect();
+    let states = "aria-expanded=true aria-pressed=mixed aria-invalid=true aria-selected=true aria-current=page";
+    format!(
+        "<nav><ul>{}</ul></nav><article><h1>Surfaces</h1><button id=go onclick=\"out.textContent = 'Now 3 results'\">Count</button><p id=out>Not counted</p>{text}
+         <button {states}>{}</button><input {states} aria-label='{}' value='{}'></article><aside><ul>{}</ul></aside><footer>Company words</footer>",
+        links(200, "Menu"), "漢".repeat(300), "漢".repeat(300), "漢".repeat(900), links(200, "Related")
+    )
 }
 
 /// A folder of a test's own, gone at its end.
@@ -702,6 +733,119 @@ fn a_complex_page_works_with_the_same_commands() {
     starts(&rig.web(&["shot", "--marks", marks.to_str().unwrap()]), "ok");
     starts(&rig.web(&["scroll", "2"]), "ok");
     starts(&rig.web(&["click", "--at", "300,300"]), "ok");
+}
+
+impl Rig {
+    /// Runs `nyx web batch` with these steps.
+    fn batch(&mut self, list: &[&str]) -> String {
+        let step = |line: &&str| {
+            let words = crate::webbatch::split(line).unwrap();
+            crate::webbatch::Step::new(&words, words.clone(), None).unwrap()
+        };
+        let steps: Vec<_> = list.iter().map(step).collect();
+        let send = |step: &crate::webbatch::Step, _| Ok(self.web(&step.words.iter().map(String::as_str).collect::<Vec<_>>()));
+        let said = crate::webbatch::run(&steps, None, send).unwrap();
+        println!("batch {list:?}\n    {}", said.replace('\n', "\n    "));
+        said
+    }
+}
+
+/// The reference before `name` in `text`.
+fn mark(text: &str, name: &str) -> String {
+    let at = text.find(name).unwrap_or_else(|| panic!("no {name:?} in {text}"));
+    let start = text[..at].rfind("[e").unwrap() + 1;
+    text[start..].split([' ', ']']).next().unwrap().into()
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_complex_page_is_found_in_followed_and_filled_in_one_go() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    starts(&rig.batch(&[&format!("open {}", server.url("/complex")), "wait --text '60 | '"]), "ok");
+    let whole = rig.web(&["read"]);
+    let find = rig.web(&["read", "--find", "ENVELOPES"]);
+    let one = rig.web(&["read", "--find", "Email"]);
+    let main = rig.web(&["read", "--main"]);
+    has(&main, " characters left out, such as menus");
+    // The cards go; the column with the form stays.
+    assert!(!main.contains("Campaign 1:") && !main.contains("Quarterly") && main.contains("field Email") && main.contains("Total: 0"), "{main}");
+    let (name, email, send) = (mark(&one, " field Name"), mark(&one, " field Email"), mark(&whole, " Send]"));
+    let said = rig.batch(&[&format!("type {name} \"Nguyễn Văn A\""), &format!("type {email} wrong"), &format!("click {send} --changes")]);
+    starts(&said, "ok  “Orders”, ");
+    has(&said, "\n+ This is not an address");
+    has(&said, "Nguyễn Văn A]");
+    assert!(!said.contains("A name is needed") && !said.contains("Campaign"), "{said}");
+    let nothing = rig.web(&["read", "--changes"]);
+    starts(&nothing, "ok  no changes");
+    // It loads more when it is scrolled to its end.
+    let more = rig.web(&["scroll", "bottom", "--find", "120 orders"]);
+    has(&more, "1 match for “120 orders”");
+    let grown = rig.web(&["read", "--changes"]);
+    println!("whole {}, main {}, find a product {}, find a field {}, changes of a step {}, no changes {}, 60 rows more {}",
+        whole.chars().count(), main.chars().count(), find.chars().count(), one.chars().count(), said.chars().count(), nothing.chars().count(), grown.chars().count());
+    // A dialog that does not say it is one.
+    rig.eval("document.getElementById('shade').style.display = 'block'; document.getElementById('modal').style.opacity = 1; ''");
+    has(&rig.web(&["read", "--main"]), "Delete order 12?");
+    starts(&rig.batch(&["click e9999", "read"]), "stale-ref");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_long_page_costs_little_when_only_some_of_it_is_asked_for() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/long")]);
+    let mut whole = vec![rig.web(&["read"])];
+    has(&whole[0], "note  part 1 of 3; nyx web read --part 2 reads on");
+    whole.extend(["2", "3"].map(|n| rig.web(&["read", "--part", n])));
+    let main = [rig.web(&["read", "--main"]), rig.web(&["read", "--part", "2"])];
+    has(&main[1], "part 2 of 2, the last");
+    // In the third part.
+    let find = rig.web(&["read", "--find", "paragraph 690 tells of surfaces, formats and"]);
+    starts(&find, "ok  1 match");
+    let said = rig.web(&["click", &mark(&whole[0], " Count]"), "--changes"]);
+    starts(&said, "ok  “Test”, 1 change\n- Not counted\n+ Now 3 results");
+    assert!(!said.contains("note  some of the page was never given"), "{said}");
+    starts(&rig.web(&["read", "--changes"]), "ok  no changes");
+    // The longest marks are no longer than parts are made for.
+    let longest = whole.iter().flat_map(|t| t.lines()).flat_map(|l| l.split_inclusive(']')).filter(|m| m.contains("partly pressed")).map(str::len).collect::<Vec<_>>();
+    assert!(longest.len() == 2 && longest.iter().all(|&n| n > 900 && n < 1600), "{longest:?}");
+    let chars = |all: &[String]| all.iter().map(|t| t.chars().count()).sum::<usize>();
+    let find = [find];
+    println!("sizes: whole {} in 3 parts (the first {}), main {} in 2 parts (the first {}), find {}, changes of a step {}, longest marks {longest:?}",
+        chars(&whole), chars(&whole[..1]), chars(&main), chars(&main[..1]), chars(&find), chars(&[said]));
+    assert!(chars(&find) * 50 < chars(&whole));
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn the_main_content_and_states_are_told() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    let said = rig.web(&["open", &server.url("/parts"), "--main"]);
+    for what in ["# The order", "Hà Nội]", "Details (collapsed)]", "Pay (disabled)", "Only a picture (disabled)", "Code: X1 (disabled)", " Bold (pressed)]", " Italic]",
+        " First tab (selected)]", " Second tab]", " field Email: me (invalid)]", " field Name]", " Fold (collapsed)]", "Row | one (selected)", "Row | two\n", "field Filter]"] {
+        has(&said, what);
+    }
+    for what in ["Home", "Menu words", "Bread crumbs", "Ads beside", "Footer of it", "Company", "Chat", "Really", "Spoken", "Folded words"] {
+        assert!(!said.contains(what), "{what} in {said}");
+    }
+    let whole = rig.web(&["read"]);
+    has(&whole, " Orders (current)]");
+    // Its words are in a link in part, with their accents apart.
+    has(&rig.web(&["read", "--find", "kha\u{301}ch sạn hà nội ĐÃ"]), "1 match");
+    let said = rig.web(&["click", &mark(&whole, " Details"), "--changes"]);
+    has(&said, "Details (expanded)]");
+    has(&said, "All the details");
+    rig.eval("document.getElementById('cover').style.display = 'block'; ''");
+    let said = rig.web(&["read", "--main"]);
+    has(&said, "Really delete?");
+    has(&said, "# The order");
+    rig.eval("document.getElementById('cover').style.display = 'none'; document.getElementById('box').showModal(); ''");
+    has(&rig.web(&["read", "--main"]), "Spoken for");
+    // A page that names nothing its main content is given whole.
+    has(&rig.web(&["open", &server.url("/links"), "--main"]), "note  this page does not tell what its main content is");
 }
 
 /// The newest picture there is within `limit`.

@@ -15,9 +15,11 @@ use std::time::{Duration, Instant};
 use crate::actions;
 use crate::pagescript::{self, Edge, ElementKind, Found, Key, Look, Snapshot, Submit, Target, Way};
 use crate::tabs::Rename;
+use crate::webchanges::{Changes, Given, Known};
+use crate::webfind;
 use crate::webmarks::{self, Marks};
 use crate::webpanes;
-use crate::webreading::{Reading, Since};
+use crate::webreading::{self, Pieces, Reading, Since};
 use crate::webview::browser::{Dialog, Permission};
 pub use crate::webview::browser::{Failure, Fetched, Fetching, Load, Profile, State};
 
@@ -331,11 +333,26 @@ pub struct Opener {
     sent: u32,
 }
 
+/// How much of the page's text a reading gives.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Show {
+    /// All of it, in parts.
+    All,
+    /// The main content, in parts.
+    Main,
+    /// What changed since the agent was last given it.
+    Changes,
+    /// The lines around this.
+    Find(String),
+}
+
 /// What an agent asks of the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Open(String),
     Read(Vec<u32>),
+    /// Read only this of the page.
+    Show(Show),
     /// Read on from an earlier `Read` of the page: its part of this number,
     /// from 2 on.
     Part(usize),
@@ -362,6 +379,8 @@ pub enum Command {
     Scroll(Way, u32, Option<u32>),
     /// One that acts, and then a `Read` of the page, told together.
     AndRead(Box<Command>),
+    /// The same with a `Show`.
+    AndShow(Box<Command>, Show),
     /// One that acts, answered once this is so of the page after it.
     AndUntil(Box<Command>, Until),
     /// A click, with files for the page should it ask for some because of it.
@@ -373,7 +392,7 @@ pub enum Command {
 /// What goes with a command that acts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct More {
-    reads: bool,
+    reads: Option<Show>,
     until: Option<Until>,
     files: Vec<PathBuf>,
     /// The engine an `open` names.
@@ -381,6 +400,11 @@ pub struct More {
 }
 
 impl More {
+    /// The page is read after it.
+    pub fn reads(&self) -> bool {
+        self.reads.is_some()
+    }
+
     /// The same with its files as they are on the disk (see `sendable`), or
     /// why one of them cannot be given.
     pub fn found(self) -> Result<More, String> {
@@ -418,7 +442,11 @@ impl Command {
         match self {
             Command::AndRead(command) => {
                 let (command, more) = command.first();
-                (command, More { reads: true, ..more })
+                (command, More { reads: Some(Show::All), ..more })
+            }
+            Command::AndShow(command, show) => {
+                let (command, more) = command.first();
+                (command, More { reads: Some(show), ..more })
             }
             Command::AndUntil(command, until) => {
                 let (command, more) = command.first();
@@ -444,9 +472,16 @@ impl Command {
             Some(until) => Command::AndUntil(Box::new(command), until),
             None => command,
         };
-        if more.reads { Command::AndRead(Box::new(command)) } else { command }
+        match more.reads {
+            None => command,
+            Some(Show::All) => Command::AndRead(Box::new(command)),
+            Some(show) => Command::AndShow(Box::new(command), show),
+        }
     }
 }
+
+/// Why two of these do not go together.
+const ONE_SHOW: &str = "one of --find, --changes and --main is given, once, and no --part or reference with it";
 
 /// The commands `--read`, `--until-text` and `--until-gone` go with.
 const ACTS: [&str; 8] = ["open", "click", "press", "type", "back", "forward", "reload", "scroll"];
@@ -465,11 +500,13 @@ pub fn is_text(words: &[String], at: usize) -> bool {
         }
         if text {
             text = false;
-        } else if !typed && acts && (matches!(word.as_str(), "--until-text" | "--until-gone") || words[0] == "click" && word == "--file") {
+        } else if !typed
+            && (acts && matches!(word.as_str(), "--find" | "--until-text" | "--until-gone") || words[0] == "read" && word == "--find" || words[0] == "click" && word == "--file")
+        {
             text = true;
         } else if !typed && words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone") {
             text = true;
-        } else if typed || word != "--read" && !word.starts_with("--until-") {
+        } else if typed || !matches!(word.as_str(), "--read" | "--changes" | "--main") && !word.starts_with("--until-") && !word.starts_with("--find=") {
             plain += 1;
         }
     }
@@ -479,16 +516,35 @@ pub fn is_text(words: &[String], at: usize) -> bool {
 /// `args` without what goes with a command that acts, and that.
 fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
     let mut more = More::default();
-    if !args.first().is_some_and(|verb| ACTS.contains(&verb.as_str())) {
+    let reads = args.first().is_some_and(|verb| verb == "read");
+    if !reads && !args.first().is_some_and(|verb| ACTS.contains(&verb.as_str())) {
         return Ok((args.to_vec(), more));
     }
+    let show = |of: Show, more: &mut More| match &more.reads {
+        None | Some(Show::All) => {
+            more.reads = Some(of);
+            Ok(())
+        }
+        Some(_) => Err(ONE_SHOW.to_string()),
+    };
     let mut left = vec![args[0].clone()];
     let mut at = 1;
     while let Some(word) = args.get(at) {
         let flag = if is_text(args, at) { "" } else { word.as_str() };
         let (name, given) = flag.split_once('=').map_or((flag, None), |(name, text)| (name, Some(text.to_string())));
         match name {
-            "--read" if given.is_none() => more.reads = true,
+            "--read" if given.is_none() && !reads => drop(more.reads.get_or_insert(Show::All)),
+            "--changes" if given.is_none() => show(Show::Changes, &mut more)?,
+            "--main" if given.is_none() => show(Show::Main, &mut more)?,
+            "--find" => {
+                let text = given.or_else(|| {
+                    at += 1;
+                    args.get(at).cloned()
+                });
+                let text = text.filter(|t| !tidy(t).is_empty()).ok_or("--find needs the text to look for, in quotes")?;
+                show(Show::Find(text), &mut more)?;
+            }
+            _ if reads => left.push(word.clone()),
             "--until-text" | "--until-gone" => {
                 let text = given.or_else(|| {
                     at += 1;
@@ -633,8 +689,13 @@ fn numbered(word: &str, letter: char) -> Option<u32> {
 
 /// The words after `nyx web`, as the command line sent them.
 pub fn parse_command(args: &[String]) -> Result<Command, String> {
-    let (args, more) = without_more(args)?;
+    let (args, mut more) = without_more(args)?;
     let (word, rest) = args.split_first().ok_or("no command given")?;
+    if word == "read"
+        && let Some(show) = more.reads.take()
+    {
+        return if rest.is_empty() { Ok(Command::Show(show)) } else { Err(ONE_SHOW.into()) };
+    }
     parse_alone(word, rest).map(|command| command.and(more))
 }
 
@@ -814,6 +875,7 @@ enum Act {
     /// focus. `href`: the link it follows. `password`: that is a password's.
     Press { key: Key, id: Option<u32>, name: String, href: Option<String>, password: bool },
     Read(Vec<u32>),
+    Show(Show),
     Part(usize),
     Until(Until),
     Back,
@@ -837,7 +899,8 @@ impl Act {
             Command::Click(id) => Act::Click { id, name: String::new(), href: None, at: None, files: None },
             Command::ClickAt(x, y) => Act::ClickAt { x, y, files: None },
             Command::Scroll(way, screens, id) => Act::Scroll { way, screens, id },
-            Command::AndRead(command) | Command::AndUntil(command, _) | Command::In(command, _) => return Act::of(*command),
+            Command::Show(show) => Act::Show(show),
+            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::In(command, _) => return Act::of(*command),
             Command::AndFiles(command, files) => return Act::of(*command).map(|act| act.with(files)),
             Command::Part(n) => Act::Part(n),
             Command::Until(until) => Act::Until(until),
@@ -872,7 +935,7 @@ impl Act {
             Act::Scroll { .. } => Verb::Scroll,
             Act::Type { .. } => Verb::Type,
             Act::Press { .. } => Verb::Press,
-            Act::Read(_) | Act::Part(_) => Verb::Read,
+            Act::Read(_) | Act::Show(_) | Act::Part(_) => Verb::Read,
             Act::Until(_) => Verb::Wait,
             Act::Back => Verb::Back,
             Act::Forward => Verb::Forward,
@@ -910,6 +973,10 @@ impl Act {
             Act::Press { key, id: None, .. } => key.name().into(),
             Act::Part(n) => format!("part {n} of the page"),
             Act::Read(ids) if ids.is_empty() => "the page".into(),
+            Act::Show(Show::All) => "the page".into(),
+            Act::Show(Show::Main) => "the main content".into(),
+            Act::Show(Show::Changes) => "what changed".into(),
+            Act::Show(Show::Find(text)) => format!("the page for {}", awaited(text)),
             Act::Read(ids) => list(ids),
             Act::Until(until) => until.subject(),
             Act::Back => "the page before".into(),
@@ -932,7 +999,7 @@ impl Act {
             Act::Type { id, .. } => format!("typing into e{id}"),
             Act::Press { key, id, href: Some(href), .. } => format!("press {}, opens {}", key_in(*key, *id), short(href)),
             Act::Press { key, id, .. } => format!("press {}", key_in(*key, *id)),
-            Act::Read(_) | Act::Part(_) =>format!("reading {}", self.subject()),
+            Act::Read(_) | Act::Show(_) | Act::Part(_) =>format!("reading {}", self.subject()),
             Act::Until(until) => format!("waiting {}", until.subject()),
             Act::Back => "going back".into(),
             Act::Forward => "going forward".into(),
@@ -952,7 +1019,7 @@ impl Act {
             Act::Scroll { .. } => (format!("scrolled {}", self.subject()), format!("scroll {}", self.subject())),
             Act::Type { id, .. } => (format!("typed into e{id}"), format!("type into e{id}")),
             Act::Press { key, id, .. } => (format!("pressed {}", key_in(*key, *id)), format!("press {}", key_in(*key, *id))),
-            Act::Read(_) | Act::Part(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
+            Act::Read(_) | Act::Show(_) | Act::Part(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
             Act::Until(until) => until.did(),
             Act::Back => ("went back".into(), "go back".into()),
             Act::Forward => ("went forward".into(), "go forward".into()),
@@ -979,7 +1046,7 @@ impl Act {
             (Act::Type { id, .. }, true) => format!("e{id} was already filled"),
             (Act::Press { key, .. }, false) => format!("{} was not pressed", key.name()),
             (Act::Press { key, .. }, true) => format!("{} was already pressed", key.name()),
-            (Act::Read(_) | Act::Part(_), _) => "the page was not read".into(),
+            (Act::Read(_) | Act::Show(_) | Act::Part(_), _) => "the page was not read".into(),
             (Act::Until(_), _) => "the wait is over".into(),
             (Act::Shot(..), false) => "no picture was taken".into(),
             (Act::Shot(..), true) => "the picture was being taken".into(),
@@ -1039,7 +1106,7 @@ impl Act {
 
     /// Whether the page settles after it.
     fn acts(&self) -> bool {
-        !matches!(self, Act::Read(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Download { .. } | Act::HandBack)
+        !matches!(self, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Download { .. } | Act::HandBack)
     }
 }
 
@@ -1424,6 +1491,10 @@ pub struct Page {
     numbering: Vec<u64>,
     /// The page as the agent last read it from the start, to read on in.
     reading: Option<Reading>,
+    /// Its text as the agent was given it, whatever it asked for.
+    known: Option<Known>,
+    /// The same before the reply to this ticket, which may not be taken.
+    before: Option<(u64, Option<Known>)>,
     /// The last prompt number given.
     prompts: u32,
     asked: Option<Asked>,
@@ -1474,7 +1545,7 @@ pub struct Page {
     /// The last step that acted in the page that is there.
     after: Option<After>,
     /// The tickets whose step is to be followed by reading the page.
-    reads: Vec<u64>,
+    reads: Vec<(u64, Show)>,
     /// The result of such a step, for the reading that is first in line.
     result: Option<String>,
     pause: Option<Pause>,
@@ -1542,6 +1613,8 @@ impl Page {
             next: 1,
             numbering: Vec::new(),
             reading: None,
+            known: None,
+            before: None,
             prompts: 0,
             asked: None,
             offered: None,
@@ -1651,7 +1724,7 @@ impl Page {
                 if let Driver::Paused(_) = self.driver {
                     reply(&mut out, &[ticket], "paused  the person has the page");
                 } else if let Some(act) = Act::of(command).map(|act| act.with(files)) {
-                    self.reads.extend(reads.then_some(ticket));
+                    self.reads.extend(reads.map(|show| (ticket, show)));
                     let by = match act {
                         // The command line waits a little longer for these.
                         Act::Until(_) => now + timeout.unwrap_or(CHANGES).min(MOST_PATIENCE),
@@ -1717,7 +1790,7 @@ impl Page {
     /// The page of a load took the place of the one before.
     pub fn committed(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
-        self.reading = None;
+        self.forget_text();
         self.watching = None;
         self.after = None;
         self.ready = false;
@@ -3429,7 +3502,7 @@ impl Page {
             self.taken(now);
         }
         self.driver = Driver::Person;
-        self.reading = None;
+        self.forget_text();
         self.theirs = false;
         self.floor = None;
         self.coming = None;
@@ -3554,8 +3627,41 @@ impl Page {
     }
 
     /// Asks the page for its elements, numbered on from this pane's last.
+    /// The agent has yet to be given the text of the page that is there.
+    fn forget_text(&mut self) {
+        self.reading = None;
+        self.known = None;
+        self.before = None;
+    }
+
+    /// The reply to `ticket` was never taken: what it said is not known.
+    pub fn unheard(&mut self, ticket: u64) -> Vec<Effect> {
+        if let Some((_, known)) = self.before.take_if(|before| before.0 == ticket) {
+            self.known = known;
+        }
+        Vec::new()
+    }
+
+    /// The step under way, which reads the page, gives `given` of its text
+    /// `now`. `start`: from its start on.
+    fn knows(&mut self, now: &str, given: &[Given], start: bool) {
+        let Some(&ticket) = self.job.as_ref().and_then(|job| job.tickets.first()) else { return };
+        self.before = Some((ticket, self.known.clone()));
+        match &mut self.known {
+            Some(known) => known.learn(now, given, start),
+            None if start => self.known = Some(Known::new(now, given)),
+            // Some lines are not the text of the page.
+            None => {}
+        }
+    }
+
     fn number(&mut self, out: &mut Vec<Effect>) -> u64 {
-        let tag = self.eval(pagescript::snapshot(self.next), out);
+        self.numbers(pagescript::snapshot(self.next), out)
+    }
+
+    /// Runs `script`, which gives numbers to elements.
+    fn numbers(&mut self, script: String, out: &mut Vec<Effect>) -> u64 {
+        let tag = self.eval(script, out);
         self.numbering.push(tag);
         tag
     }
@@ -3697,12 +3803,12 @@ impl Page {
         self.driver = Driver::Agent(name);
         self.resumed = None;
         self.notice = None;
-        if !matches!(act, Act::Read(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..)) {
+        if !matches!(act, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..)) {
             self.late = None;
         }
         out.push(Effect::Redraw);
         if let Act::Open { url, .. } = &mut act {
-            self.reading = None;
+            self.forget_text();
             self.calm();
             *url = address(url, &self.shared.search);
             self.anew(url);
@@ -3723,7 +3829,7 @@ impl Page {
         }
         if matches!(
             act,
-            Act::Read(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::ClickAt { .. } | Act::Scroll { .. }
+            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::ClickAt { .. } | Act::Scroll { .. }
         ) {
             // The page under an error page is not the one the agent asked for.
             match &self.shown {
@@ -3795,20 +3901,19 @@ impl Page {
                 let parts = self.reading.as_ref().map_or(0, Reading::parts);
                 self.finish(format!("error  there is no part {n}: the page has {}", count(parts, "part")), out);
             }
-            Act::Part(_) => {
-                self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
-                let tag = self.number(out);
-                self.stage(Stage::Number(tag), now);
-            }
-            Act::Read(ids) if ids.is_empty() => {
-                self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
-                let tag = self.number(out);
-                self.stage(Stage::Number(tag), now);
-            }
-            Act::Read(ids) => {
-                self.eval(pagescript::mark(&ids, &format!("Reading {}", list(&ids)), 1500), out);
-                let tag = self.eval(pagescript::read(&ids), out);
+            Act::Read(ref ids) if !ids.is_empty() => {
+                self.eval(pagescript::mark(ids, &format!("Reading {}", list(ids)), 1500), out);
+                let tag = self.eval(pagescript::read(ids), out);
                 self.stage(Stage::Text(tag), now);
+            }
+            Act::Read(_) | Act::Show(_) | Act::Part(_) => {
+                self.eval(pagescript::mark(&[], "Reading", LANDS.as_millis() as u32), out);
+                let main = match act {
+                    Act::Part(_) => self.reading.as_ref().is_some_and(|r| r.main),
+                    act => matches!(act, Act::Show(Show::Main)),
+                };
+                let tag = if main { self.numbers(pagescript::snapshot_main(self.next), out) } else { self.number(out) };
+                self.stage(Stage::Number(tag), now);
             }
             // The script for it is sent as this call ends.
             Act::Until(_) => {
@@ -4043,7 +4148,7 @@ impl Page {
     }
 
     /// The elements are numbered: the result of an `open` or a `read`.
-    fn numbered(&mut self, mut s: Snapshot, now: Instant, out: &mut Vec<Effect>) {
+    fn numbered(&mut self, s: Snapshot, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
         // It went on to the next page before it answered.
         if matches!(job.act, Act::Open { .. }) && self.state.leaving {
@@ -4075,36 +4180,129 @@ impl Page {
             job.rest.shows = Some(now);
             return self.settles(now);
         }
-        if matches!(job.act, Act::Read(_)) {
-            let n = if s.new.is_empty() { references(&s) } else { s.new.len() };
-            if let Some(line) = job.line {
-                self.rewrite(line, format!("the page, {}", count(n, "reference")));
-            }
-            let reading = Reading::new(std::mem::take(&mut s.text));
-            let text = format!("ok  {}\n{}{}", contents(&s), reading.part(1), part_note(1, reading.parts(), s.over));
-            self.reading = Some(reading);
+        let show = match &job.act {
+            Act::Read(_) => Some(Show::All),
+            Act::Show(show) => Some(show.clone()),
+            _ => None,
+        };
+        if let Some(show) = show {
+            let text = self.shows(show, s);
             return self.finish(text, out);
         }
         if let Act::Part(n) = job.act {
-            let line = job.line;
-            let since = self.reading.as_mut().map_or(Since::Changed, |r| r.goes_on(n, std::mem::take(&mut s.text)));
-            let Some(reading) = self.reading.as_ref().filter(|_| since != Since::Changed) else {
-                self.reading = None;
-                let text = format!("stale-ref  the page changed since it was read, so what follows is no longer part {n}; read it from the start with nyx web read");
-                return self.finish(text, out);
-            };
-            let (parts, marks) = (reading.parts(), reading.marks(n));
-            let changed = if since == Since::Before { "\nnote  the page changed before this part since that was read; this part is as it was" } else { "" };
-            let text = format!("ok  part {n} of {parts}\n{}{changed}{}", reading.part(n), part_note(n, parts, s.over));
-            if let Some(line) = line {
-                self.rewrite(line, format!("part {n} of the page, {}", count(marks, "reference")));
-            }
+            let text = self.part(n, s);
             return self.finish(text, out);
         }
         let title = tidy(&s.title);
         let title = if title.is_empty() { short(&s.url).to_string() } else { quoted(&title) };
         let what = if s.forms > 0 { count(s.forms as usize, "form") } else { count(references(&s), "reference") };
         self.finish(format!("ok  {title}, {what}{}", listing(&s)), out);
+    }
+
+    /// The result of reading the page `s`, of which `show` is given.
+    fn shows(&mut self, show: Show, mut s: Snapshot) -> String {
+        let n = if s.new.is_empty() { references(&s) } else { s.new.len() };
+        let line = self.job.as_ref().and_then(|job| job.line);
+        let page = std::mem::take(&mut s.text);
+        // Said when it is not what was asked for.
+        let (mut main, mut why) = (None, String::new());
+        match show {
+            Show::All => {}
+            Show::Find(want) => return self.finds(&want, &page, s.over),
+            Show::Main => {
+                main = s.main.as_deref().and_then(|ends| Pieces::new(&page, ends));
+                if main.is_none() {
+                    why = "\nnote  this page does not tell what its main content is, so nothing was left out".into();
+                }
+            }
+            Show::Changes => match self.known.as_ref().map(|known| known.since(&page)) {
+                None => why = "\nnote  no text of this page was given before, so this is the page and not only what changed".into(),
+                Some(Changes::Most) => why = "\nnote  so much of it changed that this is the page and not only what changed".into(),
+                Some(changes) => return self.tells(changes, &page, s.over),
+            },
+        }
+        if let Some(line) = line {
+            self.rewrite(line, format!("{}, {}", if main.is_some() { "the main content" } else { "the page" }, count(n, "reference")));
+        }
+        let pieces = main.clone().unwrap_or_else(|| Pieces::whole(&page));
+        let text = pieces.of(&page);
+        if main.is_some() {
+            let (of, all) = (text.chars().count(), page.chars().count());
+            why = if of == all {
+                "\nnote  nothing was left out: all of the page is its main content".into()
+            } else {
+                format!("\nnote  {} of {all} characters left out, such as menus, side columns and footers; nyx web read gives all of it", all.saturating_sub(of))
+            };
+        }
+        let reading = Reading::new(text, main.is_some());
+        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(1, reading.length()))), true);
+        let text = format!("ok  {}\n{}{why}{}", contents(&s), reading.part(1), part_note(1, reading.parts(), s.over));
+        self.reading = Some(reading);
+        text
+    }
+
+    /// The result of looking for `want` in `page`. The parts of an earlier
+    /// reading stay as they were.
+    fn finds(&mut self, want: &str, page: &str, over: bool) -> String {
+        let want_of = awaited(want);
+        let Some(found) = webfind::find(page, want) else {
+            let all = if over { ", as far as NyX reads it" } else { "" };
+            return format!("ok  no match for {want_of}\nnote  {want_of} is not on the page as it is now{all}; nyx web read gives its text");
+        };
+        let mut given = vec![Given::Nothing; webreading::lines(page).len()];
+        for (n, cut) in found.given {
+            given[n] = cut.map_or(Given::All, Given::Cut);
+        }
+        self.knows(page, &given, false);
+        let few = if found.shown < found.matches {
+            format!("\nnote  {} of {} matches are here; look for a longer text to see the others", found.shown, found.matches)
+        } else {
+            String::new()
+        };
+        let matches = if found.matches == 1 { "1 match".into() } else { format!("{} matches", found.matches) };
+        format!("ok  {matches} for {want_of}\n{}{few}", found.text)
+    }
+
+    /// The result of asking what changed, when that is little: `page` is as it
+    /// is now.
+    fn tells(&mut self, changes: Changes, page: &str, over: bool) -> String {
+        let text = match changes {
+            Changes::Some(n, text) => format!("ok  {}\n{text}", count(n, "change")),
+            _ => "ok  no changes\nnote  the text of the page is as it was given before".into(),
+        };
+        let whole = self.known.as_ref().is_some_and(Known::whole);
+        if let Some(&ticket) = self.job.as_ref().and_then(|job| job.tickets.first()) {
+            self.before = Some((ticket, self.known.clone()));
+            if let Some(known) = &mut self.known {
+                known.told(page);
+            }
+        }
+        let rest = if whole { "" } else { "\nnote  some of the page was never given: only what changed there is told; nyx web read gives it" };
+        let over = if over { "\nnote  the page goes on after what NyX reads" } else { "" };
+        format!("{text}{rest}{over}")
+    }
+
+    /// The result of reading on in the page `s` with part `n`.
+    fn part(&mut self, n: usize, mut s: Snapshot) -> String {
+        let page = std::mem::take(&mut s.text);
+        let main = self.reading.as_ref().is_some_and(|r| r.main);
+        let pieces = if main { s.main.as_deref().and_then(|ends| Pieces::new(&page, ends)) } else { Some(Pieces::whole(&page)) };
+        let text = pieces.as_ref().map(|p| p.of(&page)).unwrap_or_default();
+        let length = text.len();
+        let since = self.reading.as_mut().map_or(Since::Changed, |r| r.goes_on(n, text));
+        let (Some(reading), Some(pieces)) = (self.reading.take().filter(|_| since != Since::Changed), pieces) else {
+            let again = if main { "nyx web read --main" } else { "nyx web read" };
+            return format!("stale-ref  the page changed since it was read, so what follows is no longer part {n}; read it from the start with {again}");
+        };
+        let (parts, marks) = (reading.parts(), reading.marks(n));
+        self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(n, length))), false);
+        let changed = if since == Since::Before { "\nnote  the page changed before this part since that was read; this part is as it was" } else { "" };
+        let text = format!("ok  part {n} of {parts}\n{}{changed}{}", reading.part(n), part_note(n, parts, s.over));
+        self.reading = Some(reading);
+        if let Some(line) = self.job.as_ref().and_then(|job| job.line) {
+            self.rewrite(line, format!("part {n} of the page, {}", count(marks, "reference")));
+        }
+        text
     }
 
     /// The elements could not be numbered. A page that went on to another
@@ -4166,10 +4364,10 @@ impl Page {
         }
         // The page is read next, before anything else in line, and told with
         // this result. The step is over for all but the reply.
-        let reads = job.tickets.iter().copied().find(|t| self.reads.contains(t)).filter(|_| word == "ok");
-        self.reads.retain(|t| !job.tickets.contains(t));
-        if let (Some(ticket), Driver::Agent(name)) = (reads, &self.driver) {
-            self.queue.push_front((ticket, name.clone(), Act::Read(Vec::new()), job.patience, job.by, None));
+        let reads = self.reads.iter().find(|(t, _)| job.tickets.contains(t)).cloned().filter(|_| word == "ok");
+        self.reads.retain(|(t, _)| !job.tickets.contains(t));
+        if let (Some((ticket, show)), Driver::Agent(name)) = (reads, &self.driver) {
+            self.queue.push_front((ticket, name.clone(), Act::Show(show), job.patience, job.by, None));
             self.result = Some(text.clone());
             job.tickets.retain(|t| *t != ticket);
         } else {
@@ -4607,6 +4805,12 @@ fn with_page(told: &str, read: &str) -> String {
         _ => format!(", {holds}"),
     };
     format!("{head}{holds}\n{page}{notes}")
+}
+
+/// Which lines of `page` are whole within `parts` of it.
+fn whole_lines(page: &str, parts: &[std::ops::Range<usize>]) -> Vec<Given> {
+    let within = |&(at, line): &(usize, &str)| parts.iter().any(|p| p.start <= at && at + line.len() <= p.end);
+    webreading::lines(page).iter().map(|line| if within(line) { Given::All } else { Given::Nothing }).collect()
 }
 
 /// Whether a scroll reached an end.
@@ -5374,6 +5578,258 @@ mod tests {
         p.take_over();
         p.run(9, Command::Part(2));
         assert_eq!(p.said(9), "paused  the person has the page");
+    }
+
+    /// A page with this text.
+    fn holding(text: &str) -> serde_json::Value {
+        let mut page = snapshot(4, 4, "Surface");
+        page["text"] = json!(text);
+        page
+    }
+
+    /// Runs `nyx web` with these words, for one that reads the page as `text`.
+    fn reads(p: &mut Pane, list: &[&str], text: &str) -> String {
+        p.run(90, parse_command(&words(list)).unwrap());
+        p.answer_eval(holding(text));
+        p.said(90)
+    }
+
+    /// 1450 lines, in 3 parts, with these in place of some.
+    fn numbers(other: &[(usize, &str)]) -> String {
+        (0..1450).map(|i| format!("{:<99}\n", other.iter().find(|o| o.0 == i).map_or(i.to_string(), |o| o.1.to_string()))).collect()
+    }
+
+    #[test]
+    fn what_of_a_page_is_read_is_parsed() {
+        let parse = |list: &[&str]| parse_command(&words(list));
+        let find = |text: &str| Show::Find(text.into());
+        assert_eq!(parse(&["read", "--find", "3 results"]), Ok(Command::Show(find("3 results"))));
+        assert_eq!(parse(&["read", "--find=--main"]), Ok(Command::Show(find("--main"))));
+        assert_eq!(parse(&["read", "--find", "--changes"]), Ok(Command::Show(find("--changes"))));
+        assert_eq!(parse(&["read", "--changes"]), Ok(Command::Show(Show::Changes)));
+        assert_eq!(parse(&["read", "--main"]), Ok(Command::Show(Show::Main)));
+        // With what acts, and --read says nothing more then.
+        for (list, show) in [
+            (&["click", "e4", "--find", "x"][..], find("x")),
+            (&["click", "--find", "x", "e4", "--read"], find("x")),
+            (&["click", "--read", "--changes", "e4"], Show::Changes),
+            (&["click", "e4", "--main"], Show::Main),
+        ] {
+            assert_eq!(parse(list), Ok(Command::AndShow(Box::new(Command::Click(4)), show)), "{list:?}");
+        }
+        assert_eq!(parse(&["type", "e4", "--find"]), Ok(Command::Type(4, "--find".into())));
+        assert_eq!(parse(&["type", "--find", "e4", "e4", "x"]), Ok(Command::AndShow(Box::new(Command::Type(4, "x".into())), find("e4"))));
+        for list in [
+            &["read", "--find", "x", "--part", "2"][..], &["read", "--part=2", "--main"], &["read", "e3", "--find", "x"], &["read", "--changes", "e3"],
+            &["read", "--main", "--changes"], &["read", "--find", "x", "--main"], &["read", "--find", "x", "--find", "y"],
+            &["click", "e4", "--main", "--changes"],
+        ] {
+            assert_eq!(parse(list), Err(ONE_SHOW.into()), "{list:?}");
+        }
+        for list in [&["read", "--find"][..], &["read", "--find", " "], &["click", "e4", "--find="]] {
+            assert!(parse(list).unwrap_err().starts_with("--find needs the text"), "{list:?}");
+        }
+        for list in [&["read", "--read"][..], &["wait", "--find", "x"], &["shot", "--main"], &["status", "--changes"]] {
+            assert!(parse(list).is_err(), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn a_find_gives_only_the_lines_around_the_text() {
+        let mut p = Pane::open();
+        let page = numbers(&[(1300, "[e7 Next] of 3 results")]);
+        assert_eq!(
+            reads(&mut p, &["read", "--find", "NEXT  of 3"], &page).split_whitespace().collect::<Vec<_>>().join(" "),
+            "ok 1 match for “NEXT of 3” 1298 1299 [e7 Next] of 3 results 1301 1302"
+        );
+        assert_eq!(p.log().last(), Some(&(Verb::Read, "the page for “NEXT of 3”", "ok")));
+        assert_eq!(
+            reads(&mut p, &["read", "--find", "4 results"], &page),
+            "ok  no match for “4 results”\nnote  “4 results” is not on the page as it is now; nyx web read gives its text"
+        );
+        let many = reads(&mut p, &["read", "--find", "order"], &"One order of many\n".repeat(2000));
+        assert!(many.contains("\nnote  ") && many.ends_with(" matches are here; look for a longer text to see the others"), "{many}");
+        // There is nothing to read on from, as nothing was read from its start.
+        p.run(3, Command::Part(2));
+        assert!(p.said(3).starts_with("stale-ref  there is no part 2"));
+        // After a read there is, and a find takes nothing from it.
+        reads(&mut p, &["read"], &page);
+        reads(&mut p, &["read", "--find", "Next"], &page);
+        assert!(reads(&mut p, &["read", "--part", "2"], &page).starts_with("ok  part 2 of 3\n600 "));
+        // It follows a step as a read does.
+        p.run(4, parse_command(&words(&["click", "e4", "--find", "results"])).unwrap());
+        p.answer_eval(button());
+        p.answer_eval(done());
+        p.pass(400);
+        assert!(p.silent());
+        p.answer_eval(holding("a\n3 results\nb"));
+        assert_eq!(p.said(4), "ok  “Surface”, 1 match for “results”\na\n3 results\nb");
+    }
+
+    #[test]
+    fn changes_are_those_since_the_agent_was_given_the_text() {
+        let changes = &["read", "--changes"];
+        let mut p = Pane::open();
+        // The list of an open is not the text.
+        let first = reads(&mut p, changes, "first line\nb\nc\nd\nlast line");
+        assert_eq!(first, "ok  1 table, 1 code block\nfirst line\nb\nc\nd\nlast line\nnote  no text of this page was given before, so this is the page and not only what changed");
+        assert_eq!(reads(&mut p, changes, "first line\nb\nc\nd\nlast line"), "ok  no changes\nnote  the text of the page is as it was given before");
+        assert_eq!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line"), "ok  1 change\n- b\n+ B [e9 x]");
+        assert!(reads(&mut p, changes, "first line\nB [e9 x]\nc\nd\nlast line").starts_with("ok  no changes"));
+        let other = reads(&mut p, changes, "one\ntwo\nthree\nlast line");
+        assert!(other.contains("\none\ntwo\nthree\nlast line\nnote  so much of it changed that this is the page"), "{other}");
+        // A step that ends with it.
+        p.run(4, parse_command(&words(&["click", "e4", "--changes"])).unwrap());
+        p.answer_eval(button());
+        p.answer_eval(done());
+        p.pass(400);
+        p.answer_eval(holding("one\ntwo\nthree\nlast line\nf"));
+        assert_eq!(p.said(4), "ok  “Surface”, 1 change\n+ f");
+        // Another page, also with the same words, was never given.
+        p.arrive(URL, "Surface");
+        assert!(reads(&mut p, changes, "one\ntwo\nthree\nlast line\nf").contains("note  no text of this page was given before"));
+    }
+
+    #[test]
+    fn no_change_is_lost_to_a_reading_of_something_else() {
+        let changes = &["read", "--changes"];
+        let mut p = Pane::open();
+        for part in [&["read"][..], &["read", "--part", "2"], &["read", "--part", "3"]] {
+            assert!(reads(&mut p, part, &numbers(&[])).starts_with("ok"));
+        }
+        let now = numbers(&[(5, "A"), (700, "B"), (1300, "C")]);
+        let squeezed = |text: String| text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+        // What a find showed is known, and nothing else is.
+        assert!(reads(&mut p, &["read", "--find", "C"], &now).contains("\nC\n"));
+        assert!(reads(&mut p, &["read"], &now).starts_with("ok  1 table"));
+        assert_eq!(squeezed(reads(&mut p, changes, &now)), "ok  1 change\n- 700\n+ B");
+        assert!(reads(&mut p, changes, &now).starts_with("ok  no changes"));
+        // A reply nobody took.
+        let next = numbers(&[(5, "A"), (700, "B"), (1300, "D")]);
+        assert_eq!(squeezed(reads(&mut p, changes, &next)), "ok  1 change\n- C\n+ D");
+        p.page.unheard(89);
+        assert!(reads(&mut p, changes, &next).starts_with("ok  no changes"));
+        let last = numbers(&[(5, "A"), (700, "B"), (1300, "E")]);
+        reads(&mut p, changes, &last);
+        p.page.unheard(90);
+        assert_eq!(squeezed(reads(&mut p, changes, &last)), "ok  1 change\n- D\n+ E");
+        // Only the first part was given: the note says that there is more.
+        let mut p = Pane::open();
+        reads(&mut p, &["read"], &numbers(&[]));
+        assert!(reads(&mut p, changes, &numbers(&[])).ends_with("\nnote  some of the page was never given: only what changed there is told; nyx web read gives it"));
+    }
+
+    #[test]
+    fn the_main_content_says_what_was_left_out() {
+        let main = &["read", "--main"];
+        let mut p = Pane::open();
+        let read = |p: &mut Pane, list: &[&str], text: &str, ends: serde_json::Value| {
+            p.run(90, parse_command(&words(list)).unwrap());
+            assert!(p.ran(pagescript::snapshot_main(4)), "{:?}", p.out);
+            let mut page = holding(text);
+            page["main"] = ends;
+            p.answer_eval(page);
+            p.said(90)
+        };
+        let page = "Menu\n\nThe text\n\nFooter";
+        assert_eq!(
+            read(&mut p, main, page, json!([[4, 14]])),
+            "ok  1 table, 1 code block\nThe text\nnote  14 of 22 characters left out, such as menus, side columns and footers; nyx web read gives all of it"
+        );
+        // What was left out can change unseen: it is told.
+        assert_eq!(
+            reads(&mut p, &["read", "--changes"], "Menu 2\n\nThe text\n\nFooter"),
+            "ok  1 change\n+ Menu 2\nnote  some of the page was never given: only what changed there is told; nyx web read gives it"
+        );
+        for ends in [json!(null), json!([]), json!([[4, 900]])] {
+            assert!(read(&mut p, main, page, ends).ends_with("Footer\nnote  this page does not tell what its main content is, so nothing was left out"));
+        }
+        assert!(read(&mut p, main, page, json!([[0, 22]])).ends_with("\nnote  nothing was left out: all of the page is its main content"));
+        // A long one is read on as the main content.
+        let text = format!("Menu\n{}Footer", numbers(&[]));
+        let ends = json!([[5, 145_005]]);
+        let said = read(&mut p, main, &text, ends.clone());
+        assert!(said.starts_with("ok  1 table, 1 code block\n0 ") && said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"), "{said}");
+        assert!(said.contains("\nnote  "));
+        let said = read(&mut p, &["read", "--part", "3"], &text, ends);
+        assert!(said.starts_with("ok  part 3 of 3\n1200 ") && !said.contains("Footer"), "{said}");
+        assert!(read(&mut p, &["read", "--part", "2"], &text, json!(null)).ends_with("read it from the start with nyx web read --main"));
+    }
+
+    /// Runs a batch in `p` as the command line does, one step after the other,
+    /// in a page whose e5 submits a form and whose e6 leads to another site.
+    fn batch(p: &mut Pane, list: &[&str]) -> String {
+        let steps: Vec<_> = list
+            .iter()
+            .map(|line| {
+                let words = crate::webbatch::split(line).unwrap();
+                crate::webbatch::Step::new(&words, words.clone(), None).unwrap()
+            })
+            .collect();
+        let mut ticket = 100;
+        crate::webbatch::run(&steps, None, |step, timeout| {
+            ticket += 1;
+            p.command(ticket, parse_command(&step.words).unwrap(), timeout);
+            for _ in 0..20 {
+                if let Some(said) = p.replies(ticket).pop() {
+                    return Ok(said);
+                }
+                let asked = p.out.iter().rev().find_map(|e| match e {
+                    Effect::Eval { tag, script, .. } if ["describe(", "fill(", "click(", "snapshot("].iter().any(|f| script.contains(&format!("__nyx.{f}"))) => Some((*tag, script.clone())),
+                    _ => None,
+                });
+                match asked {
+                    Some((tag, script)) if script.contains("describe(5)") => p.answer_tag(tag, form("https://docs.nyx.test/report")),
+                    Some((tag, script)) if script.contains("describe(6)") => p.answer_tag(tag, link("Pay", "https://pay.example/")),
+                    Some((tag, script)) if script.contains("describe(9)") => p.answer_tag(tag, json!({ "stale": true })),
+                    Some((tag, script)) if script.contains("describe(") => p.answer_tag(tag, field("City", false)),
+                    Some((tag, script)) if script.contains("snapshot(") => p.answer_tag(tag, holding("[e2 field City: Hà Nội]\n3 results")),
+                    Some((tag, _)) => p.answer_tag(tag, done()),
+                    None => p.pass(400),
+                }
+            }
+            panic!("no reply to {step:?}")
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_batch_stops_at_each_prompt_in_webkit_and_runs_through_in_chrome() {
+        let list = ["type e2 \"Hà Nội\"", "click e5", "click e6 --find \"3 results\"", "read --changes"];
+        let mut p = Pane::open();
+        let said = batch(&mut p, &list);
+        assert!(said.starts_with("needs-permission p1  submit form\nstep 1  type e2 …: ok\nstep 2  click e5: needs-permission\nstep 3  "), "{said}");
+        assert!(said.contains("\nstep 4  read --changes: not run\nnote  the steps not run never run by themselves"));
+        // Nothing of the rest is in the page's line, whatever the answer.
+        assert!(p.page.queue.is_empty() && p.page.job.is_none());
+        p.answer(Answer::Once);
+        p.answer_eval(done());
+        p.pass(400);
+        assert!(p.page.job.is_none() && !p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("(6"))));
+        // The rest is sent, and has a prompt of its own.
+        let said = batch(&mut p, &["wait p1", list[2], list[3]]);
+        assert!(said.starts_with("needs-permission p2  open pay.example\nstep 1  wait p1: ok  “Surface”\nstep 2  "), "{said}");
+        p.answer(Answer::Deny);
+        let said = batch(&mut p, &["wait p2", list[3]]);
+        assert!(said.starts_with("denied  ") && said.ends_with("step 2  read --changes: not run"), "{said}");
+
+        let mut p = in_chrome();
+        let said = batch(&mut p, &list);
+        assert!(said.starts_with("ok  "), "{said}");
+        assert_eq!(said.matches("\nstep ").count(), 4);
+        assert!(said.contains("1 match for “3 results”\n[e2 field City: Hà Nội]\n3 results\nstep 4"), "{said}");
+        assert!(p.prompt().is_none() && !said.contains("not run"));
+    }
+
+    #[test]
+    fn a_batch_ends_with_a_reference_that_left_or_a_take_over() {
+        for mut p in [Pane::open(), in_chrome()] {
+            let said = batch(&mut p, &["type e2 x", "click e9", "type e3 y"]);
+            assert!(said.starts_with("stale-ref  e9 has left the page; read it again\n") && said.ends_with("step 3  type e3 …: not run"), "{said}");
+            p.take_over();
+            let said = batch(&mut p, &["type e2 x", "read"]);
+            assert!(said.starts_with("paused  ") && said.ends_with("step 2  read: not run"), "{said}");
+        }
     }
 
     #[test]

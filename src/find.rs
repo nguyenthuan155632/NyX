@@ -33,7 +33,7 @@ fn fold(c: char) -> char {
 /// precomposed letter split into its base and combining marks (so `é` and
 /// `e` + U+0301 are equal), a tab as a space. Variation selectors are left
 /// out, so an emoji matches with or without U+FE0F.
-fn push_norm(c: char, out: &mut Vec<char>) {
+pub fn push_norm(c: char, out: &mut Vec<char>) {
     if matches!(c, '\u{fe0e}' | '\u{fe0f}') {
         return;
     }
@@ -46,7 +46,7 @@ fn push_norm(c: char, out: &mut Vec<char>) {
 
 /// Combining class of the marks in U+0300..U+036F, the ones the
 /// decompositions use; any other character counts as a base (0).
-fn combining_class(c: char) -> u8 {
+pub fn combining_class(c: char) -> u8 {
     let i = c as usize;
     if (0x300..0x370).contains(&i) { COMBINING_CLASS[i - 0x300] } else { 0 }
 }

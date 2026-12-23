@@ -90,6 +90,9 @@ nyx web open docs.nyx.test/surface   # open a page and list its references
 nyx web open --chrome localhost:3000 # the same in Chrome; --webkit for WebKit
 nyx web read                         # the page as text
 nyx web read --part 2                # go on reading a long page
+nyx web read --find "3 results"      # only the lines around this text
+nyx web read --changes               # only what is new since the last time
+nyx web read --main                  # without menus, side columns and footers
 nyx web read e3 e4                   # only the text of these elements
 nyx web click e14                    # click a link or a button
 nyx web type e4 "Present modes"      # type into a field
@@ -108,6 +111,8 @@ nyx web reload                       # load the page again
 nyx web shot page.png                # save the visible page as a PNG
 nyx web status                       # where the page is and who drives it
 nyx web click e14 --read             # click, and give the page as text after it
+nyx web click e6 --find "results"    # click, and give the lines around this text
+nyx web batch 'type e2 "Hà Nội"' 'click e6 --changes'   # several, one after the other
 nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
@@ -224,6 +229,106 @@ until their element leaves the page. If the page changed in a way that
 again with `nyx web read`. If it changed only before that part, as when
 something was typed there, the part is given and a `note` says so. NyX reads
 no more than 3 million characters of a page, and says so in the last part.
+
+An element that looks different without a word for it says so at the end of its
+reference: `[e4 Region (collapsed)]`, `[e5 field Email: me (invalid)]`. The
+states are `expanded`, `collapsed`, `pressed`, `partly pressed`, `selected`,
+`current` and `invalid`, and only what is so is told. What is disabled has no
+reference and says `Pay (disabled)`.
+
+### Read only some of the page
+
+Three options give less than the whole page. They go with `read`, and in place of
+`--read` with every command that takes it. References in what they give work
+like those of a `read`.
+
+**`--find TEXT`** gives the lines with TEXT in them and two around each, `…`
+where lines are left out, and says how many matches there are. It looks
+through all parts of the page.
+
+```
+$ nyx web click e6 --find "3 results"
+ok  “Orders”, 1 match for “3 results”
+[e2 field City: Hà Nội]
+[e6 Search]
+3 results
+[e9 Hotel Hoa Sen]
+```
+
+Small and capital letters are the same here, unlike in `wait --text`, and so are
+a space and a line break, and letters written in one piece or with their accents
+apart. Accents count: `ha noi` does not find `Hà Nội`. A reference that begins or
+ends within the words hides no match. Very long lines are cut, and about 8,000
+characters are given at the most; a `note` then says how many matches are not
+there. When there is no match the reply is `ok  no match for …`, with a `note`.
+
+**`--changes`** gives what is another in the text of the page since the program
+was last given it: `- ` stands before a line that is gone, `+ ` before one that
+is new, and `…` between two places.
+
+```
+$ nyx web click e4 --changes
+ok  “Orders”, 1 change
+- Total: 0
++ Total: 5
+```
+
+- It is compared with what was given, not with the page as it last was. When only
+  one part was read, or some lines by `--find`, a change anywhere else is told by
+  the next `--changes`; a `note` says when some of the page was never given.
+- Use no reference from a line with `- `.
+- When no text of this page was given yet, or most of it changed, the page comes
+  as by `read`, and a `note` says why. `open` begins anew, and so does every
+  page that is loaded.
+- When nothing changed the reply is `ok  no changes`, with a `note`.
+- The text of single elements (`read e3`) does not count as given.
+
+**`--main`** gives the main content: the page's one `main`, or its one
+`article` when there is none, with every dialog that is open. Menus in it are left
+out, and side columns and footers in which there is nothing to fill in or press.
+A `note` always says how much was left out. A page that does not tell what its
+main content is comes whole, and the `note` says that. A long one has parts, and
+`read --part 2` then reads on in it.
+
+One of these three goes with a command, once, and neither `--part` nor
+references with them. `--read` beside one of them adds nothing. `--find` and
+`--changes` leave the parts of an earlier `read` as they are: `read --part 2`
+goes on where that one was.
+
+### Several commands in one
+
+`nyx web batch` runs up to 20 commands one after the other. Each is one argument,
+with the words it has after `nyx web`:
+
+```
+$ nyx web batch 'type e2 "Hà Nội"' 'type e3 "2 May"' 'click e6 --find "results"'
+ok  “Hotels”, 1 match for “results”
+step 1  type e2 …: ok
+step 2  type e3 …: ok
+step 3  click e6 --find results: ok
+3 results
+```
+
+Without arguments the steps are read from standard input, one a line. Quotes and
+`\` work as in a shell; `$`, `*` and the like mean only themselves.
+
+- All steps are checked first. If one cannot be right, or a file it names is not
+  there, the reply is `error  step 2: …; nothing was run`.
+- It stops at the first step that ends with anything but `ok`: a reference that
+  left, an element that is covered, a page you took over, a time that is up. The
+  steps after it say `not run`, and are never run later.
+- The reply is that of the last step that ran, with a line for each step after
+  its first line. A step before it that reads the page gives its text there; of
+  the others only the first line and the notes are told. What is typed is not
+  repeated.
+- You are asked the same as for each command alone, one prompt at a time. The
+  batch ends there with `needs-permission p2`. The rest has to be sent again, with
+  the wait before it: `nyx web batch 'wait p2 --timeout 120' 'click e7'`. If you
+  refuse, that ends at its first step. In Chrome nothing is asked, so it runs
+  through.
+- `--timeout` for the batch is for all of it together, and in a step for that
+  step. Without it each step has the time it has alone.
+- There is no batch in a batch.
 
 `press` takes one of these keys: Return, Tab, Shift+Tab, Escape, Space,
 Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, Home and End. With
@@ -398,7 +503,7 @@ or `timed-out` for a `wait`, or a command with `--until-text` or `--until-gone`;
 `--timeout SECONDS`, with any command, waits
 that long instead, also for a slow page, and then prints `timed-out`. It can
 stand anywhere but right after the reference of `type`, or after `--text` or
-`--gone`: what comes there is the text. The exit status is 0 for every result, so read the first word; it
+`--gone`, `--find` and the like: what comes there is the text. The exit status is 0 for every result, so read the first word; it
 is 1 when NyX cannot be reached or the command cannot be sent (more than
 64 KiB of text), and 2 when `--timeout` has no whole number after it or a word
 is not UTF-8 text, with the reason on standard error. `nyx web` works only
@@ -435,6 +540,8 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
+
+`batch` is no request: `nyx web` sends its steps one by one.
 
 Nothing may follow the request line of the `tab` requests. For `web`,
 `<pane>` is the shell's `NYX_PANE`, the words are sent as in

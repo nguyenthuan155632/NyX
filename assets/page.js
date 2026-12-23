@@ -401,6 +401,36 @@
   };
   const holdsSecret = (el) => secret(el) && el.value !== '';
 
+  const says = (el, name) => (attr(el, name) ?? '').trim().toLowerCase();
+  // What a person sees an element be that no word of it tells, only when it is
+  // so. `src/webfind.rs` knows these words too.
+  const chosenOf = (el) => [
+    says(el, 'aria-selected') === 'true' && 'selected',
+    !['', 'false'].includes(says(el, 'aria-current')) && 'current',
+  ].filter(Boolean);
+  const refused = (el) => {
+    if (!['', 'false'].includes(says(el, 'aria-invalid'))) return true;
+    if (!CONTROLS.has(tag(el))) return false;
+    try {
+      return matches(el, ':user-invalid'); // Not before the person or an agent was in it.
+    } catch {
+      return false;
+    }
+  };
+  const statesOf = (el) => {
+    const parent = tag(el) === 'summary' ? parentNode(el) : null;
+    const open = parent && isElement(parent) && tag(parent) === 'details'
+      ? String(hasAttr(parent, 'open')) : says(el, 'aria-expanded');
+    const pressed = says(el, 'aria-pressed');
+    return [
+      open === 'true' ? 'expanded' : open === 'false' && 'collapsed',
+      pressed === 'true' ? 'pressed' : pressed === 'mixed' && 'partly pressed',
+      refused(el) && 'invalid',
+      ...chosenOf(el),
+    ].filter(Boolean);
+  };
+  const inBrackets = (states) => (states.length > 0 ? ` (${states.join(', ')})` : '');
+
   // --- The page as text -------------------------------------------------
 
   // Collects text with its line breaks; breaks and spaces wait until there
@@ -484,8 +514,9 @@
   const CANDIDATES = 'a[href],button,input,textarea,select,summary,[contenteditable],[role]';
 
   // Walks what a person can see below `start`. `numbering`: elements
-  // without a number get one.
-  const render = (start, numbering, most) => {
+  // without a number get one. `turns`: the elements at which what `read --main`
+  // gives begins (true) or stops (false), until their end (see `mainTurns`).
+  const render = (start, numbering, most, turns = null) => {
     const seen = {
       elements: [], more: 0, fresh: [], tables: 0, code_blocks: 0, forms: 0, over: false,
     };
@@ -493,6 +524,18 @@
     // A piece put together apart and too long for the page: that is seen
     // once it is put in.
     const piece = () => new Writer(most + 1);
+    // The parts of `whole` that are the main content, from and to.
+    const taken = [];
+    const reached = new Set();
+    let taking = false;
+    let since = 0;
+    const turnTo = (to) => {
+      if (to === taking) return;
+      const at = whole.parts.length;
+      if (to) since = at;
+      else if (at > since) taken.push([since, at]);
+      taking = to;
+    };
 
     // The mark of an element, with `card` for its name when that says more.
     const note = (el, kind, card = '') => {
@@ -514,9 +557,10 @@
       });
       const word = { field: 'field', area: 'field', select: 'select', check: 'check', radio: 'radio' }[kind];
       const held = value === null ? (holdsSecret(el) ? '(not shown)' : '') : cut(tidy(value), MOST_VALUE);
+      const state = inBrackets(statesOf(el));
       const marked = (as) => {
         const label = [id === undefined ? '' : `e${id}`, word ?? '', as].filter(Boolean).join(' ');
-        return `[${label}${held ? `: ${held}` : ''}]`;
+        return `[${label}${held ? `: ${held}` : ''}${state}]`;
       };
       return { mark: marked(card || name), short: marked('…'), name };
     };
@@ -553,7 +597,7 @@
         });
       if (cells.some(Boolean)) {
         out.lines(1);
-        out.put(cells.join(' | '));
+        out.put(cells.join(' | ') + inBrackets(chosenOf(el)));
         out.lines(1);
       }
     };
@@ -562,6 +606,18 @@
     // this. `marks`: also collects the marks of elements.
     const walk = (node, out, shows, depth, marks) => {
       if (whole.full) return;
+      const to = out === whole ? turns?.get(node) : undefined;
+      if (to === undefined) {
+        step(node, out, shows, depth, marks);
+        return;
+      }
+      const was = taking;
+      reached.add(node);
+      turnTo(to);
+      step(node, out, shows, depth, marks);
+      turnTo(was);
+    };
+    const step = (node, out, shows, depth, marks) => {
       if (nodeType(node) === 3) {
         if (shows) out.text(node.data);
         return;
@@ -618,6 +674,8 @@
           const value = valueOf(node);
           apart();
           out.text([nameOf(node), value ?? ''].filter(Boolean).join(': '));
+          out.space = true;
+          out.put('(disabled)');
           apart();
           return;
         }
@@ -627,7 +685,18 @@
       count();
       if (style.contentVisibility === 'hidden') return;
       const inside = (deeper = depth) => {
+        const before = out.length;
         for (const child of childrenOf(node)) walk(child, out, shows, deeper, marks);
+        if (!shows || !laidOut) return;
+        // One that has a kind got here because it is disabled.
+        const states = kind ? ['disabled', ...statesOf(node)] : chosenOf(node);
+        if (states.length === 0) return;
+        if (kind && out.length === before) out.text(nameOf(node));
+        if (out.length === before) return;
+        out.gap = 0;
+        out.space = true;
+        out.put(inBrackets(states).trim());
+        out.space = true;
       };
 
       if (localName(node) === 'svg') {
@@ -711,7 +780,61 @@
     if (start) walk(start, whole, true, 0, null);
     seen.over = whole.full;
     seen.text = whole.done();
+    if (turns) {
+      // One that is not in the text on its own, as within a row of a table:
+      // where it stands is not known.
+      const lost = [...turns].some(([el, to]) => to && !reached.has(el) && visible(el));
+      let [at, length] = [0, 0];
+      const lengthTo = (part) => {
+        for (; at < part; at++) length += whole.parts[at].length;
+        return length;
+      };
+      seen.main = lost || whole.full ? null : taken.map(([from, to]) => [lengthTo(from), lengthTo(to)]);
+    }
     return seen;
+  };
+
+  // --- The main content --------------------------------------------------
+
+  const MENUS = 'nav,[role="navigation"]';
+  const SIDES = 'aside,[role="complementary"],footer,[role="contentinfo"]';
+  const DIALOGS = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"],[role="alert"]';
+
+  // Where the main content begins and stops, for `render`: the page's one
+  // `main`, else its one `article`, without the menus, and the side columns and
+  // footers in which nothing can be filled in or pressed, and with all that
+  // lies over it. Null for a page that does not tell.
+  const mainTurns = () => {
+    const outermost = (selector) => {
+      const all = [...findInPage(document, selector)].filter(visible);
+      return all.filter((el) => !all.some((other) => other !== el && within(el, other)));
+    };
+    let mains = outermost('main,[role="main"]');
+    if (mains.length === 0) mains = outermost('article,[role="article"]');
+    if (mains.length !== 1) return null;
+    const [main] = mains;
+    const turns = new Map([[main, true]]);
+    for (const el of findAll(main, MENUS)) turns.set(el, false);
+    for (const el of findAll(main, SIDES)) {
+      if (![...findAll(el, CANDIDATES)].some((n) => !['link', null].includes(kindOf(n)))) turns.set(el, false);
+    }
+    for (const el of findInPage(document, DIALOGS)) if (visible(el)) turns.set(el, true);
+    // Many dialogs do not say that they are one: whatever is laid over the page.
+    const { left, top, width, height } = shownPart();
+    const area = box(main);
+    for (const [x, y] of [[0.5, 0.5], [0.5, 0.25], [0.5, 0.75], [0.25, 0.5], [0.75, 0.5]]) {
+      const at = [left + width * x, top + height * y];
+      // Only over the main content itself: a column beside it lies over nothing.
+      if (at[0] < area.left || at[0] > area.right || at[1] < area.top || at[1] > area.bottom) continue;
+      const first = hit(...at)?.el;
+      if (!first || within(first, main)) continue;
+      let over = null;
+      for (let el = first; el && !within(main, el); el = parentOf(el)) {
+        if (ownerDocument(el) === document && ['fixed', 'absolute'].includes(styleOf(el).position)) over = el;
+      }
+      if (over) turns.set(over, true);
+    }
+    return turns;
   };
   const textBelow = (node) => {
     const { text, over } = render(node, false, MOST_TEXT);
@@ -1642,9 +1765,11 @@
     };
   };
 
-  const snapshot = (next) => {
+  // `main`: also where in the text the main content is, null when the page does
+  // not tell.
+  const snapshot = (next, main = false) => {
     unused = Math.max(unused, next, 1);
-    const seen = render(root(document), true, MOST_PAGE);
+    const seen = render(root(document), true, MOST_PAGE, main ? mainTurns() : null);
     return {
       title: cut(tidy(title(document)), 300),
       url: location.href,
@@ -1657,6 +1782,7 @@
       forms: seen.forms,
       text: seen.text,
       over: seen.over,
+      main: seen.main ?? null,
     };
   };
 

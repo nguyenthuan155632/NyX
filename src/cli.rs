@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::instance::{self, Open, SelectTab, Sent};
 use crate::setup;
+use crate::webbatch;
 
 /// Internal: run as the app and open this request once the session is
 /// restored. Passed by the CLI when it starts the app.
@@ -76,6 +77,13 @@ Usage:
                              says
   nyx web read [REF...]      print the page's text, or only these elements'
   nyx web read --part N      print part N of a page too long for one reply
+  nyx web read --find TEXT   print only the lines with TEXT in them, of all of
+                             the page, and two around each; capitals do not
+                             count
+  nyx web read --changes     print only what is new in the text since you were
+                             last given it
+  nyx web read --main        print only the main content, without the menus,
+                             side columns and footers
   nyx web click REF          click an element
   nyx web click --at X,Y     click what is at that point of the page as it
                              shows, in the px that shot tells, from its top
@@ -108,10 +116,17 @@ Usage:
   nyx web shot FILE          save the visible page to FILE as a PNG
   nyx web shot --marks FILE  the same with the reference of each element on it
   nyx web status             say where the page is and who drives it
+  nyx web batch STEP...      run up to 20 of these commands one after the other,
+                             each STEP one argument, such as 'type e4 \"a b\"',
+                             or one a line on standard input. All are checked
+                             first, and it stops at the first one that is not
+                             ok; --timeout is for all of them together
 
   --read                     with open, click, type, press, scroll, back,
                              forward and reload: print the page's text as
                              well once that is done, as nyx web read does
+  --find TEXT, --changes, --main
+                             with the same, one of them: print that of it
   --until-text TEXT          with the same: answer as soon as TEXT is on the
                              page after the command did what it does
   --until-gone TEXT          the same once TEXT is not on it any more
@@ -561,12 +576,13 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     }
     match words.first().map(String::as_str) {
         None | Some("help" | "-h" | "--help") => Ok(Cli::Help(WEB_HELP)),
+        Some("batch") if words.get(1).is_some_and(|w| matches!(w.as_str(), "help" | "-h" | "--help")) => Ok(Cli::Help(WEB_HELP)),
         Some(_) => Ok(Cli::Web { words, timeout }),
     }
 }
 
 /// How long `nyx web` waits for a reply without `--timeout`.
-const WEB_WAIT: Duration = Duration::from_secs(30);
+pub const WEB_WAIT: Duration = Duration::from_secs(30);
 /// How long it waits before asking again for a reply that was not ready: most
 /// are within a few milliseconds, and the longer one took, the less a little
 /// more matters.
@@ -712,13 +728,46 @@ fn web_reply(
     }
 }
 
+/// The steps of `nyx web batch`: `args`, one each, or without any the lines of
+/// `input`. All of them are checked here, before the first one runs.
+fn web_batch(args: &[String], input: impl FnOnce() -> Result<String, String>, cwd: impl Fn() -> Result<PathBuf, String>) -> Result<Vec<webbatch::Step>, String> {
+    let given: Vec<String> = if args.is_empty() { input()?.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect() } else { args.to_vec() };
+    if given.is_empty() {
+        return Err("batch needs its steps: each one argument, in quotes, or one a line on standard input".into());
+    }
+    if given.len() > webbatch::MOST {
+        return Err(format!("a batch has at most {} steps, and this has {}", webbatch::MOST, given.len()));
+    }
+    let step = |line: &String| {
+        let words = webbatch::split(line)?;
+        let args: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let Cli::Web { words, timeout } = parse_web(&args.iter().collect::<Vec<_>>())? else {
+            return Err("a step is a command, like click e4".to_string());
+        };
+        webbatch::Step::new(&words, web_words(words.clone(), &cwd)?, timeout)
+    };
+    given.iter().enumerate().map(|(n, line)| step(line).map_err(|why| format!("step {}: {why}", n + 1))).collect()
+}
+
 /// `nyx web WORD...`: carry out a command on the web page this terminal
 /// drives and print the reply, whose first word is the result. The app is
 /// found from `NYX_PANE` and `NYX_SOCKET` (read through `env`) and never
 /// started. Returns the exit status: 0 for every reply of the app.
 pub fn web(words: Vec<String>, timeout: Option<Duration>, env: impl Fn(&str) -> Option<OsString>) -> i32 {
     use std::io::Write;
-    match web_reply(words, timeout, env) {
+    let reply = if words.first().is_some_and(|w| w == "batch") {
+        let input = || {
+            let input = std::io::stdin();
+            if input.is_terminal() { Ok(String::new()) } else { std::io::read_to_string(input).map_err(|e| e.to_string()) }
+        };
+        match web_batch(&words[1..], input, current_dir) {
+            Ok(steps) => webbatch::run(&steps, timeout, |step, timeout| web_reply(step.words.clone(), timeout, &env)),
+            Err(why) => Ok(format!("error  {why}; nothing was run")),
+        }
+    } else {
+        web_reply(words, timeout, env)
+    };
+    match reply {
         Ok(mut text) => {
             if !text.ends_with('\n') {
                 text.push('\n');
@@ -1422,6 +1471,40 @@ mod tests {
         let args = args(&["web", "click", "e5", "--file", "--timeout", "--timeout", "5"]);
         let words = ["click", "e5", "--file", "--timeout"].map(String::from).to_vec();
         assert_eq!(parse(&args, SHELL), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(5)) }));
+    }
+
+    #[test]
+    fn web_batch_checks_every_step_before_the_first() {
+        let steps = |list: &[&str], input: &str| {
+            let list: Vec<String> = list.iter().map(|w| w.to_string()).collect();
+            web_batch(&list, || Ok(input.to_string()), || Ok("/w/site".into()))
+        };
+        let words = |list: &[&str], input: &str| steps(list, input).unwrap().iter().map(|s| s.words.join("|")).collect::<Vec<_>>();
+        assert_eq!(
+            words(&["type e2 \"Hà Nội\"", "shot 'a b.png'", "wait p1 --timeout 90", "type e2 --timeout"], "not read"),
+            ["type|e2|Hà Nội", "shot|/w/site/a b.png", "wait|p1", "type|e2|--timeout"]
+        );
+        assert_eq!(steps(&["wait p1 --timeout 90"], "").unwrap()[0].timeout, Some(Duration::from_secs(90)));
+        assert_eq!(words(&[], "type e2 \"a\"\r\n\n  click e3 --find \"3 results\"\n"), ["type|e2|a", "click|e3|--find|3 results"]);
+        for (list, why) in [
+            (&["click e1", "clik e2"][..], "step 2: there is no command \"clik\""),
+            (&["click e1", "type e2 \"a"], "step 2: a \" is not closed"),
+            (&["read", "batch read"], "step 2: a batch takes no other batch"),
+            (&["read", "help"], "step 2: a step is a command"),
+            (&["read --timeout x"], "step 1: --timeout takes"),
+            (&[], "batch needs its steps"),
+            (&["read"; 21], "a batch has at most 20 steps"),
+        ] {
+            let e = steps(list, "").unwrap_err();
+            assert!(e.starts_with(why), "{e}");
+        }
+        let ctx = |list: &[&str]| parse(&args(list), SHELL);
+        assert_eq!(ctx(&["web", "batch", "--help"]), Ok(Cli::Help(WEB_HELP)));
+        let words = ["batch", "wait p1 --timeout 5"].map(String::from).to_vec();
+        assert_eq!(ctx(&["web", "batch", "wait p1 --timeout 5", "--timeout", "60"]), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(60)) }));
+        // The text looked for is no option.
+        let words = ["read", "--find", "--timeout"].map(String::from).to_vec();
+        assert_eq!(ctx(&["web", "read", "--find", "--timeout"]), Ok(Cli::Web { words, timeout: None }));
     }
 
     #[test]

@@ -412,6 +412,14 @@ references such as `e14`, and you see the same names.
 
 It reads a long page in parts, one after the other. If the page changes
 meanwhile so that the parts no longer fit together, it is told to start again.
+It can also ask for less: the lines around a text, what changed since it was
+last given the page, or only the main content
+([how](command-line.md#read-only-some-of-the-page)).
+
+It can send several steps [in one command](command-line.md#several-commands-in-one).
+They run one after the other, and each is held to what a single one is: in a
+WebKit page the batch ends at the first step that needs your answer. When
+you take over it ends too. What had not run by then never does by itself.
 
 Before it clicks or types it waits, for 2 seconds at most, until a person could
 do the same there: the element is in view, not disabled, not covered and stands

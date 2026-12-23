@@ -20,6 +20,9 @@ nyx web open URL            # open a page; lists what can be clicked or typed in
 nyx web open --chrome URL   # the same in Chrome; --webkit for WebKit (see below)
 nyx web read [REF...]       # the page as text, or only these elements
 nyx web read --part N       # the next part of a long page
+nyx web read --find TEXT    # only the lines around TEXT, from all of the page
+nyx web read --changes      # only what is new since you were last given the text
+nyx web read --main         # without menus, side columns and footers
 nyx web click REF           # click a link or a button
 nyx web type REF TEXT       # type TEXT into a field (TEXT is one argument: quote it)
 nyx web press KEY [REF]     # press a key on an element, or where the focus is
@@ -34,16 +37,18 @@ nyx web scroll [up|down|top|bottom] [N] [REF]   # N screens; REF: that list or b
 nyx web shot --marks FILE.png   # the picture with the references written on it
 nyx web click --at X,Y      # click a point of the picture: only for what has no reference
 nyx web click REF --file PATH   # click an upload button and give the page this file
+nyx web batch 'STEP' 'STEP'...  # several of these in one call
 ```
 
 `--read` with `open`, `click`, `type`, `press`, `scroll`, `back`, `forward` or
-`reload` gives the page's text in the same reply. `--until-text TEXT` or
+`reload` gives the page's text in the same reply; `--find TEXT`, `--changes` or
+`--main` in its place gives only that of it. `--until-text TEXT` or
 `--until-gone TEXT` with the same commands answers as soon as TEXT is on the
 page, or no longer is, after the command did what it does.
 
 `--timeout SECONDS` works with every command (default 30, and 10 for `wait`
 with `--text`, `--gone` or `--quiet`). Do not put an option right after the
-reference of `type`, or after `--text`, `--gone`, `--until-text` or
+reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
 `--until-gone`: what stands there is the text.
 
 ## How to work
@@ -77,9 +82,9 @@ reference of `type`, or after `--text`, `--gone`, `--until-text` or
 - When you know what the step should lead to, say so in the step:
   `nyx web click e7 --until-text "3 results" --read`. That is one call in place
   of three, and it is right however slow the server is.
-- When you need not look in between, put the steps in one shell call:
-  `nyx web type e2 "Hanoi"; nyx web type e3 "2 May"; nyx web click e6 --read`.
-  Check the first word of every reply: a step after one that failed still runs.
+- When you need not look in between, use `batch`, not a chain with `;`:
+  `nyx web batch 'type e2 "Hanoi"' 'type e3 "2 May"' 'click e6 --find "results"'`.
+  It stops at the first step that is not `ok`, where a chain would go on. See below.
 - To go down a page, use `scroll`, not PageDown again and again:
   `nyx web scroll 3 --read`. `note  at the bottom` says there is no more so
   far. `note  not settled` says more may be on its way: `scroll` again, in a call
@@ -88,6 +93,51 @@ reference of `type`, or after `--text`, `--gone`, `--until-text` or
   For a list or a box that scrolls by itself, name anything in it: `scroll 2 e30`.
   `read` gives the whole page, also what is out of view: scroll only for pages
   that load more as you go, or before a `shot`.
+
+### Read only what you need
+
+A whole page is long, and you pay for it again with every read. Ask for less:
+
+- You know what you look for (a price, a button, an error, "results"): `--find`
+  first, and `read` only when that does not do. It looks through all parts, and
+  its references work at once: `nyx web read --find "Add to cart"`. Capitals do
+  not count, accents do. `ok  no match for …` means the words are not there as you
+  wrote them: try a shorter piece, or `read`.
+- You read the page before and did something in it: `--changes`, as in
+  `nyx web click e4 --changes`. `+ ` is new, `- ` is gone; use no reference from a
+  `- ` line. Nothing that changed since you were given the text is left out. If
+  the page is another by now you get it whole, with a `note`.
+- You want an article or a document: `--main`. The `note` says how much was left
+  out; when what you need is not there, `read`.
+
+Give one of them, without `--part` or references. The states of elements stand in
+their references: `[e4 Region (collapsed)]`, `(expanded)`, `(selected)`,
+`(pressed)`, `(current)`, `(invalid)`. `Pay (disabled)` has no reference, as it
+cannot be used now: often a field is still to be filled in.
+
+### Several steps in one call
+
+`nyx web batch` takes up to 20 steps, each one argument in single quotes with the
+words it has after `nyx web`, or one a line on standard input:
+
+```sh
+nyx web batch <<'STEPS'
+type e2 "It's Hà Nội"
+type e3 "2 May"
+click e6 --until-text "results" --find "results"
+STEPS
+```
+
+- Only steps whose references you have already. After a step that leads to
+  another page the old ones are gone, so such a step comes last.
+- The first word is the result of the whole batch, and means what it always
+  does. The `step` lines say what was done and what was `not run`.
+- `error  step 2: …; nothing was run`: fix that step and send all of them again.
+  Any other result: the steps before it were done. Do not send those again.
+- `needs-permission p2`: tell the person, then send the rest behind the wait:
+  `nyx web batch 'wait p2 --timeout 120' 'click e7 --read'`. The rest never runs
+  by itself.
+- `--timeout` after `batch` is for all steps together.
 
 ### Look when the text is not enough
 

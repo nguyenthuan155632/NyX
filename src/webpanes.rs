@@ -114,6 +114,12 @@ impl Tickets {
         }
     }
 
+    /// The commands to page `page` whose reply is there and was not taken yet.
+    pub fn unheard(&self, page: u64) -> Vec<u64> {
+        let waits = |t: &Ticket| t.page == page && t.reply.as_ref().is_some_and(|r| !r.given);
+        self.open.iter().filter(|(_, t)| waits(t)).map(|(ticket, _)| *ticket).collect()
+    }
+
     /// Drops what is due: old replies, and commands nobody asks about any
     /// more. Those are given back, each with its web pane, for the page to
     /// forget too.
@@ -706,6 +712,18 @@ mod tests {
         assert_eq!(t.ask(&a.to_string(), now + secs(6)), "error  no such ticket");
         assert_eq!(t.sweep(now + secs(8)), [(8, b)]);
         assert_eq!(t.due(), None);
+    }
+
+    #[test]
+    fn a_reply_nobody_took_is_known() {
+        let (mut t, now) = (Tickets::default(), Instant::now());
+        let (taken, left, waits, other) = (t.open(3, now), t.open(3, now), t.open(3, now), t.open(4, now));
+        for ticket in [taken, left, other] {
+            t.reply(ticket, "ok".into(), now);
+        }
+        t.ask(&taken.to_string(), now);
+        assert_eq!(t.unheard(3), [left]);
+        assert!(!t.unheard(3).contains(&waits));
     }
 
     #[test]
