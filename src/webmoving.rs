@@ -10,14 +10,28 @@ use nyx_sight::Image;
 use nyx_sight::coords::Rect;
 use nyx_sight::diff::{Grid, Tolerance, compare};
 
-/// Time between two pictures. Not always the same, or what turns at that pace
-/// would stand still.
-const GAPS: [Duration; 2] = [Duration::from_millis(110), Duration::from_millis(170)];
+/// Time between two pictures. Not two by turns: with what a picture takes itself,
+/// they came at three or so places of what turns once a second, and the rest of
+/// the way was never seen. So that these leave out no quarter of it, for all that
+/// comes round in half a second to one and a half and pictures that take up to a
+/// quarter of a second.
+const GAPS: [Duration; MOST] = {
+    let ms = [130, 200, 100, 130, 180, 130, 70, 80, 80, 60, 130];
+    let mut gaps = [Duration::ZERO; MOST];
+    let mut n = 0;
+    while n < MOST {
+        gaps[n] = Duration::from_millis(ms[n]);
+        n += 1;
+    }
+    gaps
+};
 /// Gaps after which something that moves is told from something that opens, and
-/// most of them: about two seconds, in which most things that turn come round,
-/// and more than once, as a part of the way is missed between two pictures.
+/// most of them.
 const SOME: usize = 4;
 const MOST: usize = 11;
+/// The most when only a little of what moves never was as before: likely it was
+/// just not seen so, as pictures take longer on a busy Mac.
+const MORE: usize = 2 * MOST;
 /// Side of a tile, as pictures are compared elsewhere.
 const TILE: u32 = 32;
 /// Changed samples of a tile up to which it may be a text caret.
@@ -97,7 +111,7 @@ impl Motion {
         while at < all.len() {
             let tile = all[at];
             rest.retain(|&other| {
-                let near = touch(&self.grid(), tile, other);
+                let near = self.grid().touch(tile, other);
                 if near {
                     all.push(other);
                 }
@@ -124,21 +138,44 @@ impl Motion {
         new > EDGES || new + soft > SOFT
     }
 
+    /// Whether of something that moves only a few tiles are new. One that was not
+    /// there before is new in most.
+    fn is_unsure(&self, moving: &[usize]) -> bool {
+        let (grid, mut left) = (self.grid(), moving.to_vec());
+        while let Some(first) = left.pop() {
+            let mut one = vec![first];
+            let mut at = 0;
+            while at < one.len() {
+                let tile = one[at];
+                one.extend(left.extract_if(.., |other| grid.touch(tile, *other)));
+                at += 1;
+            }
+            let new = one.iter().filter(|&&tile| self.is_new(tile)).count();
+            if new > 0 && 2 * new < one.len() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// When the next picture is to be taken; `None` once enough is known.
     pub fn next(&self) -> Option<Duration> {
         let owed = &self.owed;
         // All is as it was again.
-        if self.gaps >= MOST || (self.gaps > 0 && owed.iter().all(|n| *n == 0)) {
+        if self.gaps >= MORE || (self.gaps > 0 && owed.iter().all(|n| *n == 0)) {
             return None;
         }
         let moving = self.moving();
-        let near = |tile: usize| (0..owed.len()).filter(move |&other| owed[other] > 0 && touch(&self.grid(), tile, other)).map(|other| owed[other]).sum::<u32>();
+        if self.gaps >= MOST && !self.is_unsure(&moving) {
+            return None;
+        }
+        let near = |tile: usize| (0..owed.len()).filter(move |&other| owed[other] > 0 && self.grid().touch(tile, other)).map(|other| owed[other]).sum::<u32>();
         let on = self.gaps < 2
             || (self.gaps < SOME && self.changed.iter().any(|bits| bits & 3 != 0))
             || moving.iter().any(|&tile| self.is_new(tile))
             // It can still be on its way back: beside what moves, or a caret.
-            || (0..owed.len()).any(|tile| owed[tile] > 0 && !self.back[tile] && !moving.contains(&tile) && (near(tile) <= CARET || moving.iter().any(|&m| touch(&self.grid(), m, tile))));
-        on.then_some(GAPS[self.gaps % 2])
+            || (0..owed.len()).any(|tile| owed[tile] > 0 && !self.back[tile] && !moving.contains(&tile) && (near(tile) <= CARET || moving.iter().any(|&m| self.grid().touch(m, tile))));
+        on.then(|| GAPS[self.gaps % MOST])
     }
 
     /// What the agent was given, the last picture with what only moves as it was
@@ -155,13 +192,6 @@ impl Motion {
     }
 }
 
-/// Whether two tiles are the same or beside each other.
-fn touch(grid: &Grid, a: usize, b: usize) -> bool {
-    let at = |tile: usize| (tile as u32 % grid.columns, tile as u32 / grid.columns);
-    let ((ax, ay), (bx, by)) = (at(a), at(b));
-    ax.abs_diff(bx) < 2 && ay.abs_diff(by) < 2
-}
-
 /// `tiles` as one part for all that touch.
 fn places(grid: &Grid, tiles: &[usize]) -> Vec<Rect<u32>> {
     let mut left: Vec<usize> = tiles.to_vec();
@@ -174,7 +204,7 @@ fn places(grid: &Grid, tiles: &[usize]) -> Vec<Rect<u32>> {
             from = (from.0.min(r.x), from.1.min(r.y));
             to = (to.0.max(r.right()), to.1.max(r.bottom()));
             left.retain(|&other| {
-                let near = touch(grid, tile, other);
+                let near = grid.touch(tile, other);
                 if near {
                     open.push(other);
                 }
@@ -228,7 +258,7 @@ mod tests {
     fn what_always_moves_is_no_change_wherever_it_was() {
         for (was, from) in [(0, 0), (5, 0), (2, 3), (7, 6), (3, 5)] {
             let (changed, only, taken) = look(&drawn(spinner, was), |i, t| spinner(i, t + from));
-            assert!(changed.is_empty() && !only.is_empty() && taken <= MOST + 1, "{was} {from}: {changed:?} {only:?}");
+            assert!(changed.is_empty() && !only.is_empty() && taken <= MORE + 1, "{was} {from}: {changed:?} {only:?}");
         }
         // A caret, which only has two states.
         let caret = |i: &mut Image, t: u32| i.blank(Rect::new(40, 40, 2, 20), if t % 8 < 4 { [0; 3] } else { [250; 3] });
@@ -280,5 +310,76 @@ mod tests {
         assert_eq!(look(&drawn(spinner, 0), |i, t| both(i, t + 8)).0, [LEFT + 21]);
         // A spinner that is gone.
         assert_eq!(look(&drawn(spinner, 0), |_, _| {}), (vec![LEFT], vec![], 3));
+    }
+
+    /// A ring of 84 dots with a quarter of its own colour, turned by `turn`: a
+    /// browser draws it once and turns the picture of it, so that its edges are
+    /// never quite the same.
+    fn ring(image: &mut Image, turn: f64) {
+        const SIDE: usize = 88;
+        static DRAWN: std::sync::OnceLock<Vec<[f64; 3]>> = std::sync::OnceLock::new();
+        let drawn = DRAWN.get_or_init(|| {
+            let dot = |n: usize| {
+                let mut sum = [0.0f64; 3];
+                for i in 0..64 {
+                    let at = |n: usize, i: usize| n as f64 + (i as f64 + 0.5) / 8.0 - SIDE as f64 / 2.0;
+                    let (x, y) = (at(n % SIDE, i % 8), at(n / SIDE, i / 8));
+                    let own = y < 0.0 && x.abs() < -y;
+                    let of = if !(32.0..42.0).contains(&x.hypot(y)) { [250.0; 3] } else if own { [0.0, 102.0, 204.0] } else { [221.0; 3] };
+                    sum = [0, 1, 2].map(|c: usize| sum[c] + of[c] / 64.0);
+                }
+                sum
+            };
+            (0..SIDE * SIDE).map(dot).collect()
+        });
+        let (sin, cos) = (turn * std::f64::consts::TAU).sin_cos();
+        let half = SIDE as f64 / 2.0;
+        for n in 0..SIDE * SIDE {
+            let (x, y) = ((n % SIDE) as f64 + 0.5 - half, (n / SIDE) as f64 + 0.5 - half);
+            let (u, v) = (x * cos + y * sin + half - 0.5, y * cos - x * sin + half - 0.5);
+            let near = |x: f64, y: f64| {
+                let inside = |at: f64| (0.0..SIDE as f64).contains(&at);
+                if inside(x) && inside(y) { drawn[y as usize * SIDE + x as usize] } else { [250.0; 3] }
+            };
+            let (left, top) = (u.floor(), v.floor());
+            let (a, b) = (u - left, v - top);
+            let dots = [near(left, top), near(left + 1.0, top), near(left, top + 1.0), near(left + 1.0, top + 1.0)];
+            let share = [(1.0 - a) * (1.0 - b), a * (1.0 - b), (1.0 - a) * b, a * b];
+            let at = ((38 + n / SIDE) * 640 + 78 + n % SIDE) * 3;
+            for (c, to) in image.rgb[at..at + 3].iter_mut().enumerate() {
+                *to = (0..4).map(|i| dots[i][c] * share[i]).sum::<f64>().round() as u8;
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_is_no_change_at_whatever_pace_it_turns() {
+        let mut told = Vec::new();
+        let mut seed = 7u64;
+        let mut some = move |most: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % most
+        };
+        // How long it takes to come round, and how long a picture takes at the
+        // least and at the most.
+        for (round, takes, late) in [(1100, 240, 1), (1000, 200, 1), (1000, 60, 1), (800, 120, 1), (800, 15, 1), (650, 90, 1), (1400, 30, 1), (1100, 40, 300), (1000, 20, 400), (900, 60, 300), (800, 40, 400)] {
+            for start in (0..round).step_by(round as usize / 6) {
+                let turned = |at: u64| drawn(|i, _| ring(i, at as f64 / round as f64), 0);
+                let before = turned(start);
+                let mut at = start + 700;
+                let mut motion = Motion::new(before.clone(), turned(at));
+                while let Some(gap) = motion.next() {
+                    at += gap.as_millis() as u64 + takes + some(late);
+                    assert!(motion.takes(turned(at)));
+                }
+                let (_, now, _) = motion.ends();
+                let mut changed = Vec::new();
+                compare(&before, &now, &Grid::new(640, 480, TILE), &Tolerance::EXACT, &mut changed);
+                if changed.iter().any(|n| *n > 0) {
+                    told.push((round, takes, late, start));
+                }
+            }
+        }
+        assert!(told.is_empty(), "{told:?}");
     }
 }

@@ -182,6 +182,8 @@ mod real {
                     Effect::Stop => b.stop(),
                     Effect::Acts => b.acts(),
                     Effect::ActsInside => b.acts_inside(),
+                    // The page does that by itself (see `page.js`).
+                    Effect::Halt => {}
                     Effect::Eval { tag, script, gesture } => b.eval(tag, &script, gesture),
                     Effect::Shot { tag } => {
                         self.asked = Some(Instant::now());
@@ -280,6 +282,21 @@ mod real {
                 assert!(Instant::now() < by, "no reply to {words:?}");
                 self.pass();
             }
+        }
+
+        fn taken_over(&mut self, words: &[&str], then: &dyn Fn() -> bool) -> String {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            self.ticket += 1;
+            let effects = self.page.command(self.ticket, "claude", parse_command(&words).unwrap(), None, Instant::now());
+            self.effects(effects);
+            let by = Instant::now() + Duration::from_secs(10);
+            while !then() {
+                assert!(Instant::now() < by, "{words:?} did not begin");
+                self.pass();
+            }
+            self.by_hand(true);
+            self.rest(Duration::from_secs(1));
+            self.replies.remove(&self.ticket).unwrap()
         }
 
         fn file(&self, name: &str) -> PathBuf {

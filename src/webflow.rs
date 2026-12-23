@@ -19,8 +19,10 @@ const VERSION: u64 = 1;
 /// Most steps of a flow, and most parameters.
 pub const MOST: usize = 50;
 const MOST_PARAMS: usize = 40;
+/// Bytes of all that was typed: each step is searched for each line of it.
+const MOST_TYPED: usize = 2 << 20;
 /// Longest text in a flow, and longest address.
-const MOST_TEXT: usize = 500;
+pub const MOST_TEXT: usize = 500;
 const MOST_ADDRESS: usize = 2048;
 const MOST_FILE: u64 = 256 << 10;
 const MOST_NAME: usize = 64;
@@ -173,6 +175,12 @@ pub fn encoded(text: &str) -> String {
     text.bytes().map(one).collect()
 }
 
+/// The same with the signs left that part a whole fragment, or a whole pair of a
+/// query: what reads it looks for them.
+pub fn encoded_whole(text: &str) -> String {
+    ["/", "?", "=", ":", "&"].iter().fold(encoded(text), |out, sign| out.replace(&encoded(sign), sign))
+}
+
 /// A part of a path that names one thing, such as a number or a token.
 fn made_up(segment: &str) -> bool {
     let digit = |b: u8| b.is_ascii_digit();
@@ -263,6 +271,18 @@ fn filled(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
     out + rest
 }
 
+/// The same of an address, whose values are to stay in their places.
+fn address(url: &str, value: &impl Fn(&str) -> Option<String>) -> String {
+    let part = |text: &str| filled(text, |key| value(key).map(|v| encoded(&v)));
+    let (rest, fragment) = url.split_once('#').map_or((url, None), |(rest, f)| (rest, Some(f)));
+    let (path, query) = rest.split_once('?').map_or((rest, None), |(path, q)| (path, Some(q)));
+    // One that is all of a pair has the name in it; it still is only one pair.
+    let pair = |text: &str| if text.starts_with('{') && !text.contains('=') { filled(text, |key| value(key).map(|v| encoded_whole(&v).replace('&', "%26"))) } else { part(text) };
+    let query = query.map(|q| format!("?{}", q.split('&').map(pair).collect::<Vec<_>>().join("&")));
+    let fragment = fragment.map(|f| format!("#{}", filled(f, |key| value(key).map(|v| encoded_whole(&v)))));
+    part(path) + &query.unwrap_or_default() + &fragment.unwrap_or_default()
+}
+
 /// `text` with `{key}` in place of `value`, where that stands as words of its
 /// own.
 fn without(text: &str, value: &str, key: &str) -> String {
@@ -349,7 +369,7 @@ impl Step {
         for text in step.texts() {
             *text = filled(text, value).split_whitespace().collect::<Vec<_>>().join(" ");
         }
-        step.url = step.url.map(|url| filled(&url, |key| value(key).map(|v| encoded(&v))));
+        step.url = step.url.map(|url| address(&url, value));
         step
     }
 
@@ -633,15 +653,17 @@ impl Unsaid {
         self.all.iter().find(|(t, looked, own)| exact(t) || looked.is_in(&ready, own)).map(|(t, ..)| t)
     }
 
-    /// A part of an address has any of it that was typed before `at`.
+    /// A part of an address has any of it that was typed before step `at`, which
+    /// is no typing: what a field did not take is no step, and has its number.
     fn in_address(&self, text: &str, at: usize) -> bool {
         let (none, ready) = (HashSet::new(), Texts::of(vec![text]));
         let exact = |t: &Typed| t.value.trim().chars().count() >= TELLING && text.contains(t.value.trim());
-        self.all.iter().any(|(t, looked, _)| t.at.is_none_or(|typed| typed < at) && (exact(t) || looked.is_in(&ready, &none)))
+        self.all.iter().any(|(t, looked, _)| t.at.is_none_or(|typed| typed <= at) && (exact(t) || looked.is_in(&ready, &none)))
     }
 
-    fn in_site(&self, site: &str) -> bool {
-        self.all.iter().any(|(_, looked, own)| looked.is_whole_in(site, own))
+    /// `named`: the agent opened that site itself, whatever it typed before.
+    fn in_site(&self, site: &str, named: bool) -> bool {
+        self.all.iter().any(|(t, looked, own)| (t.secret || !named) && looked.is_whole_in(site, own))
     }
 }
 
@@ -665,6 +687,9 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
     }
     if taken.is_empty() || taken.len() > MOST {
         return Err(format!("a flow has 1 to {MOST} steps, and these are {}", taken.len()));
+    }
+    if typed.iter().map(|t| t.value.len()).sum::<usize>() > MOST_TYPED {
+        return Err("too much was typed in this pane to look for it in the steps; do them in a new pane and save them there".into());
     }
     let unsaid = Unsaid::of(records, typed);
     let mut notes = Vec::new();
@@ -735,12 +760,12 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
     // The longest first: one can be a part of another.
     values.retain(|(_, value)| value.trim().chars().count() >= TELLING);
     values.sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
-    let mut hides = |texts: Vec<&mut String>, of: &str| {
-        let secret = || format!("{of} has a text with a secret in it, so nothing was saved");
-        let mut left: Vec<String> = Vec::new();
+    let secret = |of: &str| format!("{of} has a text with a secret in it, so nothing was saved");
+    // Has the parameter stand where the page says its value.
+    let mut fills = |texts: Vec<&mut String>, of: &str| {
         for text in texts {
             if secrets.iter().any(|s| s.chars().count() >= TELLING && text.contains(s.as_str())) {
-                return Err(secret());
+                return Err(secret(of));
             }
             let mut keys = Vec::new();
             for (key, value) in &values {
@@ -753,24 +778,36 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
             if !keys.is_empty() {
                 notes.push(format!("{of} has {} where that was typed: “{text}”", keys.join(" and ")));
             }
-            left.push(filled(text, |key| params.iter().any(|p| p.key == key).then(|| " ".into())));
         }
-        match unsaid.shown(&left.iter().map(String::as_str).collect::<Vec<_>>()) {
-            None => Ok(()),
-            Some(Typed { secret: true, .. }) => Err(secret()),
-            Some(_) => Err(shows(of)),
-        }
+        Ok(())
     };
+    // What the texts show besides.
+    let shown = |texts: Vec<&mut String>| {
+        let left: Vec<String> = texts.into_iter().map(|text| filled(text, |key| params.iter().any(|p| p.key == key).then(|| " ".into()))).collect();
+        unsaid.shown(&left.iter().map(String::as_str).collect::<Vec<_>>()).map(|t| t.secret)
+    };
+    let why = |is_secret: bool, of: &str| if is_secret { secret(of) } else { shows(of) };
     for (n, step) in steps.iter_mut().enumerate() {
         let of = format!("step {}", n + 1);
-        hides(step.texts(), &of)?;
-        if step.sites().iter().chain(&step.url.as_deref().and_then(browsing::host).as_deref()).any(|site| unsaid.in_site(site)) {
+        fills(step.texts(), &of)?;
+        // What shows something typed is left out where it is not needed.
+        while let Some(is_secret) = shown(step.texts()) {
+            let element = step.element.as_mut().filter(|_| !is_secret);
+            let spare = element.and_then(|e| e.spare(|text| shown(vec![&mut text.to_string()]).is_some()));
+            *spare.ok_or_else(|| why(is_secret, &of))? = None;
+        }
+        let opened: HashSet<String> = records[..=taken[n].0].iter().filter_map(|r| browsing::host(r.step.url.as_deref()?)).collect();
+        let shows_it = |site: &str| unsaid.in_site(site, browsing::host(site).is_some_and(|host| opened.contains(&host)));
+        if step.sites().into_iter().chain(step.url.as_deref().and_then(origin).as_deref()).any(shows_it) {
             return Err(shows(&of));
         }
     }
     let mut done = done.map(str::to_string);
     if let Some(text) = &mut done {
-        hides(vec![text], "--done-text")?;
+        fills(vec![text], "--done-text")?;
+        if let Some(is_secret) = shown(vec![text]) {
+            return Err(why(is_secret, "--done-text"));
+        }
     }
     let is_typed = |text: &str| values.iter().any(|(_, v)| text.contains(v.trim())) || secrets.iter().any(|s| s.chars().count() >= TELLING && text.contains(s.as_str())) || unsaid.in_address(text, usize::MAX);
     for (n, step) in steps.iter_mut().enumerate() {
@@ -790,6 +827,30 @@ fn shows(of: &str) -> String {
     format!("{of} has a text of the page that shows something typed there before, in part or in another form, so nothing was saved; type it as the page shows it, or leave that step out")
 }
 
+/// Whether what is called so in a query is likely a secret. By its words, as
+/// `keyword`, `zipcode` and `author` are none.
+fn names_secret(name: &str) -> bool {
+    const PARTS: [&str; 17] = [
+        "token", "secret", "passw", "passphrase", "passcode", "passkey", "apikey", "accesskey", "authkey", "privatekey", "sessionkey", "authcode", "accesscode", "verificationcode",
+        "logincode", "credential", "signature",
+    ];
+    const WORDS: [&str; 9] = ["pass", "pwd", "auth", "session", "sessionid", "sid", "sig", "jwt", "otp"];
+    let mut words = vec![String::new()];
+    let mut small = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (small && c.is_uppercase()) {
+            words.push(String::new());
+        }
+        small = c.is_lowercase();
+        if let Some(word) = words.last_mut().filter(|_| c.is_alphanumeric()) {
+            word.extend(c.to_lowercase());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    let all = words.concat();
+    PARTS.iter().any(|part| all.contains(part)) || words.iter().any(|word| WORDS.contains(&word.as_str())) || matches!(all.as_str(), "key" | "code")
+}
+
 /// `url` as a flow keeps it: a parameter for each value of its query, for a
 /// token in its path, for what was `typed` before, and for what a fragment says
 /// that is no mere place.
@@ -797,7 +858,6 @@ fn kept_url(url: &str, typed: &impl Fn(&str) -> bool, add: &mut impl FnMut(Strin
     let (site, rest) = parts(url).ok_or("an address that was opened is none of the web")?;
     let (rest, fragment) = rest.split_once('#').map_or((rest, None), |(rest, f)| (rest, Some(f)));
     let (path, query) = rest.split_once('?').map_or((rest, None), |(path, q)| (path, Some(q)));
-    let secret = |name: &str| ["token", "key", "secret", "pass", "auth", "session", "code", "sig"].iter().any(|s| name.to_lowercase().contains(s));
     let mut out = site;
     let over = typed(&decoded(&path.replace('/', " ")));
     let each = path.split('/').any(|part| typed(&decoded(part)));
@@ -809,7 +869,7 @@ fn kept_url(url: &str, typed: &impl Fn(&str) -> bool, add: &mut impl FnMut(Strin
     if let Some(query) = query {
         let mut one = |pair: &str| match pair.split_once('=') {
             Some((name, value)) if !value.is_empty() && !typed(&decoded(name)) => {
-                let kind = if secret(name) || is_token(value) { Kind::Secret } else { Kind::Text };
+                let kind = if names_secret(&decoded(name)) || is_token(value) { Kind::Secret } else { Kind::Text };
                 format!("{name}={{{}}}", add(key_of(&decoded(name)).unwrap_or_else(|| "query".into()), kind, &decoded(value)))
             }
             Some((name, "")) if !typed(&decoded(name)) => pair.to_string(),
@@ -936,6 +996,7 @@ impl Store {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::webfit::By;
     use crate::webfit::tests::button;
     use crate::webfit::{Seen, Traits};
 
@@ -1087,13 +1148,7 @@ pub mod tests {
         }
         // The same in each other text of a step, and at its end.
         type Put = fn(&mut Step);
-        let puts: [Put; 11] = [
-            |s| s.element.as_mut().unwrap().near = Some("HANOI".into()),
-            |s| s.element.as_mut().unwrap().heading = Some("HANOI".into()),
-            |s| s.element.as_mut().unwrap().form = Some("HANOI".into()),
-            |s| s.element.as_mut().unwrap().landmark = Some("HANOI".into()),
-            |s| s.element.as_mut().unwrap().id = Some("HANOI".into()),
-            |s| s.element.as_mut().unwrap().field = Some("HANOI".into()),
+        let puts: [Put; 5] = [
             |s| s.element.as_mut().unwrap().row = Some(crate::webfit::Row { text: "x".into(), column: Some("Hanoi".into()) }),
             |s| s.element.as_mut().unwrap().link = Some("https://hanoi.a.test".into()),
             |s| s.leads = Some("https://hanoi.a.test/".into()),
@@ -1106,6 +1161,39 @@ pub mod tests {
             let why = drafted(&[open("https://a.test/"), typing("City", false, "hanoi"), last], None, None).expect_err(&format!("place {n}"));
             assert!(why.contains("step 3") && !why.to_lowercase().contains("hanoi"), "{n}: {why}");
         }
+        // What only narrows a choice is left out, unless it tells the element
+        // from its equals or stands for its name.
+        type Trait = fn(&mut crate::webfit::Element) -> &mut Option<String>;
+        let traits: [(Trait, By); 6] = [
+            (|e| &mut e.near, By::Near),
+            (|e| &mut e.heading, By::Heading),
+            (|e| &mut e.form, By::Form),
+            (|e| &mut e.landmark, By::Landmark),
+            (|e| &mut e.id, By::Id),
+            (|e| &mut e.field, By::Field),
+        ];
+        for (of, by) in traits {
+            let with = |secret: bool, change: &dyn Fn(&mut crate::webfit::Element)| {
+                let mut last = click("Delete", "");
+                let e = last.step.element.as_mut().unwrap();
+                *of(e) = Some("Rooms in HANOI".into());
+                change(e);
+                drafted(&[open("https://a.test/"), typing("City", secret, "hanoi"), last], None, None)
+            };
+            let kept = with(false, &|_| {}).unwrap_or_else(|why| panic!("{by:?}: {why}")).flow;
+            assert_eq!(*of(&mut kept.steps[2].element.clone().unwrap()), None);
+            assert!(!serde_json::to_string(&kept).unwrap().to_lowercase().contains("hanoi"));
+            assert!(with(true, &|_| {}).unwrap_err().contains("a secret in it"), "{by:?}");
+            assert!(with(false, &|e| (e.apart, e.place) = (vec![by], (1, 2))).is_err(), "{by:?}");
+            if matches!(by, By::Id | By::Field | By::Near) {
+                assert!(with(false, &|e| e.name.clear()).is_err(), "{by:?}");
+            }
+        }
+        // Half of it in what is needed, half in what is not.
+        let mut last = click("Nguyen", "");
+        last.step.element.as_mut().unwrap().heading = Some("Anna".into());
+        let kept = drafted(&[open("https://a.test/"), typing("Who", false, "Anna Nguyen"), last], None, None).unwrap().flow;
+        assert_eq!(kept.steps[2].element.as_ref().unwrap().heading, None);
         let why = drafted(&[open("https://a.test/"), typing("City", false, "hanoi")], None, Some("Rooms in HANOI")).unwrap_err();
         assert!(why.contains("--done-text") && !why.contains("HANOI"), "{why}");
     }
@@ -1143,6 +1231,86 @@ pub mod tests {
         let records = [open("https://a.test/"), typing("City", false, "Hanoi"), open("https://a.test/city/hanoi#hanoi"), click("Delete", "")];
         let text = serde_json::to_string(&drafted(&records, None, None).unwrap()).unwrap();
         assert!(!text.to_lowercase().contains("hanoi"), "{text}");
+    }
+
+    #[test]
+    fn a_site_the_agent_opened_itself_may_have_been_typed_before() {
+        let at = |page: &str, mut r: Recorded| {
+            r.step.page = Some(page.into());
+            r
+        };
+        let search = [open("https://duck.test/"), at("https://duck.test/", typing("Search", false, "github"))];
+        let mut records = search.to_vec();
+        records.extend([open("https://github.com/login"), at("https://github.com/login", click("Sign in", ""))]);
+        drafted(&records, None, None).unwrap();
+        drafted(&records, Some(1), None).unwrap();
+        // Not one that only the page led to, nor a password.
+        let mut led = search.to_vec();
+        led.push(at("https://github.com/login", click("Sign in", "")));
+        assert!(drafted(&led, None, None).is_err());
+        let records = [open("https://a.test/"), at("https://a.test/", typing("Password", true, "hunter2!")), open("https://hunter2.a.test/")];
+        assert!(drafted(&records, None, None).is_err());
+    }
+
+    #[test]
+    fn only_what_is_named_as_a_secret_is_one() {
+        for name in ["keyword", "keywords", "zipcode", "country_code", "productCode", "author", "design", "passengers", "sort-key", "hotkey", "q", ""] {
+            assert!(!names_secret(name), "{name}");
+        }
+        for name in ["key", "code", "token", "accessToken", "api_key", "apikey", "X-Api-Key", "client_secret", "password", "passwd", "pass", "auth", "authCode", "session_id", "sessionId", "PHPSESSID_token", "sig", "X-Amz-Signature", "SID"] {
+            assert!(names_secret(name), "{name}");
+        }
+        let flow = drafted(&[open("https://a.test/s?keyword=shoes"), click("Red shoes", "")], None, None).unwrap().flow;
+        assert_eq!(flow.params, [Param { key: "keyword".into(), kind: Kind::Text }]);
+        assert_eq!(flow.steps[1].element.as_ref().unwrap().name, "Red {keyword}");
+    }
+
+    #[test]
+    fn an_address_that_is_opened_again_is_the_same() {
+        for (url, value) in [("https://a.test/#/orders?id=5&x=a%20b", "/orders?id=5&x=a b"), ("https://a.test/list?table=3#top", "table=3")] {
+            let records = [open("https://a.test/"), typing("What", false, "table"), open(url)];
+            let flow = drafted(&records, None, None).unwrap().flow;
+            assert_eq!(flow.steps[0].resolved(&|_| Some(value.into())).url.as_deref(), Some(url));
+        }
+        // A value stays within its pair.
+        let step = Step { url: Some("https://a.test/?{q}&b={b}#{f}".into()), ..Step::new(Does::Open) };
+        assert_eq!(step.resolved(&|_| Some("a=1&c=2#d".into())).url.unwrap(), "https://a.test/?a=1%26c=2%23d&b=a%3D1%26c%3D2%23d#a=1&c=2%23d");
+    }
+
+    #[test]
+    fn what_a_field_did_not_take_is_not_in_an_address_either() {
+        let records = [open("https://a.test/"), open("https://a.test/search/hanoi")];
+        let typed = [Typed { value: "hanoi".into(), secret: false, at: Some(1) }];
+        let text = serde_json::to_string(&draft(&records, &typed, Some(2), None).unwrap()).unwrap();
+        assert!(!text.contains("hanoi"), "{text}");
+    }
+
+    #[test]
+    fn long_texts_hold_nobody_up() {
+        let line = |n: usize| format!("line {n} of notes on order {} for shop {}\n", n * 7919 % 100_003, n % 97);
+        let text = |k: usize| (0..1500).map(|n| line(k * 1500 + n)).collect::<String>();
+        let mut records = vec![open("https://a.test/")];
+        for n in 0..MOST - 1 {
+            let mut one = click(&format!("Open {n}"), "Customer Anna, order in May");
+            let e = one.step.element.as_mut().unwrap();
+            (e.heading, e.near, e.form, e.id) = (Some("What there is to see".into()), Some("Next to this line…".into()), Some("Filter".into()), Some("open-it".into()));
+            records.push(one);
+        }
+        let typed = |many: usize| (0..many).map(|k| Typed { value: text(k), secret: false, at: None }).collect::<Vec<_>>();
+        // Ten times that when each line was looked for in each text.
+        let began = std::time::Instant::now();
+        draft(&records, &typed(5), None, None).unwrap();
+        assert!(began.elapsed().as_secs() < 6, "{:?}", began.elapsed());
+        assert!(draft(&records, &typed(40), None, None).unwrap_err().contains("too much was typed"));
+    }
+
+    #[test]
+    fn signs_that_were_there_before_may_stay() {
+        let press = |r: Recorded| (open("https://a.test/"), r);
+        let (first, second) = press(click("C++", ""));
+        let typed = |at| [Typed { value: "C++".into(), secret: false, at }];
+        assert!(draft(&[first.clone(), second.clone(), second.clone()], &typed(Some(2)), None, None).is_ok());
+        assert!(draft(&[first, second.clone(), second], &typed(Some(1)), None, None).is_err());
     }
 
     #[test]

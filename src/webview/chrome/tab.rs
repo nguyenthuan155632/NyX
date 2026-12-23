@@ -56,11 +56,18 @@ const STOPPED: &str = "Chrome stopped; loading the page again starts it";
 const CRASHED: &str = "The page crashed; it can be loaded again";
 const CLOSED: &str = "The page was closed; it can be loaded again";
 const NOT_AGAIN: &str = "Loading it again would send the form again";
+/// Why a download ends with its page.
+const FROM_GONE: &str = "the page it came from is gone";
 const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
 
+/// Most such clicks in a row that are told of.
+const MOST_STRAYS: u32 = 5;
+/// How long after a click for a tab a page may ask for its tab.
+const ASKS_TAB: Duration = Duration::from_secs(1);
 /// How long the person's mouse and keys wait for a click of an agent at most.
 const HANDS: Duration = Duration::from_secs(1);
 const HELD: &str = "the person holds the mouse down on the page, so nothing was done; do it again";
+const TAKEN: &str = "the person took over, so nothing more was done";
 const LEFT: &str = "the page went to another before anything was done to it; read it again";
 /// Settles once the page has drawn, or could have.
 const FRAME: &str = "new Promise((go) => { const late = setTimeout(go, 50); requestAnimationFrame(() => { clearTimeout(late); setTimeout(go); }); })";
@@ -86,6 +93,7 @@ const HEARS: &[&str] = &[
     "Page.frameAttached",
     "Page.frameDetached",
     "Page.frameNavigated",
+    "Page.frameRequestedNavigation",
     "Page.frameStartedNavigating",
     "Page.frameStoppedLoading",
     "Page.javascriptDialogClosed",
@@ -216,6 +224,9 @@ pub enum Msg {
     Reload,
     Stop,
     Eval { tag: u64, script: String, gesture: bool },
+    /// The person has the page: nothing more is done of a click, a key or
+    /// typing of an agent.
+    Halt,
     Shot { tag: u64 },
     Size { width: f64, height: f64 },
     Zoom(f64),
@@ -418,6 +429,9 @@ pub struct Tab {
     /// person did meanwhile, which comes after it.
     hands: Option<Instant>,
     theirs: Vec<Input>,
+    /// How often the person took over: what began before that is not gone on
+    /// with.
+    halts: u64,
     history: Vec<i64>,
     at: usize,
     asked: HashMap<u64, Asked>,
@@ -425,9 +439,16 @@ pub struct Tab {
     /// When the documents asked for last were, by address.
     since: VecDeque<(String, Instant)>,
     loads: Loads,
-    /// The numbers of the loads on their way.
-    numbers: HashMap<String, u64>,
-    certificate: Option<String>,
+    /// The numbers of the loads on their way, and the session each is told of in.
+    numbers: HashMap<String, (String, u64)>,
+    /// What was wrong with the certificates of late, by the address asked for.
+    certificates: HashMap<String, String>,
+    /// How many clicks on links of other programs were told of since somebody
+    /// last clicked or typed: a script can make as many as it likes.
+    strays: u32,
+    /// When the person last clicked for a tab, with the command key or the middle
+    /// button, and whether that is to be in front.
+    tabbed: Option<(Instant, bool)>,
     size: (f64, f64),
     zoom: f64,
     ads: bool,
@@ -486,6 +507,7 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         down: 0,
         hands: None,
         theirs: Vec::new(),
+        halts: 0,
         history: Vec::new(),
         at: 0,
         asked: HashMap::new(),
@@ -493,7 +515,9 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         since: VecDeque::new(),
         loads: Loads::default(),
         numbers: HashMap::new(),
-        certificate: None,
+        certificates: HashMap::new(),
+        tabbed: None,
+        strays: 0,
         size: (800.0, 600.0),
         zoom: 1.0,
         ads: false,
@@ -534,6 +558,11 @@ fn failure(reason: &str) -> Failure {
         error if error.starts_with("ERR_") => Failure::Other(format!("Chrome could not load the page ({error})")),
         _ => Failure::Other("Chrome could not load the page".into()),
     }
+}
+
+/// `url` without its fragment, which nobody is asked for.
+fn plain(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(plain, _)| plain)
 }
 
 /// Whether a document may come from `url`: only from the web.
@@ -626,7 +655,7 @@ impl Tab {
                 }
             }
             match msg {
-                Msg::End => return self.end(),
+                Msg::End => return self.end(&rx),
                 Msg::Heard(page, _) | Msg::Then(page, _) | Msg::Gone(page) if page != self.pages => {}
                 Msg::Heard(_, event) => self.heard(&event),
                 Msg::Then(_, then) => then(self),
@@ -636,13 +665,30 @@ impl Tab {
         }
     }
 
-    fn end(&mut self) {
-        for (guid, _) in std::mem::take(&mut self.downloads) {
-            self.root("Browser.cancelDownload", json!({"guid": guid}));
+    fn end(&mut self, rx: &Receiver<Msg>) {
+        // The list of downloads outlives the pane.
+        for id in self.lets_go() {
+            (self.out)(Told::Event(Event::DownloadFailed { pane: self.pane, id, why: FROM_GONE.into() }));
         }
         self.live.show(None);
         self.hearing.clear();
         self.page = None;
+        // Its windows are told to nobody from here on.
+        for msg in rx.try_iter() {
+            if let Msg::Window { target, .. } = msg {
+                self.engine.closes(&target);
+            }
+        }
+    }
+
+    /// Closes the windows the page opened, and breaks off its downloads: which.
+    fn lets_go(&mut self) -> Vec<u64> {
+        for (_, window) in std::mem::take(&mut self.windows) {
+            self.root("Target.closeTarget", json!({"targetId": window.target}));
+        }
+        let downloads: Vec<(String, u64)> = self.downloads.iter().map(|(guid, d)| (guid.clone(), d.id)).collect();
+        downloads.iter().for_each(|(guid, _)| self.drop_download(guid));
+        downloads.into_iter().map(|(_, id)| id).collect()
     }
 
     fn tell(&mut self, event: Event) {
@@ -836,6 +882,8 @@ impl Tab {
 
     /// Lets go of the page and of all that is known of it.
     fn lose(&mut self) {
+        let why = if self.page.as_ref().is_some_and(|p| !p.running.connection().is_closed()) { FROM_GONE } else { "Chrome stopped" };
+        let downloads = self.lets_go();
         self.live.show(None);
         self.hearing.clear();
         self.page = None;
@@ -850,14 +898,15 @@ impl Tab {
         self.posted = false;
         self.frames.clear();
         self.sessions.clear();
-        self.windows.clear();
         self.swaps = None;
         self.history.clear();
         self.at = 0;
         self.since.clear();
         self.loads = Loads::default();
         self.numbers.clear();
-        self.certificate = None;
+        self.certificates.clear();
+        self.tabbed = None;
+        self.strays = 0;
         let after = self.after.take().unwrap_or_default();
         for event in after {
             self.tell(event);
@@ -869,9 +918,8 @@ impl Tab {
         for id in asked {
             self.tell(Event::Withdrawn { pane: self.pane, id });
         }
-        for (_, download) in std::mem::take(&mut self.downloads) {
-            lock(&self.progress).remove(&download.id);
-            self.tell(Event::DownloadFailed { pane: self.pane, id: download.id, why: "Chrome stopped".into() });
+        for id in downloads {
+            self.tell(Event::DownloadFailed { pane: self.pane, id, why: why.into() });
         }
     }
 
@@ -937,8 +985,13 @@ impl Tab {
                 self.rests();
             }
             Msg::Eval { tag, script, gesture } => {
-                self.script(script, gesture, move |tab, result| tab.goes_on(tag, gesture, None, result));
+                let halts = self.halts;
+                if gesture {
+                    self.strays = 0;
+                }
+                self.script(script, gesture, move |tab, result| tab.goes_on(tag, gesture, halts, None, result));
             }
+            Msg::Halt => self.halts += 1,
             Msg::Shot { tag } => self.shot(tag),
             Msg::Size { width, height } => {
                 if self.size != (width, height) {
@@ -1137,10 +1190,16 @@ impl Tab {
 
     /// A script of NyX's answered: with what is to be done with a real mouse
     /// or keyboard before it goes on, or for good.
-    /// That is in the same `world`: another page knows nothing of it.
-    fn goes_on(&mut self, tag: u64, gesture: bool, world: Option<World>, result: Result<String, String>) {
+    /// That is in the same `world`: another page knows nothing of it. `halts`:
+    /// how many there were when it began.
+    fn goes_on(&mut self, tag: u64, gesture: bool, halts: u64, world: Option<World>, result: Result<String, String>) {
         let handed = result.as_deref().ok().filter(|json| json.starts_with("{\"hand\":")).map(serde_json::from_str::<Handed>);
         match handed {
+            Some(_) if halts != self.halts => {
+                self.hands = None;
+                self.catch_up();
+                self.tell(Event::Evaluated { pane: self.pane, tag, result: Ok(json!({"error": TAKEN}).to_string()) });
+            }
             Some(Ok(handed)) if self.down != 0 && self.hands.is_none() && handed.hand.iter().any(|h| matches!(h, Hand::Move(..))) => {
                 self.tell(Event::Evaluated { pane: self.pane, tag, result: Ok(json!({"error": HELD}).to_string()) });
             }
@@ -1148,17 +1207,20 @@ impl Tab {
                 let world = world.or_else(|| self.worlds.get(self.target()).cloned());
                 let comes = handed.hand.iter().all(Hand::comes);
                 self.hands.get_or_insert_with(Instant::now);
-                self.hand(handed.hand.into(), move |tab| {
+                self.hand(handed.hand.into(), halts, move |tab| {
                     let left = move |tab: &mut Tab, result: Result<String, String>| {
                         // Not one that was pressed: that may be why the page went.
                         let result = result.or_else(|e| if comes { Ok(json!({"error": LEFT}).to_string()) } else { Err(e) });
-                        tab.goes_on(tag, gesture, None, result);
+                        tab.goes_on(tag, gesture, halts, None, result);
                     };
+                    if tab.halts != halts {
+                        return left(tab, Ok(json!({"error": TAKEN}).to_string()));
+                    }
                     let Some(world) = world else { return left(tab, Err("there is no page".into())) };
                     let params = json!({"expression": format!("__nyx.goOn({})", handed.n), "userGesture": gesture, "returnByValue": true});
                     let same = world.clone();
                     tab.run_in(&world, params, move |tab, result| match result {
-                        Ok(json) => tab.goes_on(tag, gesture, Some(same), Ok(json)),
+                        Ok(json) => tab.goes_on(tag, gesture, halts, Some(same), Ok(json)),
                         Err(e) => left(tab, Err(e)),
                     });
                 });
@@ -1180,7 +1242,11 @@ impl Tab {
 
     /// Does these one after another, each once the page is through with the one
     /// before it, and `then` goes on. Each is done once, whatever comes of it.
-    fn hand(&mut self, mut hand: VecDeque<Hand>, then: impl FnOnce(&mut Tab) + Send + 'static) {
+    /// Once the person took over only what is down is let go.
+    fn hand(&mut self, mut hand: VecDeque<Hand>, halts: u64, then: impl FnOnce(&mut Tab) + Send + 'static) {
+        if self.halts != halts && !matches!(hand.front(), Some(Hand::Release(..) | Hand::KeyUp(_))) {
+            hand.clear();
+        }
         let Some(next) = hand.pop_front() else { return then(self) };
         let mouse = |kind: &str, x: f64, y: f64, down: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "clickCount": u8::from(kind != "mouseMoved")});
         // What is typed goes in one: each on its own takes a frame.
@@ -1193,7 +1259,7 @@ impl Tab {
             }
             Hand::Release(x, y) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0)),
             Hand::Key(name) => {
-                let Some(key) = keys::named(&name) else { return self.hand(hand, then) };
+                let Some(key) = keys::named(&name) else { return self.hand(hand, halts, then) };
                 hand.push_front(Hand::KeyUp(key.clone()));
                 ("Input.dispatchKeyEvent", key_params(&key, true))
             }
@@ -1203,17 +1269,17 @@ impl Tab {
             Hand::Line => ("Input.dispatchKeyEvent", key_params(&keys::line(), true)),
             Hand::Text(text) => ("Input.insertText", json!({"text": text})),
             Hand::Frame => {
-                let Some((session, world)) = self.worlds.get(self.target()).cloned() else { return self.hand(hand, then) };
-                return self.ask(Some(&session), "Runtime.evaluate", json!({"expression": FRAME, "contextId": world, "awaitPromise": true}), move |tab, _| tab.hand(hand, then));
+                let Some((session, world)) = self.worlds.get(self.target()).cloned() else { return self.hand(hand, halts, then) };
+                return self.ask(Some(&session), "Runtime.evaluate", json!({"expression": FRAME, "contextId": world, "awaitPromise": true}), move |tab, _| tab.hand(hand, halts, then));
             }
         };
         if !waits {
             self.acts(method, params);
-            return self.hand(hand, then);
+            return self.hand(hand, halts, then);
         }
         self.ask(None, method, params, move |tab, _| {
             tab.nothing();
-            tab.hand(hand, then);
+            tab.hand(hand, halts, then);
         });
         self.nothing();
     }
@@ -1241,6 +1307,8 @@ impl Tab {
                 self.down = if down { self.down | button.bit() } else { self.down & !button.bit() };
                 params["buttons"] = self.down.into();
                 params["clickCount"] = clicks.into();
+                self.strays = 0;
+                self.tabbed = (button == Button::Middle || (button == Button::Left && mods.cmd)).then(|| (Instant::now(), mods.shift));
                 if down { self.acts("Input.dispatchMouseEvent", params) } else { self.send("Input.dispatchMouseEvent", params) }
             }
             Input::Wheel { x, y, dx, dy, mods } => {
@@ -1249,7 +1317,10 @@ impl Tab {
                 params["deltaY"] = (-dy / zoom).into();
                 self.send("Input.dispatchMouseEvent", params);
             }
-            Input::Key(key) => self.acts("Input.dispatchKeyEvent", key_params(&key, true)),
+            Input::Key(key) => {
+                self.strays = 0;
+                self.acts("Input.dispatchKeyEvent", key_params(&key, true));
+            }
             Input::KeyUp(key) => self.send("Input.dispatchKeyEvent", key_params(&key, false)),
             Input::Compose { text, from, to } => {
                 self.send("Input.imeSetComposition", json!({"text": text, "selectionStart": from, "selectionEnd": to}));
@@ -1315,7 +1386,11 @@ impl Tab {
                 self.send_to(&session, "Fetch.continueWithAuth", json!({"requestId": p["requestId"], "authChallengeResponse": {"response": "CancelAuth"}}));
             }
             "Security.certificateError" => {
-                self.certificate = Some(text("errorType"));
+                // A picture and a frame have theirs as well.
+                if self.certificates.len() >= MOST_ASKED {
+                    self.certificates.clear();
+                }
+                self.certificates.insert(plain(&text("requestURL")).into(), text("errorType"));
                 self.send("Security.handleCertificateError", json!({"eventId": p["eventId"], "action": "cancel"}));
             }
             "Page.frameStartedNavigating" if main => {
@@ -1332,6 +1407,16 @@ impl Tab {
                 self.goes(Going { url, loader: text("loaderId"), ours, again, posts: false, since: event.received });
             }
             "Page.frameNavigated" => self.navigated(session, &p["frame"]),
+            // One Chrome opens a page for, which is nobody's and is closed again.
+            "Page.frameRequestedNavigation" if p["disposition"] == "newTab" => {
+                let Some((_, front)) = self.tabbed.take().filter(|(at, _)| event.received.saturating_duration_since(*at) < ASKS_TAB) else { return };
+                let url = text("url");
+                self.tell(if may_load(&url) {
+                    Event::NewTab { pane: self.pane, url, front, asked: true }
+                } else {
+                    Event::Refused { pane: self.pane, why: browser::not_opened(&url), url }
+                });
+            }
             "Page.navigatedWithinDocument" => {
                 self.frames.entry(text("frameId")).or_default().url = text("url");
                 if main {
@@ -1434,7 +1519,7 @@ impl Tab {
                     && !self.numbers.contains_key(&id)
                 {
                     let number = next_load();
-                    self.numbers.insert(id, number);
+                    self.numbers.insert(id, (session, number));
                     let request = &p["request"];
                     let name = browser::load_name(request["method"].as_str().unwrap_or("GET"), request["url"].as_str().unwrap_or_default(), &self.shown());
                     self.loads.began(number, what, &name, false, event.received);
@@ -1442,7 +1527,7 @@ impl Tab {
                 }
             }
             "Network.responseReceived" if browser::is_stream(p["response"]["mimeType"].as_str().unwrap_or_default()) => {
-                if let Some(number) = self.numbers.remove(p["requestId"].as_str().unwrap_or_default()) {
+                if let Some((_, number)) = self.numbers.remove(p["requestId"].as_str().unwrap_or_default()) {
                     self.loads.streams(number);
                     self.fetches();
                 }
@@ -1451,18 +1536,18 @@ impl Tab {
                 // One that says how long it is comes in one go.
                 let headers = p["response"]["headers"].as_object();
                 let known = headers.is_some_and(|h| h.keys().any(|name| name.eq_ignore_ascii_case("content-length")));
-                if let Some(number) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
+                if let Some((_, number)) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
                     self.loads.answered(*number, Some(if known { UNREAD } else { UNREAD_LONG }), event.received);
                 }
             }
             "Network.dataReceived" => {
-                if let Some(number) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
+                if let Some((_, number)) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
                     self.loads.answered(*number, None, event.received);
                 }
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {
                 let id = p["requestId"].as_str().unwrap_or_default();
-                if let Some(number) = self.numbers.remove(id) {
+                if let Some((_, number)) = self.numbers.remove(id) {
                     self.loads.ended(number, event.received);
                     self.fetches();
                 }
@@ -1501,12 +1586,10 @@ impl Tab {
             // The page that is there stays: Chrome would put one of its own in
             // its place.
             stop(self, if main { "Aborted" } else { reason });
-            if main && reason != "Aborted" {
-                let why = match self.certificate.take() {
-                    Some(error) => failure(&error),
-                    None => failure(reason),
-                };
-                self.failed(url, why);
+            // One that is declined for its certificate is only said to be aborted.
+            let certificate = self.certificates.remove(plain(&url));
+            if main && (certificate.is_some() || reason != "Aborted") {
+                self.failed(url, failure(certificate.as_deref().unwrap_or(reason)));
             }
             return;
         }
@@ -1556,12 +1639,13 @@ impl Tab {
             return;
         }
         if let Some(lost) = frame["unreachableUrl"].as_str().filter(|u| !u.is_empty()) {
-            let why = self.certificate.take().map_or_else(|| Failure::Other("Chrome could not load the page".into()), |e| failure(&e));
+            let why = self.certificates.remove(plain(lost)).map_or_else(|| Failure::Other("Chrome could not load the page".into()), |e| failure(&e));
             return self.failed(lost.to_string(), why);
         }
         self.frames = HashMap::from([(id.clone(), Part { url: url.clone(), parent: None, session })]);
         self.worlds.retain(|frame, _| *frame == id);
         self.list = None;
+        self.certificates.clear();
         let going = self.going.take();
         self.posted = going.is_some_and(|g| g.posts);
         self.loads = Loads::default();
@@ -1601,7 +1685,8 @@ impl Tab {
         {
             self.tell(Event::Holds { pane: self.pane, tag, idle });
         }
-        if let Some(url) = says.stray {
+        if let Some(url) = says.stray.filter(|_| self.strays < MOST_STRAYS) {
+            self.strays += 1;
             self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
         }
         if let Some(shape) = says.shape {
@@ -1672,14 +1757,19 @@ impl Tab {
         while let Some(session) = gone.pop() {
             self.sessions.remove(&session);
             self.worlds.retain(|_, (of, _)| *of != session);
+            // Of what it asked for nothing more is told.
+            for (_, (_, number)) in self.numbers.extract_if(|_, (of, _)| *of == session) {
+                self.loads.ended(number, Instant::now());
+            }
             gone.extend(self.sessions.iter().filter(|(_, e)| e.from == session).map(|(s, _)| s.clone()));
         }
+        self.fetches();
     }
 
     /// The page opened a window: it is not to be, but where it goes is worth
     /// knowing.
     fn windowed(&mut self, of: &str, target: String, session: String, url: String) {
-        let Some(page) = &self.page else { return };
+        let Some(page) = &self.page else { return self.engine.closes(&target) };
         let close = |tab: &Tab| tab.root("Target.closeTarget", json!({"targetId": target}));
         if of != self.target() {
             return close(self);

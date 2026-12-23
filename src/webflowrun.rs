@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::browsing;
 use crate::webfind;
-use crate::webflow::{Does, Draft, Flow, Kind, Order, RECORDED, Step, Store, Wait, encoded};
+use crate::webflow::{MOST_TEXT, Does, Draft, Flow, Kind, Order, RECORDED, Step, Store, Wait, encoded, encoded_whole};
 
 /// Most characters of a step where a reply names it.
 const LABEL: usize = 80;
@@ -89,6 +89,9 @@ fn save(args: &[String], store: &Store, send: &mut Send) -> Result<Result<String
                 None => return Ok(Err("--last takes a number of steps, like 5".into())),
             },
             "--done-text" => match given.or_else(|| args.next().cloned()).filter(|t| !t.trim().is_empty()) {
+                Some(text) if text.chars().count() > MOST_TEXT || text.contains(char::is_control) => {
+                    return Ok(Err(format!("--done-text takes up to {MOST_TEXT} characters in one line; a few words that are only there at the end will do")));
+                }
                 Some(text) => done = Some(text),
                 None => return Ok(Err("--done-text needs the text that is there at the end, in quotes".into())),
             },
@@ -209,7 +212,7 @@ impl Values {
     /// `text` without the secrets.
     fn hide(&self, mut text: String) -> String {
         let secrets = self.texts.iter().filter(|(_, kind, value)| *kind == Kind::Secret && value.trim().chars().count() >= HIDDEN).map(|(.., value)| value.trim());
-        let mut forms: Vec<String> = secrets.flat_map(|s| [s.to_string(), encoded(s), encoded(s).replace("%20", "+")]).collect();
+        let mut forms: Vec<String> = secrets.flat_map(|s| [s.to_string(), encoded(s), encoded(s).replace("%20", "+"), encoded_whole(s)]).collect();
         // The longest first: one can begin with another.
         forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
         forms.dedup();
@@ -469,6 +472,10 @@ mod tests {
         ] {
             let (said, sent) = against(args, "", None, &[]);
             assert!(said.starts_with("error  ") && said.contains(why) && said.ends_with("; nothing was run") && sent.is_empty(), "{said}");
+        }
+        let long = "x".repeat(MOST_TEXT + 1);
+        for text in [long.as_str(), "a\nb"] {
+            assert!(against(&["save", "it", "--done-text", text], "", None, &[]).0.starts_with("error  --done-text takes up to"));
         }
         for args in [&["walk"][..], &[], &["save"], &["save", "login"], &["save", "../x"], &["show"], &["delete", "nobody"], &["list", "x"]] {
             assert!(against(args, "", None, &[]).0.starts_with("error  "), "{args:?}");

@@ -68,6 +68,13 @@ impl Grid {
         self.len() == 0
     }
 
+    /// Whether two tiles are the same or beside each other, corners included.
+    pub fn touch(&self, a: usize, b: usize) -> bool {
+        let at = |tile: usize| (tile as u32 % self.columns, tile as u32 / self.columns);
+        let ((ax, ay), (bx, by)) = (at(a), at(b));
+        ax.abs_diff(bx) < 2 && ay.abs_diff(by) < 2
+    }
+
     /// The pixels of tile number `i`, counted row by row.
     pub fn rect(&self, i: usize) -> Rect<u32> {
         let (column, row) = (i as u32 % self.columns, i as u32 / self.columns);

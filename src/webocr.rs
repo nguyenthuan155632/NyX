@@ -255,14 +255,16 @@ fn in_order(mut lines: Vec<Line>) -> Vec<Line> {
     lines.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
     let mut out: Vec<Line> = Vec::with_capacity(lines.len());
     let mut row = 0;
+    // Where the one stood that was found first, wherever it went in its row.
+    let mut first: Option<(f64, f64)> = None;
     for line in lines {
-        let beside = out.get(row).is_some_and(|first| middle(&line) - middle(first) < first.area[3].min(line.area[3]) / 2.0);
+        let beside = first.is_some_and(|(at, height)| middle(&line) - at < height.min(line.area[3]) / 2.0);
         if !beside {
             row = out.len();
+            first = Some((middle(&line), line.area[3]));
         }
         let at = out[row..].iter().position(|l| l.area[0] > line.area[0]).map_or(out.len(), |n| row + n);
         out.insert(at, line);
-        // The row is known by the one that was there first, wherever it went.
     }
     out
 }
@@ -331,5 +333,12 @@ mod tests {
     fn lines_come_from_the_top_and_from_the_left() {
         let lines = vec![line("d", [0.0, 40.0, 50.0, 20.0]), line("b", [60.0, 2.0, 50.0, 20.0]), line("c", [120.0, 0.0, 50.0, 20.0]), line("a", [0.0, 4.0, 50.0, 20.0])];
         assert_eq!(in_order(lines).iter().map(|l| l.text.as_str()).collect::<String>(), "abcd");
+    }
+
+    #[test]
+    fn a_row_is_known_by_the_line_that_was_there_first() {
+        // Each stands a bit lower than the one before, and further left.
+        let lines = vec![line("c", [40.0, 0.0, 10.0, 20.0]), line("b", [20.0, 8.0, 10.0, 20.0]), line("a", [0.0, 16.0, 10.0, 20.0])];
+        assert_eq!(in_order(lines).iter().map(|l| l.text.as_str()).collect::<String>(), "bca");
     }
 }

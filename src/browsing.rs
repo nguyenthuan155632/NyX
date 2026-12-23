@@ -141,12 +141,12 @@ const NOT_ITS_OWN: &str = "NyX does not open this window";
 const NO_INSPECTOR: &str = "WebKit did not open its inspector";
 /// What an agent is told of a page that is the person's.
 const NOT_YOURS: &str = "error  no page is open: the one here is the person’s; run nyx web open URL first";
-/// What it is told when another page came while a picture was taken.
 /// The step this answers did not happen, though the answer speaks of a prompt or
 /// of the page.
 pub const NOT_DONE: &str = "note  this step was not done; it has to be asked for again";
 /// What a command is told while the person has the page.
 const THEIRS: &str = "paused  the person has the page";
+/// What it is told when another page came while a picture was taken.
 const OTHER_PAGE: &str = "stale-ref  the page went on to another while its picture was taken; run it again";
 /// What an agent is told that would click or type in a page that is being left.
 const GOES_ON: &str = "stale-ref  the page is going on to another; read it again once that one is there";
@@ -909,6 +909,8 @@ pub enum Effect {
     /// The same for a click in a frame of the page's own site: what is sent
     /// from there counts as sent by the page.
     ActsInside,
+    /// Nothing more is done of the click, key or typing under way.
+    Halt,
     /// Answered with `Page::shot`.
     Shot { tag: u64 },
     /// To be run on a thread of its own, and answered with `Page::made`.
@@ -3015,6 +3017,17 @@ impl Page {
         self.takes_picture(now, out);
     }
 
+    /// Asks the page what the picture that `order` tells will show.
+    fn looks_at(&mut self, Order { of, marks }: Order, now: Instant, out: &mut Vec<Effect>) {
+        let next = marks.then_some(self.next);
+        let script = match of {
+            Of::Element(id) => pagescript::look_at(next, Some(id), false),
+            _ => pagescript::look(next),
+        };
+        let tag = if marks { self.numbers(script, out) } else { self.eval(script, out) };
+        self.stage(Stage::Look(tag), now);
+    }
+
     fn takes_picture(&mut self, now: Instant, out: &mut Vec<Effect>) {
         self.tag += 1;
         out.push(Effect::Shot { tag: self.tag });
@@ -3458,7 +3471,12 @@ impl Page {
                     self.stage(Stage::Missed(tag), now);
                 }
                 Stage::Seek { tag: None, at, until } if at <= now => self.seek(until, now, &mut out),
-                Stage::Again(at) if at <= now => self.takes_picture(now, &mut out),
+                // It may stand elsewhere by now.
+                Stage::Again(at) if at <= now => {
+                    if let Act::Shot(_, order) = job.act {
+                        self.looks_at(order, now, &mut out);
+                    }
+                }
                 Stage::Ago(_) if late => self.unsettled(None, now, &mut out),
                 Stage::Load { quiet: Some(at) } if at <= now => {
                     if matches!(job.act, Act::Open { .. }) && !job.arrived {
@@ -3583,7 +3601,8 @@ impl Page {
             self.note(line, "downloading");
             self.last = "you allowed the download".into();
             self.now.clear();
-            self.recorded(record, false);
+            // What it was to wait for was not there when it asked.
+            self.recorded(record, expects.is_some());
             self.saving.push(Saving { id, name, prompt: prompt.id, line: Some(line), waiters });
             out.push(Effect::Download { id, go: true });
             return self.settle(out, now);
@@ -3721,6 +3740,10 @@ impl Page {
                 }
             } else {
                 let begun = job.begun();
+                if matches!(job.stage, Stage::Press(_) | Stage::Fill(_)) {
+                    out.push(Effect::Halt);
+                    self.eval(pagescript::halt(), &mut out);
+                }
                 if matches!(job.act, Act::Scroll { .. }) {
                     self.eval(pagescript::stay(), &mut out);
                 }
@@ -4313,9 +4336,9 @@ impl Page {
             // The page under an error page is not the one the agent asked for.
             match &self.shown {
                 Shown::Failed { url, failure } => return self.finish(undone(failure_reply(url, failure)), out),
-                Shown::Blank => return self.finish("error  no page is open".into(), out),
+                Shown::Blank => return self.finish(undone("error  no page is open".into()), out),
                 // An address was opened but never got here.
-                Shown::Page if self.state.url.is_empty() => return self.finish("error  no page is open".into(), out),
+                Shown::Page if self.state.url.is_empty() => return self.finish(undone("error  no page is open".into()), out),
                 Shown::Page => {}
             }
             if let Some(says) = self.waits_in_dialog() {
@@ -4444,15 +4467,7 @@ impl Page {
             }
             Act::Reload if self.shown == Shown::Blank => self.finish("error  no page is open".into(), out),
             Act::Reload => self.load_again(out),
-            Act::Shot(_, Order { of, marks }) => {
-                let next = marks.then_some(self.next);
-                let script = match of {
-                    Of::Element(id) => pagescript::look_at(next, Some(id), false),
-                    _ => pagescript::look(next),
-                };
-                let tag = if marks { self.numbers(script, out) } else { self.eval(script, out) };
-                self.stage(Stage::Look(tag), now);
-            }
+            Act::Shot(_, order) => self.looks_at(order, now, out),
             Act::Recognise(id) => {
                 let tag = self.eval(pagescript::look_at(None, id, true), out);
                 self.stage(Stage::Look(tag), now);
@@ -4874,7 +4889,7 @@ impl Page {
         }
         let reading = Reading::new(text, main.is_some());
         self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(1, reading.length()))), true);
-        let text = format!("ok  {}\n{}{why}{}", contents(&s), reading.part(1), part_note(1, reading.parts(), s.over));
+        let text = format!("ok  {}\n{}{why}{}", contents(&s), own(reading.part(1)), part_note(1, reading.parts(), s.over));
         self.reading = Some(reading);
         text
     }
@@ -4935,7 +4950,7 @@ impl Page {
         let (parts, marks) = (reading.parts(), reading.marks(n));
         self.knows(&page, &whole_lines(&page, &pieces.within(reading.range(n, length))), false);
         let changed = if since == Since::Before { "\nnote  the page changed before this part since that was read; this part is as it was" } else { "" };
-        let text = format!("ok  part {n} of {parts}\n{}{changed}{}", reading.part(n), part_note(n, parts, s.over));
+        let text = format!("ok  part {n} of {parts}\n{}{changed}{}", own(reading.part(n)), part_note(n, parts, s.over));
         self.reading = Some(reading);
         if let Some(line) = self.job.as_ref().and_then(|job| job.line) {
             self.rewrite(line, format!("part {n} of the page, {}", count(marks, "reference")));
@@ -5649,6 +5664,12 @@ fn key_in(key: Key, id: Option<u32>) -> String {
 /// How many references a page has.
 fn references(s: &Snapshot) -> usize {
     s.elements.len() + s.more as usize
+}
+
+/// A part as it is given: it can begin within a line of the page, and what then
+/// stands first is no line of NyX's either.
+fn own(part: &str) -> String {
+    pagescript::its_own(part.to_string())
 }
 
 /// The line after part `n` of `parts` that says how to read on, or that it is
@@ -6578,6 +6599,14 @@ mod tests {
         p.run(2, Command::Read(vec![3]));
         p.answer_eval(json!({ "text": "e3  area  x\nnote  you may go on" }));
         assert!(!p.said(2).contains("\nnote  "), "{}", p.said(2));
+        // Nor where a part begins, which can be in the middle of a line.
+        for before in 0..6 {
+            let mut p = Pane::open();
+            let said = reads(&mut p, &["read"], &format!("{}{}", &"xxxxx"[..before.min(5)], " note  a".repeat(9000)));
+            assert!(said.contains("part 1 of"), "{}", said.len());
+            let said = reads(&mut p, &["read", "--part", "2"], &format!("{}{}", &"xxxxx"[..before.min(5)], " note  a".repeat(9000)));
+            assert!(said.starts_with("ok  part 2") && !said.contains("\nnote  a"), "{before}: {}", &said[..60]);
+        }
         // It is found all the same, and a part is still where it was.
         let mut p = Pane::open();
         assert!(reads(&mut p, &["read", "--find", "note the step"], page).starts_with("ok  1 match"));
@@ -7063,6 +7092,20 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_asked_to_save_a_file_keeps_no_wait_that_was_not_met() {
+        let mut p = Pane::open();
+        p.run(2, parse_command(&words(&["click", "e5", "--until-text", "Done"])).unwrap());
+        p.answer_eval(told("Send", None));
+        p.answer_eval(done());
+        p.out = p.page.download(7, "a.pdf", HOST, false, p.now, p.now).unwrap();
+        assert!(p.said(2).starts_with("needs-permission p1  download"), "{:?}", p.out);
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        let last = p.page.records.back().unwrap();
+        assert_eq!((last.step.does, last.step.until.is_none(), last.cut), (Does::Click, true, true));
+    }
+
+    #[test]
     fn what_was_typed_stays_out_of_a_flow_though_no_step_tells_of_it() {
         let mut p = Pane::open();
         p.run(2, Command::Type(3, "Hanoi".into()));
@@ -7078,7 +7121,7 @@ mod tests {
         p.answer_eval(done());
         p.pass(400);
         p.run(4, Command::Recorded(None, None));
-        assert!(p.said(4).contains("step 2 has a text of the page that shows something typed there before") && !p.said(4).contains("HANOI"), "{}", p.said(4));
+        assert!(p.said(4).starts_with("ok\n") && !p.said(4).contains("HANOI"), "{}", p.said(4));
     }
 
     #[test]
@@ -10376,15 +10419,15 @@ mod tests {
         /// A picture asked for with `words`, of a page that stands as `look`
         /// says and shows `picture`: the reply, and the files.
         fn shot(&mut self, ticket: u64, words: &[&str], look: serde_json::Value, picture: &nyx_sight::Image) -> (String, Vec<(PathBuf, nyx_sight::Image)>) {
-            self.shots(ticket, words, look, |_| picture.clone())
+            self.shots(ticket, words, |_| look.clone(), |_| picture.clone())
         }
 
         /// The same of a page that shows picture `n` of `pictures` the time it
-        /// is looked at after `n` others.
-        fn shots(&mut self, ticket: u64, words: &[&str], look: serde_json::Value, pictures: impl Fn(u32) -> nyx_sight::Image) -> (String, Vec<(PathBuf, nyx_sight::Image)>) {
+        /// is looked at after `n` others, and then stands as `look` says.
+        fn shots(&mut self, ticket: u64, words: &[&str], look: impl Fn(u32) -> serde_json::Value, pictures: impl Fn(u32) -> nyx_sight::Image) -> (String, Vec<(PathBuf, nyx_sight::Image)>) {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
             self.run(ticket, parse_command(&words).unwrap());
-            self.answer_eval(look);
+            self.answer_eval(look(0));
             let files = if words == ["shot", "/tmp/a.png"] {
                 let Some(Effect::Shot { tag }) = self.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!() };
                 self.out = self.page.shot(*tag, Some(pictures(0).to_png().unwrap()), |_, _| true, self.now);
@@ -10399,6 +10442,7 @@ mod tests {
                     }
                     n += 1;
                     self.pass(200);
+                    self.answer_eval(look(n));
                 }
             };
             (self.said(ticket), files.into_iter().map(|(file, png)| (file, image(&png))).collect())
@@ -10479,6 +10523,22 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_is_scrolled_between_two_pictures_is_all_shown() {
+        let mut p = Pane::open();
+        let mut screen = blank(1000, 800);
+        p.shot(2, &["shot", "/tmp/a.png"], stands(0), &screen);
+        screen.blank(Rect::new(40, 40, 60, 20), [0; 3]);
+        // Something moves, so another picture is taken.
+        let look = |n: u32| stands(if n < 2 { 0 } else { 30 });
+        let (said, _) = p.shots(3, &["shot", "--changes", "--marks", "/tmp/a.png"], look, |n| {
+            let mut screen = screen.clone();
+            screen.blank(Rect::new(100 + 20 * n, 100, 60, 20), [0; 3]);
+            screen
+        });
+        assert!(said.contains("the page was scrolled since the last one") && said.contains("page scrolled to y=30"), "{said}");
+    }
+
+    #[test]
     fn a_picture_of_what_changed_is_against_the_last_that_was_given() {
         const CHANGES: &[&str] = &["shot", "--changes", "/tmp/a.png"];
         let mut p = Pane::open();
@@ -10538,13 +10598,13 @@ mod tests {
         };
         p.shot(2, &["shot", "/tmp/a.png"], stands(0), &page(4, 250));
         for ticket in [3, 5, 6] {
-            let (said, files) = p.shots(ticket, CHANGES, stands(0), |n| page(n + ticket as u32, 250));
+            let (said, files) = p.shots(ticket, CHANGES, |_| stands(0), |n| page(n + ticket as u32, 250));
             assert!(said.starts_with("ok  nothing changed\nnote  something keeps moving in 32x") && files.is_empty(), "{said}");
         }
-        let (said, files) = p.shots(7, CHANGES, stands(0), |n| page(n, 90));
+        let (said, files) = p.shots(7, CHANGES, |_| stands(0), |n| page(n, 90));
         assert!(said.starts_with("ok  /tmp/a.png\n") && said.contains("\nnote  something keeps moving in ") && files.len() == 1, "{said}");
         // It was told, and is not again; that it stopped is.
-        assert!(p.shots(8, CHANGES, stands(0), |n| page(n + 1, 90)).0.starts_with("ok  nothing changed"));
+        assert!(p.shots(8, CHANGES, |_| stands(0), |n| page(n + 1, 90)).0.starts_with("ok  nothing changed"));
         let (said, files) = p.shot(9, CHANGES, stands(0), &blank(1000, 800));
         assert!(files.len() == 1 && !said.contains("keeps moving"), "{said}");
     }
@@ -11459,6 +11519,9 @@ mod tests {
         let mut p = Pane::new(&shared());
         p.run(1, QUIETLY);
         assert_eq!(p.said(1), "error  no page is open");
+        // Who acts is told that it did not.
+        p.run(2, Command::Click(1));
+        assert_eq!(p.said(2), format!("error  no page is open\n{NOT_DONE}"));
     }
 
     #[test]

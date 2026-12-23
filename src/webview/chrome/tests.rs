@@ -169,6 +169,7 @@ impl Rig {
                 Effect::Reload => self.send(Msg::Reload),
                 Effect::Stop => self.send(Msg::Stop),
                 Effect::Eval { tag, script, gesture } => self.send(Msg::Eval { tag, script, gesture }),
+                Effect::Halt => self.send(Msg::Halt),
                 Effect::Shot { tag } => self.send(Msg::Shot { tag }),
                 Effect::Make { tag, work } => {
                     let made = work.run();
@@ -991,6 +992,17 @@ impl Drives for Rig {
         self.web_for(words, timeout)
     }
 
+    fn taken_over(&mut self, words: &[&str], then: &dyn Fn() -> bool) -> String {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        self.ticket += 1;
+        let effects = self.page.command(self.ticket, "claude", parse_command(&words).unwrap(), None, Instant::now());
+        self.effects(effects);
+        self.until(Duration::from_secs(10), |_| then().then_some(())).expect("it began");
+        self.by_hand(true);
+        self.pass(1000);
+        self.replies.remove(&self.ticket).unwrap()
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.folder.0.join(name)
     }
@@ -1058,7 +1070,7 @@ macro_rules! agent {
 agent!(
     agent_keys "agent-keys", agent_suggestion "agent-suggestion", agent_pointed_at "agent-pointed-at", agent_keyup "agent-keyup",
     agent_editor "agent-editor", agent_unread_answer "agent-unread-answer", agent_words "agent-words", agent_incomplete_form "agent-incomplete-form",
-    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed"
+    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed", agent_taken_over "agent-taken-over"
 );
 
 impl Both for Rig {

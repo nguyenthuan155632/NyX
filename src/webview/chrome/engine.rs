@@ -34,6 +34,9 @@ const ENDS: Duration = Duration::from_secs(10);
 /// How long NyX waits for its Chrome when it quits, also for one that starts
 /// just now.
 const QUITS: Duration = Duration::from_secs(3);
+/// How long a NyX that starts waits for one that quits just now to let go of
+/// the profile.
+const LETS_GO: Duration = Duration::from_secs(4);
 /// What of that is left for the tabs once Chrome is gone.
 const TABS: Duration = Duration::from_millis(500);
 /// How long after a page said that it opens a window there may be one.
@@ -101,6 +104,18 @@ impl Held {
         }
         Ok(Held { _lock: file })
     }
+
+    /// The same, waiting for a NyX that has it `most` that long: one that quit
+    /// has its Chrome end first.
+    fn wait(dir: &Path, most: Duration) -> Result<Held, String> {
+        let by = Instant::now() + most;
+        loop {
+            match Held::take(dir) {
+                Err(why) if why == IN_USE && Instant::now() < by => std::thread::sleep(Duration::from_millis(50)),
+                taken => return taken,
+            }
+        }
+    }
 }
 
 /// Makes `dir` if need be, and sees to it that it is a folder nobody else can
@@ -148,8 +163,8 @@ struct Tabs {
     /// How many pages are being made for panes. One that is not known yet may
     /// be one of those.
     making: usize,
-    /// Such pages, standing still until that is known.
-    held: Vec<New>,
+    /// Such pages, standing still until that is known, and when each came.
+    held: Vec<(New, Instant)>,
     /// Where the page of a target said last that it opens a window to.
     opens: HashMap<String, (String, Instant)>,
     /// The page that said so last: some windows do not say whose they are.
@@ -178,7 +193,7 @@ impl Tabs {
             return Some(Step::Go(new.session));
         }
         if new.openers.is_empty() && self.making > 0 {
-            self.held.push(new);
+            self.held.push((new, now));
             return None;
         }
         let late = |t: &Tabs, of: &String| t.opens.get(of).is_none_or(|(_, at)| now.saturating_duration_since(*at) > OPENS);
@@ -196,13 +211,13 @@ impl Tabs {
     }
 
     /// A page that was being made is there, or came to nothing.
-    fn made(&mut self, page: Option<(&str, Sender<Msg>)>, now: Instant) -> Vec<Step> {
+    fn made(&mut self, page: Option<(&str, Sender<Msg>)>) -> Vec<Step> {
         self.making = self.making.saturating_sub(1);
         if let Some((target, tab)) = page {
             self.by_target.insert(target.to_string(), tab);
         }
         let held = std::mem::take(&mut self.held);
-        held.into_iter().filter_map(|new| self.came(new, now)).collect()
+        held.into_iter().filter_map(|(new, came)| self.came(new, came)).collect()
     }
 }
 
@@ -286,7 +301,7 @@ impl Running {
         if find_browser().is_none() {
             return Err(NOT_INSTALLED.into());
         }
-        let held = Held::take(dir)?;
+        let held = Held::wait(dir, LETS_GO)?;
         let downloads = dir.join("downloads");
         // Left by a NyX that was ended: nobody waits for them any more.
         let _ = std::fs::remove_dir_all(&downloads);
@@ -373,7 +388,7 @@ impl Running {
     fn page(&self, viewport: Viewport, tab: Sender<Msg>) -> nyx_sight::Result<Page> {
         lock(&self.windows.0).making += 1;
         let ends = |page: Option<(&str, Sender<Msg>)>| {
-            let steps = lock(&self.windows.0).made(page, Instant::now());
+            let steps = lock(&self.windows.0).made(page);
             steps.into_iter().for_each(|step| does(self.connection(), step));
         };
         let mut made = None;
@@ -440,6 +455,7 @@ pub struct Engine {
     over: Arc<AtomicBool>,
     /// How many of ours end just now. They still have the profile.
     ending: Arc<AtomicUsize>,
+    made: Instant,
     /// Started in the place of the Chrome that is installed.
     #[cfg(test)]
     pub program: Option<PathBuf>,
@@ -452,6 +468,7 @@ impl Engine {
             state: Arc::default(),
             over: Arc::default(),
             ending: Arc::default(),
+            made: Instant::now(),
             #[cfg(test)]
             program: None,
         }
@@ -488,6 +505,13 @@ impl Engine {
                 self.left();
                 Err(format!("Chrome opened no page: {e}"))
             }
+        }
+    }
+
+    /// Closes a page nobody is there for.
+    pub fn closes(&self, target: &str) {
+        if let Some(running) = &lock(&self.state).running {
+            does(running.connection(), Step::Close(target.into()));
         }
     }
 
@@ -567,7 +591,12 @@ impl Engine {
         if find_browser().is_none() {
             return Err(NOT_INSTALLED.into());
         }
-        Held::take(&self.dir).map(drop)
+        match Held::take(&self.dir) {
+            // Perhaps the NyX before this one, which quits: the start waits for
+            // it, and says so when it stays.
+            Err(why) if why == IN_USE && self.made.elapsed() < LETS_GO => Ok(()),
+            taken => taken.map(drop),
+        }
     }
 
     /// NyX quits. One that starts just now is not waited for to its end: it
@@ -680,7 +709,7 @@ mod tests {
         };
         let some = |of: &str, target: &str, url: &str| Some((of.to_string(), target.to_string(), url.to_string()));
         lock(&windows.0).making = 1;
-        assert!(lock(&windows.0).made(Some(("one", one)), now).is_empty());
+        assert!(lock(&windows.0).made(Some(("one", one))).is_empty());
         // Its popup was blocked; then a pane is made, whose page is told of
         // before it is known.
         windows.opens("one", "/blocked".into());
@@ -693,11 +722,19 @@ mod tests {
         windows.opens("one", "/second".into());
         assert_eq!(lock(&windows.0).came(page("second", &[]), now), None);
         // The pane has its page: another is still being made.
-        assert_eq!(lock(&windows.0).made(Some(("two", two)), now), [Step::Go("session of two".into())]);
+        assert_eq!(lock(&windows.0).made(Some(("two", two))), [Step::Go("session of two".into())]);
         assert!(window(&told_one).is_none());
         // That one comes to nothing: what is left is a window.
-        assert!(lock(&windows.0).made(None, now).is_empty());
+        assert!(lock(&windows.0).made(None).is_empty());
         assert_eq!(window(&told_one), some("one", "second", "/second"));
+        // However long that took: what counts is when the window came.
+        let long_ago = now.checked_sub(OPENS * 2).unwrap();
+        lock(&windows.0).making = 1;
+        windows.opens("one", "/held".into());
+        lock(&windows.0).opens.get_mut("one").unwrap().1 = long_ago;
+        assert_eq!(lock(&windows.0).came(page("held", &[]), long_ago), None);
+        assert!(lock(&windows.0).made(None).is_empty());
+        assert_eq!(window(&told_one), some("one", "held", "/held"));
         // Nobody's, a window of a window, and one of a pane that is gone.
         assert_eq!(lock(&windows.0).came(page("odd", &[]), now + OPENS * 2), Some(Step::Close("odd".into())));
         assert_eq!(lock(&windows.0).came(page("third", &["second"]), now), Some(Step::Close("third".into())));
@@ -740,6 +777,28 @@ mod tests {
         assert!(since.elapsed() >= Duration::from_millis(150));
         ends.join().unwrap();
         assert!(Held::take(&engine.dir).is_ok());
+    }
+
+    #[test]
+    fn a_nyx_that_starts_waits_for_the_one_that_quits() {
+        let folder = Folder::new("again");
+        let dir = folder.0.join("chrome");
+        let before = Held::take(&dir).unwrap();
+        let mut engine = Engine::new(dir.clone());
+        if find_browser().is_some() {
+            assert_eq!(engine.ready(), Ok(()));
+            engine.made = Instant::now().checked_sub(LETS_GO).unwrap();
+            assert_eq!(engine.ready(), Err(IN_USE.into()));
+        }
+        let quits = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(before);
+        });
+        let held = Held::wait(&dir, LETS_GO).unwrap();
+        quits.join().unwrap();
+        // One that stays is told of.
+        assert_eq!(Held::wait(&dir, Duration::from_millis(120)).err().as_deref(), Some(IN_USE));
+        drop(held);
     }
 
     #[test]

@@ -18,6 +18,9 @@ const SETTLE_SMALL: Duration = Duration::from_millis(800);
 /// How long what rests is held back for what still moves beside it, such as
 /// the rest of a panel that opens.
 const GATHER: Duration = Duration::from_secs(1);
+/// Quiet time beside what goes on moving: longer than most things that turn
+/// take to come round.
+const BESIDE: Duration = Duration::from_millis(1500);
 /// Longer than anyone waits.
 const NEVER: Duration = Duration::from_secs(48 * 60 * 60);
 
@@ -55,6 +58,7 @@ impl Rest {
             settle_small: SETTLE_SMALL,
             settle_page: SETTLE,
             gather: GATHER,
+            settle_beside: BESIDE,
             hold: NEVER,
             hold_most: NEVER,
             resync: NEVER,
@@ -252,6 +256,39 @@ mod tests {
         // One of another size says nothing.
         let small = given_of(100, 80);
         assert_eq!(Sim::new(Some(small)).run(3000, |_, _| {}), None);
+    }
+
+    /// A ring of 32 pixels with a quarter of its own colour, turned by `turn`.
+    fn ring(s: &mut Image, turn: f64) {
+        let own = turn.rem_euclid(1.0) * std::f64::consts::TAU;
+        for n in 0..64 * 64 {
+            let (x, y) = ((n % 64) as f64 - 31.5, (n / 64) as f64 - 31.5);
+            if (22.0..32.0).contains(&x.hypot(y)) {
+                let far = (y.atan2(x) - own).rem_euclid(std::f64::consts::TAU);
+                let shade = if far < std::f64::consts::FRAC_PI_2 { 90 } else { 221 };
+                fill(s, Rect::new(400 + n % 64, 24 + n / 64, 1, 1), shade);
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_ends_no_wait_however_seldom_it_is_seen() {
+        // Most of it is in one tile, and the rest in the one below, which is
+        // still for more than half of a round.
+        for start in 0..20 {
+            let mut seed = start;
+            let mut sim = Sim::new(None);
+            let by = sim.start + Duration::from_secs(8);
+            while sim.now < by {
+                let t = (sim.now - sim.start).as_millis() as u64 + start * 54;
+                ring(&mut sim.screen, (t / 50 * 50) as f64 / 1080.0);
+                let moved = sim.rest.push(&sim.screen, sim.now).or_else(|| sim.rest.take(sim.now));
+                assert!(moved.is_none(), "{start}: {:?} after {:?}", moved.map(|m| m.parts), sim.now - sim.start);
+                // A picture is late at times.
+                seed = (seed * 48_271 + 11) % 65_537;
+                sim.now += Duration::from_millis([120, 120, 370, 120, 250][seed as usize % 5]);
+            }
+        }
     }
 
     fn given_of(width: u32, height: u32) -> Image {

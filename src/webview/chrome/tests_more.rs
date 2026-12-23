@@ -437,3 +437,212 @@ impl Rig {
         }
     }
 }
+
+/// How many pages Chrome has, all counted.
+fn all_pages(rig: &Rig) -> usize {
+    let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
+    all["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page").count()
+}
+
+/// Chrome's name for the page at `path`.
+fn target(rig: &Rig, path: &str) -> String {
+    let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
+    let found = all["targetInfos"].as_array().unwrap().iter().find(|t| t["type"] == "page" && t["url"].as_str().unwrap().ends_with(path)).unwrap_or_else(|| panic!("no {path} in {all}"));
+    found["targetId"].as_str().unwrap().into()
+}
+
+fn closes(rig: &Rig, target: &str) {
+    rig.engine.connection().unwrap().call(None, "Target.closeTarget", json!({"targetId": target}), Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn the_windows_of_a_page_go_with_it() {
+    let server = Server::start(site);
+    let mut one = Rig::new();
+    one.web(&["open", &server.url("/home")]);
+    let before = all_pages(&one);
+    for closed in [false, true] {
+        let mut two = beside(&one);
+        two.web(&["open", &server.url("/links")]);
+        // It does not say where it goes, and is waited for.
+        two.click("empty window");
+        assert_eq!(all_pages(&one), before + 2, "a page and its window");
+        if closed {
+            closes(&one, &target(&one, "/links"));
+            two.pass(300);
+        } else {
+            drop(two);
+            one.pass(300);
+        }
+        assert_eq!(all_pages(&one), before, "{closed}");
+    }
+    // One that is told of when the page is gone already.
+    let mut two = beside(&one);
+    two.web(&["open", &server.url("/second")]);
+    let three = beside(&one);
+    three.send(Msg::Window { of: "gone".into(), target: target(&one, "/second"), session: "none".into(), url: String::new() });
+    one.pass(300);
+    assert_eq!(all_pages(&one), before);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_download_nobody_waits_for_leaves_no_file() {
+    let server = Server::start(site);
+    let mut one = Rig::new();
+    one.web(&["open", &server.url("/home")]);
+    let left = |rig: &Rig| std::fs::read_dir(rig.folder.0.join("chrome/downloads")).unwrap().count();
+    for closed in [false, true] {
+        let mut two = beside(&one);
+        two.web(&["open", &server.url("/files")]);
+        two.send(Msg::Eval { tag: 1, script: "document.querySelector('a').click(); ''".into(), gesture: true });
+        // The person is asked where it goes, and does not say.
+        let asked = std::iter::from_fn(|| two.told.recv_timeout(Duration::from_secs(5)).ok()).any(|told| matches!(told, Told::Event(Event::DownloadAsked { .. })));
+        assert!(asked);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(left(&one), 1);
+        if closed {
+            closes(&one, &target(&one, "/files"));
+        } else {
+            two.send(Msg::End);
+        }
+        {
+            let why = std::iter::from_fn(|| two.told.recv_timeout(Duration::from_secs(5)).ok()).find_map(|told| if let Told::Event(Event::DownloadFailed { why, .. }) = told { Some(why) } else { None });
+            assert_eq!(why.as_deref(), Some(FROM_GONE));
+        }
+        one.pass(300);
+        assert_eq!(left(&one), 0, "{closed}");
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn what_a_frame_that_is_gone_asked_for_is_waited_for_no_more() {
+    let server = Server::start(|r, port| match r.path.as_str() {
+        "/" => html(&format!("<iframe src='http://localhost:{port}/asks'></iframe><button onclick=\"document.querySelector('iframe').remove()\">Away</button>")),
+        "/asks" => html("<script>fetch('/slow')</script>"),
+        _ => {
+            std::thread::sleep(Duration::from_secs(6));
+            html("late")
+        }
+    });
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    rig.until(Duration::from_secs(5), |_| (server.times("GET", "/slow") > 0).then_some(())).unwrap();
+    let open = |rig: &Rig| lock(&rig.tab.state).fetching.loads.iter().filter(|l| l.ended.is_none()).count();
+    assert_eq!(open(&rig), 1);
+    rig.click("Away");
+    rig.pass(300);
+    assert_eq!(open(&rig), 0);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_link_clicked_with_the_command_key_or_the_middle_button_opens_behind() {
+    let server = Server::start(|r, port| match r.path.as_str() {
+        "/" => html(&format!(
+            "<style>body{{margin:0}}a,iframe{{position:absolute;left:0;width:200px;height:40px;border:0}}</style><a href=/there style='top:0'>One</a>
+             <a href=/there style='top:50px' onclick='event.preventDefault()'>Kept</a><iframe src='http://localhost:{port}/frame' style='top:100px'></iframe>"
+        )),
+        "/frame" => html("<style>body{margin:0}</style><a href=/there>In a frame</a>"),
+        _ => html("there"),
+    });
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    rig.pass(400);
+    let before = all_pages(&rig);
+    let held = Mods { cmd: true, ..Mods::default() };
+    let both = Mods { cmd: true, shift: true, ..Mods::default() };
+    let there = server.url("/there");
+    let framed = there.replace("127.0.0.1", "localhost");
+    for (y, button, mods, opens) in [
+        (10.0, Button::Left, held, Some((&there, false))),
+        (10.0, Button::Left, both, Some((&there, true))),
+        (10.0, Button::Middle, Mods::default(), Some((&there, false))),
+        (60.0, Button::Left, held, None),
+        (108.0, Button::Left, held, Some((&framed, false))),
+    ] {
+        rig.send(Msg::Input(Input::Move { x: 20.0, y, held: Button::None, mods }));
+        rig.send(Msg::Input(Input::Press { x: 20.0, y, button, clicks: 1, mods }));
+        rig.send(Msg::Input(Input::Release { x: 20.0, y, button, clicks: 1, mods }));
+        let by = Instant::now() + Duration::from_millis(900);
+        let mut opened = Vec::new();
+        while Instant::now() < by {
+            if let Ok(Told::Event(Event::NewTab { url, front, asked, .. })) = rig.told.recv_timeout(Duration::from_millis(20)) {
+                assert!(asked);
+                opened.push((url, front));
+            }
+        }
+        assert_eq!(opened, opens.map(|(url, front)| (url.clone(), front)).into_iter().collect::<Vec<_>>(), "{y} {button:?}");
+        assert_eq!((all_pages(&rig), rig.eval("location.pathname").as_str()), (before, "/"));
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_page_that_clicks_a_link_of_another_program_over_and_over_is_told_of_a_few_times() {
+    let server = Server::start(|_, _| {
+        html("<style>body{margin:0}</style><a href='nyxtest:hello' id=a style='position:absolute;left:0;top:0;width:200px;height:40px'>app</a><script>let n = 0; const t = setInterval(() => { a.click(); if (++n > 300) clearInterval(t); }, 2)</script>")
+    });
+    let rig = Rig::new();
+    rig.send(Msg::Load { url: server.url("/"), made: false });
+    let told = |ms: u64| {
+        let by = Instant::now() + Duration::from_millis(ms);
+        std::iter::from_fn(|| rig.told.recv_timeout(by.saturating_duration_since(Instant::now())).ok()).filter(|told| matches!(told, Told::Event(Event::Refused { .. }))).count()
+    };
+    assert_eq!(told(3500), MOST_STRAYS as usize);
+    // The person's own click counts as ever.
+    rig.send(Msg::Input(Input::Press { x: 20.0, y: 10.0, button: Button::Left, clicks: 1, mods: Mods::default() }));
+    rig.send(Msg::Input(Input::Release { x: 20.0, y: 10.0, button: Button::Left, clicks: 1, mods: Mods::default() }));
+    assert_eq!(told(600), 1);
+}
+
+/// A server whose certificate nobody vouches for.
+struct Untrusted {
+    runs: std::process::Child,
+    port: u16,
+    _folder: Folder,
+}
+
+impl Untrusted {
+    fn start() -> Untrusted {
+        let folder = Folder::new();
+        let at = |name: &str| folder.0.join(name).to_str().unwrap().to_string();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let run = |args: &[&str]| {
+            let mut command = std::process::Command::new("/usr/bin/openssl");
+            command.args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            command.spawn().unwrap()
+        };
+        let (key, cert) = (at("key"), at("cert"));
+        assert!(run(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-keyout", &key, "-out", &cert]).wait().unwrap().success());
+        let runs = run(&["s_server", "-accept", &port.to_string(), "-cert", &cert, "-key", &key, "-www", "-quiet"]);
+        std::thread::sleep(Duration::from_millis(500));
+        Untrusted { runs, port, _folder: folder }
+    }
+}
+
+impl Drop for Untrusted {
+    fn drop(&mut self) {
+        let _ = self.runs.kill();
+        let _ = self.runs.wait();
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_picture_with_a_bad_certificate_is_not_why_a_page_fails_later() {
+    let bad = Untrusted::start();
+    let url = format!("https://localhost:{}/", bad.port);
+    let server = Server::start(|r, _| html(&format!("<img src='https://localhost:{0}/a.png'><iframe src='https://localhost:{0}/'></iframe>A page", &r.path[1..])));
+    let mut rig = Rig::new();
+    starts(&rig.web(&["open", &server.url(&format!("/{}", bad.port))]), "ok");
+    rig.pass(500);
+    // Nobody is there.
+    let said = rig.web(&["open", "http://127.0.0.1:9/"]);
+    assert!(said.starts_with("error") && !said.contains("certificate"), "{said}");
+    // Its own is told as ever.
+    let said = rig.web(&["open", &url]);
+    assert!(said.contains("certificate"), "{said}");
+}

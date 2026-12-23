@@ -1398,8 +1398,9 @@
 
   let parts = 0;
   let later = null; // The rest of the step under way.
-  const handed = (hand, then) => {
-    later = { n: ++parts, then };
+  // `undo`: has the page be as if the part under way had not begun.
+  const handed = (hand, then, undo) => {
+    later = { n: ++parts, then, undo };
     return { hand, n: parts };
   };
   // A part is done once, and by nobody else than who was told its number.
@@ -1408,6 +1409,13 @@
     const { then } = later;
     later = null;
     return then();
+  };
+  // The person has the page now: the rest is not done.
+  const halt = () => {
+    const undo = later?.undo;
+    later = null;
+    undo?.();
+    return { done: true };
   };
 
   // Listens on `views` to what comes of a step, before the page does.
@@ -1637,9 +1645,14 @@
     if (times < FOLLOWS && Math.hypot(spot.x - from.x, spot.y - from.y) > 1) {
       return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, times + 1));
     }
-    let [came, wrong] = [false, null];
+    let [came, wrong, halted] = [false, null, false];
     const heard = hearing([viewOf(el)], MOUSE, (event) => {
       if (!event.isTrusted) return;
+      if (halted) {
+        if (event.type === 'click') swallow(event);
+        else if (event.type === 'mouseup') setTimeout(heard); // The click comes before that.
+        return;
+      }
       if (!came && !lands(under(event), el)) wrong = `something else was at that place just then, so e${id} was not clicked; read the page again`;
       came = true;
       if (!wrong && event.type === 'click') {
@@ -1659,6 +1672,11 @@
       if (wrong) throw new Error(wrong);
       if (!came) throw new Error(`the click did not reach e${id}; read the page again`);
       return { done: true, note };
+    }, () => {
+      // What is down is let go, and that is to be no click.
+      if (came) halted = true;
+      else heard();
+      sent();
     });
   };
 
@@ -1831,7 +1849,7 @@
       if (!came && text !== '' && el.value !== text) return { done: true, note: typeMade(el, text) };
       if (!told) changed(el);
       return { done: true, note: other(el, text) };
-    });
+    }, heard);
   };
 
   // `password`: the person allowed typing into a password field.
@@ -2199,6 +2217,9 @@
       const note = ends();
       if (wrong || !came) throw new Error('something else on the page took the keys just then, so nothing was pressed; press again');
       return pressedKey(before, note);
+    }, () => {
+      heard();
+      ends();
     });
   };
 
@@ -3123,6 +3144,7 @@
       describe: answer(describe),
       seek: answer(seek),
       goOn: answer(nextPart),
+      halt: answer(halt),
       click: answer(click),
       describeKey: answer(describeKey),
       pressKey: answer(pressKey),

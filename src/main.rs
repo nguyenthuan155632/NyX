@@ -1136,9 +1136,9 @@ impl Win {
         self.find.is_some() || !preview
     }
 
-    /// What of NyX over the panes gets the next key, in the order of
+    /// What of NyX gets a key, `escape` or another, in the order of
     /// `App::key`.
-    fn taker(&self) -> held::Taker {
+    fn taker(&self, escape: bool) -> held::Taker {
         use held::Taker;
         if self.tabs.iter().any(|t| t.rename.is_some()) {
             Taker::Rename
@@ -1152,6 +1152,14 @@ impl Win {
             Taker::Finder
         } else if self.history.is_some() {
             Taker::History
+        } else if self.glass_open && escape {
+            Taker::Glass
+        } else if self.git_keys() {
+            Taker::Git
+        } else if self.sidebar_keys() {
+            Taker::Tree
+        } else if self.find.as_ref().is_some_and(|find| self.tabs.get(self.active).is_some_and(|t| t.focus == find.pane)) {
+            Taker::Find
         } else {
             Taker::Below
         }
@@ -4192,7 +4200,7 @@ impl App {
                 event.logical_key,
                 Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
             );
-            if !modifier && !self.held.key(event.repeat, win.mods.super_key(), win.taker()) {
+            if !modifier && !self.held.key(event.repeat, win.mods.super_key(), win.taker(event.logical_key == Key::Named(NamedKey::Escape))) {
                 return;
             }
         }
@@ -4495,6 +4503,9 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        if let Ime::Preedit(text, _) | Ime::Commit(text) = &ime {
+            self.held.composed(text, win.taker(false));
+        }
         // Nothing typed reaches an editor under its preview.
         let pane = focus.and_then(|id| self.panes.get_mut(&id)).filter(|p| p.preview.is_none());
         // Nor the program under a web page: only its fields take text.
@@ -7897,6 +7908,7 @@ impl App {
                 Effect::Acts => browser.acts(),
                 Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
                 Effect::ActsInside => browser.acts_inside(),
+                Effect::Halt => browser.halt(),
                 Effect::Shot { tag } => browser.shot(tag),
                 Effect::Make { tag, work } => webview::browser::make(id, tag, work),
                 Effect::Watch { tag, wait } => browser.watch(tag, wait),

@@ -245,6 +245,22 @@ impl Element {
         [By::Id, By::Field, By::Near].into_iter().find(|&by| self.by(by).is_some())
     }
 
+    /// Something kept of it that it can be told without: one that `shows` what
+    /// may not be kept if any does, else what is asked last.
+    pub fn spare(&mut self, shows: impl Fn(&str) -> bool) -> Option<&mut Option<String>> {
+        let mark = self.mark().filter(|_| self.name.is_empty());
+        let mut left = ORDER.into_iter().filter(|by| !self.apart.contains(by) && mark != Some(*by) && self.by(*by).is_some());
+        let by = left.clone().find(|&by| self.by(by).is_some_and(|text| shows(text))).or_else(|| left.next_back())?;
+        Some(match by {
+            By::Landmark => &mut self.landmark,
+            By::Form => &mut self.form,
+            By::Heading => &mut self.heading,
+            By::Id => &mut self.id,
+            By::Field => &mut self.field,
+            By::Near => &mut self.near,
+        })
+    }
+
     /// Its row, if it has one, is that of `other`.
     fn row_of(&self, other: &Traits) -> bool {
         self.row.as_ref().is_none_or(|row| other.rows.iter().any(|t| t.text == row.text && (row.column.is_none() || t.column == row.column)))

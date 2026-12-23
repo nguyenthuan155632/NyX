@@ -343,7 +343,7 @@ const LEADS: [&str; 14] = ["note", "ok", "error", "nearest", "run", "pending", "
 /// `text` of a page, in which no line can be taken for one of NyX's own: those
 /// have two spaces after their first word, as only code on a page can have too.
 /// It stays as long as it was, since places in it are told by their number.
-fn its_own(mut text: String) -> String {
+pub fn its_own(mut text: String) -> String {
     let mut at = 0;
     let mut like = Vec::new();
     for line in text.split_inclusive('\n') {
@@ -402,6 +402,11 @@ pub fn go_on(json: &str) -> Option<String> {
     // Another page may be there by now, and may have no script of NyX's yet.
     let gone = quote(r#"{"error":"the page went to another before anything was done to it; read it again"}"#);
     Some(format!("typeof __nyx === 'undefined' ? {gone} : __nyx.goOn({n})"))
+}
+
+/// Has the step that is done in parts end where it is.
+pub fn halt() -> String {
+    call("halt", &[])
 }
 
 /// Replaces what a field holds; `true` or `false` for a check box, an

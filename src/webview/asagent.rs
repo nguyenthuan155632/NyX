@@ -9,7 +9,7 @@ use crate::webview::testsite::{Drives, Request, Server, html};
 
 type Scenario = fn(&mut dyn Drives);
 
-pub const SCENARIOS: [(&str, Scenario); 11] = [
+pub const SCENARIOS: [(&str, Scenario); 12] = [
     ("agent-keys", keys),
     ("agent-suggestion", suggestion),
     ("agent-pointed-at", pointed_at),
@@ -21,6 +21,7 @@ pub const SCENARIOS: [(&str, Scenario); 11] = [
     ("agent-leaves", leaves),
     ("agent-lines", lines),
     ("agent-unnamed", unnamed),
+    ("agent-taken-over", taken_over),
 ];
 
 const OUT: &str = "<p id=out>nothing</p>";
@@ -78,6 +79,14 @@ fn page(r: &Request, _: u16) -> (String, String) {
             <label class=p><input type=checkbox> Agree</label><button class=p><span>Real</span></button><h2 class=p>Heading</h2><pre tabindex=0>some code</pre>"#
         }
         "/wrapped" => r#"<body style="cursor:pointer" onclick="1"><p>Only words</p><p>And more</p>"#,
+        // Busy with the mouse that comes, for as long as its server takes.
+        "/busy" => {
+            r#"<button onmousemove="const x = new XMLHttpRequest(); x.open('GET', '/moved', false); x.send()" onclick="fetch('/clicked')">Pay</button>"#
+        }
+        "/moved" => {
+            std::thread::sleep(Duration::from_millis(400));
+            ""
+        }
         "/form" => r#"<form action=/sent><label>Name <input name=n required></label><button>Send</button></form>"#,
         // None of these is held back as the one above, but for the custom message.
         "/forms" => {
@@ -244,4 +253,13 @@ fn unnamed(rig: &mut dyn Drives) {
     shows(rig, "row");
     let (_server, said) = open(rig, "/wrapped");
     assert!(said.contains(", 0 references"), "{said}");
+}
+
+/// Nothing is done to a page any more once the person took it over, though the
+/// mouse was on its way.
+fn taken_over(rig: &mut dyn Drives) {
+    let (server, said) = open(rig, "/busy");
+    let said = rig.taken_over(&["click", &mark(&said, "Pay")], &|| server.times("GET", "/moved") > 0);
+    assert!(said.starts_with("paused  "), "{said}");
+    assert_eq!(server.times("GET", "/clicked"), 0);
 }

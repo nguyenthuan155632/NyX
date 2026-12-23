@@ -23,10 +23,10 @@ const RHYTHM: usize = 5;
 /// typing, does not come to as many.
 const RESTLESS: usize = 20;
 
-/// Changes and states remembered. At 30 frames a second this many changes
+/// Changes and states remembered. At 60 frames a second this many changes
 /// span the longest quiet, so that a slow turn's pause is not forgotten
 /// before it comes round again.
-const CHANGES: usize = 48;
+const CHANGES: usize = 96;
 const STATES: usize = 32;
 
 #[derive(Debug, Clone, Copy)]
@@ -186,12 +186,44 @@ impl Activity {
         }
     }
 
+    /// Whether it has been moving for longer than something that opens does, and
+    /// still is.
+    pub fn moves_on(&self, now: Instant) -> bool {
+        match (self.began, self.last()) {
+            (Some(began), Some(last)) => last - began >= TRANSITION && now - last < LONGEST && self.changes.len() >= RHYTHM,
+            _ => false,
+        }
+    }
+
     /// In motion for only a short while: likely a transition that will end,
     /// worth waiting for so that it is reported with what else changed.
     pub fn is_transition(&self) -> bool {
         match (self.began, self.last()) {
             (Some(began), Some(last)) => last - began < TRANSITION,
             _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_is_remembered_at_the_rate_frames_come() {
+        let start = Instant::now();
+        let mut tile = Activity::new(Duration::from_secs(2));
+        // It moves for a second and then rests for one, over and over.
+        for rate in [30, 60] {
+            let mut last = start;
+            for n in 0..3 * rate {
+                let at = Duration::from_secs(u64::from(2 * (n / rate))) + Duration::from_secs(1) * (n % rate) / rate;
+                last = start + at;
+                tile.changed(last, (u64::from(n), u64::from(n + 1)), 3000, Duration::from_millis(60), Duration::from_secs(2));
+            }
+            let quiet = tile.settles().unwrap() - last;
+            assert!(quiet > Duration::from_secs(1), "{rate}: {quiet:?}");
+            tile = Activity::new(Duration::from_secs(2));
         }
     }
 }

@@ -640,6 +640,11 @@ impl Chrome {
         self.tab.live.watch(None);
     }
 
+    /// See `View::halt`.
+    pub fn halt(&self) {
+        self.send(Msg::Halt);
+    }
+
     /// Makes the page take the keys (see `Browser::take_keys`).
     pub fn take_keys(&self) {
         if !self.visible() {
@@ -707,6 +712,7 @@ impl Drop for Chrome {
             }
             VIEWS.with(|v| v.borrow_mut().remove(&(self.entry.view as usize)));
             STATES.with(|s| s.borrow_mut().remove(&self.pane));
+            super::forget(self.pane);
             let center: Retained<AnyObject> = msg_send_id![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![&center, removeObserver: &*self.view];
             let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: &*self.view];
@@ -1315,6 +1321,18 @@ mod tests {
         VIEWS.with(|v| v.borrow_mut().insert(chrome.entry.view as usize, chrome.entry.clone()));
         let entry = chrome.entry.clone();
         (chrome, entry, sent)
+    }
+
+    #[test]
+    fn a_pane_that_is_gone_is_asked_nothing_more() {
+        use super::super::{files_answer, keep};
+        let asks = |id| Event::FilesAsked { pane: 77, id, host: "a.test".into(), many: false, folders: false };
+        let (chrome, entry, _sent) = listened(77);
+        keep(77, &asks(901));
+        assert!(files_answer(901, None) && !files_answer(901, None), "once");
+        keep(77, &asks(902));
+        drop((chrome, entry));
+        assert!(!files_answer(902, None));
     }
 
     fn sent(from: &std::sync::mpsc::Receiver<Msg>) -> Vec<Input> {

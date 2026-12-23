@@ -61,8 +61,8 @@ report. Do the task, check that it worked, then
 worked, and that is there each time. Do not save a task for one thing only: the
 row you clicked is part of the flow. Read the `note` lines of the reply: a step
 that cannot be told from its equals will stop each run.
-`error  … shows something typed there before …, so nothing was saved`: a row, name
-or heading of that step has what you typed in another form. Type it as the page
+`error  … shows something typed there before …, so nothing was saved`: the name or
+row of that step, or what it waits for, has what you typed in another form. Type it as the page
 shows it, or leave that step out. Is it a secret, leave the step out.
 
 When a run stops, nothing goes on by itself. The first word means what it always

@@ -124,6 +124,9 @@ pub trait Drives {
     fn log(&self) -> String;
     /// The person allows what they are asked; whether they were.
     fn allows(&mut self) -> bool;
+    /// The person takes the page over while this command is under way, once
+    /// `then` says so; a second goes by after that. What the command said.
+    fn taken_over(&mut self, words: &[&str], then: &dyn Fn() -> bool) -> String;
 }
 
 /// Text that is only in a picture, a spinner and a caret that never stop, and

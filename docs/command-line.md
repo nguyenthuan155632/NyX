@@ -475,7 +475,7 @@ step 5  click button “Pay”, row “8842” (Order): ok
 
 | Command | What it does |
 | --- | --- |
-| `flow save NAME` | Keeps the steps since the last `open`. `--last N`: the last N. `--done-text TEXT`: this text is there once all worked; it has to be there now. `--replace`: in place of the flow of that name. |
+| `flow save NAME` | Keeps the steps since the last `open`. `--last N`: the last N. `--done-text TEXT`: this text, up to 500 characters in one line, is there once all worked; it has to be there now. `--replace`: in place of the flow of that name. |
 | `flow run NAME KEY=VALUE…` | Runs it. `-` reads `KEY=VALUE` lines from standard input. `--from STEP` begins there. `--wait PROMPT` waits for your answer first. `--read`, `--main` or `--find TEXT` gives the page at the end. `--timeout` is for all of it together. |
 | `flow list` | The flows, with their parameters. |
 | `flow show NAME` | Its steps, and the command that runs it. |
@@ -497,8 +497,11 @@ opened. Those of password fields are secrets.
 A page can show what was typed, as in the heading `Hello Anna`. So `save` compares
 the words it would keep with the last 300 texts the program typed in this pane,
 also before the first step it saves, and also when they are shortened, spaced,
-split in two, partly masked or in other capitals. If a step has such words, nothing
-is saved, and the `error` names the step. This is a comparison, not a proof: one
+split in two, partly masked or in other capitals. A heading, form or other words
+around the element are left out then, unless the element cannot be told from
+others without them. If its name, its row or what a step waits for has such words,
+or if they are a secret, nothing is saved, and the `error` names the step. Nothing
+is saved either once more than 2 MB were typed in a pane. This is a comparison, not a proof: one
 word of a longer text that is no secret, a text in three or more pieces, or one
 that was typed in another pane or by you is not recognised. `flow show NAME` prints
 what is kept.

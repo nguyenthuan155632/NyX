@@ -122,6 +122,12 @@ fn keep(pane: u64, event: &Event) {
     }
 }
 
+/// The pane is gone, and nobody hears an answer any more.
+fn forget(pane: u64) {
+    OWNERS.with(|o| o.borrow_mut().retain(|_, owner| owner.pane != pane));
+    STAYED.with(|s| s.borrow_mut().remove(&pane));
+}
+
 /// Sends what `msg` makes to who asked `id`; `last`: that ends the question.
 /// `None` when it was not Chrome's.
 fn answer(id: u64, last: bool, msg: Msg) -> Option<Owner> {

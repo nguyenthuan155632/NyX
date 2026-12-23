@@ -220,7 +220,8 @@ taken there, it gets a number, as in `report (2).pdf`; nothing is ever
 overwritten. A band under the page shows how far each download is, with
 **Cancel**, and **Show in Finder** once the file is there. The × clears the
 band; what is still on its way goes on, and shows again when it is done.
-Closing the tab does not stop a download. Quitting NyX does, and the part
+Closing the tab does not stop a download, but it does stop those of a
+[Chrome page](#chrome-pages). Quitting NyX does, and the part
 that was there is removed.
 
 A page may send one file without a click of yours. For another one you are

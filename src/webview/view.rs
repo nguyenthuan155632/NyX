@@ -91,6 +91,15 @@ impl View {
         fn restore_state(&self, bytes: &[u8]) -> bool = { let _ = bytes; false };
     }
 
+    /// The person took over: of a click or a key of an agent, which goes to the
+    /// page in parts, no more is done. In WebKit the page sees to that itself
+    /// (see `pagescript::halt`).
+    pub fn halt(&self) {
+        if let View::Chrome(view) = self {
+            view.halt();
+        }
+    }
+
     pub fn engine(&self) -> Engine {
         match self {
             View::WebKit(_) => Engine::WebKit,

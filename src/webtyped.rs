@@ -4,7 +4,7 @@
 //!
 //! Only letters and digits are compared, without case and accents.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::find::push_norm;
 
@@ -26,6 +26,8 @@ pub struct Typed {
     /// it came before all of them.
     pub at: Option<usize>,
 }
+
+type Start = [char; TELLING];
 
 /// The letters and digits of a text, in words.
 #[derive(Default)]
@@ -73,7 +75,19 @@ impl Bare {
 
     /// `part` is in it; `whole`: from the start of a word to the end of one.
     fn has(&self, part: &[char], whole: bool) -> bool {
-        !part.is_empty() && self.chars.windows(part.len()).enumerate().any(|(at, w)| w == part && (!whole || (self.begins(at) && self.ends(at + part.len()))))
+        if part.is_empty() || part.len() > self.chars.len() {
+            return false;
+        }
+        if whole {
+            return self.words.iter().any(|w| self.chars[w.0..].starts_with(part) && self.ends(w.0 + part.len()));
+        }
+        self.chars.windows(part.len()).any(|w| w == part)
+    }
+
+    /// What it begins with at each of its words, a word that short with what
+    /// follows it.
+    fn starts(&self) -> impl Iterator<Item = Start> {
+        self.words.iter().filter_map(|w| self.chars.get(w.0..w.0 + TELLING)?.try_into().ok())
     }
 
     /// Without the words of `own`.
@@ -90,11 +104,13 @@ impl Bare {
     }
 }
 
-/// The words of `texts`, which the page had before something was typed.
+/// The words of `texts`, which the page had before something was typed. What has
+/// signs is there as a whole besides, for `Looked::signs`.
 pub fn words<'a>(texts: impl IntoIterator<Item = &'a str>) -> HashSet<Vec<char>> {
     let of = |text: &str| {
         let bare = Bare::of(text);
-        bare.words.iter().map(|&w| bare.word(w).to_vec()).collect::<Vec<_>>()
+        let signs = Some(unspaced(text)).filter(|text| text.contains(|c: char| !c.is_alphanumeric())).map(|text| text.chars().collect());
+        bare.words.iter().map(|&w| bare.word(w).to_vec()).chain(signs).collect::<Vec<_>>()
     };
     texts.into_iter().flat_map(of).collect()
 }
@@ -104,11 +120,29 @@ pub struct Texts<'a> {
     raw: Vec<&'a str>,
     each: Vec<Bare>,
     all: Bare,
+    cuts: Vec<Cut>,
+    masks: Vec<Mask>,
+}
+
+/// Those texts without the words that were there before.
+struct Rest {
+    each: Vec<Bare>,
+    all: Bare,
+    starts: HashSet<Start>,
+    words: HashSet<Vec<char>>,
 }
 
 impl<'a> Texts<'a> {
     pub fn of(raw: Vec<&'a str>) -> Texts<'a> {
-        Texts { each: raw.iter().map(|t| Bare::of(t)).collect(), all: Bare::of(&raw.join(" ")), raw }
+        let cuts = raw.iter().flat_map(|text| Cut::all(text)).collect();
+        let masks = raw.iter().flat_map(|text| Mask::all(text)).collect();
+        Texts { each: raw.iter().map(|t| Bare::of(t)).collect(), all: Bare::of(&raw.join(" ")), raw, cuts, masks }
+    }
+
+    fn beside(&self, own: &HashSet<Vec<char>>) -> Rest {
+        let all = self.all.beside(own);
+        let words = all.words.iter().map(|&w| all.word(w).to_vec()).collect();
+        Rest { each: self.each.iter().map(|text| text.beside(own)).collect(), starts: all.starts().collect(), words, all }
     }
 }
 
@@ -122,8 +156,15 @@ struct Want {
 /// What was typed, made ready to be looked for in many texts.
 pub struct Looked {
     wants: Vec<Want>,
+    /// Which of them have a word that begins so, and which begin with such a
+    /// word that is shorter: a text of thousands of lines is not asked for each.
+    starts: HashMap<Start, Vec<usize>>,
+    short: HashMap<Vec<char>, Vec<usize>>,
+    /// Which can be told from some digits.
+    numbers: Vec<usize>,
     /// For what has too few letters: its characters without spaces.
     signs: Option<String>,
+    secret: bool,
 }
 
 fn unspaced(text: &str) -> String {
@@ -137,7 +178,9 @@ impl Looked {
         let signs = unspaced(value);
         let signs = Some(signs).filter(|s| wants.is_empty() && s.chars().count() >= TELLING);
         if value.trim().contains('\n') {
-            wants.extend(value.lines().filter_map(want));
+            // A long text has many that are the same.
+            let mut known = HashSet::new();
+            wants.extend(value.lines().filter(|line| known.insert(line.trim())).filter_map(want));
         }
         if let Some((name, host)) = value.trim().split_once('@')
             && !secret
@@ -146,26 +189,58 @@ impl Looked {
         {
             wants.extend(want(name));
         }
-        Looked { wants, signs }
+        let mut looked = Looked { wants, signs, secret, starts: HashMap::new(), short: HashMap::new(), numbers: Vec::new() };
+        for (n, want) in looked.wants.iter().enumerate() {
+            for start in want.bare.starts() {
+                let all = looked.starts.entry(start).or_default();
+                if all.last() != Some(&n) {
+                    all.push(n);
+                }
+            }
+            if let Some(&first) = want.bare.words.first().filter(|w| w.1 - w.0 < TELLING) {
+                looked.short.entry(want.bare.word(first).to_vec()).or_default().push(n);
+            }
+            if want.bare.chars.len() >= NUMBER && (secret || want.bare.chars.iter().all(char::is_ascii_digit)) {
+                looked.numbers.push(n);
+            }
+        }
+        looked
     }
 
     /// One of `texts` shows it, or all of them together do. `own`: the words
     /// the page had before.
     pub fn is_in(&self, texts: &Texts, own: &HashSet<Vec<char>>) -> bool {
         if let Some(signs) = &self.signs {
-            return unspaced(&texts.raw.concat()).contains(signs.as_str());
+            let was_there = !self.secret && own.iter().any(|text| text.iter().collect::<String>().contains(signs.as_str()));
+            return !was_there && unspaced(&texts.raw.concat()).contains(signs.as_str());
         }
-        let rest = texts.all.beside(own);
-        self.wants.iter().any(|want| {
+        let rest = texts.beside(own);
+        let cut = |want: &Want| texts.cuts.iter().any(|cut| want.cut(cut)) || texts.masks.iter().any(|mask| want.masked(mask));
+        if self.numbers.iter().any(|&n| self.wants[n].numbers(&rest)) || (texts.cuts.len() + texts.masks.len() > 0 && self.wants.iter().any(cut)) {
+            return true;
+        }
+        self.near(&rest).into_iter().any(|n| {
+            let want = &self.wants[n];
             // A password in the page is one, whatever was there before; but a
             // field may be called what somebody took for theirs.
             let word = want.bare.words.len() == 1 && want.bare.chars.iter().all(|c| c.is_alphabetic());
-            let there = if want.secret && !word { &texts.all } else { &rest };
-            there.has(&want.bare.chars, !want.secret)
-                || want.split(&rest)
-                || texts.each.iter().any(|text| want.pieces(&text.beside(own)))
-                || texts.raw.iter().any(|text| want.cut(text) || want.masked(text))
+            let there = if want.secret && !word { &texts.all } else { &rest.all };
+            there.has(&want.bare.chars, !want.secret) || want.split(&rest) || rest.each.iter().any(|text| want.pieces(text))
         })
+    }
+
+    /// Which are worth a closer look. What is no secret is found from the start
+    /// of a word on, or in words of its own.
+    fn near(&self, rest: &Rest) -> Vec<usize> {
+        if self.wants.first().is_some_and(|want| want.secret) {
+            return (0..self.wants.len()).collect();
+        }
+        let long = rest.starts.iter().filter_map(|start| self.starts.get(start));
+        let short = rest.words.iter().filter_map(|word| self.short.get(word));
+        let mut near: Vec<usize> = long.chain(short).flatten().copied().collect();
+        near.sort_unstable();
+        near.dedup();
+        near
     }
 
     /// All of it is in `text`, in whatever letters and with whatever spaces:
@@ -177,10 +252,15 @@ impl Looked {
 }
 
 impl Want {
-    /// Every word of it is in `text`, in whatever order.
-    fn split(&self, text: &Bare) -> bool {
-        let there: HashSet<&[char]> = text.words.iter().map(|&w| text.word(w)).collect();
-        self.bare.words.len() > 1 && self.bare.words.iter().all(|&w| there.contains(self.bare.word(w)))
+    /// Every word of it is there, in whatever order.
+    fn split(&self, rest: &Rest) -> bool {
+        self.bare.words.len() > 1 && self.bare.words.iter().all(|&w| rest.words.contains(self.bare.word(w)))
+    }
+
+    /// The last digits of a card or a telephone are there, or its first ones.
+    fn numbers(&self, rest: &Rest) -> bool {
+        let want = &self.bare.chars;
+        rest.words.iter().any(|word| word.len() >= PIECE && (want.starts_with(word) || want.ends_with(word)))
     }
 
     /// `text` has a piece of it that is more than chance.
@@ -202,33 +282,63 @@ impl Want {
                 return true;
             }
         }
-        // The last digits of a card or a telephone, or its first ones.
-        let number = long >= NUMBER && want.iter().all(char::is_ascii_digit);
-        let ends = |word: &[char]| word.len() >= PIECE && (want.starts_with(word) || want.ends_with(word));
-        if (number || self.secret && long >= NUMBER) && text.words.iter().any(|&w| ends(text.word(w))) {
-            return true;
-        }
         text.words.len() > 1 && text.chars.len() >= SENTENCE && self.bare.has(&text.chars, true)
     }
 
-    /// `text` was cut where it goes on: `Please call me ba…`.
-    fn cut(&self, text: &str) -> bool {
-        let text = text.replace("...", "…");
+    /// See `Cut`.
+    fn cut(&self, cut: &Cut) -> bool {
         let want = &self.bare.chars;
-        text.match_indices('…').any(|(at, sign)| {
-            let (before, after) = (Bare::of(&text[..at]), Bare::of(&text[at + sign.len()..]));
-            let begins = before.words.iter().any(|w| before.chars.len() - w.0 >= TELLING && want.starts_with(&before.chars[w.0..]));
-            begins || after.words.iter().any(|w| w.1 >= TELLING && want.ends_with(&after.chars[..w.1]))
-        })
+        cut.before.iter().any(|part| want.starts_with(part)) || cut.after.iter().any(|part| want.ends_with(part))
     }
 
-    /// `text` has it with some of it masked: `a***a@b.test`, `•••• 1234`.
-    fn masked(&self, text: &str) -> bool {
+    /// See `Mask`.
+    fn masked(&self, mask: &Mask) -> bool {
+        let want = &self.bare.chars;
+        // Between two masks it can stand anywhere.
+        let inner = |between: bool, part: &[char]| between && want.windows(part.len().max(1)).any(|w| w == part);
+        (want.starts_with(&mask.before) || inner(mask.opens, &mask.before)) && (want.ends_with(&mask.after) || inner(mask.goes_on, &mask.after))
+    }
+}
+
+/// A place where a text was cut where it goes on: `Please call me ba…`.
+struct Cut {
+    /// What may be the start of the whole: from each word on up to there.
+    before: Vec<Vec<char>>,
+    /// And the end of it.
+    after: Vec<Vec<char>>,
+}
+
+impl Cut {
+    fn all(text: &str) -> Vec<Cut> {
+        let text = text.replace("...", "…");
+        let one = |(at, sign): (usize, &str)| {
+            let (before, after) = (Bare::of(&text[..at]), Bare::of(&text[at + sign.len()..]));
+            let long = |part: &Vec<char>| part.len() >= TELLING;
+            Cut {
+                before: before.words.iter().map(|w| before.chars[w.0..].to_vec()).filter(long).collect(),
+                after: after.words.iter().map(|w| after.chars[..w.1].to_vec()).filter(long).collect(),
+            }
+        };
+        text.match_indices('…').map(one).collect()
+    }
+}
+
+/// Some of a text is masked: `a***a@b.test`, `•••• 1234`.
+struct Mask {
+    before: Vec<char>,
+    after: Vec<char>,
+    /// Another mask stands before `before`, and after `after`.
+    opens: bool,
+    goes_on: bool,
+}
+
+impl Mask {
+    fn all(text: &str) -> Vec<Mask> {
         const MASKS: [char; 7] = ['*', '•', '●', '∙', '·', '⁎', '＊'];
         let mask = |c: char| MASKS.contains(&c);
         let chars: Vec<char> = text.chars().collect();
-        let want = &self.bare.chars;
         let bare = |part: &[char]| Bare::of(&part.iter().collect::<String>()).chars;
+        let mut all = Vec::new();
         let mut at = 0;
         while at < chars.len() {
             let from = at;
@@ -244,14 +354,11 @@ impl Want {
             let gap = chars[at..].iter().take_while(|c| c.is_whitespace() || **c == '-').count();
             let right = chars[at + gap..].iter().take_while(|c| side(c)).count();
             let (before, after) = (bare(&chars[from - left..from]), bare(&chars[at + gap..at + gap + right]));
-            // Between two masks it can stand anywhere.
-            let inner = |end: Option<&char>, part: &[char]| end.is_some_and(|c| mask(*c)) && want.windows(part.len()).any(|w| w == part);
-            let first = want.starts_with(&before) || inner((from - left).checked_sub(1).and_then(|i| chars.get(i)), &before);
-            let last = want.ends_with(&after) || inner(chars.get(at + gap + right), &after);
-            if first && last && before.len() + after.len() >= 2 {
-                return true;
+            if before.len() + after.len() >= 2 {
+                let is = |c: Option<&char>| c.is_some_and(|c| mask(*c));
+                all.push(Mask { before, after, opens: is((from - left).checked_sub(1).and_then(|i| chars.get(i))), goes_on: is(chars.get(at + gap + right)) });
             }
         }
-        false
+        all
     }
 }

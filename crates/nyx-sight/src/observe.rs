@@ -36,6 +36,9 @@ pub struct ObserveOptions {
     /// least time between two observations: a list that fills up row by row
     /// is a few of them, not one for each row.
     pub gather: Duration,
+    /// Quiet time after which a change right beside something that moves on, such
+    /// as the part of a spinner that is there only at times, counts as finished.
+    pub settle_beside: Duration,
     /// How long something that never settles is held back at first. Doubles
     /// each time, up to `hold_most`.
     pub hold: Duration,
@@ -63,6 +66,7 @@ impl Default for ObserveOptions {
             settle_small: Duration::from_millis(60),
             settle_page: Duration::from_millis(150),
             gather: Duration::from_millis(300),
+            settle_beside: Duration::ZERO,
             hold: Duration::from_secs(2),
             hold_most: Duration::from_secs(30),
             resync: Duration::from_secs(60),
@@ -346,6 +350,16 @@ impl Observer {
             let last = group.iter().filter_map(|&i| self.rest[i]).max();
             for i in group {
                 self.rest[i] = last;
+            }
+        }
+        let beside = self.options.settle_beside;
+        if beside.is_zero() {
+            return;
+        }
+        let moves: Vec<usize> = (0..self.tiles.len()).filter(|&i| self.tiles[i].moves_on(now)).collect();
+        for i in 0..self.tiles.len() {
+            if self.owed[i] > 0 && moves.iter().any(|&other| other != i && self.grid.touch(i, other)) {
+                self.rest[i] = self.rest[i].max(self.tiles[i].last().map(|last| last + beside));
             }
         }
     }
