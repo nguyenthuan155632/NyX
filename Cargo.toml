@@ -60,6 +60,14 @@ codegen-units = 1
 [profile.bench]
 debug = 1
 
+[profile.dev]
+# Line numbers in backtraces, without the rest of the debug info: faster
+# builds and a smaller target folder.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.nyx-vt]
 # The differential tests replay large inputs.
 opt-level = 1
