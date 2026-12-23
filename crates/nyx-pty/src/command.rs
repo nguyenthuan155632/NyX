@@ -80,7 +80,7 @@ impl Command {
         }
         // `/Applications/My Tools/bin/fish -l`: the program is the shortest
         // run of leading words that names an existing file.
-        if words[0].starts_with('/') && !Path::new(&words[0]).exists() {
+        if words[0].starts_with('/') && !Path::new(&words[0]).is_file() {
             for n in 2..=words.len() {
                 let joined = words[..n].join(" ");
                 if Path::new(&joined).is_file() {
