@@ -10,6 +10,7 @@
 //! - [`observe`] decides which changes are worth reporting and when: nothing
 //!   for a still page or a blinking caret, the changed parts for a small
 //!   change, the whole page made smaller for a large one.
+//! - [`rest`] waits for one change and its end, for who asks once.
 //! - [`coords`] leads from a pixel of a reported image back to the page.
 //! - [`tokens`] estimates what an image costs a vision model.
 //! - [`watch`] runs all of it on threads of its own.
@@ -42,6 +43,7 @@ pub mod image;
 pub mod observe;
 pub mod page;
 mod regions;
+pub mod rest;
 pub mod tokens;
 pub mod watch;
 
@@ -49,6 +51,7 @@ pub use browser::{Browser, LaunchOptions, find_browser};
 pub use capture::{Capture, CaptureOptions};
 pub use error::{Error, Result};
 pub use image::Image;
-pub use observe::{Cause, Observation, ObserveOptions, Observer, View};
+pub use observe::{Cause, Observation, ObserveOptions, Observer, Since, View, since};
 pub use page::{Encoding, Page, Viewport};
+pub use rest::{Moved, Rest};
 pub use watch::{Sight, Watch};

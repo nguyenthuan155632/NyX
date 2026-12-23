@@ -15,7 +15,7 @@ const LONGEST: Duration = Duration::from_millis(1500);
 /// A tile this long in motion no longer keeps other tiles waiting.
 const TRANSITION: Duration = Duration::from_secs(1);
 /// Changed samples up to which a change may be a text caret.
-const CARET: u32 = 3 * 128;
+pub(crate) const CARET: u32 = 3 * 128;
 /// Changes within [`MEMORY`] that make a rhythm. Fewer, and they are more
 /// likely someone's doing, each worth knowing at once.
 const RHYTHM: usize = 5;

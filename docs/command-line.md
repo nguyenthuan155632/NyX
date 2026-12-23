@@ -93,6 +93,8 @@ nyx web read --part 2                # go on reading a long page
 nyx web read --find "3 results"      # only the lines around this text
 nyx web read --changes               # only what is new since the last time
 nyx web read --main                  # without menus, side columns and footers
+nyx web read --ocr                   # the words in the picture of what is in view
+nyx web read --ocr e11               # the words in the picture of one element
 nyx web read e3 e4                   # only the text of these elements
 nyx web click e14                    # click a link or a button
 nyx web type e4 "Present modes"      # type into a field
@@ -103,12 +105,16 @@ nyx web wait                         # wait until the page is handed back or nee
 nyx web wait --text "3 results"      # wait until this text is on the page
 nyx web wait --gone "Loading…"       # wait until this text is gone
 nyx web wait --quiet                 # wait until all of the page is silent
+nyx web wait --changed               # wait until something in view looks different
 nyx web click e7 --until-text "3 results"   # click, and wait for this text
 nyx web click e7 --until-gone "Loading…"    # click, and wait until this is gone
 nyx web back                         # go back a page
 nyx web forward                      # go forward a page
 nyx web reload                       # load the page again
 nyx web shot page.png                # save the visible page as a PNG
+nyx web shot --small page.png        # the same, reduced
+nyx web shot e9 button.png           # only this element
+nyx web shot --changes new.png       # only what looks different since the last picture
 nyx web status                       # where the page is and who drives it
 nyx web click e14 --read             # click, and give the page as text after it
 nyx web click e6 --find "results"    # click, and give the lines around this text
@@ -295,6 +301,80 @@ references with them. `--read` beside one of them adds nothing. `--find` and
 `--changes` leave the parts of an earlier `read` as they are: `read --part 2`
 goes on where that one was.
 
+### See only what you need
+
+A picture costs a program far more than text. Try these in this order, and stop
+at the first that does:
+
+1. `read --find`, for what you know the words of;
+2. `read --changes`, after you did something on a page you read;
+3. `read`;
+4. `read --ocr`, for words that are only drawn;
+5. `shot --changes`, `shot REF` or `shot --small`, for how it looks;
+6. `shot`, for the finest detail.
+
+When a large canvas or image without a description is in view, `read` ends with
+a `note` that names it and the commands that show it. It never takes a picture
+by itself.
+
+```
+note  e11, a canvas, takes much of the view and its words are not in this text; nyx web read --ocr e11 reads them, nyx web shot e11 FILE shows it
+```
+
+**`read --ocr`** recognises the words in the picture of what is in view, or of one
+element. It is done on this Mac, and nothing leaves it.
+
+```
+$ nyx web read --ocr e11
+ok  2 lines recognised in the picture of e11, which may be wrong; each after its point for click --at
+137,106  Total revenue: $12,480.50
+153,156  Doanh thu quý ba tăng mạnh ở Hà Nội
+```
+
+- It can be wrong: `0` and `O`, `1` and `l`, and accents in small text get mixed
+  up. `(unsure)` stands after a line that was a guess. Do not copy a number or a
+  code from it that matters without a look at the picture.
+- It looks for the language the page says it is in, English, Vietnamese and
+  Japanese. A `note` says which of them this Mac does not know.
+- It takes about half a second, longer the first time, and 15 seconds at the
+  most. What looks as before is not read again.
+- What a password field holds is painted over first, also when the page shows it.
+  In a frame of another site NyX cannot tell where such a field is.
+
+**Smaller pictures.** `shot REF FILE` shows one element with a little room around
+it, and only as far as it is in view; a `note` says when some of it is not.
+`shot --small FILE` shows all that is in view with one dot to a px, and less for
+a very large pane. The `note` says how a point of the picture becomes one for
+`click --at`:
+
+```
+$ nyx web shot e9 button.png
+ok  /Users/me/button.png
+note  78x64 px, a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at
+```
+
+The point 80,60 of this picture is `click --at 792,569`.
+
+**`shot --changes FILE`** shows only what looks different since the last picture
+the program was given of the page. Several places are several files, each with its
+own way back to the page:
+
+```
+$ nyx web shot --changes new.png
+ok  2 pictures of what changed
+/Users/me/new.png  200x200 px, a point X,Y of the picture is 724+X,Y for click --at
+/Users/me/new-2.png  200x200 px, a point X,Y of the picture is 652+X,220+Y for click --at
+```
+
+- It is compared with what was given, so nothing that changed in between is left
+  out. A picture of one element counts for that element only.
+- When nothing changed the reply is `ok  nothing changed` and no file is written.
+- The whole view comes, reduced, and a `note` says why, when no picture of this
+  page was given yet, when it was scrolled or shows in another size, or when most
+  of it changed.
+
+`--marks` goes with each of them.
+
 ### Several commands in one
 
 `nyx web batch` runs up to 20 commands one after the other. Each is one argument,
@@ -415,7 +495,7 @@ denied  the person chose Don’t allow
 the text of a message or question the page puts up. While you have the page
 it waits for you to hand it back.
 
-With `--text`, `--gone` or `--quiet`, `wait` waits for the page, not for you.
+With `--text`, `--gone`, `--quiet` or `--changed`, `wait` waits for the page, not for you.
 It is for what you could not say with the command itself, by `--until-text` or
 `--until-gone`: a page that took longer than you thought, or that does something
 by itself.
@@ -429,6 +509,17 @@ by itself.
   which you know nothing: one that always asks its server for news is never
   quiet, and `timed-out` then names what is open. A page that only waits for a
   timer does count as quiet.
+- `wait --changed` ends when something in view looks different and has come to
+  rest, and says where, with the references there or the nearest one. It is for
+  what has no words, such as a chart. What never rests, such as a spinner, and a
+  blinking caret do not count; a clock that ticks once a second does. If you were
+  given a picture of the page as it stands, a change since then counts too.
+
+```
+$ nyx web wait --changed
+ok  what is in view changed and is at rest, 1 place
+704,320 128x32 px  near e9 “Corner”
+```
 
 ```
 $ nyx web click e7
@@ -487,7 +578,7 @@ detail; more lines may follow.
 | `ok` | the command finished |
 | `needs-permission` | you have to answer first; the action has not run |
 | `denied` | you chose Don't allow |
-| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait` (10 with `--text`, `--gone` or `--quiet`) or of a command with `--until-text` or `--until-gone`, ended with no answer; a prompt stays |
+| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait` (10 with `--text`, `--gone`, `--quiet` or `--changed`) or of a command with `--until-text` or `--until-gone`, ended with no answer; a prompt stays |
 | `paused` | you took over; nothing runs until you hand back |
 | `resumed` | you handed back; lists what you changed |
 | `stale-ref` | that reference has left the page, or the page changed between two parts; read it again |
@@ -499,7 +590,7 @@ detail; more lines may follow.
 | `error` | anything else, with the reason |
 
 A command waits up to 30 seconds for its result and then prints `loading`,
-or `timed-out` for a `wait`, or a command with `--until-text` or `--until-gone`; a `wait` with `--text`, `--gone` or `--quiet` waits 10.
+or `timed-out` for a `wait`, or a command with `--until-text` or `--until-gone`; a `wait` with `--text`, `--gone`, `--quiet` or `--changed` waits 10.
 `--timeout SECONDS`, with any command, waits
 that long instead, also for a slow page, and then prints `timed-out`. It can
 stand anywhere but right after the reference of `type`, or after `--text` or

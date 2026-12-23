@@ -2,90 +2,12 @@
 //! nyx chrome -- --ignored`. The rules are the app's own (`browsing::Page`);
 //! only the window is left out.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-
 use super::*;
 use crate::browsing::{Command, Effect, Engine as Kind, Page, Profile, Shared, Window as Opens, parse_command};
 use crate::webview::browser::Dialog;
+use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 const COMPLEX: &str = include_str!("../../../crates/nyx-sight/testdata/complex.html");
-
-/// A request: its method, path with the query, cookies and body.
-struct Request {
-    method: String,
-    path: String,
-    cookie: String,
-    body: String,
-}
-
-/// A server on this Mac, and what it was asked.
-struct Server {
-    port: u16,
-    asked: Arc<Mutex<Vec<(String, String)>>>,
-}
-
-type Answers = fn(&Request, u16) -> (String, String);
-
-impl Server {
-    fn start(answers: Answers) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let asked: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
-        let seen = asked.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let seen = seen.clone();
-                std::thread::spawn(move || serve(stream, answers, port, &seen));
-            }
-        });
-        Server { port, asked }
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.port)
-    }
-
-    /// How often `method` was asked for at `path`.
-    fn times(&self, method: &str, path: &str) -> usize {
-        lock(&self.asked).iter().filter(|(m, p)| m == method && p.split('?').next() == Some(path)).count()
-    }
-}
-
-fn serve(stream: TcpStream, answers: Answers, port: u16, seen: &Mutex<Vec<(String, String)>>) {
-    let mut from = BufReader::new(stream.try_clone().unwrap());
-    let mut line = String::new();
-    if from.read_line(&mut line).unwrap_or(0) == 0 {
-        return;
-    }
-    let mut words = line.split(' ').map(str::to_string);
-    let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-    let (mut cookie, mut length) = (String::new(), 0);
-    loop {
-        let mut line = String::new();
-        if from.read_line(&mut line).unwrap_or(0) < 3 {
-            break;
-        }
-        let (name, value) = line.split_once(':').unwrap_or_default();
-        match name.to_ascii_lowercase().as_str() {
-            "cookie" => cookie = value.trim().to_string(),
-            "content-length" => length = value.trim().parse().unwrap_or(0),
-            _ => {}
-        }
-    }
-    let mut body = vec![0; length];
-    let _ = from.read_exact(&mut body);
-    lock(seen).push((method.clone(), path.clone()));
-    let request = Request { method, path, cookie, body: String::from_utf8_lossy(&body).into_owned() };
-    let (head, body) = answers(&request, port);
-    let head = if head.is_empty() { "200 OK\r\nContent-Type: text/html; charset=utf-8".into() } else { head };
-    let mut to = stream;
-    let _ = write!(to, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-}
-
-fn html(body: &str) -> (String, String) {
-    (String::new(), format!("<!DOCTYPE html><title>Test</title><style>body{{margin:0}}</style>{body}"))
-}
 
 fn site(r: &Request, port: u16) -> (String, String) {
     let to = |to: &str| (format!("302 Found\r\nLocation: {to}"), String::new());
@@ -178,25 +100,6 @@ fn long() -> String {
     )
 }
 
-/// A folder of a test's own, gone at its end.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Folder {
-        static LAST: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!("nyx-tab-{}-{}", std::process::id(), LAST.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Folder(dir.canonicalize().unwrap())
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A pane without its window: the page's rules, the tab, and what goes to and
 /// fro between them as `App::browser_events` and `App::web_effects` do it.
 struct Rig {
@@ -252,7 +155,14 @@ impl Rig {
                 Effect::Reload => self.send(Msg::Reload),
                 Effect::Stop => self.send(Msg::Stop),
                 Effect::Eval { tag, script, gesture } => self.send(Msg::Eval { tag, script, gesture }),
-                Effect::Shot { tag, marks } => self.send(Msg::Shot { tag, marks }),
+                Effect::Shot { tag } => self.send(Msg::Shot { tag }),
+                Effect::Make { tag, work } => {
+                    let made = work.run();
+                    let effects = self.page.made(tag, made, |file, png| std::fs::write(file, png).is_ok(), Instant::now());
+                    self.effects(effects);
+                }
+                Effect::Watch { tag, wait } => self.tab.live.watch(Some((tag, wait))),
+                Effect::Unwatch => self.tab.live.watch(None),
                 Effect::Files { id, files } => self.send(Msg::FilesAnswer { id, files: files.unwrap_or_default() }),
                 Effect::Download { id, go: false } => self.send(Msg::DownloadCancel { id }),
                 Effect::Download { id, go: true } => self.send(Msg::DownloadTo { id, path: self.folder.0.join(format!("saved-{id}")) }),
@@ -325,6 +235,8 @@ impl Rig {
                 }
                 vec![]
             }
+            Event::Shot { tag, png, .. } => self.page.shot(tag, png, |file, png| std::fs::write(file, png).is_ok(), now),
+            Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
             Event::FilesAsked { id, host, many, folders, .. } => self.page.files_asked(id, &host, many, folders, crate::browsing::sendable, now),
             other => panic!("{other:?}"),
         };
@@ -349,11 +261,6 @@ impl Rig {
             }
             match self.told.recv_timeout(Duration::from_millis(10)) {
                 Ok(Told::Event(event)) => self.event(event),
-                Ok(Told::Shot { tag, png, .. }) => {
-                    let write = |file: &Path| std::fs::write(file, png?).ok().map(|()| 2000);
-                    let effects = self.page.shot(tag, write, Instant::now());
-                    self.effects(effects);
-                }
                 Ok(Told::Shape(shape)) => self.shapes.push(shape),
                 Ok(Told::List(list)) => self.lists.push(list),
                 Ok(Told::Copied(text)) => self.copied.push(text),
@@ -365,12 +272,16 @@ impl Rig {
 
     /// Runs `nyx web` with these words, and gives its reply.
     fn web(&mut self, words: &[&str]) -> String {
+        self.web_for(words, None)
+    }
+
+    fn web_for(&mut self, words: &[&str], timeout: Option<Duration>) -> String {
         let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
         let command = parse_command(&words).unwrap();
         self.look();
         self.ticket += 1;
         let ticket = self.ticket;
-        let effects = self.page.command(ticket, "claude", command, None, Instant::now());
+        let effects = self.page.command(ticket, "claude", command, timeout, Instant::now());
         self.effects(effects);
         let said = self.until(Duration::from_secs(20), |rig| rig.replies.remove(&ticket)).unwrap_or_else(|| panic!("no reply to {words:?}"));
         println!("{words:?}\n    {}", said.replace('\n', "\n    "));
@@ -1003,4 +914,21 @@ fn no_command_is_named_for_chrome_alone() {
     let words = |w: &[&str]| parse_command(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
     let (command, more) = words(&["open", "--chrome", "a.test"]).unwrap().first();
     assert_eq!((command, more.engine), (Command::Open("a.test".into()), Some(Kind::Chrome)));
+}
+
+impl Drives for Rig {
+    fn web(&mut self, words: &[&str], timeout: Option<Duration>) -> String {
+        self.web_for(words, timeout)
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.folder.0.join(name)
+    }
+}
+
+/// What `src/webkit_test.rs` checks in WebKit.
+#[test]
+#[ignore = "runs Chrome"]
+fn an_agent_sees_as_little_as_it_needs() {
+    testsite::sees_little(&mut Rig::new());
 }

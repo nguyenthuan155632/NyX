@@ -197,12 +197,13 @@ In a very narrow window only the active tab shows, with "+N" for all the
 rest; it loses its ✕, then a file's type tag or a page's globe. The buttons on the right go
 only after that, from ⌘P on, when even the active tab and "+N" do not fit.
 
-Chips beside those buttons name the keys to remember: ⌘P opens the
-finder, ⇧⌘H the [command history](history.md), **Git** ⇧⌘G the
+Chips beside those buttons name the keys to remember: **Files** ⌘P opens the
+finder, **History** ⇧⌘H the [command history](history.md), **Git** ⇧⌘G the
 [Git panel](git.md) and **Web** ⇧⌘L hides or shows the tab's
-[web pages](browser.md); a click does the same. Git and Web are lit while what
-they show is there. All but ⌘P show only where the tabs leave room: they never
-make them narrower or fold a group, and Web goes first, then Git, then ⇧⌘H.
+[web pages](browser.md); a click does the same. Each is lit while what it shows
+is there. In a narrower window the words go first and the keys stay. Then the
+chips go where the tabs leave no room for them, Web first, then Git, then ⇧⌘H:
+they never make a tab narrower or fold a group. ⌘P stays as long as the buttons.
 The menu button is the last of all to go.
 
 Closing the active tab moves to the next tab of its group, or the one

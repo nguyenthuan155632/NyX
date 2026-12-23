@@ -36,7 +36,7 @@ pub struct Marks {
 }
 
 /// How much of `a` is under `b`.
-fn overlap(a: &Area, b: &Area) -> f64 {
+pub fn overlap(a: &Area, b: &Area) -> f64 {
     let side = |i: usize| (a[i] + a[i + 2]).min(b[i] + b[i + 2]) - a[i].max(b[i]);
     side(0).max(0.0) * side(1).max(0.0)
 }
@@ -104,11 +104,11 @@ mod tests {
     use super::*;
 
     fn thing(id: u32, area: Area) -> Thing {
-        Thing { id, boxes: vec![area], texts: vec![area] }
+        Thing { id, name: String::new(), boxes: vec![area], texts: vec![area] }
     }
 
     fn look(things: Vec<Thing>) -> Look {
-        Look { width: 800.0, height: 600.0, y: 0.0, things }
+        Look { width: 800.0, height: 600.0, things, ..Look::default() }
     }
 
     #[test]

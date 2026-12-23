@@ -25,7 +25,7 @@ mod live;
 mod tab;
 mod view;
 
-pub use view::Chrome;
+pub use view::{Chrome, on_main};
 
 /// The Chrome all panes share, and its profile.
 fn engine() -> &'static Engine {

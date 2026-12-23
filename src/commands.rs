@@ -40,16 +40,22 @@ pub struct Command {
     pub name: &'static str,
     /// "" when it has none.
     pub keys: &'static str,
+    /// The word on its chip in the title bar, "" when it has no chip.
+    pub chip: &'static str,
     /// Where the menu has it; `None` for one that only a button has.
     pub group: Option<Group>,
 }
 
 const fn command(action: Action, name: &'static str, keys: &'static str, group: Group) -> Command {
-    Command { action, name, keys, group: Some(group) }
+    Command { action, name, keys, chip: "", group: Some(group) }
+}
+
+const fn chip(word: &'static str, command: Command) -> Command {
+    Command { chip: word, ..command }
 }
 
 const fn button(action: Action, name: &'static str, keys: &'static str) -> Command {
-    Command { action, name, keys, group: None }
+    Command { action, name, keys, chip: "", group: None }
 }
 
 /// In the menu's order. Not here: scrolling, the numbered tabs, moving the
@@ -58,7 +64,7 @@ pub const TABLE: &[Command] = &[
     command(Action::WebPage, "New web page", "⌘L", Group::Web),
     command(Action::PrivateTab, "New private web page", "⌥⌘N", Group::Web),
     command(Action::ChromePage, "New web page in Chrome", "⌥⌘L", Group::Web),
-    command(Action::ToggleWebPanes, "Show web pages", "⇧⌘L", Group::Web),
+    chip("Web", command(Action::ToggleWebPanes, "Show web pages", "⇧⌘L", Group::Web)),
     command(Action::Bigger, "Page over the whole tab", "⇧⌘↩", Group::Web),
     command(Action::Reload, "Load page again", "⌘R", Group::Web),
     command(Action::SystemBrowser, "Open page in default browser", "⌥⌘O", Group::Web),
@@ -81,11 +87,11 @@ pub const TABLE: &[Command] = &[
     command(Action::SplitRight, "Split right", "⌘D", Group::Panes),
     command(Action::SplitDown, "Split down", "⇧⌘D", Group::Panes),
     command(Action::ClosePane, "Close pane", "⌘W", Group::Panes),
-    command(Action::ToggleFinder, "Find a file", "⌘P", Group::Search),
+    chip("Files", command(Action::ToggleFinder, "Find a file", "⌘P", Group::Search)),
     command(Action::SearchFiles, "Search in files", "⇧⌘F", Group::Search),
     command(Action::Find, "Search this pane", "⌘F", Group::Search),
-    command(Action::ToggleHistory, "Command history", "⇧⌘H", Group::Search),
-    command(Action::ToggleGit, "Show Git panel", "⇧⌘G", Group::Git),
+    chip("History", command(Action::ToggleHistory, "Command history", "⇧⌘H", Group::Search)),
+    chip("Git", command(Action::ToggleGit, "Show Git panel", "⇧⌘G", Group::Git)),
     command(Action::ExpandGit, "Git panel over the whole window", "⇧⌘\\", Group::Git),
     command(Action::ToggleSidebar, "Show sidebar", "⌘B", Group::View),
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
@@ -108,6 +114,11 @@ pub fn find(action: Action) -> Option<&'static Command> {
 /// The keys of `action`, "" when it has none.
 pub fn keys(action: Action) -> &'static str {
     find(action).map_or("", |c| c.keys)
+}
+
+/// The word on the title bar's chip of `action`, "" when it has none.
+pub fn chip_word(action: Action) -> &'static str {
+    find(action).map_or("", |c| c.chip)
 }
 
 /// What names and dims the commands: how the window is now.

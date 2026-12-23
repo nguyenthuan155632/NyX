@@ -448,6 +448,16 @@ point asks you all that a click on a reference does, and is outlined and
 labelled the same. Scrolling asks nothing, and counts as pressing Page Down
 does: after it the page may send no form by itself.
 
+So that it need not look at a whole page, it can take a picture of one element, a
+reduced one, or one of only what changed, and have the words in a picture
+recognised on this Mac. [Command line](command-line.md#see-only-what-you-need)
+says in which order to try them. No picture is taken unless it asks. While it
+waits for something in view to change (`nyx web wait --changed`), a WebKit page is
+looked at 8 times a second: a look takes 5 to 8 ms, most of it in WebKit. For a
+pane of 1000 x 700 all of it came to about 6% of one core more than the page took
+by itself, and for one of 1600 x 1000 to 13%. A Chrome page sends its picture by
+itself when it changes.
+
 A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.md);
 [skills](../skills/README.md) says how to give it to one.
 

@@ -162,6 +162,41 @@ impl Image {
         out
     }
 
+    /// This image with one pixel for each square of `by` by `by`; what is left
+    /// over at the right and the bottom is dropped. Quicker than `crop`.
+    pub fn reduced(&self, by: u32) -> Image {
+        let (width, height) = (self.width / by.max(1), self.height / by.max(1));
+        if by <= 1 || width == 0 || height == 0 {
+            return self.clone();
+        }
+        let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+        if by == 2 {
+            let across = width as usize * 6;
+            for rows in self.rgb.chunks_exact(self.stride() * 2) {
+                let (upper, lower) = rows.split_at(self.stride());
+                let (upper, lower) = (upper[..across].as_chunks::<6>().0, lower[..across].as_chunks::<6>().0);
+                rgb.extend(upper.iter().zip(lower).flat_map(|(a, b)| {
+                    let mean = |c: usize| ((a[c] as u16 + a[c + 3] as u16 + b[c] as u16 + b[c + 3] as u16 + 2) / 4) as u8;
+                    [mean(0), mean(1), mean(2)]
+                }));
+            }
+            return Image { width, height, rgb };
+        }
+        self.crop(Rect::new(0, 0, width * by, height * by), width, height)
+    }
+
+    /// Paints `part` in one colour.
+    pub fn blank(&mut self, part: Rect<u32>, colour: [u8; 3]) {
+        let stride = self.stride();
+        let (right, bottom) = (part.right().min(self.width), part.bottom().min(self.height));
+        for y in part.y..bottom {
+            let row = &mut self.rgb[y as usize * stride..][..stride];
+            for pixel in &mut row.as_chunks_mut::<3>().0[part.x.min(right) as usize..right as usize] {
+                *pixel = colour;
+            }
+        }
+    }
+
     /// This image as a PNG file.
     pub fn to_png(&self) -> Result<Vec<u8>> {
         let bad = |e: png::EncodingError| Error::Bad(format!("png: {e}"));
@@ -196,6 +231,27 @@ fn spans(from: u32, to: u32) -> Vec<(u32, Vec<u32>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reducing_is_what_cropping_all_of_it_would_be() {
+        for (w, h, by) in [(40, 30, 1), (40, 30, 2), (41, 31, 2), (42, 30, 3)] {
+            let image = gradient(w, h);
+            let small = image.reduced(by);
+            assert_eq!((small.width, small.height), (w / by, h / by));
+            let slow = image.crop(Rect::new(0, 0, small.width * by, small.height * by), small.width, small.height);
+            assert!(small.rgb.iter().zip(&slow.rgb).all(|(a, b)| a.abs_diff(*b) <= 1), "{w}x{h} by {by}");
+        }
+    }
+
+    #[test]
+    fn painting_stays_inside() {
+        let mut image = gradient(8, 6);
+        let was = image.clone();
+        image.blank(Rect::new(6, 4, 10, 10), [1, 2, 3]);
+        assert_eq!(image.rgb[(4 * 8 + 6) * 3..][..3], [1, 2, 3]);
+        assert_eq!(image.rgb[..(4 * 8 + 6) * 3], was.rgb[..(4 * 8 + 6) * 3]);
+        image.blank(Rect::new(20, 20, 4, 4), [0; 3]);
+    }
 
     fn gradient(width: u32, height: u32) -> Image {
         let rgb = (0..height)

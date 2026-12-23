@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::activity::{Activity, Hold, MEMORY};
+use crate::activity::{Activity, CARET, Hold, MEMORY};
 use crate::coords::{Geometry, Rect, ViewMap};
 use crate::diff::{Grid, Tolerance, compare};
 use crate::error::Result;
@@ -27,6 +27,9 @@ pub struct ObserveOptions {
     pub tolerance: Tolerance,
     /// Quiet time after which a change counts as finished.
     pub settle: Duration,
+    /// The same for one that is no larger than a text caret. More than the
+    /// time a caret shows, and its first blink is no change either.
+    pub settle_small: Duration,
     /// The same for a page that has just been opened.
     pub settle_page: Duration,
     /// How long a finished change waits for others still under way, and the
@@ -57,6 +60,7 @@ impl Default for ObserveOptions {
             tile: 32,
             tolerance: Tolerance::EXACT,
             settle: Duration::from_millis(60),
+            settle_small: Duration::from_millis(60),
             settle_page: Duration::from_millis(150),
             gather: Duration::from_millis(300),
             hold: Duration::from_secs(2),
@@ -67,6 +71,17 @@ impl Default for ObserveOptions {
             crops: 6,
             overview_edge: 1280,
             crop_edge: 1568,
+        }
+    }
+}
+
+impl ObserveOptions {
+    /// How long a tile must rest in which this many samples changed.
+    fn settles(&self, samples: u32) -> Duration {
+        if samples <= CARET {
+            self.settle_small
+        } else {
+            self.settle
         }
     }
 }
@@ -186,6 +201,11 @@ impl Observer {
         }
     }
 
+    /// The page as the receiver knows it.
+    pub fn delivered(&self) -> &Image {
+        &self.delivered
+    }
+
     /// Forgets what was delivered, e.g. after a frame could not be read or
     /// the receiver lost its state: the whole frame is owed again.
     pub fn reset(&mut self, now: Instant) {
@@ -224,11 +244,24 @@ impl Observer {
             &o.tolerance,
             &mut self.moved,
         );
+        // Of one change over several tiles the edges are no smaller one.
+        let mut all = Vec::new();
+        if o.settle_small != o.settle {
+            all.clone_from(&self.moved);
+            let marked: Vec<bool> = self.moved.iter().map(|&m| m > 0).collect();
+            for group in regions::connected(&self.grid, &marked) {
+                let sum = group.iter().map(|&i| self.moved[i]).sum();
+                for i in group {
+                    all[i] = sum;
+                }
+            }
+        }
         for (i, &samples) in self.moved.iter().enumerate() {
             if samples > 0 {
+                let settle = o.settles(all.get(i).copied().unwrap_or(samples));
                 let r = self.grid.rect(i);
                 let states = (hash(&self.previous, r), hash(&self.current, r));
-                self.tiles[i].changed(now, states, samples, o.settle, o.hold);
+                self.tiles[i].changed(now, states, samples, settle, o.hold);
             }
         }
         if self.moved.iter().any(|&m| m > 0) {
@@ -290,7 +323,7 @@ impl Observer {
             if tile.hold.since.is_none() && self.moved.get(i).is_none_or(|&m| m == 0) {
                 let r = self.grid.rect(i);
                 let states = (hash(&self.delivered, r), hash(&self.current, r));
-                tile.changed(now, states, self.owed[i], o.settle, o.hold);
+                tile.changed(now, states, self.owed[i], o.settles(self.owed[i]), o.hold);
             }
             tile.hold.begin(now);
         }
@@ -506,6 +539,38 @@ impl Observer {
             geometry: self.geometry,
             taken: now,
         }
+    }
+}
+
+/// What of a page changed from one picture to another.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Since {
+    Nothing,
+    /// These parts of the newer one.
+    Parts(Vec<View>),
+    /// So much that the whole view, reduced, is no more to send.
+    Most,
+}
+
+/// Compares two pictures of a page, taken in the same place and size, however
+/// long after one another. Pictures of different sizes have `Most` changed.
+pub fn since(before: &Image, now: &Image, geometry: Geometry, options: &ObserveOptions) -> Since {
+    if before.bounds() != now.bounds() {
+        return Since::Most;
+    }
+    let mut observer = Observer::new(options.clone());
+    observer.grid = Grid::new(now.width, now.height, options.tile);
+    observer.geometry = geometry;
+    let mut owed = Vec::new();
+    compare(now, before, &observer.grid, &options.tolerance, &mut owed);
+    if owed.iter().all(|&samples| samples == 0) {
+        return Since::Nothing;
+    }
+    observer.current.clone_from(now);
+    let chosen: Vec<bool> = owed.iter().map(|&samples| samples > 0).collect();
+    match observer.crops(&chosen) {
+        Some(parts) => Since::Parts(parts.iter().map(|part| observer.look(*part)).collect()),
+        None => Since::Most,
     }
 }
 

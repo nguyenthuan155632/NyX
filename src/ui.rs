@@ -4,7 +4,7 @@
 //! their signatures.
 
 use crate::actions::Action;
-use crate::commands::keys;
+use crate::commands::{chip_word, keys};
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
 pub mod git;
@@ -269,9 +269,9 @@ pub enum Hit {
     NewFile,
     /// The web pages' "+": an empty web tab.
     NewWebTab,
-    /// The ⌘P chip: opens the finder.
+    /// The "Files ⌘P" chip: opens the finder.
     FinderButton,
-    /// The ⇧⌘H chip: opens the command history.
+    /// The "History ⇧⌘H" chip: opens the command history.
     HistoryButton,
     SplitButton,
     /// Shows or hides the watermark.
@@ -680,73 +680,55 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let cy = bar.h / 2.0;
 
     // Right cluster from the right edge: menu, glass, split, watermark, then
-    // the ⌘P, ⇧⌘H, Git and Web chips. The last three go, the Web chip first,
-    // as soon as the tabs would show less beside them. In a narrow window the
-    // ones that would reach the tabs' start are left out, from the chip on;
-    // so are more of them while the tabs left would not even show the
-    // active tab and "+N".
+    // the Files, History, Git and Web chips. Their words show only while all of
+    // them fit beside the tabs, and go first. Then the last three chips go, the
+    // Web chip first, as soon as the tabs would show less beside them. In a
+    // narrow window the ones that would reach the tabs' start are left out, from
+    // the Files chip on; so are more of them while the tabs left would not even
+    // show the active tab and "+N".
     let menu = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
     let glass = Rect { x: menu.x - 36.0 * s, ..menu };
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
-    let open = st.finder.is_some();
-    let text = opened(keys(Action::ToggleFinder), open);
-    let size = CHIP_SIZE * s;
-    let tw = ui.width(&text, Font::UiMedium, size);
-    let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
-    // The ⇧⌘H chip, left of it: the command history.
-    let hist_open = st.history.is_some();
-    let hist_text = opened(keys(Action::ToggleHistory), hist_open);
-    let hw = ui.width(&hist_text, Font::UiMedium, size);
-    let hist = Rect::new(chip.x - 6.0 * s - hw - 20.0 * s, chip.y, hw + 20.0 * s, chip.h);
-    // The Git chip, left of that, and the Web chip: lit while what they
-    // show is there.
-    let git = NamedChip::new(ui, hist, "Git", Action::ToggleGit, Hit::GitButton, st.git.is_some());
-    let web = NamedChip::new(ui, git.rect, "Web", Action::ToggleWebPanes, Hit::WebButton, st.web);
-    let buttons = [menu, glass, split, mark, chip, hist, git.rect, web.rect];
+    // Lit while what they show is there.
+    let of = [
+        (Action::ToggleFinder, Hit::FinderButton, st.finder.is_some()),
+        (Action::ToggleHistory, Hit::HistoryButton, st.history.is_some()),
+        (Action::ToggleGit, Hit::GitButton, st.git.is_some()),
+        (Action::ToggleWebPanes, Hit::WebButton, st.web),
+    ];
+    let mut chips = |words: bool| {
+        let mut next = Rect::new(mark.x, cy - 13.0 * s, 0.0, 26.0 * s);
+        of.map(|(action, hit, lit)| {
+            let chip = Chip::new(ui, next, action, hit, lit, words);
+            next = chip.rect;
+            chip
+        })
+    };
+    let (worded, plain) = (chips(true), chips(false));
+    let row = |chips: &[Chip; 4]| [menu, glass, split, mark, chips[0].rect, chips[1].rect, chips[2].rect, chips[3].rect];
     let fits = |r: &Rect| r.x >= TABS_X * s;
-    let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let tabs = tabbar::TabBar::new(ui, st);
-    let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
-    let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
-    // The ⇧⌘H, Git and Web chips never take room from the tabs: they show
-    // only in room the tabs leave, when they look the same without them.
-    if shown > 5 {
-        let base = tabs.plan(ui, left_of(5) - 14.0 * s - TABS_X * s);
-        while shown > 5 && !plan.same(&base) {
-            shown -= 1;
-            plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
-        }
+    let room = |buttons: &[Rect]| buttons.iter().map(|r| r.x).fold(st.width, f32::min) - 14.0 * s - TABS_X * s;
+    let buttons = row(&worded);
+    let whole = tabs.plan(ui, room(&buttons));
+    let base = tabs.plan(ui, room(&row(&plain)[..5]));
+    let words = buttons.iter().all(fits) && whole.same(&base) && !whole.crowded(st.tabs.len(), s);
+    let (chips, buttons) = if words { (worded, buttons) } else { (plain, row(&plain)) };
+    let mut shown = buttons.iter().take_while(|r| fits(r)).count();
+    let mut plan = tabs.plan(ui, room(&buttons[..shown]));
+    // The last three chips never take room from the tabs: they show only in
+    // room the tabs leave, when they look the same without them.
+    while shown > 5 && !plan.same(&base) {
+        shown -= 1;
+        plan = tabs.plan(ui, room(&buttons[..shown]));
     }
     while shown > 0 && plan.crowded(st.tabs.len(), s) {
         shown -= 1;
-        plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
+        plan = tabs.plan(ui, room(&buttons[..shown]));
     }
-    if shown >= 8 {
-        web.draw(ui);
-    }
-    if shown >= 7 {
-        git.draw(ui);
-    }
-    if shown >= 6 {
-        let (fill, color) = match (hist_open, ui.hover == Hit::HistoryButton) {
-            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
-            (false, true) => (white(0.12), BRIGHT),
-            (false, false) => (white(0.08), CHIP),
-        };
-        quad(&mut ui.under, hist, 8.0 * s, fill);
-        label(&mut ui.under, hist.x + 10.0 * s, cy, hist_text, (Font::UiMedium, size, color), None);
-        ui.hits.push((hist, Hit::HistoryButton));
-    }
-    if shown >= 5 {
-        let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
-            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
-            (false, true) => (white(0.12), BRIGHT),
-            (false, false) => (white(0.08), CHIP),
-        };
-        quad(&mut ui.under, chip, 8.0 * s, fill);
-        label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
-        ui.hits.push((chip, Hit::FinderButton));
+    for chip in chips.iter().take(shown.saturating_sub(4)).rev() {
+        chip.draw(ui);
     }
     if shown >= 4 {
         let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
@@ -771,15 +753,12 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     tabs.draw(ui, &plan, cy, TABS_X * s)
 }
 
-/// A chip's text: its keys, and that what it opens is open.
-fn opened(keys: &str, open: bool) -> String {
-    if open { format!("{keys} open") } else { keys.to_string() }
-}
-
-/// A chip of the title bar that has a name before its keys.
-struct NamedChip {
+/// A chip of the title bar: a word, while there is room for it, and keys.
+#[derive(Clone, Copy)]
+struct Chip {
     rect: Rect,
-    name: &'static str,
+    /// "" when it shows only the keys.
+    word: &'static str,
     keys: &'static str,
     /// Where the keys start, from the chip's left edge.
     keys_x: f32,
@@ -787,13 +766,14 @@ struct NamedChip {
     lit: bool,
 }
 
-impl NamedChip {
+impl Chip {
     /// Left of `next`.
-    fn new(ui: &mut Ui, next: Rect, name: &'static str, action: Action, hit: Hit, lit: bool) -> NamedChip {
+    fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: bool, words: bool) -> Chip {
         let (s, keys) = (ui.s, keys(action));
-        let keys_x = 16.0 * s + ui.width(name, Font::UiMedium, CHIP_SIZE * s);
+        let word = if words { chip_word(action) } else { "" };
+        let keys_x = if word.is_empty() { 10.0 * s } else { 16.0 * s + ui.width(word, Font::UiMedium, CHIP_SIZE * s) };
         let w = keys_x + ui.width(keys, Font::UiMedium, CHIP_SIZE * s) + 10.0 * s;
-        NamedChip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), name, keys, keys_x, hit, lit }
+        Chip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), word, keys, keys_x, hit, lit }
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -805,7 +785,11 @@ impl NamedChip {
         };
         let cy = r.y + r.h / 2.0;
         quad(&mut ui.under, r, 8.0 * s, fill);
-        label(&mut ui.under, r.x + 10.0 * s, cy, self.name, (Font::UiMedium, CHIP_SIZE * s, color), None);
+        // Alone, the keys are what the chip says.
+        let keys = if self.word.is_empty() { color } else { keys };
+        if !self.word.is_empty() {
+            label(&mut ui.under, r.x + 10.0 * s, cy, self.word, (Font::UiMedium, CHIP_SIZE * s, color), None);
+        }
         label(&mut ui.under, r.x + self.keys_x, cy, self.keys, (Font::UiMedium, CHIP_SIZE * s, keys), None);
         ui.hits.push((r, self.hit));
     }
@@ -2265,9 +2249,41 @@ mod tests {
         assert_eq!(look(&st, Hit::WebButton), mint(0.16));
         let l = build(&st, &mut Fake);
         let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
-        for words in [["Web", "⇧⌘L"], ["Git", "⇧⌘G"]] {
+        for words in [["Web", "⇧⌘L"], ["Git", "⇧⌘G"], ["History", "⇧⌘H"], ["Files", "⌘P"]] {
             assert!(texts.windows(2).any(|w| w == words), "{words:?}");
         }
+    }
+
+    /// The chips' words go before any of the chips does, all at once, and take
+    /// no room from the tabs; the keys stay with each chip.
+    #[test]
+    fn the_words_of_the_chips_go_before_the_chips() {
+        let (t, status) = (tabs(3), StatusInfo::default());
+        let chips = [
+            ("Files", "⌘P", Hit::FinderButton),
+            ("History", "⇧⌘H", Hit::HistoryButton),
+            ("Git", "⇧⌘G", Hit::GitButton),
+            ("Web", "⇧⌘L", Hit::WebButton),
+        ];
+        let wide = build(&state(3200.0, 1200.0, &t, &status), &mut Fake);
+        let mut seen = std::collections::BTreeSet::new();
+        for w in (400..3200).step_by(4) {
+            let l = build(&state(w as f32, 1200.0, &t, &status), &mut Fake);
+            let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
+            let words = chips.iter().filter(|c| texts.contains(&c.0)).count();
+            let shown = chips.iter().filter(|c| l.hits.iter().any(|(_, h)| *h == c.2)).count();
+            for (_, keys, hit) in chips {
+                assert_eq!(texts.contains(&keys), l.hits.iter().any(|(_, h)| *h == hit), "{w}: {keys}");
+            }
+            assert!(words == 0 || (words, shown) == (4, 4), "{w}: {words} words on {shown} chips");
+            if words > 0 {
+                for i in 0..3 {
+                    assert_eq!(rect_of(&l, Hit::Tab(i)).w, rect_of(&wide, Hit::Tab(i)).w, "{w}");
+                }
+            }
+            seen.insert((words, shown));
+        }
+        assert!(seen.contains(&(4, 4)) && seen.contains(&(0, 4)), "{seen:?}");
     }
 
     /// The docked Git panel takes its width from the panes' area, and the

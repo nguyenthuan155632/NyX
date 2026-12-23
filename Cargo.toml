@@ -41,6 +41,14 @@ winit = "0.30"
 name = "event_loop"
 path = "tests/event_loop.rs"
 
+# A real WKWebView, which needs the main thread: only when asked for, with
+# `cargo test -p nyx --test webkit -- --ignored`.
+[[test]]
+name = "webkit"
+path = "src/webkit_test.rs"
+harness = false
+test = false
+
 [[bench]]
 name = "engine"
 harness = false

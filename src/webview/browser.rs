@@ -29,13 +29,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use block2::{Block, RcBlock};
+use nyx_sight::diff::Tolerance;
+use nyx_sight::{Image, Moved};
 use objc2::encode::{Encode, Encoding, RefEncode};
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 use winit::keyboard::{Key, PhysicalKey};
@@ -46,6 +48,7 @@ use super::{DENY, LINK_ACTIVATED};
 use super::{file_url, may_revive, ns_text, nsstring, url_parts, webkit};
 use crate::input;
 use crate::webmarks::{Area, COLOURS, Marks};
+use crate::webpictures::{Made, Wait, Work};
 
 /// Whose cookies and logins a page has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +326,10 @@ pub enum Event {
     /// `idle`: nothing at all in the page changed since the last click or key.
     Holds { pane: u64, tag: u64, idle: bool },
     Shot { pane: u64, tag: u64, png: Option<Vec<u8>> },
+    /// What `make` was given is done.
+    Made { pane: u64, tag: u64, made: Made },
+    /// What is in view changed and came to rest (see `Browser::watch`).
+    Moved { pane: u64, tag: u64, moved: Moved },
     /// The page asked for a new window, or a link was clicked with ⌘ or the
     /// middle button; NyX opens it as a tab. A `blob:` address, which the page
     /// made itself, opens in no other view than its own. `front`: it is the one to show,
@@ -473,6 +480,8 @@ pub(super) fn next_id() -> u64 {
 
 struct Entry {
     pane: u64,
+    /// The tag of the wait its pictures are taken for (see `Browser::watch`).
+    watched: Option<u64>,
     /// The host of the page shown: the one a page may always go to.
     host: Option<String>,
     /// Its address, as it was when the page got here.
@@ -1740,6 +1749,7 @@ impl Browser {
             let key = Retained::as_ptr(&view) as usize;
             let entry = Entry {
                 pane,
+                watched: None,
                 host: None,
                 url: String::new(),
                 started: None,
@@ -2011,34 +2021,64 @@ impl Browser {
     }
 
     /// Takes a picture of the visible page: it comes as `Event::Shot`.
-    /// `marks`: drawn in the picture; the page has none of it.
-    pub fn shot(&self, tag: u64, marks: Option<Marks>) {
+    pub fn shot(&self, tag: u64) {
         let pane = self.pane;
-        // SAFETY: on the main thread; the view is an NSView.
-        let bounds: Frame = unsafe { msg_send![&self.view, bounds] };
-        let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
-            // SAFETY: WebKit passes an NSImage or nil, alive during the call,
-            // on the main thread.
-            let png = unsafe {
-                image.as_ref().and_then(|image| {
-                    if let Some(marks) = &marks {
-                        draw_marks(image, marks, bounds);
-                    }
-                    png_data(image)
-                })
-            };
-            push(Event::Shot { pane, tag, png });
-        });
-        // SAFETY: on the main thread; a nil configuration takes what is
-        // visible, and WebKit copies the block, whose two arguments are
-        // objects.
+        // SAFETY: on the main thread; the image is an NSImage or nil.
         unsafe {
-            let _: () = msg_send![
-                &self.view,
-                takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(),
-                completionHandler: &*done
-            ];
+            snapshot(&self.view, move |image| {
+                push(Event::Shot { pane, tag, png: image.and_then(|image| png_data(image)) });
+            });
         }
+    }
+
+    /// Watches what is in view until it changed and came to rest, or until
+    /// `unwatch`: `Event::Moved` with this tag. WebKit tells of nothing it
+    /// draws, so pictures are taken, and only while somebody waits.
+    pub fn watch(&self, tag: u64, wait: Wait) {
+        let view = Retained::as_ptr(&self.view) as usize;
+        let pane = self.pane;
+        self.entry(|e| e.watched = Some(tag));
+        let looks = move || {
+            let mut rest = wait.begin(Tolerance::EXACT);
+            let (mut before, mut image) = (Vec::new(), Image::default());
+            let ticks = [LOOKS - LOOKS / 8, LOOKS + LOOKS / 8];
+            // Not at an even pace, or what turns at the same one would stand
+            // still.
+            for tick in ticks.into_iter().cycle() {
+                let began = Instant::now();
+                let (tx, rx) = mpsc::channel();
+                on_main(move || look(view, tag, tx));
+                match rx.recv() {
+                    Ok(Some(frame)) => {
+                        let now = Instant::now();
+                        let moved = if frame.bytes == before {
+                            None
+                        } else {
+                            let read = frame.read(&mut image);
+                            before = frame.bytes;
+                            if read { rest.push(&image, now) } else { None }
+                        };
+                        if let Some(moved) = moved.or_else(|| rest.take(now)) {
+                            return on_main(move || {
+                                if entry(view as *const AnyObject, |e| e.watched.take_if(|t| *t == tag)).flatten().is_some() {
+                                    push(Event::Moved { pane, tag, moved });
+                                }
+                            });
+                        }
+                    }
+                    // It could not be taken this once.
+                    Ok(None) => {}
+                    // Nobody waits any more, or the view is gone.
+                    Err(_) => return,
+                }
+                std::thread::sleep(tick.saturating_sub(began.elapsed()));
+            }
+        };
+        let _ = std::thread::Builder::new().name("nyx-web-looks".into()).spawn(looks);
+    }
+
+    pub fn unwatch(&self) {
+        self.entry(|e| e.watched = None);
     }
 
     /// `Some(hosts)`: a main-frame navigation the page starts to a host
@@ -2973,24 +3013,44 @@ pub(super) unsafe fn png_data(image: &AnyObject) -> Option<Vec<u8>> {
 const MARKS: [[f64; 3]; COLOURS] =
     [[0.76, 0.09, 0.36], [0.08, 0.36, 0.75], [0.14, 0.45, 0.17], [0.42, 0.11, 0.60], [0.72, 0.25, 0.0], [0.0, 0.39, 0.42]];
 
-/// Draws `marks` in `image`, a picture of a page in a view with these bounds.
-pub(super) unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame) {
-    if marks.list.is_empty() || marks.width <= 0.0 {
-        return;
+/// `marks` drawn on nothing, for a picture of the page of this size: four bytes
+/// for each of its dots, red, green, blue and how much covers, which the
+/// colours are already less by. On any thread.
+pub fn marks_layer(marks: &Marks, width: u32, height: u32) -> Option<Vec<u8>> {
+    if marks.width <= 0.0 {
+        return None;
     }
-    // The page counts from the top, in pixels that a zoom makes larger.
-    let scale = bounds.w / marks.width;
+    let (w, h) = (width as usize, height as usize);
+    // The page counts from the top, in pixels that the picture has more of.
+    let scale = f64::from(width) / marks.width;
     let area = |[x, y, w, h]: Area, more: f64| Frame {
         x: x * scale - more,
-        y: bounds.h - (y + h) * scale - more,
+        y: f64::from(height) - (y + h) * scale - more,
         w: w * scale + 2.0 * more,
         h: h * scale + 2.0 * more,
     };
-    // SAFETY: the caller passes an NSImage, on the main thread. The drawing is
-    // AppKit's, with the argument types it declares, between the two that make
-    // the image what is drawn in.
-    unsafe {
-        let _: () = msg_send![image, lockFocus];
+    // SAFETY: AppKit's messages with the argument types it declares. What is
+    // drawn in is this function's own, and the current context a thread's; it
+    // is put back. The bytes are read while the NSBitmapImageRep is held.
+    autoreleasepool(|_| unsafe {
+        let rep: Option<Retained<AnyObject>> = msg_send_id![
+            msg_send_id![class!(NSBitmapImageRep), alloc],
+            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
+            pixelsWide: w as isize,
+            pixelsHigh: h as isize,
+            bitsPerSample: 8isize,
+            samplesPerPixel: 4isize,
+            hasAlpha: Bool::YES,
+            isPlanar: Bool::NO,
+            colorSpaceName: &*nsstring("NSDeviceRGBColorSpace"),
+            bytesPerRow: (w * 4) as isize,
+            bitsPerPixel: 32isize
+        ];
+        let rep = rep?;
+        let context: Option<Retained<AnyObject>> = msg_send_id![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: &*rep];
+        let context = context?;
+        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: &*context];
         let color = |[r, g, b]: [f64; 3]| -> Retained<AnyObject> {
             msg_send_id![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64]
         };
@@ -3014,14 +3074,154 @@ pub(super) unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame)
         // Over all outlines, so that none crosses a number.
         for mark in &marks.list {
             let own = color(MARKS[mark.colour % COLOURS]);
-            for (color, more) in [(&white, 1.0), (&own, 0.0)] {
+            for (color, more) in [(&white, scale), (&own, 0.0)] {
                 let _: () = msg_send![&**color, set];
                 let _: () = msg_send![class!(NSBezierPath), fillRect: area(mark.tag, more)];
             }
             let [x, y, w, h] = mark.tag;
             let _: () = msg_send![&*nsstring(&mark.text), drawInRect: area([x + 3.0, y, w, h], 0.0), withAttributes: &*words];
         }
-        let _: () = msg_send![image, unlockFocus];
+        let _: () = msg_send![&context, flushGraphics];
+        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+        let bytes: *const u8 = msg_send![&rep, bitmapData];
+        (!bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, w * h * 4).to_vec())
+    })
+}
+
+/// Runs `work` for pane `pane` on a thread of its own: `Event::Made` with
+/// `tag`.
+pub fn make(pane: u64, tag: u64, work: Box<Work>) {
+    let done = move |made| push(Event::Made { pane, tag, made });
+    let run = move || {
+        let made = work.run();
+        on_main(move || done(made));
+    };
+    if let Err(e) = std::thread::Builder::new().name("nyx-web-picture".into()).spawn(run) {
+        done(Made::Failed(e.to_string()));
+    }
+}
+
+/// What other threads want done on the main thread, in order.
+static FOR_MAIN: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+
+/// Has `work` done on the main thread, soon.
+fn on_main(work: impl FnOnce() + Send + 'static) {
+    fn all() {
+        let waiting = std::mem::take(&mut *FOR_MAIN.lock().unwrap_or_else(PoisonError::into_inner));
+        for work in waiting {
+            work();
+        }
+    }
+    let first = {
+        let mut waiting = FOR_MAIN.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.push(Box::new(work));
+        waiting.len() == 1
+    };
+    if first {
+        super::chrome::on_main(all);
+    }
+}
+
+/// How often a page is looked at that somebody waits for: a third of the time
+/// a change has to rest, at little cost (see docs/browser.md).
+const LOOKS: Duration = Duration::from_millis(120);
+
+/// The pixels of a snapshot, as WebKit made them.
+struct Pixels {
+    width: usize,
+    height: usize,
+    across: usize,
+    bytes: Vec<u8>,
+}
+
+impl Pixels {
+    fn read(&self, image: &mut Image) -> bool {
+        let (w, h) = (self.width, self.height);
+        if w == 0 || h == 0 || self.across < w * 4 || self.bytes.len() < self.across * (h - 1) + w * 4 {
+            return false;
+        }
+        (image.width, image.height) = (w as u32, h as u32);
+        image.rgb.resize(w * h * 3, 0);
+        for (row, to) in self.bytes.chunks(self.across).zip(image.rgb.chunks_exact_mut(w * 3)) {
+            for (from, to) in row.as_chunks::<4>().0.iter().zip(to.as_chunks_mut::<3>().0) {
+                *to = [from[2], from[1], from[0]];
+            }
+        }
+        true
+    }
+}
+
+/// Takes one look at the web view at this address for the wait `tag`, which
+/// gets nothing at all once it is over.
+fn look(view: usize, tag: u64, tx: mpsc::Sender<Option<Pixels>>) {
+    if entry(view as *const AnyObject, |e| e.watched) != Some(Some(tag)) {
+        return;
+    }
+    // SAFETY: on the main thread; a web view with an entry is alive.
+    unsafe {
+        snapshot(&*(view as *const AnyObject), move |image| {
+            let _ = tx.send(image.and_then(|image| pixels(image)));
+        });
+    }
+}
+
+/// Takes a picture of what `view` shows: `done` gets an NSImage, or nothing.
+unsafe fn snapshot(view: &AnyObject, done: impl Fn(Option<&AnyObject>) + 'static) {
+    // SAFETY: WebKit passes an NSImage or nil, alive during the call, on the
+    // main thread.
+    let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| done(unsafe { image.as_ref() }));
+    // SAFETY: the caller passes a web view, on the main thread; a nil
+    // configuration takes what is visible, and WebKit copies the block, whose
+    // two arguments are objects.
+    unsafe {
+        let _: () = msg_send![view, takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(), completionHandler: &*done];
+    }
+}
+
+/// A CGImage, which only its owner lets go of.
+#[repr(transparent)]
+struct CgImage(*mut c_void);
+
+// SAFETY: a pointer to CoreGraphics' own struct, as the method declares it.
+unsafe impl Encode for CgImage {
+    const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGImageGetWidth(image: *mut c_void) -> usize;
+    fn CGImageGetHeight(image: *mut c_void) -> usize;
+    fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
+    fn CGImageGetBitsPerPixel(image: *mut c_void) -> usize;
+    fn CGImageGetBitmapInfo(image: *mut c_void) -> u32;
+    fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
+    fn CGDataProviderCopyData(provider: *mut c_void) -> *mut AnyObject;
+}
+
+/// The pixels of an NSImage as WebKit makes them: blue, green, red and how
+/// much covers. `None` for any other.
+unsafe fn pixels(image: &AnyObject) -> Option<Pixels> {
+    const LITTLE_ENDIAN: u32 = 2 << 12;
+    const ALPHA_FIRST: [u32; 3] = [2, 4, 6];
+    // SAFETY: the caller passes an NSImage, whose CGImage lives as long as it;
+    // the data is this function's to release, and an NSData.
+    unsafe {
+        let none = std::ptr::null::<AnyObject>();
+        let CgImage(cg) = msg_send![image, CGImageForProposedRect: std::ptr::null_mut::<Frame>(), context: none, hints: none];
+        if cg.is_null() {
+            return None;
+        }
+        let info = CGImageGetBitmapInfo(cg);
+        if CGImageGetBitsPerPixel(cg) != 32 || info & 0x7000 != LITTLE_ENDIAN || !ALPHA_FIRST.contains(&(info & 0x1f)) {
+            return None;
+        }
+        let provider = CGImageGetDataProvider(cg);
+        if provider.is_null() {
+            return None;
+        }
+        let data: Retained<AnyObject> = Retained::from_raw(CGDataProviderCopyData(provider))?;
+        let bytes = data_bytes(&data)?;
+        Some(Pixels { width: CGImageGetWidth(cg), height: CGImageGetHeight(cg), across: CGImageGetBytesPerRow(cg), bytes })
     }
 }
 
@@ -5449,6 +5649,7 @@ mod tests {
         let view: Retained<AnyObject> = unsafe { msg_send_id![class!(NSObject), new] };
         let entry = Entry {
             pane: 7,
+            watched: None,
             host: None,
             url: String::new(),
             started: None,

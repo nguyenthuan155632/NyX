@@ -31,7 +31,6 @@ use serde_json::{Value, json};
 use super::engine::{Engine, Opened, SCALE, lock};
 use super::live::Live;
 use crate::pagescript;
-use crate::webmarks::Marks;
 use crate::webview::browser::{self, Answer, Dialog, Event, Failure, Fetched, Loads, State};
 
 /// The world NyX's scripts run in, apart from the page's.
@@ -88,8 +87,6 @@ const HEARS_OF_ALL: &[&str] = &["Browser.downloadProgress", "Browser.downloadWil
 /// What the tab tells the app.
 pub enum Told {
     Event(Event),
-    /// A picture for `Event::Shot`, before its marks are drawn.
-    Shot { tag: u64, png: Option<Vec<u8>>, marks: Option<Marks> },
     /// There is a newer picture of the page (see `Live::take`).
     Picture,
     /// The pointer's shape, as CSS names it.
@@ -199,7 +196,7 @@ pub enum Msg {
     Reload,
     Stop,
     Eval { tag: u64, script: String, gesture: bool },
-    Shot { tag: u64, marks: Option<Marks> },
+    Shot { tag: u64 },
     Size { width: f64, height: f64 },
     Zoom(f64),
     Find { text: String, forward: bool },
@@ -354,7 +351,9 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
     let (tx, rx) = mpsc::channel();
     let out: Out = Arc::new(out);
     let pictures = out.clone();
-    let live = Live::start(move || pictures(Told::Picture))?;
+    let changes = out.clone();
+    let moved = move |tag, moved| changes(Told::Event(Event::Moved { pane, tag, moved }));
+    let live = Live::start(move || pictures(Told::Picture), moved)?;
     let (state, dead, progress) = (Arc::default(), Arc::default(), Progress::default());
     let mut tab = Tab {
         pane,
@@ -751,7 +750,7 @@ impl Tab {
             Msg::Eval { tag, script, gesture } => {
                 self.script(script, gesture, move |tab, result| tab.tell(Event::Evaluated { pane: tab.pane, tag, result }));
             }
-            Msg::Shot { tag, marks } => self.shot(tag, marks),
+            Msg::Shot { tag } => self.shot(tag),
             Msg::Size { width, height } => {
                 if self.size != (width, height) {
                     self.size = (width, height);
@@ -874,9 +873,10 @@ impl Tab {
         self.send("Page.reload", json!({}));
     }
 
-    fn shot(&mut self, tag: u64, marks: Option<Marks>) {
+    fn shot(&mut self, tag: u64) {
+        let pane = self.pane;
         if self.page.is_none() {
-            return (self.out)(Told::Shot { tag, png: None, marks });
+            return self.tell(Event::Shot { pane, tag, png: None });
         }
         self.ask(None, "Page.captureScreenshot", json!({"format": "png"}), move |tab, result| {
             let png = result.ok().and_then(|r| {
@@ -884,7 +884,7 @@ impl Tab {
                 base64::decode(r["data"].as_str()?.as_bytes(), &mut png).ok()?;
                 Some(png)
             });
-            (tab.out)(Told::Shot { tag, png, marks });
+            tab.tell(Event::Shot { pane, tag, png });
         });
     }
 

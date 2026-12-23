@@ -40,7 +40,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use block2::{Block, RcBlock};
-use objc2::encode::{Encode, Encoding};
+use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
@@ -48,6 +48,8 @@ use objc2::{class, msg_send, msg_send_id, sel};
 pub mod browser;
 pub mod chrome;
 pub mod filepanel;
+#[cfg(test)]
+pub mod testsite;
 pub mod view;
 
 /// A rectangle in points, as AppKit takes it.
@@ -66,6 +68,11 @@ unsafe impl Encode for Frame {
         "CGRect",
         &[Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]), Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING])],
     );
+}
+
+// SAFETY: a pointer to the same.
+unsafe impl RefEncode for Frame {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Frame::ENCODING);
 }
 
 /// What happened in the web views, for the app to act on.
@@ -365,7 +372,7 @@ pub fn failed() -> bool {
 }
 
 /// The text of an NSString; `None` for another kind of object.
-fn ns_text(object: &AnyObject) -> Option<String> {
+pub(crate) fn ns_text(object: &AnyObject) -> Option<String> {
     // SAFETY: messages every NSObject and NSString answer.
     unsafe {
         let is_string: bool = msg_send![object, isKindOfClass: class!(NSString)];
@@ -377,7 +384,7 @@ fn ns_text(object: &AnyObject) -> Option<String> {
     }
 }
 
-fn nsstring(text: &str) -> Retained<AnyObject> {
+pub(crate) fn nsstring(text: &str) -> Retained<AnyObject> {
     let text = CString::new(text.replace('\0', "")).unwrap_or_default();
     // SAFETY: a valid C string.
     unsafe { msg_send_id![class!(NSString), stringWithUTF8String: text.as_ptr()] }

@@ -1,16 +1,18 @@
 //! The moving picture of a Chrome page: a thread of its own takes the newest
 //! frame Chrome drew, makes it ready to show and says that it is there. It
 //! never waits for the app, nor the app for it: a frame that is not taken in
-//! time is replaced by the next. Nothing is captured while the page is hidden.
+//! time is replaced by the next. Nothing is captured while the page is hidden
+//! and nobody waits for it to change.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use nyx_sight::coords::Rect;
 use nyx_sight::diff::Tolerance;
-use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Image, ObserveOptions, Observer, Page};
+use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Image, Moved, ObserveOptions, Observer, Page, Rest};
 
 use super::engine::lock;
+use crate::webpictures::Wait;
 
 /// Quick to take apart, and hard to tell from the page itself.
 const QUALITY: Encoding = Encoding::Jpeg(92);
@@ -39,7 +41,16 @@ struct Wants {
     visible: bool,
     /// Whether what changes is to be told.
     marks: bool,
+    /// Somebody waits for what is in view to change.
+    wait: Option<(u64, Wait)>,
     over: bool,
+}
+
+impl Wants {
+    /// Whether frames are of use.
+    fn looks(&self) -> bool {
+        self.visible || self.wait.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,12 +70,13 @@ pub struct Live {
     spare: Mutex<Vec<u8>>,
     stats: Mutex<Stats>,
     wake: Box<dyn Fn() + Send + Sync>,
+    moved: Box<dyn Fn(u64, Moved) + Send + Sync>,
 }
 
 impl Live {
     /// `wake` is called from the thread when there is a new picture and none
-    /// was waiting to be taken.
-    pub fn start(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Arc<Live>> {
+    /// was waiting to be taken; `moved` when a wait has what it is for.
+    pub fn start(wake: impl Fn() + Send + Sync + 'static, moved: impl Fn(u64, Moved) + Send + Sync + 'static) -> std::io::Result<Arc<Live>> {
         let live = Arc::new(Live {
             wants: Mutex::default(),
             changed: Condvar::new(),
@@ -72,6 +84,7 @@ impl Live {
             spare: Mutex::default(),
             stats: Mutex::default(),
             wake: Box::new(wake),
+            moved: Box::new(moved),
         });
         let theirs = live.clone();
         std::thread::Builder::new().name("nyx-chrome-live".into()).spawn(move || theirs.run())?;
@@ -97,6 +110,12 @@ impl Live {
 
     pub fn marks(&self, on: bool) {
         self.want(|w| w.marks = on);
+    }
+
+    /// Whether, and with what tag, the page is watched until it changed and
+    /// came to rest.
+    pub fn watch(&self, wait: Option<(u64, Wait)>) {
+        self.want(|w| w.wait = wait);
     }
 
     pub fn end(&self) {
@@ -130,7 +149,7 @@ impl Live {
     fn run(&self) {
         loop {
             let (page, number) = {
-                let idle = |w: &mut Wants| !w.over && !(w.visible && w.page.is_some());
+                let idle = |w: &mut Wants| !w.over && !(w.looks() && w.page.is_some());
                 let wants = self.changed.wait_while(lock(&self.wants), idle).unwrap_or_else(|e| e.into_inner());
                 match &wants.page {
                     Some(page) if !wants.over => (page.clone(), wants.pages),
@@ -142,7 +161,7 @@ impl Live {
             // Its frames ended: hidden, or lost with the page. A page that is
             // still wanted has some again.
             let wants = lock(&self.wants);
-            if wants.visible && !wants.over && wants.pages == number {
+            if wants.looks() && !wants.over && wants.pages == number {
                 let _ = self.changed.wait_timeout(wants, AGAIN);
             }
         }
@@ -155,14 +174,21 @@ impl Live {
         let mut observer: Option<Observer> = None;
         let (mut file, mut image) = (Vec::new(), Image::default());
         let mut wait = LOOKS;
+        let mut rest: Option<(u64, Rest)> = None;
         loop {
-            let marks = {
+            let (marks, visible, begins) = {
                 let wants = lock(&self.wants);
-                if !wants.visible || wants.over || wants.pages != number {
+                if !wants.looks() || wants.over || wants.pages != number {
                     return Ok(());
                 }
-                wants.marks
+                let tag = wants.wait.as_ref().map(|(tag, _)| *tag);
+                rest.take_if(|(t, _)| Some(*t) != tag);
+                (wants.marks && wants.visible, wants.visible, wants.wait.clone().filter(|_| rest.is_none()))
             };
+            if let Some((tag, begins)) = begins {
+                rest = Some((tag, begins.begin(Tolerance::LOSSY)));
+                capture.refresh()?;
+            }
             if !marks {
                 observer = None;
             } else if observer.is_none() {
@@ -178,12 +204,27 @@ impl Live {
                     capture.refresh()?;
                     continue;
                 };
-                self.put(&image);
+                if visible {
+                    self.put(&image);
+                }
+                if let Some((tag, rest)) = &mut rest
+                    && let Some(moved) = rest.push(&image, Instant::now())
+                {
+                    self.rests(*tag, moved);
+                }
                 if let Some(observer) = &mut observer {
                     observer.push(&mut image, geometry, frame.document, Instant::now());
                 }
             }
             wait = LOOKS;
+            if let Some((tag, rest)) = &mut rest {
+                if let Some(moved) = rest.take(Instant::now()) {
+                    self.rests(*tag, moved);
+                }
+                if let Some(at) = rest.due() {
+                    wait = at.saturating_duration_since(Instant::now()).min(wait);
+                }
+            }
             if let Some(observer) = &mut observer {
                 if let Some(seen) = observer.take(Instant::now())
                     && matches!(seen.cause, Cause::Change | Cause::StillMoving)
@@ -192,9 +233,16 @@ impl Live {
                     self.point(seen.views.iter().map(|v| v.map.part).collect());
                 }
                 if let Some(at) = observer.due() {
-                    wait = at.saturating_duration_since(Instant::now()).min(LOOKS);
+                    wait = at.saturating_duration_since(Instant::now()).min(wait);
                 }
             }
+        }
+    }
+
+    /// The wait `tag` has what it is for, unless it is over by now.
+    fn rests(&self, tag: u64, moved: Moved) {
+        if lock(&self.wants).wait.take_if(|(t, _)| *t == tag).is_some() {
+            (self.moved)(tag, moved);
         }
     }
 

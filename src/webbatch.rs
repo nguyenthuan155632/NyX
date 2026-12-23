@@ -32,7 +32,7 @@ impl Step {
             return Err("a batch takes no other batch".into());
         }
         let (command, more) = browsing::parse_command(&words)?.first();
-        let reads = matches!(command, Command::Read(_) | Command::Part(_) | Command::Show(_)) || more.reads();
+        let reads = matches!(command, Command::Read(_) | Command::Part(_) | Command::Show(_) | Command::Recognise(_)) || more.reads();
         if let Command::Open(url) = &command
             && browsing::host(&browsing::address(url, browsing::SEARCH)).is_none()
         {
@@ -209,6 +209,16 @@ mod tests {
         for bad in ["type e2 \"a", "type e2 'a", "type e2 a\\", "it's"] {
             assert!(split(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn what_a_step_reads_is_told_also_when_it_is_recognised() {
+        let reads = |line: &str| {
+            let words = split(line).unwrap();
+            Step::new(&words, words.clone(), None).unwrap().reads
+        };
+        assert!(reads("read") && reads("read --ocr") && reads("read --ocr e4") && reads("click e4 --read"));
+        assert!(!reads("shot --changes /a.png") && !reads("wait --changed") && !reads("click e4"));
     }
 
     #[test]

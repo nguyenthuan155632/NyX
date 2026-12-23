@@ -84,6 +84,10 @@ Usage:
                              last given it
   nyx web read --main        print only the main content, without the menus,
                              side columns and footers
+  nyx web read --ocr [REF]   print the words in the picture of what is in view,
+                             or of one element, each line after its point for
+                             click --at; for words that read does not give.
+                             They are recognised, so they may be wrong
   nyx web click REF          click an element
   nyx web click --at X,Y     click what is at that point of the page as it
                              shows, in the px that shot tells, from its top
@@ -110,11 +114,21 @@ Usage:
   nyx web wait --gone TEXT   wait until TEXT is not in it any more
   nyx web wait --quiet       wait until nothing loads and the page has not
                              changed for 0.3 seconds
+  nyx web wait --changed     wait until something in view looks different and
+                             is at rest, and say where; what never rests,
+                             such as a spinner, does not count
   nyx web back               go back a page
   nyx web forward            go forward a page
   nyx web reload             load the page again
   nyx web shot FILE          save the visible page to FILE as a PNG
-  nyx web shot --marks FILE  the same with the reference of each element on it
+  nyx web shot --small FILE  the same reduced: one dot for each px
+  nyx web shot REF FILE      only this element, as far as it is in view
+  nyx web shot --changes FILE
+                             only what looks different since the last picture
+                             you were given of the page; more places go to
+                             FILE-2 and so on, and none writes no file
+  nyx web shot --marks FILE  with the reference of each element on it; goes
+                             with each of these
   nyx web status             say where the page is and who drives it
   nyx web batch STEP...      run up to 20 of these commands one after the other,
                              each STEP one argument, such as 'type e4 \"a b\"',
@@ -140,7 +154,7 @@ The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.
 References look like e14 (from open and read), prompts like p2 (from
 needs-permission). --timeout works with every command (default: 30, and 10
-for wait with --text, --gone or --quiet).
+for wait with --text, --gone, --quiet or --changed).
 ";
 
 /// The arguments of the program a web pane holds (see `web_pane`). A
@@ -662,10 +676,14 @@ fn web_words(mut words: Vec<String>, cwd: impl Fn() -> Result<PathBuf, String>) 
         }
     }
     let shot = words.first().is_some_and(|w| w == "shot");
-    let mut files = words.iter_mut().skip(1).filter(|w| *w != "--marks");
-    if let (true, Some(file), None) = (shot, files.next(), files.next())
-        && !file.is_empty()
-    {
+    let mut plain = words.iter_mut().skip(1).filter(|w| !matches!(w.as_str(), "--marks" | "--small" | "--changes"));
+    let file = match (plain.next(), plain.next(), plain.next()) {
+        (Some(file), None, _) => Some(file),
+        // The first is the element the picture is of.
+        (Some(_), Some(file), None) => Some(file),
+        _ => None,
+    };
+    if let Some(file) = file.filter(|file| shot && !file.is_empty()) {
         *file = absolute(file)?;
     }
     Ok(words)
@@ -1450,7 +1468,10 @@ mod tests {
         assert_eq!(run(&["shot", "--marks"]), ["shot", "--marks"]);
         assert_eq!(run(&["shot"]), ["shot"]);
         assert_eq!(run(&["shot", ""]), ["shot", ""]);
-        assert_eq!(run(&["shot", "a", "b"]), ["shot", "a", "b"]);
+        assert_eq!(run(&["shot", "e14", "b.png"]), ["shot", "e14", "/w/site/b.png"]);
+        assert_eq!(run(&["shot", "--small", "a.png", "--marks"]), ["shot", "--small", "/w/site/a.png", "--marks"]);
+        assert_eq!(run(&["shot", "--changes", "a.png"]), ["shot", "--changes", "/w/site/a.png"]);
+        assert_eq!(run(&["shot", "a", "b", "c"]), ["shot", "a", "b", "c"]);
         assert_eq!(run(&["open", "a"]), ["open", "a"]);
     }
 

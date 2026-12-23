@@ -72,6 +72,17 @@ pub struct Snapshot {
     /// that was asked for and the page tells.
     #[serde(default)]
     pub main: Option<Vec<(usize, usize)>>,
+    /// What takes much of the view and has no words here, if there is one.
+    #[serde(default)]
+    pub wordless: Option<Wordless>,
+}
+
+/// An element whose words, if it has any, are only in its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Wordless {
+    pub id: u32,
+    /// Else a picture.
+    pub canvas: bool,
 }
 
 /// A key an agent can press in a page. None of them is a shortcut of NyX's.
@@ -254,16 +265,38 @@ pub struct Look {
     pub width: f64,
     pub height: f64,
     /// How far the page is scrolled.
+    #[serde(default)]
+    pub x: f64,
     pub y: f64,
     /// The elements with a reference that are in view, when asked for.
     #[serde(default)]
     pub things: Vec<Thing>,
+    /// Where the element is that was asked for.
+    #[serde(default)]
+    pub part: Option<Part>,
+    /// The fields whose text is not to be told, and the language the page says
+    /// it is in, when its picture is to be read.
+    #[serde(default)]
+    pub hidden: Vec<[f64; 4]>,
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// What of an element is in view.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Part {
+    #[serde(rename = "box")]
+    pub area: [f64; 4],
+    /// Some of it is not.
+    pub cut: bool,
 }
 
 /// Where an element is: boxes of left, top, width and height.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Thing {
     pub id: u32,
+    #[serde(default)]
+    pub name: String,
     pub boxes: Vec<[f64; 4]>,
     /// Those of what is written in it.
     #[serde(default)]
@@ -523,8 +556,13 @@ pub fn look(next: Option<u32>) -> String {
     call("look", &[quote(&next)])
 }
 
-pub fn parse_look(json: &str) -> Result<Look, String> {
-    present(parse(json)?)
+/// The same, and where element `id` is. `words`: the picture is to be read.
+pub fn look_at(next: Option<u32>, id: Option<u32>, words: bool) -> String {
+    call("look", &[quote(&next), quote(&id), quote(&words)])
+}
+
+pub fn parse_look(json: &str) -> Result<Found<Look>, String> {
+    parse(json)
 }
 
 /// A call to the script that also answers where the script is missing, as
@@ -624,6 +662,7 @@ mod tests {
         assert_eq!(arguments(&roll(None, Way::Bottom, 1), "roll"), serde_json::json!([null, "bottom", 1]));
         assert_eq!(arguments(&look(None), "look"), serde_json::json!([null]));
         assert_eq!(arguments(&look(Some(7)), "look"), serde_json::json!([7]));
+        assert_eq!(arguments(&look_at(None, Some(4), true), "look"), serde_json::json!([null, 4, true]));
         for name in ["describeAt", "aimAt", "roll", "rolled", "stay", "look"] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
@@ -635,9 +674,14 @@ mod tests {
         let rolled = Rolled { ms: 0, edge: Some(Edge::Bottom), other: true };
         assert_eq!(parse_rolled(r#"{"ms":0,"edge":"bottom","other":true}"#), Ok(Found::Yes(rolled)));
         assert_eq!(parse_rolled(r#"{"stale":true}"#), Ok(Found::Stale));
-        let seen = parse_look(r#"{"width":1280,"height":900,"y":12,"things":[{"id":3,"boxes":[[1,2,3,4.5]],"texts":[]}],"next":4}"#).unwrap();
+        let seen = parse_look(r#"{"width":1280,"height":900,"y":12,"things":[{"id":3,"boxes":[[1,2,3,4.5]],"texts":[]}],"next":4}"#);
+        let Ok(Found::Yes(seen)) = seen else { panic!("{seen:?}") };
         assert_eq!((seen.width, seen.y, seen.things[0].boxes[0][3]), (1280.0, 12.0, 4.5));
         assert!(parse_look(r#"{"error":"the page is not ready"}"#).is_err());
+        assert_eq!(parse_look(r#"{"stale":true}"#), Ok(Found::Stale));
+        let part = r#"{"width":1280,"height":900,"x":3,"y":12,"part":{"box":[1,2,3,4],"cut":true},"hidden":[[5,6,7,8]],"language":"vi"}"#;
+        let Ok(Found::Yes(seen)) = parse_look(part) else { panic!() };
+        assert_eq!((seen.x, seen.part, seen.hidden.len(), seen.language.as_deref()), (3.0, Some(Part { area: [1.0, 2.0, 3.0, 4.0], cut: true }), 1, Some("vi")));
     }
 
     #[test]

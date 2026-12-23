@@ -8,7 +8,7 @@ use super::Frame;
 use super::browser::{Browser, Fetching, State};
 use super::chrome::Chrome;
 use crate::browsing::Engine;
-use crate::webmarks::Marks;
+use crate::webpictures::Wait;
 
 pub enum View {
     WebKit(Browser),
@@ -53,7 +53,9 @@ impl View {
         fn fetching(&self) -> Fetching;
         fn rests(&self) -> bool;
         fn eval(&self, tag: u64, script: &str, gesture: bool);
-        fn shot(&self, tag: u64, marks: Option<Marks>);
+        fn shot(&self, tag: u64);
+        fn watch(&self, tag: u64, wait: Wait);
+        fn unwatch(&self);
         fn take_keys(&self);
         fn give_keys(&self, content: &AnyObject);
         fn has_keys(&self) -> bool;

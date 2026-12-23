@@ -527,3 +527,31 @@ fn the_receiver_always_catches_up() {
         assert!(sim.pixels_sent() > 0);
     }
 }
+
+#[test]
+fn two_pictures_are_compared_as_an_observer_would() {
+    let before = Image {
+        width: W,
+        height: H,
+        rgb: vec![240; (W * H * 3) as usize],
+    };
+    let mut now = before.clone();
+    let compare = |now: &Image| since(&before, now, Geometry::default(), &ObserveOptions { least: 32, ..options() });
+    assert_eq!(compare(&now), Since::Nothing);
+    // A stray pixel is no change; two places far apart are two parts.
+    now.blank(Rect::new(5, 5, 1, 1), [0; 3]);
+    assert_eq!(compare(&now), Since::Nothing);
+    let places = [Rect::new(20, 20, 30, 10), Rect::new(400, 280, 40, 20)];
+    for place in places {
+        now.blank(place, [0; 3]);
+    }
+    let Since::Parts(parts) = compare(&now) else { panic!() };
+    assert_eq!(parts.len(), 2);
+    for part in &parts {
+        assert!(places.iter().any(|p| part.map.part.contains(p)), "{:?}", part.map.part);
+        assert_eq!(part.image, now.crop(part.map.part, part.image.width, part.image.height));
+    }
+    now.blank(Rect::new(0, 0, W, H - 40), [90; 3]);
+    assert_eq!(compare(&now), Since::Most);
+    assert_eq!(compare(&now.reduced(2)), Since::Most);
+}

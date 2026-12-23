@@ -46,7 +46,9 @@ mod webdownloads;
 mod webfind;
 mod webhistory;
 mod webmarks;
+mod webocr;
 mod webpanes;
+mod webpictures;
 mod webreading;
 mod webstores;
 mod webtools;
@@ -7824,7 +7826,10 @@ impl App {
                 Effect::Acts => browser.acts(),
                 Effect::Eval { tag, script, gesture } => browser.eval(tag, &script, gesture),
                 Effect::ActsInside => browser.acts_inside(),
-                Effect::Shot { tag, marks } => browser.shot(tag, marks),
+                Effect::Shot { tag } => browser.shot(tag),
+                Effect::Make { tag, work } => webview::browser::make(id, tag, work),
+                Effect::Watch { tag, wait } => browser.watch(tag, wait),
+                Effect::Unwatch => browser.unwatch(),
                 Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
                 Effect::Form(to) => browser.allow_form(to.as_deref()),
                 // Done at once (see `web_effects`).
@@ -8662,13 +8667,12 @@ impl App {
                     self.on_page(pane, |page, now| page.holds(tag, idle, now));
                 }
                 Event::Shot { pane, tag, png } => {
-                    let write = |file: &std::path::Path| {
-                        let png = png?;
-                        std::fs::write(file, &png).ok()?;
-                        Some(webmarks::png_size(&png).unwrap_or_default().0)
-                    };
-                    self.on_page(pane, |page, now| page.shot(tag, write, now));
+                    self.on_page(pane, |page, now| page.shot(tag, png, |file, png| std::fs::write(file, png).is_ok(), now));
                 }
+                Event::Made { pane, tag, made } => {
+                    self.on_page(pane, |page, now| page.made(tag, made, |file, png| std::fs::write(file, png).is_ok(), now));
+                }
+                Event::Moved { pane, tag, moved } => self.on_page(pane, |page, now| page.moved(tag, moved, now)),
                 Event::NewTab { pane, url, front, asked } => {
                     let Some(wid) = self.panes.get(&pane).map(|p| p.window) else {
                         continue;

@@ -23,6 +23,7 @@ nyx web read --part N       # the next part of a long page
 nyx web read --find TEXT    # only the lines around TEXT, from all of the page
 nyx web read --changes      # only what is new since you were last given the text
 nyx web read --main         # without menus, side columns and footers
+nyx web read --ocr [REF]    # the words in the picture of what is in view, or of one element
 nyx web click REF           # click a link or a button
 nyx web type REF TEXT       # type TEXT into a field (TEXT is one argument: quote it)
 nyx web press KEY [REF]     # press a key on an element, or where the focus is
@@ -30,11 +31,15 @@ nyx web wait [PROMPT]       # wait for the person's answer, or for the page back
 nyx web wait --text TEXT    # wait until TEXT is on the page (quote it)
 nyx web wait --gone TEXT    # wait until TEXT is no longer on the page
 nyx web wait --quiet        # wait until the page stops changing
+nyx web wait --changed      # wait until something in view looks different and is at rest
 nyx web back | forward | reload
 nyx web shot FILE.png       # save what the page shows now
 nyx web status              # where the page is and who drives it
 nyx web scroll [up|down|top|bottom] [N] [REF]   # N screens; REF: that list or box
-nyx web shot --marks FILE.png   # the picture with the references written on it
+nyx web shot --changes FILE.png # only what looks different since your last picture
+nyx web shot REF FILE.png       # only this element
+nyx web shot --small FILE.png   # all that is in view, reduced
+nyx web shot --marks FILE.png   # with the references written on it; goes with each of these
 nyx web click --at X,Y      # click a point of the picture: only for what has no reference
 nyx web click REF --file PATH   # click an upload button and give the page this file
 nyx web batch 'STEP' 'STEP'...  # several of these in one call
@@ -47,7 +52,7 @@ nyx web batch 'STEP' 'STEP'...  # several of these in one call
 page, or no longer is, after the command did what it does.
 
 `--timeout SECONDS` works with every command (default 30, and 10 for `wait`
-with `--text`, `--gone` or `--quiet`). Do not put an option right after the
+with `--text`, `--gone`, `--quiet` or `--changed`). Do not put an option right after the
 reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
 `--until-gone`: what stands there is the text.
 
@@ -141,15 +146,35 @@ STEPS
 
 ### Look when the text is not enough
 
-`read` first: it is quick and exact. When its text makes no sense, lacks
-something you can tell should be there, or the layout matters, look:
+Text is quick, exact and cheap; a picture costs more. Try in this order, and stop
+at the first that does:
 
-1. `nyx web shot --marks /tmp/page.png`, then open the file.
+1. `read --find TEXT`, when you know the words.
+2. `read --changes`, after a step on a page you read.
+3. `read`. A `note` at its end names a large canvas or image whose words are not
+   in the text, and the commands for it.
+4. `read --ocr REF`, or `read --ocr` for all in view: words that are only drawn,
+   each line after its point for `click --at`. They are recognised and may be
+   wrong (`0` for `O`, a lost accent): check a number or a code that matters
+   in a picture of the element.
+5. `shot --changes FILE` after a step when you had a picture before; `shot REF FILE`
+   for one element; `shot --small FILE` for the layout.
+6. `shot FILE`, only when the reduced one is not sharp enough.
+
+The `note` of a picture says how a point of it becomes one for `click --at`, as in
+`a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at`: do that sum.
+`ok  nothing changed` writes no file. `shot --changes` can write several, all named
+in the reply. For something that has no words, such as a chart that loads, use
+`wait --changed`, then `shot --changes`.
+
+To act by what you see:
+
+1. `nyx web shot --small --marks /tmp/page.png`, then open the file.
 2. Act by the numbers in it: `nyx web click e14`. A tag has the colour of the
    outline it belongs to.
 3. Only for what has no number, such as a map or a drawing, use
    `nyx web click --at X,Y`. X and Y are px of the page from the top left of
-   what shows; the `note` of `shot` says how large that is. When it says that
+   what shows; the `note` of `shot` says how to get them. When it says that
    the picture has 2 dots to a px, halve what you measure in it. The reply says
    what was there: `clicked e14 “Save”` or `clicked <canvas> at 300,200`. Take
    a new picture after the page moved.
@@ -205,7 +230,7 @@ end of a later `read` or `status`), or which part of a long page this is.
 | `ok` | Go on. |
 | `needs-permission pN` | The person must answer in NyX. The action has not run. Say what you are waiting for, then run `nyx web wait pN --timeout 120`. |
 | `denied` | The person said no. Do not try the same thing again or another way round; say so and ask how to go on. |
-| `timed-out` | For a prompt: no answer yet, and it stays. Wait again, or ask the person to look at NyX. After `wait --text`, `--gone` or `--quiet`, or a step with `--until-text` or `--until-gone`: `read` the page and decide; the step was done if the reply says so. |
+| `timed-out` | For a prompt: no answer yet, and it stays. Wait again, or ask the person to look at NyX. After `wait --text`, `--gone`, `--quiet` or `--changed`, or a step with `--until-text` or `--until-gone`: `read` the page and decide; the step was done if the reply says so. |
 | `paused` | The person took the page over. Run `nyx web wait` until it comes back. |
 | `resumed` | The page is back. The line lists what the person changed: read the page again before going on. |
 | `stale-ref` | `read` again and use the new references. If it says the page is going on to another, nothing was done: `nyx web wait --quiet`, then `read`. |
@@ -320,4 +345,4 @@ nyx web press Return e2               # needs-permission p1: submit form
 nyx web wait p1 --timeout 120
 ```
 
-Keep a picture: `nyx web shot /tmp/page.png`, then look at the file.
+Keep a picture for the person: `nyx web shot /tmp/page.png`.

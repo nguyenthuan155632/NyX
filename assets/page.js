@@ -65,6 +65,7 @@
   const command = method(Document, 'execCommand');
   const create = method(Document, 'createElementNS');
   const findInPage = method(Document, 'querySelectorAll');
+  const walkerOf = method(Document, 'createTreeWalker');
   const findInShadow = method(DocumentFragment, 'querySelectorAll');
   const bodyOf = getter(Document, 'body');
   const activeIn = getter(Document, 'activeElement');
@@ -1765,11 +1766,58 @@
     };
   };
 
+  // The largest thing in view whose words, if it has any, are only in its
+  // picture: a canvas nothing is said of, or a picture that takes much of a
+  // page with little else to read. What is there to look nice is none: it says
+  // so, has text over it, or lets clicks through.
+  const wordless = () => {
+    const part = shownPart();
+    const all = part.width * part.height;
+    let [found, size] = [null, 0];
+    for (const el of [...findInPage(document, 'canvas,img')].slice(0, 500)) {
+      const canvas = tag(el) === 'canvas';
+      if (!canvas && (tag(el) !== 'img' || hasAttr(el, 'alt'))) continue;
+      const left = cross(box(el), part);
+      if (!some(left) || left.width * left.height < Math.max(size, all * (canvas ? 0.1 : 0.3))) continue;
+      const cut = cross(left, leftOf(el, part));
+      if (!some(cut) || cut.width * cut.height < Math.max(size, all * (canvas ? 0.1 : 0.3))) continue;
+      if (['aria-label', 'aria-labelledby', 'aria-describedby', 'title'].some((name) => tidy(attr(el, name) ?? ''))) continue;
+      if (canvas && tidy(textIn(el))) continue;
+      if (['presentation', 'none'].includes(roleOf(el)) || !visible(el) || opacityOf(el) < 0.3) continue;
+      if (styleOf(el).pointerEvents === 'none' || !uncovered(el, cut)) continue;
+      let quiet = false;
+      for (let up = el; up; up = parentOf(up)) {
+        quiet ||= attr(up, 'aria-hidden') === 'true' || hasAttr(up, 'inert')
+          || (tag(up) === 'figure' && [...findAll(up, 'figcaption')].some((c) => tidy(textIn(c))));
+      }
+      if (quiet) continue;
+      [found, size] = [{ el, part: cut, canvas }, cut.width * cut.height];
+    }
+    if (!found) return null;
+    // The letters over it, and those anywhere in view.
+    let [over, near] = [0, 0];
+    const texts = walkerOf(document, root(document), 4);
+    for (let n = 0, node = texts.nextNode(); node && n < 5000; n++, node = texts.nextNode()) {
+      const letters = tidy(node.data).length;
+      const parent = parentNode(node);
+      if (letters === 0 || !parent || !isElement(parent) || SILENT.has(tag(parent))) continue;
+      const range = createRange(document);
+      range.selectNodeContents(node);
+      const b = range.getBoundingClientRect();
+      if (!some(cross(b, part)) || !visible(parent)) continue;
+      near += letters;
+      if (some(cross(b, found.part))) over += letters;
+    }
+    if (over > 20 || (!found.canvas && near > 400)) return null;
+    return { id: number(found.el), canvas: found.canvas };
+  };
+
   // `main`: also where in the text the main content is, null when the page does
   // not tell.
   const snapshot = (next, main = false) => {
     unused = Math.max(unused, next, 1);
     const seen = render(root(document), true, MOST_PAGE, main ? mainTurns() : null);
+    const lacks = wordless(); // It may get a number.
     return {
       title: cut(tidy(title(document)), 300),
       url: location.href,
@@ -1783,6 +1831,7 @@
       text: seen.text,
       over: seen.over,
       main: seen.main ?? null,
+      wordless: lacks,
     };
   };
 
@@ -2117,15 +2166,67 @@
     return { done: true };
   };
 
+  // The part of element `id` that is in view, and whether that is all of it.
+  const partOf = (id, part) => {
+    const el = element(id);
+    if (!visible(el)) throw new Error(`e${id} is not shown on the page`);
+    const frame = frameAround(el);
+    let all = boxHere(el);
+    if (!frame && !some(all)) {
+      // What is in it can show though it has no size of its own.
+      const range = createRange(document);
+      range.selectNodeContents(el);
+      all = range.getBoundingClientRect();
+    }
+    const left = cross(all, frame ? cross(part, boxHere(frame)) : leftOf(el, part));
+    if (some(left)) {
+      const cut = all.width - left.width > 1 || all.height - left.height > 1;
+      return { box: [left.left - part.left, left.top - part.top, left.width, left.height], cut };
+    }
+    if (frame || !some(all)) throw new Error(`e${id} is not in view`);
+    // How far what scrolls around it has to go.
+    const view = rollerOf(parentOf(el));
+    const page = view === pageView();
+    const around = page ? part : box(view);
+    const far = all.top + Math.min(all.height, around.height) / 2 - around.top - around.height / 2;
+    const screens = Math.min(Math.max(Math.round(Math.abs(far) / Math.max(around.height * 0.875, 40)), 1), 100);
+    if (Math.abs(far) < around.height / 2) throw new Error(`e${id} is not in view: it is beside what shows, or cut off by what is around it`);
+    const way = far > 0 ? 'down' : 'up';
+    throw new Error(`e${id} is out of view; scroll there first: nyx web scroll ${way} ${screens}${page ? '' : ` e${id}`}`);
+  };
+
+  // Where the fields are whose text is not to be told, also those in pages
+  // of the same site inside this one.
+  const hiddenFields = () => {
+    const found = [];
+    const search = (from) => {
+      for (const el of nodeType(from) === 9 ? findInPage(from, '*') : findInShadow(from, '*')) {
+        if (shadowRoot(el)) search(shadowRoot(el));
+        if (holdsSecret(el)) found.push(boxHere(el));
+        if (!['iframe', 'frame'].includes(tag(el))) continue;
+        let inner = null;
+        try {
+          inner = el.contentDocument;
+        } catch {
+          // Of another site.
+        }
+        if (inner) search(inner);
+      }
+    };
+    search(document);
+    return found;
+  };
+
   // How large the page shows, and how far it is scrolled. `next`: also where
   // each element with a reference is, numbered from there on as a `snapshot`
-  // does; null for none.
-  const look = (next) => {
+  // does; null for none. `id`: also where that element is. `words`: the
+  // picture is to be read, so also what must not be.
+  const look = (next, id = null, words = false) => {
     const part = shownPart();
     const things = [];
     const flat = (b) => [b.left - part.left, b.top - part.top, b.width, b.height];
+    if (mark?.timer) unmark(); // Of a step that is over: no picture has it.
     if (next !== null) {
-      if (mark?.timer) unmark(); // Of a step that is over.
       unused = Math.max(unused, next, 1);
       render(root(document), true, MOST_PAGE);
       for (const [id, ref] of byNumber) {
@@ -2141,10 +2242,20 @@
           range.selectNodeContents(el);
           texts = [...range.getClientRects()].slice(0, 12).map((b) => cross(b, left)).filter(some);
         }
-        things.push({ id, boxes: boxes.map(flat), texts: texts.map(flat) });
+        things.push({ id, name: cut(nameOf(el), 80), boxes: boxes.map(flat), texts: texts.map(flat) });
       }
     }
-    return { width: part.width, height: part.height, y: Math.round(scrollY), things, next: unused > 0 ? unused : null };
+    return {
+      width: part.width,
+      height: part.height,
+      x: Math.round(scrollX),
+      y: Math.round(scrollY),
+      things,
+      next: unused > 0 ? unused : null,
+      part: id === null ? null : partOf(id, part),
+      hidden: words ? hiddenFields().map((b) => cross(b, part)).filter(some).map(flat) : [],
+      language: words ? attr(root(document), 'lang') : null,
+    };
   };
 
   // --- Scrolling --------------------------------------------------------

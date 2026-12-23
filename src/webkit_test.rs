@@ -1,0 +1,367 @@
+//! A real WKWebView, driven through the app's own rules (`browsing::Page`)
+//! as in the app: only its window is left out, and nothing is shown, takes the
+//! focus or asks for anything. WebKit needs the main thread, so this is a
+//! program of its own: `cargo test -p nyx --test webkit -- --ignored`.
+#![allow(dead_code, unused_imports, unused_macros)]
+
+mod actions;
+mod adblock;
+mod backdrop;
+mod bookmarks;
+mod browsing;
+mod cli;
+mod closing;
+mod commands;
+mod config;
+mod confirm;
+mod emoji;
+mod find;
+mod finder;
+mod git;
+mod gitpanel;
+mod groups;
+mod history;
+mod input;
+mod instance;
+mod pagescript;
+mod panes;
+mod paths;
+mod popup;
+mod preview;
+mod previewing;
+mod recent;
+mod render;
+mod scene;
+mod search;
+mod session;
+mod setup;
+mod sidebar;
+mod sidebar_menu;
+mod sitesettings;
+mod startup;
+mod status;
+mod tabs;
+mod terminal;
+mod tips;
+mod ui;
+mod watermark;
+mod webbatch;
+mod webchanges;
+mod webdialogs;
+mod webdownloads;
+mod webfind;
+mod webhistory;
+mod webmarks;
+mod webocr;
+mod webpanes;
+mod webpictures;
+mod webreading;
+mod webstores;
+mod webtools;
+mod webview;
+
+/// As in `main.rs`.
+const MIN_WINDOW: (f64, f64) = (360.0, 240.0);
+
+fn main() {
+    if !std::env::args().any(|a| a == "--ignored" || a == "--include-ignored") {
+        return println!("ignored: runs WebKit; pass --ignored");
+    }
+    real::all();
+}
+
+mod real {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use objc2::rc::{Allocated, Retained, autoreleasepool};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::{class, msg_send, msg_send_id, sel};
+
+    use crate::browsing::{Effect, Page, Profile, Shared, parse_command};
+    use crate::webview::browser::{self, Browser, Event};
+    use crate::webview::testsite::{self, Drives, Folder, Server};
+    use crate::webview::{Frame, nsstring};
+
+    const COMPLEX: &str = include_str!("../crates/nyx-sight/testdata/complex.html");
+
+    struct Rig {
+        page: Page,
+        browser: Browser,
+        content: Retained<AnyObject>,
+        _window: Retained<AnyObject>,
+        ticket: u64,
+        replies: HashMap<u64, String>,
+        folder: Folder,
+        snapshots: Vec<Duration>,
+        asked: Option<Instant>,
+    }
+
+    /// A window that says it shows, though it never does: a page that is hidden
+    /// stops its animations, and those are to be seen through.
+    fn window_class() -> &'static AnyClass {
+        extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
+            Bool::YES
+        }
+        extern "C" fn seen(_: &AnyObject, _: Sel) -> usize {
+            1 << 1
+        }
+        let mut class = ClassBuilder::new("NyXTestWindow", class!(NSWindow)).expect("one class");
+        // SAFETY: the types of the two getters, as AppKit declares them.
+        unsafe {
+            class.add_method(sel!(isVisible), yes as extern "C" fn(_, _) -> _);
+            class.add_method(sel!(occlusionState), seen as extern "C" fn(_, _) -> _);
+        }
+        class.register()
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            // SAFETY: AppKit's messages on the main thread. The window is never
+            // ordered in, and the app may not become active.
+            let (window, content) = unsafe {
+                let app: Retained<AnyObject> = msg_send_id![class!(NSApplication), sharedApplication];
+                let _: bool = msg_send![&app, setActivationPolicy: 2isize];
+                let alloc: Allocated<AnyObject> = msg_send_id![window_class(), alloc];
+                let frame = Frame { x: 0.0, y: 0.0, w: 1600.0, h: 1000.0 };
+                let window: Retained<AnyObject> = msg_send_id![alloc, initWithContentRect: frame, styleMask: 0usize, backing: 2usize, defer: Bool::YES];
+                let _: () = msg_send![&window, setReleasedWhenClosed: Bool::NO];
+                let content: Retained<AnyObject> = msg_send_id![&window, contentView];
+                (window, content)
+            };
+            let browser = Browser::new(&content, 1, Profile::Private).expect("a web view");
+            let page = Page::new(Profile::Private, Some("claude".into()), &Shared::default());
+            let rig = Rig {
+                page,
+                browser,
+                content,
+                _window: window,
+                ticket: 0,
+                replies: HashMap::new(),
+                folder: Folder::new(),
+                snapshots: Vec::new(),
+                asked: None,
+            };
+            rig.size(1000.0, 700.0);
+            rig
+        }
+
+        fn size(&self, w: f64, h: f64) {
+            self.browser.place(&self.content, Some(Frame { x: 0.0, y: 0.0, w, h }));
+        }
+
+        fn effects(&mut self, effects: Vec<Effect>) {
+            let b = &self.browser;
+            for effect in effects {
+                match effect {
+                    Effect::Reply { ticket, text } => drop(self.replies.insert(ticket, text)),
+                    Effect::Load(url) => b.load(&url),
+                    Effect::Back => b.back(),
+                    Effect::Forward => b.forward(),
+                    Effect::Reload => b.reload(),
+                    Effect::Stop => b.stop(),
+                    Effect::Acts => b.acts(),
+                    Effect::ActsInside => b.acts_inside(),
+                    Effect::Eval { tag, script, gesture } => b.eval(tag, &script, gesture),
+                    Effect::Shot { tag } => {
+                        self.asked = Some(Instant::now());
+                        b.shot(tag);
+                    }
+                    Effect::Make { tag, work } => browser::make(1, tag, work),
+                    Effect::Watch { tag, wait } => b.watch(tag, wait),
+                    Effect::Unwatch => b.unwatch(),
+                    Effect::Guard(hosts) => b.guard(hosts.as_deref()),
+                    Effect::Form(to) => b.allow_form(to.as_deref()),
+                    Effect::Redraw => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert_eq!(self.page.view().prompt, None, "nobody is asked anything");
+        }
+
+        fn look(&mut self) {
+            let effects = self.page.changed(self.browser.state(), Instant::now());
+            self.effects(effects);
+        }
+
+        fn event(&mut self, event: Event) {
+            let now = Instant::now();
+            let write = |file: &std::path::Path, png: &[u8]| std::fs::write(file, png).is_ok();
+            let effects = match event {
+                Event::Changed(_) => return self.look(),
+                Event::Committed(_) => {
+                    self.look();
+                    self.page.committed(now)
+                }
+                Event::Ready { since, .. } => {
+                    self.look();
+                    self.page.ready(since, now)
+                }
+                Event::Finished(_) => {
+                    self.look();
+                    self.page.finished(now)
+                }
+                Event::Failed { url, failure, .. } => self.page.failed(url, failure, now),
+                Event::Evaluated { tag, result, .. } => {
+                    self.page.fetches(self.browser.fetching());
+                    self.page.evaluated(tag, result, now)
+                }
+                Event::Holds { tag, idle, .. } => {
+                    self.look();
+                    self.page.holds(tag, idle, now)
+                }
+                Event::Shot { tag, png, .. } => {
+                    self.snapshots.extend(self.asked.take().map(|at| at.elapsed()));
+                    self.page.shot(tag, png, write, now)
+                }
+                Event::Made { tag, made, .. } => self.page.made(tag, made, write, now),
+                Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
+                other => panic!("{other:?}"),
+            };
+            self.effects(effects);
+        }
+
+        /// Lets things happen for a moment.
+        fn pass(&mut self) {
+            // SAFETY: Foundation's messages, on the main thread.
+            autoreleasepool(|_| unsafe {
+                let turns: Retained<AnyObject> = msg_send_id![class!(NSRunLoop), currentRunLoop];
+                let until: Retained<AnyObject> = msg_send_id![class!(NSDate), dateWithTimeIntervalSinceNow: 0.005f64];
+                let _: bool = msg_send![&turns, runMode: &*nsstring("kCFRunLoopDefaultMode"), beforeDate: &*until];
+            });
+            for event in browser::take_events() {
+                self.event(event);
+            }
+            let now = Instant::now();
+            if self.page.wake().is_some_and(|at| at <= now) {
+                self.look();
+                let effects = self.page.tick(now);
+                self.effects(effects);
+            }
+        }
+    }
+
+    impl Drives for Rig {
+        fn web(&mut self, words: &[&str], timeout: Option<Duration>) -> String {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            self.look();
+            self.ticket += 1;
+            let (ticket, by) = (self.ticket, Instant::now() + Duration::from_secs(30));
+            let effects = self.page.command(ticket, "claude", parse_command(&words).unwrap(), timeout, Instant::now());
+            self.effects(effects);
+            loop {
+                if let Some(said) = self.replies.remove(&ticket) {
+                    println!("{words:?}\n    {}", said.replace('\n', "\n    "));
+                    return said;
+                }
+                assert!(Instant::now() < by, "no reply to {words:?}");
+                self.pass();
+            }
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.folder.0.join(name)
+        }
+    }
+
+    pub fn all() {
+        let mut rig = Rig::new();
+        reads(&mut rig);
+        testsite::sees_little(&mut rig);
+        costs(&mut rig);
+        println!("all good");
+    }
+
+    /// What there was before, which only ran in Chrome so far.
+    fn reads(rig: &mut Rig) {
+        let server = Server::start(|_, _| {
+            testsite::html(
+                "<title>Plain</title><nav><a href=/a>Menu</a></nav><main><h1>Orders</h1><p id=n>Three open</p>\
+                 <button onclick=\"n.textContent='Four open'\">Add</button><button disabled>Off</button>\
+                 <label><input type=checkbox checked> Mail me</label><label>Pin <input type=password value=1234></label></main><footer>Imprint</footer>",
+            )
+        });
+        rig.web(&["open", &server.url("/")], None);
+        let all = rig.web(&["read"], None);
+        for want in ["# Orders", "Three open", "Menu", "Imprint", "Off", "(disabled)", "check Mail me: true", "(not shown)"] {
+            assert!(all.contains(want), "{want}: {all}");
+        }
+        assert!(!all.contains("1234"));
+        let main = rig.web(&["read", "--main"], None);
+        assert!(main.contains("Three open") && !main.contains("Imprint") && !main.contains("Menu"), "{main}");
+        assert!(rig.web(&["read", "--changes"], None).starts_with("ok  no changes"));
+        let add = all.split('[').find_map(|m| m.split_once(" Add]").map(|(id, _)| id.to_string())).expect("a button");
+        rig.web(&["click", &add], None);
+        let changes = rig.web(&["read", "--changes"], None);
+        assert!(changes.starts_with("ok  1 change\n") && changes.contains("Four open") && !changes.contains("# Orders\n\nThree"), "{changes}");
+        assert!(rig.web(&["read", "--find", "four"], None).starts_with("ok  1 match"));
+    }
+
+    /// The processor time spent so far: by this program, and by WebKit's
+    /// processes that draw the page.
+    #[allow(deprecated)]
+    fn used(rig: &Rig) -> [Duration; 2] {
+        let of = |pid: i32| {
+            // SAFETY: fills the struct it is given, of the kind it is told.
+            let (failed, of) = unsafe {
+                let mut of: libc::rusage_info_v2 = std::mem::zeroed();
+                (libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut of).cast()), of)
+            };
+            let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+            // SAFETY: as above; it cannot fail.
+            unsafe {
+                libc::mach_timebase_info(&mut base);
+            }
+            let ticks = if failed == 0 { of.ri_user_time + of.ri_system_time } else { 0 };
+            Duration::from_nanos(ticks * u64::from(base.numer) / u64::from(base.denom.max(1)))
+        };
+        // SAFETY: on the main thread; both are asked for before they are used.
+        let pids: Vec<i32> = unsafe {
+            let views: Retained<AnyObject> = msg_send_id![&msg_send_id![&rig.content, superview] as &Retained<AnyObject>, subviews];
+            let view: Retained<AnyObject> = msg_send_id![&views, lastObject];
+            let mut pids = Vec::new();
+            if msg_send![&view, respondsToSelector: sel!(_webProcessIdentifier)] {
+                pids.push(msg_send![&view, _webProcessIdentifier]);
+            }
+            if msg_send![&view, respondsToSelector: sel!(_gpuProcessIdentifier)] {
+                pids.push(msg_send![&view, _gpuProcessIdentifier]);
+            }
+            pids
+        };
+        assert!(pids.len() == 2, "WebKit's processes");
+        [of(std::process::id() as i32), pids.into_iter().map(of).sum()]
+    }
+
+    /// How long a snapshot takes, and what a wait costs.
+    fn costs(rig: &mut Rig) {
+        let server = Server::start(|_, _| (String::new(), COMPLEX.into()));
+        rig.web(&["open", &server.url("/")], None);
+        let file = rig.file("cost.png");
+        let file = file.to_str().unwrap();
+        for (w, h) in [(600.0, 700.0), (1000.0, 700.0), (1600.0, 1000.0)] {
+            rig.size(w, h);
+            rig.web(&["wait", "--quiet"], Some(Duration::from_secs(3)));
+            rig.snapshots.clear();
+            for _ in 0..7 {
+                rig.web(&["shot", file], None);
+            }
+            rig.snapshots.sort();
+            let mut share = |act: &mut dyn FnMut(&mut Rig)| {
+                let (before, since) = (used(rig), Instant::now());
+                act(rig);
+                let (after, took) = (used(rig), since.elapsed().as_secs_f64());
+                [0, 1].map(|i| format!("{:.1} %", (after[i] - before[i]).as_secs_f64() / took * 100.0)).join(" and ")
+            };
+            let idle = share(&mut |rig| {
+                let since = Instant::now();
+                while since.elapsed() < Duration::from_secs(3) {
+                    rig.pass();
+                }
+            });
+            // The page has a spinner, so no two snapshots are the same.
+            let waits = share(&mut |rig| drop(rig.web(&["wait", "--changed"], Some(Duration::from_secs(5)))));
+            println!("  {w}x{h}: a picture as PNG in {:?}; of a core for this program and WebKit's: idle {idle}, waiting {waits}", rig.snapshots[3]);
+        }
+    }
+}

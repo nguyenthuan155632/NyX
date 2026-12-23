@@ -5,8 +5,8 @@ top. Type to narrow the list; Return puts the selected command at the
 focused pane's prompt without running it, so you can change it and press
 Return yourself. ⇧⌘H again, Esc or a click outside closes it.
 
-The ⇧⌘H chip in the title bar, left of ⌘P, opens it too; it shows
-wherever the tabs leave room for it.
+The **History** ⇧⌘H chip in the title bar, left of **Files** ⌘P, opens it too;
+it shows wherever the tabs leave room for it.
 
 <p align="center">
   <img src="screenshots/history.png" width="820" alt="The command history over a shell: past commands, the newest first, each with how long ago it ran">

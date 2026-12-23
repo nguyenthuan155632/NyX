@@ -19,7 +19,7 @@ use super::engine::{SCALE, lock};
 use super::keys;
 use super::live::{Live, Picture};
 use super::tab::{self, Button, Handle, Input, List, Mods, Msg, Progress, Told};
-use crate::webmarks::Marks;
+use crate::webpictures::Wait;
 use crate::webview::browser::{self, Event, Fetching, Span, State, To};
 use crate::webview::{Frame, ns_text, nsstring};
 
@@ -52,18 +52,6 @@ struct Point {
 // SAFETY: laid out as CGPoint, two CGFloats.
 unsafe impl Encode for Point {
     const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Size {
-    w: f64,
-    h: f64,
-}
-
-// SAFETY: laid out as CGSize, two CGFloats.
-unsafe impl Encode for Size {
-    const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
 }
 
 #[repr(transparent)]
@@ -110,7 +98,7 @@ unsafe extern "C" {
 }
 
 /// Has `work` done on the main thread, soon.
-pub(super) fn on_main(work: fn()) {
+pub fn on_main(work: fn()) {
     extern "C" fn run(work: *mut c_void) {
         // SAFETY: the function pointer that was given below.
         let work: fn() = unsafe { std::mem::transmute(work) };
@@ -195,9 +183,6 @@ pub(super) fn stays(pane: u64) {
 /// Shows what the tab of `pane` told that is no event.
 pub(super) fn shows(pane: u64, told: Told) {
     let Some(e) = of_pane(pane) else {
-        if let Told::Shot { tag, .. } = told {
-            browser::push(Event::Shot { pane, tag, png: None });
-        }
         return;
     };
     match told {
@@ -240,29 +225,6 @@ pub(super) fn shows(pane: u64, told: Told) {
                 let _: bool = msg_send![&board, setString: &*nsstring(&text), forType: &*nsstring(TEXT)];
             }
         }
-        Told::Shot { tag, png, marks } => {
-            let png = png.and_then(|png| match &marks {
-                // SAFETY: on the main thread.
-                Some(marks) if !marks.list.is_empty() => unsafe { marked(&png, marks) },
-                _ => Some(png),
-            });
-            browser::push(Event::Shot { pane, tag, png });
-        }
-    }
-}
-
-/// `png` with `marks` drawn in it.
-unsafe fn marked(png: &[u8], marks: &Marks) -> Option<Vec<u8>> {
-    let (w, h) = crate::webmarks::png_size(png)?;
-    let size = Size { w: f64::from(w) / SCALE, h: f64::from(h) / SCALE };
-    // SAFETY: the NSData copies the bytes; an NSImage or nil comes of it.
-    unsafe {
-        let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: png.as_ptr().cast::<c_void>(), length: png.len()];
-        let image: Option<Retained<AnyObject>> = msg_send_id![msg_send_id![class!(NSImage), alloc], initWithData: &*data];
-        let image = image?;
-        let _: () = msg_send![&image, setSize: size];
-        browser::draw_marks(&image, marks, Frame { x: 0.0, y: 0.0, w: size.w, h: size.h });
-        browser::png_data(&image)
     }
 }
 
@@ -622,8 +584,17 @@ impl Chrome {
         self.send(Msg::Eval { tag, script: script.into(), gesture });
     }
 
-    pub fn shot(&self, tag: u64, marks: Option<Marks>) {
-        self.send(Msg::Shot { tag, marks });
+    pub fn shot(&self, tag: u64) {
+        self.send(Msg::Shot { tag });
+    }
+
+    /// See `Browser::watch`: here the frames that come anyway tell.
+    pub fn watch(&self, tag: u64, wait: Wait) {
+        self.tab.live.watch(Some((tag, wait)));
+    }
+
+    pub fn unwatch(&self) {
+        self.tab.live.watch(None);
     }
 
     /// Makes the page take the keys (see `Browser::take_keys`).
