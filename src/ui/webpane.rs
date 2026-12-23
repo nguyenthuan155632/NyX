@@ -16,10 +16,12 @@ use super::git::widgets::{
 };
 use super::webextras::{
     self, Dialog, Downloads, Find, List, Suggestions, Tool, dialog_height, downloads_beside, draw_dialog, draw_downloads, draw_find, draw_list,
-    draw_chrome, draw_private, draw_suggestions, draw_tool, find_height, no_room, suggestions_height,
+    draw_engine, draw_private, draw_suggestions, draw_tool, find_height, no_room, suggestions_height,
 };
 use super::{Hit, Ui, tab_field, white};
+use crate::actions::Action;
 use crate::browsing::{Ask, Driver, Engine, Failure, LogLine, Profile, Prompt, Shown, Verb, View};
+use crate::commands;
 use crate::pagescript::{FormField, Submit};
 use crate::scene::{Font, Measure, Prim, Rect, Rgba, rgb};
 
@@ -116,6 +118,8 @@ const CRAMPED: &str = "Make this pane bigger";
 /// The field of the address keeps this much when the small buttons are
 /// placed, in points: one more goes in only if it does.
 const FIELD_KEEPS: f32 = 170.0;
+/// And this much, or its site's whole name, beside what draws the page.
+const ENGINE_KEEPS: f32 = 120.0;
 /// The narrowest address row with a ✕: that of a pane 180 points wide, less its
 /// border.
 const CLOSES: f32 = 176.0;
@@ -759,12 +763,6 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
             x += w + 6.0 * s;
         }
     }
-    if view.engine == Engine::Chrome {
-        let w = draw_chrome(ui, out, x, cy, end - x - 60.0 * s);
-        if w > 0.0 {
-            x += w + 6.0 * s;
-        }
-    }
     // The first is the last to go.
     let tools = [extras.bigger.map(Tool::Bigger), extras.star.map(Tool::Star), extras.shield.map(Tool::Shield)];
     for tool in tools.into_iter().flatten() {
@@ -777,6 +775,16 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
         let hit = draw_tool(ui, out, Rect::new(end, cy - 13.0 * s, 26.0 * s, 26.0 * s), tool, hover);
         answer_to(ui, index, hit.into_iter().collect());
         end -= 4.0 * s;
+    }
+    // What draws the page goes before any of the address does.
+    if !narrow {
+        let host = clean(view.url);
+        let host = ui.width(parts(&host).host, Font::MonoBold, 12.5 * s) + 40.0 * s;
+        let room = end - x - 6.0 * s - host.max(ENGINE_KEEPS * s);
+        if let Some(r) = draw_engine(ui, out, (x, cy), room, view.engine, ui.hover == Hit::WebEngine(index)) {
+            ui.hits.push((r, Hit::WebEngine(index)));
+            x += r.w + 6.0 * s;
+        }
     }
     let field = Rect::new(x, cy - 14.0 * s, (end - x).max(0.0), 28.0 * s);
     let hit = Hit::WebAddress(index);
@@ -822,10 +830,11 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
     }
     let (bold, quiet) = ((Font::MonoBold, 12.5 * s, TEXT), (Font::Mono, 12.5 * s, DIM));
     let host = ui.width(p.host, bold.0, bold.1);
-    let kw = keycap_width(ui, "⌘L");
+    let edit = commands::keys(Action::WebPage);
+    let kw = keycap_width(ui, edit);
     let key_x = field.x + field.w - 5.0 * s - kw;
     if !narrow && key_x - 8.0 * s - x >= host {
-        keycap(ui, out, key_x, cy, "⌘L", DIM);
+        keycap(ui, out, key_x, cy, edit, DIM);
         end = key_x - 8.0 * s;
     }
     if url.is_empty() {
@@ -1344,7 +1353,7 @@ fn prompt(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, sheet: Sheet, keys: bool, i
 /// lowest of their rows with room, without its words when they do not fit.
 fn keyboard_hint(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, buttons: &[(Rect, Button)]) {
     let s = ui.s;
-    let (keys, words) = ("⌥⌘.", "Answer from the keyboard");
+    let (keys, words) = (commands::keys(Action::WaitingPage), "Answer from the keyboard");
     let style = (Font::UiMedium, 13.0 * s, TEXT);
     let kw = keycap_width(ui, keys);
     let ww = ui.width(words, style.0, style.1);
@@ -1946,7 +1955,7 @@ mod tests {
 
     /// The hits of a wide pane, without its address row.
     fn answers(page: &Page) -> Vec<Hit> {
-        let row = |h: &Hit| matches!(h, Hit::WebBack(_) | Hit::WebForward(_) | Hit::WebReload(_) | Hit::WebAddress(_) | Hit::WebSystem(_) | Hit::WebClose(_));
+        let row = |h: &Hit| matches!(h, Hit::WebBack(_) | Hit::WebForward(_) | Hit::WebReload(_) | Hit::WebAddress(_) | Hit::WebSystem(_) | Hit::WebClose(_) | Hit::WebEngine(_));
         drawn(page, pane(744.0, 800.0), 1.0, true).hits.into_iter().map(|h| h.1).filter(|h| !row(h)).collect()
     }
 
@@ -2399,6 +2408,49 @@ mod tests {
             assert!((bigger || !star) && (star || !shield), "{w}");
         }
         assert!(drawn_with(&page, &extras, pane(700.0, 300.0), 1.0, true).text().contains("Private"));
+    }
+
+    #[test]
+    fn what_draws_the_page_is_said_until_the_address_needs_the_room() {
+        for engine in [Engine::WebKit, Engine::Chrome] {
+            for scale in [1.0, 2.0] {
+                let mut last = false;
+                for w in 180..900 {
+                    let page = Page { engine, ..Page::person() };
+                    let extras = Extras { star: Some(false), shield: Some(true), bigger: Some(false), ..Extras::default() };
+                    let d = drawn_with(&page, &extras, pane(w as f32 * scale, 300.0 * scale), scale, true);
+                    let at = |hit| d.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r);
+                    let says = d.labels.iter().any(|l| l.text == engine.name());
+                    assert_eq!(says, at(Hit::WebEngine(3)).is_some(), "{w}: said and clicked together");
+                    assert!(says || !last || w < 500, "{w}: gone again in a wider pane");
+                    last = says;
+                    let (field, close) = (at(Hit::WebAddress(3)).unwrap(), at(Hit::WebClose(3)).unwrap());
+                    if let Some(r) = at(Hit::WebEngine(3)) {
+                        assert!(r.x + r.w <= field.x && field.x + field.w <= close.x, "{w}");
+                        assert!(field.w >= ENGINE_KEEPS * scale, "{w}: {field:?}");
+                        assert!(d.labels.iter().any(|l| l.text == "docs.nyx.test"), "{w}: the site is whole");
+                    }
+                }
+                assert!(last, "a wide pane says it");
+            }
+        }
+        // A long site has the room to itself.
+        let url = format!("https://{}.test/", "long.".repeat(14));
+        assert!(!drawn(&Page { url, ..Page::person() }, pane(700.0, 300.0), 1.0, true).has(Hit::WebEngine(3)));
+    }
+
+    /// The buttons' keys are those of the commands they run.
+    #[test]
+    fn buttons_show_the_keys_of_their_commands() {
+        for (button, action) in [
+            (TAKE_OVER, Action::TakeOver),
+            (HAND_BACK, Action::HandBack),
+            (TRY_AGAIN, Action::Reload),
+            (GO_BACK, Action::WebBack),
+            (EDIT_ADDRESS, Action::WebPage),
+        ] {
+            assert_eq!(button.keys, commands::keys(action), "{}", button.label);
+        }
     }
 
     #[test]

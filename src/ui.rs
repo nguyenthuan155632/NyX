@@ -3,6 +3,8 @@
 //! state. The public items below are the contract `main.rs` relies on; keep
 //! their signatures.
 
+use crate::actions::Action;
+use crate::commands::keys;
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
 pub mod git;
@@ -15,7 +17,7 @@ pub mod webpane;
 mod tabbar_layout_tests;
 pub use crate::groups::Kind;
 pub use git::GitView;
-pub use menu::{MenuView, area as menu_area};
+pub use menu::{MenuView, TipView, area as menu_area, popup_at, popup_width};
 pub use sidebar::{FieldView, SidebarRow, SidebarView, Tint, panes_rect, sidebar_row_height, sidebar_rows};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -239,6 +241,12 @@ pub struct UiState<'a> {
     /// The tab of each group (by `Kind::index`) that was active last,
     /// which its folded chip shows.
     pub recent: [Option<usize>; Kind::COUNT],
+    /// A web page shows in the active tab: its chip is lit.
+    pub web: bool,
+    /// The open menu of one of NyX's own buttons.
+    pub popup: Option<&'a crate::popup::Popup>,
+    /// The tip of the button the pointer rests on.
+    pub tip: Option<&'a TipView>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -263,7 +271,7 @@ pub enum Hit {
     NewWebTab,
     /// The ⌘P chip: opens the finder.
     FinderButton,
-    /// The ⌘⇧H chip: opens the command history.
+    /// The ⇧⌘H chip: opens the command history.
     HistoryButton,
     SplitButton,
     /// Shows or hides the watermark.
@@ -301,8 +309,8 @@ pub enum Hit {
     SidebarField,
     /// The note at the bottom of the sidebar.
     SidebarNote,
-    /// An item of the sidebar's right-click menu, by its place in
-    /// `MenuView::entries`.
+    /// An item of the open menu, the sidebar's or one of `popup`'s, by its
+    /// place in the menu's entries.
     MenuItem(usize),
     /// Anywhere on that menu that is not an item.
     Menu,
@@ -311,6 +319,10 @@ pub enum Hit {
     PreviewChip(usize),
     /// The "Git ⇧⌘G" chip: shows or hides the Git panel.
     GitButton,
+    /// The "Web ⇧⌘L" chip: shows or hides the web pages of the tab.
+    WebButton,
+    /// Opens the menu of commands.
+    MenuButton,
     /// Anywhere on the Git panel that is not a control.
     Git,
     /// A section of the panel's rail.
@@ -355,6 +367,8 @@ pub enum Hit {
     WebReload(usize),
     /// The address, or the field it is edited in.
     WebAddress(usize),
+    /// What draws the page: opens the choice for the pages of agents.
+    WebEngine(usize),
     /// Opens the page in the system's browser.
     WebSystem(usize),
     /// Closes the web pane, whichever pane has the focus.
@@ -378,8 +392,8 @@ pub struct Layout {
     pub watermark: Option<Watermark>,
     /// Drawn below terminal text: bars, tabs, dividers, inactive-pane dimming.
     pub under: Vec<Prim>,
-    /// Drawn above everything: finder, history, glass popover and the
-    /// sidebar's menu.
+    /// Drawn above everything: finder, history, glass popover, menus and
+    /// tips.
     pub over: Vec<Prim>,
     /// Hit regions, later entries on top.
     pub hits: Vec<(Rect, Hit)>,
@@ -443,6 +457,8 @@ const ORANGE: Rgba = rgb(0xFF9E64, 1.0);
 /// start after the button.
 const SIDEBAR_X: f32 = 80.0;
 const TABS_X: f32 = SIDEBAR_X + 30.0 + 8.0;
+/// The text of the title bar's chips.
+const CHIP_SIZE: f32 = 11.5;
 const ROW_H: f32 = 46.0;
 const FINDER_W: f32 = 680.0;
 const GLASS_W: f32 = 330.0;
@@ -517,13 +533,14 @@ pub fn finder_row_height(scale: f32) -> f32 {
 
 pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let s = state.scale.max(0.1);
+    let menu = menu::open(state);
     let mut ui = Ui {
         s,
         hair: s.round().max(1.0),
         // While the menu is open only its items light up under the pointer.
         hover: match state.hover {
             Hit::MenuItem(i) => Hit::MenuItem(i),
-            _ if state.sidebar.is_some_and(|v| v.menu.is_some()) => Hit::None,
+            _ if menu.is_some() => Hit::None,
             hover => hover,
         },
         m: measure,
@@ -538,8 +555,7 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     // Labels are drawn after every quad of their layer: what the menu
     // covers of the other things over the panes is left out, so their
     // text does not show through it.
-    let menu = state.sidebar.and_then(|v| v.menu.as_ref());
-    let covered = menu.map(|m| menu::rect(state, m, s));
+    let covered = menu.as_ref().map(|m| menu::rect(state, m, s));
     // So is what the Git panel covers when it lies over the panes.
     let git_over = state.git.filter(|g| g.mode != git::Mode::Docked).map(|g| git::rect(state, g));
     let clear = |r: Rect| covered.is_none_or(|m| !overlaps(&m, &r)) && git_over.is_none_or(|g| !overlaps(&g, &r));
@@ -565,11 +581,16 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
         Some(g) => glass(&mut ui, state, g),
         None => (Rect::default(), Rect::default()),
     };
-    if let Some(m) = menu {
+    if let Some(m) = &menu {
         menu::draw(&mut ui, state, m);
     }
     if git_to > git_from {
-        drop_covered_labels(&mut ui, git_from, git_to);
+        let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu)).map(|(r, _)| *r).collect();
+        drop_covered_labels(&mut ui, git_from, git_to, &tops);
+    }
+    let to = ui.over.len();
+    if let Some(r) = state.tip.and_then(|tip| menu::draw_tip(&mut ui, state, tip)) {
+        drop_covered_labels(&mut ui, 0, to, &[r]);
     }
     Layout {
         watermark,
@@ -583,11 +604,10 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     }
 }
 
-/// Labels of `ui.over[from..to]` (the overlaid Git panel) under the
-/// popovers drawn after it: every label is drawn after every quad, so
-/// theirs would show through them.
-fn drop_covered_labels(ui: &mut Ui, from: usize, to: usize) {
-    let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu)).map(|(r, _)| *r).collect();
+/// Drops the labels of `ui.over[from..to]` (the overlaid Git panel, or all
+/// under a tip) that `tops`, drawn after them, cover: every label is drawn
+/// after every quad, so they would show through.
+fn drop_covered_labels(ui: &mut Ui, from: usize, to: usize, tops: &[Rect]) {
     if tops.is_empty() {
         return;
     }
@@ -659,62 +679,56 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     ui.hits.push((bar, Hit::TitleBar));
     let cy = bar.h / 2.0;
 
-    // Right cluster from the right edge: glass, split, watermark, then the
-    // ⌘P, ⌘⇧H and Git chips. The Git and ⌘⇧H chips go, in that order, as
-    // soon as the tabs would show less beside them. In a narrow window the
+    // Right cluster from the right edge: menu, glass, split, watermark, then
+    // the ⌘P, ⇧⌘H, Git and Web chips. The last three go, the Web chip first,
+    // as soon as the tabs would show less beside them. In a narrow window the
     // ones that would reach the tabs' start are left out, from the chip on;
     // so are more of them while the tabs left would not even show the
     // active tab and "+N".
-    let glass = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
+    let menu = Rect::new(st.width - 44.0 * s, cy - 15.0 * s, 30.0 * s, 30.0 * s);
+    let glass = Rect { x: menu.x - 36.0 * s, ..menu };
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
     let open = st.finder.is_some();
-    let text = if open { "⌘P open" } else { "⌘P" };
-    let size = 11.5 * s;
-    let tw = ui.width(text, Font::UiMedium, size);
+    let text = opened(keys(Action::ToggleFinder), open);
+    let size = CHIP_SIZE * s;
+    let tw = ui.width(&text, Font::UiMedium, size);
     let chip = Rect::new(mark.x - 6.0 * s - tw - 20.0 * s, cy - 13.0 * s, tw + 20.0 * s, 26.0 * s);
-    // The ⌘⇧H chip, left of it: the command history.
+    // The ⇧⌘H chip, left of it: the command history.
     let hist_open = st.history.is_some();
-    let hist_text = if hist_open { "⌘⇧H open" } else { "⌘⇧H" };
-    let hw = ui.width(hist_text, Font::UiMedium, size);
+    let hist_text = opened(keys(Action::ToggleHistory), hist_open);
+    let hw = ui.width(&hist_text, Font::UiMedium, size);
     let hist = Rect::new(chip.x - 6.0 * s - hw - 20.0 * s, chip.y, hw + 20.0 * s, chip.h);
-    // The Git chip, left of that: the Git panel, lit while it is open.
-    let git_open = st.git.is_some();
-    let (git_word, git_keys) = ("Git", "⇧⌘G");
-    let (gw, gk) = (ui.width(git_word, Font::UiMedium, size), ui.width(git_keys, Font::UiMedium, size));
-    let gitw = gw + 6.0 * s + gk + 20.0 * s;
-    let git = Rect::new(hist.x - 6.0 * s - gitw, chip.y, gitw, chip.h);
-    let buttons = [glass, split, mark, chip, hist, git];
+    // The Git chip, left of that, and the Web chip: lit while what they
+    // show is there.
+    let git = NamedChip::new(ui, hist, "Git", Action::ToggleGit, Hit::GitButton, st.git.is_some());
+    let web = NamedChip::new(ui, git.rect, "Web", Action::ToggleWebPanes, Hit::WebButton, st.web);
+    let buttons = [menu, glass, split, mark, chip, hist, git.rect, web.rect];
     let fits = |r: &Rect| r.x >= TABS_X * s;
     let mut shown = buttons.iter().take_while(|r| fits(r)).count();
     let tabs = tabbar::TabBar::new(ui, st);
     let left_of = |shown: usize| buttons[..shown].iter().map(|r| r.x).fold(st.width, f32::min);
     let mut plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
-    // The ⌘⇧H and Git chips never take room from the tabs: they show only
-    // in room the tabs leave, when they look the same without them.
-    if shown > 4 {
-        let base = tabs.plan(ui, left_of(4) - 14.0 * s - TABS_X * s);
-        while shown > 4 && !plan.same(&base) {
+    // The ⇧⌘H, Git and Web chips never take room from the tabs: they show
+    // only in room the tabs leave, when they look the same without them.
+    if shown > 5 {
+        let base = tabs.plan(ui, left_of(5) - 14.0 * s - TABS_X * s);
+        while shown > 5 && !plan.same(&base) {
             shown -= 1;
             plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
         }
     }
-    while shown > 0 && plan.crowded(st.tabs.len()) {
+    while shown > 0 && plan.crowded(st.tabs.len(), s) {
         shown -= 1;
         plan = tabs.plan(ui, left_of(shown) - 14.0 * s - TABS_X * s);
     }
-    if shown >= 6 {
-        let (fill, color, keys) = match (git_open, ui.hover == Hit::GitButton) {
-            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
-            (false, true) => (white(0.12), BRIGHT, CHIP),
-            (false, false) => (white(0.08), CHIP, MUTED),
-        };
-        quad(&mut ui.under, git, 8.0 * s, fill);
-        label(&mut ui.under, git.x + 10.0 * s, cy, git_word, (Font::UiMedium, size, color), None);
-        label(&mut ui.under, git.x + 10.0 * s + gw + 6.0 * s, cy, git_keys, (Font::UiMedium, size, keys), None);
-        ui.hits.push((git, Hit::GitButton));
+    if shown >= 8 {
+        web.draw(ui);
     }
-    if shown >= 5 {
+    if shown >= 7 {
+        git.draw(ui);
+    }
+    if shown >= 6 {
         let (fill, color) = match (hist_open, ui.hover == Hit::HistoryButton) {
             (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
             (false, true) => (white(0.12), BRIGHT),
@@ -724,7 +738,7 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         label(&mut ui.under, hist.x + 10.0 * s, cy, hist_text, (Font::UiMedium, size, color), None);
         ui.hits.push((hist, Hit::HistoryButton));
     }
-    if shown >= 4 {
+    if shown >= 5 {
         let (fill, color) = match (open, ui.hover == Hit::FinderButton) {
             (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT),
             (false, true) => (white(0.12), BRIGHT),
@@ -734,23 +748,75 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
         label(&mut ui.under, chip.x + 10.0 * s, cy, text, (Font::UiMedium, size, color), None);
         ui.hits.push((chip, Hit::FinderButton));
     }
-    if shown >= 3 {
+    if shown >= 4 {
         let c = icon_button(ui, mark, Hit::WatermarkButton, st.watermark);
         watermark_icon(ui, mark, c);
     }
-    if shown >= 2 {
+    if shown >= 3 {
         let c = icon_button(ui, split, Hit::SplitButton, false);
         split_icon(&mut ui.under, split, s, c);
     }
-    if shown >= 1 {
+    if shown >= 2 {
         let c = icon_button(ui, glass, Hit::GlassButton, st.glass.is_some());
         glass_icon(&mut ui.under, glass, s, c);
+    }
+    if shown >= 1 {
+        let c = icon_button(ui, menu, Hit::MenuButton, st.popup.is_some_and(|p| matches!(p.target, crate::popup::Kind::Commands { .. })));
+        menu_icon(&mut ui.under, menu, s, c);
     }
     let side = Rect { x: SIDEBAR_X * s, ..glass };
     let c = icon_button(ui, side, Hit::SidebarButton, st.sidebar.is_some());
     sidebar::icon(&mut ui.under, side, s, c, st.sidebar.is_some());
 
     tabs.draw(ui, &plan, cy, TABS_X * s)
+}
+
+/// A chip's text: its keys, and that what it opens is open.
+fn opened(keys: &str, open: bool) -> String {
+    if open { format!("{keys} open") } else { keys.to_string() }
+}
+
+/// A chip of the title bar that has a name before its keys.
+struct NamedChip {
+    rect: Rect,
+    name: &'static str,
+    keys: &'static str,
+    /// Where the keys start, from the chip's left edge.
+    keys_x: f32,
+    hit: Hit,
+    lit: bool,
+}
+
+impl NamedChip {
+    /// Left of `next`.
+    fn new(ui: &mut Ui, next: Rect, name: &'static str, action: Action, hit: Hit, lit: bool) -> NamedChip {
+        let (s, keys) = (ui.s, keys(action));
+        let keys_x = 16.0 * s + ui.width(name, Font::UiMedium, CHIP_SIZE * s);
+        let w = keys_x + ui.width(keys, Font::UiMedium, CHIP_SIZE * s) + 10.0 * s;
+        NamedChip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), name, keys, keys_x, hit, lit }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let (s, r) = (ui.s, self.rect);
+        let (fill, color, keys) = match (self.lit, ui.hover == self.hit) {
+            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
+            (false, true) => (white(0.12), BRIGHT, CHIP),
+            (false, false) => (white(0.08), CHIP, MUTED),
+        };
+        let cy = r.y + r.h / 2.0;
+        quad(&mut ui.under, r, 8.0 * s, fill);
+        label(&mut ui.under, r.x + 10.0 * s, cy, self.name, (Font::UiMedium, CHIP_SIZE * s, color), None);
+        label(&mut ui.under, r.x + self.keys_x, cy, self.keys, (Font::UiMedium, CHIP_SIZE * s, keys), None);
+        ui.hits.push((r, self.hit));
+    }
+}
+
+/// The menu button's icon: three lines.
+fn menu_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    for dy in [-4.5, 0.0, 4.5] {
+        quad(out, Rect::new(cx - 7.0 * s, cy + (dy - 0.7) * s, 14.0 * s, 1.4 * s), 0.7 * s, c);
+    }
 }
 
 fn icon_button(ui: &mut Ui, r: Rect, hit: Hit, active: bool) -> Rgba {
@@ -1900,7 +1966,7 @@ fn glass(ui: &mut Ui, st: &UiState, g: &GlassView) -> (Rect, Rect) {
     let hw = ui.width("GLASS", Font::UiMedium, hsize);
     label(&mut ui.over, ix, y + 7.5 * s, "GLASS", (Font::UiMedium, hsize, BRIGHT), None);
     let sub = (Font::Ui, 11.5 * s, MUTED);
-    label(&mut ui.over, ix + hw + 8.0 * s, y + 7.5 * s, "⌘⇧O · live", sub, Some(iw - hw - 8.0 * s));
+    label(&mut ui.over, ix + hw + 8.0 * s, y + 7.5 * s, format!("{} · live", keys(Action::ToggleGlass)), sub, Some(iw - hw - 8.0 * s));
     y += 29.0 * s;
 
     let fill_t = (g.fill - FILL_MIN) / (1.0 - FILL_MIN);
@@ -2067,6 +2133,9 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
+            web: false,
+            popup: None,
+            tip: None,
         }
     }
 
@@ -2087,7 +2156,7 @@ mod tests {
         assert_eq!(content_rect(10.0, 10.0, 2.0).h, 0.0);
     }
 
-    /// The ⌘⇧H chip sits left of ⌘P, and goes before any tab is narrowed.
+    /// The ⇧⌘H chip sits left of ⌘P, and goes before any tab is narrowed.
     #[test]
     fn history_chip_shows_while_the_tabs_fit() {
         let (t, status) = (tabs(3), StatusInfo::default());
@@ -2110,10 +2179,10 @@ mod tests {
         }
     }
 
-    /// The Git chip sits left of ⌘⇧H and goes first: it shows only while
-    /// the tabs are whole beside it, ⌘⇧H outlasts it and ⌘P outlasts both.
+    /// The Git chip sits left of ⇧⌘H, and goes before it: it shows only while
+    /// the tabs are whole beside it, ⇧⌘H outlasts it and ⌘P outlasts both.
     #[test]
-    fn git_chip_goes_first() {
+    fn git_chip_goes_before_the_history_chip() {
         let (t, status) = (tabs(3), StatusInfo::default());
         let l = build(&state(2400.0, 1200.0, &t, &status), &mut Fake);
         let (git, hist) = (rect_of(&l, Hit::GitButton), rect_of(&l, Hit::HistoryButton));
@@ -2152,6 +2221,55 @@ mod tests {
         assert_eq!(fill(&closed), white(0.08));
     }
 
+    /// The Web chip looks as the Git chip does, sits left of it and goes
+    /// first; the menu's button is the last of all to go.
+    #[test]
+    fn web_chip_goes_first_and_the_menu_last() {
+        let (t, status) = (tabs(3), StatusInfo::default());
+        let order = [
+            Hit::MenuButton,
+            Hit::GlassButton,
+            Hit::SplitButton,
+            Hit::WatermarkButton,
+            Hit::FinderButton,
+            Hit::HistoryButton,
+            Hit::GitButton,
+            Hit::WebButton,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for scale in [1.0, 2.0] {
+            for w in 200..1400 {
+                let mut st = state(w as f32 * scale, 600.0 * scale, &t, &status);
+                st.scale = scale;
+                let l = build(&st, &mut Fake);
+                let has = |hit| l.hits.iter().any(|(_, h)| *h == hit);
+                let shown = order.iter().take_while(|&&h| has(h)).count();
+                assert_eq!(order.iter().filter(|&&h| has(h)).count(), shown, "{w}: one goes before those after it");
+                assert!(shown > 0 || w < 360, "{w}: no menu");
+                for pair in order[..shown].windows(2) {
+                    let (a, b) = (rect_of(&l, pair[1]), rect_of(&l, pair[0]));
+                    assert!(a.x + a.w <= b.x && b.x + b.w <= st.width, "{w}: {pair:?}");
+                }
+                seen.insert(shown);
+            }
+        }
+        assert!((1..=8).all(|n| seen.contains(&n)), "each at its own width: {seen:?}");
+        let mut st = state(3200.0, 1200.0, &t, &status);
+        let look = |st: &UiState, hit| {
+            let l = build(st, &mut Fake);
+            let r = rect_of(&l, hit);
+            l.under.iter().find_map(|p| if let Prim::Quad(q) = p && q.rect == r { Some(q.fill) } else { None }).unwrap()
+        };
+        assert_eq!(look(&st, Hit::WebButton), look(&st, Hit::GitButton));
+        st.web = true;
+        assert_eq!(look(&st, Hit::WebButton), mint(0.16));
+        let l = build(&st, &mut Fake);
+        let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
+        for words in [["Web", "⇧⌘L"], ["Git", "⇧⌘G"]] {
+            assert!(texts.windows(2).any(|w| w == words), "{words:?}");
+        }
+    }
+
     /// The docked Git panel takes its width from the panes' area, and the
     /// watermark moves to the middle of what is left.
     #[test]
@@ -2167,7 +2285,7 @@ mod tests {
         assert_eq!(pane_area(&st, 2.0).w, full.w, "overlaid, the panes keep their width");
     }
 
-    /// A folded group does not hide the ⌘⇧H chip: one session active and
+    /// A folded group does not hide the ⇧⌘H chip: one session active and
     /// six files folded into their chip leave room for it.
     #[test]
     fn history_chip_shows_beside_a_folded_group() {
@@ -2470,7 +2588,7 @@ mod tests {
                             st.tab_scroll = ns / 2;
                             let l = build(&st, &mut Fake);
                             let what = format!("scale {scale} width {w}: {ns}+{nf} tabs, active {active}, long {long}, rename {rename}");
-                            let chip = [Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton]
+                            let chip = [Hit::HistoryButton, Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton]
                                 .into_iter()
                                 .find_map(|h| l.hits.iter().find(|(_, x)| *x == h).map(|(r, _)| *r))
                                 .unwrap_or(Rect::new(st.width, 0.0, 0.0, 0.0));
@@ -2598,13 +2716,13 @@ mod tests {
         }
         assert!(rect_of(&l, Hit::NewTab).x < rect_of(&l, Hit::Tab(2)).x, "sessions, then files");
         // Narrower, working in a file: the sessions fold, without their "+".
-        let l = build(&state(1500.0, 800.0, &t, &status), &mut Fake);
+        let l = build(&state(1572.0, 800.0, &t, &status), &mut Fake);
         assert_eq!(kinds_shown(&l, &t), [false, true]);
         assert!(l.hits.iter().any(|(_, x)| *x == Hit::Group(Kind::Session)));
         assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
         assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
         // The chip shows the sessions' last tab.
-        let mut st = state(1500.0, 800.0, &t, &status);
+        let mut st = state(1572.0, 800.0, &t, &status);
         st.recent = [Some(0), Some(4), None];
         let l = build(&st, &mut Fake);
         assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
@@ -2613,7 +2731,7 @@ mod tests {
         assert!(labels(&l.under).iter().any(|lb| lb.text == t[1].title));
         // Working in a terminal: the files fold.
         let t = grouped(2, 3, 1, false);
-        let l = build(&state(1500.0, 800.0, &t, &status), &mut Fake);
+        let l = build(&state(1572.0, 800.0, &t, &status), &mut Fake);
         assert_eq!(kinds_shown(&l, &t), [true, false]);
         assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewTab));
         assert!(!l.hits.iter().any(|(_, x)| *x == Hit::NewFile));

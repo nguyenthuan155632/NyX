@@ -18,6 +18,7 @@ use super::git::widgets::{
 use super::git::{ButtonView, Icon};
 use super::webpane::{BUTTON_H, Button, DISABLED, Glyph, LINE_CHARS, Look, NARROW, Pen, Runs, clean, draw_runs, glyph, head, keep_end, parts, wrap};
 use super::{Hit as UiHit, TabEdit, Ui, tab_field};
+use crate::browsing::Engine;
 use crate::scene::{Font, Measure, Prim, Rect, Rgba};
 use crate::webview::browser::MOST_COUNTED;
 
@@ -1294,7 +1295,6 @@ fn star(out: &mut Vec<Prim>, x: f32, y: f32, size: f32, c: Rgba, full: bool) {
 }
 
 const PRIVATE: &str = "Private";
-const CHROME: &str = "Chrome";
 
 /// The width of a label that says what kind of pane it is.
 fn label_width(ui: &mut Ui, says: &str) -> f32 {
@@ -1305,21 +1305,23 @@ fn label_width(ui: &mut Ui, says: &str) -> f32 {
 /// Draws it with its left edge at `x`; the width drawn, 0 when `max` is
 /// less than all of it.
 pub(super) fn draw_private(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, max: f32) -> f32 {
-    draw_label(ui, out, (x, cy), max, PRIVATE, BLUE)
+    draw_label(ui, out, (x, cy), max, PRIVATE, (BLUE, BLUE))
 }
 
-/// The same for a pane whose page Chrome draws.
-pub(super) fn draw_chrome(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, max: f32) -> f32 {
-    draw_label(ui, out, (x, cy), max, CHROME, TEXT_2)
+/// The same for what draws the pane's page, which is a button; where it is,
+/// `None` when `max` is less than all of it.
+pub(super) fn draw_engine(ui: &mut Ui, out: &mut Vec<Prim>, (x, cy): (f32, f32), max: f32, engine: Engine, hover: bool) -> Option<Rect> {
+    let w = draw_label(ui, out, (x, cy), max, engine.name(), if hover { (TEXT, DISABLED) } else { (TEXT_2, BORDER) });
+    (w > 0.0).then(|| Rect::new(x, cy - 10.0 * ui.s, w, 20.0 * ui.s))
 }
 
-fn draw_label(ui: &mut Ui, out: &mut Vec<Prim>, (x, cy): (f32, f32), max: f32, says: &str, color: Rgba) -> f32 {
+fn draw_label(ui: &mut Ui, out: &mut Vec<Prim>, (x, cy): (f32, f32), max: f32, says: &str, (color, edge): (Rgba, Rgba)) -> f32 {
     let s = ui.s;
     let w = label_width(ui, says);
     if w > max + 0.5 {
         return 0.0;
     }
-    framed(out, Rect::new(x, cy - 10.0 * s, w, 20.0 * s), 10.0 * s, WINDOW, color, ui.hair);
+    framed(out, Rect::new(x, cy - 10.0 * s, w, 20.0 * s), 10.0 * s, WINDOW, edge, ui.hair);
     text(out, x + 8.0 * s, cy, says, (Font::UiMedium, 11.5 * s, color), None);
     w
 }

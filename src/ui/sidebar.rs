@@ -468,6 +468,9 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
+            web: false,
+            popup: None,
+            tip: None,
         }
     }
 
@@ -976,7 +979,7 @@ mod tests {
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true, recent: Default::default(),
+                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: false, popup: None, tip: None,
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();
@@ -988,12 +991,14 @@ mod tests {
                             }
                             assert!(a.0.x + a.0.w <= st.width + 0.5, "{w} {scale}: {:?} past the right edge", a.1);
                         }
-                        // From the usual minimum window width on, every button shows.
+                        // From the smallest window on every icon shows, and
+                        // in one a little wider ⌘P too.
                         if w >= 360 {
-                            for h in [Hit::FinderButton, Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::SidebarButton] {
+                            for h in [Hit::WatermarkButton, Hit::SplitButton, Hit::GlassButton, Hit::MenuButton, Hit::SidebarButton] {
                                 assert!(bar.iter().any(|b| b.1 == h), "{w} {scale}: {h:?} left out");
                             }
                         }
+                        assert!(w < 400 || bar.iter().any(|b| b.1 == Hit::FinderButton), "{w} {scale}: ⌘P left out");
                     }
                 }
             }

@@ -1,5 +1,18 @@
 # Shortcuts
 
+There is no need to know these by heart. The **menu** button at the right end
+of the title bar (three lines) lists the commands in groups, Web, Tabs and
+panes, Search, Git and View, each with its keys, and a click runs one.
+↑ ↓ and ↩ work too, letters keep only the commands with them in their names, ⌫
+takes a letter back, and Esc or a click outside closes the menu. A command
+that cannot act now is dim. The menu does what it says whatever has the focus:
+**New web page** opens one also from a web pane, where ⌘L edits the address.
+Scrolling, going to a tab by its number, moving the focus, stepping through
+matches, and copy and paste are not in it.
+
+Rest the pointer on a button of the title bar or of a page's address row for
+half a second and a small tip says what it does, and its keys.
+
 | Keys | Action |
 |---|---|
 | ⌘P | Find a file and open it in a new tab ([finder](finder.md)) |
@@ -7,7 +20,7 @@
 | ⌘⇧E | Keys to the sidebar and back (arrows, ↩, letters; Esc returns them) |
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
-| ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
+| ⇧⌘H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
 | ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown. From the panel it always hides it. It is the previous match instead in a pane's search field (⌘F), in a web pane whose page is being searched, and in NyX's editor: with the keys in the editor's pane, or in the sidebar, finder, history palette or a tab's name over it |
 | ⇧⌘\ | The Git panel over the whole window, and back |
 | ⌘T / ⌘N | New tab / new window (with the sidebar's keys on a folder: a terminal tab there / a new file in it, see below) |
@@ -184,10 +197,13 @@ In a very narrow window only the active tab shows, with "+N" for all the
 rest; it loses its ✕, then a file's type tag or a page's globe. The buttons on the right go
 only after that, from ⌘P on, when even the active tab and "+N" do not fit.
 
-Two chips beside those buttons name the keys to remember: ⌘P opens the
-finder and ⌘⇧H the [command history](history.md); a click does the same.
-The ⌘⇧H chip shows wherever the tabs leave room for it: it never makes
-them narrower or folds a group.
+Chips beside those buttons name the keys to remember: ⌘P opens the
+finder, ⇧⌘H the [command history](history.md), **Git** ⇧⌘G the
+[Git panel](git.md) and **Web** ⇧⌘L hides or shows the tab's
+[web pages](browser.md); a click does the same. Git and Web are lit while what
+they show is there. All but ⌘P show only where the tabs leave room: they never
+make them narrower or fold a group, and Web goes first, then Git, then ⇧⌘H.
+The menu button is the last of all to go.
 
 Closing the active tab moves to the next tab of its group, or the one
 before it when it was the group's last; only a group's last tab moves you

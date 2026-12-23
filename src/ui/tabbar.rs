@@ -148,6 +148,10 @@ enum Part {
     Alone { tab: usize, w: f32, trim: Trim, more: Option<(usize, usize)> },
 }
 
+/// The active tab, alone in the bar, has at least this, in points, before a
+/// button goes for it.
+const LEAST_ALONE: f32 = 30.0;
+
 /// What a tab shows besides its title, where it has it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Trim {
@@ -411,13 +415,13 @@ impl Plan {
         self.parts == other.parts && self.first == other.first
     }
 
-
     /// The active tab shows without "+N" while other tabs are left out (or
-    /// not even the active tab shows): only the keyboard reaches the rest.
-    pub(super) fn crowded(&self, tabs: usize) -> bool {
+    /// not even the active tab shows, or hardly any of it): only the
+    /// keyboard reaches the rest.
+    pub(super) fn crowded(&self, tabs: usize, s: f32) -> bool {
         match self.parts.as_slice() {
             [] => tabs > 0,
-            [Part::Alone { more, .. }] => more.is_none() && tabs > 1,
+            [Part::Alone { more, w, .. }] => (more.is_none() && tabs > 1) || *w < LEAST_ALONE * s,
             _ => false,
         }
     }

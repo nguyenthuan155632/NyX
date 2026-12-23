@@ -115,15 +115,34 @@ pub fn entries(kind: Kind) -> Vec<Option<Item>> {
     v
 }
 
+/// A row of a menu, for where it goes and how the highlight moves: also of
+/// the menus that are not the sidebar's (see `popup`).
+pub trait Row {
+    /// In points.
+    fn height(&self) -> f32;
+    /// The highlight stops on it, and it can be run.
+    fn chosen(&self) -> bool;
+}
+
+impl Row for Option<Item> {
+    fn height(&self) -> f32 {
+        if self.is_some() { ITEM_H } else { SEP_H }
+    }
+
+    fn chosen(&self) -> bool {
+        self.is_some()
+    }
+}
+
 /// The first item: highlighted when the menu opens.
-pub fn first(entries: &[Option<Item>]) -> usize {
-    entries.iter().position(Option::is_some).unwrap_or(0)
+pub fn first<R: Row>(entries: &[R]) -> usize {
+    entries.iter().position(R::chosen).unwrap_or(0)
 }
 
 /// The item `delta` items from `from`, over the separators, going round
 /// at the ends as the finder's list does.
-pub fn step(entries: &[Option<Item>], from: usize, delta: isize) -> usize {
-    let items: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].is_some()).collect();
+pub fn step<R: Row>(entries: &[R], from: usize, delta: isize) -> usize {
+    let items: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].chosen()).collect();
     if items.is_empty() {
         return from;
     }
@@ -264,11 +283,11 @@ pub fn relative(rel: &Path) -> String {
     if rel.as_os_str().is_empty() { ".".into() } else { rel.to_string_lossy().into_owned() }
 }
 
-/// The open menu.
+/// The open menu: the sidebar's, or with other rows one of `popup`'s.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Menu {
-    pub target: Target,
-    pub entries: Vec<Option<Item>>,
+pub struct Menu<T = Target, R = Option<Item>> {
+    pub target: T,
+    pub entries: Vec<R>,
     /// Index in `entries` of the item under the pointer or chosen with
     /// the arrows.
     pub highlight: usize,
@@ -287,6 +306,12 @@ impl Menu {
         Menu { highlight: first(&entries), target, entries, at, top: 0, scroll_px: 0.0 }
     }
 
+    pub fn has(&self, item: Item) -> bool {
+        self.entries.contains(&Some(item))
+    }
+}
+
+impl<T, R: Row> Menu<T, R> {
     /// Move the highlight, and scroll it into view in a window `height`
     /// points tall.
     pub fn step(&mut self, delta: isize, height: f32) {
@@ -308,14 +333,10 @@ impl Menu {
         self.top = (top as isize + delta).clamp(0, last_top(&self.entries, room) as isize) as usize;
         let end = shown_end(&self.entries, self.top, room);
         if self.highlight < self.top || self.highlight >= end {
-            let mut inside = (self.top..end).filter(|&i| self.entries[i].is_some());
+            let mut inside = (self.top..end).filter(|&i| self.entries[i].chosen());
             let near = if self.highlight < self.top { inside.next() } else { inside.next_back() };
             self.highlight = near.unwrap_or(self.highlight);
         }
-    }
-
-    pub fn has(&self, item: Item) -> bool {
-        self.entries.contains(&Some(item))
     }
 }
 
@@ -333,15 +354,11 @@ pub const MARGIN: f32 = 4.0;
 /// there are more that way.
 pub const CUE_H: f32 = 14.0;
 
-fn height_of(entry: &Option<Item>) -> f32 {
-    if entry.is_some() { ITEM_H } else { SEP_H }
-}
-
 /// The room for the entries, in points, in an area `height` points tall
 /// (the window under its title bar and above the status bar) that is too
 /// short for them all: they then scroll between two cue strips under the
 /// fixed header. `None` when they all fit.
-pub fn body(entries: &[Option<Item>], height: f32) -> Option<f32> {
+pub fn body<R: Row>(entries: &[R], height: f32) -> Option<f32> {
     let max = height - 2.0 * MARGIN;
     if size(entries).1 <= max {
         return None;
@@ -351,25 +368,25 @@ pub fn body(entries: &[Option<Item>], height: f32) -> Option<f32> {
 
 /// The end (exclusive) of the entries shown from `top` in `room` points:
 /// at least one.
-pub fn shown_end(entries: &[Option<Item>], top: usize, room: f32) -> usize {
+pub fn shown_end<R: Row>(entries: &[R], top: usize, room: f32) -> usize {
     let mut used = 0.0;
     let mut end = top;
-    while end < entries.len() && (end == top || used + height_of(&entries[end]) <= room + 0.01) {
-        used += height_of(&entries[end]);
+    while end < entries.len() && (end == top || used + entries[end].height() <= room + 0.01) {
+        used += entries[end].height();
         end += 1;
     }
     end
 }
 
 /// The last `top` that is needed: from it, every entry to the end shows.
-pub fn last_top(entries: &[Option<Item>], room: f32) -> usize {
+pub fn last_top<R: Row>(entries: &[R], room: f32) -> usize {
     (0..entries.len()).find(|&t| shown_end(entries, t, room) == entries.len()).unwrap_or(0)
 }
 
 /// `top` moved no further than needed for entry `i` to show. With only
-/// separators before `i` it is 0, and with only separators after it the
+/// separators (or others the highlight does not stop on) before `i` it is 0, and with only separators after it the
 /// last top: the first item shows the menu as it opened, the last its end.
-pub fn scroll_to(entries: &[Option<Item>], top: usize, i: usize, room: f32) -> usize {
+pub fn scroll_to<R: Row>(entries: &[R], top: usize, i: usize, room: f32) -> usize {
     let last = last_top(entries, room);
     let mut top = top.min(last);
     if i < top {
@@ -378,18 +395,19 @@ pub fn scroll_to(entries: &[Option<Item>], top: usize, i: usize, room: f32) -> u
     while top < i && shown_end(entries, top, room) <= i {
         top += 1;
     }
-    if entries[..i.min(entries.len())].iter().all(Option::is_none) {
+    let quiet = |rows: &[R]| !rows.iter().any(R::chosen);
+    if quiet(&entries[..i.min(entries.len())]) && shown_end(entries, 0, room) > i {
         return 0;
     }
-    if entries.get(i + 1..).is_some_and(|rest| rest.iter().all(Option::is_none)) {
+    if last <= i && entries.get(i + 1..).is_some_and(quiet) {
         return last;
     }
     top
 }
 
 /// The menu's width and height in points.
-pub fn size(entries: &[Option<Item>]) -> (f32, f32) {
-    let body: f32 = entries.iter().map(|e| if e.is_some() { ITEM_H } else { SEP_H }).sum();
+pub fn size<R: Row>(entries: &[R]) -> (f32, f32) {
+    let body: f32 = entries.iter().map(R::height).sum();
     (WIDTH, 2.0 * (BORDER + PAD) + HEADER_H + body)
 }
 
@@ -1077,7 +1095,7 @@ mod tests {
             let mut m = Menu::new(target(kind), (0.0, 0.0));
             let room = body(&m.entries, height).expect("too short for all");
             let all = m.entries.clone();
-            let used = |top: usize, end: usize| all[top..end].iter().map(height_of).sum::<f32>();
+            let used = |top: usize, end: usize| all[top..end].iter().map(Row::height).sum::<f32>();
             assert!(2.0 * (BORDER + PAD) + HEADER_H + 2.0 * CUE_H + room <= height - 2.0 * MARGIN + 0.01);
             let items = m.entries.iter().flatten().count();
             let mut seen = std::collections::HashSet::new();

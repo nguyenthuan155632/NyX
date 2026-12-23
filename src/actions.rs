@@ -90,6 +90,17 @@ pub enum Action {
     Inspect,
     /// The focused web pane over its whole tab, or back in its place.
     Bigger,
+    /// Back and forward in the focused web pane.
+    WebBack,
+    WebForward,
+    /// Open the page of the focused web pane in the system's browser.
+    SystemBrowser,
+    /// Take a page from the agent that drives it, or give it back; go to
+    /// the page that waits for the person. Whichever pane has the focus
+    /// (see `webpanes::page_key`).
+    TakeOver,
+    HandBack,
+    WaitingPage,
 }
 
 impl Action {
@@ -362,6 +373,9 @@ mod tests {
             Action::Downloads,
             Action::Inspect,
             Action::Bigger,
+            Action::TakeOver,
+            Action::HandBack,
+            Action::WaitingPage,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

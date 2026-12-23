@@ -1196,6 +1196,9 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
+            web: false,
+            popup: None,
+            tip: None,
         }
     }
 

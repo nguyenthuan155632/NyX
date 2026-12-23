@@ -114,7 +114,7 @@ How these were measured, and how to run them yourself:
 </p>
 
 **Command history**
-- ⌘⇧H lists your shell's past commands, newest first. Type a few words to
+- ⇧⌘H lists your shell's past commands, newest first. Type a few words to
   narrow it, press Return, and the command is at the prompt, ready to edit.
   See [docs/history.md](docs/history.md).
 
@@ -206,7 +206,7 @@ nyx ~/work/project                                    # open a directory from an
 |---|---|
 | [Shortcuts](docs/shortcuts.md) | Every key, plus search and prompt jumping |
 | [File finder](docs/finder.md) | ⌘P: what it lists, how it matches, which editor opens the file |
-| [Command history](docs/history.md) | ⌘⇧H: your shell's past commands, newest first, put back at the prompt |
+| [Command history](docs/history.md) | ⇧⌘H: your shell's past commands, newest first, put back at the prompt |
 | [Sidebar](docs/sidebar.md) | ⌘B: the project's file tree, its mouse and keys |
 | [Git panel](docs/git.md) | ⇧⌘G: the working tree, commits, branches and pull requests in a side panel |
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |

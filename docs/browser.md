@@ -25,6 +25,8 @@ where the two differ.
 - ⇧⌘L opens an empty page to the right of the focused pane, in the same tab,
   with the address ready to type. In a tab that has a page beside a terminal
   it hides the page instead, and shows it again.
+  The **Web ⇧⌘L** chip in the title bar does the same.
+- The [menu](shortcuts.md) in the title bar has all of these.
 - `nyx web open ADDRESS` in a terminal opens the page to the right of that
   terminal, for the program that ran it (see [Agents](#agents)).
 
@@ -45,15 +47,19 @@ apps do not open; the line under the page says so.
 
 ## The address row
 
-From left to right: back, forward, reload, the address, a shield, a star, a
+From left to right: back, forward, reload, what draws the page, the address, a shield, a star, a
 button that makes the pane fill its tab, one that opens the page in your
 default browser, and a ✕ that closes the page. The ✕ closes that page whichever
 pane has the focus, and a terminal beside it stays as it is. The shield says whether [ads](#ads) are blocked on the
 site, the star whether the page is a [bookmark](#bookmarks). The site's name is in bold. When
 the row is short the path goes first, then the start of a long site name;
 its end, which says whose site it is, always stays. Before the address gets
-too short the shield goes, then the star, then the button for a bigger pane.
+too short the name of the engine goes, then the shield, then the star, then the button for a bigger pane.
 A narrow pane keeps only the address and the ✕.
+
+**WebKit** or **Chrome** says what draws this page. Click it to choose where
+agents open their next pages, as ⌥⌘E does: the one they use now is ticked.
+Pages already open stay as they are, this one too.
 
 The icon before the address is a lock for a page that came over https with
 a certificate your Mac trusts, a server for a page on this Mac, and a globe
@@ -556,7 +562,8 @@ edited; the bar shows what it will be told before you do.
 
 A web page can also be shown by Google Chrome (or Chromium, or Edge) that is
 installed on this Mac. NyX starts a Chrome of its own, without a window, and
-shows its picture in the pane. The address row says **Chrome**.
+shows its picture in the pane. The address row says **Chrome**, where it has
+the room.
 
 - ⌥⌘L opens one in a new tab.
 - `nyx web open --chrome ADDRESS` opens one for an agent.

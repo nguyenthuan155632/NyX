@@ -5,6 +5,7 @@ mod bookmarks;
 mod browsing;
 mod cli;
 mod closing;
+mod commands;
 mod config;
 mod confirm;
 mod emoji;
@@ -19,6 +20,7 @@ mod instance;
 mod pagescript;
 mod panes;
 mod paths;
+mod popup;
 mod preview;
 mod previewing;
 mod recent;
@@ -34,6 +36,7 @@ mod startup;
 mod status;
 mod tabs;
 mod terminal;
+mod tips;
 mod ui;
 mod watermark;
 mod webbatch;
@@ -889,6 +892,11 @@ struct ChromeKey {
     tab_scroll: usize,
     reveal_active: bool,
     recent: [Option<usize>; groups::Kind::COUNT],
+    /// A web page shows in the active tab.
+    web: bool,
+    popup: Option<popup::Popup>,
+    /// The tip shown: its button, the name and the keys.
+    tip: Option<(Hit, String, &'static str)>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
@@ -985,6 +993,10 @@ struct Win {
     find: Option<find::FindState>,
     /// The file tree on the left (⌘B).
     sidebar: sidebar::Sidebar,
+    /// The open menu of the title bar, or of a page's address row.
+    popup: Option<popup::Popup>,
+    /// The tip of the button the pointer rests on.
+    tips: tips::Tips,
     /// The Git panel on the right (⇧⌘G), with a count of its changes.
     git: gitpanel::Watched,
     drag: Option<Drag>,
@@ -1098,7 +1110,7 @@ impl Win {
         if self.tabs.iter().any(|t| t.rename.is_some()) {
             return true;
         }
-        if self.sidebar.menu.is_some() {
+        if self.menu_open() {
             return false;
         }
         if self.sidebar.edit.is_some() || self.finder.is_some() || self.history.is_some() {
@@ -1113,6 +1125,26 @@ impl Win {
         self.find.is_some() || !preview
     }
 
+    /// A menu is open: the sidebar's, or one of the title bar or a page's
+    /// address row.
+    fn menu_open(&self) -> bool {
+        self.sidebar.menu.is_some() || self.popup.is_some()
+    }
+
+    /// The pointer is over `hit`: its tip shows once it rests there.
+    fn tip_over(&mut self, hit: Hit) {
+        if self.tips.over(Some(hit).filter(|&hit| commands::has_tip(hit)), Instant::now()) {
+            self.window.request_redraw();
+        }
+    }
+
+    /// The tip goes until the pointer comes to a button again.
+    fn drop_tip(&mut self) {
+        if self.tips.put_away() {
+            self.window.request_redraw();
+        }
+    }
+
     /// Whether something of NyX other than the focused pane has the keys,
     /// or hides its page: a field, a list or an overlay.
     fn busy(&self) -> bool {
@@ -1123,7 +1155,7 @@ impl Win {
     /// pane. The glass controls take only Esc.
     fn keys_elsewhere(&self) -> bool {
         self.tabs.iter().any(|t| t.rename.is_some())
-            || self.sidebar.menu.is_some()
+            || self.menu_open()
             || self.sidebar.edit.is_some()
             || self.finder.is_some()
             || self.history.is_some()
@@ -1140,7 +1172,7 @@ impl Win {
 
     /// The same, but for the Git panel over the panes' right side only.
     fn all_covered(&self) -> bool {
-        let over = self.finder.is_some() || self.history.is_some() || self.sidebar.menu.is_some();
+        let over = self.finder.is_some() || self.history.is_some() || self.menu_open();
         let git = self.git.open && self.git.mode() == ui::git::Mode::Full;
         !previewing::shown(true, over || git, self.glass_open, self.occluded)
     }
@@ -1177,6 +1209,7 @@ impl Win {
         };
         if hit != self.hover {
             self.hover = hit;
+            self.tip_over(hit);
             self.window.request_redraw();
             // The panel's link moved from under the pointer: the hand goes
             // with it (while ⌘ is held a pane's link has it, which
@@ -1523,6 +1556,8 @@ impl App {
                 history: None,
                 glass_open: false,
                 find: None,
+                popup: None,
+                tips: Default::default(),
                 git: {
                     let proxy = self.proxy.clone();
                     let mut git = gitpanel::Panel::new(move || {
@@ -3014,7 +3049,82 @@ impl App {
             tab_scroll: win.tab_scroll[active_kind.index()],
             reveal_active: win.reveal_active,
             recent: groups::Kind::ALL.map(|k| self.recent_tab(win, k)),
+            web: win.tabs.get(win.active).is_some_and(|t| t.showing().into_iter().any(|id| self.web(id).is_some())),
+            popup: win.popup.clone().map(|p| popup::Popup { scroll_px: 0.0, ..p }),
+            tip: win.tips.shown().and_then(|hit| {
+                let (name, keys) = commands::tip(hit, &self.now(win, self.pane_of(win, hit)))?;
+                Some((hit, name.into_owned(), keys))
+            }),
         }
+    }
+
+    /// The pane a button is about: the one it is in, else the focused one.
+    fn pane_of(&self, win: &Win, hit: Hit) -> Option<u64> {
+        match hit {
+            Hit::WebBack(i) | Hit::WebForward(i) | Hit::WebReload(i) | Hit::WebSystem(i) | Hit::WebClose(i) | Hit::WebEngine(i) | Hit::WebExtra(i, _) => {
+                win.rects.get(i).map(|(id, _)| *id)
+            }
+            _ => win.tabs.get(win.active).map(|t| t.focus),
+        }
+    }
+
+    /// What names and dims the commands in window `win`, those on a pane
+    /// for pane `id`.
+    fn now(&self, win: &Win, id: Option<u64>) -> commands::Now {
+        let pane = id.and_then(|id| self.panes.get(&id));
+        let tab = win.tabs.get(win.active);
+        let page = pane.and_then(|p| Some((p.id, p.web.as_ref()?))).map(|(id, web)| commands::PageNow {
+            loaded: !web.url().is_empty() && self.browsers.contains_key(&id),
+            bookmarked: self.stores.bookmarks.has(web.url()),
+            private: web.private(),
+            engine: web.engine,
+            driven: matches!(web.page.view().driver, browsing::Driver::Agent(_)),
+            bigger: tab.and_then(|t| t.bigger(id)),
+        });
+        let panes = tab.map(|t| t.tree.ids()).unwrap_or_default();
+        let webs = panes.iter().filter(|&&id| self.web(id).is_some()).count();
+        let hidden = tab.is_some_and(|t| !t.hidden().is_empty());
+        let on = |key| self.page_for(win, key, false).is_some();
+        commands::Now {
+            page,
+            preview: pane.and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some())),
+            previewing: pane.is_some_and(|p| p.preview.is_some()),
+            text: pane.is_some_and(|p| p.web.is_none() && p.preview.is_none()),
+            web_shown: webs > 0 && !hidden,
+            web_toggles: webpanes::toggled(hidden, webs, panes.len()) != webpanes::Toggle::Nothing,
+            take_over: on(webpanes::PageKey::TakeOver),
+            hand_back: on(webpanes::PageKey::HandBack),
+            waiting: on(webpanes::PageKey::GoTo),
+            engine: self.config.browser.agent_engine,
+            tabs: win.tabs.len(),
+            sidebar: win.sidebar_px() > 0.0,
+            sidebar_keys: win.sidebar_keys(),
+            git: win.git.open,
+            git_expanded: win.git.expanded,
+            watermark: self.glass.watermark,
+            fullscreen: win.window.fullscreen().is_some(),
+        }
+    }
+
+    /// Where the native views of the pages and previews of window `wid` lie,
+    /// in pixels: they hide what NyX draws there.
+    fn native_views(&mut self, wid: WindowId) -> Vec<Rect> {
+        let Some(win) = self.windows.get(&wid) else {
+            return Vec::new();
+        };
+        let (s, rects) = (win.scale(), win.rects.clone());
+        let mut views = Vec::new();
+        for (id, outer) in rects {
+            if self.browsers.get(&id).is_some_and(|b| b.visible()) {
+                views.extend(self.web_bands(id).map(|(bands, _)| bands.page));
+            } else if self.views.get(&id).is_some_and(|v| v.web.visible())
+                && let Some(f) = self.panes.get(&id).and_then(|p| previewing::view_frame(outer, p.rect, s))
+            {
+                let px = |v: f64| v as f32 * s;
+                views.push(Rect::new(px(f.x), px(f.y), px(f.w), px(f.h)));
+            }
+        }
+        views
     }
 
     /// Rebuild the window's chrome layout if any of its inputs changed.
@@ -3026,7 +3136,8 @@ impl App {
         if win.chrome.as_ref().is_some_and(|(old, _)| *old == key) {
             return;
         }
-        let Some(gpu) = self.gpu.as_mut() else {
+        let tip = key.tip.clone().map(|(hit, name, keys)| ui::TipView { hit, name, keys, views: self.native_views(wid) });
+        let (Some(gpu), Some(win)) = (self.gpu.as_mut(), self.windows.get(&wid)) else {
             return;
         };
         let s = &key.status;
@@ -3085,6 +3196,9 @@ impl App {
             tab_scroll: key.tab_scroll,
             reveal_active: key.reveal_active,
             recent: key.recent,
+            web: key.web,
+            popup: key.popup.as_ref(),
+            tip: tip.as_ref(),
         };
         let layout = ui::build(&state, gpu);
         if let Some(win) = self.windows.get_mut(&wid) {
@@ -3840,7 +3954,24 @@ impl App {
             Action::WebHistory => self.web_list(wid, ui::webextras::ListKind::History),
             Action::Bookmarks => self.web_list(wid, ui::webextras::ListKind::Bookmarks),
             Action::Downloads => self.web_list(wid, ui::webextras::ListKind::Downloads),
-            Action::Bookmark | Action::PageSource | Action::Inspect | Action::Print | Action::Bigger => {
+            Action::TakeOver | Action::HandBack | Action::WaitingPage => {
+                let key = match action {
+                    Action::TakeOver => webpanes::PageKey::TakeOver,
+                    Action::HandBack => webpanes::PageKey::HandBack,
+                    _ => webpanes::PageKey::GoTo,
+                };
+                if let Some((key, id)) = self.windows.get(&wid).and_then(|win| self.page_for(win, key, false)) {
+                    self.act_on_page(key, id);
+                }
+            }
+            Action::Bookmark
+            | Action::PageSource
+            | Action::Inspect
+            | Action::Print
+            | Action::Bigger
+            | Action::WebBack
+            | Action::WebForward
+            | Action::SystemBrowser => {
                 let Some(id) = self.focused(wid).filter(|p| p.web.is_some()).map(|p| p.id) else {
                     return;
                 };
@@ -3849,9 +3980,31 @@ impl App {
                     Action::PageSource => self.ask_source(id),
                     Action::Inspect => self.inspect_page(id),
                     Action::Print => self.print_page(id),
+                    Action::WebBack => self.web_back(event_loop, id),
+                    Action::WebForward => self.web_forward(id),
+                    Action::SystemBrowser => self.on_page(id, |page, _| page.open_system()),
                     _ => self.toggle_bigger(wid, id),
                 }
             }
+        }
+    }
+
+    /// Runs `action` as the menu names it, whatever has the focus: some keys
+    /// do something else in a web pane.
+    fn choose(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, action: Action) {
+        let focused = self.focused(wid).map(|p| (p.id, p.web.is_some(), p.preview.is_some()));
+        match (action, focused) {
+            // ⌘L edits the address there.
+            (Action::WebPage, _) => {
+                self.give_keys_to_pane(wid);
+                self.open_web_tab(wid, PERSONS, None, true);
+            }
+            (Action::Reload, Some((id, true, _))) => {
+                self.close_web_list(id);
+                self.on_page(id, |page, _| page.reload());
+            }
+            (Action::Reload, Some((id, _, true))) => self.render_preview(id),
+            _ => self.run(event_loop, wid, action),
         }
     }
 
@@ -3980,6 +4133,11 @@ impl App {
     /// Key presses only. Text from an input method, including the key that
     /// ended a word, arrives as `Ime::Commit` (see `vendor/winit`).
     fn keyboard(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        if event.state == ElementState::Pressed
+            && let Some(win) = self.windows.get_mut(&wid)
+        {
+            win.drop_tip();
+        }
         // A pane whose program ended early closes on any key but Cmd
         // shortcuts and modifiers alone. While the finder, the history or
         // the search field is open, keys drive that instead; the glass popover takes
@@ -3994,7 +4152,7 @@ impl App {
                     || w.find.is_some()
                     || w.sidebar_keys()
                     || w.git_keys()
-                    || w.sidebar.menu.is_some()
+                    || w.menu_open()
                     || w.sidebar.edit.is_some()
             })
             && !matches!(
@@ -4026,6 +4184,10 @@ impl App {
         };
         if win.tabs.iter().any(|t| t.rename.is_some()) {
             self.rename_key(event_loop, wid, &event);
+            return;
+        }
+        if win.popup.is_some() {
+            self.popup_key(event_loop, wid, event);
             return;
         }
         if win.sidebar.menu.is_some() {
@@ -4292,7 +4454,7 @@ impl App {
                     rename.preedit = text;
                 } else if let Some(field) = win.sidebar.edit.as_mut() {
                     field.preedit = text;
-                } else if win.sidebar.menu.is_some() {
+                } else if win.menu_open() {
                     return;
                 } else if let Some(finder) = win.finder.as_mut() {
                     finder.preedit = text;
@@ -4330,6 +4492,8 @@ impl App {
                 } else if let Some(field) = win.sidebar.edit.as_mut() {
                     field.preedit.clear();
                     field.insert(&text);
+                } else if let Some(popup) = win.popup.as_mut() {
+                    popup.typed(&text);
                 } else if win.sidebar.menu.is_some() {
                     // The menu takes no text.
                     return;
@@ -5468,15 +5632,115 @@ impl App {
         }
     }
 
+    /// Open the menu `hit` is the button of: the commands, or where agents
+    /// open their pages. One thing over the panes at a time.
+    fn open_popup(&mut self, wid: WindowId, hit: Hit) {
+        self.close_finder(wid);
+        self.close_history(wid);
+        self.drop_sidebar_popups(wid);
+        let focus = self.focused_pane(wid);
+        self.end_composition(wid, focus);
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let Some(button) = win.chrome.as_ref().and_then(|(_, l)| l.hits.iter().rev().find(|(_, h)| *h == hit)).map(|(r, _)| *r) else {
+            return;
+        };
+        let mut popup = match hit {
+            Hit::MenuButton => popup::Popup::commands(self.now(win, focus), (0.0, 0.0)),
+            _ => popup::Popup::agents(self.config.browser.agent_engine, (0.0, 0.0)),
+        };
+        popup.at = ui::popup_at(button, win.size.width as f32, ui::popup_width(&popup.target), win.scale());
+        if let Some(win) = self.windows.get_mut(&wid) {
+            win.glass_open = false;
+            win.popup = Some(popup);
+            win.window.request_redraw();
+        }
+    }
+
+    fn close_popup(&mut self, wid: WindowId) {
+        if let Some(win) = self.windows.get_mut(&wid)
+            && win.popup.take().is_some()
+        {
+            win.window.request_redraw();
+        }
+    }
+
+    /// Do what item `i` of the open popup says, which closes; nothing for
+    /// one that cannot act.
+    fn run_popup(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, i: usize) {
+        let Some(does) = self.windows.get(&wid).and_then(|w| w.popup.as_ref()?.does(i)) else {
+            return;
+        };
+        self.close_popup(wid);
+        match does {
+            popup::Does::Run(action) => self.choose(event_loop, wid, action),
+            popup::Does::AgentsIn(engine) if engine != self.config.browser.agent_engine => self.switch_engine(),
+            popup::Does::AgentsIn(_) => {}
+        }
+    }
+
+    /// Keys while a popup is open: ↑ ↓ (⌃P ⌃N) move the highlight, ↩ runs
+    /// it, Esc closes, letters filter the commands. ⌘ shortcuts close it and
+    /// do what they do without it.
+    fn popup_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        let Some(win) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let mods = win.mods;
+        let s = win.scale();
+        let height = ui::menu_area(win.size.width as f32, win.size.height as f32, s).h / s;
+        let Some(popup) = win.popup.as_mut() else {
+            return;
+        };
+        let ctrl = mods.control_key() && !mods.super_key();
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => win.popup = None,
+            Key::Named(NamedKey::ArrowUp) => popup.step(-1, height),
+            Key::Named(NamedKey::ArrowDown) => popup.step(1, height),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("p") => popup.step(-1, height),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("n") => popup.step(1, height),
+            Key::Named(NamedKey::Backspace) => popup.untyped(mods.super_key() || mods.alt_key()),
+            Key::Named(NamedKey::Enter) => {
+                let i = popup.highlight;
+                if !event.repeat && mods.is_empty() {
+                    self.run_popup(event_loop, wid, i);
+                }
+                return;
+            }
+            // ⌘ alone, on its way to a shortcut.
+            Key::Named(NamedKey::Super | NamedKey::Meta | NamedKey::Shift | NamedKey::Alt | NamedKey::Control) => return,
+            _ if mods.super_key() => {
+                self.close_popup(wid);
+                self.key(event_loop, wid, event);
+                return;
+            }
+            _ if ctrl => return,
+            _ => match &event.text {
+                Some(text) => popup.typed(text),
+                None => return,
+            },
+        }
+        win.window.request_redraw();
+    }
+
     /// A mouse press while the menu is open, or one that opens it: true
     /// when it is taken. A click on an item runs it; anywhere else it only
     /// closes the menu, but a right-click on the sidebar opens it there.
-    fn menu_press(&mut self, wid: WindowId, button: MouseButton) -> bool {
+    fn menu_press(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, button: MouseButton) -> bool {
         let Some(win) = self.windows.get_mut(&wid) else {
             return true;
         };
         let (x, y) = win.pos();
         let hit = win.hit(x, y);
+        if win.popup.is_some() {
+            match hit {
+                Hit::MenuItem(i) if button == MouseButton::Left => self.run_popup(event_loop, wid, i),
+                Hit::Menu | Hit::MenuItem(_) => {}
+                _ => self.close_popup(wid),
+            }
+            return true;
+        }
         let opens = (button == MouseButton::Right || (button == MouseButton::Left && win.mods.control_key()))
             && matches!(hit, Hit::Sidebar | Hit::SidebarRow(_));
         if let Some(menu) = &win.sidebar.menu {
@@ -6069,12 +6333,21 @@ impl App {
         win.cursor_in = true;
         let (x, y) = win.pos();
         if win.drag.is_some() {
+            win.drop_tip();
             self.drag_to(wid, x, y);
             return;
         }
         let hit = win.hit(x, y);
+        win.tip_over(hit);
         if hit != win.hover {
             win.hover = hit;
+            win.window.request_redraw();
+        }
+        if let Hit::MenuItem(i) = hit
+            && let Some(popup) = win.popup.as_mut()
+            && popup.highlight != i
+        {
+            popup.highlight = i;
             win.window.request_redraw();
         }
         // The menu's item under the pointer is the highlighted one.
@@ -6242,6 +6515,9 @@ impl App {
         };
         let pressed = state == ElementState::Pressed;
         let (x, y) = win.pos();
+        if pressed {
+            win.drop_tip();
+        }
         // A press anywhere but in the field ends a rename and keeps the
         // name; the click then goes where it would, on the tabs as they
         // are with that name.
@@ -6260,7 +6536,7 @@ impl App {
             self.update_chrome(wid);
             return;
         }
-        if pressed && self.menu_press(wid, button) {
+        if pressed && self.menu_press(event_loop, wid, button) {
             return;
         }
         let Some(win) = self.windows.get_mut(&wid) else {
@@ -6393,11 +6669,12 @@ impl App {
             return true;
         }
         // A click anywhere else gives the keys back to the pane.
-        if win.sidebar.focused && !matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
+        // The menu says who has them, and may give them back itself.
+        if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
             win.sidebar.focused = false;
             win.window.request_redraw();
         }
-        if win.git.focused && !on_git(hit) && hit != Hit::GitButton {
+        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton) {
             win.window.request_redraw();
             let sidebar = matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField);
             self.git_lets_go(wid, !sidebar);
@@ -6512,6 +6789,8 @@ impl App {
             Hit::SidebarRow(row) => self.sidebar_click(wid, row),
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::GitButton => self.toggle_git(wid),
+            Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
+            Hit::MenuButton | Hit::WebEngine(_) => self.open_popup(wid, hit),
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)
@@ -6739,23 +7018,19 @@ impl App {
         };
         let (x, y) = win.pos();
         let hit = win.hit(x, y);
-        // The menu is modal: nothing behind it scrolls. It scrolls itself
+        win.drop_tip();
+        // A menu is modal: nothing behind it scrolls. It scrolls itself
         // when the window is too short for it.
-        if let Some(menu) = win.sidebar.menu.as_mut() {
+        if win.menu_open() {
             if matches!(hit, Hit::Menu | Hit::MenuItem(_)) {
                 let s = win.window.scale_factor() as f32;
-                let steps = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => {
-                        menu.scroll_px = 0.0;
-                        -y.round() as i32
-                    }
-                    MouseScrollDelta::PixelDelta(p) => {
-                        wheel_steps(&mut menu.scroll_px, -p.y, (sidebar_menu::ITEM_H * s) as f64)
-                    }
+                let height = ui::menu_area(win.size.width as f32, win.size.height as f32, s).h / s;
+                let scrolled = match (&mut win.popup, &mut win.sidebar.menu) {
+                    (Some(popup), _) => scroll_menu(popup, delta, s, height),
+                    (_, Some(menu)) => scroll_menu(menu, delta, s, height),
+                    _ => false,
                 };
-                let before = menu.top;
-                menu.scroll(steps as isize, ui::menu_area(win.size.width as f32, win.size.height as f32, s).h / s);
-                if menu.top != before {
+                if scrolled {
                     win.window.request_redraw();
                 }
             }
@@ -7083,7 +7358,7 @@ impl App {
         let Some(content) = content_view(&win.window) else {
             return;
         };
-        let over = win.finder.is_some() || win.history.is_some() || win.sidebar.menu.is_some();
+        let over = win.finder.is_some() || win.history.is_some() || win.menu_open();
         let open = previewing::shown(true, over, win.glass_open, win.occluded);
         let scale = win.scale();
         let now = Instant::now();
@@ -7800,12 +8075,23 @@ impl App {
         let Some(key) = webpanes::page_key(input::shortcut_key(event, mods).as_deref(), mods) else {
             return false;
         };
-        let Some(win) = self.windows.get(&wid) else {
+        let shifted = input::shifted_period(&event.key_without_modifiers(), event.physical_key);
+        let Some((key, id)) = self.windows.get(&wid).and_then(|win| self.page_for(win, key, shifted)) else {
             return false;
         };
+        if !event.repeat {
+            self.act_on_page(key, id);
+        }
+        true
+    }
+
+    /// What `key` does in window `win`, and to which page (see
+    /// `webpanes::page_key_on`).
+    fn page_for(&self, win: &Win, key: webpanes::PageKey, shifted: bool) -> Option<(webpanes::PageKey, u64)> {
         // The nearest first: the focused pane, its tab, the other tabs.
-        let focus = self.focused_pane(wid);
-        let here = win.tabs.get(win.active).map(|t| t.tree.ids()).unwrap_or_default();
+        let tab = win.tabs.get(win.active);
+        let focus = tab.map(|t| t.focus);
+        let here = tab.map(|t| t.tree.ids()).unwrap_or_default();
         let all = win.tabs.iter().flat_map(|t| t.tree.ids());
         let mut ids: Vec<u64> = Vec::new();
         for id in focus.into_iter().chain(here).chain(all) {
@@ -7820,13 +8106,11 @@ impl App {
                 Some(webpanes::Candidate { pane, driver: view.driver, asking: view.prompt.is_some() || view.dialog, focused: focus == Some(pane) })
             })
             .collect();
-        let shifted = input::shifted_period(&event.key_without_modifiers(), event.physical_key);
-        let Some((key, id)) = webpanes::page_key_on(key, shifted, &pages) else {
-            return false;
-        };
-        if event.repeat {
-            return true;
-        }
+        webpanes::page_key_on(key, shifted, &pages)
+    }
+
+    /// Does what `key` does to pane `id`'s page.
+    fn act_on_page(&mut self, key: webpanes::PageKey, id: u64) {
         match key {
             webpanes::PageKey::TakeOver => self.on_page(id, browsing::Page::take_over),
             webpanes::PageKey::HandBack => self.hand_back(id),
@@ -7841,7 +8125,6 @@ impl App {
                 self.reveal_pane(id);
             }
         }
-        true
     }
 
     /// The person gives pane `id`'s page back to its agent, from any tab: a
@@ -9687,6 +9970,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
+            // The pointer has rested on a button: its tip, unless something
+            // lies over the panes or another window is in use.
+            let (tip, at) = win.tips.poll(now);
+            if tip && win.focused && !win.menu_open() && !win.glass_open && win.finder.is_none() && win.history.is_none() {
+                win.window.request_redraw();
+            } else if tip {
+                win.tips.put_away();
+            }
+            if let Some(at) = at {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
             // The Git panel's "fetched … ago" says something else.
             let (fire, at) = win.git.due(now);
             if fire {
@@ -9788,6 +10082,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(wid, position),
             WindowEvent::CursorLeft { .. } => {
                 win.cursor_in = false;
+                win.tip_over(Hit::None);
                 if win.hover != Hit::None {
                     win.hover = Hit::None;
                     win.window.request_redraw();
@@ -9809,6 +10104,8 @@ impl ApplicationHandler<UserEvent> for App {
                     win.surface.resize(gpu, size.width, size.height);
                 }
                 win.size = size;
+                // Its button is somewhere else now.
+                win.popup = None;
                 win.reveal_active = true;
                 win.note_windowed_frame();
                 let rows = ui::finder_rows(size.height as f32, win.scale());
@@ -9845,10 +10142,12 @@ impl ApplicationHandler<UserEvent> for App {
                     let focus = self.focused_pane(wid);
                     self.end_composition(wid, focus);
                     self.end_drags(wid);
-                    // The sidebar's context menu closes when the app or
-                    // window goes to the back, as a system menu does.
+                    // An open menu closes when the app or window goes to
+                    // the back, as a system menu does.
                     if let Some(win) = self.windows.get_mut(&wid) {
                         win.sidebar.menu = None;
+                        win.popup = None;
+                        win.drop_tip();
                     }
                 }
                 let Some(win) = self.windows.get_mut(&wid) else {
@@ -9886,6 +10185,21 @@ impl ApplicationHandler<UserEvent> for App {
             self.sync_ime(wid);
         }
     }
+}
+
+/// Scrolls an open menu in a window at scale `s` with `height` points for
+/// it; whether it moved.
+fn scroll_menu<T, R: sidebar_menu::Row>(menu: &mut sidebar_menu::Menu<T, R>, delta: MouseScrollDelta, s: f32, height: f32) -> bool {
+    let steps = match delta {
+        MouseScrollDelta::LineDelta(_, y) => {
+            menu.scroll_px = 0.0;
+            -y.round() as i32
+        }
+        MouseScrollDelta::PixelDelta(p) => wheel_steps(&mut menu.scroll_px, -p.y, (sidebar_menu::ITEM_H * s) as f64),
+    };
+    let before = menu.top;
+    menu.scroll(steps as isize, height);
+    menu.top != before
 }
 
 /// Whole `step`s in the pixel deltas added up in `acc`, which keeps the

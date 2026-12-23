@@ -1,11 +1,11 @@
 # Command history
 
-⌘⇧H opens your shell's past commands over the panes, the newest at the
+⇧⌘H opens your shell's past commands over the panes, the newest at the
 top. Type to narrow the list; Return puts the selected command at the
 focused pane's prompt without running it, so you can change it and press
-Return yourself. ⌘⇧H again, Esc or a click outside closes it.
+Return yourself. ⇧⌘H again, Esc or a click outside closes it.
 
-The ⌘⇧H chip in the title bar, left of ⌘P, opens it too; it shows
+The ⇧⌘H chip in the title bar, left of ⌘P, opens it too; it shows
 wherever the tabs leave room for it.
 
 <p align="center">
@@ -20,7 +20,7 @@ wherever the tabs leave room for it.
 | ↩ or a click | Put the command at the prompt |
 | ⌫ / ⌥⌫ / ⌘⌫ | Delete the last character / word / the whole query |
 | ⌘V | Paste the first line of the clipboard into the query |
-| Esc or ⌘⇧H | Close |
+| Esc or ⇧⌘H | Close |
 
 The command goes to the pane the way ⌘V pastes text: as a bracketed paste
 when the program asked for one, so a shell does not run it, and with its

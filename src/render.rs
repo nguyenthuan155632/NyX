@@ -3613,4 +3613,147 @@ mod tests {
             }
         }
     }
+
+    /// Draws the title bar, its menu, a page's address row and a tip into
+    /// the folder `NYX_PICTURES`, as PPM files, to be looked at.
+    #[test]
+    #[ignore = "draws pictures; run with NYX_PICTURES=folder and --ignored"]
+    fn pictures_of_the_menu() {
+        use crate::browsing::{Driver, Engine, Profile, Shown, View};
+        use crate::commands::{self, Now, PageNow};
+        use crate::popup::Popup;
+        use crate::ui::{self, Hit, webextras, webpane};
+        let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
+        let mut gpu = headless_gpu();
+        let theme = crate::config::Colors::default().theme();
+        let status = ui::StatusInfo::default();
+        let tabs: Vec<ui::TabInfo> = ["~/workspaces/nyx", "~/tài liệu dự án có tên rất dài của tôi"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ui::TabInfo { title: t.to_string(), active: i == 0, ..Default::default() })
+            .collect();
+        let own = Driver::Person;
+        let agent = Driver::Agent("claude".into());
+        let view = |engine, driver, profile| View {
+            url: "https://docs.nyx.test/surface/modes",
+            title: "Present modes",
+            secure: true,
+            loading: false,
+            progress: 0.0,
+            can_back: true,
+            can_forward: false,
+            editing: None,
+            driver,
+            profile,
+            engine,
+            last: "",
+            now: "",
+            prompt: None,
+            log: &[],
+            shown: &Shown::Page,
+            status: "Loaded",
+            dialog: false,
+        };
+        let page = PageNow { loaded: true, bookmarked: true, bigger: Some(false), ..PageNow::default() };
+        let now = Now { page: Some(page), web_shown: true, web_toggles: true, tabs: 2, watermark: true, git: true, ..Now::default() };
+        let extras = webpane::Extras { star: Some(true), shield: Some(true), bigger: Some(false), ..Default::default() };
+        /// What is open, or under the resting pointer.
+        #[derive(Clone, Copy)]
+        enum Open {
+            Nothing,
+            Commands(&'static str, isize),
+            Agents,
+            Tip(Hit),
+        }
+        let star = Hit::WebExtra(1, webextras::Hit::Star);
+        for (name, w, h, s, open) in [
+            ("title-bar-wide", 1440.0, 360.0, 2.0, Open::Nothing),
+            ("title-bar-wide-1x", 1440.0, 360.0, 1.0, Open::Nothing),
+            ("title-bar-narrow", 360.0, 240.0, 2.0, Open::Nothing),
+            ("title-bar-middle", 640.0, 300.0, 2.0, Open::Nothing),
+            ("menu", 1440.0, 900.0, 2.0, Open::Commands("", 2)),
+            ("menu-end", 1440.0, 900.0, 1.0, Open::Commands("", -1)),
+            ("menu-filter", 1100.0, 500.0, 2.0, Open::Commands("page", 1)),
+            ("menu-nothing", 700.0, 400.0, 2.0, Open::Commands("tìm", 0)),
+            ("menu-narrow", 360.0, 400.0, 2.0, Open::Commands("", 0)),
+            ("engine-choice", 1440.0, 400.0, 2.0, Open::Agents),
+            ("tip-title-bar", 1440.0, 360.0, 2.0, Open::Tip(Hit::WebButton)),
+            ("tip-corner", 1440.0, 360.0, 1.0, Open::Tip(Hit::MenuButton)),
+            ("tip-address-row", 1440.0, 360.0, 2.0, Open::Tip(star)),
+        ] {
+            let (pw, ph) = (w * s, h * s);
+            let c = ui::content_rect(pw, ph, s);
+            let half = (c.w / 2.0).round();
+            let web = |x: f32, v| ui::PaneChrome {
+                rect: Rect::new(x, c.y, half - 1.0, c.h),
+                focused: true,
+                chip: None,
+                web: Some(ui::WebChrome { view: v, extras, focused: x > 0.0, keys: x > 0.0 }),
+            };
+            let panes = [web(0.0, view(Engine::Chrome, &agent, Profile::Agent)), web(half + 1.0, view(Engine::WebKit, &own, Profile::Person))];
+            let views: Vec<Rect> =
+                panes.iter().map(|p| webpane::bands(p.rect, &p.web.as_ref().unwrap().view, &extras, s, &mut gpu).page).collect();
+            let mut st = ui::UiState {
+                width: pw,
+                height: ph,
+                scale: s,
+                window_focused: true,
+                tabs: &tabs,
+                status: &status,
+                panes: &panes,
+                finder: None,
+                history: None,
+                glass: None,
+                find: None,
+                watermark: true,
+                sidebar: None,
+                git: None,
+                hover: Hit::None,
+                tab_scroll: 0,
+                reveal_active: true,
+                recent: Default::default(),
+                web: true,
+                popup: None,
+                tip: None,
+            };
+            let plain = ui::build(&st, &mut gpu);
+            let button = |hit| plain.hits.iter().find(|(_, h)| *h == hit).map(|(r, _)| *r).unwrap_or_else(|| panic!("{name}: no {hit:?}"));
+            let popup = match open {
+                Open::Commands(typed, steps) => {
+                    let mut p = Popup::commands(now, ui::popup_at(button(Hit::MenuButton), pw, 330.0, s));
+                    p.typed(typed);
+                    p.step(steps, c.h / s);
+                    Some(p)
+                }
+                Open::Agents => Some(Popup::agents(Engine::WebKit, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
+                _ => None,
+            };
+            let tip = if let Open::Tip(hit) = open {
+                st.hover = hit;
+                commands::tip(hit, &now).map(|(name, keys)| ui::TipView { hit, name: name.into_owned(), keys, views })
+            } else {
+                None
+            };
+            st.popup = popup.as_ref();
+            st.tip = tip.as_ref();
+            let layout = ui::build(&st, &mut gpu);
+            let metrics = CellMetrics::new(&mut gpu, "Menlo", 14.0, s.into());
+            let [r, g, b] = theme.bg.map(|v| v as f32 / 255.0);
+            let scene = Scene {
+                clear: [r, g, b, 1.0],
+                watermark: layout.watermark,
+                under: &layout.under,
+                panes: Vec::new(),
+                over: &layout.over,
+                theme: &theme,
+                font_family: "Menlo",
+                ligatures: true,
+                metrics,
+            };
+            let px = Surface::offscreen(&gpu, pw as u32, ph as u32).pixels(&mut gpu, &scene);
+            let mut out = format!("P6 {} {} 255\n", px.w, px.h).into_bytes();
+            out.extend(px.px.iter().flat_map(|p| [p[0], p[1], p[2]]));
+            std::fs::write(dir.join(format!("{name}.ppm")), out).expect("the picture is written");
+        }
+    }
 }
