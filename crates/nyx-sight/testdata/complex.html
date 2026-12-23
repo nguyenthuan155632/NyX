@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Orders</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 Helvetica, Arial, sans-serif; color: #223; }
+  header { position: sticky; top: 0; z-index: 5; height: 64px; padding: 0 24px; background: #1d2a44;
+    color: #fff; display: flex; align-items: center; gap: 24px; }
+  header b { font-size: 20px; }
+  #menu { position: relative; }
+  #menu button { width: 140px; }
+  #dropdown { display: none; position: absolute; top: 40px; left: 0; width: 220px; padding: 8px;
+    background: #fff; color: #223; border: 1px solid #99a; box-shadow: 0 6px 18px #0005; }
+  #dropdown div { padding: 6px 10px; }
+  #live { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  #spinner { width: 28px; height: 28px; border: 4px solid #fff4; border-top-color: #fff; border-radius: 50%;
+    animation: turn 1.1s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  #banner { height: 120px; background: linear-gradient(100deg, #1b6, #39c 30%, #83c 60%, #c53); color: #fff;
+    padding: 20px 32px; font-size: 28px; }
+  main { display: grid; grid-template-columns: 280px 1fr 340px; gap: 24px; padding: 24px; }
+  aside, section { min-width: 0; }
+  .card { border: 1px solid #ccd; border-radius: 8px; padding: 14px; margin-bottom: 16px; background: #fff; }
+  .picture { height: 110px; border-radius: 6px; margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border-bottom: 1px solid #dde; padding: 5px 8px; text-align: left; }
+  tr.on td { background: #fff6d0; }
+  input { width: 100%; height: 34px; padding: 0 8px; font: inherit; border: 1px solid #99a; border-radius: 4px; }
+  input.bad { border-color: #c22; background: #fee; }
+  .error { height: 20px; color: #c22; font-size: 12px; }
+  button { height: 34px; border: 0; border-radius: 4px; background: #2a62d8; color: #fff; font: inherit; }
+  #shade { display: none; position: fixed; inset: 0; z-index: 9; background: #0007; }
+  #modal { opacity: 0; transition: opacity .2s; position: absolute; left: 50%; top: 200px; width: 520px; height: 260px;
+    margin-left: -260px; padding: 24px; background: #fff; border-radius: 10px; }
+  #toast { display: none; position: fixed; right: 24px; bottom: 24px; padding: 14px 20px; background: #143; color: #fff; }
+  #corner { position: fixed; right: 0; bottom: 0; width: 200px; height: 90px; z-index: -1; }
+  #more { height: 60px; text-align: center; color: #889; }
+</style>
+</head>
+<body>
+<header>
+  <b>Orders</b>
+  <div id="menu"><button id="open">Region</button>
+    <div id="dropdown"><div>All regions</div><div>Hokkaido</div><div>Kanto</div><div>Kansai</div><div>Kyushu</div></div>
+  </div>
+  <span id="status">Ready</span>
+  <div id="live"><canvas id="chart" width="160" height="40"></canvas><div id="spinner"></div></div>
+</header>
+<div id="banner">Quarterly overview</div>
+<main>
+  <aside id="cards"></aside>
+  <section>
+    <table><thead><tr><th>No.</th><th>Customer</th><th>Product</th><th>Amount</th><th>State</th></tr></thead><tbody id="rows"></tbody></table>
+    <div id="more">Scroll for more</div>
+  </section>
+  <aside>
+    <div class="card">
+      <label>Name<input id="name"></label><div class="error" id="name-error"></div>
+      <label>Email<input id="email"></label><div class="error" id="email-error"></div>
+      <button id="send" style="width: 100%">Send</button>
+    </div>
+    <div class="card" id="total">Total: 0</div>
+  </aside>
+</main>
+<div id="shade"><div id="modal"><h2>Delete order 12?</h2><p>This cannot be undone.</p><button>Delete</button></div></div>
+<div id="corner"></div>
+<div id="toast">Saved</div>
+<script>
+  // The same numbers on every run.
+  let seed = 42;
+  const random = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const $ = id => document.getElementById(id);
+  const names = ["Sato", "Suzuki", "Tanaka", "Nguyen", "Garcia", "Kim", "Olsen", "Weber"];
+  const products = ["Business cards", "Flyers A4", "Stickers", "Posters B2", "Envelopes", "Booklets"];
+  let count = 0;
+  function addRows(n) {
+    let html = "";
+    for (let i = 0; i < n; i++) {
+      count++;
+      html += `<tr id="row${count}"><td>${count}</td><td>${names[random(8)]}</td><td>${products[random(6)]}</td>` +
+        `<td>${random(90000) + 100}</td><td>${["open", "paid", "sent"][random(3)]}</td></tr>`;
+    }
+    $("rows").insertAdjacentHTML("beforeend", html);
+  }
+  addRows(60);
+  for (let i = 0; i < 12; i++) {
+    const [a, b] = [random(360), random(360)];
+    $("cards").insertAdjacentHTML("beforeend", `<div class="card"><div class="picture" style="background:` +
+      `radial-gradient(circle at ${random(100)}% ${random(100)}%, hsl(${a} 70% 60%), hsl(${b} 60% 30%))"></div>` +
+      `Campaign ${i + 1}: ${random(1000)} visits</div>`);
+  }
+  // More rows, a moment after the end of the table comes into view.
+  new IntersectionObserver(entries => {
+    if (entries[0].isIntersecting && count < 240) {
+      $("more").textContent = "Loading";
+      setTimeout(() => { addRows(60); $("more").textContent = `${count} orders`; }, 150);
+    }
+  }).observe($("more"));
+  // A chart that never ends and never repeats itself.
+  const pen = $("chart").getContext("2d");
+  let tick = 0;
+  function draw() {
+    tick++;
+    pen.fillStyle = "#1d2a44"; pen.fillRect(0, 0, 160, 40);
+    pen.strokeStyle = "#7fd"; pen.beginPath();
+    for (let x = 0; x < 160; x++) pen.lineTo(x, 20 + 9 * Math.sin((x + tick) / 9) + 8 * Math.sin((x + tick * 1.7) / 23));
+    pen.stroke();
+    requestAnimationFrame(draw);
+  }
+  draw();
+  $("send").onclick = () => {
+    const bad = (id, why) => { $(id).className = why ? "bad" : ""; $(id + "-error").textContent = why; };
+    bad("name", $("name").value ? "" : "A name is needed");
+    bad("email", $("email").value.includes("@") ? "" : "This is not an address");
+  };
+  $("name").focus({ preventScroll: true });
+</script>
+</body>
+</html>

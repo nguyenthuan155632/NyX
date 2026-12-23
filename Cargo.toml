@@ -45,7 +45,7 @@ name = "engine"
 harness = false
 
 [workspace]
-members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git"]
+members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git", "crates/nyx-sight"]
 # Built on its own with cargo-fuzz; vendor holds patched dependencies.
 exclude = ["crates/nyx-vt/fuzz", "vendor"]
 

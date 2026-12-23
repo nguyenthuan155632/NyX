@@ -1,0 +1,19 @@
+[package]
+name = "nyx-sight"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Watches a Chromium page continuously and reports only what changed, with its coordinates."
+publish = false
+
+[lib]
+name = "nyx_sight"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+png = "0.18"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+zune-core = "0.5"
+zune-jpeg = "0.5"

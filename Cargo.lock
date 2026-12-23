@@ -1480,6 +1480,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyx-sight"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "png",
+ "serde",
+ "serde_json",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "nyx-vt"
 version = "0.1.0"
 dependencies = [
