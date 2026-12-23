@@ -179,6 +179,18 @@ impl Shared {
     }
 }
 
+/// Wakes who waits for a frame of a [`Capture`]; does nothing once that is
+/// over.
+#[derive(Clone)]
+pub struct Waker(Arc<Shared>);
+
+impl Waker {
+    pub fn wake(&self) {
+        self.0.lock().woken = true;
+        self.0.changed.notify_all();
+    }
+}
+
 /// A running capture. It ends when this is dropped.
 pub struct Capture {
     page: Page,
@@ -245,8 +257,12 @@ impl Capture {
 
     /// Makes a waiting [`latest`](Self::latest) return at once.
     pub fn wake(&self) {
-        self.shared.lock().woken = true;
-        self.shared.changed.notify_all();
+        self.waker().wake();
+    }
+
+    /// The same for another thread than the one that has the capture.
+    pub fn waker(&self) -> Waker {
+        Waker(self.shared.clone())
     }
 
     pub fn stats(&self) -> CaptureStats {

@@ -56,14 +56,20 @@ pub struct Page {
 }
 
 impl Page {
-    pub(crate) fn open(connection: &Connection, viewport: Viewport) -> Result<Page> {
+    /// `made` is told the target as soon as there is one.
+    pub(crate) fn open(
+        connection: &Connection,
+        viewport: Viewport,
+        made: impl FnOnce(&str),
+    ) -> Result<Page> {
         let text = |v: Value, key: &str| match v[key].as_str() {
             Some(s) => Ok(s.to_string()),
             None => Err(Error::Bad(format!("no {key}"))),
         };
         let blank = json!({"url": "about:blank"});
-        let made = connection.call(None, "Target.createTarget", blank, CALL)?;
-        let target = text(made, "targetId")?;
+        let created = connection.call(None, "Target.createTarget", blank, CALL)?;
+        let target = text(created, "targetId")?;
+        made(&target);
         let attach = json!({"targetId": target, "flatten": true});
         let attached = connection.call(None, "Target.attachToTarget", attach, CALL)?;
         let page = Page {

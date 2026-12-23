@@ -8,6 +8,9 @@ use crate::webview::browser::Dialog;
 use crate::webview::compare::{self, Both};
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
+#[path = "tests_more.rs"]
+mod more;
+
 const COMPLEX: &str = include_str!("../../../crates/nyx-sight/testdata/complex.html");
 
 fn site(r: &Request, port: u16) -> (String, String) {
@@ -68,7 +71,7 @@ fn site(r: &Request, port: u16) -> (String, String) {
         "/parts" => html(PARTS),
         "/long" => html(&long()),
         "/ticks" => html("<h1 id=n>0</h1><script>let n = 0; const f = () => { document.getElementById('n').textContent = ++n; requestAnimationFrame(f); }; f();</script>"),
-        _ => ("404 Not Found\r\nContent-Type: text/plain".into(), "nothing here".into()),
+        path => more::answer(path, port).unwrap_or(("404 Not Found\r\nContent-Type: text/plain".into(), "nothing here".into())),
     }
 }
 
@@ -111,10 +114,13 @@ struct Rig {
     replies: HashMap<u64, String>,
     folder: Folder,
     engine: Engine,
+    /// The Chrome is another rig's.
+    guest: bool,
     /// What came by that is no event of the page.
     shapes: Vec<String>,
     lists: Vec<List>,
     copied: Vec<String>,
+    carets: Vec<[f64; 4]>,
     /// The person's dialogs that wait for an answer.
     dialogs: Vec<(u64, String)>,
     /// What the comparison asked of the page past NyX's rules.
@@ -126,7 +132,9 @@ const OWN: u64 = 9_999_998;
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        self.engine.quit();
+        if !self.guest {
+            self.engine.quit();
+        }
     }
 }
 
@@ -143,7 +151,7 @@ impl Rig {
         let tab = start(engine.clone(), 1, move |t| drop(lock(&tx).send(t))).unwrap();
         tab.tx.send(Msg::Size { width: 1000.0, height: 700.0 }).unwrap();
         let page = Page::new(Profile::Agent, Some("claude".into()), &Shared::default()).on(Kind::Chrome);
-        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, shapes: vec![], lists: vec![], copied: vec![], dialogs: vec![], own: None }
+        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, guest: false, shapes: vec![], lists: vec![], copied: vec![], carets: vec![], dialogs: vec![], own: None }
     }
 
     fn send(&self, msg: Msg) {
@@ -272,8 +280,8 @@ impl Rig {
                 Ok(Told::Shape(shape)) => self.shapes.push(shape),
                 Ok(Told::List(list)) => self.lists.push(list),
                 Ok(Told::Copied(text)) => self.copied.push(text),
-                Ok(Told::Picture | Told::Caret(_)) => {}
-                Err(_) => {}
+                Ok(Told::Caret(at)) => self.carets.push(at),
+                Ok(Told::Picture) | Err(_) => {}
             }
         }
     }
@@ -322,6 +330,7 @@ impl Rig {
                 Ok(Told::List(list)) => self.lists.push(list),
                 Ok(Told::Copied(text)) => self.copied.push(text),
                 Ok(Told::Shape(shape)) => self.shapes.push(shape),
+                Ok(Told::Caret(at)) => self.carets.push(at),
                 _ => {}
             }
         }
@@ -1045,7 +1054,9 @@ impl Both for Rig {
 #[test]
 #[ignore = "takes minutes"]
 fn compare_in_chrome() {
-    let wanted = std::env::var("NYX_COMPARE_TASKS").expect("NYX_COMPARE_TASKS names tasks");
+    let Ok(wanted) = std::env::var("NYX_COMPARE_TASKS") else {
+        return println!("nothing to compare: NYX_COMPARE_TASKS names no tasks (see scripts/compare-web.sh)");
+    };
     for task in wanted.split_whitespace() {
         compare::part(&mut Rig::new(), "chrome", task);
     }
@@ -1055,5 +1066,8 @@ fn compare_in_chrome() {
 #[test]
 #[ignore = "needs the numbers of a run"]
 fn compare_report() {
+    if std::env::var_os("NYX_COMPARE").is_none() {
+        return println!("nothing to tell: NYX_COMPARE names no folder with numbers (see scripts/compare-web.sh)");
+    }
     compare::tell(&compare::folder());
 }

@@ -133,8 +133,11 @@ struct Entry {
     hidden: Cell<bool>,
     /// An agent drives.
     driven: Cell<bool>,
-    /// The button held down since it went down here.
-    held: Cell<Button>,
+    /// The buttons held down since they went down here: which it was of the
+    /// mouse, and what it is to the page. The last is the newest.
+    held: RefCell<Vec<(Button, Button)>>,
+    /// The keys the page was told are down.
+    down: RefCell<Vec<tab::KeyPress>>,
     /// What an input method composes.
     marked: RefCell<String>,
     /// While AppKit makes something of a key.
@@ -420,6 +423,42 @@ impl Entry {
         self.send(Input::Key(tab::KeyPress { key: "Unidentified".into(), commands: vec![command.into()], ..Default::default() }));
     }
 
+    /// The button the page takes for held.
+    fn held(&self) -> Button {
+        self.held.borrow().last().map_or(Button::None, |(_, button)| *button)
+    }
+
+    /// Lets go of every button, at `x` and `y`: nobody will tell when they go
+    /// up.
+    fn lets_go(&self, x: f64, y: f64) {
+        for (_, button) in self.held.take() {
+            self.send(Input::Release { x, y, button, clicks: 1, mods: Mods::default() });
+        }
+    }
+
+    fn key_goes_down(&self, key: tab::KeyPress) {
+        let mut down = self.down.borrow_mut();
+        down.retain(|k| k.code != key.code);
+        down.push(key.clone());
+        self.send(Input::Key(key));
+    }
+
+    /// Only for a key the page knows is down.
+    fn key_goes_up(&self, key: tab::KeyPress) {
+        let known = self.down.borrow().iter().any(|k| k.code == key.code);
+        if known {
+            self.down.borrow_mut().retain(|k| k.code != key.code);
+            self.send(Input::KeyUp(key));
+        }
+    }
+
+    /// The same for all that `which` picks.
+    fn keys_go_up(&self, which: impl Fn(&tab::KeyPress) -> bool) {
+        for key in self.down.borrow_mut().extract_if(.., |k| which(k)) {
+            self.send(Input::KeyUp(tab::KeyPress { mods: Mods::default(), repeat: false, ..key }));
+        }
+    }
+
     /// Ends what is composed, as it is.
     fn commit(&self) {
         let marked = std::mem::take(&mut *self.marked.borrow_mut());
@@ -451,18 +490,21 @@ impl Chrome {
             let view: Option<Retained<AnyObject>> = msg_send_id![msg_send_id![view_class()?, alloc], initWithFrame: zero];
             let view = view?;
             let layer = || -> Retained<AnyObject> { msg_send_id![class!(CALayer), layer] };
-            let color = |r: f64, g: f64, b: f64| -> Color {
-                let color: Retained<AnyObject> = msg_send_id![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];
-                msg_send![&color, CGColor]
+            // A CGColor lives as long as the NSColor it is of: that is kept
+            // until the layers have theirs.
+            let color = |r: f64, g: f64, b: f64| -> Retained<AnyObject> {
+                msg_send_id![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64]
             };
+            let (white, orange) = (color(1.0, 1.0, 1.0), color(1.0, 0.55, 0.0));
+            let of = |color: &Retained<AnyObject>| -> Color { msg_send![color, CGColor] };
             let (root, picture) = (layer(), layer());
             let _: () = msg_send![&root, setMasksToBounds: Bool::YES];
-            let _: () = msg_send![&root, setBackgroundColor: color(1.0, 1.0, 1.0)];
+            let _: () = msg_send![&root, setBackgroundColor: of(&white)];
             let _: () = msg_send![&root, addSublayer: &*picture];
             let outlines: Vec<_> = (0..MOST_OUTLINES).map(|_| layer()).collect();
             for outline in &outlines {
                 let _: () = msg_send![outline, setBorderWidth: 2.0f64];
-                let _: () = msg_send![outline, setBorderColor: color(1.0, 0.55, 0.0)];
+                let _: () = msg_send![outline, setBorderColor: of(&orange)];
                 let _: () = msg_send![outline, setCornerRadius: 3.0f64];
                 let _: () = msg_send![outline, setOpacity: 0.0f32];
                 let _: () = msg_send![&root, addSublayer: &**outline];
@@ -483,7 +525,8 @@ impl Chrome {
                 zoom: Cell::new(1.0),
                 hidden: Cell::new(true),
                 driven: Cell::new(false),
-                held: Cell::new(Button::None),
+                held: RefCell::default(),
+                down: RefCell::default(),
                 marked: RefCell::default(),
                 typed: RefCell::new(None),
                 caret: Cell::new([0.0; 4]),
@@ -706,20 +749,21 @@ unsafe fn goes_down(this: &AnyObject, event: *mut AnyObject, button: Button) {
             }
         }
         // As everywhere on the Mac, a click with ⌃ is one of the right button.
-        let button = if button == Button::Left && mods.ctrl { Button::Right } else { button };
+        let sent = if button == Button::Left && mods.ctrl { Button::Right } else { button };
         let clicks: isize = msg_send![event, clickCount];
-        e.held.set(button);
-        e.send(Input::Move { x, y, held: Button::None, mods });
+        e.send(Input::Move { x, y, held: e.held(), mods });
+        e.held.borrow_mut().retain(|(of, _)| *of != button);
+        e.held.borrow_mut().push((button, sent));
+        let button = sent;
         e.send(Input::Press { x, y, button, clicks: clicks.clamp(1, 3) as u32, mods });
     }
 }
 
-unsafe fn goes_up(this: &AnyObject, event: *mut AnyObject) {
+unsafe fn goes_up(this: &AnyObject, event: *mut AnyObject, button: Button) {
     let Some(e) = entry(this) else { return };
-    let button = e.held.replace(Button::None);
-    if button == Button::None {
-        return;
-    }
+    let at = e.held.borrow().iter().position(|(of, _)| *of == button);
+    let Some(at) = at else { return };
+    let (_, button) = e.held.borrow_mut().remove(at);
     // SAFETY: as in `goes_down`.
     unsafe {
         let (x, y, mods) = pointer(this, event);
@@ -750,7 +794,22 @@ extern "C" fn other_mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObjec
 
 extern "C" fn mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
     // SAFETY: as in `mouse_down`.
-    unsafe { goes_up(this, event) }
+    unsafe { goes_up(this, event, Button::Left) }
+}
+
+extern "C" fn right_mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    // SAFETY: as in `mouse_down`.
+    unsafe { goes_up(this, event, Button::Right) }
+}
+
+extern "C" fn other_mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    // SAFETY: as in `mouse_down`.
+    unsafe {
+        let number: isize = msg_send![event, buttonNumber];
+        if number == 2 {
+            goes_up(this, event, Button::Middle);
+        }
+    }
 }
 
 extern "C" fn mouse_moved(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
@@ -758,13 +817,13 @@ extern "C" fn mouse_moved(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
     // SAFETY: as in `mouse_down`.
     unsafe {
         let (x, y, mods) = pointer(this, event);
-        e.send(Input::Move { x, y, held: e.held.get(), mods });
+        e.send(Input::Move { x, y, held: e.held(), mods });
     }
 }
 
 extern "C" fn mouse_exited(this: &AnyObject, _sel: Sel, _event: *mut AnyObject) {
     let Some(e) = entry(this) else { return };
-    if e.held.get() == Button::None {
+    if e.held() == Button::None {
         e.send(Input::Move { x: -1.0, y: -1.0, held: Button::None, mods: Mods::default() });
     }
 }
@@ -859,7 +918,7 @@ extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
         let _: () = msg_send![this, interpretKeyEvents: &*events];
         let typed = e.typed.borrow_mut().take().unwrap_or_default();
         let (key, rest) = typing(key_of(event), composed, typed);
-        e.send(Input::Key(key));
+        e.key_goes_down(key);
         e.compose(rest);
     }
 }
@@ -867,7 +926,7 @@ extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
 extern "C" fn key_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
     if let Some(e) = entry(this) {
         // SAFETY: as in `key_down`.
-        e.send(Input::KeyUp(unsafe { key_of(event) }));
+        e.key_goes_up(unsafe { key_of(event) });
     }
 }
 
@@ -928,7 +987,14 @@ extern "C" fn flags_changed(this: &AnyObject, _sel: Sel, event: *mut AnyObject) 
         let mods = mods_of(flags);
         if let Some(down) = keys::modifier(code, mods) {
             let key = keys::key(code, "", mods, false);
-            e.send(if down { Input::Key(key) } else { Input::KeyUp(key) });
+            if down {
+                return e.key_goes_down(key);
+            }
+            e.key_goes_up(key);
+            // AppKit does not tell of keys that go up while ⌘ is down.
+            if !mods.cmd {
+                e.keys_go_up(|k| k.mods.cmd);
+            }
         }
     }
 }
@@ -936,6 +1002,7 @@ extern "C" fn flags_changed(this: &AnyObject, _sel: Sel, event: *mut AnyObject) 
 extern "C" fn resign_keys(this: &AnyObject, _sel: Sel) -> Bool {
     if let Some(e) = entry(this) {
         e.commit();
+        e.keys_go_up(|_| true);
     }
     Bool::YES
 }
@@ -1087,6 +1154,9 @@ extern "C" fn index_at(_this: &AnyObject, _sel: Sel, _point: Point) -> usize {
 extern "C" fn show_list(this: &AnyObject, _sel: Sel) {
     let Some(e) = entry(this) else { return };
     let Some(list) = e.list.borrow_mut().take() else { return };
+    // The menu takes the mouse: the view does not hear of the button that
+    // opened it any more.
+    e.lets_go(list.at[0], list.at[1]);
     if e.hidden.get() {
         return;
     }
@@ -1170,8 +1240,8 @@ fn view_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(rightMouseDown:), right_mouse_down as extern "C" fn(_, _, _));
         builder.add_method(sel!(otherMouseDown:), other_mouse_down as extern "C" fn(_, _, _));
         builder.add_method(sel!(mouseUp:), mouse_up as extern "C" fn(_, _, _));
-        builder.add_method(sel!(rightMouseUp:), mouse_up as extern "C" fn(_, _, _));
-        builder.add_method(sel!(otherMouseUp:), mouse_up as extern "C" fn(_, _, _));
+        builder.add_method(sel!(rightMouseUp:), right_mouse_up as extern "C" fn(_, _, _));
+        builder.add_method(sel!(otherMouseUp:), other_mouse_up as extern "C" fn(_, _, _));
         builder.add_method(sel!(mouseMoved:), mouse_moved as extern "C" fn(_, _, _));
         builder.add_method(sel!(mouseDragged:), mouse_moved as extern "C" fn(_, _, _));
         builder.add_method(sel!(rightMouseDragged:), mouse_moved as extern "C" fn(_, _, _));
@@ -1232,6 +1302,118 @@ mod tests {
         // An input method that puts another letter in the place of one.
         let (k, rest) = typing(key(14, "e"), false, vec![Typed::Text("ê".into(), Span { at: 3, len: 1 })]);
         assert_eq!((k.number, rest.len()), (COMPOSES, 1));
+    }
+
+    /// A view in no window, and what it sends to its page.
+    fn listened(pane: u64) -> (Chrome, Rc<Entry>, std::sync::mpsc::Receiver<Msg>) {
+        // SAFETY: a plain view, in no window.
+        let content: Retained<AnyObject> = unsafe { msg_send_id![class!(NSView), new] };
+        let mut chrome = Chrome::new(&content, pane).unwrap();
+        VIEWS.with(|v| v.borrow_mut().clear());
+        let (tx, sent) = std::sync::mpsc::channel();
+        Rc::get_mut(&mut chrome.entry).unwrap().tx = tx;
+        VIEWS.with(|v| v.borrow_mut().insert(chrome.entry.view as usize, chrome.entry.clone()));
+        let entry = chrome.entry.clone();
+        (chrome, entry, sent)
+    }
+
+    fn sent(from: &std::sync::mpsc::Receiver<Msg>) -> Vec<Input> {
+        from.try_iter().filter_map(|m| if let Msg::Input(input) = m { Some(input) } else { None }).collect()
+    }
+
+    /// A mouse event of AppKit's own making, 10 points from each side.
+    fn mouse(kind: usize, flags: usize) -> Retained<AnyObject> {
+        // SAFETY: the types AppKit declares; an event of no window.
+        unsafe {
+            msg_send_id![
+                class!(NSEvent),
+                mouseEventWithType: kind,
+                location: Point { x: 10.0, y: 10.0 },
+                modifierFlags: flags,
+                timestamp: 0.0f64,
+                windowNumber: 0isize,
+                context: std::ptr::null::<AnyObject>(),
+                eventNumber: 0isize,
+                clickCount: 1isize,
+                pressure: 1.0f32
+            ]
+        }
+    }
+
+    fn buttons(from: &std::sync::mpsc::Receiver<Msg>) -> Vec<(bool, Button)> {
+        let of = |i: Input| match i {
+            Input::Press { button, .. } => Some((true, button)),
+            Input::Release { button, .. } => Some((false, button)),
+            _ => None,
+        };
+        sent(from).into_iter().filter_map(of).collect()
+    }
+
+    /// `NSEventType`: the left button and the right one, down and up.
+    const DOWN: usize = 1;
+    const UP: usize = 2;
+    const RIGHT_DOWN: usize = 3;
+    const RIGHT_UP: usize = 4;
+
+    #[test]
+    fn each_button_goes_up_as_what_it_went_down_as() {
+        let (chrome, entry, told) = listened(78);
+        let send = |kind, flags| {
+            let event = mouse(kind, flags);
+            let event = Retained::as_ptr(&event).cast_mut();
+            match kind {
+                DOWN => mouse_down(&chrome.view, sel!(mouseDown:), event),
+                UP => mouse_up(&chrome.view, sel!(mouseUp:), event),
+                RIGHT_DOWN => right_mouse_down(&chrome.view, sel!(rightMouseDown:), event),
+                // The class says which of its functions this one goes to.
+                // SAFETY: a mouse event, as AppKit sends it.
+                _ => unsafe { msg_send![&chrome.view, rightMouseUp: event] },
+            }
+        };
+        // Both at once, let go in the order they went down.
+        [(DOWN, 0), (RIGHT_DOWN, 0), (UP, 0)].into_iter().for_each(|(kind, flags)| send(kind, flags));
+        assert_eq!(buttons(&told), [(true, Button::Left), (true, Button::Right), (false, Button::Left)]);
+        assert_eq!(entry.held(), Button::Right);
+        send(RIGHT_UP, 0);
+        // With ⌃ the left one is the right one, until it is up.
+        send(DOWN, CONTROL);
+        send(UP, 0);
+        send(UP, 0);
+        assert_eq!(buttons(&told), [(false, Button::Right), (true, Button::Right), (false, Button::Right)]);
+        assert_eq!(entry.held(), Button::None);
+    }
+
+    #[test]
+    fn a_list_lets_go_of_the_button_that_opened_it() {
+        let (chrome, entry, told) = listened(79);
+        let event = mouse(DOWN, 0);
+        mouse_down(&chrome.view, sel!(mouseDown:), Retained::as_ptr(&event).cast_mut());
+        *entry.list.borrow_mut() = Some(List { at: [5.0, 6.0], rows: Vec::new(), on: -1 });
+        // Hidden: no menu opens in a test.
+        show_list(&chrome.view, sel!(nyxShowList));
+        assert_eq!(buttons(&told), [(true, Button::Left), (false, Button::Left)]);
+        assert_eq!(entry.held(), Button::None, "a move after it drags nothing");
+    }
+
+    #[test]
+    fn a_page_is_told_of_every_key_it_knows_is_down_that_it_is_up() {
+        let (chrome, entry, told) = listened(80);
+        let key = |code: u16, cmd: bool| keys::key(code, "a", Mods { cmd, ..Mods::default() }, false);
+        // One NyX took: the page never heard that it is down.
+        entry.key_goes_up(key(0, false));
+        assert_eq!(sent(&told), []);
+        entry.key_goes_down(key(0, false));
+        entry.key_goes_down(key(0, false));
+        entry.key_goes_down(key(123, true));
+        let codes = |inputs: Vec<Input>| inputs.into_iter().map(|i| match i { Input::Key(k) => (true, k.code), Input::KeyUp(k) => (false, k.code), _ => panic!() }).collect::<Vec<_>>();
+        assert_eq!(codes(sent(&told)).len(), 3);
+        entry.keys_go_up(|k| k.mods.cmd);
+        assert_eq!(codes(sent(&told)), [(false, "ArrowLeft")]);
+        // The view loses the keys.
+        resign_keys(&chrome.view, sel!(resignFirstResponder));
+        assert_eq!(codes(sent(&told)), [(false, "KeyA")]);
+        entry.key_goes_up(key(0, false));
+        assert_eq!(sent(&told), []);
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]

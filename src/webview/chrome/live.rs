@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use nyx_sight::coords::Rect;
 use nyx_sight::diff::Tolerance;
+use nyx_sight::capture::Waker;
 use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Image, Moved, ObserveOptions, Observer, Page, Rest};
 
 use super::engine::lock;
@@ -65,6 +66,8 @@ pub struct Stats {
 pub struct Live {
     wants: Mutex<Wants>,
     changed: Condvar,
+    /// Has the capture that runs look up at once.
+    wakes: Mutex<Option<Waker>>,
     ready: Mutex<Option<Picture>>,
     /// A buffer that was shown, for the next picture.
     spare: Mutex<Vec<u8>>,
@@ -80,6 +83,7 @@ impl Live {
         let live = Arc::new(Live {
             wants: Mutex::default(),
             changed: Condvar::new(),
+            wakes: Mutex::default(),
             ready: Mutex::default(),
             spare: Mutex::default(),
             stats: Mutex::default(),
@@ -94,6 +98,9 @@ impl Live {
     fn want(&self, change: impl FnOnce(&mut Wants)) {
         change(&mut lock(&self.wants));
         self.changed.notify_all();
+        if let Some(waker) = &*lock(&self.wakes) {
+            waker.wake();
+        }
     }
 
     /// The page to show from now on.
@@ -157,6 +164,7 @@ impl Live {
                 }
             };
             let _ = self.capture(&page, number);
+            *lock(&self.wakes) = None;
             lock(&self.stats).runs = false;
             // Its frames ended: hidden, or lost with the page. A page that is
             // still wanted has some again.
@@ -170,6 +178,7 @@ impl Live {
     /// Makes pictures of `page` for as long as it is the one to show.
     fn capture(&self, page: &Page, number: u64) -> nyx_sight::Result<()> {
         let capture = Capture::start(page, CaptureOptions { fps: FPS, encoding: QUALITY, ring: 1 })?;
+        *lock(&self.wakes) = Some(capture.waker());
         lock(&self.stats).runs = true;
         let mut observer: Option<Observer> = None;
         let (mut file, mut image) = (Vec::new(), Image::default());

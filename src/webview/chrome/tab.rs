@@ -9,13 +9,15 @@
 //! - Every document, also after a redirect, is stopped before it is asked for
 //!   when its address is not one of the web, and a form is not sent twice
 //!   (see `paused`).
+//! - An address of another program (`mailto:`) is no document, and is handed to
+//!   none (see `acts`).
 //! - A window it opens stands still from the start and is closed; where it was
 //!   to go opens as the app says (see `windowed`).
 //! - A chooser for files, a dialog and a download wait for the app.
 //! - Sign-ins that a server asks for and bad certificates are declined.
 //! - Permissions are denied for all of Chrome (see `engine`).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,11 +46,14 @@ const SWAPS: Duration = Duration::from_millis(10);
 const MOST_SWAPS: u32 = 200;
 /// Most addresses remembered with the time they were asked for.
 const MOST_ASKED: usize = 64;
+/// How deep frames in frames are looked into.
+const DEEPEST: usize = 16;
 /// Most scripts that wait for a page to run in.
 const MOST_HELD: usize = 256;
 /// What is told of a Chrome that is gone.
 const STOPPED: &str = "Chrome stopped; loading the page again starts it";
 const CRASHED: &str = "The page crashed; it can be loaded again";
+const CLOSED: &str = "The page was closed; it can be loaded again";
 const NOT_AGAIN: &str = "Loading it again would send the form again";
 const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
 
@@ -82,7 +87,7 @@ const HEARS: &[&str] = &[
     "Target.detachedFromTarget",
 ];
 /// The same of the browser itself.
-const HEARS_OF_ALL: &[&str] = &["Browser.downloadProgress", "Browser.downloadWillBegin", "Target.targetInfoChanged"];
+const HEARS_OF_ALL: &[&str] = &["Browser.downloadProgress", "Browser.downloadWillBegin", "Target.targetDestroyed", "Target.targetInfoChanged"];
 
 /// What the tab tells the app.
 pub enum Told {
@@ -212,8 +217,9 @@ pub enum Msg {
     FilesAnswer { id: u64, files: Vec<PathBuf> },
     DownloadTo { id: u64, path: PathBuf },
     DownloadCancel { id: u64 },
-    /// A window this page opened, standing still.
-    Window { target: String, session: String },
+    /// A window the page of target `of` opened, standing still, and where it
+    /// said that it goes, if it did.
+    Window { of: String, target: String, session: String, url: String },
     /// From the page with this number (see `Tab::page`).
     Heard(u64, nyx_sight::cdp::Event),
     Then(u64, Then),
@@ -273,7 +279,28 @@ struct Download {
 struct Window {
     target: String,
     until: Instant,
+    _heard: Subscription,
 }
+
+/// A frame of the page.
+#[derive(Default)]
+struct Part {
+    url: String,
+    /// The frame it is in; none has the page itself.
+    parent: Option<String>,
+    /// The session it runs in.
+    session: String,
+}
+
+/// The session of a frame that runs elsewhere.
+struct Elsewhere {
+    /// The session that told of it, and goes before it.
+    from: String,
+    _heard: Subscription,
+}
+
+/// Where a script runs: a session, and a world there.
+type World = (String, i64);
 
 /// What is done with the answer of a script that waited for its world.
 type Held = Box<dyn FnOnce(&mut Tab, Result<String, String>) + Send>;
@@ -295,8 +322,8 @@ pub struct Tab {
     page: Option<Opened>,
     pages: u64,
     hearing: Vec<Subscription>,
-    /// The world NyX's scripts run in, once the page has it.
-    world: Option<i64>,
+    /// The world of NyX's scripts in each frame, by the frame.
+    worlds: HashMap<String, World>,
     /// Those that wait for it.
     held: Vec<(Value, Held)>,
     /// What is told once it is known where in the history the new page is.
@@ -304,15 +331,19 @@ pub struct Tab {
     going: Option<Going>,
     /// The page that is there came of a form.
     posted: bool,
-    /// The frames of the page, with the address of each.
-    frames: HashMap<String, String>,
-    /// The sessions of those that run elsewhere, and of windows it opened.
-    sessions: HashSet<String>,
+    /// The frames of the page, itself among them.
+    frames: HashMap<String, Part>,
+    /// The sessions of those that run elsewhere.
+    sessions: HashMap<String, Elsewhere>,
     windows: HashMap<String, Window>,
     /// When the history is asked for again, and how often it was.
     swaps: Option<(Instant, u32)>,
-    /// Where the windows go that were just opened.
-    opens: VecDeque<String>,
+    /// Where the list is that was shown last.
+    list: Option<World>,
+    /// The frame that told of the pointer's shape last.
+    pointed: String,
+    /// The buttons that are down in the page.
+    down: u8,
     history: Vec<i64>,
     at: usize,
     asked: HashMap<u64, Asked>,
@@ -367,16 +398,18 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         page: None,
         pages: 0,
         hearing: Vec::new(),
-        world: None,
+        worlds: HashMap::new(),
         held: Vec::new(),
         after: None,
         going: None,
         posted: false,
         frames: HashMap::new(),
-        sessions: HashSet::new(),
+        sessions: HashMap::new(),
         windows: HashMap::new(),
         swaps: None,
-        opens: VecDeque::new(),
+        list: None,
+        pointed: String::new(),
+        down: 0,
         history: Vec::new(),
         at: 0,
         asked: HashMap::new(),
@@ -392,6 +425,20 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
     };
     std::thread::Builder::new().name(format!("nyx-chrome-{pane}")).spawn(move || tab.run(rx))?;
     Ok(Handle { tx, state, dead, progress, live })
+}
+
+/// `tell` with what is heard of a page. That it opens a window is noted at
+/// once: the window itself is told of right after, elsewhere.
+fn heard_in(page: &Opened, tell: impl Fn(nyx_sight::cdp::Event) + Send + Sync + 'static) -> impl Fn(nyx_sight::cdp::Event) + Send + Sync + 'static {
+    let (windows, target) = (page.running.windows().clone(), page.page.target().to_string());
+    move |event| {
+        if event.method != "Page.windowOpen" {
+            return tell(event);
+        }
+        if let Some(url) = event.params::<Value>().ok().and_then(|p| p["url"].as_str().map(String::from)) {
+            windows.opens(&target, url);
+        }
+    }
 }
 
 /// What Chrome's name for an error means.
@@ -585,17 +632,76 @@ impl Tab {
     }
 
     fn run_held(&mut self) {
-        let Some(world) = self.world else { return };
-        for (mut params, then) in std::mem::take(&mut self.held) {
-            params["contextId"] = world.into();
-            self.ask(None, "Runtime.evaluate", params, move |tab, result| {
-                let result = result.and_then(|r| match r.get("exceptionDetails") {
-                    Some(thrown) => Err(thrown["exception"]["description"].as_str().unwrap_or("the script failed").to_string()),
-                    None => Ok(r["result"]["value"].as_str().unwrap_or_default().to_string()),
-                });
-                then(tab, result);
-            });
+        let Some(world) = self.worlds.get(self.target()).cloned() else { return };
+        for (params, then) in std::mem::take(&mut self.held) {
+            self.run_in(&world, params, then);
         }
+    }
+
+    fn run_in(&self, (session, world): &World, mut params: Value, then: impl FnOnce(&mut Tab, Result<String, String>) + Send + 'static) {
+        params["contextId"] = (*world).into();
+        self.ask(Some(session), "Runtime.evaluate", params, move |tab, result| {
+            let result = result.and_then(|r| match r.get("exceptionDetails") {
+                Some(thrown) => Err(thrown["exception"]["description"].as_str().unwrap_or("the script failed").to_string()),
+                None => Ok(r["result"]["value"].as_str().unwrap_or_default().to_string()),
+            });
+            then(tab, result);
+        });
+    }
+
+    /// Runs `script` where the keys go: in `frame`, or in the one in it that
+    /// has them when it says "frame". No other frame learns of it.
+    fn at_keys(&self, frame: &str, deep: usize, script: String, then: impl FnOnce(&mut Tab, String) + Send + 'static) {
+        let Some(world) = self.worlds.get(frame).cloned().filter(|_| deep < DEEPEST) else { return };
+        let params = json!({"expression": script, "userGesture": true, "returnByValue": true});
+        self.run_in(&world.clone(), params, move |tab, result| {
+            let Ok(said) = result else { return };
+            if said != "frame" {
+                return then(tab, said);
+            }
+            let (session, id) = world;
+            let inner = json!({"expression": "__nyxView.inner()", "contextId": id});
+            let there = session.clone();
+            tab.ask(Some(&session), "Runtime.evaluate", inner, move |tab, result| {
+                let Some(object) = result.ok().and_then(|r| r["result"]["objectId"].as_str().map(String::from)) else { return };
+                let params = json!({"objectId": object});
+                tab.ask(Some(&there), "DOM.describeNode", params.clone(), move |tab, result| {
+                    if let Some(frame) = result.ok().and_then(|r| r["node"]["frameId"].as_str().map(String::from)) {
+                        tab.at_keys(&frame, deep + 1, script, then);
+                    }
+                });
+                tab.send_to(&there, "Runtime.releaseObject", params);
+            });
+        });
+    }
+
+    /// Where the corner of `frame` is in the page, added to `at`: `then` hears
+    /// of it once that is known.
+    fn corner(&self, frame: &str, at: [f64; 2], deep: usize, then: impl FnOnce(&mut Tab, [f64; 2]) + Send + 'static) {
+        let Some(parent) = self.frames.get(frame).and_then(|f| f.parent.clone()).filter(|_| deep < DEEPEST) else { return };
+        // Chrome counts places from the corner of the first frame of a session.
+        let Some(session) = self.frames.get(&parent).map(|f| f.session.clone()) else { return };
+        let mut first = parent;
+        for _ in 0..DEEPEST {
+            let up = self.frames.get(&first).and_then(|f| f.parent.as_ref());
+            let Some(up) = up.filter(|up| self.frames.get(*up).is_some_and(|f| f.session == session)) else { break };
+            first = up.clone();
+        }
+        let there = session.clone();
+        self.ask(Some(&session), "DOM.getFrameOwner", json!({"frameId": frame}), move |tab, result| {
+            let Some(node) = result.ok().and_then(|r| r["backendNodeId"].as_i64()) else { return };
+            tab.ask(Some(&there), "DOM.getBoxModel", json!({"backendNodeId": node}), move |tab, result| {
+                let Ok(r) = result else { return };
+                let part = |n: usize| r["model"]["content"][n].as_f64().unwrap_or(0.0);
+                let at = [at[0] + part(0), at[1] + part(1)];
+                if first == tab.target() { then(tab, at) } else { tab.corner(&first, at, deep + 1, then) }
+            });
+        });
+    }
+
+    /// The same, at once for what is in the page itself.
+    fn placed(&mut self, frame: &str, then: impl FnOnce(&mut Tab, [f64; 2]) + Send + 'static) {
+        if frame == self.target() { then(self, [0.0; 2]) } else { self.corner(frame, [0.0; 2], 0, then) }
     }
 
     /// A page of Chrome's, starting that if need be.
@@ -609,16 +715,17 @@ impl Tab {
         let (connection, session) = (opened.running.connection().clone(), opened.page.session().to_string());
         let hears = || Hears { page: number, tx: Mutex::new(self.tx.clone()) };
         let (own, all) = (hears(), hears());
+        let own = heard_in(&opened, move |event| own.tell(event));
         self.hearing = vec![
-            connection.watch(Some(&session), HEARS, move |event| own.tell(event)),
+            connection.watch(Some(&session), HEARS, own),
             connection.watch(None, HEARS_OF_ALL, move |event| all.tell(event)),
         ];
-        self.frames = HashMap::from([(opened.page.target().to_string(), String::new())]);
+        self.frames = HashMap::from([(opened.page.target().to_string(), Part { session, ..Part::default() })]);
         self.page = Some(opened);
         *lock(&self.dead) = false;
         // What has to hold before anything loads is waited for: a page that
         // cannot be held to it is not used.
-        let source = format!("if (window === window.top) {{\n{VIEW}\n{}\n}}", pagescript::SOURCE);
+        let source = format!("{{\n{VIEW}\nif (window === window.top) {{\n{}\n}}\n}}", pagescript::SOURCE);
         let held = [
             ("Fetch.enable", json!({"patterns": [
                 {"resourceType": "Document", "requestStage": "Request"},
@@ -655,14 +762,15 @@ impl Tab {
         self.page = None;
         // What is still told of it is of no page any more.
         self.pages += 1;
-        self.world = None;
+        self.worlds.clear();
+        self.list = None;
+        self.down = 0;
         self.going = None;
         self.posted = false;
         self.frames.clear();
         self.sessions.clear();
         self.windows.clear();
         self.swaps = None;
-        self.opens.clear();
         self.history.clear();
         self.at = 0;
         self.since.clear();
@@ -778,20 +886,17 @@ impl Tab {
                 }
             }
             Msg::Input(input) => self.input(input),
-            Msg::Copy { cut } => self.script(format!("__nyxView.copy({cut})"), true, |tab, text| {
-                if let Some(text) = text.ok().filter(|t| !t.is_empty()) {
-                    (tab.out)(Told::Copied(text));
+            Msg::Copy { cut } => self.at_keys(self.target(), 0, format!("__nyxView.copy({cut})"), |tab, text| {
+                if let Some(text) = text.strip_prefix('+').filter(|t| !t.is_empty()) {
+                    (tab.out)(Told::Copied(text.to_string()));
                 }
             }),
-            Msg::Paste(text) => {
-                let script = format!("__nyxView.paste({})", Value::from(text.as_str()));
-                self.script(script, true, move |tab, goes| {
-                    if goes.is_ok_and(|goes| goes == "yes") {
-                        tab.send("Input.insertText", json!({"text": text}));
-                    }
-                });
+            Msg::Paste(text) => self.at_keys(self.target(), 0, format!("__nyxView.paste({})", Value::from(text)), |_, _| {}),
+            Msg::Choose(row) => {
+                if let Some(world) = self.list.take() {
+                    self.run_in(&world, json!({"expression": format!("__nyxView.choose({row})"), "userGesture": true}), |_, _| {});
+                }
             }
-            Msg::Choose(row) => self.script(format!("__nyxView.choose({row})"), true, |_, _| {}),
             Msg::DialogAnswer { id, answer } => {
                 if let Some(Asked::Dialog { session }) = self.asked.remove(&id) {
                     let text = if let Answer::Text(text) = &answer { text.as_str() } else { "" };
@@ -818,7 +923,7 @@ impl Tab {
                 let Some(guid) = self.downloads.iter().find(|(_, d)| d.id == id).map(|(guid, _)| guid.clone()) else { return };
                 self.drop_download(&guid);
             }
-            Msg::Window { target, session } => self.windowed(target, session),
+            Msg::Window { of, target, session, url } => self.windowed(&of, target, session, url),
             Msg::Heard(..) | Msg::Then(..) | Msg::Gone(_) | Msg::End => {}
         }
     }
@@ -902,6 +1007,14 @@ impl Tab {
     /// What is on the list of ad hosts does not load, but for the page of
     /// such a host itself, which somebody wants to see.
     fn set_ads(&self) {
+        let blocked = self.blocked();
+        self.send("Network.setBlockedURLs", blocked.clone());
+        for session in self.sessions.keys() {
+            self.send_to(session, "Network.setBlockedURLs", blocked.clone());
+        }
+    }
+
+    fn blocked(&self) -> Value {
         let own = self.going.as_ref().map(|g| g.url.clone()).unwrap_or_else(|| self.shown());
         let own = browser::host_of(&own).unwrap_or_default();
         let hosts = if self.ads { crate::adblock::hosts(crate::adblock::HOSTS) } else { Vec::new() };
@@ -910,7 +1023,7 @@ impl Tab {
             .filter(|h| !browser::same_site(&own, h))
             .flat_map(|h| [format!("*://{h}/*"), format!("*://*.{h}/*")])
             .collect();
-        self.send("Network.setBlockedURLs", json!({"urls": urls}));
+        json!({"urls": urls})
     }
 
     fn find(&mut self, text: String, forward: bool) {
@@ -928,6 +1041,18 @@ impl Tab {
         });
     }
 
+    /// Has the page get a click or a key, after which Chrome would let it hand
+    /// something to another program (see `Running::hands_nothing_on`).
+    fn acts(&self, method: &'static str, params: Value) {
+        let nothing = |tab: &Tab| {
+            if let Some(page) = &tab.page {
+                page.running.hands_nothing_on();
+            }
+        };
+        self.ask(None, method, params, move |tab, _| nothing(tab));
+        nothing(self);
+    }
+
     fn input(&mut self, input: Input) {
         let zoom = self.zoom;
         let mouse = |kind: &str, x: f64, y: f64, mods: Mods| json!({"type": kind, "x": x / zoom, "y": y / zoom, "modifiers": mods.bits()});
@@ -935,16 +1060,17 @@ impl Tab {
             Input::Move { x, y, held, mods } => {
                 let mut params = mouse("mouseMoved", x, y, mods);
                 params["button"] = held.name().into();
-                params["buttons"] = held.bit().into();
+                params["buttons"] = (held.bit() | self.down).into();
                 self.send("Input.dispatchMouseEvent", params);
             }
             Input::Press { x, y, button, clicks, mods } | Input::Release { x, y, button, clicks, mods } => {
                 let down = matches!(input, Input::Press { .. });
                 let mut params = mouse(if down { "mousePressed" } else { "mouseReleased" }, x, y, mods);
                 params["button"] = button.name().into();
-                params["buttons"] = (if down { button.bit() } else { 0 }).into();
+                self.down = if down { self.down | button.bit() } else { self.down & !button.bit() };
+                params["buttons"] = self.down.into();
                 params["clickCount"] = clicks.into();
-                self.send("Input.dispatchMouseEvent", params);
+                if down { self.acts("Input.dispatchMouseEvent", params) } else { self.send("Input.dispatchMouseEvent", params) }
             }
             Input::Wheel { x, y, dx, dy, mods } => {
                 let mut params = mouse("mouseWheel", x, y, mods);
@@ -952,7 +1078,7 @@ impl Tab {
                 params["deltaY"] = (-dy / zoom).into();
                 self.send("Input.dispatchMouseEvent", params);
             }
-            Input::Key(key) => self.send("Input.dispatchKeyEvent", key_params(&key, true)),
+            Input::Key(key) => self.acts("Input.dispatchKeyEvent", key_params(&key, true)),
             Input::KeyUp(key) => self.send("Input.dispatchKeyEvent", key_params(&key, false)),
             Input::Compose { text, from, to } => {
                 self.send("Input.imeSetComposition", json!({"text": text, "selectionStart": from, "selectionEnd": to}));
@@ -1034,9 +1160,9 @@ impl Tab {
                 let again = !matches!(kind.as_str(), "differentDocument" | "");
                 self.goes(Going { url, loader: text("loaderId"), ours, again, posts: false, since: event.received });
             }
-            "Page.frameNavigated" => self.navigated(&p["frame"]),
+            "Page.frameNavigated" => self.navigated(session, &p["frame"]),
             "Page.navigatedWithinDocument" => {
-                self.frames.insert(text("frameId"), text("url"));
+                self.frames.entry(text("frameId")).or_default().url = text("url");
                 if main {
                     let url = text("url");
                     self.state(|s| {
@@ -1069,17 +1195,13 @@ impl Tab {
                 self.tell(Event::Finished(self.pane));
             }
             "Page.frameAttached" => {
-                self.frames.entry(text("frameId")).or_default();
+                let part = self.frames.entry(text("frameId")).or_default();
+                part.parent = Some(text("parentFrameId"));
+                part.session = session;
             }
             "Page.frameDetached" if p["reason"] != "swap" => {
                 self.frames.remove(p["frameId"].as_str().unwrap_or_default());
-            }
-            "Page.windowOpen" => {
-                self.opens.push_back(text("url"));
-                self.opens.truncate(MOST_ASKED);
-                if let Some(page) = &self.page {
-                    page.running.opens(page.page.target());
-                }
+                self.worlds.remove(p["frameId"].as_str().unwrap_or_default());
             }
             "Page.fileChooserOpened" => self.chooses(session, &p),
             "Page.javascriptDialogOpening" => {
@@ -1110,16 +1232,31 @@ impl Tab {
                     self.tell(Event::Withdrawn { pane: self.pane, id });
                 }
             }
-            "Runtime.executionContextCreated" if own => {
+            "Runtime.executionContextCreated" => {
                 let context = &p["context"];
-                if context["name"] == WORLD && context["auxData"]["frameId"].as_str() == Some(self.target()) {
-                    self.world = context["id"].as_i64();
-                    self.run_held();
+                let frame = context["auxData"]["frameId"].as_str().unwrap_or_default();
+                if context["name"] == WORLD
+                    && self.frames.contains_key(frame)
+                    && let Some(id) = context["id"].as_i64()
+                {
+                    self.worlds.insert(frame.to_string(), (session, id));
+                    if frame == self.target() {
+                        self.run_held();
+                    }
                 }
             }
-            "Runtime.executionContextDestroyed" if own && p["executionContextId"].as_i64() == self.world => self.world = None,
-            "Runtime.executionContextsCleared" if own => self.world = None,
-            "Runtime.bindingCalled" if own && p["executionContextId"].as_i64() == self.world => self.says(&text("payload")),
+            "Runtime.executionContextDestroyed" => {
+                let id = p["executionContextId"].as_i64();
+                self.worlds.retain(|_, (of, world)| *of != session || Some(*world) != id);
+            }
+            "Runtime.executionContextsCleared" => self.worlds.retain(|_, (of, _)| *of != session),
+            "Runtime.bindingCalled" => {
+                let id = p["executionContextId"].as_i64();
+                let frame = self.worlds.iter().find(|(_, (of, world))| *of == session && Some(*world) == id).map(|(frame, _)| frame.clone());
+                if let Some(frame) = frame {
+                    self.says(&frame, &text("payload"));
+                }
+            }
             "Network.requestWillBeSent" => {
                 let id = text("requestId");
                 if let Some(what) = fetched(&text("type"))
@@ -1146,10 +1283,11 @@ impl Tab {
                     self.fetches();
                 }
             }
-            "Target.attachedToTarget" => self.attached(&p),
-            "Target.detachedFromTarget" => {
-                self.sessions.remove(p["sessionId"].as_str().unwrap_or_default());
-            }
+            "Target.attachedToTarget" => self.attached(session, &p),
+            "Target.detachedFromTarget" => self.detached(text("sessionId")),
+            // The page itself closed the window, before it said where it goes.
+            "Target.targetDestroyed" if p["targetId"].as_str() != Some(self.target()) => self.windows.retain(|_, w| p["targetId"] != w.target),
+            "Target.targetDestroyed" => self.gone(CLOSED),
             "Target.targetInfoChanged" if p["targetInfo"]["targetId"].as_str() == Some(self.target()) => self.title(),
             "Inspector.targetCrashed" if own => self.gone(CRASHED),
             "Browser.downloadWillBegin" => self.sends(&p),
@@ -1224,18 +1362,22 @@ impl Tab {
     }
 
     /// Another document is in a frame.
-    fn navigated(&mut self, frame: &Value) {
+    fn navigated(&mut self, session: String, frame: &Value) {
         let id = frame["id"].as_str().unwrap_or_default().to_string();
         let url = format!("{}{}", frame["url"].as_str().unwrap_or_default(), frame["urlFragment"].as_str().unwrap_or_default());
         if id != self.target() {
-            self.frames.insert(id, url);
+            let parent = frame["parentId"].as_str().map(String::from);
+            let part = self.frames.entry(id).or_default();
+            *part = Part { url, parent: parent.or(part.parent.take()), session };
             return;
         }
         if let Some(lost) = frame["unreachableUrl"].as_str().filter(|u| !u.is_empty()) {
             let why = self.certificate.take().map_or_else(|| Failure::Other("Chrome could not load the page".into()), |e| failure(&e));
             return self.failed(lost.to_string(), why);
         }
-        self.frames = HashMap::from([(id, url.clone())]);
+        self.frames = HashMap::from([(id.clone(), Part { url: url.clone(), parent: None, session })]);
+        self.worlds.retain(|frame, _| *frame == id);
+        self.list = None;
         let going = self.going.take();
         self.posted = going.is_some_and(|g| g.posts);
         self.loads = Loads::default();
@@ -1258,8 +1400,8 @@ impl Tab {
         self.tell(Event::Committed(self.pane));
     }
 
-    /// NyX's script in the page says something.
-    fn says(&mut self, payload: &str) {
+    /// NyX's script in `frame` says something.
+    fn says(&mut self, frame: &str, payload: &str) {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Says {
@@ -1270,72 +1412,111 @@ impl Tab {
             list: Option<List>,
         }
         let Ok(says) = serde_json::from_str::<Says>(payload) else { return };
-        if let Some((tag, idle)) = says.told.and_then(|t| pagescript::parse_told(&t)) {
+        if frame == self.target()
+            && let Some((tag, idle)) = says.told.and_then(|t| pagescript::parse_told(&t))
+        {
             self.tell(Event::Holds { pane: self.pane, tag, idle });
         }
         if let Some(url) = says.stray {
             self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
         }
         if let Some(shape) = says.shape {
+            let before = std::mem::replace(&mut self.pointed, frame.to_string());
+            if before != frame
+                && let Some(world) = self.worlds.get(&before)
+            {
+                self.run_in(world, json!({"expression": "__nyxView.shapes()"}), |_, _| {});
+            }
             (self.out)(Told::Shape(shape));
         }
-        if let Some(at) = says.caret {
-            (self.out)(Told::Caret(at.map(|n| n * self.zoom)));
+        if let Some([x, y, w, h]) = says.caret {
+            self.placed(frame, move |tab, [left, top]| {
+                (tab.out)(Told::Caret([left + x, top + y, w, h].map(|n| n * tab.zoom)));
+            });
         }
         if let Some(mut list) = says.list {
-            list.at = list.at.map(|n| n * self.zoom);
-            (self.out)(Told::List(list));
+            let world = self.worlds.get(frame).cloned();
+            self.placed(frame, move |tab, [left, top]| {
+                list.at = [left + list.at[0], top + list.at[1]].map(|n| n * tab.zoom);
+                tab.list = world;
+                (tab.out)(Told::List(list));
+            });
         }
     }
 
     /// A frame that runs elsewhere, or a worker, stands still: it goes on once
     /// it is held to the same.
-    fn attached(&mut self, p: &Value) {
+    fn attached(&mut self, from: String, p: &Value) {
         let Some(session) = p["sessionId"].as_str() else { return };
         let info = &p["targetInfo"];
         if info["type"] == "iframe"
             && let Some(page) = &self.page
         {
             let id = info["targetId"].as_str().unwrap_or_default().to_string();
-            self.frames.insert(id, info["url"].as_str().unwrap_or_default().to_string());
-            let hears = Hears { page: 0, tx: Mutex::new(self.tx.clone()) };
-            let number = self.pages;
-            let heard = page.running.connection().watch(Some(session), HEARS, move |event| {
-                let _ = lock(&hears.tx).send(Msg::Heard(number, event));
-            });
-            if self.sessions.insert(session.to_string()) {
-                self.hearing.push(heard);
+            let part = self.frames.entry(id).or_default();
+            part.session = session.to_string();
+            if let Some(parent) = info["parentFrameId"].as_str() {
+                part.parent = Some(parent.to_string());
             }
-            self.send_to(session, "Page.enable", json!({}));
-            self.send_to(session, "Page.setInterceptFileChooserDialog", json!({"enabled": true}));
-            self.send_to(session, "Fetch.enable", json!({"patterns": [
-                {"resourceType": "Document", "requestStage": "Request"},
-                {"resourceType": "Document", "requestStage": "Response"},
-            ], "handleAuthRequests": true}));
-            self.send_to(session, "Network.enable", json!({}));
-            self.send_to(session, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}));
+            let (tx, number) = (Mutex::new(self.tx.clone()), self.pages);
+            let tell = heard_in(page, move |event| drop(lock(&tx).send(Msg::Heard(number, event))));
+            let heard = page.running.connection().watch(Some(session), HEARS, tell);
+            self.sessions.insert(session.to_string(), Elsewhere { from, _heard: heard });
+            for (method, params) in [
+                ("Page.enable", json!({})),
+                ("Page.setInterceptFileChooserDialog", json!({"enabled": true})),
+                ("Fetch.enable", json!({"patterns": [
+                    {"resourceType": "Document", "requestStage": "Request"},
+                    {"resourceType": "Document", "requestStage": "Response"},
+                ], "handleAuthRequests": true})),
+                ("Network.enable", json!({})),
+                ("Network.setBlockedURLs", self.blocked()),
+                ("Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})),
+                ("Runtime.addBinding", json!({"name": "__nyxTells", "executionContextName": WORLD})),
+                ("Page.addScriptToEvaluateOnNewDocument", json!({"source": format!("{{\n{VIEW}\n}}"), "worldName": WORLD})),
+                ("Runtime.enable", json!({})),
+            ] {
+                self.send_to(session, method, params);
+            }
         }
         self.send_to(session, "Runtime.runIfWaitingForDebugger", json!({}));
     }
 
+    /// A frame does not run elsewhere any more, nor do those in it.
+    fn detached(&mut self, session: String) {
+        let mut gone = vec![session];
+        while let Some(session) = gone.pop() {
+            self.sessions.remove(&session);
+            self.worlds.retain(|_, (of, _)| *of != session);
+            gone.extend(self.sessions.iter().filter(|(_, e)| e.from == session).map(|(s, _)| s.clone()));
+        }
+    }
+
     /// The page opened a window: it is not to be, but where it goes is worth
     /// knowing.
-    fn windowed(&mut self, target: String, session: String) {
-        let url = self.opens.pop_front().unwrap_or_default();
+    fn windowed(&mut self, of: &str, target: String, session: String, url: String) {
         let Some(page) = &self.page else { return };
+        let close = |tab: &Tab| tab.root("Target.closeTarget", json!({"targetId": target}));
+        if of != self.target() {
+            return close(self);
+        }
         if browser::url_scheme(&url) == "blob" {
-            self.root("Target.closeTarget", json!({"targetId": target}));
+            close(self);
             return self.tell(Event::NewTab { pane: self.pane, url, front: true, asked: false });
+        }
+        // An address of another program is no document that could be stopped.
+        if !url.is_empty() && !may_load(&url) && !is_made(&url) {
+            close(self);
+            return self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
         }
         let (tx, number) = (self.tx.clone(), self.pages);
         let tx = Mutex::new(tx);
         let heard = page.running.connection().watch(Some(&session), &["Fetch.requestPaused"], move |event| {
             let _ = lock(&tx).send(Msg::Heard(number, event));
         });
-        self.hearing.push(heard);
         self.send_to(&session, "Fetch.enable", json!({"patterns": [{"requestStage": "Request"}]}));
         self.send_to(&session, "Runtime.runIfWaitingForDebugger", json!({}));
-        self.windows.insert(session, Window { target, until: Instant::now() + WINDOW });
+        self.windows.insert(session, Window { target, until: Instant::now() + WINDOW, _heard: heard });
     }
 
     /// The windows that did not say in time where they go.
@@ -1352,7 +1533,7 @@ impl Tab {
     fn chooses(&mut self, session: String, p: &Value) {
         let Some(node) = p["backendNodeId"].as_i64() else { return };
         let many = p["mode"] == "selectMultiple";
-        let frame = p["frameId"].as_str().and_then(|f| self.frames.get(f)).cloned().unwrap_or_default();
+        let frame = p["frameId"].as_str().and_then(|f| self.frames.get(f)).map(|f| f.url.clone()).unwrap_or_default();
         // One without an address of its own is of the page's site.
         let host = browser::host_of(&frame).or_else(|| is_made(&frame).then(|| browser::host_of(&self.shown())).flatten()).unwrap_or_default();
         let on = session.clone();
@@ -1368,7 +1549,7 @@ impl Tab {
 
     /// A download began in one of the pages of Chrome.
     fn sends(&mut self, p: &Value) {
-        let Some(frame) = p["frameId"].as_str().and_then(|f| self.frames.get(f)).cloned() else { return };
+        let Some(frame) = p["frameId"].as_str().and_then(|f| self.frames.get(f)).map(|f| f.url.clone()) else { return };
         let (guid, url) = (p["guid"].as_str().unwrap_or_default().to_string(), p["url"].as_str().unwrap_or_default());
         // Chrome names the file so: nothing else may be meant by it.
         if guid.is_empty() || !guid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {

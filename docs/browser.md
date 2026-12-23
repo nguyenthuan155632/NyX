@@ -606,8 +606,9 @@ the address says so while it drives. In WebKit pages every prompt stays, whateve
 - Downloads go where the others go, and never over a file that is there.
 - Camera, microphone, location, notifications and the like are refused, for
   you as well.
-- Only web addresses open, also by a redirect or a script: not `file:`, not
-  `chrome:`, not links to other apps.
+- Only web addresses open, also by a redirect, a script or a frame: not
+  `file:`, not `chrome:`, not links to other apps such as `mailto:`, for you as
+  well.
 - A window the page opens comes in the same pane.
 - A message or question of the page (alert, confirm, prompt) is dismissed while
   an agent drives, and the agent is told what it said. While you drive it is

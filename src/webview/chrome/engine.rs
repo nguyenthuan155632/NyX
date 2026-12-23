@@ -12,9 +12,10 @@ use std::io::ErrorKind;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use nyx_sight::cdp::{Event, Subscription};
 use nyx_sight::{Browser, Error, LaunchOptions, Page, Viewport, find_browser};
@@ -28,6 +29,14 @@ use super::tab::Msg;
 const LINGERS: Duration = Duration::from_secs(60);
 /// How long Chrome may take for one of the calls that set it up.
 const SETUP: Duration = Duration::from_secs(15);
+/// How long a Chrome of ours that ends may take before another one starts.
+const ENDS: Duration = Duration::from_secs(10);
+/// How long NyX waits, when it quits, for a Chrome that starts just now.
+const QUITS: Duration = Duration::from_secs(3);
+/// How long after a page said that it opens a window there may be one.
+const OPENS: Duration = Duration::from_secs(3);
+/// An address no program is for (see `Running::hands_nothing_on`).
+const NOWHERE: &str = "nyx-nowhere:";
 /// Device pixels for a pixel of a page: what a Retina screen has. A headless
 /// Chrome draws no finer than it was started for, and for another screen the
 /// picture is made smaller.
@@ -68,6 +77,8 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// told.
 pub const NOT_INSTALLED: &str = "Chrome is not installed: install Google Chrome, or use a WebKit page (nyx web open --webkit URL)";
 pub const IN_USE: &str = "another NyX uses the Chrome profile: close its Chrome pages, or use a WebKit page (nyx web open --webkit URL)";
+
+const QUITTING: &str = "NyX is quitting";
 
 /// The folder of the shared Chrome, held by this process alone while its file
 /// `lock` is locked.
@@ -112,89 +123,107 @@ pub struct Running {
     // Stopped first, while the folder is still held.
     browser: Browser,
     _events: Subscription,
-    tabs: Arc<Mutex<Tabs>>,
+    windows: Windows,
+    /// An empty page of NyX's own (see `hands_nothing_on`).
+    own: Page,
     /// Where Chrome writes what is downloaded, until it is known where to.
     pub downloads: PathBuf,
     _held: Held,
 }
 
-/// Who hears of the windows pages open.
+/// Whose each page of Chrome is: a pane's, or a window that a page opened.
+#[derive(Clone, Default)]
+pub struct Windows(Arc<Mutex<Tabs>>);
+
 #[derive(Default)]
 struct Tabs {
     by_target: HashMap<String, Sender<Msg>>,
-    /// The page that opened a window last: some windows do not say whose they
-    /// are.
+    /// How many pages are being made for panes. One that is not known yet may
+    /// be one of those.
+    making: usize,
+    /// Such pages, standing still until that is known.
+    held: Vec<New>,
+    /// Where the page of a target said last that it opens a window to.
+    opens: HashMap<String, (String, Instant)>,
+    /// The page that said so last: some windows do not say whose they are.
     opened: Option<String>,
 }
 
-impl Running {
-    fn start(dir: &Path) -> Result<Running, String> {
-        if find_browser().is_none() {
-            return Err(NOT_INSTALLED.into());
+/// Something that runs in Chrome from now on, standing still.
+#[derive(Clone)]
+struct New {
+    session: String,
+    target: String,
+    page: bool,
+    openers: Vec<String>,
+}
+
+/// What is to be done about it.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Go(String),
+    Close(String),
+}
+
+impl Tabs {
+    fn came(&mut self, new: New, now: Instant) -> Option<Step> {
+        if !new.page || self.by_target.contains_key(&new.target) {
+            return Some(Step::Go(new.session));
         }
-        let held = Held::take(dir)?;
-        let downloads = dir.join("downloads");
-        // Left by a NyX that was ended: nobody waits for them any more.
-        let _ = std::fs::remove_dir_all(&downloads);
-        private_folder(&downloads)?;
-        let profile = dir.join("profile");
-        private_folder(&profile)?;
-        let options = LaunchOptions {
-            profile: Some(profile),
-            scale: SCALE,
-            flags: vec![BLINK.into(), "--disable-component-extensions-with-background-pages".into(), "--deny-permission-prompts".into(), NO_DEVICES.into()],
-            ..LaunchOptions::default()
+        if new.openers.is_empty() && self.making > 0 {
+            self.held.push(new);
+            return None;
+        }
+        let late = |t: &Tabs, of: &String| t.opens.get(of).is_none_or(|(_, at)| now.saturating_duration_since(*at) > OPENS);
+        let last = self.opened.clone().filter(|of| new.openers.is_empty() && !late(self, of));
+        let opener = new.openers.iter().chain(&last).find(|of| self.by_target.contains_key(*of)).cloned();
+        let Some(opener) = opener else {
+            // Nobody holds it to anything: it is not to be.
+            return Some(Step::Close(new.target));
         };
-        let browser = Browser::launch(&options).map_err(|e| match e {
-            Error::NoBrowser(_) => NOT_INSTALLED.to_string(),
-            e => format!("Chrome did not start: {e}"),
-        })?;
-        let failed = |e: Error| format!("Chrome did not start: {e}");
-        let connection = browser.connection().clone();
-        let tabs: Arc<Mutex<Tabs>> = Arc::default();
-        // The thread ends when the browser does, which drops the sender.
-        let (tx, rx) = mpsc::channel::<Event>();
-        let events = connection.watch(None, &["Target.attachedToTarget"], move |event| drop(tx.send(event)));
-        {
-            let (connection, tabs) = (connection.clone(), tabs.clone());
-            let run = move || {
-                for event in rx {
-                    attached(&connection, &tabs, &event);
-                }
-            };
-            std::thread::Builder::new().name("nyx-chrome".into()).spawn(run).map_err(|e| failed(Error::Launch(e.to_string())))?;
+        // What it said before was blocked, or has its window.
+        let url = if late(self, &opener) { None } else { self.opens.remove(&opener).map(|(url, _)| url) };
+        let window = Msg::Window { of: opener.clone(), target: new.target.clone(), session: new.session, url: url.unwrap_or_default() };
+        let sent = self.by_target.get(&opener).is_some_and(|tab| tab.send(window).is_ok());
+        (!sent).then_some(Step::Close(new.target))
+    }
+
+    /// A page that was being made is there, or came to nothing.
+    fn made(&mut self, page: Option<(&str, Sender<Msg>)>, now: Instant) -> Vec<Step> {
+        self.making = self.making.saturating_sub(1);
+        if let Some((target, tab)) = page {
+            self.by_target.insert(target.to_string(), tab);
         }
-        for name in PERMISSIONS {
-            // A Chrome that does not know one has no such thing to deny.
-            let _ = connection.call(None, "Browser.setPermission", json!({"permission": {"name": name}, "setting": "denied"}), SETUP);
-        }
-        let kept = json!({"behavior": "allowAndName", "downloadPath": downloads, "eventsEnabled": true});
-        connection.call(None, "Browser.setDownloadBehavior", kept, SETUP).map_err(failed)?;
-        connection.call(None, "Target.setDiscoverTargets", json!({"discover": true}), SETUP).map_err(failed)?;
-        // A window a page opens stands still until it is known whose it is.
-        let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
-        connection.call(None, "Target.setAutoAttach", attach, SETUP).map_err(failed)?;
-        Ok(Running { browser, _events: events, tabs, downloads, _held: held })
-    }
-
-    pub fn connection(&self) -> &nyx_sight::cdp::Connection {
-        self.browser.connection()
-    }
-
-    #[cfg(test)]
-    pub fn pid(&self) -> u32 {
-        self.browser.pid()
-    }
-
-    /// The page of `target` opens a window next.
-    pub fn opens(&self, target: &str) {
-        lock(&self.tabs).opened = Some(target.to_string());
+        let held = std::mem::take(&mut self.held);
+        held.into_iter().filter_map(|new| self.came(new, now)).collect()
     }
 }
 
-/// Something new runs in Chrome: a window a page opened goes to that page's
-/// tab, still standing; all else goes on.
-fn attached(connection: &nyx_sight::cdp::Connection, tabs: &Mutex<Tabs>, event: &Event) {
+impl Windows {
+    /// The page of `target` says that it opens a window to `url`. Told as it
+    /// is heard, before the window itself is.
+    pub fn opens(&self, target: &str, url: String) {
+        let mut tabs = lock(&self.0);
+        tabs.opens.insert(target.to_string(), (url, Instant::now()));
+        tabs.opened = Some(target.to_string());
+    }
+
+    fn gone(&self, target: &str) {
+        let mut tabs = lock(&self.0);
+        tabs.by_target.remove(target);
+        tabs.opens.remove(target);
+    }
+}
+
+fn does(connection: &nyx_sight::cdp::Connection, step: Step) {
+    let _ = match step {
+        Step::Go(session) => connection.send(Some(&session), "Runtime.runIfWaitingForDebugger", json!({})),
+        Step::Close(target) => connection.send(None, "Target.closeTarget", json!({"targetId": target})),
+    };
+}
+
+/// What Chrome tells of something new, if it stands still.
+fn new(event: &Event) -> Option<New> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Info {
@@ -210,19 +239,114 @@ fn attached(connection: &nyx_sight::cdp::Connection, tabs: &Mutex<Tabs>, event: 
         target_info: Info,
         waiting_for_debugger: bool,
     }
-    let Ok(Attached { session_id, target_info: info, waiting_for_debugger }) = event.params::<Attached>() else {
-        return;
-    };
-    let tabs = lock(tabs);
-    let opened = info.r#type == "page" && !tabs.by_target.contains_key(&info.target_id);
-    let opener = info.opener_id.or(info.opener_frame_id).or_else(|| tabs.opened.clone());
-    if opened && let Some(tab) = opener.and_then(|opener| tabs.by_target.get(&opener)) {
-        let _ = tab.send(Msg::Window { target: info.target_id, session: session_id });
-        return;
+    let Attached { session_id, target_info: info, waiting_for_debugger } = event.params().ok()?;
+    let openers = [info.opener_id, info.opener_frame_id].into_iter().flatten().collect();
+    waiting_for_debugger.then_some(New { session: session_id, target: info.target_id, page: info.r#type == "page", openers })
+}
+
+impl Running {
+    fn start(dir: &Path, program: Option<PathBuf>) -> Result<Running, String> {
+        if find_browser().is_none() {
+            return Err(NOT_INSTALLED.into());
+        }
+        let held = Held::take(dir)?;
+        let downloads = dir.join("downloads");
+        // Left by a NyX that was ended: nobody waits for them any more.
+        let _ = std::fs::remove_dir_all(&downloads);
+        private_folder(&downloads)?;
+        let profile = dir.join("profile");
+        private_folder(&profile)?;
+        let options = LaunchOptions {
+            program,
+            profile: Some(profile),
+            scale: SCALE,
+            flags: vec![BLINK.into(), "--disable-component-extensions-with-background-pages".into(), "--deny-permission-prompts".into(), NO_DEVICES.into()],
+            ..LaunchOptions::default()
+        };
+        let browser = Browser::launch(&options).map_err(|e| match e {
+            Error::NoBrowser(_) => NOT_INSTALLED.to_string(),
+            e => format!("Chrome did not start: {e}"),
+        })?;
+        let failed = |e: Error| format!("Chrome did not start: {e}");
+        let connection = browser.connection().clone();
+        let own = browser.new_page(Viewport { width: 100, height: 100, scale: 1.0 }).map_err(failed)?;
+        let windows = Windows::default();
+        // The thread ends when the browser does, which drops the sender. It is
+        // decided at once whose a window is, in the order things are told, and
+        // done there.
+        let (tx, rx) = mpsc::channel::<Step>();
+        let theirs = windows.clone();
+        let events = connection.watch(None, &["Target.attachedToTarget"], move |event| {
+            let step = new(&event).and_then(|new| lock(&theirs.0).came(new, event.received));
+            let _ = step.map(|step| tx.send(step));
+        });
+        {
+            let connection = connection.clone();
+            let run = move || rx.into_iter().for_each(|step| does(&connection, step));
+            std::thread::Builder::new().name("nyx-chrome".into()).spawn(run).map_err(|e| failed(Error::Launch(e.to_string())))?;
+        }
+        for name in PERMISSIONS {
+            // A Chrome that does not know one has no such thing to deny.
+            let _ = connection.call(None, "Browser.setPermission", json!({"permission": {"name": name}, "setting": "denied"}), SETUP);
+        }
+        let kept = json!({"behavior": "allowAndName", "downloadPath": downloads, "eventsEnabled": true});
+        connection.call(None, "Browser.setDownloadBehavior", kept, SETUP).map_err(failed)?;
+        connection.call(None, "Target.setDiscoverTargets", json!({"discover": true}), SETUP).map_err(failed)?;
+        // A window a page opens stands still until it is known whose it is.
+        let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
+        connection.call(None, "Target.setAutoAttach", attach, SETUP).map_err(failed)?;
+        // Waited for: from the start on nothing is handed to another program.
+        let _ = own.call("Page.navigate", json!({"url": NOWHERE}));
+        Ok(Running { browser, _events: events, windows, own, downloads, _held: held })
     }
-    drop(tabs);
-    if waiting_for_debugger {
-        let _ = connection.send(Some(&session_id), "Runtime.runIfWaitingForDebugger", json!({}));
+
+    pub fn connection(&self) -> &nyx_sight::cdp::Connection {
+        self.browser.connection()
+    }
+
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.browser.pid()
+    }
+
+    /// Who is told of the windows pages open.
+    pub fn windows(&self) -> &Windows {
+        &self.windows
+    }
+
+    /// To be called for each click and key, with it and once it is done.
+    ///
+    /// Chrome hands an address such as `mailto:` to the program for it, for
+    /// any page and frame and without a question, but only one after each
+    /// click or key. None of its settings ends that, and it is not a request
+    /// that could be stopped. So that one is used up here at once, with an
+    /// address no program is for.
+    pub fn hands_nothing_on(&self) {
+        let _ = self.own.send("Page.navigate", json!({"url": NOWHERE}));
+    }
+
+    /// A page for a pane, whose windows are told to `tab`.
+    fn page(&self, viewport: Viewport, tab: Sender<Msg>) -> nyx_sight::Result<Page> {
+        lock(&self.windows.0).making += 1;
+        let ends = |page: Option<(&str, Sender<Msg>)>| {
+            let steps = lock(&self.windows.0).made(page, Instant::now());
+            steps.into_iter().for_each(|step| does(self.connection(), step));
+        };
+        let mut made = None;
+        let page = self.browser.new_page_with(viewport, |target| {
+            made = Some(target.to_string());
+            ends(Some((target, tab)));
+        });
+        if page.is_err() {
+            match made {
+                Some(target) => {
+                    self.windows.gone(&target);
+                    does(self.connection(), Step::Close(target));
+                }
+                None => ends(None),
+            }
+        }
+        page
     }
 }
 
@@ -236,7 +360,7 @@ pub struct Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         let target = self.page.target().to_string();
-        lock(&self.running.tabs).by_target.remove(&target);
+        self.running.windows.gone(&target);
         let _ = self.running.connection().send(None, "Target.closeTarget", json!({"targetId": target}));
         self.engine.left();
     }
@@ -248,8 +372,19 @@ struct State {
     pages: usize,
     /// Counts the pages opened so far: tells whether one came meanwhile.
     opened: u64,
-    /// NyX quits: none is started any more.
-    over: bool,
+}
+
+/// A Chrome of ours that ends: it is gone once this is dropped.
+struct Ending {
+    running: Option<Arc<Running>>,
+    ending: Arc<AtomicUsize>,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.running = None;
+        self.ending.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The shared Chrome of the profile in one folder. Clones are the same.
@@ -257,19 +392,33 @@ struct State {
 pub struct Engine {
     dir: PathBuf,
     state: Arc<Mutex<State>>,
+    /// NyX quits: none is started any more.
+    over: Arc<AtomicBool>,
+    /// How many of ours end just now. They still have the profile.
+    ending: Arc<AtomicUsize>,
+    /// Started in the place of the Chrome that is installed.
+    #[cfg(test)]
+    pub program: Option<PathBuf>,
 }
 
 impl Engine {
     pub fn new(dir: PathBuf) -> Engine {
-        Engine { dir, state: Arc::default() }
+        Engine {
+            dir,
+            state: Arc::default(),
+            over: Arc::default(),
+            ending: Arc::default(),
+            #[cfg(test)]
+            program: None,
+        }
     }
 
     /// Opens an empty page, whose windows are told to `tab`. Starts Chrome if
     /// it does not run, which takes a second or so.
     pub fn open(&self, viewport: Viewport, tab: Sender<Msg>) -> Result<Opened, String> {
-        let mut state = lock(&self.state);
-        if state.over {
-            return Err("NyX is quitting".into());
+        let mut state = self.unless_ending();
+        if self.over.load(Ordering::SeqCst) {
+            return Err(QUITTING.into());
         }
         if state.running.as_ref().is_some_and(|r| r.connection().is_closed()) {
             state.running = None;
@@ -277,7 +426,11 @@ impl Engine {
         let running = match &state.running {
             Some(running) => running.clone(),
             None => {
-                let started = Arc::new(Running::start(&self.dir)?);
+                let started = Arc::new(Running::start(&self.dir, self.program())?);
+                // It stops again here.
+                if self.over.load(Ordering::SeqCst) {
+                    return Err(QUITTING.into());
+                }
                 state.running = Some(started.clone());
                 started
             }
@@ -285,16 +438,41 @@ impl Engine {
         state.pages += 1;
         state.opened += 1;
         drop(state);
-        match running.browser.new_page(viewport) {
-            Ok(page) => {
-                lock(&running.tabs).by_target.insert(page.target().to_string(), tab);
-                Ok(Opened { page, running, engine: self.clone() })
-            }
+        match running.page(viewport, tab) {
+            Ok(page) => Ok(Opened { page, running, engine: self.clone() }),
             Err(e) => {
                 self.left();
                 Err(format!("Chrome opened no page: {e}"))
             }
         }
+    }
+
+    /// The state, once no Chrome of ours is about to end any more: one that
+    /// does has the profile until it is gone.
+    fn unless_ending(&self) -> MutexGuard<'_, State> {
+        let by = Instant::now() + ENDS;
+        loop {
+            let state = lock(&self.state);
+            if self.ending.load(Ordering::SeqCst) == 0 || Instant::now() >= by {
+                return state;
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Takes the Chrome that runs, to end it. To be called with the state held.
+    fn takes(&self, state: &mut State) -> Option<Ending> {
+        let running = state.running.take()?;
+        self.ending.fetch_add(1, Ordering::SeqCst);
+        Some(Ending { running: Some(running), ending: self.ending.clone() })
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        return self.program.clone();
+        #[cfg(not(test))]
+        None
     }
 
     /// A page is gone: with the last one Chrome goes too, after a while.
@@ -309,7 +487,7 @@ impl Engine {
         let ends = move || {
             std::thread::sleep(LINGERS);
             let mut state = lock(&engine.state);
-            let over = if state.pages == 0 && state.opened == opened { state.running.take() } else { None };
+            let over = if state.pages == 0 && state.opened == opened { engine.takes(&mut state) } else { None };
             drop(state);
             drop(over);
         };
@@ -318,8 +496,9 @@ impl Engine {
 
     /// Stops Chrome, whatever is open in it, and waits until it is gone.
     pub fn stop(&self) {
-        let running = lock(&self.state).running.take();
-        let Some(running) = running else { return };
+        let ending = self.takes(&mut lock(&self.state));
+        let Some(ending) = ending else { return };
+        let Some(running) = &ending.running else { return };
         // It writes what it still has to when asked to close.
         let _ = running.connection().send(None, "Browser.close", json!({}));
         for _ in 0..300 {
@@ -330,7 +509,7 @@ impl Engine {
         }
         // The tabs let go of theirs once they hear of the end.
         for _ in 0..200 {
-            if Arc::strong_count(&running) == 1 {
+            if Arc::strong_count(running) == 1 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -341,8 +520,9 @@ impl Engine {
     /// NyX has the profile.
     pub fn ready(&self) -> Result<(), String> {
         // One that starts now holds the state for a while: it says for itself.
+        // One that ends lets go of the profile soon.
         let runs = self.state.try_lock().map_or(true, |s| s.running.is_some());
-        if runs {
+        if runs || self.ending.load(Ordering::SeqCst) > 0 {
             return Ok(());
         }
         if find_browser().is_none() {
@@ -351,9 +531,17 @@ impl Engine {
         Held::take(&self.dir).map(drop)
     }
 
-    /// NyX quits.
+    /// NyX quits. One that starts just now is not waited for to its end: it
+    /// stops by itself once NyX, or what starts it, is through.
     pub fn quit(&self) {
-        lock(&self.state).over = true;
+        self.over.store(true, Ordering::SeqCst);
+        let by = Instant::now() + QUITS;
+        while matches!(self.state.try_lock(), Err(TryLockError::WouldBlock)) {
+            if Instant::now() >= by {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         self.stop();
     }
 
@@ -361,6 +549,7 @@ impl Engine {
     /// in it.
     pub fn delete_profile(&self) -> Result<(), String> {
         self.stop();
+        drop(self.unless_ending());
         // Not while another NyX uses it.
         let held = Held::take(&self.dir)?;
         let mut result = Ok(());
@@ -385,6 +574,11 @@ impl Engine {
     /// Whether there is a profile to delete.
     pub fn has_profile(&self) -> bool {
         self.dir.join("profile").is_dir()
+    }
+
+    #[cfg(test)]
+    pub fn connection(&self) -> Option<nyx_sight::cdp::Connection> {
+        lock(&self.state).running.as_ref().map(|r| r.connection().clone())
     }
 
     #[cfg(test)]
@@ -430,6 +624,83 @@ mod tests {
         let link = folder.0.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(Held::take(&link).is_err());
+    }
+
+    fn page(target: &str, openers: &[&str]) -> New {
+        New { session: format!("session of {target}"), target: target.into(), page: true, openers: openers.iter().map(|o| o.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_page_is_a_panes_or_a_window_or_is_closed() {
+        let now = Instant::now();
+        let windows = Windows::default();
+        let ((one, told_one), (two, _told_two)) = (mpsc::channel(), mpsc::channel());
+        let window = |told: &mpsc::Receiver<Msg>| match told.try_recv() {
+            Ok(Msg::Window { of, target, url, .. }) => Some((of, target, url)),
+            _ => None,
+        };
+        let some = |of: &str, target: &str, url: &str| Some((of.to_string(), target.to_string(), url.to_string()));
+        lock(&windows.0).making = 1;
+        assert!(lock(&windows.0).made(Some(("one", one)), now).is_empty());
+        // Its popup was blocked; then a pane is made, whose page is told of
+        // before it is known.
+        windows.opens("one", "/blocked".into());
+        lock(&windows.0).making = 2;
+        assert_eq!(lock(&windows.0).came(page("two", &[]), now), None);
+        // Meanwhile it opens one, which says whose it is, and one that does not.
+        windows.opens("one", "/first".into());
+        assert_eq!(lock(&windows.0).came(page("first", &["one"]), now), None);
+        assert_eq!(window(&told_one), some("one", "first", "/first"));
+        windows.opens("one", "/second".into());
+        assert_eq!(lock(&windows.0).came(page("second", &[]), now), None);
+        // The pane has its page: another is still being made.
+        assert_eq!(lock(&windows.0).made(Some(("two", two)), now), [Step::Go("session of two".into())]);
+        assert!(window(&told_one).is_none());
+        // That one comes to nothing: what is left is a window.
+        assert!(lock(&windows.0).made(None, now).is_empty());
+        assert_eq!(window(&told_one), some("one", "second", "/second"));
+        // Nobody's, a window of a window, and one of a pane that is gone.
+        assert_eq!(lock(&windows.0).came(page("odd", &[]), now + OPENS * 2), Some(Step::Close("odd".into())));
+        assert_eq!(lock(&windows.0).came(page("third", &["second"]), now), Some(Step::Close("third".into())));
+        windows.opens("one", "/late".into());
+        windows.gone("one");
+        assert_eq!(lock(&windows.0).came(page("late", &["one"]), now), Some(Step::Close("late".into())));
+        assert_eq!(lock(&windows.0).came(page("late", &[]), now), Some(Step::Close("late".into())));
+        // All else goes on.
+        assert_eq!(lock(&windows.0).came(New { page: false, ..page("worker", &[]) }, now), Some(Step::Go("session of worker".into())));
+    }
+
+    #[test]
+    fn nyx_quits_though_chrome_is_just_starting() {
+        let folder = Folder::new("quits");
+        let engine = Engine::new(folder.0.join("chrome"));
+        let starts = lock(&engine.state);
+        let other = engine.clone();
+        let since = Instant::now();
+        std::thread::spawn(move || other.quit()).join().unwrap();
+        assert!(since.elapsed() < QUITS + Duration::from_secs(1));
+        drop(starts);
+        let (tx, _rx) = mpsc::channel();
+        assert_eq!(engine.open(Viewport::default(), tx).err().as_deref(), Some(QUITTING));
+    }
+
+    #[test]
+    fn a_chrome_of_ours_that_ends_is_waited_for() {
+        let folder = Folder::new("ends");
+        let engine = Engine::new(folder.0.join("chrome"));
+        engine.ending.fetch_add(1, Ordering::SeqCst);
+        let held = Held::take(&engine.dir).unwrap();
+        assert_eq!(engine.ready(), Ok(()), "it is no other NyX");
+        let ending = Ending { running: None, ending: engine.ending.clone() };
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop((held, ending));
+        });
+        let since = Instant::now();
+        drop(engine.unless_ending());
+        assert!(since.elapsed() >= Duration::from_millis(150));
+        ends.join().unwrap();
+        assert!(Held::take(&engine.dir).is_ok());
     }
 
     #[test]

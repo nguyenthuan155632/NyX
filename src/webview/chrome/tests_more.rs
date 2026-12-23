@@ -1,0 +1,439 @@
+//! More of the same: several panes of one Chrome, the windows their pages
+//! open, frames, fields that do not tell their selection, and addresses of
+//! other programs.
+
+use super::*;
+use crate::webpictures::Wait;
+use nyx_sight::Moved;
+
+/// A frame with a field, a list and its own notes of what it is told, which it
+/// also sends up. Its script looks for NyX's.
+const PART: &str = r#"<style>body{margin:0}*{font:14px monospace}</style>
+    <input id=f value="word" style="position:absolute;left:10px;top:10px;width:180px;height:20px;padding:0;border:0">
+    <select id=s style="position:absolute;left:10px;top:50px;width:100px;height:20px"><option>one<option>two<option>three</select>
+    <a href="mailto:a@example.invalid" id=m style="position:absolute;left:10px;top:90px;cursor:crosshair">mail</a><script>
+    const say = (what) => top.postMessage(NAME + ' ' + what, '*');
+    f.oninput = () => say('field ' + f.value);
+    s.onchange = () => say('list ' + s.value);
+    addEventListener('paste', (e) => say('pasted ' + e.clipboardData.getData('text/plain')));
+    addEventListener('copy', () => say('copies'));
+    setTimeout(() => say('sees ' + typeof __nyxView + ' ' + typeof __nyxTells + ' ' + typeof __nyx), 50);
+    </script>"#;
+
+pub fn answer(path: &str, port: u16) -> Option<(String, String)> {
+    let part = |name: &str| html(&PART.replace("NAME", &format!("'{name}'")));
+    let mail = "mailto:a@example.invalid";
+    Some(match path {
+        "/fields" => html(r#"<style>input{display:block}</style><input id=email type=email value="a@b.test"><input id=number type=number value=12><input id=text value=words><input id=secret type=password value=hidden><input id=fixed value=fixed readonly>"#),
+        // A name cut in the middle of a letter of two parts.
+        "/names" => html(&format!("<select id=s style='position:absolute;left:10px;top:10px;width:200px;height:20px'><option>{}😀 end<option>two</select>", "a".repeat(199))),
+        "/ad" => html("<script>const i = new Image(); i.onload = i.onerror = () => document.title = 'asked'; i.src = 'http://ad.doubleclick.net/ad.png'</script>"),
+        "/ads" => html("<iframe src='http://other.test/ad'></iframe>"),
+        "/part-same" => part("same"),
+        "/part-deep" => part("deep"),
+        // The other site, with a frame of the first in it.
+        "/part-other" => {
+            let (head, body) = part("other");
+            (head, format!(r#"{body}<iframe src="http://127.0.0.1:{port}/part-deep" style="position:absolute;left:20px;top:120px;width:300px;height:120px;border:2px solid"></iframe>"#))
+        }
+        "/deep" => html(&format!(
+            r#"<style>body{{margin:0}}iframe{{position:absolute;border:3px solid;width:400px}}</style><input id=own style="position:absolute;left:500px;top:10px"><pre id=log style="position:absolute;left:500px;top:40px"></pre>
+            <iframe id=a src="/part-same" style="left:50px;top:20px;height:140px"></iframe>
+            <iframe id=b src="http://localhost:{port}/part-other" style="left:50px;top:200px;height:300px"></iframe>
+            <script>addEventListener('message', (e) => log.textContent += e.data + '\n'); addEventListener('paste', (e) => log.textContent += 'top pasted\n')</script>"#
+        )),
+        "/opens" => html(&format!(
+            r#"<button onclick="for (let i = 0; i < 1; i++) window.open('/second?' + i)">one</button>
+            <button onclick="const w = window.open('/second?gone'); w.close()">gone at once</button>
+            <button onclick="setTimeout(() => {{ const w = window.open(window.URL.createObjectURL(new Blob(['made']))); document.title = 'blocked ' + (w === null) }}, 0)">by a script</button>
+            <iframe src="http://localhost:{port}/links" width=600 height=400></iframe>
+            <script>if (location.search) for (let i = 0; i < 3; i++) window.open('/second?blocked' + i)</script>"#
+        )),
+        // Each way to an address of another program that needs no link.
+        "/mail-src" => html(&format!("<iframe src='{mail}'></iframe>")),
+        "/mail-script" => html(&format!("<script>setTimeout(() => location.href = '{mail}', 100)</script>")),
+        "/mail-frame" => html(&format!("<iframe src='http://localhost:{port}/mail-script'></iframe>")),
+        "/mail-click" => html(&format!("<body style='height:90vh'><script>onpointerdown = () => {{ location.href = '{mail}' }}; onclick = () => {{ window.open('{mail}'); const w = window.open('about:blank'); setTimeout(() => w.location = '{mail}', 30) }}</script>")),
+        "/mail-press" => html(&format!("<iframe style='width:400px;height:400px' src='http://localhost:{port}/mail-top'></iframe>")),
+        "/mail-top" => html(&format!("<body style='height:90vh'><input autofocus><script>onpointerdown = () => {{ top.location.href = '{mail}' }}; onkeydown = () => {{ for (let i = 0; i < 20; i++) setTimeout(() => top.location.href = '{mail}?' + i, i) }}</script>")),
+        _ => return None,
+    })
+}
+
+impl Rig {
+    fn press(&mut self, x: f64, y: f64, clicks: u32) {
+        self.send(Msg::Input(Input::Move { x, y, held: Button::None, mods: Mods::default() }));
+        for clicks in 1..=clicks {
+            self.send(Msg::Input(Input::Press { x, y, button: Button::Left, clicks, mods: Mods::default() }));
+            self.send(Msg::Input(Input::Release { x, y, button: Button::Left, clicks, mods: Mods::default() }));
+        }
+        self.pass(250);
+    }
+
+    fn copies(&mut self, cut: bool) -> Option<String> {
+        self.copied.clear();
+        self.send(Msg::Copy { cut });
+        self.until(Duration::from_millis(1200), |rig| rig.copied.pop())
+    }
+
+    fn pastes(&mut self, text: &str) {
+        self.send(Msg::Paste(text.into()));
+        self.pass(400);
+    }
+
+    /// The notes of `/deep`, from now on.
+    fn notes(&mut self) -> String {
+        self.eval("(() => { const all = log.textContent; log.textContent = ''; return all; })()")
+    }
+}
+
+/// Another pane of the same Chrome.
+fn beside(rig: &Rig) -> Rig {
+    let mut other = Rig::with(Folder::new(), rig.engine.clone());
+    other.guest = true;
+    other
+}
+
+/// How many pages Chrome has, but for its own and those of nobody.
+fn pages(rig: &Rig) -> usize {
+    let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
+    all["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page" && t["url"] != "about:blank").count()
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_new_pane_is_no_window_of_the_page_that_opened_one_last() {
+    let server = Server::start(site);
+    let mut one = Rig::new();
+    one.web(&["open", &server.url("/links")]);
+    starts(&one.click("new window"), "ok");
+    one.web(&["open", &server.url("/links")]);
+    let mut two = beside(&one);
+    starts(&two.web(&["open", &server.url("/home")]), "ok");
+    has(&two.web(&["read"]), "Please sign in");
+    one.pass(3300);
+    assert_eq!(one.eval("location.pathname"), "/links", "it got no window");
+    assert!(!one.web(&["status"]).contains("empty window"));
+    has(&two.web(&["read"]), "Please sign in");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn panes_and_windows_that_open_at_once_do_not_get_mixed_up() {
+    let server = Server::start(site);
+    let mut one = Rig::new();
+    one.web(&["open", &server.url("/opens")]);
+    for round in 0..4 {
+        one.web(&["open", &server.url("/opens")]);
+        let at = one.reference("one");
+        let mut new = [beside(&one), beside(&one), beside(&one)];
+        // All at once: three panes begin, and a window opens.
+        for rig in &new {
+            rig.send(Msg::Load { url: server.url("/home"), made: false });
+        }
+        starts(&one.web(&["click", &at]), "ok");
+        one.pass(300);
+        assert_eq!(one.eval("location.href.split('/').pop()"), "second?0", "round {round}");
+        for rig in &mut new {
+            assert_eq!(rig.until(Duration::from_secs(5), |rig| (lock(&rig.tab.state).shown.ends_with("/home")).then_some(())), Some(()), "round {round}");
+            assert_eq!(rig.eval("location.pathname"), "/home");
+        }
+        assert_eq!(pages(&one), 4);
+        drop(new);
+        one.pass(200);
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_window_goes_where_it_was_to_go_whatever_was_blocked_before() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    // Three that Chrome blocked, and one it opens.
+    rig.web(&["open", &server.url("/opens?blocks")]);
+    rig.pass(300);
+    starts(&rig.click("one"), "ok");
+    rig.pass(300);
+    assert_eq!(rig.eval("location.href.split('/').pop()"), "second?0");
+    // One that a script made, blocked: the next is not taken for it.
+    rig.web(&["open", &server.url("/opens")]);
+    rig.eval("document.querySelectorAll('button')[2].click(); ''");
+    rig.pass(300);
+    assert_eq!(rig.eval("document.title"), "blocked true");
+    starts(&rig.click("one"), "ok");
+    rig.pass(300);
+    assert_eq!(rig.eval("location.href.split('/').pop()"), "second?0");
+    assert_eq!(pages(&rig), 1);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_window_closed_at_once_or_of_a_frame_is_dealt_with_too() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/opens")]);
+    rig.click("gone at once");
+    rig.pass(3400);
+    let said = rig.web(&["status"]);
+    assert!(!said.contains("empty window"), "{said}");
+    assert_eq!(pages(&rig), 1);
+    rig.web(&["open", &server.url("/opens")]);
+    starts(&rig.click("one"), "ok");
+    // The "new window" of the frame of another site.
+    rig.web(&["open", &server.url("/opens")]);
+    rig.pass(400);
+    let at = rig.eval("(({ x, y }) => `${x},${y}`)(document.querySelector('iframe').getBoundingClientRect())");
+    let (x, y) = at.split_once(',').map(|(x, y)| (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())).unwrap();
+    let effects = rig.page.take_over(Instant::now());
+    rig.effects(effects);
+    let mut opened = None;
+    // The links are on lines of their own; the last line has the windows.
+    for (dx, dy) in [(40.0, 118.0), (430.0, 118.0), (60.0, 140.0), (60.0, 118.0), (330.0, 118.0)] {
+        for down in [true, false] {
+            let (x, y, button, clicks, mods) = (x + dx, y + dy, Button::Left, 1, Mods::default());
+            rig.send(Msg::Input(if down { Input::Press { x, y, button, clicks, mods } } else { Input::Release { x, y, button, clicks, mods } }));
+        }
+        let by = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < by && opened.is_none() {
+            if let Ok(Told::Event(Event::NewTab { url, .. })) = rig.told.recv_timeout(Duration::from_millis(20)) {
+                opened = Some(url);
+            }
+        }
+        if opened.is_some() {
+            break;
+        }
+    }
+    assert_eq!(opened, Some(format!("http://localhost:{}/second", server.port)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pages(&rig), 1);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_page_that_is_closed_can_be_loaded_again() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/second")]);
+    let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
+    let target = all["targetInfos"].as_array().unwrap().iter().find(|t| t["url"].as_str().unwrap().ends_with("/second")).unwrap()["targetId"].clone();
+    rig.engine.connection().unwrap().call(None, "Target.closeTarget", json!({"targetId": target}), Duration::from_secs(5)).unwrap();
+    rig.pass(500);
+    assert!(*lock(&rig.tab.dead));
+    starts(&rig.web(&["reload"]), "ok");
+    has(&rig.web(&["read"]), "The second page");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn fields_that_do_not_tell_their_selection_are_cut_and_pasted_in_too() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/fields")]);
+    let mut had = Vec::new();
+    for (id, more) in [("text", "more"), ("email", "c@d.test"), ("number", "34"), ("secret", "new"), ("fixed", "x")] {
+        rig.eval(&format!("{id}.focus(); {id}.select(); ''"));
+        let copied = rig.copies(false);
+        let cut = rig.copies(true);
+        let left = rig.eval(&format!("{id}.value"));
+        rig.pastes(more);
+        had.push((id, copied, cut, left, rig.eval(&format!("{id}.value"))));
+    }
+    let row = |id, had: Option<&str>, left: &str, now: &str| (id, had.map(String::from), had.map(String::from), left.to_string(), now.to_string());
+    assert_eq!(
+        had,
+        [
+            row("text", Some("words"), "", "more"),
+            row("email", Some("a@b.test"), "", "c@d.test"),
+            row("number", Some("12"), "", "34"),
+            // What a password field has never goes out.
+            row("secret", None, "hidden", "new"),
+            row("fixed", Some("fixed"), "fixed", "fixed"),
+        ]
+    );
+}
+
+/// Where the frames of `/deep` begin, with the name each has.
+const FRAMES: [(&str, f64, f64); 3] = [("same", 53.0, 23.0), ("other", 53.0, 203.0), ("deep", 75.0, 325.0)];
+
+#[test]
+#[ignore = "needs a browser"]
+fn frames_of_any_site_copy_cut_and_paste_and_the_others_hear_nothing() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/deep")]);
+    rig.pass(600);
+    let said = rig.notes();
+    for (name, ..) in FRAMES {
+        has(&said, &format!("{name} sees undefined undefined undefined"));
+    }
+    for (name, x, y) in FRAMES {
+        rig.carets.clear();
+        rig.press(x + 40.0, y + 20.0, 3);
+        assert_eq!(rig.copies(false).as_deref(), Some("word"), "{name}");
+        assert_eq!(rig.copies(true).as_deref(), Some("word"), "{name}");
+        rig.pastes("dán vào");
+        let said = rig.notes();
+        assert_eq!(said, format!("{name} copies\n{name} field \n{name} pasted dán vào\n{name} field dán vào\n"));
+        assert_eq!(rig.carets.last(), Some(&[x + 10.0, y + 10.0, 180.0, 20.0]), "{name}: where an input method writes");
+    }
+    // Back in the page's own field.
+    rig.press(520.0, 20.0, 1);
+    rig.pastes("own");
+    assert_eq!(rig.notes(), "top pasted\n");
+    assert_eq!(rig.eval("own.value"), "own");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn lists_and_shapes_of_frames_are_where_they_are_seen() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/deep")]);
+    rig.pass(600);
+    rig.notes();
+    for zoom in [1.0, 2.0] {
+        rig.send(Msg::Zoom(zoom));
+        rig.pass(400);
+        for (name, x, y) in FRAMES {
+            if zoom > 1.0 && name == "deep" {
+                continue;
+            }
+            rig.lists.clear();
+            rig.press((x + 30.0) * zoom, (y + 60.0) * zoom, 1);
+            let list = rig.until(Duration::from_secs(1), |rig| rig.lists.pop()).unwrap_or_else(|| panic!("no list of {name}"));
+            assert_eq!((list.at, list.rows.len()), ([(x + 10.0) * zoom, (y + 70.0) * zoom], 3), "{name}");
+            rig.send(Msg::Choose(if zoom > 1.0 { 2 } else { 1 }));
+            rig.pass(250);
+            assert_eq!(rig.notes(), format!("{name} list {}\n", if zoom > 1.0 { "three" } else { "two" }));
+        }
+    }
+    rig.send(Msg::Zoom(1.0));
+    rig.pass(300);
+    // In, out and in again: the shape is told each time.
+    for (name, x, y) in FRAMES {
+        for _ in 0..2 {
+            for (x, y, shape) in [(x + 20.0, y + 98.0, "crosshair"), (520.0, 20.0, "text")] {
+                rig.shapes.clear();
+                for step in 0..3 {
+                    rig.send(Msg::Input(Input::Move { x: x + f64::from(step), y, held: Button::None, mods: Mods::default() }));
+                    rig.pass(60);
+                }
+                assert_eq!(rig.shapes.last().map(String::as_str), Some(shape), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_wait_for_a_change_begins_at_once_on_a_page_that_is_seen_and_still() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/where")]);
+    rig.tab.live.visible(true);
+    rig.pass(1500);
+    for round in 0..4 {
+        rig.pass(130);
+        rig.tab.live.watch(Some((77, Wait { from: None, width: 1000.0 })));
+        std::thread::sleep(Duration::from_millis(100));
+        rig.send(Msg::Eval { tag: 1, script: format!("box.style.background = 'rgb(0, {}, 200)'; ''", 60 * round), gesture: false });
+        let by = Instant::now() + Duration::from_secs(3);
+        let mut moved = None;
+        while Instant::now() < by && moved.is_none() {
+            if let Ok(Told::Event(Event::Moved { tag: 77, moved: what, .. })) = rig.told.recv_timeout(Duration::from_millis(20)) {
+                moved = Some(what);
+            }
+        }
+        let moved: Moved = moved.unwrap_or_else(|| panic!("round {round}: nothing was told of the change"));
+        assert!(!moved.parts.is_empty(), "round {round}");
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_list_with_a_name_cut_short_is_shown() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/names")]);
+    rig.press(50.0, 20.0, 1);
+    let list = rig.until(Duration::from_secs(1), |rig| rig.lists.pop()).expect("a list");
+    assert_eq!((list.rows[0].name.chars().count(), list.rows[1].name.as_str()), (200, "two"));
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn ads_do_not_load_in_a_frame_of_another_site_either() {
+    let server = Server::start(site);
+    let folder = Folder::new();
+    let mut engine = Engine::new(folder.0.join("chrome"));
+    // Every host is the server here: nothing goes out.
+    let chrome = nyx_sight::find_browser().unwrap();
+    engine.program = Some(program(&folder, &format!("exec '{}' '--host-resolver-rules=MAP * 127.0.0.1:{}' \"$@\"", chrome.display(), server.port)));
+    let mut rig = Rig::with(folder, engine);
+    for (on, times) in [(false, 1), (true, 1)] {
+        rig.send(Msg::Ads(on));
+        rig.web(&["open", &server.url(if on { "/ads?again" } else { "/ads" })]);
+        rig.pass(700);
+        assert_eq!(server.times("GET", "/ad.png"), times, "ads blocked: {on}");
+    }
+}
+
+fn program(folder: &Folder, does: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = folder.0.join("program");
+    std::fs::write(&program, format!("#!/bin/sh\n{does}\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    program
+}
+
+/// A Chrome that can start no program: the system refuses it.
+fn alone(folder: &Folder) -> PathBuf {
+    let chrome = nyx_sight::find_browser().unwrap();
+    let rules = r#"(version 1)(allow default)(deny lsopen)(deny appleevent-send)(deny mach-lookup (global-name "com.apple.lsd.open"))"#;
+    program(folder, &format!("exec /usr/bin/sandbox-exec -p '{rules}' '{}' --no-sandbox \"$@\"", chrome.display()))
+}
+
+/// How often Chrome handed an address to another program.
+fn handed(rig: &Rig) -> u64 {
+    let told = rig.engine.connection().unwrap().call(None, "Browser.getHistograms", json!({"query": "ExternalProtocol.BlockState"}), Duration::from_secs(5)).unwrap();
+    let of = |h: &Value| h["buckets"].as_array().unwrap().iter().filter(|b| b["low"] == 1).map(|b| b["count"].as_u64().unwrap()).sum::<u64>();
+    told["histograms"].as_array().unwrap().iter().map(of).sum()
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn no_page_opens_mail_or_another_program() {
+    let server = Server::start(site);
+    let folder = Folder::new();
+    let mut engine = Engine::new(folder.0.join("chrome"));
+    engine.program = Some(alone(&folder));
+    let mut rig = Rig::with(folder, engine);
+    let mut counts = Vec::new();
+    for path in ["/mail-src", "/mail-script", "/mail-frame", "/mail-click", "/mail-press"] {
+        rig.send(Msg::Load { url: server.url(path), made: false });
+        rig.pass_all(900);
+        for _ in 0..3 {
+            for down in [true, false] {
+                let (x, y, button, clicks, mods) = (100.0, 100.0, Button::Left, 1, Mods::default());
+                rig.send(Msg::Input(if down { Input::Press { x, y, button, clicks, mods } } else { Input::Release { x, y, button, clicks, mods } }));
+            }
+            rig.pass_all(200);
+            let key = KeyPress { key: "a".into(), code: "KeyA", number: 65, text: "a".into(), ..KeyPress::default() };
+            rig.send(Msg::Input(Input::Key(key.clone())));
+            rig.send(Msg::Input(Input::KeyUp(key)));
+            rig.pass_all(200);
+        }
+        counts.push((path, handed(&rig)));
+    }
+    assert!(counts.iter().all(|(_, n)| *n == 0), "handed to another program so far: {counts:?}");
+}
+
+impl Rig {
+    /// Lets what comes go by, whatever it is.
+    fn pass_all(&mut self, ms: u64) {
+        let by = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < by {
+            let _ = self.told.recv_timeout(Duration::from_millis(20));
+        }
+    }
+}

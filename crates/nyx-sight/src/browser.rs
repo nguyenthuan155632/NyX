@@ -287,7 +287,14 @@ impl Browser {
 
     /// Opens a page of its own with the given viewport.
     pub fn new_page(&self, viewport: Viewport) -> Result<Page> {
-        Page::open(&self.connection, viewport)
+        self.new_page_with(viewport, |_| {})
+    }
+
+    /// The same. `made` is told the target of the page as soon as there is
+    /// one, before anything is done with it: somebody who hears of every new
+    /// target knows by that which is this one.
+    pub fn new_page_with(&self, viewport: Viewport, made: impl FnOnce(&str)) -> Result<Page> {
+        Page::open(&self.connection, viewport, made)
     }
 
     /// The process number of the browser.
