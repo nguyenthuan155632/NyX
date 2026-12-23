@@ -19,7 +19,7 @@ use crate::webmarks::{self, Marks};
 use crate::webpanes;
 use crate::webreading::{Reading, Since};
 use crate::webview::browser::Permission;
-pub use crate::webview::browser::{Failure, Profile, State};
+pub use crate::webview::browser::{Failure, Fetching, Profile, State};
 
 /// How long a load is waited for by a command that waits `timeout` for its
 /// reply. A little longer than that: it is the one to say that time is up.
@@ -40,12 +40,20 @@ const SOON: Duration = Duration::from_millis(150);
 const REST: Duration = Duration::from_millis(300);
 /// How long a page that goes on changing keeps the step that loaded it from
 /// being answered, from when its document was there.
-const BUILDS: Duration = Duration::from_secs(3);
-/// The same for a click, a key or typing that loaded nothing.
+const BUILDS: Duration = Duration::from_millis(1500);
+/// The same for a click, a key, typing or a scroll that loaded nothing.
 const REACTS: Duration = Duration::from_millis(1500);
-/// How long a page that loaded and is at rest is waited for because it still
-/// fetches something: that may be a stream it never ends.
-const FETCHES: Duration = Duration::from_secs(1);
+/// How long a page at rest is waited for because it goes on fetching one thing
+/// after the other, by a `wait --quiet`.
+const SURE: Duration = Duration::from_secs(3);
+/// How long something a page fetches is waited for, from when it began: what
+/// takes longer may be kept open on purpose, or was given up, which nobody
+/// tells of. What a step itself began in a page has as long as the step.
+const LONG: Duration = Duration::from_secs(1);
+/// How long a page has to show what it got.
+const SHOWS: Duration = Duration::from_millis(100);
+/// How long what a page fetches may still be more of a list that seems to end.
+const MORE: Duration = Duration::from_secs(5);
 /// How long a page opened that shows nothing yet is looked at again: some
 /// are made by their scripts, or check the browser first.
 const EMPTY: Duration = Duration::from_secs(3);
@@ -871,10 +879,14 @@ struct Job {
 /// How the page of a step comes to rest.
 #[derive(Clone, Copy, Debug, Default)]
 struct Rest {
-    /// It loaded, or fetched something, before the step did anything in it:
-    /// that is not waited for.
+    /// It loaded before the step did anything in it: that is not waited for.
     loaded: bool,
-    fetched: bool,
+    /// When the step began, for what it made the page fetch; `None` once it led
+    /// to another page.
+    begun: Option<Instant>,
+    /// Until when a page the step led to has time, however often it begins to
+    /// be waited for.
+    cap: Option<Instant>,
     /// When nothing in it changed any more, though it still fetches something.
     since: Option<Instant>,
     /// It showed nothing when it was looked at.
@@ -883,6 +895,9 @@ struct Rest {
     still: Option<&'static str>,
     /// It is being scrolled: it can only come to rest once that is over.
     rolls: bool,
+    /// It was scrolled as far as it goes, and waited for: where it stands now
+    /// is the answer.
+    stands: bool,
 }
 
 /// The script in the page that tells when what is waited for is so.
@@ -1231,7 +1246,7 @@ impl Page {
     /// Address, title, loading, progress or history changed.
     pub fn changed(&mut self, state: State, now: Instant) -> Vec<Effect> {
         // Nothing shows that, and it is only asked for once a page is at rest.
-        self.state.fetches = state.fetches;
+        self.state.fetching = state.fetching;
         if state == self.state {
             return Vec::new();
         }
@@ -1269,6 +1284,11 @@ impl Page {
             }
         }
         self.settle(vec![Effect::Redraw], now)
+    }
+
+    /// What the page fetches changed: asked for when that matters.
+    pub fn fetches(&mut self, fetching: Fetching) {
+        self.state.fetching = fetching;
     }
 
     /// The page of a load took the place of the one before.
@@ -1358,8 +1378,9 @@ impl Page {
     }
 
     /// The document of the page that is there is complete, though pictures and
-    /// the like may still load: from now on it has only so long to come to rest.
-    pub fn ready(&mut self, now: Instant) -> Vec<Effect> {
+    /// the like may still load: it has only so long to come to rest, from
+    /// `since`, when that was so.
+    pub fn ready(&mut self, since: Instant, now: Instant) -> Vec<Effect> {
         self.ready = true;
         self.watching.take_if(|w| !w.runs);
         if !self.state.leaving
@@ -1368,6 +1389,7 @@ impl Page {
             && matches!(job.stage, Stage::Load { .. })
         {
             job.error = None;
+            job.rest.cap.get_or_insert(since + BUILDS);
             self.settles(now);
         }
         self.settle(Vec::new(), now)
@@ -1966,7 +1988,28 @@ impl Page {
                         job.rest.rolls = true;
                     }
                 }
-                Ok(Found::Yes(rolled)) => self.finish(format!("ok  {}{}", self.name(), edge_note(rolled.edge)), &mut out),
+                // It was at the end already, where a page may be loading more.
+                Ok(Found::Yes(rolled))
+                    if matches!(rolled.edge, Some(Edge::Bottom | Edge::All)) && self.job.as_ref().is_some_and(|job| !job.rest.stands) =>
+                {
+                    self.settles(now);
+                }
+                Ok(Found::Yes(rolled)) => {
+                    let mut edge = rolled.edge;
+                    // Not the end of a list that still gets more.
+                    let more = self.state.fetching.data.is_some_and(|at| now < at + MORE);
+                    if matches!(edge, Some(Edge::Bottom | Edge::All))
+                        && let Some(job) = &mut self.job
+                    {
+                        // It got some just now: the next scroll tells.
+                        let got = rolled.other && self.state.fetching.ended > job.rest.begun;
+                        if more {
+                            job.rest.still = Some("loading");
+                        }
+                        edge = edge.filter(|_| !more && !got);
+                    }
+                    self.finish(format!("ok  {}{}", self.name(), edge_note(edge)), &mut out);
+                }
                 Ok(Found::Stale) => self.stale(&mut out),
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
@@ -1987,7 +2030,9 @@ impl Page {
                 Err(_) => {
                     self.watching = None;
                     if let Some(job) = &mut self.job {
-                        job.stage = Stage::Load { quiet: Some((now + SOON).min(cap)) };
+                        let at = (now + SOON).min(cap);
+                        job.stage = Stage::Load { quiet: Some(at) };
+                        job.rest.still = (at == cap).then_some("loading");
                     }
                 }
             },
@@ -2027,22 +2072,17 @@ impl Page {
     fn met(&mut self, now: Instant, out: &mut Vec<Effect>) {
         // The script told, and looks no more.
         self.watching = None;
-        let fetches = self.state.fetches;
+        let fetches = self.fetches_for_it(now);
         let Some(job) = &mut self.job else { return };
         let until = match &job.act {
             Act::Until(until) => Some(until.clone()),
             _ => None,
         };
-        // A page at rest may only wait for its server: then it is watched on.
-        let most = match until {
-            Some(Until::Text(_) | Until::Gone(_)) => None,
-            Some(Until::Quiet) => Some(BUILDS),
-            None if job.rest.fetched => None,
-            None if job.loads() => Some(FETCHES),
-            None => Some(REACTS),
-        };
-        if let Some(most) = most.filter(|_| fetches) {
-            if now < *job.rest.since.get_or_insert(now) + most {
+        // A page at rest may only wait for its server: then it is watched on,
+        // by a step until its cap.
+        if fetches {
+            let since = *job.rest.since.get_or_insert(now);
+            if until.is_none() || now < since + SURE {
                 return;
             }
             job.rest.still = Some("loading");
@@ -2053,18 +2093,41 @@ impl Page {
         }
     }
 
+    /// Whether the page fetches something the step under way waits for.
+    fn fetches_for_it(&self, now: Instant) -> bool {
+        let Some(job) = &self.job else { return false };
+        let Fetching { data, pictures, ended } = self.state.fetching;
+        // What was on its way before a click is not its doing. A list may get
+        // more since the scroll before.
+        let any = match job.act {
+            Act::Until(Until::Text(_) | Until::Gone(_)) => return false,
+            Act::Until(Until::Quiet) | Act::Scroll { .. } => true,
+            _ => job.loads(),
+        };
+        let its = |at: Instant| !job.loads() && job.rest.begun.is_some_and(|begun| at >= begun);
+        data.is_some_and(its)
+            || [(data, LONG), (pictures, LONG), (ended, SHOWS)]
+                .into_iter()
+                .any(|(at, time)| at.is_some_and(|at| now < at + time && (any || its(at))))
+    }
+
     /// What the page does before a step begins.
-    fn before(&self) -> Rest {
-        Rest { loaded: self.state.loading, fetched: self.state.fetches, ..Rest::default() }
+    fn before(&self, now: Instant) -> Rest {
+        Rest { loaded: self.state.loading, begun: Some(now), ..Rest::default() }
     }
 
     /// The step under way did what it does, and its page is there: it is
     /// answered once that is at rest.
     fn settles(&mut self, now: Instant) {
         let Some(job) = &mut self.job else { return };
-        let most = if job.loads() { BUILDS } else { REACTS };
+        let cap = if job.came {
+            // One time for the whole page, but always enough to see it at rest.
+            (*job.rest.cap.get_or_insert(now + BUILDS)).max(now + 2 * SOON)
+        } else {
+            now + if job.loads() { BUILDS } else { REACTS }
+        };
         // Not when the command would not wait for that.
-        let cap = (now + most).min(job.by.max(now));
+        let cap = cap.min(job.by.max(now));
         job.rest = Rest { since: None, still: None, ..job.rest };
         job.stage = Stage::Settle { cap };
         job.until = job.until.max(cap);
@@ -2162,7 +2225,7 @@ impl Page {
                     }
                 }
                 Stage::Settle { cap } if cap <= now => {
-                    let loading = self.watches(0).is_none() || job.rest.since.is_some();
+                    let loading = self.watches(0).is_none() || self.fetches_for_it(now);
                     if let Some(job) = &mut self.job {
                         job.rest.still = Some(if loading { "loading" } else { "changing" });
                     }
@@ -2302,7 +2365,7 @@ impl Page {
             focus: None,
             told: None,
             look: Look::default(),
-            rest: self.before(),
+            rest: self.before(now),
         });
         if arrived {
             self.settles(now);
@@ -2923,7 +2986,7 @@ impl Page {
             focus: None,
             told: self.result.take(),
             look: Look::default(),
-            rest: self.before(),
+            rest: self.before(now),
         });
         // One that failed to open for it can be tried again, and says why.
         let own = self.own_failure() && !matches!(act, Act::Back | Act::Forward);
@@ -3190,6 +3253,7 @@ impl Page {
         }
         // Where it got is asked last: the page may have grown meanwhile.
         if matches!(job.act, Act::Scroll { .. }) {
+            job.rest.stands = true;
             let tag = self.eval(pagescript::rolled(), out);
             return self.stage(Stage::Scroll(tag), now);
         }
@@ -3236,6 +3300,7 @@ impl Page {
             }
         } else if std::mem::take(&mut job.rest.blank) {
             // It shows something at last, and may be at the start of it.
+            job.rest.cap = None;
             return self.settles(now);
         }
         if matches!(job.act, Act::Read(_)) {
@@ -4057,7 +4122,7 @@ mod tests {
 
         /// Its document is complete.
         fn is_ready(&mut self) {
-            self.out = self.page.ready(self.now);
+            self.out = self.page.ready(self.now, self.now);
         }
 
         fn pass(&mut self, ms: u64) {
@@ -5913,7 +5978,7 @@ mod tests {
     /// The same, once the agent was told of it.
     fn told_early() -> Pane {
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         p.answer_eval(snapshot(1, 4, "Surface"));
         assert!(p.said(1).starts_with("ok  “Surface”, 3 references"));
         assert!(p.said(1).contains(STILL_LOADS));
@@ -5938,7 +6003,7 @@ mod tests {
             typed.run(2, Command::Type(7, "horse".into()));
             typed.answer_eval(field("Search", false));
             typed.answer_eval(done());
-            [(open, 3000), (click, 1500), (back, 3000), (typed, 1500)]
+            [(open, 1500), (click, 1500), (back, 1500), (typed, 1500)]
         };
         let said = |p: &mut Pane| {
             if p.page.job.as_ref().is_some_and(|job| matches!(job.stage, Stage::Number(_))) {
@@ -5990,36 +6055,162 @@ mod tests {
 
     #[test]
     fn a_page_at_rest_may_still_wait_for_its_server() {
-        let fetches = |p: &mut Pane, fetches| {
-            let state = State { fetches, ..p.page.state.clone() };
-            assert!(p.page.changed(state, p.now).is_empty());
-        };
         // What the click asked for changes the page.
         let mut p = Pane::open();
         let tag = pressed(&mut p, 2);
         p.answer_tag(tag, done());
-        fetches(&mut p, true);
+        p.page.fetches(data(p.now));
         p.pass(700);
         assert!(p.silent());
-        fetches(&mut p, false);
-        p.pass(150);
+        p.page.fetches(Fetching { ended: Some(p.now), ..Fetching::default() });
+        // It has a moment to show what it got.
+        p.pass(60);
+        assert!(p.silent());
+        p.pass(300);
         assert_eq!(p.said(2), "ok  “Surface”");
         // It takes too long.
         let mut p = Pane::open();
         let tag = pressed(&mut p, 2);
         p.answer_tag(tag, done());
-        fetches(&mut p, true);
+        p.page.fetches(data(p.now));
         p.pass(1499);
         assert!(p.silent());
         p.pass(1);
         assert_eq!(p.said(2), format!("ok  “Surface”{STILL_LOADS}"));
+        // A picture is not waited for as long, and is no news then.
+        let mut p = Pane::open();
+        let tag = pressed(&mut p, 2);
+        p.answer_tag(tag, done());
+        p.page.fetches(Fetching { pictures: Some(p.now), ..Fetching::default() });
+        p.pass(900);
+        assert!(p.silent());
+        p.pass(250);
+        assert_eq!(p.said(2), "ok  “Surface”");
         // One that was open before the click is not its doing.
         let mut p = Pane::open();
-        fetches(&mut p, true);
+        p.page.fetches(data(p.now));
+        p.pass(1);
         let tag = pressed(&mut p, 2);
         p.answer_tag(tag, done());
         p.pass(150);
         assert_eq!(p.said(2), "ok  “Surface”");
+    }
+
+    /// The page asked for something at `at`, and did not get it yet.
+    fn data(at: Instant) -> Fetching {
+        Fetching { data: Some(at), ..Fetching::default() }
+    }
+
+    #[test]
+    fn what_a_page_keeps_open_holds_no_step_for_long() {
+        // From when it began, not from when the page was at rest.
+        let mut p = Pane::new(&shared());
+        p.run(1, Command::Open(URL.into()));
+        p.arrive_only(URL, "Surface");
+        p.page.fetches(data(p.now));
+        p.pass(899);
+        assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("snapshot"))));
+        p.pass(301);
+        p.answer_eval(snapshot(1, 4, "Surface"));
+        assert!(!p.said(1).contains("note"), "{}", p.said(1));
+        // Nor any after it, when quiet is all they wait for.
+        p.run(2, Command::Until(Until::Quiet));
+        let tag = p.page.watching.unwrap().tag;
+        p.out = p.page.holds(tag, p.now);
+        assert!(p.said(2).starts_with("ok"));
+        // One after the other is not quiet, but there is an end to that.
+        p.run(3, Command::Until(Until::Quiet));
+        for _ in 0..10 {
+            p.page.fetches(data(p.now));
+            let tag = p.page.watching.unwrap().tag;
+            p.out = p.page.holds(tag, p.now);
+            assert!(p.silent());
+            p.now += Duration::from_millis(300);
+        }
+        p.page.fetches(data(p.now));
+        let tag = p.page.watching.unwrap().tag;
+        p.out = p.page.holds(tag, p.now);
+        assert!(p.said(3).ends_with(STILL_LOADS), "{}", p.said(3));
+    }
+
+    #[test]
+    fn a_page_has_one_time_to_come_to_rest() {
+        // It said late that its document was there.
+        let mut p = Pane::new(&shared());
+        p.changes = true;
+        p.run(1, Command::Open(URL.into()));
+        p.comes(URL, "Surface");
+        let there = p.now;
+        p.now += Duration::from_millis(1000);
+        p.out = p.page.ready(there, p.now);
+        assert_eq!(p.page.wake(), Some(there + BUILDS));
+        // It is not given anew at the end of a load, nor by one that came to
+        // nothing.
+        p.pass(300);
+        p.state(URL, "Surface", false);
+        p.out = p.page.finished(p.now);
+        p.leaves(NEXT, true);
+        p.state(URL, "Surface", false);
+        p.pass(300);
+        let look = p.tag_of("snapshot");
+        p.answer_tag(look, snapshot(1, 4, "Surface"));
+        assert!(p.said(1).ends_with(STILL_CHANGES), "{}", p.said(1));
+    }
+
+    #[test]
+    fn the_end_of_a_list_is_told_once_nothing_more_comes() {
+        let bottom = || json!({ "done": true, "ms": 0, "edge": "bottom" });
+        let down = || Command::Scroll(Way::Down, 3, None);
+        // The scroll makes the page fetch more, which is not there in time.
+        let mut p = Pane::open();
+        p.run(2, down());
+        p.answer_eval(json!({ "done": true, "ms": 300, "edge": null }));
+        p.pass(300);
+        let asked = p.now;
+        p.page.fetches(data(asked));
+        p.pass(1499);
+        assert!(p.silent());
+        p.pass(1);
+        p.answer_tag(p.tag_of("rolled"), bottom());
+        assert_eq!(p.said(2), format!("ok  “Surface”{STILL_LOADS}"));
+        // The next one has nowhere to go: it is not the end either. It waits
+        // no longer for what takes so long.
+        p.run(3, down());
+        p.answer_eval(bottom());
+        assert!(p.silent());
+        p.pass(150);
+        p.answer_tag(p.tag_of("rolled"), bottom());
+        assert_eq!(p.said(3), format!("ok  “Surface”{STILL_LOADS}"));
+        // What a page keeps open does not hide the end for good.
+        p.now = asked + MORE;
+        p.run(4, down());
+        p.answer_eval(bottom());
+        p.pass(150);
+        p.answer_tag(p.tag_of("rolled"), bottom());
+        assert_eq!(p.said(4), "ok  “Surface”\nnote  at the bottom");
+        // More came while the page stood at its end.
+        p.run(5, down());
+        p.answer_eval(bottom());
+        p.pass(150);
+        p.answer_tag(p.tag_of("rolled"), json!({ "done": true, "ms": 0, "edge": null }));
+        assert_eq!(p.said(5), "ok  “Surface”");
+        // A list as long as before may still have got more. What was got
+        // without any text of it is something else.
+        for (ticket, other, note) in [(7, true, ""), (8, false, "\nnote  at the bottom")] {
+            p.run(ticket, down());
+            p.answer_eval(bottom());
+            p.page.fetches(Fetching { ended: Some(p.now + Duration::from_millis(1)), ..Fetching::default() });
+            p.pass(400);
+            p.answer_tag(p.tag_of("rolled"), json!({ "done": true, "ms": 0, "edge": "bottom", "other": other }));
+            assert_eq!(p.said(ticket), format!("ok  “Surface”{note}"));
+        }
+        // Pictures are no more of it.
+        p.page.fetches(Fetching { pictures: Some(p.now), ..Fetching::default() });
+        p.run(6, down());
+        p.answer_eval(bottom());
+        p.pass(1200);
+        p.answer_tag(p.tag_of("rolled"), bottom());
+        assert_eq!(p.said(6), "ok  “Surface”\nnote  at the bottom");
     }
 
     #[test]
@@ -6040,7 +6231,7 @@ mod tests {
     #[test]
     fn a_step_waits_only_so_long_for_the_pictures() {
         let mut p = still_loading();
-        p.pass(2999);
+        p.pass(1499);
         assert!(p.out.is_empty());
         told_early();
         // Its end is no news, and neither is that of its document again.
@@ -6067,7 +6258,7 @@ mod tests {
         p.leaves(URL, true);
         p.comes(URL, "Surface");
         p.is_ready();
-        p.pass(3000);
+        p.pass(1500);
         assert_eq!(p.said(2), format!("ok  “Surface”{STILL_LOADS}"));
         let mut p = Pane::open();
         let tag = pressed(&mut p, 2);
@@ -6077,7 +6268,7 @@ mod tests {
         assert!(p.silent());
         p.comes(NEXT, "Next");
         p.is_ready();
-        p.pass(3000);
+        p.pass(1500);
         assert_eq!(p.said(2), format!("ok  “Next”{STILL_LOADS}"));
         // Without that news it is the end that counts, as ever.
         let mut p = Pane::new(&shared());
@@ -6102,7 +6293,7 @@ mod tests {
         assert!(p.said(1).starts_with("ok  “Next”, 2 references"));
         // While it is looked at, however much it shows.
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         let look = p.tag_of("snapshot");
         p.leaves(NEXT, true);
         p.answer_tag(look, snapshot(1, 4, "Surface"));
@@ -6113,13 +6304,13 @@ mod tests {
         // The next one is there before the look at this one is answered, and
         // nothing told that it was coming.
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         let look = p.tag_of("snapshot");
         p.comes(NEXT, "Next");
         p.answer_tag(look, snapshot(1, 4, "Surface"));
         assert!(p.silent());
         p.is_ready();
-        p.pass(3000);
+        p.pass(1500);
         p.answer_eval(snapshot(4, 6, "Next"));
         assert!(p.said(1).starts_with("ok  “Next”, 2 references"));
         // It stays after all, as when a file came instead.
@@ -6129,7 +6320,7 @@ mod tests {
             p.pass(5000);
             assert!(p.silent());
             p.state(URL, "Surface", loading);
-            p.pass(if loading { 3000 } else { 150 });
+            p.pass(if loading { 1500 } else { 150 });
             p.answer_eval(snapshot(1, 4, "Surface"));
             assert!(p.said(1).starts_with("ok  “Surface”"));
         }
@@ -6173,7 +6364,7 @@ mod tests {
         p.comes(NEXT, "Next");
         p.is_ready();
         p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
-        p.pass(3000);
+        p.pass(1500);
         assert_eq!(p.said(2), format!("ok  “Next”{STILL_LOADS}"));
         // Nothing is done in a page told of early that is being left since.
         let mut p = told_early();
@@ -6196,7 +6387,7 @@ mod tests {
     #[test]
     fn a_page_its_script_makes_is_waited_for_while_it_loads() {
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         // As long as it takes: its script may not be there yet.
         for _ in 0..20 {
             p.answer_eval(empty());
@@ -6206,12 +6397,12 @@ mod tests {
         // What it shows then may be the start of it.
         p.answer_eval(snapshot(1, 2, "Surface"));
         assert!(p.silent());
-        p.pass(3000);
+        p.pass(1500);
         p.answer_eval(snapshot(1, 3, "Surface"));
         assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
         // Once all is there it has as long as ever.
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         p.answer_eval(empty());
         p.state(URL, "Surface", false);
         p.out = p.page.finished(p.now);
@@ -6228,9 +6419,9 @@ mod tests {
         assert_eq!((looks, p.said(1).as_str()), (8, "ok  “Just a moment”, 0 references"));
         // One that still loads when time is up is told as loading.
         let mut p = still_loading();
-        p.pass(3000);
+        p.pass(1500);
         let look = p.tag_of("snapshot");
-        p.pass(25_850);
+        p.pass(27_350);
         p.answer_tag(look, empty());
         assert!(p.silent());
         p.pass(30_000);
@@ -6254,7 +6445,7 @@ mod tests {
         assert!(!p.out.contains(&Effect::Acts));
         p.comes(URL, "Surface");
         p.is_ready();
-        p.pass(3000);
+        p.pass(1500);
         p.answer_eval(snapshot(1, 3, "Surface"));
         assert!(p.said(1).starts_with("ok  “Surface”, 2 references"));
     }
@@ -7263,6 +7454,10 @@ mod tests {
             p.run(ticket, Command::Scroll(Way::Up, 1, Some(3)));
             assert!(p.ran(pagescript::mark(&[3], "Scroll up", 800)));
             p.answer_eval(json!({ "done": true, "ms": 0, "edge": edge }));
+            if edge == json!("all") {
+                p.pass(150);
+                p.answer_eval(json!({ "done": true, "ms": 0, "edge": edge }));
+            }
             assert_eq!(p.said(ticket), format!("ok  “Surface”{note}"));
         }
         p.run(6, Command::Scroll(Way::Up, 1, Some(3)));

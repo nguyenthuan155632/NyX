@@ -105,8 +105,7 @@ Usage:
                              well once that is done, as nyx web read does
 
 A command that loads or changes the page answers once the page has stopped
-changing, or with a note if it still does after 3 seconds (1.5 if no page was
-loaded). wait --text, --gone and --quiet wait longer.
+changing, or with a note if it still does after 1.5 seconds. wait --text, --gone and --quiet wait longer.
 
 The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.

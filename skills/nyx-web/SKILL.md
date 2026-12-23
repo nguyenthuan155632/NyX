@@ -44,6 +44,8 @@ of `type`, or after `--text` or `--gone`: what stands there is the text.
 
 1. `open` a page. The reply lists references such as `e14`.
 2. `read` when you need the text. References appear in it as `[e14 Sign in]`.
+   `[e14 …]` is one whose own text follows right after it, such as a card, and
+   `[e14 link to example.com/a…]` a link that has no name.
    A long page comes in parts: the last line then says
    `note  part 1 of 3; nyx web read --part 2 reads on`. Read on only as far as
    you need. References of all parts work.
@@ -71,8 +73,9 @@ of `type`, or after `--text` or `--gone`: what stands there is the text.
   Check the first word of every reply: a step after one that failed still runs.
 - To go down a page, use `scroll`, not PageDown again and again:
   `nyx web scroll 3 --read`. `note  at the bottom` says there is no more so
-  far. A feed may still wait for its server then, which NyX cannot tell: `read`
-  or `scroll` once more, in a call of its own, before you take it for the end.
+  far. `note  the page was still loading` says more may be on its way: `scroll`
+  again, in a call of its own. Some feeds ask for more only after a pause: before
+  you take the bottom for the end, `scroll` once more too.
   For a list or a box that scrolls by itself, name anything in it: `scroll 2 e30`.
   `read` gives the whole page, also what is out of view: scroll only for pages
   that load more as you go, or before a `shot`.
@@ -94,8 +97,8 @@ something you can tell should be there, or the layout matters, look:
 ### When the page needs a moment
 
 `open`, `reload`, `back`, `forward`, `click`, `press`, `type` and `scroll` wait
-by themselves until the page has stopped changing, for up to 3 seconds after a
-page has loaded and 1.5 seconds after anything else; `--read` reads only then.
+by themselves until the page has stopped changing and has what it asked its
+server for, for up to 1.5 seconds; `--read` reads only then.
 So most steps need no wait after them. Wait yourself only when that was not enough: the reply has the line
 `note  the page was still changing` (or `still loading`), or the text lacks what
 you expect because the page does it after a pause. `ok` for a click means it was

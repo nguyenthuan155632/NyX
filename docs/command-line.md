@@ -127,7 +127,7 @@ seconds. A page that is still from the start is answered as soon as that is
 sure. One that goes on changing or loading is answered all the same, with a
 `note` that says so:
 
-- after a page has loaded, 3 seconds after its document was there;
+- after a page has loaded, 1.5 seconds after its document was there;
 - after a click, a key or typing that loads no other page, or once a scroll
   is over, after 1.5 seconds;
 - never later than `--timeout` allows.
@@ -139,8 +139,11 @@ note  the page was still changing; nyx web wait --text or --quiet waits longer
 ```
 
 What an element's style does to its place or colour does not count as a change,
-nor does the mark NyX puts on what the agent points at. What a click or a key
-asks the server for is waited for as well, up to the same limit. A page
+nor does the mark NyX puts on what the agent points at. What a click, a key or a
+scroll makes the page ask a server for is waited for as well, up to the same
+limit; anything else a page fetches, and every picture, for a second from when
+that began. Event streams, sound, video and what a frame loads are not waited
+for. A page
 that does something only later, on a timer, looks as if it were done: `wait` for
 that (see below) and `read` it again. A page opened that shows nothing by then
 is looked at again for up to 3 seconds after it has loaded, but not past the
@@ -151,6 +154,13 @@ the next reply that starts with `ok` ends with a line that starts with `note`
 and says so, also when the `open` was answered before. It is not told once
 another page has taken that page's place, unless NyX stops the same there or
 the `open` was still under way.
+
+In the text of a page a reference stands with the name of its element, as in
+`[e14 Sign in]`. `[e14 …]` is one whose words follow right after it, such as a
+card with other references in it. A link without a name says where it leads, as
+in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. Characters
+that show nothing, which some pages put between the letters of a word, are left
+out of names and text.
 
 A long page is read in parts, each of up to 60,000 characters and 400
 references. The reply then ends with a line such as
@@ -206,9 +216,12 @@ and a reference scrolls that element, or the nearest thing around it that
 scrolls. Where the page itself stands still, what is in the middle of it is
 scrolled. The command answers when it stands again and the page has stopped
 changing, with `note  at the bottom` or `note  at the top` when that is where
-it is then. A page that has grown meanwhile is not at its bottom any more. One
-that asks its server for more because it was scrolled is not waited for unless
-it changes at once: what comes later is there for the next `read` or `scroll`.
+it is then. A page that got more meanwhile is not said to be at its bottom, also
+when it took away as much at its start: the next `scroll` tells. One
+that asks its server for more because it was scrolled is waited for, up to the
+limit above. If that is not there by then, the `note` says that the page was
+still loading, and not that it is at the bottom: `scroll` again. A page that
+asks only after a pause can still look as if it were at its end.
 You are asked nothing.
 
 `shot` says how large the page is and how far it is scrolled:

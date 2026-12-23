@@ -114,10 +114,7 @@ pub struct State {
     /// The page that is there is being left: a load that takes its place is
     /// decided, and has not brought its page yet.
     pub leaving: bool,
-    /// Something is still being fetched that the page asked for while it
-    /// loaded, or because of a click or a key. A stream it keeps open counts
-    /// as well.
-    pub fetches: bool,
+    pub fetching: Fetching,
     /// 0.0..=1.0
     pub progress: f64,
     pub can_back: bool,
@@ -126,6 +123,71 @@ pub struct State {
     pub behind: usize,
     /// The page came over https with a certificate the system trusts.
     pub secure: bool,
+}
+
+/// What a page fetches now, by when that began. WebKit does not tell of the
+/// end of what a script gave up, so what began long ago says little.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fetching {
+    /// The youngest of what its scripts asked for, and of scripts and style
+    /// sheets, that is still on its way.
+    pub data: Option<Instant>,
+    /// The same of pictures and fonts, which change nothing that is read.
+    pub pictures: Option<Instant>,
+    /// When the last of `data` ended.
+    pub ended: Option<Instant>,
+}
+
+/// What of a page is worth waiting for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fetched {
+    Data,
+    Picture,
+}
+
+/// The loads of a page that are on their way, by WebKit's number for each.
+#[derive(Default)]
+struct Loads {
+    live: HashMap<u64, (Fetched, Instant)>,
+    ended: Option<Instant>,
+}
+
+/// How long a load is remembered at the least: nobody asks about older ones.
+const REMEMBERED: Duration = Duration::from_secs(10);
+/// How many are, before those are looked for that are older.
+const MOST_LOADS: usize = 256;
+
+impl Loads {
+    fn began(&mut self, id: u64, what: Fetched, now: Instant) {
+        if self.live.len() >= MOST_LOADS {
+            self.live.retain(|_, (_, at)| now.saturating_duration_since(*at) < REMEMBERED);
+        }
+        self.live.insert(id, (what, now));
+    }
+
+    fn ended(&mut self, id: u64, now: Instant) {
+        if let Some((Fetched::Data, _)) = self.live.remove(&id) {
+            self.ended = Some(now);
+        }
+    }
+
+    fn now(&self) -> Fetching {
+        let youngest = |what| self.live.values().filter(|(w, _)| *w == what).map(|(_, at)| *at).max();
+        Fetching { data: youngest(Fetched::Data), pictures: youngest(Fetched::Picture), ended: self.ended }
+    }
+}
+
+/// What a load of WebKit's type `kind` (`_WKResourceLoadInfoResourceType`) is
+/// waited for as. Left out: what tells a server something (1 beacon, 2 report,
+/// 9 ping), sound and video (7), the page itself (3), whose load NyX knows of,
+/// and what has no type (-1), as event streams and the scripts of workers.
+fn fetched(kind: isize) -> Option<Fetched> {
+    match kind {
+        4 | 6 => Some(Fetched::Picture),
+        // `fetch`, a script, a style sheet, XMLHttpRequest.
+        5 | 10 | 11 | 12 => Some(Fetched::Data),
+        _ => None,
+    }
 }
 
 /// Why a page did not load.
@@ -154,8 +216,9 @@ pub enum Event {
     Committed(u64),
     /// All of its document is there and its scripts ran; pictures and the
     /// like may still load. Not told of a page that sends itself on to
-    /// another once those are there.
-    Ready(u64),
+    /// another once those are there. It is so `since` then, which a page at
+    /// work can say late.
+    Ready { pane: u64, since: Instant },
     /// The main frame finished loading.
     Finished(u64),
     Failed { pane: u64, url: String, failure: Failure },
@@ -387,6 +450,7 @@ struct Entry {
     ended: bool,
     forms: Forms,
     full: Full,
+    loads: Loads,
 }
 
 /// What decides whether the page may have the whole screen.
@@ -1608,6 +1672,7 @@ impl Browser {
                 ended: false,
                 forms: Forms::default(),
                 full: Full::default(),
+                loads: Loads::default(),
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
             may_be_full(&view, true);
@@ -1620,6 +1685,7 @@ impl Browser {
             ];
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
             let _: () = msg_send![&view, setUIDelegate: &*delegate];
+            hear_loads(&view, Some(&delegate));
             let _: () = msg_send![&view, setAllowsBackForwardNavigationGestures: Bool::YES];
             let _: () = msg_send![&view, setAllowsMagnification: Bool::YES];
             let _: () = msg_send![&view, setHidden: Bool::YES];
@@ -1822,11 +1888,8 @@ impl Browser {
             let only_secure: bool = msg_send![&self.view, hasOnlySecureContent];
             let secure = only_secure && url_scheme(&url) == "https";
             let leaving = self.entry(|e| e.going.as_ref().is_some_and(|g| g.is_under_way(Instant::now()))) == Some(true);
-            // WebKit's own, asked for first.
-            let known: bool = msg_send![&self.view, respondsToSelector: sel!(_networkRequestsInProgress)];
-            let fetches: bool = known && msg_send![&self.view, _networkRequestsInProgress];
             State {
-                fetches,
+                fetching: self.fetching(),
                 url,
                 shown,
                 title: title.and_then(|t| ns_text(&t)).unwrap_or_default(),
@@ -1839,6 +1902,11 @@ impl Browser {
                 secure,
             }
         }
+    }
+
+    /// What the page fetches now.
+    pub fn fetching(&self) -> Fetching {
+        self.entry(|e| e.loads.now()).unwrap_or_default()
     }
 
     /// The person chose to stay, and it was the page that was to be left, not
@@ -2502,6 +2570,7 @@ impl Drop for Browser {
             let _: () = msg_send![&self.view, stopLoading];
             let _: () = msg_send![&self.view, setNavigationDelegate: std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&self.view, setUIDelegate: std::ptr::null::<AnyObject>()];
+            hear_loads(&self.view, None);
             let state: isize = msg_send![&self.view, fullscreenState];
             if state == NOT_FULL {
                 stop_observing(&self.view);
@@ -3294,6 +3363,8 @@ fn arrives(entry: &mut Entry) {
     entry.hangs = false;
     entry.freed = None;
     entry.ended = false;
+    // WebKit tells no end of what the page before still loaded.
+    entry.loads = Loads::default();
 }
 
 /// Whether the page's process is to end before a load of the person's: noted,
@@ -3904,6 +3975,55 @@ extern "C" fn did_start(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, navi
     changed(view);
 }
 
+/// Has WebKit tell `delegate`, or nobody any more, of each load of the page in
+/// `view`. This is WebKit's own, so it is asked for first: without it only
+/// what changes in a page tells that it is at work.
+///
+/// # Safety
+/// `view` is a WKWebView, on the main thread.
+unsafe fn hear_loads(view: &AnyObject, delegate: Option<&AnyObject>) {
+    // SAFETY: the caller vouches for the view, which keeps the delegate weakly.
+    unsafe {
+        let known: bool = msg_send![view, respondsToSelector: sel!(_setResourceLoadDelegate:)];
+        if known {
+            let _: () = msg_send![view, _setResourceLoadDelegate: delegate.map_or(std::ptr::null(), std::ptr::from_ref)];
+        }
+    }
+}
+
+/// A load began: of the page itself or of a frame in it, which is not read and
+/// so not waited for.
+extern "C" fn load_began(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, load: *mut AnyObject, _request: *mut AnyObject) {
+    // SAFETY: WebKit passes a `_WKResourceLoadInfo`, whose properties these are.
+    let (id, kind, inside) = unsafe {
+        let Some(load) = load.as_ref() else { return };
+        let id: u64 = msg_send![load, resourceLoadID];
+        let kind: isize = msg_send![load, resourceType];
+        let parent: *mut AnyObject = msg_send![load, parentFrame];
+        (id, kind, !parent.is_null())
+    };
+    if let Some(what) = fetched(kind).filter(|_| !inside) {
+        entry(view, |e| e.loads.began(id, what, Instant::now()));
+    }
+}
+
+/// It ended, well or not.
+extern "C" fn load_ended(
+    _this: &AnyObject,
+    _sel: Sel,
+    view: *mut AnyObject,
+    load: *mut AnyObject,
+    _error: *mut AnyObject,
+    _response: *mut AnyObject,
+) {
+    // SAFETY: as in `load_began`.
+    let id: u64 = unsafe {
+        let Some(load) = load.as_ref() else { return };
+        msg_send![load, resourceLoadID]
+    };
+    entry(view, |e| e.loads.ended(id, Instant::now()));
+}
+
 /// `navigation` failed: the page is not left for it. That of another, such as
 /// the page's own that is cut off, says nothing of the one on its way.
 fn stops_going(entry: &mut Entry, navigation: *const AnyObject) {
@@ -3924,13 +4044,15 @@ extern "C" fn did_ready(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, _nav
     let Some(live) = (unsafe { view.as_ref() }) else {
         return;
     };
+    // A page at work may take long to answer.
+    let since = Instant::now();
     run(live, GOES_ON, false, move |said| {
         // Another page may be there by now.
         if said.as_deref() == Ok("no")
             && let Some((pane, true)) = entry(view, |e| (e.pane, e.pages == page))
         {
             changed(view);
-            push(Event::Ready(pane));
+            push(Event::Ready { pane, since });
         }
     });
 }
@@ -4029,6 +4151,7 @@ extern "C" fn content_died(_this: &AnyObject, _sel: Sel, view: *mut AnyObject) {
     // The pass is let go only out here: it holds an object.
     let Some((pane, ended, revive, _over)) = entry(view, |e| {
         e.dead = true;
+        e.loads = Loads::default();
         e.going = None;
         e.hangs = false;
         let ended = std::mem::take(&mut e.ended);
@@ -4245,7 +4368,8 @@ fn delegate_class() -> Option<&'static AnyClass> {
     // SAFETY: each function has the signature its selector has in WebKit's
     // WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate and
     // WKScriptMessageHandler; those that start with an underscore are of
-    // WebKit's own versions of the first two.
+    // WebKit's own versions of the first two, and those of a `resourceLoad`
+    // of its `_WKResourceLoadDelegate`.
     unsafe {
         builder.add_method(
             sel!(userContentController:didReceiveScriptMessage:),
@@ -4272,6 +4396,11 @@ fn delegate_class() -> Option<&'static AnyClass> {
             did_fail as extern "C" fn(_, _, _, _, _),
         );
         builder.add_method(sel!(webView:didFailNavigation:withError:), did_fail as extern "C" fn(_, _, _, _, _));
+        builder.add_method(sel!(webView:resourceLoad:didSendRequest:), load_began as extern "C" fn(_, _, _, _, _));
+        builder.add_method(
+            sel!(webView:resourceLoad:didCompleteWithError:response:),
+            load_ended as extern "C" fn(_, _, _, _, _, _),
+        );
         builder.add_method(sel!(webViewWebContentProcessDidTerminate:), content_died as extern "C" fn(_, _, _));
         builder.add_method(sel!(_webViewWebProcessDidBecomeUnresponsive:), hangs as extern "C" fn(_, _, _));
         builder.add_method(sel!(_webViewWebProcessDidBecomeResponsive:), answers as extern "C" fn(_, _, _));
@@ -5181,6 +5310,7 @@ mod tests {
             ended: false,
             forms: Forms::default(),
             full: Full::default(),
+            loads: Loads::default(),
         };
         VIEWS.with(|v| v.borrow_mut().insert(Retained::as_ptr(&view) as usize, entry));
         view
@@ -5205,6 +5335,49 @@ mod tests {
             ];
         }
         said
+    }
+
+    #[test]
+    fn what_a_page_loads_is_known_by_its_age() {
+        let view = stand_in();
+        let at = Retained::as_ptr(&view);
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        let mut loads = Loads::default();
+        assert_eq!(loads.now(), Fetching::default());
+        loads.began(1, Fetched::Data, ms(0));
+        loads.began(2, Fetched::Data, ms(50));
+        loads.began(3, Fetched::Picture, ms(70));
+        assert_eq!(loads.now(), Fetching { data: Some(ms(50)), pictures: Some(ms(70)), ended: None });
+        loads.ended(2, ms(80));
+        // A picture's end changes nothing that is read, nor does one unknown.
+        loads.ended(3, ms(90));
+        loads.ended(9, ms(95));
+        assert_eq!(loads.now(), Fetching { data: Some(ms(0)), pictures: None, ended: Some(ms(80)) });
+        // Those that never end do not pile up.
+        for id in 0..5_000 {
+            loads.began(100 + id, Fetched::Data, ms(id * 100));
+        }
+        assert!(loads.live.len() <= MOST_LOADS + 1, "{}", loads.live.len());
+        // Another page, or none, has none of them.
+        let begins = || entry(at, |e| e.loads.began(1, Fetched::Data, now));
+        let none = || entry(at, |e| e.loads.now()) == Some(Fetching::default());
+        begins();
+        assert!(!none());
+        entry(at, arrives);
+        assert!(none());
+        begins();
+        // Ended by NyX, as a load here would raise.
+        entry(at, |e| e.ended = true);
+        content_died(&view, sel!(webViewWebContentProcessDidTerminate:), at.cast_mut());
+        assert!(none());
+    }
+
+    #[test]
+    fn streams_and_reports_are_not_waited_for() {
+        assert_eq!([-1, 0, 1, 2, 3, 7, 8, 9, 13].map(fetched), [None; 9]);
+        assert_eq!([4, 6].map(fetched), [Some(Fetched::Picture); 2]);
+        assert_eq!([5, 10, 11, 12].map(fetched), [Some(Fetched::Data); 4]);
     }
 
     #[test]
@@ -5582,8 +5755,14 @@ mod tests {
         assert!(delegate.responds_to(sel!(_webView:contextMenuDidCreateDownload:)));
         // The page's own Print and fullscreen buttons.
         let its = view.superclass().unwrap();
-        for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:), sel!(_networkRequestsInProgress)] {
+        for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:), sel!(_setResourceLoadDelegate:)] {
             assert!(its.responds_to(sel), "{sel:?}");
+        }
+        assert!(delegate.responds_to(sel!(webView:resourceLoad:didSendRequest:)));
+        assert!(delegate.responds_to(sel!(webView:resourceLoad:didCompleteWithError:response:)));
+        let load = AnyClass::get("_WKResourceLoadInfo").unwrap();
+        for sel in [sel!(resourceLoadID), sel!(resourceType), sel!(parentFrame)] {
+            assert!(load.responds_to(sel), "{sel:?}");
         }
         assert!(delegate.responds_to(sel!(webView:navigationResponse:didBecomeDownload:)));
         assert!(delegate.responds_to(sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:)));

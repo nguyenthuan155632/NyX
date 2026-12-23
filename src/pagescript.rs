@@ -237,6 +237,9 @@ pub struct Rolled {
     pub ms: u32,
     #[serde(default)]
     pub edge: Option<Edge>,
+    /// What was scrolled holds other text than before.
+    #[serde(default)]
+    pub other: bool,
 }
 
 /// How much of a page shows, in its own pixels, and where.
@@ -561,8 +564,9 @@ mod tests {
             assert_eq!((Way::named(name), way.name()), (Some(way), name));
         }
         assert_eq!(Way::named("left"), None);
-        assert_eq!(parse_rolled(r#"{"done":true,"ms":240,"edge":null}"#), Ok(Found::Yes(Rolled { ms: 240, edge: None })));
-        assert_eq!(parse_rolled(r#"{"ms":0,"edge":"bottom"}"#), Ok(Found::Yes(Rolled { ms: 0, edge: Some(Edge::Bottom) })));
+        assert_eq!(parse_rolled(r#"{"done":true,"ms":240,"edge":null}"#), Ok(Found::Yes(Rolled { ms: 240, edge: None, other: false })));
+        let rolled = Rolled { ms: 0, edge: Some(Edge::Bottom), other: true };
+        assert_eq!(parse_rolled(r#"{"ms":0,"edge":"bottom","other":true}"#), Ok(Found::Yes(rolled)));
         assert_eq!(parse_rolled(r#"{"stale":true}"#), Ok(Found::Stale));
         let seen = parse_look(r#"{"width":1280,"height":900,"y":12,"things":[{"id":3,"boxes":[[1,2,3,4.5]],"texts":[]}],"next":4}"#).unwrap();
         assert_eq!((seen.width, seen.y, seen.things[0].boxes[0][3]), (1280.0, 12.0, 4.5));

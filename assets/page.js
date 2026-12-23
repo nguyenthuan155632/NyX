@@ -13,6 +13,8 @@
   const MOST_TEXT = 60000; // Of one element.
   const MOST_PAGE = 3000000; // Of the page, which NyX hands out in parts.
   const MOST_NAME = 80;
+  const MOST_PLACE = 50; // Of an address that stands in for a name.
+  const MOST_CARD = 300; // Of an element whose words are all in its mark.
   const MOST_VALUE = 300;
   const XHTML = 'http://www.w3.org/1999/xhtml';
 
@@ -68,6 +70,7 @@
   const activeIn = getter(Document, 'activeElement');
   const root = getter(Document, 'documentElement');
   const title = getter(Document, 'title');
+  const textIn = getter(Node, 'textContent');
   const setInputValue = setter(HTMLInputElement, 'value');
   const setAreaValue = setter(HTMLTextAreaElement, 'value');
 
@@ -83,10 +86,45 @@
   const OPEN = /\[[\s\p{DI}]*(?:e\p{DI}*)?$/u;
   const OPENED = /^\[[\s\p{DI}]*e\p{DI}*\d/u;
 
-  const plain = (s) => String(s).replace(/\r\n?/g, '\n').replace(UNSAFE, '')
-    // The page's own text must not pass for one of the marks below.
-    .replace(MARK, '[ ');
-  const tidy = (s) => plain(s).replace(/\s+/g, ' ').trim();
+  // Characters that show nothing. Some pages put them between the letters of a
+  // word so that no program finds it.
+  const UNSEEN = /[\p{DI}\ufff9-\ufffb]/u;
+  // Scripts whose letters a joiner, or its opposite, shapes.
+  const JOINED = ['Arabic', 'Syriac', 'Nko', 'Mongolian', 'Phags_Pa', 'Devanagari', 'Bengali', 'Gurmukhi',
+    'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Khmer', 'Myanmar', 'Tibetan',
+    'Balinese', 'Javanese'].map((script) => `\\p{scx=${script}}`).join('');
+  const SHAPED = new RegExp(`[${JOINED}]$`, 'u');
+  // They stay where they change what is seen: which form of a sign, a letter
+  // or an emoji it is, or that several are one. Anywhere else they go, so a
+  // joiner between Latin letters. Decided run by run, as WebKit gets one
+  // pattern for all of it wrong.
+  const kept = (run, at, all) => {
+    const before = all.slice(Math.max(at - 2, 0), at);
+    const after = all.slice(at + run.length, at + run.length + 2);
+    if (/[\p{ExtPict}\p{EMod}]$/u.test(before)) {
+      const flag = /\u{1f3f4}$/u.test(before) && /^[\u{e0020}-\u{e007e}]{2,6}\u{e007f}/u.exec(run)?.[0];
+      if (flag) return flag; // Of a part of a country.
+      const drawn = /^[\ufe0e\ufe0f]/.exec(run)?.[0] ?? '';
+      return drawn + (run[drawn.length] === '\u200d' && /^\p{ExtPict}/u.test(after) ? '\u200d' : '');
+    }
+    if (/[0-9#*]$/.test(before)) return run[0] === '\ufe0f' && after[0] === '\u20e3' ? '\ufe0f' : '';
+    if (/^[\u200c\u200d]/.test(run)) return SHAPED.test(before) ? run[0] : '';
+    if (/^[\u180b-\u180f]/.test(run)) return /\p{sc=Mongolian}$/u.test(before) ? run[0] : '';
+    const form = /^[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.exec(run)?.[0];
+    if (form) return /[\p{Sm}\p{scx=Han}\p{sc=Myanmar}\p{sc=Phags_Pa}]$/u.test(before) ? form : '';
+    // Half a Korean syllable.
+    const half = run === '\u115f' ? /^[\u1161-\u11a7]/.test(after) : run === '\u1160' && /[\u1100-\u115e]$/.test(before);
+    return half ? run : '';
+  };
+  const UNSEENS = /[\p{DI}\ufff9-\ufffb]+/gu;
+  const seenOf = (s) => (UNSEEN.test(s) ? s.replace(UNSEENS, kept) : s);
+
+  const safe = (s) => String(s).replace(/\r\n?/g, '\n').replace(UNSAFE, '');
+  // The page's own text must not pass for one of the marks below.
+  const plain = (s) => safe(s).replace(MARK, '[ ');
+  // The same for what is only read, not for what a field holds.
+  const legible = (s) => seenOf(safe(s)).replace(MARK, '[ ');
+  const tidy = (s) => legible(s).replace(/\s+/g, ' ').trim();
   // A form's value as the person is shown it: what cannot be seen is made visible.
   const shown = (s) => String(s).replace(/\r\n?/g, '\n').replace(UNSAFE, '\ufffd');
   const cut = (s, most) =>
@@ -250,14 +288,15 @@
 
   // The words an element shows, without the values of fields inside it.
   // `names`: it is there to name another, which it does hidden as well.
-  const words = (el, names = false) => {
+  // `most`: about how many characters are enough.
+  const words = (el, names = false, most = 4 * MOST_NAME) => {
     let out = '';
     const all = names && styleOf(el).visibility !== 'visible';
     // `shows`: whether text right here is visible.
     const walk = (node, shows) => {
-      if (out.length > 4 * MOST_NAME) return;
+      if (out.length > most) return;
       if (nodeType(node) === 3) {
-        if (shows) out += node.data;
+        if (shows) out += seenOf(node.data);
         return;
       }
       if (!isElement(node)) return;
@@ -285,6 +324,30 @@
     return tidy(out);
   };
 
+  // Where a link without a name leads, short: what a query says is for the
+  // site. Nothing for one that leads nowhere by itself.
+  const leadsTo = (el) => {
+    const href = (attr(el, 'href') ?? '').trim();
+    if (href === '' || href === '#') return '';
+    if (href.startsWith('#')) return `link to ${cut(tidy(href), MOST_PLACE)}`;
+    let url;
+    try {
+      url = new URL(href, baseUrl(el));
+    } catch {
+      return `link to ${cut(tidy(href), MOST_PLACE)}`;
+    }
+    if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return '';
+    let path = url.pathname;
+    try {
+      path = decodeURI(path);
+    } catch {
+      // It stays as it is written.
+    }
+    const web = ['http:', 'https:'].includes(url.protocol);
+    const place = tidy(web ? url.host + (path === '/' ? '' : path) : url.protocol + path);
+    return `link to ${cut(url.search ? `${place}…` : place, MOST_PLACE).replace(/…+$/, '…')}`;
+  };
+
   const nameOf = (el) => {
     const name = tag(el);
     const kind = kindOf(el);
@@ -304,7 +367,7 @@
       () => attr(el, 'placeholder') ?? attr(el, 'aria-placeholder'),
       () => attr(el, 'title'),
       () => (CONTROLS.has(name) ? attr(el, 'name') : ''),
-      () => (kind === 'link' ? attr(el, 'href') : ''),
+      () => (kind === 'link' ? leadsTo(el) : ''),
     ];
     for (const attempt of tries) {
       const found = tidy(attempt() ?? '');
@@ -331,7 +394,8 @@
           return [...el.files].map((f) => plain(f.name)).join(', ');
         }
         if (CONTROLS.has(tag(el))) return plain(el.value);
-        return plain(innerText(el)).trim();
+        // Some editors hold the place of a text with what shows nothing.
+        return legible(innerText(el)).trim();
       default: return null;
     }
   };
@@ -377,7 +441,7 @@
       this.raw(s);
     }
     text(s) {
-      const body = plain(s).replace(/\s+/g, ' ');
+      const body = legible(s).replace(/\s+/g, ' ');
       if (body.startsWith(' ')) this.space = true;
       let inner = body.trim();
       if (!inner) return;
@@ -386,6 +450,22 @@
       if (flat && this.open && OPENED.test(this.open + inner)) inner = ` ${inner}`;
       this.put(inner);
       this.space = body.endsWith(' ');
+    }
+    // Writes `mark` and what `inside` does; `short` in its place when what
+    // follows starts by saying all of `name` again.
+    marked(mark, short, name, inside) {
+      this.put(mark);
+      const at = this.parts.length;
+      const cutOff = this.full;
+      this.space = true;
+      inside();
+      if (cutOff || !name) return;
+      let after = '';
+      for (let i = at; i < this.parts.length && after.length < 4 * MOST_CARD; i++) after += this.parts[i];
+      const bare = (s) => s.replace(/\[e\d+|\(image:|[^\p{L}\p{N}]/gu, '');
+      if (bare(name) === '' || !bare(after).startsWith(bare(name))) return;
+      this.parts[at - 1] = short;
+      this.length += short.length - mark.length;
     }
     // Runs `inside` with `lead` before its first words; without words it leaves nothing.
     led(lead, inside) {
@@ -414,7 +494,8 @@
     // once it is put in.
     const piece = () => new Writer(most + 1);
 
-    const note = (el, kind) => {
+    // The mark of an element, with `card` for its name when that says more.
+    const note = (el, kind, card = '') => {
       let id = numbers.get(el);
       if (id === undefined && numbering) {
         id = number(el);
@@ -433,13 +514,16 @@
       });
       const word = { field: 'field', area: 'field', select: 'select', check: 'check', radio: 'radio' }[kind];
       const held = value === null ? (holdsSecret(el) ? '(not shown)' : '') : cut(tidy(value), MOST_VALUE);
-      const label = [id === undefined ? '' : `e${id}`, word ?? '', name].filter(Boolean).join(' ');
-      return `[${label}${held ? `: ${held}` : ''}]`;
+      const marked = (as) => {
+        const label = [id === undefined ? '' : `e${id}`, word ?? '', as].filter(Boolean).join(' ');
+        return `[${label}${held ? `: ${held}` : ''}]`;
+      };
+      return { mark: marked(card || name), short: marked('…'), name };
     };
 
     const code = (el, out) => {
       seen.code_blocks++;
-      const body = plain(isHtml(el) ? innerText(el) : el.textContent).replace(/^\n+|\s+$/g, '');
+      const body = legible(isHtml(el) ? innerText(el) : el.textContent).replace(/^\n+|\s+$/g, '');
       // Marks would break the code, so what can be pressed in it comes after it.
       const marks = [];
       const aside = new Writer(0);
@@ -509,18 +593,24 @@
 
       if (kind && shows && laidOut) {
         if (!disabled(node)) {
-          const made = note(node, kind);
-          apart();
-          out.put(made);
-          marks?.push(made);
           const content = !CONTROLS.has(name) && !isEditor(node);
           const nested = content
             && ([...findAll(node, CANDIDATES)].some((n) => kindOf(n)) || shadowRoot(node) !== null);
-          if (nested || (content && words(node).length > MOST_NAME)) {
-            out.space = true;
-            for (const child of childrenOf(node)) walk(child, out, shows, depth, marks);
-          } else if (content) {
-            seen.headings += findAll(node, 'h1,h2,h3,h4,h5,h6').length;
+          const all = content ? words(node, false, 4 * MOST_CARD) : '';
+          // The words of a card are its name, and are told once: in the mark
+          // when they fit there, else after it.
+          const card = !nested && all.length > MOST_NAME && all.length <= MOST_CARD
+            && nameOf(node) === cut(all, MOST_NAME);
+          const made = note(node, kind, card ? all : '');
+          apart();
+          marks?.push(made.mark);
+          if (nested || (all.length > MOST_NAME && !card)) {
+            out.marked(made.mark, made.short, made.name, () => {
+              for (const child of childrenOf(node)) walk(child, out, shows, depth, marks);
+            });
+          } else {
+            out.put(made.mark);
+            if (content) seen.headings += findAll(node, 'h1,h2,h3,h4,h5,h6').length;
           }
           apart();
           return;
@@ -1364,7 +1454,7 @@
     endWait();
     if (fresh && document.scripts.length === 0) return { holds: true };
     const flat = (s) => s.replace(/\s+/g, ' ');
-    const want = text === null ? null : flat(text.replace(UNSAFE, ' ')).trim();
+    const want = text === null ? null : flat(seenOf(text.replace(UNSAFE, ' '))).trim();
     // What `read` shows, on one line.
     const holds = () => flat(render(root(document), false, MOST_PAGE).text).includes(want) !== gone;
     if (want !== null && holds()) return { holds: true };
@@ -1778,12 +1868,13 @@
     };
     const go = (top) => view.scrollTo({ top, behavior: 'instant' });
     if (Math.abs(end() - from) < 1) {
-      rolling = null;
+      // Asked again once the page is at rest: it may be loading more.
+      rolling = { view, over: true, text: textIn(view) };
       return { done: true, ms: 0, edge: edgeOf(view) };
     }
     const ms = Math.min(240 + 60 * Math.abs(end() - from) / Math.max(view.clientHeight, 40), 900);
     const began = performance.now();
-    const mine = { view, over: false, finish: () => go(end()) };
+    const mine = { view, over: false, text: textIn(view), finish: () => go(end()) };
     rolling = mine;
     const step = () => {
       if (rolling !== mine) return;
@@ -1802,7 +1893,9 @@
     rolling = null;
     if (!mine || !isConnected(mine.view)) return { done: true, ms: 0, edge: null };
     if (!mine.over) mine.finish();
-    return { done: true, ms: 0, edge: edgeOf(mine.view) };
+    // A list that takes away at its start what it adds at its end is as long
+    // as before, and stands at its end though it got more.
+    return { done: true, ms: 0, edge: edgeOf(mine.view), other: textIn(mine.view) !== mine.text };
   };
   const stay = () => {
     rolling = null;

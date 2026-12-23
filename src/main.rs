@@ -8084,7 +8084,6 @@ impl App {
             self.uncover_page(id);
         }
         let command = if reads { browsing::Command::AndRead(Box::new(command)) } else { command };
-        // What it fetches already is not the doing of the command.
         self.look_at_page(id);
         let ticket = self.tickets.open(id, now);
         self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
@@ -8158,6 +8157,14 @@ impl App {
         }
     }
 
+    /// Read what pane `id`'s page fetches now, which nothing tells of.
+    fn look_at_loads(&mut self, id: u64) {
+        let fetching = self.browsers.get(&id).map(webview::browser::Browser::fetching);
+        if let (Some(fetching), Some(web)) = (fetching, self.web_mut(id)) {
+            web.page.fetches(fetching);
+        }
+    }
+
     /// What happened in the web panes' views. Events of a pane that is gone
     /// do nothing.
     fn browser_events(&mut self) {
@@ -8189,9 +8196,9 @@ impl App {
                     self.page_came(id);
                 }
                 Event::Refused { pane, url, why } => self.on_page(pane, |page, now| page.refused(&url, &why, now)),
-                Event::Ready(id) => {
-                    self.look_at_page(id);
-                    self.on_page(id, browsing::Page::ready);
+                Event::Ready { pane, since } => {
+                    self.look_at_page(pane);
+                    self.on_page(pane, |page, now| page.ready(since, now));
                 }
                 Event::Finished(id) => {
                     self.look_at_page(id);
@@ -8214,9 +8221,12 @@ impl App {
                 }
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
                 Event::Evaluated { pane, tag: SOURCE_TAG, result } => self.show_source(pane, result),
-                Event::Evaluated { pane, tag, result } => self.on_page(pane, |page, now| page.evaluated(tag, result, now)),
+                Event::Evaluated { pane, tag, result } => {
+                    self.look_at_loads(pane);
+                    self.on_page(pane, |page, now| page.evaluated(tag, result, now));
+                }
                 Event::Holds { pane, tag } => {
-                    // Whether it still fetches something is only known by looking.
+                    // What it still fetches is only known by looking.
                     self.look_at_page(pane);
                     self.on_page(pane, |page, now| page.holds(tag, now));
                 }
@@ -8319,6 +8329,7 @@ impl App {
                 page.wake().filter(|_| webpanes::wakes(page.view().driver, shown))
             };
             if wake(self).is_some_and(|at| at <= now) {
+                self.look_at_loads(id);
                 self.on_page(id, |page, _| page.tick(now));
             }
             let search = |app: &App| app.web(id)?.tools.find.as_ref()?.due;
