@@ -43,6 +43,9 @@ nyx web shot --marks FILE.png   # with the references written on it; goes with e
 nyx web click --at X,Y      # click a point of the picture: only for what has no reference
 nyx web click REF --file PATH   # click an upload button and give the page this file
 nyx web batch 'STEP' 'STEP'...  # several of these in one call
+nyx web flow list               # the saved workflows, and what each needs
+nyx web flow run NAME KEY=VALUE...  # run one (see below)
+nyx web flow save NAME --done-text TEXT  # keep the steps you just did
 ```
 
 `--read` with `open`, `click`, `type`, `press`, `scroll`, `back`, `forward` or
@@ -143,6 +146,51 @@ STEPS
   `nyx web batch 'wait p2 --timeout 120' 'click e7 --read'`. The rest never runs
   by itself.
 - `--timeout` after `batch` is for all steps together.
+
+### Workflows: what worked once, in one call
+
+Before a task on a site that may have been done before, look at `nyx web flow list`.
+`flow show NAME` tells the steps. Run it when it does what is asked:
+
+```sh
+nyx web flow run search city="Hà Nội" --find "results"
+nyx web flow run login - <<'VALUES'
+email=anna@example.com
+password=…
+VALUES
+```
+
+- What stands on a command line stays in the shell's history: give secrets on
+  standard input, with `-` in place of the values.
+- `error  missing city; nothing was run`: add it and run again.
+- `ok` means that every step was done and the end is as it was saved.
+- In Chrome it runs through without a question. Before a flow that buys, sends or
+  deletes, ask the person as you would before the step itself.
+
+Save one after a task with several steps that will come again: a login, a search, a
+report. Do the task, check that it worked, then
+`nyx web flow save NAME --done-text "Thank you"`. It takes the steps since your last
+`open`; `--last N` takes only the last N. Take a text that is there only when it
+worked, and that is there each time. Do not save a task for one thing only: the
+row you clicked is part of the flow. Read the `note` lines of the reply: a step
+that cannot be told from its equals will stop each run.
+
+When a run stops, nothing goes on by itself. The first word means what it always
+does, and the last `note` has the command to go on:
+
+- `needs-permission p2`: tell the person, then run what the note says, with the
+  values it names: `nyx web flow run login - --wait p2 --from 4`.
+- `error  nothing was done: …`: the page is not as it was. The `nearest` lines name
+  what comes close, with references you can use. If one of them is clearly the
+  same thing, do that step by hand, then `--from` the next one. Then
+  `nyx web flow save NAME --replace` keeps it as it is now. If you are not sure,
+  read the page, or ask.
+- `goes to … now, and went to …`: the form or link leads to another site. Do not do
+  it by hand: tell the person.
+- `timed-out`, `loading` or another `error`: read first whether the step was done. Never
+  repeat one that sends a form before you know.
+- `paused`: `nyx web wait`, then read, then `--from`.
+- `denied`: the same as ever. Do not go on another way.
 
 ### Look when the text is not enough
 

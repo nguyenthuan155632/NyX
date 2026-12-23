@@ -119,6 +119,8 @@ nyx web status                       # where the page is and who drives it
 nyx web click e14 --read             # click, and give the page as text after it
 nyx web click e6 --find "results"    # click, and give the lines around this text
 nyx web batch 'type e2 "Hà Nội"' 'click e6 --changes'   # several, one after the other
+nyx web flow save search             # keep the steps done since the last open
+nyx web flow run search city="Hà Nội"   # and do them again
 nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
@@ -408,7 +410,98 @@ Without arguments the steps are read from standard input, one a line. Quotes and
   through.
 - `--timeout` for the batch is for all of it together, and in a step for that
   step. Without it each step has the time it has alone.
-- There is no batch in a batch.
+- There is no batch in a batch, and no flow.
+
+### Workflows
+
+A workflow, or flow, is a list of steps that worked once and can be run again in
+one command, by any program in any project. `nyx web flow save` makes it of what
+NyX saw the page's program do, not of what the program says it did:
+
+```
+$ nyx web flow save pay --done-text "Thank you"
+ok  saved pay, 5 steps, email, password (secret)
+run  nyx web flow run pay email=… password=… (a secret better on standard input, with - in its place)
+$ nyx web flow run pay - < values.txt
+ok  “Receipt”, 5 steps of pay done
+step 1  open shop.example/login: ok
+step 2  type {email} into field “Email”: ok
+step 3  type {password} into field “Password”: ok
+step 4  click button “Sign in”: ok
+step 5  click button “Pay”, row “8842” (Order): ok
+```
+
+| Command | What it does |
+| --- | --- |
+| `flow save NAME` | Keeps the steps since the last `open`. `--last N`: the last N. `--done-text TEXT`: this text is there once all worked; it has to be there now. `--replace`: in place of the flow of that name. |
+| `flow run NAME KEY=VALUE…` | Runs it. `-` reads `KEY=VALUE` lines from standard input. `--from STEP` begins there. `--wait PROMPT` waits for your answer first. `--read`, `--main` or `--find TEXT` gives the page at the end. `--timeout` is for all of it together. |
+| `flow list` | The flows, with their parameters. |
+| `flow show NAME` | Its steps, and the command that runs it. |
+| `flow delete NAME` | Removes it. |
+
+**What is kept.** For each step: the command, the site and path of its page, what it
+waited for, whether and to which site it sent a form, and what tells its element
+from others: its kind and name, the row or card it is in, the heading, form and
+part of the page around it, the words before it, and its `id` and `name` unless
+they look generated. References are not kept. Steps that failed, and those that
+only look (`read`, `shot`, `status`), are left out. The words of the page that
+tell an element, such as the order number of its row, are in the file: a flow
+that pays order 8842 pays that one and no other.
+
+**What is not kept.** Nothing that was typed: each `type` becomes a parameter, named
+after its field. So does each file, and each value in the query of an address
+that was opened. Those of password fields are secrets: they are in no file, and
+are blotted out in replies (from 4 characters on). A value on a command line can
+be read in the history of the shell, and by other programs while it runs: give
+secrets on standard input.
+
+**How an element is found again.** In this order, and nothing is weighed:
+
+1. These must be the same: its kind, whether it is for a password or a file, and
+   its name to the letter (without a name: its `id`, else its `name`, else the
+   words before it). Also the row or card, if one was kept, and whatever told it
+   from others of its name when it was saved.
+2. If several are left, these narrow them, one after the other, each only if it
+   leaves any: the part of the page, the form, the heading, the `id`, the `name`,
+   the words before it. All else may differ: order, layout, classes, ids.
+3. One has to be left. With none or several the run stops. It never goes by
+   the place in a list. If nothing told the element from its equals when it was
+   saved, `save` says so, and a run always stops there.
+4. Its form, or its link, has to go to the same site as before, and a form in
+   the same way.
+
+The page has to be the one the step was done on: the same site and path. Parts of
+a path that look like a number or a key may differ. The element is looked for
+for up to 3 seconds, as the page may still make it, and checked once more right
+before the step.
+
+**Rules.** Each step is held to what the same command alone is. In a WebKit page
+you are asked the same questions, and the run ends at each; in Chrome it runs
+through. A flow holds no permission and cannot choose the engine.
+
+**When it stops**, nothing goes on by itself. The first word is the result of the
+last step, then come a line for each step, the elements that are nearest to the one
+that is missing, and a `note` with the way on:
+
+```
+$ nyx web flow run shop note="Hello"
+error  nothing was done: there is no button “Count”
+step 1  open shop.example/new: ok
+step 2  type {note} into text area “Note”: ok
+step 3  click button “Count”: error
+step 4: not run
+nearest  e5 button “Count letters”, under “Shop”
+note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save shop --replace after that keeps it as it is now
+```
+
+When all steps are done, the text of `--done-text` has to be there, or without one
+the page has to be the last one of before. Otherwise the result is not `ok`.
+
+**Files.** Each flow is a file of JSON in `web-flows` in NyX's data folder
+(`~/Library/Application Support/Nyx`), which only you can read. A name has up to 64
+letters, digits, `-` and `_`; a flow has up to 50 steps and 256 KB. A file is
+checked in full before anything runs. One that is damaged, of a newer NyX, or that
+others can write is refused by name and left as it is.
 
 `press` takes one of these keys: Return, Tab, Shift+Tab, Escape, Space,
 Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, Home and End. With
@@ -632,7 +725,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tab id <id>\n` | `ok\n` |
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
 
-`batch` is no request: `nyx web` sends its steps one by one.
+`batch` and `flow` are no requests: `nyx web` sends their steps one by one.
 
 Nothing may follow the request line of the `tab` requests. For `web`,
 `<pane>` is the shell's `NYX_PANE`, the words are sent as in

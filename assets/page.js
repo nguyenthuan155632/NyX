@@ -37,6 +37,7 @@
   const nodeType = getter(Node, 'nodeType');
   const childNodes = getter(Node, 'childNodes');
   const parentNode = getter(Node, 'parentNode');
+  const before = getter(Node, 'previousSibling');
   const isConnected = getter(Node, 'isConnected');
   const ownerDocument = getter(Node, 'ownerDocument');
   const baseUrl = getter(Node, 'baseURI');
@@ -876,6 +877,16 @@
   const submits = (el) =>
     ['button', 'input'].includes(tag(el)) && ['submit', 'image'].includes(typeOf(el)) && Boolean(el.form);
 
+  // Where `form` goes when `button` sends it, or none does.
+  const goesTo = (form, button) => {
+    // An empty one of the button counts too: the form goes to the page itself.
+    const action = ((button && attr(button, 'formaction')) ?? attr(form, 'action') ?? '').trim();
+    return {
+      action: action ? absolute(action, form) : (viewOf(form) ?? window).location.href,
+      method: button && hasAttr(button, 'formmethod') ? button.formMethod : formMethod(form),
+    };
+  };
+
   // What pressing `button` sends, or null when it submits nothing.
   const submission = (button) => (submits(button) ? sending(button.form, button) : null);
 
@@ -936,13 +947,7 @@
         add(el, sent, '(a value only the page can read)');
       }
     }
-    // An empty one of the button counts too: the form goes to the page itself.
-    const action = ((button && attr(button, 'formaction')) ?? attr(form, 'action') ?? '').trim();
-    return {
-      action: action ? absolute(action, form) : (viewOf(form) ?? window).location.href,
-      method: button && hasAttr(button, 'formmethod') ? button.formMethod : formMethod(form),
-      fields,
-    };
+    return { ...goesTo(form, button), fields };
   };
 
   // The first button of `form` that submits it, also one that is hidden or
@@ -965,6 +970,281 @@
       href: isLink ? absolute(attr(actor, 'href'), actor) : null,
       password: secret(el),
       submit: submission(actor),
+    };
+  };
+
+  // --- What tells an element again -----------------------------------------
+
+  // `src/webfit.rs` decides by this which element a step of a flow means.
+  const MOST_SAME = 60; // Of one kind and name.
+  const MOST_NEAR = 12;
+  const MOST_ROW = 8; // Texts of a row.
+  const contains = method(Node, 'contains');
+
+  // An attribute the page's author gave, as far as one can see: none that a
+  // program made up, which is another one the next time.
+  const MADE = [
+    /\d{3,}|[:«»]/, /^(?:ember|radix|react|mui|headlessui|yui|ext-gen|gwt|downshift|rc_|__)/i,
+    /(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}/i, /(?=[A-Za-z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[A-Za-z\d]{6,}/,
+  ];
+  const lasting = (value) => {
+    const all = (value ?? '').trim();
+    return all && all.length <= 60 && !MADE.some((made) => made.test(all)) ? tidy(all) : null;
+  };
+
+  const labelOf = (el) => cut(tidy(attr(el, 'aria-label')
+    ?? (attr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean).slice(0, 4)
+      .map((id) => byId(ownerDocument(el), id)).filter(Boolean).map((by) => words(by, true)).join(' ')), MOST_NAME);
+
+  const PLACES = {
+    nav: 'navigation', main: 'main', aside: 'complementary', dialog: 'dialog', search: 'search',
+    header: 'banner', footer: 'contentinfo', section: 'region',
+  };
+  const LANDMARKS = new Set([...Object.values(PLACES), 'alertdialog']);
+  const landmarkOf = (el) => {
+    for (let up = parentOf(el); up; up = parentOf(up)) {
+      const role = roleOf(up) || (Object.hasOwn(PLACES, tag(up)) ? PLACES[tag(up)] : '');
+      if (!LANDMARKS.has(role)) continue;
+      const label = labelOf(up);
+      if (label) return `${role} ${label}`;
+      if (role !== 'region') return role;
+    }
+    return null;
+  };
+
+  // The group of fields it is in, else its form, as far as they are called
+  // something.
+  const formOf = (el) => {
+    for (let up = parentOf(el); up; up = parentOf(up)) {
+      const name = tag(up);
+      const legend = name === 'fieldset' && [...childNodes(up)].find((n) => isElement(n) && tag(n) === 'legend');
+      const called = legend ? cut(words(legend), MOST_NAME)
+        : name === 'form' || ['form', 'group', 'radiogroup'].includes(roleOf(up)) ? labelOf(up) : '';
+      if (called) return called;
+      if (name === 'form') return lasting(attr(up, 'name')) ?? lasting(attr(up, 'id'));
+    }
+    return null;
+  };
+
+  // The last heading before it.
+  const headingOf = (el, headings) => {
+    for (let i = headings.length - 1; i >= 0; i--) {
+      const at = position(headings[i], el);
+      if (at & Node.DOCUMENT_POSITION_FOLLOWING && !(at & Node.DOCUMENT_POSITION_DISCONNECTED) && visible(headings[i])) {
+        return cut(words(headings[i]), MOST_NAME) || null;
+      }
+    }
+    return null;
+  };
+
+  // The texts in `block` but those of `el`, of fields and of buttons, one for
+  // each line or cell.
+  const textsIn = (block, el) => {
+    const found = [];
+    let [line, before] = ['', true];
+    const end = () => {
+      const text = cut(tidy(line), MOST_NAME);
+      line = '';
+      if (text) found.push({ text, column: null, before });
+    };
+    const walk = (node) => {
+      if (found.length >= MOST_ROW) return;
+      if (nodeType(node) === 3) {
+        line += seenOf(node.data);
+        return;
+      }
+      if (!isElement(node)) return;
+      if (node === el) {
+        end();
+        before = false;
+        return;
+      }
+      const name = tag(node);
+      if (SILENT.has(name) || CONTROLS.has(name) || attr(node, 'aria-hidden') === 'true') return;
+      const style = styleOf(node);
+      if (style.display === 'none' || style.visibility !== 'visible') return;
+      const kind = kindOf(node);
+      if (kind && kind !== 'link' && !contains(node, el)) return;
+      const apart = !['inline', 'contents'].includes(style.display) || name === 'br';
+      if (apart) end();
+      for (const child of childrenOf(node)) walk(child);
+      if (apart) end();
+    };
+    for (const child of childrenOf(block)) walk(child);
+    end();
+    return found;
+  };
+
+  const isRow = (el) => ['tr', 'li', 'article'].includes(tag(el)) || ['row', 'listitem', 'article'].includes(roleOf(el));
+  // What stands above the column of a cell.
+  const columnOf = (cell) => {
+    let table = parentOf(cell);
+    while (table && tag(table) !== 'table') table = parentOf(table);
+    const first = table && [...findAll(table, 'tr')][0];
+    const above = first && !contains(first, cell) ? [...first.children][cell.cellIndex] : null;
+    return above && tag(above) === 'th' ? cut(words(above), MOST_NAME) || null : null;
+  };
+
+  // The texts that tell the row or the card of `el` from those of `others`:
+  // a row of a table or a list, else the largest part of the page with none of
+  // the others in it. With no others, just the nearest that has a text, and that
+  // only for a button or a link with no field beside it: in a form the words
+  // around are those of its fields, and a field has a label of its own.
+  const rowsOf = (el, name, others) => {
+    let row = null;
+    for (let up = parentOf(el); up && !['nav', 'main', 'body'].includes(tag(up)); up = parentOf(up)) {
+      if (isRow(up)) {
+        row = up;
+        break;
+      }
+    }
+    const other = ({ text }) => text !== name;
+    if (row && !others.some((o) => contains(row, o))) {
+      if (tag(row) !== 'tr') return textsIn(row, el).filter(other);
+      let after = false;
+      const cells = [...row.children].map((cell) => {
+        const texts = textsIn(cell, el);
+        const before = !after && (texts[0]?.before ?? true);
+        after ||= contains(cell, el);
+        return { text: cut(texts.map((t) => t.text).join(' '), MOST_NAME), column: columnOf(cell), before };
+      });
+      return cells.filter((t) => t.text && other(t)).slice(0, MOST_ROW);
+    }
+    const fields = 'input:not([type="hidden"]),select,textarea';
+    if (others.length === 0 && !['button', 'link'].includes(kindOf(el))) return [];
+    let block = null;
+    for (let up = parentOf(el); up && !isPage(up); up = parentOf(up)) {
+      if (others.some((o) => contains(up, o))) break;
+      if (others.length === 0 && [...findAll(up, fields)].some((field) => field !== el)) break;
+      block = up;
+      if (others.length === 0 && textsIn(up, el).some(other)) return textsIn(up, el).filter(other);
+    }
+    return block && others.length > 0 ? textsIn(block, el).filter(other) : [];
+  };
+
+  // The words right before a field, which often are its label though nothing
+  // says so.
+  const wordsBefore = (el) => {
+    for (let [node, n] = [el, 0]; node && n < 3; node = parentOf(node), n++) {
+      for (let next = before(node); next; next = before(next)) {
+        const text = nodeType(next) === 3 ? tidy(next.data) : isElement(next) && !SILENT.has(tag(next)) ? words(next) : '';
+        if (text) return cut(text, MOST_NAME);
+        if (isElement(next) && kindOf(next)) return null;
+      }
+    }
+    return null;
+  };
+
+  const siteOf = (url) => {
+    try {
+      const { protocol, origin } = new URL(url);
+      return ['http:', 'https:'].includes(protocol) ? origin : '';
+    } catch {
+      return '';
+    }
+  };
+  // Where the form of a field or a button goes; null for what sends none.
+  const sendsTo = (el) => {
+    if (!CONTROLS.has(tag(el)) && tag(el) !== 'button') return null;
+    if (!el.form || (kindOf(el) === 'button' && !submits(el))) return null;
+    const { action, method: how } = goesTo(el.form, submits(el) ? el : null);
+    return { to: siteOf(action), method: String(how) };
+  };
+
+  const headingsHere = () => [...findInPage(document, 'h1,h2,h3,h4,h5,h6,[role="heading"]')];
+  const traitsOf = (el, others, headings) => {
+    const kind = kindOf(el);
+    const name = nameOf(el);
+    const actor = acting(el);
+    const isLink = ['a', 'area'].includes(tag(actor)) && hasAttr(actor, 'href');
+    return {
+      ref: numbers.get(el) ?? null,
+      kind,
+      name,
+      secret: secret(el),
+      file: typeIn(el) === 'file',
+      near: name === '' || !['button', 'link', 'other'].includes(kind) ? wordsBefore(el) : null,
+      rows: rowsOf(el, name, others),
+      heading: headingOf(el, headings),
+      form: formOf(el),
+      landmark: landmarkOf(el),
+      id: lasting(attr(el, 'id')),
+      field: lasting(attr(el, 'name')),
+      sends: sendsTo(el),
+      link: isLink ? siteOf(absolute(attr(actor, 'href'), actor)) : null,
+    };
+  };
+
+  // All that can be acted on, also what is in a shadow root.
+  const everyone = () => {
+    const all = [];
+    eachRoot(document, findInPage, (top) => {
+      all.push(...(nodeType(top) === 9 ? findInPage(top, CANDIDATES) : findInShadow(top, CANDIDATES)));
+    });
+    return all;
+  };
+
+  // What is to be kept of `el`, with those that are called the same; null for
+  // what is no element of this page one can act on.
+  const seenAs = (el) => {
+    const kind = kindOf(el);
+    if (!kind || ownerDocument(el) !== document) return null;
+    const name = nameOf(el);
+    const same = everyone().filter((o) => o === el || (kindOf(o) === kind && nameOf(o) === name && visible(o)));
+    const others = same.filter((o) => o !== el);
+    const headings = headingsHere();
+    return {
+      ...traitsOf(el, others, headings),
+      others: others.slice(0, MOST_SAME).map((o) => traitsOf(o, same.filter((s) => s !== o), headings)),
+      place: [same.indexOf(el) + 1, same.length],
+    };
+  };
+
+  // The same for a step that is no less right when that cannot be told.
+  const keptOf = (el) => {
+    try {
+      return seenAs(el);
+    } catch {
+      return null;
+    }
+  };
+
+  // The elements that may be `want`, numbered from `next` on, and when that is
+  // not one alone those that have something of it.
+  const seek = (next, want) => {
+    unused = Math.max(unused, next, 1);
+    const all = everyone().filter((el) => kindOf(el)).map((el) => ({ el, name: nameOf(el) }));
+    const same = all.filter(({ el, name }) => name === want.name && kindOf(el) === want.kind && visible(el)).map(({ el }) => el);
+    const headings = headingsHere();
+    const traits = (el) => traitsOf(el, same.filter((o) => o !== el), headings);
+    const inRow = (el) => !want.row || rowsOf(el, want.name, same.filter((o) => o !== el)).some((t) => t.text === want.row.text);
+    const fits = same.filter(inRow);
+    const found = fits.slice(0, MOST_SAME).map(traits);
+    const given = (list, els) => list.map((t, i) => ({ ...t, ref: number(els[i]) }));
+    let near = [];
+    if (found.length !== 1) {
+      const parts = (name) => name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+      const wanted = new Set(parts(want.name));
+      const ranks = [
+        ({ el, name }) => name !== '' && name === want.name && !fits.includes(el),
+        ({ el }) => want.id && lasting(attr(el, 'id')) === want.id,
+        ({ el }) => want.field && lasting(attr(el, 'name')) === want.field,
+        ({ name }) => parts(name).some((w) => wanted.has(w)),
+      ];
+      const picked = new Set();
+      for (const rank of ranks) {
+        for (const one of all) {
+          if (picked.size >= MOST_NEAR) break;
+          if (rank(one) && !fits.includes(one.el) && visible(one.el)) picked.add(one.el);
+        }
+      }
+      near = [...picked];
+    }
+    return {
+      found: given(found, fits),
+      over: fits.length > MOST_SAME,
+      near: given(near.map(traits), near),
+      next: unused,
     };
   };
 
@@ -1274,6 +1554,7 @@
       href: clicks(el, key) && ['a', 'area'].includes(tag(el)) ? absolute(attr(el, 'href')) : null,
       password: secret(el),
       submit,
+      seen: page ? null : keptOf(el),
     };
   };
 
@@ -1842,7 +2123,7 @@
     const target = targetOf(el);
     if (target.submit) described.set(el, digest(target.submit));
     else described.delete(el);
-    return target;
+    return { ...target, seen: keptOf(el) };
   };
 
   // --- Pages inside this one --------------------------------------------
@@ -1966,6 +2247,7 @@
       password: secret(owner),
       what: kindOf(owner) ? null : localName(owner),
       inside: ownerDocument(owner) !== document,
+      seen: keptOf(owner),
     };
   };
 
@@ -2292,6 +2574,7 @@
   // Starts to scroll `screens` of them `way`. `ms`: when to ask `rolled`.
   const roll = (id, way, screens) => {
     const view = rollerOf(id === null ? null : element(id));
+    const seen = id === null ? null : keptOf(element(id));
     const from = view.scrollTop;
     // A little of what was there stays, as with Page Down.
     const far = screens * Math.max(view.clientHeight * 0.875, 40);
@@ -2304,7 +2587,7 @@
     if (Math.abs(end() - from) < 1) {
       // Asked again once the page is at rest: it may be loading more.
       rolling = { view, over: true, text: textIn(view) };
-      return { done: true, ms: 0, edge: edgeOf(view) };
+      return { done: true, ms: 0, edge: edgeOf(view), seen };
     }
     const ms = Math.min(240 + 60 * Math.abs(end() - from) / Math.max(view.clientHeight, 40), 900);
     const began = performance.now();
@@ -2318,7 +2601,7 @@
       else mine.over = true;
     };
     requestAnimationFrame(step);
-    return { done: true, ms: Math.ceil(ms), edge: null };
+    return { done: true, ms: Math.ceil(ms), edge: null, seen };
   };
 
   // Ends it, also where nothing moves by itself as the page is hidden.
@@ -2353,6 +2636,7 @@
     value: Object.freeze({
       snapshot: answer(snapshot),
       describe: answer(describe),
+      seek: answer(seek),
       click: answer(click),
       describeKey: answer(describeKey),
       pressKey: answer(pressKey),

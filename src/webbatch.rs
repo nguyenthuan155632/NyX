@@ -31,6 +31,9 @@ impl Step {
         if words.first().is_some_and(|w| w == "batch") {
             return Err("a batch takes no other batch".into());
         }
+        if words.first().is_some_and(|w| w.starts_with("flow")) {
+            return Err("a batch takes no flow".into());
+        }
         let (command, more) = browsing::parse_command(&words)?.first();
         let reads = matches!(command, Command::Read(_) | Command::Part(_) | Command::Show(_) | Command::Recognise(_)) || more.reads();
         if let Command::Open(url) = &command

@@ -917,6 +917,14 @@ fn no_command_is_named_for_chrome_alone() {
 }
 
 impl Drives for Rig {
+    fn log(&self) -> String {
+        format!("{:?}", self.page.view().log)
+    }
+
+    fn allows(&mut self) -> bool {
+        false
+    }
+
     fn web(&mut self, words: &[&str], timeout: Option<Duration>) -> String {
         self.web_for(words, timeout)
     }
@@ -931,4 +939,40 @@ impl Drives for Rig {
 #[ignore = "runs Chrome"]
 fn an_agent_sees_as_little_as_it_needs() {
     testsite::sees_little(&mut Rig::new());
+}
+
+/// Each of what is checked of `nyx web flow`, in a Chrome of its own.
+fn flow(name: &str) {
+    let (_, test) = testsite::FLOWS.into_iter().find(|(n, _)| *n == name).unwrap();
+    test(&mut Rig::new());
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn flow_runs_again() {
+    flow("flow-again");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn flow_stops_and_goes_on() {
+    flow("flow-stops");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn flow_tells_equals_apart() {
+    flow("flow-equals");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn flow_logs_in_and_pays() {
+    flow("flow-login");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn flow_costs_less() {
+    flow("flow-costs");
 }

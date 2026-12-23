@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use crate::instance::{self, Open, SelectTab, Sent};
 use crate::setup;
 use crate::webbatch;
+use crate::webflow;
+use crate::webflowrun;
 
 /// Internal: run as the app and open this request once the session is
 /// restored. Passed by the CLI when it starts the app.
@@ -135,6 +137,18 @@ Usage:
                              or one a line on standard input. All are checked
                              first, and it stops at the first one that is not
                              ok; --timeout is for all of them together
+  nyx web flow save NAME [--last N] [--done-text TEXT] [--replace]
+                             keep the steps done in this page since the last
+                             open, or the last N, to run them again; TEXT is
+                             on the page once all worked. What was typed is
+                             not kept: each becomes a KEY of the flow
+  nyx web flow run NAME [KEY=VALUE...] [-] [--from STEP] [--wait PROMPT]
+                             run it, checking before each step that the page
+                             and the one element it means are there; - reads
+                             KEY=VALUE lines from standard input, for what
+                             the shell is not to remember; with --read, --main
+                             or --find TEXT the page is printed at the end
+  nyx web flow list | show NAME | delete NAME
 
   --read                     with open, click, type, press, scroll, back,
                              forward and reload: print the page's text as
@@ -590,7 +604,7 @@ fn parse_web(args: &[&OsString]) -> Result<Cli, String> {
     }
     match words.first().map(String::as_str) {
         None | Some("help" | "-h" | "--help") => Ok(Cli::Help(WEB_HELP)),
-        Some("batch") if words.get(1).is_some_and(|w| matches!(w.as_str(), "help" | "-h" | "--help")) => Ok(Cli::Help(WEB_HELP)),
+        Some("batch" | "flow") if words.get(1).is_some_and(|w| matches!(w.as_str(), "help" | "-h" | "--help")) => Ok(Cli::Help(WEB_HELP)),
         Some(_) => Ok(Cli::Web { words, timeout }),
     }
 }
@@ -767,6 +781,17 @@ fn web_batch(args: &[String], input: impl FnOnce() -> Result<String, String>, cw
     given.iter().enumerate().map(|(n, line)| step(line).map_err(|why| format!("step {}: {why}", n + 1))).collect()
 }
 
+/// `nyx web flow ARGS...`, whose files are in NyX's data folder.
+fn web_flow(args: &[String], most: Option<Duration>, env: &impl Fn(&str) -> Option<OsString>) -> Result<String, String> {
+    let data = instance::state_dir().ok_or("no home folder")?;
+    let mut input = || {
+        let input = std::io::stdin();
+        if input.is_terminal() { Err("- reads KEY=VALUE lines from standard input, and none is given".into()) } else { std::io::read_to_string(input).map_err(|e| e.to_string()) }
+    };
+    let with = webflowrun::With { store: webflow::Store::new(&data), most, input: &mut input, cwd: current_dir()? };
+    webflowrun::flow(args, with, &mut |words, timeout| web_reply(words.to_vec(), timeout, env))
+}
+
 /// `nyx web WORD...`: carry out a command on the web page this terminal
 /// drives and print the reply, whose first word is the result. The app is
 /// found from `NYX_PANE` and `NYX_SOCKET` (read through `env`) and never
@@ -782,6 +807,11 @@ pub fn web(words: Vec<String>, timeout: Option<Duration>, env: impl Fn(&str) -> 
             Ok(steps) => webbatch::run(&steps, timeout, |step, timeout| web_reply(step.words.clone(), timeout, &env)),
             Err(why) => Ok(format!("error  {why}; nothing was run")),
         }
+    } else if words.first().is_some_and(|w| w == "flow") {
+        web_flow(&words[1..], timeout, &env)
+    } else if words.first().is_some_and(|w| w.starts_with("flow-")) {
+        // Only the runs of a flow send those.
+        Ok(format!("error  there is no command {:?}", words[0]))
     } else {
         web_reply(words, timeout, env)
     };

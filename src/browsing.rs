@@ -21,6 +21,8 @@ use crate::pagescript::{self, Edge, ElementKind, Found, Key, Look, Snapshot, Sub
 use crate::tabs::Rename;
 use crate::webchanges::{Changes, Given, Known};
 use crate::webfind;
+use crate::webfit;
+use crate::webflow::{self, Does, Recorded};
 use crate::webmarks;
 use crate::webocr;
 use crate::webpanes;
@@ -40,6 +42,14 @@ const LANDS: Duration = Duration::from_millis(800);
 /// How long after a load was stopped another may start before there is none,
 /// and how often a page that shows nothing yet is looked at again.
 const QUIET: Duration = Duration::from_millis(400);
+/// How long the element of a step of a flow is looked for, and how often: a page
+/// may still make it.
+const SEEKS: Duration = Duration::from_secs(3);
+const SEEK: Duration = Duration::from_millis(150);
+/// Most steps kept of what was done in a page.
+const RECORDS: usize = 100;
+/// How the reply begins of a step of a flow that did nothing.
+pub const NOTHING: &str = "error  nothing was done: ";
 /// How long nothing in a page has to change before a step in it is answered: a
 /// few frames, in which a page shows what it got or asks for the next thing.
 const SOON: Duration = Duration::from_millis(150);
@@ -397,6 +407,11 @@ pub enum Command {
     AndFiles(Box<Command>, Vec<PathBuf>),
     /// An `Open` in a page of this engine.
     In(Box<Command>, Engine),
+    /// A step of a flow, whose element is to be found first.
+    Flow(Box<webflow::Order>),
+    /// The steps done in the page, or so many of the last, as a flow that ends
+    /// once this text is there.
+    Recorded(Option<usize>, Option<String>),
 }
 
 /// What goes with a command that acts.
@@ -499,6 +514,13 @@ const ACTS: [&str; 8] = ["open", "click", "press", "type", "back", "forward", "r
 /// Which of `words` is a text that may look like a flag but is none, by where
 /// it stands: what `type` types, what is waited for, and the files of `click`.
 pub fn is_text(words: &[String], at: usize) -> bool {
+    if words.first().is_some_and(|w| w == "flow") {
+        let mut text = false;
+        for word in &words[1..at.min(words.len())] {
+            text = !text && matches!(word.as_str(), "--done-text" | "--find");
+        }
+        return text;
+    }
     let acts = words.first().is_some_and(|verb| ACTS.contains(&verb.as_str()));
     // The words so far that are no flag, and whether the next is a text.
     let (mut plain, mut text) = (0, false);
@@ -609,6 +631,23 @@ pub enum Until {
 }
 
 impl Until {
+    /// What a step of a flow waits for.
+    fn of(wait: &webflow::Wait) -> Option<Until> {
+        let gone = || wait.gone.clone().map(Until::Gone);
+        wait.text.clone().map(Until::Text).or_else(gone).or(wait.quiet.then_some(Until::Quiet))
+    }
+
+    /// The same the other way round; `None` for what only pictures tell.
+    fn kept(&self, seconds: Option<u64>) -> Option<webflow::Wait> {
+        let wait = webflow::Wait { seconds, ..webflow::Wait::default() };
+        Some(match self {
+            Until::Text(text) => webflow::Wait { text: Some(tidy(text)), ..wait },
+            Until::Gone(text) => webflow::Wait { gone: Some(tidy(text)), ..wait },
+            Until::Quiet => webflow::Wait { quiet: true, ..wait },
+            Until::Changed => return None,
+        })
+    }
+
     /// The words after `wait`, of which the first is a flag.
     fn parse(words: &[String]) -> Result<Until, String> {
         let (flag, text) = match words {
@@ -694,6 +733,8 @@ fn awaited(text: &str) -> String {
 /// the `timeout` given or without; `None` for what waits for something else.
 pub fn waits_for_page(words: &[String], timeout: Option<Duration>) -> Option<Duration> {
     match parse_command(words).ok()?.first() {
+        // It may have to be found first.
+        (Command::Flow(order), _) if order.step.until.is_some() => Some(timeout.unwrap_or(if order.step.does == Does::Wait { CHANGES } else { PATIENCE }) + SEEKS),
         (Command::Until(_), _) => Some(timeout.unwrap_or(CHANGES)),
         (_, More { until: Some(_), .. }) => Some(timeout.unwrap_or(PATIENCE)),
         _ => None,
@@ -822,6 +863,20 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
         "forward" => alone(Command::Forward),
         "reload" => alone(Command::Reload),
         "status" => alone(Command::Status),
+        webflow::STEP => {
+            let [json] = rest else { return Err("this is no step of a flow".into()) };
+            let mut order = webflow::Order::parse(json)?;
+            let files = std::mem::take(&mut order.files);
+            let until = if order.step.does == Does::Wait { None } else { order.step.until.as_ref().and_then(Until::of) };
+            Ok(Command::Flow(Box::new(order)).and(More { files, until, ..More::default() }))
+        }
+        webflow::RECORDED => match rest {
+            [last, done] => {
+                let last = if last.is_empty() { None } else { Some(last.parse().ok().filter(|n| *n > 0).ok_or("--last takes a number of steps, like 5")?) };
+                Ok(Command::Recorded(last, Some(done.clone()).filter(|d| !d.is_empty())))
+            }
+            _ => Err("this asks for no steps".into()),
+        },
         _ => Err(format!("there is no command {word:?}")),
     }
 }
@@ -927,6 +982,8 @@ enum Act {
     Reload,
     Shot(PathBuf, Order),
     Recognise(Option<u32>),
+    /// Find the element of a step of a flow, and become that step.
+    Seek { order: Box<webflow::Order>, files: Vec<PathBuf> },
     /// Keep the file of download `id`. Not a step of its own: it is only
     /// held by a prompt.
     Download { id: u64, name: String },
@@ -956,7 +1013,8 @@ impl Act {
             Command::Shot(file) => Act::Shot(file, Order::default()),
             Command::Picture(file, order) => Act::Shot(file, order),
             Command::Recognise(id) => Act::Recognise(id),
-            Command::Wait(_) | Command::Status => return None,
+            Command::Flow(order) => Act::Seek { order, files: Vec::new() },
+            Command::Wait(_) | Command::Status | Command::Recorded(..) => return None,
         })
     }
 
@@ -964,8 +1022,57 @@ impl Act {
     fn with(mut self, paths: Vec<PathBuf>) -> Act {
         if let Act::Click { files, .. } | Act::ClickAt { files, .. } = &mut self {
             *files = (!paths.is_empty()).then_some(Files { paths, to: None });
+        } else if let Act::Seek { files, .. } = &mut self {
+            *files = paths;
         }
         self
+    }
+
+    /// What a step of a flow does once its element is found, as `id`; `None`
+    /// for one that only looks where the page is.
+    fn found(order: &webflow::Order, files: &[PathBuf], id: Option<u32>) -> Option<Act> {
+        let step = &order.step;
+        Some(match (step.does, id) {
+            (Does::Click, Some(id)) => Act::Click { id, name: String::new(), href: None, at: None, files: None }.with(files.to_vec()),
+            (Does::Type, Some(id)) => Act::Type { id, name: String::new(), text: order.text.clone().unwrap_or_default(), password: false },
+            (Does::Press, id) => Act::Press { key: Key::named(step.key.as_deref()?)?, id, name: String::new(), href: None, password: false },
+            (Does::Scroll, id) => {
+                let (way, screens) = step.way.as_ref()?;
+                Act::Scroll { way: Way::named(way)?, screens: *screens, id }
+            }
+            (Does::Back, _) => Act::Back,
+            (Does::Forward, _) => Act::Forward,
+            (Does::Reload, _) => Act::Reload,
+            (Does::Wait, _) => Act::Until(Until::of(step.until.as_ref()?)?),
+            (Does::Open | Does::Click | Does::Type, _) => return None,
+        })
+    }
+
+    /// It as a step of a flow, as far as that is known before it lands: its
+    /// element is told later. `None` for what only looks.
+    fn record(&self) -> Option<Recorded> {
+        let mut step = webflow::Step::new(match self {
+            Act::Open { .. } => Does::Open,
+            Act::Click { .. } => Does::Click,
+            Act::Type { .. } => Does::Type,
+            Act::Press { .. } => Does::Press,
+            Act::Scroll { .. } => Does::Scroll,
+            Act::Back => Does::Back,
+            Act::Forward => Does::Forward,
+            Act::Reload => Does::Reload,
+            Act::Until(_) => Does::Wait,
+            _ => return None,
+        });
+        match self {
+            Act::Open { url, .. } => step.url = Some(url.clone()),
+            Act::Press { key, .. } => step.key = Some(key.name().into()),
+            Act::Scroll { way, screens, .. } => step.way = Some((way.name().into(), *screens)),
+            Act::Until(until) => step.until = Some(until.kept(None)?),
+            _ => {}
+        }
+        let typed = if let Act::Type { text, .. } = self { Some(text.clone()) } else { None };
+        let files = self.files().map_or(0, |f| f.paths.len());
+        Some(Recorded { step, typed, files, problem: None, after_person: false, cut: false })
     }
 
     /// The files that go with it.
@@ -982,6 +1089,17 @@ impl Act {
             Act::Press { .. } => Verb::Press,
             Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Recognise(_) => Verb::Read,
             Act::Until(_) => Verb::Wait,
+            Act::Seek { order, .. } => match order.step.does {
+                Does::Open => Verb::Open,
+                Does::Click => Verb::Click,
+                Does::Type => Verb::Type,
+                Does::Press => Verb::Press,
+                Does::Scroll => Verb::Scroll,
+                Does::Back => Verb::Back,
+                Does::Forward => Verb::Forward,
+                Does::Reload => Verb::Reload,
+                Does::Wait => Verb::Wait,
+            },
             Act::Back => Verb::Back,
             Act::Forward => Verb::Forward,
             Act::Reload => Verb::Reload,
@@ -1024,6 +1142,7 @@ impl Act {
             Act::Show(Show::Find(text)) => format!("the page for {}", awaited(text)),
             Act::Read(ids) => list(ids),
             Act::Until(until) => until.subject(),
+            Act::Seek { order, .. } => order.step.element.as_ref().map_or_else(|| "a step of a flow".into(), |e| tidy(&e.words())),
             Act::Back => "the page before".into(),
             Act::Forward => "the page after".into(),
             Act::Reload => "the page again".into(),
@@ -1055,6 +1174,7 @@ impl Act {
             Act::Press { key, id, .. } => format!("press {}", key_in(*key, *id)),
             Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Recognise(_) => format!("reading {}", self.subject()),
             Act::Until(until) => format!("waiting {}", until.subject()),
+            Act::Seek { .. } => format!("looking for {}", self.subject()),
             Act::Back => "going back".into(),
             Act::Forward => "going forward".into(),
             Act::Reload => "loading the page again".into(),
@@ -1075,6 +1195,7 @@ impl Act {
             Act::Press { key, id, .. } => (format!("pressed {}", key_in(*key, *id)), format!("press {}", key_in(*key, *id))),
             Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Recognise(_) => (format!("read {}", self.subject()), format!("read {}", self.subject())),
             Act::Until(until) => until.did(),
+            Act::Seek { .. } => (format!("found {}", self.subject()), format!("find {}", self.subject())),
             Act::Back => ("went back".into(), "go back".into()),
             Act::Forward => ("went forward".into(), "go forward".into()),
             Act::Reload => ("loaded the page again".into(), "load the page again".into()),
@@ -1102,6 +1223,7 @@ impl Act {
             (Act::Press { key, .. }, true) => format!("{} was already pressed", key.name()),
             (Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Recognise(_), _) => "the page was not read".into(),
             (Act::Until(_), _) => "the wait is over".into(),
+            (Act::Seek { .. }, _) => "nothing was done yet".into(),
             (Act::Shot(..), false) => "no picture was taken".into(),
             (Act::Shot(..), true) => "the picture was being taken".into(),
             (Act::Download { name, .. }, _) => format!("{} was not downloaded", quoted(name)),
@@ -1160,13 +1282,16 @@ impl Act {
 
     /// Whether the page settles after it.
     fn acts(&self) -> bool {
-        !matches!(self, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_) | Act::Download { .. } | Act::HandBack)
+        !matches!(self, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_) | Act::Download { .. } | Act::HandBack | Act::Seek { .. })
     }
 }
 
 /// Where a step stands. The numbers are the tags of the scripts it waits for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
+    /// The element of a step of a flow is looked for, until then: the script
+    /// that does, or when it is asked next.
+    Seek { tag: Option<u64>, at: Instant, until: Instant },
     /// The element is waited for until the step can land on it, or until then
     /// (see `Page::watches`).
     Aim { until: Instant },
@@ -1269,6 +1394,19 @@ struct Job {
     /// `expects` is waited for, and whether that is over.
     its: Option<Instant>,
     late: bool,
+    /// It as a step of a flow, once that is known.
+    record: Option<Box<Recorded>>,
+    flow: Option<Box<Flowing>>,
+}
+
+/// The step of a flow that a step carries out.
+#[derive(Clone, Debug)]
+struct Flowing {
+    step: webflow::Step,
+    looks: bool,
+    /// What was found when it was looked for last, and why that was not it.
+    found: Option<u32>,
+    lacks: String,
 }
 
 /// Where a step the person allowed may lead: only from when it lands.
@@ -1432,6 +1570,8 @@ impl Job {
             from: String::new(),
             its: None,
             late: false,
+            record: None,
+            flow: None,
         }
     }
 
@@ -1485,6 +1625,9 @@ struct Asked {
     expects: Option<Until>,
     /// The page asked for it by itself, with no step of the agent leading there.
     unasked: bool,
+    /// Those of the step.
+    record: Option<Box<Recorded>>,
+    flow: Option<Box<Flowing>>,
 }
 
 /// What a page asks by itself.
@@ -1620,6 +1763,10 @@ pub struct Page {
     queue: VecDeque<(u64, String, Act, Duration, Instant, Option<Until>)>,
     /// The last step that acted in the page that is there.
     after: Option<After>,
+    /// The steps that were done, for a flow to be made of them.
+    records: VecDeque<Recorded>,
+    /// The person had the page since the last of them.
+    handled: bool,
     /// The tickets whose step is to be followed by reading the page.
     reads: Vec<(u64, Show)>,
     /// The result of such a step, for the reading that is first in line.
@@ -1719,6 +1866,8 @@ impl Page {
             early: false,
             queue: VecDeque::new(),
             after: None,
+            records: VecDeque::new(),
+            handled: false,
             reads: Vec::new(),
             result: None,
             pause: None,
@@ -1800,6 +1949,26 @@ impl Page {
                 text.push_str(&self.engine_note());
                 reply(&mut out, &[ticket], &text);
             }
+            Command::Recorded(last, done) => {
+                let text = if let Driver::Paused(_) = self.driver {
+                    "paused  the person has the page".into()
+                } else if self.theirs || self.driver == Driver::Person {
+                    NOT_YOURS.into()
+                } else {
+                    let mut draft = webflow::draft(self.records.make_contiguous(), last, done.as_deref());
+                    if let Ok(draft) = draft.as_mut()
+                        && self.handled
+                    {
+                        draft.notes.push("the person had the page after the last step; what they did there is no step of it".into());
+                    }
+                    match draft.and_then(|draft| serde_json::to_string(&draft).map_err(|e| e.to_string())) {
+                        Ok(json) if json.len() < REPLY => format!("ok\n{json}"),
+                        Ok(_) => "error  these steps are too long to be saved".into(),
+                        Err(why) => format!("error  {}", tidy(&why)),
+                    }
+                };
+                reply(&mut out, &[ticket], &text);
+            }
             command => {
                 let (command, More { reads, until, files, .. }) = command.first();
                 if let Driver::Paused(_) = self.driver {
@@ -1809,6 +1978,7 @@ impl Page {
                     let by = match act {
                         // The command line waits a little longer for these.
                         Act::Until(_) => now + timeout.unwrap_or(CHANGES).min(MOST_PATIENCE),
+                        Act::Seek { ref order, .. } if order.step.does == Does::Wait => now + timeout.unwrap_or(CHANGES).min(MOST_PATIENCE),
                         _ if until.is_some() => now + timeout.unwrap_or(PATIENCE).clamp(ONE_LOOK, MOST_PATIENCE),
                         _ => now + timeout.unwrap_or(PATIENCE).min(MOST_PATIENCE).saturating_sub(IN_TIME),
                     };
@@ -1875,6 +2045,10 @@ impl Page {
         self.document += 1;
         self.watching = None;
         self.after = None;
+        if let Some(Job { stage: Stage::Seek { tag, at, .. }, .. }) = &mut self.job {
+            // What was asked of the page before is not answered.
+            (*tag, *at) = (None, now);
+        }
         self.ready = false;
         let coming = self.coming.take();
         if matches!(self.driver, Driver::Agent(_)) && self.floor.is_some_and(|floor| self.state.behind < floor) {
@@ -2637,6 +2811,7 @@ impl Page {
                 Ok(Found::Stale) => self.stale(&mut out),
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
+            Stage::Seek { tag: Some(t), at, until } if t == tag => self.sought(result.and_then(|json| pagescript::parse_sought(&json)), (at, until), now, &mut out),
             Stage::Missed(t) if t == tag => match result.and_then(|json| pagescript::parse_done(&json)) {
                 // It could just then.
                 Ok(Found::Yes(())) => self.aimed(now, &mut out),
@@ -2698,6 +2873,7 @@ impl Page {
                 // Once it stands it is to come to rest, as after a click: some
                 // pages load more when they are scrolled (see `tick`).
                 Ok(Found::Yes(rolled)) if rolled.ms > 0 => {
+                    self.seen_as(rolled.seen.as_deref(), false);
                     let ms = Duration::from_millis(rolled.ms.into());
                     self.stage(Stage::Load { quiet: Some(now + ms) }, now);
                     if let Some(job) = &mut self.job {
@@ -2708,9 +2884,14 @@ impl Page {
                 Ok(Found::Yes(rolled))
                     if matches!(rolled.edge, Some(Edge::Bottom | Edge::All)) && self.job.as_ref().is_some_and(|job| !job.rest.stands) =>
                 {
+                    self.seen_as(rolled.seen.as_deref(), false);
                     self.settles(now);
                 }
                 Ok(Found::Yes(rolled)) => {
+                    // Of the answer after that nothing is known, nor needed.
+                    if rolled.seen.is_some() {
+                        self.seen_as(rolled.seen.as_deref(), false);
+                    }
                     let mut edge = rolled.edge;
                     if matches!(edge, Some(Edge::Bottom | Edge::All))
                         && let Some(job) = &mut self.job
@@ -3223,6 +3404,7 @@ impl Page {
                     let tag = self.eval(pagescript::missed(), &mut out);
                     self.stage(Stage::Missed(tag), now);
                 }
+                Stage::Seek { tag: None, at, until } if at <= now => self.seek(until, now, &mut out),
                 Stage::Ago(_) if late => self.unsettled(None, now, &mut out),
                 Stage::Load { quiet: Some(at) } if at <= now => {
                     if matches!(job.act, Act::Open { .. }) && !job.arrived {
@@ -3287,7 +3469,7 @@ impl Page {
     pub fn wake(&self) -> Option<Instant> {
         let job = self.job.as_ref().map(|job| {
             let at = match job.stage {
-                Stage::Load { quiet: Some(at) } | Stage::Settle { cap: at } | Stage::Aim { until: at } => at.min(job.until),
+                Stage::Load { quiet: Some(at) } | Stage::Settle { cap: at } | Stage::Aim { until: at } | Stage::Seek { tag: None, at, .. } => at.min(job.until),
                 Stage::Expect if self.dialog.is_none() => job.its.map_or(job.until, |at| at.min(job.until)),
                 _ => job.until,
             };
@@ -3322,7 +3504,7 @@ impl Page {
         if answer == Answer::Always && !site {
             return out;
         }
-        let Some(Asked { prompt, mut held, line, waiters, unasked, patience, expects, .. }) = self.asked.take() else { return out };
+        let Some(Asked { prompt, mut held, line, waiters, unasked, patience, expects, record, flow, .. }) = self.asked.take() else { return out };
         self.eval(pagescript::unmark(), &mut out);
         out.push(Effect::Redraw);
         let to = match &prompt.ask {
@@ -3347,6 +3529,7 @@ impl Page {
             self.note(line, "downloading");
             self.last = "you allowed the download".into();
             self.now.clear();
+            self.recorded(record, false);
             self.saving.push(Saving { id, name, prompt: prompt.id, line: Some(line), waiters });
             out.push(Effect::Download { id, go: true });
             return self.settle(out, now);
@@ -3366,6 +3549,7 @@ impl Page {
         job.prompt = Some(prompt.id);
         job.line = Some(line);
         job.expects = expects;
+        (job.record, job.flow) = (record, flow);
         job.rest.loaded = self.state.loading;
         match &held {
             Act::Click { .. } | Act::Press { .. } | Act::Type { .. } => {
@@ -3532,6 +3716,7 @@ impl Page {
         }
         self.eval(pagescript::watch(), &mut out);
         self.write(Verb::You, "took over".into(), "");
+        self.handled = true;
         // Taken again before the hand back ended: what was edited stays known.
         let pause = self.pause.get_or_insert_with(|| Pause {
             url: self.state.url.clone(),
@@ -3685,6 +3870,7 @@ impl Page {
     /// is answered with `error` and `why`, and the page is the person's.
     pub fn leave(&mut self, why: &str, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
+        self.records.clear();
         let mut tickets: Vec<u64> = self.queue.drain(..).map(|(ticket, ..)| ticket).collect();
         if let Some(job) = self.job.take() {
             if let Some(line) = job.line {
@@ -4016,6 +4202,7 @@ impl Page {
     fn start(&mut self, ticket: u64, name: String, mut act: Act, most: (Duration, Instant, Option<Until>), now: Instant, out: &mut Vec<Effect>) {
         let (patience, by, expects) = most;
         if self.driver == Driver::Person {
+            self.records.clear();
             self.theirs = self.shown != Shown::Blank;
             self.floor = None;
             self.driven = Some(now);
@@ -4049,7 +4236,7 @@ impl Page {
         }
         if matches!(
             act,
-            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Scroll { .. }
+            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Seek { .. }
         ) {
             // The page under an error page is not the one the agent asked for.
             match &self.shown {
@@ -4061,6 +4248,32 @@ impl Page {
             }
             if let Some(says) = self.waits_in_dialog() {
                 return self.finish(format!("error  {says}"), out);
+            }
+        }
+        if let Act::Seek { order, .. } = act {
+            if let Some(job) = &mut self.job {
+                job.flow = Some(Box::new(Flowing { step: order.step, looks: order.looks, found: None, lacks: String::new() }));
+            }
+            return self.seek((now + SEEKS).min(by.max(now + SEEK)), now, out);
+        }
+        self.begins(act, by, now, out);
+    }
+
+    /// The step `act` begins, now that it may.
+    fn begins(&mut self, act: Act, by: Instant, now: Instant, out: &mut Vec<Effect>) {
+        let page = self.here().to_string();
+        if let Some(job) = &mut self.job
+            && !job.flow.as_ref().is_some_and(|f| f.looks)
+        {
+            job.record = act.record().map(Box::new);
+            if let Some(record) = &mut job.record {
+                let seconds = by.saturating_duration_since(job.start).as_secs().max(1);
+                let kept = job.expects.as_ref().and_then(|until| until.kept(Some(seconds)));
+                record.step.until = kept.or(record.step.until.take().map(|w| webflow::Wait { seconds: Some(seconds), ..w }));
+                record.step.page = (record.step.does != Does::Open).then_some(page);
+                if let Some(flow) = &job.flow {
+                    (record.step.value, record.step.files) = (flow.step.value.clone(), flow.step.files.clone());
+                }
             }
         }
         match act {
@@ -4172,9 +4385,119 @@ impl Page {
                 let tag = self.eval(pagescript::look_at(None, id, true), out);
                 self.stage(Stage::Look(tag), now);
             }
-            // Only `hand_back` starts the one, and a prompt holds the other.
-            Act::HandBack | Act::Download { .. } => {}
+            // Only `hand_back` starts the one, a prompt holds the other, and the
+            // last became another step.
+            Act::HandBack | Act::Download { .. } | Act::Seek { .. } => {}
         }
+    }
+
+    /// Looks for the element of the step of a flow under way, or gives up once
+    /// that took `until` then. A step without one only needs its page.
+    fn seek(&mut self, until: Instant, now: Instant, out: &mut Vec<Effect>) {
+        let comes = self.state.leaving || (self.state.loading && !self.ready);
+        let here = self.here().to_string();
+        let Some(job) = &mut self.job else { return };
+        let Some(flow) = &mut job.flow else { return };
+        let there = !comes && flow.step.page.as_deref().is_none_or(|page| webflow::is_at(page, &here));
+        if there && now < until {
+            let Some(element) = &flow.step.element else { return self.finds_it(None, now, out) };
+            let script = pagescript::seek(self.next, element);
+            let tag = self.numbers(script, out);
+            return self.stage(Stage::Seek { tag: Some(tag), at: now, until }, now);
+        }
+        // One that loads is waited for as long as any.
+        if now < until || (comes && now < job.by) {
+            let until = if comes { until.max(now + 2 * SEEK) } else { until };
+            job.stage = Stage::Seek { tag: None, at: now + SEEK, until };
+            job.until = until + LOADS;
+            return;
+        }
+        let text = if comes {
+            format!("{NOTHING}the page is still loading")
+        } else if !there {
+            let place = flow.step.page.as_deref().map(webflow::told).unwrap_or_default();
+            let (nothing, what) = if flow.looks { ("error  ", "the flow is to end on") } else { (NOTHING, "this step is for") };
+            format!("{nothing}the page is {} at {}, and {what} {place}", self.name(), webflow::told(&here))
+        } else {
+            format!("{NOTHING}{}", flow.lacks)
+        };
+        self.finish(text, out);
+    }
+
+    /// The page told what there is of the element that is looked for since
+    /// `at`.
+    fn sought(&mut self, sought: Result<webfit::Sought, String>, (at, until): (Instant, Instant), now: Instant, out: &mut Vec<Effect>) {
+        let Some(job) = &mut self.job else { return };
+        let Some(Flowing { step: webflow::Step { element: Some(want), .. }, found, lacks, .. }) = job.flow.as_deref_mut() else { return };
+        let (one, why) = match &sought {
+            Ok(sought) => match webfit::choose(want, sought) {
+                Ok(at) => (sought.found[at].number, String::new()),
+                Err(not) => (None, not_it(want, &not, sought)),
+            },
+            Err(e) => (None, tidy(e)),
+        };
+        // One that was not there at first may be the first of several that
+        // come: it has to be the only one a moment later as well.
+        let sure = lacks.is_empty() || *found == one;
+        *found = one;
+        if let Some(id) = one.filter(|_| sure) {
+            return self.finds_it(Some(id), now, out);
+        }
+        if !why.is_empty() {
+            *lacks = why;
+        }
+        job.stage = Stage::Seek { tag: None, at: at.max(now) + SEEK, until };
+        job.until = until + LOADS;
+    }
+
+    /// The step of a flow becomes the step it is, on element `id`.
+    fn finds_it(&mut self, id: Option<u32>, now: Instant, out: &mut Vec<Effect>) {
+        let Some(job) = &mut self.job else { return };
+        let Act::Seek { order, files } = &job.act else { return };
+        let Some(act) = Act::found(order, files, id) else {
+            let text = format!("ok  {}", self.name());
+            return self.finish(text, out);
+        };
+        job.act = act.clone();
+        let (by, line) = (job.by, job.line);
+        self.now = act.doing();
+        if let Some(line) = line {
+            self.rewrite(line, act.subject());
+        }
+        self.begins(act, by, now, out);
+    }
+
+    /// The step under way acts on what is `seen`. `inside`: in a page inside
+    /// this one, where it cannot be found again.
+    fn seen_as(&mut self, seen: Option<&webfit::Seen>, inside: bool) {
+        let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) else { return };
+        let needs = !matches!(record.step.does, Does::Press | Does::Scroll) || seen.is_some();
+        match seen.map(webfit::Element::of) {
+            Some(Ok(element)) if !inside => record.step.element = Some(element),
+            Some(Err(why)) => record.problem = Some(why),
+            _ if inside => record.problem = Some("it is in a page inside this one".into()),
+            _ if needs => record.problem = Some("it is no element with a reference".into()),
+            _ => {}
+        }
+    }
+
+    /// Keeps `record`, a step that was done. `cut`: what it waited for did not
+    /// come.
+    fn recorded(&mut self, record: Option<Box<Recorded>>, cut: bool) {
+        let Some(mut record) = record.map(|r| *r).filter(|_| !self.theirs) else { return };
+        if cut && record.step.does == Does::Wait {
+            return;
+        }
+        if cut {
+            record.step.until = None;
+        }
+        record.cut = cut;
+        record.after_person = std::mem::take(&mut self.handled);
+        record.step.leads = Some(self.here().to_string());
+        if self.records.len() >= RECORDS {
+            self.records.pop_front();
+        }
+        self.records.push_back(record);
     }
 
     /// Whether the page an agent was told of before it was all there is on
@@ -4233,6 +4556,13 @@ impl Page {
         }
         self.now = act.doing();
         out.push(Effect::Redraw);
+        if let Some(why) = self.job.as_ref().and_then(|job| job.flow.as_ref()).and_then(|flow| differs(&flow.step, &target)) {
+            return self.finish(format!("{NOTHING}{why}"), out);
+        }
+        self.seen_as(target.seen.as_deref(), target.inside);
+        if let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) {
+            record.step.submits = target.submit.as_ref().map(goes_to);
+        }
         match act {
             Act::Type { id, text, .. } => {
                 if target.submit.is_some() {
@@ -4568,6 +4898,11 @@ impl Page {
         if word == "ok" && matches!(job.act, Act::Click { .. } | Act::Press { .. }) && !job.arrived && !job.late {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
+        // Also one that did what it does though its page took too long.
+        let cut = text.contains("\nnote  the step itself was done");
+        if word == "ok" || cut || (word == "loading" && job.begun()) {
+            self.recorded(job.record.take(), word != "ok");
+        }
         self.early |= word == "ok" && (job.came || job.stage == Stage::Watch) && self.state.loading;
         // One it has no room for is told with the next.
         self.untold = job.aside.take().or(self.untold.take()).filter(|_| !self.theirs);
@@ -4664,6 +4999,7 @@ impl Page {
     /// does, when it is not that step itself.
     fn ask(&mut self, ask: Ask, held: Option<Act>, out: &mut Vec<Effect>) {
         let gave = self.job.as_mut().and_then(|job| job.gave.take());
+        let (record, flow) = self.job.as_mut().map(|job| (job.record.take(), job.flow.take())).unwrap_or_default();
         let (line, tickets, prior, act, patience, expects) = match self.job.take() {
             Some(job) => (job.line, job.tickets, job.prompt, Some(job.act), job.patience, job.expects),
             None => (None, Vec::new(), None, None, PATIENCE, None),
@@ -4715,7 +5051,7 @@ impl Page {
         if let Some(want) = self.wants.front_mut() {
             want.seen = None;
         }
-        self.asked = Some(Asked { prompt, held, line, waiters: Vec::new(), seen: None, patience, expects, unasked: false });
+        self.asked = Some(Asked { prompt, held, line, waiters: Vec::new(), seen: None, patience, expects, unasked: false, record, flow });
     }
 
     /// `patience`: how long the one who waits does so, which the step waited
@@ -5012,6 +5348,46 @@ fn local_port(url: &str) -> Option<u16> {
     LOOPBACK.contains(&host.as_str()).then_some(port.unwrap_or(default))
 }
 
+/// Why `want` is not found, with what comes nearest to it.
+fn not_it(want: &webfit::Element, not: &webfit::Not, sought: &webfit::Sought) -> String {
+    let what = tidy(&want.words());
+    let why = match not {
+        webfit::Not::None => format!("there is no {what}"),
+        webfit::Not::Several(n) => format!("{n} fit {what}, and nothing tells which is meant"),
+        webfit::Not::Alike(n) => format!("{what} was one of {n} when this was saved, and nothing told them apart"),
+        webfit::Not::Elsewhere { was, is } => format!("{what} goes to {} now, and went to {} when this was saved", tidy(is), tidy(was)),
+    };
+    let near: String = webfit::nearest(want, sought).into_iter().map(|t| format!("\nnearest  {}", tidy(&webfit::line(t)))).collect();
+    why + &near
+}
+
+/// Why `target`, about to be acted on, is not what `step` of a flow means, if
+/// it is not: the page had time to change it since it was found.
+fn differs(step: &webflow::Step, target: &Target) -> Option<String> {
+    let want = step.element.as_ref()?;
+    let Some(seen) = &target.seen else { return Some("what was found is no longer what it was".into()) };
+    let mut found = vec![seen.it.clone()];
+    found.extend(seen.others.iter().cloned());
+    let sought = webfit::Sought { found, ..webfit::Sought::default() };
+    match webfit::choose(want, &sought) {
+        Ok(0) => {}
+        Ok(_) => return Some(format!("{} is another element now", tidy(&want.words()))),
+        Err(not) => return Some(not_it(want, &not, &sought)),
+    }
+    let form = |to: &Option<String>| match to.as_deref() {
+        None => "no form".to_string(),
+        Some("") => "a form to no site".into(),
+        Some(to) => format!("a form to {to}"),
+    };
+    let to = target.submit.as_ref().map(goes_to);
+    (step.submits != to).then(|| format!("{} sends {} now, and sent {} when this was saved", tidy(&want.words()), form(&to), form(&step.submits)))
+}
+
+/// The site a form goes to, as a flow keeps it.
+fn goes_to(submit: &Submit) -> String {
+    webflow::origin(&submit.action).unwrap_or_default()
+}
+
 /// The script of what lands on the page: a click or a key.
 fn lands(act: &Act) -> Option<String> {
     match act {
@@ -5302,7 +5678,7 @@ fn site_name(host: &str) -> bool {
 
 /// The host of an http or https URL, lower case, and its port. `None` also
 /// when the host could be read in more than one way.
-fn authority(url: &str) -> Option<(String, Option<u16>)> {
+pub fn authority(url: &str) -> Option<(String, Option<u16>)> {
     let (scheme, rest) = url.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;
@@ -6402,6 +6778,134 @@ mod tests {
         // The step is over, and so is what was allowed for it.
         let Some(Effect::Guard(Some(hosts))) = p.out.first() else { panic!("{:?}", p.out) };
         assert!(!hosts.contains(&"pay.example".to_string()));
+    }
+
+    // --- Steps of a flow ---
+
+    /// What the page tells of the button `name` of its own.
+    fn traits(name: &str, to: Option<&str>) -> serde_json::Value {
+        json!({ "ref": 5, "kind": "button", "name": name, "sends": to.map(|to| json!({ "to": to, "method": "post" })), "others": [], "place": [1, 1] })
+    }
+
+    /// The button about to be pressed, which sends a form or none.
+    fn told(name: &str, to: Option<&str>) -> serde_json::Value {
+        let mut told = to.map_or_else(button, |to| form(&format!("{to}/send")));
+        told["seen"] = traits(name, to);
+        told
+    }
+
+    fn sought(names: &[&str], to: Option<&str>) -> serde_json::Value {
+        json!({ "found": names.iter().map(|n| traits(n, to)).collect::<Vec<_>>(), "over": false, "near": [], "next": 9 })
+    }
+
+    /// The step of a flow that presses `Send`, as `nyx web flow` asks for it.
+    fn send_step(to: Option<&str>) -> Command {
+        let element = webfit::Element::of(&serde_json::from_value(traits("Send", to)).unwrap()).unwrap();
+        let step = webflow::Step { page: Some(URL.into()), element: Some(element), submits: to.map(String::from), ..webflow::Step::new(Does::Click) };
+        let order = webflow::Order { step, text: None, files: Vec::new(), looks: false };
+        parse_command(&order.words().unwrap()).unwrap()
+    }
+
+    fn kept(p: &mut Pane) -> Vec<Does> {
+        p.page.records.iter().map(|r| r.step.does).collect()
+    }
+
+    #[test]
+    fn a_step_of_a_flow_is_done_as_the_step_it_is() {
+        let mut p = Pane::open();
+        assert_eq!(kept(&mut p), [Does::Open]);
+        p.run(2, send_step(None));
+        assert!(!p.ran(pagescript::describe(5)), "it is looked for first");
+        p.answer_eval(sought(&["Send"], None));
+        assert!(p.ran(pagescript::describe(5)));
+        p.answer_eval(told("Send", None));
+        assert!(p.ran(pagescript::click(5)));
+        p.answer_eval(done());
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(kept(&mut p), [Does::Open, Does::Click]);
+        assert_eq!(p.log().last().unwrap().0, Verb::Click);
+    }
+
+    #[test]
+    fn a_step_of_a_flow_does_nothing_when_what_it_means_is_not_there() {
+        for (names, why) in [(&[][..], "there is no button “Send”"), (&["Send", "Send"], "2 fit button “Send”")] {
+            let mut p = Pane::open();
+            p.run(2, send_step(None));
+            for _ in 0..40 {
+                if p.page.job.is_none() {
+                    break;
+                }
+                if p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("__nyx.seek"))) {
+                    p.answer_eval(sought(names, None));
+                }
+                assert!(!p.ran(pagescript::click(5)));
+                p.pass(150);
+            }
+            let said = p.said(2);
+            assert!(said.starts_with(NOTHING) && said.contains(why), "{said}");
+            assert_eq!(kept(&mut p), [Does::Open]);
+        }
+        // Another page: it is not even looked for.
+        let mut p = Pane::open();
+        p.state("https://docs.nyx.test/other", "Other", false);
+        p.run(2, send_step(None));
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Eval { .. })));
+        p.pass(3100);
+        assert!(p.said(2).contains("docs.nyx.test/other, and this step is for docs.nyx.test/surface"), "{:?}", p.out);
+    }
+
+    #[test]
+    fn what_changed_since_it_was_found_is_not_pressed() {
+        let shop = Some("https://docs.nyx.test");
+        for (then, why) in [
+            (told("Delete", shop), "there is no button “Send”"),
+            (told("Send", Some("https://evil.example")), "goes to https://evil.example (post) now"),
+            (told("Send", None), ""),
+            (form("https://docs.nyx.test/send"), "no longer what it was"),
+        ] {
+            let mut p = Pane::open();
+            p.run(2, send_step(shop));
+            p.answer_eval(sought(&["Send"], shop));
+            p.answer_eval(then);
+            assert!(!p.ran(pagescript::click(5)) && p.prompt().is_none());
+            assert!(p.said(2).starts_with(NOTHING) && p.said(2).contains(why), "{:?}", p.out);
+        }
+        // Also while the person looked at the question.
+        let mut p = Pane::open();
+        p.run(2, send_step(shop));
+        p.answer_eval(sought(&["Send"], shop));
+        p.answer_eval(told("Send", shop));
+        assert!(p.said(2).starts_with("needs-permission p1"), "{:?}", p.out);
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        // The script compares the form with what the person saw, as ever.
+        p.answer_eval(json!({ "error": "what the form sends has changed, so it was not pressed" }));
+        assert_eq!(p.said(3), "error  what the form sends has changed, so it was not pressed");
+        assert_eq!(kept(&mut p), [Does::Open]);
+    }
+
+    #[test]
+    fn taking_over_ends_the_step_of_a_flow_that_is_looked_for() {
+        let mut p = Pane::open();
+        p.run(2, send_step(None));
+        let tag = p.tag_of("seek");
+        p.take_over();
+        assert!(p.said(2).starts_with("paused  "), "{:?}", p.out);
+        p.answer_tag(tag, sought(&["Send"], None));
+        assert!(!p.ran(pagescript::describe(5)) && p.page.job.is_none());
+        // What is asked meanwhile stays the person's.
+        p.run(3, Command::Recorded(None, None));
+        assert!(p.said(3).starts_with("paused  "));
+        p.hand_back();
+        assert!(p.page.handled);
+    }
+
+    #[test]
+    fn what_was_seen_before_the_page_was_the_agents_is_not_kept() {
+        let mut p = Pane::open();
+        p.page.leave("gone", p.now);
+        assert!(p.page.records.is_empty());
     }
 
     fn files(list: &[&str]) -> Vec<PathBuf> {

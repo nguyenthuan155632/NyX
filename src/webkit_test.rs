@@ -1,7 +1,8 @@
 //! A real WKWebView, driven through the app's own rules (`browsing::Page`)
 //! as in the app: only its window is left out, and nothing is shown, takes the
 //! focus or asks for anything. WebKit needs the main thread, so this is a
-//! program of its own: `cargo test -p nyx --test webkit -- --ignored`.
+//! program of its own: `cargo test -p nyx --test webkit -- --ignored`, with the
+//! names of some of it (such as `flow`) for only that.
 #![allow(dead_code, unused_imports, unused_macros)]
 
 mod actions;
@@ -50,6 +51,9 @@ mod webchanges;
 mod webdialogs;
 mod webdownloads;
 mod webfind;
+mod webfit;
+mod webflow;
+mod webflowrun;
 mod webhistory;
 mod webmarks;
 mod webocr;
@@ -79,7 +83,7 @@ mod real {
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, msg_send_id, sel};
 
-    use crate::browsing::{Effect, Page, Profile, Shared, parse_command};
+    use crate::browsing::{Answer, Effect, Page, Profile, Shared, parse_command};
     use crate::webview::browser::{self, Browser, Event};
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
@@ -96,11 +100,16 @@ mod real {
         folder: Folder,
         snapshots: Vec<Duration>,
         asked: Option<Instant>,
+        /// The person may be asked something.
+        asks: bool,
     }
 
     /// A window that says it shows, though it never does: a page that is hidden
     /// stops its animations, and those are to be seen through.
     fn window_class() -> &'static AnyClass {
+        if let Some(class) = AnyClass::get("NyXTestWindow") {
+            return class;
+        }
         extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
             Bool::YES
         }
@@ -142,6 +151,7 @@ mod real {
                 folder: Folder::new(),
                 snapshots: Vec::new(),
                 asked: None,
+                asks: false,
             };
             rig.size(1000.0, 700.0);
             rig
@@ -177,7 +187,7 @@ mod real {
                     other => panic!("{other:?}"),
                 }
             }
-            assert_eq!(self.page.view().prompt, None, "nobody is asked anything");
+            assert!(self.asks || self.page.view().prompt.is_none(), "nobody is asked anything");
         }
 
         fn look(&mut self) {
@@ -263,14 +273,48 @@ mod real {
         fn file(&self, name: &str) -> PathBuf {
             self.folder.0.join(name)
         }
+
+        fn log(&self) -> String {
+            format!("{:?}", self.page.view().log)
+        }
+
+        fn allows(&mut self) -> bool {
+            let Some(id) = self.page.view().prompt.map(|p| p.id) else { return false };
+            self.page.seen(id, Instant::now());
+            std::thread::sleep(Duration::from_millis(510));
+            let effects = self.page.answer(Answer::Once, id, Instant::now());
+            self.effects(effects);
+            true
+        }
     }
 
+    /// Runs what is named, or all of it, each in a page of its own.
     pub fn all() {
-        let mut rig = Rig::new();
-        reads(&mut rig);
-        testsite::sees_little(&mut rig);
-        costs(&mut rig);
-        println!("all good");
+        type Test = fn(&mut Rig);
+        let flows = testsite::FLOWS.map(|(name, _)| name);
+        let tests: [(&str, Test); 3] = [("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
+        let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
+        let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
+        let mut ran = 0;
+        let mut run = |name: &str, test: &dyn Fn(&mut Rig)| {
+            if wanted(name) {
+                let began = Instant::now();
+                test(&mut Rig::new());
+                println!("{name}: good, {:?}", began.elapsed());
+                ran += 1;
+            }
+        };
+        for (name, test) in tests {
+            run(name, &|rig| test(rig));
+        }
+        for (name, (_, test)) in flows.into_iter().zip(testsite::FLOWS) {
+            run(name, &|rig| {
+                rig.asks = true;
+                test(rig);
+            });
+        }
+        assert!(ran > 0, "nothing is called {named:?}");
+        println!("all good, {ran} run");
     }
 
     /// What there was before, which only ran in Chrome so far.

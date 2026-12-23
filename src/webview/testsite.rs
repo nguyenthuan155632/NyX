@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use nyx_sight::Image;
 use nyx_sight::tokens::{Anthropic, ImageTokens};
 
+use crate::webbatch;
+use crate::webflow::Store;
+use crate::webflowrun;
+
 /// A request: its method, path with the query, cookies and body.
 pub struct Request {
     pub method: String,
@@ -111,6 +115,10 @@ pub trait Drives {
     fn web(&mut self, words: &[&str], timeout: Option<Duration>) -> String;
     /// Where a file of this name goes.
     fn file(&self, name: &str) -> PathBuf;
+    /// What the person sees of what was done.
+    fn log(&self) -> String;
+    /// The person allows what they are asked; whether they were.
+    fn allows(&mut self) -> bool;
 }
 
 /// Text that is only in a picture, a spinner and a caret that never stop, and
@@ -288,4 +296,377 @@ pub fn sees_little(rig: &mut dyn Drives) {
         let read = rig.web(&["read"], None);
         assert!(!read.contains("--ocr"), "{n}: {read}");
     }
+}
+
+// --- Workflows ------------------------------------------------------------------
+
+type Scenario = fn(&mut dyn Drives);
+
+/// What is checked of `nyx web flow` in both engines, by name.
+pub const FLOWS: [(&str, Scenario); 5] =
+    [("flow-again", flow_again), ("flow-stops", flow_stops), ("flow-equals", flow_equals), ("flow-login", flow_login), ("flow-costs", flow_costs)];
+
+/// Never to be found anywhere but in the form it was typed into.
+const SECRET: &str = "open sesame 77";
+
+/// A shop, whose pages are laid out as `v` in their address says.
+fn shop(r: &Request, port: u16) -> (String, String) {
+    let (path, query) = r.path.split_once('?').unwrap_or((&r.path, ""));
+    let v = query.split('&').find_map(|p| p.strip_prefix("v=")).unwrap_or("1");
+    let to = |to: &str| (format!("303 See Other\r\nLocation: {to}"), String::new());
+    match path {
+        "/shop" => html(&shop_page(v, port)),
+        "/login" if r.method == "POST" => {
+            if r.body.contains("open+sesame+77") && r.body.contains("anna") { to("/orders") } else { html("Wrong password") }
+        }
+        "/login" => html(r#"<h1>Sign in</h1><form method=post action=/login><label>Email <input name=email></label><label>Password <input name=pw type=password></label><button>Sign in</button></form>"#),
+        "/orders" => html(&format!("<h1>Orders</h1><table><tr><th>Order<th>Customer<th>Status<th></tr>{}</table>", rows(&["8841", "8842", "8843"], "/pay"))),
+        "/pay" => to(&format!("/paid/{}", r.body.trim_start_matches("id="))),
+        path if path.starts_with("/paid/") => html(&format!("<h1>Thank you</h1><p>Paid order {}</p><button onclick=\"out.textContent='Receipt sent'\">Send receipt</button><p id=out></p>", &path[6..])),
+        "/done" if r.method == "POST" => html(&format!("<h1>All done</h1><p>{}</p>", r.body)),
+        "/twins" => html(&twins(v)),
+        _ => ("404 Not Found\r\nContent-Type: text/plain".into(), "nothing here".into()),
+    }
+}
+
+fn rows(orders: &[&str], pay: &str) -> String {
+    orders.iter().map(|n| format!("<tr><td>{n}<td>Customer {n}<td>Open<td><form method=post action={pay}><input type=hidden name=id value={n}><button>Pay</button></form></tr>")).collect()
+}
+
+fn shop_page(v: &str, port: u16) -> String {
+    let to = if v == "elsewhere" { format!("http://localhost:{port}/done") } else { "/done".into() };
+    let click = "onclick=\"out.textContent='Counted ' + note.value.length\"";
+    match v {
+        // The same words in another order, with other attributes, in what
+        // comes only after a while.
+        "2" => format!(
+            r#"<nav><a href=/shop>Shop</a> <button>Menu</button></nav><div id=late></div><p id=out></p><template id=t><aside><h2>Send it</h2><form method=post action=/done><input type=hidden name=w value=2>
+            <button class=x7 id=b9f3a1><span>Send</span></button></form></aside><main><h1>New shop</h1><section><button id=k2 {click}>Count</button><div><label for=note>Note</label><textarea id=note name=n2></textarea></div></section></main></template>
+            <script>setTimeout(() => late.append(t.content), 400)</script>"#
+        ),
+        "renamed" => format!(r#"<h1>Shop</h1><label>Note <textarea id=note name=note></textarea></label><button id=count {click}>Count letters</button><p id=out></p><form method=post action={to}><button>Send</button></form>"#),
+        _ => format!(r#"<h1>Shop</h1><label>Note <textarea id=note name=note></textarea></label><button id=count {click}>Count</button><p id=out></p><form method=post action={to}><button>Send</button></form>"#),
+    }
+}
+
+/// Buttons that are called the same: in cards, or with nothing around them.
+fn twins(v: &str) -> String {
+    let card = |n: &str| format!("<div class=card><div>Room {n}</div><div><button onclick=\"out.textContent='Booked {n}'\">Book</button></div></div>");
+    let bare = "<button onclick=\"out.textContent='Bare'\">Go</button>";
+    let cards: String = match v {
+        "1" => ["Rose", "Lily", "Iris"].map(card).concat(),
+        "turned" => ["Iris", "Fern", "Lily", "Rose"].map(card).concat(),
+        _ => ["Rose", "Iris"].map(card).concat(),
+    };
+    format!("<h1>Rooms</h1>{cards}{bare}{}<p id=out></p>", if v == "single" { "" } else { bare })
+}
+
+/// Runs `nyx web flow` with `args`, its files in the folder of the test.
+fn flow(rig: &mut dyn Drives, args: &[&str], input: &str) -> String {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let folder = rig.file("data");
+    let with = webflowrun::With { store: Store::new(&folder), most: None, input: &mut || Ok(input.to_string()), cwd: folder.clone() };
+    let said = webflowrun::flow(&args, with, &mut |words, timeout| Ok(rig.web(&words.iter().map(String::as_str).collect::<Vec<_>>(), timeout))).unwrap();
+    println!("flow {args:?}\n    {}", said.replace('\n', "\n    "));
+    said
+}
+
+/// The same, with the person allowing all they are asked, as the replies say it
+/// goes on: that of the last, and how often they were asked.
+fn through(rig: &mut dyn Drives, args: &[&str], input: &str) -> (String, usize) {
+    let (mut said, mut asked) = (flow(rig, args, input), 0);
+    while said.starts_with("needs-permission") {
+        assert!(rig.allows());
+        asked += 1;
+        let words: Vec<String> = said.rsplit("nyx web flow run ").next().unwrap().split_whitespace().map(String::from).collect();
+        let after = |flag: &str| words.iter().position(|w| w == flag).map(|at| words[at + 1].clone());
+        let (prompt, from) = (after("--wait").unwrap(), after("--from").unwrap());
+        said = flow(rig, &[args, &["--wait", &prompt, "--from", &from]].concat(), input);
+    }
+    (said, asked)
+}
+
+/// One command, with the person allowing what it asks.
+fn allowed(rig: &mut dyn Drives, words: &[&str]) -> String {
+    let mut said = rig.web(words, None);
+    while said.starts_with("needs-permission") {
+        assert!(rig.allows());
+        let prompt = said.split_whitespace().nth(1).unwrap().to_string();
+        said = rig.web(&["wait", &prompt], None);
+    }
+    assert!(said.starts_with("ok"), "{words:?}: {said}");
+    said
+}
+
+/// The reference before the `n`th `name` in `text`.
+fn mark(text: &str, name: &str, n: usize) -> String {
+    let (at, _) = text.match_indices(name).nth(n).unwrap_or_else(|| panic!("no {name:?} in {text}"));
+    let start = text[..at].rfind("[e").unwrap() + 1;
+    text[start..].split([' ', ']']).next().unwrap().into()
+}
+
+#[track_caller]
+fn has(text: &str, what: &str) {
+    assert!(text.contains(what), "{what:?} in {text}");
+}
+
+/// Does the steps of the shop by hand, and saves them.
+fn shop_flow(rig: &mut dyn Drives, server: &Server) {
+    let page = rig.web(&["open", &server.url("/shop?v=1"), "--read"], None);
+    allowed(rig, &["type", &mark(&page, " field Note", 0), "Xin chào 12345"]);
+    allowed(rig, &["click", &mark(&page, " Count]", 0), "--until-text", "Counted 14"]);
+    // What went wrong, and what only looks, is no step.
+    assert!(rig.web(&["click", "e999"], None).starts_with("stale-ref"));
+    rig.web(&["read", "--find", "Counted"], None);
+    allowed(rig, &["click", &mark(&page, " Send]", 0)]);
+    let said = flow(rig, &["save", "shop", "--done-text", "All done"], "");
+    has(&said, "ok  saved shop, 4 steps, v, note\nrun  nyx web flow run shop v=… note=…");
+}
+
+/// A flow runs again, also on a page that looks different and is called the
+/// same.
+fn flow_again(rig: &mut dyn Drives) {
+    use std::os::unix::fs::PermissionsExt;
+    let server = Server::start(shop);
+    shop_flow(rig, &server);
+    let file = rig.file("data/web-flows/shop.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("Xin") && !text.contains("v=1") && text.contains("v={v}"), "{text}");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(file.parent().unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(server.times("POST", "/done"), 1);
+    // The same length, or the text that is waited for would be another.
+    for (n, v) in ["v=1", "v=2"].into_iter().enumerate() {
+        let (said, asked) = through(rig, &["run", "shop", v, "note=Hello, world 1", "--find", "done"], "");
+        has(&said, if asked > 0 { "ok  the end of shop is as it was saved" } else { "of shop done\nstep 1  open " });
+        has(&said, "# All done");
+        assert_eq!(server.times("POST", "/done"), 2 + n);
+    }
+    let said = flow(rig, &["run", "shop", "v=1"], "");
+    assert_eq!(said, "error  missing note; nothing was run");
+    let said = flow(rig, &["run", "shop", "v=1", "note=x", "more=1"], "");
+    assert_eq!(said, "error  a value is for no parameter of it; it has v, note; nothing was run");
+    has(&flow(rig, &["save", "shop"], ""), "error  there is a flow shop already; --replace takes its place");
+    has(&flow(rig, &["list"], ""), "ok  1 flow\nshop  4 steps, v, note");
+    has(&flow(rig, &["show", "shop"], ""), "step 2  type {note} into text area “Note”, on 127.0.0.1:");
+}
+
+/// It stops at what is not there, or goes elsewhere, and goes on after that
+/// was dealt with.
+fn flow_stops(rig: &mut dyn Drives) {
+    let server = Server::start(shop);
+    shop_flow(rig, &server);
+    let sent = server.times("POST", "/done");
+    let said = flow(rig, &["run", "shop", "v=renamed", "note=Hello, world 1"], "");
+    has(&said, "error  nothing was done: there is no button “Count”\nstep 1  open ");
+    has(&said, "\nstep 3  click button “Count” until “Counted 14”: error\nstep 4: not run\nnearest  e");
+    has(&said, " button “Count letters”");
+    has(&said, "\nnote  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save shop --replace after that keeps it as it is now");
+    // By hand, on from there, and kept.
+    let near = said.split("nearest  ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+    allowed(rig, &["click", &near, "--until-text", "Counted 14"]);
+    let (said, asked) = through(rig, &["run", "shop", "--from", "4"], "");
+    has(&said, if asked > 0 { "the end of shop is" } else { "1 step of shop done\nstep 4  click button “Send”: ok" });
+    assert_eq!(server.times("POST", "/done"), sent + 1);
+    has(&flow(rig, &["save", "shop", "--replace"], ""), "ok  saved shop, 4 steps, v, note\n");
+    let (said, _) = through(rig, &["run", "shop", "v=renamed", "note=Hello, world 1"], "");
+    assert!(said.starts_with("ok  "), "{said}");
+    let sent = server.times("POST", "/done");
+    has(&flow(rig, &["run", "shop", "v=1", "note=Hello, world 1"], ""), "there is no button “Count letters”");
+
+    // The same button, whose form goes to another site: not even asked about.
+    shop_flow_anew(rig, &server);
+    let posts = server.times("POST", "/done");
+    let (said, asked) = through(rig, &["run", "shop", "v=elsewhere", "note=Hello, world 1"], "");
+    has(&said, "error  nothing was done: button “Send” goes to http://localhost:");
+    assert_eq!((asked, server.times("POST", "/done")), (0, posts));
+    assert!(posts > sent);
+    // A page that is another one.
+    has(&flow(rig, &["run", "shop", "--from", "4"], ""), "error  nothing was done: button “Send” goes to");
+    rig.web(&["open", &server.url("/twins")], None);
+    has(&flow(rig, &["run", "shop", "--from", "4"], ""), "/twins, and this step is for 127.0.0.1:");
+}
+
+fn shop_flow_anew(rig: &mut dyn Drives, server: &Server) {
+    flow(rig, &["delete", "shop"], "");
+    shop_flow(rig, server);
+}
+
+/// One of several that are called the same is told by its card, or not at all.
+fn flow_equals(rig: &mut dyn Drives) {
+    let server = Server::start(shop);
+    let page = rig.web(&["open", &server.url("/twins?v=1"), "--read"], None);
+    allowed(rig, &["click", &mark(&page, " Book]", 1), "--until-text", "Booked Lily"]);
+    has(&flow(rig, &["save", "book"], ""), "ok  saved book, 2 steps, v");
+    has(&flow(rig, &["run", "book", "v=turned", "--find", "Booked"], ""), "\nBooked Lily");
+    let said = flow(rig, &["run", "book", "v=gone"], "");
+    has(&said, "there is no button “Book”, row “Room Lily”");
+    has(&said, "nearest  e");
+    // Nothing tells these two apart: not now, and not when one of them is left.
+    rig.web(&["open", &server.url("/twins?v=1")], None);
+    let page = page_of(rig);
+    allowed(rig, &["click", &mark(&page, " Go]", 1)]);
+    has(&flow(rig, &["save", "go"], ""), "note  nothing tells the element of step 2 from its equals, so a run stops there");
+    for v in ["v=1", "v=single"] {
+        has(&flow(rig, &["run", "go", v], ""), "button “Go” was one of 2 when this was saved, and nothing told them apart");
+    }
+    // One that was alone, of two that are there now.
+    rig.web(&["open", &server.url("/twins?v=single")], None);
+    let page = page_of(rig);
+    allowed(rig, &["click", &mark(&page, " Go]", 0)]);
+    has(&flow(rig, &["save", "alone"], ""), "ok  saved alone");
+    has(&flow(rig, &["run", "alone", "v=1"], ""), "2 fit button “Go”, and nothing tells which is meant");
+    has(&rig.web(&["read"], None), "Rooms");
+    assert!(!page_of(rig).contains("Bare"), "nothing was clicked");
+}
+
+fn page_of(rig: &mut dyn Drives) -> String {
+    rig.web(&["read"], None)
+}
+
+/// A login, then the button of a row; the password is nowhere.
+fn flow_login(rig: &mut dyn Drives) {
+    let server = Server::start(shop);
+    login_by_hand(rig, &server, "8842");
+    let saved = flow(rig, &["save", "pay", "--done-text", "Thank you"], "");
+    has(&saved, "ok  saved pay, 5 steps, email, password (secret)");
+    let input = format!("email=anna@example.test\npassword={SECRET}\n");
+    let missing = flow(rig, &["run", "pay", "email=anna@example.test"], "");
+    assert_eq!(missing, "error  missing password (secret); nothing was run");
+    let (said, asked) = through(rig, &["run", "pay", "-", "--read"], &input);
+    assert!(said.starts_with("ok  "), "{said}");
+    has(&said, "Paid order 8842");
+    // The password, the login and the payment, where the person is asked.
+    assert!(asked == 0 || asked == 3, "{asked}");
+    let first = flow(rig, &["run", "pay", "-"], &input);
+    if asked > 0 {
+        has(&first, "needs-permission p");
+        has(&first, "step 3  type {password} into field “Password”: needs-permission\nsteps 4-5: not run\nnote  the rest never runs by itself");
+    }
+    assert_eq!(server.times("POST", "/pay"), if asked > 0 { 2 } else { 3 }, "each run once");
+    // The person sees what else was typed, as ever.
+    assert!(!rig.log().contains("sesame"), "{}", rig.log());
+    let mut all = saved + &missing + &said + &first;
+    for file in std::fs::read_dir(rig.file("data/web-flows")).unwrap() {
+        all.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
+    }
+    assert!(!all.contains("sesame") && !all.contains("anna@"), "{all}");
+}
+
+fn login_by_hand(rig: &mut dyn Drives, server: &Server, order: &str) {
+    let page = rig.web(&["open", &server.url("/login"), "--read"], None);
+    allowed(rig, &["type", &mark(&page, " field Email", 0), "anna@example.test"]);
+    allowed(rig, &["type", &mark(&page, " field Password", 0), SECRET]);
+    allowed(rig, &["click", &mark(&page, " Sign in]", 0)]);
+    let page = page_of(rig);
+    let row = page.lines().find(|l| l.starts_with(order)).unwrap();
+    allowed(rig, &["click", &mark(row, " Pay]", 0)]);
+}
+
+/// What an agent sent and was told.
+struct Cost {
+    began: Instant,
+    commands: usize,
+    read: usize,
+}
+
+impl Cost {
+    fn new() -> Cost {
+        Cost { began: Instant::now(), commands: 0, read: 0 }
+    }
+
+    fn add(&mut self, said: &str) {
+        self.commands += 1;
+        self.read += said.chars().count();
+    }
+
+    fn tell(self, what: &str) {
+        println!("  COST {what}: {} commands, {} characters read, {:?}", self.commands, self.read, self.began.elapsed());
+    }
+
+    /// One command, with a `wait` for each question.
+    fn one(&mut self, rig: &mut dyn Drives, words: &[&str]) -> String {
+        let mut said = rig.web(words, None);
+        self.add(&said);
+        while said.starts_with("needs-permission") {
+            assert!(rig.allows());
+            let prompt = said.split_whitespace().nth(1).unwrap().to_string();
+            said = rig.web(&["wait", &prompt], None);
+            self.add(&said);
+        }
+        assert!(said.starts_with("ok"), "{words:?}: {said}");
+        said
+    }
+
+    /// A batch, and the rest of it after each question.
+    fn batch(&mut self, rig: &mut dyn Drives, list: &[String]) -> String {
+        let mut left = list.to_vec();
+        loop {
+            let steps: Vec<_> = left
+                .iter()
+                .map(|line| {
+                    let words = webbatch::split(line).unwrap();
+                    webbatch::Step::new(&words, words.clone(), None).unwrap()
+                })
+                .collect();
+            let said = webbatch::run(&steps, None, |step, timeout| Ok(rig.web(&step.words.iter().map(String::as_str).collect::<Vec<_>>(), timeout))).unwrap();
+            self.add(&said);
+            if !said.starts_with("needs-permission") {
+                assert!(said.starts_with("ok"), "{said}");
+                return said;
+            }
+            assert!(rig.allows());
+            let done = said.lines().filter(|l| l.starts_with("step ") && !l.ends_with("not run")).count();
+            left.drain(..done);
+            left.insert(0, format!("wait {}", said.split_whitespace().nth(1).unwrap()));
+        }
+    }
+}
+
+/// What eight steps cost: one by one, as batches, and as a flow.
+fn flow_costs(rig: &mut dyn Drives) {
+    let server = Server::start(shop);
+    let login = server.url("/login");
+    let pay = |page: &str| mark(page.lines().find(|l| l.starts_with("8842")).unwrap(), " Pay]", 0);
+    let mut cost = Cost::new();
+    let page = cost.one(rig, &["open", &login, "--read"]);
+    cost.one(rig, &["type", &mark(&page, " field Email", 0), "anna@example.test"]);
+    cost.one(rig, &["type", &mark(&page, " field Password", 0), SECRET]);
+    cost.one(rig, &["click", &mark(&page, " Sign in]", 0)]);
+    let page = cost.one(rig, &["read"]);
+    cost.one(rig, &["click", &pay(&page)]);
+    let page = cost.one(rig, &["read"]);
+    cost.one(rig, &["click", &mark(&page, " Send receipt]", 0), "--until-text", "Receipt sent"]);
+    cost.one(rig, &["scroll", "bottom"]);
+    cost.one(rig, &["press", "Escape"]);
+    cost.tell("one by one");
+    let saved = flow(rig, &["save", "receipt", "--done-text", "Receipt sent"], "");
+    has(&saved, "ok  saved receipt, 8 steps");
+
+    let mut cost = Cost::new();
+    let page = cost.one(rig, &["open", &login, "--read"]);
+    let page = cost.batch(rig, &[
+        format!("type {} anna@example.test", mark(&page, " field Email", 0)),
+        format!("type {} \"{SECRET}\"", mark(&page, " field Password", 0)),
+        format!("click {} --read", mark(&page, " Sign in]", 0)),
+    ]);
+    // After a question the page is not read by itself.
+    let page = if page.contains(" Pay]") { page } else { cost.one(rig, &["read"]) };
+    let page = cost.batch(rig, &[format!("click {} --read", pay(&page))]);
+    let page = if page.contains("Send receipt]") { page } else { cost.one(rig, &["read"]) };
+    cost.batch(rig, &[format!("click {} --until-text \"Receipt sent\"", mark(&page, " Send receipt]", 0)), "scroll bottom".into(), "press Escape".into()]);
+    cost.tell("as batches");
+
+    let mut cost = Cost::new();
+    let input = format!("email=anna@example.test\npassword={SECRET}\n");
+    let mut said = flow(rig, &["run", "receipt", "-"], &input);
+    cost.add(&said);
+    while said.starts_with("needs-permission") {
+        assert!(rig.allows());
+        let hint: Vec<String> = said.rsplit("--wait ").next().unwrap().split_whitespace().take(3).map(String::from).collect();
+        said = flow(rig, &["run", "receipt", "-", "--wait", &hint[0], "--from", &hint[2]], &input);
+        cost.add(&said);
+    }
+    assert!(said.starts_with("ok  "), "{said}");
+    cost.tell("as a flow");
 }

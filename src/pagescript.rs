@@ -12,11 +12,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::webfit::{self, Seen, Sought};
+
 /// Installed in every browsed page before the page's own scripts run.
 pub const SOURCE: &str = include_str!("../assets/page.js");
 
 /// What an element is to someone using the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ElementKind {
     Link,
@@ -210,6 +212,9 @@ pub struct Target {
     /// For a point: how wide and high the page shows, in its pixels.
     #[serde(default)]
     pub size: Option<(f64, f64)>,
+    /// What tells it again without its number.
+    #[serde(default)]
+    pub seen: Option<Box<Seen>>,
 }
 
 /// Where to scroll.
@@ -257,6 +262,9 @@ pub struct Rolled {
     /// What was scrolled holds other text than before.
     #[serde(default)]
     pub other: bool,
+    /// As that of a `Target`, for what was named.
+    #[serde(default)]
+    pub seen: Option<Box<Seen>>,
 }
 
 /// How much of a page shows, in its own pixels, and where.
@@ -332,6 +340,15 @@ pub fn describe(id: u32) -> String {
 
 pub fn parse_target(json: &str) -> Result<Found<Target>, String> {
     parse(json)
+}
+
+/// Looks for `want`, and numbers what it finds from `next` on.
+pub fn seek(next: u32, want: &webfit::Element) -> String {
+    call("seek", &[quote(&next), quote(want)])
+}
+
+pub fn parse_sought(json: &str) -> Result<Sought, String> {
+    present(parse(json)?)
 }
 
 /// Outline the elements and label them (`Click e14`, `Reading`), for `ms`
@@ -646,7 +663,7 @@ mod tests {
     fn the_script_offers_every_call() {
         for name in [
             "snapshot", "describe", "click", "describeKey", "pressKey", "fill", "read", "mark", "unmark", "wait", "endWait", "watch",
-            "changes", "aim", "missed",
+            "changes", "aim", "missed", "seek",
         ] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
@@ -670,8 +687,8 @@ mod tests {
             assert_eq!((Way::named(name), way.name()), (Some(way), name));
         }
         assert_eq!(Way::named("left"), None);
-        assert_eq!(parse_rolled(r#"{"done":true,"ms":240,"edge":null}"#), Ok(Found::Yes(Rolled { ms: 240, edge: None, other: false })));
-        let rolled = Rolled { ms: 0, edge: Some(Edge::Bottom), other: true };
+        assert_eq!(parse_rolled(r#"{"done":true,"ms":240,"edge":null}"#), Ok(Found::Yes(Rolled { ms: 240, edge: None, other: false, seen: None })));
+        let rolled = Rolled { ms: 0, edge: Some(Edge::Bottom), other: true, seen: None };
         assert_eq!(parse_rolled(r#"{"ms":0,"edge":"bottom","other":true}"#), Ok(Found::Yes(rolled)));
         assert_eq!(parse_rolled(r#"{"stale":true}"#), Ok(Found::Stale));
         let seen = parse_look(r#"{"width":1280,"height":900,"y":12,"things":[{"id":3,"boxes":[[1,2,3,4.5]],"texts":[]}],"next":4}"#);

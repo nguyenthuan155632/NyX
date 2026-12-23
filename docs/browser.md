@@ -427,6 +427,13 @@ They run one after the other, and each is held to what a single one is: in a
 WebKit page the batch ends at the first step that needs your answer. When
 you take over it ends too. What had not run by then never does by itself.
 
+It can keep steps that worked [as a workflow](command-line.md#workflows) and run
+them again later in one command. The same holds for those: each step asks you
+what it would ask alone, and one whose element is not there, is there twice, or
+sends its form to another site than before is not done. What was typed is not
+kept, nor what you allowed. The words that tell an element, such as the name in
+its row, are.
+
 Before it clicks or types it waits, for 2 seconds at most, until a person could
 do the same there: the element is in view, not disabled, not covered and stands
 still. After each thing it does it waits for what that started in the page, so
