@@ -3725,7 +3725,7 @@ mod tests {
                     p.step(steps, c.h / s);
                     Some(p)
                 }
-                Open::Agents => Some(Popup::agents(Engine::WebKit, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
+                Open::Agents => Some(Popup::engines(1, Engine::WebKit, false, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
                 _ => None,
             };
             let tip = if let Open::Tip(hit) = open {

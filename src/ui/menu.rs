@@ -140,7 +140,7 @@ fn of_popup(p: &Popup) -> Menu<'_> {
         .collect();
     let (head, typed, width) = match &p.target {
         popup::Kind::Commands { filter, .. } => (("menu", "Type to filter"), Some(filter.as_str()), COMMANDS_W),
-        popup::Kind::Agents => (("agents", "open new pages in"), None, sidebar_menu::WIDTH),
+        popup::Kind::Engines => (("page", "show this one in"), None, sidebar_menu::WIDTH),
     };
     Menu { head, typed, width, lines, highlight: p.highlight, at: p.at, top: p.top, by_hand: p.by_hand }
 }
@@ -170,7 +170,7 @@ pub fn popup_at(r: Rect, width: f32, popup_width: f32, s: f32) -> (f32, f32) {
 
 /// The widths of `popup`'s menus, in points.
 pub fn popup_width(kind: &popup::Kind) -> f32 {
-    if matches!(kind, popup::Kind::Agents) { sidebar_menu::WIDTH } else { COMMANDS_W }
+    if matches!(kind, popup::Kind::Engines) { sidebar_menu::WIDTH } else { COMMANDS_W }
 }
 
 /// Where the menu may go, in pixels: the window between the title bar and
@@ -587,15 +587,15 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_of_engine_ticks_one_and_says_pages_stay() {
+    fn the_choice_of_engine_ticks_one_and_says_what_it_does() {
         let (t, status) = (tab(), StatusInfo::default());
         for engine in [Engine::WebKit, Engine::Chrome] {
-            let popup = Popup::agents(engine, (300.0, 90.0));
+            let popup = Popup::engines(1, engine, false, (300.0, 90.0));
             let mut st = state((800.0, 600.0), 2.0, &t, &status);
             st.popup = Some(&popup);
             let l = build(&st, &mut Fake);
             let texts: Vec<String> = spans(&l.over).into_iter().map(|s| s.3).collect();
-            for words in ["open new pages in", "WebKit", "Chrome", "Pages already open stay as they are"] {
+            for words in ["show this one in", "WebKit", "Chrome", "It loads again with other logins"] {
                 assert!(texts.iter().any(|t| t == words), "{words}: {texts:?}");
             }
         }

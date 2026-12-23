@@ -57,9 +57,10 @@ its end, which says whose site it is, always stays. Before the address gets
 too short the name of the engine goes, then the shield, then the star, then the button for a bigger pane.
 A narrow pane keeps only the address and the ✕.
 
-**WebKit** or **Chrome** says what draws this page. Click it to choose where
-agents open their next pages, as ⌥⌘E does: the one they use now is ticked.
-Pages already open stay as they are, this one too.
+**WebKit** or **Chrome** says what draws this page. Click it to show this page
+in the other one: its address loads again there, with the logins of that one,
+and what was typed into it or came before it is gone. A private page stays in
+WebKit. Where agents open their next pages is ⌥⌘E.
 
 The icon before the address is a lock for a page that came over https with
 a certificate your Mac trusts, a server for a page on this Mac, and a globe
@@ -600,8 +601,8 @@ the room.
 - ⌥⌘E switches what agents get from a plain `nyx web open`, and the status bar
   says for six seconds which it is now. It is [`agent_engine`](configuration.md) in the config.
 
-A pane keeps its engine. An agent that asks for the other one gets a new pane,
-and the page it had is yours. When Chrome is not installed, or another NyX
+Only you move a page to the other engine, with the name in its address row. An
+agent that asks for the other one gets a new pane, and the page it had is yours. When Chrome is not installed, or another NyX
 uses the profile, the agent is told so and gets no WebKit page in its place.
 
 ### Agents are not asked about there

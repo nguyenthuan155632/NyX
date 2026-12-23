@@ -5715,8 +5715,8 @@ impl App {
         }
     }
 
-    /// Open the menu `hit` is the button of: the commands, or where agents
-    /// open their pages. One thing over the panes at a time.
+    /// Open the menu `hit` is the button of: the commands, or which engine
+    /// shows a page. One thing over the panes at a time.
     fn open_popup(&mut self, wid: WindowId, hit: Hit) {
         self.close_finder(wid);
         self.close_history(wid);
@@ -5731,7 +5731,12 @@ impl App {
         };
         let mut popup = match hit {
             Hit::MenuButton => popup::Popup::commands(self.now(win, focus), (0.0, 0.0)),
-            _ => popup::Popup::agents(self.config.browser.agent_engine, (0.0, 0.0)),
+            _ => {
+                let Some((id, web)) = self.pane_of(win, hit).and_then(|id| Some((id, self.web(id)?))) else {
+                    return;
+                };
+                popup::Popup::engines(id, web.engine, web.private(), (0.0, 0.0))
+            }
         };
         popup.at = ui::popup_at(button, win.size.width as f32, ui::popup_width(&popup.target), win.scale());
         if let Some(win) = self.windows.get_mut(&wid) {
@@ -5758,8 +5763,7 @@ impl App {
         self.close_popup(wid);
         match does {
             popup::Does::Run(action) => self.choose(event_loop, wid, action),
-            popup::Does::AgentsIn(engine) if engine != self.config.browser.agent_engine => self.switch_engine(),
-            popup::Does::AgentsIn(_) => {}
+            popup::Does::ShowIn(id, engine) => self.show_page_in(id, engine),
         }
     }
 
@@ -7701,6 +7705,62 @@ impl App {
             self.redraw(wid);
         }
         Some(id)
+    }
+
+    /// The page of pane `id` in the other `engine`: a new pane, in the place of
+    /// this one, loads its address. The terminal an agent drove it from can
+    /// go on with it.
+    fn show_page_in(&mut self, id: u64, engine: browsing::Engine) {
+        let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
+            return;
+        };
+        if web.engine == engine || web.private() {
+            return;
+        }
+        if engine == browsing::Engine::Chrome
+            && let Err(why) = webview::chrome::ready()
+        {
+            return self.say(why);
+        }
+        let (url, owner) = (web.url().to_string(), web.owner);
+        let mut other = Web::new((web.profile, engine), None, &self.browsing);
+        other.zoom = web.zoom;
+        let cwd = self.pane_cwd(id);
+        let before = self.focused_pane(wid);
+        let Some(win) = self.windows.get(&wid) else {
+            return;
+        };
+        let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
+        let new = self.next_pane;
+        self.next_pane += 1;
+        let pane = match self.spawn_web_pane(wid, new, metrics, rect, cwd, other) {
+            Ok(pane) => pane,
+            Err(err) => return self.say(format!("NyX could not open the page in {}: {err}", engine.name())),
+        };
+        let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.iter_mut().find(|t| t.tree.contains(id))) else {
+            return;
+        };
+        tab.tree.replace(id, new);
+        let instead = |pane: &mut u64| {
+            if *pane == id {
+                *pane = new;
+            }
+        };
+        instead(&mut tab.focus);
+        tab.bigger.iter_mut().chain(&mut tab.hidden).for_each(instead);
+        self.panes.insert(new, pane);
+        self.drop_panes(wid, &[id]);
+        if let Some(web) = self.web_mut(new) {
+            web.owner = owner;
+        }
+        self.regroup(wid);
+        self.after_focus(wid, before);
+        if browsing::host(&url).is_some() {
+            self.on_page(new, |page, _| page.go(&url));
+        } else {
+            self.focus_pane(wid, new);
+            self.edit_address(new);
+        }
     }
 
     /// The page for the program `name` in terminal pane `owner`: a web pane

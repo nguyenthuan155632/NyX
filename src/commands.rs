@@ -249,7 +249,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::WebReload(_) => Does(Action::Reload),
         Hit::WebSystem(_) => Does(Action::SystemBrowser),
         Hit::WebClose(_) => Says("Close this page"),
-        Hit::WebEngine(_) => Says("Choose what agent pages open in"),
+        Hit::WebEngine(_) => Says("Show this page in WebKit or Chrome"),
         Hit::WebExtra(_, webextras::Hit::Star) => Does(Action::Bookmark),
         Hit::WebExtra(_, webextras::Hit::Bigger) => Does(Action::Bigger),
         Hit::WebExtra(_, webextras::Hit::Shield) => Says("Block ads here, or let them through"),

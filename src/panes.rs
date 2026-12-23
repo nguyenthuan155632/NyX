@@ -91,6 +91,12 @@ impl Tree {
         self.root.split(target, new, split)
     }
 
+    /// Puts `new` in the place of pane `old`. False when that is not in the
+    /// tree.
+    pub fn replace(&mut self, old: u64, new: u64) -> bool {
+        self.split(old, new, Split::Right) && self.remove(old).is_some()
+    }
+
     /// Remove pane `id` and return the pane that should take focus (the first
     /// pane of the sibling that grows into the freed space). `None` when `id`
     /// is not in the tree or is the only pane, which is left in place.
@@ -385,6 +391,23 @@ mod tests {
         let mut t = Tree::new(1);
         assert!(!t.split(9, 2, Split::Right));
         assert_eq!(t, Tree::new(1));
+    }
+
+    #[test]
+    fn another_pane_takes_the_place_of_one() {
+        let rect = Rect::new(0.0, 0.0, 900.0, 600.0);
+        let mut t = Tree::new(1);
+        t.split(1, 2, Split::Right);
+        t.split(2, 3, Split::Down);
+        let before = t.layout(rect, 2.0);
+        assert!(t.replace(2, 9));
+        let after: Vec<_> = before.into_iter().map(|(id, r)| (if id == 2 { 9 } else { id }, r)).collect();
+        assert_eq!(t.layout(rect, 2.0), after);
+        assert!(!t.replace(2, 10) && !t.contains(10));
+        // Also the only one.
+        let mut t = Tree::new(1);
+        assert!(t.replace(1, 2));
+        assert_eq!(t.ids(), [2]);
     }
 
     #[test]

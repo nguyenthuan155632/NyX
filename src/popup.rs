@@ -1,5 +1,5 @@
 //! The menus NyX opens from its own buttons: the commands, from the title
-//! bar, and where agents open their pages, from a page's address row. What
+//! bar, and which engine shows a page, from its address row. What
 //! their rows are and what typing leaves of them; the highlight, the
 //! scrolling and the place in the window are `sidebar_menu`'s.
 
@@ -12,8 +12,8 @@ use crate::sidebar_menu::{self, ITEM_H, Menu, SEP_H};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Does {
     Run(Action),
-    /// Agents open their next pages in this one.
-    AgentsIn(Engine),
+    /// The page of this pane shows in this engine.
+    ShowIn(u64, Engine),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,14 +58,16 @@ impl sidebar_menu::Row for Row {
 pub enum Kind {
     /// The commands as things were when it opened, and what was typed.
     Commands { now: Now, filter: String },
-    Agents,
+    /// Which engine shows the page of a pane.
+    Engines,
 }
 
 pub type Popup = Menu<Kind, Row>;
 
 /// Said when the filter leaves nothing.
 const NONE: &str = "No command with that name";
-const STAY: &str = "Pages already open stay as they are";
+const AGAIN: &str = "It loads again with other logins";
+const ONLY: &str = "Private pages show in WebKit only";
 /// Most characters of a filter: no name is as long.
 const FILTER: usize = 40;
 
@@ -74,8 +76,10 @@ impl Popup {
         Self::open(Kind::Commands { now, filter: String::new() }, command_rows(&now, ""), at)
     }
 
-    pub fn agents(engine: Engine, at: (f32, f32)) -> Popup {
-        Self::open(Kind::Agents, agent_rows(engine), at)
+    /// For the page of `pane`, which `engine` shows. A `private` one stays in
+    /// WebKit: Chrome keeps what is done there.
+    pub fn engines(pane: u64, engine: Engine, private: bool, at: (f32, f32)) -> Popup {
+        Self::open(Kind::Engines, engine_rows(pane, engine, private), at)
     }
 
     fn open(target: Kind, entries: Vec<Row>, at: (f32, f32)) -> Popup {
@@ -121,7 +125,8 @@ impl Popup {
                 *was = now;
                 command_rows(was, filter)
             }
-            Kind::Agents => agent_rows(now.engine),
+            // A pane keeps its engine: another one takes its place.
+            Kind::Engines => return false,
         };
         if entries == self.entries {
             return false;
@@ -158,14 +163,12 @@ impl Popup {
 }
 
 /// The engines, the one that holds ticked.
-fn agent_rows(engine: Engine) -> Vec<Row> {
+fn engine_rows(pane: u64, engine: Engine, private: bool) -> Vec<Row> {
     let item = |to: Engine| {
         let holds = to == engine;
-        // The keys switch to the other one.
-        let keys = if holds { "" } else { commands::keys(Action::SwitchEngine) };
-        Row::Item(Item { does: Does::AgentsIn(to), name: to.name().into(), keys, dim: false, ticked: Some(holds) })
+        Row::Item(Item { does: Does::ShowIn(pane, to), name: to.name().into(), keys: "", dim: private && !holds, ticked: Some(holds) })
     };
-    vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(STAY)]
+    vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(if private { ONLY } else { AGAIN })]
 }
 
 /// Closes the menus open over the panes, as another pane gets the keys: they
@@ -271,7 +274,7 @@ mod tests {
     #[test]
     fn no_menu_outlives_the_pane_it_acts_on() {
         let target = sidebar_menu::Target { root: "/p".into(), rel: "a".into(), kind: sidebar_menu::Kind::File, lossy: false };
-        for popup in [Popup::commands(now(), (0.0, 0.0)), Popup::agents(Engine::WebKit, (0.0, 0.0))] {
+        for popup in [Popup::commands(now(), (0.0, 0.0)), Popup::engines(1, Engine::WebKit, false, (0.0, 0.0))] {
             let (mut popup, mut menu) = (Some(popup), None);
             assert!(close_all(&mut popup, &mut menu));
             assert_eq!((popup, menu), (None, None));
@@ -301,10 +304,9 @@ mod tests {
         p.highlight = hand;
         assert!(p.refresh(now()));
         assert!(p.does(p.highlight).is_some());
-        // The other menu ticks the engine that holds.
-        let mut p = Popup::agents(Engine::WebKit, (0.0, 0.0));
-        assert!(p.refresh(Now { engine: Engine::Chrome, ..now() }));
-        assert_eq!(p.entries, Popup::agents(Engine::Chrome, (0.0, 0.0)).entries);
+        // The other menu is about its page, whatever agents use.
+        let mut p = Popup::engines(1, Engine::WebKit, false, (0.0, 0.0));
+        assert!(!p.refresh(Now { engine: Engine::Chrome, ..now() }));
     }
 
     #[test]
@@ -345,14 +347,17 @@ mod tests {
     #[test]
     fn the_engine_that_holds_is_ticked() {
         for engine in [Engine::WebKit, Engine::Chrome] {
-            let mut p = Popup::agents(engine, (0.0, 0.0));
+            let mut p = Popup::engines(7, engine, false, (0.0, 0.0));
             let ticked: Vec<&str> =
                 p.entries.iter().filter_map(|r| if let Row::Item(i) = r { i.ticked.unwrap().then_some(i.name.as_str()) } else { None }).collect();
             assert_eq!(ticked, [engine.name()]);
-            assert!(p.entries.contains(&Row::Note(STAY)));
+            assert!(p.entries.contains(&Row::Note(AGAIN)));
+            assert_eq!((p.does(0), p.does(1)), (Some(Does::ShowIn(7, Engine::WebKit)), Some(Does::ShowIn(7, Engine::Chrome))));
             let same = p.clone();
             p.typed("c");
             assert_eq!(p, same, "it has no filter");
         }
+        let p = Popup::engines(7, Engine::WebKit, true, (0.0, 0.0));
+        assert_eq!((p.does(1), p.entries.last()), (None, Some(&Row::Note(ONLY))));
     }
 }
