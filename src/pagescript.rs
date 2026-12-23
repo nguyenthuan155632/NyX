@@ -202,6 +202,10 @@ pub struct Target {
     pub password: bool,
     /// Set when clicking it, or the key, submits a form.
     pub submit: Option<Submit>,
+    /// The browser would not send that: a field is not filled in as it has to
+    /// be.
+    #[serde(default)]
+    pub held: bool,
     /// For a point: what is drawn there (`canvas`), when that is nothing with
     /// a reference.
     #[serde(default)]
@@ -391,6 +395,15 @@ pub fn click(id: u32) -> String {
     call("click", &[quote(&id)])
 }
 
+/// Goes on with part `n` of a step that a script answered it does in parts, as
+/// that answer says; `None` for an answer that is the last.
+pub fn go_on(json: &str) -> Option<String> {
+    let n = json.starts_with("{\"hand\":").then(|| serde_json::from_str::<Value>(json).ok()?.get("n")?.as_u64())??;
+    // Another page may be there by now, and may have no script of NyX's yet.
+    let gone = quote(r#"{"error":"the page went to another before anything was done to it; read it again"}"#);
+    Some(format!("typeof __nyx === 'undefined' ? {gone} : __nyx.goOn({n})"))
+}
+
 /// Replaces what a field holds; `true` or `false` for a check box, an
 /// option's text for a list. `password`: the person allowed typing into a
 /// password field; without it one is left alone.
@@ -415,6 +428,13 @@ pub fn press(id: Option<u32>, key: Key, password: bool) -> String {
 pub fn parse_focus(json: &str) -> Option<(u32, String)> {
     let focus = serde_json::from_str::<Value>(json).ok()?.get_mut("focus")?.take();
     serde_json::from_value::<Change>(focus).ok().map(|c| (c.id, c.name))
+}
+
+/// What is to be told of a `click`, a `press` or a `fill` beside that it was
+/// done, such as why the browser did not send the form.
+pub fn parse_note(json: &str) -> Option<String> {
+    let note = serde_json::from_str::<Value>(json).ok()?.get("note")?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!note.is_empty()).then_some(note)
 }
 
 /// The first number not used after a script that may give some; `None` when
@@ -660,6 +680,22 @@ mod tests {
         let from = source.find(&start).expect("the call") + start.len();
         let to = source.rfind(") : '").expect("its end");
         serde_json::from_str(&format!("[{}]", &source[from..to])).expect("arguments as JSON")
+    }
+
+    #[test]
+    fn a_step_goes_on_only_where_it_says_so() {
+        assert!(go_on(r#"{"hand":[["frame"]],"n":7}"#).unwrap().ends_with("__nyx.goOn(7)"));
+        for other in [r#"{"done":true}"#, r#"{"hand":[["frame"]]}"#, r#"{"hand":[],"n":"1);alert(1"}"#, r#"{"hand":"#, r#"{"name":"x","hand":[],"n":7}"#, ""] {
+            assert_eq!(go_on(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_note_is_one_line() {
+        assert_eq!(parse_note("{\"note\":\"the field\\n  holds “a”\"}").as_deref(), Some("the field holds “a”"));
+        for none in [r#"{"note":" "}"#, r#"{"note":3}"#, r#"{"done":true}"#, "no"] {
+            assert_eq!(parse_note(none), None, "{none}");
+        }
     }
 
     #[test]

@@ -447,8 +447,11 @@ over ends it. What you allowed counts only from the moment the click lands.
 
 It can press Return, Tab, Escape, Space, Backspace, Delete, the arrows, Page
 Up, Page Down, Home and End, but no shortcuts: a key it presses goes only to
-the page, never to NyX or a terminal. The page can tell that it was not you
-who pressed it, and some pages ignore such a key.
+the page, never to NyX or a terminal. In WebKit the page can tell that it was not
+you who pressed it, and some pages ignore such a key. In Chrome a click and a key
+are like yours. What you do with the mouse in the page at that very moment comes
+right after it, and a click waits for another command while you hold the mouse
+down.
 
 It can also scroll, take a picture of what shows with the references written on
 it, and click a point of that picture, for what has no reference, such as a
@@ -536,6 +539,9 @@ the other answers appear.
 If a form changes while you are being asked, it is not submitted. This is a
 check, not a guarantee: a page can still change what it sends at the last
 moment, as the button is pressed.
+
+You are not asked about a form that the browser itself will not send, because a
+field in it is empty or wrong: nothing goes out then, and the agent is told which.
 
 A form the page sends by itself, with no button the agent asked you about,
 is stopped while an agent drives, and the agent is told. Some sign-in pages
@@ -629,7 +635,9 @@ NyX's data folder, opens only for your user. Any program you run can read it.
 Do not sign in there with accounts of value, such as your mail or your bank.
 
 A login a site keeps only "until the browser closes" is gone when this Chrome
-stops: when NyX quits, or a while after the last Chrome page closed.
+stops: when NyX quits, or a while after the last Chrome page closed. A download
+that is under way when NyX quits is broken off and its part removed, and a Chrome
+that does not answer is ended, so that NyX is gone within about 3 seconds.
 
 To delete the profile, choose **Clear…** in the [history](#history) and tick
 **All of the Chrome profile, logins too**. Chrome stops for that. Only one NyX

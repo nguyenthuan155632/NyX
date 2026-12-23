@@ -45,6 +45,8 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 
+#[cfg(test)]
+pub mod asagent;
 pub mod browser;
 pub mod chrome;
 pub mod filepanel;

@@ -4,6 +4,7 @@
 // it. Each frame knows of itself alone, and counts places from its own corner.
 const nyxTells = globalThis.__nyxTells;
 delete globalThis.__nyxTells;
+globalThis.__nyxReal = true; // Clicks and keys come as real ones (see `page.js`).
 const nyxSays = (what) => nyxTells(JSON.stringify(what));
 globalThis.webkit = { messageHandlers: { nyx: { postMessage: (text) => nyxSays({ told: String(text) }) } } };
 

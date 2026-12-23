@@ -84,6 +84,11 @@ fn serve(stream: TcpStream, answers: Answers, port: u16, seen: &Mutex<Vec<(Strin
     let (head, body) = answers(&request, port);
     let head = if head.is_empty() { "200 OK\r\nContent-Type: text/html; charset=utf-8".into() } else { head };
     let mut to = stream;
+    // One that says it is longer is on its way for as long as anybody waits.
+    if head.contains("Content-Length") {
+        let _ = write!(to, "HTTP/1.1 {head}\r\nConnection: close\r\n\r\n{body}");
+        return std::thread::sleep(std::time::Duration::from_secs(60));
+    }
     let _ = write!(to, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 

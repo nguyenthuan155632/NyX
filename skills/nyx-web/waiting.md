@@ -36,7 +36,8 @@ action ends the wait at once, so take something new.
 A click, a key or typing waits up to 2 seconds until its element can be used.
 `error  e14 is covered by e30 “Accept”` means that nothing was done: deal with
 what is in the way, such as a banner, then try again. The same for `is disabled`,
-`is hidden now` and `keeps moving`.
+`is hidden now`, `keeps moving` and `something came over e14 when the mouse did`: a
+menu that opens under the mouse, for one. `read` shows what is there now.
 
 ## Going down a page
 

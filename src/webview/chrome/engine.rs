@@ -6,7 +6,7 @@
 //! sites keep there is protected by the folder's mode alone: Chrome is told
 //! to leave the Keychain alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::ErrorKind;
 use std::os::fd::AsRawFd;
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use nyx_sight::cdp::{Event, Subscription};
 use nyx_sight::{Browser, Error, LaunchOptions, Page, Viewport, find_browser};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::tab::Msg;
 
@@ -31,8 +31,11 @@ const LINGERS: Duration = Duration::from_secs(60);
 const SETUP: Duration = Duration::from_secs(15);
 /// How long a Chrome of ours that ends may take before another one starts.
 const ENDS: Duration = Duration::from_secs(10);
-/// How long NyX waits, when it quits, for a Chrome that starts just now.
+/// How long NyX waits for its Chrome when it quits, also for one that starts
+/// just now.
 const QUITS: Duration = Duration::from_secs(3);
+/// What of that is left for the tabs once Chrome is gone.
+const TABS: Duration = Duration::from_millis(500);
 /// How long after a page said that it opens a window there may be one.
 const OPENS: Duration = Duration::from_secs(3);
 /// An address no program is for (see `Running::hands_nothing_on`).
@@ -122,14 +125,18 @@ fn private_folder(dir: &Path) -> Result<(), String> {
 pub struct Running {
     // Stopped first, while the folder is still held.
     browser: Browser,
-    _events: Subscription,
+    _events: [Subscription; 2],
     windows: Windows,
     /// An empty page of NyX's own (see `hands_nothing_on`).
     own: Page,
     /// Where Chrome writes what is downloaded, until it is known where to.
     pub downloads: PathBuf,
+    /// Those under way, by Chrome's name for them and for their file.
+    under_way: UnderWay,
     _held: Held,
 }
+
+type UnderWay = Arc<Mutex<HashSet<String>>>;
 
 /// Whose each page of Chrome is: a pane's, or a window that a page opened.
 #[derive(Clone, Default)]
@@ -245,6 +252,36 @@ fn new(event: &Event) -> Option<New> {
 }
 
 impl Running {
+    /// Has Chrome end, and waits for that until `by`: then it is ended.
+    ///
+    /// It does not go while it loads a file down, so that is broken off first
+    /// and no other begins. One that began just now may be told of only after
+    /// that.
+    fn ends(&self, by: Instant) {
+        let connection = self.connection();
+        let _ = connection.send(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"}));
+        let mut broken = HashSet::new();
+        let mut asked = false;
+        while !connection.is_closed() && Instant::now() < by {
+            let new: Vec<String> = lock(&self.under_way).difference(&broken).cloned().collect();
+            for guid in &new {
+                let _ = connection.send(None, "Browser.cancelDownload", json!({"guid": guid}));
+            }
+            // It writes what it still has to when asked to close.
+            if !asked || !new.is_empty() {
+                let _ = connection.send(None, "Browser.close", json!({}));
+                asked = true;
+            }
+            broken.extend(new);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.browser.stop(by.saturating_duration_since(Instant::now()));
+        // What came of one that was not all there is nobody's.
+        for guid in lock(&self.under_way).drain() {
+            let _ = std::fs::remove_file(self.downloads.join(guid));
+        }
+    }
+
     fn start(dir: &Path, program: Option<PathBuf>) -> Result<Running, String> {
         if find_browser().is_none() {
             return Err(NOT_INSTALLED.into());
@@ -285,6 +322,13 @@ impl Running {
             let run = move || rx.into_iter().for_each(|step| does(&connection, step));
             std::thread::Builder::new().name("nyx-chrome".into()).spawn(run).map_err(|e| failed(Error::Launch(e.to_string())))?;
         }
+        let under_way = UnderWay::default();
+        let known = under_way.clone();
+        let loads = connection.watch(None, &["Browser.downloadWillBegin", "Browser.downloadProgress"], move |event| {
+            let Some(p) = event.params::<Value>().ok() else { return };
+            let Some(guid) = p["guid"].as_str().filter(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) else { return };
+            if matches!(p["state"].as_str(), None | Some("inProgress")) { lock(&known).insert(guid.into()) } else { lock(&known).remove(guid) };
+        });
         for name in PERMISSIONS {
             // A Chrome that does not know one has no such thing to deny.
             let _ = connection.call(None, "Browser.setPermission", json!({"permission": {"name": name}, "setting": "denied"}), SETUP);
@@ -297,7 +341,7 @@ impl Running {
         connection.call(None, "Target.setAutoAttach", attach, SETUP).map_err(failed)?;
         // Waited for: from the start on nothing is handed to another program.
         let _ = own.call("Page.navigate", json!({"url": NOWHERE}));
-        Ok(Running { browser, _events: events, windows, own, downloads, _held: held })
+        Ok(Running { browser, _events: [events, loads], windows, own, downloads, under_way, _held: held })
     }
 
     pub fn connection(&self) -> &nyx_sight::cdp::Connection {
@@ -496,22 +540,17 @@ impl Engine {
 
     /// Stops Chrome, whatever is open in it, and waits until it is gone.
     pub fn stop(&self) {
+        self.stop_by(Instant::now() + QUITS);
+    }
+
+    fn stop_by(&self, by: Instant) {
         let ending = self.takes(&mut lock(&self.state));
         let Some(ending) = ending else { return };
         let Some(running) = &ending.running else { return };
-        // It writes what it still has to when asked to close.
-        let _ = running.connection().send(None, "Browser.close", json!({}));
-        for _ in 0..300 {
-            if running.connection().is_closed() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // The tabs let go of theirs once they hear of the end.
-        for _ in 0..200 {
-            if Arc::strong_count(running) == 1 {
-                break;
-            }
+        running.ends(by.checked_sub(TABS).unwrap_or(by));
+        // The tabs let go of theirs once they hear of the end, and have put a
+        // file that was all there where it goes.
+        while Arc::strong_count(running) > 1 && Instant::now() < by {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -542,7 +581,7 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        self.stop();
+        self.stop_by(by);
     }
 
     /// Stops Chrome and removes the profile: every login, cookie and setting

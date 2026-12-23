@@ -31,6 +31,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::engine::{Engine, Opened, SCALE, lock};
+use super::keys;
 use super::live::Live;
 use crate::pagescript;
 use crate::webview::browser::{self, Answer, Dialog, Event, Failure, Fetched, Loads, State};
@@ -57,11 +58,25 @@ const CLOSED: &str = "The page was closed; it can be loaded again";
 const NOT_AGAIN: &str = "Loading it again would send the form again";
 const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
 
+/// How long the person's mouse and keys wait for a click of an agent at most.
+const HANDS: Duration = Duration::from_secs(1);
+const HELD: &str = "the person holds the mouse down on the page, so nothing was done; do it again";
+const LEFT: &str = "the page went to another before anything was done to it; read it again";
+/// Settles once the page has drawn, or could have.
+const FRAME: &str = "new Promise((go) => { const late = setTimeout(go, 50); requestAnimationFrame(() => { clearTimeout(late); setTimeout(go); }); })";
+
+/// Chrome does not tell of the end of an answer that no script reads (a page
+/// that only asks whether it was saved): how long more of it is waited for,
+/// when it said how long it is and when not.
+const UNREAD: Duration = Duration::from_millis(300);
+const UNREAD_LONG: Duration = Duration::from_secs(1);
+
 /// What a page session is listened to for.
 const HEARS: &[&str] = &[
     "Fetch.authRequired",
     "Fetch.requestPaused",
     "Inspector.targetCrashed",
+    "Network.dataReceived",
     "Network.loadingFailed",
     "Network.loadingFinished",
     "Network.requestWillBeSent",
@@ -263,6 +278,61 @@ struct Going {
     since: Instant,
 }
 
+/// What a script of NyX's wants done before it goes on (see `page.js`).
+#[derive(Deserialize)]
+struct Handed {
+    hand: Vec<Hand>,
+    n: u64,
+}
+
+/// Places are in points of the page.
+#[derive(Deserialize)]
+#[serde(try_from = "Vec<Value>")]
+enum Hand {
+    Move(f64, f64),
+    Press(f64, f64),
+    Release(f64, f64),
+    /// One of those an agent may press, by its name, down and up.
+    Key(String),
+    KeyUp(KeyPress),
+    /// One that a text ends with, which types nothing by itself: its `key`,
+    /// `code` and number.
+    Down(String, String, u32),
+    Up(String, String, u32),
+    /// A new line in an editor, without a key for it.
+    Line,
+    Text(String),
+    /// A moment in which the page draws.
+    Frame,
+}
+
+impl Hand {
+    /// Whether the page has yet to be pressed: so far nothing was done to it.
+    fn comes(&self) -> bool {
+        matches!(self, Hand::Move(..) | Hand::Frame)
+    }
+}
+
+impl TryFrom<Vec<Value>> for Hand {
+    type Error = String;
+
+    fn try_from(list: Vec<Value>) -> Result<Hand, String> {
+        let text = |n: usize| list.get(n).and_then(Value::as_str).map(String::from).ok_or("no text");
+        let at = |n: usize| list.get(n).and_then(Value::as_f64).ok_or("no number");
+        Ok(match text(0)?.as_str() {
+            "move" => Hand::Move(at(1)?, at(2)?),
+            "press" => Hand::Press(at(1)?, at(2)?),
+            "key" => Hand::Key(text(1)?),
+            "down" => Hand::Down(text(1)?, text(2)?, at(3)? as u32),
+            "up" => Hand::Up(text(1)?, text(2)?, at(3)? as u32),
+            "line" => Hand::Line,
+            "text" => Hand::Text(text(1)?),
+            "frame" => Hand::Frame,
+            other => return Err(format!("nothing is known of {other:?}")),
+        })
+    }
+}
+
 /// A question of the page.
 enum Asked {
     Dialog { session: String },
@@ -344,6 +414,10 @@ pub struct Tab {
     pointed: String,
     /// The buttons that are down in the page.
     down: u8,
+    /// Since when a click or a key of an agent is under way, and what the
+    /// person did meanwhile, which comes after it.
+    hands: Option<Instant>,
+    theirs: Vec<Input>,
     history: Vec<i64>,
     at: usize,
     asked: HashMap<u64, Asked>,
@@ -410,6 +484,8 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         list: None,
         pointed: String::new(),
         down: 0,
+        hands: None,
+        theirs: Vec::new(),
         history: Vec::new(),
         at: 0,
         asked: HashMap::new(),
@@ -520,7 +596,7 @@ impl Tab {
         loop {
             let msg = match next.take() {
                 Some(msg) => msg,
-                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).min() {
+                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).chain(self.loads.next()).min() {
                     None => match rx.recv() {
                         Ok(msg) => msg,
                         Err(_) => return,
@@ -529,6 +605,9 @@ impl Tab {
                         Ok(msg) => msg,
                         Err(RecvTimeoutError::Timeout) => {
                             self.close_windows();
+                            if self.loads.next().is_some_and(|at| at <= Instant::now()) {
+                                self.fetches();
+                            }
                             if let Some((_, times)) = self.swaps.take_if(|(at, _)| *at <= Instant::now()) {
                                 self.place(false, times);
                             }
@@ -765,6 +844,8 @@ impl Tab {
         self.worlds.clear();
         self.list = None;
         self.down = 0;
+        self.hands = None;
+        self.theirs.clear();
         self.going = None;
         self.posted = false;
         self.frames.clear();
@@ -856,7 +937,7 @@ impl Tab {
                 self.rests();
             }
             Msg::Eval { tag, script, gesture } => {
-                self.script(script, gesture, move |tab, result| tab.tell(Event::Evaluated { pane: tab.pane, tag, result }));
+                self.script(script, gesture, move |tab, result| tab.goes_on(tag, gesture, None, result));
             }
             Msg::Shot { tag } => self.shot(tag),
             Msg::Size { width, height } => {
@@ -885,7 +966,13 @@ impl Tab {
                     self.set_ads();
                 }
             }
-            Msg::Input(input) => self.input(input),
+            // The mouse is NyX's for the moment of a click.
+            Msg::Input(input) => {
+                self.theirs.push(input);
+                if self.hands.is_none_or(|since| since.elapsed() > HANDS) {
+                    self.catch_up();
+                }
+            }
             Msg::Copy { cut } => self.at_keys(self.target(), 0, format!("__nyxView.copy({cut})"), |tab, text| {
                 if let Some(text) = text.strip_prefix('+').filter(|t| !t.is_empty()) {
                     (tab.out)(Told::Copied(text.to_string()));
@@ -1044,13 +1131,97 @@ impl Tab {
     /// Has the page get a click or a key, after which Chrome would let it hand
     /// something to another program (see `Running::hands_nothing_on`).
     fn acts(&self, method: &'static str, params: Value) {
-        let nothing = |tab: &Tab| {
-            if let Some(page) = &tab.page {
-                page.running.hands_nothing_on();
+        self.ask(None, method, params, |tab, _| tab.nothing());
+        self.nothing();
+    }
+
+    /// A script of NyX's answered: with what is to be done with a real mouse
+    /// or keyboard before it goes on, or for good.
+    /// That is in the same `world`: another page knows nothing of it.
+    fn goes_on(&mut self, tag: u64, gesture: bool, world: Option<World>, result: Result<String, String>) {
+        let handed = result.as_deref().ok().filter(|json| json.starts_with("{\"hand\":")).map(serde_json::from_str::<Handed>);
+        match handed {
+            Some(Ok(handed)) if self.down != 0 && self.hands.is_none() && handed.hand.iter().any(|h| matches!(h, Hand::Move(..))) => {
+                self.tell(Event::Evaluated { pane: self.pane, tag, result: Ok(json!({"error": HELD}).to_string()) });
+            }
+            Some(Ok(handed)) => {
+                let world = world.or_else(|| self.worlds.get(self.target()).cloned());
+                let comes = handed.hand.iter().all(Hand::comes);
+                self.hands.get_or_insert_with(Instant::now);
+                self.hand(handed.hand.into(), move |tab| {
+                    let left = move |tab: &mut Tab, result: Result<String, String>| {
+                        // Not one that was pressed: that may be why the page went.
+                        let result = result.or_else(|e| if comes { Ok(json!({"error": LEFT}).to_string()) } else { Err(e) });
+                        tab.goes_on(tag, gesture, None, result);
+                    };
+                    let Some(world) = world else { return left(tab, Err("there is no page".into())) };
+                    let params = json!({"expression": format!("__nyx.goOn({})", handed.n), "userGesture": gesture, "returnByValue": true});
+                    let same = world.clone();
+                    tab.run_in(&world, params, move |tab, result| match result {
+                        Ok(json) => tab.goes_on(tag, gesture, Some(same), Ok(json)),
+                        Err(e) => left(tab, Err(e)),
+                    });
+                });
+            }
+            _ => {
+                self.hands = None;
+                self.catch_up();
+                self.tell(Event::Evaluated { pane: self.pane, tag, result });
+            }
+        }
+    }
+
+    /// What the person did while NyX had the mouse.
+    fn catch_up(&mut self) {
+        for input in std::mem::take(&mut self.theirs) {
+            self.input(input);
+        }
+    }
+
+    /// Does these one after another, each once the page is through with the one
+    /// before it, and `then` goes on. Each is done once, whatever comes of it.
+    fn hand(&mut self, mut hand: VecDeque<Hand>, then: impl FnOnce(&mut Tab) + Send + 'static) {
+        let Some(next) = hand.pop_front() else { return then(self) };
+        let mouse = |kind: &str, x: f64, y: f64, down: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "clickCount": u8::from(kind != "mouseMoved")});
+        // What is typed goes in one: each on its own takes a frame.
+        let waits = hand.is_empty() || !matches!(next, Hand::Down(..) | Hand::Text(_) | Hand::Line);
+        let (method, params) = match next {
+            Hand::Move(x, y) => ("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0)),
+            Hand::Press(x, y) => {
+                hand.push_front(Hand::Release(x, y));
+                ("Input.dispatchMouseEvent", mouse("mousePressed", x, y, 1))
+            }
+            Hand::Release(x, y) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0)),
+            Hand::Key(name) => {
+                let Some(key) = keys::named(&name) else { return self.hand(hand, then) };
+                hand.push_front(Hand::KeyUp(key.clone()));
+                ("Input.dispatchKeyEvent", key_params(&key, true))
+            }
+            Hand::KeyUp(key) => ("Input.dispatchKeyEvent", key_params(&key, false)),
+            Hand::Down(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), true)),
+            Hand::Up(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), false)),
+            Hand::Line => ("Input.dispatchKeyEvent", key_params(&keys::line(), true)),
+            Hand::Text(text) => ("Input.insertText", json!({"text": text})),
+            Hand::Frame => {
+                let Some((session, world)) = self.worlds.get(self.target()).cloned() else { return self.hand(hand, then) };
+                return self.ask(Some(&session), "Runtime.evaluate", json!({"expression": FRAME, "contextId": world, "awaitPromise": true}), move |tab, _| tab.hand(hand, then));
             }
         };
-        self.ask(None, method, params, move |tab, _| nothing(tab));
-        nothing(self);
+        if !waits {
+            self.acts(method, params);
+            return self.hand(hand, then);
+        }
+        self.ask(None, method, params, move |tab, _| {
+            tab.nothing();
+            tab.hand(hand, then);
+        });
+        self.nothing();
+    }
+
+    fn nothing(&self) {
+        if let Some(page) = &self.page {
+            page.running.hands_nothing_on();
+        }
     }
 
     fn input(&mut self, input: Input) {
@@ -1274,6 +1445,19 @@ impl Tab {
                 if let Some(number) = self.numbers.remove(p["requestId"].as_str().unwrap_or_default()) {
                     self.loads.streams(number);
                     self.fetches();
+                }
+            }
+            "Network.responseReceived" if p["type"] == "Fetch" => {
+                // One that says how long it is comes in one go.
+                let headers = p["response"]["headers"].as_object();
+                let known = headers.is_some_and(|h| h.keys().any(|name| name.eq_ignore_ascii_case("content-length")));
+                if let Some(number) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
+                    self.loads.answered(*number, Some(if known { UNREAD } else { UNREAD_LONG }), event.received);
+                }
+            }
+            "Network.dataReceived" => {
+                if let Some(number) = self.numbers.get(p["requestId"].as_str().unwrap_or_default()) {
+                    self.loads.answered(*number, None, event.received);
                 }
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {

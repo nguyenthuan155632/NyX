@@ -158,9 +158,57 @@ pub fn command(selector: &str) -> Option<String> {
     }
 }
 
+/// A key an agent presses, by the name it has in `browsing`, with what it does
+/// in a text on a Mac.
+pub fn named(name: &str) -> Option<KeyPress> {
+    let (code, text, command) = match name {
+        "Return" => (36, "\r", ""),
+        "Escape" => (53, "", ""),
+        "Space" => (49, " ", ""),
+        "Backspace" => (51, "", "deleteBackward"),
+        "Delete" => (117, "", "deleteForward"),
+        "Up" => (126, "", "moveUp"),
+        "Down" => (125, "", "moveDown"),
+        "Left" => (123, "", "moveLeft"),
+        "Right" => (124, "", "moveRight"),
+        _ => return None,
+    };
+    let commands = if command.is_empty() { vec![] } else { vec![command.to_string()] };
+    Some(KeyPress { text: text.into(), commands, ..key(code, text, Mods::default(), false) })
+}
+
+/// The key a text ends with, for a page that listens to keys. The text itself
+/// comes apart from it.
+pub fn typed(key: String, code: &str, number: u32) -> KeyPress {
+    let code = (0..=126).filter_map(place).map(|(name, _)| name).find(|name| *name == code).unwrap_or_default();
+    KeyPress { key, code, number, ..KeyPress::default() }
+}
+
+/// Ends a line in an editor, and is none of the keys a page knows.
+pub fn line() -> KeyPress {
+    KeyPress { key: "Unidentified".into(), commands: vec!["insertNewline".into()], ..KeyPress::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_keys_are_those_of_a_mac() {
+        let of = |name| named(name).map(|k| (k.key, k.code, k.text, k.commands.join(" ")));
+        let is = |key: &str, code, text: &str, command: &str| Some((key.into(), code, text.into(), command.into()));
+        assert_eq!(of("Return"), is("Enter", "Enter", "\r", ""));
+        assert_eq!(of("Backspace"), is("Backspace", "Backspace", "", "deleteBackward"));
+        assert_eq!(of("Space"), is(" ", "Space", " ", ""));
+        assert_eq!((of("Tab"), of("PageDown"), of("q")), (None, None, None));
+        // The key after a text puts nothing in by itself, and a code that is
+        // none is left out.
+        let key = typed("a".into(), "KeyA", 65);
+        assert_eq!((&*key.key, key.code, &*key.text), ("a", "KeyA", ""));
+        assert_eq!(typed("é".into(), "Nothing", 0).code, "");
+        assert_eq!(line().commands, ["insertNewline"]);
+        assert_ne!(line().key, "Enter");
+    }
 
     #[test]
     fn a_page_gets_the_names_it_knows() {

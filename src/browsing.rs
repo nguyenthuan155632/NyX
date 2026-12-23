@@ -1399,6 +1399,9 @@ struct Job {
     files: Option<Files>,
     /// `gave “a.png” to docs.rs`, once it got them.
     gave: Option<String>,
+    /// What the page's script noted of the step as it landed, such as what a
+    /// field holds in the place of what was typed.
+    noted: Option<String>,
     /// What the element is that it lands on, once described.
     kind: Option<ElementKind>,
     /// The page's address as it landed.
@@ -1580,6 +1583,7 @@ impl Job {
             allowed: None,
             files: None,
             gave: None,
+            noted: None,
             kind: None,
             from: String::new(),
             its: None,
@@ -2832,6 +2836,9 @@ impl Page {
             return self.settle(out, now);
         }
         let Some(stage) = self.job.as_ref().map(|job| job.stage) else { return self.settle(out, now) };
+        if let Some(job) = self.job.as_mut().filter(|job| job.press == Some(tag) || matches!(stage, Stage::Press(t) | Stage::Fill(t) if t == tag)) {
+            job.noted = result.as_deref().ok().and_then(pagescript::parse_note);
+        }
         match stage {
             Stage::Aim { .. } if self.watching.is_some_and(|w| w.tag == tag) => match result.and_then(|json| pagescript::parse_aimed(&json)) {
                 Ok(Found::Yes(true)) => self.met(false, now, &mut out),
@@ -4663,7 +4670,9 @@ impl Page {
                         return self.ask(Ask::Files { id, name: label, at, files: files.paths.clone(), host }, None, out);
                     }
                 }
-                if let Some(submit) = target.submit.filter(|_| !self.free()) {
+                // What the browser will not send needs nobody's word; a page that
+                // sends it by itself still does (see `Page::kept`).
+                if let Some(submit) = target.submit.filter(|_| !self.free() && !target.held) {
                     // The page may not send by itself what is asked about.
                     out.push(Effect::Acts);
                     return self.ask(Ask::Submit { id, name: label, key: None, submit }, None, out);
@@ -4678,7 +4687,7 @@ impl Page {
             Act::Press { key, id, .. } => {
                 // The page itself holds no form, no password and no link.
                 if let Some(id) = id.filter(|_| !self.free()) {
-                    if let Some(submit) = target.submit {
+                    if let Some(submit) = target.submit.filter(|_| !target.held) {
                         out.push(Effect::Acts);
                         return self.ask(Ask::Submit { id, name: label, key: Some(key), submit }, None, out);
                     }
@@ -4974,9 +4983,12 @@ impl Page {
         self.untold = job.aside.take().or(self.untold.take()).filter(|_| !self.theirs);
         // Of this step, not of the reading after it.
         if word == "ok"
-            && let Some(note) = &job.rest.note
+            && let Some(note) = job.rest.note.as_ref().filter(|_| job.noted.is_none())
         {
             text.push_str(&format!("\nnote  {note}"));
+        }
+        if let Some(noted) = job.noted.take().filter(|_| word == "ok" || cut) {
+            text.push_str(&format!("\nnote  {}", tidy(&noted)));
         }
         if word == "ok" && matches!(job.act, Act::Open { link: None, .. }) {
             text.push_str(&self.engine_note());

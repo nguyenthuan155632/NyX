@@ -27,4 +27,7 @@ In Chrome the person is asked nothing, so you never get `needs-permission`:
 - `error  Chrome is not installed` or `another NyX uses the Chrome profile`: tell
   the person. Do not go on in WebKit by yourself: it has other logins.
 
+Clicks, keys and typing are real ones in Chrome. When a page takes no notice of
+them in WebKit, say so, and that it may work in Chrome.
+
 All other commands and replies are the same in both.

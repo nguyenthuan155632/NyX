@@ -440,6 +440,51 @@ fn a_form_is_sent_without_a_question_and_only_once() {
     assert_eq!(server.times("POST", "/post"), 1);
 }
 
+/// Whether the process is there, also as one that ended and was not asked.
+fn runs(pid: u32) -> bool {
+    // SAFETY: signal 0 is none; it only asks.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn quitting_leaves_no_chrome_behind() {
+    // Files that begin and then take for ever, one at once and one after its
+    // first bytes.
+    let server = Server::start(|r, _| {
+        let file = |name: &str| format!("200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"{name}\"");
+        match r.path.as_str() {
+            "/long.csv" => (format!("{}\r\nContent-Length: 9000000", file("long.csv")), "a,b\n".repeat(20_000)),
+            "/done.csv" => (file("done.csv"), "a,b\n1,2\n".into()),
+            _ => html("<a href=/long.csv>Long</a> <a href=/done.csv>Done</a>"),
+        }
+    });
+    // Right after the click, in the middle, and with a Chrome that hangs.
+    for (rests, hangs) in [(0, false), (700, false), (0, true)] {
+        let mut rig = Rig::new();
+        rig.web(&["open", &server.url("/")]);
+        rig.click("Done");
+        starts(&rig.web(&["wait", "p1"]), "ok  saved ");
+        let link = rig.reference("Long");
+        rig.send(Msg::Eval { tag: 1, script: format!("document.querySelector('a').click(); '{link}'"), gesture: true });
+        rig.pass(rests);
+        let pid = rig.engine.pid().unwrap();
+        if hangs {
+            // SAFETY: stops the process this test started.
+            unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        }
+        let began = Instant::now();
+        rig.engine.quit();
+        let took = began.elapsed();
+        println!("quit after {rests} ms, hangs: {hangs}: {took:?}");
+        assert!(!runs(pid) && took < Duration::from_millis(3200), "{took:?}");
+        assert!(took < Duration::from_millis(1500) || hangs, "{took:?}");
+        let left: Vec<_> = std::fs::read_dir(rig.folder.0.join("chrome/downloads")).unwrap().flatten().map(|f| f.path()).collect();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(std::fs::read_dir(&rig.folder.0).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("saved-")).count(), 1);
+    }
+}
+
 fn sign_in(rig: &mut Rig, server: &Server) {
     rig.web(&["open", &server.url("/login")]);
     let (user, password) = (rig.reference("User"), rig.reference("Password"));
@@ -993,6 +1038,28 @@ fn flow_logs_in_and_pays() {
 fn flow_costs_less() {
     flow("flow-costs");
 }
+
+/// What a page does when an agent uses it, each in a Chrome of its own.
+fn agent(name: &str) {
+    let (_, test) = crate::webview::asagent::SCENARIOS.into_iter().find(|(n, _)| *n == name).unwrap();
+    test(&mut Rig::new());
+}
+
+macro_rules! agent {
+    ($($test:ident $name:literal),*) => {$(
+        #[test]
+        #[ignore = "needs a browser"]
+        fn $test() {
+            agent($name);
+        }
+    )*};
+}
+
+agent!(
+    agent_keys "agent-keys", agent_suggestion "agent-suggestion", agent_pointed_at "agent-pointed-at", agent_keyup "agent-keyup",
+    agent_editor "agent-editor", agent_unread_answer "agent-unread-answer", agent_words "agent-words", agent_incomplete_form "agent-incomplete-form",
+    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed"
+);
 
 impl Both for Rig {
     fn pids(&self) -> compare::Pids {

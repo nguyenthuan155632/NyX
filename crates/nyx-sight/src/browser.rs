@@ -303,6 +303,12 @@ impl Browser {
         child.lock().unwrap_or_else(|e| e.into_inner()).id()
     }
 
+    /// Waits for one that was asked to close, and ends it when it has not
+    /// gone after `grace`.
+    pub fn stop(&self, grace: Duration) {
+        self.process.stop(grace);
+    }
+
     pub fn profile(&self) -> &Path {
         &self.profile.path
     }

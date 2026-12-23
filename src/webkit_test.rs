@@ -238,6 +238,7 @@ mod real {
                 }
                 Event::Made { tag, made, .. } => self.page.made(tag, made, write, now),
                 Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
+                Event::Refused { url, why, .. } => self.page.refused(&url, &why, now),
                 other => panic!("{other:?}"),
             };
             self.effects(effects);
@@ -398,6 +399,12 @@ mod real {
             run(name, &|rig| test(rig));
         }
         for (name, (_, test)) in flows.into_iter().zip(testsite::FLOWS) {
+            run(name, &|rig| {
+                rig.asks = true;
+                test(rig);
+            });
+        }
+        for (name, test) in crate::webview::asagent::SCENARIOS {
             run(name, &|rig| {
                 rig.asks = true;
                 test(rig);

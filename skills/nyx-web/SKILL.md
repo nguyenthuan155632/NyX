@@ -67,18 +67,23 @@ reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
 1. `open` a page. The reply lists references such as `e14`.
 2. `read` when you need the text. References appear in it as `[e14 Sign in]`.
    `[e14 …]` is one whose own text follows right after it, such as a card, and
-   `[e14 link to example.com/a…]` a link that has no name.
+   `[e14 link to example.com/a…]` a link that has no name. `[e7 Cart] 3 items` is
+   called one thing and shows another. `(a page inside this one, not read: …)` is a
+   frame: `read` gives nothing of it. `click --at` a point of a picture works in one
+   of the same site; else `open` its address, when that makes sense alone.
    A long page comes in parts: the last line then says
    `note  part 1 of 3; nyx web read --part 2 reads on`. Read on only as far as
    you need. References of all parts work.
 3. `click` and `type` take a reference. Typing does not submit: click the
-   form's button, or `press Return REF` when it has none.
+   form's button, or `press Return REF` when it has none. `note  the field holds …`
+   means that it took another text than yours. `note  the browser did not send the
+   form, for e4 “Email” …`: fill those in, then click again.
 4. `press` knows Return, Tab, Shift+Tab, Escape, Space, Backspace, Delete, Up,
    Down, Left, Right, PageUp, PageDown, Home and End, and no shortcuts. Prefer
    `click` and `type`; press keys for a field with no button, a menu that is
    moved through with the arrows, or a dialog that Escape closes. Choose from
-   a list with `type REF "the option"`. Some pages ignore these keys: `read`
-   to see what a key did.
+   a list with `type REF "the option"`, several as `"One, Two"`. In WebKit some
+   pages ignore these keys: `read` to see what a key did.
 5. After anything that changes the page, the old references are gone. Use
    the ones from the latest `open` or `read`. `stale-ref` means read again,
    from the start.

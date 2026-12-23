@@ -192,6 +192,36 @@ It is looked at before you are asked anything, and once more after you allowed
 it. A key without a reference goes to what has the focus, seen or not, and
 `click --at` clicks whatever is at the point.
 
+In Chrome a click, a key and typing are those of a real mouse and keyboard. In
+WebKit, where a page that is out of sight takes none, NyX makes the same events in
+the same order. In both the mouse is over an element for a moment before it
+presses it, and a click beside a field leaves the field. When something comes over
+the element in that moment, it is not clicked, and the reply says so. Lists that
+open as a menu, and what only scrolls or goes on with Tab, NyX does by itself in
+both.
+
+`type` puts the whole text in at once, with one key down and up for it. The lines
+of a text go into an editor without Return, which would send it in many a chat.
+When a field holds something else after it than it was given, a `note` says what:
+
+```
+$ nyx web type e4 "1234567890"
+ok
+note  the field holds “12345” now
+```
+
+In a list that takes several, name them with commas between: what was chosen
+before is dropped.
+
+A browser does not send a form in which a field is not filled in as it has to be.
+Nobody is asked about such a click then, and the reply names the fields:
+
+```
+$ nyx web click e6
+ok  “Sign up”
+note  the browser did not send the form, for e4 “Email” (Fill out this field)
+```
+
 `--until-text TEXT` and `--until-gone TEXT` go with the same commands. The reply
 then comes as soon as TEXT is on the page, or is not any more, and NyX waits for
 nothing else. It looks after the command did what it does, in the page it led to
@@ -220,7 +250,13 @@ the `open` was still under way.
 In the text of a page a reference stands with the name of its element, as in
 `[e14 Sign in]`. `[e14 …]` is one whose words follow right after it, such as a
 card with other references in it. A link without a name says where it leads, as
-in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. Characters
+in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. An
+element whose name is not what it shows has those words after it, as in
+`[e7 Cart] 3 items`. What only looks as if it can be pressed, with the hand for a
+pointer or a stop of the Tab key, has a reference too; in a row with other
+references in it that is on its first words. What is crossed out stands as
+`~~$25~~`, and small raised digits as in `$19^99`. A page in a frame is not read:
+its place says `(a page inside this one, not read: …)`. Characters
 that show nothing, which some pages put between the letters of a word, are left
 out of names and text.
 
@@ -537,8 +573,8 @@ you are asked the same as for a click or for typing:
 
 Some keys do something else than yours. Up and Down in a list choose the next
 entry, as its menu is for you alone. Tab goes to the first element after the
-last one, never out of the page. A page can tell such a key from one of yours,
-and may ignore it. When a key moves the focus, the reply names the element
+last one, never out of the page. In WebKit a page can tell such a key from one of
+yours, and may ignore it. When a key moves the focus, the reply names the element
 that has it now. There are no shortcuts: keys with ⌘ are yours.
 
 `--read` goes with `open`, `click`, `type`, `press`, `scroll`, `back`,

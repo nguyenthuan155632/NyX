@@ -170,6 +170,9 @@ pub(super) struct Loads {
     /// Since when some of those are on their way, or none.
     busy: Option<Instant>,
     idle: Option<Instant>,
+    /// Those whose answer began, when the last of it came, and for how long
+    /// more of it is waited for.
+    unread: Vec<(u64, Instant, Duration)>,
 }
 
 /// How long a load that ended is remembered: longer than any step waits for
@@ -203,8 +206,24 @@ impl Loads {
         if let Some(load) = self.all.iter_mut().rev().find(|l| l.id == id) {
             load.ended.get_or_insert(now);
         }
+        self.unread.retain(|(of, ..)| *of != id);
         self.counted.remove(&id);
         self.all.retain(|l| l.ended.is_none_or(|at| now.saturating_duration_since(at) < REMEMBERED));
+    }
+
+    /// Some of its answer came at `now`. When a page does not read that, its
+    /// end is not told of: with no more of it for as long as `most` it counts
+    /// as over then. `None`: as long as before.
+    pub(super) fn answered(&mut self, id: u64, most: Option<Duration>, now: Instant) {
+        match self.unread.iter_mut().find(|(of, ..)| *of == id) {
+            Some((_, at, _)) => *at = now,
+            None => self.unread.extend(most.map(|most| (id, now, most))),
+        }
+    }
+
+    /// When the first of those is over.
+    pub(super) fn next(&self) -> Option<Instant> {
+        self.unread.iter().map(|(_, at, most)| *at + *most).min()
     }
 
     /// The server sends it for as long as the page listens: nothing waits for
@@ -231,6 +250,11 @@ impl Loads {
                 load.ended.get_or_insert(at.max(load.began));
             }
             self.counted.clear();
+        }
+        for (id, at, _) in self.unread.extract_if(.., |(_, at, most)| *at + *most <= now) {
+            if let Some(load) = self.all.iter_mut().rev().find(|l| l.id == id) {
+                load.ended.get_or_insert(at.max(load.began));
+            }
         }
         Fetching { loads: self.all.clone() }
     }
@@ -2017,7 +2041,7 @@ impl Browser {
             // An agent's click: what comes of it is not the person's.
             self.entry(|e| e.full.by_person = false);
         }
-        run(&self.view, script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
+        run_on(self.view.clone(), script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
     }
 
     /// Takes a picture of the visible page: it comes as `Event::Shot`.
@@ -2747,6 +2771,41 @@ fn run(view: &AnyObject, script: &str, gesture: bool, then: impl FnOnce(Result<S
             completionHandler: &*done
         ];
     }
+}
+
+/// How long the page has between two parts of a step: enough to draw what the
+/// first one did, as it has between the moves of a real mouse.
+const PARTS: Duration = Duration::from_millis(20);
+
+/// The same for a script that may go on in parts (see `page.js`): `then` hears
+/// of the last.
+fn run_on(view: Retained<AnyObject>, script: &str, gesture: bool, then: impl FnOnce(Result<String, String>) + 'static) {
+    let same = view.clone();
+    run(&view, script, gesture, move |result| match result.as_deref().ok().and_then(crate::pagescript::go_on) {
+        Some(next) => after(PARTS, move || run_on(same, &next, gesture, then)),
+        None => then(result),
+    });
+}
+
+/// Has `work` done on the main thread, where this is called, after `time`.
+fn after(time: Duration, work: impl FnOnce() + 'static) {
+    #[repr(C)]
+    struct Queue([u8; 0]);
+    unsafe extern "C" {
+        static _dispatch_main_q: Queue;
+        fn dispatch_time(from: u64, by: i64) -> u64;
+        fn dispatch_after_f(when: u64, queue: *const Queue, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    }
+    type Work = Box<dyn FnOnce()>;
+    extern "C" fn run(context: *mut c_void) {
+        // SAFETY: the box made below, given back once.
+        let work = unsafe { Box::from_raw(context.cast::<Work>()) };
+        work();
+    }
+    let work: Box<Work> = Box::new(Box::new(work));
+    // SAFETY: libdispatch's own functions; the main queue calls `run` once, on
+    // the main thread, with the box.
+    unsafe { dispatch_after_f(dispatch_time(0, time.as_nanos() as i64), &raw const _dispatch_main_q, Box::into_raw(work).cast(), run) };
 }
 
 /// Runs `f` on what is kept for `view`; `None` for a view let go. No
@@ -5710,6 +5769,25 @@ mod tests {
             ];
         }
         said
+    }
+
+    #[test]
+    fn an_answer_the_page_does_not_read_is_over_after_a_while() {
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        let mut loads = Loads::default();
+        loads.began(1, Fetched::Data, "POST /save", false, ms(0));
+        loads.answered(1, Some(Duration::from_millis(300)), ms(100));
+        loads.answered(1, None, ms(200)); // More of it.
+        assert_eq!(loads.next(), Some(ms(500)));
+        assert_eq!(loads.now(ms(499)).loads[0].ended, None);
+        assert_eq!(loads.now(ms(500)).loads[0].ended, Some(ms(200)));
+        assert_eq!(loads.next(), None);
+        // One that ends by itself is no longer waited for.
+        loads.began(2, Fetched::Data, "GET /a", false, ms(600));
+        loads.answered(2, Some(Duration::from_millis(300)), ms(610));
+        loads.ended(2, ms(620));
+        assert_eq!(loads.next(), None);
     }
 
     #[test]

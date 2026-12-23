@@ -58,6 +58,7 @@
   const scrollTo = method(Element, 'scrollIntoView');
   const innerText = getter(HTMLElement, 'innerText');
   const focus = method(HTMLElement, 'focus');
+  const blur = method(HTMLElement, 'blur');
   const press = method(HTMLElement, 'click');
   const send = method(EventTarget, 'dispatchEvent');
   const formElements = getter(HTMLFormElement, 'elements');
@@ -168,6 +169,7 @@
     button: 'button', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio',
     textbox: 'field', combobox: 'other', tab: 'other', menuitem: 'other',
     menuitemcheckbox: 'check', menuitemradio: 'radio', option: 'other',
+    treeitem: 'other', searchbox: 'field', slider: 'other', spinbutton: 'other',
   };
   const roleKind = (el) => {
     const role = roleOf(el);
@@ -204,7 +206,46 @@
       }
     }
     if (isEditor(el)) return 'area';
-    return roleKind(el);
+    return roleKind(el) ?? (pressables.has(el) ? 'other' : null);
+  };
+
+  // What a person sees they can press though it does not say what it is: it has
+  // the hand for a pointer, or the keyboard stops at it. `render` finds them.
+  const pressables = new WeakSet();
+  let looked = []; // The same as a list, of weak references.
+  // These stand for something else, or hold what can be pressed.
+  const HOLDERS = new Set([
+    'html', 'body', 'main', 'article', 'section', 'nav', 'form', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol', 'dl', 'pre', 'code',
+    'label', 'iframe', 'object', 'video', 'audio', 'details', 'fieldset',
+  ]);
+  const tabbed = (el) => /^\s*\d+\s*$/.test(attr(el, 'tabindex') ?? '');
+  const pressable = (el) => {
+    if (!isHtml(el) || HOLDERS.has(tag(el)) || !['', 'presentation', 'none', 'generic', 'img'].includes(roleOf(el))) return false;
+    const inner = shadowRoot(el);
+    if ([...findAll(el, CANDIDATES), ...(inner ? findInShadow(inner, CANDIDATES) : [])].some((n) => kindOf(n))) return false;
+    const said = words(el, false, MOST_CARD) || attr(el, 'aria-label') || attr(el, 'title') || '';
+    if (said.length > MOST_CARD || !/[\p{L}\p{N}]/u.test(said)) return false;
+    // One that scrolls has the keyboard for that.
+    const style = styleOf(el);
+    return style.cursor === 'pointer' || !/auto|scroll/.test(style.overflowX + style.overflowY);
+  };
+  const isPressable = (el) => {
+    if (!pressables.has(el)) looked.push(new WeakRef(el));
+    pressables.add(el);
+  };
+  // `el` is the outermost with the hand. When there are other elements to
+  // press in it, as in a line of a list of mails, the first words beside them
+  // stand for it.
+  const findPressable = (el) => {
+    if (pressable(el)) return isPressable(el);
+    if (tag(el) === 'label' || isPage(el)) return;
+    const all = walkerOf(document, el, 1, (n) => {
+      if (pressables.has(n) && visible(n)) return 1; // Found before: no other one then.
+      if (kindOf(n) || SILENT.has(tag(n)) || tag(n) === 'label' || attr(n, 'aria-hidden') === 'true') return 2; // Nor what is in it.
+      return pressable(n) && visible(n) && styleOf(n).cursor === 'pointer' ? 1 : 3;
+    });
+    const first = all.nextNode();
+    if (first) isPressable(first);
   };
 
   const disabled = (el) => matches(el, ':disabled') || attr(el, 'aria-disabled') === 'true';
@@ -289,6 +330,15 @@
   const SILENT = new Set(['script', 'style', 'noscript', 'template', 'head', 'datalist']);
   const CONTROLS = new Set(['input', 'select', 'textarea']);
 
+  // The words written in a drawing, such as a chart.
+  const MOST_DRAWN = 600;
+  const drawnIn = (svg) => {
+    const texts = [...findAll(svg, 'text')].slice(0, 200)
+      .filter((el) => localName(el) === 'text' && styleOf(el).display !== 'none' && styleOf(el).visibility === 'visible')
+      .map((el) => tidy(textIn(el)));
+    return cut(texts.filter(Boolean).join(' '), MOST_DRAWN);
+  };
+
   // The words an element shows, without the values of fields inside it.
   // `names`: it is there to name another, which it does hidden as well.
   // `most`: about how many characters are enough.
@@ -320,7 +370,10 @@
       }
       const apart = style.display !== 'inline' && style.display !== 'contents';
       if (apart || name === 'br') out += ' ';
+      if (name === 'sup' && /\d$/.test(out) && /^\s*\d/.test(textIn(node))) out += '^';
+      const from = out.length;
       for (const child of childrenOf(node)) walk(child, shows);
+      if (['s', 'del', 'strike'].includes(name) && out.slice(from).trim()) out = `${out.slice(0, from)}~~${out.slice(from).trim()}~~`;
       if (apart) out += ' ';
     };
     walk(el, true);
@@ -399,7 +452,11 @@
         if (CONTROLS.has(tag(el))) return plain(el.value);
         // Some editors hold the place of a text with what shows nothing.
         return legible(innerText(el)).trim();
-      default: return null;
+      default: {
+        if (!['slider', 'spinbutton'].includes(roleOf(el))) return null;
+        const now = attr(el, 'aria-valuetext') ?? attr(el, 'aria-valuenow');
+        return now === null ? null : plain(now);
+      }
     }
   };
   const holdsSecret = (el) => secret(el) && el.value !== '';
@@ -513,6 +570,7 @@
     }
   }
 
+  const bare = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const FAR = new Set(['p', 'ul', 'ol', 'dl', 'table', 'blockquote', 'figure', 'form', 'hr']);
   const CANDIDATES = 'a[href],button,input,textarea,select,summary,[contenteditable],[role]';
 
@@ -532,6 +590,9 @@
     const reached = new Set();
     let taking = false;
     let since = 0;
+    // Whether what is around has the hand for a pointer, or can be pressed.
+    const around = start && parentOf(start);
+    let pointed = Boolean(around) && styleOf(around).cursor === 'pointer';
     const turnTo = (to) => {
       if (to === taking) return;
       const at = whole.parts.length;
@@ -635,7 +696,27 @@
       const inline = style.display === 'contents' || style.display === 'inline';
       const laidOut = style.display === 'contents' || clientRects(node).length > 0;
 
-      const kind = kindOf(node);
+      let kind = kindOf(node);
+      const hand = style.cursor === 'pointer';
+      if (kind === null && !pointed && shows && laidOut && (hand || tabbed(node))) {
+        if (hand) findPressable(node);
+        else if (pressable(node)) isPressable(node);
+        kind = kindOf(node);
+      } else if (!hand && pressables.has(node) && !tabbed(node)) {
+        pressables.delete(node); // It is only text now.
+        kind = kindOf(node);
+      }
+      // What keeps the focus in a dialog is there for nobody to see.
+      if (kind && !CONTROLS.has(name) && nameOf(node) === '' && laidOut) {
+        const { width, height } = box(node);
+        if (width <= 1 && height <= 1 && childrenOf(node).length === 0) return;
+      }
+      const was = pointed;
+      pointed = hand || kind !== null;
+      put(node, out, shows, depth, marks, { name, style, inline, laidOut, kind });
+      pointed = was;
+    };
+    const put = (node, out, shows, depth, marks, { name, style, inline, laidOut, kind }) => {
       const count = () => {
         if (name === 'table') seen.tables++;
         else if (name === 'form') seen.forms++;
@@ -662,13 +743,18 @@
           const made = note(node, kind, card ? all : '');
           apart();
           marks?.push(made.mark);
-          if (nested || (all.length > MOST_NAME && !card)) {
+          // Some are called something else than what they show.
+          const more = nested || (all.length > MOST_NAME && !card)
+            || (content && !card && bare(all) !== '' && !bare(made.name).includes(bare(all)));
+          const level = /^h([1-6])$/.exec(name)?.[1];
+          if (level) out.lines(2);
+          out.led(level ? `${'#'.repeat(level)} ` : name === 'li' && pressables.has(node) ? '- ' : '', () => {
+            if (!more) return out.put(made.mark);
             out.marked(made.mark, made.short, made.name, () => {
               for (const child of childrenOf(node)) walk(child, out, shows, depth, marks);
             });
-          } else {
-            out.put(made.mark);
-          }
+          });
+          if (level) out.lines(2);
           apart();
           return;
         }
@@ -703,10 +789,29 @@
       };
 
       if (localName(node) === 'svg') {
-        if (shows) out.text(attr(node, 'aria-label') ?? '');
+        if (!shows) return;
+        const said = tidy(attr(node, 'aria-label') ?? '');
+        out.text(said);
+        const drawn = drawnIn(node);
+        if (drawn && !said.includes(drawn)) {
+          out.space = true;
+          out.text(drawn);
+          out.space = true;
+        }
         return;
       }
       switch (name) {
+        case 'sup':
+          // Not the next digit of the number before it.
+          if (shows && !out.space && out.gap === 0 && /\d$/.test(out.parts.at(-1) ?? '') && /^\s*\d/.test(textIn(node))) out.text('^');
+          break;
+        case 's': case 'del': case 'strike': {
+          const line = piece();
+          for (const child of childrenOf(node)) walk(child, line, shows, depth, marks);
+          const gone = line.done().replace(/\s+/g, ' ');
+          if (gone) out.put(`~~${gone}~~`);
+          return;
+        }
         case 'img': {
           const alt = tidy(attr(node, 'alt') ?? '');
           if (alt && shows && laidOut) out.put(`(image: ${cut(alt, 200)})`);
@@ -976,6 +1081,7 @@
       href: isLink ? absolute(attr(actor, 'href'), actor) : null,
       password: secret(el),
       submit: submission(actor),
+      held: submits(actor) && heldBack(actor.form, actor),
     };
   };
 
@@ -1197,8 +1303,12 @@
     eachRoot(document, findInPage, (top) => {
       all.push(...(nodeType(top) === 9 ? findInPage(top, CANDIDATES) : findInShadow(top, CANDIDATES)));
     });
-    return all;
+    looked = looked.filter((ref) => ref.deref() && isConnected(ref.deref()) && pressables.has(ref.deref()));
+    return [...new Set([...all, ...looked.map((ref) => ref.deref())])];
   };
+  // In the order of the page, where those that were found by their looks are last.
+  const inOrder = (els) => (els.some((el) => pressables.has(el))
+    ? els.sort((a, b) => (position(a, b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) : els);
 
   // What is to be kept of `el`, with those that are called the same; null for
   // what is no element of this page one can act on.
@@ -1206,7 +1316,7 @@
     const kind = kindOf(el);
     if (!kind || ownerDocument(el) !== document) return null;
     const name = nameOf(el);
-    const same = everyone().filter((o) => o === el || (kindOf(o) === kind && nameOf(o) === name && visible(o)));
+    const same = inOrder(everyone().filter((o) => o === el || (kindOf(o) === kind && nameOf(o) === name && visible(o))));
     const others = same.filter((o) => o !== el);
     const [crowd, headings] = [crowdOf(same), headingsHere()];
     return {
@@ -1229,8 +1339,9 @@
   // not one alone those that have something of it.
   const seek = (next, want) => {
     unused = Math.max(unused, next, 1);
+    if (want.kind === 'other') render(root(document), false, MOST_PAGE); // It finds what only looks pressable.
     const all = everyone().filter((el) => kindOf(el)).map((el) => ({ el, name: nameOf(el) }));
-    const same = all.filter(({ el, name }) => name === want.name && kindOf(el) === want.kind && visible(el)).map(({ el }) => el);
+    const same = inOrder(all.filter(({ el, name }) => name === want.name && kindOf(el) === want.kind && visible(el)).map(({ el }) => el));
     const [crowd, headings] = [crowdOf(same), headingsHere()];
     // One of another name is told with the rest beside it, as ever.
     const traits = (el) => traitsOf(el, same.includes(el) ? crowd : crowdOf([...same, el]), headings);
@@ -1274,6 +1385,45 @@
     }
   };
 
+  // --- Steps in parts ---------------------------------------------------
+
+  // A view nobody sees takes no real mouse and no real key in WebKit, so there
+  // they are made here. Chrome takes them from NyX: a function answers with
+  // what is to be done in `hand`, in order, and goes on once it is.
+  //   ['move', x, y]  ['press', x, y]  ['key', name]  ['down' or 'up', name]
+  //   ['text', words]  ['frame'], a moment in which the page draws
+  // WebKit is only asked for the last.
+  const real = globalThis.__nyxReal === true;
+  delete globalThis.__nyxReal;
+
+  let parts = 0;
+  let later = null; // The rest of the step under way.
+  const handed = (hand, then) => {
+    later = { n: ++parts, then };
+    return { hand, n: parts };
+  };
+  // A part is done once, and by nobody else than who was told its number.
+  const nextPart = (n) => {
+    if (later?.n !== n) throw new Error('the page went on to something else meanwhile; read it again');
+    const { then } = later;
+    later = null;
+    return then();
+  };
+
+  // Listens on `views` to what comes of a step, before the page does.
+  const hearing = (views, types, hear) => {
+    const all = [...new Set([window, ...views])];
+    for (const view of all) for (const type of types) view.addEventListener(type, hear, true);
+    return () => {
+      for (const view of all) for (const type of types) view.removeEventListener(type, hear, true);
+    };
+  };
+  const under = (event) => event.composedPath()[0];
+  const swallow = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
   // --- Acting -----------------------------------------------------------
 
   const reveal = (el) => {
@@ -1297,91 +1447,260 @@
     return { x: left + width / 2, y: top + height / 2 };
   };
 
-  // Runs `act`, which sends `form` by `button` (null: by none). Listeners of
-  // the page run before the form is sent, and may change it: it is compared
+  // Watches a form that is sent, `form` by `button` (null: by none), until the
+  // function it gives is called, which tells what there is to note. Listeners
+  // of the page run before the form is sent, and may change it: it is compared
   // once more when the submit begins. What a listener changes after that, or
-  // sends by itself with fetch, is not seen.
-  const sendAsTold = (form, button, told, act) => {
-    let changed = false;
+  // sends by itself with fetch, is not seen. A browser that finds a field not
+  // filled in as it has to be sends nothing, and says so to nobody.
+  const watchSend = (form, button, told) => {
+    let [changed, sent] = [false, false];
+    const lacks = [];
     const check = (event) => {
-      if (told === undefined || event.target !== form) return;
+      if (!form || event.target !== form) return;
+      sent = true;
+      if (told === undefined) return;
       const by = event.submitter ?? button;
       if ((by === null || submits(by)) && told === digest(sending(form, by))) return;
       changed = true;
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      swallow(event);
+    };
+    const lacking = (event) => {
+      if (event.target.form === form && !lacks.includes(event.target)) lacks.push(event.target);
     };
     // The one of a page inside this one is heard only there.
-    const view = (form && viewOf(form)) || window;
-    view.addEventListener('submit', check, true);
-    try {
-      act();
-    } finally {
-      view.removeEventListener('submit', check, true);
-    }
-    if (changed) throw new Error('what the form sends has changed, so it was not sent');
+    const views = form ? [viewOf(form)].filter(Boolean) : [];
+    const ends = [hearing(views, ['submit'], check), form ? hearing(views, ['invalid'], lacking) : () => {}];
+    return () => {
+      for (const end of ends) end();
+      if (changed) throw new Error('what the form sends has changed, so it was not sent');
+      return sent || lacks.length === 0 || !validated(form, button) ? null : lacksOf(lacks);
+    };
+  };
+  const validated = (form, button) => !hasAttr(form, 'novalidate') && !(button && hasAttr(button, 'formnovalidate'));
+  const MOST_LACKS = 6;
+  const lacksOf = (fields) => {
+    const said = fields.slice(0, MOST_LACKS).map((el) => {
+      const id = numbers.get(el);
+      const why = cut(tidy(el.validationMessage ?? ''), MOST_VALUE);
+      return `${id === undefined ? '' : `e${id} `}“${cut(nameOf(el), MOST_PLACE)}”${why ? ` (${why})` : ''}`;
+    });
+    return `the browser did not send the form, for ${said.join(', ')}${fields.length > MOST_LACKS ? ' and more' : ''}`;
+  };
+  // The fields for which the browser would not send what `button` sends. Asked
+  // without a word to the page, unlike `checkValidity`.
+  const heldBack = (form, button) => validated(form, button)
+    && [...formElements(form)].some((el) => el.willValidate && !el.validity.valid);
+
+  // Where the middle of `el` is in the page NyX shows, which is not where it is
+  // in the frame it may be in.
+  const pointOf = (el) => {
+    const { x, y } = middleOf(el);
+    const [here, own] = [boxHere(el), box(el)];
+    const wide = own.width > 0 ? here.width / own.width : 1;
+    const high = own.height > 0 ? here.height / own.height : 1;
+    return { x: here.left + (x - own.left) * wide, y: here.top + (y - own.top) * high };
   };
 
-  // Presses `el`. `at`: the click for what is no HTML element, such as an
-  // icon in a button. `placed`: for anything that asks where it was clicked.
-  const pressAsTold = (el, told, at, placed = false) => {
-    const button = acting(el);
-    sendAsTold(button.form, button, told, () => {
-      if (isHtml(el) && !placed) press(el);
-      else send(el, new MouseEvent('click', at));
-    });
+  // Whether a press on `on` is one on `el`.
+  const lands = (on, el) => within(on, el) || acting(on) === acting(el);
+
+  // Where a real mouse presses `el`; null for what only a script presses: a box
+  // that is not drawn itself, or what opens a panel of the system.
+  const spotOf = (el, point) => {
+    if (!real || hasPanel(el) && (isMenu(el) || typeIn(el) === 'color')) return null;
+    const part = shownPart();
+    const at = point ? { x: part.left + point.x, y: part.top + point.y } : pointOf(el);
+    const on = hit(at.x, at.y);
+    return on && !on.far && lands(on.el, el) ? at : null;
+  };
+
+  // The mouse goes to `el`, for a page that is told of it by made events.
+  let over = null;
+  const point = (el, at) => {
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    const still = { ...at, detail: 0 };
+    const up = (node) => {
+      const all = [];
+      for (let n = node; n; n = parentOf(n)) all.push(n);
+      return all;
+    };
+    const was = over && isConnected(over) ? over : null;
+    over = el;
+    const [from, to] = [up(was), up(el)];
+    const quiet = { bubbles: false, cancelable: false };
+    if (was !== el) {
+      if (was) {
+        send(was, new PointerEvent('pointerout', { ...pointer, relatedTarget: el }));
+        for (const n of from) if (!to.includes(n)) send(n, new PointerEvent('pointerleave', { ...pointer, ...quiet, relatedTarget: el }));
+        send(was, new MouseEvent('mouseout', { ...still, relatedTarget: el }));
+        for (const n of from) if (!to.includes(n)) send(n, new MouseEvent('mouseleave', { ...still, ...quiet, relatedTarget: el }));
+      }
+      const entered = to.filter((n) => !from.includes(n)).reverse();
+      send(el, new PointerEvent('pointerover', { ...pointer, relatedTarget: was }));
+      for (const n of entered) send(n, new PointerEvent('pointerenter', { ...pointer, ...quiet, relatedTarget: was }));
+      send(el, new MouseEvent('mouseover', { ...still, relatedTarget: was }));
+      for (const n of entered) send(n, new MouseEvent('mouseenter', { ...still, ...quiet, relatedTarget: was }));
+    }
+    send(el, new PointerEvent('pointermove', pointer));
+    send(el, new MouseEvent('mousemove', still));
+  };
+
+  // The mouse is pressed on `el`: the focus goes to the nearest around it that
+  // takes it, or away from where it is.
+  const focusAt = (el) => {
+    for (let up = el; up && !isPage(up); up = parentOf(up)) {
+      if (!isHtml(up) || matches(up, ':disabled')) continue;
+      if (!hasAttr(up, 'tabindex') && !isEditor(up) && up.tabIndex < 0) continue;
+      focus(up, { preventScroll: true });
+      return;
+    }
+    const had = focused();
+    if (!isPage(had) && isHtml(had)) blur(had);
   };
 
   // `x`, `y`: where on the page as it shows, for a click at a point; without
-  // them it goes to the middle of the element.
+  // them it goes to the middle of the element. The mouse is there a moment
+  // before it presses, as every mouse is: some pages know only then what is
+  // pressed.
   const click = (id, x = null, y = null) => {
     const owner = usable(id);
     const told = described.get(owner);
     described.delete(owner); // One answer from the person is for one press.
-    const point = x === null ? null : pointIn(owner, x, y);
-    const el = point ? point.el : owner;
+    const placed = x === null ? null : pointIn(owner, x, y);
+    const el = placed ? placed.el : owner;
     unchanged(el, told);
-    watchStir();
-    if (!point) reveal(el);
-    if (isHtml(owner)) focus(owner, { preventScroll: true });
-    const middle = middleOf(el);
-    const at = {
-      bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
-      clientX: point ? point.x : middle.x, clientY: point ? point.y : middle.y,
-    };
-    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-    if (point) {
-      // What draws itself follows the mouse to know where it is pressed.
-      send(el, new PointerEvent('pointermove', pointer));
-      send(el, new MouseEvent('mousemove', { ...at, detail: 0 }));
+    if (styleOf(el).pointerEvents === 'none' && acting(el) === el && !CONTROLS.has(tag(el))) {
+      throw new Error(`e${id} takes no clicks now`);
     }
+    watchStir();
+    if (!placed) reveal(el);
+    const given = placed && { x, y };
+    const spot = spotOf(el, given);
+    // Some pages draw a thing anew when the mouse comes to it: what is called
+    // the same in the same place is it then.
+    const was = { at: pointOf(el), kind: kindOf(el), name: nameOf(el) };
+    const still = () => {
+      if (isConnected(owner)) return usable(id) && el;
+      let now = placed ? null : hit(was.at.x, was.at.y)?.el;
+      while (now && !kindOf(now)) now = parentOf(now);
+      if (!now || disabled(now) || kindOf(now) !== was.kind || nameOf(now) !== was.name) throw STALE;
+      return now;
+    };
+    if (spot) return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, still(), told, given, spot));
+    point(el, mouseAt(el, placed));
+    return handed([['frame']], () => pressMade(still(), told, placed));
+  };
+
+  const mouseAt = (el, placed) => {
+    const middle = placed ?? middleOf(el);
+    return {
+      bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
+      clientX: middle.x, clientY: middle.y,
+    };
+  };
+
+  const pressMade = (el, told, placed) => {
+    if (!isConnected(el)) throw STALE;
+    unchanged(el, told);
+    const at = mouseAt(el, placed);
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     send(el, new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
-    send(el, new MouseEvent('mousedown', { ...at, buttons: 1 }));
+    if (send(el, new MouseEvent('mousedown', { ...at, buttons: 1 })) && isConnected(el)) focusAt(el);
     send(el, new PointerEvent('pointerup', pointer));
     send(el, new MouseEvent('mouseup', at));
     unchanged(el, told); // The page has just had a chance to change it.
-    // A button, a link and a field are pressed as ever.
-    const placed = point !== null && acting(el) === el && !NATIVE.has(tag(el));
-    pressAsTold(el, told, at, placed);
-    return { done: true };
+    const button = acting(el);
+    const sent = watchSend(button.form ?? null, button, told);
+    let note = null;
+    try {
+      // A button, a link and a field are pressed as ever. Not so what is no
+      // HTML element, such as an icon in a button, nor what asks where it was
+      // clicked.
+      if (isHtml(el) && !(placed && button === el && !NATIVE.has(tag(el)))) press(el);
+      else send(el, new MouseEvent('click', at));
+    } finally {
+      note = sent();
+    }
+    return { done: true, note };
   };
 
-  const announce = (el) => {
-    send(el, new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' }));
+  // How often the mouse follows what moves when it comes near.
+  const FOLLOWS = 5;
+  const MOUSE = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  // `from`: where the mouse is.
+  const pressReal = (id, el, told, given, from, times = 0) => {
+    if (!isConnected(el)) throw STALE;
+    unchanged(el, told);
+    const spot = spotOf(el, given);
+    if (!spot) throw new Error(`something came over e${id} when the mouse did, so it was not clicked; read the page again`);
+    if (times < FOLLOWS && Math.hypot(spot.x - from.x, spot.y - from.y) > 1) {
+      return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, times + 1));
+    }
+    let [came, wrong] = [false, null];
+    const heard = hearing([viewOf(el)], MOUSE, (event) => {
+      if (!event.isTrusted) return;
+      if (!came && !lands(under(event), el)) wrong = `something else was at that place just then, so e${id} was not clicked; read the page again`;
+      came = true;
+      if (!wrong && event.type === 'click') {
+        try {
+          unchanged(el, told); // The page has just had a chance to change it.
+        } catch (e) {
+          wrong = e.message;
+        }
+      }
+      if (wrong) swallow(event);
+    });
+    const button = acting(el);
+    const sent = watchSend(button.form ?? null, button, told);
+    return handed([['press', spot.x, spot.y]], () => {
+      heard();
+      const note = sent();
+      if (wrong) throw new Error(wrong);
+      if (!came) throw new Error(`the click did not reach e${id}; read the page again`);
+      return { done: true, note };
+    });
+  };
+
+  const announce = (el, type = 'insertReplacementText') => {
+    send(el, new InputEvent('input', { bubbles: true, composed: true, inputType: type }));
+    changed(el);
+  };
+  // Chrome tells of a change once more when the field that it was typed in
+  // loses the focus, though it was told of already.
+  const announced = new WeakMap();
+  const changed = (el) => {
+    if (real) announced.set(el, el.value);
     send(el, new Event('change', { bubbles: true }));
   };
+  if (real) {
+    addEventListener('change', (event) => {
+      const el = under(event);
+      if (!event.isTrusted || !announced.has(el)) return;
+      if (announced.get(el) === el.value) event.stopImmediatePropagation();
+      announced.delete(el);
+    }, true);
+  }
 
+  // In a list that takes several, `text` may be some of them with commas
+  // between.
   const choose = (el, text) => {
     const options = [...el.options].filter((o) => !matches(o, ':disabled'));
-    const want = tidy(text);
-    const option = options.find((o) => tidy(o.text) === want)
-      ?? options.find((o) => o.value === text)
-      ?? options.find((o) => tidy(o.text).toLowerCase() === want.toLowerCase());
-    if (!option) {
+    const find = (words) => {
+      const want = tidy(words);
+      return options.find((o) => tidy(o.text) === want)
+        ?? options.find((o) => o.value === words)
+        ?? options.find((o) => tidy(o.text).toLowerCase() === want.toLowerCase());
+    };
+    const all = find(text) || !el.multiple ? [text] : text.split(/[,\n]/).filter((part) => tidy(part));
+    const chosen = all.map(find);
+    const lost = chosen.findIndex((option) => !option);
+    if (lost >= 0 || chosen.length === 0) {
       const some = options.slice(0, 20).map((o) => tidy(o.text)).join(', ');
-      throw new Error(`no option “${cut(want, MOST_NAME)}”; it has: ${some}${options.length > 20 ? ', …' : ''}`);
+      throw new Error(`no option “${cut(tidy(all[lost] ?? text), MOST_NAME)}”; it has: ${some}${options.length > 20 ? ', …' : ''}`);
     }
-    el.selectedIndex = option.index;
+    el.selectedIndex = chosen[0].index;
+    for (const option of chosen.slice(1)) option.selected = true;
     announce(el);
   };
 
@@ -1397,17 +1716,122 @@
     press(el);
   };
 
-  const edit = (el, text) => {
+  const selectAll = (el) => {
+    if (!isEditor(el)) return el.select();
     const range = createRange(document);
     range.selectNodeContents(el);
     const selection = getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
+  };
+  const edit = (el, text) => {
+    selectAll(el);
     // Editors that keep their own copy of the text follow this one, as they
     // follow the keyboard; the plain way is for when it is refused.
     if (text === '' ? command(document, 'delete') : command(document, 'insertText', false, text)) return;
     el.textContent = text;
     send(el, new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
+  };
+
+  // The key that ends `text` when a person types it, which pages listen to; null
+  // for a text that ends with no key of its own. Clearing a field takes one too.
+  const keyFor = (text) => {
+    if (text === '') return KEYS.Backspace;
+    const last = [...text.trimEnd()].at(-1);
+    if (last === undefined) return null;
+    const code = /[a-z]/i.test(last) ? `Key${last.toUpperCase()}` : /\d/.test(last) ? `Digit${last}` : '';
+    return { key: last, code, name: '', n: code ? last.toUpperCase().charCodeAt(0) : 229 };
+  };
+  const madeKey = (type, { key, code, name, n, shift }) => new KeyboardEvent(type, {
+    key, code, keyIdentifier: name, keyCode: n, which: n,
+    charCode: type === 'keypress' ? n : 0, shiftKey: shift === true,
+    bubbles: true, cancelable: true, composed: true, view: window,
+  });
+
+  const FORMS = {
+    date: '2026-05-02', month: '2026-05', week: '2026-W18', time: '14:30', 'datetime-local': '2026-05-02T14:30', color: '#ff8800', number: '12.5',
+  };
+  // What a field holds of `text`; an error when that is nothing. Asked of a copy:
+  // the page is told of what is typed, not of a try.
+  const fits = (el, text) => {
+    const set = tag(el) === 'input' ? setInputValue : setAreaValue;
+    const copy = el.cloneNode(false);
+    set(copy, text);
+    if (text !== '' && copy.value === '') {
+      const form = FORMS[typeOf(el)];
+      throw new Error(`a ${typeOf(el)} field does not take that text${form ? `; it takes one like ${form}` : ''}`);
+    }
+    return copy.value;
+  };
+
+  // What there is to tell of a field that holds another text than it was given.
+  const other = (el, text) => {
+    const flat = (s) => s.replace(/\r\n?/g, '\n').trim();
+    if (flat(el.value) === flat(text)) return null;
+    if (secret(el)) return 'the field took another text than that';
+    return `the field holds “${cut(tidy(el.value), MOST_VALUE)}” now`;
+  };
+
+  // Types into a field or an editor of a page in WebKit, with made events in
+  // the order of a keyboard's.
+  const typeMade = (el, text) => {
+    const key = keyFor(text);
+    if (key) send(el, madeKey('keydown', key));
+    if (!isConnected(el)) return null;
+    if (isEditor(el)) {
+      edit(el, text);
+    } else {
+      const input = { bubbles: true, composed: true, data: text === '' ? null : text, inputType: text === '' ? 'deleteContentBackward' : 'insertText' };
+      // A page that takes it to itself puts in what it wants.
+      if (send(el, new InputEvent('beforeinput', { ...input, cancelable: true }))) {
+        const most = el.maxLength >= 0 ? el.maxLength : Infinity;
+        (tag(el) === 'input' ? setInputValue : setAreaValue)(el, text.slice(0, most));
+        send(el, new InputEvent('input', input));
+      }
+    }
+    if (key) send(isConnected(el) ? el : focused(), madeKey('keyup', key));
+    if (isEditor(el)) return null;
+    changed(el);
+    return other(el, text);
+  };
+
+  // The same with a real keyboard. The whole text comes at once.
+  const typeReal = (el, text) => {
+    // A page that gave the focus to something else: what is typed would go there.
+    if (focused() !== el) return { done: true, note: typeMade(el, text) };
+    const editor = isEditor(el);
+    selectAll(el);
+    let [came, told] = [false, false];
+    const heard = hearing([], ['beforeinput', 'input', 'change'], (event) => {
+      if (!event.isTrusted || under(event) !== el && !within(under(event), el)) return;
+      if (event.type === 'change') told = true;
+      else came = true;
+    });
+    const key = keyFor(text);
+    const hand = [];
+    if (key && text !== '') hand.push(['down', key.key, key.code, key.n]);
+    if (text === '') hand.push(['key', 'Backspace']);
+    else if (!editor) hand.push(['text', text]);
+    else {
+      // A line is ended without the key for it: in many a chat that sends it.
+      text.split(/\r\n?|\n/).forEach((line, i) => {
+        if (i > 0) hand.push(['line']);
+        if (line) hand.push(['text', line]);
+      });
+    }
+    if (key && text !== '') hand.push(['up', key.key, key.code, key.n]);
+    return handed(hand, () => {
+      heard();
+      if (!isConnected(el)) return { done: true };
+      if (editor) {
+        // What it was not even asked for is no place a keyboard types in.
+        if (!came && text !== '') edit(el, text);
+        return { done: true };
+      }
+      if (!came && text !== '' && el.value !== text) return { done: true, note: typeMade(el, text) };
+      if (!told) changed(el);
+      return { done: true, note: other(el, text) };
+    });
   };
 
   // `password`: the person allowed typing into a password field.
@@ -1431,29 +1855,41 @@
     if (typed && typeOf(el) === 'file') throw new Error(`a file is not typed; click e${id} with --file PATH`);
     if (typed && el.readOnly) throw new Error(`e${id} is read-only`);
     guarded();
+    if (typed) fits(el, text);
     reveal(el);
+    const had = focused() === el;
     focus(el, { preventScroll: true });
     guarded(); // Some pages make it one when it gets the focus.
+    carets.delete(el); // The next key goes to the end of it.
     if (kind === 'select') {
       choose(el, text);
-    } else if (typed) {
-      const before = el.value;
+      return { done: true };
+    }
+    // Dates, colours and the like are not typed as a text.
+    const plainly = typed && !takesText(el);
+    if (plainly) {
       const set = name === 'input' ? setInputValue : setAreaValue;
       set(el, text);
-      if (text !== '' && el.value === '') {
-        set(el, before);
-        throw new Error(`a ${typeOf(el)} field does not take that text`);
-      }
       announce(el);
-    } else {
-      edit(el, text);
+      return { done: true, note: other(el, text) };
     }
-    carets.delete(el); // The next key goes to the end of it.
-    return { done: true };
+    if (!real) return { done: true, note: typeMade(el, text) };
+    if (had && !isEditor(el)) return typeReal(el, text);
+    // A page does things of its own when it gets the focus, and an editor
+    // follows what is selected only a moment later.
+    if (isEditor(el)) selectAll(el);
+    return handed([['frame']], () => {
+      if (!isConnected(el)) throw STALE;
+      guarded();
+      return typeReal(el, text);
+    });
   };
 
   // --- Keys -------------------------------------------------------------
 
+  // In Chrome real keys do what they do; what only scrolls the page or goes on
+  // with Tab is done here too, which gets there at once and passes over frames.
+  //
   // `name`: WebKit's own name of the key. A made key that has it does most of
   // what a real one does: Return follows a link, Space presses a button, an
   // arrow goes to the next radio button, Escape closes a dialog. It does not
@@ -1571,6 +2007,7 @@
       href: clicks(el, key) && ['a', 'area'].includes(tag(el)) ? absolute(attr(el, 'href')) : null,
       password: secret(el),
       submit,
+      held: submit !== null && heldBack(sent.form, sent.button),
       seen: page ? null : keptOf(el),
     };
   };
@@ -1701,16 +2138,14 @@
     const before = focused();
     if (before === el && takesText(el) && !(had && getSelection().rangeCount > 0)) putCaret(el);
     guarded(); // Some pages change it when it gets the focus.
-    const { key: value, code, name, n, shift } = KEYS[key];
-    const event = (type) => new KeyboardEvent(type, {
-      key: value, code, keyIdentifier: hasPanel(el) ? '' : name, keyCode: n, which: n,
-      charCode: type === 'keypress' ? n : 0, shiftKey: shift === true,
-      bubbles: true, cancelable: true, composed: true, view: window,
-    });
+    const sent = sentBy(el, key);
+    if (real && typedReal(el, key)) return keyReal(el, key, told, sent, before);
+    const event = (type) => madeKey(type, { ...KEYS[key], ...(hasPanel(el) ? { name: '' } : {}) });
     // A page that moved the focus or took the element away gets no more of it.
     const stays = () => isConnected(el) && focused() === before;
-    const sent = sentBy(el, key);
-    sendAsTold(sent?.form, sent?.button ?? null, told, () => {
+    const ends = watchSend(sent?.form ?? null, sent?.button ?? null, told);
+    let note = null;
+    try {
       let goes = send(el, event('keydown')) && stays();
       if (goes && (key === 'Return' || key === 'Space')) {
         guarded();
@@ -1721,17 +2156,50 @@
         guarded();
         keyDoes(el, key);
       }
-      if (!isConnected(el)) return;
-      if (key === 'Space' && clicks(el, key)) guarded();
-      send(stays() ? el : focused(), event('keyup'));
-    });
+      if (isConnected(el)) {
+        if (key === 'Space' && clicks(el, key)) guarded();
+        send(stays() ? el : focused(), event('keyup'));
+      }
+    } finally {
+      note = ends();
+    }
+    return pressedKey(before, note);
+  };
+  const pressedKey = (before, note) => {
     const now = focused();
     if (takesText(now)) keepCaret(now);
     return {
       done: true,
+      note,
       focus: now === before || isPage(now) || isFrame(now) ? null : { id: number(now), name: nameOf(now) },
       next: unused,
     };
+  };
+
+  // Whether a key for `el` is one Chrome is given. Not one that opens a list:
+  // that would be a menu of the system.
+  const typedReal = (el, key) => {
+    if (['Tab', 'Shift+Tab', 'PageUp', 'PageDown', 'Home', 'End'].includes(key)) return false;
+    if (isMenu(el)) return key === 'Return' || key === 'Escape';
+    return takesText(el) || clicks(el, key) || ['input', 'select'].includes(tag(el))
+      || ['Return', 'Escape', 'Backspace', 'Delete'].includes(key);
+  };
+  // `before`: what has the keys, and is to get this one.
+  const keyReal = (el, key, told, sent, before) => {
+    let [came, wrong] = [false, false];
+    const heard = hearing([], ['keydown', 'keypress', 'keyup'], (event) => {
+      if (!event.isTrusted) return;
+      if (!came && under(event) !== before) wrong = true;
+      came = true;
+      if (wrong) swallow(event);
+    });
+    const ends = watchSend(sent?.form ?? null, sent?.button ?? null, told);
+    return handed([['key', key]], () => {
+      heard();
+      const note = ends();
+      if (wrong || !came) throw new Error('something else on the page took the keys just then, so nothing was pressed; press again');
+      return pressedKey(before, note);
+    });
   };
 
   const textOf = (el) => {
@@ -1886,7 +2354,7 @@
   const TELLING = [
     'alt', 'aria-checked', 'aria-disabled', 'aria-hidden', 'aria-label', 'aria-labelledby', 'aria-level',
     'aria-placeholder', 'checked', 'contenteditable', 'disabled', 'hidden', 'href', 'inert', 'open',
-    'placeholder', 'role', 'selected', 'title', 'type', 'value',
+    'placeholder', 'role', 'selected', 'tabindex', 'title', 'type', 'value',
   ];
   const UNREAD = new Set([...SILENT, 'link', 'meta']);
   const unread = (node) => nodeType(node) === 8 || (isElement(node) && UNREAD.has(tag(node)));
@@ -2654,6 +3122,7 @@
       snapshot: answer(snapshot),
       describe: answer(describe),
       seek: answer(seek),
+      goOn: answer(nextPart),
       click: answer(click),
       describeKey: answer(describeKey),
       pressKey: answer(pressKey),
