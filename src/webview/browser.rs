@@ -173,10 +173,9 @@ struct Loads {
 const REMEMBERED: Duration = Duration::from_secs(15);
 /// Most loads of one page that are remembered. The oldest go first.
 const MOST_LOADS: usize = 1024;
-/// How far the processes of WebKit are apart at the most in what they tell: a
-/// script can have what it asked for, and ask for more, before the end of the
-/// first is told.
-pub const CAUGHT_UP: Duration = Duration::from_millis(100);
+/// How far the processes of WebKit are apart at the most in what they tell: of
+/// a load, and of whether anything is on its way.
+const CAUGHT_UP: Duration = Duration::from_millis(100);
 
 impl Loads {
     /// `loading`: the page itself still loads.
