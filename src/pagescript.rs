@@ -329,7 +329,33 @@ pub fn snapshot_main(next: u32) -> String {
 }
 
 pub fn parse_snapshot(json: &str) -> Result<Snapshot, String> {
-    present(parse(json)?)
+    let read: Snapshot = present(parse(json)?)?;
+    Ok(Snapshot { text: its_own(read.text), ..read })
+}
+
+/// Words that begin a line of a reply when two spaces follow them.
+const LEADS: [&str; 14] = ["note", "ok", "error", "nearest", "run", "pending", "loading", "paused", "denied", "timed-out", "stale-ref", "needs-permission", "step", "steps"];
+
+/// `text` of a page, in which no line can be taken for one of NyX's own: those
+/// have two spaces after their first word, as only code on a page can have too.
+/// It stays as long as it was, since places in it are told by their number.
+fn its_own(mut text: String) -> String {
+    let mut at = 0;
+    let mut like = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(space) = line.find("  ") {
+            let lead = &line[..space];
+            let numbered = lead.split_once(' ').is_some_and(|(word, n)| word.starts_with("step") && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
+            if numbered || LEADS.contains(&lead) {
+                like.push(at + space + 1);
+            }
+        }
+        at += line.len();
+    }
+    for at in like {
+        text.replace_range(at..=at, "\t");
+    }
+    text
 }
 
 /// Asks what acting on an element would do. A button that submits a form has
@@ -422,7 +448,7 @@ pub fn parse_read(json: &str) -> Result<Found<String>, String> {
         text: String,
     }
     Ok(match parse::<Text>(json)? {
-        Found::Yes(read) => Found::Yes(read.text),
+        Found::Yes(read) => Found::Yes(its_own(read.text)),
         Found::Stale => Found::Stale,
     })
 }

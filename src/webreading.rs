@@ -10,7 +10,7 @@ const MOST_BYTES: usize = 180_000;
 const MOST_MARKS: usize = 400;
 /// The longest a mark gets, in bytes: `[e14 field its name: what it holds]`,
 /// with what `assets/page.js` leaves of the two.
-const LONGEST_MARK: usize = 1_600;
+pub const LONGEST_MARK: usize = 1_600;
 /// Bytes a page's main content has at the least, if it is not a tenth of it.
 const LEAST: usize = 200;
 

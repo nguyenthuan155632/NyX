@@ -149,6 +149,12 @@ right.onclick = () => say('Corner pressed');
 reveal.onclick = () => { secret.type = 'text'; };
 </script></html>"##;
 
+/// A spinner that only its style turns: WebKit draws such a one anew in no
+/// picture by itself. And a text beside it.
+const TURNS: &str = r#"<!doctype html><title>Turns</title><style>@keyframes t{to{transform:rotate(360deg)}}</style>
+<div style="position:absolute;left:600px;top:20px;width:32px;height:32px;border:5px solid #ddd;border-top-color:#06c;border-radius:50%;animation:t 1.1s linear infinite"></div>
+<p id=beside style="position:absolute;left:660px;top:20px">Waiting</p><button onclick="beside.textContent='All done'">Go</button>"#;
+
 /// Pages whose pictures say nothing that the text lacks.
 const NICE: [&str; 6] = [
     r#"<body style="margin:0"><canvas width=2000 height=1400 style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none"></canvas><h1>Welcome</h1><p>Drawn behind the words.</p>"#,
@@ -162,6 +168,7 @@ const NICE: [&str; 6] = [
 fn dot(r: &Request) -> (String, String) {
     match r.path.as_str() {
         "/dot.svg" => ("200 OK\r\nContent-Type: image/svg+xml".into(), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="teal"/></svg>"#.into()),
+        "/turns" => html(TURNS),
         path => match path.strip_prefix("/nice/").and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => html(NICE[n]),
             None => (String::new(), SIGHT.into()),
@@ -260,6 +267,15 @@ pub fn sees_little(rig: &mut dyn Drives) {
 
     // A spinner and a caret are no change; what a click leads to is one.
     rig.web(&["shot", "--small", &path(small)], None);
+    for _ in 0..6 {
+        let began = Instant::now();
+        let said = rig.web(&["shot", "--changes", &path(changes)], None);
+        println!("  only a spinner and a caret, {:?}: {said}", began.elapsed());
+        assert!(said.starts_with("ok  nothing changed"), "{said}");
+    }
+    rig.web(&["click", &id(&read, "Now")], None);
+    let said = rig.web(&["shot", "--changes", &path(changes)], None);
+    assert!(said.starts_with("ok  ") && !said.starts_with("ok  nothing"), "{said}");
     let said = rig.web(&["wait", "--changed"], Some(Duration::from_secs(4)));
     assert!(said.starts_with("timed-out  nothing in view changed"), "{said}");
     rig.web(&["click", &id(&read, "Later")], None);
@@ -290,6 +306,16 @@ pub fn sees_little(rig: &mut dyn Drives) {
     rig.web(&["click", &id(&read, "Reveal")], None);
     let words = rig.web(&["read", "--ocr"], None);
     assert!(words.contains("Reveal") && !words.contains("hunter"), "{words}");
+
+    let page = rig.web(&["open", &server.url("/turns")], None);
+    rig.web(&["shot", "--small", &path(small)], None);
+    for _ in 0..3 {
+        let said = rig.web(&["shot", "--changes", &path(changes)], None);
+        assert!(said.starts_with("ok  nothing changed") && said.contains("something keeps moving in "), "{said}");
+    }
+    rig.web(&["click", &id(&page, " button  Go")], None);
+    let said = rig.web(&["shot", "--changes", &path(changes)], None);
+    assert!(said.starts_with("ok  ") && !said.starts_with("ok  nothing"), "{said}");
 
     for n in 0..NICE.len() {
         rig.web(&["open", &server.url(&format!("/nice/{n}"))], None);

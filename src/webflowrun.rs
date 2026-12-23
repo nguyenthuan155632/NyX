@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::browsing;
+use crate::webfind;
 use crate::webflow::{Does, Draft, Flow, Kind, Order, RECORDED, Step, Store, Wait, encoded};
 
 /// Most characters of a step where a reply names it.
@@ -166,7 +167,9 @@ fn given(args: &[String], input: &mut dyn FnMut() -> Result<String, String>) -> 
             "--read" if text.is_none() => given.reads = vec!["read".into()],
             "--main" if text.is_none() => given.reads = vec!["read".into(), "--main".into()],
             "--find" => given.reads = vec!["read".into(), "--find".into(), next().filter(|t| !t.trim().is_empty()).ok_or("--find needs the text to look for, in quotes")?],
-            _ if given.name.is_empty() && !arg.starts_with('-') => given.name.clone_from(arg),
+            // A value without the name before it: a name has no `=`, and what
+            // follows it may be a secret.
+            _ if given.name.is_empty() && !arg.starts_with('-') && !arg.contains('=') => given.name.clone_from(arg),
             _ if !arg.starts_with('-') => given.values.push(pair(arg).ok_or("what follows the name is KEY=VALUE, in quotes when it has spaces")?),
             _ => return Err("flow run takes a name, KEY=VALUE for each parameter, - to read those from standard input, --from STEP, --wait PROMPT, and --read, --main or --find TEXT".into()),
         }
@@ -205,9 +208,15 @@ impl Values {
 
     /// `text` without the secrets.
     fn hide(&self, mut text: String) -> String {
-        for (_, _, secret) in self.texts.iter().filter(|(_, kind, value)| *kind == Kind::Secret && value.trim().chars().count() >= HIDDEN) {
-            for form in [secret.clone(), secret.trim().into(), encoded(secret), encoded(secret).replace("%20", "+")] {
-                text = text.replace(&form, "•••");
+        let secrets = self.texts.iter().filter(|(_, kind, value)| *kind == Kind::Secret && value.trim().chars().count() >= HIDDEN).map(|(.., value)| value.trim());
+        let mut forms: Vec<String> = secrets.flat_map(|s| [s.to_string(), encoded(s), encoded(s).replace("%20", "+")]).collect();
+        // The longest first: one can begin with another.
+        forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+        forms.dedup();
+        for form in forms {
+            // In small or capital letters, and over the ends of lines.
+            for at in webfind::exactly(&text, &form).into_iter().rev() {
+                text.replace_range(at, "•••");
             }
         }
         text
@@ -266,6 +275,7 @@ impl Ran<'_> {
                 out.extend(notes.map(|l| format!("\n{l}")));
             }
         }
+        // The last one can be one more than there are: the look at the end.
         let next = self.from + self.replies.len();
         match self.flow.steps.len() {
             all if next == all => out.push_str(&format!("\nstep {all}: not run")),
@@ -278,6 +288,8 @@ impl Ran<'_> {
     /// The reply of a run that ends with `reply`, and how to go on.
     fn stops(&self, reply: &str, onward: &str) -> String {
         let (head, rest) = reply.split_once('\n').unwrap_or((reply, ""));
+        // How to go on says it already.
+        let rest = rest.lines().filter(|l| *l != browsing::NOT_DONE).collect::<Vec<_>>().join("\n");
         let rest = if rest.is_empty() { String::new() } else { format!("\n{rest}") };
         let onward = if onward.is_empty() { String::new() } else { format!("\nnote  {onward}") };
         format!("{head}{}{rest}{onward}", self.lines())
@@ -293,15 +305,19 @@ impl Ran<'_> {
         match word(reply) {
             "needs-permission" => {
                 let prompt = reply.split_whitespace().nth(1).unwrap_or_default();
-                format!("the rest never runs by itself; to wait for the person and go on: {}", run(at + 1, &format!(" --wait {prompt}")))
+                // An older prompt was in its way: the step is still to do.
+                let from = if browsing::undone(reply) { at } else { at + 1 };
+                format!("the rest never runs by itself; to wait for the person and go on: {}", run(from, &format!(" --wait {prompt}")))
             }
             "denied" => String::new(),
+            "paused" if browsing::undone(reply) => format!("step {at} was not begun, and nothing goes on by itself; nyx web wait until the page is back, then {}", run(at, "")),
             "paused" => format!("nothing goes on by itself; nyx web wait until the page is back, read whether step {at}{sends} was done, then {} or --from {}", run(at, ""), at + 1),
             _ if reply.contains("\nnote  the step itself was done") => format!("step {at}{sends} was done: do not repeat it; read the page, then {}", run(at + 1, "")),
             "stale-ref" => format!("step {at} was not done; {} tries it again", run(at, "")),
             _ if reply.starts_with(browsing::NOTHING) => {
                 format!("do step {at} by hand, then {}; nyx web flow save {} --replace{last} after that keeps it as it is now", run(at + 1, ""), self.name)
             }
+            _ if browsing::undone(reply) => format!("step {at} was not begun; once the page is as it should be: {}", run(at, "")),
             _ => format!("read whether step {at}{sends} was done; if so {}, else --from {at}", run(at + 1, "")),
         }
     }
@@ -367,7 +383,9 @@ fn steps_of(given: &Given, flow: &Flow, values: &Values, all: Vec<(Vec<String>, 
         }
         let reply = ask(words, *time)?;
         let good = word(&reply) == "ok";
-        ran.replies.push(reply.clone());
+        if word(&reply) != "needs-permission" || !browsing::undone(&reply) {
+            ran.replies.push(reply.clone());
+        }
         if !good {
             let onward = ran.onward(at, &reply);
             return Ok(ran.stops(&reply, &onward));
@@ -375,9 +393,21 @@ fn steps_of(given: &Given, flow: &Flow, values: &Values, all: Vec<(Vec<String>, 
     }
     // Every step was done: is it where that is to lead?
     let text = flow.done_text(&|key| values.text(key));
-    let what = text.as_ref().map_or("it is to end on that page".to_string(), |text| format!("“{text}” is to be there"));
+    // As it was saved: with the names of what was typed, not with that.
+    let what = flow.done.text.as_ref().map_or("it is to end on that page".to_string(), |text| format!("“{text}” is to be there"));
     let page = flow.done.page.clone().filter(|_| text.is_none());
+    let after = flow.steps.len() + 1;
+    let look = |more: &str| command(&given.name, flow, after, more);
+    if left().is_some_and(|left| left.is_zero()) && !ran.replies.is_empty() {
+        return Ok(ran.stops("timed-out  the time for the flow is over", &format!("all steps were done, but not whether the end is as it was saved: {} looks", look(""))));
+    }
     let end = ask(&looks_for(text, page)?, None)?;
+    if let ("needs-permission", Some(prompt)) = (word(&end), end.split_whitespace().nth(1)) {
+        return Ok(ran.stops(&end, &format!("all steps were done; to wait for the person and see whether the end is as it was saved: {}", look(&format!(" --wait {prompt}")))));
+    }
+    if browsing::undone(&end) || word(&end) == "paused" {
+        return Ok(ran.stops(&end, &format!("all steps were done; once the page is back, {} looks whether the end is as it was saved", look(""))));
+    }
     if word(&end) != "ok" {
         return Ok(ran.stops(&end, &format!("all steps were done, but the end is not as it was saved: {what}; read the page, and repeat nothing before you know")));
     }
@@ -435,6 +465,7 @@ mod tests {
             (&["run", "login", "--from", "x"], "--from takes"),
             (&["run", "login", "--chrome"], "flow run takes"),
             (&["run"], "needs the name"),
+            (&["run", "password=hunter2!"], "needs the name"),
         ] {
             let (said, sent) = against(args, "", None, &[]);
             assert!(said.starts_with("error  ") && said.contains(why) && said.ends_with("; nothing was run") && sent.is_empty(), "{said}");
@@ -479,12 +510,33 @@ mod tests {
             assert!(said.starts_with(&format!("{}\nstep 1  ", reply.lines().next().unwrap())), "{said}");
             assert!(said.contains("\nstep 4: not run") && said.contains(onward), "{said}");
         }
+        // It was never begun: it is asked for again, and is not one that was done.
+        for reply in ["needs-permission p2  download “a.pdf” from a.test\nnote  this step was not done; it has to be asked for again", "needs-permission p2  open b.test\nnote  this step was not done; it has to be asked for again"] {
+            let (said, _) = run(reply);
+            assert!(said.contains("\nsteps 3-4: not run\nnote  the rest") && said.contains("--wait p2 --from 3 password=…"), "{said}");
+        }
+        for reply in ["paused  the person has the page", "error  the page shows a dialog that only the person can answer: “x”\nnote  this step was not done; it has to be asked for again"] {
+            let (said, _) = run(reply);
+            assert!(said.contains("run login --from 3") && !said.contains("--from 4") && !said.contains("read whether"), "{said}");
+        }
         assert!(run("denied  the person chose Don’t allow").0.ends_with("\nstep 4: not run"));
         // All was done, and led elsewhere.
         let (said, _) = against(&ALL, "", None, &["ok", "ok", "ok", "ok", "error  the page is “Login”"]);
         assert!(said.starts_with("error  the page is “Login”\nstep 1") && said.contains("all steps were done, but the end is not as it was saved"), "{said}");
         let (said, sent) = against(&ALL, "", Some(Duration::ZERO), &["ok"]);
         assert!(said.starts_with("timed-out  the time for the flow is over") && sent.len() == 1, "{said}");
+        // The time ran out before the end was looked at: nothing says that it differs.
+        let (said, sent) = against(&["run", "login", "password=hunter2!", "--from", "4"], "", Some(Duration::ZERO), &["ok"]);
+        assert!(said.starts_with("timed-out  ") && said.contains("run login --from 5 looks") && !said.contains("is not as it was saved") && sent.len() == 1, "{said}");
+        let (said, _) = against(&ALL, "", None, &["ok", "ok", "ok", "ok", "needs-permission p4  download “a.pdf” from a.test\nnote  this step was not done; it has to be asked for again"]);
+        assert!(said.contains("run login --wait p4 --from 5") && !said.contains("is not as it was saved"), "{said}");
+    }
+
+    #[test]
+    fn a_secret_is_hidden_however_the_page_writes_it() {
+        let texts = [("a", "hunter"), ("b", "hunter2 pass"), ("c", "abc")].map(|(key, value)| (key.to_string(), Kind::Secret, value.to_string()));
+        let values = Values { texts: texts.into(), files: Vec::new() };
+        assert_eq!(values.hide("x hunter2 pass, HUNTER2\nPASS; hunter2%20pass hunter2+pass Hunter abc".into()), "x •••, •••; ••• ••• ••• abc");
     }
 
     #[test]

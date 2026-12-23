@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use nyx_sight::coords::{Geometry, Point, Rect, ViewMap};
 use nyx_sight::diff::Tolerance;
@@ -16,6 +17,7 @@ use nyx_sight::{Image, ObserveOptions, Rest, Since, View};
 
 use crate::pagescript::Look;
 use crate::webmarks::{self, Marks};
+use crate::webmoving::Motion;
 use crate::webocr::{self, Known};
 use crate::webview::browser;
 
@@ -146,6 +148,8 @@ pub struct Work {
     pub png: Arc<Vec<u8>>,
     pub look: Look,
     pub given: Given,
+    /// The pictures before this one, for what changed.
+    pub motion: Option<Box<Motion>>,
 }
 
 /// One picture for the agent.
@@ -167,9 +171,13 @@ pub struct Read {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Made {
     /// `why`: it is all that is in view, though only what changed was asked for.
-    Pictures { list: Vec<Picture>, why: Option<&'static str>, given: Given },
+    /// `moves`: where something keeps moving, in the page's pixels, which is no
+    /// change that was told.
+    Pictures { list: Vec<Picture>, why: Option<&'static str>, given: Given, moves: Vec<Rect<f64>> },
     /// Nothing changed.
-    Nothing { given: Given },
+    Nothing { given: Given, moves: Vec<Rect<f64>> },
+    /// Another picture is needed after this time, to tell what only moves.
+    More(Box<Motion>, Duration),
     Text { lines: Vec<Read>, unknown: Vec<String> },
     Failed(String),
 }
@@ -242,18 +250,19 @@ impl Work {
         self.make().unwrap_or_else(Made::Failed)
     }
 
-    fn make(self) -> Result<Made, String> {
+    fn make(mut self) -> Result<Made, String> {
+        let motion = self.motion.take();
         let image = read(&self.png)?;
         let seat = Seat::of(&self.look).ok_or("the page did not say how large it shows")?;
         let scale = Point::new(f64::from(image.width) / seat.width, f64::from(image.height) / seat.height);
         let geometry = Geometry { scale, scroll: Point::new(seat.x, seat.y), zoom: 1.0 };
         match &self.task {
-            Task::Picture(order, marks) => self.picture(*order, marks.as_ref(), &image, seat, geometry),
+            Task::Picture(order, marks) => self.picture(*order, marks.as_ref(), &image, motion, seat, geometry),
             Task::Read(known) => self.text(known, image, scale),
         }
     }
 
-    fn picture(&self, order: Order, marks: Option<&Marks>, image: &Image, seat: Seat, geometry: Geometry) -> Result<Made, String> {
+    fn picture(&self, order: Order, marks: Option<&Marks>, image: &Image, motion: Option<Box<Motion>>, seat: Seat, geometry: Geometry) -> Result<Made, String> {
         let drawn = match marks.filter(|m| !m.list.is_empty()) {
             Some(marks) => Some(marked(image, marks).ok_or("the numbers could not be drawn")?),
             None => None,
@@ -262,7 +271,7 @@ impl Work {
         let all = image.bounds();
         let whole = |edge: f64| view(shown, all, size(all, geometry.scale, false, edge), geometry);
         let given = Given::all(self.png.clone(), &self.look);
-        let one = |picture: Picture, why, given| Ok(Made::Pictures { list: vec![picture], why, given });
+        let one = |picture: Picture, why, given| Ok(Made::Pictures { list: vec![picture], why, given, moves: Vec::new() });
         match order.of {
             Of::View => one(view(shown, all, (image.width, image.height), geometry)?, None, given),
             Of::Small => one(whole(SMALL)?, None, given),
@@ -280,10 +289,30 @@ impl Work {
                 if let Some(why) = stood.moved(&seat) {
                     return one(whole(SMALL)?, Some(why), given);
                 }
-                let before = read(before)?;
-                match nyx_sight::since(&before, image, geometry, &ObserveOptions::default()) {
-                    // What it was compared with stays: small steps add up.
-                    Since::Nothing => Ok(Made::Nothing { given: Given { waited: None, ..self.given.clone() } }),
+                let motion = match motion {
+                    Some(mut motion) => {
+                        if !motion.takes(image.clone()) {
+                            return one(whole(SMALL)?, Some("the page shows in another size since the last one"), given);
+                        }
+                        motion
+                    }
+                    None => {
+                        let before = read(before)?;
+                        match nyx_sight::since(&before, image, geometry, &ObserveOptions::default()) {
+                            // What it was compared with stays: small steps add up.
+                            Since::Nothing => return Ok(Made::Nothing { given: Given { waited: None, ..self.given.clone() }, moves: Vec::new() }),
+                            _ if before.bounds() != image.bounds() => return one(whole(SMALL)?, Some("most of what is in view changed"), given),
+                            _ => Box::new(Motion::new(before, image.clone())),
+                        }
+                    }
+                };
+                if let Some(gap) = motion.next() {
+                    return Ok(Made::More(motion, gap));
+                }
+                let (before, now, moves) = motion.ends();
+                let moves = moves.iter().map(|r| geometry.rect_to_viewport(*r)).collect();
+                match nyx_sight::since(&before, &now, geometry, &ObserveOptions::default()) {
+                    Since::Nothing => Ok(Made::Nothing { given: Given { waited: None, ..self.given.clone() }, moves }),
                     Since::Most => one(whole(SMALL)?, Some("most of what is in view changed"), given),
                     Since::Parts(parts) => {
                         let mut known = before;
@@ -294,7 +323,7 @@ impl Work {
                         }
                         list.sort_by_key(|p| (p.map.part.y, p.map.part.x));
                         let png = known.to_png().map_err(|e| e.to_string())?;
-                        Ok(Made::Pictures { list, why: None, given: Given::all(Arc::new(png), &self.look) })
+                        Ok(Made::Pictures { list, why: None, given: Given::all(Arc::new(png), &self.look), moves })
                     }
                 }
             }

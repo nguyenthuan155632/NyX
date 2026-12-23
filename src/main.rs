@@ -49,12 +49,14 @@ mod webflow;
 mod webflowrun;
 mod webhistory;
 mod webmarks;
+mod webmoving;
 mod webocr;
 mod webpanes;
 mod webpictures;
 mod webreading;
 mod webstores;
 mod webtools;
+mod webtyped;
 mod webview;
 
 use std::borrow::Cow;

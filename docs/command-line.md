@@ -371,6 +371,10 @@ ok  2 pictures of what changed
 - It is compared with what was given, so nothing that changed in between is left
   out. A picture of one element counts for that element only.
 - When nothing changed the reply is `ok  nothing changed` and no file is written.
+- What never rests, such as a spinner or a text cursor, is left out, and a `note`
+  says where it is. NyX looks at it for some moments to tell, so the reply takes up
+  to about three seconds longer then. Something else that changes beside or under it is
+  shown; a very small change right under it may be missed.
 - The whole view comes, reduced, and a `note` says why, when no picture of this
   page was given yet, when it was scrolled or shows in another size, or when most
   of it changed.
@@ -405,7 +409,9 @@ Without arguments the steps are read from standard input, one a line. Quotes and
   repeated.
 - You are asked the same as for each command alone, one prompt at a time. The
   batch ends there with `needs-permission p2`. The rest has to be sent again, with
-  the wait before it: `nyx web batch 'wait p2 --timeout 120' 'click e7'`. If you
+  the wait before it: `nyx web batch 'wait p2 --timeout 120' 'click e7'`. When the
+  prompt is of an earlier step, the step that met it was not done either: it says
+  `not run`, and the `note` names it with the rest to send again. If you
   refuse, that ends at its first step. In Chrome nothing is asked, so it runs
   through.
 - `--timeout` for the batch is for all of it together, and in a step for that
@@ -448,12 +454,23 @@ only look (`read`, `shot`, `status`), are left out. The words of the page that
 tell an element, such as the order number of its row, are in the file: a flow
 that pays order 8842 pays that one and no other.
 
-**What is not kept.** Nothing that was typed: each `type` becomes a parameter, named
-after its field. So does each file, and each value in the query of an address
-that was opened. Those of password fields are secrets: they are in no file, and
-are blotted out in replies (from 4 characters on). A value on a command line can
-be read in the history of the shell, and by other programs while it runs: give
-secrets on standard input.
+**What is not kept.** What was typed: each `type` becomes a parameter, named after
+its field. So does each file, and each value in the query of an address that was
+opened. Those of password fields are secrets.
+
+A page can show what was typed, as in the heading `Hello Anna`. So `save` compares
+the words it would keep with the last 300 texts the program typed in this pane,
+also before the first step it saves, and also when they are shortened, spaced,
+split in two, partly masked or in other capitals. If a step has such words, nothing
+is saved, and the `error` names the step. This is a comparison, not a proof: one
+word of a longer text that is no secret, a text in three or more pieces, or one
+that was typed in another pane or by you is not recognised. `flow show NAME` prints
+what is kept.
+
+In the replies of a run, secrets of 4 characters or more are blotted out where they
+stand whole, in any capitals and spacing; a part of one that the page shows is not.
+A value on a command line can be read in the history of the shell, and by other
+programs while it runs: give secrets on standard input.
 
 **How an element is found again.** In this order, and nothing is weighed:
 
@@ -494,12 +511,16 @@ nearest  e5 button “Count letters”, under “Shop”
 note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save shop --replace after that keeps it as it is now
 ```
 
+A step that met a prompt of before was not done, and the `note` starts there again
+(`--wait p2 --from 4`); after a prompt of its own it starts at the next step.
+
 When all steps are done, the text of `--done-text` has to be there, or without one
 the page has to be the last one of before. Otherwise the result is not `ok`.
 
 **Files.** Each flow is a file of JSON in `web-flows` in NyX's data folder
 (`~/Library/Application Support/Nyx`), which only you can read. A name has up to 64
-letters, digits, `-` and `_`; a flow has up to 50 steps and 256 KB. A file is
+letters, digits, `-` and `_`; a flow has up to 50 steps and 256 KB, and a step waits
+for 600 seconds at most. A file is
 checked in full before anything runs. One that is damaged, of a newer NyX, or that
 others can write is refused by name and left as it is.
 

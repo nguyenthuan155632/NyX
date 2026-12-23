@@ -3,7 +3,7 @@
 //! as it last was: a part, or some lines around a word, give only some of it,
 //! and a change that is elsewhere is still to be told.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::webreading::lines;
@@ -131,7 +131,7 @@ impl Known {
                 came.clone().all(is)
             };
             let kept = if shows { gone.end..gone.end } else { gone };
-            let from = out.len();
+            let mut held: HashSet<&str> = self.0[kept.clone()].iter().map(|line| line.text.as_str()).collect();
             out.extend(self.0[kept].iter().cloned());
             // What was given of it is held as well: it can go back to what it was.
             for n in came {
@@ -140,7 +140,7 @@ impl Known {
                     Some(Given::Cut(text)) => text.as_str(),
                     _ => continue,
                 };
-                if !out[from..].iter().any(|line| line.text == text) {
+                if held.insert(text) {
                     out.push(Line { text: text.into(), seen: true });
                 }
             }

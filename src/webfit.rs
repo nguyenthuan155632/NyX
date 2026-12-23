@@ -259,6 +259,11 @@ impl Element {
             && self.apart.iter().all(|&by| self.same(by, other))
     }
 
+    /// What is typed there is a text, and not `true` and the like.
+    pub fn takes_words(&self) -> bool {
+        !matches!(self.kind, ElementKind::Check | ElementKind::Radio)
+    }
+
     /// Nothing told it from its equals.
     pub fn alike(&self) -> bool {
         self.place.1 > 1 && self.row.is_none() && self.apart.is_empty()

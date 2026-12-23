@@ -144,7 +144,8 @@ STEPS
   Any other result: the steps before it were done. Do not send those again.
 - `needs-permission p2`: tell the person, then send the rest behind the wait:
   `nyx web batch 'wait p2 --timeout 120' 'click e7 --read'`. The rest never runs
-  by itself.
+  by itself. Go by the `note`: a step that met an older prompt was not done and is
+  in it again.
 - `--timeout` after `batch` is for all steps together.
 
 ### Workflows: what worked once, in one call
@@ -174,12 +175,15 @@ report. Do the task, check that it worked, then
 worked, and that is there each time. Do not save a task for one thing only: the
 row you clicked is part of the flow. Read the `note` lines of the reply: a step
 that cannot be told from its equals will stop each run.
+`error  … shows something typed there before …, so nothing was saved`: a row, name
+or heading of that step has what you typed in another form. Type it as the page
+shows it, or leave that step out. Is it a secret, leave the step out.
 
 When a run stops, nothing goes on by itself. The first word means what it always
 does, and the last `note` has the command to go on:
 
-- `needs-permission p2`: tell the person, then run what the note says, with the
-  values it names: `nyx web flow run login - --wait p2 --from 4`.
+- `needs-permission p2`: tell the person, then run what the note says as it stands,
+  also its `--from`, with the values it names: `nyx web flow run login - --wait p2 --from 4`.
 - `error  nothing was done: …`: the page is not as it was. The `nearest` lines name
   what comes close, with references you can use. If one of them is clearly the
   same thing, do that step by hand, then `--from` the next one. Then
@@ -211,7 +215,8 @@ at the first that does:
 
 The `note` of a picture says how a point of it becomes one for `click --at`, as in
 `a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at`: do that sum.
-`ok  nothing changed` writes no file. `shot --changes` can write several, all named
+`ok  nothing changed` writes no file. `note  something keeps moving in …`: a spinner
+or the like is there and is not counted; do not look again for it alone. `shot --changes` can write several, all named
 in the reply. For something that has no words, such as a chart that loads, use
 `wait --changed`, then `shot --changes`.
 
@@ -276,7 +281,7 @@ end of a later `read` or `status`), or which part of a long page this is.
 | First word | What to do |
 | --- | --- |
 | `ok` | Go on. |
-| `needs-permission pN` | The person must answer in NyX. The action has not run. Say what you are waiting for, then run `nyx web wait pN --timeout 120`. |
+| `needs-permission pN` | The person must answer in NyX. The action has not run. Say what you are waiting for, then run `nyx web wait pN --timeout 120`. With `note  this step was not done; it has to be asked for again` the prompt is of an earlier step: after the answer, send this one again. |
 | `denied` | The person said no. Do not try the same thing again or another way round; say so and ask how to go on. |
 | `timed-out` | For a prompt: no answer yet, and it stays. Wait again, or ask the person to look at NyX. After `wait --text`, `--gone`, `--quiet` or `--changed`, or a step with `--until-text` or `--until-gone`: `read` the page and decide; the step was done if the reply says so. |
 | `paused` | The person took the page over. Run `nyx web wait` until it comes back. |

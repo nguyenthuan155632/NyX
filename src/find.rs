@@ -55,16 +55,8 @@ pub fn combining_class(c: char) -> u8 {
 /// the order of marks of the same class), so marks typed in either order
 /// compare equal.
 fn reorder(s: &mut [char]) {
-    for i in 1..s.len() {
-        let class = combining_class(s[i]);
-        if class == 0 {
-            continue;
-        }
-        let mut j = i;
-        while j > 0 && combining_class(s[j - 1]) > class {
-            s.swap(j - 1, j);
-            j -= 1;
-        }
+    for run in s.split_mut(|c| combining_class(*c) == 0) {
+        run.sort_by_key(|c| combining_class(*c));
     }
 }
 

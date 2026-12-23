@@ -127,8 +127,9 @@ Usage:
   nyx web shot REF FILE      only this element, as far as it is in view
   nyx web shot --changes FILE
                              only what looks different since the last picture
-                             you were given of the page; more places go to
-                             FILE-2 and so on, and none writes no file
+                             you were given of the page, without what never
+                             rests; more places go to FILE-2 and so on, and
+                             none writes no file
   nyx web shot --marks FILE  with the reference of each element on it; goes
                              with each of these
   nyx web status             say where the page is and who drives it
@@ -141,7 +142,8 @@ Usage:
                              keep the steps done in this page since the last
                              open, or the last N, to run them again; TEXT is
                              on the page once all worked. What was typed is
-                             not kept: each becomes a KEY of the flow
+                             not kept: each becomes a KEY of the flow. Steps
+                             whose words show it are not saved
   nyx web flow run NAME [KEY=VALUE...] [-] [--from STEP] [--wait PROMPT]
                              run it, checking before each step that the page
                              and the one element it means are there; - reads

@@ -52,6 +52,7 @@
   const hasAttr = method(Element, 'hasAttribute');
   const matches = method(Element, 'matches');
   const findAll = method(Element, 'querySelectorAll');
+  const findFirst = method(Element, 'querySelector');
   const clientRects = method(Element, 'getClientRects');
   const box = method(Element, 'getBoundingClientRect');
   const scrollTo = method(Element, 'scrollIntoView');
@@ -808,8 +809,13 @@
   // lies over it. Null for a page that does not tell.
   const mainTurns = () => {
     const outermost = (selector) => {
-      const all = [...findInPage(document, selector)].filter(visible);
-      return all.filter((el) => !all.some((other) => other !== el && within(el, other)));
+      // In the order of the page: what one is in comes before it.
+      let last = null;
+      return [...findInPage(document, selector)].filter(visible).filter((el) => {
+        if (last && within(el, last)) return false;
+        last = el;
+        return true;
+      });
     };
     let mains = outermost('main,[role="main"]');
     if (mains.length === 0) mains = outermost('article,[role="article"]');
@@ -1080,17 +1086,27 @@
   const columnOf = (cell) => {
     let table = parentOf(cell);
     while (table && tag(table) !== 'table') table = parentOf(table);
-    const first = table && [...findAll(table, 'tr')][0];
+    const first = table && findFirst(table, 'tr');
     const above = first && !contains(first, cell) ? [...first.children][cell.cellIndex] : null;
     return above && tag(above) === 'th' ? cut(words(above), MOST_NAME) || null : null;
   };
 
-  // The texts that tell the row or the card of `el` from those of `others`:
+  // Elements that are called the same: tells which part of the page has others
+  // than `el` in it, without a look at each of them, which can be thousands.
+  const crowdOf = (same) => {
+    const held = new Map();
+    for (const el of same) {
+      for (let up = el; up; up = parentNode(up)) held.set(up, (held.get(up) ?? 0) + 1);
+    }
+    return { alone: same.length < 2, othersIn: (part, el) => (held.get(part) ?? 0) > (contains(part, el) ? 1 : 0) };
+  };
+
+  // The texts that tell the row or the card of `el` from those of the `crowd`:
   // a row of a table or a list, else the largest part of the page with none of
   // the others in it. With no others, just the nearest that has a text, and that
   // only for a button or a link with no field beside it: in a form the words
   // around are those of its fields, and a field has a label of its own.
-  const rowsOf = (el, name, others) => {
+  const rowsOf = (el, name, crowd) => {
     let row = null;
     for (let up = parentOf(el); up && !['nav', 'main', 'body'].includes(tag(up)); up = parentOf(up)) {
       if (isRow(up)) {
@@ -1099,7 +1115,7 @@
       }
     }
     const other = ({ text }) => text !== name;
-    if (row && !others.some((o) => contains(row, o))) {
+    if (row && !crowd.othersIn(row, el)) {
       if (tag(row) !== 'tr') return textsIn(row, el).filter(other);
       let after = false;
       const cells = [...row.children].map((cell) => {
@@ -1111,15 +1127,15 @@
       return cells.filter((t) => t.text && other(t)).slice(0, MOST_ROW);
     }
     const fields = 'input:not([type="hidden"]),select,textarea';
-    if (others.length === 0 && !['button', 'link'].includes(kindOf(el))) return [];
+    if (crowd.alone && !['button', 'link'].includes(kindOf(el))) return [];
     let block = null;
     for (let up = parentOf(el); up && !isPage(up); up = parentOf(up)) {
-      if (others.some((o) => contains(up, o))) break;
-      if (others.length === 0 && [...findAll(up, fields)].some((field) => field !== el)) break;
+      if (crowd.othersIn(up, el)) break;
+      if (crowd.alone && [...findAll(up, fields)].some((field) => field !== el)) break;
       block = up;
-      if (others.length === 0 && textsIn(up, el).some(other)) return textsIn(up, el).filter(other);
+      if (crowd.alone && textsIn(up, el).some(other)) return textsIn(up, el).filter(other);
     }
-    return block && others.length > 0 ? textsIn(block, el).filter(other) : [];
+    return block && !crowd.alone ? textsIn(block, el).filter(other) : [];
   };
 
   // The words right before a field, which often are its label though nothing
@@ -1152,7 +1168,7 @@
   };
 
   const headingsHere = () => [...findInPage(document, 'h1,h2,h3,h4,h5,h6,[role="heading"]')];
-  const traitsOf = (el, others, headings) => {
+  const traitsOf = (el, crowd, headings) => {
     const kind = kindOf(el);
     const name = nameOf(el);
     const actor = acting(el);
@@ -1164,7 +1180,7 @@
       secret: secret(el),
       file: typeIn(el) === 'file',
       near: name === '' || !['button', 'link', 'other'].includes(kind) ? wordsBefore(el) : null,
-      rows: rowsOf(el, name, others),
+      rows: rowsOf(el, name, crowd),
       heading: headingOf(el, headings),
       form: formOf(el),
       landmark: landmarkOf(el),
@@ -1192,10 +1208,10 @@
     const name = nameOf(el);
     const same = everyone().filter((o) => o === el || (kindOf(o) === kind && nameOf(o) === name && visible(o)));
     const others = same.filter((o) => o !== el);
-    const headings = headingsHere();
+    const [crowd, headings] = [crowdOf(same), headingsHere()];
     return {
-      ...traitsOf(el, others, headings),
-      others: others.slice(0, MOST_SAME).map((o) => traitsOf(o, same.filter((s) => s !== o), headings)),
+      ...traitsOf(el, crowd, headings),
+      others: others.slice(0, MOST_SAME).map((o) => traitsOf(o, crowd, headings)),
       place: [same.indexOf(el) + 1, same.length],
     };
   };
@@ -1215,9 +1231,10 @@
     unused = Math.max(unused, next, 1);
     const all = everyone().filter((el) => kindOf(el)).map((el) => ({ el, name: nameOf(el) }));
     const same = all.filter(({ el, name }) => name === want.name && kindOf(el) === want.kind && visible(el)).map(({ el }) => el);
-    const headings = headingsHere();
-    const traits = (el) => traitsOf(el, same.filter((o) => o !== el), headings);
-    const inRow = (el) => !want.row || rowsOf(el, want.name, same.filter((o) => o !== el)).some((t) => t.text === want.row.text);
+    const [crowd, headings] = [crowdOf(same), headingsHere()];
+    // One of another name is told with the rest beside it, as ever.
+    const traits = (el) => traitsOf(el, same.includes(el) ? crowd : crowdOf([...same, el]), headings);
+    const inRow = (el) => !want.row || rowsOf(el, want.name, crowd).some((t) => t.text === want.row.text);
     const fits = same.filter(inRow);
     const found = fits.slice(0, MOST_SAME).map(traits);
     const given = (list, els) => list.map((t, i) => ({ ...t, ref: number(els[i]) }));

@@ -432,7 +432,8 @@ them again later in one command. The same holds for those: each step asks you
 what it would ask alone, and one whose element is not there, is there twice, or
 sends its form to another site than before is not done. What was typed is not
 kept, nor what you allowed. The words that tell an element, such as the name in
-its row, are.
+its row, are; when they show something the agent typed, the flow is
+[not saved](command-line.md#workflows).
 
 Before it clicks or types it waits, for 2 seconds at most, until a person could
 do the same there: the element is in view, not disabled, not covered and stands

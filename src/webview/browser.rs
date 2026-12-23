@@ -2023,6 +2023,8 @@ impl Browser {
     /// Takes a picture of the visible page: it comes as `Event::Shot`.
     pub fn shot(&self, tag: u64) {
         let pane = self.pane;
+        // The page does this before it draws the picture.
+        run(&self.view, CURRENT, false, |_| ());
         // SAFETY: on the main thread; the image is an NSImage or nil.
         unsafe {
             snapshot(&self.view, move |image| {
@@ -3125,6 +3127,11 @@ fn on_main(work: impl FnOnce() + Send + 'static) {
 /// How often a page is looked at that somebody waits for: a third of the time
 /// a change has to rest, at little cost (see docs/browser.md).
 const LOOKS: Duration = Duration::from_millis(120);
+
+/// What its style moves is drawn past the page, and a picture has it as it was
+/// when the page was last drawn. An update that changes nothing brings it up to
+/// date.
+const CURRENT: &str = "try { document.getAnimations().slice(0, 200).forEach((a) => { if (a.playState === 'running') a.effect?.updateTiming({}); }); } catch {} ''";
 
 /// The pixels of a snapshot, as WebKit made them.
 struct Pixels {

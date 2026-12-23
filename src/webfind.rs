@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::find::{combining_class, push_norm};
-use crate::webreading::{is_mark, lines};
+use crate::webreading::{LONGEST_MARK, is_mark, lines};
 
 /// Lines given on each side of one that matches.
 const AROUND: usize = 2;
@@ -111,16 +111,11 @@ fn as_read(text: &str, bare: bool) -> Vec<(char, usize)> {
             continue;
         }
         push_norm(c, &mut some);
-        for c in some.drain(..) {
-            out.push((c, at));
-            // Accents typed in another order are the same.
-            let mut i = out.len() - 1;
-            let class = combining_class(c);
-            while class > 0 && i > 0 && combining_class(out[i - 1].0) > class {
-                out.swap(i - 1, i);
-                i -= 1;
-            }
-        }
+        out.extend(some.drain(..).map(|c| (c, at)));
+    }
+    // Accents typed in another order are the same.
+    for run in out.split_mut(|(c, _)| combining_class(*c) == 0) {
+        run.sort_by_key(|(c, _)| combining_class(*c));
     }
     out
 }
@@ -147,6 +142,11 @@ fn places(text: &[(char, usize)], want: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// Every place `want` is in `text` as it stands there, marks and all.
+pub fn exactly(text: &str, want: &str) -> Vec<Range<usize>> {
+    places(&as_read(text, false), want).into_iter().map(|p| p.start..text.ceil_char_boundary(p.end)).collect()
+}
+
 /// The marks in `text`, brackets included.
 fn marks(text: &str) -> impl Iterator<Item = Range<usize>> {
     let mut after = 0;
@@ -157,11 +157,12 @@ fn marks(text: &str) -> impl Iterator<Item = Range<usize>> {
         // A name may have brackets of its own.
         let mut deep = 0;
         let mut first = None;
-        let line = text[at..].split('\n').next().unwrap_or_default();
-        for (i, c) in line.char_indices() {
+        // One that is not closed is none, however long the page goes on.
+        for (i, c) in text.as_bytes()[at..].iter().take(LONGEST_MARK).enumerate() {
             match c {
-                '[' => deep += 1,
-                ']' => {
+                b'\n' => break,
+                b'[' => deep += 1,
+                b']' => {
                     deep -= 1;
                     first.get_or_insert(i + 1);
                     if deep == 0 {
@@ -307,6 +308,20 @@ mod tests {
         assert_eq!((f.matches, f.shown), (40, PLACES));
         // Letters of several bytes.
         assert!(find(&format!("{0} đích {0}", "ộ🙂".repeat(900)), "đích").unwrap().text.contains(" đích "));
+    }
+
+    #[test]
+    fn a_page_of_open_brackets_or_piled_accents_takes_no_time() {
+        // Each took seconds: every mark was read to the end of its line, and
+        // every accent was moved past all before it.
+        let marks: String = (1..=20_000).map(|i| format!("[e{i} [x] ")).collect();
+        let accents = format!("a{}", "\u{301}\u{323}".repeat(60_000));
+        for page in [marks, accents] {
+            let start = std::time::Instant::now();
+            find(&page, "needle");
+            find(&page, "x");
+            assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+        }
     }
 
     #[test]

@@ -136,10 +136,13 @@ pub fn run(steps: &[Step], most: Option<Duration>, mut send: impl FnMut(&Step, O
     let ran = replies.len();
     let last = if over { "timed-out  the time for the batch is over" } else { replies.last().map_or("ok", String::as_str) };
     let (head, rest) = last.split_once('\n').unwrap_or((last, ""));
+    // An older prompt was in its way: the last one that was sent is still to do.
+    let waits = !over && word(head) == "needs-permission" && browsing::undone(last);
     let mut out = format!("{head}\n");
     for (n, step) in steps.iter().enumerate() {
         let became = match replies.get(n) {
             None => "not run".into(),
+            Some(_) if n + 1 == ran && waits => "not run".into(),
             Some(reply) if n + 1 == ran && !over => word(reply).into(),
             Some(reply) => brief(step, reply),
         };
@@ -148,7 +151,7 @@ pub fn run(steps: &[Step], most: Option<Duration>, mut send: impl FnMut(&Step, O
     out.push_str(rest);
     out.truncate(out.trim_end().len());
     if let Some(prompt) = head.strip_prefix("needs-permission ").and_then(|r| r.split_whitespace().next()) {
-        out.push_str(&if ran < steps.len() {
+        out.push_str(&if waits || ran < steps.len() {
             format!("\nnote  the steps not run never run by themselves; once the person answered: nyx web batch \"wait {prompt}\" and those steps")
         } else {
             format!("\nnote  nyx web wait {prompt} tells what became of step {ran}")

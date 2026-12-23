@@ -56,12 +56,14 @@ mod webflow;
 mod webflowrun;
 mod webhistory;
 mod webmarks;
+mod webmoving;
 mod webocr;
 mod webpanes;
 mod webpictures;
 mod webreading;
 mod webstores;
 mod webtools;
+mod webtyped;
 mod webview;
 
 /// As in `main.rs`.
@@ -299,7 +301,8 @@ mod real {
 
     impl Rig {
         fn owned(&mut self) -> Result<Vec<u8>, String> {
-            let by = Instant::now() + Duration::from_secs(1);
+            // Only a page that is gone gives none.
+            let by = Instant::now() + Duration::from_secs(90);
             while Instant::now() < by {
                 if let Some(own) = self.own.take() {
                     return own;
@@ -379,7 +382,7 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 3] = [("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
+        let tests: [(&str, Test); 4] = [("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -476,6 +479,36 @@ mod real {
                 pids.push(msg_send![&view, _gpuProcessIdentifier]);
             }
             pids
+        }
+    }
+
+    /// How long what is done at each step takes in a page of thousands of
+    /// controls, by the script alone.
+    fn many_controls(rig: &mut Rig) {
+        let server = Server::start(|r, _| {
+            let one = |i: usize| match r.path.as_str() {
+                "/table" => format!("<tr><td>Order {i}<td>Anna<td>Paid<td><a href=/o/{i}>Open {i}</a><td><button>Delete</button>"),
+                "/cards" => format!("<div><h3>Item {i}</h3><p>Text {i}</p><div><button>Add</button></div></div>"),
+                _ => format!("<article><h3>Post {i}</h3><button>Like</button></article>"),
+            };
+            let all: String = (0..4000).map(one).collect();
+            let body = if r.path == "/table" { format!("<main><table>{all}</table></main>") } else { all };
+            (String::new(), format!("<!doctype html><title>Many</title><body>{body}"))
+        });
+        for name in ["table", "cards", "articles"] {
+            rig.web(&["open", &server.url(&format!("/{name}"))], None);
+            rig.js(&format!("{}; ''", crate::pagescript::SOURCE)).unwrap();
+            let said = rig.js(
+                "(() => { const time = (f) => { let best = 1e9, out; for (let i = 0; i < 3; i++) { const t = performance.now(); out = f(); best = Math.min(best, performance.now() - t); } return [Math.round(best), out]; };
+                  const n = globalThis.__nyx; const [text] = time(() => n.snapshot(1)); const [main] = time(() => n.snapshot(1, true));
+                  const all = [...document.querySelectorAll('button')]; const id = Number(/\\[e(\\d+) (?:Delete|Add|Like)\\]/.exec(JSON.parse(n.snapshot(1)).text)[1]);
+                  const [click, told] = time(() => n.describe(id));
+                  const { others, place, ...it } = JSON.parse(told).seen;
+                  const row = it.rows[0]; const want = { ...it, row: row && { text: row.text, column: row.column } };
+                  const [seek] = time(() => n.seek(1, want));
+                  return `read ${text} ms, main ${main}, describe ${click}, seek ${seek}, of ${all.length}`; })()",
+            );
+            println!("  {name}: {said:?}");
         }
     }
 
