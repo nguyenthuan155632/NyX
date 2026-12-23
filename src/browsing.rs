@@ -148,6 +148,8 @@ const NOT_YOURS: &str = "error  no page is open: the one here is the person’s;
 /// The step this answers did not happen, though the answer speaks of a prompt or
 /// of the page.
 pub const NOT_DONE: &str = "note  this step was not done; it has to be asked for again";
+/// In the log, of a step that was stopped under way.
+const UNSURE: &str = "may or may not have been done";
 /// What a command is told while the person has the page.
 const NO_EDITS: &str = "resumed  the person edited no field and opened no page; what else they did is not known: read the page again";
 const THEIRS: &str = "paused  the person has the page";
@@ -1246,6 +1248,17 @@ impl Act {
             (Act::Back | Act::Forward | Act::Reload | Act::HandBack, false) => "the page was left as it was".into(),
             (Act::Back | Act::Forward | Act::Reload | Act::HandBack, true) => "the page was loading".into(),
         }
+    }
+
+    /// The same of one that was stopped while the page was at it.
+    fn cut_short(&self) -> String {
+        let what = match self {
+            Act::Click { id, at, .. } => format!("{} may or may not have been pressed", clicks(*id, at.as_ref())),
+            Act::Type { id, .. } => format!("e{id} may or may not have been filled"),
+            Act::Press { key, .. } => format!("{} may or may not have been pressed", key.name()),
+            _ => return self.cut(true),
+        };
+        format!("{what}; read the page")
     }
 
     /// The same, as a note in the log.
@@ -3786,14 +3799,8 @@ impl Page {
                 }
             } else {
                 let begun = job.begun();
-                if matches!(job.stage, Stage::Press(_) | Stage::Fill(_)) {
-                    out.push(Effect::Halt);
-                    self.eval(pagescript::halt(), &mut out);
-                }
-                if matches!(job.act, Act::Scroll { .. }) {
-                    self.eval(pagescript::stay(), &mut out);
-                }
-                let mut text = format!("paused  the person took over, {}", job.act.cut(begun));
+                let halted = self.halt(&job, &mut out);
+                let mut text = format!("paused  the person took over, {}", if halted { job.act.cut_short() } else { job.act.cut(begun) });
                 if let Some(gave) = &job.gave {
                     text.push_str(&format!("\nnote  {gave}"));
                 }
@@ -3801,7 +3808,12 @@ impl Page {
                     text.push_str(&format!("\nnote  the step before that was done: {}", told.lines().next().unwrap_or_default()));
                 }
                 if let Some(line) = job.line {
-                    self.note(line, if begun { "you took over" } else { job.act.cut_note() });
+                    let note = match begun {
+                        _ if halted => UNSURE,
+                        true => "you took over",
+                        false => job.act.cut_note(),
+                    };
+                    self.note(line, note);
                 }
                 if let Act::Click { id, .. } | Act::Press { id: Some(id), .. } = job.act
                     && !begun
@@ -3989,6 +4001,20 @@ impl Page {
         self.settle(out, now)
     }
 
+    /// Nothing more is done of `job`: whether a click, a key or typing was
+    /// under way.
+    fn halt(&mut self, job: &Job, out: &mut Vec<Effect>) -> bool {
+        let under_way = matches!(job.stage, Stage::Press(_) | Stage::Fill(_));
+        if under_way {
+            out.push(Effect::Halt);
+            self.eval(pagescript::halt(), out);
+        }
+        if matches!(job.act, Act::Scroll { .. }) {
+            self.eval(pagescript::stay(), out);
+        }
+        under_way
+    }
+
     /// The agent's program ended, or the pane closes: whatever it waits for
     /// is answered with `error` and `why`, and the page is the person's.
     pub fn leave(&mut self, why: &str, now: Instant) -> Vec<Effect> {
@@ -3996,6 +4022,7 @@ impl Page {
         self.records.clear();
         let mut tickets: Vec<u64> = self.queue.drain(..).map(|(ticket, ..)| ticket).collect();
         if let Some(job) = self.job.take() {
+            self.halt(&job, &mut out);
             if let Some(line) = job.line {
                 self.note(line, "stopped");
             }
@@ -6954,6 +6981,28 @@ mod tests {
     }
 
     #[test]
+    fn whoever_ends_it_a_step_under_way_is_stopped() {
+        let ends: [fn(&mut Pane); 2] = [Pane::take_over, |p| p.out = p.page.leave("the agent ended", p.now)];
+        for end in ends {
+            let mut p = Pane::open();
+            p.run(2, Command::Click(3));
+            end(&mut p);
+            assert!(!p.out.contains(&Effect::Halt), "it has not begun");
+            let mut p = Pane::open();
+            p.run(2, Command::Click(3));
+            p.answer_eval(link("Modes", URL));
+            end(&mut p);
+            assert!(p.out.contains(&Effect::Halt) && p.ran(pagescript::halt()), "{:?}", p.out);
+        }
+        // Nor is it said to be done.
+        let mut p = Pane::open();
+        p.run(2, Command::Click(3));
+        p.answer_eval(link("Modes", URL));
+        p.take_over();
+        assert_eq!(p.log().iter().rev().find(|l| l.0 == Verb::Click).unwrap().2, UNSURE);
+    }
+
+    #[test]
     fn a_take_over_drops_a_key_that_has_not_landed() {
         let mut p = Pane::open();
         p.run(2, Command::Press(Key::Space, Some(3)));
@@ -6968,7 +7017,7 @@ mod tests {
         p.run(2, Command::Press(Key::Space, Some(3)));
         p.answer_eval(gets_key(Some(3), 4, field("City", false)));
         p.take_over();
-        assert_eq!(p.said(2), "paused  the person took over, Space was already pressed");
+        assert_eq!(p.said(2), "paused  the person took over, Space may or may not have been pressed; read the page");
         p.run(3, Command::Press(Key::Space, None));
         assert_eq!(p.said(3), "paused  the person has the page");
         p.hand_back();
@@ -7487,7 +7536,7 @@ mod tests {
         assert!(p.said(3).starts_with("error  the page asked for a file"));
         let mut p = clicked_with(&["/w/a.png"]);
         p.take_over();
-        assert_eq!(p.said(3), "paused  the person took over, e5 was already pressed");
+        assert_eq!(p.said(3), "paused  the person took over, e5 may or may not have been pressed; read the page");
         p.hand_back();
         p.answer_eval(changes(&[], None));
         assert_eq!(p.asks_files(HOST, false, false), None);
@@ -7495,7 +7544,7 @@ mod tests {
         let mut p = clicked_with(&["/w/a.png"]);
         assert!(p.asks_files(HOST, false, false).is_some());
         p.take_over();
-        assert_eq!(p.said(3), "paused  the person took over, e5 was already pressed\nnote  gave “a.png” to docs.nyx.test");
+        assert_eq!(p.said(3), "paused  the person took over, e5 may or may not have been pressed; read the page\nnote  gave “a.png” to docs.nyx.test");
         // The prompt goes with its page.
         let mut p = Pane::open();
         p.run(2, with_files(Command::Click(5), &["/w/a.png"]));
@@ -10368,7 +10417,7 @@ mod tests {
         p.answer_eval(link("Modes", URL));
         let tag = p.tag_of("click");
         p.take_over();
-        assert_eq!(p.said(2), "paused  the person took over, e3 was already pressed");
+        assert_eq!(p.said(2), "paused  the person took over, e3 may or may not have been pressed; read the page");
         p.answer_tag(tag, done());
         p.arrive(URL, "Modes");
         assert!(p.silent());

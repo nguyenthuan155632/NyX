@@ -646,3 +646,116 @@ fn a_picture_with_a_bad_certificate_is_not_why_a_page_fails_later() {
     let said = rig.web(&["open", &url]);
     assert!(said.contains("certificate"), "{said}");
 }
+
+/// Two fields, one above the other, and which has the keys.
+const TWO: &str = "<style>body{margin:0}input{position:absolute;left:0;width:200px;height:30px;box-sizing:border-box}</style><input id=a style='top:0'><input id=b style='top:50px'>";
+
+/// Has the tab do `hand` as if a script of the page's had asked for it.
+fn does_by_hand(rig: &Rig, tag: u64, hand: &str) {
+    rig.send(Msg::Eval { tag, script: format!("JSON.stringify({{hand: {hand}, n: 99}})"), gesture: true });
+}
+
+fn clicks_at(rig: &Rig, y: f64) {
+    rig.send(Msg::Input(Input::Press { x: 20.0, y, button: Button::Left, clicks: 1, mods: Mods::default() }));
+    rig.send(Msg::Input(Input::Release { x: 20.0, y, button: Button::Left, clicks: 1, mods: Mods::default() }));
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_text_of_many_lines_is_typed_in_little_room() {
+    let server = Server::start(|_, _| html("An empty page"));
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    does_by_hand(&rig, 9001, "Array.from({length: 40000}, (_, i) => i % 2 ? ['line'] : ['text', 'a'])");
+    let by = Instant::now() + Duration::from_secs(60);
+    let done = std::iter::from_fn(|| rig.told.recv_timeout(by.saturating_duration_since(Instant::now())).ok()).any(|told| matches!(told, Told::Event(Event::Evaluated { tag: 9001, .. })));
+    assert!(done);
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn what_the_person_does_meanwhile_comes_after_in_its_order() {
+    let server = Server::start(|_, _| html(TWO));
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    let both = |rig: &mut Rig| rig.eval("`${a.value}|${b.value}`");
+    for round in 0..5 {
+        rig.eval("a.value = b.value = ''; a.focus(); ''");
+        does_by_hand(&rig, 9100 + round, "[...Array(20).fill(['frame']), ['text', 'z']]");
+        rig.pass(60);
+        clicks_at(&rig, 60.0);
+        rig.send(Msg::Paste("x".into()));
+        rig.send(Msg::Input(Input::Text("y".into())));
+        rig.pass(1200);
+        assert_eq!(both(&mut rig), "z|xy", "{round}");
+    }
+    // Nor does another script of NyX's let go of it.
+    rig.eval("a.value = b.value = ''; a.focus(); ''");
+    does_by_hand(&rig, 9200, "[...Array(20).fill(['frame']), ['text', 'z']]");
+    rig.pass(60);
+    clicks_at(&rig, 60.0);
+    rig.send(Msg::Input(Input::Text("x".into())));
+    rig.send(Msg::Eval { tag: 9201, script: "''".into(), gesture: false });
+    rig.pass(1200);
+    assert_eq!(both(&mut rig), "z|x");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn what_the_person_does_waits_no_longer_than_a_moment() {
+    let server = Server::start(|_, _| html(TWO));
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    rig.eval("a.focus(); ''");
+    does_by_hand(&rig, 9001, "Array(300).fill(['frame'])");
+    rig.pass(60);
+    clicks_at(&rig, 60.0);
+    rig.pass(1400);
+    assert_eq!(rig.eval("document.activeElement.id"), "b");
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn after_a_take_over_the_next_click_is_the_persons() {
+    let server = Server::start(|r, _| match r.path.as_str() {
+        "/" => html(
+            "<style>body{margin:0}button{position:absolute;left:0;width:200px;height:30px}</style><script>const slow = (path) => { const x = new XMLHttpRequest(); x.open('GET', path, false); x.send(); }; let [ups, downs] = [0, 0]; setInterval(() => { document.title = `${ups}|${downs}` }, 20)</script>
+             <button style='top:0' onclick=\"if (++ups === 1) slow('/up')\">Up</button><button style='top:50px' onmousedown=\"if (!this.n) { this.n = 1; slow('/down') }\" onclick='downs++'>Down</button>",
+        ),
+        _ => {
+            std::thread::sleep(Duration::from_millis(500));
+            html("late")
+        }
+    });
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    for (name, path, y, clicks) in [("Up", "/up", 10.0, "2|0"), ("Down", "/down", 60.0, "2|1")] {
+        let at = rig.reference(name);
+        let said = Drives::taken_over(&mut rig, &["click", &at], &|| server.times("GET", path) > 0);
+        assert!(said.contains("may or may not have been pressed"), "{said}");
+        clicks_at(&rig, y);
+        rig.pass(300);
+        assert_eq!(rig.eval("document.title"), clicks);
+        rig.by_hand(false);
+    }
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_text_never_lands_in_another_field_than_the_one_told() {
+    let server = Server::start(|r, _| html(&match r.path.as_str() {
+        "/" => "<input id=a type=password aria-label=From><input id=b aria-label=To><script>a.onkeydown = () => b.focus()</script>".to_string(),
+        _ => "<input id=a type=password aria-label=From><iframe id=b srcdoc='<input id=c autofocus>'></iframe><script>a.onkeydown = () => b.contentDocument.getElementById('c').focus()</script>".to_string(),
+    }));
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/")]);
+    let from = rig.reference("From");
+    let answer = rig.web(&["type", &from, "hunter2"]);
+    assert_eq!(rig.eval("`${a.value}|${b.value}`"), "|");
+    starts(&answer, "error");
+    rig.web(&["open", &server.url("/frame")]);
+    let from = rig.reference("From");
+    let answer = rig.web(&["type", &from, "hunter2"]);
+    // That it got it is not to be helped; but it is told.
+    starts(&answer, "error  the page gave the keys to a page inside it");
+}

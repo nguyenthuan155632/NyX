@@ -8,7 +8,8 @@ nyx web open --chrome URL   # the same in Chrome; --webkit for WebKit
 
 The page is shown by WebKit or by Chrome; `open` and `status` say which in a
 `note`. A plain `open` stays in the pane you have, or takes the engine the
-person has set. Name the engine only when they ask for it, or when the page
+person has set. After a restart of NyX you have no pane: `open` takes the page that
+is there only if it is of that engine, and else makes a new pane. Name the engine only when they ask for it, or when the page
 needs it: `open` with the other one makes a new pane.
 
 In Chrome the person is asked nothing, so you never get `needs-permission`:

@@ -107,10 +107,12 @@ impl Held {
 
     /// The same, waiting for a NyX that has it `most` that long: one that quit
     /// has its Chrome end first.
-    fn wait(dir: &Path, most: Duration) -> Result<Held, String> {
+    /// `over`: this NyX quits by now.
+    fn wait(dir: &Path, most: Duration, over: &AtomicBool) -> Result<Held, String> {
         let by = Instant::now() + most;
         loop {
             match Held::take(dir) {
+                Err(why) if why == IN_USE && over.load(Ordering::SeqCst) => return Err(QUITTING.into()),
                 Err(why) if why == IN_USE && Instant::now() < by => std::thread::sleep(Duration::from_millis(50)),
                 taken => return taken,
             }
@@ -297,11 +299,11 @@ impl Running {
         }
     }
 
-    fn start(dir: &Path, program: Option<PathBuf>) -> Result<Running, String> {
+    fn start(dir: &Path, program: Option<PathBuf>, over: &AtomicBool) -> Result<Running, String> {
         if find_browser().is_none() {
             return Err(NOT_INSTALLED.into());
         }
-        let held = Held::wait(dir, LETS_GO)?;
+        let held = Held::wait(dir, LETS_GO, over)?;
         let downloads = dir.join("downloads");
         // Left by a NyX that was ended: nobody waits for them any more.
         let _ = std::fs::remove_dir_all(&downloads);
@@ -487,7 +489,7 @@ impl Engine {
         let running = match &state.running {
             Some(running) => running.clone(),
             None => {
-                let started = Arc::new(Running::start(&self.dir, self.program())?);
+                let started = Arc::new(Running::start(&self.dir, self.program(), &self.over)?);
                 // It stops again here.
                 if self.over.load(Ordering::SeqCst) {
                     return Err(QUITTING.into());
@@ -761,6 +763,23 @@ mod tests {
     }
 
     #[test]
+    fn nyx_quits_though_another_has_the_profile() {
+        if find_browser().is_none() {
+            return;
+        }
+        let folder = Folder::new("quits-held");
+        let engine = Engine::new(folder.0.join("chrome"));
+        let _other = Held::take(&engine.dir).unwrap();
+        let opens = engine.clone();
+        let opens = std::thread::spawn(move || opens.open(Viewport::default(), mpsc::channel().0).err());
+        std::thread::sleep(Duration::from_millis(300));
+        let since = Instant::now();
+        engine.quit();
+        assert!(since.elapsed() < Duration::from_secs(1), "{:?}", since.elapsed());
+        assert_eq!(opens.join().unwrap().as_deref(), Some(QUITTING));
+    }
+
+    #[test]
     fn a_chrome_of_ours_that_ends_is_waited_for() {
         let folder = Folder::new("ends");
         let engine = Engine::new(folder.0.join("chrome"));
@@ -794,10 +813,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             drop(before);
         });
-        let held = Held::wait(&dir, LETS_GO).unwrap();
+        let held = Held::wait(&dir, LETS_GO, &AtomicBool::new(false)).unwrap();
         quits.join().unwrap();
         // One that stays is told of.
-        assert_eq!(Held::wait(&dir, Duration::from_millis(120)).err().as_deref(), Some(IN_USE));
+        assert_eq!(Held::wait(&dir, Duration::from_millis(120), &AtomicBool::new(false)).err().as_deref(), Some(IN_USE));
         drop(held);
     }
 

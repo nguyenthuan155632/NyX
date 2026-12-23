@@ -478,7 +478,9 @@ A coding agent learns the command from [skills/nyx-web](../skills/nyx-web/SKILL.
 The page opens beside the agent's terminal, and the keys stay with the
 terminal. The agent has that one page: the next address it opens goes in the
 same pane. After a restart of NyX the page is yours, until an agent in a
-terminal of the same tab opens an address: that goes in the same pane too.
+terminal of the same tab opens an address: that goes in the same pane too, if
+the page is of the engine agents use now ([WebKit or Chrome](#chrome-pages)), and
+else in a new pane.
 
 An agent that opens an address in a pane with a page of yours is not shown
 yours. Until a page it may open is there, also when its address fails, turns
@@ -574,8 +576,9 @@ stays until you answer it or take over.
 ### Take over and hand back
 
 **Take over** (⌘.) stops the agent at once: a command that has not reached the
-page is dropped, and so is an open prompt. A click or a key lands at once, so
-there is no time to stop one you see marked. The page is yours, and every command of
+page is dropped, and so is an open prompt. A click, a key or typing that is under
+way is broken off where it can still be; the agent is told that it may or may not
+have been done. The page is yours, and every command of
 the agent is told that you took over. Going to another page from
 the address row while an agent drives takes over too, and so does opening
 one from the history or the bookmarks. Searching the page, looking through

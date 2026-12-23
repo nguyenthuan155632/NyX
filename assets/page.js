@@ -1875,9 +1875,10 @@
     if (times < FOLLOWS && Math.hypot(spot.x - from.x, spot.y - from.y) > 1) {
       return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, same, times + 1));
     }
-    let [came, wrong, halted] = [false, null, false];
+    let [came, wrong, down, halted] = [false, null, false, false];
     const heard = hearing([viewOf(el)], MOUSE, (event) => {
       if (!event.isTrusted) return;
+      down = event.type.endsWith('down');
       if (halted) {
         if (event.type === 'click') swallow(event);
         else if (event.type === 'mouseup') setTimeout(heard); // The click comes before that.
@@ -1912,7 +1913,7 @@
       return { done: true, note, on: isConnected(el) ? isOn(el) : null };
     }, () => {
       // What is down is let go, and that is to be no click.
-      if (came) halted = true;
+      if (down) halted = true;
       else heard();
       sent();
     });
@@ -2073,9 +2074,16 @@
     if (focused() !== el) return { done: true, note: typeMade(el, text) };
     const editor = isEditor(el);
     selectAll(el);
-    let [came, told] = [false, false];
+    let [came, told, wrong] = [false, false, false];
     const heard = hearing([], ['beforeinput', 'input', 'change'], (event) => {
-      if (!event.isTrusted || under(event) !== el && !within(under(event), el)) return;
+      if (!event.isTrusted) return;
+      if (under(event) !== el && !within(under(event), el)) {
+        // The page moved the focus at the key before the text.
+        if (came || event.type === 'change') return;
+        wrong = true;
+        swallow(event);
+        return;
+      }
       if (event.type === 'change') told = true;
       else came = true;
     });
@@ -2094,6 +2102,9 @@
     if (key && text !== '') hand.push(['up', key.key, key.code, key.n]);
     return handed(hand, () => {
       heard();
+      if (wrong) throw new Error('the page gave the keys to something else just then, so nothing was typed; read the page again');
+      // What a page inside this one is given is not heard here.
+      if (!came && isFrame(focused())) throw new Error('the page gave the keys to a page inside it just then, so the text may be there; read the page again');
       if (!isConnected(el)) return { done: true };
       if (editor) {
         // What it was not even asked for is no place a keyboard types in.

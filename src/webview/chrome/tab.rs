@@ -68,6 +68,8 @@ const HANDS: Duration = Duration::from_secs(1);
 const HELD: &str = "the person holds the mouse down on the page, so nothing was done; do it again";
 const TAKEN: &str = "the person took over, so nothing more was done";
 const LEFT: &str = "the page went to another before anything was done to it; read it again";
+/// In the place of a script's tag: what the person did is under way.
+const PERSONS: u64 = u64::MAX;
 /// Settles once the page has drawn, or could have.
 const FRAME: &str = "new Promise((go) => { const late = setTimeout(go, 50); requestAnimationFrame(() => { clearTimeout(late); setTimeout(go); }); })";
 
@@ -424,10 +426,11 @@ pub struct Tab {
     pointed: String,
     /// The buttons that are down in the page.
     down: u8,
-    /// Since when a click or a key of an agent is under way, and what the
-    /// person did meanwhile, which comes after it.
-    hands: Option<Instant>,
-    theirs: Vec<Input>,
+    /// Since when a click or a key of an agent is under way, and the tag of the
+    /// script that asked for it.
+    hands: Option<(Instant, u64)>,
+    /// What the person did meanwhile, which comes after it in its order.
+    theirs: VecDeque<Msg>,
     /// How often the person took over: what began before that is not gone on
     /// with.
     halts: u64,
@@ -505,7 +508,7 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         pointed: String::new(),
         down: 0,
         hands: None,
-        theirs: Vec::new(),
+        theirs: VecDeque::new(),
         halts: 0,
         history: Vec::new(),
         at: 0,
@@ -624,7 +627,7 @@ impl Tab {
         loop {
             let msg = match next.take() {
                 Some(msg) => msg,
-                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).chain(self.loads.next()).min() {
+                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).chain(self.loads.next()).chain(self.lets_theirs()).min() {
                     None => match rx.recv() {
                         Ok(msg) => msg,
                         Err(_) => return,
@@ -633,6 +636,9 @@ impl Tab {
                         Ok(msg) => msg,
                         Err(RecvTimeoutError::Timeout) => {
                             self.close_windows();
+                            if self.lets_theirs().is_some_and(|at| at <= Instant::now()) {
+                                self.catch_up();
+                            }
                             if self.loads.next().is_some_and(|at| at <= Instant::now()) {
                                 self.fetches();
                             }
@@ -1019,21 +1025,10 @@ impl Tab {
                 }
             }
             // The mouse is NyX's for the moment of a click.
-            Msg::Input(input) => {
-                self.theirs.push(input);
-                if self.hands.is_none_or(|since| since.elapsed() > HANDS) {
+            Msg::Input(_) | Msg::Copy { .. } | Msg::Paste(_) | Msg::Choose(_) => {
+                self.theirs.push_back(msg);
+                if self.hands.is_none_or(|(since, _)| since.elapsed() > HANDS) {
                     self.catch_up();
-                }
-            }
-            Msg::Copy { cut } => self.at_keys(self.target(), 0, format!("__nyxView.copy({cut})"), |tab, text| {
-                if let Some(text) = text.strip_prefix('+').filter(|t| !t.is_empty()) {
-                    (tab.out)(Told::Copied(text.to_string()));
-                }
-            }),
-            Msg::Paste(text) => self.at_keys(self.target(), 0, format!("__nyxView.paste({})", Value::from(text)), |_, _| {}),
-            Msg::Choose(row) => {
-                if let Some(world) = self.list.take() {
-                    self.run_in(&world, json!({"expression": format!("__nyxView.choose({row})"), "userGesture": true}), |_, _| {});
                 }
             }
             Msg::DialogAnswer { id, answer } => {
@@ -1193,19 +1188,22 @@ impl Tab {
     /// how many there were when it began.
     fn goes_on(&mut self, tag: u64, gesture: bool, halts: u64, world: Option<World>, result: Result<String, String>) {
         let handed = result.as_deref().ok().filter(|json| json.starts_with("{\"hand\":")).map(serde_json::from_str::<Handed>);
+        // Many a script only looks, or belongs to another step.
+        let has = self.hands.is_some_and(|(_, of)| of == tag);
         match handed {
             Some(_) if halts != self.halts => {
-                self.hands = None;
-                self.catch_up();
+                self.lets_go_of(tag);
                 self.tell(Event::Evaluated { pane: self.pane, tag, result: Ok(json!({"error": TAKEN}).to_string()) });
             }
-            Some(Ok(handed)) if self.down != 0 && self.hands.is_none() && handed.hand.iter().any(|h| matches!(h, Hand::Move(..))) => {
+            Some(Ok(handed)) if self.down != 0 && !has && handed.hand.iter().any(|h| matches!(h, Hand::Move(..))) => {
                 self.tell(Event::Evaluated { pane: self.pane, tag, result: Ok(json!({"error": HELD}).to_string()) });
             }
             Some(Ok(handed)) => {
                 let world = world.or_else(|| self.worlds.get(self.target()).cloned());
                 let comes = handed.hand.iter().all(Hand::comes);
-                self.hands.get_or_insert_with(Instant::now);
+                if !has {
+                    self.hands = Some((Instant::now(), tag));
+                }
                 self.hand(handed.hand.into(), halts, move |tab| {
                     let left = move |tab: &mut Tab, result: Result<String, String>| {
                         // Not one that was pressed: that may be why the page went.
@@ -1225,17 +1223,59 @@ impl Tab {
                 });
             }
             _ => {
-                self.hands = None;
-                self.catch_up();
+                self.lets_go_of(tag);
                 self.tell(Event::Evaluated { pane: self.pane, tag, result });
             }
         }
     }
 
-    /// What the person did while NyX had the mouse.
+    /// The step of the script `tag` is over, if it had the mouse.
+    fn lets_go_of(&mut self, tag: u64) {
+        if self.hands.take_if(|(_, of)| *of == tag).is_some() {
+            self.catch_up();
+        }
+    }
+
+    /// When what the person did waits no longer.
+    fn lets_theirs(&self) -> Option<Instant> {
+        let (since, _) = self.hands.filter(|_| !self.theirs.is_empty())?;
+        Some(since + HANDS)
+    }
+
+    /// What the person did while NyX had the mouse. A script, as for ⌘V, goes
+    /// another way to the page than clicks and keys, and could overtake them.
     fn catch_up(&mut self) {
-        for input in std::mem::take(&mut self.theirs) {
-            self.input(input);
+        let mut last = None;
+        while let Some(msg) = self.theirs.pop_front() {
+            let script = !matches!(msg, Msg::Input(_));
+            if last.is_some_and(|last| last || script)
+                && let Some((session, world)) = self.worlds.get(self.target()).cloned()
+            {
+                self.theirs.push_front(msg);
+                self.hands = Some((Instant::now(), PERSONS));
+                let params = json!({"expression": FRAME, "contextId": world, "awaitPromise": true});
+                return self.ask(Some(&session), "Runtime.evaluate", params, |tab, _| tab.lets_go_of(PERSONS));
+            }
+            self.does(msg);
+            last = Some(script);
+        }
+    }
+
+    fn does(&mut self, msg: Msg) {
+        match msg {
+            Msg::Input(input) => self.input(input),
+            Msg::Copy { cut } => self.at_keys(self.target(), 0, format!("__nyxView.copy({cut})"), |tab, text| {
+                if let Some(text) = text.strip_prefix('+').filter(|t| !t.is_empty()) {
+                    (tab.out)(Told::Copied(text.to_string()));
+                }
+            }),
+            Msg::Paste(text) => self.at_keys(self.target(), 0, format!("__nyxView.paste({})", Value::from(text)), |_, _| {}),
+            Msg::Choose(row) => {
+                if let Some(world) = self.list.take() {
+                    self.run_in(&world, json!({"expression": format!("__nyxView.choose({row})"), "userGesture": true}), |_, _| {});
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1243,44 +1283,46 @@ impl Tab {
     /// before it, and `then` goes on. Each is done once, whatever comes of it.
     /// Once the person took over only what is down is let go.
     fn hand(&mut self, mut hand: VecDeque<Hand>, halts: u64, then: impl FnOnce(&mut Tab) + Send + 'static) {
-        if self.halts != halts && !matches!(hand.front(), Some(Hand::Release(..) | Hand::KeyUp(_))) {
-            hand.clear();
+        loop {
+            if self.halts != halts && !matches!(hand.front(), Some(Hand::Release(..) | Hand::KeyUp(_))) {
+                hand.clear();
+            }
+            let Some(next) = hand.pop_front() else { return then(self) };
+            let mouse = |kind: &str, x: f64, y: f64, down: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "clickCount": u8::from(kind != "mouseMoved")});
+            // What is typed goes in one: each on its own takes a frame.
+            let waits = hand.is_empty() || !matches!(next, Hand::Down(..) | Hand::Text(_) | Hand::Line);
+            let (method, params) = match next {
+                Hand::Move(x, y) => ("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0)),
+                Hand::Press(x, y) => {
+                    hand.push_front(Hand::Release(x, y));
+                    ("Input.dispatchMouseEvent", mouse("mousePressed", x, y, 1))
+                }
+                Hand::Release(x, y) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0)),
+                Hand::Key(name) => {
+                    let Some(key) = keys::named(&name) else { continue };
+                    hand.push_front(Hand::KeyUp(key.clone()));
+                    ("Input.dispatchKeyEvent", key_params(&key, true))
+                }
+                Hand::KeyUp(key) => ("Input.dispatchKeyEvent", key_params(&key, false)),
+                Hand::Down(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), true)),
+                Hand::Up(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), false)),
+                Hand::Line => ("Input.dispatchKeyEvent", key_params(&keys::line(), true)),
+                Hand::Text(text) => ("Input.insertText", json!({"text": text})),
+                Hand::Frame => {
+                    let Some((session, world)) = self.worlds.get(self.target()).cloned() else { continue };
+                    return self.ask(Some(&session), "Runtime.evaluate", json!({"expression": FRAME, "contextId": world, "awaitPromise": true}), move |tab, _| tab.hand(hand, halts, then));
+                }
+            };
+            if !waits {
+                self.acts(method, params);
+                continue;
+            }
+            self.ask(None, method, params, move |tab, _| {
+                tab.nothing();
+                tab.hand(hand, halts, then);
+            });
+            return self.nothing();
         }
-        let Some(next) = hand.pop_front() else { return then(self) };
-        let mouse = |kind: &str, x: f64, y: f64, down: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "clickCount": u8::from(kind != "mouseMoved")});
-        // What is typed goes in one: each on its own takes a frame.
-        let waits = hand.is_empty() || !matches!(next, Hand::Down(..) | Hand::Text(_) | Hand::Line);
-        let (method, params) = match next {
-            Hand::Move(x, y) => ("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0)),
-            Hand::Press(x, y) => {
-                hand.push_front(Hand::Release(x, y));
-                ("Input.dispatchMouseEvent", mouse("mousePressed", x, y, 1))
-            }
-            Hand::Release(x, y) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0)),
-            Hand::Key(name) => {
-                let Some(key) = keys::named(&name) else { return self.hand(hand, halts, then) };
-                hand.push_front(Hand::KeyUp(key.clone()));
-                ("Input.dispatchKeyEvent", key_params(&key, true))
-            }
-            Hand::KeyUp(key) => ("Input.dispatchKeyEvent", key_params(&key, false)),
-            Hand::Down(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), true)),
-            Hand::Up(key, code, number) => ("Input.dispatchKeyEvent", key_params(&keys::typed(key, &code, number), false)),
-            Hand::Line => ("Input.dispatchKeyEvent", key_params(&keys::line(), true)),
-            Hand::Text(text) => ("Input.insertText", json!({"text": text})),
-            Hand::Frame => {
-                let Some((session, world)) = self.worlds.get(self.target()).cloned() else { return self.hand(hand, halts, then) };
-                return self.ask(Some(&session), "Runtime.evaluate", json!({"expression": FRAME, "contextId": world, "awaitPromise": true}), move |tab, _| tab.hand(hand, halts, then));
-            }
-        };
-        if !waits {
-            self.acts(method, params);
-            return self.hand(hand, halts, then);
-        }
-        self.ask(None, method, params, move |tab, _| {
-            tab.nothing();
-            tab.hand(hand, halts, then);
-        });
-        self.nothing();
     }
 
     fn nothing(&self) {
