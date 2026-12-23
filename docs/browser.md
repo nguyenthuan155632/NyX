@@ -386,11 +386,14 @@ references such as `e14`, and you see the same names.
 It reads a long page in parts, one after the other. If the page changes
 meanwhile so that the parts no longer fit together, it is told to start again.
 
-After each thing it does it waits for the page to stop changing, for 1.5
-seconds at most once a page is there, so that it does not read a page that is half built. It can also wait
-longer: until a text is there, until one is gone, or until
-the page stops changing. While it does, the bar says what it waits for. It
-does nothing in the page then and asks you nothing, and taking over ends it.
+Before it clicks or types it waits, for 2 seconds at most, until a person could
+do the same there: the element is in view, not disabled, not covered and stands
+still. After each thing it does it waits for what that started in the page, so
+that it does not read a page that is half built, but not for what the page does
+by itself all the time. It can also wait for a text it expects, until one is
+gone, or until all of the page is silent. While it does, the bar says what it
+waits for. It does nothing in the page then and asks you nothing, and taking
+over ends it. What you allowed counts only from the moment the click lands.
 
 It can press Return, Tab, Escape, Space, Backspace, Delete, the arrows, Page
 Up, Page Down, Home and End, but no shortcuts: a key it presses goes only to

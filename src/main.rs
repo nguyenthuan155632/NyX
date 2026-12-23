@@ -8046,11 +8046,8 @@ impl App {
             Ok(command) => command,
             Err(err) => return format!("error  {err}"),
         };
-        // An `open` is one also when the page is to be read after it.
-        let (command, reads) = match command {
-            browsing::Command::AndRead(command) => (*command, true),
-            command => (command, false),
-        };
+        // An `open` is one also when more is to follow it.
+        let (command, more) = command.first();
         // The person is asked about the address as WebKit reads it.
         let command = match command {
             browsing::Command::Open(text) => match webview::browser::plain_url(&browsing::address(&text, &self.browsing.search)) {
@@ -8083,7 +8080,7 @@ impl App {
         if matches!(command, browsing::Command::Open(_)) {
             self.uncover_page(id);
         }
-        let command = if reads { browsing::Command::AndRead(Box::new(command)) } else { command };
+        let command = command.and(more);
         self.look_at_page(id);
         let ticket = self.tickets.open(id, now);
         self.on_page(id, |page, now| page.command(ticket, &name, command, web.timing.timeout, now));
@@ -8225,10 +8222,10 @@ impl App {
                     self.look_at_loads(pane);
                     self.on_page(pane, |page, now| page.evaluated(tag, result, now));
                 }
-                Event::Holds { pane, tag } => {
+                Event::Holds { pane, tag, idle } => {
                     // What it still fetches is only known by looking.
                     self.look_at_page(pane);
-                    self.on_page(pane, |page, now| page.holds(tag, now));
+                    self.on_page(pane, |page, now| page.holds(tag, idle, now));
                 }
                 Event::Shot { pane, tag, png } => {
                     let write = |file: &std::path::Path| {

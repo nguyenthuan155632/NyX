@@ -378,9 +378,52 @@ pub fn rest(n: u64, rest: Duration, fresh: bool) -> String {
     call("wait", &[quote(&n), "null".into(), "false".into(), quote(&(rest.as_millis() as u64)), quote(&fresh)])
 }
 
-/// Ends that; the page is looked at no more.
+/// Ends that; the page is looked at no more. The answer says when it last
+/// changed (see `parse_ago`).
 pub fn end_wait() -> String {
     call("endWait", &[])
+}
+
+/// How long ago the page last changed, by the answer of `end_wait`; `None`
+/// when it did not while it was watched.
+pub fn parse_ago(json: &str) -> Option<Duration> {
+    let ago = serde_json::from_str::<Value>(json).ok()?.get("ago")?.as_f64()?;
+    Duration::try_from_secs_f64(ago / 1000.0).ok()
+}
+
+/// The message of a wait that is over: its `n`, and whether nothing at all in
+/// the page changed since the last click or key.
+pub fn parse_told(message: &str) -> Option<(u64, bool)> {
+    match message.split_once(' ') {
+        None => Some((message.parse().ok()?, false)),
+        Some((n, "idle")) => Some((n.parse().ok()?, true)),
+        Some(_) => None,
+    }
+}
+
+/// Asks whether element `id` can be acted on now, and has the script tell when
+/// it can, as wait `n`: it is seen, not disabled, not covered and stands still.
+/// `press`: it is to be clicked, so its middle is what must not be covered.
+pub fn aim(n: u64, id: u32, press: bool) -> String {
+    call("aim", &[quote(&n), quote(&id), quote(&press)])
+}
+
+/// Ends that; the answer is as that of `click`, with what was in the way as
+/// its error.
+pub fn missed() -> String {
+    call("missed", &[])
+}
+
+/// The answer of `aim`: whether it can be acted on already.
+pub fn parse_aimed(json: &str) -> Result<Found<bool>, String> {
+    #[derive(Deserialize)]
+    struct Holds {
+        holds: bool,
+    }
+    Ok(match parse::<Holds>(json)? {
+        Found::Yes(aimed) => Found::Yes(aimed.holds),
+        Found::Stale => Found::Stale,
+    })
 }
 
 /// The answer of `wait`: whether it is so already.
@@ -542,7 +585,7 @@ mod tests {
     fn the_script_offers_every_call() {
         for name in [
             "snapshot", "describe", "click", "describeKey", "pressKey", "fill", "read", "mark", "unmark", "wait", "endWait", "watch",
-            "changes",
+            "changes", "aim", "missed",
         ] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
@@ -677,7 +720,25 @@ mod tests {
             assert!(parse_holds(bad).is_err(), "{bad}");
         }
         // It tells through what `webview::browser` gives NyX's own scripts.
-        assert!(SOURCE.contains("webkit.messageHandlers.nyx.postMessage(String(n))"));
+        assert!(SOURCE.contains("webkit.messageHandlers.nyx.postMessage(idle ? `${n} idle` : String(n))"));
+        assert_eq!((parse_told("8"), parse_told("8 idle")), (Some((8, false)), Some((8, true))));
+        for bad in ["", "x", "8 ", "8 moves", " idle", "8 idle idle"] {
+            assert_eq!(parse_told(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_ago(r#"{"done":true,"ago":40}"#), Some(Duration::from_millis(40)));
+        for none in [r#"{"done":true,"ago":null}"#, r#"{"done":true}"#, r#"{"ago":-1}"#, r#"{"ago":"x"}"#, ""] {
+            assert_eq!(parse_ago(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn an_aim_says_whether_a_step_can_land() {
+        assert_eq!(arguments(&aim(7, 14, true), "aim"), serde_json::json!([7, 14, true]));
+        assert_eq!(arguments(&missed(), "missed"), serde_json::json!([]));
+        assert_eq!(parse_aimed(r#"{"holds":true}"#), Ok(Found::Yes(true)));
+        assert_eq!(parse_aimed(r#"{"holds":false}"#), Ok(Found::Yes(false)));
+        assert_eq!(parse_aimed(r#"{"stale":true}"#), Ok(Found::Stale));
+        assert_eq!(parse_aimed(r#"{"error":"the page is not ready"}"#), Err("the page is not ready".into()));
     }
 
     #[test]
