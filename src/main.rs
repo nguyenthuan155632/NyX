@@ -8266,14 +8266,12 @@ impl App {
                     Ok(()) => eprintln!("nyx: ad blocking is ready ({identifier})"),
                     Err(why) => eprintln!("nyx: ads are not blocked: {why}"),
                 },
-                // What was cleared is gone by itself; nothing waits for it.
-                Event::Cleared { .. } => {}
                 Event::DownloadBegan { pane, id, began, chosen } => {
                     if let Some(web) = self.web_mut(pane) {
                         if chosen { web.page.chose(id) } else { web.page.began(id, began) }
                     }
                 }
-                Event::DownloadAsked { pane, id, host, name, foreign, began, .. } => self.download_asked(pane, id, host, &name, (foreign, began)),
+                Event::DownloadAsked { pane, id, host, name, foreign, began } => self.download_asked(pane, id, host, &name, (foreign, began)),
                 Event::DownloadDone { pane, id, path } => self.download_over(pane, id, Ok(&path)),
                 Event::DownloadFailed { pane, id, why } => self.download_over(pane, id, Err(&why)),
                 Event::PermissionAsked { pane, id, host, kind } => self.permission_asked(pane, id, host, kind),

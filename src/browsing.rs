@@ -27,8 +27,8 @@ fn patience(timeout: Option<Duration>) -> Duration {
     timeout.map_or(PATIENCE, |t| t.min(MOST_PATIENCE) + Duration::from_secs(1)).max(PATIENCE)
 }
 
-/// How long the page shows where a click landed. The click does not wait.
-pub const LANDS: Duration = Duration::from_millis(800);
+/// How long the page shows where a step acts on it.
+const LANDS: Duration = Duration::from_millis(800);
 /// How long after a load was stopped another may start before there is none,
 /// and how often a page that shows nothing yet is looked at again.
 const QUIET: Duration = Duration::from_millis(400);
@@ -3121,8 +3121,7 @@ impl Page {
         }
     }
 
-    /// What acting on the element would do is known: ask the person, show
-    /// the click, or act.
+    /// What acting on the element would do is known: ask the person, or act.
     fn described(&mut self, target: Target, now: Instant, out: &mut Vec<Effect>) {
         if self.goes_on() {
             return self.finish(GOES_ON.into(), out);
@@ -3751,8 +3750,7 @@ fn local_port(url: &str) -> Option<u16> {
     LOOPBACK.contains(&host.as_str()).then_some(port.unwrap_or(default))
 }
 
-/// The script of what lands on the page after it was shown there: a click or
-/// a key.
+/// The script of what lands on the page: a click or a key.
 fn lands(act: &Act) -> Option<String> {
     match act {
         Act::Click { id, at: Some(at), .. } => Some(pagescript::click_at(*id, at.x, at.y)),
@@ -4228,7 +4226,7 @@ mod tests {
             .map(|id| json!({ "id": id, "kind": "link", "name": format!("Link {id}"), "value": null, "href": URL, "password": false }))
             .collect();
         json!({ "title": title, "url": URL, "next": next, "elements": elements, "new": (from..next).collect::<Vec<_>>(),
-            "headings": 1, "tables": 1, "code_blocks": 1, "forms": 0, "text": "Modes\n[e2 Link 2]" })
+            "tables": 1, "code_blocks": 1, "forms": 0, "text": "Modes\n[e2 Link 2]" })
     }
 
     fn link(name: &str, href: &str) -> serde_json::Value {

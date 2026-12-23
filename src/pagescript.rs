@@ -60,7 +60,6 @@ pub struct Snapshot {
     pub more: u32,
     /// Ids that were given by this call.
     pub new: Vec<u32>,
-    pub headings: u32,
     pub tables: u32,
     pub code_blocks: u32,
     pub forms: u32,
@@ -579,7 +578,7 @@ mod tests {
             "elements":[
               {"id":3,"kind":"link","name":"Present modes","value":null,"href":"https://docs.nyx.test/modes","password":false},
               {"id":4,"kind":"field","name":"Password","value":null,"href":null,"password":true}],
-            "new":[4],"headings":2,"tables":1,"code_blocks":1,"forms":0,"text":"\u0023 Surface"}"#;
+            "new":[4],"tables":1,"code_blocks":1,"forms":0,"text":"\u0023 Surface"}"#;
         let page = parse_snapshot(json).unwrap();
         assert_eq!((page.next, page.new.as_slice(), page.tables), (5, &[4][..], 1));
         assert_eq!(page.text, "# Surface");

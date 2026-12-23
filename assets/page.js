@@ -487,7 +487,7 @@
   // without a number get one.
   const render = (start, numbering, most) => {
     const seen = {
-      elements: [], more: 0, fresh: [], headings: 0, tables: 0, code_blocks: 0, forms: 0, over: false,
+      elements: [], more: 0, fresh: [], tables: 0, code_blocks: 0, forms: 0, over: false,
     };
     const whole = new Writer(most);
     // A piece put together apart and too long for the page: that is seen
@@ -578,8 +578,7 @@
 
       const kind = kindOf(node);
       const count = () => {
-        if (/^h[1-6]$/.test(name) || roleOf(node) === 'heading') seen.headings++;
-        else if (name === 'table') seen.tables++;
+        if (name === 'table') seen.tables++;
         else if (name === 'form') seen.forms++;
       };
       const apart = () => {
@@ -610,7 +609,6 @@
             });
           } else {
             out.put(made.mark);
-            if (content) seen.headings += findAll(node, 'h1,h2,h3,h4,h5,h6').length;
           }
           apart();
           return;
@@ -1598,7 +1596,6 @@
       elements: seen.elements,
       more: seen.more,
       new: seen.fresh,
-      headings: seen.headings,
       tables: seen.tables,
       code_blocks: seen.code_blocks,
       forms: seen.forms,
