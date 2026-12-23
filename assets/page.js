@@ -869,6 +869,13 @@
     return el;
   };
 
+  // The middle of `el`, or of its first line when it goes over several: what
+  // is between two pieces of a link is not the link.
+  const middleOf = (el) => {
+    const { left, top, width, height } = [...clientRects(el)].find((b) => b.width > 0 && b.height > 0) ?? box(el);
+    return { x: left + width / 2, y: top + height / 2 };
+  };
+
   // Runs `act`, which sends `form` by `button` (null: by none). Listeners of
   // the page run before the form is sent, and may change it: it is compared
   // once more when the submit begins. What a listener changes after that, or
@@ -913,12 +920,13 @@
     const point = x === null ? null : pointIn(owner, x, y);
     const el = point ? point.el : owner;
     unchanged(el, told);
+    watchStir();
     if (!point) reveal(el);
     if (isHtml(owner)) focus(owner, { preventScroll: true });
-    const { left, top, width, height } = box(el);
+    const middle = middleOf(el);
     const at = {
       bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
-      clientX: point ? point.x : left + width / 2, clientY: point ? point.y : top + height / 2,
+      clientX: point ? point.x : middle.x, clientY: point ? point.y : middle.y,
     };
     const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     if (point) {
@@ -1262,6 +1270,7 @@
     if (hasPanel(el) && (key === 'Space' || (key === 'Return' && typeIn(el) === 'color'))) {
       throw new Error(`that opens a panel only the person can use; choose with nyx web type e${id}`);
     }
+    watchStir();
     const had = focused() === el;
     if (id !== null) {
       reveal(el);
@@ -1434,20 +1443,73 @@
 
   let waiting = null;
 
+  // Ends the wait under way. `ago`: how many milliseconds before that the page
+  // last changed, null when it did not while it was watched.
   const endWait = () => {
+    let ago = null;
     if (waiting) {
-      waiting.observer.disconnect();
+      if (waiting.changed !== null) ago = Math.round(performance.now() - waiting.changed);
+      waiting.observer?.disconnect();
       clearTimeout(waiting.timer);
       waiting = null;
     }
-    return { done: true };
+    return { done: true, ago };
+  };
+
+  const ours = ({ type, target, addedNodes, removedNodes }) => hosts.has(target)
+    || (type === 'childList' && [...addedNodes, ...removedNodes].every((node) => hosts.has(node)));
+
+  // The attributes that change what `read` shows. How an element looks is none
+  // of them: many pages change styles and classes all the time.
+  const TELLING = [
+    'alt', 'aria-checked', 'aria-disabled', 'aria-hidden', 'aria-label', 'aria-labelledby', 'aria-level',
+    'aria-placeholder', 'checked', 'contenteditable', 'disabled', 'hidden', 'href', 'inert', 'open',
+    'placeholder', 'role', 'selected', 'title', 'type', 'value',
+  ];
+  const UNREAD = new Set([...SILENT, 'link', 'meta']);
+  const unread = (node) => nodeType(node) === 8 || (isElement(node) && UNREAD.has(tag(node)));
+  // Whether a change may be one of what `read` shows.
+  const tells = (record) => {
+    if (ours(record)) return false;
+    const { type, target, addedNodes, removedNodes } = record;
+    if (type === 'attributes') return TELLING.includes(record.attributeName);
+    const around = nodeType(target) === 3 ? parentNode(target) : target;
+    if (around && unread(around)) return false;
+    return type !== 'childList' || ![...addedNodes, ...removedNodes].every(unread);
+  };
+
+  // Every shadow root below `top` as well: an observer of the document sees
+  // nothing of what is in one.
+  const eachRoot = (top, all, act) => {
+    act(top);
+    for (const el of all(top, '*')) {
+      const inner = shadowRoot(el);
+      if (inner) eachRoot(inner, findInShadow, act);
+    }
+  };
+
+  // Whether anything at all in the page changed since the last click or key.
+  let stir = null;
+  const watchStir = () => {
+    stir?.observer.disconnect();
+    const mine = { moved: false, observer: null };
+    mine.observer = new MutationObserver((records) => {
+      if (records.every(ours)) return;
+      mine.moved = true;
+      mine.observer.disconnect();
+    });
+    stir = mine;
+    eachRoot(document, findInPage, (top) => mine.observer.observe(top, {
+      subtree: true, childList: true, characterData: true, attributes: true,
+    }));
   };
 
   // Tells NyX once, as wait `n`, that `text` is on the page or, with `gone`,
   // no longer is; without a text, that the page has not changed for `rest`
-  // milliseconds. The answer says whether that is so already: of the second
-  // only with `fresh`, for a page just loaded that has no script to change it.
-  // One wait at a time.
+  // milliseconds, and with `idle` when nothing at all did since the last click
+  // or key. The answer says whether that is so already: of the second only with
+  // `fresh`, for a page just loaded that has no script to change it. One wait
+  // at a time.
   const startWait = (n, text, gone, rest, fresh) => {
     endWait();
     if (fresh && document.scripts.length === 0) return { holds: true };
@@ -1460,7 +1522,8 @@
     const now = () => performance.now();
     const told = () => {
       endWait();
-      webkit.messageHandlers.nyx.postMessage(String(n));
+      const idle = stir !== null && !stir.moved;
+      webkit.messageHandlers.nyx.postMessage(idle ? `${n} idle` : String(n));
     };
     const plan = (look, ms) => {
       clearTimeout(waiting.timer);
@@ -1472,45 +1535,38 @@
     const observed = new WeakSet();
     const follow = () => {
       let fresh = false;
-      const add = (top, all) => {
-        if (!observed.has(top)) {
-          observed.add(top);
-          fresh = true;
-          waiting.observer.observe(top, {
-            subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true,
-          });
-        }
-        for (const el of all(top, '*')) {
-          const inner = shadowRoot(el);
-          if (inner) add(inner, findInShadow);
-        }
-      };
-      add(document, findInPage);
+      // A text can also come and go by a class or a style.
+      const what = want === null ? { attributeFilter: TELLING } : { attributes: true, attributeOldValue: true };
+      eachRoot(document, findInPage, (top) => {
+        if (observed.has(top)) return;
+        observed.add(top);
+        fresh = true;
+        waiting.observer.observe(top, { subtree: true, childList: true, characterData: true, ...what });
+      });
       return fresh;
     };
 
-    const ours = ({ type, target, addedNodes, removedNodes }) => hosts.has(target)
-      || (type === 'childList' && [...addedNodes, ...removedNodes].every((node) => hosts.has(node)));
-    // Styles that move or colour something, as many pages do all the time,
-    // change nothing that `read` shows.
+    // Styles that only move or colour something show and hide no text.
     const shows = (style) => (style ?? '').match(/(^|;)\s*(display|visibility|content-visibility)\s*:[^;]*/gi)?.join() ?? '';
     const moves = ({ attributeName, target, oldValue }) =>
       attributeName === 'style' && shows(oldValue) === shows(attr(target, 'style'));
     const onChange = (changed) => new MutationObserver((records) => {
-      if (waiting && !records.every((record) => ours(record) || moves(record))) changed();
+      if (!waiting) return;
+      if (records.some(tells)) waiting.changed = now();
+      changed?.(records);
     });
 
     if (want === null) {
-      let last = now();
+      let from = now();
       const look = () => {
         // What is in a new shadow root may have come just now.
-        const left = last + rest - now();
+        const left = Math.max(from, waiting.changed ?? 0) + rest - now();
         if (left > 0) return plan(look, left);
         if (!follow()) return told();
-        last = now();
+        from = now();
         plan(look, rest);
       };
-      waiting = { observer: onChange(() => { last = now(); }), timer: 0 };
+      waiting = { observer: onChange(null), timer: 0, changed: null };
       follow();
       plan(look, rest);
     } else {
@@ -1531,12 +1587,12 @@
         free = now() + pause;
         plan(look, Math.max(SELDOM, pause));
       };
-      const changed = () => {
-        if (soon) return;
+      const changed = (records) => {
+        if (soon || records.every((record) => ours(record) || moves(record))) return;
         soon = true;
         plan(look, Math.max(free - now(), 0));
       };
-      waiting = { observer: onChange(changed), timer: 0 };
+      waiting = { observer: onChange(changed), timer: 0, changed: null };
       follow();
       plan(look, SELDOM);
     }
@@ -1791,6 +1847,110 @@
       return at && (within(at, el) || within(el, at) || acting(at) === acting(el));
     });
 
+  // --- Before a step lands ------------------------------------------------
+
+  let aimed = null; // What keeps the last `aim` from its element, null for nothing.
+
+  // What is over `el`, so that a person could not press it there; null for
+  // nothing. `press`: only its middle counts, where a click goes. The box of a
+  // check box or a radio button is often drawn over it by the page.
+  const coverOf = (el, press) => {
+    const drawn = ['checkbox', 'radio'].includes(typeIn(el)) ? parentOf(el) : el;
+    const over = (x, y) => {
+      const at = hit(x, y)?.el;
+      return at && !within(at, drawn) && !within(el, at) && acting(at) !== acting(el) ? at : null;
+    };
+    const b = [...clientRects(el)].find(some);
+    if (!b) return null;
+    const { x, y } = middleOf(el);
+    // Where the page has it, for one in a frame.
+    const here = boxHere(el);
+    const own = box(el);
+    const wide = own.width > 0 ? here.width / own.width : 1;
+    const high = own.height > 0 ? here.height / own.height : 1;
+    const cover = over(here.left + (x - own.left) * wide, here.top + (y - own.top) * high);
+    return cover && (press || !uncovered(el, here)) ? cover : null;
+  };
+  // Its outermost part that `el` is not in, by its number or its words.
+  const coverName = (cover, el) => {
+    let top = cover;
+    for (let up = parentOf(top); up && !within(el, up); up = parentOf(up)) top = up;
+    for (let node = cover; node; node = node === top ? null : parentOf(node)) {
+      const id = numbers.get(node);
+      if (id !== undefined && nameOf(node)) return `e${id} “${cut(nameOf(node), MOST_PLACE)}”`;
+    }
+    const said = cut(words(top), MOST_PLACE);
+    return `<${tidy(localName(top))}>${said ? ` “${said}”` : ''}`;
+  };
+
+  // Tells NyX once, as wait `n`, when element `id` can be acted on: a person
+  // sees it, it is not disabled, nothing is over it, and it is in the same
+  // place for two frames. The answer says whether that is so already. It goes
+  // on until `endWait`, or until the element has left the page, which the next
+  // question about it tells.
+  const aim = (n, id, press) => {
+    endWait();
+    let last = null;
+    let shown = false; // It was scrolled to.
+    let centred = false;
+    // What is in the way now, null for nothing.
+    const hinders = () => {
+      const el = element(id);
+      if (disabled(el)) return `e${id} is disabled`;
+      if (!visible(el)) return `e${id} is hidden now`;
+      if (!shown) reveal(el);
+      shown = true;
+      const { left, top, width, height } = boxHere(el);
+      const before = last;
+      last = [left, top, width, height];
+      // Nothing is drawn while the page is out of sight, so nothing moves.
+      if (!document.hidden && !last.every((at, i) => at === before?.[i])) return `e${id} keeps moving`;
+      const cover = coverOf(el, press);
+      if (!cover) return null;
+      if (!centred) {
+        // From under what stays at the top or the bottom.
+        centred = true;
+        scrollTo(el, { block: 'center', inline: 'nearest', behavior: 'instant' });
+      }
+      return `e${id} is covered by ${coverName(cover, el)}`;
+    };
+    aimed = hinders();
+    if (aimed === null) return { holds: true };
+    // A frame, or a moment where none is drawn.
+    const next = () => {
+      const mine = waiting;
+      let went = false;
+      const go = () => {
+        if (went || waiting !== mine) return;
+        went = true;
+        clearTimeout(mine.timer);
+        look();
+      };
+      mine.timer = setTimeout(go, OFTEN);
+      requestAnimationFrame(go);
+    };
+    const look = () => {
+      try {
+        aimed = hinders();
+      } catch (e) {
+        aimed = e === STALE ? null : String(e?.message || e);
+      }
+      if (aimed !== null) return next();
+      endWait();
+      webkit.messageHandlers.nyx.postMessage(String(n));
+    };
+    waiting = { observer: null, timer: 0, changed: null };
+    next();
+    addEventListener('pagehide', endWait, true);
+    return { holds: false };
+  };
+  // Ends that, and says what was in the way at last.
+  const missed = () => {
+    endWait();
+    if (aimed !== null) throw new Error(aimed);
+    return { done: true };
+  };
+
   // How large the page shows, and how far it is scrolled. `next`: also where
   // each element with a reference is, numbered from there on as a `snapshot`
   // does; null for none.
@@ -1925,6 +2085,8 @@
       unmark: answer(unmark),
       wait: answer(startWait),
       endWait: answer(endWait),
+      aim: answer(aim),
+      missed: answer(missed),
       watch: answer(watch),
       changes: answer(changes),
       describeAt: answer(describeAt),

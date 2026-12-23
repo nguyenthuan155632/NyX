@@ -26,9 +26,10 @@
 //! Everything here runs on the main thread, where web views live.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use block2::{Block, RcBlock};
@@ -125,56 +126,137 @@ pub struct State {
     pub secure: bool,
 }
 
-/// What a page fetches now, by when that began. WebKit does not tell of the
-/// end of what a script gave up, so what began long ago says little.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// What a page fetches now and fetched a moment ago, the oldest first.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fetching {
-    /// The youngest of what its scripts asked for, and of scripts and style
-    /// sheets, that is still on its way.
-    pub data: Option<Instant>,
-    /// The same of pictures and fonts, which change nothing that is read.
-    pub pictures: Option<Instant>,
-    /// When the last of `data` ended.
-    pub ended: Option<Instant>,
+    pub loads: Vec<Load>,
 }
 
-/// What of a page is worth waiting for.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fetched {
+/// Something a page asked a server for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Load {
+    /// WebKit's number for it.
+    pub id: u64,
+    pub what: Fetched,
+    pub began: Instant,
+    pub ended: Option<Instant>,
+    /// How it is told of: its method, and its address without what a query says.
+    pub name: Rc<str>,
+}
+
+/// What of a page is worth knowing of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetched {
+    /// What its scripts asked for, scripts and style sheets.
     Data,
+    /// Pictures and fonts, which change nothing that is read.
     Picture,
 }
 
-/// The loads of a page that are on their way, by WebKit's number for each.
+/// The loads of a page, the oldest first.
+///
+/// WebKit does not tell of the end of what a script of the page gave up. It
+/// does tell whether anything is on its way, but counts only what began while
+/// the page itself loaded, or because of a click or a key.
 #[derive(Default)]
 struct Loads {
-    live: HashMap<u64, (Fetched, Instant)>,
-    ended: Option<Instant>,
+    all: Vec<Load>,
+    /// Those of them that it counts.
+    counted: HashSet<u64>,
+    /// Since when some of those are on their way, or none.
+    busy: Option<Instant>,
+    idle: Option<Instant>,
 }
 
-/// How long a load is remembered at the least: nobody asks about older ones.
-const REMEMBERED: Duration = Duration::from_secs(10);
-/// How many are, before those are looked for that are older.
-const MOST_LOADS: usize = 256;
+/// How long a load that ended is remembered: longer than any step waits for
+/// what it started.
+const REMEMBERED: Duration = Duration::from_secs(15);
+/// Most loads of one page that are remembered. The oldest go first.
+const MOST_LOADS: usize = 1024;
+/// How far the processes of WebKit are apart at the most in what they tell: a
+/// script can have what it asked for, and ask for more, before the end of the
+/// first is told.
+pub const CAUGHT_UP: Duration = Duration::from_millis(100);
 
 impl Loads {
-    fn began(&mut self, id: u64, what: Fetched, now: Instant) {
-        if self.live.len() >= MOST_LOADS {
-            self.live.retain(|_, (_, at)| now.saturating_duration_since(*at) < REMEMBERED);
+    /// `loading`: the page itself still loads.
+    fn began(&mut self, id: u64, what: Fetched, name: &str, loading: bool, now: Instant) {
+        // One that is sent on to another address is the same.
+        if self.all.iter().rev().any(|l| l.id == id && l.ended.is_none()) {
+            return;
         }
-        self.live.insert(id, (what, now));
+        if self.all.len() >= MOST_LOADS {
+            let oldest = self.all.remove(0);
+            self.counted.remove(&oldest.id);
+        }
+        // It is known to be counted when the count began with it.
+        if loading || self.busy.is_some_and(|at| now.saturating_duration_since(at) <= CAUGHT_UP) {
+            self.counted.insert(id);
+        }
+        self.all.push(Load { id, what, began: now, ended: None, name: name.into() });
     }
 
     fn ended(&mut self, id: u64, now: Instant) {
-        if let Some((Fetched::Data, _)) = self.live.remove(&id) {
-            self.ended = Some(now);
+        if let Some(load) = self.all.iter_mut().rev().find(|l| l.id == id) {
+            load.ended.get_or_insert(now);
+        }
+        self.counted.remove(&id);
+        self.all.retain(|l| l.ended.is_none_or(|at| now.saturating_duration_since(at) < REMEMBERED));
+    }
+
+    /// The server sends it for as long as the page listens: nothing waits for
+    /// its end.
+    fn streams(&mut self, id: u64) {
+        self.all.retain(|l| l.id != id);
+        self.counted.remove(&id);
+    }
+
+    /// Something of what WebKit counts is on its way from now on, or nothing.
+    fn counts(&mut self, busy: bool, now: Instant) {
+        (self.busy, self.idle) = if busy { (Some(now), None) } else { (None, Some(now)) };
+        if busy {
+            let just = self.all.iter().rev().take_while(|l| now.saturating_duration_since(l.began) <= CAUGHT_UP);
+            self.counted.extend(just.filter(|l| l.ended.is_none()).map(|l| l.id));
         }
     }
 
-    fn now(&self) -> Fetching {
-        let youngest = |what| self.live.values().filter(|(w, _)| *w == what).map(|(_, at)| *at).max();
-        Fetching { data: youngest(Fetched::Data), pictures: youngest(Fetched::Picture), ended: self.ended }
+    fn now(&mut self, now: Instant) -> Fetching {
+        // Nothing is on its way, and the next load is not only told of late:
+        // what has no end by now was given up.
+        if let Some(at) = self.idle.take_if(|at| now.saturating_duration_since(*at) >= CAUGHT_UP) {
+            for load in self.all.iter_mut().filter(|l| self.counted.contains(&l.id)) {
+                load.ended.get_or_insert(at.max(load.began));
+            }
+            self.counted.clear();
+        }
+        Fetching { loads: self.all.clone() }
     }
+}
+
+/// Most characters of an address in the name of a load.
+const MOST_NAMED: usize = 60;
+
+/// How a load of `url` by `method` is told of in a page at `page`: `GET
+/// /api/search…`, with the host when that is another.
+fn load_name(method: &str, url: &str, page: &str) -> String {
+    let place = |url: &str| {
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        (rest[..end].to_string(), rest[end..].to_string())
+    };
+    let ((host, path), (own, _)) = (place(url), place(page));
+    let (path, more) = path.split_once(['?', '#']).map_or((path.as_str(), false), |(path, _)| (path, true));
+    let path = if path.is_empty() { "/" } else { path };
+    let named = if host == own { path.to_string() } else { format!("{host}{path}") };
+    let cut: String = named.chars().take(MOST_NAMED).collect();
+    let more = if more || cut.len() < named.len() { "…" } else { "" };
+    format!("{method} {cut}{more}")
+}
+
+/// The type of what a server sends for as long as the page listens.
+fn is_stream(kind: &str) -> bool {
+    let kind = kind.trim_start().to_ascii_lowercase();
+    ["text/event-stream", "multipart/x-mixed-replace"].iter().any(|s| kind.starts_with(s))
 }
 
 /// What a load of WebKit's type `kind` (`_WKResourceLoadInfoResourceType`) is
@@ -238,7 +320,8 @@ pub enum Event {
     Evaluated { pane: u64, tag: u64, result: Result<String, String> },
     /// What the script with this tag waits for in the page is so now (see
     /// `pagescript::wait`).
-    Holds { pane: u64, tag: u64 },
+    /// `idle`: nothing at all in the page changed since the last click or key.
+    Holds { pane: u64, tag: u64, idle: bool },
     Shot { pane: u64, tag: u64, png: Option<Vec<u8>> },
     /// The page asked for a new window, or a link was clicked with ⌘ or the
     /// middle button; NyX opens it as a tab. A `blob:` address, which the page
@@ -342,6 +425,8 @@ const ENTERS_FULL: isize = 1;
 const FULL: isize = 2;
 /// What a view is observed for: its `WKFullscreenState`.
 const FULLSCREEN: &str = "fullscreenState";
+/// WebKit's own: whether anything it counts is on its way (see `Loads`).
+const REQUESTS: &str = "_networkRequestsInProgress";
 /// `NSBitmapImageFileTypePNG`.
 const PNG: usize = 4;
 /// `NSEventTypeKeyDown`.
@@ -378,7 +463,7 @@ thread_local! {
     /// The compiled content rules.
     static RULES: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     /// The views let go while they had the whole screen: kept until that is
-    /// over (see `full_changed`).
+    /// over (see `view_changed`).
     static LEAVING: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -1673,13 +1758,15 @@ impl Browser {
             };
             VIEWS.with(|v| v.borrow_mut().insert(key, entry));
             may_be_full(&view, true);
-            let _: () = msg_send![
-                &view,
-                addObserver: &*delegate,
-                forKeyPath: &*nsstring(FULLSCREEN),
-                options: 0usize,
-                context: std::ptr::null_mut::<c_void>()
-            ];
+            for key in observed(&view) {
+                let _: () = msg_send![
+                    &view,
+                    addObserver: &*delegate,
+                    forKeyPath: &*nsstring(key),
+                    options: 0usize,
+                    context: std::ptr::null_mut::<c_void>()
+                ];
+            }
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
             let _: () = msg_send![&view, setUIDelegate: &*delegate];
             hear_loads(&view, Some(&delegate));
@@ -1903,7 +1990,7 @@ impl Browser {
 
     /// What the page fetches now.
     pub fn fetching(&self) -> Fetching {
-        self.entry(|e| e.loads.now()).unwrap_or_default()
+        self.entry(|e| e.loads.now(Instant::now())).unwrap_or_default()
     }
 
     /// The person chose to stay, and it was the page that was to be left, not
@@ -2575,7 +2662,7 @@ impl Drop for Browser {
             } else {
                 // Taken away now, it would leave a black screen behind, or
                 // WebKit would put it back in NyX's window (see
-                // `full_changed`).
+                // `view_changed`).
                 LEAVING.with(|l| l.borrow_mut().push(self.view.clone()));
                 if state == FULL {
                     end_full(&self.view);
@@ -2717,22 +2804,39 @@ fn end_full(view: &AnyObject) {
     }
 }
 
-/// The delegate hears no more of the whole screen from `view`.
+/// What of `view` the delegate hears of. The same each time it is asked.
+fn observed(view: &AnyObject) -> impl Iterator<Item = &'static str> {
+    // SAFETY: every object answers it.
+    let tells: bool = unsafe { msg_send![view, respondsToSelector: sel!(_networkRequestsInProgress)] };
+    [FULLSCREEN].into_iter().chain(tells.then_some(REQUESTS))
+}
+
+/// The delegate hears no more of that from `view`.
 fn stop_observing(view: &AnyObject) {
     if let Some(delegate) = delegate() {
-        // SAFETY: added in `Browser::make`, and taken off once.
-        unsafe {
-            let _: () = msg_send![view, removeObserver: &*delegate, forKeyPath: &*nsstring(FULLSCREEN)];
+        for key in observed(view) {
+            // SAFETY: added in `Browser::make`, and taken off once.
+            unsafe {
+                let _: () = msg_send![view, removeObserver: &*delegate, forKeyPath: &*nsstring(key)];
+            }
         }
     }
 }
 
-/// A view goes to the whole screen or comes back.
-extern "C" fn full_changed(_this: &AnyObject, _sel: Sel, _path: *mut AnyObject, view: *mut AnyObject, _change: *mut AnyObject, _context: *mut c_void) {
-    // SAFETY: the object observed, a live WKWebView, on the main thread.
-    let Some(view) = (unsafe { view.as_ref() }) else {
+/// A view goes to the whole screen or comes back, or its page began to load
+/// something or has nothing left to.
+extern "C" fn view_changed(_this: &AnyObject, _sel: Sel, path: *mut AnyObject, view: *mut AnyObject, _change: *mut AnyObject, _context: *mut c_void) {
+    // SAFETY: the object observed, a live WKWebView, on the main thread, and
+    // the NSString it was observed by.
+    let (Some(view), path) = (unsafe { (view.as_ref(), path.as_ref()) }) else {
         return;
     };
+    if path.and_then(ns_text).as_deref() == Some(REQUESTS) {
+        // SAFETY: observed only when the view has it; it answers a BOOL.
+        let busy: bool = unsafe { msg_send![view, _networkRequestsInProgress] };
+        entry(view, |e| e.loads.counts(busy, Instant::now()));
+        return;
+    }
     // SAFETY: as in `leave_full`.
     let state: isize = unsafe { msg_send![view, fullscreenState] };
     // One that is let go has no entry, and gives it back.
@@ -3989,8 +4093,9 @@ unsafe fn hear_loads(view: &AnyObject, delegate: Option<&AnyObject>) {
 
 /// A load began: of the page itself or of a frame in it, which is not read and
 /// so not waited for.
-extern "C" fn load_began(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, load: *mut AnyObject, _request: *mut AnyObject) {
-    // SAFETY: WebKit passes a `_WKResourceLoadInfo`, whose properties these are.
+extern "C" fn load_began(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, load: *mut AnyObject, request: *mut AnyObject) {
+    // SAFETY: WebKit passes a `_WKResourceLoadInfo`, whose properties these
+    // are, and an NSURLRequest.
     let (id, kind, inside) = unsafe {
         let Some(load) = load.as_ref() else { return };
         let id: u64 = msg_send![load, resourceLoadID];
@@ -3998,8 +4103,38 @@ extern "C" fn load_began(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, loa
         let parent: *mut AnyObject = msg_send![load, parentFrame];
         (id, kind, !parent.is_null())
     };
-    if let Some(what) = fetched(kind).filter(|_| !inside) {
-        entry(view, |e| e.loads.began(id, what, Instant::now()));
+    let Some(what) = fetched(kind).filter(|_| !inside) else { return };
+    let now = Instant::now();
+    // SAFETY: as above.
+    let (method, url) = unsafe {
+        let Some(request) = request.as_ref() else { return };
+        let accepts: Option<Retained<AnyObject>> = msg_send_id![request, valueForHTTPHeaderField: &*nsstring("Accept")];
+        if accepts.and_then(|a| ns_text(&a)).is_some_and(|a| is_stream(&a)) {
+            return;
+        }
+        let method: Option<Retained<AnyObject>> = msg_send_id![request, HTTPMethod];
+        let url: *mut AnyObject = msg_send![request, URL];
+        (method.and_then(|m| ns_text(&m)).unwrap_or_default(), url_parts(url).map(|(text, _)| text).unwrap_or_default())
+    };
+    // SAFETY: a live WKWebView; it answers a BOOL.
+    let loading: bool = unsafe { msg_send![view, isLoading] };
+    entry(view, |e| {
+        let name = load_name(&method, &url, &e.url);
+        e.loads.began(id, what, &name, loading, now);
+    });
+}
+
+/// The server began to answer it.
+extern "C" fn load_answers(_this: &AnyObject, _sel: Sel, view: *mut AnyObject, load: *mut AnyObject, response: *mut AnyObject) {
+    // SAFETY: as in `load_began`, with an NSURLResponse.
+    let (id, kind) = unsafe {
+        let (Some(load), Some(response)) = (load.as_ref(), response.as_ref()) else { return };
+        let id: u64 = msg_send![load, resourceLoadID];
+        let kind: Option<Retained<AnyObject>> = msg_send_id![response, MIMEType];
+        (id, kind.and_then(|k| ns_text(&k)).unwrap_or_default())
+    };
+    if is_stream(&kind) {
+        entry(view, |e| e.loads.streams(id));
     }
 }
 
@@ -4063,10 +4198,10 @@ extern "C" fn script_tells(_this: &AnyObject, _sel: Sel, _controller: *mut AnyOb
         let body: *mut AnyObject = msg_send![message, body];
         (view, body.as_ref().and_then(ns_text))
     };
-    if let Some(tag) = body.and_then(|text| text.parse().ok())
+    if let Some((tag, idle)) = body.and_then(|text| crate::pagescript::parse_told(&text))
         && let Some(pane) = entry(view, |e| e.pane)
     {
-        push(Event::Holds { pane, tag });
+        push(Event::Holds { pane, tag, idle });
     }
 }
 
@@ -4393,6 +4528,7 @@ fn delegate_class() -> Option<&'static AnyClass> {
         );
         builder.add_method(sel!(webView:didFailNavigation:withError:), did_fail as extern "C" fn(_, _, _, _, _));
         builder.add_method(sel!(webView:resourceLoad:didSendRequest:), load_began as extern "C" fn(_, _, _, _, _));
+        builder.add_method(sel!(webView:resourceLoad:didReceiveResponse:), load_answers as extern "C" fn(_, _, _, _, _));
         builder.add_method(
             sel!(webView:resourceLoad:didCompleteWithError:response:),
             load_ended as extern "C" fn(_, _, _, _, _, _),
@@ -4457,7 +4593,7 @@ fn delegate_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(nyxPrinted:success:context:), print_ended as extern "C" fn(_, _, _, _, _));
         builder.add_method(
             sel!(observeValueForKeyPath:ofObject:change:context:),
-            full_changed as extern "C" fn(_, _, _, _, _, _),
+            view_changed as extern "C" fn(_, _, _, _, _, _),
         );
         builder.add_method(sel!(_webView:contextMenuDidCreateDownload:), chosen_download as extern "C" fn(_, _, _, _));
         builder.add_method(sel!(webView:navigationAction:didBecomeDownload:), became_download as extern "C" fn(_, _, _, _, _));
@@ -5334,30 +5470,38 @@ mod tests {
     }
 
     #[test]
-    fn what_a_page_loads_is_known_by_its_age() {
+    fn a_load_is_known_from_its_start_to_a_while_after_its_end() {
         let view = stand_in();
         let at = Retained::as_ptr(&view);
         let now = Instant::now();
         let ms = |n| now + Duration::from_millis(n);
         let mut loads = Loads::default();
-        assert_eq!(loads.now(), Fetching::default());
-        loads.began(1, Fetched::Data, ms(0));
-        loads.began(2, Fetched::Data, ms(50));
-        loads.began(3, Fetched::Picture, ms(70));
-        assert_eq!(loads.now(), Fetching { data: Some(ms(50)), pictures: Some(ms(70)), ended: None });
+        assert_eq!(loads.now(now), Fetching::default());
+        let known = |loads: &mut Loads, at| loads.now(at).loads.iter().map(|l| (l.id, l.ended)).collect::<Vec<_>>();
+        loads.began(1, Fetched::Data, "GET /a", false, ms(0));
+        loads.began(2, Fetched::Data, "GET /b", false, ms(50));
+        loads.began(3, Fetched::Picture, "GET /c", false, ms(70));
+        // Sent on to another address, it is the same load.
+        loads.began(1, Fetched::Data, "GET /d", false, ms(75));
         loads.ended(2, ms(80));
-        // A picture's end changes nothing that is read, nor does one unknown.
-        loads.ended(3, ms(90));
         loads.ended(9, ms(95));
-        assert_eq!(loads.now(), Fetching { data: Some(ms(0)), pictures: None, ended: Some(ms(80)) });
-        // Those that never end do not pile up.
+        assert_eq!(known(&mut loads, ms(95)), [(1, None), (2, Some(ms(80))), (3, None)]);
+        assert_eq!((loads.all[0].began, &*loads.all[0].name), (ms(0), "GET /a"));
+        // A stream has no end to wait for.
+        loads.began(4, Fetched::Data, "GET /news", false, ms(100));
+        loads.streams(4);
+        assert_eq!(known(&mut loads, ms(100)).len(), 3);
+        // They are forgotten in the end, and those that never end do not
+        // pile up.
+        loads.ended(3, ms(100 + REMEMBERED.as_millis() as u64));
+        assert_eq!(known(&mut loads, now).len(), 2);
         for id in 0..5_000 {
-            loads.began(100 + id, Fetched::Data, ms(id * 100));
+            loads.began(100 + id, Fetched::Data, "GET /", true, ms(id));
         }
-        assert!(loads.live.len() <= MOST_LOADS + 1, "{}", loads.live.len());
+        assert_eq!((loads.all.len(), loads.counted.len()), (MOST_LOADS, MOST_LOADS));
         // Another page, or none, has none of them.
-        let begins = || entry(at, |e| e.loads.began(1, Fetched::Data, now));
-        let none = || entry(at, |e| e.loads.now()) == Some(Fetching::default());
+        let begins = || entry(at, |e| e.loads.began(1, Fetched::Data, "GET /", false, now));
+        let none = || entry(at, |e| e.loads.now(now)) == Some(Fetching::default());
         begins();
         assert!(!none());
         entry(at, arrives);
@@ -5370,10 +5514,48 @@ mod tests {
     }
 
     #[test]
+    fn what_a_script_gave_up_ends_when_webkit_counts_nothing_more() {
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        let open = |loads: &mut Loads, at| loads.now(at).loads.iter().filter(|l| l.ended.is_none()).map(|l| l.id).collect::<Vec<_>>();
+        let mut loads = Loads::default();
+        // One it does not count, as a page's own; one while the page loads;
+        // one told of before and one after the count began.
+        loads.began(1, Fetched::Data, "GET /", false, ms(0));
+        loads.began(2, Fetched::Data, "GET /", true, ms(10));
+        loads.began(3, Fetched::Data, "GET /", false, ms(480));
+        loads.counts(true, ms(500));
+        loads.began(4, Fetched::Data, "GET /", false, ms(520));
+        loads.counts(false, ms(600));
+        assert_eq!(open(&mut loads, ms(699)), [1, 2, 3, 4]);
+        assert_eq!(open(&mut loads, ms(700)), [1]);
+        assert_eq!(loads.all[1].ended, Some(ms(600)));
+        // The next one began as the one before it ended.
+        loads.counts(true, ms(800));
+        loads.began(5, Fetched::Data, "GET /", false, ms(810));
+        loads.counts(false, ms(820));
+        loads.counts(true, ms(821));
+        assert_eq!(open(&mut loads, ms(5000)), [1, 5]);
+        loads.counts(false, ms(5000));
+        assert_eq!(open(&mut loads, ms(5100)), [1]);
+    }
+
+    #[test]
     fn streams_and_reports_are_not_waited_for() {
         assert_eq!([-1, 0, 1, 2, 3, 7, 8, 9, 13].map(fetched), [None; 9]);
         assert_eq!([4, 6].map(fetched), [Some(Fetched::Picture); 2]);
         assert_eq!([5, 10, 11, 12].map(fetched), [Some(Fetched::Data); 4]);
+        assert!(is_stream("Text/Event-Stream; charset=utf-8") && !is_stream("text/html") && !is_stream(""));
+    }
+
+    #[test]
+    fn a_load_is_named_without_what_it_says_to_the_server() {
+        let page = "https://docs.test/surface?x=1";
+        assert_eq!(load_name("GET", "https://docs.test/api/search?q=secret", page), "GET /api/search…");
+        assert_eq!(load_name("POST", "https://api.test/graphql/", page), "POST api.test/graphql/");
+        assert_eq!(load_name("GET", "https://docs.test", page), "GET /");
+        let long = load_name("GET", &format!("https://docs.test/{}", "é".repeat(200)), page);
+        assert_eq!((long.chars().count(), long.ends_with("é…")), (4 + MOST_NAMED + 1, true));
     }
 
     #[test]
@@ -5754,6 +5936,8 @@ mod tests {
         for sel in [sel!(_printOperationWithPrintInfo:forFrame:), sel!(fullscreenState), sel!(closeAllMediaPresentationsWithCompletionHandler:), sel!(_setResourceLoadDelegate:)] {
             assert!(its.responds_to(sel), "{sel:?}");
         }
+        assert!(its.responds_to(sel!(_networkRequestsInProgress)));
+        assert!(delegate.responds_to(sel!(webView:resourceLoad:didReceiveResponse:)));
         assert!(delegate.responds_to(sel!(webView:resourceLoad:didSendRequest:)));
         assert!(delegate.responds_to(sel!(webView:resourceLoad:didCompleteWithError:response:)));
         let load = AnyClass::get("_WKResourceLoadInfo").unwrap();
