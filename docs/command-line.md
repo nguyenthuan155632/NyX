@@ -208,8 +208,11 @@ $ nyx web click e14
 stale-ref  e14 was “Delete” in “Order 4” and is “Delete” in “Order 5” now; read it again
 ```
 
-A count, a price or a time that goes on, `Follow` that became `Following`, and what
-a field holds are no such change; `Play` that became `Pause` is one. Lists that
+A count, a price or a countdown that goes on, `Follow` that became `Following`, and
+what a field holds are no such change. `Play` that became `Pause` is one, and so is a
+number that tells which one it is, as in `Order 5`, `report (2).pdf`, a version or a
+day of a month. `read --changes` is enough to go on: what it shows as new counts as
+told. Lists that
 open as a menu, and what only scrolls or goes on with Tab, NyX does by itself in
 both.
 

@@ -60,6 +60,12 @@ impl Known {
         self.0.iter().all(|line| line.seen)
     }
 
+    /// Whether `text` stands only in lines that were never given.
+    pub fn lacks(&self, text: &str) -> bool {
+        let mut there = self.0.iter().filter(|line| line.text.contains(text)).peekable();
+        there.peek().is_some() && !there.any(|line| line.seen)
+    }
+
     /// What is another in `now`.
     pub fn since(&self, now: &str) -> Changes {
         let now = lines(now);
@@ -317,6 +323,13 @@ mod tests {
         known.told(&next);
         assert_eq!(known.since(&next), Changes::Nothing);
         assert!(!known.whole(), "the rest of the second part was never given");
+    }
+
+    #[test]
+    fn a_text_is_lacking_where_no_line_with_it_was_given() {
+        let first = long(20, &[(2, "Order 5"), (12, "Order 5"), (15, "Order 6")]);
+        let known = Known::new(&first, &some(&first, 0..10));
+        assert!(!known.lacks("Order 5") && known.lacks("Order 6") && !known.lacks("Order 7"));
     }
 
     #[test]

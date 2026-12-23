@@ -9,7 +9,7 @@ use crate::webview::testsite::{Drives, Request, Server, html};
 
 type Scenario = fn(&mut dyn Drives);
 
-pub const SCENARIOS: [(&str, Scenario); 32] = [
+pub const SCENARIOS: [(&str, Scenario); 39] = [
     ("agent-keys", keys),
     ("agent-suggestion", suggestion),
     ("agent-pointed-at", pointed_at),
@@ -42,6 +42,13 @@ pub const SCENARIOS: [(&str, Scenario); 32] = [
     ("agent-frames", frames),
     ("agent-pdf", pdf),
     ("agent-states", states),
+    ("agent-copies", copies),
+    ("agent-month", month),
+    ("agent-live", live),
+    ("agent-numbered", numbered),
+    ("agent-question", question),
+    ("agent-typed-away", typed_away),
+    ("agent-code", code),
 ];
 
 /// One page that says `Invoice 8841`.
@@ -207,6 +214,40 @@ fn page(r: &Request, _: u16) -> (String, String) {
         }
         "/invoice.pdf" => return ("200 OK\r\nContent-Type: application/pdf".into(), PDF.into()),
         "/states" => r#"<button aria-expanded=false onclick="setInterval(() => this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true'), 60)">Fold</button>"#,
+        // The files that are left move up into the rows there are.
+        "/copies" => {
+            r#"<ul id=l></ul><script>let all = ['report.pdf', 'report (1).pdf', 'report (2).pdf', 'report (3).pdf'];
+            l.innerHTML = '<li><span></span> <button>Delete</button>'.repeat(4);
+            const show = () => [...l.children].forEach((r, i) => { r.hidden = !all[i]; r.firstChild.textContent = all[i] ?? ''; r.lastChild.onclick = () => { out.textContent = 'deleted ' + all[i]; all.splice(i, 1); show(); }; }); show();</script>"#
+        }
+        "/month" => {
+            r#"<button onclick="first = -3; show()">Next month</button><table id=t></table><script>let first = 0; t.innerHTML = ('<tr>' + '<td tabindex=0></td>'.repeat(7)).repeat(4);
+            const show = () => [...t.querySelectorAll('td')].forEach((d, i) => { const n = (i + first + 30) % 31 + 1; d.textContent = n; d.onclick = () => { out.textContent = 'chose ' + n; }; }); show();</script>"#
+        }
+        // All of it goes on each tenth of a second.
+        "/live" => {
+            r#"<p><a href=#a></a><p><a href=#b></a><p><button></button><p><button></button><p><a href=#c></a><article><p id=ends></p><button>Buy</button></article><ul><li><span id=btc></span> <button>Sell</button><li><span id=eth></span> <button>Sell</button></ul><script>let n = 0; const all = document.querySelectorAll('p > a, p > button');
+            const show = () => { n++; const s = 10 + n % 50, sign = n % 2 ? '+' : '-';
+              [`Bitcoin BTC ${61001 + n}.10`, `Anna live ${1239 + n} watching`, `Bid now 2h 13m ${s}s`, `Buy at ${124 + n}.25 USDT`, `AAPL ${121 + n}.2 ${sign}1.${n % 9}%`].forEach((t, i) => { all[i].textContent = t; });
+              ends.textContent = `Ends in 1h 13m ${s}s`; btc.textContent = `BTC ${61001 + n}.10`; eth.textContent = `ETH ${3100 + n}.50`; };
+            show(); setInterval(show, 100); for (const b of document.querySelectorAll('a, button')) b.addEventListener('click', () => { out.textContent = 'pressed ' + b.textContent.split(' ')[0]; });</script>"#
+        }
+        // Each number tells another thing.
+        "/numbered" => {
+            r#"<button onclick="show(1)">Later</button><p><button class=n></button><p><button class=n></button><ul><li><span class=n></span> <button>Install</button><li><span class=n></span> <button>Install</button></ul><script>
+            const show = (n) => [`Delete Order ${4 + n}`, `Remove photo (${1 + n}).jpg`, `Version 1.${2 + n}`, `Version 1.${3 + n}`].forEach((t, i) => { document.querySelectorAll('.n')[i].textContent = t; }); show(0);
+            for (const b of document.querySelectorAll('button:not(:first-child),p button')) b.onclick = () => { out.textContent = 'pressed'; };</script>"#
+        }
+        "/question" => {
+            r#"<article><p>Question 1 of 9</p><button onclick="n++; this.previousElementSibling.textContent = `Question ${n} of 9`">Next</button></article><p>One<p>Two<p>Three<script>let n = 1;</script>"#
+        }
+        "/typed-away" => {
+            r#"<select aria-label=Shop onchange="location = '/sent?' + this.value"><option>A<option>B</select><form action=/sent><input type=checkbox name=c aria-label=Stock onchange="this.form.submit()"></form>"#
+        }
+        "/code" => {
+            r#"<input class=d maxlength=1 aria-label=One><input class=d maxlength=1 aria-label=Two><input class=d maxlength=1 aria-label=Three><button onclick="out.textContent = 'code ' + [...d].map((x) => x.value).join('')">Check</button><script>const d = document.querySelectorAll('.d');
+            d.forEach((x, i) => { x.onkeydown = (e) => { if (!/^\d$/.test(e.key)) return; e.preventDefault(); x.value = e.key; d[i + 1]?.focus(); }; });</script>"#
+        }
         "/frames" => {
             r#"<iframe width=300 height=80 srcdoc="<button style='position:absolute;left:0;top:0;width:200px;height:60px' onclick='document.title=1'>Inside</button>"></iframe><iframe width=300 height=80 src="/inner"></iframe>"#
         }
@@ -592,6 +633,103 @@ fn states(rig: &mut dyn Drives) {
     let (_server, said) = open(rig, "/states");
     let said = rig.web(&["click", &mark(&said, "Fold")], None);
     assert!(said.contains("note  not settled"), "{said}");
+}
+
+/// The number of the button beside `text` in what `read` gave.
+fn beside(page: &str, text: &str) -> String {
+    let at = page.find(text).unwrap_or_else(|| panic!("no {text:?} in {page}"));
+    let mark = &page[at + page[at..].find("[e").unwrap() + 1..];
+    mark[..mark.find([' ', ']']).unwrap()].into()
+}
+
+/// Files that differ in the number of the copy only are different files.
+fn copies(rig: &mut dyn Drives) {
+    let (_server, _) = open(rig, "/copies");
+    let page = rig.web(&["read"], None);
+    let (one, two) = (beside(&page, "report (1).pdf"), beside(&page, "report (2).pdf"));
+    assert!(does(rig, &["click", &one]).starts_with("ok"));
+    let said = rig.web(&["click", &two], None);
+    assert!(said.starts_with("stale-ref  ") && said.contains("in “report (2).pdf”") && said.contains("in “report (3).pdf” now"), "{said}");
+    shows(rig, "deleted report (1).pdf");
+}
+
+/// A day of another month is another day, whatever stands in its week.
+fn month(rig: &mut dyn Drives) {
+    let (_server, _) = open(rig, "/month");
+    let page = rig.web(&["read"], None);
+    let of = |name: &str| page.split("[e").find(|m| m.contains(&format!(" {name}]"))).map(|m| format!("e{}", m.split(' ').next().unwrap())).unwrap();
+    let (day, next) = (of("15"), of("Next month"));
+    assert!(rig.web(&["click", &next], None).starts_with("ok"));
+    let said = rig.web(&["click", &day], None);
+    assert!(said.starts_with("stale-ref  ") && said.contains("was “15”") && said.contains("is “12”"), "{said}");
+    shows(rig, "nothing");
+}
+
+/// Prices, countdowns and those who look on change all the time.
+fn live(rig: &mut dyn Drives) {
+    let (_server, _) = open(rig, "/live");
+    let page = rig.web(&["read"], None);
+    for (text, what) in [("Bitcoin", "Bitcoin"), ("Anna", "Anna"), ("Bid now", "Bid"), ("Buy at", "Buy"), ("AAPL", "AAPL"), ("Ends in", "Buy"), ("BTC 6", "Sell"), ("ETH", "Sell")] {
+        let own = page.split("[e").find(|m| m.contains(&format!(" {text}"))).filter(|_| !matches!(text, "Ends in" | "BTC 6" | "ETH"));
+        let it = match own {
+            Some(mark) => format!("e{}", mark.split(' ').next().unwrap()),
+            None => beside(&page, if text == "BTC 6" { "- BTC 6" } else { text }),
+        };
+        for _ in 0..2 {
+            let said = rig.web(&["click", &it, "--until-text", &format!("pressed {what}")], None);
+            assert!(said.starts_with("ok"), "{text}: {said}");
+        }
+    }
+}
+
+/// A number that tells which one it is does not only count on.
+fn numbered(rig: &mut dyn Drives) {
+    let (_server, said) = open(rig, "/numbered");
+    let page = rig.web(&["read"], None);
+    let all = [mark(&said, "Delete Order 4"), mark(&said, "Remove photo (1).jpg"), beside(&page, "Version 1.2"), beside(&page, "Version 1.3")];
+    rig.web(&["click", &mark(&said, "Later")], None);
+    for it in all {
+        let said = rig.web(&["click", &it], None);
+        assert!(said.starts_with("stale-ref  "), "{said}");
+    }
+    shows(rig, "nothing");
+}
+
+/// What changed tells what a button is for now, though its own line is as it was.
+fn question(rig: &mut dyn Drives) {
+    let (_server, _) = open(rig, "/question");
+    let page = rig.web(&["read"], None);
+    let next = beside(&page, "Question 1");
+    for n in 2..5 {
+        let said = rig.web(&["click", &next, "--changes"], None);
+        assert!(said.starts_with("ok") && said.contains(&format!("+ Question {n} of 9")), "{said}");
+    }
+    // One that nobody told of.
+    rig.web(&["click", &next], None);
+    assert!(rig.web(&["click", &next], None).starts_with("stale-ref  "));
+    assert!(rig.web(&["read", "--changes"], None).contains("+ Question 5 of 9"));
+    assert!(rig.web(&["click", &next], None).starts_with("ok"));
+}
+
+/// What was set was set, though the page went to another for it.
+fn typed_away(rig: &mut dyn Drives) {
+    for (name, value) in [("Shop", "B"), ("Stock", "true")] {
+        let (_server, said) = open(rig, "/typed-away");
+        let said = does(rig, &["type", &mark(&said, name), value, "--read"]);
+        // WebKit sends no form for a box, as the person was not asked about it.
+        let kept = name == "Stock" && said.contains("so it was not sent");
+        assert!(kept || (said.starts_with("ok") && said.contains("# Sent")), "{name}: {said}");
+    }
+}
+
+/// A field for one digit takes it at the key and goes on to the next.
+fn code(rig: &mut dyn Drives) {
+    let (_server, said) = open(rig, "/code");
+    for (name, digit) in [("One", "4"), ("Two", "0"), ("Three", "7")] {
+        assert_eq!(rig.web(&["type", &mark(&said, name), digit], None), "ok", "{name}");
+    }
+    rig.web(&["click", &mark(&said, "Check")], None);
+    shows(rig, "code 407");
 }
 
 /// A PDF file is not taken for an empty page.

@@ -2932,10 +2932,12 @@ impl Page {
                     _ => {}
                 }
             }
-            Stage::Fill(t) if t == tag => match result.and_then(|json| pagescript::parse_done(&json)) {
-                Ok(Found::Yes(())) => self.took(now),
-                Ok(Found::Stale) => self.stale(&mut out),
-                Err(e) => self.finish(no_answer(&e), &mut out),
+            Stage::Fill(t) if t == tag => match result.map(|json| pagescript::parse_done(&json)) {
+                // It may be on its way to another page, as a click is.
+                Ok(Ok(Found::Yes(()))) => self.pressed(None, now),
+                Ok(Ok(Found::Stale)) => self.stale(&mut out),
+                Ok(Err(e)) => self.finish(no_answer(&e), &mut out),
+                Err(e) => self.pressed(Some(e), now),
             },
             // The page went back to the person's meanwhile: it may be that one's.
             Stage::Text(t) | Stage::Number(t) | Stage::Look(t) | Stage::Where(t) if t == tag && self.theirs => self.finish(NOT_YOURS.into(), &mut out),
@@ -4947,11 +4949,14 @@ impl Page {
     }
 
     /// Has the page forget what became of the `retold` that are not in `text`.
-    fn not_given(&mut self, retold: &[u32], text: &str, changes: bool, out: &mut Vec<Effect>) {
+    fn not_given(&mut self, retold: &[(u32, String)], text: &str, changes: bool, out: &mut Vec<Effect>) {
         // All of the page, in place of what changed, has no such lines.
         let changes = changes && text.lines().next().is_some_and(|head| head.ends_with(" change") || head.ends_with(" changes"));
         let given = given_in(text, changes);
-        let left: Vec<u32> = retold.iter().copied().filter(|id| !given.contains(id)).collect();
+        // With what changed all is told that is new, wherever it stands. What
+        // was never given may be what tells an element now.
+        let lacks = |key: &str| !changes || self.known.as_ref().is_some_and(|known| known.lacks(key));
+        let left: Vec<u32> = retold.iter().filter(|(id, key)| !given.contains(id) && lacks(key)).map(|r| r.0).collect();
         if !left.is_empty() {
             self.eval(pagescript::untold(&left), out);
         }
@@ -7239,7 +7244,7 @@ mod tests {
 
     #[test]
     fn what_was_told_holds_until_the_agent_is_given_another() {
-        let page = |retold: &[u32]| json!({ "title": "S", "url": URL, "next": 9, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "retold": retold,
+        let page = |retold: &[u32]| json!({ "title": "S", "url": URL, "next": 9, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "retold": retold.iter().map(|id| (id, format!("Order {}", id + 1))).collect::<Vec<_>>(),
             "text": "Order 5 | [e4 Delete]\na\nb\nc\nOrder 6 | [e5 Delete]" });
         let find = || Command::Show(Show::Find("order 6".into()));
         let mut p = Pane::open();
@@ -7253,6 +7258,53 @@ mod tests {
         assert!(p.said(4).starts_with("ok") && !p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("untold"))));
         assert_eq!(given_in("+ a [e4 x]\n- b [e5 y]\n- [e6: 3] [e7x]", true), HashSet::from([4]));
         assert_eq!(given_in("- b [e5 y]\n[e6: 3] [e7x]", false), HashSet::from([5, 6]));
+    }
+
+    #[test]
+    fn what_was_typed_was_typed_though_the_page_left() {
+        // Whether the page answers or is gone by then.
+        for answer in [Ok(done()), Err("the page is gone".to_string())] {
+            let mut p = Pane::open();
+            p.run(2, Command::Type(3, "Vietnam".into()));
+            p.answer_eval(field("Country", false));
+            let tag = p.tag_of("fill");
+            p.leaves("https://docs.nyx.test/vietnam", false);
+            p.out = p.page.evaluated(tag, answer.map(|json| json.to_string()), p.now);
+            p.pass(200);
+            assert!(p.silent());
+            p.arrive("https://docs.nyx.test/vietnam", "Vietnam");
+            assert!(p.said(2).starts_with("ok"));
+            assert!(p.page.records.back().is_some_and(|r| r.step.does == Does::Type && !r.cut));
+        }
+        // One that stayed and could not say so may lack it.
+        let mut p = Pane::open();
+        p.run(2, Command::Type(3, "Vietnam".into()));
+        p.answer_eval(field("Country", false));
+        let tag = p.tag_of("fill");
+        p.out = p.page.evaluated(tag, Err("no answer".into()), p.now);
+        p.pass(1000);
+        assert_eq!(p.said(2), "error  no answer");
+    }
+
+    #[test]
+    fn what_changed_tells_what_a_button_is_for_now() {
+        let page = |question: &str, retold: &[(u32, &str)]| json!({ "title": "S", "url": URL, "next": 9, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "retold": retold,
+            "text": format!("{question}\n\n[e2 Next]\n\nOne\n\nTwo\n\nThree") });
+        let untold = |p: &Pane| p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("untold")));
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        p.answer_eval(page("Question 1 of 9", &[]));
+        // Told by the lines that changed, also when there are none any more.
+        for (ticket, retold) in [(3, "Question 2 of 9"), (4, "Question 2 of 9"), (5, "Written otherwise")] {
+            p.run(ticket, Command::Show(Show::Changes));
+            p.answer_eval(page("Question 2 of 9", &[(2, retold)]));
+            assert!(!untold(&p), "{:?}", p.out);
+        }
+        // Words that were found are not the page around them.
+        p.run(6, Command::Show(Show::Find("three".into())));
+        p.answer_eval(json!({ "title": "S", "url": URL, "next": 9, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "retold": [(2, "Question 3 of 9")],
+            "text": "Question 3 of 9\n\n[e2 Next]\n\na\n\nb\n\nc\n\nd\n\ne\n\nThree" }));
+        assert!(untold(&p));
     }
 
     #[test]

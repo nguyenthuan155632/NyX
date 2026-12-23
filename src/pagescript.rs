@@ -65,7 +65,7 @@ pub struct Snapshot {
     /// Ids of what is another thing than was told of it before this call. Of
     /// those that are not given to the agent, `untold` has to say so.
     #[serde(default)]
-    pub retold: Vec<u32>,
+    pub retold: Vec<(u32, String)>,
     /// It is a PDF file, whose text is not here.
     #[serde(default)]
     pub pdf: bool,
@@ -419,8 +419,17 @@ pub fn click(id: u32) -> String {
 pub fn go_on(json: &str) -> Option<String> {
     let n = json.starts_with("{\"hand\":").then(|| serde_json::from_str::<Value>(json).ok()?.get("n")?.as_u64())??;
     // Another page may be there by now, and may have no script of NyX's yet.
-    let gone = quote(r#"{"error":"the page went to another before anything was done to it; read it again"}"#);
-    Some(format!("typeof __nyx === 'undefined' ? {gone} : __nyx.goOn({n})"))
+    let gone = quote(if did(json) { DONE } else { r#"{"error":"the page went to another before anything was done to it; read it again"}"# });
+    Some(format!("typeof __nyx === 'undefined' ? {gone} : __nyx.goOn({n}, {})", did(json)))
+}
+
+/// The answer of a step that is done, with nothing to tell.
+pub const DONE: &str = r#"{"done":true}"#;
+
+/// Whether a script that answered to go on in parts did what it was for: the
+/// rest only looks what became of it, and may find another page.
+pub fn did(json: &str) -> bool {
+    json.starts_with("{\"hand\":") && serde_json::from_str::<Value>(json).is_ok_and(|v| v["did"] == true)
 }
 
 /// Has the step that is done in parts end where it is.
@@ -717,7 +726,10 @@ mod tests {
 
     #[test]
     fn a_step_goes_on_only_where_it_says_so() {
-        assert!(go_on(r#"{"hand":[["frame"]],"n":7}"#).unwrap().ends_with("__nyx.goOn(7)"));
+        assert!(go_on(r#"{"hand":[["frame"]],"n":7}"#).unwrap().ends_with("__nyx.goOn(7, false)"));
+        let rest = r#"{"hand":[["frame"]],"n":7,"did":true}"#;
+        assert_eq!(go_on(rest).unwrap(), format!("typeof __nyx === 'undefined' ? {} : __nyx.goOn(7, true)", quote(DONE)));
+        assert!(did(rest) && !did(r#"{"hand":[["frame"]],"n":7}"#) && !did(DONE));
         for other in [r#"{"done":true}"#, r#"{"hand":[["frame"]]}"#, r#"{"hand":[],"n":"1);alert(1"}"#, r#"{"hand":"#, r#"{"name":"x","hand":[],"n":7}"#, ""] {
             assert_eq!(go_on(other), None, "{other}");
         }

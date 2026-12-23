@@ -1081,7 +1081,9 @@ agent!(
     agent_windows "agent-windows", agent_other_row "agent-other-row", agent_days "agent-days", agent_slow_suggestions "agent-slow-suggestions",
     agent_accents "agent-accents", agent_popover "agent-popover", agent_empty_window "agent-empty-window", agent_commas "agent-commas",
     agent_used_again "agent-used-again", agent_under_the_mouse "agent-under-the-mouse", agent_same_thing "agent-same-thing",
-    agent_set_back "agent-set-back", agent_debounced "agent-debounced", agent_frames "agent-frames", agent_pdf "agent-pdf", agent_states "agent-states"
+    agent_set_back "agent-set-back", agent_debounced "agent-debounced", agent_frames "agent-frames", agent_pdf "agent-pdf", agent_states "agent-states",
+    agent_copies "agent-copies", agent_month "agent-month", agent_live "agent-live", agent_numbered "agent-numbered", agent_question "agent-question",
+    agent_typed_away "agent-typed-away", agent_code "agent-code"
 );
 
 impl Both for Rig {

@@ -1366,16 +1366,36 @@
     return short.length >= 3 ? short : word;
   };
   // A name without its numbers and endings.
-  const gist = (name) => name.toLowerCase().replace(NUMBER, '#').replace(/[\s.…!]+$/, '').split(' ').map(stem).join(' ');
+  const gist = (name) => (GOES_ON.test(name) ? name.replace(SIGN, '$1').replace(TIME, '#') : name).toLowerCase().replace(NUMBER, '#').replace(/[\s.…!]+$/, '').split(' ').map(stem).join(' ');
   const numbersIn = (name) => (name.match(NUMBER) ?? []).join(' ');
-  // Counts, times and prices in a name.
-  const AMOUNTS = /\(\s*\d[\d.,]*|\d[\d.,:]*:\d\d|[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫%]|\d+\s\p{L}+\sago/gu;
-  // Whether a name says the same as another that differs in its numbers only.
-  const countsOn = (name, was) => /^[^\p{L}]*\d/u.test(name) || /^\p{L}+[^\p{L}]*\d[^\p{L}]*$/u.test(name)
-    || numbersIn(name.replace(AMOUNTS, '')) === numbersIn(was.replace(AMOUNTS, ''));
+  const SIGN = /(^|\s)[+\-\u2212](?=[$€£¥₫]?\d)/g;
+  // `2h 13m 10s`, `in 5 min`, `45s`, `3 min ago`, `12:00:01`.
+  const UNIT = '(?:d|h|m|s|days?|hrs?|hours?|mins?|minutes?|secs?|seconds?)';
+  const TIME = new RegExp(`(?:\\bin\\s)?\\b\\d+\\s?${UNIT}(?:[\\s,]+\\d+\\s?${UNIT})+\\b|\\bin\\s\\d+\\s?${UNIT}\\b`
+    + `|\\b\\d+\\s?\\p{L}+\\s(?:ago|left|remaining)\\b|\\b\\d+\\s?(?:mins?|minutes?|secs?|seconds?)\\b|\\b\\d\\d\\s?s\\b|\\d+(?::\\d\\d)+`, 'giu');
+  // `Inbox (3)`; not `report (3).pdf`, and no year.
+  const COUNT = /\(\s*(?!(?:19|20)\d\d\))\d[\d.,]*[^()\d]*\)(?=[^\p{L}\p{N}.]*$)/gu;
+  // Prices and rates, and how many look on. `1.2` alone is as likely a version.
+  const AMOUNT = /[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£¥₫%]|(?:USD[TC]?|EUR|GBP|JPY|VND|BTC|ETH|watching|viewers?|views?|listening|online)\b)|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{2,}[.,]\d+|\b0[.,]\d+|\d[.,]\d{3,}/giu;
+  // Where a number tells which one it is.
+  const WHICH = /#\s?\d|\d\.\d{1,2}\.\d|\b(?:v|ver|version|release|build|section|chapter|order|invoice|ticket|issue|episode|lesson|page|step|question)\.?\s?\d/iu;
+  // Whether there can be any of that in a text: there are thousands of them.
+  const GOES_ON = /\d\s?[\p{L}.,:$€£¥₫%)]|[($€£¥₫+\-\u2212]\s?\d/u;
+  // A text without what goes on in it.
+  const steady = (text) => {
+    if (!GOES_ON.test(text)) return text;
+    const still = text.replace(SIGN, '$1').replace(COUNT, '(#)').replace(TIME, '#');
+    return WHICH.test(text) ? still : still.replace(AMOUNT, '#');
+  };
+  // Whether the only one of its name says the same though a number in it is
+  // another.
+  const countsOn = (name, was) => numbersIn(steady(name)) === numbersIn(steady(was))
+    || (!WHICH.test(name) && (/^[^\p{L}]*\d/u.test(name) || /^\p{L}+[^\p{L}]*\d[^\p{L}]*$/u.test(name)));
   // A text that is likely another one soon.
-  const passing = (text) => !/\p{L}/u.test(text) || /^[^\p{L}\d#]{0,3}\d[\d.,:]*\s?[\p{L}%]+(?:\s+ago)?$/u.test(text)
-    || /\d:\d\d|\bago\b/.test(text);
+  const passing = (text) => !/\p{L}/u.test(text) || (/\d/.test(text)
+    && (/^[^\p{L}\d#]{0,3}\d[\d.,:]*\s?[\p{L}%]+(?:\s+ago)?$/u.test(text) || text.replace(TIME, '') !== text)) || /\bago\b/.test(text);
+  // What it is about: `report` of `report (1)`.
+  const base = (text) => /^[^(·•|,:–—]*/.exec(steady(text))[0].trimEnd() || text;
 
   // The texts of `row` but those of `el`, of fields and of buttons. Without a
   // look at styles: there can be thousands of rows.
@@ -1409,7 +1429,8 @@
   };
 
   // Keeps what is told now of `all`, in the order of the page. Answers with the
-  // numbers of those that were told to be something else before.
+  // numbers of those that were told to be something else before, and what tells
+  // each now.
   const tellAll = (all) => {
     const groups = new Map();
     for (const one of all) {
@@ -1419,12 +1440,15 @@
     }
     earlier = new Map();
     for (const group of groups.values()) tellGroup(group);
-    return [...earlier.keys()];
+    return [...earlier.keys()].map((id) => {
+      const { key, name } = tellings.get(byNumber.get(id).deref());
+      return [id, key ?? name];
+    });
   };
   // Those of one kind that are called alike. The row of one is the nearest row
   // or card around it, else what holds none of the others and stands beside
-  // one that is built the same.
-  const tellGroup = (group) => {
+  // one that is built the same. `all`: there are no others.
+  const tellGroup = (group, all = true) => {
     const wayTo = (el) => {
       const way = [];
       for (let up = el; up; up = parentOf(up)) way.push(up);
@@ -1465,13 +1489,25 @@
         else if (one.row !== row) [one.row, one.n] = [row, one.n + 1];
       }
     }
+    // The same for what each is about: where several are alike in that, a
+    // number is what tells them apart.
+    const about = new Map();
+    for (const [piece, { row, n }] of held) {
+      const key = base(piece);
+      const one = about.get(key);
+      if (!one) about.set(key, { row, n });
+      else if (one.row !== row) one.n++;
+    }
     const alone = group.length === 1;
     group.forEach(({ el, name }, i) => {
       const { row, up, pieces } = rows[i];
       const own = (piece) => held.get(piece).n === 1;
-      let at = pieces.findIndex((piece) => own(piece) && !passing(piece));
-      if (at < 0 && !alone) at = pieces.findIndex((piece) => own(piece) && !/\d:\d\d:\d\d/.test(piece));
-      const telling = { name, alone, row: at < 0 ? null : new WeakRef(row), up, key: at < 0 ? null : pieces[at], at };
+      const lasts = (piece) => own(piece) && !passing(piece);
+      let at = pieces.findIndex((piece) => lasts(piece) && steady(piece) === piece.replace(COUNT, '(#)'));
+      if (at < 0) at = pieces.findIndex(lasts);
+      if (at < 0 && !alone) at = pieces.findIndex((piece) => own(piece) && !/\d:\d\d:\d\d|\d\s?m[a-z]*[\s,]+\d+\s?s/i.test(piece));
+      const exact = !all || (at >= 0 && about.get(base(pieces[at])).n > 1);
+      const telling = { name, alone: alone && all, exact, row: at < 0 ? null : new WeakRef(row), up, key: at < 0 ? null : pieces[at], at };
       const was = tellings.get(el);
       if (was && (was.name !== name || was.key !== telling.key)) earlier.set(numbers.get(el), was);
       tellings.set(el, telling);
@@ -1488,7 +1524,7 @@
   const tellOne = (el) => {
     const was = tellings.get(el);
     if (was && !becameOther(el, was)) return;
-    tellGroup([{ el, kind: kindOf(el), name: nameOf(el) }]);
+    tellGroup([{ el, kind: kindOf(el), name: nameOf(el) }], false);
   };
   // What was told of `el`, else what there is to tell of it now.
   const toldOf = (el) => {
@@ -1508,9 +1544,9 @@
       }
     }
     const pieces = row ? piecesOf(row, el) : [];
-    const steady = (text) => text.replace(/\(\s*\d[\d.,]*/g, '(#');
-    const isKey = (piece) => steady(piece) === steady(told.key)
-      || (piece.startsWith(told.key) && /^\s*[(·•|,:–—]/.test(piece.slice(told.key.length)));
+    const isKey = (piece) => piece === told.key
+      || (!told.exact && steady(piece) === steady(told.key))
+      || (!told.exact && piece.startsWith(told.key) && /^\s*[(·•|,:–—]/.test(piece.slice(told.key.length)));
     const inRow = told.key === null || pieces.some(isKey);
     const named = () => {
       if (name === told.name || name === '' || told.name === '') return true;
@@ -1524,7 +1560,11 @@
         if (goesOn(is, was) || goesOn(was, is) || (is === was && told.alone)) return true;
       }
       if (is !== was) return false;
-      return numbersIn(name) === numbersIn(told.name) || told.key !== null || (told.alone && countsOn(name, told.name));
+      if (numbersIn(name) === numbersIn(told.name)) return true;
+      // Beside a name a number counts; beside other numbers, as in a month, it
+      // is what tells.
+      if (told.key !== null && !passing(told.key) && !WHICH.test(name)) return true;
+      return (told.alone && countsOn(name, told.name));
     };
     if (inRow && named()) return null;
     return { name, place: inRow ? told.key : pieces[told.at] ?? pieces[0] ?? '' };
@@ -1624,7 +1664,9 @@
     return { hand, n: parts };
   };
   // A part is done once, and by nobody else than who was told its number.
-  const nextPart = (n) => {
+  // `did`: what was asked is done, and the rest only looks what became of it.
+  const nextPart = (n, did) => {
+    if (later?.n !== n && did) return { done: true };
     if (later?.n !== n) throw new Error('the page went on to something else meanwhile; read it again');
     const { then } = later;
     later = null;
@@ -1974,7 +2016,7 @@
   };
   // The answer once the page had a moment to take what it was given, or to set
   // it back.
-  const afterwards = (el, note) => handed([['frame']], () => ({ done: true, note: isConnected(el) ? note() : null }));
+  const afterwards = (el, note) => ({ ...handed([['frame']], () => ({ done: true, note: isConnected(el) ? note() : null })), did: true });
 
   const toggle = (el, text) => {
     const want = text.trim().toLowerCase();
@@ -2073,6 +2115,7 @@
     // A page that gave the focus to something else: what is typed would go there.
     if (focused() !== el) return { done: true, note: typeMade(el, text) };
     const editor = isEditor(el);
+    const before = editor ? null : el.value;
     selectAll(el);
     let [came, told, wrong] = [false, false, false];
     const heard = hearing([], ['beforeinput', 'input', 'change'], (event) => {
@@ -2102,6 +2145,9 @@
     if (key && text !== '') hand.push(['up', key.key, key.code, key.n]);
     return handed(hand, () => {
       heard();
+      // A field for one digit may take it at the key, and go on to the next.
+      if (wrong && !editor && el.value === text) return { done: true };
+      if (wrong && !editor && el.value !== before) throw new Error(`the page gave the keys to something else just then: ${other(el, text)}; read the page again`);
       if (wrong) throw new Error('the page gave the keys to something else just then, so nothing was typed; read the page again');
       // What a page inside this one is given is not heard here.
       if (!came && isFrame(focused())) throw new Error('the page gave the keys to a page inside it just then, so the text may be there; read the page again');

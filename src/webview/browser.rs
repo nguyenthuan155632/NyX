@@ -2044,7 +2044,7 @@ impl Browser {
             // An agent's click: what comes of it is not the person's.
             self.entry(|e| e.full.by_person = false);
         }
-        run_on(self.view.clone(), script, gesture, move |result| push(Event::Evaluated { pane, tag, result }));
+        run_on(self.view.clone(), script, gesture, Box::new(move |result| push(Event::Evaluated { pane, tag, result })));
     }
 
     /// Takes a picture of the visible page: it comes as `Event::Shot`.
@@ -2782,10 +2782,14 @@ const PARTS: Duration = Duration::from_millis(20);
 
 /// The same for a script that may go on in parts (see `page.js`): `then` hears
 /// of the last.
-fn run_on(view: Retained<AnyObject>, script: &str, gesture: bool, then: impl FnOnce(Result<String, String>) + 'static) {
+fn run_on(view: Retained<AnyObject>, script: &str, gesture: bool, then: Box<dyn FnOnce(Result<String, String>)>) {
     let same = view.clone();
     run(&view, script, gesture, move |result| match result.as_deref().ok().and_then(crate::pagescript::go_on) {
-        Some(next) => after(PARTS, move || run_on(same, &next, gesture, then)),
+        Some(next) => {
+            let did = result.is_ok_and(|json| crate::pagescript::did(&json));
+            let then = move |result: Result<String, String>| then(result.or_else(|e| if did { Ok(crate::pagescript::DONE.into()) } else { Err(e) }));
+            after(PARTS, move || run_on(same, &next, gesture, Box::new(then)))
+        }
         None => then(result),
     });
 }

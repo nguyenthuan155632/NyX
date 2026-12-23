@@ -295,6 +295,9 @@ struct Going {
 struct Handed {
     hand: Vec<Hand>,
     n: u64,
+    /// What it is for is done: the rest only looks what became of it.
+    #[serde(default)]
+    did: bool,
 }
 
 /// Places are in points of the page.
@@ -1200,14 +1203,14 @@ impl Tab {
             }
             Some(Ok(handed)) => {
                 let world = world.or_else(|| self.worlds.get(self.target()).cloned());
-                let comes = handed.hand.iter().all(Hand::comes);
+                let (comes, did) = (handed.hand.iter().all(Hand::comes), handed.did);
                 if !has {
                     self.hands = Some((Instant::now(), tag));
                 }
                 self.hand(handed.hand.into(), halts, move |tab| {
                     let left = move |tab: &mut Tab, result: Result<String, String>| {
                         // Not one that was pressed: that may be why the page went.
-                        let result = result.or_else(|e| if comes { Ok(json!({"error": LEFT}).to_string()) } else { Err(e) });
+                        let result = result.or_else(|e| if did { Ok(crate::pagescript::DONE.into()) } else if comes { Ok(json!({"error": LEFT}).to_string()) } else { Err(e) });
                         tab.goes_on(tag, gesture, halts, None, result);
                     };
                     if tab.halts != halts {
