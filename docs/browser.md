@@ -43,13 +43,14 @@ apps do not open; the line under the page says so.
 ## The address row
 
 From left to right: back, forward, reload, the address, a shield, a star, a
-button that makes the pane fill its tab, and one that opens the page in your
-default browser. The shield says whether [ads](#ads) are blocked on the
+button that makes the pane fill its tab, one that opens the page in your
+default browser, and a ✕ that closes the page. The ✕ closes that page whichever
+pane has the focus, and a terminal beside it stays as it is. The shield says whether [ads](#ads) are blocked on the
 site, the star whether the page is a [bookmark](#bookmarks). The site's name is in bold. When
 the row is short the path goes first, then the start of a long site name;
 its end, which says whose site it is, always stays. Before the address gets
 too short the shield goes, then the star, then the button for a bigger pane.
-A narrow pane keeps only the address.
+A narrow pane keeps only the address and the ✕.
 
 The icon before the address is a lock for a page that came over https with
 a certificate your Mac trusts, a server for a page on this Mac, and a globe
@@ -83,6 +84,7 @@ page's own search opens only from the page.
 | Keys | Action |
 |---|---|
 | ⌘L | Edit the address (elsewhere: a new web page) |
+| ⌘W | Close the page. With the focus in a terminal it closes that instead |
 | ⌘R | Load the page again |
 | ⌘. | Stop loading, when no agent has a page in the window |
 | ⌘[ / ⌘] | Back / forward |

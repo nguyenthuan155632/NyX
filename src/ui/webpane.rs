@@ -116,6 +116,9 @@ const CRAMPED: &str = "Make this pane bigger";
 /// The field of the address keeps this much when the small buttons are
 /// placed, in points: one more goes in only if it does.
 const FIELD_KEEPS: f32 = 170.0;
+/// The narrowest address row with a ✕: that of a pane 180 points wide, less its
+/// border.
+const CLOSES: f32 = 176.0;
 
 /// Where the parts of the web pane `pane` go.
 pub fn bands(pane: Rect, view: &View, extras: &Extras, scale: f32, measure: &mut dyn Measure) -> Bands {
@@ -729,6 +732,13 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
     let cy = r.y + (r.h - hair) / 2.0;
     let side = (6.0 * s).min(r.w / 2.0);
     let (mut x, mut end) = (r.x + side, r.x + r.w - side);
+    // Also in a narrow pane: a page beside a terminal has no other button
+    // that closes it. In the very narrowest whose site it is matters more.
+    if r.w >= CLOSES * s {
+        end -= 26.0 * s;
+        tool(ui, out, (end, cy), Glyph::Git(Icon::Cross), Hit::WebClose(index), true);
+        end -= 4.0 * s;
+    }
     if !narrow {
         let tools = [
             (Glyph::Back, Hit::WebBack(index), view.can_back),
@@ -1923,7 +1933,7 @@ mod tests {
 
     /// The hits of a wide pane, without its address row.
     fn answers(page: &Page) -> Vec<Hit> {
-        let row = |h: &Hit| matches!(h, Hit::WebBack(_) | Hit::WebForward(_) | Hit::WebReload(_) | Hit::WebAddress(_) | Hit::WebSystem(_));
+        let row = |h: &Hit| matches!(h, Hit::WebBack(_) | Hit::WebForward(_) | Hit::WebReload(_) | Hit::WebAddress(_) | Hit::WebSystem(_) | Hit::WebClose(_));
         drawn(page, pane(744.0, 800.0), 1.0, true).hits.into_iter().map(|h| h.1).filter(|h| !row(h)).collect()
     }
 
@@ -1953,6 +1963,22 @@ mod tests {
         assert!(d.has(Hit::WebReload(3)) && d.has(Hit::WebAddress(3)) && d.has(Hit::WebSystem(3)));
         let d = at(false, true);
         assert!(!d.has(Hit::WebBack(3)) && d.has(Hit::WebForward(3)));
+    }
+
+    #[test]
+    fn every_page_can_be_closed_at_any_width() {
+        for (n, page) in every_state().iter().enumerate() {
+            for w in [180.0, 236.0, 430.0, 744.0] {
+                let d = drawn(page, pane(w, 800.0), 1.0, false);
+                let at = |hit| d.hits.iter().find(|h| h.1 == hit).map(|h| h.0);
+                let close = at(Hit::WebClose(3)).unwrap_or_else(|| panic!("state {n}, {w}: no way to close it"));
+                assert_eq!(close.w, 26.0, "state {n}, {w}");
+                // The last of its row, and over nothing else in it.
+                for (r, hit) in d.hits.iter().filter(|h| h.1 != Hit::WebClose(3) && h.0.y < close.y + close.h) {
+                    assert!(r.x + r.w <= close.x, "state {n}, {w}: {hit:?} {r:?}");
+                }
+            }
+        }
     }
 
     #[test]

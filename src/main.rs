@@ -6489,6 +6489,7 @@ impl App {
             | Hit::WebReload(i)
             | Hit::WebAddress(i)
             | Hit::WebSystem(i)
+            | Hit::WebClose(i)
             | Hit::WebTakeOver(i)
             | Hit::WebHandBack(i)
             | Hit::WebDeny(i)
@@ -8044,8 +8045,12 @@ impl App {
     }
 
     /// A click on `hit` in the chrome of web pane `id`, which gets the
-    /// focus.
+    /// focus, but for the ✕: closing a page beside a terminal leaves the keys
+    /// where they are.
     fn web_click(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, id: u64, hit: Hit) {
+        if let Hit::WebClose(_) = hit {
+            return self.ask_close_pane(event_loop, id);
+        }
         self.focus_pane(wid, id);
         if let Hit::WebAddress(_) = hit {
             if self.web(id).is_some_and(Web::editing) {

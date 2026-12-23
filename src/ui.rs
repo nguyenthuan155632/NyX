@@ -357,6 +357,8 @@ pub enum Hit {
     WebAddress(usize),
     /// Opens the page in the system's browser.
     WebSystem(usize),
+    /// Closes the web pane, whichever pane has the focus.
+    WebClose(usize),
     /// The person takes the page from the agent, or gives it back.
     WebTakeOver(usize),
     WebHandBack(usize),
