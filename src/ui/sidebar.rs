@@ -467,7 +467,7 @@ mod tests {
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
-            recent: [None; 2],
+            recent: Default::default(),
         }
     }
 
@@ -770,7 +770,7 @@ mod tests {
         let (t, status) = (tabs(1), StatusInfo::default());
         let (w, h) = (1600.0, 1000.0);
         let pane = Rect::new(480.0, 92.0, 1120.0, 800.0);
-        let panes = [PaneChrome { rect: pane, focused: true, chip: Some(false) }];
+        let panes = [PaneChrome { rect: pane, focused: true, chip: Some(false), web: None }];
         let find = FindView { pane, query: "needle".into(), count: "1/2".into() };
         let mut v = view(480.0, 20, 0, 10);
         let chip_text = |l: &Layout| l.over.iter().any(|p| matches!(p, Prim::Label(lb) if lb.text == "Preview"));
@@ -976,7 +976,7 @@ mod tests {
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true, recent: [None; 2],
+                            tab_scroll: 0, reveal_active: true, recent: Default::default(),
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();

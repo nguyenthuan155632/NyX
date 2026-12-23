@@ -111,9 +111,16 @@ pub fn fit(text: &str, at: usize, s: &str, max: usize) -> String {
     if count(text) + count(s) <= max {
         return s.to_string();
     }
+    // What there is room for fits without trying; more can, when it joins
+    // the characters around it.
+    let room = max.saturating_sub(count(text));
     let mut fits = 0;
-    for (i, g) in s.grapheme_indices(true) {
+    for (n, (i, g)) in s.grapheme_indices(true).enumerate() {
         let end = i + g.len();
+        if n < room {
+            fits = end;
+            continue;
+        }
         let mut t = text.to_string();
         t.insert_str(at, &s[..end]);
         if count(&t) > max {
@@ -124,7 +131,7 @@ pub fn fit(text: &str, at: usize, s: &str, max: usize) -> String {
     s[..fits].to_string()
 }
 
-/// The text field in a tab being renamed.
+/// A text field of one line: a tab being renamed, a web page's address.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rename {
     pub text: String,
@@ -139,6 +146,8 @@ pub struct Rename {
     /// it automatic.
     start: String,
     named: bool,
+    /// Most characters, as seen, that typing makes the text.
+    max: usize,
 }
 
 impl Rename {
@@ -150,12 +159,19 @@ impl Rename {
             preedit: String::new(),
             start: title.to_string(),
             named,
+            max: MAX_NAME,
         }
     }
 
+    /// The same field, holding up to `max` characters instead of a name's
+    /// `MAX_NAME`.
+    pub fn holding(self, max: usize) -> Self {
+        Self { max, ..self }
+    }
+
     /// Type `s` at the caret, or in place of the selection. Line breaks and
-    /// control characters are left out; the text stops at `MAX_NAME`
-    /// characters as seen.
+    /// control characters are left out; the text stops at the field's most
+    /// characters as seen (`MAX_NAME` for a name).
     pub fn insert(&mut self, s: &str) {
         let s: String = s.chars().filter(|c| !c.is_control()).collect();
         if s.is_empty() {
@@ -166,7 +182,7 @@ impl Rename {
             self.cursor = 0;
             self.all = false;
         }
-        let s = fit(&self.text, self.cursor, &s, MAX_NAME);
+        let s = fit(&self.text, self.cursor, &s, self.max);
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
         self.settle();
@@ -241,6 +257,11 @@ impl Rename {
     pub fn select_all(&mut self) {
         self.all = !self.text.is_empty();
         self.cursor = self.text.len();
+    }
+
+    /// The text that is selected, for copying: all of it or none.
+    pub fn selection(&self) -> Option<&str> {
+        (self.all && self.preedit.is_empty()).then_some(self.text.as_str())
     }
 
     /// The tab's name once the field is committed: `None` for none (the
@@ -381,6 +402,33 @@ mod tests {
         assert_eq!(r.text, "abc");
         r.insert(&"x".repeat(100));
         assert_eq!(r.text.chars().count(), MAX_NAME);
+    }
+
+    #[test]
+    fn what_is_selected_is_all_of_it_or_nothing() {
+        let mut r = Rename::new("a.test", true);
+        assert_eq!(r.selection(), Some("a.test"));
+        r.preedit = "x".into();
+        assert_eq!(r.selection(), None);
+        r.preedit.clear();
+        r.end();
+        assert_eq!(r.selection(), None);
+        assert_eq!(Rename::new("", true).selection(), None);
+    }
+
+    #[test]
+    fn a_field_stops_at_its_own_limit() {
+        let mut name = Rename::new("", true);
+        name.insert(&"x".repeat(500));
+        assert_eq!(name.text.len(), MAX_NAME);
+        let mut long = Rename::new("", true).holding(300);
+        long.insert(&"x".repeat(200));
+        assert_eq!(long.text.len(), 200);
+        long.home();
+        long.insert(&"ab".repeat(200));
+        assert_eq!((long.text.len(), long.cursor), (300, 100), "what fits goes in at the caret");
+        long.insert("y");
+        assert_eq!(long.text.len(), 300);
     }
 
     #[test]

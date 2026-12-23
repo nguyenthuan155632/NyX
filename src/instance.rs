@@ -40,6 +40,19 @@
 //!   `<index>` the active tab of window `<window>` (numbers as `tabs` gives
 //!   them), as a click on it in the tab bar does. It does not bring the
 //!   window to the front or focus it. An unknown window or tab is an error.
+//! - `nyx 1 web <pane>` and a newline, then a JSON array of strings: the
+//!   words after `nyx web`, for the web page the program in that pane
+//!   drives (`["type","e4","two\nlines"]`). `<pane>` is the pane's
+//!   `NYX_PANE`, as for `segment`; an app the pane does not belong to
+//!   answers `ok` and an empty body. The body of the answer is the reply as
+//!   `nyx web` prints it, or, when the reply is not known yet, `pending
+//!   <ticket>` with a number: the client then asks for it with the words
+//!   `["result","<ticket>"]`, over a new connection each time, until the
+//!   body is something else. So no request waits for a page, and the
+//!   others get their turn. After `<pane>` may come `sent=<ms>`, when the
+//!   client sent it by the system's uptime clock (see `uptime`), and
+//!   `timeout=<seconds>`, how long it waits for the reply: a command is not
+//!   carried out once its client stopped waiting for this answer.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -58,6 +71,7 @@ const HEADER: &str = "nyx 1 open ";
 const SEGMENT_HEADER: &str = "nyx 1 segment ";
 const TABS_LINE: &str = "nyx 1 tabs";
 const TAB_HEADER: &str = "nyx 1 tab ";
+const WEB_HEADER: &str = "nyx 1 web ";
 /// Longest answer a client reads; a list of a few hundred tabs is far
 /// shorter.
 const MAX_ANSWER: u64 = 1024 * 1024;
@@ -67,8 +81,10 @@ const MAX_ANSWER: u64 = 1024 * 1024;
 pub const ANSWER_WAIT: Duration = Duration::from_secs(2);
 /// The answer when the event loop is gone.
 pub const QUITTING: &str = "NyX is quitting";
-const BUSY: &str = "NyX is busy";
-/// Longest request accepted; a path is far shorter.
+/// The answer when the event loop did not answer within `ANSWER_WAIT`.
+pub const BUSY: &str = "NyX is busy";
+/// Longest request accepted; a path is far shorter, and so is most text
+/// typed into a page.
 const MAX_REQUEST: usize = 64 * 1024;
 /// Most bytes of segment text kept; the status bar shows far fewer
 /// (`status::MAX_TEXT` characters).
@@ -104,6 +120,52 @@ pub struct Segment {
     pub text: String,
 }
 
+/// A command for the web page that the program in a pane drives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Web {
+    /// The app the pane belongs to; others ignore the request.
+    pub pid: u32,
+    /// The terminal pane the command was run in, not the page's.
+    pub pane: u64,
+    /// The words after `nyx web`, never empty; or `result` and a ticket,
+    /// asking for the reply to an earlier command.
+    pub args: Vec<String>,
+    pub timing: Timing,
+}
+
+/// What a client says of the time of its command, if it does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timing {
+    /// When it was sent, as `uptime` then gave it.
+    pub sent: Option<Duration>,
+    /// How long the client waits for the reply (`--timeout`).
+    pub timeout: Option<Duration>,
+}
+
+/// The time since the Mac started, asleep or not counted: the same clock in
+/// every process, and one that nobody sets.
+pub fn uptime() -> Duration {
+    let mut at = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: writes the time to `at`; left at zero should it fail.
+    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut at) };
+    Duration::new(at.tv_sec.try_into().unwrap_or(0), at.tv_nsec.try_into().unwrap_or(0))
+}
+
+impl Web {
+    /// It only asks for the reply to an earlier command.
+    pub fn is_result(&self) -> bool {
+        matches!(&self.args[..], [word, _] if word == "result")
+    }
+
+    /// When it was sent, for `too_late`. `now` and `uptime` are the same
+    /// moment, when the app took it from the socket: it may have waited
+    /// there for its turn.
+    pub fn asked(&self, now: Instant, uptime: Duration) -> Instant {
+        let waited = self.timing.sent.map_or(Duration::ZERO, |sent| uptime.saturating_sub(sent));
+        now.checked_sub(waited).unwrap_or(now)
+    }
+}
+
 /// The tab a `tab` request makes its window's active tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectTab {
@@ -121,6 +183,7 @@ pub enum Request {
     /// List the tabs of every window.
     Tabs,
     SelectTab(SelectTab),
+    Web(Web),
 }
 
 /// What the app makes of a request: the text after the `ok` line (empty
@@ -163,6 +226,13 @@ pub fn format_tabs(tabs: &[TabEntry]) -> String {
         ));
     }
     out
+}
+
+/// Whether whoever sent a request at `asked` was told `BUSY` by `now`, or is
+/// about to be: a command carried out then would run although it is said to
+/// have failed.
+pub fn too_late(asked: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(asked) + Duration::from_millis(100) >= ANSWER_WAIT
 }
 
 /// Wait up to `limit` (`ANSWER_WAIT` in the app) for the event loop to
@@ -237,8 +307,59 @@ pub fn encode_segment(pane: &str, key: &str, text: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The web request for `pane` (a `NYX_PANE` value) with the words `args`,
+/// sent now by a client that waits `timeout` for the reply. An error when the pane reference could not be read back, or when the
+/// words make a request longer than the app takes.
+pub fn encode_web(pane: &str, args: &[String], timing: Timing) -> Result<Vec<u8>, String> {
+    if parse_pane_ref(pane).is_none() {
+        return Err("bad pane".into());
+    }
+    let mut line = format!("{WEB_HEADER}{pane}");
+    if let Some(sent) = timing.sent {
+        line.push_str(&format!(" sent={}", sent.as_millis()));
+    }
+    if let Some(timeout) = timing.timeout {
+        line.push_str(&format!(" timeout={}", timeout.as_secs()));
+    }
+    line.push('\n');
+    let mut out = line.into_bytes();
+    out.extend(serde_json::to_vec(args).map_err(|err| err.to_string())?);
+    if out.len() > MAX_REQUEST {
+        return Err(format!("the words are too long: {} bytes to send, at most {MAX_REQUEST}", out.len()));
+    }
+    Ok(out)
+}
+
+/// A web request, header included.
+fn decode_web(bytes: &[u8]) -> Result<Web, String> {
+    let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
+    let line = bytes.get(WEB_HEADER.len()..newline).and_then(|line| std::str::from_utf8(line).ok()).ok_or("bad pane")?;
+    let mut fields = line.split(' ');
+    let pane = fields.next().filter(|pane| pane.len() <= MAX_PANE_REF);
+    let (pid, pane) = pane.and_then(parse_pane_ref).ok_or("bad pane")?;
+    let mut timing = Timing::default();
+    for field in fields {
+        let (name, number) = field.split_once('=').ok_or("bad request line")?;
+        let number = Some(number).filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok()).ok_or("bad time")?;
+        match name {
+            "sent" => timing.sent = Some(Duration::from_millis(number)),
+            "timeout" => timing.timeout = Some(Duration::from_secs(number)),
+            _ => return Err("bad request line".into()),
+        }
+    }
+    let args: Vec<String> =
+        serde_json::from_slice(&bytes[newline + 1..]).map_err(|_| "the words are not a JSON array of strings")?;
+    if args.is_empty() {
+        return Err("no web command".into());
+    }
+    Ok(Web { pid, pane, args, timing })
+}
+
 /// Any request.
 pub fn decode_request(bytes: &[u8]) -> Result<Request, String> {
+    if bytes.starts_with(WEB_HEADER.as_bytes()) {
+        return decode_web(bytes).map(Request::Web);
+    }
     if bytes.starts_with(TABS_LINE.as_bytes()) || bytes.starts_with(TAB_HEADER.as_bytes()) {
         let newline = bytes.iter().position(|&b| b == b'\n').ok_or("no request line")?;
         if newline + 1 != bytes.len() {
@@ -551,7 +672,8 @@ fn deliver(stream: UnixStream, open: &Open) -> io::Result<()> {
 }
 
 /// Send `request` and read the answer: the text after `ok` and its
-/// newline, or the reason given with `error` as the error.
+/// newline, or the reason given with `error` as the error. Only a reason
+/// the app gave has the kind `Other`.
 fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
@@ -566,12 +688,12 @@ fn exchange(mut stream: UnixStream, request: &[u8]) -> io::Result<String> {
     match reply.trim_end().strip_prefix("error ") {
         None if reply.trim_end() == "ok" => Ok(String::new()),
         Some(reason) => Err(io::Error::other(reason.to_string())),
-        None => Err(io::Error::other(format!("unexpected reply {reply:?}"))),
+        None => Err(io::Error::new(io::ErrorKind::InvalidData, format!("unexpected reply {reply:?}"))),
     }
 }
 
-/// Ask the app listening on `socket` for `request` (an encoded `tabs` or
-/// `tab` request) and return its answer. Never starts an app.
+/// Ask the app listening on `socket` for `request` (an encoded `tabs`,
+/// `tab` or `web` request) and return its answer. Never starts an app.
 pub fn ask(socket: &Path, request: &[u8]) -> io::Result<String> {
     let stream = UnixStream::connect(socket)
         .map_err(|err| io::Error::new(err.kind(), format!("NyX is not running ({err})")))?;
@@ -985,6 +1107,113 @@ mod tests {
             assert!(fields[2] == "0" || fields[2] == "1");
             assert!(fields[4] == "session" || fields[4] == "file");
             assert!(fields[5].parse::<u64>().is_ok());
+        }
+    }
+
+    #[test]
+    fn web_requests_round_trip() {
+        let words = |list: &[&str]| -> Vec<String> { list.iter().map(|w| w.to_string()).collect() };
+        let bytes = encode_web("123:7", &words(&["type", "e4", "a \"b\"\nc"]), Timing::default()).unwrap();
+        assert_eq!(bytes, b"nyx 1 web 123:7\n[\"type\",\"e4\",\"a \\\"b\\\"\\nc\"]");
+        for args in [
+            words(&["read"]),
+            words(&["", "", ""]),
+            words(&["type", "e4", "two\nlines\r\n\ttab \\ back\\n"]),
+            words(&["type", "e4", "it's \"quoted\" `x` $HOME"]),
+            words(&["type", "e4", "日本語 é e\u{301} 👩‍💻 \u{202e}\u{feff}\u{2028}"]),
+            words(&["type", "e4", "\0\u{1b}[31m\u{7f}\u{9b}"]),
+            words(&["type", "e4", "\nnyx 1 tabs\n"]),
+            words(&["\"]", "[\"result\",\"1\"]", ",", "]"]),
+            words(&["result", "18446744073709551615"]),
+        ] {
+            let bytes = encode_web("123:7", &args, Timing::default()).unwrap();
+            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args, timing: Timing::default() })));
+        }
+        let (sent, timeout) = (Some(Duration::from_millis(81_234)), Some(Duration::from_secs(90)));
+        for timing in [Timing { sent, timeout }, Timing { sent, timeout: None }, Timing { sent: None, timeout }] {
+            let bytes = encode_web("123:7", &words(&["read"]), timing).unwrap();
+            assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 123, pane: 7, args: words(&["read"]), timing })));
+        }
+        // The others still decode as before.
+        assert_eq!(decode_request(&encode_tabs()), Ok(Request::Tabs));
+    }
+
+    #[test]
+    fn a_command_is_too_late_once_its_sender_was_told_busy() {
+        let asked = Instant::now();
+        assert!(!too_late(asked, asked));
+        assert!(!too_late(asked, asked + ANSWER_WAIT / 2));
+        assert!(too_late(asked, asked + ANSWER_WAIT));
+        assert!(too_late(asked, asked + ANSWER_WAIT * 10));
+    }
+
+    #[test]
+    fn a_command_that_waited_in_line_is_as_old_as_it_was_sent() {
+        let (now, up) = (Instant::now(), uptime());
+        let web = |sent| Web { pid: 1, pane: 2, args: vec!["click".into()], timing: Timing { sent, timeout: None } };
+        let waited = |sent| now.duration_since(web(sent).asked(now, up));
+        assert_eq!(waited(None), Duration::ZERO);
+        assert_eq!(waited(Some(up - ANSWER_WAIT)), ANSWER_WAIT);
+        assert!(too_late(web(Some(up - ANSWER_WAIT)).asked(now, up), now));
+        // A clock that makes no sense counts for nothing.
+        assert_eq!(waited(Some(up + ANSWER_WAIT)), Duration::ZERO);
+        assert!(uptime() >= up);
+    }
+
+    #[test]
+    fn only_result_and_a_ticket_ask_for_a_reply() {
+        let web = |args: &[&str]| Web { pid: 1, pane: 2, args: args.iter().map(|a| a.to_string()).collect(), timing: Timing::default() };
+        assert!(web(&["result", "7"]).is_result());
+        assert!(!web(&["result"]).is_result());
+        assert!(!web(&["click", "e7"]).is_result());
+    }
+
+    #[test]
+    fn web_requests_are_bounded() {
+        let long = |n: usize| vec!["type".to_string(), "e4".to_string(), "é\n".repeat(n)];
+        // Several kilobytes typed into a field pass.
+        let bytes = encode_web("1:2", &long(5000), Timing::default()).unwrap();
+        assert!(bytes.len() > 15_000);
+        assert_eq!(decode_request(&bytes), Ok(Request::Web(Web { pid: 1, pane: 2, args: long(5000), timing: Timing::default() })));
+        let err = encode_web("1:2", &long(MAX_REQUEST), Timing::default()).unwrap_err();
+        assert!(err.contains("too long"), "{err}");
+        // Up to the last byte the app takes.
+        let empty = encode_web("1:2", &[String::new()], Timing::default()).unwrap().len();
+        assert_eq!(encode_web("1:2", &["x".repeat(MAX_REQUEST - empty)], Timing::default()).unwrap().len(), MAX_REQUEST);
+        assert!(encode_web("1:2", &["x".repeat(MAX_REQUEST - empty + 1)], Timing::default()).is_err());
+    }
+
+    #[test]
+    fn bad_web_requests_are_refused() {
+        for bad in [
+            &b"nyx 1 web 1:2"[..],
+            b"nyx 1 web 1:2\n",
+            b"nyx 1 web 1:2\n[]",
+            b"nyx 1 web 1:2\nread",
+            b"nyx 1 web 1:2\n[\"read\"",
+            b"nyx 1 web 1:2\n[\"read\"] x",
+            b"nyx 1 web 1:2\n[\"read\", 3]",
+            b"nyx 1 web 1:2\n{\"read\": \"e1\"}",
+            b"nyx 1 web 1:2\n[\"\xff\"]",
+            b"nyx 1 web 1:2\n[\"\\ud800\"]",
+            b"nyx 1 web 1:2 read\n[\"read\"]",
+            b"nyx 1 web 1:2 \n[\"read\"]",
+            b"nyx 1 web 1:2 sent=\n[\"read\"]",
+            b"nyx 1 web 1:2 sent=+5\n[\"read\"]",
+            b"nyx 1 web 1:2 timeout=99999999999999999999999\n[\"read\"]",
+            b"nyx 1 web 1:2 later=5\n[\"read\"]",
+            b"nyx 1 web \n[\"read\"]",
+            b"nyx 1 web 2\n[\"read\"]",
+            b"nyx 1 web -1:2\n[\"read\"]",
+            b"nyx 1 web \xff:2\n[\"read\"]",
+            b"nyx 1 web 00000000000000000000000000000001:2\n[\"read\"]",
+            b"nyx 1 web\n[\"read\"]",
+            b"nyx 2 web 1:2\n[\"read\"]",
+        ] {
+            assert!(decode_request(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+        for pane in ["", "7", "a:b", "1:2\nnyx 1 tabs", " 1:2"] {
+            assert!(encode_web(pane, &["read".into()], Timing::default()).is_err(), "{pane:?}");
         }
     }
 

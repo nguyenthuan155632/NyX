@@ -36,6 +36,12 @@ watermark = true      # the NyX mark behind the text
 # open = "source"     # Markdown, HTML, CSV from the finder, sidebar, ⌘-click: "source" or "preview"
 # network = false     # let HTML files load from the network
 
+# [browser]
+# links = "system"    # where a ⌘-clicked web link opens: "system" (your browser) or "nyx"
+# search = "https://duckduckgo.com/?q="  # what the address row puts before words to search for
+# agent_profile = "shared"  # logins of the pages agents open: "shared" (yours) or "separate"
+# block_ads = true    # block requests to known ad and tracking hosts in web pages
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -77,6 +83,27 @@ finder or the sidebar, or ⌘-clicked, open: `"source"` in the editor, or
 in the editor). Images always open as previews. `network = true` lets HTML
 files load images, scripts and styles from the network; the previews NyX
 makes of Markdown, CSV and images never do.
+
+`links` in `[browser]` says where a web link ⌘-clicked in a terminal opens:
+`"system"` in your default browser, or `"nyx"` in a web pane. Text typed in a
+web pane's address row that is not an address is searched for: `search` is
+the address of the search, up to where the words go. It must start with
+`http://` or `https://`, otherwise the default is used.
+
+`agent_profile` says whose cookies and logins a page has that an agent
+opens. With `"shared"` they are yours: the agent can read and do what you
+can on every site you are signed in to, once that site is allowed. With
+`"separate"` agents have logins of their own (see
+[Logins](browser.md#logins)). A change counts for pages opened after it.
+
+`block_ads` keeps web pages from loading anything from hosts known for ads
+and tracking. The shield in the address row turns it off for one site.
+
+What you set for a site while you browse is not in the config: its zoom, its
+ads, and whether it may always use your camera, microphone or location are in
+`site-permissions.json` in NyX's data folder. Delete a site's entry there,
+while NyX is not running, to be
+[asked again](browser.md#camera-microphone-and-location).
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

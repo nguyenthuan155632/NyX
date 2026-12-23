@@ -9,6 +9,7 @@ nyx ~/work/project     # open a directory
 nyx --tab src          # as a tab in the front window instead
 nyx edit FILE[:LINE]   # edit a file in this terminal
 nyx preview FILE       # show a file as a preview in a new tab
+nyx web open URL       # open a web page beside this terminal
 ```
 
 Run as `/Applications/NyX.app/Contents/MacOS/nyx setup path` the first time.
@@ -51,15 +52,16 @@ nyx tab --id 17       # make the tab with id 17 the active one
 ```
 
 `nyx tabs` prints a line per tab, windows from front to back and each
-window's tabs in tab bar order (sessions, then files: see
+window's tabs in tab bar order (sessions, then files, then web pages: see
 [tab groups](shortcuts.md#tab-groups)), with six fields separated by tab
 characters: the window's number (the `windowNumber` macOS gives it, which is
 also its CGWindowID, so window lists and screen capture find the same
 window), the tab's place in the tab bar from 0, `1` for the window's active
 tab or `0`, and the title the tab bar shows (its name, the file being
-edited or the directory, see [tab titles](shortcuts.md#tab-titles)), with
+edited or the directory, see [tab titles](shortcuts.md#tab-titles); only
+`Private` for a [private tab](browser.md#private-tabs)), with
 tabs, newlines and other control characters turned into spaces, and the
-tab's group, `session` or `file`, and the tab's id. The group and the id
+tab's group, `session`, `file` or `web`, and the tab's id. The group and the id
 came last, after the first four, so scripts that read those keep working.
 A window not on screen yet is not listed.
 
@@ -71,10 +73,270 @@ A window not on screen yet is not listed.
 
 `nyx tab WINDOW INDEX` selects a tab as a click on it in the tab bar does; it
 does not bring the window to the front. A tab's place can change between
-`nyx tabs` and `nyx tab` (a tab closed, or moved to the other group);
+`nyx tabs` and `nyx tab` (a tab closed, or moved to another group);
 `nyx tab --id ID` selects by the id from the sixth field instead, which
 stays with its tab until the tab closes and is never reused while NyX runs.
 Neither command starts NyX; with no app running they fail.
+
+## Web pages
+
+`nyx web` drives the web page beside your terminal from a program running in
+it, such as an agent. You watch the page, are asked before the program opens
+a new site, submits a form, fills in a password or downloads a file, and can take over at any
+time. [Browser](browser.md) says what you see and what each prompt shows.
+
+```sh
+nyx web open docs.nyx.test/surface   # open a page and list its references
+nyx web read                         # the page as text
+nyx web read --part 2                # go on reading a long page
+nyx web read e3 e4                   # only the text of these elements
+nyx web click e14                    # click a link or a button
+nyx web type e4 "Present modes"      # type into a field
+nyx web press Return e4              # press a key in a field, or on an element
+nyx web press PageDown               # press a key where the focus is
+nyx web wait p2 --timeout 90         # wait for the answer to a prompt
+nyx web wait                         # wait until the page is handed back or needs you
+nyx web wait --text "3 results"      # wait until this text is on the page
+nyx web wait --gone "Loading…"       # wait until this text is gone
+nyx web wait --quiet                 # wait until the page stops changing
+nyx web back                         # go back a page
+nyx web forward                      # go forward a page
+nyx web reload                       # load the page again
+nyx web shot page.png                # save the visible page as a PNG
+nyx web status                       # where the page is and who drives it
+nyx web click e14 --read             # click, and give the page as text after it
+nyx web scroll                       # scroll a screen down
+nyx web scroll bottom e7             # scroll a list or a box to its end
+nyx web shot --marks page.png        # the picture with the references on it
+nyx web click --at 300,200           # click a point of the picture
+```
+
+When `open` goes to a pane that holds a page of yours, the program is not
+shown that page. Until a page it may open is there, `read`, `click`, `type`,
+`press`, `shot`, `back`, `forward` and `reload` end with `error  no page is open`, or
+with why its address did not load, and `status` says that no page is open.
+That page is mostly the one it opened, but it can be yours, when yours loads
+again or goes on by itself on a site the program may open without a question.
+After that, `back` goes no further than that first page; `forward` can reach a
+page of yours that was ahead. Handing the page back lifts all of this.
+[Known limits](browser.md#a-pane-that-held-a-page-of-yours) has the details.
+
+`open`, `reload`, `back`, `forward`, `click`, `press`, `type` and `scroll`
+answer once the page has come to rest: nothing loads, and nothing in it has changed for 0.15
+seconds. A page that is still from the start is answered as soon as that is
+sure. One that goes on changing or loading is answered all the same, with a
+`note` that says so:
+
+- after a page has loaded, 1.5 seconds after its document was there;
+- after a click, a key or typing that loads no other page, or once a scroll
+  is over, after 1.5 seconds;
+- never later than `--timeout` allows.
+
+```
+$ nyx web click e9
+ok  “Prices”
+note  the page was still changing; nyx web wait --text or --quiet waits longer
+```
+
+What an element's style does to its place or colour does not count as a change,
+nor does the mark NyX puts on what the agent points at. What a click, a key or a
+scroll makes the page ask a server for is waited for as well, up to the same
+limit; anything else a page fetches, and every picture, for a second from when
+that began. Event streams, sound, video and what a frame loads are not waited
+for. A page
+that does something only later, on a timer, looks as if it were done: `wait` for
+that (see below) and `read` it again. A page opened that shows nothing by then
+is looked at again for up to 3 seconds after it has loaded, but not past the
+time the command waits.
+
+When NyX stopped something the page tried by itself, such as sending a form,
+the next reply that starts with `ok` ends with a line that starts with `note`
+and says so, also when the `open` was answered before. It is not told once
+another page has taken that page's place, unless NyX stops the same there or
+the `open` was still under way.
+
+In the text of a page a reference stands with the name of its element, as in
+`[e14 Sign in]`. `[e14 …]` is one whose words follow right after it, such as a
+card with other references in it. A link without a name says where it leads, as
+in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. Characters
+that show nothing, which some pages put between the letters of a word, are left
+out of names and text.
+
+A long page is read in parts, each of up to 60,000 characters and 400
+references. The reply then ends with a line such as
+
+```
+note  part 1 of 3; nyx web read --part 2 reads on
+```
+
+and the last one with `part 3 of 3, the last`. References of all parts work
+until their element leaves the page. If the page changed in a way that
+`--part 2` would not follow part 1 any more, the reply is `stale-ref`: start
+again with `nyx web read`. If it changed only before that part, as when
+something was typed there, the part is given and a `note` says so. NyX reads
+no more than 3 million characters of a page, and says so in the last part.
+
+`press` takes one of these keys: Return, Tab, Shift+Tab, Escape, Space,
+Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, Home and End. With
+a reference that element gets the focus and the key; without one the key goes
+to what has the focus. In a field the first key acts at the end of the text,
+the next where that one left off. A key does what it does when you press it, and
+you are asked the same as for a click or for typing:
+
+- Return in a field that sends its form asks about the form.
+- Return on a link to a new site asks about the site.
+- Any key in a password field asks about the field.
+
+Some keys do something else than yours. Up and Down in a list choose the next
+entry, as its menu is for you alone. Tab goes to the first element after the
+last one, never out of the page. A page can tell such a key from one of yours,
+and may ignore it. When a key moves the focus, the reply names the element
+that has it now. There are no shortcuts: keys with ⌘ are yours.
+
+`--read` goes with `open`, `click`, `type`, `press`, `scroll`, `back`,
+`forward` and `reload`. Once the command is done, the reply goes on with the
+page as `read` gives it, its first part when it is long:
+
+```
+$ nyx web click e3 --read
+ok  “Present modes”, 1 table
+# Present modes
+…
+```
+
+Nothing is read when the command ends with anything but `ok`. After a prompt,
+`wait` gives the result alone: `read` then. If the page cannot be read, the
+reply still starts with the result of the command, and a `note` says why. In
+`type e4 --read`, `--read` is the text: put it before the reference or after
+the text.
+
+`scroll` moves the page a screen down, less a little so that nothing is
+skipped. `up`, `top` and `bottom` go elsewhere, a number says how many screens,
+and a reference scrolls that element, or the nearest thing around it that
+scrolls. Where the page itself stands still, what is in the middle of it is
+scrolled. The command answers when it stands again and the page has stopped
+changing, with `note  at the bottom` or `note  at the top` when that is where
+it is then. A page that got more meanwhile is not said to be at its bottom, also
+when it took away as much at its start: the next `scroll` tells. One
+that asks its server for more because it was scrolled is waited for, up to the
+limit above. If that is not there by then, the `note` says that the page was
+still loading, and not that it is at the bottom: `scroll` again. A page that
+asks only after a pause can still look as if it were at its end.
+You are asked nothing.
+
+`shot` says how large the page is and how far it is scrolled:
+
+```
+$ nyx web shot --marks page.png
+ok  /Users/me/page.png
+note  1280x900 px, page scrolled to y=640; the picture has 2 dots to a px, so divide what you measure in it by 2 for click --at
+```
+
+With `--marks` each element with a reference that is in view has an outline
+and a tag with the reference. They are drawn in the picture only, never on
+your page. Elements that were not read yet get a reference first, which works
+in the other commands.
+
+`click --at X,Y` clicks what is at that point, for what has no reference, such
+as a map or a drawing. The point is counted in the page's px from the top left
+of what shows, whatever the screen: on a Retina screen the picture has two dots
+to each px, as its `note` says. If something with a reference is there it is
+that which is clicked, and you are asked the same as for its reference. The
+reply names it: `ok  “Surface”, clicked e14 “Save”`, or `clicked <canvas> at
+300,200`. The point can be in a frame of the page's own site, but not in one of
+another site.
+
+`open` and `read` give the things on the page references such as `e14`, which
+the other commands take. A command that needs your answer names its prompt,
+such as `p2`, and returns at once; `nyx web wait p2` waits for the answer.
+
+```
+$ nyx web click e5
+needs-permission p2  submit form
+$ nyx web wait p2 --timeout 90
+denied  the person chose Don’t allow
+```
+
+`nyx web wait` with no prompt returns as soon as the page needs you: with
+`needs-permission` and the prompt's name when one is open or opens, and with
+the text of a message or question the page puts up. While you have the page
+it waits for you to hand it back.
+
+With `--text`, `--gone` or `--quiet`, `wait` waits for the page, not for you.
+It is for what the other commands do not wait for by themselves: a page that
+takes longer than their limit, or that does something only after a pause.
+
+- `wait --text TEXT` ends when TEXT is in the text of the page as `read` prints
+  it, at once if it is there already. Small and capital letters are told apart;
+  spaces and line breaks count as one space. TEXT is one argument: quote it.
+- `wait --gone TEXT` ends when TEXT is not there, also at once if it never was.
+- `wait --quiet` ends when nothing loads and nothing in the page has changed
+  for 0.3 seconds. A page that only waits for a timer does not change meanwhile,
+  so it counts as quiet; so may one that waits for its server.
+
+```
+$ nyx web click e7
+ok  “Orders”
+$ nyx web wait --text "3 results"
+ok  “3 results” is on the page
+```
+
+These wait 10 seconds, or as long as `--timeout` says, and then print
+`timed-out` with the reason. If the page goes on to another meanwhile, they go
+on in that one. They do nothing in the page and ask you nothing. When you take
+over they end with `paused`; when a prompt opens, with `needs-permission`; when
+the page puts up a message, with `error`. Other commands for the page stand in
+line until the wait is over.
+
+A download works the same way. Once you allow it, `wait` returns when the
+file is there, with its path. The page can be used meanwhile, and a download
+goes on when the `wait` for it runs out.
+
+```
+$ nyx web click e9
+needs-permission p3  download “report.pdf” from files.nyx.test
+$ nyx web wait p3 --timeout 300
+ok  saved /Users/me/Downloads/report.pdf
+```
+
+A message or a question a page puts up (an alert) is for you to answer. Until
+then the page answers nothing: `read`, `click`, `type`, `press` and `shot` end
+with `error` and say so with the message's text, and so does `status`. Going to
+another address closes it. A file a page asks for is yours to choose, too:
+the click that led there ends with `error`.
+
+The first word of the reply is the result, the rest of the line a short
+detail; more lines may follow.
+
+| Result | Meaning |
+| --- | --- |
+| `ok` | the command finished |
+| `needs-permission` | you have to answer first; the action has not run |
+| `denied` | you chose Don't allow |
+| `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait` (10 with `--text`, `--gone` or `--quiet`), ended with no answer; a prompt stays |
+| `paused` | you took over; nothing runs until you hand back |
+| `resumed` | you handed back; lists what you changed |
+| `stale-ref` | that reference has left the page, or the page changed between two parts; read it again |
+| `loading` | the page was still loading when the command ended |
+| `port-closed` | nothing answers at that port of this Mac |
+| `host-not-found` | no site has that name |
+| `offline` | this Mac has no network |
+| `bad-certificate` | the site can't prove who it is, so NyX does not open it |
+| `error` | anything else, with the reason |
+
+A command waits up to 30 seconds for its result and then prints `loading`,
+or `timed-out` for a `wait`; one with `--text`, `--gone` or `--quiet` waits 10.
+`--timeout SECONDS`, with any command, waits
+that long instead, also for a slow page, and then prints `timed-out`. It can
+stand anywhere but right after the reference of `type`, or after `--text` or
+`--gone`: what comes there is the text. The exit status is 0 for every result, so read the first word; it
+is 1 when NyX cannot be reached or the command cannot be sent (more than
+64 KiB of text), and 2 when `--timeout` has no whole number after it or a word
+is not UTF-8 text, with the reason on standard error. `nyx web` works only
+in a shell NyX started, and never starts NyX. `nyx web help` lists the
+commands.
+
+## Requests over the socket
 
 The same requests go straight over `nyx.sock`, one per connection: write the
 request, shut down the writing side, read the answer to the end.
@@ -84,11 +346,21 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tabs\n` | `ok\n` then a line per tab, as `nyx tabs` prints them |
 | `nyx 1 tab <window> <index>\n` | `ok\n` |
 | `nyx 1 tab id <id>\n` | `ok\n` |
+| `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, or `ok\npending <ticket>` |
 
-Nothing may follow the request line. A request the app cannot carry out (an
+Nothing may follow the request line of the `tab` requests. For `web`,
+`<pane>` is the shell's `NYX_PANE`, the words are sent as in
+`["type","e4","two\nlines"]`, and a whole request is at most 64 KiB. After
+`<pane>` may come ` sent=<ms>`, the time it was sent by the system's uptime
+clock (`CLOCK_UPTIME_RAW`), so that a command is not carried out once you
+were told that NyX is busy, and ` timeout=<seconds>`, how long you wait. After
+`pending <ticket>`, ask again with the words `["result","<ticket>"]` until
+the answer is something else; `nyx web` does so after 5 ms at first and every
+100 ms at the slowest. A pane of a NyX
+that has quit gets `ok\n` and nothing more. A request the app cannot carry out (an
 unknown window or tab, a malformed line) is answered with `error <reason>\n`,
 and so is one the app cannot answer within two seconds (`error NyX is
-busy`). A NyX older than these requests answers both with `error unknown
+busy`). A NyX older than these requests answers them with `error unknown
 request …`.
 
 ---

@@ -1195,7 +1195,7 @@ mod tests {
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
-            recent: [None; 2],
+            recent: Default::default(),
         }
     }
 

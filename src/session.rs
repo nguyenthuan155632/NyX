@@ -116,6 +116,67 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "table")]
         edit: Option<Edit>,
     },
+    /// A web pane.
+    Web {
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+        cwd: Option<PathBuf>,
+        #[serde(flatten)]
+        page: WebPage,
+    },
+}
+
+/// The page of a web pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPage {
+    /// Its address; empty for an empty page.
+    #[serde(default, deserialize_with = "text")]
+    pub url: String,
+    /// An agent opened it: it comes back with the agents' cookies, not the
+    /// person's.
+    #[serde(default, skip_serializing_if = "no", deserialize_with = "flag")]
+    pub agent: bool,
+    /// The name of the file with its history and scroll (see
+    /// `webstores::state_key`); empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty", deserialize_with = "text")]
+    pub state: String,
+}
+
+/// The panes of a tab that are saved, and the one of them with the focus:
+/// all but those `left_out`, whose room the others take. `None` when none
+/// is left. For private pages, of which nothing is kept.
+pub fn saved_panes(tree: &Tree, focus: u64, left_out: impl Fn(u64) -> bool) -> Option<(Tree, u64)> {
+    let (gone, kept): (Vec<u64>, Vec<u64>) = tree.ids().into_iter().partition(|&id| left_out(id));
+    let first = *kept.first()?;
+    let mut tree = tree.clone();
+    for id in gone {
+        tree.remove(id);
+    }
+    Some((tree, if kept.contains(&focus) { focus } else { first }))
+}
+
+/// The active tab among those that are saved (`kept`, for each tab): itself,
+/// or the last one before it.
+pub fn saved_active(kept: &[bool], active: usize) -> usize {
+    kept.iter().take(active + 1).filter(|k| **k).count().saturating_sub(1)
+}
+
+/// What is saved of a pane, beside its working directory: the file its
+/// editor has open, or its page.
+pub enum Saved {
+    Pane(Option<PathBuf>, Option<Edit>),
+    Web(Option<PathBuf>, WebPage),
+}
+
+impl From<(Option<PathBuf>, Option<Edit>)> for Saved {
+    fn from((cwd, edit): (Option<PathBuf>, Option<Edit>)) -> Self {
+        Saved::Pane(cwd, edit)
+    }
+}
+
+/// A text: empty when it is not one.
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.as_str().unwrap_or_default().to_string())
 }
 
 /// A file open in NyX's editor and the cursor in it, line and column
@@ -276,30 +337,32 @@ pub struct Restored {
     /// Every pane in reading order, with the directory to start it in and
     /// the file its editor had open.
     pub panes: Vec<(u64, Option<PathBuf>, Option<Edit>)>,
+    /// The pages of those that are web panes.
+    pub pages: Vec<(u64, WebPage)>,
     pub focus: u64,
 }
 
 impl TabState {
     /// Saved form of a tab; `pane` gives each pane's working directory and
-    /// the file its editor has open.
-    pub fn capture(
+    /// the file its editor has open, or its page.
+    pub fn capture<S: Into<Saved>>(
         tree: &Tree,
         focus: u64,
         name: Option<&str>,
-        mut pane: impl FnMut(u64) -> (Option<PathBuf>, Option<Edit>),
+        mut pane: impl FnMut(u64) -> S,
     ) -> Self {
         let panes = tree
             .walk()
             .into_iter()
             .map(|item| match item {
-                Walk::Leaf(id) => {
-                    let (cwd, edit) = pane(id);
-                    Node::Pane {
-                        // Only paths TOML can hold as text.
+                // Only paths TOML can hold as text.
+                Walk::Leaf(id) => match pane(id).into() {
+                    Saved::Pane(cwd, edit) => Node::Pane {
                         cwd: cwd.filter(|p| p.to_str().is_some()),
                         edit: edit.filter(|e| e.file.to_str().is_some()),
-                    }
-                }
+                    },
+                    Saved::Web(cwd, page) => Node::Web { cwd: cwd.filter(|p| p.to_str().is_some()), page },
+                },
                 Walk::Split(split, ratio) => Node::Split {
                     split: match split {
                         Split::Right => SplitDir::Right,
@@ -317,10 +380,11 @@ impl TabState {
     }
 
     /// The tab's tree with pane ids from `next_id`, which is told whether
-    /// the pane is an editor's. `None` when the saved nodes do not form a
+    /// the pane is an editor's or a web pane rather than a shell's. `None` when the saved nodes do not form a
     /// tree.
     pub fn build(&self, mut next_id: impl FnMut(bool) -> u64) -> Option<Restored> {
         let mut panes = Vec::new();
+        let mut pages = Vec::new();
         let items: Vec<Walk> = self
             .panes
             .iter()
@@ -328,6 +392,12 @@ impl TabState {
                 Node::Pane { cwd, edit } => {
                     let id = next_id(edit.is_some());
                     panes.push((id, cwd.clone(), edit.clone()));
+                    Walk::Leaf(id)
+                }
+                Node::Web { cwd, page } => {
+                    let id = next_id(true);
+                    panes.push((id, cwd.clone(), None));
+                    pages.push((id, page.clone()));
                     Walk::Leaf(id)
                 }
                 Node::Split { split, ratio } => Walk::Split(
@@ -341,7 +411,7 @@ impl TabState {
             .collect();
         let tree = Tree::from_walk(&items)?;
         let focus = panes.get(self.focus).unwrap_or(&panes[0]).0;
-        Some(Restored { tree, panes, focus })
+        Some(Restored { tree, panes, pages, focus })
     }
 }
 
@@ -378,13 +448,22 @@ impl Session {
             win.tabs.retain(|tab| tab.build(|_| 0).is_some());
             win.active = win.active.min(win.tabs.len().saturating_sub(1));
             for tab in &mut win.tabs {
-                let count = tab.panes.iter().filter(|n| matches!(n, Node::Pane { .. })).count();
+                let count = tab.panes.iter().filter(|n| !matches!(n, Node::Split { .. })).count();
                 tab.focus = tab.focus.min(count - 1);
             }
             win.frame = win.frame.filter(Frame::valid);
         }
         session.windows.retain(|w| !w.tabs.is_empty());
         (!session.windows.is_empty()).then_some(session)
+    }
+
+    /// The names of the files that hold where its web pages were.
+    pub fn web_states(&self) -> impl Iterator<Item = &str> {
+        let nodes = self.windows.iter().flat_map(|w| &w.tabs).flat_map(|t| &t.panes);
+        nodes.filter_map(|node| match node {
+            Node::Web { page, .. } if !page.state.is_empty() => Some(page.state.as_str()),
+            _ => None,
+        })
     }
 
     pub fn to_text(&self) -> Option<String> {
@@ -396,7 +475,7 @@ impl Session {
     pub fn forget_missing_dirs(&mut self, is_dir: impl Fn(&Path) -> bool) {
         for tab in self.windows.iter_mut().flat_map(|w| w.tabs.iter_mut()) {
             for node in &mut tab.panes {
-                if let Node::Pane { cwd, .. } = node {
+                if let Node::Pane { cwd, .. } | Node::Web { cwd, .. } = node {
                     cwd.take_if(|dir| !is_dir(dir));
                 }
             }
@@ -419,13 +498,13 @@ impl Session {
     }
 
     /// Directory of the first shell that will be restored: the first pane
-    /// of the first tab, or, when it is an editor's, the first pane after
-    /// it that is not (the shell started early is for that one).
+    /// of the first tab, or, when it is an editor's or a web pane, the
+    /// first pane after it that is neither (the shell started early is for that one).
     pub fn first_cwd(&self) -> Option<PathBuf> {
         let tab = self.windows.first()?.tabs.first()?;
         tab.panes.iter().find_map(|node| match node {
             Node::Pane { cwd, edit: None } => Some(cwd.clone()),
-            Node::Pane { .. } | Node::Split { .. } => None,
+            Node::Pane { .. } | Node::Web { .. } | Node::Split { .. } => None,
         })?
     }
 }
@@ -860,7 +939,9 @@ mod tests {
         impl IsFile for TabState {
             fn is_file(&self) -> bool {
                 let first = self.panes.iter().find_map(|n| match n {
-                    Node::Pane { edit, .. } => Some(edit.is_some()),
+                    Node::Pane { edit: Some(_), .. } => Some(crate::groups::Kind::File),
+                    Node::Pane { edit: None, .. } => Some(crate::groups::Kind::Session),
+                    Node::Web { .. } => Some(crate::groups::Kind::Web),
                     Node::Split { .. } => None,
                 });
                 crate::groups::kind(first) == crate::groups::Kind::File
@@ -888,7 +969,7 @@ mod tests {
         assert!(crate::groups::regroup(&mut old, &mut active, |t| if t.is_file() { crate::groups::Kind::File } else { crate::groups::Kind::Session }));
         let cwd = |t: &TabState| match &t.panes[0] {
             Node::Pane { cwd, edit } => edit.as_ref().map(|e| e.file.clone()).or(cwd.clone()),
-            Node::Split { .. } => None,
+            Node::Web { .. } | Node::Split { .. } => None,
         };
         let order: Vec<_> = old.iter().map(cwd).collect();
         assert_eq!(order, [Some("/a".into()), Some("/b".into()), Some("/w/a.rs".into()), None]);
@@ -1138,7 +1219,9 @@ mod tests {
         let opened = TabState::capture(&Tree::new(7), 7, None, |_| (Some("/w".into()), edit(true)));
         let reopened = |t: &TabState| {
             let first = t.panes.iter().find_map(|n| match n {
-                Node::Pane { edit, .. } => Some(edit.is_some()),
+                Node::Pane { edit: Some(_), .. } => Some(crate::groups::Kind::File),
+                Node::Pane { edit: None, .. } => Some(crate::groups::Kind::Session),
+                Node::Web { .. } => Some(crate::groups::Kind::Web),
                 Node::Split { .. } => None,
             });
             crate::groups::kind(first)
@@ -1150,5 +1233,90 @@ mod tests {
         // Sessions saved before: a pane with a file still opens the editor.
         let old = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"pane\", cwd = \"/w\", edit = { file = \"/w/a.rs\", line = 3 } }]\n";
         assert_eq!(reopened(&Session::parse(old).unwrap().windows[0].tabs[0]), crate::groups::Kind::File);
+    }
+
+    /// A tab of a shell and the page an agent opened beside it, then one of
+    /// the person's own.
+    fn web_tabs() -> Vec<TabState> {
+        let mut tree = Tree::new(1);
+        tree.split(1, 2, Split::Right);
+        let page = |url: &str, agent| WebPage { url: url.into(), agent, state: String::new() };
+        let beside = TabState::capture(&tree, 2, None, |id| match id {
+            1 => Saved::Pane(Some("/work".into()), None),
+            _ => Saved::Web(Some("/work".into()), page("https://docs.nyx.test/a?b=\"c\"", true)),
+        });
+        let own = TabState::capture(&Tree::new(3), 3, None, |_| Saved::Web(None, page("", false)));
+        vec![beside, own]
+    }
+
+    #[test]
+    fn web_panes_come_back_with_their_pages() {
+        let tabs = web_tabs();
+        let saved = Session::new(vec![WindowState { frame: None, active: 0, tabs: tabs.clone(), sidebar: None, git: None }]);
+        let loaded = Session::parse(&saved.to_text().unwrap()).unwrap();
+        assert_eq!(loaded.windows[0].tabs, tabs);
+        let mut next = 10;
+        let mut shells = Vec::new();
+        let built = loaded.windows[0].tabs[0]
+            .build(|other| {
+                next += 1;
+                shells.push(!other);
+                next
+            })
+            .unwrap();
+        assert_eq!(shells, [true, false], "a web pane does not take the shell started early");
+        assert_eq!(built.panes, [(11, Some("/work".into()), None), (12, Some("/work".into()), None)]);
+        assert_eq!(built.pages, [(12, WebPage { url: "https://docs.nyx.test/a?b=\"c\"".into(), agent: true, state: String::new() })]);
+        assert_eq!(built.focus, 12);
+        assert_eq!(loaded.windows[0].tabs[1].build(|_| 1).unwrap().pages, [(1, WebPage { url: String::new(), agent: false, state: String::new() })]);
+    }
+
+    #[test]
+    fn the_first_shell_is_not_started_for_a_web_pane() {
+        let mut tabs = web_tabs();
+        let session = |tabs| Session::new(vec![WindowState { frame: None, active: 0, tabs, sidebar: None, git: None }]);
+        assert_eq!(session(tabs.clone()).first_cwd(), Some("/work".into()));
+        tabs.remove(0);
+        assert_eq!(session(tabs).first_cwd(), None);
+    }
+
+    #[test]
+    fn a_saved_page_that_does_not_fit_is_an_empty_one() {
+        let text = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"web\", cwd = 3, url = 4, agent = \"yes\" }]\n";
+        let mut session = Session::parse(text).unwrap();
+        assert_eq!(session.windows[0].tabs[0].panes, [Node::Web { cwd: None, page: WebPage { url: String::new(), agent: false, state: String::new() } }]);
+        session.windows[0].tabs = web_tabs();
+        session.forget_missing_dirs(|_| false);
+        assert!(session.windows[0].tabs[0].panes.iter().all(|n| !matches!(n, Node::Pane { cwd: Some(_), .. } | Node::Web { cwd: Some(_), .. })));
+    }
+
+    #[test]
+    fn a_web_page_names_the_file_with_where_it_was() {
+        let page = |state: &str| WebPage { url: "https://a.test/".into(), agent: false, state: state.into() };
+        let tab = |state: &str| TabState { name: None, focus: 0, panes: vec![Node::Web { cwd: None, page: page(state) }] };
+        let window = WindowState { frame: None, sidebar: None, git: None, active: 0, tabs: vec![tab("00ff"), tab("")] };
+        let text = Session::new(vec![window]).to_text().unwrap();
+        assert_eq!(text.matches("state").count(), 1, "none is not written: {text}");
+        let back = Session::parse(&text).unwrap();
+        assert_eq!(back.web_states().collect::<Vec<_>>(), ["00ff"]);
+        // By hand: what is no text is none, and the page still opens.
+        let back = Session::parse(&text.replace("\"00ff\"", "7")).unwrap();
+        assert_eq!((back.windows[0].tabs.len(), back.web_states().count()), (2, 0));
+    }
+
+    #[test]
+    fn private_panes_are_not_saved() {
+        let mut tree = Tree::new(1);
+        tree.split(1, 2, Split::Right);
+        tree.split(2, 3, Split::Down);
+        let saved = |focus, gone: &'static [u64]| saved_panes(&tree, focus, move |id| gone.contains(&id)).map(|(t, f)| (t.ids(), f));
+        assert_eq!(saved(2, &[]), Some((vec![1, 2, 3], 2)));
+        assert_eq!(saved(2, &[2]), Some((vec![1, 3], 1)));
+        assert_eq!(saved(3, &[1, 2]), Some((vec![3], 3)));
+        assert_eq!(saved(1, &[1, 2, 3]), None);
+        assert_eq!(saved_active(&[true, false, true], 2), 1);
+        assert_eq!(saved_active(&[true, false, true], 1), 0);
+        assert_eq!(saved_active(&[false, true], 0), 0);
+        assert_eq!(saved_active(&[], 0), 0);
     }
 }

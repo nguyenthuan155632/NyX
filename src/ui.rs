@@ -9,6 +9,8 @@ pub mod git;
 mod menu;
 mod sidebar;
 mod tabbar;
+pub mod webextras;
+pub mod webpane;
 #[cfg(test)]
 mod tabbar_layout_tests;
 pub use crate::groups::Kind;
@@ -22,7 +24,7 @@ pub struct TabInfo {
     pub active: bool,
     /// The tab is being renamed: its title is a text field.
     pub edit: Option<TabEdit>,
-    /// Its group: a terminal session or a file.
+    /// Its group: a terminal session, a file or a web page.
     pub kind: Kind,
     /// A session whose last command, in its focused pane, failed.
     pub failed: bool,
@@ -32,6 +34,23 @@ pub struct TabInfo {
     pub tag: String,
     /// The file shows as a preview: its tag is drawn filled.
     pub previewing: bool,
+    /// Who drives the web page in it, when that is worth saying: any kind
+    /// of tab can hold one in a split.
+    pub badge: Option<Badge>,
+}
+
+/// The pill after a tab's title: who drives the web page in the tab, or
+/// that it is private.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Badge {
+    /// The program of this name drives it.
+    Driving(String),
+    /// The program waits for the person's answer.
+    NeedsYou,
+    /// The person took over from the program.
+    You,
+    /// The page is in a private tab.
+    Private,
 }
 
 /// The text field of a tab being renamed.
@@ -168,12 +187,25 @@ pub struct GlassView {
     pub blur: f32,
 }
 
-pub struct PaneChrome {
+pub struct PaneChrome<'a> {
     pub rect: Rect,
     pub focused: bool,
     /// The pane's file can be previewed: the chip at its top right, which
     /// says "Source" while the preview shows (true), else "Preview".
     pub chip: Option<bool>,
+    /// The page of a web pane.
+    pub web: Option<WebChrome<'a>>,
+}
+
+/// What a web pane shows around its page.
+pub struct WebChrome<'a> {
+    pub view: crate::browsing::View<'a>,
+    /// What it shows beside the page.
+    pub extras: webpane::Extras<'a>,
+    /// The pane has the focus, whether or not the others are dimmed.
+    pub focused: bool,
+    /// It has the keys too: no tab's name, say, is being typed.
+    pub keys: bool,
 }
 
 pub struct UiState<'a> {
@@ -185,7 +217,7 @@ pub struct UiState<'a> {
     pub tabs: &'a [TabInfo],
     pub status: &'a StatusInfo,
     /// Pane areas inside `content_rect`, as computed by `main.rs`.
-    pub panes: &'a [PaneChrome],
+    pub panes: &'a [PaneChrome<'a>],
     pub finder: Option<&'a FinderView>,
     pub history: Option<&'a HistoryView>,
     pub glass: Option<&'a GlassView>,
@@ -206,7 +238,7 @@ pub struct UiState<'a> {
     pub reveal_active: bool,
     /// The tab of each group (by `Kind::index`) that was active last,
     /// which its folded chip shows.
-    pub recent: [Option<usize>; 2],
+    pub recent: [Option<usize>; Kind::COUNT],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -227,6 +259,8 @@ pub enum Hit {
     NewTab,
     /// The files' "+": opens the finder.
     NewFile,
+    /// The web pages' "+": an empty web tab.
+    NewWebTab,
     /// The ⌘P chip: opens the finder.
     FinderButton,
     /// The ⌘⇧H chip: opens the command history.
@@ -314,6 +348,27 @@ pub enum Hit {
     /// "⋯" at the end of an action bar too narrow for its buttons: the
     /// popover of those left out.
     GitMore,
+    /// Back, forward and reload in a web pane's address row. This and the
+    /// other hits of a web pane carry its place in `UiState::panes`.
+    WebBack(usize),
+    WebForward(usize),
+    WebReload(usize),
+    /// The address, or the field it is edited in.
+    WebAddress(usize),
+    /// Opens the page in the system's browser.
+    WebSystem(usize),
+    /// The person takes the page from the agent, or gives it back.
+    WebTakeOver(usize),
+    WebHandBack(usize),
+    /// The answers of a web pane's prompt.
+    WebDeny(usize),
+    WebOnce(usize),
+    WebAlways(usize),
+    /// "Try again" on an error page.
+    WebRetry(usize),
+    /// What `webextras` draws: suggestions, the search, lists and the small
+    /// buttons of the toolbar.
+    WebExtra(usize, webextras::Hit),
 }
 
 pub struct Layout {
@@ -763,6 +818,23 @@ fn glass_icon(out: &mut Vec<Prim>, r: Rect, s: f32, c: Rgba) {
     }
 }
 
+/// More characters than any field shows: no more of a text is measured, as a
+/// page can give itself an address of any length.
+const FIELD_CHARS: usize = 1024;
+
+/// Where the text of a field starts to show, `before` being what is before
+/// the caret: characters are dropped from the front until the caret fits in
+/// `max`.
+fn field_start(ui: &mut Ui, before: &str, (font, size): (Font, f32), max: f32) -> usize {
+    let far = before.char_indices().rev().nth(FIELD_CHARS - 1).map_or(0, |(i, _)| i);
+    if far == 0 && ui.width(before, font, size) <= max {
+        return 0;
+    }
+    let starts: Vec<usize> = before[far..].char_indices().map(|(i, _)| far + i).collect();
+    let drop = starts.partition_point(|&i| ui.width(&before[i..], font, size) > max);
+    starts.get(drop).copied().unwrap_or(before.len())
+}
+
 /// The text field of a tab being renamed, in `field`: the text from where
 /// the caret stays in view, the selection or the composition marked, the
 /// caret.
@@ -773,12 +845,10 @@ fn tab_field(ui: &mut Ui, e: &TabEdit, field: Rect, size: f32) {
     let (x0, room) = (field.x + 5.0 * s, (field.w - 10.0 * s).max(0.0));
     let cy = field.y + field.h / 2.0;
     let caret = e.caret.min(e.text.len());
-    // Drop characters from the front until the caret fits.
-    let mut start = 0;
-    while start < caret && ui.width(&e.text[start..caret], Font::UiMedium, size) > room - 2.0 * s {
-        start += e.text[start..].chars().next().map_or(1, char::len_utf8);
-    }
-    let shown = &e.text[start..];
+    let start = field_start(ui, &e.text[..caret], (Font::UiMedium, size), room - 2.0 * s);
+    // An address can be far longer than what a field shows of it.
+    let end = e.text[start..].char_indices().nth(FIELD_CHARS).map_or(e.text.len(), |(i, _)| start + i).max(caret);
+    let shown = &e.text[start..end];
     let x_of = |ui: &mut Ui, at: usize| x0 + ui.width(&e.text[start..at.max(start)], Font::UiMedium, size).min(room);
     if e.selected && !shown.is_empty() {
         let w = ui.width(shown, Font::UiMedium, size).min(room);
@@ -1276,9 +1346,13 @@ fn overlaps(a: &Rect, b: &Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// Dividers, dimming and preview chips; a chip `clear` refuses is left out.
+/// Dividers, dimming, preview chips and web panes; a chip `clear` refuses
+/// is left out. A web pane is not dimmed: its page cannot be.
 fn pane_chrome(ui: &mut Ui, st: &UiState, clear: &dyn Fn(Rect) -> bool) {
     for (i, p) in st.panes.iter().enumerate() {
+        if let Some(web) = &p.web {
+            webpane::draw(ui, p.rect, (web.focused, web.keys), i, &web.view, &web.extras);
+        }
         if let Some(on) = p.chip
             && clear(crate::previewing::chip_rect(p.rect, ui.s, CHIP_W))
         {
@@ -1292,7 +1366,7 @@ fn pane_chrome(ui: &mut Ui, st: &UiState, clear: &dyn Fn(Rect) -> bool) {
     let (right, bottom, line) = (c.x + c.w - 0.5, c.y + c.h - 0.5, white(0.10));
     for p in st.panes {
         let r = p.rect;
-        if !p.focused {
+        if !p.focused && p.web.is_none() {
             // "Dim inactive panes": 8% darker fill under the text.
             quad(&mut ui.under, r, 0.0, rgb(0x04060C, 0.08));
         }
@@ -1877,6 +1951,40 @@ mod tests {
 
     use crate::scene::FakeMeasure as Fake;
 
+    /// `Fake`, counting the characters it is given.
+    struct Counting(usize);
+
+    impl Measure for Counting {
+        fn text_width(&mut self, text: &str, font: Font, size: f32) -> f32 {
+            self.0 += text.len();
+            Fake.text_width(text, font, size)
+        }
+    }
+
+    #[test]
+    fn a_field_measures_little_of_a_long_text() {
+        // What is shown of `text` in a field 100 wide, where characters are
+        // 6 wide, and how much was measured for it.
+        let shown = |text: &str, caret: usize| {
+            let mut m = Counting(0);
+            let mut ui = Ui { s: 1.0, hair: 1.0, hover: Hit::None, m: &mut m, under: Vec::new(), over: Vec::new(), hits: Vec::new(), caret: None };
+            let edit = TabEdit { text: text.into(), caret, selected: true, preedit: None };
+            tab_field(&mut ui, &edit, Rect::new(0.0, 0.0, 100.0, 28.0), 10.0);
+            let caret = ui.caret.unwrap();
+            let label = ui.under.iter().find_map(|p| if let Prim::Label(l) = p { Some(l.text.to_string()) } else { None }).unwrap();
+            (label, caret.x, m.0)
+        };
+        assert_eq!((shown("abc", 3).0, shown("abc", 3).1), ("abc".into(), 5.0 + 18.0));
+        // 88 of room: 14 characters before the caret.
+        let long = format!("https://a.test/{}end", "é".repeat(50_000));
+        let (text, x, measured) = shown(&long, long.len());
+        assert_eq!((text, x), (format!("{}end", "é".repeat(11)), 5.0 + 84.0));
+        assert!(measured < 40_000, "{measured}");
+        let (text, x, measured) = shown(&long, 0);
+        assert!(text.starts_with("https://a.test/") && text.chars().count() <= FIELD_CHARS && x == 5.0);
+        assert!(measured < 40_000, "{measured}");
+    }
+
     fn tabs(n: usize) -> Vec<TabInfo> {
         (0..n).map(|i| TabInfo { title: format!("tab {i} · zsh"), active: i == 0, ..Default::default() }).collect()
     }
@@ -1956,7 +2064,7 @@ mod tests {
             hover: Hit::None,
             tab_scroll: 0,
             reveal_active: true,
-            recent: [None; 2],
+            recent: Default::default(),
         }
     }
 
@@ -2495,10 +2603,10 @@ mod tests {
         assert!(l.hits.iter().any(|(_, x)| *x == Hit::NewFile));
         // The chip shows the sessions' last tab.
         let mut st = state(1500.0, 800.0, &t, &status);
-        st.recent = [Some(0), Some(4)];
+        st.recent = [Some(0), Some(4), None];
         let l = build(&st, &mut Fake);
         assert!(labels(&l.under).iter().any(|lb| lb.text == t[0].title));
-        st.recent = [Some(1), Some(4)];
+        st.recent = [Some(1), Some(4), None];
         let l = build(&st, &mut Fake);
         assert!(labels(&l.under).iter().any(|lb| lb.text == t[1].title));
         // Working in a terminal: the files fold.
@@ -2778,9 +2886,9 @@ mod tests {
     fn preview_chip_in_the_pane_corner() {
         let (t, status) = (tabs(1), StatusInfo::default());
         let panes = [
-            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(false) },
-            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None },
-            PaneChrome { rect: Rect::new(0.0, 592.0, 1600.0, 300.0), focused: false, chip: Some(true) },
+            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(false), web: None },
+            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None, web: None },
+            PaneChrome { rect: Rect::new(0.0, 592.0, 1600.0, 300.0), focused: false, chip: Some(true), web: None },
         ];
         let mut st = state(1600.0, 1000.0, &t, &status);
         st.panes = &panes;
@@ -2882,8 +2990,8 @@ mod tests {
         let mut bad = text_view("((", 0, 0, 0);
         bad.error = Some("x".repeat(500));
         let panes = [
-            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(true) },
-            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None },
+            PaneChrome { rect: Rect::new(0.0, 92.0, 800.0, 500.0), focused: true, chip: Some(true), web: None },
+            PaneChrome { rect: Rect::new(800.0, 92.0, 800.0, 500.0), focused: false, chip: None, web: None },
         ];
         for n in [0, 1, 30] {
             let t = tabs(n);

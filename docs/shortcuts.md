@@ -8,7 +8,7 @@
 | Right-click in the sidebar | The file or folder's menu ([sidebar](sidebar.md#right-click)) |
 | ⌘⇧F | Search the text of the files under the current directory ([finder](finder.md#search-in-files)) |
 | ⌘⇧H | Pick a past command from the shell's [history](history.md) and put it at the prompt |
-| ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown. From the panel it always hides it. It is the previous match instead in a pane's search field (⌘F), and in NyX's editor: with the keys in the editor's pane, or in the sidebar, finder, history palette or a tab's name over it |
+| ⇧⌘G | Show or hide the [Git panel](git.md), which takes the keys when shown. From the panel it always hides it. It is the previous match instead in a pane's search field (⌘F), in a web pane whose page is being searched, and in NyX's editor: with the keys in the editor's pane, or in the sidebar, finder, history palette or a tab's name over it |
 | ⇧⌘\ | The Git panel over the whole window, and back |
 | ⌘T / ⌘N | New tab / new window (with the sidebar's keys on a folder: a terminal tab there / a new file in it, see below) |
 | ⌘W | Close pane, then tab, then window; asks first if a program is running in the pane |
@@ -22,6 +22,12 @@
 | ⌘⇧K | Clear scrollback |
 | ⌘C / ⌘V | Copy / paste |
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
+| ⌘L | A new [web page](browser.md) (in a web pane: edit its address; in NyX's editor: the editor's) |
+| ⌥⌘N | A new [private](browser.md#private-tabs) web page |
+| ⌘Y / ⇧⌘B | The [history](browser.md#history) of web pages / your [bookmarks](browser.md#bookmarks), in the tab's web pane or a new one; again closes the list |
+| ⇧⌘J | The [downloads](browser.md#downloads), in the same way |
+| ⌘. / ⇧⌘. | Take a web page over from the agent that drives it / hand it back |
+| ⌥⌘. | Go to the web page that waits for your answer |
 | ⌘A | Select all: the focused pane's scrollback and screen |
 | ⌘F | Search the focused pane's scrollback |
 | ⌘G / ⌘⇧G | Next match up / down while the search field is open (also ↩ / ⇧↩ in it); ⌘⇧G otherwise shows the Git panel |
@@ -130,18 +136,24 @@ shows run it.
 
 ## Tab groups
 
-The title bar keeps two groups of tabs, each in its own tray: terminal
-**sessions** on the left (a prompt icon and their count), then, after a
-divider, **files** (a page icon and their count). The files' tray shows
-only while the window has a file open. Each tray has its own +: a new
-terminal tab (as ⌘T) for sessions, the finder (as ⌘P) for files. The tray
-holding the active tab has a mint outline.
+The title bar keeps three groups of tabs, each in its own tray, with a
+divider between them: terminal **sessions** on the left (a prompt icon and
+their count), then **files** (a page icon), then **web pages** (a globe).
+The files' tray shows only while the window has a file open, and the web
+pages' only while it has a web page tab. Each tray has its own +: a new
+terminal tab (as ⌘T) for sessions, the finder (as ⌘P) for files, an empty
+page for web pages. The tray holding the active tab has a mint outline.
 
 - A **file** tab is one NyX opened on a file in its editor: from the
   finder, the sidebar, a ⌘-click, or a session restored with a file open.
   It shows the file's type (RB, MD, RS…) and its name. Its first pane
   decides: a shell split beside the editor keeps it a file tab, and once
   the editor's pane is closed it becomes a session.
+- A **web page** tab is one whose first pane is a [web pane](browser.md). A
+  page opened beside a terminal stays in the terminal's tab. A tab with a
+  page an agent drives, of any group, says so after its title: the
+  program's name, **Needs you** when it waits for your answer, **You** when
+  you took over. A tab with a private page says **Private**.
 - Every other tab is a **session**, `nyx edit` typed in a shell included
   (after a restart it comes back as its shell, see
   [editor](editor.md#after-a-restart)).
@@ -151,22 +163,22 @@ holding the active tab has a mint outline.
 - A grey dot on a file tab, where its ✕ goes, means unsaved changes in
   NyX's editor. Point at it to close the tab instead.
 
-Sessions always come before files, in the tab bar and everywhere tabs are
+Sessions always come first, then files, then web pages, in the tab bar and everywhere tabs are
 counted: ⌘1–⌘9, ⌘⇧[ and ⌘⇧], `nyx tabs` and `nyx tab`, and the saved
-session. A new session tab goes after the other sessions, a new file at
-the end. A session saved by an older NyX, its tabs mixed, reopens sorted.
+session. A new tab goes after the others of its group. A session saved by an older NyX, its tabs mixed, reopens sorted.
 
-When both trays do not fit, the one without the active tab folds into a
-chip: its icon and count and its last active tab's title. Click it (or a
+When the trays do not all fit, those without the active tab fold into
+chips: a group's icon and count and its last active tab's title. Click it (or a
 tray's icon and count) to go back to that group's last tab. If the active
 group's tabs still do not fit, they get narrower, then the tray shows the
 tabs around the active one and "+N" for the others; click "+N" to go to the
 next one left out, or scroll over the tabs (a scroll can take the active
 tab out of view; switching tabs, renaming or resizing the window brings it
-back). The chip loses its title, and the trays their + and header, as soon
+back). An orange dot on a chip or on "+N" means a tab it hides needs your
+answer. The chips lose their titles, and the trays their + and header, as soon
 as that shows one more tab; widening the window never shows fewer tabs.
 In a very narrow window only the active tab shows, with "+N" for all the
-rest; it loses its ✕, then a file's type tag. The buttons on the right go
+rest; it loses its ✕, then a file's type tag or a page's globe. The buttons on the right go
 only after that, from ⌘P on, when even the active tab and "+N" do not fit.
 
 Two chips beside those buttons name the keys to remember: ⌘P opens the
@@ -176,11 +188,12 @@ them narrower or folds a group.
 
 Closing the active tab moves to the next tab of its group, or the one
 before it when it was the group's last; only a group's last tab moves you
-to the other group.
+to another group.
 
 ## Tab titles
 
-A tab is named after its focused pane: a file tab after its file;
+A tab is named after its focused pane: a file tab after its file; a web
+page after the page's title, or its site when it has none;
 the file being edited in `nyx edit` (with a ● while there are unsaved
 changes); otherwise the shell's current directory, its last part only (`~`
 for your home, `/` for the root). It follows a `cd` at the next prompt.
@@ -208,6 +221,34 @@ and Esc or ⌘⇧V go back to the source. No key reaches the editor under it:
 ⌘F, ⌘V, ⌘S, ⌘Z and typing do nothing. The window and tab shortcuts work as
 usual.
 
+## In a web pane
+
+While a [web pane](browser.md) has the focus:
+
+| Keys | Action |
+|---|---|
+| ⌘L | Edit the address (↩ goes there, Esc leaves it as it was, ⌘C copies it) |
+| ⌘R | Load the page again |
+| ⌘[ / ⌘] | Back / forward |
+| ⌥⌘O | Open the page in your default browser |
+| ⌘F | [Search the page](browser.md#find-in-page) |
+| ⌘G / ⇧⌘G | Next / previous match, while the search is open (also ↩ / ⇧↩ in its field; Esc closes it) |
+| ⌥⌘B | Bookmark the page, or take the bookmark away |
+| ⌥⌘U / ⌥⌘I | The page's source / WebKit's inspector |
+| ⌥⌘P | [Print](browser.md#printing) the page |
+| ⇧⌘↩ | The pane over its whole tab, and back (also Esc); while a prompt is open it answers the prompt, see below |
+| ⌘= / ⌘− / ⌘0 | Zoom the page in / out / back to 100% |
+| ⌘↩ | Allow once, while a prompt is open |
+| ⇧⌘↩ | Always allow this site, while a prompt asks about one |
+| ⌘⌫ | Don't allow, while a prompt is open |
+| ↩ / Esc | OK / Cancel, while the page shows a [message or question](browser.md#messages-of-a-page); Leave / Stay, when it asks before it is left |
+
+In the lists of history, bookmarks and downloads, ↑ ↓ PageUp PageDown choose, ↩ opens,
+⌘⌫ removes and Esc closes; letters filter. While the address is edited, ↑ ↓
+choose a suggestion.
+
+Other keys go to the page. The window and tab shortcuts work as usual.
+
 ## In the editor
 
 In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X ⌘A ⌘F
@@ -225,7 +266,8 @@ nothing: they never cut, undo or select in the document behind it.
 
 Hold ⌘ and links under the pointer are underlined, with a pointing hand;
 click to open. Web and mail links (OSC 8 hyperlinks first, then URLs in
-the text) open in your browser or mail app. Otherwise a path to a file or
+the text) open in your browser or mail app, or web links in a
+[web pane](browser.md) with `links = "nyx"` in the config. Otherwise a path to a file or
 directory that exists opens in a new tab: a file in NyX's editor (or the
 `[finder] editor`), at its line and column when the text gives them, a
 directory as a shell there. A file an editor in a tab of the window has

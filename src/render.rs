@@ -1823,15 +1823,16 @@ impl Surface {
                 items: &self.image_items,
                 panes: &self.panes,
             };
-            // Pane backdrops, chrome, the watermark, images under backgrounds, cell
+            // Pane backdrops, the watermark, chrome, images under backgrounds, cell
             // backgrounds, images under text, text, images over text. The
             // backdrops go first so the dividers and inactive-pane dimming,
-            // which lie inside the pane areas, stay visible over them.
+            // which lie inside the pane areas, stay visible over them. The
+            // watermark goes under the chrome: a web pane's bands cover it.
             draw_layer(&mut pass, gpu, quads, l.backdrop_quads..l.quads_end, None, 0..0);
-            draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
             if let (Some(_), Some(mark)) = (self.mark_rect, &self.mark) {
                 mark.draw(&mut pass, gpu);
             }
+            draw_layer(&mut pass, gpu, quads, 0..l.pane_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowBackground);
             draw_layer(&mut pass, gpu, quads, l.pane_quads..l.preedit_quads, None, 0..0);
             images.draw(&mut pass, gpu, ImageLayer::BelowText);

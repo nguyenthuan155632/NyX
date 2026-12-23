@@ -50,5 +50,18 @@ and lets the app terminate only if it called `exit()`; with no handler it
 terminates as before. NyX uses this to show its confirmation when a program
 is still running.
 
+### The patch: a key press sent round again
+
+A web view in the window sends a key press its page made nothing of through
+`NSApplication` once more, some time later. If the keys went to winit's view
+in between, it would type what the page already had. Patched, `keyDown:` first
+asks a function the app registers with
+`winit::platform::macos::set_key_down_filter`, giving it the event's timestamp
+and key code, and returns at once when that says no
+(`src/platform_impl/macos/view.rs`, `src/platform/macos.rs`). With no function
+registered nothing changes.
+
+### The patch: resizes inside an event handler
+
 A resize or a scale change that arrives while the app is inside its event
 handler (a modal dialog) is queued instead of calling the handler again.

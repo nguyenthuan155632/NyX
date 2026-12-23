@@ -138,6 +138,15 @@ pub fn view_command(cfg: &Config, root: PathBuf, file: &str, reach: &Reach, pane
     environment(cmd, cfg, Some(root), reach, pane)
 }
 
+/// The command for web pane `pane`: this binary run as `nyx web-pane
+/// --hold` in `cwd`, which waits under the page and shows nothing.
+pub fn web_command(cfg: &Config, cwd: Option<PathBuf>, reach: &Reach, pane: u64) -> nyx_pty::Command {
+    let exe = builtin_editor_exe(reach.exe.as_deref(), std::env::current_exe().ok().as_deref());
+    let mut cmd = nyx_pty::Command::new(exe);
+    cmd.args(crate::cli::WEB_PANE);
+    environment(cmd, cfg, cwd, reach, pane)
+}
+
 /// Runs the editor command line in `$1` on the other arguments and, when
 /// it cannot be found, says so until Return is pressed.
 const EDIT_SCRIPT: &str = r#"e=$1
@@ -1109,6 +1118,17 @@ mod tests {
         // Without the socket's binary, this one.
         let cmd = edit_command(&cfg, editor(&cfg), "/tmp".into(), "a.txt", None, &Reach::default(), 1);
         assert_eq!(cmd.get_program(), std::env::current_exe().ok().as_deref().map(Path::as_os_str));
+    }
+
+    #[test]
+    fn web_command_runs_what_holds_a_web_pane() {
+        let exe = Path::new("/bin/ls");
+        let reach = Reach { socket: None, exe: Some(exe.into()) };
+        let cmd = web_command(&Config::default(), Some("/tmp/root".into()), &reach, 1);
+        assert_eq!(cmd.get_program(), Some(exe.as_os_str()));
+        let args: Vec<_> = cmd.get_args().iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, crate::cli::WEB_PANE);
+        assert_eq!(cmd.get_cwd(), Some(Path::new("/tmp/root")));
     }
 
     #[test]
