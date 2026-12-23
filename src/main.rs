@@ -113,6 +113,8 @@ enum UserEvent {
     Paths,
     /// Something happened in a preview's web view (see `webview::Event`).
     Preview,
+    /// The Chrome profile was deleted, or why not.
+    ChromeCleared(Result<(), String>),
     /// Something happened in a web pane's view (see `browser::Event`).
     Browser,
     /// `nyx web` was run in one of this app's panes: send the reply back.
@@ -337,11 +339,16 @@ struct Pane {
     web: Option<Web>,
 }
 
+/// What a page the person opens is, unless they choose another kind.
+const PERSONS: (browsing::Profile, browsing::Engine) = (browsing::Profile::Person, browsing::Engine::WebKit);
+
 /// A web pane's page, and what the app keeps beside it. Its view is in
 /// `App::browsers`.
 struct Web {
     page: browsing::Page,
     profile: browsing::Profile,
+    /// What draws the page, for as long as the pane is there.
+    engine: browsing::Engine,
     /// The terminal pane whose `nyx web` commands the page takes.
     owner: Option<u64>,
     zoom: f64,
@@ -387,11 +394,12 @@ struct Keeps {
 }
 
 impl Web {
-    fn new(profile: browsing::Profile, agent: Option<(u64, String)>, shared: &browsing::Shared) -> Web {
+    fn new((profile, engine): (browsing::Profile, browsing::Engine), agent: Option<(u64, String)>, shared: &browsing::Shared) -> Web {
         let (owner, name) = agent.unzip();
         Web {
-            page: browsing::Page::new(profile, name, shared),
+            page: browsing::Page::new(profile, name, shared).on(engine),
             profile,
+            engine,
             owner,
             zoom: 1.0,
             asked: String::new(),
@@ -1214,6 +1222,8 @@ struct App {
     git: mpsc::Sender<GitRequest>,
     /// Glass values show in the status bar for a moment after a change.
     glass_flash: status::Flash,
+    /// What the status bar says for a moment.
+    says: (String, status::Flash),
     /// Startup work begun before the event loop.
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
@@ -1260,7 +1270,7 @@ struct App {
     renders: u64,
     /// The views of the web panes. Never let go before their panes: they
     /// hold live pages.
-    browsers: HashMap<u64, webview::browser::Browser>,
+    browsers: HashMap<u64, webview::view::View>,
     /// What all pages are given.
     browsing: browsing::Shared,
     /// The commands of `nyx web` and the replies to them.
@@ -2344,7 +2354,7 @@ impl App {
                             match self.panes.get(&id).and_then(|p| p.web.as_ref()) {
                                 Some(web) => {
                                     let agent = web.profile == browsing::Profile::Agent;
-                                    session::Saved::Web(self.pane_cwd(id), session::WebPage { url: web.url().to_string(), agent, state: web.keeps.state.clone() })
+                                    session::Saved::Web(self.pane_cwd(id), session::WebPage { url: web.url().to_string(), agent, chrome: web.engine == browsing::Engine::Chrome, state: web.keeps.state.clone() })
                                 }
                                 None => (self.pane_cwd(id), self.pane_edit(id)).into(),
                             }
@@ -2957,7 +2967,10 @@ impl App {
                 command: shell
                     .and_then(|p| p.commands.last)
                     .map(|c| (c.label(), c.failed())),
-                segments: shell.map_or_else(Vec::new, |p| p.segments.texts()),
+                segments: {
+                    let says = self.says.1.visible(Instant::now()).then(|| self.says.0.clone());
+                    says.into_iter().chain(shell.map_or_else(Vec::new, |p| p.segments.texts())).collect()
+                },
                 cols: shell.map_or(0, |p| p.grid.0),
                 lines: shell.map_or(0, |p| p.grid.1),
                 pane_count: win.rects.len(),
@@ -3231,6 +3244,30 @@ impl App {
             Ok(()) => self.saved_glass = self.glass,
             Err(err) => eprintln!("nyx: cannot save glass settings: {err}"),
         }
+    }
+
+    /// The status bars say `what` for a moment.
+    fn say(&mut self, what: String) {
+        self.says.0 = what;
+        self.says.1.show(Instant::now());
+        for win in self.windows.values() {
+            win.window.request_redraw();
+        }
+    }
+
+    /// Agents open their next new page in the other engine, from now on and
+    /// after a restart. A page that is there stays as it is.
+    fn switch_engine(&mut self) {
+        use browsing::Engine;
+        let to = if self.config.browser.agent_engine == Engine::WebKit { Engine::Chrome } else { Engine::WebKit };
+        self.config.browser.agent_engine = to;
+        let how = if to == Engine::Chrome { ", where they act without asking you" } else { ", where they ask you first" };
+        let mut says = format!("Agents open new pages in {}{how}", to.name());
+        if let Err(err) = config::save_agent_engine(to) {
+            eprintln!("nyx: cannot save the engine of agents: {err}");
+            says.push_str(" (until NyX quits: the config file was not changed)");
+        }
+        self.say(says);
     }
 
     fn request_git(&mut self, id: u64) {
@@ -3784,13 +3821,18 @@ impl App {
                     self.edit_address(id);
                 }
                 None => {
-                    self.open_web_tab(wid, browsing::Profile::Person, None, true);
+                    self.open_web_tab(wid, PERSONS, None, true);
                 }
             },
+            Action::ChromePage => {
+                self.give_keys_to_pane(wid);
+                self.open_web_tab(wid, (browsing::Profile::Person, browsing::Engine::Chrome), None, true);
+            }
+            Action::SwitchEngine => self.switch_engine(),
             Action::ToggleWebPanes => self.toggle_web_panes(wid),
             Action::PrivateTab => {
                 self.give_keys_to_pane(wid);
-                self.open_web_tab(wid, browsing::Profile::Private, None, true);
+                self.open_web_tab(wid, (browsing::Profile::Private, browsing::Engine::WebKit), None, true);
             }
             Action::WebHistory => self.web_list(wid, ui::webextras::ListKind::History),
             Action::Bookmarks => self.web_list(wid, ui::webextras::ListKind::Bookmarks),
@@ -6426,7 +6468,7 @@ impl App {
             Hit::NewTab => self.run(event_loop, wid, Action::NewTab),
             Hit::NewFile => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::NewWebTab => {
-                self.open_web_tab(wid, browsing::Profile::Person, None, true);
+                self.open_web_tab(wid, PERSONS, None, true);
             }
             Hit::FinderButton => self.run(event_loop, wid, Action::ToggleFinder),
             Hit::HistoryButton => self.run(event_loop, wid, Action::ToggleHistory),
@@ -7259,8 +7301,8 @@ impl App {
     /// A new tab holding one web pane, in front: loading `url`, or empty
     /// with its address being edited. Not `front`: the tab in front stays,
     /// and the page loads behind it.
-    fn open_web_tab(&mut self, wid: WindowId, profile: browsing::Profile, url: Option<&str>, front: bool) -> Option<u64> {
-        let id = self.add_web_tab(wid, profile, front)?;
+    fn open_web_tab(&mut self, wid: WindowId, kind: (browsing::Profile, browsing::Engine), url: Option<&str>, front: bool) -> Option<u64> {
+        let id = self.add_web_tab(wid, kind, front)?;
         match url {
             Some(url) => self.on_page(id, |page, _| page.go(url)),
             None => self.edit_address(id),
@@ -7269,14 +7311,14 @@ impl App {
     }
 
     /// A new tab holding one web pane with nothing in it yet.
-    fn add_web_tab(&mut self, wid: WindowId, profile: browsing::Profile, front: bool) -> Option<u64> {
+    fn add_web_tab(&mut self, wid: WindowId, kind: (browsing::Profile, browsing::Engine), front: bool) -> Option<u64> {
         let before = self.focused_pane(wid);
         let cwd = before.and_then(|id| self.pane_cwd(id));
         let win = self.windows.get(&wid)?;
         let (metrics, rect) = (win.metrics, win.content().inset(self.config.padding * win.scale()));
         let id = self.next_pane;
         self.next_pane += 1;
-        let web = Web::new(profile, None, &self.browsing);
+        let web = Web::new(kind, None, &self.browsing);
         match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
             Err(err) => {
@@ -7301,8 +7343,8 @@ impl App {
 
     /// The page for the program `name` in terminal pane `owner`: a web pane
     /// on its right, in its tab. The focus stays where it is.
-    fn open_agent_page(&mut self, owner: u64, name: &str) -> Option<u64> {
-        let web = Web::new(browsing::Profile::Agent, Some((owner, name.to_string())), &self.browsing);
+    fn open_agent_page(&mut self, owner: u64, name: &str, engine: browsing::Engine) -> Option<u64> {
+        let web = Web::new((browsing::Profile::Agent, engine), Some((owner, name.to_string())), &self.browsing);
         self.add_page_beside(owner, web)
     }
 
@@ -7342,11 +7384,11 @@ impl App {
 
     /// A page an agent opened that no terminal drives any more (NyX was
     /// started again, or its terminal ended), in the tab of terminal pane
-    /// `owner`: that terminal's from now on.
-    fn adopt_page(&mut self, owner: u64) -> Option<u64> {
+    /// `owner`: that terminal's from now on. Only one drawn by `engine`.
+    fn adopt_page(&mut self, owner: u64, engine: browsing::Engine) -> Option<u64> {
         let win = self.windows.get(&self.panes.get(&owner)?.window)?;
         let ids = win.tabs.iter().find(|t| t.tree.contains(owner))?.tree.ids();
-        let id = webpanes::adopted(ids.into_iter().filter_map(|id| self.web(id).map(|w| (id, w.profile, w.owner))))?;
+        let id = webpanes::adopted(ids.into_iter().filter_map(|id| self.web(id).filter(|w| w.engine == engine).map(|w| (id, w.profile, w.owner))))?;
         let web = self.web_mut(id)?;
         web.owner = Some(owner);
         // The page of the session that was never shown: another opens now.
@@ -7370,7 +7412,8 @@ impl App {
         page: &session::WebPage,
     ) -> Result<Pane, Box<dyn Error>> {
         let profile = if page.agent { browsing::Profile::Agent } else { browsing::Profile::Person };
-        let mut web = Web::new(profile, None, &self.browsing);
+        let engine = if page.chrome { browsing::Engine::Chrome } else { browsing::Engine::WebKit };
+        let mut web = Web::new((profile, engine), None, &self.browsing);
         if browsing::host(&page.url).is_some() || browsing::maker(&page.url).is_some() {
             web.later = true;
             web.asked = page.url.clone();
@@ -7388,7 +7431,7 @@ impl App {
     /// so, else where the system opens it.
     fn follow_link(&mut self, wid: WindowId, url: &str) {
         if self.config.browser.links == config::Links::Nyx && browsing::host(url).is_some() {
-            self.open_web_tab(wid, browsing::Profile::Person, Some(url), true);
+            self.open_web_tab(wid, PERSONS, Some(url), true);
         } else {
             open_link(url);
         }
@@ -7523,6 +7566,9 @@ impl App {
         let wid = pane.window;
         if let Some(web) = pane.web.as_mut() {
             web.rev += 1;
+            if let Some(browser) = self.browsers.get(&id) {
+                browser.driven(matches!(web.page.view().driver, browsing::Driver::Agent(_)));
+            }
         }
         self.sync_title(wid);
         self.redraw(wid);
@@ -7563,22 +7609,31 @@ impl App {
             return false;
         };
         let shared = self.config.browser.agent_profile == config::AgentProfile::Shared;
-        let (profile, zoom) = (webpanes::store_of(web.profile, shared), web.zoom);
+        let (profile, zoom, engine) = (webpanes::store_of(web.profile, shared), web.zoom, web.engine);
+        let driven = matches!(web.page.view().driver, browsing::Driver::Agent(_));
         let Some(content) = self.windows.get(&wid).and_then(|w| content_view(&w.window)) else {
             return false;
         };
-        let Some(browser) = webview::browser::Browser::new(&content, id, profile) else {
+        let browser = match engine {
+            browsing::Engine::WebKit => webview::browser::Browser::new(&content, id, profile).map(|browser| {
+                browser.downloads(true);
+                browser.permissions(true);
+                browser.dialogs(false);
+                webview::view::View::WebKit(browser)
+            }),
+            // It has one profile, which is none of the stores of WebKit's.
+            browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id).map(webview::view::View::Chrome),
+        };
+        let Some(browser) = browser else {
             return false;
         };
-        browser.downloads(true);
-        browser.permissions(true);
-        browser.dialogs(false);
+        browser.driven(driven);
         if zoom != 1.0 {
             browser.set_zoom(zoom);
         }
         // Not when NyX starts: that would load WebKit for one who only wants
         // a terminal. Pages do not wait for the rules.
-        if self.config.browser.block_ads && !std::mem::replace(&mut self.ads_asked, true) {
+        if engine == browsing::Engine::WebKit && self.config.browser.block_ads && !std::mem::replace(&mut self.ads_asked, true) {
             let hosts = adblock::hosts(adblock::HOSTS);
             webview::browser::rules_compile(&format!("nyx-ads-{}", adblock::version(adblock::HOSTS)), &adblock::rules(&hosts));
         }
@@ -8120,6 +8175,12 @@ impl App {
         let program = pane.git.process.clone().or_else(|| pane.pty.live_shell_pid().and_then(git::foreground_job));
         let name = webpanes::agent_name(program.as_deref());
         let page = self.panes.values().find(|p| p.web.as_ref().is_some_and(|w| w.owner == Some(web.pane))).map(|p| p.id);
+        // One of the other engine that was named is another page: the one
+        // before stays, as the person's. Not while they have it: then the agent
+        // is to wait, in whatever page.
+        let other = |w: &Web| more.engine.is_some_and(|e| e != w.engine) && !matches!(w.page.view().driver, browsing::Driver::Paused(_));
+        let left = page.filter(|&id| self.web(id).is_some_and(other));
+        let page = page.filter(|_| left.is_none());
         let id = match page {
             Some(id) => id,
             None if let browsing::Command::Open(url) = &command => {
@@ -8127,7 +8188,21 @@ impl App {
                 if browsing::host(url).is_none() {
                     return "error  only http and https addresses open here".into();
                 }
-                match self.adopt_page(web.pane).or_else(|| self.open_agent_page(web.pane, &name)) {
+                let engine = more.engine.unwrap_or(self.config.browser.agent_engine);
+                // Never in the other one instead: that has other logins, and
+                // other rules.
+                if engine == browsing::Engine::Chrome
+                    && let Err(why) = webview::chrome::ready()
+                {
+                    return format!("error  {why}");
+                }
+                if let Some(left) = left {
+                    if let Some(web) = self.web_mut(left) {
+                        web.owner = None;
+                    }
+                    self.on_page(left, |page, now| page.leave("another page was opened", now));
+                }
+                match self.adopt_page(web.pane, engine).or_else(|| self.open_agent_page(web.pane, &name, engine)) {
                     Some(id) => id,
                     None => return "error  NyX could not open a web pane".into(),
                 }
@@ -8207,7 +8282,7 @@ impl App {
 
     /// Read what pane `id`'s page is at now from its view.
     fn look_at_page(&mut self, id: u64) {
-        let Some(mut state) = self.browsers.get(&id).map(webview::browser::Browser::state) else {
+        let Some(mut state) = self.browsers.get(&id).map(webview::view::View::state) else {
             return;
         };
         state.progress = webpanes::step(state.progress);
@@ -8225,7 +8300,7 @@ impl App {
 
     /// Read what pane `id`'s page fetches now, which nothing tells of.
     fn look_at_loads(&mut self, id: u64) {
-        let fetching = self.browsers.get(&id).map(webview::browser::Browser::fetching);
+        let fetching = self.browsers.get(&id).map(webview::view::View::fetching);
         if let (Some(fetching), Some(web)) = (fetching, self.web_mut(id)) {
             web.page.fetches(fetching);
         }
@@ -8311,11 +8386,11 @@ impl App {
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
-                    let profile = web.profile;
+                    let kind = (web.profile, web.engine);
                     match web.page.new_window(&url, asked, Instant::now()) {
                         browsing::Window::Here(effects) => self.web_effects(pane, effects),
                         browsing::Window::Tab(opener) => {
-                            if let Some(id) = self.add_web_tab(wid, profile, front) {
+                            if let Some(id) = self.add_web_tab(wid, kind, front) {
                                 self.on_page(id, |page, _| page.go_from(&url, opener));
                             }
                         }
@@ -8349,6 +8424,11 @@ impl App {
                     if kind == webview::browser::Dialog::Leave && matches!(web.page.view().driver, browsing::Driver::Agent(_)) {
                         // What is there is the agent's, which goes on.
                         webview::browser::dialog_answer(id, webview::browser::Answer::Ok);
+                        continue;
+                    }
+                    if web.page.dismisses(kind, &message) {
+                        webview::browser::dialog_answer(id, webview::browser::Answer::Cancel);
+                        self.web_redraw(pane);
                         continue;
                     }
                     if !web.page.view().loading {
@@ -8389,7 +8469,7 @@ impl App {
         for id in ids {
             let wake = |app: &App| {
                 let page = &app.web(id)?.page;
-                let shown = app.browsers.get(&id).is_some_and(webview::browser::Browser::visible);
+                let shown = app.browsers.get(&id).is_some_and(webview::view::View::visible);
                 page.wake().filter(|_| webpanes::wakes(page.view().driver, shown))
             };
             if wake(self).is_some_and(|at| at <= now) {
@@ -8608,7 +8688,7 @@ impl App {
             webpanes::Toggle::Hide => true,
             webpanes::Toggle::Show => false,
             webpanes::Toggle::Open => {
-                let web = Web::new(browsing::Profile::Person, None, &self.browsing);
+                let web = Web::new(PERSONS, None, &self.browsing);
                 if let Some(id) = self.add_page_beside(focus, web) {
                     self.focus_pane(wid, id);
                     self.edit_address(id);
@@ -8643,11 +8723,11 @@ impl App {
         let Some((wid, web)) = self.panes.get(&id).and_then(|p| Some((p.window, p.web.as_ref()?))) else {
             return;
         };
-        let profile = web.profile;
+        let kind = (web.profile, web.engine);
         match item {
             MenuItem::OpenLinkInNewTab => {
                 if let Some(url) = link.filter(|url| browsing::host(url).is_some()) {
-                    self.open_web_tab(wid, profile, Some(&url), false);
+                    self.open_web_tab(wid, kind, Some(&url), false);
                 }
             }
             MenuItem::CopyAddress => {
@@ -8706,6 +8786,9 @@ impl App {
         };
         if matches!(web.page.view().driver, browsing::Driver::Agent(_)) {
             return;
+        }
+        if web.engine == browsing::Engine::Chrome {
+            return self.on_page(id, |page, now| page.refused("", "NyX has no inspector for a page in Chrome", now));
         }
         if let Some(browser) = self.browsers.get(&id) {
             web.inspectable = browser.set_inspectable(true) && browser.inspect();
@@ -8797,7 +8880,7 @@ impl App {
         let here = self.windows.get(&wid).and_then(|w| w.tabs.get(w.active)).map(|t| t.tree.ids()).unwrap_or_default();
         let web = focus.into_iter().chain(here).find(|&id| self.web(id).is_some());
         self.give_keys_to_pane(wid);
-        let Some(id) = web.or_else(|| self.open_web_tab(wid, browsing::Profile::Person, None, true)) else {
+        let Some(id) = web.or_else(|| self.open_web_tab(wid, PERSONS, None, true)) else {
             return;
         };
         let open = self.web(id).and_then(|w| w.tools.list.as_ref()).is_some_and(|l| l.shown.kind == kind);
@@ -9015,6 +9098,12 @@ impl App {
                 webview::browser::clear_data(Profile::Agent, what.cookies, what.cache);
             }
         }
+        if what.chrome == Some(true) {
+            let proxy = self.proxy.clone();
+            webview::chrome::delete_profile(move |result| {
+                let _ = proxy.send_event(UserEvent::ChromeCleared(result));
+            });
+        }
         self.update_web_list(id);
         self.web_redraw(id);
     }
@@ -9064,7 +9153,7 @@ impl App {
             }
             Extra::ListClear => {
                 let separate = self.config.browser.agent_profile == config::AgentProfile::Separate;
-                let sheet = webtools::clear_sheet(separate);
+                let sheet = webtools::clear_sheet(separate, webview::chrome::has_profile());
                 let room = self.sheet_has_room(id, sheet);
                 if let Some(list) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()) {
                     list.shown.cramped = (!room).then_some(sheet);
@@ -9076,12 +9165,13 @@ impl App {
                     self.web_redraw(id);
                 }
             }
-            Extra::ClearHistory | Extra::ClearCookies | Extra::ClearCache | Extra::ClearAgents => {
+            Extra::ClearHistory | Extra::ClearCookies | Extra::ClearCache | Extra::ClearAgents | Extra::ClearChrome => {
                 if let Some(clear) = self.web_mut(id).and_then(|w| w.tools.list.as_mut()?.shown.clear.as_mut()) {
                     match hit {
                         Extra::ClearHistory => clear.history ^= true,
                         Extra::ClearCookies => clear.cookies ^= true,
                         Extra::ClearCache => clear.cache ^= true,
+                        Extra::ClearChrome => clear.chrome = clear.chrome.map(|on| !on),
                         _ => clear.agents = clear.agents.map(|on| !on),
                     }
                     self.web_redraw(id);
@@ -9304,7 +9394,7 @@ impl App {
     /// Pane `id`'s page, or a frame in it, was not left: when it was the
     /// page, nothing comes of the load. Whether it was.
     fn page_is_kept(&mut self, id: u64) -> bool {
-        if !self.browsers.get(&id).is_some_and(webview::browser::Browser::rests) {
+        if !self.browsers.get(&id).is_some_and(webview::view::View::rests) {
             return false;
         }
         self.page_stays(id);
@@ -9362,7 +9452,7 @@ impl App {
         if driven {
             return self.on_page(pane, |page, now| page.files_asked(id, host, many, folders, browsing::sendable, now));
         }
-        let shown = self.browsers.get(&pane).is_some_and(webview::browser::Browser::visible);
+        let shown = self.browsers.get(&pane).is_some_and(webview::view::View::visible);
         let content = self.panes.get(&pane).and_then(|p| self.windows.get(&p.window)).and_then(|w| content_view(&w.window));
         let opens = shown
             && content.is_some_and(|c| webview::filepanel::choose(&c, (pane, id), &webpanes::choose_files(host, many), many, folders));
@@ -9375,7 +9465,7 @@ impl App {
     /// for each click of the person, where it could show a message too.
     fn print_asked(&mut self, pane: u64, id: u64) {
         let room = self.web_bands_with(pane, Some(&Default::default())).is_some_and(|(b, _)| b.dialog.is_some());
-        let shown = self.browsers.get(&pane).is_some_and(webview::browser::Browser::visible);
+        let shown = self.browsers.get(&pane).is_some_and(webview::view::View::visible);
         let may = room && shown && self.web_mut(pane).is_some_and(|w| w.page.prints(Instant::now()));
         if may && self.browsers.get(&pane).is_some_and(|b| b.print_asked(id)) {
             return;
@@ -9394,7 +9484,7 @@ impl App {
     /// where the pane has it now, and gets the keys back.
     fn page_returned(&mut self, wid: WindowId, id: u64) {
         // It is in no window for a moment on its way there too.
-        if self.browsers.get(&id).is_none_or(webview::browser::Browser::is_full) {
+        if self.browsers.get(&id).is_none_or(webview::view::View::is_full) {
             return;
         }
         let Some(win) = self.windows.get_mut(&wid) else {
@@ -9411,9 +9501,13 @@ impl App {
     /// agent drives it: the page could change under the panel.
     fn print_page(&mut self, id: u64) {
         let driven = self.web(id).is_none_or(|w| matches!(w.page.view().driver, browsing::Driver::Agent(_)));
-        if let Some(browser) = self.browsers.get(&id).filter(|_| !driven) {
-            browser.print();
+        let Some(browser) = self.browsers.get(&id).filter(|_| !driven) else {
+            return;
+        };
+        if browser.engine() == browsing::Engine::Chrome {
+            return self.on_page(id, |page, now| page.refused("", "NyX does not print a page in Chrome", now));
         }
+        browser.print();
     }
 }
 
@@ -9532,6 +9626,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Files(wid, job, result) => self.files_done(wid, job, result),
             UserEvent::Preview => self.preview_events(),
             UserEvent::Browser => self.browser_events(),
+            UserEvent::ChromeCleared(result) => self.say(result.map_or_else(|why| why, |()| "The Chrome profile is deleted".into())),
             UserEvent::Web(web, reply, asked) => {
                 // Held up (a question of NyX's was open), its sender was
                 // told that NyX is busy: it must not run after all.
@@ -9642,14 +9737,16 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.preview_look(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
-        match self.glass_flash.poll(now) {
-            status::FlashPoll::Expired => {
-                for win in self.windows.values() {
-                    win.window.request_redraw();
+        for flash in [&mut self.glass_flash, &mut self.says.1] {
+            match flash.poll(now) {
+                status::FlashPoll::Expired => {
+                    for win in self.windows.values() {
+                        win.window.request_redraw();
+                    }
                 }
+                status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
+                status::FlashPoll::Idle => {}
             }
-            status::FlashPoll::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
-            status::FlashPoll::Idle => {}
         }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -9663,6 +9760,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.end_downloads();
         self.stores.save();
+        webview::chrome::quit();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
@@ -10272,6 +10370,7 @@ fn main() {
         saved_glass: config.glass,
         font_size: config.font_size,
         glass_flash: status::Flash::default(),
+        says: Default::default(),
         config,
         gpu: None,
         windows: HashMap::new(),
@@ -10434,7 +10533,7 @@ mod tests {
         let mut sites = sitesettings::Sites::default();
         sites.set_ads_off("b.test", true);
         sites.set_zoom("b.test", 1.5);
-        let mut web = Web::new(browsing::Profile::Private, None, &browsing::Shared::default());
+        let mut web = Web::new((browsing::Profile::Private, browsing::Engine::WebKit), None, &browsing::Shared::default());
         assert_eq!((web.ads_off(&sites, "b.test"), web.zoom_of(&sites, "b.test")), (true, 1.5), "what is stored holds here too");
         for (host, off, zoom) in [("a.test", true, 2.0), ("b.test", false, 1.0)] {
             web.keeps.ads.insert(host.into(), off);

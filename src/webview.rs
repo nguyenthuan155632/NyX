@@ -46,7 +46,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
 
 pub mod browser;
+pub mod chrome;
 pub mod filepanel;
+pub mod view;
 
 /// A rectangle in points, as AppKit takes it.
 #[repr(C)]

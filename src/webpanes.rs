@@ -299,7 +299,7 @@ pub fn repeats(used: KeyUse) -> bool {
     use Action::*;
     match used {
         KeyUse::Zoom(_) | KeyUse::FindStep(_) => true,
-        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | PageSource | Inspect | Print | Downloads),
+        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | ChromePage | SwitchEngine | PageSource | Inspect | Print | Downloads),
         _ => false,
     }
 }

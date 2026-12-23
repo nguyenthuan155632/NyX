@@ -40,6 +40,7 @@ watermark = true      # the NyX mark behind the text
 # links = "system"    # where a ⌘-clicked web link opens: "system" (your browser) or "nyx"
 # search = "https://duckduckgo.com/?q="  # what the address row puts before words to search for
 # agent_profile = "shared"  # logins of the pages agents open: "shared" (yours) or "separate"
+# agent_engine = "webkit"   # what shows the pages agents open: "webkit" or "chrome"
 # block_ads = true    # block requests to known ad and tracking hosts in web pages
 
 # [colors]
@@ -95,6 +96,13 @@ opens. With `"shared"` they are yours: the agent can read and do what you
 can on every site you are signed in to, once that site is allowed. With
 `"separate"` agents have logins of their own (see
 [Logins](browser.md#logins)). A change counts for pages opened after it.
+
+`agent_engine` says what shows a page that an agent opens with a plain
+`nyx web open`: `"webkit"` or `"chrome"`. **In a Chrome page agents act without
+asking you**, and have the logins of the Chrome profile, not yours:
+`agent_profile` does not count there (see [Chrome pages](browser.md#chrome-pages)).
+⌥⌘E switches it while NyX runs and writes it here. Pages that are open stay
+what they are.
 
 `block_ads` keeps web pages from loading anything from hosts known for ads
 and tracking. The shield in the address row turns it off for one site.

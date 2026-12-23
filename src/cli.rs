@@ -70,6 +70,10 @@ Drive the web page beside this terminal
 
 Usage:
   nyx web open URL           open URL and list its references
+  nyx web open --chrome URL  the same in Chrome, where nothing is asked of the
+                             person; --webkit in WebKit. Without either: the
+                             page you have, or what agent_engine in the config
+                             says
   nyx web read [REF...]      print the page's text, or only these elements'
   nyx web read --part N      print part N of a page too long for one reply
   nyx web click REF          click an element
@@ -79,7 +83,8 @@ Usage:
   nyx web click REF --file PATH
                              click it and, when the page asks for a file
                              because of that, give it this one; again for more
-                             files. The person is asked first, every time
+                             files. The person is asked first, every time,
+                             but not in Chrome
   nyx web scroll [up|down|top|bottom] [N] [REF]
                              scroll the page N screens (default: down, 1), or
                              the element REF or what scrolls around it

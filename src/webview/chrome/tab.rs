@@ -1,0 +1,1479 @@
+//! One page of the shared Chrome, as a pane has it: a thread of its own takes
+//! what the app wants of it and what Chrome tells of it, in one line, and
+//! never keeps the app waiting. What happens in the page is told with the same
+//! events as a WebKit view's (see `browser::Event`), so that `browsing::Page`
+//! needs not know which it is.
+//!
+//! What a page may not do is stopped here, in the browser and not by the
+//! page's own script:
+//! - Every document, also after a redirect, is stopped before it is asked for
+//!   when its address is not one of the web, and a form is not sent twice
+//!   (see `paused`).
+//! - A window it opens stands still from the start and is closed; where it was
+//!   to go opens as the app says (see `windowed`).
+//! - A chooser for files, a dialog and a download wait for the app.
+//! - Sign-ins that a server asks for and bad certificates are declined.
+//! - Permissions are denied for all of Chrome (see `engine`).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use nyx_sight::cdp::Subscription;
+use nyx_sight::{Viewport, base64};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::engine::{Engine, Opened, SCALE, lock};
+use super::live::Live;
+use crate::pagescript;
+use crate::webmarks::Marks;
+use crate::webview::browser::{self, Answer, Dialog, Event, Failure, Fetched, Loads, State};
+
+/// The world NyX's scripts run in, apart from the page's.
+const WORLD: &str = "NyX";
+const VIEW: &str = include_str!("world.js");
+/// How long a window has to say where it goes.
+const WINDOW: Duration = Duration::from_secs(3);
+/// How soon the history is asked for again while Chrome puts a new page in the
+/// place of the old one, and how often at most.
+const SWAPS: Duration = Duration::from_millis(10);
+const MOST_SWAPS: u32 = 200;
+/// Most addresses remembered with the time they were asked for.
+const MOST_ASKED: usize = 64;
+/// Most scripts that wait for a page to run in.
+const MOST_HELD: usize = 256;
+/// What is told of a Chrome that is gone.
+const STOPPED: &str = "Chrome stopped; loading the page again starts it";
+const CRASHED: &str = "The page crashed; it can be loaded again";
+const NOT_AGAIN: &str = "Loading it again would send the form again";
+const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
+
+/// What a page session is listened to for.
+const HEARS: &[&str] = &[
+    "Fetch.authRequired",
+    "Fetch.requestPaused",
+    "Inspector.targetCrashed",
+    "Network.loadingFailed",
+    "Network.loadingFinished",
+    "Network.requestWillBeSent",
+    "Network.responseReceived",
+    "Page.domContentEventFired",
+    "Page.fileChooserOpened",
+    "Page.frameAttached",
+    "Page.frameDetached",
+    "Page.frameNavigated",
+    "Page.frameStartedNavigating",
+    "Page.frameStoppedLoading",
+    "Page.javascriptDialogClosed",
+    "Page.javascriptDialogOpening",
+    "Page.loadEventFired",
+    "Page.navigatedWithinDocument",
+    "Page.windowOpen",
+    "Runtime.bindingCalled",
+    "Runtime.executionContextCreated",
+    "Runtime.executionContextDestroyed",
+    "Runtime.executionContextsCleared",
+    "Security.certificateError",
+    "Target.attachedToTarget",
+    "Target.detachedFromTarget",
+];
+/// The same of the browser itself.
+const HEARS_OF_ALL: &[&str] = &["Browser.downloadProgress", "Browser.downloadWillBegin", "Target.targetInfoChanged"];
+
+/// What the tab tells the app.
+pub enum Told {
+    Event(Event),
+    /// A picture for `Event::Shot`, before its marks are drawn.
+    Shot { tag: u64, png: Option<Vec<u8>>, marks: Option<Marks> },
+    /// There is a newer picture of the page (see `Live::take`).
+    Picture,
+    /// The pointer's shape, as CSS names it.
+    Shape(String),
+    /// Where text goes: x, y, width and height in the view.
+    Caret([f64; 4]),
+    List(List),
+    /// For the person's clipboard.
+    Copied(String),
+}
+
+/// A list the page wants the person to choose from.
+#[derive(Debug, Deserialize)]
+pub struct List {
+    /// Its top left, in the view.
+    pub at: [f64; 2],
+    pub rows: Vec<Row>,
+    /// The row chosen now.
+    pub on: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Row {
+    pub name: String,
+    pub off: bool,
+    pub group: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub option: bool,
+    pub ctrl: bool,
+    pub cmd: bool,
+    pub shift: bool,
+}
+
+impl Mods {
+    fn bits(self) -> u8 {
+        u8::from(self.option) | u8::from(self.ctrl) << 1 | u8::from(self.cmd) << 2 | u8::from(self.shift) << 3
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    None,
+    Left,
+    Middle,
+    Right,
+}
+
+impl Button {
+    fn name(self) -> &'static str {
+        match self {
+            Button::None => "none",
+            Button::Left => "left",
+            Button::Middle => "middle",
+            Button::Right => "right",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        match self {
+            Button::None => 0,
+            Button::Left => 1,
+            Button::Right => 2,
+            Button::Middle => 4,
+        }
+    }
+}
+
+/// What the person does in the view. Places are in its points, from the top
+/// left.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Move { x: f64, y: f64, held: Button, mods: Mods },
+    Press { x: f64, y: f64, button: Button, clicks: u32, mods: Mods },
+    Release { x: f64, y: f64, button: Button, clicks: u32, mods: Mods },
+    Wheel { x: f64, y: f64, dx: f64, dy: f64, mods: Mods },
+    Key(KeyPress),
+    KeyUp(KeyPress),
+    /// An input method shows what it composes; nothing ends it.
+    Compose { text: String, from: usize, to: usize },
+    /// Text that no single key makes.
+    Text(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyPress {
+    /// As a page knows it: `key`, `code` and the old number.
+    pub key: String,
+    pub code: &'static str,
+    pub number: u32,
+    /// What it types.
+    pub text: String,
+    pub mods: Mods,
+    pub repeat: bool,
+    pub keypad: bool,
+    /// What it does in a text, as Chrome names it (`moveLeft`).
+    pub commands: Vec<String>,
+}
+
+/// What the app wants of the page, and what Chrome tells of it.
+pub enum Msg {
+    Load { url: String, made: bool },
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Eval { tag: u64, script: String, gesture: bool },
+    Shot { tag: u64, marks: Option<Marks> },
+    Size { width: f64, height: f64 },
+    Zoom(f64),
+    Find { text: String, forward: bool },
+    FindClear,
+    Source { tag: u64 },
+    /// Whether what is on the list of ad hosts is not to load.
+    Ads(bool),
+    Input(Input),
+    Copy { cut: bool },
+    Paste(String),
+    Choose(i64),
+    DialogAnswer { id: u64, answer: Answer },
+    FilesAnswer { id: u64, files: Vec<PathBuf> },
+    DownloadTo { id: u64, path: PathBuf },
+    DownloadCancel { id: u64 },
+    /// A window this page opened, standing still.
+    Window { target: String, session: String },
+    /// From the page with this number (see `Tab::page`).
+    Heard(u64, nyx_sight::cdp::Event),
+    Then(u64, Then),
+    /// Chrome is gone.
+    Gone(u64),
+    End,
+}
+
+type Then = Box<dyn FnOnce(&mut Tab) + Send>;
+type Out = Arc<dyn Fn(Told) + Send + Sync>;
+
+/// Tells its tab that no more comes of a connection, by being let go.
+struct Hears {
+    page: u64,
+    tx: Mutex<Sender<Msg>>,
+}
+
+impl Hears {
+    fn tell(&self, event: nyx_sight::cdp::Event) {
+        let _ = lock(&self.tx).send(Msg::Heard(self.page, event));
+    }
+}
+
+impl Drop for Hears {
+    fn drop(&mut self) {
+        let _ = lock(&self.tx).send(Msg::Gone(self.page));
+    }
+}
+
+/// A navigation of the page under way.
+struct Going {
+    url: String,
+    /// Chrome's name for its load; empty until that is told.
+    loader: String,
+    /// NyX asked for it.
+    ours: bool,
+    /// It loads a page there was once more.
+    again: bool,
+    /// The page to come is the answer to a form.
+    posts: bool,
+    since: Instant,
+}
+
+/// A question of the page.
+enum Asked {
+    Dialog { session: String },
+    Files { session: String, node: i64, many: bool },
+}
+
+struct Download {
+    id: u64,
+    to: Option<PathBuf>,
+    complete: bool,
+}
+
+/// A window of the page that has not said where it goes.
+struct Window {
+    target: String,
+    until: Instant,
+}
+
+/// What is done with the answer of a script that waited for its world.
+type Held = Box<dyn FnOnce(&mut Tab, Result<String, String>) + Send>;
+
+/// What another thread may ask of a download at any time.
+pub type Progress = Arc<Mutex<HashMap<u64, (u64, Option<u64>)>>>;
+
+pub struct Tab {
+    pane: u64,
+    engine: Engine,
+    tx: Sender<Msg>,
+    out: Out,
+    state: Arc<Mutex<State>>,
+    dead: Arc<Mutex<bool>>,
+    progress: Progress,
+    live: Arc<Live>,
+    /// The page there is, and how many there were: what is still told of one
+    /// before it is not listened to.
+    page: Option<Opened>,
+    pages: u64,
+    hearing: Vec<Subscription>,
+    /// The world NyX's scripts run in, once the page has it.
+    world: Option<i64>,
+    /// Those that wait for it.
+    held: Vec<(Value, Held)>,
+    /// What is told once it is known where in the history the new page is.
+    after: Option<Vec<Event>>,
+    going: Option<Going>,
+    /// The page that is there came of a form.
+    posted: bool,
+    /// The frames of the page, with the address of each.
+    frames: HashMap<String, String>,
+    /// The sessions of those that run elsewhere, and of windows it opened.
+    sessions: HashSet<String>,
+    windows: HashMap<String, Window>,
+    /// When the history is asked for again, and how often it was.
+    swaps: Option<(Instant, u32)>,
+    /// Where the windows go that were just opened.
+    opens: VecDeque<String>,
+    history: Vec<i64>,
+    at: usize,
+    asked: HashMap<u64, Asked>,
+    downloads: HashMap<String, Download>,
+    /// When the documents asked for last were, by address.
+    since: VecDeque<(String, Instant)>,
+    loads: Loads,
+    /// The numbers of the loads on their way.
+    numbers: HashMap<String, u64>,
+    certificate: Option<String>,
+    size: (f64, f64),
+    zoom: f64,
+    ads: bool,
+    search: u64,
+}
+
+/// A tab as the app holds it. The page is closed when it is let go.
+pub struct Handle {
+    pub tx: Sender<Msg>,
+    pub state: Arc<Mutex<State>>,
+    pub dead: Arc<Mutex<bool>>,
+    pub progress: Progress,
+    pub live: Arc<Live>,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.live.end();
+        let _ = self.tx.send(Msg::End);
+    }
+}
+
+/// A tab for pane `pane`. Chrome is asked for a page only once one is to load.
+/// `out` is called from other threads, and must be quick.
+pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'static) -> std::io::Result<Handle> {
+    let (tx, rx) = mpsc::channel();
+    let out: Out = Arc::new(out);
+    let pictures = out.clone();
+    let live = Live::start(move || pictures(Told::Picture))?;
+    let (state, dead, progress) = (Arc::default(), Arc::default(), Progress::default());
+    let mut tab = Tab {
+        pane,
+        engine,
+        tx: tx.clone(),
+        out,
+        state: Arc::clone(&state),
+        dead: Arc::clone(&dead),
+        progress: progress.clone(),
+        live: live.clone(),
+        page: None,
+        pages: 0,
+        hearing: Vec::new(),
+        world: None,
+        held: Vec::new(),
+        after: None,
+        going: None,
+        posted: false,
+        frames: HashMap::new(),
+        sessions: HashSet::new(),
+        windows: HashMap::new(),
+        swaps: None,
+        opens: VecDeque::new(),
+        history: Vec::new(),
+        at: 0,
+        asked: HashMap::new(),
+        downloads: HashMap::new(),
+        since: VecDeque::new(),
+        loads: Loads::default(),
+        numbers: HashMap::new(),
+        certificate: None,
+        size: (800.0, 600.0),
+        zoom: 1.0,
+        ads: false,
+        search: 0,
+    };
+    std::thread::Builder::new().name(format!("nyx-chrome-{pane}")).spawn(move || tab.run(rx))?;
+    Ok(Handle { tx, state, dead, progress, live })
+}
+
+/// What Chrome's name for an error means.
+fn failure(reason: &str) -> Failure {
+    match reason.trim_start_matches("net::") {
+        "NameNotResolved" | "ERR_NAME_NOT_RESOLVED" => Failure::HostNotFound,
+        "ConnectionRefused" | "ERR_CONNECTION_REFUSED" => Failure::Refused,
+        "InternetDisconnected" | "ERR_INTERNET_DISCONNECTED" => Failure::Offline,
+        "TimedOut" | "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => Failure::Other("The server did not answer in time".into()),
+        "ConnectionReset" | "ConnectionClosed" | "ConnectionAborted" | "ConnectionFailed" | "ERR_EMPTY_RESPONSE" => {
+            Failure::Other("The server closed the connection".into())
+        }
+        "AddressUnreachable" => Failure::Other("The server cannot be reached".into()),
+        "BlockedByResponse" | "BlockedByClient" => Failure::Other("The site does not let this page load".into()),
+        "ERR_UNSAFE_PORT" => Failure::Other("Pages may not use this port".into()),
+        error if error.starts_with("ERR_CERT") => Failure::Certificate(format!("The site’s certificate is not trusted ({error})")),
+        error if error.starts_with("ERR_") => Failure::Other(format!("Chrome could not load the page ({error})")),
+        _ => Failure::Other("Chrome could not load the page".into()),
+    }
+}
+
+/// Whether a document may come from `url`: only from the web.
+fn may_load(url: &str) -> bool {
+    matches!(browser::url_scheme(url).as_str(), "http" | "https")
+}
+
+/// The same for what never asks a server: what the page made itself.
+fn is_made(url: &str) -> bool {
+    matches!(browser::url_scheme(url).as_str(), "about" | "blob" | "data" | "javascript")
+}
+
+/// Where a redirect with these headers goes, from `url`.
+fn redirect(url: &str, headers: &Value) -> Option<String> {
+    let header = headers.as_array()?.iter().find(|h| h["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("location")))?;
+    let to = header["value"].as_str()?.trim();
+    // One without a scheme stays on the web, whatever it says.
+    let scheme = to.split_once(':').map(|(s, _)| s).filter(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+    let named = scheme.is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)));
+    Some(if named { to.to_string() } else { url.to_string() })
+}
+
+/// What a load of this type is waited for as (see `browser::Fetched`).
+fn fetched(kind: &str) -> Option<Fetched> {
+    match kind {
+        "Image" | "Font" => Some(Fetched::Picture),
+        "XHR" | "Fetch" | "Script" | "Stylesheet" => Some(Fetched::Data),
+        _ => None,
+    }
+}
+
+fn next_load() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(1);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Puts the file at `from` where `to` says, which nothing may have yet: what
+/// is there is never written over.
+fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        // Another disk, or one that has no links.
+        Err(_) => {
+            let mut file = std::fs::File::create_new(to)?;
+            let copied = std::fs::File::open(from).and_then(|mut from| std::io::copy(&mut from, &mut file));
+            if let Err(e) = copied {
+                let _ = std::fs::remove_file(to);
+                return Err(e);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(from);
+    Ok(())
+}
+
+impl Tab {
+    fn run(&mut self, rx: Receiver<Msg>) {
+        let mut next = None;
+        loop {
+            let msg = match next.take() {
+                Some(msg) => msg,
+                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).min() {
+                    None => match rx.recv() {
+                        Ok(msg) => msg,
+                        Err(_) => return,
+                    },
+                    Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(msg) => msg,
+                        Err(RecvTimeoutError::Timeout) => {
+                            self.close_windows();
+                            if let Some((_, times)) = self.swaps.take_if(|(at, _)| *at <= Instant::now()) {
+                                self.place(false, times);
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    },
+                },
+            };
+            // Of moves that wait in line only the last says where the
+            // pointer is.
+            if matches!(msg, Msg::Input(Input::Move { .. })) {
+                next = rx.try_recv().ok();
+                if matches!(next, Some(Msg::Input(Input::Move { .. }))) {
+                    continue;
+                }
+            }
+            match msg {
+                Msg::End => return self.end(),
+                Msg::Heard(page, _) | Msg::Then(page, _) | Msg::Gone(page) if page != self.pages => {}
+                Msg::Heard(_, event) => self.heard(&event),
+                Msg::Then(_, then) => then(self),
+                Msg::Gone(_) => self.gone(STOPPED),
+                msg => self.wants(msg),
+            }
+        }
+    }
+
+    fn end(&mut self) {
+        for (guid, _) in std::mem::take(&mut self.downloads) {
+            self.root("Browser.cancelDownload", json!({"guid": guid}));
+        }
+        self.live.show(None);
+        self.hearing.clear();
+        self.page = None;
+    }
+
+    fn tell(&mut self, event: Event) {
+        match &mut self.after {
+            Some(after) => after.push(event),
+            None => (self.out)(Told::Event(event)),
+        }
+    }
+
+    fn changed(&mut self) {
+        let fetching = self.loads.now(Instant::now());
+        lock(&self.state).fetching = fetching;
+        self.tell(Event::Changed(self.pane));
+    }
+
+    fn state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut lock(&self.state))
+    }
+
+    /// The target of the page, which is also the name of its main frame.
+    fn target(&self) -> &str {
+        self.page.as_ref().map_or("", |p| p.page.target())
+    }
+
+    fn shown(&self) -> String {
+        self.state(|s| s.shown.clone())
+    }
+
+    /// Asks Chrome for `method` of the page; nothing waits for it.
+    fn send(&self, method: &str, params: Value) {
+        if let Some(page) = &self.page {
+            let _ = page.page.send(method, params);
+        }
+    }
+
+    fn send_to(&self, session: &str, method: &str, params: Value) {
+        if let Some(page) = &self.page {
+            let _ = page.running.connection().send(Some(session), method, params);
+        }
+    }
+
+    fn root(&self, method: &str, params: Value) {
+        if let Some(page) = &self.page {
+            let _ = page.running.connection().send(None, method, params);
+        }
+    }
+
+    /// The same, and `then` with what comes of it.
+    fn ask(&self, session: Option<&str>, method: &'static str, params: Value, then: impl FnOnce(&mut Tab, Result<Value, String>) + Send + 'static) {
+        let Some(page) = &self.page else { return };
+        let (tx, number) = (self.tx.clone(), self.pages);
+        page.running.connection().ask(Some(session.unwrap_or(page.page.session())), method, params, move |result| {
+            let result = result.map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Then(number, Box::new(move |tab| then(tab, result))));
+        });
+    }
+
+    /// Runs `script` in NyX's world of the page, once there is one.
+    fn script(&mut self, script: String, gesture: bool, then: impl FnOnce(&mut Tab, Result<String, String>) + Send + 'static) {
+        let params = json!({"expression": script, "userGesture": gesture, "returnByValue": true});
+        if self.page.is_none() || self.held.len() >= MOST_HELD {
+            return then(self, Err("there is no page".into()));
+        }
+        self.held.push((params, Box::new(then)));
+        self.run_held();
+    }
+
+    fn run_held(&mut self) {
+        let Some(world) = self.world else { return };
+        for (mut params, then) in std::mem::take(&mut self.held) {
+            params["contextId"] = world.into();
+            self.ask(None, "Runtime.evaluate", params, move |tab, result| {
+                let result = result.and_then(|r| match r.get("exceptionDetails") {
+                    Some(thrown) => Err(thrown["exception"]["description"].as_str().unwrap_or("the script failed").to_string()),
+                    None => Ok(r["result"]["value"].as_str().unwrap_or_default().to_string()),
+                });
+                then(tab, result);
+            });
+        }
+    }
+
+    /// A page of Chrome's, starting that if need be.
+    fn open(&mut self) -> Result<(), String> {
+        if self.page.is_some() {
+            return Ok(());
+        }
+        self.pages += 1;
+        let number = self.pages;
+        let opened = self.engine.open(self.viewport(), self.tx.clone())?;
+        let (connection, session) = (opened.running.connection().clone(), opened.page.session().to_string());
+        let hears = || Hears { page: number, tx: Mutex::new(self.tx.clone()) };
+        let (own, all) = (hears(), hears());
+        self.hearing = vec![
+            connection.watch(Some(&session), HEARS, move |event| own.tell(event)),
+            connection.watch(None, HEARS_OF_ALL, move |event| all.tell(event)),
+        ];
+        self.frames = HashMap::from([(opened.page.target().to_string(), String::new())]);
+        self.page = Some(opened);
+        *lock(&self.dead) = false;
+        // What has to hold before anything loads is waited for: a page that
+        // cannot be held to it is not used.
+        let source = format!("if (window === window.top) {{\n{VIEW}\n{}\n}}", pagescript::SOURCE);
+        let held = [
+            ("Fetch.enable", json!({"patterns": [
+                {"resourceType": "Document", "requestStage": "Request"},
+                {"resourceType": "Document", "requestStage": "Response"},
+            ], "handleAuthRequests": true})),
+            ("Page.setInterceptFileChooserDialog", json!({"enabled": true})),
+            ("Security.enable", json!({})),
+            ("Security.setOverrideCertificateErrors", json!({"override": true})),
+            ("Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})),
+            ("Runtime.addBinding", json!({"name": "__nyxTells", "executionContextName": WORLD})),
+            ("Page.addScriptToEvaluateOnNewDocument", json!({"source": source, "worldName": WORLD})),
+            ("Inspector.enable", json!({})),
+            ("Network.enable", json!({})),
+            ("Runtime.enable", json!({})),
+        ];
+        let failed = self.page.as_ref().and_then(|page| {
+            held.into_iter().find_map(|(method, params)| page.page.call(method, params).err())
+        });
+        if let Some(e) = failed {
+            self.lose();
+            return Err(format!("Chrome opened no page: {e}"));
+        }
+        self.set_ads();
+        if let Some(page) = &self.page {
+            self.live.show(Some(page.page.clone()));
+        }
+        Ok(())
+    }
+
+    /// Lets go of the page and of all that is known of it.
+    fn lose(&mut self) {
+        self.live.show(None);
+        self.hearing.clear();
+        self.page = None;
+        // What is still told of it is of no page any more.
+        self.pages += 1;
+        self.world = None;
+        self.going = None;
+        self.posted = false;
+        self.frames.clear();
+        self.sessions.clear();
+        self.windows.clear();
+        self.swaps = None;
+        self.opens.clear();
+        self.history.clear();
+        self.at = 0;
+        self.since.clear();
+        self.loads = Loads::default();
+        self.numbers.clear();
+        self.certificate = None;
+        let after = self.after.take().unwrap_or_default();
+        for event in after {
+            self.tell(event);
+        }
+        for (_, then) in std::mem::take(&mut self.held) {
+            then(self, Err("there is no page".into()));
+        }
+        let asked: Vec<u64> = self.asked.drain().map(|(id, _)| id).collect();
+        for id in asked {
+            self.tell(Event::Withdrawn { pane: self.pane, id });
+        }
+        for (_, download) in std::mem::take(&mut self.downloads) {
+            lock(&self.progress).remove(&download.id);
+            self.tell(Event::DownloadFailed { pane: self.pane, id: download.id, why: "Chrome stopped".into() });
+        }
+    }
+
+    /// The page is gone, and nobody wanted that.
+    fn gone(&mut self, why: &str) {
+        if self.page.is_none() {
+            return;
+        }
+        *lock(&self.dead) = true;
+        let url = self.state(|s| {
+            let url = if s.url.is_empty() { s.shown.clone() } else { s.url.clone() };
+            *s = State { url: url.clone(), title: std::mem::take(&mut s.title), ..State::default() };
+            url
+        });
+        self.lose();
+        self.failed(url, Failure::Other(why.into()));
+    }
+
+    fn failed(&mut self, url: String, failure: Failure) {
+        self.rests();
+        self.tell(Event::Failed { pane: self.pane, url, failure });
+    }
+
+    /// No navigation is under way any more.
+    fn rests(&mut self) {
+        self.going = None;
+        let shown = self.shown();
+        self.state(|s| {
+            s.loading = false;
+            s.leaving = false;
+            s.progress = 1.0;
+            if !shown.is_empty() {
+                s.url = shown;
+            }
+        });
+        self.changed();
+    }
+
+    /// The page goes to `url`; that is told of as `leaving` until it is there.
+    fn goes(&mut self, going: Going) {
+        let (ours, url) = (going.ours, going.url.clone());
+        self.going = Some(going);
+        self.state(|s| {
+            s.loading = true;
+            s.leaving = true;
+            s.progress = 0.1;
+            // A page does not get to name the site before it is there.
+            if ours {
+                s.url = url;
+            }
+        });
+        self.changed();
+    }
+
+    fn wants(&mut self, msg: Msg) {
+        match msg {
+            Msg::Load { url, made } => self.load(url, made),
+            Msg::Back => self.travel(self.at.checked_sub(1)),
+            Msg::Forward => self.travel(Some(self.at + 1)),
+            Msg::Reload => self.reload(),
+            Msg::Stop => {
+                self.send("Page.stopLoading", json!({}));
+                self.rests();
+            }
+            Msg::Eval { tag, script, gesture } => {
+                self.script(script, gesture, move |tab, result| tab.tell(Event::Evaluated { pane: tab.pane, tag, result }));
+            }
+            Msg::Shot { tag, marks } => self.shot(tag, marks),
+            Msg::Size { width, height } => {
+                if self.size != (width, height) {
+                    self.size = (width, height);
+                    self.resize();
+                }
+            }
+            Msg::Zoom(zoom) => {
+                if self.zoom != zoom {
+                    self.zoom = zoom;
+                    self.resize();
+                }
+            }
+            Msg::Find { text, forward } => self.find(text, forward),
+            Msg::FindClear => {
+                self.search += 1;
+                self.script(browser::DESELECT.into(), false, |_, _| {});
+            }
+            Msg::Source { tag } => {
+                self.script(browser::source_script(), false, move |tab, result| tab.tell(Event::Evaluated { pane: tab.pane, tag, result }));
+            }
+            Msg::Ads(on) => {
+                if self.ads != on {
+                    self.ads = on;
+                    self.set_ads();
+                }
+            }
+            Msg::Input(input) => self.input(input),
+            Msg::Copy { cut } => self.script(format!("__nyxView.copy({cut})"), true, |tab, text| {
+                if let Some(text) = text.ok().filter(|t| !t.is_empty()) {
+                    (tab.out)(Told::Copied(text));
+                }
+            }),
+            Msg::Paste(text) => {
+                let script = format!("__nyxView.paste({})", Value::from(text.as_str()));
+                self.script(script, true, move |tab, goes| {
+                    if goes.is_ok_and(|goes| goes == "yes") {
+                        tab.send("Input.insertText", json!({"text": text}));
+                    }
+                });
+            }
+            Msg::Choose(row) => self.script(format!("__nyxView.choose({row})"), true, |_, _| {}),
+            Msg::DialogAnswer { id, answer } => {
+                if let Some(Asked::Dialog { session }) = self.asked.remove(&id) {
+                    let text = if let Answer::Text(text) = &answer { text.as_str() } else { "" };
+                    self.send_to(&session, "Page.handleJavaScriptDialog", json!({"accept": answer != Answer::Cancel, "promptText": text}));
+                }
+            }
+            Msg::FilesAnswer { id, files } => {
+                if let Some(Asked::Files { session, node, many }) = self.asked.remove(&id)
+                    && !files.is_empty()
+                {
+                    let files = if many { &files[..] } else { &files[..1] };
+                    self.send_to(&session, "DOM.setFileInputFiles", json!({"files": files, "backendNodeId": node}));
+                }
+            }
+            Msg::DownloadTo { id, path } => {
+                let Some((guid, download)) = self.downloads.iter_mut().find(|(_, d)| d.id == id) else { return };
+                download.to = Some(path);
+                if download.complete {
+                    let guid = guid.clone();
+                    self.put_download(&guid);
+                }
+            }
+            Msg::DownloadCancel { id } => {
+                let Some(guid) = self.downloads.iter().find(|(_, d)| d.id == id).map(|(guid, _)| guid.clone()) else { return };
+                self.drop_download(&guid);
+            }
+            Msg::Window { target, session } => self.windowed(target, session),
+            Msg::Heard(..) | Msg::Then(..) | Msg::Gone(_) | Msg::End => {}
+        }
+    }
+
+    fn load(&mut self, url: String, made: bool) {
+        let made = made && browser::url_scheme(&url) == "blob";
+        if !may_load(&url) && !made {
+            return self.failed(url.clone(), Failure::Other(browser::not_opened(&url)));
+        }
+        if made {
+            // Only the page that made it can go there.
+            return self.script(format!("location.href = {}; ''", Value::from(url)), false, |_, _| {});
+        }
+        self.goes(Going { url: url.clone(), loader: String::new(), ours: true, again: false, posts: false, since: Instant::now() });
+        if let Err(why) = self.open() {
+            return self.failed(url, Failure::Other(why));
+        }
+        let to = url.clone();
+        self.ask(None, "Page.navigate", json!({"url": url}), move |tab, result| {
+            let own = tab.going.as_ref().is_some_and(|g| g.ours && g.url == to);
+            match result {
+                Err(why) if own => tab.failed(to, Failure::Other(why)),
+                Ok(r) if own => match r["errorText"].as_str() {
+                    // Told where it was stopped, or the page was not left.
+                    Some("net::ERR_ABORTED") => tab.rests(),
+                    Some(error) => tab.failed(to, failure(error)),
+                    // A part of the page that is there: nothing loads.
+                    None if r["loaderId"].is_null() => tab.rests(),
+                    None => {}
+                },
+                _ => {}
+            }
+        });
+    }
+
+    fn travel(&mut self, to: Option<usize>) {
+        let Some((at, entry)) = to.and_then(|at| Some((at, *self.history.get(at)?))) else { return };
+        if at < self.first() {
+            return;
+        }
+        self.send("Page.navigateToHistoryEntry", json!({"entryId": entry}));
+    }
+
+    fn reload(&mut self) {
+        if self.page.is_none() {
+            let url = self.state(|s| s.url.clone());
+            return self.load(url, false);
+        }
+        if self.posted {
+            return self.tell(Event::Kept { pane: self.pane, why: NOT_AGAIN.into() });
+        }
+        self.send("Page.reload", json!({}));
+    }
+
+    fn shot(&mut self, tag: u64, marks: Option<Marks>) {
+        if self.page.is_none() {
+            return (self.out)(Told::Shot { tag, png: None, marks });
+        }
+        self.ask(None, "Page.captureScreenshot", json!({"format": "png"}), move |tab, result| {
+            let png = result.ok().and_then(|r| {
+                let mut png = Vec::new();
+                base64::decode(r["data"].as_str()?.as_bytes(), &mut png).ok()?;
+                Some(png)
+            });
+            (tab.out)(Told::Shot { tag, png, marks });
+        });
+    }
+
+    fn viewport(&self) -> Viewport {
+        let css = |points: f64| (points / self.zoom).round().clamp(1.0, 10_000.0) as u32;
+        Viewport { width: css(self.size.0), height: css(self.size.1), scale: SCALE * self.zoom }
+    }
+
+    fn resize(&self) {
+        let v = self.viewport();
+        let params = json!({"width": v.width, "height": v.height, "deviceScaleFactor": v.scale, "mobile": false});
+        self.send("Emulation.setDeviceMetricsOverride", params);
+    }
+
+    /// What is on the list of ad hosts does not load, but for the page of
+    /// such a host itself, which somebody wants to see.
+    fn set_ads(&self) {
+        let own = self.going.as_ref().map(|g| g.url.clone()).unwrap_or_else(|| self.shown());
+        let own = browser::host_of(&own).unwrap_or_default();
+        let hosts = if self.ads { crate::adblock::hosts(crate::adblock::HOSTS) } else { Vec::new() };
+        let urls: Vec<String> = hosts
+            .iter()
+            .filter(|h| !browser::same_site(&own, h))
+            .flat_map(|h| [format!("*://{h}/*"), format!("*://*.{h}/*")])
+            .collect();
+        self.send("Network.setBlockedURLs", json!({"urls": urls}));
+    }
+
+    fn find(&mut self, text: String, forward: bool) {
+        self.search += 1;
+        let search = self.search;
+        let script = format!("__nyxView.find({}, {})", Value::from(text.as_str()), !forward);
+        self.script(script, false, move |tab, found| {
+            let matched = found.is_ok_and(|found| found == "true");
+            tab.script(browser::count_script(&text), false, move |tab, counted| {
+                if tab.search == search {
+                    let (at, count) = browser::matches_of(counted, matched);
+                    tab.tell(Event::Found { pane: tab.pane, text, matched, at, count });
+                }
+            });
+        });
+    }
+
+    fn input(&mut self, input: Input) {
+        let zoom = self.zoom;
+        let mouse = |kind: &str, x: f64, y: f64, mods: Mods| json!({"type": kind, "x": x / zoom, "y": y / zoom, "modifiers": mods.bits()});
+        match input {
+            Input::Move { x, y, held, mods } => {
+                let mut params = mouse("mouseMoved", x, y, mods);
+                params["button"] = held.name().into();
+                params["buttons"] = held.bit().into();
+                self.send("Input.dispatchMouseEvent", params);
+            }
+            Input::Press { x, y, button, clicks, mods } | Input::Release { x, y, button, clicks, mods } => {
+                let down = matches!(input, Input::Press { .. });
+                let mut params = mouse(if down { "mousePressed" } else { "mouseReleased" }, x, y, mods);
+                params["button"] = button.name().into();
+                params["buttons"] = (if down { button.bit() } else { 0 }).into();
+                params["clickCount"] = clicks.into();
+                self.send("Input.dispatchMouseEvent", params);
+            }
+            Input::Wheel { x, y, dx, dy, mods } => {
+                let mut params = mouse("mouseWheel", x, y, mods);
+                params["deltaX"] = (-dx / zoom).into();
+                params["deltaY"] = (-dy / zoom).into();
+                self.send("Input.dispatchMouseEvent", params);
+            }
+            Input::Key(key) => self.send("Input.dispatchKeyEvent", key_params(&key, true)),
+            Input::KeyUp(key) => self.send("Input.dispatchKeyEvent", key_params(&key, false)),
+            Input::Compose { text, from, to } => {
+                self.send("Input.imeSetComposition", json!({"text": text, "selectionStart": from, "selectionEnd": to}));
+            }
+            Input::Text(text) => self.send("Input.insertText", json!({"text": text})),
+        }
+    }
+
+    /// Where the history of the pane begins: before it is the empty page each
+    /// page of Chrome's starts with.
+    fn first(&self) -> usize {
+        1.min(self.history.len().saturating_sub(1))
+    }
+
+    /// Asks where in its history the page is. What is told of the page from now
+    /// on waits for that: a new page and its place belong together.
+    fn place(&mut self, holds: bool, times: u32) {
+        if holds {
+            self.after.get_or_insert_default();
+        }
+        self.ask(None, "Page.getNavigationHistory", json!({}), move |tab, result| {
+            if result.as_ref().is_err_and(|why| why.contains("Not attached")) && times < MOST_SWAPS {
+                tab.swaps = Some((Instant::now() + SWAPS, times + 1));
+                return;
+            }
+            if let Ok(r) = result {
+                let entries = r["entries"].as_array().map(Vec::as_slice).unwrap_or_default();
+                tab.history = entries.iter().filter_map(|e| e["id"].as_i64()).collect();
+                tab.at = r["currentIndex"].as_u64().unwrap_or(0) as usize;
+                let (at, first, last) = (tab.at, tab.first(), tab.history.len());
+                tab.state(|s| {
+                    s.behind = at.saturating_sub(first);
+                    s.can_back = s.behind > 0;
+                    s.can_forward = at + 1 < last;
+                });
+            }
+            for event in tab.after.take().unwrap_or_default() {
+                tab.tell(event);
+            }
+            tab.changed();
+        });
+    }
+
+    /// The page's title, which Chrome gives an address when it has none.
+    fn title(&mut self) {
+        self.script("document.title".into(), false, |tab, title| {
+            let title = title.unwrap_or_default();
+            if tab.state(|s| std::mem::replace(&mut s.title, title.clone())) != title {
+                tab.changed();
+            }
+        });
+    }
+
+    fn heard(&mut self, event: &nyx_sight::cdp::Event) {
+        let Ok(p) = event.params::<Value>() else { return };
+        let text = |key: &str| p[key].as_str().unwrap_or_default().to_string();
+        let main = p["frameId"].as_str() == Some(self.target());
+        let session = event.session().unwrap_or_default();
+        let own = self.page.as_ref().is_some_and(|page| page.page.session() == session);
+        match event.method {
+            "Fetch.requestPaused" => self.paused(&session, &p),
+            "Fetch.authRequired" => {
+                self.send_to(&session, "Fetch.continueWithAuth", json!({"requestId": p["requestId"], "authChallengeResponse": {"response": "CancelAuth"}}));
+            }
+            "Security.certificateError" => {
+                self.certificate = Some(text("errorType"));
+                self.send("Security.handleCertificateError", json!({"eventId": p["eventId"], "action": "cancel"}));
+            }
+            "Page.frameStartedNavigating" if main => {
+                let (url, kind) = (text("url"), text("navigationType"));
+                if kind == "sameDocument" || kind == "historySameDocument" {
+                    return;
+                }
+                if !may_load(&url) && !is_made(&url) {
+                    self.send("Page.stopLoading", json!({}));
+                    return self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
+                }
+                let ours = self.going.as_ref().is_some_and(|g| g.ours && g.url == url && g.loader.is_empty());
+                let again = !matches!(kind.as_str(), "differentDocument" | "");
+                self.goes(Going { url, loader: text("loaderId"), ours, again, posts: false, since: event.received });
+            }
+            "Page.frameNavigated" => self.navigated(&p["frame"]),
+            "Page.navigatedWithinDocument" => {
+                self.frames.insert(text("frameId"), text("url"));
+                if main {
+                    let url = text("url");
+                    self.state(|s| {
+                        s.url.clone_from(&url);
+                        s.shown = url;
+                    });
+                    self.place(false, 0);
+                }
+            }
+            "Page.frameStoppedLoading" if main => {
+                // A file, or an answer without a page: the old one stays.
+                if self.going.is_some() {
+                    self.rests();
+                }
+            }
+            "Page.domContentEventFired" if own => {
+                self.state(|s| s.progress = 0.8);
+                self.title();
+                self.tell(Event::Ready { pane: self.pane, since: event.received });
+            }
+            "Page.loadEventFired" if own => {
+                if self.going.is_none() {
+                    self.state(|s| {
+                        s.loading = false;
+                        s.progress = 1.0;
+                    });
+                }
+                self.title();
+                self.changed();
+                self.tell(Event::Finished(self.pane));
+            }
+            "Page.frameAttached" => {
+                self.frames.entry(text("frameId")).or_default();
+            }
+            "Page.frameDetached" if p["reason"] != "swap" => {
+                self.frames.remove(p["frameId"].as_str().unwrap_or_default());
+            }
+            "Page.windowOpen" => {
+                self.opens.push_back(text("url"));
+                self.opens.truncate(MOST_ASKED);
+                if let Some(page) = &self.page {
+                    page.running.opens(page.page.target());
+                }
+            }
+            "Page.fileChooserOpened" => self.chooses(session, &p),
+            "Page.javascriptDialogOpening" => {
+                let kind = match p["type"].as_str() {
+                    Some("alert") => Dialog::Alert,
+                    Some("prompt") => Dialog::Prompt,
+                    Some("beforeunload") => Dialog::Leave,
+                    _ => Dialog::Confirm,
+                };
+                let id = browser::next_id();
+                self.asked.insert(id, Asked::Dialog { session });
+                let message = if kind == Dialog::Leave { browser::LEAVES.into() } else { text("message").chars().take(browser::MAX_MESSAGE).collect() };
+                self.tell(Event::DialogAsked {
+                    pane: self.pane,
+                    id,
+                    host: browser::host_of(&text("url")).unwrap_or_default(),
+                    kind,
+                    message,
+                    default: text("defaultPrompt"),
+                    ours: self.going.as_ref().is_some_and(|g| g.ours),
+                });
+            }
+            "Page.javascriptDialogClosed" => {
+                // Not by an answer: those are off the list.
+                let ids: Vec<u64> = self.asked.iter().filter(|(_, a)| matches!(a, Asked::Dialog { .. })).map(|(&id, _)| id).collect();
+                for id in ids {
+                    self.asked.remove(&id);
+                    self.tell(Event::Withdrawn { pane: self.pane, id });
+                }
+            }
+            "Runtime.executionContextCreated" if own => {
+                let context = &p["context"];
+                if context["name"] == WORLD && context["auxData"]["frameId"].as_str() == Some(self.target()) {
+                    self.world = context["id"].as_i64();
+                    self.run_held();
+                }
+            }
+            "Runtime.executionContextDestroyed" if own && p["executionContextId"].as_i64() == self.world => self.world = None,
+            "Runtime.executionContextsCleared" if own => self.world = None,
+            "Runtime.bindingCalled" if own && p["executionContextId"].as_i64() == self.world => self.says(&text("payload")),
+            "Network.requestWillBeSent" => {
+                let id = text("requestId");
+                if let Some(what) = fetched(&text("type"))
+                    && !self.numbers.contains_key(&id)
+                {
+                    let number = next_load();
+                    self.numbers.insert(id, number);
+                    let request = &p["request"];
+                    let name = browser::load_name(request["method"].as_str().unwrap_or("GET"), request["url"].as_str().unwrap_or_default(), &self.shown());
+                    self.loads.began(number, what, &name, false, event.received);
+                    self.fetches();
+                }
+            }
+            "Network.responseReceived" if browser::is_stream(p["response"]["mimeType"].as_str().unwrap_or_default()) => {
+                if let Some(number) = self.numbers.remove(p["requestId"].as_str().unwrap_or_default()) {
+                    self.loads.streams(number);
+                    self.fetches();
+                }
+            }
+            "Network.loadingFinished" | "Network.loadingFailed" => {
+                let id = p["requestId"].as_str().unwrap_or_default();
+                if let Some(number) = self.numbers.remove(id) {
+                    self.loads.ended(number, event.received);
+                    self.fetches();
+                }
+            }
+            "Target.attachedToTarget" => self.attached(&p),
+            "Target.detachedFromTarget" => {
+                self.sessions.remove(p["sessionId"].as_str().unwrap_or_default());
+            }
+            "Target.targetInfoChanged" if p["targetInfo"]["targetId"].as_str() == Some(self.target()) => self.title(),
+            "Inspector.targetCrashed" if own => self.gone(CRASHED),
+            "Browser.downloadWillBegin" => self.sends(&p),
+            "Browser.downloadProgress" => self.receives(&p),
+            _ => {}
+        }
+    }
+
+    fn fetches(&mut self) {
+        let fetching = self.loads.now(Instant::now());
+        self.state(|s| s.fetching = fetching);
+    }
+
+    /// A document is asked for, or its server answered: whether that goes on.
+    fn paused(&mut self, session: &str, p: &Value) {
+        let id = p["requestId"].clone();
+        let url = p["request"]["url"].as_str().unwrap_or_default().to_string();
+        let method = p["request"]["method"].as_str().unwrap_or("GET").to_string();
+        let stop = |tab: &Tab, reason: &str| tab.send_to(session, "Fetch.failRequest", json!({"requestId": id, "errorReason": reason}));
+        if let Some(window) = self.windows.remove(session) {
+            stop(self, "Aborted");
+            self.root("Target.closeTarget", json!({"targetId": window.target}));
+            return self.tell(browser::window_wanted(self.pane, url, &method, true));
+        }
+        let main = p["frameId"].as_str() == Some(self.target());
+        if let Some(reason) = p["responseErrorReason"].as_str() {
+            // The page that is there stays: Chrome would put one of its own in
+            // its place.
+            stop(self, if main { "Aborted" } else { reason });
+            if main && reason != "Aborted" {
+                let why = match self.certificate.take() {
+                    Some(error) => failure(&error),
+                    None => failure(reason),
+                };
+                self.failed(url, why);
+            }
+            return;
+        }
+        if let Some(status) = p["responseStatusCode"].as_u64() {
+            let to = if (300..400).contains(&status) { redirect(&url, &p["responseHeaders"]) } else { None };
+            if let Some(to) = to.filter(|to| !may_load(to)) {
+                stop(self, "Aborted");
+                if main {
+                    self.rests();
+                }
+                return self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&to), url: to });
+            }
+            return self.send_to(session, "Fetch.continueResponse", json!({"requestId": id}));
+        }
+        if !may_load(&url) {
+            stop(self, "Aborted");
+            if main {
+                self.rests();
+            }
+            return self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
+        }
+        let posts = !method.eq_ignore_ascii_case("GET");
+        if main && let Some(going) = &mut self.going {
+            if posts && going.again {
+                stop(self, "Aborted");
+                self.rests();
+                return self.tell(Event::Kept { pane: self.pane, why: NOT_AGAIN.into() });
+            }
+            // A redirect may ask for the next one without the form.
+            going.posts = posts;
+        }
+        self.since.push_back((url, Instant::now()));
+        if self.since.len() > MOST_ASKED {
+            self.since.pop_front();
+        }
+        self.send_to(session, "Fetch.continueRequest", json!({"requestId": id}));
+    }
+
+    /// Another document is in a frame.
+    fn navigated(&mut self, frame: &Value) {
+        let id = frame["id"].as_str().unwrap_or_default().to_string();
+        let url = format!("{}{}", frame["url"].as_str().unwrap_or_default(), frame["urlFragment"].as_str().unwrap_or_default());
+        if id != self.target() {
+            self.frames.insert(id, url);
+            return;
+        }
+        if let Some(lost) = frame["unreachableUrl"].as_str().filter(|u| !u.is_empty()) {
+            let why = self.certificate.take().map_or_else(|| Failure::Other("Chrome could not load the page".into()), |e| failure(&e));
+            return self.failed(lost.to_string(), why);
+        }
+        self.frames = HashMap::from([(id, url.clone())]);
+        let going = self.going.take();
+        self.posted = going.is_some_and(|g| g.posts);
+        self.loads = Loads::default();
+        self.numbers.clear();
+        self.state(|s| {
+            *s = State {
+                loading: true,
+                progress: 0.5,
+                secure: browser::url_scheme(&url) == "https",
+                shown: url.clone(),
+                url,
+                behind: s.behind,
+                can_back: s.can_back,
+                can_forward: s.can_forward,
+                ..State::default()
+            };
+        });
+        self.set_ads();
+        self.place(true, 0);
+        self.tell(Event::Committed(self.pane));
+    }
+
+    /// NyX's script in the page says something.
+    fn says(&mut self, payload: &str) {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Says {
+            told: Option<String>,
+            stray: Option<String>,
+            shape: Option<String>,
+            caret: Option<[f64; 4]>,
+            list: Option<List>,
+        }
+        let Ok(says) = serde_json::from_str::<Says>(payload) else { return };
+        if let Some((tag, idle)) = says.told.and_then(|t| pagescript::parse_told(&t)) {
+            self.tell(Event::Holds { pane: self.pane, tag, idle });
+        }
+        if let Some(url) = says.stray {
+            self.tell(Event::Refused { pane: self.pane, why: browser::not_opened(&url), url });
+        }
+        if let Some(shape) = says.shape {
+            (self.out)(Told::Shape(shape));
+        }
+        if let Some(at) = says.caret {
+            (self.out)(Told::Caret(at.map(|n| n * self.zoom)));
+        }
+        if let Some(mut list) = says.list {
+            list.at = list.at.map(|n| n * self.zoom);
+            (self.out)(Told::List(list));
+        }
+    }
+
+    /// A frame that runs elsewhere, or a worker, stands still: it goes on once
+    /// it is held to the same.
+    fn attached(&mut self, p: &Value) {
+        let Some(session) = p["sessionId"].as_str() else { return };
+        let info = &p["targetInfo"];
+        if info["type"] == "iframe"
+            && let Some(page) = &self.page
+        {
+            let id = info["targetId"].as_str().unwrap_or_default().to_string();
+            self.frames.insert(id, info["url"].as_str().unwrap_or_default().to_string());
+            let hears = Hears { page: 0, tx: Mutex::new(self.tx.clone()) };
+            let number = self.pages;
+            let heard = page.running.connection().watch(Some(session), HEARS, move |event| {
+                let _ = lock(&hears.tx).send(Msg::Heard(number, event));
+            });
+            if self.sessions.insert(session.to_string()) {
+                self.hearing.push(heard);
+            }
+            self.send_to(session, "Page.enable", json!({}));
+            self.send_to(session, "Page.setInterceptFileChooserDialog", json!({"enabled": true}));
+            self.send_to(session, "Fetch.enable", json!({"patterns": [
+                {"resourceType": "Document", "requestStage": "Request"},
+                {"resourceType": "Document", "requestStage": "Response"},
+            ], "handleAuthRequests": true}));
+            self.send_to(session, "Network.enable", json!({}));
+            self.send_to(session, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}));
+        }
+        self.send_to(session, "Runtime.runIfWaitingForDebugger", json!({}));
+    }
+
+    /// The page opened a window: it is not to be, but where it goes is worth
+    /// knowing.
+    fn windowed(&mut self, target: String, session: String) {
+        let url = self.opens.pop_front().unwrap_or_default();
+        let Some(page) = &self.page else { return };
+        if browser::url_scheme(&url) == "blob" {
+            self.root("Target.closeTarget", json!({"targetId": target}));
+            return self.tell(Event::NewTab { pane: self.pane, url, front: true, asked: false });
+        }
+        let (tx, number) = (self.tx.clone(), self.pages);
+        let tx = Mutex::new(tx);
+        let heard = page.running.connection().watch(Some(&session), &["Fetch.requestPaused"], move |event| {
+            let _ = lock(&tx).send(Msg::Heard(number, event));
+        });
+        self.hearing.push(heard);
+        self.send_to(&session, "Fetch.enable", json!({"patterns": [{"requestStage": "Request"}]}));
+        self.send_to(&session, "Runtime.runIfWaitingForDebugger", json!({}));
+        self.windows.insert(session, Window { target, until: Instant::now() + WINDOW });
+    }
+
+    /// The windows that did not say in time where they go.
+    fn close_windows(&mut self) {
+        let now = Instant::now();
+        let late: Vec<Window> = self.windows.extract_if(|_, w| w.until <= now).map(|(_, w)| w).collect();
+        for window in late {
+            self.root("Target.closeTarget", json!({"targetId": window.target}));
+            self.tell(Event::Refused { pane: self.pane, url: String::new(), why: EMPTY_WINDOW.into() });
+        }
+    }
+
+    /// The page asks for files: what for is looked up in it first.
+    fn chooses(&mut self, session: String, p: &Value) {
+        let Some(node) = p["backendNodeId"].as_i64() else { return };
+        let many = p["mode"] == "selectMultiple";
+        let frame = p["frameId"].as_str().and_then(|f| self.frames.get(f)).cloned().unwrap_or_default();
+        // One without an address of its own is of the page's site.
+        let host = browser::host_of(&frame).or_else(|| is_made(&frame).then(|| browser::host_of(&self.shown())).flatten()).unwrap_or_default();
+        let on = session.clone();
+        self.ask(Some(&on), "DOM.describeNode", json!({"backendNodeId": node}), move |tab, result| {
+            let folders = result.is_ok_and(|r| {
+                r["node"]["attributes"].as_array().is_some_and(|a| a.iter().step_by(2).any(|name| name == "webkitdirectory"))
+            });
+            let id = browser::next_id();
+            tab.asked.insert(id, Asked::Files { session, node, many: many || folders });
+            tab.tell(Event::FilesAsked { pane: tab.pane, id, host, many: many || folders, folders });
+        });
+    }
+
+    /// A download began in one of the pages of Chrome.
+    fn sends(&mut self, p: &Value) {
+        let Some(frame) = p["frameId"].as_str().and_then(|f| self.frames.get(f)).cloned() else { return };
+        let (guid, url) = (p["guid"].as_str().unwrap_or_default().to_string(), p["url"].as_str().unwrap_or_default());
+        // Chrome names the file so: nothing else may be meant by it.
+        if guid.is_empty() || !guid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return;
+        }
+        let shown = self.shown();
+        let site = browser::host_of(&shown).unwrap_or_default();
+        let from = browser::host_of(&frame).unwrap_or_else(|| site.clone());
+        // It is somebody's doing since it was asked for, not since the server
+        // answered.
+        let began = self.since.iter().rev().find(|(u, _)| u == url).map(|(_, at)| *at);
+        let began = began.or(self.going.as_ref().map(|g| g.since)).unwrap_or_else(Instant::now);
+        let id = browser::next_id();
+        self.downloads.insert(guid, Download { id, to: None, complete: false });
+        lock(&self.progress).insert(id, (0, None));
+        self.tell(Event::DownloadBegan { pane: self.pane, id, began, chosen: false });
+        self.tell(Event::DownloadAsked {
+            pane: self.pane,
+            id,
+            host: browser::download_host(url),
+            name: p["suggestedFilename"].as_str().unwrap_or_default().to_string(),
+            foreign: !browser::same_site(&from, &site),
+            began,
+        });
+    }
+
+    fn receives(&mut self, p: &Value) {
+        let guid = p["guid"].as_str().unwrap_or_default();
+        let Some(download) = self.downloads.get_mut(guid) else { return };
+        let number = |key: &str| p[key].as_f64().filter(|n| *n > 0.0).map(|n| n as u64);
+        lock(&self.progress).insert(download.id, (number("receivedBytes").unwrap_or(0), number("totalBytes")));
+        match p["state"].as_str() {
+            Some("completed") => {
+                download.complete = true;
+                if download.to.is_some() {
+                    self.put_download(guid);
+                }
+            }
+            Some("canceled") => {
+                let id = download.id;
+                self.drop_download(guid);
+                self.tell(Event::DownloadFailed { pane: self.pane, id, why: "the download broke off".into() });
+            }
+            _ => {}
+        }
+    }
+
+    /// Where Chrome keeps the file of download `guid`.
+    fn kept(&self, guid: &str) -> Option<PathBuf> {
+        Some(self.page.as_ref()?.running.downloads.join(guid))
+    }
+
+    /// The file is all there, and it is known where it goes.
+    fn put_download(&mut self, guid: &str) {
+        let (Some(from), Some(download)) = (self.kept(guid), self.downloads.remove(guid)) else { return };
+        lock(&self.progress).remove(&download.id);
+        let (id, Some(path)) = (download.id, download.to) else { return };
+        match put(&from, &path) {
+            Ok(()) => self.tell(Event::DownloadDone { pane: self.pane, id, path }),
+            Err(e) => {
+                let _ = std::fs::remove_file(&from);
+                self.tell(Event::DownloadFailed { pane: self.pane, id, why: e.to_string() });
+            }
+        }
+    }
+
+    fn drop_download(&mut self, guid: &str) {
+        let Some(download) = self.downloads.remove(guid) else { return };
+        lock(&self.progress).remove(&download.id);
+        if !download.complete {
+            self.root("Browser.cancelDownload", json!({"guid": guid}));
+        }
+        if let Some(file) = self.kept(guid) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// A key as Chrome takes it.
+fn key_params(key: &KeyPress, down: bool) -> Value {
+    let kind = match (down, key.text.is_empty()) {
+        (false, _) => "keyUp",
+        (true, false) => "keyDown",
+        (true, true) => "rawKeyDown",
+    };
+    let mut params = json!({
+        "type": kind,
+        "modifiers": key.mods.bits(),
+        "key": key.key,
+        "code": key.code,
+        "windowsVirtualKeyCode": key.number,
+        "nativeVirtualKeyCode": key.number,
+        "autoRepeat": key.repeat,
+        "isKeypad": key.keypad,
+    });
+    if down && !key.text.is_empty() {
+        params["text"] = key.text.as_str().into();
+        params["unmodifiedText"] = key.text.as_str().into();
+    }
+    if down && !key.commands.is_empty() {
+        params["commands"] = key.commands.clone().into();
+    }
+    params
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

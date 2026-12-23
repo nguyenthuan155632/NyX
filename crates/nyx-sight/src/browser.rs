@@ -33,6 +33,12 @@ pub struct LaunchOptions {
     /// A profile folder to use and keep. A temporary one by default.
     pub profile: Option<PathBuf>,
     pub headless: bool,
+    /// Device pixels the browser draws for each CSS pixel. A page's own
+    /// [`Viewport`] scale changes only what the page is told: frames of a
+    /// headless browser are as large as this says.
+    pub scale: f64,
+    /// More flags for this browser.
+    pub flags: Vec<String>,
 }
 
 impl Default for LaunchOptions {
@@ -41,6 +47,8 @@ impl Default for LaunchOptions {
             program: None,
             profile: None,
             headless: true,
+            scale: 1.0,
+            flags: Vec::new(),
         }
     }
 }
@@ -230,6 +238,8 @@ impl Browser {
             .args(FLAGS)
             .arg(dir)
             .args(options.headless.then_some("--headless=new"))
+            .args((options.scale != 1.0).then(|| format!("--force-device-scale-factor={}", options.scale)))
+            .args(&options.flags)
             .arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -93,6 +93,19 @@ impl Page {
         self.connection.send(Some(&self.session), method, params)
     }
 
+    /// The connection this page is on, and its session and target there.
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
     pub fn subscribe(&self, methods: &'static [&'static str]) -> Events {
         self.connection.subscribe(Some(&self.session), methods)
     }

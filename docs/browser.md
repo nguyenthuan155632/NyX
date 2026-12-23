@@ -4,7 +4,9 @@ A web pane shows a web page in NyX, in a tab of its own or beside a
 terminal. You browse in it as in any browser, and a program in a terminal
 pane, such as a coding agent, can drive it while you watch.
 
-Pages are shown by the system's WebKit, the engine of Safari.
+Pages are shown by the system's WebKit, the engine of Safari. A page can be
+shown by [Chrome](#chrome-pages) instead; what follows is about WebKit pages
+where the two differ.
 
 ## Opening a page
 
@@ -18,6 +20,7 @@ Pages are shown by the system's WebKit, the engine of Safari.
   default browser.
 - ⌘-click a link in a page: it opens in a tab behind the one you read. A
   link that asks for a window of its own opens in front.
+- ⌥⌘L opens a page in [Chrome](#chrome-pages).
 - ⌥⌘N opens a [private tab](#private-tabs).
 - ⇧⌘L opens an empty page to the right of the focused pane, in the same tab,
   with the address ready to type. In a tab that has a page beside a terminal
@@ -179,7 +182,8 @@ loading, as some web apps do it, is there once, at the address that loaded.
 
 **Clear…** in the list asks what to clear: the history, cookies and what
 sites stored (that signs you out everywhere), and the cache. With
-`agent_profile = "separate"` a box adds the agents' cookies and cache. Pages
+`agent_profile = "separate"` a box adds the agents' cookies and cache.
+Another box deletes the [Chrome profile](#the-chrome-profile), once there is one. Pages
 that are open stay open, and can still go back. In a pane too small to ask,
 the line at its bottom says to make it bigger.
 
@@ -467,6 +471,9 @@ When the tab that needs you is folded away in the tab bar, the chip or the
 
 ### What it must ask first
 
+This is about WebKit pages. In [Chrome pages](#chrome-pages) an agent is not
+stopped by any prompt.
+
 | It wants to | The prompt shows |
 |---|---|
 | Open a new site | The link it follows, or that it opens an address, and the whole address |
@@ -536,6 +543,74 @@ goes on.
 
 **Hand back** (⇧⌘.) gives the page back. The agent is told which fields you
 edited; the bar shows what it will be told before you do.
+
+## Chrome pages
+
+A web page can also be shown by Google Chrome (or Chromium, or Edge) that is
+installed on this Mac. NyX starts a Chrome of its own, without a window, and
+shows its picture in the pane. The address row says **Chrome**.
+
+- ⌥⌘L opens one in a new tab.
+- `nyx web open --chrome ADDRESS` opens one for an agent.
+- ⌥⌘E switches what agents get from a plain `nyx web open`, and says which it
+  is now. It is [`agent_engine`](configuration.md) in the config.
+
+A pane keeps its engine. An agent that asks for the other one gets a new pane,
+and the page it had is yours. When Chrome is not installed, or another NyX
+uses the profile, the agent is told so and gets no WebKit page in its place.
+
+### Agents are not asked about there
+
+**In a Chrome page an agent opens any site, submits forms, types passwords,
+downloads files and gives files to a page without a prompt.** The bar under
+the address says so while it drives. In WebKit pages every prompt stays, whatever
+`agent_engine` says. What still holds in Chrome pages, without a question:
+
+- Only what the agent's own command causes counts. A download or a request
+  for a file that the page starts by itself is refused, and the agent is told.
+  A page gets only the files named with `--file`.
+- Downloads go where the others go, and never over a file that is there.
+- Camera, microphone, location, notifications and the like are refused, for
+  you as well.
+- Only web addresses open, also by a redirect or a script: not `file:`, not
+  `chrome:`, not links to other apps.
+- A window the page opens comes in the same pane.
+- A message or question of the page (alert, confirm, prompt) is dismissed while
+  an agent drives, and the agent is told what it said. While you drive it is
+  yours to answer.
+- **Take over** and **Hand back** work as in any other page.
+
+### The Chrome profile
+
+All Chrome pages share one profile, yours and those of agents. Sign in there
+once, and agents have that login the next time too. `agent_profile` cannot
+split it. It is never the profile of your own Chrome, nothing is copied from
+there, and the logins of your WebKit pages are not in it.
+
+**Its cookies are not encrypted with your keychain.** NyX does not use the
+keychain for it, so all that protects them is that the folder, `chrome` in
+NyX's data folder, opens only for your user. Any program you run can read it.
+Do not sign in there with accounts of value, such as your mail or your bank.
+
+A login a site keeps only "until the browser closes" is gone when this Chrome
+stops: when NyX quits, or a while after the last Chrome page closed.
+
+To delete the profile, choose **Clear…** in the [history](#history) and tick
+**All of the Chrome profile, logins too**. Chrome stops for that. Only one NyX
+at a time can use the profile.
+
+### Limits
+
+- A page zoomed above 100% looks soft: Chrome sends its live picture without
+  the extra dots. `nyx web shot` is sharp.
+- The panels a page opens for a date or a colour do not show.
+- No printing, inspector, right-click menu, private tab, dragging of files or
+  pinching. After a restart a page loads again at its address, without
+  its history or how far you had scrolled.
+- Some sites refuse this Chrome, as it says that it runs without a window.
+- It costs more than a WebKit page: several hundred MB of memory, and
+  processor time while the page moves. A page that is hidden is not pictured.
+- If Chrome crashes the pane says so, and loading the page again starts it.
 
 ## When a page does not load
 

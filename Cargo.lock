@@ -1420,6 +1420,7 @@ dependencies = [
  "nyx-git",
  "nyx-images",
  "nyx-pty",
+ "nyx-sight",
  "nyx-vt",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",

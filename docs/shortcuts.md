@@ -24,6 +24,8 @@
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
 | ⌘L | A new [web page](browser.md) (in a web pane: edit its address; in NyX's editor: the editor's) |
 | ⇧⌘L | Hide the web pages beside the tab's terminals, and show them again; with none there, open an empty [web page](browser.md) to the right of the focused pane |
+| ⌥⌘L | A new web page in [Chrome](browser.md#chrome-pages) |
+| ⌥⌘E | Switch the pages agents open between WebKit and [Chrome](browser.md#chrome-pages) |
 | ⌥⌘N | A new [private](browser.md#private-tabs) web page |
 | ⌘Y / ⇧⌘B | The [history](browser.md#history) of web pages / your [bookmarks](browser.md#bookmarks), in the tab's web pane or a new one; again closes the list |
 | ⇧⌘J | The [downloads](browser.md#downloads), in the same way |

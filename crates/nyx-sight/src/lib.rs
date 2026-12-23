@@ -31,7 +31,7 @@
 //! ```
 
 mod activity;
-mod base64;
+pub mod base64;
 pub mod browser;
 pub mod capture;
 pub mod cdp;

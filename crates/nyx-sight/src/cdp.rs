@@ -66,6 +66,16 @@ pub struct Event {
 }
 
 impl Event {
+    /// The session it came from; `None` for the browser's own.
+    pub fn session(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Head {
+            session_id: Option<String>,
+        }
+        self.message.parse::<Head>().ok()?.session_id
+    }
+
     /// The event's parameters, which may borrow from it.
     pub fn params<'a, T: Deserialize<'a>>(&'a self) -> Result<T> {
         #[derive(Deserialize)]
@@ -108,18 +118,40 @@ impl Drop for Events {
     }
 }
 
+/// Keeps a [`Connection::watch`] going; dropping it ends that.
+pub struct Subscription {
+    id: u64,
+    shared: Arc<Shared>,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.shared.unsubscribe(self.id);
+    }
+}
+
+type Sink = Arc<dyn Fn(Event) + Send + Sync>;
+
 struct Subscriber {
     id: u64,
     session: Option<String>,
     methods: &'static [&'static str],
-    tx: Sender<Event>,
+    sink: Sink,
+}
+
+/// Who gets the reply to a call.
+enum Waiter {
+    /// A caller that stands still for it.
+    Here(SyncSender<Message>),
+    /// What is to be done with it, on the reading thread.
+    Then(Box<dyn FnOnce(Result<Message>) + Send>),
 }
 
 #[derive(Default)]
 struct State {
     /// Why the connection ended, once it has.
     closed: Option<String>,
-    waiters: HashMap<u64, SyncSender<Message>>,
+    waiters: HashMap<u64, Waiter>,
     subscribers: Vec<Subscriber>,
 }
 
@@ -133,13 +165,25 @@ impl Shared {
     /// Ends every waiter and subscription by dropping their senders.
     fn close(&self, why: &str) {
         let mut state = lock(&self.state);
-        state.closed.get_or_insert_with(|| why.to_string());
-        state.waiters.clear();
-        state.subscribers.clear();
+        let why = state.closed.get_or_insert_with(|| why.to_string()).clone();
+        // Let go of, and told, only once the state is free again: what they
+        // do may ask for it.
+        let waiters = std::mem::take(&mut state.waiters);
+        let subscribers = std::mem::take(&mut state.subscribers);
+        drop(state);
+        for waiter in waiters.into_values() {
+            if let Waiter::Then(then) = waiter {
+                then(Err(Error::Closed(why.clone())));
+            }
+        }
+        drop(subscribers);
     }
 
     fn unsubscribe(&self, id: u64) {
-        lock(&self.state).subscribers.retain(|s| s.id != id);
+        let mut state = lock(&self.state);
+        let gone: Vec<_> = state.subscribers.extract_if(.., |s| s.id == id).collect();
+        drop(state);
+        drop(gone);
     }
 
     fn closed_error(&self) -> Error {
@@ -266,7 +310,7 @@ impl Connection {
                 drop(state);
                 return Err(self.shared.closed_error());
             }
-            state.waiters.insert(id, tx);
+            state.waiters.insert(id, Waiter::Here(tx));
         }
         let sent = self
             .shared
@@ -289,6 +333,60 @@ impl Connection {
         }
     }
 
+    /// Calls a method without waiting: `then` gets its result, or why there is
+    /// none, on the thread that reads for every page. It must be quick, and
+    /// must not call the browser and wait. There is no time limit.
+    pub fn ask(
+        &self,
+        session: Option<&str>,
+        method: &'static str,
+        params: Value,
+        then: impl FnOnce(Result<Value>) + Send + 'static,
+    ) {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut state = lock(&self.shared.state);
+        if state.closed.is_some() {
+            drop(state);
+            return then(Err(self.shared.closed_error()));
+        }
+        let then = move |reply: Result<Message>| then(reply.and_then(|m| result(method, &m)));
+        state.waiters.insert(id, Waiter::Then(Box::new(then)));
+        drop(state);
+        let bytes = encode(id, session, method, params);
+        let sent = self.shared.write(method, &bytes, Instant::now(), Duration::from_secs(2));
+        if let Err(e) = sent {
+            // It was told already if the connection ended.
+            let waiter = lock(&self.shared.state).waiters.remove(&id);
+            if let Some(Waiter::Then(then)) = waiter {
+                then(Err(e));
+            }
+        }
+    }
+
+    /// Hands the given events of one session (or the browser's own) to `sink`
+    /// from now on, on the thread that reads for every page: it must be
+    /// quick. `sink` is dropped when the connection ends.
+    pub fn watch(
+        &self,
+        session: Option<&str>,
+        methods: &'static [&'static str],
+        sink: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Subscription {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut state = lock(&self.shared.state);
+        // On a closed connection `sink` is dropped here.
+        if state.closed.is_none() {
+            state.subscribers.push(Subscriber {
+                id,
+                session: session.map(str::to_string),
+                methods,
+                sink: Arc::new(sink),
+            });
+        }
+        drop(state);
+        Subscription { id, shared: self.shared.clone() }
+    }
+
     /// Sends a call without waiting for its reply, which is dropped.
     pub fn send(&self, session: Option<&str>, method: &str, params: Value) -> Result<()> {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
@@ -303,20 +401,13 @@ impl Connection {
     /// Receives the given events of one session (or the browser's own) from
     /// now on. Subscribe before the call that starts them.
     pub fn subscribe(&self, session: Option<&str>, methods: &'static [&'static str]) -> Events {
-        let (tx, rx) = mpsc::channel();
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut state = lock(&self.shared.state);
-        // On a closed connection the sender is dropped here, and the first
-        // `next` says so.
-        if state.closed.is_none() {
-            state.subscribers.push(Subscriber {
-                id,
-                session: session.map(str::to_string),
-                methods,
-                tx,
-            });
-        }
-        drop(state);
+        let (tx, rx): (Sender<Event>, _) = mpsc::channel();
+        let subscription = self.watch(session, methods, move |event| {
+            let _ = tx.send(event);
+        });
+        let id = subscription.id;
+        // It ends with the `Events`.
+        std::mem::forget(subscription);
         Events {
             id,
             rx,
@@ -439,8 +530,12 @@ fn dispatch(shared: &Shared, message: Message) {
     };
     let mut state = lock(&shared.state);
     if let Some(id) = head.id {
-        if let Some(waiter) = state.waiters.remove(&id) {
-            let _ = waiter.try_send(message);
+        let waiter = state.waiters.remove(&id);
+        drop(state);
+        match waiter {
+            Some(Waiter::Here(tx)) => drop(tx.try_send(message)),
+            Some(Waiter::Then(then)) => then(Ok(message)),
+            None => {}
         }
         return;
     }
@@ -451,13 +546,13 @@ fn dispatch(shared: &Shared, message: Message) {
         if s.session.as_deref() == head.session_id
             && let Some(method) = s.methods.iter().find(|m| **m == method)
         {
-            wanted.push((s.tx.clone(), *method));
+            wanted.push((s.sink.clone(), *method));
         }
     }
     drop(state);
     let message = Arc::new(message);
-    for (tx, method) in wanted {
-        let _ = tx.send(Event {
+    for (sink, method) in wanted {
+        sink(Event {
             method,
             received,
             message: message.clone(),
@@ -615,6 +710,49 @@ mod tests {
             conn.call(None, "A.a", json!({}), 60 * SEC),
             Err(Error::Closed(_))
         ));
+    }
+
+    #[test]
+    fn a_call_that_is_not_waited_for_is_answered_once_either_way() {
+        let (conn, mut from, mut to) = peer();
+        let (tx, rx) = mpsc::channel();
+        let ask = |method| {
+            let tx = tx.clone();
+            conn.ask(None, method, json!({}), move |r| tx.send(r).unwrap());
+        };
+        ask("A.a");
+        let id = read_call(&mut from)["id"].clone();
+        write!(to, "{}\0", json!({"id": id, "result": {"ok": 1}})).unwrap();
+        assert_eq!(rx.recv_timeout(SEC).unwrap().unwrap()["ok"], 1);
+        // One on its way when the browser goes, and one after that.
+        ask("B.b");
+        read_call(&mut from);
+        let watched = conn.watch(None, &["P.x"], |_| {});
+        drop((from, to));
+        assert!(matches!(rx.recv_timeout(SEC).unwrap(), Err(Error::Closed(_))));
+        ask("C.c");
+        assert!(matches!(rx.recv_timeout(SEC).unwrap(), Err(Error::Closed(_))));
+        drop(watched);
+    }
+
+    #[test]
+    fn a_watcher_hears_of_the_end_by_being_dropped() {
+        struct Told(Sender<&'static str>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let _ = self.0.send("over");
+            }
+        }
+        let (conn, from, mut to) = peer();
+        let (tx, rx) = mpsc::channel();
+        let told = Told(tx);
+        let _watch = conn.watch(Some("s"), &["P.x"], move |event| {
+            let _ = told.0.send(event.method);
+        });
+        write!(to, "{}\0", json!({"method": "P.x", "sessionId": "s", "params": {}})).unwrap();
+        assert_eq!(rx.recv_timeout(SEC).unwrap(), "P.x");
+        drop((from, to));
+        assert_eq!(rx.recv_timeout(SEC).unwrap(), "over");
     }
 
     /// A crashed browser whose pipe end lives on in some other process.

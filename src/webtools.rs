@@ -376,9 +376,9 @@ pub fn scroll_within(scroll: f32, content: f32, height: f32) -> f32 {
 }
 
 /// What "Clear…" starts with: only what the list shows. `separate`: agents
-/// have a store of their own.
-pub fn clear_sheet(separate: bool) -> Clear {
-    Clear { history: true, cookies: false, cache: false, agents: separate.then_some(false) }
+/// have a store of their own. `chrome`: there is a profile of Chrome's.
+pub fn clear_sheet(separate: bool, chrome: bool) -> Clear {
+    Clear { history: true, cookies: false, cache: false, agents: separate.then_some(false), chrome: chrome.then_some(false) }
 }
 
 // The source of a page ------------------------------------------------------
@@ -625,7 +625,7 @@ mod tests {
         t.list = Some(Listing::new(ListKind::History));
         assert!(t.has_keys() && t.takes_text());
         // The sheet takes keys but no text.
-        t.list.as_mut().unwrap().shown.clear = Some(clear_sheet(false));
+        t.list.as_mut().unwrap().shown.clear = Some(clear_sheet(false, false));
         assert!(t.has_keys() && !t.takes_text() && t.field_mut().is_none());
     }
 
@@ -641,9 +641,10 @@ mod tests {
 
     #[test]
     fn a_store_apart_is_offered_only_when_there_is_one() {
-        assert_eq!(clear_sheet(false).agents, None);
-        assert_eq!(clear_sheet(true).agents, Some(false), "cleared only when asked");
-        assert!(!clear_sheet(true).cookies && !clear_sheet(true).cache);
+        assert_eq!((clear_sheet(false, false).agents, clear_sheet(false, false).chrome), (None, None));
+        assert_eq!(clear_sheet(false, true).chrome, Some(false), "deleted only when asked");
+        assert_eq!(clear_sheet(true, false).agents, Some(false), "cleared only when asked");
+        assert!(!clear_sheet(true, false).cookies && !clear_sheet(true, false).cache);
     }
 
     #[test]

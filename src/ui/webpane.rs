@@ -16,10 +16,10 @@ use super::git::widgets::{
 };
 use super::webextras::{
     self, Dialog, Downloads, Find, List, Suggestions, Tool, dialog_height, downloads_beside, draw_dialog, draw_downloads, draw_find, draw_list,
-    draw_private, draw_suggestions, draw_tool, find_height, no_room, suggestions_height,
+    draw_chrome, draw_private, draw_suggestions, draw_tool, find_height, no_room, suggestions_height,
 };
 use super::{Hit, Ui, tab_field, white};
-use crate::browsing::{Ask, Driver, Failure, LogLine, Profile, Prompt, Shown, Verb, View};
+use crate::browsing::{Ask, Driver, Engine, Failure, LogLine, Profile, Prompt, Shown, Verb, View};
 use crate::pagescript::{FormField, Submit};
 use crate::scene::{Font, Measure, Prim, Rect, Rgba, rgb};
 
@@ -759,6 +759,12 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
             x += w + 6.0 * s;
         }
     }
+    if view.engine == Engine::Chrome {
+        let w = draw_chrome(ui, out, x, cy, end - x - 60.0 * s);
+        if w > 0.0 {
+            x += w + 6.0 * s;
+        }
+    }
     // The first is the last to go.
     let tools = [extras.bigger.map(Tool::Bigger), extras.star.map(Tool::Star), extras.shield.map(Tool::Shield)];
     for tool in tools.into_iter().flatten() {
@@ -842,6 +848,9 @@ fn address_row(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: u
 
 // The driver bar ------------------------------------------------------------
 
+/// What an agent may in a page of Chrome, after its name.
+const FREE: &str = " is driving, and does not ask you first";
+
 fn driver_bar(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: usize, view: &View) {
     let (s, hair) = (ui.s, ui.hair);
     let mood = Mood::of(view);
@@ -890,6 +899,7 @@ fn driver_bar(ui: &mut Ui, out: &mut Vec<Prim>, r: Rect, narrow: bool, index: us
         // No agent waits for that.
         Mood::Waiting if view.prompt.is_some_and(|p| matches!(p.ask, Ask::Permission { .. } | Ask::Download { by_page: true, .. })) => vec![("The page is asking you".into(), word)],
         Mood::Waiting => vec![(name.clone(), mono), (" is waiting for you".into(), word)],
+        _ if view.engine == Engine::Chrome => vec![(name.clone(), mono), (FREE.into(), word)],
         _ => vec![(name.clone(), mono), (" is driving".into(), word)],
     };
     let size = 12.5 * s;
@@ -1685,6 +1695,7 @@ mod tests {
         editing: Option<Rename>,
         driver: Driver,
         profile: Profile,
+        engine: Engine,
         last: String,
         now: String,
         prompt: Option<Prompt>,
@@ -1703,6 +1714,7 @@ mod tests {
                 editing: None,
                 driver: Driver::Person,
                 profile: Profile::Person,
+                engine: Engine::WebKit,
                 last: String::new(),
                 now: String::new(),
                 prompt: None,
@@ -1748,6 +1760,7 @@ mod tests {
                 editing: self.editing.as_ref(),
                 driver: &self.driver,
                 profile: self.profile,
+                engine: self.engine,
                 last: &self.last,
                 now: &self.now,
                 prompt: self.prompt.as_ref(),

@@ -7,7 +7,8 @@ description: Drive the web page beside the terminal in NyX with the `nyx web` co
 
 NyX is a terminal with a browser pane. A program running in one of its
 terminals drives the page beside it with `nyx web`. The person sees every
-step, is asked before some of them, and can take the page over at any time.
+step, is asked before some of them (not in a Chrome page), and can take the
+page over at any time.
 
 Use it only when `NYX_PANE` is set. Outside NyX the command fails with exit
 status 1; use your other tools there.
@@ -16,6 +17,7 @@ status 1; use your other tools there.
 
 ```sh
 nyx web open URL            # open a page; lists what can be clicked or typed into
+nyx web open --chrome URL   # the same in Chrome; --webkit for WebKit (see below)
 nyx web read [REF...]       # the page as text, or only these elements
 nyx web read --part N       # the next part of a long page
 nyx web click REF           # click a link or a button
@@ -167,7 +169,34 @@ end of a later `read` or `status`), or which part of a long page this is.
 work) is left without a question when you navigate, so do not navigate away
 from a form you have filled in before sending it.
 
+## WebKit or Chrome
+
+The page is shown by WebKit or by Chrome; `open` and `status` say which in a
+`note`. A plain `open` stays in the pane you have, or takes the engine the
+person has set. Name the engine only when they ask for it, or when the page
+needs it: `open` with the other one makes a new pane.
+
+In Chrome the person is asked nothing, so you never get `needs-permission`:
+
+- Before what cannot be undone or matters to others (buying, deleting,
+  sending, publishing), ask them yourself, unless it is what they told you
+  to do. Type only passwords they gave you for that site.
+- A download or a request for a file counts only when your own command caused
+  it. What the page starts by itself is refused, with a `note`.
+- An alert, confirm or prompt of the page is dismissed, which means Cancel. A
+  `note` says what it said. When it needs a yes, ask the person to take over.
+- Logins there are those of NyX's Chrome profile, and stay for the next time.
+  When a site wants a login, ask the person to take over and sign in, then
+  `nyx web wait`. Do not suggest accounts of value: that profile has no more
+  protection than any file of theirs.
+- `error  Chrome is not installed` or `another NyX uses the Chrome profile`: tell
+  the person. Do not go on in WebKit by yourself: it has other logins.
+
+All other commands and replies are the same in both.
+
 ## What the person is asked
+
+In a WebKit page:
 
 - opening a site other than the one you opened first (addresses on this
   machine, such as `localhost`, are never asked about);
@@ -178,8 +207,8 @@ from a form you have filled in before sending it.
 
 One prompt is open at a time. Ask for few, clear steps: the person reads each.
 
-A message or question the page itself puts up (alert, confirm, prompt) is
-the person's to answer; until then `read`, `click`, `type`, `press` and `shot`
+In a WebKit page a message or question the page itself puts up (alert,
+confirm, prompt) is the person's to answer; until then `read`, `click`, `type`, `press` and `shot`
 end with `error` and quote it. Ask them, then `nyx web wait`.
 
 ### Uploading a file

@@ -21,6 +21,7 @@ nyx-edit = { path = "crates/nyx-edit" }
 nyx-git = { path = "crates/nyx-git" }
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
+nyx-sight = { path = "crates/nyx-sight" }
 nyx-vt = { path = "crates/nyx-vt" }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }

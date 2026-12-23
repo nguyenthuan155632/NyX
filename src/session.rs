@@ -135,6 +135,9 @@ pub struct WebPage {
     /// person's.
     #[serde(default, skip_serializing_if = "no", deserialize_with = "flag")]
     pub agent: bool,
+    /// Chrome draws it, with a profile and rules of its own.
+    #[serde(default, skip_serializing_if = "no", deserialize_with = "flag")]
+    pub chrome: bool,
     /// The name of the file with its history and scroll (see
     /// `webstores::state_key`); empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty", deserialize_with = "text")]
@@ -1240,7 +1243,7 @@ mod tests {
     fn web_tabs() -> Vec<TabState> {
         let mut tree = Tree::new(1);
         tree.split(1, 2, Split::Right);
-        let page = |url: &str, agent| WebPage { url: url.into(), agent, state: String::new() };
+        let page = |url: &str, agent| WebPage { url: url.into(), agent, chrome: false, state: String::new() };
         let beside = TabState::capture(&tree, 2, None, |id| match id {
             1 => Saved::Pane(Some("/work".into()), None),
             _ => Saved::Web(Some("/work".into()), page("https://docs.nyx.test/a?b=\"c\"", true)),
@@ -1266,9 +1269,9 @@ mod tests {
             .unwrap();
         assert_eq!(shells, [true, false], "a web pane does not take the shell started early");
         assert_eq!(built.panes, [(11, Some("/work".into()), None), (12, Some("/work".into()), None)]);
-        assert_eq!(built.pages, [(12, WebPage { url: "https://docs.nyx.test/a?b=\"c\"".into(), agent: true, state: String::new() })]);
+        assert_eq!(built.pages, [(12, WebPage { url: "https://docs.nyx.test/a?b=\"c\"".into(), agent: true, chrome: false, state: String::new() })]);
         assert_eq!(built.focus, 12);
-        assert_eq!(loaded.windows[0].tabs[1].build(|_| 1).unwrap().pages, [(1, WebPage { url: String::new(), agent: false, state: String::new() })]);
+        assert_eq!(loaded.windows[0].tabs[1].build(|_| 1).unwrap().pages, [(1, WebPage { url: String::new(), agent: false, chrome: false, state: String::new() })]);
     }
 
     #[test]
@@ -1284,7 +1287,7 @@ mod tests {
     fn a_saved_page_that_does_not_fit_is_an_empty_one() {
         let text = "version = 1\n[[windows]]\n[[windows.tabs]]\npanes = [{ kind = \"web\", cwd = 3, url = 4, agent = \"yes\" }]\n";
         let mut session = Session::parse(text).unwrap();
-        assert_eq!(session.windows[0].tabs[0].panes, [Node::Web { cwd: None, page: WebPage { url: String::new(), agent: false, state: String::new() } }]);
+        assert_eq!(session.windows[0].tabs[0].panes, [Node::Web { cwd: None, page: WebPage { url: String::new(), agent: false, chrome: false, state: String::new() } }]);
         session.windows[0].tabs = web_tabs();
         session.forget_missing_dirs(|_| false);
         assert!(session.windows[0].tabs[0].panes.iter().all(|n| !matches!(n, Node::Pane { cwd: Some(_), .. } | Node::Web { cwd: Some(_), .. })));
@@ -1292,7 +1295,7 @@ mod tests {
 
     #[test]
     fn a_web_page_names_the_file_with_where_it_was() {
-        let page = |state: &str| WebPage { url: "https://a.test/".into(), agent: false, state: state.into() };
+        let page = |state: &str| WebPage { url: "https://a.test/".into(), agent: false, chrome: false, state: state.into() };
         let tab = |state: &str| TabState { name: None, focus: 0, panes: vec![Node::Web { cwd: None, page: page(state) }] };
         let window = WindowState { frame: None, sidebar: None, git: None, active: 0, tabs: vec![tab("00ff"), tab("")] };
         let text = Session::new(vec![window]).to_text().unwrap();

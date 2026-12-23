@@ -82,6 +82,7 @@ pub enum Hit {
     ClearCookies,
     ClearCache,
     ClearAgents,
+    ClearChrome,
     ClearCancel,
     ClearGo,
     Star,
@@ -864,6 +865,8 @@ pub struct Clear {
     /// The agents' store too; `None` when they have none of their own, and
     /// then nothing is said of it.
     pub agents: Option<bool>,
+    /// The whole profile of the pages Chrome draws; `None` when there is none.
+    pub chrome: Option<bool>,
 }
 
 /// The parts of a list, top to bottom. `rows` is what scrolls.
@@ -1159,12 +1162,15 @@ impl Clear {
         if let Some(on) = self.agents {
             out.push(("Also the agents’ store", on, Hit::ClearAgents));
         }
+        if let Some(on) = self.chrome {
+            out.push(("All of the Chrome profile, logins too", on, Hit::ClearChrome));
+        }
         out
     }
 
     /// Something is ticked to clear; whose store it is in is no such thing.
     pub fn any(&self) -> bool {
-        self.history || self.cookies || self.cache
+        self.history || self.cookies || self.cache || self.chrome == Some(true)
     }
 }
 
@@ -1288,23 +1294,33 @@ fn star(out: &mut Vec<Prim>, x: f32, y: f32, size: f32, c: Rgba, full: bool) {
 }
 
 const PRIVATE: &str = "Private";
+const CHROME: &str = "Chrome";
 
-/// The width of the label that says a pane is private.
-pub(super) fn private_width(ui: &mut Ui) -> f32 {
+/// The width of a label that says what kind of pane it is.
+fn label_width(ui: &mut Ui, says: &str) -> f32 {
     let s = ui.s;
-    ui.width(PRIVATE, Font::UiMedium, 11.5 * s) + 16.0 * s
+    ui.width(says, Font::UiMedium, 11.5 * s) + 16.0 * s
 }
 
 /// Draws it with its left edge at `x`; the width drawn, 0 when `max` is
 /// less than all of it.
 pub(super) fn draw_private(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, max: f32) -> f32 {
+    draw_label(ui, out, (x, cy), max, PRIVATE, BLUE)
+}
+
+/// The same for a pane whose page Chrome draws.
+pub(super) fn draw_chrome(ui: &mut Ui, out: &mut Vec<Prim>, x: f32, cy: f32, max: f32) -> f32 {
+    draw_label(ui, out, (x, cy), max, CHROME, TEXT_2)
+}
+
+fn draw_label(ui: &mut Ui, out: &mut Vec<Prim>, (x, cy): (f32, f32), max: f32, says: &str, color: Rgba) -> f32 {
     let s = ui.s;
-    let w = private_width(ui);
+    let w = label_width(ui, says);
     if w > max + 0.5 {
         return 0.0;
     }
-    framed(out, Rect::new(x, cy - 10.0 * s, w, 20.0 * s), 10.0 * s, WINDOW, BLUE, ui.hair);
-    text(out, x + 8.0 * s, cy, PRIVATE, (Font::UiMedium, 11.5 * s, BLUE), None);
+    framed(out, Rect::new(x, cy - 10.0 * s, w, 20.0 * s), 10.0 * s, WINDOW, color, ui.hair);
+    text(out, x + 8.0 * s, cy, says, (Font::UiMedium, 11.5 * s, color), None);
     w
 }
 
@@ -1465,7 +1481,7 @@ mod tests {
         Dialog { host: "example.com".into(), message: "Leave this page?\nWhat you typed is lost.".into(), kind, stop }
     }
 
-    const ALL: Clear = Clear { history: true, cookies: true, cache: false, agents: Some(false) };
+    const ALL: Clear = Clear { history: true, cookies: true, cache: false, agents: Some(false), chrome: None };
 
     fn every_band() -> Vec<Band> {
         let host = "accounts.bank.test.sign-in.secure.deep.shell.example.test".to_string();
@@ -1942,6 +1958,9 @@ mod tests {
         let d = shown(&Band::Clear(Clear { agents: None, ..Clear::default() }), 430.0, 1.0);
         assert!(!d.has(Hit::ClearGo) && d.has(Hit::ClearCancel) && !d.has(Hit::ClearAgents));
         assert!(!Clear { agents: Some(true), ..Clear::default() }.any());
+        // Chrome's profile is cleared by itself, once it is ticked.
+        assert!(!Clear { chrome: Some(false), ..Clear::default() }.any());
+        assert!(Clear { chrome: Some(true), ..Clear::default() }.any());
         // In a short pane the question takes the header's place.
         let r = Rect::new(0.0, 0.0, 744.0, 230.0);
         let b = list_bands(r, &v, 1.0, &mut Fake);
@@ -1982,7 +2001,7 @@ mod tests {
     #[test]
     fn the_private_label_is_as_wide_as_said_or_not_there() {
         for scale in [1.0, 2.0] {
-            let w = private_width(&mut ui(&mut Fake, scale));
+            let w = label_width(&mut ui(&mut Fake, scale), PRIVATE);
             let label = |max: f32| {
                 drawn(scale, |ui, out| {
                     let used = draw_private(ui, out, 10.0, 30.0, max);

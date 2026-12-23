@@ -29,11 +29,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use block2::{Block, RcBlock};
-use objc2::encode::{Encode, Encoding};
+use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, msg_send_id, sel};
@@ -141,7 +142,7 @@ pub struct Load {
     pub began: Instant,
     pub ended: Option<Instant>,
     /// How it is told of: its method, and its address without what a query says.
-    pub name: Rc<str>,
+    pub name: Arc<str>,
 }
 
 /// What of a page is worth knowing of.
@@ -159,7 +160,7 @@ pub enum Fetched {
 /// does tell whether anything is on its way, but counts only what began while
 /// the page itself loaded, or because of a click or a key.
 #[derive(Default)]
-struct Loads {
+pub(super) struct Loads {
     all: Vec<Load>,
     /// Those of them that it counts.
     counted: HashSet<u64>,
@@ -179,7 +180,7 @@ const CAUGHT_UP: Duration = Duration::from_millis(100);
 
 impl Loads {
     /// `loading`: the page itself still loads.
-    fn began(&mut self, id: u64, what: Fetched, name: &str, loading: bool, now: Instant) {
+    pub(super) fn began(&mut self, id: u64, what: Fetched, name: &str, loading: bool, now: Instant) {
         // One that is sent on to another address is the same.
         if self.all.iter().rev().any(|l| l.id == id && l.ended.is_none()) {
             return;
@@ -195,7 +196,7 @@ impl Loads {
         self.all.push(Load { id, what, began: now, ended: None, name: name.into() });
     }
 
-    fn ended(&mut self, id: u64, now: Instant) {
+    pub(super) fn ended(&mut self, id: u64, now: Instant) {
         if let Some(load) = self.all.iter_mut().rev().find(|l| l.id == id) {
             load.ended.get_or_insert(now);
         }
@@ -205,7 +206,7 @@ impl Loads {
 
     /// The server sends it for as long as the page listens: nothing waits for
     /// its end.
-    fn streams(&mut self, id: u64) {
+    pub(super) fn streams(&mut self, id: u64) {
         self.all.retain(|l| l.id != id);
         self.counted.remove(&id);
     }
@@ -219,7 +220,7 @@ impl Loads {
         }
     }
 
-    fn now(&mut self, now: Instant) -> Fetching {
+    pub(super) fn now(&mut self, now: Instant) -> Fetching {
         // Nothing is on its way, and the next load is not only told of late:
         // what has no end by now was given up.
         if let Some(at) = self.idle.take_if(|at| now.saturating_duration_since(*at) >= CAUGHT_UP) {
@@ -237,7 +238,7 @@ const MOST_NAMED: usize = 60;
 
 /// How a load of `url` by `method` is told of in a page at `page`: `GET
 /// /api/search…`, with the host when that is another.
-fn load_name(method: &str, url: &str, page: &str) -> String {
+pub(super) fn load_name(method: &str, url: &str, page: &str) -> String {
     let place = |url: &str| {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -253,7 +254,7 @@ fn load_name(method: &str, url: &str, page: &str) -> String {
 }
 
 /// The type of what a server sends for as long as the page listens.
-fn is_stream(kind: &str) -> bool {
+pub(super) fn is_stream(kind: &str) -> bool {
     let kind = kind.trim_start().to_ascii_lowercase();
     ["text/event-stream", "multipart/x-mixed-replace"].iter().any(|s| kind.starts_with(s))
 }
@@ -383,14 +384,14 @@ const TELLS: &str = "nyx";
 const SAFARI: &str = "18.6";
 
 /// What is asked before a page is left that wants that.
-const LEAVES: &str = "What you typed in it may not be saved.";
+pub(super) const LEAVES: &str = "What you typed in it may not be saved.";
 /// How long a dialog is there before the page is said to have stood in it.
 const STOOD: Duration = Duration::from_millis(500);
 /// How long a page has after a dialog to answer WebKit again. WebKit tells of
 /// a hang only once, so what it said while the dialog was there is kept.
 const CATCHES_UP: Duration = Duration::from_secs(3);
 /// The most text of a page's dialog that is passed on, in characters.
-const MAX_MESSAGE: usize = 4000;
+pub(super) const MAX_MESSAGE: usize = 4000;
 /// The most matches of a search that are counted.
 pub const MOST_COUNTED: u32 = 10_000;
 /// The most of a page's source, in bytes.
@@ -416,7 +417,7 @@ const DEFAULT_HANDLING: isize = 1;
 const REJECT_SPACE: isize = 3;
 /// The codes of the keys that press a button or a link: Return, Space, and the
 /// keypad's Enter.
-const PRESSES: [u16; 3] = [36, 49, 76];
+pub(super) const PRESSES: [u16; 3] = [36, 49, 76];
 /// `WKFullscreenState`: not at all, on its way there, and there. One more is
 /// the way back.
 const NOT_FULL: isize = 0;
@@ -446,8 +447,6 @@ thread_local! {
     static KEYS: Cell<Option<KeyFilter>> = const { Cell::new(None) };
     static DELEGATE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     static STORE_DELEGATE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-    /// The last number given to a question, a download or a search.
-    static LAST: Cell<u64> = const { Cell::new(0) };
     /// What pages wait for an answer to.
     static WAITING: RefCell<HashMap<u64, Waiting>> = RefCell::new(HashMap::new());
     static DOWNLOADS: RefCell<HashMap<u64, Download>> = RefCell::new(HashMap::new());
@@ -466,9 +465,10 @@ thread_local! {
     static LEAVING: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn next_id() -> u64 {
-    LAST.set(LAST.get() + 1);
-    LAST.get()
+pub(super) fn next_id() -> u64 {
+    /// Chrome's pages ask from threads of their own, and share the numbers.
+    static LAST: AtomicU64 = AtomicU64::new(1);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 struct Entry {
@@ -772,7 +772,7 @@ pub fn take_events() -> Vec<Event> {
     EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()))
 }
 
-fn push(event: Event) {
+pub(super) fn push(event: Event) {
     EVENTS.with(|e| e.borrow_mut().push(event));
     WAKE.with(|w| {
         if let Some(wake) = w.borrow().as_ref() {
@@ -790,7 +790,7 @@ pub fn set_key_filter(takes: fn(u64, &str, bool, bool, bool, bool) -> bool) {
 }
 
 /// Gives the keys back to NyX's view (`content`: the window's content view).
-fn release_keys(content: &AnyObject) {
+pub(super) fn release_keys(content: &AnyObject) {
     // SAFETY: on the main thread; `content` is a live NSView, and a view
     // may be made its own window's first responder.
     unsafe {
@@ -824,13 +824,13 @@ fn is_attachment(header: &str) -> bool {
 }
 
 /// Where a download of `url` comes from; a page makes `blob:` ones itself.
-fn download_host(url: &str) -> String {
+pub(super) fn download_host(url: &str) -> String {
     host_of(url.strip_prefix("blob:").unwrap_or(url)).unwrap_or_default()
 }
 
 /// Whether two hosts are one site's: the same, or one is a part of the other,
 /// as `files.a.test` is of `a.test`.
-fn same_site(a: &str, b: &str) -> bool {
+pub(super) fn same_site(a: &str, b: &str) -> bool {
     let part = |of: &str, all: &str| of.strip_suffix(all).is_some_and(|rest| rest.ends_with('.'));
     !a.is_empty() && !b.is_empty() && (a == b || part(a, b) || part(b, a))
 }
@@ -878,7 +878,7 @@ enum Slot {
 /// caret stays: a field without it takes no key, though it has the focus.
 /// What is selected in a text field is no part of the selection told, and
 /// ends in a caret where it began: a search goes on from there.
-const DESELECT: &str = r#"(() => {
+pub(super) const DESELECT: &str = r#"(() => {
   const drop = (d) => {
     const s = d.getSelection();
     if (s && !s.isCollapsed) s.removeAllRanges();
@@ -1052,7 +1052,7 @@ fn not_again(pane: u64, url: &str, dead: bool) -> Event {
 /// What comes of a window a page wants for `url`. It opens as a load of its
 /// own, which cannot take along what a form sends in another way than in the
 /// address.
-fn window_wanted(pane: u64, url: String, method: &str, front: bool) -> Event {
+pub(super) fn window_wanted(pane: u64, url: String, method: &str, front: bool) -> Event {
     if method.is_empty() || method.eq_ignore_ascii_case("GET") {
         Event::NewTab { pane, url, front, asked: false }
     } else {
@@ -1094,7 +1094,7 @@ fn same_origin(to: &str, page: &str) -> bool {
 }
 
 /// Why a navigation to `url` is refused, by its scheme.
-fn not_opened(url: &str) -> String {
+pub(super) fn not_opened(url: &str) -> String {
     match url_scheme(url).as_str() {
         "" => "NyX does not open this address".into(),
         "file" => "NyX does not open files as web pages".into(),
@@ -1142,7 +1142,7 @@ pub fn plain_url(url: &str) -> Option<String> {
     host_of(&text).is_some_and(|h| h.chars().all(plain)).then_some(text)
 }
 
-fn url_scheme(url: &str) -> String {
+pub(super) fn url_scheme(url: &str) -> String {
     url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default()
 }
 
@@ -1154,7 +1154,7 @@ fn is_web(url: &str) -> bool {
 
 /// The host of an http or https URL as WebKit writes it, in the form hosts
 /// are compared in (see `plain_host`).
-fn host_of(url: &str) -> Option<String> {
+pub(super) fn host_of(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;
@@ -1197,7 +1197,7 @@ fn failure(domain: &str, code: isize, text: &str) -> Option<Failure> {
 
 /// The editing command of a key press with ⌘, as an Edit menu has it. NyX
 /// has no such menu, and WebKit leaves these to it.
-fn edit_action(chars: &str, cmd: bool, shift: bool, option: bool, ctrl: bool) -> Option<&'static str> {
+pub(super) fn edit_action(chars: &str, cmd: bool, shift: bool, option: bool, ctrl: bool) -> Option<&'static str> {
     if !cmd || option || ctrl {
         return None;
     }
@@ -1477,6 +1477,9 @@ pub fn permission_answer(id: u64, allow: bool) -> bool {
 
 /// Answers an `Event::DialogAsked`, once. False as in `permission_answer`.
 pub fn dialog_answer(id: u64, answer: Answer) -> bool {
+    if super::chrome::dialog_answer(id, &answer) {
+        return true;
+    }
     let now = Instant::now();
     let since = WAITING.with(|w| w.borrow().get(&id).map(|w| (w.view, w.asked)));
     let handler = answered(id, |h| matches!(h, Handler::Alert(_) | Handler::Confirm(_) | Handler::Prompt(_) | Handler::Leave { .. }));
@@ -1527,6 +1530,9 @@ fn stays(entry: &mut Entry, ours: bool) -> Option<Pass> {
 /// Answers an `Event::FilesAsked`, once: `None` or no files is Cancel. Only
 /// the first counts where one was asked for. False as in `permission_answer`.
 pub fn files_answer(id: u64, files: Option<Vec<PathBuf>>) -> bool {
+    if super::chrome::files_answer(id, files.as_deref()) {
+        return true;
+    }
     let Some(Handler::Files { done, many }) = answered(id, |h| matches!(h, Handler::Files { .. })) else {
         return false;
     };
@@ -1566,6 +1572,9 @@ pub fn download_to(id: u64, path: &Path) -> bool {
     if path.symlink_metadata().is_ok() {
         return false;
     }
+    if super::chrome::download_to(id, path) {
+        return true;
+    }
     // SAFETY: Foundation's message; `None` for a path with a zero byte.
     let Some(url) = (unsafe { file_url(path, false) }) else {
         return false;
@@ -1587,6 +1596,9 @@ pub fn download_to(id: u64, path: &Path) -> bool {
 /// Stops download `id`, asked about or under way, and removes what of it was
 /// written. No event follows. False when there is no such download.
 pub fn download_cancel(id: u64) -> bool {
+    if super::chrome::download_cancel(id) {
+        return true;
+    }
     let Some(download) = DOWNLOADS.with(|d| d.borrow_mut().remove(&id)) else {
         return false;
     };
@@ -1615,6 +1627,9 @@ fn end_download(download: Download) {
 /// How much of download `id` is there, and of how much when that is known,
 /// in bytes. `None` once it is over.
 pub fn download_progress(id: u64) -> Option<(u64, Option<u64>)> {
+    if let Some(done) = super::chrome::download_progress(id) {
+        return done;
+    }
     let object = DOWNLOADS.with(|d| d.borrow().get(&id).map(|d| d.object.clone()))?;
     // SAFETY: a WKDownload, on the main thread; its progress is an
     // NSProgress.
@@ -1792,38 +1807,9 @@ impl Browser {
                 self.frame.set(None);
                 return;
             }
-            // WebKit leaves it in no window when it ends that in a hurry.
-            let its: Option<Retained<AnyObject>> = msg_send_id![&self.view, superview];
-            let ours: Option<Retained<AnyObject>> = msg_send_id![content, superview];
-            if let (None, Some(ours)) = (its, ours) {
-                self.frame.set(None);
-                let _: () = msg_send![&ours, addSubview: &*self.view, positioned: ABOVE, relativeTo: content];
-            }
-            match frame {
-                Some(frame) if frame.w >= 1.0 && frame.h >= 1.0 => {
-                    let flipped: bool = msg_send![content, isFlipped];
-                    let bounds: Frame = msg_send![content, bounds];
-                    let local = if flipped { frame } else { Frame { y: bounds.h - frame.y - frame.h, ..frame } };
-                    let superview: Option<Retained<AnyObject>> = msg_send_id![content, superview];
-                    if let Some(superview) = superview {
-                        // The superview counts from the bottom: the same
-                        // `frame` is elsewhere in it once the window's
-                        // height changed.
-                        let to: Frame = msg_send![content, convertRect: local, toView: &*superview];
-                        if self.frame.replace(Some(to)) != Some(to) {
-                            let _: () = msg_send![&self.view, setFrame: to];
-                        }
-                    }
-                    if self.hidden.replace(false) {
-                        let _: () = msg_send![&self.view, setHidden: Bool::NO];
-                    }
-                }
-                _ => {
-                    if !self.hidden.replace(true) {
-                        self.give_keys(content);
-                        let _: () = msg_send![&self.view, setHidden: Bool::YES];
-                    }
-                }
+            if place_view(&self.view, content, frame, &self.frame, &self.hidden) {
+                self.give_keys(content);
+                let _: () = msg_send![&self.view, setHidden: Bool::YES];
             }
         }
     }
@@ -2113,8 +2099,7 @@ impl Browser {
             }
         }
         run(&self.view, PUT_CARET, false, |_| {});
-        // What is held down now went to what had them until now.
-        LAST_PRESS.set(LAST_PRESS.get().let_go());
+        keys_move();
     }
 
     /// Gives the keys back to `content` (the window's content view) if the
@@ -2610,13 +2595,13 @@ const COUNT: &str = r####"((want, most) => {
   return JSON.stringify([at, count]);
 })"####;
 
-fn count_script(text: &str) -> String {
+pub(super) fn count_script(text: &str) -> String {
     format!("{COUNT}({}, {MOST_COUNTED})", serde_json::Value::from(text))
 }
 
 /// What `COUNT` answered, unless WebKit found otherwise: then a match is
 /// where the script does not look, and its count is wrong.
-fn matches_of(counted: Result<String, String>, matched: bool) -> (Option<u32>, Option<u32>) {
+pub(super) fn matches_of(counted: Result<String, String>, matched: bool) -> (Option<u32>, Option<u32>) {
     let (at, count): (Option<u32>, Option<u32>) =
         counted.ok().and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
     if count.is_some_and(|n| (n > 0) == matched) { (at, count) } else { (None, None) }
@@ -2629,7 +2614,7 @@ const SOURCE_OF: &str = r#"((most) => {
   return html.toWellFormed ? html.toWellFormed() : html.replace(/[\ud800-\udbff]$/, "");
 })"#;
 
-fn source_script() -> String {
+pub(super) fn source_script() -> String {
     format!("{SOURCE_OF}({MAX_SOURCE})")
 }
 
@@ -2738,7 +2723,7 @@ unsafe fn view_url(view: &AnyObject) -> String {
 }
 
 /// The content view of the window `view` is in: NyX's own view.
-unsafe fn content_of(view: &AnyObject) -> Option<Retained<AnyObject>> {
+pub(super) unsafe fn content_of(view: &AnyObject) -> Option<Retained<AnyObject>> {
     // SAFETY: the caller passes an NSView, on the main thread.
     unsafe {
         let window: Option<Retained<AnyObject>> = msg_send_id![view, window];
@@ -2885,8 +2870,44 @@ extern "C" fn moved_to_window(this: &AnyObject, _sel: Sel) {
     }
 }
 
+/// Puts `view` over `content` where `frame` says, in points from its top left;
+/// `at` and `hidden` keep where it is. True when it is to be hidden now, which
+/// is left to the caller.
+pub(super) unsafe fn place_view(view: &AnyObject, content: &AnyObject, frame: Option<Frame>, at: &Cell<Option<Frame>>, hidden: &Cell<bool>) -> bool {
+    // SAFETY: the caller passes two live NSViews, on the main thread.
+    unsafe {
+        // WebKit leaves it in no window when it ends the whole screen in a
+        // hurry.
+        let its: Option<Retained<AnyObject>> = msg_send_id![view, superview];
+        let ours: Option<Retained<AnyObject>> = msg_send_id![content, superview];
+        if let (None, Some(ours)) = (its, ours) {
+            at.set(None);
+            let _: () = msg_send![&ours, addSubview: view, positioned: ABOVE, relativeTo: content];
+        }
+        let Some(frame) = frame.filter(|f| f.w >= 1.0 && f.h >= 1.0) else {
+            return !hidden.replace(true);
+        };
+        let flipped: bool = msg_send![content, isFlipped];
+        let bounds: Frame = msg_send![content, bounds];
+        let local = if flipped { frame } else { Frame { y: bounds.h - frame.y - frame.h, ..frame } };
+        let superview: Option<Retained<AnyObject>> = msg_send_id![content, superview];
+        if let Some(superview) = superview {
+            // The superview counts from the bottom: the same `frame` is
+            // elsewhere in it once the window's height changed.
+            let to: Frame = msg_send![content, convertRect: local, toView: &*superview];
+            if at.replace(Some(to)) != Some(to) {
+                let _: () = msg_send![view, setFrame: to];
+            }
+        }
+        if hidden.replace(false) {
+            let _: () = msg_send![view, setHidden: Bool::NO];
+        }
+        false
+    }
+}
+
 /// Whether `view`, or a view in it, gets its window's keys.
-fn holds_keys(view: &AnyObject) -> bool {
+pub(super) fn holds_keys(view: &AnyObject) -> bool {
     // SAFETY: on the main thread; `view` is a live NSView. The first
     // responder may be the window itself, which is no view.
     unsafe {
@@ -2936,7 +2957,7 @@ unsafe fn error_url(error: &AnyObject) -> Option<String> {
 }
 
 /// An NSImage as the bytes of a PNG file.
-unsafe fn png_data(image: &AnyObject) -> Option<Vec<u8>> {
+pub(super) unsafe fn png_data(image: &AnyObject) -> Option<Vec<u8>> {
     // SAFETY: the caller passes an NSImage; each step may answer nil. The
     // bytes are copied while the NSData that has them is held.
     unsafe {
@@ -2953,7 +2974,7 @@ const MARKS: [[f64; 3]; COLOURS] =
     [[0.76, 0.09, 0.36], [0.08, 0.36, 0.75], [0.14, 0.45, 0.17], [0.42, 0.11, 0.60], [0.72, 0.25, 0.0], [0.0, 0.39, 0.42]];
 
 /// Draws `marks` in `image`, a picture of a page in a view with these bounds.
-unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame) {
+pub(super) unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame) {
     if marks.list.is_empty() || marks.width <= 0.0 {
         return;
     }
@@ -3005,17 +3026,17 @@ unsafe fn draw_marks(image: &AnyObject, marks: &Marks, bounds: Frame) {
 }
 
 /// A key press as the filter asks about it.
-struct Press {
-    chars: String,
-    cmd: bool,
-    shift: bool,
-    option: bool,
-    ctrl: bool,
+pub(super) struct Press {
+    pub(super) chars: String,
+    pub(super) cmd: bool,
+    pub(super) shift: bool,
+    pub(super) option: bool,
+    pub(super) ctrl: bool,
     /// AppKit's `keyCode`, and whether the key is held down.
-    code: u16,
-    repeat: bool,
+    pub(super) code: u16,
+    pub(super) repeat: bool,
     /// When it was, in seconds since the Mac started.
-    at: f64,
+    pub(super) at: f64,
 }
 
 /// The characters a key press is known by: for a shortcut those NyX finds
@@ -3034,7 +3055,7 @@ fn key_chars(with_all: &str, without: String, code: u16, cmd: bool, option: bool
 }
 
 /// `None` for an event that is no key going down: it has no characters.
-unsafe fn press(event: *mut AnyObject) -> Option<Press> {
+pub(super) unsafe fn press(event: *mut AnyObject) -> Option<Press> {
     // SAFETY: the caller passes the NSEvent AppKit gave it; its characters
     // are read only from a key event, as AppKit demands.
     unsafe {
@@ -3077,12 +3098,8 @@ unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -
     let Some((pane, composing)) = entry(this, |e| (e.pane, e.composing)) else {
         return true;
     };
-    let takes = |takes: KeyFilter| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl);
     // On the whole screen there is no NyX to take any, and Esc is the way back.
-    let takes = leaves_composition(composing, press.cmd) && !has_whole_screen(this) && KEYS.get().is_some_and(takes);
-    let (last, to) = LAST_PRESS.get().decide(pane, (press.at, press.code), press.repeat, takes);
-    LAST_PRESS.set(last);
-    match to {
+    match goes_to(pane, press, leaves_composition(composing, press.cmd) && !has_whole_screen(this)) {
         To::Nyx => {
             // SAFETY: as the caller promises.
             unsafe { hand_over(this, event) };
@@ -3107,14 +3124,28 @@ unsafe fn is_the_pages(this: &AnyObject, press: &Press, event: *mut AnyObject) -
     }
 }
 
+/// Who gets `press`, which the page of `pane` is offered. `may`: NyX may take
+/// it, if it has a use for it.
+pub(super) fn goes_to(pane: u64, press: &Press, may: bool) -> To {
+    let takes = |takes: KeyFilter| takes(pane, &press.chars, press.cmd, press.shift, press.option, press.ctrl);
+    let (last, to) = LAST_PRESS.get().decide(pane, (press.at, press.code), press.repeat, may && KEYS.get().is_some_and(takes));
+    LAST_PRESS.set(last);
+    to
+}
+
+/// The keys go to a page: what is held down went to what had them until now.
+pub(super) fn keys_move() {
+    LAST_PRESS.set(LAST_PRESS.get().let_go());
+}
+
 /// Whether NyX may take a press from a page an input method is `composing`
 /// in: its keys are the input method's, Esc too, but for shortcuts.
-fn leaves_composition(composing: bool, cmd: bool) -> bool {
+pub(super) fn leaves_composition(composing: bool, cmd: bool) -> bool {
     cmd || !composing
 }
 
 /// Hands a key press to NyX's own view.
-unsafe fn hand_over(this: &AnyObject, event: *mut AnyObject) {
+pub(super) unsafe fn hand_over(this: &AnyObject, event: *mut AnyObject) {
     // SAFETY: `this` is a live view and `event` the key event AppKit gave
     // it; every NSView answers `keyDown:`.
     unsafe {
@@ -3308,7 +3339,7 @@ enum Owner {
 
 /// Where a key press goes. `first`: it was not seen before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum To {
+pub(super) enum To {
     Nyx,
     Page { first: bool },
     Nobody,
@@ -3434,14 +3465,19 @@ extern "C" fn key_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
 /// An NSRange.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Span {
-    at: usize,
-    len: usize,
+pub(super) struct Span {
+    pub(super) at: usize,
+    pub(super) len: usize,
 }
 
 // SAFETY: laid out as NSRange, two NSUIntegers.
 unsafe impl Encode for Span {
     const ENCODING: Encoding = Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
+}
+
+// SAFETY: a pointer to one is a pointer to an NSRange.
+unsafe impl RefEncode for Span {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Span::ENCODING);
 }
 
 /// The person pressed the button in the page: WebKit ends what an input
@@ -4958,14 +4994,14 @@ mod tests {
                 e.pass = Some(Pass { host: Some("b.test".into()), navigation: None });
             });
             asks_to_leave(&view).0.unwrap();
-            let id = LAST.get();
+            let id = WAITING.with(|w| w.borrow().keys().max().copied()).unwrap();
             WAITING.with(|w| matches!(w.borrow()[&id].handler, Handler::Leave { frame, ours: true, .. } if !frame))
         };
         assert!(asks(true, true) && !asks(true, false));
         assert!(!asks(false, true), "a frame's is not NyX's, whatever was before");
         // The page's own way out ends no load of NyX's that comes next.
         assert!(!asks(true, false));
-        assert!(dialog_answer(LAST.get(), Answer::Cancel));
+        assert!(dialog_answer(WAITING.with(|w| w.borrow().keys().max().copied()).unwrap(), Answer::Cancel));
         assert_eq!(entry(at, |e| (e.pass.is_some(), e.stayed)), Some((true, false)));
         take_events();
     }

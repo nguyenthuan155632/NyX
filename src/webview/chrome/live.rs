@@ -1,0 +1,238 @@
+//! The moving picture of a Chrome page: a thread of its own takes the newest
+//! frame Chrome drew, makes it ready to show and says that it is there. It
+//! never waits for the app, nor the app for it: a frame that is not taken in
+//! time is replaced by the next. Nothing is captured while the page is hidden.
+
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use nyx_sight::coords::Rect;
+use nyx_sight::diff::Tolerance;
+use nyx_sight::{Capture, CaptureOptions, Cause, Encoding, Image, ObserveOptions, Observer, Page};
+
+use super::engine::lock;
+
+/// Quick to take apart, and hard to tell from the page itself.
+const QUALITY: Encoding = Encoding::Jpeg(92);
+const FPS: u32 = 60;
+/// How long a still page is waited for before the thread looks up.
+const LOOKS: Duration = Duration::from_millis(500);
+/// How soon a page whose frames ended is tried again.
+const AGAIN: Duration = Duration::from_millis(300);
+
+/// A picture of the page.
+#[derive(Default)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    /// Four bytes for each pixel: blue, green, red and one of no meaning.
+    pub pixels: Vec<u8>,
+    /// What changed last, in its pixels: told once, and only while asked for.
+    pub changed: Vec<Rect<u32>>,
+}
+
+#[derive(Default)]
+struct Wants {
+    page: Option<Page>,
+    /// Counts the pages: tells whether it is still the same one.
+    pages: u64,
+    visible: bool,
+    /// Whether what changes is to be told.
+    marks: bool,
+    over: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Frames made ready, and of them those nobody took in time.
+    pub frames: u64,
+    pub missed: u64,
+    /// A capture runs now.
+    pub runs: bool,
+}
+
+pub struct Live {
+    wants: Mutex<Wants>,
+    changed: Condvar,
+    ready: Mutex<Option<Picture>>,
+    /// A buffer that was shown, for the next picture.
+    spare: Mutex<Vec<u8>>,
+    stats: Mutex<Stats>,
+    wake: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Live {
+    /// `wake` is called from the thread when there is a new picture and none
+    /// was waiting to be taken.
+    pub fn start(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Arc<Live>> {
+        let live = Arc::new(Live {
+            wants: Mutex::default(),
+            changed: Condvar::new(),
+            ready: Mutex::default(),
+            spare: Mutex::default(),
+            stats: Mutex::default(),
+            wake: Box::new(wake),
+        });
+        let theirs = live.clone();
+        std::thread::Builder::new().name("nyx-chrome-live".into()).spawn(move || theirs.run())?;
+        Ok(live)
+    }
+
+    fn want(&self, change: impl FnOnce(&mut Wants)) {
+        change(&mut lock(&self.wants));
+        self.changed.notify_all();
+    }
+
+    /// The page to show from now on.
+    pub fn show(&self, page: Option<Page>) {
+        self.want(|w| {
+            w.page = page;
+            w.pages += 1;
+        });
+    }
+
+    pub fn visible(&self, on: bool) {
+        self.want(|w| w.visible = on);
+    }
+
+    pub fn marks(&self, on: bool) {
+        self.want(|w| w.marks = on);
+    }
+
+    pub fn end(&self) {
+        self.want(|w| {
+            w.over = true;
+            w.page = None;
+        });
+    }
+
+    /// The newest picture, once.
+    pub fn take(&self) -> Option<Picture> {
+        lock(&self.ready).take()
+    }
+
+    /// `picture` as if the thread had made it.
+    #[cfg(test)]
+    pub fn hand(&self, picture: Picture) {
+        *lock(&self.ready) = Some(picture);
+    }
+
+    /// The bytes of a picture that is not shown any more.
+    pub fn give_back(&self, pixels: Vec<u8>) {
+        *lock(&self.spare) = pixels;
+    }
+
+    #[cfg(test)]
+    pub fn stats(&self) -> Stats {
+        *lock(&self.stats)
+    }
+
+    fn run(&self) {
+        loop {
+            let (page, number) = {
+                let idle = |w: &mut Wants| !w.over && !(w.visible && w.page.is_some());
+                let wants = self.changed.wait_while(lock(&self.wants), idle).unwrap_or_else(|e| e.into_inner());
+                match &wants.page {
+                    Some(page) if !wants.over => (page.clone(), wants.pages),
+                    _ => return,
+                }
+            };
+            let _ = self.capture(&page, number);
+            lock(&self.stats).runs = false;
+            // Its frames ended: hidden, or lost with the page. A page that is
+            // still wanted has some again.
+            let wants = lock(&self.wants);
+            if wants.visible && !wants.over && wants.pages == number {
+                let _ = self.changed.wait_timeout(wants, AGAIN);
+            }
+        }
+    }
+
+    /// Makes pictures of `page` for as long as it is the one to show.
+    fn capture(&self, page: &Page, number: u64) -> nyx_sight::Result<()> {
+        let capture = Capture::start(page, CaptureOptions { fps: FPS, encoding: QUALITY, ring: 1 })?;
+        lock(&self.stats).runs = true;
+        let mut observer: Option<Observer> = None;
+        let (mut file, mut image) = (Vec::new(), Image::default());
+        let mut wait = LOOKS;
+        loop {
+            let marks = {
+                let wants = lock(&self.wants);
+                if !wants.visible || wants.over || wants.pages != number {
+                    return Ok(());
+                }
+                wants.marks
+            };
+            if !marks {
+                observer = None;
+            } else if observer.is_none() {
+                let options = ObserveOptions { tolerance: Tolerance::LOSSY, ..ObserveOptions::default() };
+                observer = Some(Observer::new(options));
+                // What changes is told against a picture there is: a page that
+                // is still would send none until it changed.
+                capture.refresh()?;
+            }
+            if let Some(frame) = capture.latest(wait)? {
+                let Ok(geometry) = frame.decode(&mut file, &mut image) else {
+                    // A page that is still by now would not send another.
+                    capture.refresh()?;
+                    continue;
+                };
+                self.put(&image);
+                if let Some(observer) = &mut observer {
+                    observer.push(&mut image, geometry, frame.document, Instant::now());
+                }
+            }
+            wait = LOOKS;
+            if let Some(observer) = &mut observer {
+                if let Some(seen) = observer.take(Instant::now())
+                    && matches!(seen.cause, Cause::Change | Cause::StillMoving)
+                    && !seen.overview
+                {
+                    self.point(seen.views.iter().map(|v| v.map.part).collect());
+                }
+                if let Some(at) = observer.due() {
+                    wait = at.saturating_duration_since(Instant::now()).min(LOOKS);
+                }
+            }
+        }
+    }
+
+    /// `image` is the newest picture.
+    fn put(&self, image: &Image) {
+        let mut pixels = std::mem::take(&mut *lock(&self.spare));
+        pixels.resize(image.width as usize * image.height as usize * 4, 255);
+        for (to, from) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(image.rgb.as_chunks::<3>().0) {
+            *to = [from[2], from[1], from[0], 255];
+        }
+        let mut ready = lock(&self.ready);
+        let before = ready.replace(Picture { width: image.width, height: image.height, pixels, changed: Vec::new() });
+        let mut stats = lock(&self.stats);
+        stats.frames += 1;
+        stats.missed += u64::from(before.is_some());
+        drop((stats, ready));
+        match before {
+            // What it told of is still to be told.
+            Some(before) => {
+                if !before.changed.is_empty() {
+                    self.point(before.changed);
+                }
+                self.give_back(before.pixels);
+            }
+            None => (self.wake)(),
+        }
+    }
+
+    /// Tells what changed, with the picture that waits or without a new one.
+    fn point(&self, changed: Vec<Rect<u32>>) {
+        let mut ready = lock(&self.ready);
+        match &mut *ready {
+            Some(picture) => picture.changed.extend(changed),
+            None => {
+                *ready = Some(Picture { changed, ..Picture::default() });
+                drop(ready);
+                (self.wake)();
+            }
+        }
+    }
+}

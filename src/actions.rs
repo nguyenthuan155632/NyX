@@ -76,6 +76,10 @@ pub enum Action {
     Bookmark,
     /// Open an empty private web tab.
     PrivateTab,
+    /// A web page that Chrome draws, in a new tab.
+    ChromePage,
+    /// Agents open their pages in the other engine from now on.
+    SwitchEngine,
     /// Show the source of the focused web pane's page.
     PageSource,
     /// Prints the page of the focused web pane.
@@ -180,6 +184,9 @@ pub fn option_shortcut(key: &str) -> Option<Action> {
         // ⌘P finds files. The Git panel's own while it has the keys.
         "p" => Action::Print,
         "i" => Action::Inspect,
+        // As ⌘L, for a page in Chrome.
+        "l" => Action::ChromePage,
+        "e" => Action::SwitchEngine,
         _ => return None,
     };
     Some(action)
@@ -266,6 +273,7 @@ mod tests {
         assert_eq!(option_shortcut("u"), Some(Action::PageSource));
         assert_eq!(option_shortcut("i"), Some(Action::Inspect));
         assert_eq!(option_shortcut("p"), Some(Action::Print));
+        assert_eq!((option_shortcut("l"), option_shortcut("e")), (Some(Action::ChromePage), Some(Action::SwitchEngine)));
         // The system's: ⌥⌘D the Dock, ⌥⌘W all windows.
         for key in ["d", "w", "o", "."] {
             assert_eq!(option_shortcut(key), None, "{key}");
@@ -347,6 +355,8 @@ mod tests {
             Action::Bookmarks,
             Action::Bookmark,
             Action::PrivateTab,
+            Action::ChromePage,
+            Action::SwitchEngine,
             Action::PageSource,
             Action::Print,
             Action::Downloads,

@@ -18,7 +18,7 @@ use crate::tabs::Rename;
 use crate::webmarks::{self, Marks};
 use crate::webpanes;
 use crate::webreading::{Reading, Since};
-use crate::webview::browser::Permission;
+use crate::webview::browser::{Dialog, Permission};
 pub use crate::webview::browser::{Failure, Fetched, Fetching, Load, Profile, State};
 
 /// How long a load is waited for by a command that waits `timeout` for its
@@ -180,6 +180,27 @@ pub fn local_time() -> (u8, u8) {
     (tm.tm_hour as u8, tm.tm_min as u8)
 }
 
+/// What draws the page of a pane, for as long as the pane is there. The rules
+/// go by it, never by the setting: an agent asks the person in a WebKit page,
+/// and acts without asking in one of Chrome, whose profile holds only what was
+/// done there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    #[default]
+    WebKit,
+    Chrome,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::WebKit => "WebKit",
+            Engine::Chrome => "Chrome",
+        }
+    }
+}
+
 /// Who acts on the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Driver {
@@ -274,6 +295,7 @@ pub struct View<'a> {
     pub editing: Option<&'a Rename>,
     pub driver: &'a Driver,
     pub profile: Profile,
+    pub engine: Engine,
     /// The driver bar's second line: the step that finished, and the one
     /// under way. While the person has the page, `now` is what they edited
     /// so far (`you edited e4`), or empty.
@@ -344,6 +366,8 @@ pub enum Command {
     AndUntil(Box<Command>, Until),
     /// A click, with files for the page should it ask for some because of it.
     AndFiles(Box<Command>, Vec<PathBuf>),
+    /// An `Open` in a page of this engine.
+    In(Box<Command>, Engine),
 }
 
 /// What goes with a command that acts.
@@ -352,6 +376,8 @@ pub struct More {
     reads: bool,
     until: Option<Until>,
     files: Vec<PathBuf>,
+    /// The engine an `open` names.
+    pub engine: Option<Engine>,
 }
 
 impl More {
@@ -402,13 +428,18 @@ impl Command {
                 let (command, more) = command.first();
                 (command, More { files, ..more })
             }
+            Command::In(command, engine) => {
+                let (command, more) = command.first();
+                (command, More { engine: Some(engine), ..more })
+            }
             command => (command, More::default()),
         }
     }
 
     /// The other way round.
     pub fn and(self, more: More) -> Command {
-        let command = if more.files.is_empty() { self } else { Command::AndFiles(Box::new(self), more.files) };
+        let command = if let Some(engine) = more.engine { Command::In(Box::new(self), engine) } else { self };
+        let command = if more.files.is_empty() { command } else { Command::AndFiles(Box::new(command), more.files) };
         let command = match more.until {
             Some(until) => Command::AndUntil(Box::new(command), until),
             None => command,
@@ -468,6 +499,12 @@ fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
                     return Err("one of --until-text and --until-gone goes with a command, once".into());
                 }
                 more.until = Some(if name == "--until-text" { Until::Text(text) } else { Until::Gone(text) });
+            }
+            "--chrome" | "--webkit" if args[0] == "open" && given.is_none() => {
+                if more.engine.is_some() {
+                    return Err("one of --chrome and --webkit goes with open, once".into());
+                }
+                more.engine = Some(if name == "--chrome" { Engine::Chrome } else { Engine::WebKit });
             }
             "--file" if args[0] != "click" => return Err("--file goes with click only".into()),
             "--file" => {
@@ -800,7 +837,7 @@ impl Act {
             Command::Click(id) => Act::Click { id, name: String::new(), href: None, at: None, files: None },
             Command::ClickAt(x, y) => Act::ClickAt { x, y, files: None },
             Command::Scroll(way, screens, id) => Act::Scroll { way, screens, id },
-            Command::AndRead(command) | Command::AndUntil(command, _) => return Act::of(*command),
+            Command::AndRead(command) | Command::AndUntil(command, _) | Command::In(command, _) => return Act::of(*command),
             Command::AndFiles(command, files) => return Act::of(*command).map(|act| act.with(files)),
             Command::Part(n) => Act::Part(n),
             Command::Until(until) => Act::Until(until),
@@ -1366,6 +1403,7 @@ struct Pause {
 /// One web pane.
 pub struct Page {
     profile: Profile,
+    engine: Engine,
     shared: Shared,
     driver: Driver,
     state: State,
@@ -1472,6 +1510,9 @@ pub struct Page {
     /// What the page was refused with no step to blame: the agent hears of it
     /// with the next reply that is good.
     untold: Option<String>,
+    /// What else it is to hear with its next reply, whatever page is there
+    /// then.
+    news: VecDeque<String>,
     late: Option<Late>,
     /// The guard as the web view has it.
     guard: Option<Vec<String>>,
@@ -1486,6 +1527,7 @@ impl Page {
     pub fn new(profile: Profile, agent: Option<String>, shared: &Shared) -> Page {
         Page {
             profile,
+            engine: Engine::default(),
             shared: shared.clone(),
             driver: agent.map_or(Driver::Person, Driver::Agent),
             state: State::default(),
@@ -1539,11 +1581,23 @@ impl Page {
             wanted: None,
             told: BTreeSet::new(),
             untold: None,
+            news: VecDeque::new(),
             late: None,
             guard: None,
             form: None,
             notice: None,
         }
+    }
+
+    /// The same in a view of `engine`.
+    pub fn on(self, engine: Engine) -> Page {
+        Page { engine, ..self }
+    }
+
+    /// Whether an agent acts in the page without the person being asked. What
+    /// the page does by itself is refused then, not asked about.
+    fn free(&self) -> bool {
+        self.engine == Engine::Chrome
     }
 
     pub fn view(&self) -> View<'_> {
@@ -1559,6 +1613,7 @@ impl Page {
             editing: self.editing.as_ref(),
             driver: &self.driver,
             profile: self.profile,
+            engine: self.engine,
             last: &self.last,
             now: &self.now,
             prompt: self.open_prompt(),
@@ -1588,10 +1643,11 @@ impl Page {
                     text.push_str(&format!("\nnote  {note}"));
                 }
                 self.tell(&mut text);
+                text.push_str(&self.engine_note());
                 reply(&mut out, &[ticket], &text);
             }
             command => {
-                let (command, More { reads, until, files }) = command.first();
+                let (command, More { reads, until, files, .. }) = command.first();
                 if let Driver::Paused(_) = self.driver {
                     reply(&mut out, &[ticket], "paused  the person has the page");
                 } else if let Some(act) = Act::of(command).map(|act| act.with(files)) {
@@ -2123,6 +2179,10 @@ impl Page {
             return self.sends(id, name, from, clicked, free, now);
         }
         let mut out = Vec::new();
+        if self.free() {
+            self.saves(id, name, now, &mut out);
+            return Some(self.settle(out, now));
+        }
         // A file that a page sends once it is there is not what was opened.
         let leads = self.job.as_ref().is_some_and(|job| job.leads() && !(job.arrived && matches!(job.act, Act::Open { .. })));
         // One question at a time, and a page that keeps sending files does
@@ -2143,12 +2203,68 @@ impl Page {
         Some(self.settle(out, now))
     }
 
+    /// The same where nobody is asked: a file the agent's step led to is saved,
+    /// and that is the step's answer; one the page sends by itself is not.
+    fn saves(&mut self, id: u64, name: &str, now: Instant, out: &mut Vec<Effect>) {
+        let step = self.job.as_ref().is_some_and(|job| job.leads() && !(job.arrived && matches!(job.act, Act::Open { .. })));
+        // One that was answered already may still bring its file.
+        let late = self.job.is_none() && self.late.as_ref().is_some_and(|late| late.until.is_none_or(|at| at > now));
+        out.push(Effect::Redraw);
+        if !step && !late {
+            out.push(Effect::Download { id, go: false });
+            let text = format!("the page sent {} by itself, so it was not saved", quoted(name));
+            if self.first_told(&text) {
+                self.write(Verb::Ask, format!("download {}", quoted(name)), "stopped");
+                self.news(text);
+            }
+            return;
+        }
+        self.prompts += 1;
+        let number = self.prompts;
+        let line = self.write(Verb::Ask, format!("download {}", quoted(name)), "downloading");
+        self.saving.push(Saving { id, name: name.to_string(), prompt: number, line: Some(line), waiters: Vec::new() });
+        out.push(Effect::Download { id, go: true });
+        let text = format!("downloading {}; nyx web wait p{number} says where it is saved", quoted(name));
+        if step { self.finish(format!("ok  {text}"), out) } else { self.news(text) }
+    }
+
+    /// The agent hears of `text` with its next reply.
+    fn news(&mut self, text: String) {
+        if self.news.len() >= TOLD {
+            self.news.pop_front();
+        }
+        self.news.push_back(text);
+    }
+
+    /// What a page says or asks in a dialog of `kind` while an agent drives
+    /// one where nobody is asked: it is answered with Cancel at once, and the
+    /// agent hears what it said. False when the person is to answer.
+    pub fn dismisses(&mut self, kind: Dialog, says: &str) -> bool {
+        if !self.free() || !matches!(self.driver, Driver::Agent(_)) || kind == Dialog::Leave {
+            return false;
+        }
+        let says: String = tidy(says).chars().take(MOST_DIALOG).collect();
+        self.write(Verb::Ask, quoted(&says), if kind == Dialog::Alert { "closed" } else { "answered Cancel" });
+        if !self.theirs {
+            self.news(match kind {
+                Dialog::Alert => format!("the page said {}", quoted(&says)),
+                _ => format!("the page asked {}, and was answered Cancel", quoted(&says)),
+            });
+        }
+        true
+    }
+
     /// The same for a file that no agent led to. `free`: it needs no click
     /// when it is the page's first.
     fn sends(&mut self, id: u64, name: &str, from: &str, clicked: bool, free: bool, now: Instant) -> Option<Vec<Effect>> {
         if clicked || (self.sent == 0 && free) {
             self.sent = self.sent.max(1);
             return None;
+        }
+        if self.free() {
+            let mut out = vec![Effect::Download { id, go: false }];
+            self.notify(&format!("The page sent {} by itself, so it was not saved", quoted(name)), &mut out);
+            return Some(self.settle(out, now));
         }
         if self.sent >= MOST_FILES {
             let mut out = vec![Effect::Download { id, go: false }];
@@ -2216,6 +2332,12 @@ impl Page {
             Permission::Location => "know where you are",
             Permission::Notifications => "",
         };
+        if self.free() {
+            let why = if what.is_empty() { "show notifications" } else { what };
+            out.push(Effect::Permit { id, host, kind, allow: false, keep: false });
+            self.news(format!("the page wanted to {why}, which no page may here"));
+            return self.settle(out, now);
+        }
         // Nothing shows notifications, and nobody can judge a page without
         // a host.
         if what.is_empty() || host.is_empty() || self.wants.len() >= MOST_WANTS || self.unwanted.iter().any(|(h, k)| *h == host && *k == kind) {
@@ -3447,7 +3569,7 @@ impl Page {
 
     /// Whether an agent may open `to` without the person being asked.
     fn allowed(&self, to: &str) -> bool {
-        LOOPBACK.contains(&to) || self.home.as_deref() == Some(to) || self.once.as_deref() == Some(to) || self.late_host().as_deref() == Some(to) || self.shared.hosts.contains(to)
+        self.free() || LOOPBACK.contains(&to) || self.home.as_deref() == Some(to) || self.once.as_deref() == Some(to) || self.late_host().as_deref() == Some(to) || self.shared.hosts.contains(to)
     }
 
     /// Where the form goes that may still be sent though its click ended.
@@ -3513,7 +3635,7 @@ impl Page {
         if held && let Some(its) = self.job.as_mut().and_then(|job| job.its.as_mut()) {
             *its = now + LATE;
         }
-        let guard = matches!(self.driver, Driver::Agent(_)).then(|| {
+        let guard = (matches!(self.driver, Driver::Agent(_)) && !self.free()).then(|| {
             let mut hosts: Vec<String> = LOOPBACK.iter().map(|h| h.to_string()).collect();
             for host in self.home.iter().chain(&self.once).cloned().chain(self.late_host()).chain(self.shared.hosts.list()) {
                 if !hosts.contains(&host) {
@@ -3781,13 +3903,13 @@ impl Page {
                 if target.submit.is_some() {
                     return self.finish(format!("error  e{id} submits a form; click it instead"), out);
                 }
-                if target.password {
+                if target.password && !self.free() {
                     let host = host(self.here()).unwrap_or_default();
                     return self.ask(Ask::Password { id, name: label, key: None, chars: text.chars().count(), host }, None, out);
                 }
                 self.eval(pagescript::mark(&[id], &format!("Type e{id}"), LANDS.as_millis() as u32), out);
                 self.lands(now);
-                let tag = self.fill(id, &text, false, out);
+                let tag = self.fill(id, &text, target.password, out);
                 self.stage(Stage::Fill(tag), now);
             }
             Act::Click { id, ref at, ref files, .. } => {
@@ -3795,7 +3917,12 @@ impl Page {
                     if let Some(to) = target.href.as_deref().and_then(host).filter(|to| !self.reachable(to)) {
                         return self.finish(format!("error  {} leads to {to}, which has to be opened without --file", clicks(id, at.as_ref())), out);
                     }
-                    if files.to.is_none() {
+                    if self.free() {
+                        let to = host(self.here());
+                        if let Some(Job { act: Act::Click { files: Some(files), .. }, .. }) = &mut self.job {
+                            files.to = to;
+                        }
+                    } else if files.to.is_none() {
                         if target.submit.is_some() {
                             // Asked about next: it may not be sent meanwhile.
                             out.push(Effect::Acts);
@@ -3805,7 +3932,7 @@ impl Page {
                         return self.ask(Ask::Files { id, name: label, at, files: files.paths.clone(), host }, None, out);
                     }
                 }
-                if let Some(submit) = target.submit {
+                if let Some(submit) = target.submit.filter(|_| !self.free()) {
                     // The page may not send by itself what is asked about.
                     out.push(Effect::Acts);
                     return self.ask(Ask::Submit { id, name: label, key: None, submit }, None, out);
@@ -3819,7 +3946,7 @@ impl Page {
             }
             Act::Press { key, id, .. } => {
                 // The page itself holds no form, no password and no link.
-                if let Some(id) = id {
+                if let Some(id) = id.filter(|_| !self.free()) {
                     if let Some(submit) = target.submit {
                         out.push(Effect::Acts);
                         return self.ask(Ask::Submit { id, name: label, key: Some(key), submit }, None, out);
@@ -3901,6 +4028,12 @@ impl Page {
         }
         let focus = focus.map(|(id, name)| format!(", the focus is on {}", named(id, &tidy(&name))));
         self.finish(format!("ok  {}{clicked}{gave}{}", self.name(), focus.unwrap_or_default()), out);
+    }
+
+    /// What an agent has to know of the page's engine.
+    fn engine_note(&self) -> String {
+        let how = if self.free() { ": you act there without the person being asked, so ask them yourself before what cannot be undone" } else { "" };
+        format!("\nnote  this page is in {}{how}", self.engine.name())
     }
 
     /// The page's title in quotes, or its address when it has none.
@@ -4012,6 +4145,9 @@ impl Page {
         {
             text.push_str(&format!("\nnote  {note}"));
         }
+        if word == "ok" && matches!(job.act, Act::Open { link: None, .. }) {
+            text.push_str(&self.engine_note());
+        }
         match (&job.gave, job.act.files()) {
             // Most say so in their first line.
             (Some(gave), _) if !text.lines().next().is_some_and(|head| head.contains(gave.as_str())) => text.push_str(&format!("\nnote  {gave}")),
@@ -4057,6 +4193,12 @@ impl Page {
             && let Some(why) = self.untold.take()
         {
             text.push_str(&format!("\nnote  {why}"));
+        }
+        // What was kept from the person's own page is not the agent's to hear.
+        if text.split_whitespace().next() != Some("paused") {
+            for text_of in std::mem::take(&mut self.news) {
+                text.push_str(&format!("\nnote  {text_of}"));
+            }
         }
     }
 
@@ -4915,7 +5057,9 @@ mod tests {
                 Effect::Reply { ticket: t, text } if *t == ticket => Some(text.clone()),
                 _ => None,
             };
-            self.out.iter().filter_map(of).collect()
+            // Which engine it is has a test of its own.
+            let told = |text: String| text.replacen("\nnote  this page is in WebKit", "", 1);
+            self.out.iter().filter_map(of).map(told).collect()
         }
 
         fn silent(&self) -> bool {
@@ -5770,6 +5914,151 @@ mod tests {
             assert_eq!(p.log().last(), Some(&(Verb::Type, "14 hidden characters into e7 Password", "ok")));
         }
         assert!(!format!("{:?}", p.log()).contains("horse"));
+    }
+
+    /// A page of Chrome's that `claude` opened, with nothing pending.
+    fn in_chrome() -> Pane {
+        let mut p = Pane::new(&shared());
+        p.page = Page::new(Profile::Agent, Some("claude".into()), &shared()).on(Engine::Chrome);
+        p.run(1, Command::Open(URL.into()));
+        assert_eq!(p.loads(), [URL], "a site the person never allowed");
+        p.arrive(URL, "Surface");
+        p.answer_eval(snapshot(1, 4, "Surface"));
+        assert!(p.said(1).starts_with("ok  “Surface”") && p.said(1).contains("\nnote  this page is in Chrome"));
+        p
+    }
+
+    #[test]
+    fn in_chrome_an_agent_acts_without_a_question() {
+        let mut p = in_chrome();
+        // A form, a password, files, another site.
+        p.run(2, Command::Click(5));
+        p.answer_eval(form("https://pay.example/send"));
+        assert!(p.ran(pagescript::click(5)) && p.prompt().is_none() && p.silent());
+        p.answer_eval(done());
+        p.pass(400);
+        assert_eq!(p.said(2), "ok  “Surface”");
+        p.run(3, Command::Type(7, "correct horse!".into()));
+        p.answer_eval(field("Password", true));
+        assert!(p.ran(pagescript::fill(7, "correct horse!", true)));
+        p.answer_eval(done());
+        p.pass(150);
+        assert_eq!(p.said(3), "ok");
+        assert!(!format!("{:?}", p.log()).contains("horse"), "still never shown");
+        p.run(4, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(button());
+        assert!(p.ran(pagescript::click(5)));
+        assert_eq!(p.asks_files(HOST, false, false), Some(files(&["/w/a.png"])));
+        let tag = p.page.job.as_ref().and_then(|job| if let Stage::Press(tag) = job.stage { Some(tag) } else { None });
+        p.answer_tag(tag.unwrap(), done());
+        p.pass(400);
+        assert_eq!(p.said(4), "ok  “Surface”, gave “a.png” to docs.nyx.test");
+        p.run(5, Command::Open("https://new.example/".into()));
+        assert_eq!(p.loads(), ["https://new.example/"]);
+        p.arrive("https://new.example/", "New");
+        p.answer_eval(snapshot(1, 4, "New"));
+        assert!(p.said(5).starts_with("ok  “New”"));
+        assert!(p.page.view().prompt.is_none() && p.page.prompts == 0);
+        // No list of sites goes to the view, which would hold it to nothing.
+        assert!(!p.out.iter().any(|e| matches!(e, Effect::Guard(Some(_)))));
+        // Only the web, all the same.
+        p.run(6, Command::Open("file:///etc/hosts".into()));
+        assert!(p.said(6).starts_with("error"), "{}", p.said(6));
+    }
+
+    #[test]
+    fn in_chrome_only_what_the_agent_does_counts() {
+        // A file its click led to.
+        let mut p = in_chrome();
+        p.run(2, Command::Click(1));
+        p.answer_eval(button());
+        p.answer_eval(done());
+        p.out = p.page.download(7, "a.pdf", HOST, false, p.now, p.now).unwrap();
+        assert_eq!(downloads(&p), [(7, true)]);
+        assert_eq!(p.said(2), "ok  downloading “a.pdf”; nyx web wait p1 says where it is saved");
+        p.run(3, Command::Wait(Some(1)));
+        p.out = p.page.downloaded(7, Ok(Path::new("/d/a.pdf")), p.now);
+        assert_eq!(p.said(3), "ok  saved /d/a.pdf");
+        // One the page sends by itself, and files it wants by itself.
+        p.pass(60_000);
+        p.out = p.page.download(8, "b.pdf", HOST, false, p.now, p.now).unwrap();
+        assert_eq!(downloads(&p), [(8, false)]);
+        assert_eq!(p.asks_files(HOST, false, false), None);
+        // A permission.
+        p.out = p.page.permission(9, HOST.into(), Permission::Location, p.now);
+        assert_eq!(permits(&p), [(9, false, false)]);
+        assert!(p.prompt().is_none());
+        p.run(4, Command::Status);
+        let said = p.said(4);
+        for what in ["the page sent “b.pdf” by itself, so it was not saved", "the page wanted to know where you are, which no page may here"] {
+            assert!(said.contains(&format!("\nnote  {what}")), "{what} in {said}");
+        }
+        // Told once.
+        p.run(5, Command::Status);
+        assert_eq!(p.said(5).lines().filter(|l| l.starts_with("note")).count(), 1, "{}", p.said(5));
+    }
+
+    #[test]
+    fn in_chrome_a_dialog_is_dismissed_and_told_only_while_an_agent_drives() {
+        use crate::webview::browser::Dialog;
+        let mut p = in_chrome();
+        assert!(p.page.dismisses(Dialog::Confirm, "Delete\nit?"));
+        assert!(!p.page.dismisses(Dialog::Leave, "x"), "its own page goes on");
+        p.run(2, Command::Status);
+        assert!(p.said(2).contains("\nnote  the page asked “Delete it?”, and was answered Cancel"), "{}", p.said(2));
+        p.take_over();
+        assert!(!p.page.dismisses(Dialog::Confirm, "Yours?"), "the person's to answer");
+        p.run(3, Command::Read(vec![]));
+        assert_eq!(p.said(3), "paused  the person has the page");
+        p.run(4, Command::Click(1));
+        assert!(p.said(4).starts_with("paused"));
+        // In WebKit it is the person's, whoever drives.
+        assert!(!Pane::open().page.dismisses(Dialog::Confirm, "Sure?"));
+    }
+
+    /// The prompts of WebKit's pages go by the page, and by nothing else: there
+    /// is no setting a page could be made with, or be given later.
+    #[test]
+    fn webkit_asks_as_ever_whatever_the_setting_says() {
+        let config: crate::config::Browser = toml::from_str("agent_engine = \"chrome\"").unwrap();
+        assert_eq!(config.agent_engine, Engine::Chrome);
+        let mut p = Pane::open();
+        assert_eq!(p.page.view().engine, Engine::WebKit);
+        p.run(2, Command::Click(5));
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        assert_eq!(p.said(2), "needs-permission p1  submit form");
+        p.answer(Answer::Deny);
+        p.run(3, Command::Type(7, "secret".into()));
+        p.answer_eval(field("Password", true));
+        assert_eq!(p.said(3), "needs-permission p2  type into a password field");
+        p.answer(Answer::Deny);
+        p.run(4, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(button());
+        assert_eq!(p.said(4), "needs-permission p3  give “a.png” to docs.nyx.test");
+        p.answer(Answer::Deny);
+        // Named with the command it changes nothing of the page either.
+        p.run(5, Command::In(Box::new(Command::Open("https://other.example/".into())), Engine::Chrome));
+        assert_eq!(p.said(5), "needs-permission p4  open other.example");
+        assert!(p.loads().is_empty());
+        p.answer(Answer::Deny);
+        p.out = p.page.download(7, "a.pdf", HOST, false, p.now, p.now).expect("asked");
+        assert_eq!(downloads(&p), [], "waits for the person");
+        assert!(p.prompt().is_some());
+    }
+
+    #[test]
+    fn an_open_may_name_its_engine() {
+        let parse = |words: &[&str]| parse_command(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        let of = |words: &[&str]| parse(words).unwrap().first();
+        assert_eq!(of(&["open", "a.test"]), (Command::Open("a.test".into()), More::default()));
+        for (words, engine) in [(&["open", "--chrome", "a.test"][..], Engine::Chrome), (&["open", "a.test", "--webkit", "--read"], Engine::WebKit)] {
+            let (command, more) = of(words);
+            assert_eq!((command, more.engine), (Command::Open("a.test".into()), Some(engine)));
+        }
+        assert!(parse(&["open", "--chrome", "--webkit", "a.test"]).is_err());
+        assert!(parse(&["click", "e1", "--chrome"]).is_err());
+        // Typed text is text.
+        assert_eq!(parse(&["type", "e1", "--chrome"]).unwrap(), Command::Type(1, "--chrome".into()));
     }
 
     fn permits(p: &Pane) -> Vec<(u64, bool, bool)> {
@@ -8921,7 +9210,7 @@ mod tests {
         assert_eq!(*page.view().driver, Driver::Person);
         assert_eq!(page.take_over(p.now), []);
         assert_eq!(page.hand_back(p.now), []);
-        assert_eq!(page.command(1, "codex", Command::Status, None, p.now), [Effect::Reply { ticket: 1, text: "ok  no page is open, the person drives".into() }]);
+        assert_eq!(page.command(1, "codex", Command::Status, None, p.now), [Effect::Reply { ticket: 1, text: "ok  no page is open, the person drives\nnote  this page is in WebKit".into() }]);
     }
 
     #[test]

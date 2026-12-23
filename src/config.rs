@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::browsing::Engine;
+
 pub type Rgb = [u8; 3];
 
 /// Allowed font size, in points; the same bounds as zooming with Cmd+/-.
@@ -151,6 +153,8 @@ pub struct Browser {
     pub search: String,
     /// Whose logins the pages of agents have.
     pub agent_profile: AgentProfile,
+    /// What draws a page an agent opens in a pane of its own.
+    pub agent_engine: Engine,
     /// Refuse what pages load from known ad and tracker hosts.
     pub block_ads: bool,
 }
@@ -228,6 +232,7 @@ impl Default for Browser {
             links: Links::default(),
             search: "https://duckduckgo.com/?q=".into(),
             agent_profile: AgentProfile::default(),
+            agent_engine: Engine::default(),
             block_ads: true,
         }
     }
@@ -570,6 +575,29 @@ pub fn save_glass(glass: Glass) -> Result<(), String> {
 
 /// `save_glass`, for the config file at `path`.
 fn save_glass_to(path: PathBuf, glass: Glass) -> Result<(), String> {
+    save_to(path, "glass", |text| {
+        // The watermark is written once it is off, and from then on: a file
+        // that never mentioned it keeps saying nothing while it has the default.
+        let mentioned = text.parse::<toml::Table>().is_ok_and(|t| {
+            t.get("glass").and_then(|g| g.as_table()).is_some_and(|g| g.contains_key("watermark"))
+        });
+        let watermark = (mentioned || glass.watermark != Glass::default().watermark).then_some(glass.watermark);
+        with_glass_keys(text, glass.fill, glass.blur, watermark)
+    })
+}
+
+/// Stores which engine agents open pages in, as `save_glass` does.
+pub fn save_agent_engine(engine: Engine) -> Result<(), String> {
+    save_agent_engine_to(path().ok_or("no home directory")?, engine)
+}
+
+fn save_agent_engine_to(path: PathBuf, engine: Engine) -> Result<(), String> {
+    let value = format!("\"{}\"", engine.name().to_lowercase());
+    save_to(path, "browser", |text| with_keys(text, "browser", &[("agent_engine", value)]))
+}
+
+/// Has `edit` change the config file at `path`, in its table `table`.
+fn save_to(path: PathBuf, table: &str, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
     // Edit the file a symlink points to, not the link. A link to nothing is
     // left alone rather than replaced by a file.
     let path = match path.canonicalize() {
@@ -585,14 +613,8 @@ fn save_glass_to(path: PathBuf, glass: Glass) -> Result<(), String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(err.to_string()),
     };
-    // The watermark is written once it is off, and from then on: a file
-    // that never mentioned it keeps saying nothing while it has the default.
-    let mentioned = text.parse::<toml::Table>().is_ok_and(|t| {
-        t.get("glass").and_then(|g| g.as_table()).is_some_and(|g| g.contains_key("watermark"))
-    });
-    let watermark = (mentioned || glass.watermark != Glass::default().watermark).then_some(glass.watermark);
-    let Some(edited) = with_glass_keys(&text, glass.fill, glass.blur, watermark) else {
-        return Err("[glass] is not a plain table; edit its settings by hand".into());
+    let Some(edited) = edit(&text) else {
+        return Err(format!("[{table}] is not a plain table; edit its settings by hand"));
     };
     if edited == text {
         return Ok(());
@@ -645,25 +667,29 @@ fn with_glass_keys(text: &str, fill: f32, blur: f32, watermark: Option<bool>) ->
     if let Some(on) = watermark {
         values.push(("watermark", on.to_string()));
     }
+    with_keys(text, "glass", &values)
+}
+
+/// `text` with `values`, each a key and what is written for it, set in its
+/// table `name`.
+fn with_keys(text: &str, name: &str, values: &[(&str, String)]) -> Option<String> {
     let mut expected: toml::Table = text.parse().ok()?;
-    match expected.entry("glass").or_insert_with(|| toml::Table::new().into()) {
-        toml::Value::Table(glass) => {
-            for (key, value) in &values {
-                let value = match value.parse::<bool>() {
-                    Ok(on) => toml::Value::Boolean(on),
-                    Err(_) => toml::Value::Float(value.parse().ok()?),
-                };
-                glass.insert(key.to_string(), value);
+    match expected.entry(name).or_insert_with(|| toml::Table::new().into()) {
+        toml::Value::Table(table) => {
+            for (key, value) in values {
+                let value = format!("v = {value}").parse::<toml::Table>().ok()?.remove("v")?;
+                table.insert(key.to_string(), value);
             }
         }
         _ => return None,
     }
 
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let header_of = format!("[{name}]");
     let code = |line: &str| line.split('#').next().unwrap_or("").trim().to_string();
-    match lines.iter().position(|l| code(l) == "[glass]") {
+    match lines.iter().position(|l| code(l) == header_of) {
         Some(header) => {
-            for (key, value) in &values {
+            for (key, value) in values {
                 let end = lines[header + 1..]
                     .iter()
                     .position(|l| code(l).starts_with('['))
@@ -690,7 +716,7 @@ fn with_glass_keys(text: &str, fill: f32, blur: f32, watermark: Option<bool>) ->
             if lines.last().is_some_and(|l| !l.trim().is_empty()) {
                 lines.push(String::new());
             }
-            lines.push("[glass]".into());
+            lines.push(header_of);
             lines.extend(values.iter().map(|(key, value)| format!("{key} = {value}")));
         }
     }
@@ -705,8 +731,8 @@ fn with_glass_keys(text: &str, fill: f32, blur: f32, watermark: Option<bool>) ->
 }
 
 /// `line` (`key = value  # comment`) with its value replaced; keeps the
-/// spacing and any comment. `None` if the value is not a plain number, or
-/// `true` or `false`.
+/// spacing and any comment. `None` if the value is not a plain number, a plain
+/// word in quotes that another one replaces, or `true` or `false`.
 fn replace_value(line: &str, value: &str) -> Option<String> {
     let eq = line.find('=')?;
     let rest = &line[eq + 1..];
@@ -714,6 +740,7 @@ fn replace_value(line: &str, value: &str) -> Option<String> {
     let old = rest[start..].split('#').next()?.trim_end();
     let plain = old == "true"
         || old == "false"
+        || value.starts_with('"') && old.strip_prefix('"').and_then(|o| o.strip_suffix('"')).is_some_and(|word| word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         || (!old.is_empty() && old.chars().all(|c| c.is_ascii_digit() || "+-._eE".contains(c)));
     if !plain {
         return None;
@@ -878,7 +905,7 @@ mod tests {
         let cfg = parse("").unwrap();
         assert_eq!(
             cfg.browser,
-            Browser { links: Links::System, search: default.into(), agent_profile: AgentProfile::Shared, block_ads: true }
+            Browser { links: Links::System, search: default.into(), agent_profile: AgentProfile::Shared, agent_engine: Engine::WebKit, block_ads: true }
         );
         let cfg = parse("[browser]\nlinks = \"nyx\"\nsearch = \"http://localhost:8080/?q=\"\n").unwrap();
         assert_eq!(cfg.browser, Browser { links: Links::Nyx, search: "http://localhost:8080/?q=".into(), ..Browser::default() });
@@ -887,6 +914,10 @@ mod tests {
         let (cfg, warnings) = super::parse("[browser]\nagent_profile = \"mine\"\nblock_ads = 0\n");
         assert_eq!((cfg.browser.agent_profile, cfg.browser.block_ads), (AgentProfile::Shared, true));
         assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(parse("[browser]\nagent_engine = \"chrome\"\n").unwrap().browser.agent_engine, Engine::Chrome);
+        let (cfg, warnings) = super::parse("[browser]\nagent_engine = \"firefox\"\nblock_ads = false\n");
+        assert_eq!((cfg.browser.agent_engine, cfg.browser.block_ads), (Engine::WebKit, false));
+        assert!(warnings.len() == 1 && warnings[0].starts_with("browser.agent_engine"), "{warnings:?}");
         assert_eq!(parse("[browser]\nlinks = \"system\"\n").unwrap().browser.links, Links::System);
         // A bad value costs only that value.
         let (cfg, warnings) = super::parse("cols = 90\n[browser]\nlinks = \"safari\"\nsearch = \"https://s.test/?q=\"\n");
@@ -1013,6 +1044,22 @@ mod tests {
             let (_, warnings) = super::parse(text);
             assert!(warnings[0].starts_with(&format!("not valid TOML (line {line})")), "{text:?}: {warnings:?}");
         }
+    }
+
+    #[test]
+    fn the_engine_of_agents_is_saved_and_nothing_else_changes() {
+        let dir = std::env::temp_dir().join(format!("nyx-config-{}-engine", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        save_agent_engine_to(path.clone(), Engine::Chrome).unwrap();
+        assert_eq!(read(), "[browser]\nagent_engine = \"chrome\"\n");
+        std::fs::write(&path, "cols = 90\n[browser] # pages\nagent_engine = \"chrome\" # for now\nlinks = \"nyx\"\n\n[glass]\nfill = 1\n").unwrap();
+        save_agent_engine_to(path.clone(), Engine::WebKit).unwrap();
+        assert_eq!(read(), "cols = 90\n[browser] # pages\nagent_engine = \"webkit\" # for now\nlinks = \"nyx\"\n\n[glass]\nfill = 1\n");
+        std::fs::write(&path, "browser = { links = \"nyx\" }\n").unwrap();
+        assert!(save_agent_engine_to(path.clone(), Engine::Chrome).unwrap_err().contains("by hand"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

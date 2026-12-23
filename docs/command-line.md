@@ -87,6 +87,7 @@ to the page, and can take over at any time. [Browser](browser.md) says what you 
 
 ```sh
 nyx web open docs.nyx.test/surface   # open a page and list its references
+nyx web open --chrome localhost:3000 # the same in Chrome; --webkit for WebKit
 nyx web read                         # the page as text
 nyx web read --part 2                # go on reading a long page
 nyx web read e3 e4                   # only the text of these elements
@@ -403,6 +404,25 @@ is 1 when NyX cannot be reached or the command cannot be sent (more than
 is not UTF-8 text, with the reason on standard error. `nyx web` works only
 in a shell NyX started, and never starts NyX. `nyx web help` lists the
 commands.
+
+### WebKit or Chrome
+
+`nyx web open --chrome URL` shows the page in [Chrome](browser.md#chrome-pages),
+`nyx web open --webkit URL` in WebKit. Without either, a new pane gets what
+`agent_engine` in the [config](configuration.md) says, WebKit by default, and a
+pane the terminal already has keeps its engine. Naming the other engine opens a
+new pane; the page that was there is then yours.
+
+The reply of `open`, and `status`, end with which one it is: `note  this page is
+in WebKit`, or `note  this page is in Chrome: …`. In Chrome no command answers
+`needs-permission`: agents act there without asking you. All else in this
+section goes for both. When Chrome cannot be used the reply is an error, never
+a WebKit page:
+
+```
+error  Chrome is not installed: install Google Chrome, or use a WebKit page (nyx web open --webkit URL)
+error  another NyX uses the Chrome profile: close its Chrome pages, or use a WebKit page (nyx web open --webkit URL)
+```
 
 ## Requests over the socket
 
