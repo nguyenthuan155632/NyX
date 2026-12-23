@@ -19,6 +19,9 @@ Pages are shown by the system's WebKit, the engine of Safari.
 - ⌘-click a link in a page: it opens in a tab behind the one you read. A
   link that asks for a window of its own opens in front.
 - ⌥⌘N opens a [private tab](#private-tabs).
+- ⇧⌘L opens an empty page to the right of the focused pane, in the same tab,
+  with the address ready to type. In a tab that has a page beside a terminal
+  it hides the page instead, and shows it again.
 - `nyx web open ADDRESS` in a terminal opens the page to the right of that
   terminal, for the program that ran it (see [Agents](#agents)).
 
@@ -122,6 +125,7 @@ From any pane of the window:
 | ⇧⌘B | Bookmarks |
 | ⇧⌘J | Downloads |
 | ⌥⌘N | A new private tab |
+| ⇧⌘L | Hide the pages beside the tab's terminals, and show them again; with none there, open one |
 
 ⌘. takes over the page in the focused pane when an agent drives it, else the
 one that waits for your answer, else one an agent drives.
@@ -137,6 +141,16 @@ What you zoom with two fingers on the trackpad is not; ⌘0 undoes that too.
 A pane that fills its tab goes back by itself when another pane gets the
 focus, and when an agent opens an address in a pane behind it. The panes
 behind it go on running.
+
+⇧⌘L hides all web panes of the tab, and the other panes get their room. The
+pages go on running, and an agent goes on driving them. Pressed in a page, it
+gives the focus to the terminal that drives the page, or else to a pane next
+to it. ⇧⌘L again brings them back where they were, at the same size. They also
+come back by themselves when one of them gets the focus, as with ⌥⌘. or ⌘Y,
+when an agent opens an address in the tab, and when a page begins to wait for
+your answer. A page you hide while it waits stays hidden, and the tab goes on
+saying **Needs you**. A tab with web pages only has nothing to hide them for.
+After a restart all panes show.
 
 ## The whole screen
 

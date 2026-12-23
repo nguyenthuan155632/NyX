@@ -429,6 +429,12 @@ impl Web {
         self.profile == browsing::Profile::Private
     }
 
+    /// The page waits for an answer of the person's.
+    fn asks(&self) -> bool {
+        let view = self.page.view();
+        view.prompt.is_some() || view.dialog
+    }
+
     /// The pane has the keys, and not its page: a field of it or a list.
     fn has_keys(&self) -> bool {
         self.editing() || self.tools.has_keys() || self.dialog_keys()
@@ -502,7 +508,7 @@ impl Web {
 /// The downloads, if web pane `id` is the one of its tab `tab` to show them:
 /// the focused one, else the first. They are no pane's own.
 fn downloads_band<'a>(downloads: &'a webdownloads::Tray, panes: &HashMap<u64, Pane>, tab: &Tab, id: u64) -> Option<&'a ui::webextras::Downloads> {
-    let ids = tab.filled().map_or_else(|| tab.tree.ids(), |id| vec![id]);
+    let ids = tab.showing();
     let web = |id: &u64| panes.get(id).is_some_and(|p| p.web.is_some());
     let shows = Some(tab.focus).filter(web).or_else(|| ids.into_iter().find(web));
     downloads.band().filter(|_| shows == Some(id))
@@ -778,6 +784,10 @@ struct Tab {
     /// The web pane that fills the tab, over its other panes, for as long as
     /// it has the focus (see `webpanes::fills`).
     bigger: Option<u64>,
+    /// The web panes the person put out of sight, for as long as another
+    /// pane has the focus (see `webpanes::out_of_sight`). Their pages go on
+    /// running, and their places in `tree` stay theirs.
+    hidden: Vec<u64>,
 }
 
 impl Tab {
@@ -790,6 +800,7 @@ impl Tab {
             name: None,
             rename: None,
             bigger: None,
+            hidden: Vec::new(),
         }
     }
 
@@ -803,11 +814,25 @@ impl Tab {
         (self.tree.len() > 1).then(|| self.filled() == Some(id))
     }
 
+    /// The web panes that are out of sight now.
+    fn hidden(&self) -> Vec<u64> {
+        webpanes::out_of_sight(&self.hidden, self.focus, &self.tree.ids())
+    }
+
+    /// The panes that show.
+    fn showing(&self) -> Vec<u64> {
+        if let Some(id) = self.filled() {
+            return vec![id];
+        }
+        let hidden = self.hidden();
+        self.tree.ids().into_iter().filter(|id| !hidden.contains(id)).collect()
+    }
+
     /// The panes that show, and where, in `content`.
     fn layout(&self, content: Rect) -> Vec<(u64, Rect)> {
         match self.filled() {
             Some(id) => vec![(id, content)],
-            None => self.tree.layout(content, PANE_GAP),
+            None => self.tree.layout_without(content, PANE_GAP, &self.hidden()),
         }
     }
 }
@@ -815,7 +840,7 @@ impl Tab {
 enum Drag {
     Fill,
     Blur,
-    /// A split's divider, in the tab at index `tab`, whose panes were
+    /// A split's divider, in the tab at index `tab`, which showed the panes
     /// `panes` when the drag began; the drag ends when that no longer holds.
     Divider {
         tab: usize,
@@ -1164,7 +1189,7 @@ impl Win {
         let tab = self.tabs.get(self.active).filter(|t| t.filled().is_none())?;
         let grab = 3.0 * self.scale();
         tab.tree
-            .dividers(self.content(), PANE_GAP)
+            .dividers(self.content(), PANE_GAP, &tab.hidden())
             .into_iter()
             .find(|d| {
                 let r = d.rect;
@@ -1625,7 +1650,7 @@ impl App {
         tab.tree.split(focus, id, split);
         let Some(&(_, rect)) = tab
             .tree
-            .layout(content, PANE_GAP)
+            .layout_without(content, PANE_GAP, &tab.hidden())
             .iter()
             .find(|(p, _)| *p == id)
         else {
@@ -2197,7 +2222,8 @@ impl App {
         if let Some(next) = tab.tree.remove(id)
             && tab.focus == id
         {
-            tab.focus = next;
+            // Not to a page that is hidden, while another pane shows.
+            tab.focus = webpanes::in_sight([next].into_iter().chain(tab.tree.ids()), &tab.hidden).unwrap_or(next);
         }
         self.drop_panes(wid, &[id]);
         // The editor's pane of a file's tab gone: a session now.
@@ -2623,6 +2649,8 @@ impl App {
         if tab.filled().is_none() {
             tab.bigger = None;
         }
+        // So do the hidden pages once one of them has it.
+        tab.hidden = tab.hidden();
         let pad = self.config.padding * s;
         win.rects = tab.layout(content);
         for &(id, rect) in &win.rects {
@@ -3759,6 +3787,7 @@ impl App {
                     self.open_web_tab(wid, browsing::Profile::Person, None, true);
                 }
             },
+            Action::ToggleWebPanes => self.toggle_web_panes(wid),
             Action::PrivateTab => {
                 self.give_keys_to_pane(wid);
                 self.open_web_tab(wid, browsing::Profile::Private, None, true);
@@ -6124,9 +6153,9 @@ impl App {
                 divider,
             }) => {
                 // The divider's path only means something in the tree it was
-                // taken from: another tab, or a pane gone or added, ends the
-                // drag.
-                let same = *tab == win.active && win.tabs.get(*tab).is_some_and(|t| t.tree.ids() == *panes);
+                // taken from, and its area while the same panes show: another
+                // tab, or a pane gone, added or hidden, ends the drag.
+                let same = *tab == win.active && win.tabs.get(*tab).is_some_and(|t| t.showing() == *panes);
                 if !same {
                     win.drag = None;
                     return;
@@ -6338,7 +6367,7 @@ impl App {
         match hit {
             Hit::None => match win.divider_at(x, y) {
                 Some(divider) => {
-                    let panes = win.tabs.get(win.active).map(|t| t.tree.ids()).unwrap_or_default();
+                    let panes = win.tabs.get(win.active).map(Tab::showing).unwrap_or_default();
                     win.drag = Some(Drag::Divider {
                         tab: win.active,
                         panes,
@@ -7272,19 +7301,27 @@ impl App {
     /// The page for the program `name` in terminal pane `owner`: a web pane
     /// on its right, in its tab. The focus stays where it is.
     fn open_agent_page(&mut self, owner: u64, name: &str) -> Option<u64> {
-        let wid = self.panes.get(&owner)?.window;
-        let cwd = self.pane_cwd(owner);
+        let web = Web::new(browsing::Profile::Agent, Some((owner, name.to_string())), &self.browsing);
+        self.add_page_beside(owner, web)
+    }
+
+    /// A web pane for `web` to the right of pane `beside`, in its tab, where
+    /// all panes show then. The focus stays where it is.
+    fn add_page_beside(&mut self, beside: u64, web: Web) -> Option<u64> {
+        let wid = self.panes.get(&beside)?.window;
+        let cwd = self.pane_cwd(beside);
         let id = self.next_pane;
         self.next_pane += 1;
         let win = self.windows.get_mut(&wid)?;
         let (content, metrics, pad) = (win.content(), win.metrics, self.config.padding * win.scale());
-        let tab = win.tabs.iter_mut().find(|t| t.tree.contains(owner))?;
+        let tab = win.tabs.iter_mut().find(|t| t.tree.contains(beside))?;
         let tab_id = tab.id;
-        tab.tree.split(owner, id, Split::Right);
-        // Not behind a page of the person's that fills the tab.
+        tab.tree.split(beside, id, Split::Right);
+        // Not behind a page of the person's that fills the tab, nor the only
+        // one to show of several.
         tab.bigger = None;
+        tab.hidden.clear();
         let rect = tab.tree.layout(content, PANE_GAP).iter().find(|(p, _)| *p == id).map_or(Rect::default(), |(_, r)| r.inset(pad));
-        let web = Web::new(browsing::Profile::Agent, Some((owner, name.to_string())), &self.browsing);
         match self.spawn_web_pane(wid, id, metrics, rect, cwd, web) {
             Ok(pane) => self.panes.insert(id, pane),
             Err(err) => {
@@ -7359,8 +7396,15 @@ impl App {
     /// Call into pane `id`'s page and carry out what it asks for.
     fn on_page(&mut self, id: u64, act: impl FnOnce(&mut browsing::Page, Instant) -> Vec<browsing::Effect>) {
         if let Some(web) = self.web_mut(id) {
+            let asked = web.asks();
             let effects = act(&mut web.page, Instant::now());
+            let asks = !asked && web.asks();
             self.web_effects(id, effects);
+            // A question nobody sees would hold the page up. One that was
+            // open when the person hid the page stays hidden with it.
+            if asks && self.tab_of(id).is_some_and(|t| t.hidden().contains(&id)) {
+                self.show_page(id);
+            }
         }
     }
 
@@ -7498,7 +7542,8 @@ impl App {
         let win = self.windows.get(&pane.window)?;
         let tab = win.tabs.iter().find(|t| t.tree.contains(id))?;
         let shown = tab.layout(win.content()).into_iter().find(|(p, _)| *p == id);
-        // One behind a pane that fills the tab is laid out in its own place.
+        // One behind a pane that fills the tab, or hidden, is laid out in its
+        // own place.
         let (_, rect) = shown.or_else(|| tab.tree.layout(win.content(), PANE_GAP).into_iter().find(|(p, _)| *p == id))?;
         let web = pane.web.as_ref()?;
         let downloads = downloads_band(&self.downloads, &self.panes, tab, id);
@@ -8088,19 +8133,31 @@ impl App {
     }
 
     /// An agent opens an address in web pane `id`: another page that fills
-    /// its tab goes back in its place, or this one would open unseen.
+    /// its tab goes back in its place, and hidden pages show again, or this
+    /// one would open unseen.
     fn uncover_page(&mut self, id: u64) {
         if self.web(id).is_none_or(|w| matches!(w.page.view().driver, browsing::Driver::Paused(_))) {
             return;
         }
+        self.show_page(id);
+    }
+
+    /// The tab of pane `id`.
+    fn tab_of(&self, id: u64) -> Option<&Tab> {
+        self.windows.get(&self.panes.get(&id)?.window)?.tabs.iter().find(|t| t.tree.contains(id))
+    }
+
+    /// Web pane `id` shows in its tab: not hidden, nor behind another pane.
+    fn show_page(&mut self, id: u64) {
         let Some(wid) = self.panes.get(&id).map(|p| p.window) else {
             return;
         };
         let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.iter_mut().find(|t| t.tree.contains(id))) else {
             return;
         };
-        if webpanes::covers(tab.filled(), id) {
+        if webpanes::covers(tab.filled(), id) || tab.hidden().contains(&id) {
             tab.bigger = None;
+            tab.hidden.clear();
             self.relayout(wid);
             self.update_ime_area(wid);
             self.redraw(wid);
@@ -8524,6 +8581,48 @@ impl App {
         self.relayout(wid);
         self.web_redraw(id);
         self.update_ime_area(wid);
+    }
+
+    /// Hide the web panes of the active tab, whose pages go on running, or
+    /// show them again where they were; with none there, open an empty one
+    /// beside the focused pane.
+    fn toggle_web_panes(&mut self, wid: WindowId) {
+        let Some(tab) = self.windows.get(&wid).and_then(|w| w.tabs.get(w.active)) else {
+            return;
+        };
+        let (focus, panes) = (tab.focus, tab.tree.ids());
+        let webs: Vec<u64> = panes.iter().copied().filter(|&id| self.web(id).is_some()).collect();
+        let hide = match webpanes::toggled(!tab.hidden().is_empty(), webs.len(), panes.len()) {
+            webpanes::Toggle::Hide => true,
+            webpanes::Toggle::Show => false,
+            webpanes::Toggle::Open => {
+                let web = Web::new(browsing::Profile::Person, None, &self.browsing);
+                if let Some(id) = self.add_page_beside(focus, web) {
+                    self.focus_pane(wid, id);
+                    self.edit_address(id);
+                }
+                return;
+            }
+            webpanes::Toggle::Nothing => return,
+        };
+        // From a page the focus goes to the terminal that drives it, else to
+        // the pane next to it.
+        let owner = self.web(focus).and_then(|w| w.owner).filter(|id| panes.contains(id));
+        let beside = tab.tree.clone().remove(focus);
+        let next = webpanes::in_sight([focus].into_iter().chain(owner).chain(beside).chain(panes), &webs);
+        let Some(tab) = self.windows.get_mut(&wid).and_then(|w| w.tabs.get_mut(w.active)) else {
+            return;
+        };
+        tab.bigger = None;
+        tab.hidden = if hide { webs } else { Vec::new() };
+        if let Some(next) = next.filter(|&id| id != focus) {
+            // Lays the tab out too.
+            self.focus_pane(wid, next);
+            return;
+        }
+        self.relayout(wid);
+        self.update_ime_area(wid);
+        self.redraw(wid);
     }
 
     /// An entry of NyX's was chosen in the menu of pane `id`'s page.

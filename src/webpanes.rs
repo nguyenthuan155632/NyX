@@ -299,7 +299,7 @@ pub fn repeats(used: KeyUse) -> bool {
     use Action::*;
     match used {
         KeyUse::Zoom(_) | KeyUse::FindStep(_) => true,
-        KeyUse::Run(action) => !matches!(action, Bigger | Bookmark | Bookmarks | WebHistory | PrivateTab | PageSource | Inspect | Print | Downloads),
+        KeyUse::Run(action) => !matches!(action, Bigger | ToggleWebPanes | Bookmark | Bookmarks | WebHistory | PrivateTab | PageSource | Inspect | Print | Downloads),
         _ => false,
     }
 }
@@ -479,6 +479,45 @@ pub fn fills(bigger: Option<u64>, focus: u64, panes: &[u64]) -> bool {
 /// Whether pane `filled`, over its whole tab, hides web pane `page` of it.
 pub fn covers(filled: Option<u64>, page: u64) -> bool {
     filled.is_some_and(|id| id != page)
+}
+
+/// Which web panes of a tab are out of sight, of those that were `hidden`:
+/// they are as long as another pane, that shows, has the `focus`. `panes`:
+/// those of the tab. The focus is always on one of them, so a tab left with
+/// web panes only shows them.
+pub fn out_of_sight(hidden: &[u64], focus: u64, panes: &[u64]) -> Vec<u64> {
+    if hidden.contains(&focus) {
+        return Vec::new();
+    }
+    hidden.iter().copied().filter(|id| panes.contains(id)).collect()
+}
+
+/// What the key that hides the web pages of a tab does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    Hide,
+    Show,
+    /// There is none: an empty one opens beside the focused pane.
+    Open,
+    Nothing,
+}
+
+/// The same for a tab of `panes` panes, `webs` of them web panes, which are
+/// `hidden` or not. Web pages alone in their tab stay: nothing would be left
+/// to see.
+pub fn toggled(hidden: bool, webs: usize, panes: usize) -> Toggle {
+    match (webs, hidden) {
+        (0, _) => Toggle::Open,
+        _ if webs == panes => Toggle::Nothing,
+        (_, true) => Toggle::Show,
+        (_, false) => Toggle::Hide,
+    }
+}
+
+/// The pane that gets the focus, of `candidates`, the best first: the first
+/// that is not `hidden`.
+pub fn in_sight(candidates: impl IntoIterator<Item = u64>, hidden: &[u64]) -> Option<u64> {
+    candidates.into_iter().find(|id| !hidden.contains(id))
 }
 
 /// Whether the focused pane's page has the window's keys: its view is on
@@ -705,6 +744,7 @@ mod tests {
         let shift = CMD | ModifiersState::SHIFT;
         assert_eq!(use_of("[", shift, Some(Action::PrevTab)), KeyUse::Run(Action::PrevTab));
         assert_eq!(use_of("l", CMD, Some(Action::WebPage)), KeyUse::Address);
+        assert_eq!(use_of("l", shift, Some(Action::ToggleWebPanes)), KeyUse::Run(Action::ToggleWebPanes));
         assert_eq!(use_of("r", CMD, Some(Action::Reload)), KeyUse::Reload);
         assert_eq!(use_of("=", CMD, Some(Action::FontBigger)), KeyUse::Zoom(1));
         assert_eq!(use_of("o", CMD | ModifiersState::ALT, None), KeyUse::System);
@@ -773,6 +813,7 @@ mod tests {
     fn a_held_key_toggles_once() {
         assert!(repeats(KeyUse::Zoom(1)) && repeats(KeyUse::FindStep(true)) && repeats(KeyUse::Run(Action::NextTab)));
         assert!(!repeats(KeyUse::Run(Action::Bigger)) && !repeats(KeyUse::Run(Action::Bookmark)) && !repeats(KeyUse::Reload));
+        assert!(!repeats(KeyUse::Run(Action::ToggleWebPanes)));
     }
 
     #[test]
@@ -782,6 +823,33 @@ mod tests {
         assert!(!fills(Some(2), 1, &[1, 2]), "the focus went to another");
         assert!(!fills(Some(2), 2, &[2]), "alone it fills it anyway");
         assert!(!fills(Some(3), 3, &[1, 2]), "it is gone");
+    }
+
+    #[test]
+    fn hidden_pages_come_back_with_the_focus() {
+        assert_eq!(out_of_sight(&[2, 3], 1, &[1, 2, 3]), [2, 3]);
+        assert!(out_of_sight(&[2, 3], 3, &[1, 2, 3]).is_empty(), "all of them, not only the focused one");
+        assert!(out_of_sight(&[], 1, &[1, 2]).is_empty());
+        assert_eq!(out_of_sight(&[2, 3], 1, &[1, 3]), [3], "the other was closed");
+        assert!(out_of_sight(&[2], 2, &[2]).is_empty(), "the terminal beside it was closed");
+    }
+
+    #[test]
+    fn the_key_hides_shows_or_opens_a_page() {
+        assert_eq!(toggled(false, 1, 2), Toggle::Hide);
+        assert_eq!(toggled(true, 1, 2), Toggle::Show);
+        assert_eq!(toggled(false, 2, 3), Toggle::Hide);
+        assert_eq!(toggled(false, 0, 1), Toggle::Open);
+        assert_eq!(toggled(false, 0, 3), Toggle::Open);
+        assert_eq!(toggled(false, 1, 1), Toggle::Nothing);
+        assert_eq!(toggled(false, 2, 2), Toggle::Nothing);
+    }
+
+    #[test]
+    fn the_focus_goes_to_a_pane_that_shows() {
+        assert_eq!(in_sight([2, 3, 1], &[2]), Some(3));
+        assert_eq!(in_sight([1, 2], &[2]), Some(1));
+        assert_eq!(in_sight([2], &[2]), None);
     }
 
     #[test]
@@ -868,6 +936,8 @@ mod tests {
         assert_eq!(typed(char_key("a"), ModifiersState::CONTROL, None), "|a.test");
         assert_eq!(typed(char_key("a"), CMD, Some(Action::SelectAll)), "*a.test|");
         assert_eq!(typed(char_key("l"), CMD, Some(Action::WebPage)), "Pane(Address)", "from the search and the lists too");
+        let shift = CMD | ModifiersState::SHIFT;
+        assert_eq!(typed(char_key("L"), shift, Some(Action::ToggleWebPanes)), "Pane(Run(ToggleWebPanes))");
         assert_eq!(typed(named(NamedKey::Escape), none, None), "Cancel");
         assert_eq!(typed(named(NamedKey::Enter), none, None), "Commit");
         assert_eq!(typed(named(NamedKey::Enter), CMD, None), "Nothing");

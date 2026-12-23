@@ -100,14 +100,22 @@ impl Tree {
 
     /// Outer rect of every pane, in `ids` order. `gap` is the divider width.
     pub fn layout(&self, rect: Rect, gap: f32) -> Vec<(u64, Rect)> {
+        self.layout_without(rect, gap, &[])
+    }
+
+    /// The same with the panes `hidden` left out, as if they were not in the
+    /// tree: what is beside them gets their room.
+    pub fn layout_without(&self, rect: Rect, gap: f32, hidden: &[u64]) -> Vec<(u64, Rect)> {
         let mut out = Vec::new();
-        self.root.layout(rect, gap, &mut out);
+        self.root.layout(rect, gap, hidden, &mut out);
         out
     }
 
-    pub fn dividers(&self, rect: Rect, gap: f32) -> Vec<Divider> {
+    /// The dividers between the panes, those `hidden` left out. Their paths
+    /// are those of the whole tree, so `set_ratio` takes them either way.
+    pub fn dividers(&self, rect: Rect, gap: f32, hidden: &[u64]) -> Vec<Divider> {
         let mut out = Vec::new();
-        self.root.dividers(rect, gap, &mut Vec::new(), &mut out);
+        self.root.dividers(rect, gap, hidden, &mut Vec::new(), &mut out);
         out
     }
 
@@ -223,21 +231,46 @@ impl Node {
         Some(self.first())
     }
 
-    fn layout(&self, rect: Rect, gap: f32, out: &mut Vec<(u64, Rect)>) {
+    /// Whether a pane in it is not one of `hidden`.
+    fn shows(&self, hidden: &[u64]) -> bool {
         match self {
+            Node::Leaf(id) => !hidden.contains(id),
+            Node::Split { a, b, .. } => a.shows(hidden) || b.shows(hidden),
+        }
+    }
+
+    fn layout(&self, rect: Rect, gap: f32, hidden: &[u64], out: &mut Vec<(u64, Rect)>) {
+        match self {
+            Node::Leaf(id) if hidden.contains(id) => {}
             Node::Leaf(id) => out.push((*id, rect)),
             Node::Split { split, ratio, a, b } => {
-                let (ra, _, rb) = split_rect(rect, *split, *ratio, gap);
-                a.layout(ra, gap, out);
-                b.layout(rb, gap, out);
+                let (ra, rb) = match (a.shows(hidden), b.shows(hidden)) {
+                    (true, true) => {
+                        let (ra, _, rb) = split_rect(rect, *split, *ratio, gap);
+                        (ra, rb)
+                    }
+                    // The one that shows has all of it.
+                    _ => (rect, rect),
+                };
+                a.layout(ra, gap, hidden, out);
+                b.layout(rb, gap, hidden, out);
             }
         }
     }
 
-    fn dividers(&self, rect: Rect, gap: f32, path: &mut Vec<bool>, out: &mut Vec<Divider>) {
+    fn dividers(&self, rect: Rect, gap: f32, hidden: &[u64], path: &mut Vec<bool>, out: &mut Vec<Divider>) {
         let Node::Split { split, ratio, a, b } = self else {
             return;
         };
+        // Nothing to drag between a side that shows and one that does not.
+        if !a.shows(hidden) || !b.shows(hidden) {
+            for (second, node) in [(false, a), (true, b)] {
+                path.push(second);
+                node.dividers(rect, gap, hidden, path, out);
+                path.pop();
+            }
+            return;
+        }
         let (ra, divider, rb) = split_rect(rect, *split, *ratio, gap);
         out.push(Divider {
             path: path.clone(),
@@ -246,10 +279,10 @@ impl Node {
             rect: divider,
         });
         path.push(false);
-        a.dividers(ra, gap, path, out);
+        a.dividers(ra, gap, hidden, path, out);
         path.pop();
         path.push(true);
-        b.dividers(rb, gap, path, out);
+        b.dividers(rb, gap, hidden, path, out);
         path.pop();
     }
 }
@@ -374,7 +407,7 @@ mod tests {
     #[test]
     fn dividers_and_ratio() {
         let mut t = three();
-        let divs = t.dividers(AREA, 1.0);
+        let divs = t.dividers(AREA, 1.0, &[]);
         assert_eq!(divs.len(), 2);
         assert_eq!(divs[0].path, Vec::<bool>::new());
         assert_eq!(divs[0].rect, Rect::new(100.0, 0.0, 1.0, 101.0));
@@ -391,6 +424,37 @@ mod tests {
         // Ratio of the nested split.
         t.set_ratio(&[true], 0.0);
         assert_eq!(t.layout(AREA, 1.0)[1].1.h, 10.0);
+    }
+
+    #[test]
+    fn hidden_panes_take_no_room_and_keep_their_place() {
+        let mut t = three();
+        t.set_ratio(&[], 0.3);
+        let whole = t.clone();
+        // As if they had been removed.
+        for hidden in [vec![1], vec![2], vec![3], vec![2, 3], vec![1, 3]] {
+            let mut without = t.clone();
+            for &id in &hidden {
+                without.remove(id);
+            }
+            assert_eq!(t.layout_without(AREA, 1.0, &hidden), without.layout(AREA, 1.0), "{hidden:?}");
+            let rects = |t: &Tree, hidden: &[u64]| t.dividers(AREA, 1.0, hidden).into_iter().map(|d| (d.area, d.rect)).collect::<Vec<_>>();
+            assert_eq!(rects(&t, &hidden), rects(&without, &[]), "{hidden:?}");
+        }
+        assert_eq!(t, whole);
+        assert_eq!(t.layout_without(AREA, 1.0, &[]), t.layout(AREA, 1.0));
+        assert!(t.layout_without(AREA, 1.0, &[1, 2, 3]).is_empty());
+    }
+
+    #[test]
+    fn a_divider_dragged_beside_hidden_panes_moves_its_own_split() {
+        let mut t = three();
+        let divs = t.dividers(AREA, 1.0, &[1]);
+        assert_eq!(divs.len(), 1);
+        assert_eq!(divs[0].path, vec![true], "the split of 2 and 3 in the whole tree");
+        t.set_ratio(&divs[0].path, divs[0].ratio_at(0.0, 25.5, 1.0));
+        assert_eq!(t.layout_without(AREA, 1.0, &[1])[0], (2, Rect::new(0.0, 0.0, 201.0, 25.0)));
+        assert_eq!(t.walk()[0], Walk::Split(Split::Right, 0.5));
     }
 
     #[test]

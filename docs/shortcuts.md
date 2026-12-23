@@ -23,6 +23,7 @@
 | ⌘C / ⌘V | Copy / paste |
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
 | ⌘L | A new [web page](browser.md) (in a web pane: edit its address; in NyX's editor: the editor's) |
+| ⇧⌘L | Hide the web pages beside the tab's terminals, and show them again; with none there, open an empty [web page](browser.md) to the right of the focused pane |
 | ⌥⌘N | A new [private](browser.md#private-tabs) web page |
 | ⌘Y / ⇧⌘B | The [history](browser.md#history) of web pages / your [bookmarks](browser.md#bookmarks), in the tab's web pane or a new one; again closes the list |
 | ⇧⌘J | The [downloads](browser.md#downloads), in the same way |
@@ -253,7 +254,7 @@ Other keys go to the page. The window and tab shortcuts work as usual.
 
 In a pane running `nyx edit` ([editor](editor.md)), ⌘S ⌘Z ⌘⇧Z ⌘C ⌘X ⌘A ⌘F
 ⌘G ⌘⇧G ⌘L ⌘/ ⌘W, ⌘ and ⌥ with the arrows, ⌘⌫ ⌘⌦ and ⌥⌫ ⌥⌦ go to the editor
-instead of NyX, as do ⇧-click and ⇧-drag. ⌘V still pastes, and the other
+instead of NyX, as do ⇧-click and ⇧-drag. ⇧⌘L stays NyX's, and ⌘V still pastes, and the other
 shortcuts above keep working.
 
 While a field over the editor has the keys (the search field, the finder,

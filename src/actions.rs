@@ -65,6 +65,9 @@ pub enum Action {
     ExpandGit,
     /// Edit the address of the focused web pane, or open an empty web tab.
     WebPage,
+    /// Hide the web pages beside the tab's terminals, or show them again;
+    /// with none there, open an empty one.
+    ToggleWebPanes,
     /// The pages visited, listed in a web pane.
     WebHistory,
     /// The bookmarks, listed in a web pane.
@@ -150,6 +153,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("y", false) => Action::WebHistory,
         ("j", true) => Action::Downloads,
         ("l", false) => Action::WebPage,
+        ("l", true) => Action::ToggleWebPanes,
         ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
@@ -247,7 +251,7 @@ mod tests {
         assert_eq!(shortcut("j", false), None);
         assert_eq!(shortcut("Y", true), None);
         assert_eq!(shortcut("l", false), Some(Action::WebPage));
-        assert_eq!(shortcut("L", true), None);
+        assert_eq!(shortcut("L", true), Some(Action::ToggleWebPanes));
         assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));
         assert_eq!(shortcut("e", false), None);
         assert_eq!(shortcut("H", true), Some(Action::ToggleHistory));
@@ -338,6 +342,7 @@ mod tests {
             Action::ToggleGit,
             Action::ExpandGit,
             Action::WebPage,
+            Action::ToggleWebPanes,
             Action::WebHistory,
             Action::Bookmarks,
             Action::Bookmark,

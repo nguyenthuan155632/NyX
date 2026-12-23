@@ -207,7 +207,7 @@ pub fn editor_mode(mode: TermMode) -> bool {
 ///
 /// | Keys | Bytes |
 /// |---|---|
-/// | ⌘ + `s z c x a f g l / w` (Shift too) | `CSI code ; m u` (⌘S `CSI 115;9u`) |
+/// | ⌘ + `s z c x a f g l / w` (Shift too, but for `f` and `l`) | `CSI code ; m u` (⌘S `CSI 115;9u`) |
 /// | ⌘ or ⌥ + arrows (Shift too) | `CSI 1 ; m A/B/C/D` (⌘← `CSI 1;9D`) |
 /// | ⌘ or ⌥ + Backspace | `CSI 127 ; m u` |
 /// | ⌘ or ⌥ + Delete | `CSI 3 ; m ~` |
@@ -237,8 +237,9 @@ pub fn editor_key(mode: TermMode, key: &Key, shortcut: Option<&str>, mods: Modif
             let &[b] = c.as_bytes() else {
                 return None;
             };
-            // ⌘⇧F is NyX's search in files, not the editor's find.
-            if !EDITOR_CMD_KEYS.contains(&b) || (b == b'f' && mods.shift_key()) {
+            // ⌘⇧F is NyX's search in files, not the editor's find, and ⌘⇧L
+            // hides the web pages beside it, or shows them.
+            if !EDITOR_CMD_KEYS.contains(&b) || (matches!(b, b'f' | b'l') && mods.shift_key()) {
                 return None;
             }
             format!("\x1b[{b};{m}u")
@@ -579,13 +580,13 @@ mod tests {
         let key = |k: &Key, s: Option<&str>, mods| editor_key(on, k, s, mods).map(|b| String::from_utf8(b).unwrap());
         for (s, code) in [("s", 115), ("z", 122), ("c", 99), ("x", 120), ("a", 97), ("f", 102), ("g", 103), ("l", 108), ("/", 47), ("w", 119)] {
             assert_eq!(key(&ch(s), Some(s), cmd), Some(format!("\x1b[{code};9u")), "{s}");
-            if s == "f" {
-                // ⌘⇧F searches the files instead.
-                assert_eq!(key(&ch("F"), Some("F"), cmd | shift), None);
-                continue;
-            }
             // With Shift the shortcut key may be the capital.
             let up = s.to_ascii_uppercase();
+            if matches!(s, "f" | "l") {
+                // ⌘⇧F searches the files instead, ⌘⇧L is for the web pages.
+                assert_eq!(key(&ch(&up), Some(&up), cmd | shift), None);
+                continue;
+            }
             assert_eq!(key(&ch(&up), Some(&up), cmd | shift), Some(format!("\x1b[{code};10u")), "{s}");
         }
         assert_eq!(key(&ch("s"), Some("s"), cmd).as_deref(), Some("\x1b[115;9u"));

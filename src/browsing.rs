@@ -8890,7 +8890,7 @@ mod tests {
         for key in ["t", "n", "w", "d", "q", "p", "r", "f", "g", "y", "1", "9", "=", "-", "0", "l", "[", "]", "."] {
             assert!(cmd(key), "⌘{key}");
         }
-        for key in ["D", "T", "F", "B", "G", "\r", "}", "{", ">", "."] {
+        for key in ["D", "T", "F", "B", "G", "L", "\r", "}", "{", ">", "."] {
             assert!(shift(key), "⇧⌘{key}");
         }
         for key in [".", "o", "b", "n", "u", "i", "\u{f700}", "\u{f701}", "\u{f702}", "\u{f703}"] {
