@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::browsing;
 use crate::pagescript::{Key, Way};
 use crate::webfit::Element;
+use crate::webview::composed;
 use crate::webtyped::{self, Looked, TELLING, Texts, Typed};
 
 const VERSION: u64 = 1;
@@ -100,6 +101,10 @@ pub struct Step {
     /// For `scroll`: `down` and so on, and how many screens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub way: Option<(String, u32)>,
+    /// For `click` and `press` on what they turn on and off: what it was after
+    /// that. What is so already is left alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
     /// It sends a form: to this site, empty for what is none of the web.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submits: Option<String>,
@@ -167,7 +172,7 @@ fn decoded(text: &str) -> String {
             None => (out.push(if bytes[at] == b'+' { b' ' } else { bytes[at] }), at += 1).1,
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    composed(&String::from_utf8_lossy(&out))
 }
 
 pub fn encoded(text: &str) -> String {
@@ -325,7 +330,7 @@ impl std::fmt::Debug for Recorded {
 
 impl Step {
     pub fn new(does: Does) -> Step {
-        Step { does, url: None, page: None, element: None, value: None, files: Vec::new(), key: None, way: None, submits: None, until: None, leads: None }
+        Step { does, url: None, page: None, element: None, value: None, files: Vec::new(), key: None, way: None, on: None, submits: None, until: None, leads: None }
     }
 
     /// Every text of it that may name parameters.
@@ -367,7 +372,7 @@ impl Step {
     pub fn resolved(&self, value: &impl Fn(&str) -> Option<String>) -> Step {
         let mut step = self.clone();
         for text in step.texts() {
-            *text = filled(text, value).split_whitespace().collect::<Vec<_>>().join(" ");
+            *text = composed(&filled(text, value)).split_whitespace().collect::<Vec<_>>().join(" ");
         }
         step.url = step.url.map(|url| address(&url, value));
         step
@@ -376,12 +381,17 @@ impl Step {
     /// How replies name it.
     pub fn label(&self) -> String {
         let of = self.element.as_ref().map(Element::words).unwrap_or_default();
+        let on = match self.on {
+            Some(true) => " (to be on)",
+            Some(false) => " (to be off)",
+            None => "",
+        };
         let verb = match self.does {
             Does::Open => format!("open {}", self.url.as_deref().map(told).unwrap_or_default()),
-            Does::Click => format!("click {of}"),
+            Does::Click => format!("click {of}{on}"),
             Does::Type => format!("type {{{}}} into {of}", self.value.as_deref().unwrap_or_default()),
             Does::Press if of.is_empty() => format!("press {}", self.key.as_deref().unwrap_or_default()),
-            Does::Press => format!("press {} in {of}", self.key.as_deref().unwrap_or_default()),
+            Does::Press => format!("press {} in {of}{on}", self.key.as_deref().unwrap_or_default()),
             Does::Scroll => {
                 let (way, n) = self.way.clone().unwrap_or_default();
                 format!("scroll {way} {n}{}{of}", if of.is_empty() { "" } else { " in " })
@@ -418,6 +428,9 @@ impl Step {
         let takes = [self.does == Does::Open, self.does == Does::Type, self.does == Does::Click && has[2], self.does == Does::Press, self.does == Does::Scroll];
         if has != takes {
             return Err("it has what does not belong to it, or lacks something".into());
+        }
+        if self.on.is_some() && (self.element.is_none() || !matches!(self.does, Does::Click | Does::Press)) {
+            return Err("it turns on what it does not name".into());
         }
         let on_element = matches!(self.does, Does::Click | Does::Type);
         let element = match (&self.element, self.does) {
@@ -589,7 +602,7 @@ impl Flow {
 
     /// The text that is to be there at its end.
     pub fn done_text(&self, value: &impl Fn(&str) -> Option<String>) -> Option<String> {
-        self.done.text.as_ref().map(|text| filled(text, value))
+        self.done.text.as_ref().map(|text| composed(&filled(text, value)))
     }
 
     /// All of it, for `nyx web flow show`.
@@ -688,6 +701,16 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
     if taken.is_empty() || taken.len() > MOST {
         return Err(format!("a flow has 1 to {MOST} steps, and these are {}", taken.len()));
     }
+    // The page's texts have each letter in one with its accents.
+    let typed: &[Typed] = &typed.iter().map(|t| Typed { value: composed(&t.value), ..t.clone() }).collect::<Vec<_>>();
+    for (_, record) in &mut taken {
+        record.typed = record.typed.as_deref().map(composed);
+        for text in record.step.texts() {
+            *text = composed(text);
+        }
+    }
+    let done = done.map(composed);
+    let done = done.as_deref();
     if typed.iter().map(|t| t.value.len()).sum::<usize>() > MOST_TYPED {
         return Err("too much was typed in this pane to look for it in the steps; do them in a new pane and save them there".into());
     }
@@ -868,13 +891,16 @@ fn kept_url(url: &str, typed: &impl Fn(&str) -> bool, add: &mut impl FnMut(Strin
     }
     if let Some(query) = query {
         let mut one = |pair: &str| match pair.split_once('=') {
-            Some((name, value)) if !value.is_empty() && !typed(&decoded(name)) => {
+            Some((name, value)) if !value.is_empty() && !typed(&decoded(name)) && !is_token(name) => {
                 let kind = if names_secret(&decoded(name)) || is_token(value) { Kind::Secret } else { Kind::Text };
                 format!("{name}={{{}}}", add(key_of(&decoded(name)).unwrap_or_else(|| "query".into()), kind, &decoded(value)))
             }
-            Some((name, "")) if !typed(&decoded(name)) => pair.to_string(),
+            Some((name, "")) if !typed(&decoded(name)) && !is_token(name) => pair.to_string(),
             // One without a name can be a value all the same.
-            _ if !pair.is_empty() => format!("{{{}}}", add("query".into(), Kind::Text, &decoded(pair))),
+            _ if !pair.is_empty() => {
+                let kind = if is_token(pair) || pair.split('=').any(is_token) { Kind::Secret } else { Kind::Text };
+                format!("{{{}}}", add("query".into(), kind, &decoded(pair)))
+            }
             _ => pair.to_string(),
         };
         out.push('?');
@@ -1263,6 +1289,37 @@ pub mod tests {
         let flow = drafted(&[open("https://a.test/s?keyword=shoes"), click("Red shoes", "")], None, None).unwrap().flow;
         assert_eq!(flow.params, [Param { key: "keyword".into(), kind: Kind::Text }]);
         assert_eq!(flow.steps[1].element.as_ref().unwrap().name, "Red {keyword}");
+    }
+
+    #[test]
+    fn a_token_that_is_all_of_a_query_is_a_secret() {
+        for (query, kind) in [("a1b2c3d4e5f6a7b8c9d0", Kind::Secret), ("a1b2c3d4e5f6a7b8c9d0==", Kind::Secret), ("a1b2c3d4e5f6a7b8c9d0=", Kind::Secret), ("shoes", Kind::Text)] {
+            let flow = drafted(&[open(&format!("https://a.test/s?{query}"))], None, None).unwrap().flow;
+            assert_eq!(flow.params, [Param { key: "query".into(), kind }], "{query}");
+        }
+    }
+
+    #[test]
+    fn accents_apart_are_the_same_letters_in_a_flow() {
+        // `Huế`, as the page has it and as it was typed.
+        let (one, apart) = ("Hu\u{1ebf}", "Hue\u{302}\u{301}");
+        let records = [open("https://a.test/"), typing("City", false, apart), click(&format!("Tour of {one}"), "")];
+        let flow = drafted(&records, None, Some(&format!("Booked {apart}"))).unwrap().flow;
+        assert_eq!(flow.steps[2].element.as_ref().unwrap().name, "Tour of {city}");
+        assert_eq!(flow.done.text.as_deref(), Some("Booked {city}"));
+        assert_eq!(flow.done_text(&|_| Some(apart.into())), Some(format!("Booked {one}")));
+        assert_eq!(flow.steps[2].resolved(&|_| Some(apart.into())).element.unwrap().name, format!("Tour of {one}"));
+    }
+
+    #[test]
+    fn a_flow_saved_before_steps_said_what_they_turn_on_still_runs() {
+        let old = r#"{"do":"click","page":"https://a.test/","element":{"kind":"check","name":"News","place":[1,1]}}"#;
+        let step: Step = serde_json::from_str(old).unwrap();
+        assert!(step.on.is_none() && step.check(None).is_ok() && step.label() == "click check box “News”");
+        assert_eq!(serde_json::to_string(&step).unwrap(), old);
+        let on = Step { on: Some(true), ..step };
+        assert!(on.check(None).is_ok() && on.label() == "click check box “News” (to be on)");
+        assert!(Step { on: Some(true), page: Some("https://a.test/".into()), ..Step::new(Does::Back) }.check(None).is_err());
     }
 
     #[test]

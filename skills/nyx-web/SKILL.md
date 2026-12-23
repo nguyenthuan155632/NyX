@@ -69,14 +69,15 @@ reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
    `[e14 …]` is one whose own text follows right after it, such as a card, and
    `[e14 link to example.com/a…]` a link that has no name. `[e7 Cart] 3 items` is
    called one thing and shows another. `(a page inside this one, not read: …)` is a
-   frame: `read` gives nothing of it. `click --at` a point of a picture works in one
+   frame: `read` gives nothing of it. `note  this is a PDF file`: use `read --ocr`. `click --at` a point of a picture works in one
    of the same site; else `open` its address, when that makes sense alone.
    A long page comes in parts: the last line then says
    `note  part 1 of 3; nyx web read --part 2 reads on`. Read on only as far as
    you need. References of all parts work.
 3. `click` and `type` take a reference. Typing does not submit: click the
    form's button, or `press Return REF` when it has none. `note  the field holds …`
-   means that it took another text than yours. `note  the browser did not send the
+   means that it took another text than yours, `note  it is false now` that the page
+   set a box back. `note  the browser did not send the
    form, for e4 “Email” …`: fill those in, then click again.
 4. `press` knows Return, Tab, Shift+Tab, Escape, Space, Backspace, Delete, Up,
    Down, Left, Right, PageUp, PageDown, Home and End, and no shortcuts. Prefer
@@ -86,7 +87,9 @@ reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
    pages ignore these keys: `read` to see what a key did.
 5. After anything that changes the page, the old references are gone. Use
    the ones from the latest `open` or `read`. `stale-ref` means read again,
-   from the start.
+   from the start. `stale-ref  e14 was “Delete” in “Order 4” and is “Delete” in
+   “Order 5” now`: the page moved its rows, and nothing was done. Find the one you
+   meant before you go on. `ok` names what was pressed: look that it is what you meant.
 6. Read the first word of every reply, not the exit status: it is 0 for
    every result below.
 
@@ -158,7 +161,7 @@ end of a later `read` or `status`), or which part of a long page this is.
 | `denied` | The person said no. Do not try the same thing again or another way round; say so and ask how to go on. |
 | `timed-out` | For a prompt: no answer yet, and it stays. Wait again, or ask the person to look at NyX. After `wait --text`, `--gone`, `--quiet` or `--changed`, or a step with `--until-text` or `--until-gone`: `read` the page and decide; the step was done if the reply says so. |
 | `paused` | The person took the page over. Run `nyx web wait` until it comes back. |
-| `resumed` | The page is back. The line lists what the person changed: read the page again before going on. |
+| `resumed` | The page is back. The line lists the fields the person edited and the page they opened, not what they clicked: read the page again before going on. |
 | `stale-ref` | `read` again and use the new references. If it says the page is going on to another, nothing was done: `nyx web wait --quiet`, then `read`. |
 | `loading` | The page was still loading. `nyx web wait --quiet`, then `read`. |
 | `port-closed` | Nothing listens there. For a dev server: is it running, is the port right? |

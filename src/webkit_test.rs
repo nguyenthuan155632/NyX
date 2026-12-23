@@ -85,8 +85,8 @@ mod real {
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, msg_send_id, sel};
 
-    use crate::browsing::{Answer, Effect, Page, Profile, Shared, parse_command};
-    use crate::webview::browser::{self, Browser, Event};
+    use crate::browsing::{Answer, Effect, Page, Profile, Shared, Window as Opens, parse_command};
+    use crate::webview::browser::{self, Browser, Dialog, Event};
     use crate::webview::compare::{self, Both};
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
@@ -105,6 +105,8 @@ mod real {
         asked: Option<Instant>,
         /// The person may be asked something.
         asks: bool,
+        /// The dialogs the page waits in, for the person to answer.
+        dialogs: Vec<(u64, String)>,
         /// What the comparison asked of the page past NyX's rules.
         own: Option<Result<Vec<u8>, String>>,
     }
@@ -148,6 +150,8 @@ mod real {
                 (window, content)
             };
             let browser = Browser::new(&content, 1, Profile::Private).expect("a web view");
+            browser.downloads(true);
+            browser.dialogs(false);
             let page = Page::new(Profile::Private, Some("claude".into()), &Shared::default());
             let rig = Rig {
                 page,
@@ -160,6 +164,7 @@ mod real {
                 snapshots: Vec::new(),
                 asked: None,
                 asks: false,
+                dialogs: Vec::new(),
                 own: None,
             };
             rig.size(1000.0, 700.0);
@@ -194,6 +199,10 @@ mod real {
                     Effect::Unwatch => b.unwatch(),
                     Effect::Guard(hosts) => b.guard(hosts.as_deref()),
                     Effect::Form(to) => b.allow_form(to.as_deref()),
+                    Effect::Files { id, files } => drop(browser::files_answer(id, files)),
+                    Effect::Download { id, go: true } => drop(browser::download_to(id, &self.folder.0.join(format!("saved-{id}")))),
+                    Effect::Download { id, go: false } => drop(browser::download_cancel(id)),
+                    Effect::Made(url) => b.load_made(&url),
                     Effect::Redraw => {}
                     other => panic!("{other:?}"),
                 }
@@ -241,6 +250,40 @@ mod real {
                 Event::Made { tag, made, .. } => self.page.made(tag, made, write, now),
                 Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
                 Event::Refused { url, why, .. } => self.page.refused(&url, &why, now),
+                Event::Blocked { url, .. } => self.page.blocked(url, now),
+                Event::Kept { why, .. } | Event::Unsent { why, .. } => {
+                    self.look();
+                    self.page.kept(&why, now)
+                }
+                Event::Again { url, ours, .. } => return if ours { self.browser.load(&url) } else { self.browser.load_made(&url) },
+                Event::NewTab { url, asked, .. } => match self.page.new_window(&url, asked, now) {
+                    Opens::Here(effects) => effects,
+                    Opens::Tab(_) => panic!("a tab for an agent's page"),
+                },
+                Event::DownloadBegan { id, began, .. } => return self.page.began(id, began),
+                Event::DownloadAsked { id, host, name, foreign, began, .. } => {
+                    self.page.download(id, &name, &host, foreign, began, now).unwrap_or_else(|| vec![Effect::Download { id, go: true }])
+                }
+                Event::DownloadDone { id, path, .. } => self.page.downloaded(id, Ok(&path), now),
+                Event::DownloadFailed { id, why, .. } => self.page.downloaded(id, Err(&why), now),
+                Event::FilesAsked { id, host, many, folders, .. } => self.page.files_asked(id, &host, many, folders, crate::browsing::sendable, now),
+                Event::DialogAsked { id, kind, message, .. } => {
+                    self.look();
+                    if kind == Dialog::Leave {
+                        browser::dialog_answer(id, browser::Answer::Ok);
+                        return;
+                    }
+                    self.dialogs.push((id, message));
+                    let says = self.dialogs[0].1.clone();
+                    self.page.dialog(Some(&says), now)
+                }
+                Event::Withdrawn { id, .. } => {
+                    self.dialogs.retain(|d| d.0 != id);
+                    let mut effects = self.page.withdrawn(id);
+                    let says = self.dialogs.first().map(|d| d.1.clone());
+                    effects.extend(self.page.dialog(says.as_deref(), now));
+                    effects
+                }
                 other => panic!("{other:?}"),
             };
             self.effects(effects);

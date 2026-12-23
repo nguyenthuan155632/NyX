@@ -337,8 +337,14 @@ pub fn sees_little(rig: &mut dyn Drives) {
 type Scenario = fn(&mut dyn Drives);
 
 /// What is checked of `nyx web flow` in both engines, by name.
-pub const FLOWS: [(&str, Scenario); 5] =
-    [("flow-again", flow_again), ("flow-stops", flow_stops), ("flow-equals", flow_equals), ("flow-login", flow_login), ("flow-costs", flow_costs)];
+pub const FLOWS: [(&str, Scenario); 6] = [
+    ("flow-again", flow_again),
+    ("flow-stops", flow_stops),
+    ("flow-equals", flow_equals),
+    ("flow-login", flow_login),
+    ("flow-costs", flow_costs),
+    ("flow-ticked", flow_ticked),
+];
 
 /// Never to be found anywhere but in the form it was typed into.
 const SECRET: &str = "open sesame 77";
@@ -359,6 +365,14 @@ fn shop(r: &Request, port: u16) -> (String, String) {
         path if path.starts_with("/paid/") => html(&format!("<h1>Thank you</h1><p>Paid order {}</p><button onclick=\"out.textContent='Receipt sent'\">Send receipt</button><p id=out></p>", &path[6..])),
         "/done" if r.method == "POST" => html(&format!("<h1>All done</h1><p>{}</p>", r.body)),
         "/twins" => html(&twins(v)),
+        "/prefs" => {
+            let (checked, on) = if v == "on" { ("checked", "true") } else { ("", "false") };
+            html(&format!(
+                "<h1>Mail</h1><label><input type=checkbox {checked}> Newsletter</label><button role=switch aria-checked={on} onclick=\"this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')\">Sounds</button>\
+                <details {}><summary>More</summary>Quiet hours</details>",
+                if v == "on" { "open" } else { "" }
+            ))
+        }
         _ => ("404 Not Found\r\nContent-Type: text/plain".into(), "nothing here".into()),
     }
 }
@@ -595,6 +609,22 @@ fn login_by_hand(rig: &mut dyn Drives, server: &Server, order: &str) {
     let page = page_of(rig);
     let row = page.lines().find(|l| l.starts_with(order)).unwrap();
     allowed(rig, &["click", &mark(row, " Pay]", 0)]);
+}
+
+/// What a step ticked stays ticked where it is so already.
+fn flow_ticked(rig: &mut dyn Drives) {
+    let server = Server::start(shop);
+    let page = rig.web(&["open", &server.url("/prefs?v=off"), "--read"], None);
+    for name in [" check Newsletter", " check Sounds", " More"] {
+        allowed(rig, &["click", &mark(&page, name, 0)]);
+    }
+    has(&flow(rig, &["save", "mail"], ""), "ok  saved mail, 4 steps, v");
+    for (v, skipped) in [("v=off", 0), ("v=on", 3)] {
+        let (said, _) = through(rig, &["run", "mail", v], "");
+        assert!(said.starts_with("ok") && said.matches(" already, so it was not pressed").count() == skipped, "{v}: {said}");
+        let page = page_of(rig);
+        assert!(page.contains("check Newsletter: true") && page.contains("check Sounds: true") && page.contains("Quiet hours"), "{v}: {said}\n{page}");
+    }
 }
 
 /// What an agent sent and was told.

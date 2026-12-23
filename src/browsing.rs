@@ -7,7 +7,7 @@
 //! their order. One step runs at a time: what comes meanwhile waits in line.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -66,6 +66,9 @@ const STARTS: Duration = Duration::from_millis(500);
 /// How long a load of a step is waited for with no other of its loads
 /// beginning or ending.
 const LOADS: Duration = Duration::from_secs(5);
+/// The same after typing: many pages ask only once nothing was typed for this
+/// long.
+const TYPED_ON: Duration = Duration::from_millis(600);
 /// How long a page that goes on changing keeps a step from being answered once
 /// all is there that the step loaded.
 const CHANGING: Duration = Duration::from_secs(3);
@@ -118,6 +121,7 @@ const MOST_ADDRESS: usize = 2048;
 /// The reply about a prompt the person refused.
 const DENIED: &str = "denied  the person chose Don’t allow";
 /// The reply about a prompt whose page went before it was answered.
+const PDF: &str = "\nnote  this is a PDF file, whose text is not here; nyx web read --ocr reads what is in view, nyx web shot FILE shows it";
 const PAGE_WENT: &str = "stale-ref  the page went on to another before the person answered; read it again";
 /// Most characters of a page's dialog that an agent is told.
 const MOST_DIALOG: usize = 300;
@@ -145,6 +149,7 @@ const NOT_YOURS: &str = "error  no page is open: the one here is the person’s;
 /// of the page.
 pub const NOT_DONE: &str = "note  this step was not done; it has to be asked for again";
 /// What a command is told while the person has the page.
+const NO_EDITS: &str = "resumed  the person edited no field and opened no page; what else they did is not known: read the page again";
 const THEIRS: &str = "paused  the person has the page";
 /// What it is told when another page came while a picture was taken.
 const OTHER_PAGE: &str = "stale-ref  the page went on to another while its picture was taken; run it again";
@@ -1270,6 +1275,20 @@ impl Act {
         }
     }
 
+    /// It types into something, for which many pages ask their server for more.
+    fn types(&self) -> bool {
+        matches!(self, Act::Type { .. } | Act::Press { key: Key::Backspace | Key::Delete, .. })
+    }
+
+    /// What was pressed, for the first line of its reply.
+    fn pressed(&self) -> String {
+        match self {
+            Act::Click { id, name, at, .. } => format!(", clicked {}", clicks_named(*id, name, at.as_ref())),
+            Act::Press { key, id: Some(id), name, .. } => format!(", pressed {} in {}", key.name(), named(*id, name)),
+            _ => String::new(),
+        }
+    }
+
     /// How a reply names it as what began a load.
     fn noun(&self) -> &'static str {
         match self {
@@ -1404,8 +1423,12 @@ struct Job {
     /// What the page's script noted of the step as it landed, such as what a
     /// field holds in the place of what was typed.
     noted: Option<String>,
-    /// What the element is that it lands on, once described.
+    /// What the element is that it lands on, once described, and whether what
+    /// it turns on and off was on.
     kind: Option<ElementKind>,
+    on: Option<bool>,
+    /// It is in a page inside this one, whose changes nothing tells of.
+    inside: bool,
     /// The page's address as it landed.
     from: String,
     /// Until when what the page does is taken for its doing while what it
@@ -1458,6 +1481,9 @@ struct Rest {
     note: Option<String>,
     /// It still changed when that was said.
     changing: bool,
+    /// It typed, and the page is told with its reply: a page may ask its server
+    /// only after a pause.
+    typed: bool,
     /// It is being scrolled: it can only come to rest once that is over.
     rolls: bool,
     /// It was scrolled as far as it goes, and waited for: where it stands now
@@ -1477,7 +1503,8 @@ impl Rest {
     fn own<'a>(&self, loads: &'a [Load]) -> Own<'a> {
         let mut own = Own::default();
         // From when to when what begins is.
-        let mut times = vec![(self.from, self.landed.map(|at| self.closes(at)))];
+        let closes = |at: Instant| if self.typed { at + TYPED_ON } else { self.closes(at) };
+        let mut times = vec![(self.from, self.landed.map(closes))];
         times.extend(self.shows.map(|at| (at.checked_sub(QUIET), Some(self.closes(at)))));
         for load in loads.iter().filter(|l| l.what == Fetched::Data) {
             let its = times.iter().any(|(from, to)| from.is_none_or(|at| load.began >= at) && to.is_none_or(|at| load.began <= at));
@@ -1587,6 +1614,8 @@ impl Job {
             gave: None,
             noted: None,
             kind: None,
+            on: None,
+            inside: false,
             from: String::new(),
             its: None,
             late: false,
@@ -2861,10 +2890,15 @@ impl Page {
                 Ok(Found::Stale) => self.stale(&mut out),
                 Err(e) => self.finish(no_answer(&e), &mut out),
             },
-            Stage::Press(t) if t == tag => match result.map(|json| (pagescript::parse_done(&json), pagescript::parse_focus(&json))) {
-                Ok((Ok(Found::Yes(())), focus)) => {
+            Stage::Press(t) if t == tag => match result.map(|json| (pagescript::parse_done(&json), (pagescript::parse_focus(&json), pagescript::parse_on(&json)))) {
+                Ok((Ok(Found::Yes(())), (focus, on))) => {
                     if let Some(job) = &mut self.job {
                         job.focus = focus;
+                        // Only what it turned it to: a page may do so later.
+                        let turned = on.filter(|_| on != job.on || job.kind == Some(ElementKind::Radio));
+                        if let Some(record) = job.record.as_mut().filter(|r| r.step.element.is_some()) {
+                            record.step.on = turned.or(record.step.on);
+                        }
                     }
                     self.pressed(None, now);
                 }
@@ -3068,6 +3102,10 @@ impl Page {
                 if !own.open.is_empty() || own.ended.is_some_and(|at| now < at + SOON) {
                     return;
                 }
+                // It may still ask for something. What came is what it asked for.
+                if job.rest.typed && !own.any && !job.came && job.rest.landed.is_some_and(|at| now < at + TYPED_ON) {
+                    return;
+                }
                 let nothing = idle && !own.any && !job.came && job.gave.is_none() && job.focus.is_none() && job.from == self.state.url;
                 if job.expects.is_some() {
                     return self.expects(now);
@@ -3076,13 +3114,16 @@ impl Page {
                 // Nothing is known of what the person allowed.
                 let tells = match &job.act {
                     Act::Click { at: Some(At { what: Some(_), .. }), .. } => false,
+                    _ if job.inside => false,
+                    _ if job.rest.typed => true,
                     Act::Click { .. } | Act::Press { key: Key::Return | Key::Space, .. } => {
                         matches!(job.kind, Some(ElementKind::Button | ElementKind::Link | ElementKind::Other))
                     }
                     _ => false,
                 };
                 if nothing && tells {
-                    job.rest.note = Some(format!("nothing on the page changed yet, and {} started no load", job.act.noun()));
+                    let what = if job.rest.typed { "nothing else" } else { "nothing" };
+                    job.rest.note = Some(format!("{what} on the page changed yet, and {} started no load", job.act.noun()));
                 }
                 self.loaded(now, out);
             }
@@ -3201,6 +3242,11 @@ impl Page {
     fn took(&mut self, now: Instant) {
         let Some(job) = &mut self.job else { return };
         if job.act.starts(job.kind) || job.expects.is_some() || job.came {
+            return self.settles(now);
+        }
+        // Only a reply that shows the page has to wait for what comes of it.
+        if job.act.types() && self.reads.iter().any(|(t, _)| job.tickets.contains(t)) {
+            job.rest.typed = true;
             return self.settles(now);
         }
         job.rest.landed = Some(now);
@@ -4611,7 +4657,7 @@ impl Page {
         let Some(job) = &mut self.job else { return };
         let label = tidy(&target.name);
         let line = job.line;
-        job.kind = Some(target.kind);
+        (job.kind, job.on, job.inside) = (Some(target.kind), target.on, target.inside);
         if let Act::ClickAt { x, y, files } = &mut job.act {
             let Some(id) = target.id else { return self.finish("error  there is nothing to click there".into(), out) };
             // A click on that element from here on, with all that is asked of one.
@@ -4650,6 +4696,26 @@ impl Page {
         self.seen_as(target.seen.as_deref(), target.inside);
         if let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) {
             record.step.submits = target.submit.as_ref().map(goes_to);
+        }
+        // A step of a flow that is to turn something on leaves it on.
+        let wants = self.job.as_ref().and_then(|job| job.flow.as_ref()).and_then(|flow| flow.step.on);
+        if let Some(on) = wants.filter(|_| wants == target.on) {
+            let is = match (target.kind, on) {
+                (ElementKind::Other, true) => "open",
+                (ElementKind::Other, false) => "closed",
+                (_, true) => "on",
+                (_, false) => "off",
+            };
+            let Some(job) = &mut self.job else { return };
+            job.noted = Some(format!("{} is {is} already, so it was not pressed", target.id.or(act.aim()).map_or(quoted(&label), |id| named(id, &label))));
+            if let Some(record) = &mut job.record {
+                record.step.on = wants;
+            }
+            if job.expects.is_some() {
+                self.lands(now);
+                return self.expects(now);
+            }
+            return self.finish(format!("ok  {}", self.name()), out);
         }
         match act {
             Act::Type { id, text, .. } => {
@@ -4770,10 +4836,7 @@ impl Page {
             let tag = self.eval(pagescript::rolled(), out);
             return self.stage(Stage::Scroll(tag), now);
         }
-        let clicked = match &job.act {
-            Act::Click { id, name, at: Some(at), .. } => format!(", clicked {}", clicks_named(*id, name, Some(at))),
-            _ => String::new(),
-        };
+        let clicked = job.act.pressed();
         let gave = job.gave.as_ref().map(|gave| format!(", {gave}")).unwrap_or_default();
         // On another page something else has it.
         let focus = job.focus.take().filter(|_| !job.arrived);
@@ -4804,7 +4867,7 @@ impl Page {
         if matches!(job.act, Act::Open { .. }) && self.state.leaving {
             return self.stage(Stage::Load { quiet: None }, now);
         }
-        if matches!(job.act, Act::Open { .. }) && s.elements.is_empty() && s.text.trim().is_empty() {
+        if matches!(job.act, Act::Open { .. }) && !s.pdf && s.elements.is_empty() && s.text.trim().is_empty() {
             // Its script may still make it, or go on to the page itself. The
             // time for that begins once all it loads is there.
             job.rest.blank = true;
@@ -4830,23 +4893,41 @@ impl Page {
             job.rest.shows = Some(now);
             return self.settles(now);
         }
+        // What is another thing than was told, and is not given now, is still what
+        // it was to the agent.
+        let retold = s.retold.clone();
         let show = match &job.act {
             Act::Read(_) => Some(Show::All),
             Act::Show(show) => Some(show.clone()),
             _ => None,
         };
         if let Some(show) = show {
+            let changes = show == Show::Changes;
             let text = self.shows(show, s);
+            self.not_given(&retold, &text, changes, out);
             return self.finish(text, out);
         }
         if let Act::Part(n) = job.act {
             let text = self.part(n, s);
+            self.not_given(&retold, &text, false, out);
             return self.finish(text, out);
         }
         let title = tidy(&s.title);
         let title = if title.is_empty() { short(&s.url).to_string() } else { quoted(&title) };
         let what = if s.forms > 0 { count(s.forms as usize, "form") } else { count(references(&s), "reference") };
-        self.finish(format!("ok  {title}, {what}{}", listing(&s)), out);
+        let pdf = if s.pdf { PDF } else { "" };
+        self.finish(format!("ok  {title}, {what}{}{pdf}", listing(&s)), out);
+    }
+
+    /// Has the page forget what became of the `retold` that are not in `text`.
+    fn not_given(&mut self, retold: &[u32], text: &str, changes: bool, out: &mut Vec<Effect>) {
+        // All of the page, in place of what changed, has no such lines.
+        let changes = changes && text.lines().next().is_some_and(|head| head.ends_with(" change") || head.ends_with(" changes"));
+        let given = given_in(text, changes);
+        let left: Vec<u32> = retold.iter().copied().filter(|id| !given.contains(id)).collect();
+        if !left.is_empty() {
+            self.eval(pagescript::untold(&left), out);
+        }
     }
 
     /// The result of reading the page `s`, of which `show` is given.
@@ -4884,7 +4965,10 @@ impl Page {
                 format!("\nnote  {} of {all} characters left out, such as menus, side columns and footers; nyx web read gives all of it", all.saturating_sub(of))
             };
         }
-        if let Some(lacks) = s.wordless {
+        if s.pdf {
+            why.push_str(PDF);
+        }
+        if let Some(lacks) = s.wordless.filter(|_| !s.pdf) {
             why.push_str(&wordless_note(lacks));
         }
         let reading = Reading::new(text, main.is_some());
@@ -4991,7 +5075,7 @@ impl Page {
         // Also one that did what it does though its page took too long.
         let cut = text.contains("\nnote  the step itself was done");
         if word == "ok" || cut || (word == "loading" && job.begun()) {
-            self.recorded(job.record.take(), word != "ok");
+            self.recorded(job.record.take(), cut || (word != "ok" && job.expects.is_some()));
         }
         self.early |= word == "ok" && (job.came || job.stage == Stage::Watch) && self.state.loading;
         // One it has no room for is told with the next.
@@ -5326,7 +5410,7 @@ impl Page {
                 changes.push(format!("opened {}", short(self.url())));
             }
         }
-        let text = if changes.is_empty() { "resumed  nothing changed".into() } else { format!("resumed  the person {}", changes.join(", ")) };
+        let text = if changes.is_empty() { NO_EDITS.into() } else { format!("resumed  the person {}", changes.join(", ")) };
         self.write(Verb::You, "handed back".into(), "");
         // Kept also when someone waits: that may be a `wait` that gave up a
         // moment ago, which nothing here tells from one that listens.
@@ -5430,7 +5514,18 @@ fn file_names(files: &[PathBuf]) -> String {
 }
 
 fn no_answer(e: &str) -> String {
-    format!("error  {}", tidy(e))
+    match e.strip_prefix(pagescript::OTHER) {
+        Some(what) => format!("{}{}", pagescript::OTHER, tidy(what)),
+        None => format!("error  {}", tidy(e)),
+    }
+}
+
+/// The elements whose marks are in what an agent is given of a page. `changes`:
+/// the lines begin with `+ ` or `- `, and what is gone is not given.
+fn given_in(text: &str, changes: bool) -> HashSet<u32> {
+    let lines = text.lines().filter(|line| !changes || !line.starts_with("- "));
+    let marks = lines.flat_map(|line| line.match_indices("[e").map(move |(at, _)| &line[at..]).filter(|mark| webreading::is_mark(mark)));
+    marks.filter_map(|mark| mark[2..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).collect()
 }
 
 /// What an agent is told of a page that did not load.
@@ -6222,7 +6317,7 @@ mod tests {
         p.out = p.page.finished(p.now);
         assert!(p.silent());
         p.pass(150);
-        assert_eq!(p.said(2), "ok  “Present modes”");
+        assert_eq!(p.said(2), "ok  “Present modes”, clicked e3 “Present modes”");
         assert_eq!(p.log()[1].2, "ok");
         // The same without a load: a moment later it is done.
         p.run(3, Command::Click(5));
@@ -6231,7 +6326,7 @@ mod tests {
         p.pass(149);
         assert!(p.silent());
         p.pass(1);
-        assert_eq!(p.said(3), "ok  “Present modes”");
+        assert_eq!(p.said(3), "ok  “Present modes”, clicked e5 “Fold”");
     }
 
     #[test]
@@ -6247,7 +6342,7 @@ mod tests {
         p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
         assert!(p.silent());
         p.arrive(URL, "Modes");
-        assert_eq!(p.said(2), "ok  “Modes”");
+        assert_eq!(p.said(2), "ok  “Modes”, clicked e3 “Modes”");
         // It did not leave: the click failed.
         let mut p = Pane::open();
         let tag = click(&mut p);
@@ -6258,7 +6353,7 @@ mod tests {
         let mut p = Pane::open();
         click(&mut p);
         p.arrive(URL, "Modes");
-        assert_eq!(p.said(2), "ok  “Modes”");
+        assert_eq!(p.said(2), "ok  “Modes”, clicked e3 “Modes”");
         // Refused, also while something still loads.
         let mut p = Pane::open();
         let tag = click(&mut p);
@@ -6490,7 +6585,7 @@ mod tests {
         p.pass(400);
         assert!(p.silent());
         p.answer_eval(holding("a\n3 results\nb"));
-        assert_eq!(p.said(4), "ok  “Surface”, 1 match for “results”\na\n3 results\nb");
+        assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 match for “results”\na\n3 results\nb");
     }
 
     #[test]
@@ -6511,7 +6606,7 @@ mod tests {
         p.answer_eval(done());
         p.pass(400);
         p.answer_eval(holding("one\ntwo\nthree\nlast line\nf"));
-        assert_eq!(p.said(4), "ok  “Surface”, 1 change\n+ f");
+        assert_eq!(p.said(4), "ok  “Surface”, clicked e4 “Upload”, 1 change\n+ f");
         // Another page, also with the same words, was never given.
         p.arrive(URL, "Surface");
         assert!(reads(&mut p, changes, "one\ntwo\nthree\nlast line\nf").contains("note  no text of this page was given before"));
@@ -6696,7 +6791,7 @@ mod tests {
         assert!(p.page.job.is_none() && !p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("(6"))));
         // The rest is sent, and has a prompt of its own.
         let said = batch(&mut p, &["wait p1", list[2], list[3]]);
-        assert!(said.starts_with("needs-permission p2  open pay.example\nstep 1  wait p1: ok  “Surface”\nstep 2  "), "{said}");
+        assert!(said.starts_with("needs-permission p2  open pay.example\nstep 1  wait p1: ok  “Surface”, clicked e5 “Send report”\nstep 2  "), "{said}");
         p.answer(Answer::Deny);
         let said = batch(&mut p, &["wait p2", list[3]]);
         assert!(said.starts_with("denied  ") && said.ends_with("step 2  read --changes: not run"), "{said}");
@@ -6734,7 +6829,7 @@ mod tests {
         assert!(at.is_some_and(|at| at > 0 && p.out[at - 1] == Effect::Acts), "{:?}", p.out);
         p.answer_eval(json!({ "done": true, "focus": { "id": 7, "name": "Paris" }, "next": 8 }));
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”, the focus is on e7 “Paris”");
+        assert_eq!(p.said(2), "ok  “Surface”, pressed Down in e3 “City”, the focus is on e7 “Paris”");
         assert_eq!(p.page.view().last, "pressed Down in e3");
         // What left the page, before and after it was shown.
         p.run(3, Command::Press(Key::Tab, Some(3)));
@@ -6756,7 +6851,7 @@ mod tests {
         assert!(p.ran(pagescript::press(Some(4), Key::Backspace, false)));
         p.answer_eval(done());
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, pressed Backspace in e4 “City”");
         // Nothing has it: the page itself.
         p.run(3, Command::Press(Key::PageDown, None));
         assert!(p.ran(pagescript::describe_key(None, Key::PageDown, 5)));
@@ -6802,7 +6897,7 @@ mod tests {
         assert!(p.ran(pagescript::press(Some(5), Key::Return, true)) && p.out.contains(&Effect::Acts));
         p.answer_eval(done());
         p.arrive("https://docs.nyx.test/report", "Thank you");
-        assert_eq!(p.said(3), "ok  “Thank you”");
+        assert_eq!(p.said(3), "ok  “Thank you”, pressed Return in e5 “Send report”");
         // Refused, and nothing is pressed.
         asks(&mut p, 4);
         p.run(5, Command::Wait(Some(2)));
@@ -6918,7 +7013,7 @@ mod tests {
         assert!(p.prompt().is_none());
         p.answer_eval(done());
         p.arrive("https://docs.nyx.test/report", "Thank you");
-        assert_eq!(p.said(3), "ok  “Thank you”");
+        assert_eq!(p.said(3), "ok  “Thank you”, clicked e5 “Send report”");
         assert_eq!(p.log()[1].2, "allowed once");
         assert_eq!(p.log()[2], (Verb::Click, "e5 “Send report”", "ok"));
         // Allowed once is once.
@@ -7012,9 +7107,111 @@ mod tests {
         assert!(p.ran(pagescript::click(5)));
         p.answer_eval(done());
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e5 “Upload”");
         assert_eq!(kept(&mut p), [Does::Open, Does::Click]);
         assert_eq!(p.log().last().unwrap().0, Verb::Click);
+    }
+
+    #[test]
+    fn a_step_of_a_flow_leaves_what_is_so_already() {
+        let mut p = Pane::open();
+        // What it turned it to is kept; not what it left as it was.
+        for (was, is, kept) in [(false, true, Some(true)), (true, false, Some(false)), (true, true, None)] {
+            p.run(2, Command::Click(5));
+            let mut target = told("Send", None);
+            target["on"] = json!(was);
+            p.answer_eval(target);
+            p.answer_eval(json!({ "done": true, "on": is }));
+            p.pass(400);
+            assert!(p.said(2).starts_with("ok"));
+            assert_eq!(p.page.records.back().unwrap().step.on, kept);
+        }
+        let Command::Flow(mut order) = send_step(None) else { panic!() };
+        order.step.on = Some(true);
+        for on in [false, true] {
+            p.run(3, parse_command(&order.words().unwrap()).unwrap());
+            p.answer_eval(sought(&["Send"], None));
+            let mut target = told("Send", None);
+            target["on"] = json!(on);
+            p.answer_eval(target);
+            assert_eq!(p.ran(pagescript::click(5)), !on);
+            if on {
+                assert_eq!(p.said(3), "ok  “Surface”\nnote  e5 “Upload” is on already, so it was not pressed");
+            } else {
+                p.answer_eval(json!({ "done": true, "on": true }));
+                p.pass(400);
+            }
+            assert_eq!(p.page.records.back().unwrap().step.on, Some(true));
+        }
+    }
+
+    #[test]
+    fn only_a_reply_with_the_page_waits_for_what_typing_asks_for() {
+        let mut p = Pane::open();
+        let types = |p: &mut Pane, ticket: u64, command: Command| {
+            p.run(ticket, command);
+            p.answer_eval(field("City", false));
+            p.answer_eval(done());
+        };
+        types(&mut p, 2, Command::Type(3, "Ha".into()));
+        p.pass(FRAMES.as_millis() as u64);
+        assert_eq!(p.said(2), "ok");
+        types(&mut p, 3, and_read(Command::Type(3, "Han".into())));
+        p.pass(450);
+        assert!(!p.ran(pagescript::snapshot(4)));
+        // The page asks after a pause, and its server takes a while.
+        let began = p.now;
+        p.fetches(&[load(1, began, None)]);
+        p.pass(800);
+        assert!(!p.ran(pagescript::snapshot(4)));
+        p.fetches(&[load(1, began, Some(p.now))]);
+        p.pass(400);
+        assert!(p.ran(pagescript::snapshot(4)));
+    }
+
+    #[test]
+    fn what_became_another_thing_is_not_acted_on_at_any_moment() {
+        let other = || json!({ "became": "e3 was “Delete” in “Order 4” and is “Delete” in “Order 5” now" });
+        let said = "stale-ref  e3 was “Delete” in “Order 4” and is “Delete” in “Order 5” now; read it again";
+        for command in [Command::Click(3), Command::Type(3, "x".into()), Command::Press(Key::Space, Some(3))] {
+            // As it is asked about, and as it lands.
+            let mut p = Pane::open();
+            p.run(2, command.clone());
+            p.answer_eval(other());
+            assert_eq!(p.said(2), said);
+            assert!(!p.ran(pagescript::click(3)));
+            p.run(3, command);
+            p.answer_eval(field("City", false));
+            p.answer_eval(other());
+            assert_eq!(p.said(3), said);
+            assert_eq!(kept(&mut p), [Does::Open]);
+        }
+    }
+
+    #[test]
+    fn what_was_told_holds_until_the_agent_is_given_another() {
+        let page = |retold: &[u32]| json!({ "title": "S", "url": URL, "next": 9, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "retold": retold,
+            "text": "Order 5 | [e4 Delete]\na\nb\nc\nOrder 6 | [e5 Delete]" });
+        let find = || Command::Show(Show::Find("order 6".into()));
+        let mut p = Pane::open();
+        p.run(2, find());
+        p.answer_eval(page(&[4, 5]));
+        assert!(p.ran(pagescript::untold(&[4])));
+        p.run(3, find());
+        p.answer_eval(page(&[5]));
+        p.run(4, Command::Read(vec![]));
+        p.answer_eval(page(&[4, 5]));
+        assert!(p.said(4).starts_with("ok") && !p.out.iter().any(|e| matches!(e, Effect::Eval { script, .. } if script.contains("untold"))));
+        assert_eq!(given_in("+ a [e4 x]\n- b [e5 y]\n- [e6: 3] [e7x]", true), HashSet::from([4]));
+        assert_eq!(given_in("- b [e5 y]\n[e6: 3] [e7x]", false), HashSet::from([5, 6]));
+    }
+
+    #[test]
+    fn a_file_whose_text_is_not_there_says_how_it_is_read() {
+        let mut p = Pane::open();
+        p.run(2, Command::Read(vec![]));
+        p.answer_eval(json!({ "title": "", "url": URL, "next": 4, "elements": [], "new": [], "tables": 0, "code_blocks": 0, "forms": 0, "text": "", "pdf": true }));
+        assert!(p.said(2).contains("note  this is a PDF file") && p.said(2).contains("read --ocr"), "{:?}", p.out);
     }
 
     #[test]
@@ -7230,7 +7427,7 @@ mod tests {
         let tag = p.page.job.as_ref().and_then(|job| if let Stage::Press(tag) = job.stage { Some(tag) } else { None });
         p.answer_tag(tag.unwrap(), done());
         p.pass(400);
-        assert_eq!(p.said(3), "ok  “Surface”, gave “a.png” to docs.nyx.test\nnote  the page asked for files once more, and got none");
+        assert_eq!(p.said(3), "ok  “Surface”, clicked e5 “Upload”, gave “a.png” to docs.nyx.test\nnote  the page asked for files once more, and got none");
         // The next click asks anew.
         p.run(4, with_files(Command::Click(5), &["/w/a.png"]));
         p.answer_eval(button());
@@ -7246,7 +7443,7 @@ mod tests {
         let mut p = clicked_with(&["/w/a.png", "/w/b.png"]);
         p.answer_eval(done());
         p.pass(400);
-        assert_eq!(p.said(3), "ok  “Surface”\nnote  the page asked for no file, so “a.png”, “b.png” were not given");
+        assert_eq!(p.said(3), "ok  “Surface”, clicked e5 “Upload”\nnote  the page asked for no file, so “a.png”, “b.png” were not given");
         assert_eq!(p.asks_files(HOST, true, false), None);
         // The next step without files is told how.
         p.run(4, Command::Click(5));
@@ -7323,7 +7520,7 @@ mod tests {
         assert!(p.silent());
         p.fetches(&[load(1, p.now - Duration::from_millis(500), Some(p.now))]);
         p.pass(1000);
-        assert_eq!(p.said(3), "ok  “Surface”, gave “a.png” to docs.nyx.test");
+        assert_eq!(p.said(3), "ok  “Surface”, clicked e5 “Upload”, gave “a.png” to docs.nyx.test");
     }
 
     #[test]
@@ -7474,7 +7671,7 @@ mod tests {
         assert!(p.ran(pagescript::click(5)) && p.prompt().is_none() && p.silent());
         p.answer_eval(done());
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e5 “Send report”");
         p.run(3, Command::Type(7, "correct horse!".into()));
         p.answer_eval(field("Password", true));
         assert!(p.ran(pagescript::fill(7, "correct horse!", true)));
@@ -7489,7 +7686,7 @@ mod tests {
         let tag = p.page.job.as_ref().and_then(|job| if let Stage::Press(tag) = job.stage { Some(tag) } else { None });
         p.answer_tag(tag.unwrap(), done());
         p.pass(400);
-        assert_eq!(p.said(4), "ok  “Surface”, gave “a.png” to docs.nyx.test");
+        assert_eq!(p.said(4), "ok  “Surface”, clicked e5 “Upload”, gave “a.png” to docs.nyx.test");
         p.run(5, Command::Open("https://new.example/".into()));
         assert_eq!(p.loads(), ["https://new.example/"]);
         p.arrive("https://new.example/", "New");
@@ -8894,7 +9091,7 @@ mod tests {
         p.pass(3000);
         assert!(p.silent());
         p.pass(300);
-        assert_eq!(p.said(2), "ok  “Surface”\nnote  not settled after 3.3 s: the page is still changing");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”\nnote  not settled after 3.3 s: the page is still changing");
         // What is typed, and a key that starts nothing, has a few frames.
         for (command, target) in [
             (Command::Type(7, "horse".into()), field("Search", false)),
@@ -8941,7 +9138,7 @@ mod tests {
         p.pass(60);
         assert!(p.silent());
         p.pass(300);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
         // One it asks for because of what it got is.
         let mut p = Pane::open();
         let tag = pressed(&mut p, 2);
@@ -8955,7 +9152,7 @@ mod tests {
         assert!(p.silent());
         p.fetches(&[load(1, asked, Some(got)), load(2, got + Duration::from_millis(20), Some(p.now))]);
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
         // It takes too long. Asked later the page tells the same.
         let mut p = Pane::open();
         let tag = pressed(&mut p, 2);
@@ -8968,7 +9165,7 @@ mod tests {
         p.pass(1);
         p.changed_ago(Some(4900));
         const FOUR: &str = "4 loads this click started are open (GET /more, GET /more, GET /more, 1 more)";
-        assert_eq!(p.said(2), format!("ok  “Surface”\nnote  not settled after 5.0 s: {FOUR}; the page changed 4900 ms ago"));
+        assert_eq!(p.said(2), format!("ok  “Surface”, clicked e3 “Go”\nnote  not settled after 5.0 s: {FOUR}; the page changed 4900 ms ago"));
         p.pass(1000);
         p.run(3, Command::Status);
         assert!(p.said(3).ends_with(&format!("\nnote  not settled after 6.0 s: {FOUR}")), "{}", p.said(3));
@@ -8987,7 +9184,7 @@ mod tests {
                 p.fetches(&[Load { began: p.now, ..before }]);
             }
             p.pass(150);
-            assert_eq!(p.said(2), "ok  “Surface”");
+            assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
         }
     }
 
@@ -9004,12 +9201,12 @@ mod tests {
             p.said(2)
         };
         let button = || json!({ "kind": "button", "name": "Go", "href": null, "password": false, "submit": null });
-        assert_eq!(quiet(Command::Click(3), button(), true), "ok  “Surface”\nnote  nothing on the page changed yet, and this click started no load");
+        assert_eq!(quiet(Command::Click(3), button(), true), "ok  “Surface”, clicked e3 “Go”\nnote  nothing on the page changed yet, and this click started no load");
         let key = Command::Press(Key::Return, Some(3));
-        assert_eq!(quiet(key, gets_key(Some(3), 4, button()), true), "ok  “Surface”\nnote  nothing on the page changed yet, and this key started no load");
+        assert_eq!(quiet(key, gets_key(Some(3), 4, button()), true), "ok  “Surface”, pressed Return in e3 “Go”\nnote  nothing on the page changed yet, and this key started no load");
         // Something moved; or nothing would show it.
-        assert_eq!(quiet(Command::Click(3), button(), false), "ok  “Surface”");
-        assert_eq!(quiet(Command::Click(3), field("City", false), true), "ok  “Surface”");
+        assert_eq!(quiet(Command::Click(3), button(), false), "ok  “Surface”, clicked e3 “Go”");
+        assert_eq!(quiet(Command::Click(3), field("City", false), true), "ok  “Surface”, clicked e3 “City”");
     }
 
     #[test]
@@ -9103,7 +9300,7 @@ mod tests {
         p.pass(4000);
         assert!(p.silent());
         p.tells(tag);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Save”");
         // In the page it leads to, before that is all there.
         let mut p = Pane::open();
         p.run(2, until(Command::Click(3), next()));
@@ -9114,7 +9311,7 @@ mod tests {
         assert!(p.silent());
         p.comes(NEXT, "Next");
         p.answer_tag(p.tag_of("wait"), holds(true));
-        assert_eq!(p.said(2), "ok  “Next”");
+        assert_eq!(p.said(2), "ok  “Next”, clicked e3 “Save”");
         // A text that is to go may only come first.
         let mut p = Pane::open();
         p.run(2, until(Command::Click(3), Until::Gone("Loading…".into())));
@@ -9124,7 +9321,7 @@ mod tests {
         p.pass(150);
         assert!(p.ran(pagescript::wait(p.page.tag, "Loading…", true)) && p.silent());
         p.answer_eval(holds(true));
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Save”");
         // An address opened, with the page after it.
         let mut p = Pane::new(&shared());
         p.run(1, and_read(until(Command::Open(URL.into()), next())));
@@ -9388,7 +9585,7 @@ mod tests {
         p.pass(149);
         assert!(p.silent());
         p.pass(1);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
     }
 
     const NEXT: &str = "https://docs.nyx.test/next";
@@ -9434,7 +9631,7 @@ mod tests {
         p.comes(NEXT, "Next");
         p.is_ready();
         p.pass(150);
-        assert_eq!(p.said(2), "ok  “Next”");
+        assert_eq!(p.said(2), "ok  “Next”, clicked e3 “Go”");
         // Without that news it is the end that counts, as ever.
         let mut p = Pane::new(&shared());
         p.run(1, Command::Open(URL.into()));
@@ -9502,12 +9699,12 @@ mod tests {
         p.pass(149);
         assert!(p.silent());
         p.pass(1);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
         let mut p = told_early();
         let tag = pressed(&mut p, 2);
         p.answer_tag(tag, done());
         p.pass(150);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
         // One that leads somewhere does wait for that.
         let mut p = told_early();
         let tag = pressed(&mut p, 2);
@@ -9516,7 +9713,7 @@ mod tests {
         p.pass(5000);
         assert!(p.silent());
         p.arrive(NEXT, "Next");
-        assert_eq!(p.said(2), "ok  “Next”");
+        assert_eq!(p.said(2), "ok  “Next”, clicked e3 “Go”");
         // It failed: the page was still loading, but not because of it.
         let mut p = told_early();
         let tag = pressed(&mut p, 2);
@@ -9530,7 +9727,7 @@ mod tests {
         p.is_ready();
         p.out = p.page.evaluated(tag, Err("gone".into()), p.now);
         p.pass(150);
-        assert_eq!(p.said(2), "ok  “Next”");
+        assert_eq!(p.said(2), "ok  “Next”, clicked e3 “Go”");
         // Nothing is done in a page told of early that is being left since.
         let mut p = told_early();
         p.leaves(NEXT, true);
@@ -10038,7 +10235,7 @@ mod tests {
         p.answer_tag(tag, done());
         assert!(p.silent());
         p.pass(400);
-        assert_eq!(p.said(2), "ok  “Surface”");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Go”");
     }
 
     #[test]
@@ -10186,7 +10383,7 @@ mod tests {
         p.run(3, Command::Wait(None));
         p.hand_back();
         p.answer_eval(changes(&[], Some(4)));
-        assert_eq!(p.said(3), "resumed  nothing changed");
+        assert_eq!(p.said(3), "resumed  the person edited no field and opened no page; what else they did is not known: read the page again");
         // The person went elsewhere, and the page is watched again there.
         p.take_over();
         p.arrive("https://other.example/a", "Other");
@@ -10235,6 +10432,23 @@ mod tests {
         p.answer_eval(r#"{"text":"Page"}"#.into());
         p.run(7, Command::Wait(None));
         assert_eq!(p.said(7), "ok  nothing to wait for");
+    }
+
+    #[test]
+    fn a_step_whose_page_still_loads_lacks_nothing_it_did_not_wait_for() {
+        for (until, cut) in [(None, false), (Some(Until::Text("Thanks".into())), true)] {
+            let mut p = Pane::new(&shared());
+            let open = Command::Open(URL.into());
+            p.run(1, until.map_or(open.clone(), |until| Command::AndUntil(Box::new(open), until)));
+            p.state(URL, "", true);
+            p.pass(30_000);
+            if p.silent() {
+                p.answer_eval(json!({ "done": true, "ago": null }));
+            }
+            let kept: Vec<bool> = p.page.records.iter().map(|r| r.cut).collect();
+            assert!(kept.is_empty() || kept == [cut], "{:?} {:?}", kept, p.out);
+            assert!(cut || kept == [false], "{:?}", p.out);
+        }
     }
 
     #[test]
@@ -10922,7 +11136,7 @@ mod tests {
         p.pass(400);
         assert!(p.ran(pagescript::snapshot(4)) && p.silent());
         p.answer_eval(snapshot(4, 6, "Surface"));
-        assert_eq!(p.said(2), "ok  “Surface”, 1 table, 1 code block\nModes\n[e2 Link 2]");
+        assert_eq!(p.said(2), "ok  “Surface”, clicked e3 “Fold”, 1 table, 1 code block\nModes\n[e2 Link 2]");
         assert!(p.replies(3).is_empty());
         let log = p.log();
         assert_eq!(log[1..3], [(Verb::Click, "e3 “Fold”", "ok"), (Verb::Read, "the page, 2 references", "ok")]);
@@ -10932,7 +11146,7 @@ mod tests {
         p.run(4, and_read(Command::Type(3, "x".into())));
         p.answer_eval(field("City", false));
         p.answer_eval(done());
-        p.pass(400);
+        p.pass(700);
         p.answer_eval(long(1450));
         let said = p.said(4);
         assert!(said.starts_with("ok  ") && said.ends_with("\nnote  part 1 of 3; nyx web read --part 2 reads on"), "{said:.80}");
@@ -10965,7 +11179,7 @@ mod tests {
         p.answer(Answer::Once);
         p.answer_eval(done());
         p.pass(400);
-        assert_eq!(p.said(3), "ok  “Surface”");
+        assert_eq!(p.said(3), "ok  “Surface”, clicked e3 “Send report”");
         // Its element is gone.
         p.run(4, and_read(Command::Click(3)));
         p.answer_eval(json!({ "stale": true }));

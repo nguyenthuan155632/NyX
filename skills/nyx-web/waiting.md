@@ -15,6 +15,8 @@ is silent. `--read` reads only then, so most steps need no wait after them.
 - `note  nothing on the page changed yet, and this click started no load`: the
   page does it after a pause, or the click did nothing. `read` before you click
   again.
+- `note  nothing else on the page changed yet`, after `type` with `--read`: no
+  suggestions came so far. Use `--until-text` before the reference if you expect some.
 - `note  the step itself was done`, after `timed-out`: do not do it again.
 
 When you know what should appear or go, put it in the command with

@@ -161,7 +161,7 @@ always starts with `not settled after` and says what is still going on:
 
 ```
 $ nyx web click e9
-ok  “Prices”
+ok  “Prices”, clicked e9 “Show prices”
 note  not settled after 5.0 s: 2 loads this click started are open (GET /api/search…, GET /api/me); the page changed 40 ms ago
 ```
 
@@ -196,7 +196,20 @@ In Chrome a click, a key and typing are those of a real mouse and keyboard. In
 WebKit, where a page that is out of sight takes none, NyX makes the same events in
 the same order. In both the mouse is over an element for a moment before it
 presses it, and a click beside a field leaves the field. When something comes over
-the element in that moment, it is not clicked, and the reply says so. Lists that
+the element in that moment, it is not clicked, and the reply says so.
+
+Some pages use an element again for something else, such as the next row of a list
+after one was deleted. NyX keeps what it told of each reference: its name, and what
+its row or card says that no other does. When that is another thing by now, also
+when it only becomes one as the mouse arrives, nothing is done:
+
+```
+$ nyx web click e14
+stale-ref  e14 was “Delete” in “Order 4” and is “Delete” in “Order 5” now; read it again
+```
+
+A count, a price or a time that goes on, `Follow` that became `Following`, and what
+a field holds are no such change; `Play` that became `Pause` is one. Lists that
 open as a menu, and what only scrolls or goes on with Tab, NyX does by itself in
 both.
 
@@ -210,15 +223,21 @@ ok
 note  the field holds “12345” now
 ```
 
-In a list that takes several, name them with commas between: what was chosen
-before is dropped.
+A check box or a list that the page sets back has such a `note` too. With `--read`
+and the like after `type`, NyX waits a little over half a second for what the page
+asks its server for, such as suggestions, and then until that is there. `note
+nothing else on the page changed yet` says that nothing came of it so far. Without
+them typing is answered at once.
+
+In a list that takes several, name them with commas between, also when one has a
+comma of its own: what was chosen before is dropped.
 
 A browser does not send a form in which a field is not filled in as it has to be.
 Nobody is asked about such a click then, and the reply names the fields:
 
 ```
 $ nyx web click e6
-ok  “Sign up”
+ok  “Sign up”, clicked e6 “Create account”
 note  the browser did not send the form, for e4 “Email” (Fill out this field)
 ```
 
@@ -232,7 +251,7 @@ and a line saying that the step itself was done: do not do it twice.
 
 ```
 $ nyx web click e7 --until-text "3 results" --read
-ok  “Orders”, 1 table
+ok  “Orders”, clicked e7 “Search”, 1 table
 3 results
 …
 ```
@@ -253,10 +272,11 @@ card with other references in it. A link without a name says where it leads, as
 in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. An
 element whose name is not what it shows has those words after it, as in
 `[e7 Cart] 3 items`. What only looks as if it can be pressed, with the hand for a
-pointer or a stop of the Tab key, has a reference too; in a row with other
+pointer or a stop of the Tab key, such as a day of a calendar, has a reference too; in a row with other
 references in it that is on its first words. What is crossed out stands as
 `~~$25~~`, and small raised digits as in `$19^99`. A page in a frame is not read:
-its place says `(a page inside this one, not read: …)`. Characters
+its place says `(a page inside this one, not read: …)`, without an address when it
+has none. A PDF file has no text here: a `note` says so, and how to read it. Characters
 that show nothing, which some pages put between the letters of a word, are left
 out of names and text.
 
@@ -292,7 +312,7 @@ through all parts of the page.
 
 ```
 $ nyx web click e6 --find "3 results"
-ok  “Orders”, 1 match for “3 results”
+ok  “Orders”, clicked e6 “Search”, 1 match for “3 results”
 [e2 field City: Hà Nội]
 [e6 Search]
 3 results
@@ -312,7 +332,7 @@ is new, and `…` between two places.
 
 ```
 $ nyx web click e4 --changes
-ok  “Orders”, 1 change
+ok  “Orders”, clicked e4 “Add”, 1 change
 - Total: 0
 + Total: 5
 ```
@@ -424,7 +444,7 @@ with the words it has after `nyx web`:
 
 ```
 $ nyx web batch 'type e2 "Hà Nội"' 'type e3 "2 May"' 'click e6 --find "results"'
-ok  “Hotels”, 1 match for “results”
+ok  “Hotels”, clicked e6 “Search”, 1 match for “results”
 step 1  type e2 …: ok
 step 2  type e3 …: ok
 step 3  click e6 --find results: ok
@@ -465,7 +485,7 @@ $ nyx web flow save pay --done-text "Thank you"
 ok  saved pay, 5 steps, email, password (secret)
 run  nyx web flow run pay email=… password=… (a secret better on standard input, with - in its place)
 $ nyx web flow run pay - < values.txt
-ok  “Receipt”, 5 steps of pay done
+ok  “Receipt”, clicked e14 “Pay”, 5 steps of pay done
 step 1  open shop.example/login: ok
 step 2  type {email} into field “Email”: ok
 step 3  type {password} into field “Password”: ok
@@ -483,16 +503,20 @@ step 5  click button “Pay”, row “8842” (Order): ok
 
 **What is kept.** For each step: the command, the site and path of its page, what it
 waited for, whether and to which site it sent a form, and what tells its element
-from others: its kind and name, the row or card it is in, the heading, form and
+from others, and for what a click turns on or off (a check box, a switch, a fold)
+which of the two it was then: its kind and name, the row or card it is in, the heading, form and
 part of the page around it, the words before it, and its `id` and `name` unless
 they look generated. References are not kept. Steps that failed, and those that
 only look (`read`, `shot`, `status`), are left out. The words of the page that
 tell an element, such as the order number of its row, are in the file: a flow
 that pays order 8842 pays that one and no other.
 
+What is on already, or off, as the step left it, is not pressed again in a run: a
+`note` says so. Flows saved before NyX kept that press it as ever.
+
 **What is not kept.** What was typed: each `type` becomes a parameter, named after
 its field. So does each file, and each value in the query of an address that was
-opened. Those of password fields are secrets.
+opened. Those of password fields are secrets, and so is what looks like a token.
 
 A page can show what was typed, as in the heading `Hello Anna`. So `save` compares
 the words it would keep with the last 300 texts the program typed in this pane,
@@ -514,7 +538,7 @@ programs while it runs: give secrets on standard input.
 **How an element is found again.** In this order, and nothing is weighed:
 
 1. These must be the same: its kind, whether it is for a password or a file, and
-   its name to the letter (without a name: its `id`, else its `name`, else the
+   its name to the letter, however its accents are written (without a name: its `id`, else its `name`, else the
    words before it). Also the row or card, if one was kept, and whatever told it
    from others of its name when it was saved.
 2. If several are left, these narrow them, one after the other, each only if it
@@ -586,7 +610,7 @@ page as `read` gives it, its first part when it is long:
 
 ```
 $ nyx web click e3 --read
-ok  “Present modes”, 1 table
+ok  “Present modes”, clicked e3 “Present modes”, 1 table
 # Present modes
 …
 ```
@@ -676,7 +700,7 @@ ok  what is in view changed and is at rest, 1 place
 
 ```
 $ nyx web click e7
-ok  “Orders”
+ok  “Orders”, clicked e7 “Search”
 $ nyx web wait --text "3 results"
 ok  “3 results” is on the page
 ```
@@ -712,7 +736,7 @@ come with it. `--file PATH`, once for each file, goes with `click REF` and
 $ nyx web click e8 --file logo.png
 needs-permission p4  give “logo.png” to docs.nyx.test
 $ nyx web wait p4 --timeout 90
-ok  “Surface”, gave “logo.png” to docs.nyx.test
+ok  “Surface”, clicked e8 “Upload”, gave “logo.png” to docs.nyx.test
 ```
 
 A path counts from the directory the command runs in. When there is no such
@@ -733,8 +757,8 @@ detail; more lines may follow.
 | `denied` | you chose Don't allow |
 | `timed-out` | the time given with `--timeout`, or the 30 seconds of a `wait` (10 with `--text`, `--gone`, `--quiet` or `--changed`) or of a command with `--until-text` or `--until-gone`, ended with no answer; a prompt stays |
 | `paused` | you took over; nothing runs until you hand back |
-| `resumed` | you handed back; lists what you changed |
-| `stale-ref` | that reference has left the page, or the page changed between two parts; read it again |
+| `resumed` | you handed back; lists the fields you edited and the page you opened, and nothing else you did |
+| `stale-ref` | that reference has left the page or is another thing now, or the page changed between two parts; read it again |
 | `loading` | the page was still loading when the command ended |
 | `port-closed` | nothing answers at that port of this Mac |
 | `host-not-found` | no site has that name |

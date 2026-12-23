@@ -62,6 +62,13 @@ pub struct Snapshot {
     pub more: u32,
     /// Ids that were given by this call.
     pub new: Vec<u32>,
+    /// Ids of what is another thing than was told of it before this call. Of
+    /// those that are not given to the agent, `untold` has to say so.
+    #[serde(default)]
+    pub retold: Vec<u32>,
+    /// It is a PDF file, whose text is not here.
+    #[serde(default)]
+    pub pdf: bool,
     pub tables: u32,
     pub code_blocks: u32,
     pub forms: u32,
@@ -206,6 +213,9 @@ pub struct Target {
     /// be.
     #[serde(default)]
     pub held: bool,
+    /// For what a press turns on and off: whether it is on.
+    #[serde(default)]
+    pub on: Option<bool>,
     /// For a point: what is drawn there (`canvas`), when that is nothing with
     /// a reference.
     #[serde(default)]
@@ -332,10 +342,19 @@ pub fn snapshot_main(next: u32) -> String {
     call("snapshot", &[quote(&next), "true".into()])
 }
 
+/// Says that the agent was not given these of the last snapshot: what it was
+/// told of them before still holds.
+pub fn untold(ids: &[u32]) -> String {
+    call("untold", &[quote(ids)])
+}
+
 pub fn parse_snapshot(json: &str) -> Result<Snapshot, String> {
     let read: Snapshot = present(parse(json)?)?;
     Ok(Snapshot { text: its_own(read.text), ..read })
 }
+
+/// What the error begins with when an element is not what was told of it.
+pub const OTHER: &str = "stale-ref  ";
 
 /// Words that begin a line of a reply when two spaces follow them.
 const LEADS: [&str; 14] = ["note", "ok", "error", "nearest", "run", "pending", "loading", "paused", "denied", "timed-out", "stale-ref", "needs-permission", "step", "steps"];
@@ -440,6 +459,11 @@ pub fn parse_focus(json: &str) -> Option<(u32, String)> {
 pub fn parse_note(json: &str) -> Option<String> {
     let note = serde_json::from_str::<Value>(json).ok()?.get("note")?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
     (!note.is_empty()).then_some(note)
+}
+
+/// Whether what a `click` or a `press` turns on and off is on after it.
+pub fn parse_on(json: &str) -> Option<bool> {
+    serde_json::from_str::<Value>(json).ok()?.get("on")?.as_bool()
 }
 
 /// The first number not used after a script that may give some; `None` when
@@ -659,6 +683,10 @@ fn parse<T: DeserializeOwned>(json: &str) -> Result<Found<T>, String> {
     if let Some(error) = value.get("error") {
         return Err(error.as_str().unwrap_or("the page script failed").to_string());
     }
+    // What an element was and is now: NyX did not do anything to it.
+    if let Some(other) = value.get("became") {
+        return Err(format!("{OTHER}{}; read it again", other.as_str().unwrap_or("it was another thing")));
+    }
     if value.get("stale") == Some(&Value::Bool(true)) {
         return Ok(Found::Stale);
     }
@@ -693,6 +721,16 @@ mod tests {
         for other in [r#"{"done":true}"#, r#"{"hand":[["frame"]]}"#, r#"{"hand":[],"n":"1);alert(1"}"#, r#"{"hand":"#, r#"{"name":"x","hand":[],"n":7}"#, ""] {
             assert_eq!(go_on(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn what_became_another_thing_is_stale_and_says_what_it_is() {
+        let answer = r#"{"became":"e4 was “Delete” in “Order 4” and is “Delete” in “Order 5” now"}"#;
+        let said = "stale-ref  e4 was “Delete” in “Order 4” and is “Delete” in “Order 5” now; read it again";
+        assert_eq!(parse_done(answer), Err(said.into()));
+        assert_eq!(parse_target(answer), Err(said.into()));
+        assert_eq!(parse_aimed(answer), Err(said.into()));
+        assert_eq!((parse_on(r#"{"done":true,"on":false}"#), parse_on(r#"{"done":true,"on":null}"#)), (Some(false), None));
     }
 
     #[test]

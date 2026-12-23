@@ -779,7 +779,7 @@ fn a_long_page_costs_little_when_only_some_of_it_is_asked_for() {
     let find = rig.web(&["read", "--find", "paragraph 690 tells of surfaces, formats and"]);
     starts(&find, "ok  1 match");
     let said = rig.web(&["click", &mark(&whole[0], " Count]"), "--changes"]);
-    starts(&said, "ok  “Test”, 1 change\n- Not counted\n+ Now 3 results");
+    starts(&said, "ok  “Test”, clicked e201 “Count”, 1 change\n- Not counted\n+ Now 3 results");
     assert!(!said.contains("note  some of the page was never given"), "{said}");
     starts(&rig.web(&["read", "--changes"]), "ok  no changes");
     // The longest marks are no longer than parts are made for.
@@ -1047,6 +1047,12 @@ fn flow_logs_in_and_pays() {
 
 #[test]
 #[ignore = "needs a browser"]
+fn flow_leaves_a_ticked_box_ticked() {
+    flow("flow-ticked");
+}
+
+#[test]
+#[ignore = "needs a browser"]
 fn flow_costs_less() {
     flow("flow-costs");
 }
@@ -1070,7 +1076,12 @@ macro_rules! agent {
 agent!(
     agent_keys "agent-keys", agent_suggestion "agent-suggestion", agent_pointed_at "agent-pointed-at", agent_keyup "agent-keyup",
     agent_editor "agent-editor", agent_unread_answer "agent-unread-answer", agent_words "agent-words", agent_incomplete_form "agent-incomplete-form",
-    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed", agent_taken_over "agent-taken-over"
+    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed", agent_taken_over "agent-taken-over",
+    agent_steps "agent-steps", agent_routes "agent-routes", agent_list_in_view "agent-list-in-view", agent_files "agent-files",
+    agent_windows "agent-windows", agent_other_row "agent-other-row", agent_days "agent-days", agent_slow_suggestions "agent-slow-suggestions",
+    agent_accents "agent-accents", agent_popover "agent-popover", agent_empty_window "agent-empty-window", agent_commas "agent-commas",
+    agent_used_again "agent-used-again", agent_under_the_mouse "agent-under-the-mouse", agent_same_thing "agent-same-thing",
+    agent_set_back "agent-set-back", agent_debounced "agent-debounced", agent_frames "agent-frames", agent_pdf "agent-pdf", agent_states "agent-states"
 );
 
 impl Both for Rig {

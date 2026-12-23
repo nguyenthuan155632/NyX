@@ -1082,6 +1082,9 @@ fn not_again(pane: u64, url: &str, dead: bool) -> Event {
     if dead { Event::Failed { pane, url: url.to_string(), failure: Failure::Other(why) } } else { Event::Kept { pane, why } }
 }
 
+/// What is told of a window that has no address: a script may fill it.
+pub(super) const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
+
 /// What comes of a window a page wants for `url`. It opens as a load of its
 /// own, which cannot take along what a form sends in another way than in the
 /// address.
@@ -4632,7 +4635,14 @@ extern "C" fn new_window(
     unsafe {
         let request: Retained<AnyObject> = msg_send_id![action, request];
         let url: *mut AnyObject = msg_send![&request, URL];
-        if let Some((url, _)) = url_parts(url).filter(|(url, _)| matches!(url_scheme(url).as_str(), "http" | "https" | "blob"))
+        let parts = url_parts(url);
+        // One for a script to fill.
+        if parts.as_ref().is_none_or(|(url, _)| url.is_empty() || url == "about:blank")
+            && let Some(pane) = entry(view, |e| e.pane)
+        {
+            push(Event::Refused { pane, url: String::new(), why: EMPTY_WINDOW.into() });
+        }
+        if let Some((url, _)) = parts.filter(|(url, _)| matches!(url_scheme(url).as_str(), "http" | "https" | "blob"))
             && let Some(pane) = entry(view, |e| e.pane)
         {
             let flags: usize = msg_send![action, modifierFlags];

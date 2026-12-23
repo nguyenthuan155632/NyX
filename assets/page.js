@@ -2,8 +2,9 @@
 // elements (`e14`) and acts on them. It lives in a content world of its own,
 // so the page's scripts cannot reach it, but the document is the page's, and
 // nothing found in it is trusted. Every function answers with a JSON string:
-// what it is asked for, `{"error": "..."}`, or `{"stale": true}` when an
-// element has left the page. `src/pagescript.rs` builds the calls and reads
+// what it is asked for, `{"error": "..."}`, `{"stale": true}` when an element
+// has left the page, or `{"became": "..."}` when it is not what NyX told of it
+// any more. `src/pagescript.rs` builds the calls and reads
 // the answers.
 (() => {
   'use strict';
@@ -123,11 +124,13 @@
   const UNSEENS = /[\p{DI}\ufff9-\ufffb]+/gu;
   const seenOf = (s) => (UNSEEN.test(s) ? s.replace(UNSEENS, kept) : s);
 
+  const composed = (s) => s.normalize('NFC');
   const safe = (s) => String(s).replace(/\r\n?/g, '\n').replace(UNSAFE, '');
   // The page's own text must not pass for one of the marks below.
   const plain = (s) => safe(s).replace(MARK, '[ ');
-  // The same for what is only read, not for what a field holds.
-  const legible = (s) => seenOf(safe(s)).replace(MARK, '[ ');
+  // The same for what is only read, not for what a field holds. A letter is one
+  // with its accents here, however the page has it.
+  const legible = (s) => composed(seenOf(safe(s))).replace(MARK, '[ ');
   const tidy = (s) => legible(s).replace(/\s+/g, ' ').trim();
   // A form's value as the person is shown it: what cannot be seen is made visible.
   const shown = (s) => String(s).replace(/\r\n?/g, '\n').replace(UNSAFE, '\ufffd');
@@ -215,12 +218,16 @@
   let looked = []; // The same as a list, of weak references.
   // These stand for something else, or hold what can be pressed.
   const HOLDERS = new Set([
-    'html', 'body', 'main', 'article', 'section', 'nav', 'form', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol', 'dl', 'pre', 'code',
+    'html', 'body', 'main', 'section', 'nav', 'form', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol', 'dl', 'pre', 'code',
     'label', 'iframe', 'object', 'video', 'audio', 'details', 'fieldset',
+  ]);
+  // Roles that say where something stands, and not that it can be pressed.
+  const PLAIN = new Set([
+    '', 'presentation', 'none', 'generic', 'img', 'gridcell', 'cell', 'row', 'listitem', 'article', 'group', 'region', 'heading',
   ]);
   const tabbed = (el) => /^\s*\d+\s*$/.test(attr(el, 'tabindex') ?? '');
   const pressable = (el) => {
-    if (!isHtml(el) || HOLDERS.has(tag(el)) || !['', 'presentation', 'none', 'generic', 'img'].includes(roleOf(el))) return false;
+    if (!isHtml(el) || HOLDERS.has(tag(el)) || !PLAIN.has(roleOf(el))) return false;
     const inner = shadowRoot(el);
     if ([...findAll(el, CANDIDATES), ...(inner ? findInShadow(inner, CANDIDATES) : [])].some((n) => kindOf(n))) return false;
     const said = words(el, false, MOST_CARD) || attr(el, 'aria-label') || attr(el, 'title') || '';
@@ -579,7 +586,7 @@
   // gives begins (true) or stops (false), until their end (see `mainTurns`).
   const render = (start, numbering, most, turns = null) => {
     const seen = {
-      elements: [], more: 0, fresh: [], tables: 0, code_blocks: 0, forms: 0, over: false,
+      elements: [], more: 0, fresh: [], tables: 0, code_blocks: 0, forms: 0, over: false, noted: [], retold: [],
     };
     const whole = new Writer(most);
     // A piece put together apart and too long for the page: that is seen
@@ -609,6 +616,7 @@
         seen.fresh.push(id);
       }
       const name = nameOf(el);
+      if (numbering) seen.noted.push({ el, kind, name });
       const value = valueOf(el);
       if (seen.elements.length >= MOST_ELEMENTS) seen.more++;
       else seen.elements.push({
@@ -746,7 +754,7 @@
           // Some are called something else than what they show.
           const more = nested || (all.length > MOST_NAME && !card)
             || (content && !card && bare(all) !== '' && !bare(made.name).includes(bare(all)));
-          const level = /^h([1-6])$/.exec(name)?.[1];
+          const level = /^h([1-6])$/.exec(name)?.[1] ?? (roleOf(node) === 'heading' ? /^\s*([1-6])/.exec(attr(node, 'aria-level') ?? '')?.[1] ?? '2' : null);
           if (level) out.lines(2);
           out.led(level ? `${'#'.repeat(level)} ` : name === 'li' && pressables.has(node) ? '- ' : '', () => {
             if (!more) return out.put(made.mark);
@@ -822,7 +830,9 @@
           const size = box(node);
           if (shows && size.width >= 50 && size.height >= 50) {
             out.lines(1);
-            out.put(`(a page inside this one, not read: ${cut(plain(absolute(attr(node, 'src') ?? '')), 200)})`);
+            // One that is written out in this page has no address.
+            const src = hasAttr(node, 'srcdoc') ? '' : (attr(node, 'src') ?? '').trim();
+            out.put(`(a page inside this one, not read${src ? `: ${cut(plain(absolute(src)), 200)}` : ''})`);
             out.lines(1);
           }
           return;
@@ -888,6 +898,7 @@
     if (start) walk(start, whole, true, 0, null);
     seen.over = whole.full;
     seen.text = whole.done();
+    if (numbering) seen.retold = tellAll(seen.noted);
     if (turns) {
       // One that is not in the text on its own, as within a row of a table:
       // where it stands is not known.
@@ -1072,6 +1083,14 @@
       .sort((a, b) => (position(a, b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))[0] ?? null;
   };
 
+  // Whether what a press turns on and off is on; null for anything else.
+  const isOn = (el) => {
+    if (['check', 'radio'].includes(kindOf(el))) return checked(el);
+    if (tag(el) === 'summary' && kindOf(el)) return hasAttr(parentNode(el), 'open');
+    const pressed = says(el, 'aria-pressed');
+    return pressed === 'true' ? true : pressed === 'false' ? false : null;
+  };
+
   const targetOf = (el) => {
     const actor = acting(el);
     const isLink = ['a', 'area'].includes(tag(actor)) && hasAttr(actor, 'href');
@@ -1082,6 +1101,7 @@
       password: secret(el),
       submit: submission(actor),
       held: submits(actor) && heldBack(actor.form, actor),
+      on: isOn(el),
     };
   };
 
@@ -1326,6 +1346,199 @@
     };
   };
 
+  // --- What a number was told to be --------------------------------------
+
+  // Some pages use the elements of a list again for what comes to stand there:
+  // the number of one stays, and it is another thing. What was told of each is
+  // kept: its name, and of its row the first text that no other row had. That
+  // is what has to be so when it is pressed. A count, a price or a clock beside
+  // it may change, and `Follow` may be `Following`.
+  const tellings = new WeakMap();
+  // What was told before the last snapshot, by number, where that is another.
+  let earlier = new Map();
+  const MOST_PIECES = 12;
+  const MOST_NODES = 80;
+  const INLINE = new Set(['b', 'strong', 'i', 'em', 'mark', 'u', 'bdi', 'bdo', 'sup', 'sub', 'code', 'font', 'wbr']);
+
+  const NUMBER = /\d[\d.,:]*/g;
+  const stem = (word) => {
+    const short = word.replace(/(?:ing|ed|e|s)$/, '');
+    return short.length >= 3 ? short : word;
+  };
+  // A name without its numbers and endings.
+  const gist = (name) => name.toLowerCase().replace(NUMBER, '#').replace(/[\s.…!]+$/, '').split(' ').map(stem).join(' ');
+  const numbersIn = (name) => (name.match(NUMBER) ?? []).join(' ');
+  // Counts, times and prices in a name.
+  const AMOUNTS = /\(\s*\d[\d.,]*|\d[\d.,:]*:\d\d|[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫%]|\d+\s\p{L}+\sago/gu;
+  // Whether a name says the same as another that differs in its numbers only.
+  const countsOn = (name, was) => /^[^\p{L}]*\d/u.test(name) || /^\p{L}+[^\p{L}]*\d[^\p{L}]*$/u.test(name)
+    || numbersIn(name.replace(AMOUNTS, '')) === numbersIn(was.replace(AMOUNTS, ''));
+  // A text that is likely another one soon.
+  const passing = (text) => !/\p{L}/u.test(text) || /^[^\p{L}\d#]{0,3}\d[\d.,:]*\s?[\p{L}%]+(?:\s+ago)?$/u.test(text)
+    || /\d:\d\d|\bago\b/.test(text);
+
+  // The texts of `row` but those of `el`, of fields and of buttons. Without a
+  // look at styles: there can be thousands of rows.
+  const piecesOf = (row, el) => {
+    const all = [];
+    let [line, left] = ['', MOST_NODES];
+    const end = () => {
+      const text = cut(tidy(line), MOST_NAME);
+      line = '';
+      if (/[\p{L}\p{N}]/u.test(text)) all.push(text);
+    };
+    const walk = (node) => {
+      if (all.length >= MOST_PIECES || left-- <= 0) return;
+      if (nodeType(node) === 3) {
+        line += node.data.slice(0, 4 * MOST_NAME);
+        return;
+      }
+      if (!isElement(node) || !isHtml(node)) return;
+      if (node === el) return end();
+      const name = tag(node);
+      if (SILENT.has(name) || CONTROLS.has(name) || isEditor(node) || attr(node, 'aria-hidden') === 'true') return;
+      if ((name === 'button' || !['link', null].includes(roleKind(node))) && !within(el, node)) return;
+      const apart = !INLINE.has(name);
+      if (apart) end();
+      for (const child of childrenOf(node)) walk(child);
+      if (apart) end();
+    };
+    for (const child of childrenOf(row)) walk(child);
+    end();
+    return all;
+  };
+
+  // Keeps what is told now of `all`, in the order of the page. Answers with the
+  // numbers of those that were told to be something else before.
+  const tellAll = (all) => {
+    const groups = new Map();
+    for (const one of all) {
+      const key = `${one.kind} ${gist(one.name)}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(one);
+    }
+    earlier = new Map();
+    for (const group of groups.values()) tellGroup(group);
+    return [...earlier.keys()];
+  };
+  // Those of one kind that are called alike. The row of one is the nearest row
+  // or card around it, else what holds none of the others and stands beside
+  // one that is built the same.
+  const tellGroup = (group) => {
+    const wayTo = (el) => {
+      const way = [];
+      for (let up = el; up; up = parentOf(up)) way.push(up);
+      return way.reverse();
+    };
+    // How many of what both are in they share.
+    const shared = (a, b) => {
+      let n = 0;
+      while (n < a.length && n < b.length && a[n] === b[n]) n++;
+      return n;
+    };
+    const rowIn = (way, from) => {
+      for (let i = way.length - 2; i >= from; i--) {
+        if (isRow(way[i])) return i;
+      }
+      return -1;
+    };
+    let [last, way, before] = [null, wayTo(group[0].el), 0];
+    const rows = group.map(({ el }, i) => {
+      const next = i + 1 < group.length ? wayTo(group[i + 1].el) : null;
+      const after = next ? shared(way, next) : 0;
+      const from = Math.max(before, after);
+      const beside = before > after ? last : next;
+      let at = rowIn(way, from);
+      if (at < 0 && beside && from < way.length - 1 && beside.length === way.length && tag(beside[from]) === tag(way[from])) at = from;
+      if (at < 0) at = rowIn(way, 0);
+      const row = at < 0 ? null : way[at];
+      const found = { row, up: way.length - 1 - at, pieces: row ? piecesOf(row, el) : [] };
+      [last, way, before] = [way, next, after];
+      return found;
+    });
+    // In how many rows each text is.
+    const held = new Map();
+    for (const { row, pieces } of rows) {
+      for (const piece of new Set(pieces)) {
+        const one = held.get(piece);
+        if (!one) held.set(piece, { row, n: 1 });
+        else if (one.row !== row) [one.row, one.n] = [row, one.n + 1];
+      }
+    }
+    const alone = group.length === 1;
+    group.forEach(({ el, name }, i) => {
+      const { row, up, pieces } = rows[i];
+      const own = (piece) => held.get(piece).n === 1;
+      let at = pieces.findIndex((piece) => own(piece) && !passing(piece));
+      if (at < 0 && !alone) at = pieces.findIndex((piece) => own(piece) && !/\d:\d\d:\d\d/.test(piece));
+      const telling = { name, alone, row: at < 0 ? null : new WeakRef(row), up, key: at < 0 ? null : pieces[at], at };
+      const was = tellings.get(el);
+      if (was && (was.name !== name || was.key !== telling.key)) earlier.set(numbers.get(el), was);
+      tellings.set(el, telling);
+    });
+  };
+  // Of the last snapshot these were not given to anybody.
+  const untold = (ids) => {
+    for (const id of ids) {
+      const el = byNumber.get(id)?.deref();
+      if (el && earlier.has(id)) tellings.set(el, earlier.get(id));
+    }
+    return { done: true };
+  };
+  const tellOne = (el) => {
+    const was = tellings.get(el);
+    if (was && !becameOther(el, was)) return;
+    tellGroup([{ el, kind: kindOf(el), name: nameOf(el) }]);
+  };
+  // What was told of `el`, else what there is to tell of it now.
+  const toldOf = (el) => {
+    if (!tellings.has(el)) tellOne(el);
+    return tellings.get(el);
+  };
+
+  // What `el` is now when that is another thing than `told`; null when it is not.
+  const becameOther = (el, told) => {
+    const name = nameOf(el);
+    let row = null;
+    if (told.key !== null) {
+      row = told.row.deref();
+      if (!row || !isConnected(row) || !within(el, row)) {
+        row = el;
+        for (let n = told.up; n > 0 && row; n--) row = parentOf(row);
+      }
+    }
+    const pieces = row ? piecesOf(row, el) : [];
+    const steady = (text) => text.replace(/\(\s*\d[\d.,]*/g, '(#');
+    const isKey = (piece) => steady(piece) === steady(told.key)
+      || (piece.startsWith(told.key) && /^\s*[(·•|,:–—]/.test(piece.slice(told.key.length)));
+    const inRow = told.key === null || pieces.some(isKey);
+    const named = () => {
+      if (name === told.name || name === '' || told.name === '') return true;
+      // What was chosen in it is its name, and a hint in a field is often another.
+      if (roleOf(el) === 'combobox' || says(el, 'aria-haspopup') === 'listbox') return true;
+      if (CONTROLS.has(tag(el)) && name === cut(tidy(attr(el, 'placeholder') ?? ''), MOST_NAME)) return true;
+      const [is, was] = [gist(name), gist(told.name)];
+      if (CONTROLS.has(tag(el)) || isEditor(el)) {
+        // A label often has what is wrong in it, or how many letters there are.
+        const goesOn = (long, short) => long.startsWith(`${short} `) && !/^\W*#/.test(long.slice(short.length));
+        if (goesOn(is, was) || goesOn(was, is) || (is === was && told.alone)) return true;
+      }
+      if (is !== was) return false;
+      return numbersIn(name) === numbersIn(told.name) || told.key !== null || (told.alone && countsOn(name, told.name));
+    };
+    if (inRow && named()) return null;
+    return { name, place: inRow ? told.key : pieces[told.at] ?? pieces[0] ?? '' };
+  };
+  // Stops a step for `el` that is another thing than `told`.
+  class Other extends Error {}
+  const isStill = (id, el, told) => {
+    const now = becameOther(el, told);
+    if (!now) return;
+    const says = (name, place) => `${name ? `“${name}”` : 'without a name'}${place ? ` in “${place}”` : ''}`;
+    const is = now.name === told.name && !now.place ? 'is elsewhere now' : `is ${says(now.name, now.place)} now`;
+    throw new Other(`e${id} was ${says(told.name, told.key)} and ${is}`);
+  };
+
   // The same for a step that is no less right when that cannot be told.
   const keptOf = (el) => {
     try {
@@ -1339,6 +1552,7 @@
   // not one alone those that have something of it.
   const seek = (next, want) => {
     unused = Math.max(unused, next, 1);
+    want = { ...want, name: tidy(want.name), row: want.row && { ...want.row, text: tidy(want.row.text) } };
     if (want.kind === 'other') render(root(document), false, MOST_PAGE); // It finds what only looks pressable.
     const all = everyone().filter((el) => kindOf(el)).map((el) => ({ el, name: nameOf(el) }));
     const same = inOrder(all.filter(({ el, name }) => name === want.name && kindOf(el) === want.kind && visible(el)).map(({ el }) => el));
@@ -1368,6 +1582,12 @@
       }
       near = [...picked];
     }
+    // That is told of them by number.
+    const known = (els) => els.map((el) => ({ el, kind: kindOf(el), name: nameOf(el) }));
+    const old = same.filter((el) => !fits.includes(el)).map((el) => [el, tellings.get(el)]);
+    if (same.length > 0) tellGroup(known(same));
+    for (const [el, was] of old) if (was) tellings.set(el, was); // Those are told nobody.
+    for (const one of known(near)) if (!same.includes(one.el)) tellOne(one.el);
     return {
       found: given(found, fits),
       over: fits.length > MOST_SAME,
@@ -1441,8 +1661,10 @@
     }
   };
 
-  const usable = (id) => {
+  // `told`: what it is to be still.
+  const usable = (id, told = null) => {
     const el = element(id);
+    isStill(id, el, told ?? toldOf(el));
     if (disabled(el)) throw new Error(`e${id} is disabled`);
     if (!visible(el)) throw new Error(`e${id} is hidden now`);
     return el;
@@ -1573,6 +1795,7 @@
   // pressed.
   const click = (id, x = null, y = null) => {
     const owner = usable(id);
+    const known = toldOf(owner);
     const told = described.get(owner);
     described.delete(owner); // One answer from the person is for one press.
     const placed = x === null ? null : pointIn(owner, x, y);
@@ -1581,21 +1804,25 @@
     if (styleOf(el).pointerEvents === 'none' && acting(el) === el && !CONTROLS.has(tag(el))) {
       throw new Error(`e${id} takes no clicks now`);
     }
-    watchStir();
+    watchStir(el);
     if (!placed) reveal(el);
     const given = placed && { x, y };
     const spot = spotOf(el, given);
     // Some pages draw a thing anew when the mouse comes to it: what is called
     // the same in the same place is it then.
     const was = { at: pointOf(el), kind: kindOf(el), name: nameOf(el) };
+    let pressed = owner;
+    const same = () => isStill(id, pressed, known);
     const still = () => {
-      if (isConnected(owner)) return usable(id) && el;
+      if (isConnected(owner)) return usable(id, known) && el;
       let now = placed ? null : hit(was.at.x, was.at.y)?.el;
       while (now && !kindOf(now)) now = parentOf(now);
       if (!now || disabled(now) || kindOf(now) !== was.kind || nameOf(now) !== was.name) throw STALE;
+      pressed = now;
+      same();
       return now;
     };
-    if (spot) return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, still(), told, given, spot));
+    if (spot) return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, still(), told, given, spot, same));
     point(el, mouseAt(el, placed));
     return handed([['frame']], () => pressMade(still(), told, placed));
   };
@@ -1613,6 +1840,7 @@
     unchanged(el, told);
     const at = mouseAt(el, placed);
     const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    stir.begin();
     send(el, new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
     if (send(el, new MouseEvent('mousedown', { ...at, buttons: 1 })) && isConnected(el)) focusAt(el);
     send(el, new PointerEvent('pointerup', pointer));
@@ -1630,20 +1858,22 @@
     } finally {
       note = sent();
     }
-    return { done: true, note };
+    return { done: true, note, on: isConnected(el) ? isOn(el) : null };
   };
 
   // How often the mouse follows what moves when it comes near.
   const FOLLOWS = 5;
   const MOUSE = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
   // `from`: where the mouse is.
-  const pressReal = (id, el, told, given, from, times = 0) => {
+  // `same`: throws once `el` is another thing than was told.
+  const pressReal = (id, el, told, given, from, same, times = 0) => {
     if (!isConnected(el)) throw STALE;
+    same();
     unchanged(el, told);
     const spot = spotOf(el, given);
     if (!spot) throw new Error(`something came over e${id} when the mouse did, so it was not clicked; read the page again`);
     if (times < FOLLOWS && Math.hypot(spot.x - from.x, spot.y - from.y) > 1) {
-      return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, times + 1));
+      return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, same, times + 1));
     }
     let [came, wrong, halted] = [false, null, false];
     const heard = hearing([viewOf(el)], MOUSE, (event) => {
@@ -1654,6 +1884,13 @@
         return;
       }
       if (!came && !lands(under(event), el)) wrong = `something else was at that place just then, so e${id} was not clicked; read the page again`;
+      if (!came && !wrong && isConnected(el)) {
+        try {
+          same();
+        } catch (e) {
+          wrong = e;
+        }
+      }
       came = true;
       if (!wrong && event.type === 'click') {
         try {
@@ -1666,12 +1903,13 @@
     });
     const button = acting(el);
     const sent = watchSend(button.form ?? null, button, told);
+    stir.begin();
     return handed([['press', spot.x, spot.y]], () => {
       heard();
       const note = sent();
-      if (wrong) throw new Error(wrong);
+      if (wrong) throw typeof wrong === 'string' ? new Error(wrong) : wrong;
       if (!came) throw new Error(`the click did not reach e${id}; read the page again`);
-      return { done: true, note };
+      return { done: true, note, on: isConnected(el) ? isOn(el) : null };
     }, () => {
       // What is down is let go, and that is to be no click.
       if (came) halted = true;
@@ -1710,7 +1948,17 @@
         ?? options.find((o) => o.value === words)
         ?? options.find((o) => tidy(o.text).toLowerCase() === want.toLowerCase());
     };
-    const all = find(text) || !el.multiple ? [text] : text.split(/[,\n]/).filter((part) => tidy(part));
+    // An option can have commas of its own: the longest that is one is meant.
+    const parts = text.split(/([,\n])/);
+    const all = [];
+    for (let at = 0; el.multiple && !find(text) && at < parts.length;) {
+      let end = Math.min(parts.length, at + 40);
+      while (end > at + 1 && !find(parts.slice(at, end).join(''))) end--;
+      const part = parts.slice(at, end).join('');
+      if (tidy(part) && !/^[,\n]$/.test(part)) all.push(part);
+      at = end;
+    }
+    if (all.length === 0) all.push(text);
     const chosen = all.map(find);
     const lost = chosen.findIndex((option) => !option);
     if (lost >= 0 || chosen.length === 0) {
@@ -1720,18 +1968,24 @@
     el.selectedIndex = chosen[0].index;
     for (const option of chosen.slice(1)) option.selected = true;
     announce(el);
+    const want = [...options].filter((o) => chosen.includes(o)).map((o) => tidy(o.text)).join(', ');
+    return afterwards(el, () => (valueOf(el) === want ? null : `the list holds “${cut(valueOf(el), MOST_VALUE)}” now`));
   };
+  // The answer once the page had a moment to take what it was given, or to set
+  // it back.
+  const afterwards = (el, note) => handed([['frame']], () => ({ done: true, note: isConnected(el) ? note() : null }));
 
   const toggle = (el, text) => {
     const want = text.trim().toLowerCase();
     if (want !== 'true' && want !== 'false') throw new Error('it takes true or false');
-    if (checked(el) === (want === 'true')) return;
+    if (checked(el) === (want === 'true')) return { done: true };
     if (want === 'false' && kindOf(el) === 'radio') {
       throw new Error('a radio button is turned off by choosing another');
     }
     // Only a click asks the person first.
     if (submission(acting(el))) throw new Error('it submits a form; click it instead');
     press(el);
+    return afterwards(el, () => (String(checked(el)) === want ? null : `it is ${checked(el)} now: the page set it back, or did not take it yet`));
   };
 
   const selectAll = (el) => {
@@ -1855,6 +2109,7 @@
   // `password`: the person allowed typing into a password field.
   const fill = (id, text, password) => {
     const el = usable(id);
+    const known = toldOf(el);
     onlyHere(el, id);
     const guarded = () => {
       if (secret(el) && password !== true) {
@@ -1865,8 +2120,7 @@
     const name = tag(el);
     if (kind === 'check' || kind === 'radio') {
       reveal(el);
-      toggle(el, text);
-      return { done: true };
+      return toggle(el, text);
     }
     const typed = CONTROLS.has(name) && (kind === 'field' || kind === 'area');
     if (!typed && kind !== 'select' && !isEditor(el)) throw new Error(`e${id} takes no text`);
@@ -1874,14 +2128,16 @@
     if (typed && el.readOnly) throw new Error(`e${id} is read-only`);
     guarded();
     if (typed) fits(el, text);
+    watchStir(el, true);
     reveal(el);
     const had = focused() === el;
     focus(el, { preventScroll: true });
     guarded(); // Some pages make it one when it gets the focus.
+    if (isConnected(el)) isStill(id, el, known);
+    stir.begin();
     carets.delete(el); // The next key goes to the end of it.
     if (kind === 'select') {
-      choose(el, text);
-      return { done: true };
+      return choose(el, text);
     }
     // Dates, colours and the like are not typed as a text.
     const plainly = typed && !takesText(el);
@@ -1899,6 +2155,8 @@
     return handed([['frame']], () => {
       if (!isConnected(el)) throw STALE;
       guarded();
+      isStill(id, el, known);
+      stir.begin();
       return typeReal(el, text);
     });
   };
@@ -2010,6 +2268,7 @@
   const describeKey = (id, key, next) => {
     unused = Math.max(unused, next, 1);
     const el = id === null ? focused() : element(id);
+    if (id !== null) isStill(id, el, toldOf(el));
     onlyHere(el, id);
     if (isFrame(el)) throw new Error('a page inside this one has the keys, which NyX cannot reach; name an element');
     const sent = sentBy(el, key);
@@ -2026,6 +2285,7 @@
       password: secret(el),
       submit,
       held: submit !== null && heldBack(sent.form, sent.button),
+      on: page || !clicks(el, key) ? null : isOn(el),
       seen: page ? null : keptOf(el),
     };
   };
@@ -2132,6 +2392,8 @@
   const pressKey = (id, key, password) => {
     const el = id === null ? focused() : usable(id);
     if (id === null && !isPage(el)) throw new Error('something on the page has the keys now, so nothing was pressed; press again');
+    const known = id === null ? null : toldOf(el);
+    const same = () => known && isConnected(el) && isStill(id, el, known);
     const told = described.get(el);
     described.delete(el); // As for a click.
     const guarded = () => {
@@ -2147,7 +2409,7 @@
     if (hasPanel(el) && (key === 'Space' || (key === 'Return' && typeIn(el) === 'color'))) {
       throw new Error(`that opens a panel only the person can use; choose with nyx web type e${id}`);
     }
-    watchStir();
+    watchStir(el);
     const had = focused() === el;
     if (id !== null) {
       reveal(el);
@@ -2156,8 +2418,10 @@
     const before = focused();
     if (before === el && takesText(el) && !(had && getSelection().rangeCount > 0)) putCaret(el);
     guarded(); // Some pages change it when it gets the focus.
+    same();
+    stir.begin();
     const sent = sentBy(el, key);
-    if (real && typedReal(el, key)) return keyReal(el, key, told, sent, before);
+    if (real && typedReal(el, key)) return keyReal(el, key, told, sent, before, same);
     const event = (type) => madeKey(type, { ...KEYS[key], ...(hasPanel(el) ? { name: '' } : {}) });
     // A page that moved the focus or took the element away gets no more of it.
     const stays = () => isConnected(el) && focused() === before;
@@ -2181,15 +2445,18 @@
     } finally {
       note = ends();
     }
-    return pressedKey(before, note);
+    return pressedKey(before, note, el);
   };
-  const pressedKey = (before, note) => {
+  const pressedKey = (before, note, el) => {
     const now = focused();
     if (takesText(now)) keepCaret(now);
+    const moved = now !== before && !isPage(now) && !isFrame(now);
+    if (moved) tellOne(now);
     return {
       done: true,
       note,
-      focus: now === before || isPage(now) || isFrame(now) ? null : { id: number(now), name: nameOf(now) },
+      on: isConnected(el) && !isPage(el) ? isOn(el) : null,
+      focus: moved ? { id: number(now), name: nameOf(now) } : null,
       next: unused,
     };
   };
@@ -2203,11 +2470,18 @@
       || ['Return', 'Escape', 'Backspace', 'Delete'].includes(key);
   };
   // `before`: what has the keys, and is to get this one.
-  const keyReal = (el, key, told, sent, before) => {
+  const keyReal = (el, key, told, sent, before, same) => {
     let [came, wrong] = [false, false];
     const heard = hearing([], ['keydown', 'keypress', 'keyup'], (event) => {
       if (!event.isTrusted) return;
       if (!came && under(event) !== before) wrong = true;
+      if (!came && !wrong) {
+        try {
+          same();
+        } catch (e) {
+          wrong = e;
+        }
+      }
       came = true;
       if (wrong) swallow(event);
     });
@@ -2215,8 +2489,9 @@
     return handed([['key', key]], () => {
       heard();
       const note = ends();
+      if (wrong instanceof Other) throw wrong;
       if (wrong || !came) throw new Error('something else on the page took the keys just then, so nothing was pressed; press again');
-      return pressedKey(before, note);
+      return pressedKey(before, note, el);
     }, () => {
       heard();
       ends();
@@ -2239,6 +2514,8 @@
   const read = (ids) => {
     if (ids.length === 0) return { text: textBelow(root(document)) };
     const els = ids.map(element);
+    // Its name is told by that, and not its row.
+    for (const el of els) tellings.set(el, { ...toldOf(el), name: nameOf(el) });
     if (els.length === 1) return { text: textOf(els[0]) };
     return { text: els.map((el, i) => `e${ids[i]}  ${textOf(el)}`).join('\n') };
   };
@@ -2373,8 +2650,8 @@
   // The attributes that change what `read` shows. How an element looks is none
   // of them: many pages change styles and classes all the time.
   const TELLING = [
-    'alt', 'aria-checked', 'aria-disabled', 'aria-hidden', 'aria-label', 'aria-labelledby', 'aria-level',
-    'aria-placeholder', 'checked', 'contenteditable', 'disabled', 'hidden', 'href', 'inert', 'open',
+    'alt', 'aria-checked', 'aria-current', 'aria-disabled', 'aria-expanded', 'aria-hidden', 'aria-invalid', 'aria-label',
+    'aria-labelledby', 'aria-level', 'aria-placeholder', 'aria-pressed', 'aria-selected', 'checked', 'contenteditable', 'disabled', 'hidden', 'href', 'inert', 'open',
     'placeholder', 'role', 'selected', 'tabindex', 'title', 'type', 'value',
   ];
   const UNREAD = new Set([...SILENT, 'link', 'meta']);
@@ -2401,15 +2678,42 @@
 
   // Whether anything at all in the page changed since the last click or key.
   let stir = null;
-  const watchStir = () => {
-    stir?.observer.disconnect();
-    const mine = { moved: false, observer: null };
-    mine.observer = new MutationObserver((records) => {
-      if (records.every(ours)) return;
-      mine.moved = true;
-      mine.observer.disconnect();
-    });
+  // `el`: what that is for; `typed`: with a text, so its own changes are none.
+  // What it does that changes no element: a popover opens, a player starts,
+  // something scrolls, a field gets another value.
+  const STIRS = ['toggle', 'play', 'pause', 'scroll'];
+  const MOST_HELD = 300;
+  const watchStir = (el, typed = false) => {
+    stir?.end();
+    // How the page was right before the press: `reveal` scrolls it too.
+    let [places, fields] = [null, []];
+    const placeOf = (view) => (nodeType(view) === 9 ? `${scrollX} ${scrollY}` : `${view.scrollLeft} ${view.scrollTop}`);
+    const heldBy = (field) => (['checkbox', 'radio'].includes(typeIn(field)) ? field.checked : field.value);
+    const hear = (event) => {
+      if (mine.moved || hosts.has(event.target)) return;
+      if (event.type !== 'scroll') mine.end(true);
+      else if (places && places.get(event.target) !== placeOf(event.target)) mine.end(true);
+    };
+    const mine = {
+      moved: false,
+      observer: new MutationObserver((records) => {
+        if (records.every((r) => ours(r) || (typed && within(nodeType(r.target) === 3 ? parentNode(r.target) : r.target, el)))) return;
+        mine.end(true);
+      }),
+      begin: () => {
+        places = new Map([[document, placeOf(document)]]);
+        for (let up = el; up; up = parentOf(up)) places.set(up, placeOf(up));
+        fields = [...findInPage(document, 'input,select,textarea')].slice(0, MOST_HELD).filter((f) => !typed || f !== el).map((f) => [f, heldBy(f)]);
+      },
+      idle: () => !mine.moved && fields.every(([field, value]) => heldBy(field) === value),
+      end: (moved = false) => {
+        mine.moved ||= moved;
+        mine.observer.disconnect();
+        for (const type of STIRS) removeEventListener(type, hear, true);
+      },
+    };
     stir = mine;
+    for (const type of STIRS) addEventListener(type, hear, { capture: true, passive: true });
     eachRoot(document, findInPage, (top) => mine.observer.observe(top, {
       subtree: true, childList: true, characterData: true, attributes: true,
     }));
@@ -2425,15 +2729,15 @@
     endWait();
     if (fresh && document.scripts.length === 0) return { holds: true };
     const flat = (s) => s.replace(/\s+/g, ' ');
-    const want = text === null ? null : flat(seenOf(text.replace(UNSAFE, ' '))).trim();
+    const want = text === null ? null : flat(composed(seenOf(text.replace(UNSAFE, ' ')))).trim();
     // What `read` shows, on one line.
-    const holds = () => flat(render(root(document), false, MOST_PAGE).text).includes(want) !== gone;
+    const holds = () => composed(flat(render(root(document), false, MOST_PAGE).text)).includes(want) !== gone;
     if (want !== null && holds()) return { holds: true };
 
     const now = () => performance.now();
     const told = () => {
       endWait();
-      const idle = stir !== null && !stir.moved;
+      const idle = stir !== null && stir.idle();
       webkit.messageHandlers.nyx.postMessage(idle ? `${n} idle` : String(n));
     };
     const plan = (look, ms) => {
@@ -2612,6 +2916,8 @@
       elements: seen.elements,
       more: seen.more,
       new: seen.fresh,
+      retold: seen.retold,
+      pdf: document.contentType === 'application/pdf',
       tables: seen.tables,
       code_blocks: seen.code_blocks,
       forms: seen.forms,
@@ -2625,6 +2931,7 @@
   // `x`, `y`: for a click at that point, as `click` takes them.
   const describe = (id, x = null, y = null) => {
     const el = element(id);
+    isStill(id, el, toldOf(el));
     if (x !== null) return landing(el, pointIn(el, x, y)?.el ?? el);
     const target = targetOf(el);
     if (target.submit) described.set(el, digest(target.submit));
@@ -2776,6 +3083,7 @@
     let owner = at.el;
     while (owner && !kindOf(owner)) owner = parentOf(owner);
     const target = landing(owner ?? at.el, at.el);
+    tellOne(owner ?? at.el);
     return { ...target, next: unused, size: [part.width, part.height] };
   };
 
@@ -2865,6 +3173,7 @@
     // What is in the way now, null for nothing.
     const hinders = () => {
       const el = element(id);
+      isStill(id, el, toldOf(el));
       if (disabled(el)) return `e${id} is disabled`;
       if (!visible(el)) return `e${id} is hidden now`;
       if (!shown) reveal(el);
@@ -2898,6 +3207,7 @@
     let last = null;
     return clear(n, () => {
       const el = element(id);
+      isStill(id, el, toldOf(el));
       const part = shownPart();
       const { left, top, width: wide, height: high } = boxHere(el);
       const before = last;
@@ -2936,7 +3246,7 @@
       try {
         aimed = hinders();
       } catch (e) {
-        aimed = e === STALE ? null : String(e?.message || e);
+        aimed = e === STALE || e instanceof Other ? null : String(e?.message || e);
       }
       if (aimed !== null) return next();
       endWait();
@@ -3134,6 +3444,7 @@
     try {
       return json(f(...args));
     } catch (e) {
+      if (e instanceof Other) return json({ became: e.message });
       return json(e === STALE ? { stale: true } : { error: String(e?.message || e) });
     }
   };
@@ -3141,6 +3452,7 @@
   Object.defineProperty(globalThis, '__nyx', {
     value: Object.freeze({
       snapshot: answer(snapshot),
+      untold: answer(untold),
       describe: answer(describe),
       seek: answer(seek),
       goOn: answer(nextPart),

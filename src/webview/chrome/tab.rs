@@ -58,7 +58,6 @@ const CLOSED: &str = "The page was closed; it can be loaded again";
 const NOT_AGAIN: &str = "Loading it again would send the form again";
 /// Why a download ends with its page.
 const FROM_GONE: &str = "the page it came from is gone";
-const EMPTY_WINDOW: &str = "the page opened an empty window, which NyX does not show";
 
 /// Most such clicks in a row that are told of.
 const MOST_STRAYS: u32 = 5;
@@ -1799,7 +1798,7 @@ impl Tab {
         let late: Vec<Window> = self.windows.extract_if(|_, w| w.until <= now).map(|(_, w)| w).collect();
         for window in late {
             self.root("Target.closeTarget", json!({"targetId": window.target}));
-            self.tell(Event::Refused { pane: self.pane, url: String::new(), why: EMPTY_WINDOW.into() });
+            self.tell(Event::Refused { pane: self.pane, url: String::new(), why: browser::EMPTY_WINDOW.into() });
         }
     }
 

@@ -394,6 +394,16 @@ pub(crate) fn nsstring(text: &str) -> Retained<AnyObject> {
     unsafe { msg_send_id![class!(NSString), stringWithUTF8String: text.as_ptr()] }
 }
 
+/// `text` with each letter in one with its accents, as page texts are compared.
+pub(crate) fn composed(text: &str) -> String {
+    if text.chars().all(|c| c < '\u{300}') {
+        return text.to_string();
+    }
+    // SAFETY: an NSString answers it with another.
+    let whole: Retained<AnyObject> = unsafe { msg_send_id![&nsstring(text), precomposedStringWithCanonicalMapping] };
+    ns_text(&whole).unwrap_or_else(|| text.to_string())
+}
+
 /// A `file:` NSURL for `path`, any bytes in it kept.
 unsafe fn file_url(path: &Path, dir: bool) -> Option<Retained<AnyObject>> {
     let bytes = CString::new(path.as_os_str().as_bytes()).ok()?;

@@ -50,7 +50,8 @@ VALUES
 - What stands on a command line stays in the shell's history: give secrets on
   standard input, with `-` in place of the values.
 - `error  missing city; nothing was run`: add it and run again.
-- `ok` means that every step was done and the end is as it was saved.
+- `ok` means that every step was done and the end is as it was saved. `note  … is on
+  already, so it was not pressed`: a box that was ticked stays ticked.
 - In Chrome it runs through without a question. Before a flow that buys, sends or
   deletes, ask the person as you would before the step itself.
 
