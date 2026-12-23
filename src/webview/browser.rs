@@ -256,10 +256,10 @@ pub enum Event {
     DownloadBegan { pane: u64, id: u64, began: Instant, chosen: bool },
     /// A download waits for `download_to` or `download_cancel`. `host`: where
     /// it comes from, or the page that made it; empty when unknown. `name`:
-    /// what the site calls it, not to be used as a path as it is. `size`: in
-    /// bytes, when the site says. `foreign`: a frame of another site than the
-    /// page's started it. `began`: when it became one.
-    DownloadAsked { pane: u64, id: u64, host: String, name: String, size: Option<u64>, foreign: bool, began: Instant },
+    /// what the site calls it, not to be used as a path as it is. `foreign`: a
+    /// frame of another site than the page's started it. `began`: when it
+    /// became one.
+    DownloadAsked { pane: u64, id: u64, host: String, name: String, foreign: bool, began: Instant },
     /// The file is all there.
     DownloadDone { pane: u64, id: u64, path: PathBuf },
     DownloadFailed { pane: u64, id: u64, why: String },
@@ -285,8 +285,6 @@ pub enum Event {
     /// The page that asked `id` (a permission, a dialog, files) is gone, and
     /// was told no: there is nothing left to answer.
     Withdrawn { pane: u64, id: u64 },
-    /// `clear_data` is done.
-    Cleared { profile: Profile },
     /// The end of `rules_compile`.
     RulesReady { identifier: String, result: Result<(), String> },
 }
@@ -1210,16 +1208,14 @@ fn sweep_private() {
 }
 
 /// Removes what `profile`'s store has: cookies and all that sites keep, the
-/// cache, or both. `Event::Cleared` follows, also when there was nothing to
-/// remove. Pages that are open keep what they hold in memory.
+/// cache, or both. Pages that are open keep what they hold in memory.
 pub fn clear_data(profile: Profile, cookies_and_site_data: bool, cache: bool) {
-    let nothing = || push(Event::Cleared { profile });
     let none_private = profile == Profile::Private && PRIVATE.with(|p| p.borrow().is_none());
     if none_private || !webkit() {
-        return nothing();
+        return;
     }
     let (Some(store), Some(class)) = (data_store(profile), AnyClass::get("WKWebsiteDataStore")) else {
-        return nothing();
+        return;
     };
     // SAFETY: on the main thread; WebKit's and Foundation's messages. The
     // types are a set of strings, and WebKit copies the block, which takes
@@ -1237,7 +1233,8 @@ pub fn clear_data(profile: Profile, cookies_and_site_data: bool, cache: bool) {
             let _: () = msg_send![&types, addObject: &*nsstring(&kind)];
         }
         let since: Retained<AnyObject> = msg_send_id![class!(NSDate), distantPast];
-        let done = RcBlock::new(move || push(Event::Cleared { profile }));
+        // WebKit takes no nil for it.
+        let done = RcBlock::new(|| {});
         let _: () = msg_send![&store, removeDataOfTypes: &*types, modifiedSince: &*since, completionHandler: &*done];
     }
 }
@@ -3730,18 +3727,17 @@ extern "C" fn download_place(
             // The view went before it came to this.
             return done.call((std::ptr::null_mut(),));
         };
-        let (mut host, mut size) = (String::new(), None);
+        let mut host = String::new();
         if !response.is_null() {
             let url = url_parts(forwarded(response, sel!(URL)).cast_mut()).map(|(text, _)| text).unwrap_or_default();
             host = download_host(&url);
-            size = u64::try_from(unchecked::<i64>(response, sel!(expectedContentLength))).ok();
         }
         let name = name.as_ref().and_then(|n| ns_text(n)).unwrap_or_default();
         if host.is_empty() {
             // Made by the page itself (`data:`).
             host = from;
         }
-        push(Event::DownloadAsked { pane, id, host, name, size, foreign, began });
+        push(Event::DownloadAsked { pane, id, host, name, foreign, began });
     }
 }
 
@@ -5551,7 +5547,7 @@ mod tests {
             ];
         }
         let events = take_events();
-        let [Event::DownloadAsked { pane: 7, id: 1, host, name, size: Some(1), foreign: false, .. }] = &events[..] else { panic!("{events:?}") };
+        let [Event::DownloadAsked { pane: 7, id: 1, host, name, foreign: false, .. }] = &events[..] else { panic!("{events:?}") };
         assert_eq!((host.as_str(), name.as_str()), ("docs.test", "x.txt"));
     }
 

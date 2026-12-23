@@ -1686,7 +1686,7 @@ mod tests {
                     step(Verb::Open, "docs.nyx.test/surface", "ok"),
                     step(Verb::Click, "e3 “Present modes”", "ok"),
                     step(Verb::Read, "the page, 1 reference", "ok"),
-                    step(Verb::Click, "e14 “Fallback order”", "lands in 0.8 s"),
+                    step(Verb::Click, "e14 “Fallback order”", "now"),
                 ],
                 ..Page::person()
             }
@@ -1936,7 +1936,7 @@ mod tests {
     fn the_log_shows_the_last_three_steps() {
         let t = drawn(&Page::driven(), pane(744.0, 800.0), 1.0, true).text();
         assert!(!t.contains("docs.nyx.test/surfaceok"), "{t}");
-        assert!(t.contains("14:06Clickok") && t.contains("Read") && t.contains("lands in 0.8 s"), "{t}");
+        assert!(t.contains("14:06Clickok") && t.contains("Read") && t.contains("14:06Clicknow"), "{t}");
     }
 
     #[test]
