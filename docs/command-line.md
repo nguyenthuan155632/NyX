@@ -82,8 +82,8 @@ Neither command starts NyX; with no app running they fail.
 
 `nyx web` drives the web page beside your terminal from a program running in
 it, such as an agent. You watch the page, are asked before the program opens
-a new site, submits a form, fills in a password or downloads a file, and can take over at any
-time. [Browser](browser.md) says what you see and what each prompt shows.
+a new site, submits a form, fills in a password, downloads a file or gives one
+to the page, and can take over at any time. [Browser](browser.md) says what you see and what each prompt shows.
 
 ```sh
 nyx web open docs.nyx.test/surface   # open a page and list its references
@@ -111,6 +111,7 @@ nyx web scroll                       # scroll a screen down
 nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
 nyx web click --at 300,200           # click a point of the picture
+nyx web click e8 --file logo.png     # click, and give the page this file when it asks
 ```
 
 When `open` goes to a pane that holds a page of yours, the program is not
@@ -351,8 +352,26 @@ ok  saved /Users/me/Downloads/report.pdf
 A message or a question a page puts up (an alert) is for you to answer. Until
 then the page answers nothing: `read`, `click`, `type`, `press` and `shot` end
 with `error` and say so with the message's text, and so does `status`. Going to
-another address closes it. A file a page asks for is yours to choose, too:
-the click that led there ends with `error`.
+another address closes it.
+
+A click on a button that asks for a file ends with `error`, unless the files
+come with it. `--file PATH`, once for each file, goes with `click REF` and
+`click --at X,Y`. You are asked before the click is made, every time:
+
+```
+$ nyx web click e8 --file logo.png
+needs-permission p4  give “logo.png” to docs.nyx.test
+$ nyx web wait p4 --timeout 90
+ok  “Surface”, gave “logo.png” to docs.nyx.test
+```
+
+A path counts from the directory the command runs in. When there is no such
+file, or it is a folder or cannot be read, the reply is `error` and nothing is
+clicked. The files are for that click alone: if the page asks for none before
+the command is done, a `note` says that they were not given. A page that takes
+one file gets none of several, and one that wants a folder gets nothing; both
+end with `error`. If the click submits a form as well, that is asked next, with
+a prompt of its own. A link to a new site has to be opened without `--file`.
 
 The first word of the reply is the result, the rest of the line a short
 detail; more lines may follow.

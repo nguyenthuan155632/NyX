@@ -31,6 +31,7 @@ nyx web status              # where the page is and who drives it
 nyx web scroll [up|down|top|bottom] [N] [REF]   # N screens; REF: that list or box
 nyx web shot --marks FILE.png   # the picture with the references written on it
 nyx web click --at X,Y      # click a point of the picture: only for what has no reference
+nyx web click REF --file PATH   # click an upload button and give the page this file
 ```
 
 `--read` with `open`, `click`, `type`, `press`, `scroll`, `back`, `forward` or
@@ -172,14 +173,33 @@ from a form you have filled in before sending it.
   machine, such as `localhost`, are never asked about);
 - submitting a form, also with Return (the prompt shows what will be sent);
 - typing into a password field, or pressing any key in it;
-- downloading a file. After `wait pN` the reply is `ok  saved /path/to/file`.
+- downloading a file. After `wait pN` the reply is `ok  saved /path/to/file`;
+- giving the page a file, with every `click` that has `--file`.
 
 One prompt is open at a time. Ask for few, clear steps: the person reads each.
 
 A message or question the page itself puts up (alert, confirm, prompt) is
 the person's to answer; until then `read`, `click`, `type`, `press` and `shot`
-end with `error` and quote it. A file chooser is the person's too. Ask them, then
-`nyx web wait`.
+end with `error` and quote it. Ask them, then `nyx web wait`.
+
+### Uploading a file
+
+Give the file with the click on the page's upload button, or on its file field:
+`nyx web click e8 --file logo.png`. It works with `--at X,Y` as well, and with
+`--read`, `--until-text`, `--until-gone` and `--timeout`. Repeat `--file` for
+more files, if the page takes several.
+
+- `needs-permission p1  give “logo.png” to example.com`: nothing was clicked
+  yet. Wait for the person: `nyx web wait p1 --timeout 120`. If the button also
+  submits a form, that is a second prompt.
+- `ok  “Upload”, gave “logo.png” to example.com`: the page has the file. Whether
+  it accepted or sent it is for the page to say: `read` it.
+- `note  the page asked for no file, so “logo.png” was not given`: that was not
+  the button that asks. Read the page and find the right one.
+- `error  the page asked for a file, …`: you clicked without `--file`. Click
+  again with it. Only give files the person wants on that site.
+
+A folder can only be chosen by the person, once they take over.
 
 If you are given a pane that already shows the person's own page, you see
 nothing of it until a page you opened has loaded. `back` stops at the first

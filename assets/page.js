@@ -1007,7 +1007,7 @@
     }
     const typed = CONTROLS.has(name) && (kind === 'field' || kind === 'area');
     if (!typed && kind !== 'select' && !isEditor(el)) throw new Error(`e${id} takes no text`);
-    if (typed && typeOf(el) === 'file') throw new Error('only the person can choose a file');
+    if (typed && typeOf(el) === 'file') throw new Error(`a file is not typed; click e${id} with --file PATH`);
     if (typed && el.readOnly) throw new Error(`e${id} is read-only`);
     guarded();
     reveal(el);
@@ -1660,8 +1660,10 @@
     };
   };
 
-  const describe = (id) => {
+  // `x`, `y`: for a click at that point, as `click` takes them.
+  const describe = (id, x = null, y = null) => {
     const el = element(id);
+    if (x !== null) return landing(el, pointIn(el, x, y)?.el ?? el);
     const target = targetOf(el);
     if (target.submit) described.set(el, digest(target.submit));
     else described.delete(el);
@@ -1775,9 +1777,27 @@
     throw new Error(`the page moved, so nothing was clicked at ${x},${y}; look at it again`);
   };
 
+  // What a click does that lands on `el` in `owner`, the one that is told of.
+  const landing = (owner, el) => {
+    // What the click itself lands on tells what it does.
+    const target = targetOf(el);
+    if (target.submit) described.set(owner, digest(target.submit));
+    else described.delete(owner);
+    return {
+      ...target,
+      id: number(owner),
+      kind: kindOf(owner) ?? 'other',
+      name: nameOf(owner),
+      password: secret(owner),
+      what: kindOf(owner) ? null : localName(owner),
+      inside: ownerDocument(owner) !== document,
+    };
+  };
+
   // As `describe` and `describeKey`, for what is at a point: the element with
   // a reference there, which gets one from `next` on when it has none, else
-  // whatever is drawn there, named by `what`.
+  // whatever is drawn there, named by `what`. `size`: how large the page
+  // shows, which the point counts for.
   const describeAt = (x, y, next) => {
     unused = Math.max(unused, next, 1);
     const part = shownPart();
@@ -1792,22 +1812,8 @@
     }
     let owner = at.el;
     while (owner && !kindOf(owner)) owner = parentOf(owner);
-    const what = owner ? null : localName(at.el);
-    owner ??= at.el;
-    // What the click itself lands on tells what it does.
-    const target = targetOf(at.el);
-    if (target.submit) described.set(owner, digest(target.submit));
-    else described.delete(owner);
-    return {
-      ...target,
-      id: number(owner),
-      next: unused,
-      kind: kindOf(owner) ?? 'other',
-      name: nameOf(owner),
-      password: secret(owner),
-      what,
-      inside: ownerDocument(owner) !== document,
-    };
+    const target = landing(owner ?? at.el, at.el);
+    return { ...target, next: unused, size: [part.width, part.height] };
   };
 
   // --- What a picture shows ---------------------------------------------
@@ -1914,6 +1920,40 @@
       }
       return `e${id} is covered by ${coverName(cover, el)}`;
     };
+    return clear(n, hinders);
+  };
+
+  // The same for a click at a point, once the page shows as large as it was,
+  // `width` by `height`, when element `id` was found there: a question to the
+  // person takes room from the page, which has it back only a moment after the
+  // answer. What has a reference is found without the point too, so it does not
+  // wait for a page that keeps another size.
+  const RESIZES = 1000;
+  const aimAt = (n, id, x, y, width, height) => {
+    endWait();
+    const began = performance.now();
+    let last = null;
+    return clear(n, () => {
+      const el = element(id);
+      const part = shownPart();
+      const { left, top, width: wide, height: high } = boxHere(el);
+      const before = last;
+      last = [left, top, wide, high];
+      const other = part.width !== width || part.height !== height;
+      const at = other ? null : hit(part.left + x, part.top + y);
+      if (!at || at.far || !within(at.el, el)) {
+        if (!kindOf(el) || performance.now() - began < RESIZES) {
+          const why = other ? 'the page has another size now' : `something else is at ${x},${y} now`;
+          return `${why}, so nothing was clicked; look at it again`;
+        }
+      }
+      const moves = !document.hidden && !last.every((v, i) => v === before?.[i]);
+      return moves ? `what is at ${x},${y} keeps moving` : null;
+    });
+  };
+
+  // Tells NyX once, as wait `n`, when `hinders` finds nothing in the way.
+  const clear = (n, hinders) => {
     aimed = hinders();
     if (aimed === null) return { holds: true };
     // A frame, or a moment where none is drawn.
@@ -2086,6 +2126,7 @@
       wait: answer(startWait),
       endWait: answer(endWait),
       aim: answer(aim),
+      aimAt: answer(aimAt),
       missed: answer(missed),
       watch: answer(watch),
       changes: answer(changes),

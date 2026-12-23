@@ -7421,6 +7421,9 @@ impl App {
                 Effect::Redraw => redraw = true,
                 Effect::Download { id, go: true } => self.start_download(id),
                 Effect::Download { id, go: false } => self.drop_download(id),
+                Effect::Files { id, files } => {
+                    webview::browser::files_answer(id, files);
+                }
                 Effect::Permit { id: asked, host, kind, allow, keep } => {
                     webview::browser::permission_answer(asked, allow);
                     if keep && self.web(id).is_some_and(|w| !w.private()) {
@@ -7503,7 +7506,7 @@ impl App {
                 Effect::Guard(hosts) => browser.guard(hosts.as_deref()),
                 Effect::Form(to) => browser.allow_form(to.as_deref()),
                 // Done at once (see `web_effects`).
-                Effect::Reply { .. } | Effect::OpenSystem(_) | Effect::Download { .. } | Effect::Permit { .. } | Effect::Redraw => {}
+                Effect::Reply { .. } | Effect::OpenSystem(_) | Effect::Download { .. } | Effect::Files { .. } | Effect::Permit { .. } | Effect::Redraw => {}
             }
         }
         if left {
@@ -8093,6 +8096,10 @@ impl App {
         };
         // An `open` is one also when more is to follow it.
         let (command, more) = command.first();
+        let more = match more.found() {
+            Ok(more) => more,
+            Err(err) => return format!("error  {err}"),
+        };
         // The person is asked about the address as WebKit reads it.
         let command = match command {
             browsing::Command::Open(text) => match webview::browser::plain_url(&browsing::address(&text, &self.browsing.search)) {
@@ -9343,21 +9350,19 @@ impl App {
 
     // Files and paper
 
-    /// Pane `pane`'s page asks for files of the person's: only they choose.
+    /// Pane `pane`'s page asks for files of the person's: they choose, or
+    /// allowed the agent's step to give some.
     fn files_asked(&mut self, pane: u64, id: u64, host: &str, many: bool, folders: bool) {
         let driven = self.web(pane).is_some_and(|w| matches!(w.page.view().driver, browsing::Driver::Agent(_)));
+        if driven {
+            return self.on_page(pane, |page, now| page.files_asked(id, host, many, folders, browsing::sendable, now));
+        }
         let shown = self.browsers.get(&pane).is_some_and(webview::browser::Browser::visible);
         let content = self.panes.get(&pane).and_then(|p| self.windows.get(&p.window)).and_then(|w| content_view(&w.window));
-        let opens = !driven
-            && shown
+        let opens = shown
             && content.is_some_and(|c| webview::filepanel::choose(&c, (pane, id), &webpanes::choose_files(host, many), many, folders));
-        if opens {
-            return;
-        }
-        webview::browser::files_answer(id, None);
-        if driven {
-            let why = "the page asked for a file, which only the person can choose, once they take over";
-            self.on_page(pane, |page, now| page.refused("", why, now));
+        if !opens {
+            webview::browser::files_answer(id, None);
         }
     }
 

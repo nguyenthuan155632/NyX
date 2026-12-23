@@ -297,8 +297,15 @@ message, it is answered with Cancel, or the page is left.
 ## Files for a page
 
 A page's button to choose a file opens the system's panel over the window.
-The page gets the files you choose there and nothing else. An agent cannot
-choose files: it is told that the page asked, and you can take over and press
+The page gets the files you choose there and nothing else.
+
+An agent cannot open that panel. It can name files with a click, and you are
+asked before the click is made: the prompt shows the whole path of each file,
+with links followed, and the site. The page gets them if it asks for files
+because of that click, once. They are dropped when the step ends, when the page
+goes on to another and when you take over, and a frame of another site never
+gets them. If the page asks and the agent named none, or the page wants a
+folder, the page gets nothing and the agent is told; you can take over and press
 the button yourself.
 
 ## Printing
@@ -464,6 +471,7 @@ When the tab that needs you is folded away in the tab bar, the chip or the
 | Submit a form | The button, or the field and the key, where the form is sent, and every field with its value, hidden ones included. A password is named, never shown |
 | Type into a password field, or press a key there | How many characters or which key, into which field, on which site |
 | Download a file | The file's name and the site it comes from |
+| Give the page files | What it clicks, the whole path of each file, and the site |
 
 - A new site is one other than the site the agent opened first, which is not
   asked about, whether you are signed in there or not. Pages on
@@ -472,12 +480,13 @@ When the tab that needs you is folded away in the tab bar, the chip or the
 - **Allow once** lets this one step go on.
 - **Always allow this site** is there for new sites only. It counts for
   every page agents drive, until NyX quits.
-- Forms, passwords and downloads ask every time. The agent is told where a
+- Forms, passwords, downloads and files for a page ask every time. The agent is told where a
   file you allowed was saved.
 
 Read the address before you allow it: the part after the `?` can carry text
 from the page or the terminal to that site. When the pane is too small to
-show all of an address, or all that a form sends, the prompt says how much
+show all of an address, all that a form sends, or every path of the files a
+page is to get, the prompt says how much
 is missing and the only answer is **Don't allow**. Make the pane bigger and
 the other answers appear.
 

@@ -76,6 +76,10 @@ Usage:
   nyx web click --at X,Y     click what is at that point of the page as it
                              shows, in the px that shot tells, from its top
                              left; for what has no reference
+  nyx web click REF --file PATH
+                             click it and, when the page asks for a file
+                             because of that, give it this one; again for more
+                             files. The person is asked first, every time
   nyx web scroll [up|down|top|bottom] [N] [REF]
                              scroll the page N screens (default: down, 1), or
                              the element REF or what scrolls around it
@@ -617,18 +621,31 @@ fn web_step(reply: String, elapsed: Duration, timeout: Option<Duration>, waits: 
     WebStep::Ask { ticket: ticket.to_string(), after: web_poll(elapsed).min(left) }
 }
 
-/// `words` as the app takes them: the file of `shot` made absolute, since
-/// the app does not run in this shell's directory.
-fn web_words(mut words: Vec<String>, cwd: impl FnOnce() -> Result<PathBuf, String>) -> Result<Vec<String>, String> {
+/// `words` as the app takes them: the file of `shot` and those of `click`
+/// made absolute, since the app does not run in this shell's directory.
+fn web_words(mut words: Vec<String>, cwd: impl Fn() -> Result<PathBuf, String>) -> Result<Vec<String>, String> {
+    let absolute = |file: &str| {
+        let path = normalize(&cwd()?, Path::new(file)).into_os_string();
+        path.into_string().map_err(|path| format!("{}: not UTF-8 text", path.to_string_lossy()))
+    };
+    if words.first().is_some_and(|w| w == "click") {
+        for at in 1..words.len() {
+            // What follows a flag that takes a text is none itself.
+            if crate::browsing::is_text(&words, at) {
+                if words[at - 1] == "--file" && !crate::browsing::is_text(&words, at - 1) && !words[at].is_empty() {
+                    words[at] = absolute(&words[at])?;
+                }
+            } else if let Some(file) = words[at].strip_prefix("--file=").filter(|f| !f.is_empty()) {
+                words[at] = format!("--file={}", absolute(file)?);
+            }
+        }
+    }
     let shot = words.first().is_some_and(|w| w == "shot");
     let mut files = words.iter_mut().skip(1).filter(|w| *w != "--marks");
     if let (true, Some(file), None) = (shot, files.next(), files.next())
         && !file.is_empty()
     {
-        *file = normalize(&cwd()?, Path::new(file.as_str()))
-            .into_os_string()
-            .into_string()
-            .map_err(|path| format!("{}: not UTF-8 text", path.to_string_lossy()))?;
+        *file = absolute(file)?;
     }
     Ok(words)
 }
@@ -1381,6 +1398,25 @@ mod tests {
         assert_eq!(run(&["shot", ""]), ["shot", ""]);
         assert_eq!(run(&["shot", "a", "b"]), ["shot", "a", "b"]);
         assert_eq!(run(&["open", "a"]), ["open", "a"]);
+    }
+
+    #[test]
+    fn web_makes_the_files_of_a_click_absolute() {
+        let run = |list: &[&str]| web_words(list.iter().map(|w| w.to_string()).collect(), || Ok("/w/site".into())).unwrap();
+        assert_eq!(
+            run(&["click", "e5", "--file", "a b.png", "--read", "--file=../b.png", "--file", "/tmp/c"]),
+            ["click", "e5", "--file", "/w/site/a b.png", "--read", "--file=/w/b.png", "--file", "/tmp/c"]
+        );
+        assert_eq!(run(&["click", "--file", "--file", "e5"]), ["click", "--file", "/w/site/--file", "e5"]);
+        assert_eq!(run(&["click", "e5", "--until-text", "--file", "--file", "x"]), ["click", "e5", "--until-text", "--file", "--file", "/w/site/x"]);
+        // The app says what is wrong with these.
+        assert_eq!(run(&["click", "e5", "--file"]), ["click", "e5", "--file"]);
+        assert_eq!(run(&["click", "e5", "--file", ""]), ["click", "e5", "--file", ""]);
+        assert_eq!(run(&["type", "e5", "--file=x"]), ["type", "e5", "--file=x"]);
+        // `--timeout` as the name of a file is one.
+        let args = args(&["web", "click", "e5", "--file", "--timeout", "--timeout", "5"]);
+        let words = ["click", "e5", "--file", "--timeout"].map(String::from).to_vec();
+        assert_eq!(parse(&args, SHELL), Ok(Cli::Web { words, timeout: Some(Duration::from_secs(5)) }));
     }
 
     #[test]

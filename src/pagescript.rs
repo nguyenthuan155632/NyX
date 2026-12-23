@@ -192,6 +192,9 @@ pub struct Target {
     /// For a point: it is in a frame.
     #[serde(default)]
     pub inside: bool,
+    /// For a point: how wide and high the page shows, in its pixels.
+    #[serde(default)]
+    pub size: Option<(f64, f64)>,
 }
 
 /// Where to scroll.
@@ -408,6 +411,12 @@ pub fn aim(n: u64, id: u32, press: bool) -> String {
     call("aim", &[quote(&n), quote(&id), quote(&press)])
 }
 
+/// `aim` for a click at a point: element `id` is there, in a page that shows as
+/// large as `size`, when it was found there.
+pub fn aim_at(n: u64, id: u32, (x, y): (f64, f64), size: (f64, f64)) -> String {
+    call("aimAt", &[quote(&n), quote(&id), quote(&x), quote(&y), quote(&size.0), quote(&size.1)])
+}
+
 /// Ends that; the answer is as that of `click`, with what was in the way as
 /// its error.
 pub fn missed() -> String {
@@ -467,6 +476,11 @@ pub fn parse_changes(json: &str) -> Result<Vec<(u32, String)>, String> {
 /// The answer names the element, which gets a number from `next` on.
 pub fn describe_at(x: f64, y: f64, next: u32) -> String {
     call("describeAt", &[quote(&x), quote(&y), quote(&next)])
+}
+
+/// `describe` for what `click_at` does to element `id` now.
+pub fn describe_again(id: u32, x: f64, y: f64) -> String {
+    call("describe", &[quote(&id), quote(&x), quote(&y)])
 }
 
 /// `click` at a point that `describe_at` found the element at.
@@ -595,11 +609,13 @@ mod tests {
     fn points_scrolling_and_pictures_have_their_calls() {
         assert_eq!(arguments(&describe_at(300.0, 20.5, 9), "describeAt"), serde_json::json!([300.0, 20.5, 9]));
         assert_eq!(arguments(&click_at(4, 300.0, 200.0), "click"), serde_json::json!([4, 300.0, 200.0]));
+        assert_eq!(arguments(&describe_again(4, 300.0, 200.0), "describe"), serde_json::json!([4, 300.0, 200.0]));
+        assert_eq!(arguments(&aim_at(7, 4, (300.0, 200.0), (896.0, 721.0)), "aimAt"), serde_json::json!([7, 4, 300.0, 200.0, 896.0, 721.0]));
         assert_eq!(arguments(&roll(Some(4), Way::Up, 3), "roll"), serde_json::json!([4, "up", 3]));
         assert_eq!(arguments(&roll(None, Way::Bottom, 1), "roll"), serde_json::json!([null, "bottom", 1]));
         assert_eq!(arguments(&look(None), "look"), serde_json::json!([null]));
         assert_eq!(arguments(&look(Some(7)), "look"), serde_json::json!([7]));
-        for name in ["describeAt", "roll", "rolled", "stay", "look"] {
+        for name in ["describeAt", "aimAt", "roll", "rolled", "stay", "look"] {
             assert!(SOURCE.contains(&format!("{name}: answer(")), "{name}");
         }
         for (name, way) in [("up", Way::Up), ("down", Way::Down), ("top", Way::Top), ("bottom", Way::Bottom)] {

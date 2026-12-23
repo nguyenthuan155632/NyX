@@ -202,6 +202,9 @@ pub enum Ask {
     /// Keep a file the page sends. `name`: the file's, as it will be saved.
     /// `by_page`: the page sends it by itself, and no agent waits for it.
     Download { name: String, host: String, by_page: bool },
+    /// Give the page these files, should it ask for any when that element is
+    /// clicked. `at`: what is clicked, when it has no reference.
+    Files { id: u32, name: String, at: Option<String>, files: Vec<PathBuf>, host: String },
     /// The page wants to use something of this Mac. `what` follows "wants
     /// to": "use your camera".
     Permission { host: String, what: &'static str },
@@ -339,6 +342,8 @@ pub enum Command {
     AndRead(Box<Command>),
     /// One that acts, answered once this is so of the page after it.
     AndUntil(Box<Command>, Until),
+    /// A click, with files for the page should it ask for some because of it.
+    AndFiles(Box<Command>, Vec<PathBuf>),
 }
 
 /// What goes with a command that acts.
@@ -346,6 +351,39 @@ pub enum Command {
 pub struct More {
     reads: bool,
     until: Option<Until>,
+    files: Vec<PathBuf>,
+}
+
+impl More {
+    /// The same with its files as they are on the disk (see `sendable`), or
+    /// why one of them cannot be given.
+    pub fn found(self) -> Result<More, String> {
+        let files = self.files.iter().map(|f| sendable(f)).collect::<Result<_, _>>()?;
+        Ok(More { files, ..self })
+    }
+}
+
+/// The file at `path`, when a page can be given it: a link is followed, so
+/// that the person is asked about the file that is sent.
+pub fn sendable(path: &Path) -> Result<PathBuf, String> {
+    use std::io::{Error, ErrorKind};
+    let says = |why: &str| format!("{}: {why}", tidy(&path.to_string_lossy()));
+    let fails = |e: Error| match e.kind() {
+        ErrorKind::NotFound => says("there is no such file"),
+        ErrorKind::PermissionDenied => says("NyX may not read it"),
+        _ => says(&e.to_string()),
+    };
+    let real = path.canonicalize().map_err(fails)?;
+    let kind = real.metadata().map_err(fails)?;
+    if kind.is_dir() {
+        return Err(says("that is a folder; only files can be given"));
+    }
+    // Opening a pipe would wait for whoever writes to it.
+    if !kind.is_file() {
+        return Err(says("that is no regular file"));
+    }
+    std::fs::File::open(&real).map_err(fails)?;
+    Ok(real)
 }
 
 impl Command {
@@ -360,15 +398,20 @@ impl Command {
                 let (command, more) = command.first();
                 (command, More { until: Some(until), ..more })
             }
+            Command::AndFiles(command, files) => {
+                let (command, more) = command.first();
+                (command, More { files, ..more })
+            }
             command => (command, More::default()),
         }
     }
 
     /// The other way round.
     pub fn and(self, more: More) -> Command {
+        let command = if more.files.is_empty() { self } else { Command::AndFiles(Box::new(self), more.files) };
         let command = match more.until {
-            Some(until) => Command::AndUntil(Box::new(self), until),
-            None => self,
+            Some(until) => Command::AndUntil(Box::new(command), until),
+            None => command,
         };
         if more.reads { Command::AndRead(Box::new(command)) } else { command }
     }
@@ -378,7 +421,7 @@ impl Command {
 const ACTS: [&str; 8] = ["open", "click", "press", "type", "back", "forward", "reload", "scroll"];
 
 /// Which of `words` is a text that may look like a flag but is none, by where
-/// it stands: what `type` types, and what is waited for.
+/// it stands: what `type` types, what is waited for, and the files of `click`.
 pub fn is_text(words: &[String], at: usize) -> bool {
     let acts = words.first().is_some_and(|verb| ACTS.contains(&verb.as_str()));
     // The words so far that are no flag, and whether the next is a text.
@@ -391,7 +434,7 @@ pub fn is_text(words: &[String], at: usize) -> bool {
         }
         if text {
             text = false;
-        } else if !typed && acts && matches!(word.as_str(), "--until-text" | "--until-gone") {
+        } else if !typed && acts && (matches!(word.as_str(), "--until-text" | "--until-gone") || words[0] == "click" && word == "--file") {
             text = true;
         } else if !typed && words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone") {
             text = true;
@@ -425,6 +468,15 @@ fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
                     return Err("one of --until-text and --until-gone goes with a command, once".into());
                 }
                 more.until = Some(if name == "--until-text" { Until::Text(text) } else { Until::Gone(text) });
+            }
+            "--file" if args[0] != "click" => return Err("--file goes with click only".into()),
+            "--file" => {
+                let file = given.or_else(|| {
+                    at += 1;
+                    args.get(at).cloned()
+                });
+                let file = file.filter(|f| f.starts_with('/')).ok_or("--file needs the full path of one file")?;
+                more.files.push(file.into());
             }
             _ => left.push(word.clone()),
         }
@@ -668,6 +720,9 @@ pub enum Effect {
     OpenSystem(String),
     /// Download `id` may be saved, or not.
     Download { id: u64, go: bool },
+    /// The answer to the page that asked for files with this number: these, or
+    /// none.
+    Files { id: u64, files: Option<Vec<PathBuf>> },
     /// The answer to what the page asked with this number. `keep`: the host
     /// may always use it from now on.
     Permit { id: u64, host: String, kind: Permission, allow: bool, keep: bool },
@@ -681,12 +736,14 @@ struct At {
     x: f64,
     y: f64,
     what: Option<String>,
+    /// How large the page showed when it was found there.
+    size: Option<(f64, f64)>,
 }
 
 /// `e14`, or `<canvas> at 300,200` for what has no reference.
 fn clicks(id: u32, at: Option<&At>) -> String {
     match at {
-        Some(At { x, y, what: Some(what) }) => format!("<{}> at {x},{y}", tidy(what)),
+        Some(At { x, y, what: Some(what), .. }) => format!("<{}> at {x},{y}", tidy(what)),
         _ => format!("e{id}"),
     }
 }
@@ -696,16 +753,24 @@ fn clicks_named(id: u32, name: &str, at: Option<&At>) -> String {
     if at.is_some_and(|at| at.what.is_some()) { clicks(id, at) } else { named(id, name) }
 }
 
+/// The files that go with a click.
+#[derive(Clone, Debug, PartialEq)]
+struct Files {
+    paths: Vec<PathBuf>,
+    /// The host that may have them; `None` until the person allowed it.
+    to: Option<String>,
+}
+
 /// What a step does.
 #[derive(Clone, Debug)]
 enum Act {
     /// `link`: the element whose link this follows.
     Open { url: String, link: Option<(u32, String)> },
     /// `at`: only once `ClickAt` found what is there.
-    Click { id: u32, name: String, href: Option<String>, at: Option<At> },
+    Click { id: u32, name: String, href: Option<String>, at: Option<At>, files: Option<Files> },
     /// Becomes a `Click` as soon as the page said what is there, and is one
     /// in all that follows.
-    ClickAt { x: f64, y: f64 },
+    ClickAt { x: f64, y: f64, files: Option<Files> },
     Scroll { way: Way, screens: u32, id: Option<u32> },
     Type { id: u32, name: String, text: String, password: bool },
     /// `id`: `None` for the page itself, and until it is known what has the
@@ -732,10 +797,11 @@ impl Act {
         Some(match command {
             Command::Open(url) => Act::Open { url, link: None },
             Command::Read(ids) => Act::Read(ids),
-            Command::Click(id) => Act::Click { id, name: String::new(), href: None, at: None },
-            Command::ClickAt(x, y) => Act::ClickAt { x, y },
+            Command::Click(id) => Act::Click { id, name: String::new(), href: None, at: None, files: None },
+            Command::ClickAt(x, y) => Act::ClickAt { x, y, files: None },
             Command::Scroll(way, screens, id) => Act::Scroll { way, screens, id },
             Command::AndRead(command) | Command::AndUntil(command, _) => return Act::of(*command),
+            Command::AndFiles(command, files) => return Act::of(*command).map(|act| act.with(files)),
             Command::Part(n) => Act::Part(n),
             Command::Until(until) => Act::Until(until),
             Command::Type(id, text) => Act::Type { id, name: String::new(), text, password: false },
@@ -747,6 +813,19 @@ impl Act {
             Command::ShotMarks(file) => Act::Shot(file, true),
             Command::Wait(_) | Command::Status => return None,
         })
+    }
+
+    /// The same click with files for the page, if there are any.
+    fn with(mut self, paths: Vec<PathBuf>) -> Act {
+        if let Act::Click { files, .. } | Act::ClickAt { files, .. } = &mut self {
+            *files = (!paths.is_empty()).then_some(Files { paths, to: None });
+        }
+        self
+    }
+
+    /// The files that go with it.
+    fn files(&self) -> Option<&Files> {
+        if let Act::Click { files, .. } | Act::ClickAt { files, .. } = self { files.as_ref() } else { None }
     }
 
     fn verb(&self) -> Verb {
@@ -773,7 +852,7 @@ impl Act {
         match self {
             Act::Open { url, .. } => short(url).to_string(),
             Act::Click { id, name, at, .. } => clicks_named(*id, name, at.as_ref()),
-            Act::ClickAt { x, y } => format!("at {x},{y}"),
+            Act::ClickAt { x, y, .. } => format!("at {x},{y}"),
             Act::Scroll { way, screens, id } => {
                 let far = if *screens > 1 { format!(", {screens} screens") } else { String::new() };
                 let of = id.map(|id| format!(", at e{id}")).unwrap_or_default();
@@ -856,7 +935,7 @@ impl Act {
             (Act::Open { url, .. }, true) => format!("{} was loading", short(url)),
             (Act::Click { id, at, .. }, false) => format!("{} was not pressed", clicks(*id, at.as_ref())),
             (Act::Click { id, at, .. }, true) => format!("{} was already pressed", clicks(*id, at.as_ref())),
-            (Act::ClickAt { x, y }, _) => format!("nothing was pressed at {x},{y}"),
+            (Act::ClickAt { x, y, .. }, _) => format!("nothing was pressed at {x},{y}"),
             (Act::Scroll { .. }, false) => "the page was not scrolled".into(),
             (Act::Scroll { .. }, true) => "the page was being scrolled".into(),
             (Act::Type { id, .. }, false) => format!("nothing was typed into e{id}"),
@@ -891,11 +970,11 @@ impl Act {
         if let Act::Download { id, .. } = self { Some(Effect::Download { id: *id, go: false }) } else { None }
     }
 
-    /// The element it lands on, which has to be one it can. Not of a click at
-    /// a point: what is there was found by that.
+    /// The element it lands on, which has to be one it can. A click at a point
+    /// has none until what is there was found by that.
     fn aim(&self) -> Option<u32> {
         match self {
-            Act::Click { id, at: None, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. } => Some(*id),
+            Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. } => Some(*id),
             _ => None,
         }
     }
@@ -1010,6 +1089,11 @@ struct Job {
     expects: Option<Until>,
     /// What the person allowed with it, until it lands.
     allowed: Option<Allowed>,
+    /// What the page gets if it asks for files, from when the step lands until
+    /// it asked or went to another page.
+    files: Option<Files>,
+    /// `gave “a.png” to docs.rs`, once it got them.
+    gave: Option<String>,
     /// What the element is that it lands on, once described.
     kind: Option<ElementKind>,
     /// The page's address as it landed.
@@ -1173,6 +1257,8 @@ impl Job {
             rest: Rest { from: Some(now), ..Rest::default() },
             expects: None,
             allowed: None,
+            files: None,
+            gave: None,
             kind: None,
             from: String::new(),
             its: None,
@@ -1505,10 +1591,10 @@ impl Page {
                 reply(&mut out, &[ticket], &text);
             }
             command => {
-                let (command, More { reads, until }) = command.first();
+                let (command, More { reads, until, files }) = command.first();
                 if let Driver::Paused(_) = self.driver {
                     reply(&mut out, &[ticket], "paused  the person has the page");
-                } else if let Some(act) = Act::of(command) {
+                } else if let Some(act) = Act::of(command).map(|act| act.with(files)) {
                     self.reads.extend(reads.then_some(ticket));
                     let by = match act {
                         // The command line waits a little longer for these.
@@ -1602,6 +1688,8 @@ impl Page {
             if job.leads() {
                 // The form was sent, or its page is gone.
                 job.sends = None;
+                // So is the one that was to get the files.
+                job.files = None;
                 other = true;
                 job.came = !matches!(job.act, Act::Open { .. }) || !self.theirs;
                 // Its own end is waited for, whatever the one before was at:
@@ -1647,7 +1735,7 @@ impl Page {
             out.push(Effect::Redraw);
         }
         // What was asked about is gone with its page.
-        if self.asked.as_ref().is_some_and(|a| matches!(a.prompt.ask, Ask::Submit { .. } | Ask::Password { .. }))
+        if self.asked.as_ref().is_some_and(|a| matches!(a.prompt.ask, Ask::Submit { .. } | Ask::Password { .. } | Ask::Files { .. }))
             && let Some(asked) = self.asked.take()
         {
             self.note(asked.line, "page left");
@@ -1873,6 +1961,60 @@ impl Page {
                 out.push(Effect::Redraw);
             }
         }
+        self.settle(out, now)
+    }
+
+    /// The page an agent drives asks for files, as question `id`. `host`: the
+    /// one of the frame that asks. It gets those the person allowed with the
+    /// step under way, once; `find` looks each up again (see `sendable`).
+    pub fn files_asked(&mut self, id: u64, host: &str, many: bool, folders: bool, find: impl Fn(&Path) -> Result<PathBuf, String>, now: Instant) -> Vec<Effect> {
+        const ASK: &str = "the page asked for a file, which only the person can choose, once they take over";
+        let mut out = vec![Effect::Files { id, files: None }];
+        let job = self.job.as_mut().filter(|job| job.leads());
+        if let Some(job) = &job
+            && job.gave.is_some()
+        {
+            // The step did what it was to do all the same.
+            self.untold = Some("the page asked for files once more, and got none".into());
+            return self.settle(out, now);
+        }
+        let Some((job, Files { paths, to })) = job.and_then(|job| job.files.take().map(|files| (job, files))) else {
+            let again = if folders { "" } else { "; or click it again with --file PATH" };
+            out.extend(self.refused("", &format!("{ASK}{again}"), now));
+            return out;
+        };
+        let to = to.unwrap_or_default();
+        let why = if folders {
+            Some(ASK.to_string())
+        } else if to.trim_matches(['[', ']']) != host.trim_matches(['[', ']']) {
+            let asks = if host.is_empty() { "another site" } else { host };
+            Some(format!("a page of {asks} inside this one asked for the file, which was for {to}, so it got none"))
+        } else if !many && paths.len() > 1 {
+            Some(format!("the page takes one file, so it got none of the {}", paths.len()))
+        } else {
+            paths.iter().find_map(|path| match find(path) {
+                Ok(found) if found == *path => None,
+                Ok(_) => Some(format!("{}: that is another file now, so the page got none", tidy(&path.to_string_lossy()))),
+                Err(why) => Some(why),
+            })
+        };
+        if let Some(why) = why {
+            out.extend(self.refused("", &why, now));
+            return out;
+        }
+        job.gave = Some(format!("gave {} to {to}", file_names(&paths)));
+        // What the page does with them is the step's doing too, and only
+        // begins now.
+        job.rest.landed = job.rest.landed.map(|_| now);
+        job.rest.runs = false;
+        job.rest.quiets.clear();
+        if job.stage == Stage::Expect {
+            job.its = job.its.map(|_| now + LATE);
+        } else if matches!(job.stage, Stage::Load { quiet: Some(_) } | Stage::Settle { .. } | Stage::Ago(_)) {
+            self.watching = None;
+            self.settles(now);
+        }
+        out[0] = Effect::Files { id, files: Some(paths) };
         self.settle(out, now)
     }
 
@@ -2400,7 +2542,7 @@ impl Page {
                 if !own.open.is_empty() || own.ended.is_some_and(|at| now < at + SOON) {
                     return;
                 }
-                let nothing = idle && !own.any && !job.came && job.focus.is_none() && job.from == self.state.url;
+                let nothing = idle && !own.any && !job.came && job.gave.is_none() && job.focus.is_none() && job.from == self.state.url;
                 if job.expects.is_some() {
                     return self.expects(now);
                 }
@@ -2466,6 +2608,7 @@ impl Page {
     fn lands(&mut self, now: Instant) {
         let loaded = self.state.loading;
         if let Some(job) = &mut self.job {
+            job.files = job.act.files().filter(|f| f.to.is_some()).cloned();
             job.rest = Rest { loaded, from: Some(now), ..Rest::default() };
             job.from.clone_from(&self.state.url);
         }
@@ -2484,6 +2627,7 @@ impl Page {
                 self.numbering.push(tag);
                 tag
             }
+            Act::Click { id, at: Some(At { x, y, .. }), .. } => self.eval(pagescript::describe_again(id, x, y), out),
             Act::Click { id, .. } | Act::Type { id, .. } => self.eval(pagescript::describe(id), out),
             _ => return,
         };
@@ -2604,6 +2748,9 @@ impl Page {
                 };
                 there.then(|| until.script(n))
             }
+            // The room the question took from the page may not be back yet, and
+            // the point is another one until it is.
+            (Act::Click { id, at: Some(At { x, y, size: Some(size), .. }), .. }, Stage::Aim { .. }) => Some(pagescript::aim_at(n, *id, (*x, *y), *size)),
             (act, Stage::Aim { .. }) => act.aim().map(|id| pagescript::aim(n, id, matches!(act, Act::Click { .. }))),
             (_, Stage::Expect) => {
                 let until = job.expects.as_ref()?;
@@ -2774,7 +2921,7 @@ impl Page {
             Ask::Site { url, .. } => host(url),
             Ask::Submit { submit, .. } => host(&submit.action),
             // No site to go to.
-            Ask::Password { .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
+            Ask::Password { .. } | Ask::Download { .. } | Ask::Files { .. } | Ask::Permission { .. } => None,
         };
         if answer == Answer::Deny {
             self.note(line, "not allowed");
@@ -2814,18 +2961,25 @@ impl Page {
         job.rest.loaded = self.state.loading;
         match &held {
             Act::Click { .. } | Act::Press { .. } | Act::Type { .. } => {
-                let sends = match prompt.ask {
-                    Ask::Submit { submit, .. } => Some(submit.action),
-                    _ => None,
+                job.allowed = match prompt.ask {
+                    Ask::Submit { submit, .. } => Some(Allowed { sends: Some(submit.action), to }),
+                    // Only the files are: what the click does is asked about
+                    // as ever, once it is described again.
+                    Ask::Files { host, .. } => {
+                        if let Act::Click { files: Some(files), .. } = &mut job.act {
+                            files.to = Some(host);
+                        }
+                        None
+                    }
+                    _ => Some(Allowed { sends: None, to }),
                 };
-                job.allowed = Some(Allowed { sends, to });
                 // The page went on while the person read: it is looked at once
                 // more before the step lands. Until it does nothing is allowed.
                 job.stage = Stage::Aim { until: now + AIMS };
                 let aims = held.aim().is_some();
                 self.job = Some(job);
                 if !aims {
-                    self.lands_allowed(now, &mut out);
+                    self.aimed(now, &mut out);
                 }
             }
             Act::Open { url, .. } => {
@@ -2925,6 +3079,9 @@ impl Page {
                     self.eval(pagescript::stay(), &mut out);
                 }
                 let mut text = format!("paused  the person took over, {}", job.act.cut(begun));
+                if let Some(gave) = &job.gave {
+                    text.push_str(&format!("\nnote  {gave}"));
+                }
                 if let Some(told) = &job.told {
                     text.push_str(&format!("\nnote  the step before that was done: {}", told.lines().next().unwrap_or_default()));
                 }
@@ -2949,10 +3106,10 @@ impl Page {
             reply(&mut out, &asked.waiters, &text);
             out.extend(asked.held.no_download());
             wanted = match asked.prompt.ask {
-                Ask::Submit { id, .. } | Ask::Site { link: Some((id, _)), .. } => Some((id, "press")),
+                Ask::Submit { id, .. } | Ask::Files { id, at: None, .. } | Ask::Site { link: Some((id, _)), .. } => Some((id, "press")),
                 Ask::Password { id, key: Some(_), .. } => Some((id, "press a key in")),
                 Ask::Password { id, .. } => Some((id, "type into")),
-                Ask::Site { link: None, .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
+                Ask::Site { link: None, .. } | Ask::Files { .. } | Ask::Download { .. } | Ask::Permission { .. } => None,
             };
         }
         if let Some((id, ..)) = self.offered.take() {
@@ -3480,7 +3637,7 @@ impl Page {
                 }
             }
             Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::ClickAt { .. } | Act::Scroll { .. } if self.goes_on() => self.finish(GOES_ON.into(), out),
-            Act::ClickAt { x, y } => {
+            Act::ClickAt { x, y, .. } => {
                 let tag = self.eval(pagescript::describe_at(x, y, self.next), out);
                 self.numbering.push(tag);
                 self.stage(Stage::Describe(tag), now);
@@ -3587,10 +3744,11 @@ impl Page {
         let label = tidy(&target.name);
         let line = job.line;
         job.kind = Some(target.kind);
-        if let Act::ClickAt { x, y } = job.act {
+        if let Act::ClickAt { x, y, files } = &mut job.act {
             let Some(id) = target.id else { return self.finish("error  there is nothing to click there".into(), out) };
             // A click on that element from here on, with all that is asked of one.
-            job.act = Act::Click { id, name: String::new(), href: None, at: Some(At { x, y, what: target.what.clone() }) };
+            let at = Some(At { x: *x, y: *y, what: target.what.clone(), size: target.size });
+            job.act = Act::Click { id, name: String::new(), href: None, at, files: files.take() };
         }
         if target.inside {
             out.push(Effect::ActsInside);
@@ -3632,7 +3790,21 @@ impl Page {
                 let tag = self.fill(id, &text, false, out);
                 self.stage(Stage::Fill(tag), now);
             }
-            Act::Click { id, ref at, .. } => {
+            Act::Click { id, ref at, ref files, .. } => {
+                if let Some(files) = files {
+                    if let Some(to) = target.href.as_deref().and_then(host).filter(|to| !self.reachable(to)) {
+                        return self.finish(format!("error  {} leads to {to}, which has to be opened without --file", clicks(id, at.as_ref())), out);
+                    }
+                    if files.to.is_none() {
+                        if target.submit.is_some() {
+                            // Asked about next: it may not be sent meanwhile.
+                            out.push(Effect::Acts);
+                        }
+                        let host = host(self.here()).unwrap_or_default();
+                        let at = at.as_ref().filter(|at| at.what.is_some()).map(|at| clicks(id, Some(at)));
+                        return self.ask(Ask::Files { id, name: label, at, files: files.paths.clone(), host }, None, out);
+                    }
+                }
                 if let Some(submit) = target.submit {
                     // The page may not send by itself what is asked about.
                     out.push(Effect::Acts);
@@ -3720,6 +3892,7 @@ impl Page {
             Act::Click { id, name, at: Some(at), .. } => format!(", clicked {}", clicks_named(*id, name, Some(at))),
             _ => String::new(),
         };
+        let gave = job.gave.as_ref().map(|gave| format!(", {gave}")).unwrap_or_default();
         // On another page something else has it.
         let focus = job.focus.take().filter(|_| !job.arrived);
         if let (Act::Back | Act::Forward, Some(line)) = (&job.act, job.line) {
@@ -3727,7 +3900,7 @@ impl Page {
             self.rewrite(line, text);
         }
         let focus = focus.map(|(id, name)| format!(", the focus is on {}", named(id, &tidy(&name))));
-        self.finish(format!("ok  {}{clicked}{}", self.name(), focus.unwrap_or_default()), out);
+        self.finish(format!("ok  {}{clicked}{gave}{}", self.name(), focus.unwrap_or_default()), out);
     }
 
     /// The page's title in quotes, or its address when it has none.
@@ -3839,6 +4012,15 @@ impl Page {
         {
             text.push_str(&format!("\nnote  {note}"));
         }
+        match (&job.gave, job.act.files()) {
+            // Most say so in their first line.
+            (Some(gave), _) if !text.lines().next().is_some_and(|head| head.contains(gave.as_str())) => text.push_str(&format!("\nnote  {gave}")),
+            (None, Some(files)) if matches!(word, "ok" | "timed-out") => {
+                let were = if files.paths.len() == 1 { "was" } else { "were" };
+                text.push_str(&format!("\nnote  the page asked for no file, so {} {were} not given", file_names(&files.paths)));
+            }
+            _ => {}
+        }
         if job.act.acts() && job.rest.landed.is_some() {
             let rest = std::mem::take(&mut job.rest);
             self.after = Some(After { changing: rest.changing, noun: job.act.noun(), rest });
@@ -3907,6 +4089,7 @@ impl Page {
     /// nothing runs until the person answers. `held`: what an allowed prompt
     /// does, when it is not that step itself.
     fn ask(&mut self, ask: Ask, held: Option<Act>, out: &mut Vec<Effect>) {
+        let gave = self.job.as_mut().and_then(|job| job.gave.take());
         let (line, tickets, prior, act, patience, expects) = match self.job.take() {
             Some(job) => (job.line, job.tickets, job.prompt, Some(job.act), job.patience, job.expects),
             None => (None, Vec::new(), None, None, PATIENCE, None),
@@ -3914,7 +4097,10 @@ impl Page {
         let Some(held) = held.or(act) else { return };
         self.prompts += 1;
         let prompt = Prompt { id: self.prompts, ask };
-        let text = needs_permission(&prompt);
+        let mut text = needs_permission(&prompt);
+        if let Some(gave) = gave {
+            text.push_str(&format!("\nnote  {gave}"));
+        }
         let (wants, next, marked) = match &prompt.ask {
             Ask::Site { link, url, .. } => {
                 let wants = format!("open {}", host(url).unwrap_or_default());
@@ -3926,6 +4112,9 @@ impl Page {
             Ask::Submit { id, name, .. } => (format!("press {}", named(*id, name)), format!("press e{id}"), Some(*id)),
             Ask::Password { id, name, .. } => (format!("type into {}", named(*id, name)), format!("type into e{id}"), Some(*id)),
             Ask::Download { name, .. } => (format!("download {}", quoted(&tidy(name))), "download a file".into(), None),
+            Ask::Files { id, at, files, host, .. } => {
+                (gives(files, host), format!("give {} to {}", count(files.len(), "file"), tidy(host)), at.is_none().then_some(*id))
+            }
             Ask::Permission { what, .. } => ((*what).to_string(), (*what).to_string(), None),
         };
         self.now = format!("{next}, if you allow it");
@@ -4206,9 +4395,21 @@ fn needs_permission(prompt: &Prompt) -> String {
         Ask::Password { key: Some(key), .. } => format!("press {} in a password field", key.name()),
         Ask::Password { .. } => "type into a password field".into(),
         Ask::Download { name, host, .. } => format!("download {} from {}", quoted(&tidy(name)), tidy(host)),
+        Ask::Files { files, host, .. } => gives(files, host),
         Ask::Permission { what, .. } => (*what).to_string(),
     };
     format!("needs-permission p{}  {what}", prompt.id)
+}
+
+/// `give “a.png”, “b.png” to docs.rs`.
+fn gives(files: &[PathBuf], host: &str) -> String {
+    format!("give {} to {}", file_names(files), tidy(host))
+}
+
+/// The names of `files` without their folders.
+fn file_names(files: &[PathBuf]) -> String {
+    let name = |f: &PathBuf| quoted(&tidy(&f.file_name().unwrap_or_default().to_string_lossy()));
+    files.iter().map(name).collect::<Vec<_>>().join(", ")
 }
 
 fn no_answer(e: &str) -> String {
@@ -5279,6 +5480,273 @@ mod tests {
         // The step is over, and so is what was allowed for it.
         let Some(Effect::Guard(Some(hosts))) = p.out.first() else { panic!("{:?}", p.out) };
         assert!(!hosts.contains(&"pay.example".to_string()));
+    }
+
+    fn files(list: &[&str]) -> Vec<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    fn with_files(command: Command, list: &[&str]) -> Command {
+        Command::AndFiles(Box::new(command), files(list))
+    }
+
+    fn button() -> serde_json::Value {
+        json!({ "kind": "button", "name": "Upload", "href": null, "password": false, "submit": null })
+    }
+
+    const HOST: &str = "docs.nyx.test";
+
+    impl Pane {
+        /// The page asks for files as question 9; what it got.
+        fn asks_files(&mut self, host: &str, many: bool, folders: bool) -> Option<Vec<PathBuf>> {
+            self.out = self.page.files_asked(9, host, many, folders, |f| Ok(f.to_path_buf()), self.now);
+            self.got()
+        }
+
+        fn got(&self) -> Option<Vec<PathBuf>> {
+            let got: Vec<_> = self.out.iter().filter_map(|e| if let Effect::Files { id: 9, files } = e { Some(files.clone()) } else { None }).collect();
+            assert_eq!(got.len(), 1, "one answer in {:?}", self.out);
+            got[0].clone()
+        }
+    }
+
+    /// Element 5 is clicked with `list`, as the person allowed; ticket 3 waits.
+    fn clicked_with(list: &[&str]) -> Pane {
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::Click(5), list));
+        p.answer_eval(button());
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        p.answer_eval(button());
+        assert!(p.ran(pagescript::click(5)));
+        p
+    }
+
+    #[test]
+    fn files_are_given_once_the_person_allows_it() {
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(button());
+        assert_eq!(p.said(2), "needs-permission p1  give “a.png” to docs.nyx.test");
+        assert!(!p.ran(pagescript::click(5)));
+        let ask = Ask::Files { id: 5, name: "Upload".into(), at: None, files: files(&["/w/a.png"]), host: HOST.into() };
+        assert_eq!(p.prompt().map(|p| &p.ask), Some(&ask));
+        assert_eq!(p.log()[1], (Verb::Ask, "give “a.png” to docs.nyx.test", "waiting for you"));
+        p.run(3, Command::Wait(Some(1)));
+        // Never for good.
+        p.answer(Answer::Always);
+        assert!(p.out.is_empty() && p.prompt().is_some());
+        p.answer(Answer::Once);
+        // It is looked at again: it may do something else by now.
+        assert!(p.ran(pagescript::describe(5)) && !p.ran(pagescript::click(5)));
+        p.answer_eval(button());
+        assert!(p.ran(pagescript::click(5)));
+        assert_eq!(p.asks_files(HOST, false, false), Some(files(&["/w/a.png"])));
+        assert!(p.silent());
+        // Only once.
+        assert_eq!(p.asks_files(HOST, false, false), None);
+        assert!(p.silent());
+        let tag = p.page.job.as_ref().and_then(|job| if let Stage::Press(tag) = job.stage { Some(tag) } else { None });
+        p.answer_tag(tag.unwrap(), done());
+        p.pass(400);
+        assert_eq!(p.said(3), "ok  “Surface”, gave “a.png” to docs.nyx.test\nnote  the page asked for files once more, and got none");
+        // The next click asks anew.
+        p.run(4, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(button());
+        assert_eq!(p.said(4), "needs-permission p2  give “a.png” to docs.nyx.test");
+        p.run(5, Command::Wait(Some(2)));
+        p.answer(Answer::Deny);
+        assert_eq!(p.said(5), DENIED);
+        assert!(p.page.job.is_none());
+    }
+
+    #[test]
+    fn files_the_page_does_not_ask_for_are_dropped_with_the_step() {
+        let mut p = clicked_with(&["/w/a.png", "/w/b.png"]);
+        p.answer_eval(done());
+        p.pass(400);
+        assert_eq!(p.said(3), "ok  “Surface”\nnote  the page asked for no file, so “a.png”, “b.png” were not given");
+        assert_eq!(p.asks_files(HOST, true, false), None);
+        // The next step without files is told how.
+        p.run(4, Command::Click(5));
+        p.answer_eval(button());
+        assert_eq!(p.asks_files(HOST, true, false), None);
+        assert_eq!(
+            p.said(4),
+            "error  the page asked for a file, which only the person can choose, once they take over; or click it again with --file PATH"
+        );
+    }
+
+    #[test]
+    fn files_go_only_to_what_was_allowed() {
+        let two = ["/w/a.png", "/w/b.png"];
+        for (list, host, many, folders, says) in [
+            (&two[..], HOST, false, false, "error  the page takes one file, so it got none of the 2"),
+            (&two[..1], HOST, true, true, "error  the page asked for a file, which only the person can choose, once they take over"),
+            (&two[..1], "ads.test", false, false, "error  a page of ads.test inside this one asked for the file, which was for docs.nyx.test, so it got none"),
+        ] {
+            let mut p = clicked_with(list);
+            assert_eq!(p.asks_files(host, many, folders), None);
+            assert_eq!(p.said(3), says);
+            assert_eq!(p.asks_files(HOST, true, false), None, "the step is over");
+        }
+        assert_eq!(clicked_with(&two).asks_files(HOST, true, false), Some(files(&two)));
+        // Gone, or a link to another one by now.
+        for (find, says) in [(Err("/w/a.png: there is no such file".to_string()), "no such file"), (Ok("/w/key".into()), "another file now")] {
+            let mut p = clicked_with(&two[..1]);
+            p.out = p.page.files_asked(9, HOST, false, false, |_| find.clone(), p.now);
+            assert_eq!(p.got(), None);
+            assert!(p.said(3).starts_with("error  /w/a.png: ") && p.said(3).contains(says), "{:?}", p.out);
+        }
+    }
+
+    #[test]
+    fn files_are_dropped_by_another_page_and_by_taking_over() {
+        let mut p = clicked_with(&["/w/a.png"]);
+        p.answer_eval(done());
+        p.comes("https://docs.nyx.test/next", "Next");
+        assert_eq!(p.asks_files(HOST, false, false), None);
+        assert!(p.said(3).starts_with("error  the page asked for a file"));
+        let mut p = clicked_with(&["/w/a.png"]);
+        p.take_over();
+        assert_eq!(p.said(3), "paused  the person took over, e5 was already pressed");
+        p.hand_back();
+        p.answer_eval(changes(&[], None));
+        assert_eq!(p.asks_files(HOST, false, false), None);
+        // Given by then: the agent hears of it.
+        let mut p = clicked_with(&["/w/a.png"]);
+        assert!(p.asks_files(HOST, false, false).is_some());
+        p.take_over();
+        assert_eq!(p.said(3), "paused  the person took over, e5 was already pressed\nnote  gave “a.png” to docs.nyx.test");
+        // The prompt goes with its page.
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(button());
+        p.run(3, Command::Wait(Some(1)));
+        p.comes("https://docs.nyx.test/next", "Next");
+        assert!(p.prompt().is_none());
+    }
+
+    #[test]
+    fn a_file_given_late_in_the_step_is_waited_for() {
+        let mut p = clicked_with(&["/w/a.png"]);
+        p.changes = true;
+        p.answer_eval(done());
+        p.pass(100);
+        assert!(p.asks_files(HOST, false, false).is_some() && p.silent());
+        // What it sends then is the step's doing.
+        p.pass(20);
+        p.fetches(&[load(1, p.now, None)]);
+        p.changes = false;
+        p.pass(1000);
+        assert!(p.silent());
+        p.fetches(&[load(1, p.now - Duration::from_millis(500), Some(p.now))]);
+        p.pass(1000);
+        assert_eq!(p.said(3), "ok  “Surface”, gave “a.png” to docs.nyx.test");
+    }
+
+    #[test]
+    fn a_click_with_files_still_asks_all_that_one_without_does() {
+        // A button that sends its form: the files first, then the form.
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        assert!(p.said(2).starts_with("needs-permission p1  give") && p.out.contains(&Effect::Acts));
+        p.run(3, Command::Wait(Some(1)));
+        p.answer(Answer::Once);
+        p.answer_eval(form("https://docs.nyx.test/report"));
+        assert_eq!(p.said(3), "needs-permission p2  submit form");
+        assert!(!p.ran(pagescript::click(5)));
+        p.answer(Answer::Once);
+        assert!(p.ran(pagescript::click(5)));
+        assert!(p.asks_files(HOST, false, false).is_some());
+        // A link to a new site takes no file along.
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::Click(5), &["/w/a.png"]));
+        p.answer_eval(link("News", "https://other.test/x"));
+        assert_eq!(p.said(2), "error  e5 leads to other.test, which has to be opened without --file");
+    }
+
+    /// Something with no reference is clicked at 1,2 of a page that shows
+    /// 896x721, and the person allowed it. The page has not its room back.
+    fn allowed_at_a_point(target: serde_json::Value, list: &[&str]) -> (Pane, u64) {
+        let mut p = Pane::open();
+        p.run(2, with_files(Command::ClickAt(1.0, 2.0), list));
+        let mut target = there(target, Some("canvas"));
+        target["size"] = json!([896, 721]);
+        p.answer_eval(target);
+        assert!(p.said(2).starts_with("needs-permission p1  "));
+        p.run(3, Command::Wait(Some(1)));
+        p.hindered = true;
+        p.answer(Answer::Once);
+        let tag = p.tag_of("aimAt");
+        assert!(p.ran(pagescript::aim_at(tag, 14, (1.0, 2.0), (896.0, 721.0))));
+        // Something else is there until then: nothing is asked of it.
+        p.answer_tag(tag, json!({ "holds": false }));
+        p.pass(500);
+        assert!(p.silent() && !p.ran(pagescript::describe_again(14, 1.0, 2.0)) && !p.ran(pagescript::click_at(14, 1.0, 2.0)));
+        (p, tag)
+    }
+
+    #[test]
+    fn a_click_at_a_point_lands_once_the_page_has_its_room_back() {
+        let (mut p, tag) = allowed_at_a_point(button(), &["/w/a.png"]);
+        p.out = p.page.holds(tag, false, p.now);
+        assert!(p.ran(pagescript::describe_again(14, 1.0, 2.0)));
+        p.answer_eval(there(button(), Some("canvas")));
+        assert!(p.ran(pagescript::click_at(14, 1.0, 2.0)));
+        let click = p.tag_of("click");
+        assert_eq!(p.asks_files(HOST, false, false), Some(files(&["/w/a.png"])));
+        p.answer_tag(click, done());
+        p.pass(400);
+        assert_eq!(p.said(3), "ok  “Surface”, clicked <canvas> at 1,2, gave “a.png” to docs.nyx.test");
+        // The same for a form, which is not described again.
+        let (mut p, tag) = allowed_at_a_point(form("https://docs.nyx.test/report"), &[]);
+        p.out = p.page.holds(tag, false, p.now);
+        assert!(p.ran(pagescript::click_at(14, 1.0, 2.0)) && !p.ran(pagescript::describe_again(14, 1.0, 2.0)));
+        // It never means the same again.
+        let (mut p, _) = allowed_at_a_point(button(), &["/w/a.png"]);
+        p.pass(AIMS.as_millis() as u64);
+        let why = "something else is at 1,2 now, so nothing was clicked; look at it again";
+        p.answer_tag(p.tag_of("missed"), json!({ "error": why }));
+        assert_eq!(p.said(3), format!("error  {why}"));
+        assert_eq!(p.asks_files(HOST, false, false), None);
+    }
+
+    #[test]
+    fn files_of_a_click_are_parsed() {
+        let parse = |list: &[&str]| parse_command(&words(list));
+        let one = with_files(Command::Click(5), &["/w/a.png"]);
+        assert_eq!(parse(&["click", "e5", "--file", "/w/a.png"]), Ok(one.clone()));
+        assert_eq!(parse(&["click", "--file=/w/a.png", "e5"]), Ok(one.clone()));
+        assert_eq!(parse(&["click", "--at", "1,2", "--file", "/w/a", "--file", "/w/b"]), Ok(with_files(Command::ClickAt(1.0, 2.0), &["/w/a", "/w/b"])));
+        let all = parse(&["click", "e5", "--read", "--file", "/w/a.png", "--until-text", "--file"]);
+        assert_eq!(all, Ok(and_read(until(one, Until::Text("--file".into())))));
+        for bad in [&["click", "e5", "--file"][..], &["click", "e5", "--file", ""], &["click", "e5", "--file", "a.png"], &["click", "--file", "/w/a"]] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse(&["press", "Return", "--file", "/w/a"]), Err("--file goes with click only".into()));
+        assert_eq!(parse(&["type", "e4", "--file"]), Ok(Command::Type(4, "--file".into())));
+    }
+
+    #[test]
+    fn only_a_file_that_can_be_read_is_given() {
+        let dir = std::env::temp_dir().join(format!("nyx-sendable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.canonicalize().unwrap().join("a.png");
+        std::fs::write(&real, "x").unwrap();
+        let link = dir.join("link.png");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // The person is to see the file that is sent, not a link to it.
+        assert_eq!(sendable(&link), Ok(real.clone()));
+        assert!(sendable(&dir).unwrap_err().contains("is a folder"));
+        assert!(sendable(&dir.join("none")).unwrap_err().ends_with("none: there is no such file"));
+        assert!(sendable(Path::new("/dev/null")).unwrap_err().contains("no regular file"));
+        let more = |file: &Path| More { files: vec![file.into()], ..More::default() }.found();
+        assert_eq!(more(&link).map(|m| m.files), Ok(vec![real]));
+        assert!(more(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

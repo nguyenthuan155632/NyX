@@ -1018,6 +1018,8 @@ fn full_sheet(ui: &mut Ui, w: f32, prompt: &Prompt, (name, private): (&str, bool
             vec![(keep_end(ui, &clean(host), mono.0, mono.1, inner), mono), (" wants to download this file".into(), word)]
         }
         Ask::Download { .. } => by_agent(" download this file?"),
+        Ask::Files { files, .. } if files.len() > 1 => by_agent(" give these files to the site?"),
+        Ask::Files { .. } => by_agent(" give this file to the site?"),
         // The page asks, not an agent.
         Ask::Permission { host, what } => vec![(keep_end(ui, &clean(host), mono.0, mono.1, inner), mono), (format!(" wants to {what}"), word)],
     };
@@ -1137,6 +1139,7 @@ fn element(s: f32, id: u32, name: &str) -> Runs {
 fn values(ui: &mut Ui, ask: &Ask, vw: f32, amount: Amount) -> Says {
     const ADDRESS: &str = "Make this pane bigger to read the whole address";
     const FILE: &str = "Make this pane bigger to read the whole name";
+    const PATHS: &str = "Make this pane bigger to read where all the files are";
     const FORM: &str = "Make this pane bigger to read all that is sent";
     let s = ui.s;
     let plain = (Font::Ui, 13.0 * s, TEXT);
@@ -1199,6 +1202,29 @@ fn values(ui: &mut Ui, ask: &Ask, vw: f32, amount: Amount) -> Says {
             let (action, left) = wrap(ui, &save, vw, amount.address(ACTION_LINES).0, true);
             let from = vec![vec![(keep_end(ui, &clean(host), bold.0, bold.1, vw), bold)]];
             Says { lines: vec![("Action", Value::Lines(action)), ("From", Value::Lines(from))], cut: (left > 0).then_some(FILE) }
+        }
+        Ask::Files { id, name, at, files, host } => {
+            let mut action: Runs = vec![("Click ".into(), plain)];
+            match at {
+                Some(at) => action.push((clean(at), plain)),
+                None => action.extend(element(s, *id, name)),
+            }
+            let action = wrap(ui, &action, vw, FIELD_LINES, false).0;
+            // Each with all of its path, or none can be given.
+            let cap = amount.address(ACTION_LINES).0;
+            let (mut paths, mut whole) = (Vec::new(), true);
+            for file in files {
+                let (lines, left) = wrap(ui, &vec![(clean(&file.to_string_lossy()), plain)], vw, cap, true);
+                paths.extend(lines);
+                if left > 0 || paths.len() > cap {
+                    whole = false;
+                    break;
+                }
+            }
+            paths.truncate(cap);
+            let to = vec![vec![(keep_end(ui, &clean(host), bold.0, bold.1, vw), bold)]];
+            let lines = vec![("Action", Value::Lines(action)), (if files.len() > 1 { "Files" } else { "File" }, Value::Lines(paths)), ("To", Value::Lines(to))];
+            Says { lines, cut: (!whole).then_some(PATHS) }
         }
         Ask::Permission { host, what } => {
             let action = wrap(ui, &vec![(format!("Let this site {what}"), plain)], vw, FIELD_LINES, false).0;
@@ -1803,6 +1829,11 @@ mod tests {
         Ask::Download { name: name.into(), host: "files.nyx.test".into(), by_page: true }
     }
 
+    fn give(files: &[&str]) -> Ask {
+        let files = files.iter().map(|f| f.into()).collect();
+        Ask::Files { id: 5, name: "Upload".into(), at: None, files, host: "docs.nyx.test".into() }
+    }
+
     fn camera(host: &str) -> Ask {
         Ask::Permission { host: host.into(), what: "use your camera" }
     }
@@ -1822,6 +1853,8 @@ mod tests {
             Page::asking(form(fields)),
             Page::asking(Ask::Password { id: 7, name: "Password".into(), key: None, chars: 14, host: "docs.nyx.test".into() }),
             Page::asking(download("report.pdf")),
+            Page::asking(give(&["/Users/me/a.png"])),
+            Page::asking(give(&["/Users/me/a folder/a.png"; 60])),
             Page::asking(download(&"very-long-name-".repeat(200))),
             Page { prompt: Some(Prompt { id: 2, ask: camera("maps.nyx.test") }), ..Page::person() },
             Page { prompt: Some(Prompt { id: 2, ask: sent("report.pdf") }), ..Page::person() },
@@ -2144,6 +2177,25 @@ mod tests {
         assert_eq!(offers(&long, 744.0, 400.0), (true, false, false));
         assert!(drawn(&Page::asking(long.clone()), pane(744.0, 400.0), 1.0, true).text().contains("read the whole name"));
         assert_eq!(offers(&long, 744.0, 1400.0), (true, true, false));
+    }
+
+    #[test]
+    fn files_are_given_only_when_all_of_their_paths_show() {
+        let ask = give(&["/Users/me/a\u{202E}b.png", "/Users/me/.ssh/id"]);
+        let t = drawn(&Page::asking(ask.clone()), pane(744.0, 800.0), 1.0, true).text();
+        assert!(t.contains("Let claude give these files to the site?") && t.contains("Click e5 “Upload”"), "{t}");
+        assert!(t.contains("/Users/me/a\u{FFFD}b.png") && t.contains("/Users/me/.ssh/id") && t.contains("Todocs.nyx.test"), "{t}");
+        assert_eq!(offers(&ask, 744.0, 800.0), (true, true, false));
+        let t = drawn(&Page::asking(give(&["/Users/me/a.png"])), pane(744.0, 800.0), 1.0, true).text();
+        assert!(t.contains("give this file to the site?"), "{t}");
+        let many: Vec<String> = (0..30).map(|i| format!("/Users/me/{i}.png")).collect();
+        let long = format!("/Users/me/{}/end.png", "folder ".repeat(200));
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        for ask in [give(&many), give(&[&long])] {
+            assert_eq!(offers(&ask, 744.0, 450.0), (true, false, false));
+            assert!(drawn(&Page::asking(ask.clone()), pane(744.0, 450.0), 1.0, true).text().contains("Make this pane bigger to read where"));
+            assert_eq!(offers(&ask, 744.0, 1400.0), (true, true, false));
+        }
     }
 
     #[test]
