@@ -146,7 +146,11 @@ pub fn step<R: Row>(entries: &[R], from: usize, delta: isize) -> usize {
     if items.is_empty() {
         return from;
     }
-    let at = items.iter().position(|&i| i == from).unwrap_or(0) as isize;
+    // From a row that is none, the first step is to the next one that way.
+    let at = match items.binary_search(&from) {
+        Ok(at) => at as isize,
+        Err(next) => next as isize - isize::from(delta > 0),
+    };
     items[(at + delta).rem_euclid(items.len() as isize) as usize]
 }
 
@@ -296,6 +300,9 @@ pub struct Menu<T = Target, R = Option<Item>> {
     /// The first entry shown, when the window is too short for all of
     /// them and they scroll.
     pub top: usize,
+    /// It was scrolled by hand since the highlight last moved: it stays
+    /// there, wherever the highlight is.
+    pub by_hand: bool,
     /// Trackpad scrolling not yet worth a whole entry, in pixels.
     pub scroll_px: f64,
 }
@@ -303,7 +310,7 @@ pub struct Menu<T = Target, R = Option<Item>> {
 impl Menu {
     pub fn new(target: Target, at: (f32, f32)) -> Self {
         let entries = entries_for(&target);
-        Menu { highlight: first(&entries), target, entries, at, top: 0, scroll_px: 0.0 }
+        Menu { highlight: first(&entries), target, entries, at, top: 0, by_hand: false, scroll_px: 0.0 }
     }
 
     pub fn has(&self, item: Item) -> bool {
@@ -320,23 +327,30 @@ impl<T, R: Row> Menu<T, R> {
             Some(room) => scroll_to(&self.entries, self.top, self.highlight, room),
             None => 0,
         };
+        self.by_hand = false;
     }
 
-    /// Scroll by `delta` entries in a window `height` points tall. The
-    /// highlight stays on an item in view.
-    pub fn scroll(&mut self, delta: isize, height: f32) {
+    /// Scroll by `delta` entries in a window `height` points tall; whether
+    /// they moved. The highlight stays on an item in view, and with none
+    /// there on a row that does nothing: nothing out of sight is run.
+    pub fn scroll(&mut self, delta: isize, height: f32) -> bool {
         let Some(room) = body(&self.entries, height) else {
             self.top = 0;
-            return;
+            return false;
         };
-        let top = scroll_to(&self.entries, self.top, self.highlight, room);
-        self.top = (top as isize + delta).clamp(0, last_top(&self.entries, room) as isize) as usize;
+        let top = shown_top(&self.entries, self.top, self.highlight, self.by_hand, room);
+        let to = (top as isize + delta).clamp(0, last_top(&self.entries, room) as isize) as usize;
+        if to == top {
+            return false;
+        }
+        (self.top, self.by_hand) = (to, true);
         let end = shown_end(&self.entries, self.top, room);
         if self.highlight < self.top || self.highlight >= end {
             let mut inside = (self.top..end).filter(|&i| self.entries[i].chosen());
             let near = if self.highlight < self.top { inside.next() } else { inside.next_back() };
-            self.highlight = near.unwrap_or(self.highlight);
+            self.highlight = near.unwrap_or(self.top);
         }
+        true
     }
 }
 
@@ -403,6 +417,11 @@ pub fn scroll_to<R: Row>(entries: &[R], top: usize, i: usize, room: f32) -> usiz
         return last;
     }
     top
+}
+
+/// The first entry drawn of a menu whose own is `top`.
+pub fn shown_top<R: Row>(entries: &[R], top: usize, highlight: usize, by_hand: bool, room: f32) -> usize {
+    if by_hand { top.min(last_top(entries, room)) } else { scroll_to(entries, top, highlight, room) }
 }
 
 /// The menu's width and height in points.
@@ -935,8 +954,8 @@ mod tests {
         assert_eq!(seen, [OpenWith, Reveal, CopyPath, CopyRelative, CopyName, Rename, Trash, Open]);
         assert_eq!(e[step(&e, first(&e), -1)], Some(Trash));
         assert_eq!(step(&[None, None], 1, 1), 1, "nothing to step to");
-        // From a separator (a stale index), the first item counts.
-        assert_eq!(e[step(&e, 0, 1)], Some(OpenWith));
+        // From a row that is no item, to the next one that way.
+        assert_eq!((e[step(&e, 0, 1)], e[step(&e, 0, -1)]), (Some(Open), Some(Trash)));
     }
 
     #[test]

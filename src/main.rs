@@ -14,6 +14,7 @@ mod finder;
 mod git;
 mod gitpanel;
 mod groups;
+mod held;
 mod history;
 mod input;
 mod instance;
@@ -899,11 +900,13 @@ struct ChromeKey {
     tab_scroll: usize,
     reveal_active: bool,
     recent: [Option<usize>; groups::Kind::COUNT],
-    /// A web page shows in the active tab.
-    web: bool,
+    /// The chip of the web pages (`commands::Now::web_chip`).
+    web: Option<bool>,
     popup: Option<popup::Popup>,
     /// The tip shown: its button, the name and the keys.
     tip: Option<(Hit, String, &'static str)>,
+    /// The native views it keeps off: they would hide it.
+    tip_clear: Vec<Rect>,
 }
 
 /// What a web pane's chrome depends on: the pane, its changes (`Web::rev`),
@@ -953,6 +956,7 @@ struct StatusKey {
     changed: usize,
     process: Option<String>,
     command: Option<(String, bool)>,
+    says: Option<String>,
     segments: Vec<String>,
     cols: usize,
     lines: usize,
@@ -1132,6 +1136,27 @@ impl Win {
         self.find.is_some() || !preview
     }
 
+    /// What of NyX over the panes gets the next key, in the order of
+    /// `App::key`.
+    fn taker(&self) -> held::Taker {
+        use held::Taker;
+        if self.tabs.iter().any(|t| t.rename.is_some()) {
+            Taker::Rename
+        } else if self.popup.is_some() {
+            Taker::Popup
+        } else if self.sidebar.menu.is_some() {
+            Taker::SidebarMenu
+        } else if self.sidebar.edit.is_some() {
+            Taker::SidebarField
+        } else if self.finder.is_some() {
+            Taker::Finder
+        } else if self.history.is_some() {
+            Taker::History
+        } else {
+            Taker::Below
+        }
+    }
+
     /// A menu is open: the sidebar's, or one of the title bar or a page's
     /// address row.
     fn menu_open(&self) -> bool {
@@ -1267,6 +1292,8 @@ struct App {
     glass_flash: status::Flash,
     /// What the status bar says for a moment.
     says: (String, status::Flash),
+    /// What took the key that is down, in any window.
+    held: held::Held,
     /// Startup work begun before the event loop.
     early: Option<startup::Early>,
     /// The first shell, started before the first window; it joins that window.
@@ -2212,7 +2239,7 @@ impl App {
     /// name) close, so an editor's question there can be answered; nor
     /// does the Git panel hide the pane (`git_lets_go`).
     fn give_keys_to_pane(&mut self, wid: WindowId) {
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         self.git_lets_go(wid, true);
         if let Some(win) = self.windows.get_mut(&wid) {
             win.sidebar.focused = false;
@@ -2740,7 +2767,7 @@ impl App {
         self.relayout(wid);
         let now = self.focused_pane(wid);
         if now != before {
-            self.drop_sidebar_popups(wid);
+            self.drop_menus(wid);
             // An address left half edited stays as it was.
             if let Some(id) = before {
                 self.leave_web_fields(id);
@@ -3012,10 +3039,8 @@ impl App {
                 command: shell
                     .and_then(|p| p.commands.last)
                     .map(|c| (c.label(), c.failed())),
-                segments: {
-                    let says = self.says.1.visible(Instant::now()).then(|| self.says.0.clone());
-                    says.into_iter().chain(shell.map_or_else(Vec::new, |p| p.segments.texts())).collect()
-                },
+                says: self.says.1.visible(Instant::now()).then(|| self.says.0.clone()),
+                segments: shell.map_or_else(Vec::new, |p| p.segments.texts()),
                 cols: shell.map_or(0, |p| p.grid.0),
                 lines: shell.map_or(0, |p| p.grid.1),
                 pane_count: win.rects.len(),
@@ -3056,12 +3081,13 @@ impl App {
             tab_scroll: win.tab_scroll[active_kind.index()],
             reveal_active: win.reveal_active,
             recent: groups::Kind::ALL.map(|k| self.recent_tab(win, k)),
-            web: win.tabs.get(win.active).is_some_and(|t| t.showing().into_iter().any(|id| self.web(id).is_some())),
+            web: win.tabs.get(win.active).map_or(Some(false), |t| self.webs_of(t).web_chip()),
             popup: win.popup.clone().map(|p| popup::Popup { scroll_px: 0.0, ..p }),
             tip: win.tips.shown().and_then(|hit| {
                 let (name, keys) = commands::tip(hit, &self.now(win, self.pane_of(win, hit)))?;
                 Some((hit, name.into_owned(), keys))
             }),
+            tip_clear: Vec::new(),
         }
     }
 
@@ -3087,18 +3113,14 @@ impl App {
             engine: web.engine,
             driven: matches!(web.page.view().driver, browsing::Driver::Agent(_)),
             bigger: tab.and_then(|t| t.bigger(id)),
+            list: web.tools.list.as_ref().map(|l| l.shown.kind),
         });
-        let panes = tab.map(|t| t.tree.ids()).unwrap_or_default();
-        let webs = panes.iter().filter(|&&id| self.web(id).is_some()).count();
-        let hidden = tab.is_some_and(|t| !t.hidden().is_empty());
         let on = |key| self.page_for(win, key, false).is_some();
         commands::Now {
             page,
             preview: pane.and_then(|p| p.previewable().filter(|(k, _)| k.has_source()).map(|_| p.preview.is_some())),
             previewing: pane.is_some_and(|p| p.preview.is_some()),
             text: pane.is_some_and(|p| p.web.is_none() && p.preview.is_none()),
-            web_shown: webs > 0 && !hidden,
-            web_toggles: webpanes::toggled(hidden, webs, panes.len()) != webpanes::Toggle::Nothing,
             take_over: on(webpanes::PageKey::TakeOver),
             hand_back: on(webpanes::PageKey::HandBack),
             waiting: on(webpanes::PageKey::GoTo),
@@ -3110,7 +3132,17 @@ impl App {
             git_expanded: win.git.expanded,
             watermark: self.glass.watermark,
             fullscreen: win.window.fullscreen().is_some(),
+            ..tab.map(|t| self.webs_of(t)).unwrap_or_default()
         }
+    }
+
+    /// Of `now`, whether the web pages of `tab` show and can be hidden.
+    fn webs_of(&self, tab: &Tab) -> commands::Now {
+        let panes = tab.tree.ids();
+        let webs = panes.iter().filter(|&&id| self.web(id).is_some()).count();
+        let hidden = !tab.hidden().is_empty();
+        let web_toggles = webpanes::toggled(hidden, webs, panes.len()) != webpanes::Toggle::Nothing;
+        commands::Now { web_shown: webs > 0 && !hidden, web_toggles, ..commands::Now::default() }
     }
 
     /// Where the native views of the pages and previews of window `wid` lie,
@@ -3136,14 +3168,17 @@ impl App {
 
     /// Rebuild the window's chrome layout if any of its inputs changed.
     fn update_chrome(&mut self, wid: WindowId) {
+        self.refresh_popup(wid);
+        let tip = self.windows.get(&wid).is_some_and(|w| w.tips.shown().is_some());
+        let views = if tip { self.native_views(wid) } else { Vec::new() };
         let Some(win) = self.windows.get(&wid) else {
             return;
         };
-        let key = self.chrome_key(win);
+        let key = ChromeKey { tip_clear: views, ..self.chrome_key(win) };
         if win.chrome.as_ref().is_some_and(|(old, _)| *old == key) {
             return;
         }
-        let tip = key.tip.clone().map(|(hit, name, keys)| ui::TipView { hit, name, keys, views: self.native_views(wid) });
+        let tip = key.tip.clone().map(|(hit, name, keys)| ui::TipView { hit, name, keys, views: key.tip_clear.clone() });
         let (Some(gpu), Some(win)) = (self.gpu.as_mut(), self.windows.get(&wid)) else {
             return;
         };
@@ -3153,6 +3188,7 @@ impl App {
             changed: s.changed,
             process: s.process.clone(),
             command: s.command.clone(),
+            says: s.says.clone(),
             segments: s.segments.clone(),
             cols: s.cols,
             lines: s.lines,
@@ -3287,9 +3323,15 @@ impl App {
         }
         self.sync_previews(wid);
         self.sync_browsers(wid);
+        // A view came or went just now: the tip that shows keeps off it.
+        let tip = self.windows.get(&wid).and_then(|w| w.chrome.as_ref()).filter(|(key, _)| key.tip.is_some()).map(|(key, _)| key.tip_clear.clone());
+        let moved = tip.is_some_and(|clear| clear != self.native_views(wid));
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
+        if moved {
+            win.window.request_redraw();
+        }
         // CPU time to build and encode the frame, smoothed a little. Shown at
         // the next redraw that happens anyway; never a reason to redraw.
         if stats.presented {
@@ -3343,7 +3385,7 @@ impl App {
         }
         let blur_changed = glass.blur.round() != self.glass.blur.round();
         self.glass = glass;
-        self.glass_flash.show(Instant::now());
+        self.glass_flash.show(Instant::now(), status::FLASH);
         for win in self.windows.values() {
             if blur_changed {
                 set_blur_radius(&win.window, glass.blur);
@@ -3373,7 +3415,7 @@ impl App {
     /// The status bars say `what` for a moment.
     fn say(&mut self, what: String) {
         self.says.0 = what;
-        self.says.1.show(Instant::now());
+        self.says.1.show(Instant::now(), status::SAID);
         for win in self.windows.values() {
             win.window.request_redraw();
         }
@@ -3863,7 +3905,7 @@ impl App {
                 }
             }
             Action::ToggleGlass => {
-                self.drop_sidebar_popups(wid);
+                self.drop_menus(wid);
                 let focus = self.focused_pane(wid);
                 self.end_composition(wid, focus);
                 let Some(win) = self.windows.get_mut(&wid) else {
@@ -4007,6 +4049,8 @@ impl App {
                 self.open_web_tab(wid, PERSONS, None, true);
             }
             (Action::Reload, Some((id, true, _))) => {
+                // As its button does.
+                self.cancel_address(id);
                 self.close_web_list(id);
                 self.on_page(id, |page, _| page.reload());
             }
@@ -4144,6 +4188,13 @@ impl App {
             && let Some(win) = self.windows.get_mut(&wid)
         {
             win.drop_tip();
+            let modifier = matches!(
+                event.logical_key,
+                Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::CapsLock | NamedKey::Fn)
+            );
+            if !modifier && !self.held.key(event.repeat, win.mods.super_key(), win.taker()) {
+                return;
+            }
         }
         // A pane whose program ended early closes on any key but Cmd
         // shortcuts and modifiers alone. While the finder, the history or
@@ -4591,7 +4642,7 @@ impl App {
     /// Rename the active tab: its title, selected, in a field in its place.
     fn start_rename(&mut self, wid: WindowId) {
         let focus = self.focused_pane(wid);
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         self.close_finder(wid);
         self.close_history(wid);
         self.end_composition(wid, focus);
@@ -4735,7 +4786,7 @@ impl App {
         }
         // One field over the panes at a time.
         self.close_history(wid);
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         // Composing goes to the pane or the finder, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -4888,7 +4939,7 @@ impl App {
         if self.windows.get(&wid).is_some_and(|w| w.finder.is_some()) {
             self.close_finder(wid);
         }
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         // Composing goes to the pane or the palette, not across.
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
@@ -5177,7 +5228,7 @@ impl App {
         win.git.toggle();
         if win.git.open {
             win.sidebar.focused = false;
-            self.drop_sidebar_popups(wid);
+            self.drop_menus(wid);
             self.end_composition(wid, focus);
             self.sync_sidebar(wid);
         }
@@ -5190,11 +5241,12 @@ impl App {
     /// ⇧⌘\: the panel over the whole width, or back; it opens first when
     /// it was hidden.
     fn expand_git(&mut self, wid: WindowId) {
-        if self.windows.get(&wid).is_some_and(|w| !w.git.open) {
+        let hidden = self.windows.get(&wid).is_some_and(|w| !w.git.open);
+        if hidden {
             self.toggle_git(wid);
         }
         if let Some(win) = self.windows.get_mut(&wid) {
-            win.git.toggle_expanded();
+            win.git.expand(hidden);
         }
         // Over the whole window, it has the keys: the panes it hides do not.
         if self.windows.get(&wid).is_some_and(|w| w.git.expanded) {
@@ -5232,7 +5284,7 @@ impl App {
             return;
         }
         let focus = self.focused_pane(wid);
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         self.end_composition(wid, focus);
         if let Some(win) = self.windows.get_mut(&wid) {
             win.sidebar.focused = false;
@@ -5626,16 +5678,29 @@ fn menu_shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<sidebar_menu:
 /// The sidebar's right-click menu, and the field that names a new or
 /// renamed entry.
 impl App {
-    /// Close the menu and drop the field of window `wid`'s sidebar, as
-    /// another field over the panes opens or another pane gets the focus.
-    fn drop_sidebar_popups(&mut self, wid: WindowId) {
+    /// Close the menus and drop the field of window `wid`'s sidebar, as
+    /// another field over the panes opens or another pane gets the focus:
+    /// the sidebar's menu, and those of the title bar and of a page's address
+    /// row, which would act on that other pane.
+    fn drop_menus(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|w| w.sidebar.edit.is_some()) {
             self.cancel_field(wid);
         }
         if let Some(win) = self.windows.get_mut(&wid)
-            && win.sidebar.menu.take().is_some()
+            && popup::close_all(&mut win.popup, &mut win.sidebar.menu)
         {
             win.window.request_redraw();
+        }
+    }
+
+    /// The menu open says how things are now, not when it opened.
+    fn refresh_popup(&mut self, wid: WindowId) {
+        let Some(win) = self.windows.get(&wid).filter(|w| w.popup.is_some()) else {
+            return;
+        };
+        let now = self.now(win, self.focused_pane(wid));
+        if let Some(popup) = self.windows.get_mut(&wid).and_then(|w| w.popup.as_mut()) {
+            popup.refresh(now);
         }
     }
 
@@ -5644,7 +5709,7 @@ impl App {
     fn open_popup(&mut self, wid: WindowId, hit: Hit) {
         self.close_finder(wid);
         self.close_history(wid);
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         let focus = self.focused_pane(wid);
         self.end_composition(wid, focus);
         let Some(win) = self.windows.get(&wid) else {
@@ -5691,6 +5756,7 @@ impl App {
     /// it, Esc closes, letters filter the commands. ⌘ shortcuts close it and
     /// do what they do without it.
     fn popup_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: KeyEvent) {
+        self.refresh_popup(wid);
         let Some(win) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -6185,7 +6251,7 @@ impl App {
             return;
         }
         // Composing goes to the pane or the field, not across.
-        self.drop_sidebar_popups(wid);
+        self.drop_menus(wid);
         self.end_composition(wid, focus);
         if let Some(win) = self.windows.get_mut(&wid) {
             // The field takes the keys from the sidebar.
@@ -10206,9 +10272,7 @@ fn scroll_menu<T, R: sidebar_menu::Row>(menu: &mut sidebar_menu::Menu<T, R>, del
         }
         MouseScrollDelta::PixelDelta(p) => wheel_steps(&mut menu.scroll_px, -p.y, (sidebar_menu::ITEM_H * s) as f64),
     };
-    let before = menu.top;
-    menu.scroll(steps as isize, height);
-    menu.top != before
+    menu.scroll(steps as isize, height)
 }
 
 /// Whole `step`s in the pixel deltas added up in `acc`, which keeps the
@@ -10701,6 +10765,7 @@ fn main() {
         font_size: config.font_size,
         glass_flash: status::Flash::default(),
         says: Default::default(),
+        held: Default::default(),
         config,
         gpu: None,
         windows: HashMap::new(),

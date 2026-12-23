@@ -160,7 +160,8 @@ to it. ⇧⌘L again brings them back where they were, at the same size. They al
 come back by themselves when one of them gets the focus, as with ⌥⌘. or ⌘Y,
 when an agent opens an address in the tab, and when a page begins to wait for
 your answer. A page you hide while it waits stays hidden, and the tab goes on
-saying **Needs you**. A tab with web pages only has nothing to hide them for.
+saying **Needs you**. A tab with web pages only has nothing to hide them for: its
+**Web** chip is dim then, and the key does nothing.
 After a restart all panes show.
 
 ## The whole screen
@@ -586,8 +587,8 @@ the room.
 
 - ⌥⌘L opens one in a new tab.
 - `nyx web open --chrome ADDRESS` opens one for an agent.
-- ⌥⌘E switches what agents get from a plain `nyx web open`, and says which it
-  is now. It is [`agent_engine`](configuration.md) in the config.
+- ⌥⌘E switches what agents get from a plain `nyx web open`, and the status bar
+  says for six seconds which it is now. It is [`agent_engine`](configuration.md) in the config.
 
 A pane keeps its engine. An agent that asks for the other one gets a new pane,
 and the page it had is yours. When Chrome is not installed, or another NyX

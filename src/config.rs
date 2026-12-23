@@ -614,7 +614,7 @@ fn save_to(path: PathBuf, table: &str, edit: impl FnOnce(&str) -> Option<String>
         Err(err) => return Err(err.to_string()),
     };
     let Some(edited) = edit(&text) else {
-        return Err(format!("[{table}] is not a plain table; edit its settings by hand"));
+        return Err(format!("[{table}] is not written so that it can be changed safely; edit its settings by hand"));
     };
     if edited == text {
         return Ok(());
@@ -738,9 +738,10 @@ fn replace_value(line: &str, value: &str) -> Option<String> {
     let rest = &line[eq + 1..];
     let start = rest.len() - rest.trim_start().len();
     let old = rest[start..].split('#').next()?.trim_end();
+    let quoted = |q: char| old.strip_prefix(q).and_then(|o| o.strip_suffix(q));
     let plain = old == "true"
         || old == "false"
-        || value.starts_with('"') && old.strip_prefix('"').and_then(|o| o.strip_suffix('"')).is_some_and(|word| word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        || value.starts_with('"') && quoted('"').or_else(|| quoted('\'')).is_some_and(|word| word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         || (!old.is_empty() && old.chars().all(|c| c.is_ascii_digit() || "+-._eE".contains(c)));
     if !plain {
         return None;
@@ -1044,6 +1045,23 @@ mod tests {
             let (_, warnings) = super::parse(text);
             assert!(warnings[0].starts_with(&format!("not valid TOML (line {line})")), "{text:?}: {warnings:?}");
         }
+    }
+
+    #[test]
+    fn a_word_in_single_quotes_is_replaced_too() {
+        let set = |text: &str| with_keys(text, "browser", &[("agent_engine", "\"webkit\"".into())]);
+        assert_eq!(set("[browser]\nagent_engine = 'chrome' # for now\n").as_deref(), Some("[browser]\nagent_engine = \"webkit\" # for now\n"));
+        assert_eq!(set("[browser]\nagent_engine = 'chrome\"\n"), None, "not a config");
+        assert_eq!(set("[browser]\nagent_engine = \"\"\"chrome\"\"\"\n"), None);
+    }
+
+    #[test]
+    fn what_cannot_be_changed_is_not_said_to_be_a_table() {
+        let path = std::env::temp_dir().join(format!("nyx-config-odd-{}.toml", std::process::id()));
+        std::fs::write(&path, "[browser]\nagent_engine = \"\"\"chrome\"\"\"\n").unwrap();
+        let why = save_agent_engine_to(path.clone(), Engine::WebKit).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(why.contains("by hand") && !why.contains("not a plain table"), "{why}");
     }
 
     #[test]

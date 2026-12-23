@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 use crate::actions::Action;
 use crate::browsing::Engine;
+use crate::ui::webextras::ListKind;
 use crate::ui::{Hit, webextras};
 
 /// The menu's groups, in its order.
@@ -162,6 +163,8 @@ pub struct PageNow {
     pub driven: bool,
     /// It fills its tab; `None` when it is alone there.
     pub bigger: Option<bool>,
+    /// The list open over it.
+    pub list: Option<ListKind>,
 }
 
 impl Now {
@@ -172,6 +175,9 @@ impl Now {
         Cow::Borrowed(match command.action {
             Action::SwitchEngine => return Cow::Owned(format!("{}: {}", command.name, self.engine.name())),
             Action::ToggleWebPanes if self.web_shown => "Hide web pages",
+            Action::WebHistory if self.lists(ListKind::History) => "Close history of web pages",
+            Action::Bookmarks if self.lists(ListKind::Bookmarks) => "Close bookmarks",
+            Action::Downloads if self.lists(ListKind::Downloads) => "Close downloads",
             Action::ToggleGit if self.git => "Hide Git panel",
             Action::ToggleSidebar if self.sidebar => "Hide sidebar",
             Action::ToggleWatermark if self.watermark => "Hide watermark",
@@ -183,6 +189,16 @@ impl Now {
             Action::ToggleFullscreen if self.fullscreen => "Leave full screen",
             _ => command.name,
         })
+    }
+
+    fn lists(&self, kind: ListKind) -> bool {
+        self.page.is_some_and(|p| p.list == Some(kind))
+    }
+
+    /// The chip of the web pages: lit while they show, `None` when it does
+    /// nothing.
+    pub fn web_chip(&self) -> Option<bool> {
+        self.web_toggles.then_some(self.web_shown)
     }
 
     /// Whether `action` does something now.
@@ -249,6 +265,7 @@ pub fn has_tip(hit: Hit) -> bool {
 /// The name and the keys of the button `hit`.
 pub fn tip(hit: Hit, now: &Now) -> Option<(Cow<'static, str>, &'static str)> {
     match tip_of(hit)? {
+        Tip::Does(Action::ToggleWebPanes) if !now.web_toggles => Some((Cow::Borrowed("Only web pages in this tab: nothing to hide them for"), "")),
         Tip::Says(name) => Some((Cow::Borrowed(name), "")),
         Tip::Does(action) => find(action).map(|c| (now.name(c), c.keys)),
     }
@@ -401,6 +418,32 @@ mod tests {
         assert!(!on(PageNow { driven: true, ..PageNow::default() }).acts(Action::Inspect));
         assert!(!on(PageNow { private: true, ..PageNow::default() }).acts(Action::PageSource));
         assert!(Now { hand_back: true, ..Now::default() }.acts(Action::HandBack));
+    }
+
+    #[test]
+    fn web_pages_alone_in_their_tab_are_not_said_to_hide() {
+        let alone = Now { web_shown: true, web_toggles: false, ..Now::default() };
+        assert_eq!(tip(Hit::WebButton, &alone), Some(("Only web pages in this tab: nothing to hide them for".into(), "")));
+        assert_eq!(alone.web_chip(), None, "neither lit nor to press");
+        let beside = Now { web_toggles: true, ..alone };
+        assert_eq!(tip(Hit::WebButton, &beside), Some(("Hide web pages".into(), "⇧⌘L")));
+        assert_eq!((beside.web_chip(), Now { web_shown: false, ..beside }.web_chip()), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn an_open_list_is_closed_by_name() {
+        for (list, action, shut) in [
+            (ListKind::History, Action::WebHistory, "Close history of web pages"),
+            (ListKind::Bookmarks, Action::Bookmarks, "Close bookmarks"),
+            (ListKind::Downloads, Action::Downloads, "Close downloads"),
+        ] {
+            let now = |list| Now { page: Some(PageNow { list, ..PageNow::default() }), ..Now::default() };
+            let command = find(action).unwrap();
+            assert_eq!(now(Some(list)).name(command), shut);
+            assert_eq!(now(None).name(command), command.name);
+            let other = if list == ListKind::History { ListKind::Bookmarks } else { ListKind::History };
+            assert_eq!(now(Some(other)).name(command), command.name, "it shows instead");
+        }
     }
 
     #[test]

@@ -872,6 +872,7 @@ impl Sidebar {
             highlight: m.highlight,
             at: m.at,
             top: m.top,
+            by_hand: m.by_hand,
         });
         let Some(tree) = self.tree() else {
             return ui::SidebarView {

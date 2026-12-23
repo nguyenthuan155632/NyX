@@ -36,7 +36,7 @@ for (const k of ['first', 'speed', 'more', 'per_token']) $(k).value = data.model
 const two = ([m, p], digits = 0) => { const f = (n) => n.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits }); return f(m) === f(p) ? f(m) : `${f(m)} <small>(${f(p)})</small>`; };
 function draw() {
   const [model, first, speed, more, per] = ['model', 'first', 'speed', 'more', 'per_token'].map((k) => +$(k).value || 0);
-  $('skill').textContent = `Once in each session, and not in the tables: the instructions for nyx web are about ${Math.round(data.skill / per).toLocaleString('en')} tokens (${data.skill.toLocaleString('en')} characters). A tool for screenshots has a definition of its own, which was not counted either.`;
+  $('skill').textContent = `Once in each session, and not in the tables: the instructions for nyx web, without the files they name for seldom needs, are about ${Math.round(data.skill / per).toLocaleString('en')} tokens (${data.skill.toLocaleString('en')} characters). A tool for screenshots has a definition of its own, which was not counted either.`;
   let out = '', last = '';
   for (const part of data.parts) {
     if (part.title !== last) out += `<h2>${esc(last = part.title)}</h2>`;

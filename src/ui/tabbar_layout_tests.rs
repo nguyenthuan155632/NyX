@@ -119,7 +119,7 @@ fn state<'a>(w: f32, scale: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) ->
         tab_scroll: 0,
         reveal_active: true,
         recent: Default::default(),
-        web: false,
+        web: Some(false),
         popup: None,
         tip: None,
     }

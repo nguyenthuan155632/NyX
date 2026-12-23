@@ -240,9 +240,9 @@ a task.
   be opened. When the text says what changed, C is better than either.
 - **A page that never is still.** `nyx web open --read` waits 3 s there, so B is slower than
   A1 without a model. `--until-text` avoids it (C). A2 is far worse in such pages.
-- **Instructions.** The skill is about 5,138 tokens (estimated), once in each session. For
-  one short task that is more than the pictures of A3 (4002 for the login), though not
-  than those of A1 (9338).
+- **Instructions.** The skill is about 2,929 tokens (estimated), once in each session, and
+  each file beside it that a task needs 290 to 990 more. For one short task that is most of
+  what the pictures of A3 cost (4002 for the login), and less than those of A1 (9338).
 
 ## Against the targets
 

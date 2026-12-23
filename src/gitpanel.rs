@@ -605,6 +605,19 @@ impl Panel {
         }
     }
 
+    /// Over the whole width, or back. One that was `hidden` until now comes
+    /// over the whole width, whatever it was when it was hidden.
+    pub fn expand(&mut self, hidden: bool) {
+        if !hidden {
+            return self.toggle_expanded();
+        }
+        self.expanded = true;
+        // Also after a review it opened on.
+        if self.full_restore.is_some() {
+            self.full_restore = Some(true);
+        }
+    }
+
     /// The keys go back to the panes; the panel stays as it is. A menu
     /// open closes: none waits out of sight to take keys meant for the
     /// panes later.
@@ -3067,6 +3080,23 @@ mod tests {
         }
         assert!(came);
         assert_ne!(w.rev(), rev, "the answer");
+    }
+
+    #[test]
+    fn hidden_while_expanded_it_expands_again() {
+        let mut p = panel(3);
+        p.expand(false);
+        assert_eq!(p.mode(), Mode::Full);
+        p.toggle();
+        p.toggle();
+        p.expand(true);
+        assert_eq!(p.mode(), Mode::Full);
+        p.expand(false);
+        assert_eq!(p.mode(), Mode::Docked);
+        p.toggle();
+        p.toggle();
+        p.expand(true);
+        assert_eq!(p.mode(), Mode::Full, "hidden while docked");
     }
 
     /// Esc to the panes: docked, the panel stays as it is; expanded, it

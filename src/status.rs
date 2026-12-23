@@ -19,6 +19,8 @@ pub const MAX_KEY: usize = 32;
 pub const MAX_TEXT: usize = 80;
 /// How long a changed setting stays in the status bar.
 pub const FLASH: Duration = Duration::from_secs(2);
+/// How long a sentence stays there: long enough to be read.
+pub const SAID: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Segment {
@@ -192,15 +194,15 @@ pub fn duration(d: Duration) -> String {
     }
 }
 
-/// Something shown for `FLASH` after it last changed.
+/// Something shown for a while after it last changed.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flash {
     until: Option<Instant>,
 }
 
 impl Flash {
-    pub fn show(&mut self, now: Instant) {
-        self.until = Some(now + FLASH);
+    pub fn show(&mut self, now: Instant, time: Duration) {
+        self.until = Some(now + time);
     }
 
     pub fn visible(&self, now: Instant) -> bool {
@@ -332,15 +334,15 @@ mod tests {
         let mut f = Flash::default();
         assert!(!f.visible(t0));
         assert_eq!(f.poll(t0), FlashPoll::Idle);
-        f.show(t0);
+        f.show(t0, FLASH);
         assert!(f.visible(t0 + FLASH / 2));
         assert_eq!(f.poll(t0 + FLASH / 2), FlashPoll::At(t0 + FLASH));
         assert!(!f.visible(t0 + FLASH));
         assert_eq!(f.poll(t0 + FLASH), FlashPoll::Expired);
         assert_eq!(f.poll(t0 + FLASH), FlashPoll::Idle);
         // Another change starts the time again.
-        f.show(t0);
-        f.show(t0 + FLASH);
+        f.show(t0, FLASH);
+        f.show(t0 + FLASH, FLASH);
         assert!(f.visible(t0 + FLASH + FLASH / 2));
     }
 

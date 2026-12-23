@@ -464,6 +464,28 @@ fn navigation_resize_and_loss_send_a_whole_frame() {
     assert_eq!((o.cause, o.views[0].image.width), (Cause::Resize, 100));
 }
 
+/// A browser that starts slowly draws a new page in another size at first.
+#[test]
+fn a_page_that_gets_its_size_before_it_was_shown_is_new_and_not_resized() {
+    let start = Instant::now();
+    let mut observer = Observer::new(options());
+    let frame = |width, height| Image {
+        width,
+        height,
+        rgb: vec![240; (width * height * 3) as usize],
+    };
+    observer.push(&mut frame(100, 80), Geometry::default(), 0, start);
+    let settled = start + ms(40);
+    observer.push(&mut frame(W, H), Geometry::default(), 0, settled);
+    assert!(
+        observer.take(start + ms(70)).is_none(),
+        "it waits anew from the size it has"
+    );
+    let o = observer.take(settled + ms(100)).unwrap();
+    assert_eq!((o.cause, o.views[0].image.width), (Cause::First, W));
+    assert!(observer.due().is_none(), "and it is told once");
+}
+
 #[test]
 fn a_page_that_never_rests_is_still_shown_after_opening() {
     let mut sim = Sim::new(options());
@@ -536,7 +558,17 @@ fn two_pictures_are_compared_as_an_observer_would() {
         rgb: vec![240; (W * H * 3) as usize],
     };
     let mut now = before.clone();
-    let compare = |now: &Image| since(&before, now, Geometry::default(), &ObserveOptions { least: 32, ..options() });
+    let compare = |now: &Image| {
+        since(
+            &before,
+            now,
+            Geometry::default(),
+            &ObserveOptions {
+                least: 32,
+                ..options()
+            },
+        )
+    };
     assert_eq!(compare(&now), Since::Nothing);
     // A stray pixel is no change; two places far apart are two parts.
     now.blank(Rect::new(5, 5, 1, 1), [0; 3]);
@@ -545,11 +577,20 @@ fn two_pictures_are_compared_as_an_observer_would() {
     for place in places {
         now.blank(place, [0; 3]);
     }
-    let Since::Parts(parts) = compare(&now) else { panic!() };
+    let Since::Parts(parts) = compare(&now) else {
+        panic!()
+    };
     assert_eq!(parts.len(), 2);
     for part in &parts {
-        assert!(places.iter().any(|p| part.map.part.contains(p)), "{:?}", part.map.part);
-        assert_eq!(part.image, now.crop(part.map.part, part.image.width, part.image.height));
+        assert!(
+            places.iter().any(|p| part.map.part.contains(p)),
+            "{:?}",
+            part.map.part
+        );
+        assert_eq!(
+            part.image,
+            now.crop(part.map.part, part.image.width, part.image.height)
+        );
     }
     now.blank(Rect::new(0, 0, W, H - 40), [90; 3]);
     assert_eq!(compare(&now), Since::Most);

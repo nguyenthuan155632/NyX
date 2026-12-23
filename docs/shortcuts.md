@@ -4,8 +4,9 @@ There is no need to know these by heart. The **menu** button at the right end
 of the title bar (three lines) lists the commands in groups, Web, Tabs and
 panes, Search, Git and View, each with its keys, and a click runs one.
 ↑ ↓ and ↩ work too, letters keep only the commands with them in their names, ⌫
-takes a letter back, and Esc or a click outside closes the menu. A command
-that cannot act now is dim. The menu does what it says whatever has the focus:
+takes a letter back, and Esc or a click outside closes the menu; so does another
+pane that gets the focus. A command that cannot act now is dim. The menu does
+what it says whatever has the focus:
 **New web page** opens one also from a web pane, where ⌘L edits the address.
 Scrolling, going to a tab by its number, moving the focus, stepping through
 matches, and copy and paste are not in it.
@@ -201,7 +202,8 @@ Chips beside those buttons name the keys to remember: **Files** ⌘P opens the
 finder, **History** ⇧⌘H the [command history](history.md), **Git** ⇧⌘G the
 [Git panel](git.md) and **Web** ⇧⌘L hides or shows the tab's
 [web pages](browser.md); a click does the same. Each is lit while what it shows
-is there. In a narrower window the words go first and the keys stay. Then the
+is there; **Web** is dim in a tab with web pages only, where there is nothing to
+hide them for. In a narrower window the words go first and the keys stay. Then the
 chips go where the tabs leave no room for them, Web first, then Git, then ⇧⌘H:
 they never make a tab narrower or fold a group. ⌘P stays as long as the buttons.
 The menu button is the last of all to go.

@@ -3712,7 +3712,7 @@ mod tests {
                 tab_scroll: 0,
                 reveal_active: true,
                 recent: Default::default(),
-                web: true,
+                web: Some(true),
                 popup: None,
                 tip: None,
             };

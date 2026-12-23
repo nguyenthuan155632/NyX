@@ -18,7 +18,8 @@ shown in place of a missing value):
 - segments set by programs (below), after NyX's own items.
 
 On the right are the grid size and frame time; glass fill and blur appear
-for two seconds after you change them.
+for two seconds after you change them. What NyX itself has to say, such as
+which engine agents open pages in after ⌥⌘E, has the whole bar for six seconds.
 
 A segment's parts are the pieces between ` · `. The first is its name; a
 part with a percentage, such as `7d 4%`, is drawn after the others as a

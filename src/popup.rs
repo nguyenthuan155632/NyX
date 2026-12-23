@@ -75,17 +75,11 @@ impl Popup {
     }
 
     pub fn agents(engine: Engine, at: (f32, f32)) -> Popup {
-        let item = |to: Engine| {
-            let holds = to == engine;
-            // The keys switch to the other one.
-            let keys = if holds { "" } else { commands::keys(Action::SwitchEngine) };
-            Row::Item(Item { does: Does::AgentsIn(to), name: to.name().into(), keys, dim: false, ticked: Some(holds) })
-        };
-        Self::open(Kind::Agents, vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(STAY)], at)
+        Self::open(Kind::Agents, agent_rows(engine), at)
     }
 
     fn open(target: Kind, entries: Vec<Row>, at: (f32, f32)) -> Popup {
-        Menu { highlight: sidebar_menu::first(&entries), target, entries, at, top: 0, scroll_px: 0.0 }
+        Menu { highlight: sidebar_menu::first(&entries), target, entries, at, top: 0, by_hand: false, scroll_px: 0.0 }
     }
 
     /// What the item at `i` does; `None` for a dim one or no item.
@@ -115,6 +109,33 @@ impl Popup {
         });
     }
 
+    /// Things changed under the open menu: its rows say how they are now,
+    /// and the highlight stays on what it was on. Whether they changed.
+    pub fn refresh(&mut self, now: Now) -> bool {
+        let on = match self.entries.get(self.highlight) {
+            Some(Row::Item(item)) => Some(item.does),
+            _ => None,
+        };
+        let entries = match &mut self.target {
+            Kind::Commands { now: was, filter } => {
+                *was = now;
+                command_rows(was, filter)
+            }
+            Kind::Agents => agent_rows(now.engine),
+        };
+        if entries == self.entries {
+            return false;
+        }
+        self.entries = entries;
+        let same = |r: &Row| matches!(r, Row::Item(item) if Some(item.does) == on);
+        self.highlight = self.entries.iter().position(same).unwrap_or(self.highlight.min(self.entries.len() - 1));
+        // Scrolled to where nothing can act, it stays there.
+        if !self.by_hand && self.does(self.highlight).is_none() {
+            self.highlight = sidebar_menu::first(&self.entries);
+        }
+        true
+    }
+
     fn filtered(&mut self, change: impl FnOnce(&mut String)) {
         let Kind::Commands { now, filter } = &mut self.target else {
             return;
@@ -131,8 +152,26 @@ impl Popup {
         self.entries = command_rows(now, filter);
         self.highlight = sidebar_menu::first(&self.entries);
         self.top = 0;
+        self.by_hand = false;
         self.scroll_px = 0.0;
     }
+}
+
+/// The engines, the one that holds ticked.
+fn agent_rows(engine: Engine) -> Vec<Row> {
+    let item = |to: Engine| {
+        let holds = to == engine;
+        // The keys switch to the other one.
+        let keys = if holds { "" } else { commands::keys(Action::SwitchEngine) };
+        Row::Item(Item { does: Does::AgentsIn(to), name: to.name().into(), keys, dim: false, ticked: Some(holds) })
+    };
+    vec![item(Engine::WebKit), item(Engine::Chrome), Row::Line, Row::Note(STAY)]
+}
+
+/// Closes the menus open over the panes, as another pane gets the keys: they
+/// act on the one that had them. Whether one was open.
+pub fn close_all(popup: &mut Option<Popup>, sidebar: &mut Option<Menu>) -> bool {
+    popup.take().is_some() | sidebar.take().is_some()
 }
 
 /// The commands whose names have every word of `filter` in them, under the
@@ -227,6 +266,80 @@ mod tests {
             assert!((p.top..end).contains(&p.highlight), "{n}: out of sight");
         }
         assert_eq!((p.highlight, p.top), (start, 0));
+    }
+
+    #[test]
+    fn no_menu_outlives_the_pane_it_acts_on() {
+        let target = sidebar_menu::Target { root: "/p".into(), rel: "a".into(), kind: sidebar_menu::Kind::File, lossy: false };
+        for popup in [Popup::commands(now(), (0.0, 0.0)), Popup::agents(Engine::WebKit, (0.0, 0.0))] {
+            let (mut popup, mut menu) = (Some(popup), None);
+            assert!(close_all(&mut popup, &mut menu));
+            assert_eq!((popup, menu), (None, None));
+        }
+        let (mut popup, mut menu) = (None, Some(Menu::new(target, (0.0, 0.0))));
+        assert!(close_all(&mut popup, &mut menu) && menu.is_none());
+        assert!(!close_all(&mut popup, &mut menu), "none is open");
+    }
+
+    #[test]
+    fn an_open_menu_follows_what_can_act() {
+        let mut p = Popup::commands(now(), (0.0, 0.0));
+        p.typed("page");
+        let at = |p: &Popup, action| p.entries.iter().position(|r| matches!(r, Row::Item(i) if i.does == Does::Run(action))).unwrap();
+        let hand = at(&p, Action::HandBack);
+        assert_eq!(p.does(hand), None);
+        while p.does(p.highlight) != Some(Does::Run(Action::ToggleWebPanes)) {
+            p.step(1, 300.0);
+        }
+        let later = Now { hand_back: true, web_shown: true, ..now() };
+        assert!(p.refresh(later));
+        assert_eq!(p.does(hand), Some(Does::Run(Action::HandBack)));
+        assert!(names(&p).contains(&"Hide web pages") && !names(&p).contains(&"New tab"), "{:?}", names(&p));
+        assert_eq!(p.does(p.highlight), Some(Does::Run(Action::ToggleWebPanes)));
+        assert!(!p.refresh(later), "nothing changed");
+        // What it was on can act no more: it goes to one that can.
+        p.highlight = hand;
+        assert!(p.refresh(now()));
+        assert!(p.does(p.highlight).is_some());
+        // The other menu ticks the engine that holds.
+        let mut p = Popup::agents(Engine::WebKit, (0.0, 0.0));
+        assert!(p.refresh(Now { engine: Engine::Chrome, ..now() }));
+        assert_eq!(p.entries, Popup::agents(Engine::Chrome, (0.0, 0.0)).entries);
+    }
+
+    #[test]
+    fn the_wheel_moves_what_is_drawn_and_stays() {
+        let height = 240.0;
+        let drawn = |p: &Popup| {
+            let room = sidebar_menu::body(&p.entries, height).unwrap();
+            let top = sidebar_menu::shown_top(&p.entries, p.top, p.highlight, p.by_hand, room);
+            (top, sidebar_menu::shown_end(&p.entries, top, room))
+        };
+        let mut p = Popup::commands(now(), (0.0, 0.0));
+        assert_eq!(drawn(&p).0, 0);
+        p.scroll(1, height);
+        assert_eq!(drawn(&p).0, 1, "the first step shows");
+        // Down over rows that are all dim, a step at a time, and up again.
+        let mut p = Popup::commands(Now { tabs: 1, ..Now::default() }, (0.0, 0.0));
+        let last = sidebar_menu::last_top(&p.entries, sidebar_menu::body(&p.entries, height).unwrap());
+        let mut dim = 0;
+        for top in (1..=last).chain((0..last).rev()) {
+            let delta = if top > drawn(&p).0 { 1 } else { -1 };
+            p.scroll(delta, height);
+            let (from, end) = drawn(&p);
+            assert_eq!(from, top);
+            assert!((from..end).contains(&p.highlight), "{top}: the highlight is out of sight");
+            dim += usize::from(p.does(p.highlight).is_none());
+        }
+        assert!(dim > 0, "no part had only dim rows");
+        // The arrows go on from what is in sight.
+        while p.does(p.highlight).is_some() {
+            p.scroll(1, height);
+        }
+        let (from, end) = drawn(&p);
+        p.step(1, height);
+        assert!(p.highlight >= end && p.does(p.highlight).is_some(), "{from}..{end}: {}", p.highlight);
+        assert!((drawn(&p).0..drawn(&p).1).contains(&p.highlight));
     }
 
     #[test]

@@ -9,8 +9,8 @@ own, and one left open is open again when NyX restores the session.
 The panel is 640 points wide, 520 in a window narrower than 1180 points. In
 a window narrower than 1000 points it lies over the panes' right side
 instead of taking room from them. ⇧⌘\ (or the button at the top right of
-the panel) spreads it over the whole window and back; the panes keep their
-size under it. A pull request's [review](#reviewing) spreads it by itself,
+the panel) spreads it over the whole window and back, and opens it over the
+whole window when it is hidden; the panes keep their size under it. A pull request's [review](#reviewing) spreads it by itself,
 and closing the review gives back the width it had.
 
 ## What it shows

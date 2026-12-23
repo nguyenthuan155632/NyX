@@ -468,7 +468,7 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
-            web: false,
+            web: Some(false),
             popup: None,
             tip: None,
         }
@@ -658,6 +658,7 @@ mod tests {
                             entries: e.clone(),
                             at: (fx * w, fy * h),
                             top: 0,
+                            by_hand: false,
                         });
                         let l = build(&state(w, h, scale, &t, &status, Some(&v)), &mut Fake);
                         let what = format!("scale {scale}, {pw}x{ph}, at ({fx}, {fy}), {kind:?}");
@@ -713,7 +714,7 @@ mod tests {
                     let height = a.h / scale;
                     let draw = |m: &Menu| {
                         let mut v = view(240.0 * scale, 20, 0, 10);
-                        v.menu = Some(MenuView { kind, name: "a".into(), entries: m.entries.clone(), highlight: m.highlight, at, top: m.top });
+                        v.menu = Some(MenuView { kind, name: "a".into(), entries: m.entries.clone(), highlight: m.highlight, at, top: m.top, by_hand: false });
                         build(&state(w, h, scale, &t, &status, Some(&v)), &mut Fake)
                     };
                     let fresh = Menu::new(target.clone(), at);
@@ -783,7 +784,7 @@ mod tests {
         let plain = build(&st, &mut Fake);
         assert!(chip_text(&plain) && plain.hits.iter().any(|(_, h)| *h == Hit::Find));
         // Opened at the top right, over both.
-        v.menu = Some(MenuView { kind: Kind::File, name: "a.rs".into(), entries: entries(Kind::File), highlight: 1, at: (w, 100.0), top: 0 });
+        v.menu = Some(MenuView { kind: Kind::File, name: "a.rs".into(), entries: entries(Kind::File), highlight: 1, at: (w, 100.0), top: 0, by_hand: false });
         let mut st = state(w, h, 2.0, &t, &status, Some(&v));
         st.panes = &panes;
         st.find = Some(&find);
@@ -929,7 +930,7 @@ mod tests {
         let mut st = state(1600.0, 800.0, 1.0, &t, &status, Some(&v));
         st.hover = Hit::SidebarRow(3);
         assert_ne!(build(&st, &mut Fake).under, plain.under, "a row lights up");
-        v.menu = Some(MenuView { kind: Kind::File, name: "a".into(), entries: entries(Kind::File), highlight: 1, at: (900.0, 300.0), top: 0 });
+        v.menu = Some(MenuView { kind: Kind::File, name: "a".into(), entries: entries(Kind::File), highlight: 1, at: (900.0, 300.0), top: 0, by_hand: false });
         let open = build(&state(1600.0, 800.0, 1.0, &t, &status, Some(&v)), &mut Fake);
         for hover in [Hit::SidebarRow(3), Hit::Tab(1), Hit::SidebarButton, Hit::FinderButton] {
             let mut st = state(1600.0, 800.0, 1.0, &t, &status, Some(&v));
@@ -979,7 +980,7 @@ mod tests {
                         let st = UiState {
                             width: w as f32 * scale, height: 600.0 * scale, scale, window_focused: true, tabs: &tabs, status: &status,
                             panes: &[], finder: None, history: None, glass: None, find: None, watermark: true, sidebar: None, git: None, hover: Hit::None,
-                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: false, popup: None, tip: None,
+                            tab_scroll: 0, reveal_active: true, recent: Default::default(), web: Some(false), popup: None, tip: None,
                         };
                         let l = build(&st, &mut Fake);
                         let bar: Vec<&(Rect, Hit)> = l.hits.iter().filter(|(r, h)| *h != Hit::TitleBar && r.y + r.h <= 38.0 * scale + 0.5 && !matches!(h, Hit::Tab(_) | Hit::TabClose(_))).collect();

@@ -48,7 +48,7 @@ fn layout_with(p: &Panel, hover: Hit) -> Layout {
         tab_scroll: 0,
         reveal_active: true,
         recent: Default::default(),
-        web: false,
+        web: Some(false),
         popup: None,
         tip: None,
     };

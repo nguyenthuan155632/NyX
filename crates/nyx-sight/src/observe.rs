@@ -281,11 +281,13 @@ impl Observer {
     }
 
     fn start_over(&mut self, cause: Cause, now: Instant) {
-        // A page still waiting for its first look keeps the first reason and
-        // the first deadline.
+        // A page still waiting to be sent keeps the first reason: the receiver
+        // knows of no size before this one. It keeps the first deadline too,
+        // but for another size, which is drawn anew.
         let (cause, since) = match &self.fresh {
-            Some(f) if cause != Cause::Resize => (f.cause, f.since),
-            _ => (cause, now),
+            Some(f) if cause == Cause::Resize => (f.cause, now),
+            Some(f) => (f.cause, f.since),
+            None => (cause, now),
         };
         self.fresh = Some(Fresh {
             cause,

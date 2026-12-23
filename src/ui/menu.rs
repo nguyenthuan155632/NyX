@@ -24,6 +24,8 @@ pub struct MenuView {
     pub at: (f32, f32),
     /// The first entry shown when they scroll.
     pub top: usize,
+    /// Scrolled there by hand (see `sidebar_menu::Menu`).
+    pub by_hand: bool,
 }
 
 const PANEL: Rgba = rgb(0x1F222B, 1.0);
@@ -54,6 +56,7 @@ pub(super) struct Menu<'a> {
     highlight: usize,
     at: (f32, f32),
     top: usize,
+    by_hand: bool,
 }
 
 enum Line<'a> {
@@ -114,6 +117,7 @@ fn of_sidebar(m: &MenuView) -> Menu<'_> {
         highlight: m.highlight,
         at: m.at,
         top: m.top,
+        by_hand: m.by_hand,
     }
 }
 
@@ -138,7 +142,7 @@ fn of_popup(p: &Popup) -> Menu<'_> {
         popup::Kind::Commands { filter, .. } => (("menu", "Type to filter"), Some(filter.as_str()), COMMANDS_W),
         popup::Kind::Agents => (("agents", "open new pages in"), None, sidebar_menu::WIDTH),
     };
-    Menu { head, typed, width, lines, highlight: p.highlight, at: p.at, top: p.top }
+    Menu { head, typed, width, lines, highlight: p.highlight, at: p.at, top: p.top, by_hand: p.by_hand }
 }
 
 /// Where the menu goes in a window of `st`'s size: placed at the pointer
@@ -179,7 +183,7 @@ pub fn area(width: f32, height: f32, s: f32) -> Rect {
 /// they scroll: `None` when all show.
 fn scrolled(st: &UiState, m: &Menu, s: f32) -> Option<(usize, usize, f32)> {
     let room = sidebar_menu::body(&m.lines, area(st.width, st.height, s).h / s)?;
-    let top = sidebar_menu::scroll_to(&m.lines, m.top, m.highlight, room);
+    let top = sidebar_menu::shown_top(&m.lines, m.top, m.highlight, m.by_hand, room);
     Some((top, sidebar_menu::shown_end(&m.lines, top, room), room))
 }
 
@@ -500,7 +504,7 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
-            web: false,
+            web: Some(false),
             popup: None,
             tip: None,
         }

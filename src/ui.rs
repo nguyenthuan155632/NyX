@@ -78,6 +78,8 @@ pub struct StatusInfo {
     pub process: Option<String>,
     /// How the last command ended (label, failed), from OSC 133.
     pub command: Option<(String, bool)>,
+    /// What NyX itself says for a moment, in place of the rest.
+    pub says: Option<String>,
     /// Segments set by programs in the focused pane, in key order.
     pub segments: Vec<String>,
     pub cols: usize,
@@ -241,8 +243,9 @@ pub struct UiState<'a> {
     /// The tab of each group (by `Kind::index`) that was active last,
     /// which its folded chip shows.
     pub recent: [Option<usize>; Kind::COUNT],
-    /// A web page shows in the active tab: its chip is lit.
-    pub web: bool,
+    /// The chip of the web pages: lit while one shows in the active tab,
+    /// `None` when it does nothing there.
+    pub web: Option<bool>,
     /// The open menu of one of NyX's own buttons.
     pub popup: Option<&'a crate::popup::Popup>,
     /// The tip of the button the pointer rests on.
@@ -690,11 +693,11 @@ fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
     let glass = Rect { x: menu.x - 36.0 * s, ..menu };
     let split = Rect { x: glass.x - 36.0 * s, ..glass };
     let mark = Rect { x: split.x - 36.0 * s, ..glass };
-    // Lit while what they show is there.
+    // Lit while what they show is there; `None` for one that does nothing.
     let of = [
-        (Action::ToggleFinder, Hit::FinderButton, st.finder.is_some()),
-        (Action::ToggleHistory, Hit::HistoryButton, st.history.is_some()),
-        (Action::ToggleGit, Hit::GitButton, st.git.is_some()),
+        (Action::ToggleFinder, Hit::FinderButton, Some(st.finder.is_some())),
+        (Action::ToggleHistory, Hit::HistoryButton, Some(st.history.is_some())),
+        (Action::ToggleGit, Hit::GitButton, Some(st.git.is_some())),
         (Action::ToggleWebPanes, Hit::WebButton, st.web),
     ];
     let mut chips = |words: bool| {
@@ -763,12 +766,13 @@ struct Chip {
     /// Where the keys start, from the chip's left edge.
     keys_x: f32,
     hit: Hit,
-    lit: bool,
+    /// `None`: it does nothing now.
+    lit: Option<bool>,
 }
 
 impl Chip {
     /// Left of `next`.
-    fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: bool, words: bool) -> Chip {
+    fn new(ui: &mut Ui, next: Rect, action: Action, hit: Hit, lit: Option<bool>, words: bool) -> Chip {
         let (s, keys) = (ui.s, keys(action));
         let word = if words { chip_word(action) } else { "" };
         let keys_x = if word.is_empty() { 10.0 * s } else { 16.0 * s + ui.width(word, Font::UiMedium, CHIP_SIZE * s) };
@@ -779,9 +783,10 @@ impl Chip {
     fn draw(&self, ui: &mut Ui) {
         let (s, r) = (ui.s, self.rect);
         let (fill, color, keys) = match (self.lit, ui.hover == self.hit) {
-            (true, hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
-            (false, true) => (white(0.12), BRIGHT, CHIP),
-            (false, false) => (white(0.08), CHIP, MUTED),
+            (Some(true), hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
+            (Some(false), true) => (white(0.12), BRIGHT, CHIP),
+            (Some(false), false) => (white(0.08), CHIP, MUTED),
+            (None, _) => (white(0.04), white(0.3), white(0.3)),
         };
         let cy = r.y + r.h / 2.0;
         quad(&mut ui.under, r, 8.0 * s, fill);
@@ -1199,6 +1204,16 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
     );
     framed(&mut ui.under, bar, 10.0 * s, BAR_FILL, BAR_BORDER, ui.hair);
     let info = st.status;
+    let cy = bar.y + bar.h / 2.0;
+
+    // NyX's own words have the bar to themselves while they show.
+    if let Some(says) = &info.says {
+        let (x0, x1) = (bar.x + 14.0 * s, bar.x + bar.w - 16.0 * s);
+        let mut items = vec![entry(Item::Logo, false, true), entry(Item::Text(says.clone(), Font::Mono, BAR_TEXT), true, true)];
+        squeeze(ui, &mut items, x1 - x0, 0.0, |e| e.segment, |_| false);
+        draw_left(ui, &items, x0, x1, cy, false);
+        return;
+    }
 
     let mut own = Vec::new();
     if let Some(b) = &info.branch {
@@ -1266,7 +1281,6 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         }
     }
 
-    let cy = bar.y + bar.h / 2.0;
     let mut x = x1 - total_width(ui, &right, bars);
     if x >= x0 {
         for i in 0..right.len() {
@@ -1275,14 +1289,18 @@ fn status_bar(ui: &mut Ui, st: &UiState) {
         }
     }
     let limit = x1 - total_width(ui, &right, bars) - STATUS_GAP * s;
-    let mut x = x0;
-    for i in 0..left.len() {
-        x += gap_before(&left, i, s);
-        let w = left[i].item.width(ui, bars);
+    draw_left(ui, &left, x0, limit, cy, bars);
+}
+
+/// Draws `items` from `x` on, those that fit before `limit`.
+fn draw_left(ui: &mut Ui, items: &[Entry], mut x: f32, limit: f32, cy: f32, bars: bool) {
+    for i in 0..items.len() {
+        x += gap_before(items, i, ui.s);
+        let w = items[i].item.width(ui, bars);
         if x + w > limit + 0.5 {
             break;
         }
-        x += draw_item(ui, &left[i].item, x, cy, bars, limit);
+        x += draw_item(ui, &items[i].item, x, cy, bars, limit);
     }
 }
 
@@ -2117,7 +2135,7 @@ mod tests {
             tab_scroll: 0,
             reveal_active: true,
             recent: Default::default(),
-            web: false,
+            web: Some(false),
             popup: None,
             tip: None,
         }
@@ -2245,7 +2263,7 @@ mod tests {
             l.under.iter().find_map(|p| if let Prim::Quad(q) = p && q.rect == r { Some(q.fill) } else { None }).unwrap()
         };
         assert_eq!(look(&st, Hit::WebButton), look(&st, Hit::GitButton));
-        st.web = true;
+        st.web = Some(true);
         assert_eq!(look(&st, Hit::WebButton), mint(0.16));
         let l = build(&st, &mut Fake);
         let texts: Vec<&str> = labels(&l.under).iter().map(|l| l.text.as_str()).collect();
@@ -3103,6 +3121,7 @@ mod tests {
             changed: 3,
             process: Some("vim".into()),
             command: Some(("✗ 1 · 2.0s".into(), true)),
+            says: None,
             segments: vec!["x".repeat(500); 8],
             cols: 80,
             lines: 24,
@@ -3303,6 +3322,31 @@ mod tests {
         assert!(last.1 > 1100.0 - 80.0, "{last:?}");
     }
 
+    /// What NyX says is read in the narrowest window: the rest makes room.
+    #[test]
+    fn what_nyx_says_has_the_bar_to_itself() {
+        let says = "Agents open new pages in Chrome, where they act without asking you";
+        let mut status = StatusInfo {
+            branch: Some("feature/a-very-long-branch-name-indeed".into()),
+            process: Some("claude".into()),
+            segments: vec!["Fable 5.2 · ctx 51% · 7d 85%".into(); 3],
+            cols: 120,
+            lines: 40,
+            says: Some(says.into()),
+            ..StatusInfo::default()
+        };
+        assert_eq!(status_texts(1600.0, &status), [LOGO, says]);
+        // 360 points, the narrowest: what is cut is not the engine.
+        let narrow = status_texts(720.0, &status);
+        assert!(narrow.len() == 2 && narrow[1].starts_with("Agents open new pages in Chrome") && narrow[1].ends_with('…'), "{narrow:?}");
+        // Right to left or with a percentage, it is one text all the same.
+        status.says = Some("51% · שלום".into());
+        assert_eq!(status_texts(1600.0, &status), [LOGO, "51% · שלום"]);
+        for w in [120.0, 20.0] {
+            assert!(status_labels(&build(&state(w, 1000.0, &[], &status), &mut Fake), 1000.0).iter().all(|i| i.1 <= w + 0.5));
+        }
+    }
+
     #[test]
     fn status_items_never_overlap() {
         let mut status = StatusInfo {
@@ -3310,6 +3354,7 @@ mod tests {
             changed: 12,
             process: Some("cargo".into()),
             command: Some(("✓ 3.1s".into(), false)),
+            says: None,
             segments: (0..8).map(|i| format!("segment {i} {}", "word ".repeat(15))).collect(),
             cols: 120,
             lines: 40,
