@@ -19,7 +19,6 @@ use crate::webmarks::{self, Marks};
 use crate::webpanes;
 use crate::webreading::{Reading, Since};
 use crate::webview::browser::Permission;
-use crate::webview::browser::CAUGHT_UP;
 pub use crate::webview::browser::{Failure, Fetched, Fetching, Load, Profile, State};
 
 /// How long a load is waited for by a command that waits `timeout` for its
@@ -1083,7 +1082,9 @@ impl Rest {
             match load.ended {
                 Some(at) => {
                     own.ended = own.ended.max(Some(at));
-                    times.push((at.checked_sub(CAUGHT_UP), Some(self.closes(at))));
+                    // Not one that began just before: a script asks for more
+                    // only once it has this, and WebKit tells of both in turn.
+                    times.push((Some(at), Some(self.closes(at))));
                 }
                 None => own.open.push(load),
             }
@@ -6612,8 +6613,9 @@ mod tests {
         p.fetches(&[load(1, asked, None)]);
         p.pass(700);
         assert!(p.silent());
-        // One the page begins by itself meanwhile is not the click's.
-        let polls = load(2, asked + Duration::from_millis(500), None);
+        // One the page begins by itself meanwhile is not the click's, however
+        // shortly before the end of the click's own.
+        let polls = load(2, asked + Duration::from_millis(690), None);
         p.fetches(&[load(1, asked, Some(p.now)), polls.clone()]);
         // It has a moment to show what it got.
         p.pass(60);
@@ -7006,12 +7008,13 @@ mod tests {
         p.answer_eval(bottom());
         p.pass(1000);
         assert!(p.silent());
-        p.fetches(&[load(1, asked, Some(p.now))]);
+        let got = p.now;
+        p.fetches(&[load(1, asked, Some(got))]);
         p.pass(400);
         p.answer_tag(p.tag_of("rolled"), json!({ "done": true, "ms": 0, "edge": "bottom", "other": true }));
         assert_eq!(p.said(3), "ok  “Surface”");
         // What a page keeps open by itself does not hide the end.
-        p.fetches(&[load(1, asked, Some(p.now)), load(2, p.now, None)]);
+        p.fetches(&[load(1, asked, Some(got)), load(2, p.now, None)]);
         p.pass(1);
         p.run(4, down());
         p.answer_eval(bottom());
