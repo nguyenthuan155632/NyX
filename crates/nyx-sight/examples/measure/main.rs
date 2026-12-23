@@ -16,6 +16,9 @@
 //! `--record DIR` goes through the busy local page, or the address, a second
 //! time after it was measured, and writes `report.html` with pictures of what
 //! was seen, sent and held back. `--show` does everything in a window.
+//!
+//! `--json FILE` also writes the numbers there, and `--local` measures only the
+//! work on frames that were captured before, on a coarse and on a fine screen.
 
 use std::cell::RefCell;
 use std::hint::black_box;
@@ -30,7 +33,7 @@ use nyx_sight::{
     Browser, Capture, CaptureOptions, Encoding, Image, LaunchOptions, ObserveOptions, Observer,
     Page, Result, Sight, Viewport, Watch,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[path = "../../testdata/complex.rs"]
 mod complex;
@@ -41,6 +44,8 @@ use report::{Recorder, Source};
 thread_local! {
     /// Everything printed so far, for the report.
     static PRINTED: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The heading that stands now, and every number under one.
+    static NUMBERS: RefCell<(String, Vec<Value>)> = const { RefCell::new((String::new(), Vec::new())) };
 }
 
 /// Prints a line and keeps it.
@@ -82,11 +87,22 @@ fn row(name: &str, times: Vec<f64>, target: Option<f64>) {
         None => String::new(),
     };
     say!("  {name:44} {median:8.2} {p95:8.2}   {n:4}  {verdict}");
+    note(name, json!({"median": median, "p95": p95, "n": n, "target": target}));
+}
+
+/// Keeps a number for `--json`.
+fn note(name: &str, mut value: Value) {
+    NUMBERS.with_borrow_mut(|(part, all)| {
+        value["part"] = json!(part);
+        value["name"] = json!(name.trim());
+        all.push(value);
+    });
 }
 
 fn heading(title: &str) {
     say!("\n{title}");
     say!("  {:44} {:>8} {:>8}   {:>4}", "ms", "median", "p95", "n");
+    NUMBERS.with_borrow_mut(|(part, _)| *part = title.into());
 }
 
 fn time<R>(into: &mut Vec<f64>, f: impl FnOnce() -> R) -> R {
@@ -156,8 +172,10 @@ fn one_frame(page: &Page, encoding: Encoding) -> Result<Frame> {
 }
 
 /// The work on frames already captured: no browser takes part.
-fn local(browser: &Browser) -> Result<()> {
-    let page = open(browser, complex::HTML)?;
+fn local(browser: &Browser, viewport: Viewport) -> Result<()> {
+    let page = browser.new_page(viewport)?;
+    page.set_content(complex::HTML)?;
+    std::thread::sleep(ms(500));
     let png = one_frame(&page, Encoding::Png)?;
     let jpeg = one_frame(&page, Encoding::Jpeg(80))?;
     page.evaluate("$('status').textContent = 'Region: Kanto'; $('row7').className = 'on'; 0")?;
@@ -167,7 +185,9 @@ fn local(browser: &Browser) -> Result<()> {
     page.close()?;
 
     let (mut file, mut image) = (Vec::new(), Image::default());
-    heading("Decoding a frame of the busy page, 1920x1080");
+    png.decode(&mut file, &mut image)?;
+    let size = format!("{}x{}", image.width, image.height);
+    heading(&format!("Decoding a frame of the busy page, {size}"));
     for (name, frame) in [("PNG", &png), ("JPEG, quality 80", &jpeg)] {
         let mut times = Vec::new();
         for _ in 0..200 {
@@ -184,7 +204,7 @@ fn local(browser: &Browser) -> Result<()> {
     let base = decoded(&png)?;
     let mut inverted = base.clone();
     inverted.rgb.iter_mut().for_each(|v| *v ^= 0x80);
-    heading("Comparing two frames, 1920x1080, tiles of 32");
+    heading(&format!("Comparing two frames, {size}, tiles of 32"));
     let grid = Grid::new(base.width, base.height, 32);
     for (name, other) in [
         ("no change", base.clone()),
@@ -209,7 +229,9 @@ fn local(browser: &Browser) -> Result<()> {
         row(&format!("{name} ({share}% of tiles)"), times, Some(5.0));
     }
 
-    heading("All local work for one frame: read, decode, compare, crop");
+    heading(&format!(
+        "All local work for one frame, {size}: read, decode, compare, crop"
+    ));
     for (name, other) in [
         ("no change", &png),
         ("sparse change", &sparse),
@@ -221,14 +243,15 @@ fn local(browser: &Browser) -> Result<()> {
             ..ObserveOptions::default()
         });
         let (mut whole, mut encode, mut sent) = (Vec::new(), Vec::new(), 0);
+        let (mut decode, mut push, mut take) = (Vec::new(), Vec::new(), Vec::new());
         let mut now = Instant::now();
         for i in 0..201 {
             let frame = if i % 2 == 0 { &png } else { other };
             let mut times = Vec::new();
             let observation = time(&mut times, || -> Result<_> {
-                let geometry = frame.decode(&mut file, &mut image)?;
-                observer.push(&mut image, geometry, 0, now);
-                Ok(observer.take(now + ms(2000)))
+                let geometry = time(&mut decode, || frame.decode(&mut file, &mut image))?;
+                time(&mut push, || observer.push(&mut image, geometry, 0, now));
+                Ok(time(&mut take, || observer.take(now + ms(2000))))
             })?;
             now += ms(5000);
             // The first one is not a change.
@@ -243,6 +266,10 @@ fn local(browser: &Browser) -> Result<()> {
             }
         }
         row(&format!("{name}: {sent} of 200 sent"), whole, Some(20.0));
+        for (part, mut times) in [("read, decode", decode), ("compare", push), ("crop", take)] {
+            times.remove(0);
+            row(&format!("  of which: {part}"), times, None);
+        }
         if !encode.is_empty() {
             row("  and writing the images as PNG, when sent", encode, None);
         }
@@ -318,6 +345,7 @@ fn latency(browser: &Browser) -> Result<()> {
         if sent == 0 { "met" } else { "MISSED" },
         load(busy, start),
     );
+    note("a still page, 5 s", json!({"sent": sent}));
 
     say!("\nA page in constant motion, 4 s at each rate");
     page.evaluate(
@@ -449,6 +477,8 @@ fn busy_steps<S: Source>(
             let how = if o.overview { "whole frame" } else { "crops" };
             let tokens = o.tokens(MODELS[0]);
             say!("  {:26} {took:8.0}  {tokens:7}  {how}", step.name);
+            let each: Vec<u64> = MODELS.iter().map(|m| o.tokens(*m)).collect();
+            note(step.name, json!({"change": true, "ms": took, "tokens": each, "whole": o.overview}));
         }
         result(watch, found);
         if found.is_none() {
@@ -469,6 +499,7 @@ fn busy_steps<S: Source>(
         "  then left alone for 8 s: {} observations",
         sent.observations - earlier
     );
+    note("the busy page left alone, 8 s", json!({"sent": sent.observations - earlier}));
     Ok(sent)
 }
 
@@ -588,16 +619,19 @@ fn record(browser: &Browser, url: Option<&str>, dir: &Path) -> Result<()> {
 
 fn main() -> Result<()> {
     let (mut urls, mut dir, mut show) = (Vec::new(), None, false);
+    let (mut json_to, mut only_local) = (None, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--record" => dir = args.next().map(PathBuf::from),
             "--show" => show = true,
+            "--json" => json_to = args.next().map(PathBuf::from),
+            "--local" => only_local = true,
             url if url.starts_with("http") => urls.push(arg),
             // Cargo passes this to benchmarks.
             "--bench" => {}
             _ => {
-                eprintln!("usage: measure [--show] [--record DIR] [URL...]");
+                eprintln!("usage: measure [--show] [--local] [--json FILE] [--record DIR] [URL...]");
                 std::process::exit(2);
             }
         }
@@ -617,7 +651,17 @@ fn main() -> Result<()> {
         start.elapsed().as_secs_f64()
     );
     if urls.is_empty() {
-        local(&browser)?;
+        local(&browser, Viewport::default())?;
+        // As a screen with two dots to a pixel shows it.
+        let fine = Browser::launch(&LaunchOptions {
+            scale: 2.0,
+            ..LaunchOptions::default()
+        })?;
+        for (width, height) in [(1280, 800), (1920, 1080)] {
+            local(&fine, Viewport { width, height, scale: 2.0 })?;
+        }
+    }
+    if urls.is_empty() && !only_local {
         latency(&browser)?;
         busy_page(&browser)?;
     }
@@ -635,5 +679,14 @@ fn main() -> Result<()> {
         }
     }
     say!("\n{:.0} s in all", start.elapsed().as_secs_f64());
+    if let Some(file) = json_to {
+        let models: Vec<&str> = MODELS.iter().map(|m| m.name()).collect();
+        let full: Vec<u64> = MODELS.iter().map(|m| m.estimate(1920, 1080)).collect();
+        let numbers = NUMBERS.with_borrow_mut(|(_, all)| std::mem::take(all));
+        let all = json!({"models": models, "full_frame": full, "numbers": numbers});
+        if let Err(e) = std::fs::write(&file, all.to_string()) {
+            eprintln!("{}: {e}", file.display());
+        }
+    }
     Ok(())
 }

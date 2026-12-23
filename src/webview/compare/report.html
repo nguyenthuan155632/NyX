@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>nyx web beside screenshots</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfbfa;--fg:#22262b;--soft:#646b74;--line:#dcdfe3;--card:#fff;--bar:#3d6fb4;--bar2:#9dbbe0;--good:#1c7a45;--bad:#b3372c;--part:#8a6100}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e3e6ea;--soft:#9aa2ac;--line:#33383f;--card:#1d2024;--bar:#6c9fe6;--bar2:#36547d;--good:#5fc48a;--bad:#ef8579;--part:#d9b04c}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1440px;padding:32px 24px 80px;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,Helvetica,sans-serif}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 8px}h3{font-size:15px;margin:24px 0 6px}p,li{max-width:80ch}.soft{color:var(--soft)}
+.wide{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:top}tr:last-child td{border-bottom:0}
+th{font-weight:600;color:var(--soft);white-space:normal;vertical-align:bottom}th:first-child,td:first-child,.text{text-align:left}td.text{white-space:normal;min-width:190px}small{color:var(--soft)}
+.met{color:var(--good);font-weight:600}.not{color:var(--bad);font-weight:600}.part{color:var(--part);font-weight:600}
+fieldset{border:1px solid var(--line);border-radius:8px;background:var(--card);display:flex;flex-wrap:wrap;gap:12px 24px;padding:12px 16px}label{font-size:13px;color:var(--soft)}
+input,select{display:block;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 8px;width:150px}select{width:290px}
+.bar{display:flex;width:170px;height:10px;margin-top:6px}.bar i{display:block;height:10px;background:var(--bar)}.bar i+i{background:var(--bar2)}
+</style></head><body>
+<h1><code>nyx web</code> beside automation by screenshots</h1><p class="soft" id="machine"></p>
+<p>Local pages, 1280 × 800, five runs or as many as stand in the table. Shown is the median, with the 95th percentile in brackets where it is another; of five runs that is the worst one.
+No model took part: the steps are scripted. <b>Good</b> says that the mechanics of a way reached the goal, checked in the page, not that a model would have.</p>
+<ul><li><b>Calls</b>: replies that go back to the agent and that it has to look at before it goes on, counted in the same way for all. A picture that comes with the reply of an action is part of it; a file that has to be opened is one more; so is the wait for a person's answer.</li>
+<li><b>Tokens are estimates</b>: of pictures by the published rules of the model chosen below, of text by its characters, which were counted. Text is what the agent was given and what it wrote.</li>
+<li>In the ways A the points come from the page's true layout, not from a model that reads the picture. That is an advantage to A.</li></ul>
+<h2>Targets</h2><div class="wide"><table id="targets"></table></div>
+<h2>Assumptions</h2><p class="soft">Only the last column and the tokens depend on them. The time with a model is a <b>model, not a measurement</b>: time + calls × first token + written tokens ÷ speed. It leaves out that a longer context takes longer to read.
+The figures are those of one mid-sized hosted model (artificialanalysis.ai, December 2026); what is written with each action is assumed.</p>
+<fieldset><label>Pictures counted as<select id="model"></select></label><label>First token, s<input id="first" type="number" step="0.1" min="0"></label><label>Tokens a second<input id="speed" type="number" step="1" min="1"></label>
+<label>Written besides, tokens<input id="more" type="number" step="10" min="0"></label><label>Characters a token<input id="per_token" type="number" step="0.1" min="1"></label></fieldset>
+<p class="soft">Memory: at the most in a run. “Here” is this program, which all ways share, so only what a run added to it is shown; it keeps some of what it had, so later runs add less.</p><p class="soft" id="skill"></p><div id="parts"></div>
+<script>
+const data = "DATA";
+const $ = (id) => document.getElementById(id), esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+$('machine').textContent = data.machine;
+$('targets').innerHTML = '<tr><th>Target<th class=text>Verdict<th class=text>Numbers</tr>' + data.targets.map((t) =>
+  `<tr><td class=text>${esc(t.target)}<td class="${t.verdict === 'met' ? 'met' : t.verdict === 'met in part' ? 'part' : 'not'}" style="text-align:left">${esc(t.verdict)}<td class=text>${esc(t.numbers).replaceAll("; ", "<br>")}</tr>`).join('');
+(data.models || []).forEach((m, i) => $('model').add(new Option(m, i)));
+for (const k of ['first', 'speed', 'more', 'per_token']) $(k).value = data.model[k];
+const two = ([m, p], digits = 0) => { const f = (n) => n.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits }); return f(m) === f(p) ? f(m) : `${f(m)} <small>(${f(p)})</small>`; };
+function draw() {
+  const [model, first, speed, more, per] = ['model', 'first', 'speed', 'more', 'per_token'].map((k) => +$(k).value || 0);
+  $('skill').textContent = `Once in each session, and not in the tables: the instructions for nyx web are about ${Math.round(data.skill / per).toLocaleString('en')} tokens (${data.skill.toLocaleString('en')} characters). A tool for screenshots has a definition of its own, which was not counted either.`;
+  let out = '', last = '';
+  for (const part of data.parts) {
+    if (part.title !== last) out += `<h2>${esc(last = part.title)}</h2>`;
+    const total = (l, i) => (l.wall[i] + (l.calls[i] * first + (l.wrote[i] / per + l.calls[i] * more) / Math.max(speed, 1)) * 1000) / 1000;
+    const most = Math.max(...part.lines.map((l) => total(l, 0)));
+    out += `<h3>${part.engine === 'webkit' ? 'WebKit' : 'Chrome'}</h3><div class=wide><table><tr><th>Way<th>Good<th>Calls<th>Pictures<th>Picture tokens, est.<th>Text tokens, est.<th>Time, s<th>CPU here, ms<th>CPU engine, ms<th>Memory added here, MB<th>Memory engine, MB<th class=text>With a model, s</tr>`;
+    for (const l of part.lines) {
+      const text = [0, 1].map((i) => (l.given[i] + l.wrote[i]) / per);
+      const notes = [l.asked[0] ? `${l.asked[0]} questions to the person, answered in ${(l.person[0] / 1000).toFixed(1)} s` : '', ...l.why.map((w) => 'failed: ' + w.slice(0, 160))].filter(Boolean).map((n) => `<br><small>${esc(n)}</small>`).join('');
+      out += `<tr><td class=text>${esc(l.way)}${notes}<td class="${l.good === l.runs ? 'met' : 'not'}">${l.good}/${l.runs}<td>${two(l.calls)}<td>${two(l.pictures)}<td>${two(l.tokens[model])}<td>${two(text)}<td>${two(l.wall.map((w) => w / 1000), 2)}<td>${two(l.cpu_here)}<td>${two(l.cpu_engine)}<td>${two(l.added)}<td>${two(l.memory[1])}
+        <td class=text>${two([0, 1].map((i) => total(l, i)), 1)}<span class=bar><i style="width:${l.wall[0] / 10 / most}%"></i><i style="width:${(total(l, 0) - l.wall[0] / 1000) * 100 / most}%"></i></span></tr>`;
+    }
+    out += '</table></div>';
+  }
+  $('parts').innerHTML = out + '<p class="soft">In the bars, the first part is measured and the rest is the model.</p>';
+}
+document.querySelectorAll('input,select').forEach((e) => e.addEventListener('input', draw));
+draw();
+</script></body></html>

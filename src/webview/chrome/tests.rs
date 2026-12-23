@@ -5,6 +5,7 @@
 use super::*;
 use crate::browsing::{Command, Effect, Engine as Kind, Page, Profile, Shared, Window as Opens, parse_command};
 use crate::webview::browser::Dialog;
+use crate::webview::compare::{self, Both};
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 const COMPLEX: &str = include_str!("../../../crates/nyx-sight/testdata/complex.html");
@@ -116,7 +117,12 @@ struct Rig {
     copied: Vec<String>,
     /// The person's dialogs that wait for an answer.
     dialogs: Vec<(u64, String)>,
+    /// What the comparison asked of the page past NyX's rules.
+    own: Option<Result<Vec<u8>, String>>,
 }
+
+/// The tag of that.
+const OWN: u64 = 9_999_998;
 
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -137,7 +143,7 @@ impl Rig {
         let tab = start(engine.clone(), 1, move |t| drop(lock(&tx).send(t))).unwrap();
         tab.tx.send(Msg::Size { width: 1000.0, height: 700.0 }).unwrap();
         let page = Page::new(Profile::Agent, Some("claude".into()), &Shared::default()).on(Kind::Chrome);
-        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, shapes: vec![], lists: vec![], copied: vec![], dialogs: vec![] }
+        Rig { page, tab, told, ticket: 0, replies: HashMap::new(), folder, engine, shapes: vec![], lists: vec![], copied: vec![], dialogs: vec![], own: None }
     }
 
     fn send(&self, msg: Msg) {
@@ -203,6 +209,8 @@ impl Rig {
                 self.look();
                 self.page.kept(&why, now)
             }
+            Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
+            Event::Shot { tag: OWN, png, .. } => return self.own = Some(png.ok_or("no picture".into())),
             Event::Evaluated { tag, result, .. } => {
                 let fetching = lock(&self.tab.state).fetching.clone();
                 self.page.fetches(fetching);
@@ -975,4 +983,77 @@ fn flow_logs_in_and_pays() {
 #[ignore = "needs a browser"]
 fn flow_costs_less() {
     flow("flow-costs");
+}
+
+impl Both for Rig {
+    fn pids(&self) -> compare::Pids {
+        compare::Pids::Family(self.engine.pid().map_or(0, |pid| pid as i32))
+    }
+
+    fn place(&mut self, width: f64, height: f64) {
+        self.send(Msg::Size { width, height });
+    }
+
+    fn by_hand(&mut self, on: bool) {
+        let now = Instant::now();
+        let effects = if on { self.page.take_over(now) } else { self.page.hand_back(now) };
+        let back = !on && !effects.is_empty();
+        self.effects(effects);
+        if back {
+            self.web(&["wait"]);
+        }
+    }
+
+    fn rest(&mut self, time: Duration) {
+        self.until(time, |_| None::<()>);
+    }
+
+    fn js(&mut self, script: &str) -> Result<String, String> {
+        self.own = None;
+        self.send(Msg::Eval { tag: OWN, script: script.into(), gesture: false });
+        let text = self.until(Duration::from_secs(1), |rig| rig.own.take()).ok_or("no answer of the page")??;
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+
+    fn go(&mut self, url: &str) {
+        self.send(Msg::Load { url: url.into(), made: false });
+    }
+
+    fn click_at(&mut self, x: f64, y: f64) {
+        self.send(Msg::Input(Input::Move { x, y, held: Button::None, mods: Mods::default() }));
+        self.send(Msg::Input(Input::Press { x, y, button: Button::Left, clicks: 1, mods: Mods::default() }));
+        self.send(Msg::Input(Input::Release { x, y, button: Button::Left, clicks: 1, mods: Mods::default() }));
+    }
+
+    fn write(&mut self, text: &str) {
+        self.send(Msg::Input(Input::Text(text.into())));
+    }
+
+    fn wheel(&mut self, down: f64) {
+        self.send(Msg::Input(Input::Wheel { x: 640.0, y: 400.0, dx: 0.0, dy: -down, mods: Mods::default() }));
+    }
+
+    fn picture(&mut self) -> Result<Vec<u8>, String> {
+        self.own = None;
+        self.send(Msg::Shot { tag: OWN });
+        self.until(Duration::from_secs(1), |rig| rig.own.take()).ok_or("no picture came")?
+    }
+}
+
+/// The tasks of the comparison named in `NYX_COMPARE_TASKS`, each in a Chrome of
+/// its own: `scripts/compare-web.sh`.
+#[test]
+#[ignore = "takes minutes"]
+fn compare_in_chrome() {
+    let wanted = std::env::var("NYX_COMPARE_TASKS").expect("NYX_COMPARE_TASKS names tasks");
+    for task in wanted.split_whitespace() {
+        compare::part(&mut Rig::new(), "chrome", task);
+    }
+}
+
+/// Puts the parts that ran together.
+#[test]
+#[ignore = "needs the numbers of a run"]
+fn compare_report() {
+    compare::tell(&compare::folder());
 }

@@ -85,6 +85,7 @@ mod real {
 
     use crate::browsing::{Answer, Effect, Page, Profile, Shared, parse_command};
     use crate::webview::browser::{self, Browser, Event};
+    use crate::webview::compare::{self, Both};
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
 
@@ -102,7 +103,12 @@ mod real {
         asked: Option<Instant>,
         /// The person may be asked something.
         asks: bool,
+        /// What the comparison asked of the page past NyX's rules.
+        own: Option<Result<Vec<u8>, String>>,
     }
+
+    /// The tag of that.
+    const OWN: u64 = 9_999_999;
 
     /// A window that says it shows, though it never does: a page that is hidden
     /// stops its animations, and those are to be seen through.
@@ -152,6 +158,7 @@ mod real {
                 snapshots: Vec::new(),
                 asked: None,
                 asks: false,
+                own: None,
             };
             rig.size(1000.0, 700.0);
             rig
@@ -213,6 +220,8 @@ mod real {
                     self.page.finished(now)
                 }
                 Event::Failed { url, failure, .. } => self.page.failed(url, failure, now),
+                Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
+                Event::Shot { tag: OWN, png, .. } => return self.own = Some(png.ok_or("no picture".into())),
                 Event::Evaluated { tag, result, .. } => {
                     self.page.fetches(self.browser.fetching());
                     self.page.evaluated(tag, result, now)
@@ -288,6 +297,84 @@ mod real {
         }
     }
 
+    impl Rig {
+        fn owned(&mut self) -> Result<Vec<u8>, String> {
+            let by = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < by {
+                if let Some(own) = self.own.take() {
+                    return own;
+                }
+                self.pass();
+            }
+            Err("no answer of the page".into())
+        }
+    }
+
+    impl Both for Rig {
+        fn pids(&self) -> compare::Pids {
+            compare::Pids::These(engine_pids(self))
+        }
+
+        fn place(&mut self, width: f64, height: f64) {
+            self.size(width, height);
+        }
+
+        fn by_hand(&mut self, on: bool) {
+            let now = Instant::now();
+            let effects = if on { self.page.take_over(now) } else { self.page.hand_back(now) };
+            let back = !on && !effects.is_empty();
+            self.effects(effects);
+            if back {
+                self.web(&["wait"], None);
+            }
+        }
+
+        fn rest(&mut self, time: Duration) {
+            let by = Instant::now() + time;
+            while Instant::now() < by {
+                self.pass();
+            }
+        }
+
+        fn js(&mut self, script: &str) -> Result<String, String> {
+            self.own = None;
+            self.browser.eval(OWN, script, false);
+            self.owned().map(|text| String::from_utf8_lossy(&text).into_owned())
+        }
+
+        fn go(&mut self, url: &str) {
+            self.browser.load(url);
+        }
+
+        /// A window that is not on screen gets no real mouse: this is what one
+        /// makes in the page, and NyX's own clicks in WebKit are made so too.
+        fn click_at(&mut self, x: f64, y: f64) {
+            let script = format!(
+                "(() => {{ const e = document.elementFromPoint({x}, {y}); if (!e) return ''; const o = {{ bubbles: true, cancelable: true, composed: true, view: window, clientX: {x}, clientY: {y}, detail: 1 }};
+                e.dispatchEvent(new PointerEvent('pointerdown', o)); e.dispatchEvent(new MouseEvent('mousedown', o)); e.focus(); e.dispatchEvent(new PointerEvent('pointerup', o));
+                e.dispatchEvent(new MouseEvent('mouseup', o)); e.dispatchEvent(new MouseEvent('click', o)); return ''; }})()"
+            );
+            self.own = None;
+            self.browser.eval(OWN, &script, true);
+            let _ = self.owned();
+        }
+
+        fn write(&mut self, text: &str) {
+            let text = serde_json::to_string(text).unwrap();
+            let _ = self.js(&format!("String(document.execCommand('insertText', false, {text}))"));
+        }
+
+        fn wheel(&mut self, down: f64) {
+            let _ = self.js(&format!("scrollBy({{ top: {down}, behavior: 'instant' }}); ''"));
+        }
+
+        fn picture(&mut self) -> Result<Vec<u8>, String> {
+            self.own = None;
+            self.browser.shot(OWN);
+            self.owned()
+        }
+    }
+
     /// Runs what is named, or all of it, each in a page of its own.
     pub fn all() {
         type Test = fn(&mut Rig);
@@ -312,6 +399,16 @@ mod real {
                 rig.asks = true;
                 test(rig);
             });
+        }
+        // Only when it is named: it takes minutes.
+        for (name, ..) in compare::TASKS {
+            let full = format!("compare-{name}");
+            if named.contains(&full) {
+                let rig = &mut Rig::new();
+                rig.asks = true;
+                compare::part(rig, "webkit", name);
+                ran += 1;
+            }
         }
         assert!(ran > 0, "nothing is called {named:?}");
         println!("all good, {ran} run");
@@ -360,8 +457,15 @@ mod real {
             let ticks = if failed == 0 { of.ri_user_time + of.ri_system_time } else { 0 };
             Duration::from_nanos(ticks * u64::from(base.numer) / u64::from(base.denom.max(1)))
         };
+        let pids = engine_pids(rig);
+        assert!(pids.len() == 2, "WebKit's processes");
+        [of(std::process::id() as i32), pids.into_iter().map(of).sum()]
+    }
+
+    /// WebKit's processes that draw the page.
+    fn engine_pids(rig: &Rig) -> Vec<i32> {
         // SAFETY: on the main thread; both are asked for before they are used.
-        let pids: Vec<i32> = unsafe {
+        unsafe {
             let views: Retained<AnyObject> = msg_send_id![&msg_send_id![&rig.content, superview] as &Retained<AnyObject>, subviews];
             let view: Retained<AnyObject> = msg_send_id![&views, lastObject];
             let mut pids = Vec::new();
@@ -372,9 +476,7 @@ mod real {
                 pids.push(msg_send![&view, _gpuProcessIdentifier]);
             }
             pids
-        };
-        assert!(pids.len() == 2, "WebKit's processes");
-        [of(std::process::id() as i32), pids.into_iter().map(of).sum()]
+        }
     }
 
     /// How long a snapshot takes, and what a wait costs.

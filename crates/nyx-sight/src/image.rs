@@ -130,6 +130,11 @@ impl Image {
             }
             return out;
         }
+        let (across, down) = (part.width / width, part.height / height);
+        if (across * width, down * height) == (part.width, part.height) && across.max(down) <= 16 {
+            self.average(part, across, down, &mut out.rgb);
+            return out;
+        }
         // Weights in 1/256 of a pixel; a row's sum is scaled down again
         // before the rows are added up, so that everything fits in 32 bits.
         let columns = spans(part.width, width);
@@ -160,6 +165,34 @@ impl Image {
             );
         }
         out
+    }
+
+    /// `crop` where each new pixel covers exactly `across` by `down` old ones,
+    /// at most 16 each way: adding up whole rows first takes a third of the
+    /// time.
+    fn average(&self, part: Rect<u32>, across: u32, down: u32, out: &mut Vec<u8>) {
+        let (from, len) = (part.x as usize * 3, part.width as usize * 3);
+        // 16 times 255 fits.
+        let mut sums = vec![0u16; len];
+        let area = across * down;
+        for top in (part.y..part.bottom()).step_by(down as usize) {
+            sums.fill(0);
+            for y in top..top + down {
+                let row = &self.rgb[y as usize * self.stride() + from..][..len];
+                for (sum, &v) in sums.iter_mut().zip(row) {
+                    *sum += u16::from(v);
+                }
+            }
+            for square in sums.chunks_exact(across as usize * 3) {
+                let mut rgb = [area / 2; 3];
+                for pixel in square.as_chunks::<3>().0 {
+                    for (all, &v) in rgb.iter_mut().zip(pixel) {
+                        *all += u32::from(v);
+                    }
+                }
+                out.extend(rgb.map(|v| (v / area) as u8));
+            }
+        }
     }
 
     /// This image with one pixel for each square of `by` by `by`; what is left
@@ -240,6 +273,25 @@ mod tests {
             assert_eq!((small.width, small.height), (w / by, h / by));
             let slow = image.crop(Rect::new(0, 0, small.width * by, small.height * by), small.width, small.height);
             assert!(small.rgb.iter().zip(&slow.rgb).all(|(a, b)| a.abs_diff(*b) <= 1), "{w}x{h} by {by}");
+        }
+    }
+
+    #[test]
+    fn whole_factors_give_the_mean_of_each_square() {
+        let image = gradient(60, 48);
+        for (across, down) in [(2, 2), (3, 3), (3, 2), (1, 4), (12, 12)] {
+            let part = Rect::new(7, 5, 3 * across, 2 * down);
+            let small = image.crop(part, 3, 2);
+            assert_eq!((small.width, small.height), (3, 2));
+            for (i, &got) in small.rgb.iter().enumerate() {
+                let (x, y, c) = (i as u32 / 3 % 3, i as u32 / 9, i % 3);
+                let of = |dx: u32, dy: u32| {
+                    let at = (part.y + y * down + dy) * 60 + part.x + x * across + dx;
+                    u32::from(image.rgb[at as usize * 3 + c])
+                };
+                let sum: u32 = (0..down).flat_map(|dy| (0..across).map(move |dx| (dx, dy))).map(|(dx, dy)| of(dx, dy)).sum();
+                assert_eq!(u32::from(got), (sum + across * down / 2) / (across * down), "{across}x{down} at {i}");
+            }
         }
     }
 

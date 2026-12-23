@@ -49,6 +49,8 @@ pub mod browser;
 pub mod chrome;
 pub mod filepanel;
 #[cfg(test)]
+pub mod compare;
+#[cfg(test)]
 pub mod testsite;
 pub mod view;
 

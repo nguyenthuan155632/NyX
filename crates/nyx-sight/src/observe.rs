@@ -579,18 +579,21 @@ fn hash(image: &Image, r: Rect<u32>) -> u64 {
     const K: u64 = 0x9e37_79b9_7f4a_7c15;
     let mix = |h: u64, v: u64| (h.rotate_left(29) ^ v).wrapping_mul(K);
     let (stride, x) = (image.stride(), r.x as usize * 3);
-    let mut h = 0;
+    // Four at a time, as each step of one has to wait for the step before.
+    let mut lanes = [0u64, 1, 2, 3];
     for y in r.y as usize..r.bottom() as usize {
         let row = &image.rgb[y * stride + x..][..r.width as usize * 3];
-        let (words, rest) = row.as_chunks::<8>();
-        for w in words {
-            h = mix(h, u64::from_le_bytes(*w));
+        let (blocks, rest) = row.as_chunks::<32>();
+        for block in blocks {
+            for (h, w) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                *h = mix(*h, u64::from_le_bytes(*w));
+            }
         }
         for &b in rest {
-            h = mix(h, b as u64);
+            lanes[0] = mix(lanes[0], b as u64);
         }
     }
-    h
+    lanes.into_iter().fold(0, mix)
 }
 
 #[cfg(test)]

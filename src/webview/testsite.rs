@@ -184,7 +184,7 @@ fn weigh(what: &str, file: &Path) -> u64 {
 }
 
 /// The point of the page that a reply gives for one of its picture.
-fn leads(line: &str, (x, y): (f64, f64)) -> String {
+pub fn leads(line: &str, (x, y): (f64, f64)) -> String {
     let (way, _) = line.split_once("of the picture is ").expect(line).1.split_once(" for click").expect(line);
     let axis = |way: &str, name: char, at: f64| {
         let (start, by) = way.split_once(name).expect(line);
