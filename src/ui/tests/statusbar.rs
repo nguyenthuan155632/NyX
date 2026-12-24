@@ -163,6 +163,8 @@ fn status_items_never_overlap() {
         process: Some("cargo".into()),
         command: Some(("✓ 3.1s".into(), false)),
         says: None,
+        voice: None,
+        language: Some("VI".into()),
         segments: (0..8).map(|i| format!("segment {i} {}", "word ".repeat(15))).collect(),
         cols: 120,
         lines: 40,
@@ -200,4 +202,148 @@ fn status_items_never_overlap() {
     assert!(!texts.iter().any(|t| t == "cargo" || t == "1.25 ms"), "{texts:?}");
     // Nothing to say: no placeholders.
     assert_eq!(status_texts(1600.0, &StatusInfo::default()), [LOGO, "0.00 ms"]);
+}
+
+#[test]
+fn voice_shows_what_it_hears() {
+    use crate::voice::Shown;
+    let status = |listening, partial: &str| StatusInfo {
+        voice: Some(Shown { listening, partial: partial.into() }),
+        branch: Some("main".into()),
+        ..StatusInfo::default()
+    };
+    assert_eq!(status_texts(2400.0, &status(false, "")), [LOGO, "Voice…", "main", "0.00 ms"]);
+    assert_eq!(status_texts(2400.0, &status(true, "")), [LOGO, "● Listening", "main", "0.00 ms"]);
+    assert_eq!(status_texts(2400.0, &status(true, "git status")), [LOGO, "● Listening", "git status", "main", "0.00 ms"]);
+    // Long, it keeps its newest words, as many as there is room for.
+    let long = format!("{}và chạy lại test", "một câu rất dài ".repeat(30));
+    for w in [2400.0, 1400.0, 1100.0] {
+        let texts = status_texts(w, &status(true, &long));
+        assert_eq!(texts[1], "● Listening", "{w}: {texts:?}");
+        let said = texts.iter().find(|t| t.starts_with('…')).unwrap_or_else(|| panic!("{w}: {texts:?}"));
+        assert!(said.ends_with("test"), "{w}: {said}");
+    }
+    // NyX's own words go over it, but not over a microphone that is on.
+    let says = StatusInfo { says: Some("Voice: gone".into()), ..status(true, "git") };
+    assert_eq!(status_texts(2400.0, &says), [LOGO, "● Listening", "Voice: gone"]);
+    let off = StatusInfo { voice: None, ..says };
+    assert_eq!(status_texts(2400.0, &off), [LOGO, "Voice: gone"]);
+}
+
+#[test]
+fn a_cut_at_the_start_keeps_accents_on_their_letters() {
+    let partial = "e\u{301}".repeat(400);
+    let status = StatusInfo { voice: Some(crate::voice::Shown { listening: true, partial }), ..StatusInfo::default() };
+    let texts = status_texts(1400.0, &status);
+    let said = texts.iter().find(|t| t.starts_with('…')).unwrap();
+    assert_eq!(said.chars().nth(1), Some('e'), "{said}");
+}
+
+#[test]
+fn the_language_of_voice_is_a_button_that_gives_way_early() {
+    let mut status = StatusInfo {
+        branch: Some("main".into()),
+        language: Some("VI".into()),
+        segments: vec!["Fable 5.2 · $0.00 · 7d 4%".into()],
+        ..StatusInfo::default()
+    };
+    let button = |w: f32, status: &StatusInfo| {
+        let l = build(&state(w, 1000.0, &[], status), &mut Fake);
+        let rect = l.hits.iter().find(|(_, h)| *h == Hit::VoiceLanguage).map(|(r, _)| *r);
+        let text = status_labels(&l, 1000.0).into_iter().find(|i| rect.is_some_and(|r| r.x < i.0 && i.1 < r.x + r.w));
+        assert_eq!(rect.is_some(), text.is_some(), "{w}: shown and clicked together");
+        assert!(rect.is_none_or(|r| r.x > 0.0 && r.x + r.w < w - BAR_MARGIN * 2.0), "{w}: {rect:?}");
+        text.map(|t| t.2)
+    };
+    // Last on the right, so that nothing there moves it.
+    assert_eq!(status_texts(2400.0, &status).last().unwrap(), "Voice VI");
+    // First its code alone, then nothing.
+    let mut seen = Vec::new();
+    for w in (20..2400).rev().step_by(20) {
+        let now = match button(w as f32, &status).as_deref() {
+            Some("Voice VI") => 2,
+            Some("VI") => 1,
+            None => 0,
+            other => panic!("{other:?}"),
+        };
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+        if now == 0 {
+            // What was there before it is not cut for it.
+            let texts = status_texts(w as f32, &status);
+            status.language = None;
+            assert_eq!(texts, status_texts(w as f32, &status), "{w}");
+            status.language = Some("VI".into());
+        }
+    }
+    assert!(seen.starts_with(&[2, 1]) && seen.last() == Some(&0), "{seen:?}");
+    // What NyX says has the bar to itself.
+    status.says = Some("Voice: gone".into());
+    assert_eq!(button(2400.0, &status), None);
+}
+
+#[test]
+fn what_is_being_said_shows_and_nothing_moves_or_goes_for_it() {
+    use crate::voice::Shown;
+    for segments in [1, 2, 3] {
+        let mut status = StatusInfo {
+            branch: Some("feature/voice".into()),
+            process: Some("claude".into()),
+            segments: vec!["Fable 5.2 · ctx 51% · $16.91 · 5h 12% · 7d 85%".into(); segments],
+            language: Some("VI".into()),
+            cols: 120,
+            lines: 40,
+            pane_count: 2,
+            ..StatusInfo::default()
+        };
+        for w in [1280.0, 1440.0, 1600.0] {
+            let mut bar = |partial: &str| {
+                status.voice = Some(Shown { listening: true, partial: partial.into() });
+                status_labels(&build(&state(w * 2.0, 1000.0, &[], &status), &mut Fake), 1000.0)
+            };
+            let empty = bar("");
+            assert!(segments == 3 || empty.iter().any(|i| i.2 == "feature/voice"), "{w}, {segments}: {empty:?}");
+            for long in ["git", &"một câu rất dài ".repeat(30)] {
+                let mut said = bar(long);
+                let words = said.iter().find(|i| i.2 == "git" || i.2.starts_with('…') && i.2.chars().count() >= 24);
+                assert!(words.is_some_and(|i| i.0 < 400.0 * 2.0), "{w}, {segments}: {said:?}");
+                said.retain(|i| !(long.starts_with(&i.2) || i.2.starts_with('…')));
+                assert_eq!(said, empty, "{w}, {segments}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_microphone_that_is_on_shows_in_the_smallest_window() {
+    let voice = crate::voice::Shown { listening: true, partial: "xin chào".into() };
+    let mut status = StatusInfo {
+        branch: Some("feature/a-very-long-branch-name-indeed".into()),
+        process: Some("claude".into()),
+        segments: vec!["Fable 5.2 · ctx 51% · $16.91 · 5h 12% · 7d 85%".into(); 4],
+        language: Some("VI".into()),
+        voice: Some(voice),
+        ..StatusInfo::default()
+    };
+    for says in [None, Some("Voice types into a terminal: click one, then speak".to_string())] {
+        status.says = says;
+        for w in (360..1600).step_by(20) {
+            let texts = status_texts(w as f32 * 2.0, &status);
+            assert!(texts.iter().any(|t| t == "● Listening"), "{w}: {texts:?}");
+        }
+    }
+}
+
+/// Starting, listening and ending take the same room.
+#[test]
+fn the_bar_changes_once_as_voice_turns_on() {
+    let mut status = StatusInfo { branch: Some("main".into()), segments: vec!["Fable 5.2 · 7d 4%".into()], ..StatusInfo::default() };
+    let mut bar = |listening| {
+        status.voice = Some(crate::voice::Shown { listening, partial: String::new() });
+        let mut items = status_labels(&build(&state(2560.0, 1000.0, &[], &status), &mut Fake), 1000.0);
+        items.retain(|i| i.2 != "Voice…" && i.2 != "● Listening");
+        items
+    };
+    assert_eq!(bar(false), bar(true));
 }

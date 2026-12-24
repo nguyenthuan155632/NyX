@@ -1,11 +1,15 @@
 //! Config file: ~/.config/nyx/config.toml. Every key is optional.
 
+mod voice;
+
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use serde::Deserialize;
 
 use crate::browsing::Engine;
+use voice::Voice;
+pub use voice::save_voice_language;
 
 pub type Rgb = [u8; 3];
 
@@ -53,6 +57,7 @@ pub struct Config {
     pub editor: Editor,
     pub preview: Preview,
     pub browser: Browser,
+    pub voice: Voice,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -221,6 +226,7 @@ impl Default for Config {
             editor: Editor::default(),
             preview: Preview::default(),
             browser: Browser::default(),
+            voice: Voice::default(),
             warnings: Vec::new(),
         }
     }
@@ -400,7 +406,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass" | "finder" | "editor" | "preview" | "browser"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder" | "editor" | "preview" | "browser" | "voice"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -462,6 +468,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
         warnings.push("finder.editor: contains a NUL character; using NyX's editor".into());
     }
     cfg.finder.editor.take_if(|e| e.trim().is_empty());
+    cfg.voice.check(&mut warnings);
     let search = &mut cfg.browser.search;
     if !search.starts_with("http://") && !search.starts_with("https://") {
         let default = Browser::default().search;

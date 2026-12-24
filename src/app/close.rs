@@ -46,10 +46,11 @@ impl App {
 
     /// Whether closing `ids` (all of `scope`) may go ahead: asks in a sheet
     /// on `wid` when something still runs there.
-    fn may_close(&self, scope: confirm::Scope, ids: Vec<u64>, wid: Option<WindowId>) -> bool {
+    fn may_close(&mut self, scope: confirm::Scope, ids: Vec<u64>, wid: Option<WindowId>) -> bool {
         let Some(prompt) = confirm::prompt(scope, &self.running(ids)) else {
             return true;
         };
+        self.end_voice();
         let window = wid.and_then(|w| self.windows.get(&w)).map(|w| &*w.window);
         confirm::ask(&prompt, window)
     }
@@ -305,6 +306,7 @@ impl App {
                 closing::Step::Insisted(id) => {
                     // Declined: go on waiting for the editor.
                     let (scope, _) = self.close_scope(&pending.target);
+                    self.end_voice();
                     let window = self.panes.get(&id).and_then(|p| self.windows.get(&p.window)).map(|w| &*w.window);
                     if confirm::ask(&confirm::still_asking(scope), window) {
                         return self.close_waited(event_loop, pending);

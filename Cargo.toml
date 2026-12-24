@@ -22,6 +22,7 @@ nyx-git = { path = "crates/nyx-git" }
 nyx-images = { path = "crates/nyx-images" }
 nyx-pty = { path = "crates/nyx-pty" }
 nyx-sight = { path = "crates/nyx-sight" }
+nyx-voice = { path = "crates/nyx-voice" }
 nyx-vt = { path = "crates/nyx-vt" }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
@@ -54,7 +55,7 @@ name = "engine"
 harness = false
 
 [workspace]
-members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git", "crates/nyx-sight"]
+members = ["crates/nyx-vt", "crates/nyx-pty", "crates/nyx-images", "crates/nyx-edit", "crates/nyx-git", "crates/nyx-sight", "crates/nyx-voice"]
 # Built on its own with cargo-fuzz; vendor holds patched dependencies.
 exclude = ["crates/nyx-vt/fuzz", "vendor"]
 

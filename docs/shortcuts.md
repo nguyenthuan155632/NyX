@@ -11,8 +11,8 @@ what it says whatever has the focus:
 Scrolling, going to a tab by its number, moving the focus, stepping through
 matches, and copy and paste are not in it.
 
-Rest the pointer on a button of the title bar or of a page's address row for
-half a second and a small tip says what it does, and its keys.
+Rest the pointer on a button of the title bar or of a page's address row, or
+on the status bar's language button, for half a second and a small tip says what it does, and its keys.
 
 | Keys | Action |
 |---|---|
@@ -36,6 +36,8 @@ half a second and a small tip says what it does, and its keys.
 | ⌘⇧K | Clear scrollback |
 | ⌘C / ⌘V | Copy / paste |
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
+| Fn held alone | Speak, and let go: the words are [typed](voice.md) into the terminal |
+| ⇧⌘M | Turn [voice typing](voice.md) on or off, hands-free |
 | ⌘L | A new [web page](browser.md) (in a web pane: edit its address; in NyX's editor: the editor's) |
 | ⇧⌘L | Hide the web pages beside the tab's terminals, and show them again; with none there, open an empty [web page](browser.md) to the right of the focused pane |
 | ⌥⌘L | A new web page in [Chrome](browser.md#chrome-pages) |

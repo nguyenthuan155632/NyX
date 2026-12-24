@@ -367,6 +367,19 @@ impl Panel {
         }
     }
 
+    /// Words of voice typing for the field that has the keys: a filter gets
+    /// no space at its end, which would be searched for.
+    pub fn speak(&mut self, text: &str) {
+        let filter = self.field.filter(|_| !self.dialog.as_ref().is_some_and(|d| d.editing()));
+        match filter.map(|field| self.input(field)) {
+            Some(input) => {
+                let text = crate::voice::joined(&input.text[..input.cursor.min(input.anchor)], text);
+                self.paste(&text);
+            }
+            None => self.paste(text),
+        }
+    }
+
     /// What an input method is composing; false when no field takes it.
     pub fn preedit(&mut self, text: String) -> bool {
         if self.keys()

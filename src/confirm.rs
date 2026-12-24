@@ -81,6 +81,7 @@ pub fn trash(name: &str) -> Prompt {
 ///
 /// It runs a modal loop inside the event handler. winit delivers no events
 /// meanwhile (they wait until it returns), so nothing re-enters the app.
+/// Call `App::end_voice` first: the microphone would stay on.
 pub fn ask(prompt: &Prompt, window: Option<&winit::window::Window>) -> bool {
     ask_with(prompt, window, false)
 }

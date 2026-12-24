@@ -350,6 +350,8 @@ impl App {
                     .and_then(|p| p.commands.last)
                     .map(|c| (c.label(), c.failed())),
                 says: self.says.1.visible(Instant::now()).then(|| self.says.0.clone()),
+                voice: self.voice.shown(),
+                language: crate::voice::language::short(self.config.voice.language.as_deref()),
                 segments: shell.map_or_else(Vec::new, |p| p.segments.texts()),
                 cols: shell.map_or(0, |p| p.grid.0),
                 lines: shell.map_or(0, |p| p.grid.1),
@@ -442,6 +444,7 @@ impl App {
             git_expanded: win.git.expanded,
             watermark: self.glass.watermark,
             fullscreen: win.window.fullscreen().is_some(),
+            voice: self.voice.on(),
             ..tab.map(|t| self.webs_of(t)).unwrap_or_default()
         }
     }
@@ -499,6 +502,8 @@ impl App {
             process: s.process.clone(),
             command: s.command.clone(),
             says: s.says.clone(),
+            voice: s.voice.clone(),
+            language: Some(s.language.clone()),
             segments: s.segments.clone(),
             cols: s.cols,
             lines: s.lines,

@@ -101,6 +101,9 @@ pub enum Action {
     TakeOver,
     HandBack,
     WaitingPage,
+    /// Turn voice typing on or off. Holding Fn talks too (see
+    /// `voice::hold`).
+    ToggleVoice,
 }
 
 impl Action {
@@ -167,6 +170,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("b", true) => Action::Bookmarks,
         ("y", false) => Action::WebHistory,
         ("j", true) => Action::Downloads,
+        ("m", true) => Action::ToggleVoice,
         ("l", false) => Action::WebPage,
         ("l", true) => Action::ToggleWebPanes,
         ("e", true) => Action::FocusSidebar,
@@ -267,6 +271,8 @@ mod tests {
         assert_eq!(shortcut("y", false), Some(Action::WebHistory));
         assert_eq!(shortcut("J", true), Some(Action::Downloads));
         assert_eq!(shortcut("j", false), None);
+        assert_eq!(shortcut("M", true), Some(Action::ToggleVoice));
+        assert_eq!(shortcut("m", false), None);
         assert_eq!(shortcut("Y", true), None);
         assert_eq!(shortcut("l", false), Some(Action::WebPage));
         assert_eq!(shortcut("L", true), Some(Action::ToggleWebPanes));
@@ -376,6 +382,7 @@ mod tests {
             Action::TakeOver,
             Action::HandBack,
             Action::WaitingPage,
+            Action::ToggleVoice,
         ] {
             assert!(!action.repeats(), "{action:?}");
         }

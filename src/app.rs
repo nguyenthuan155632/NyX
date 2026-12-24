@@ -1,6 +1,7 @@
 mod chrome;
 mod close;
 mod fields;
+mod fnkey;
 mod keyboard;
 mod links;
 mod menus;
@@ -16,6 +17,7 @@ mod running;
 mod saving;
 mod shortcuts;
 mod sidepanels;
+mod voice;
 mod web;
 mod webasks;
 mod webbeside;
@@ -52,6 +54,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.early = None;
             startup::mark("gpu ready");
             unbind_menu_quit();
+            let proxy = self.proxy.clone();
+            fnkey::watch(move |key, at| {
+                let _ = proxy.send_event(UserEvent::Fn(key, at));
+            });
             // The menu's Quit, the Dock and logout ask through here too.
             let proxy = self.proxy.clone();
             event_loop.on_terminate_request(move || {
@@ -153,6 +159,8 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.try_send(answer);
             }
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
+            UserEvent::Voice(id, event) => self.voice_event(id, event),
+            UserEvent::Fn(key, at) => self.fn_key(key, at),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -241,6 +249,10 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.web_time(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
+        // Fn is held, and may be to talk; or the last words are to come.
+        for at in [self.fn_due(now), self.voice_due(now)].into_iter().flatten() {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         // Whatever moved the keys outside a window's own events (a pane
         // that ended, a reply from git) left the input method set for
         // what had them before.
@@ -279,6 +291,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     /// Quitting (also at logout or restart): keep the windows still open.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.voice_session = None;
         self.save_session();
         if !self.config.restore_session {
             // Of the sessions before that was turned off.
@@ -364,6 +377,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    self.fn_left();
                     let focus = self.focused_pane(wid);
                     self.end_composition(wid, focus);
                     self.end_drags(wid);
@@ -393,6 +407,9 @@ impl ApplicationHandler<UserEvent> for App {
                     if focused {
                         self.request_git(pane.id);
                     }
+                }
+                if focused {
+                    self.fn_look();
                 }
             }
             WindowEvent::Occluded(occluded) => {

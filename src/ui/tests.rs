@@ -244,6 +244,8 @@ fn edge_cases_do_not_panic() {
         process: Some("vim".into()),
         command: Some(("✗ 1 · 2.0s".into(), true)),
         says: None,
+        voice: None,
+        language: Some("VI".into()),
         segments: vec!["x".repeat(500); 8],
         cols: 80,
         lines: 24,

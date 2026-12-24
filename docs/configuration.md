@@ -43,6 +43,12 @@ watermark = true      # the NyX mark behind the text
 # agent_engine = "webkit"   # what shows the pages agents open: "webkit" or "chrome"
 # block_ads = true    # block requests to known ad and tracking hosts in web pages
 
+# [voice]
+# language = "vi"     # the language you speak; found out from the speech when unset
+# model = "scribe_v3_live"  # or "scribe_v2_realtime"
+# pause = 0.8         # with ⇧⌘M: seconds of silence that end a piece of speech, 0.3 - 3.0
+# idle = 60           # seconds without words until voice turns itself off, 5 - 3600
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -112,6 +118,12 @@ ads, and whether it may always use your camera, microphone or location are in
 `site-permissions.json` in NyX's data folder. Delete a site's entry there,
 while NyX is not running, to be
 [asked again](browser.md#camera-microphone-and-location).
+
+`[voice]` is about [voice typing](voice.md) (hold Fn, or ⇧⌘M). `language` is a code such
+as `"vi"` or `"en"`; the button at the right end of the status bar changes it
+here, and writes `""` for Auto. `pause` and `idle` outside their ranges are moved to the
+nearer end. The key of the service is not in the config: it is the
+`ELEVENLABS_API_KEY` variable of your shell.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

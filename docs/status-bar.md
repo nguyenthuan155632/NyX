@@ -8,6 +8,9 @@ The bar floats over the bottom of the window. After the NyX mark it shows
 what NyX knows about the focused pane, and only what it knows (nothing is
 shown in place of a missing value):
 
+- `● Listening` and what is being said, while [voice typing](voice.md) is on.
+  The bar keeps the same room for the words however many there are; one
+  narrower than 900 points shows them after the other items, if there is room;
 - the git branch, in a chip, with `±N` for N changed files;
 - the program in the foreground, while it is not the shell itself, as a dot
   and its name (orange for `claude`, teal for `codex`, blue otherwise);
@@ -17,9 +20,11 @@ shown in place of a missing value):
 - the number of panes, when there is more than one;
 - segments set by programs (below), after NyX's own items.
 
-On the right are the grid size and frame time; glass fill and blur appear
+On the right are the grid size, the frame time and a button for the
+[language of voice typing](voice.md#language), such as `Voice VI`; glass fill and blur appear
 for two seconds after you change them. What NyX itself has to say, such as
-which engine agents open pages in after ⌥⌘E, has the whole bar for six seconds.
+which engine agents open pages in after ⌥⌘E, has the bar for six seconds, but
+for `● Listening`.
 
 A segment's parts are the pieces between ` · `. The first is its name; a
 part with a percentage, such as `7d 4%`, is drawn after the others as a
@@ -27,12 +32,14 @@ gauge (name, bar, value) that turns orange from 75%.
 
 When the window is too narrow for all of it, the bar gives way in steps:
 
-1. the gauges lose their bars and keep name and value;
-2. long segment texts are cut with `…`, and those that would get too narrow
-   are left out, last first;
+1. the gauges lose their bars and keep name and value, and the language
+   button keeps only its code;
+2. long segment texts are cut with `…`; when some would get too narrow, the
+   language button is left out, then those texts, last first;
 3. the narrow bar: the mark, the branch and each segment's name on the left,
    the percentages on the right; the program, the last command, the pane
-   count, the other parts of segments and the readouts are left out.
+   count, the other parts of segments and the readouts are left out, and so
+   is the language button unless there is room to spare.
 
 Branch, changed files and the foreground program are refreshed at most once
 a second per pane, when the focused pane prints something.

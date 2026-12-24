@@ -97,6 +97,7 @@ pub const TABLE: &[Command] = &[
     command(Action::ToggleSidebar, "Show sidebar", "⌘B", Group::View),
     command(Action::FocusSidebar, "Keys to the sidebar", "⇧⌘E", Group::View),
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
+    command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
     command(Action::FontSmaller, "Smaller terminal text", "⌘−", Group::View),
@@ -150,6 +151,8 @@ pub struct Now {
     pub git_expanded: bool,
     pub watermark: bool,
     pub fullscreen: bool,
+    /// Voice typing is on.
+    pub voice: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -187,6 +190,7 @@ impl Now {
             Action::FocusSidebar if self.sidebar_keys => "Keys back to the pane",
             Action::TogglePreview if self.preview == Some(true) => "Show source",
             Action::ToggleFullscreen if self.fullscreen => "Leave full screen",
+            Action::ToggleVoice if self.voice => "Turn voice typing off",
             _ => command.name,
         })
     }
@@ -223,7 +227,7 @@ impl Now {
     }
 }
 
-/// What a button of the title bar or of an address row says of itself.
+/// What a button of the title bar, an address row or the status bar says of itself.
 enum Tip {
     Does(Action),
     Says(&'static str),
@@ -250,6 +254,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::WebSystem(_) => Does(Action::SystemBrowser),
         Hit::WebClose(_) => Says("Close this page"),
         Hit::WebEngine(_) => Says("Show this page in WebKit or Chrome"),
+        Hit::VoiceLanguage => Says("Voice language"),
         Hit::WebExtra(_, webextras::Hit::Star) => Does(Action::Bookmark),
         Hit::WebExtra(_, webextras::Hit::Bigger) => Does(Action::Bigger),
         Hit::WebExtra(_, webextras::Hit::Shield) => Says("Block ads here, or let them through"),
@@ -369,6 +374,7 @@ mod tests {
             git_expanded: true,
             watermark: true,
             fullscreen: true,
+            voice: true,
             ..Now::default()
         };
         let off = Now::default();
@@ -385,6 +391,7 @@ mod tests {
             (Action::FocusSidebar, "Keys to the sidebar", "Keys back to the pane"),
             (Action::TogglePreview, "Show preview", "Show source"),
             (Action::ToggleFullscreen, "Enter full screen", "Leave full screen"),
+            (Action::ToggleVoice, "Turn voice typing on", "Turn voice typing off"),
             (Action::NewTab, "New tab", "New tab"),
         ] {
             assert_eq!((name(&off, action).as_str(), name(&on, action).as_str()), (is_off, is_on));

@@ -45,6 +45,7 @@ mod tabs;
 mod terminal;
 mod tips;
 mod ui;
+mod voice;
 mod watermark;
 mod webbatch;
 mod webchanges;

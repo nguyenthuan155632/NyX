@@ -175,6 +175,7 @@ impl App {
                 self.give_keys_to_pane(wid);
                 self.open_web_tab(wid, (browsing::Profile::Person, browsing::Engine::Chrome), None, true);
             }
+            Action::ToggleVoice => self.toggle_voice(),
             Action::SwitchEngine => self.switch_engine(),
             Action::ToggleWebPanes => self.toggle_web_panes(wid),
             Action::PrivateTab => {

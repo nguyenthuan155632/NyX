@@ -163,6 +163,8 @@ How these were measured, and how to run them yourself:
 - Claude Code and Codex: model, context use, cost and rate limits, set up with
   `nyx setup`
 - Your own scripts can add segments with one command
+- Voice typing: hold Fn, speak, let go, and the words are typed into the
+  terminal (or ⇧⌘M, hands-free), with your own ElevenLabs key. See [docs/voice.md](docs/voice.md)
 
 ## NyX and the others
 
@@ -212,6 +214,7 @@ nyx ~/work/project                                    # open a directory from an
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
+| [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the key it needs |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |

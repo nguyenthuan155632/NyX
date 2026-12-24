@@ -502,7 +502,7 @@ fn pictures_of_the_menu() {
     let dir = std::path::PathBuf::from(std::env::var_os("NYX_PICTURES").expect("NYX_PICTURES"));
     let mut gpu = headless_gpu();
     let theme = crate::config::Colors::default().theme();
-    let status = ui::StatusInfo::default();
+    let status = ui::StatusInfo { language: Some("VI".into()), ..Default::default() };
     let tabs: Vec<ui::TabInfo> = ["~/workspaces/nyx", "~/tài liệu dự án có tên rất dài của tôi"]
         .iter()
         .enumerate()
@@ -539,6 +539,7 @@ fn pictures_of_the_menu() {
         Nothing,
         Commands(&'static str, isize),
         Agents,
+        Languages,
         Tip(Hit),
     }
     let star = Hit::WebExtra(1, webextras::Hit::Star);
@@ -553,6 +554,9 @@ fn pictures_of_the_menu() {
         ("menu-nothing", 700.0, 400.0, 2.0, Open::Commands("tìm", 0)),
         ("menu-narrow", 360.0, 400.0, 2.0, Open::Commands("", 0)),
         ("engine-choice", 1440.0, 400.0, 2.0, Open::Agents),
+        ("languages", 1440.0, 600.0, 2.0, Open::Languages),
+        ("languages-narrow", 360.0, 400.0, 2.0, Open::Languages),
+        ("tip-language", 1440.0, 360.0, 2.0, Open::Tip(Hit::VoiceLanguage)),
         ("tip-title-bar", 1440.0, 360.0, 2.0, Open::Tip(Hit::WebButton)),
         ("tip-corner", 1440.0, 360.0, 1.0, Open::Tip(Hit::MenuButton)),
         ("tip-address-row", 1440.0, 360.0, 2.0, Open::Tip(star)),
@@ -602,6 +606,7 @@ fn pictures_of_the_menu() {
                 Some(p)
             }
             Open::Agents => Some(Popup::engines(1, Engine::WebKit, false, ui::popup_at(button(Hit::WebEngine(1)), pw, 280.0, s))),
+            Open::Languages => Some(Popup::languages(Some("vi"), ui::popup_at(button(Hit::VoiceLanguage), pw, 280.0, s))),
             _ => None,
         };
         let tip = if let Open::Tip(hit) = open {

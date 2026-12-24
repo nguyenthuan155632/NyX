@@ -40,6 +40,7 @@ mod tabs;
 mod terminal;
 mod tips;
 mod ui;
+mod voice;
 mod watermark;
 mod webbatch;
 mod webchanges;
@@ -140,6 +141,10 @@ enum UserEvent {
     PreviewPage(u64, u64, String),
     /// What the sidebar's menu asked of AppKit in this window is done.
     Files(WindowId, sidebar_menu::Job, Result<(), String>),
+    /// Voice session `.0` tells something.
+    Voice(u64, nyx_voice::Event),
+    /// The Fn key, held alone to talk (see `voice::hold`).
+    Fn(voice::hold::FnKey, Instant),
 }
 
 struct Pane {
@@ -389,6 +394,8 @@ struct StatusKey {
     process: Option<String>,
     command: Option<(String, bool)>,
     says: Option<String>,
+    voice: Option<voice::Shown>,
+    language: String,
     segments: Vec<String>,
     cols: usize,
     lines: usize,
@@ -551,6 +558,11 @@ struct App {
     downloads: webdownloads::Tray,
     /// The rules that block ads were asked for: once, with the first page.
     ads_asked: bool,
+    /// Voice typing: off until its key is pressed.
+    voice: voice::Voice,
+    /// While it listens; dropped, the microphone goes off.
+    voice_session: Option<nyx_voice::Session>,
+    fn_hold: voice::hold::Hold,
 }
 
 /// A preview's web view.
@@ -772,6 +784,9 @@ fn main() {
         stores: stores.join().unwrap_or_default(),
         downloads: Default::default(),
         ads_asked: false,
+        voice: Default::default(),
+        voice_session: None,
+        fn_hold: Default::default(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();

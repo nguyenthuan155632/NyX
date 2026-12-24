@@ -347,11 +347,11 @@ impl App {
         }
         // A click anywhere else gives the keys back to the pane.
         // The menu says who has them, and may give them back itself.
-        if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
+        if win.sidebar.focused && !matches!(hit, Hit::MenuButton | Hit::VoiceLanguage | Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField) {
             win.sidebar.focused = false;
             win.window.request_redraw();
         }
-        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton) {
+        if win.git.focused && !on_git(hit) && !matches!(hit, Hit::GitButton | Hit::MenuButton | Hit::VoiceLanguage) {
             win.window.request_redraw();
             let sidebar = matches!(hit, Hit::Sidebar | Hit::SidebarRow(_) | Hit::SidebarEdge | Hit::SidebarField);
             self.git_lets_go(wid, !sidebar);
@@ -467,7 +467,7 @@ impl App {
             Hit::SidebarEdge => win.drag = Some(Drag::Sidebar),
             Hit::GitButton => self.toggle_git(wid),
             Hit::WebButton => self.run(event_loop, wid, Action::ToggleWebPanes),
-            Hit::MenuButton | Hit::WebEngine(_) => self.open_popup(wid, hit),
+            Hit::MenuButton | Hit::VoiceLanguage | Hit::WebEngine(_) => self.open_popup(wid, hit),
             Hit::Finder | Hit::History | Hit::Glass | Hit::Find | Hit::Rename | Hit::SidebarField | Hit::SidebarNote | Hit::Menu | Hit::MenuItem(_) => {}
             Hit::Git
             | Hit::GitSection(_)

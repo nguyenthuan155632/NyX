@@ -14,8 +14,14 @@ pub(super) enum Item {
     /// The program in the foreground: a dot and its name, in its colour.
     Agent(String, Rgba),
     Text(String, Font, Rgba),
+    /// Voice: it listens, or is about to start or end. Never cut or dropped.
+    /// `room` is kept for the words being `said`, however many there are; 0
+    /// in a small bar.
+    Voice { listening: bool, said: String, room: f32 },
     /// A percentage, as "7d ▭ 4%": name, bar (when there is room), value.
     Gauge { name: String, value: String, pct: f32 },
+    /// The button of voice's language, by its code.
+    Language { code: String, short: bool },
 }
 
 /// An item and where it stands when room runs out.
@@ -71,6 +77,9 @@ impl Item {
             Item::Branch(t) => self.chrome(s) + ui.width(t, Font::MonoBold, size),
             Item::Agent(t, _) => (DOT + DOT_GAP) * s + ui.width(t, Font::Mono, size),
             Item::Text(t, font, _) => ui.width(t, *font, size),
+            Item::Voice { room, .. } if *room > 0.0 => spoken_x(ui) + room,
+            Item::Voice { listening, .. } => ui.width(voice_mark(*listening).0, Font::Mono, size),
+            Item::Language { code, short } => ui.width(&language_text(code, *short), Font::Mono, size),
             Item::Gauge { name, value, .. } => {
                 let mut w = ui.width(value, Font::Mono, size);
                 if !name.is_empty() {
@@ -209,7 +218,10 @@ fn squeeze(
 /// percentages as gauges; readouts on the right. As room runs out the
 /// gauges lose their bars, then long segment texts are cut and the last
 /// dropped; when that is not enough the bar goes narrow: mark, branch and
-/// each segment's name on the left, the percentages on the right.
+/// each segment's name on the left, the percentages on the right. The
+/// button of voice's language is last on the right: it is cut to its code
+/// with the gauges' bars, goes before anything on the left is dropped, and in
+/// the narrow bar it has only room to spare.
 pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     let s = ui.s;
     let margin = BAR_MARGIN * s;
@@ -227,6 +239,10 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     if let Some(says) = &info.says {
         let (x0, x1) = (bar.x + 14.0 * s, bar.x + bar.w - 16.0 * s);
         let mut items = vec![entry(Item::Logo, false, true), entry(Item::Text(says.clone(), Font::Mono, BAR_TEXT), true, true)];
+        // But never hide that the microphone is on.
+        if info.voice.as_ref().is_some_and(|v| v.listening) {
+            items.insert(1, entry(Item::Voice { listening: true, said: String::new(), room: 0.0 }, false, true));
+        }
         squeeze(ui, &mut items, x1 - x0, 0.0, |e| e.segment, |_| false);
         draw_left(ui, &items, x0, x1, cy, false);
         return;
@@ -248,7 +264,10 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
         let text = format!("{} panes", info.pane_count);
         own.push(entry(Item::Text(text, Font::Mono, BAR_MUTED), false, false));
     }
-    let mut groups = vec![vec![entry(Item::Logo, false, true)], own];
+    let slot = spoken_room(ui, bar.w);
+    let voice = |v: &crate::voice::Shown| Item::Voice { listening: v.listening, said: v.partial.clone(), room: slot };
+    let voice = info.voice.iter().map(|v| entry(voice(v), false, true)).collect();
+    let mut groups = vec![vec![entry(Item::Logo, false, true)], voice, own];
     for (i, text) in info.segments.iter().enumerate() {
         groups.extend(segment_groups(text, SEGMENT_ACCENTS[i % SEGMENT_ACCENTS.len()]));
     }
@@ -265,36 +284,61 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     }
     let text = format!("{:.2} ms", info.frame_ms);
     readouts.push(entry(Item::Text(text, Font::Mono, BAR_MINT), false, false));
+    if let Some(code) = &info.language {
+        readouts.push(entry(Item::Language { code: code.clone(), short: false }, false, false));
+    }
 
     // Inside the bar: the mark's own inset on the left, the last readout's
     // on the right, and at least a gap between the two sides.
     let (x0, x1) = (bar.x + 14.0 * s, bar.x + bar.w - 16.0 * s);
     let room = x1 - x0 - STATUS_GAP * s;
-    let right_w = total_width(ui, &readouts, false);
+    let mut right_w = total_width(ui, &readouts, false);
     let (mut left, mut right, mut bars) = (join(groups.clone()), readouts, true);
     let min = MIN_SEGMENT * s;
     let is_gauge = |e: &Entry| matches!(e.item, Item::Gauge { .. });
     if total_width(ui, &left, true) + right_w > room {
         bars = false;
+        if let Some(Entry { item: Item::Language { short, .. }, .. }) = right.last_mut() {
+            *short = true;
+            right_w = total_width(ui, &right, false);
+        }
         // A percentage is not given up for the room it takes here: the
         // narrow bar keeps it.
         let cut: fn(&Entry) -> bool = |e| e.segment;
         let dropped: fn(&Entry) -> bool = |e| e.segment && !matches!(e.item, Item::Gauge { .. });
-        if !squeeze(ui, &mut left, room - right_w, min, cut, dropped) {
+        let whole = left.clone();
+        let mut fits = squeeze(ui, &mut left, room - right_w, min, cut, dropped);
+        // The language button goes before anything on the left does.
+        let mut language = None;
+        if !fits || left.len() < whole.len() {
+            language = right.pop_if(|e| matches!(e.item, Item::Language { .. }));
+            if language.is_some() {
+                left = whole;
+                right_w = total_width(ui, &right, false);
+                fits = squeeze(ui, &mut left, room - right_w, min, cut, dropped);
+            }
+        }
+        if !fits {
             // Narrow: what must stay on the left, the percentages on the right.
             let kept = |g: Vec<Entry>| g.into_iter().filter(|e| e.narrow).collect::<Vec<_>>();
             let (gauges, rest): (Vec<Vec<Entry>>, Vec<Vec<Entry>>) =
                 groups.into_iter().map(kept).partition(|g| g.iter().any(is_gauge));
             left = join(rest);
             right = gauges.into_iter().flatten().collect();
+            right.extend(language);
+            if total_width(ui, &left, false) + total_width(ui, &right, false) > room {
+                right.pop_if(|e| matches!(e.item, Item::Language { .. }));
+            }
+            // The mark, and that of voice.
+            let first = left.iter().position(is_voice).map_or(1, |i| i + 1);
             // The right side gives way first, from its left end, then the left.
             while !right.is_empty()
-                && total_width(ui, &right, false) + total_width(ui, &left[..1], false) > room
+                && total_width(ui, &right, false) + total_width(ui, &left[..first], false) > room
             {
                 right.remove(0);
             }
             let left_room = room - total_width(ui, &right, false);
-            squeeze(ui, &mut left, left_room, min, |_| true, |_| true);
+            squeeze(ui, &mut left, left_room, min, |_| true, |e| !is_voice(e));
         }
     }
 
@@ -307,6 +351,19 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     }
     let limit = x1 - total_width(ui, &right, bars) - STATUS_GAP * s;
     draw_left(ui, &left, x0, limit, cy, bars);
+    // In a small bar, what is being said has the room that is left, so that
+    // nothing moves or goes for it as it grows.
+    if let Some(voice) = info.voice.as_ref().filter(|v| slot == 0.0 && v.listening && !v.partial.is_empty()) {
+        let x = x0 + total_width(ui, &left, bars) + STATUS_GAP * s;
+        let room = (limit - x).min(SPOKEN_MOST * bar.w);
+        if room >= min {
+            draw_spoken(ui, &voice.partial, (x, cy), room);
+        }
+    }
+}
+
+fn is_voice(e: &Entry) -> bool {
+    matches!(e.item, Item::Voice { .. })
 }
 
 /// Draws `items` from `x` on, those that fit before `limit`.
@@ -356,6 +413,15 @@ fn draw_item(ui: &mut Ui, item: &Item, x: f32, cy: f32, bars: bool, limit: f32) 
         Item::Text(text, font, color) => {
             label(&mut ui.under, x, cy, text.as_str(), (*font, size, *color), max);
         }
+        Item::Voice { listening, said, room } => {
+            let (text, color) = voice_mark(*listening);
+            label(&mut ui.under, x, cy, text, (Font::Mono, size, color), max);
+            if *room > 0.0 && !said.is_empty() {
+                let x = x + spoken_x(ui);
+                draw_spoken(ui, said, (x, cy), *room);
+            }
+        }
+        Item::Language { code, short } => draw_language(ui, language_text(code, *short), (x, cy), w),
         Item::Gauge { name, value, pct } => {
             let color = if *pct >= GAUGE_HOT { ORANGE } else { BAR_MINT };
             let mut gx = x;

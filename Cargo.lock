@@ -1421,6 +1421,7 @@ dependencies = [
  "nyx-images",
  "nyx-pty",
  "nyx-sight",
+ "nyx-voice",
  "nyx-vt",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
@@ -1490,6 +1491,18 @@ dependencies = [
  "serde_json",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "nyx-voice"
+version = "0.1.0"
+dependencies = [
+ "block2 0.5.1",
+ "cc",
+ "libc",
+ "objc2 0.5.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

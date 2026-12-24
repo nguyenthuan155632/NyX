@@ -67,7 +67,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSCameraUsageDescription</key>
   <string>A web page you allowed in NyX wants to use your camera, for example for a video call.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>A web page you allowed in NyX, or a program in a terminal, wants to use your microphone.</string>
+  <string>NyX uses your microphone while voice typing is on, to type what you say. A web page you allowed in NyX, or a program in a terminal, may want to use it too.</string>
   <key>NSLocationUsageDescription</key>
   <string>A web page you allowed in NyX wants to know where you are, for example to show a map.</string>
   <key>NSAppTransportSecurity</key>

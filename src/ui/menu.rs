@@ -141,6 +141,7 @@ fn of_popup(p: &Popup) -> Menu<'_> {
     let (head, typed, width) = match &p.target {
         popup::Kind::Commands { filter, .. } => (("menu", "Type to filter"), Some(filter.as_str()), COMMANDS_W),
         popup::Kind::Engines => (("page", "show this one in"), None, sidebar_menu::WIDTH),
+        popup::Kind::Languages => (("voice", "language"), None, sidebar_menu::WIDTH),
     };
     Menu { head, typed, width, lines, highlight: p.highlight, at: p.at, top: p.top, by_hand: p.by_hand }
 }
@@ -170,7 +171,7 @@ pub fn popup_at(r: Rect, width: f32, popup_width: f32, s: f32) -> (f32, f32) {
 
 /// The widths of `popup`'s menus, in points.
 pub fn popup_width(kind: &popup::Kind) -> f32 {
-    if matches!(kind, popup::Kind::Engines) { sidebar_menu::WIDTH } else { COMMANDS_W }
+    if matches!(kind, popup::Kind::Commands { .. }) { COMMANDS_W } else { sidebar_menu::WIDTH }
 }
 
 /// Where the menu may go, in pixels: the window between the title bar and
@@ -602,8 +603,29 @@ mod tests {
     }
 
     #[test]
+    fn the_languages_open_over_the_status_bar() {
+        let t = tab();
+        let status = StatusInfo { language: Some("VI".into()), ..StatusInfo::default() };
+        for scale in [1.0, 2.0] {
+            for size in SIZES {
+                let mut st = state(size, scale, &t, &status);
+                let button = at(&build(&st, &mut Fake), Hit::VoiceLanguage).unwrap();
+                let mut popup = Popup::languages(Some("ru"), (0.0, 0.0));
+                popup.at = popup_at(button, st.width, popup_width(&popup.target), scale);
+                st.popup = Some(&popup);
+                let l = build(&st, &mut Fake);
+                let (panel, room) = (at(&l, Hit::Menu).unwrap(), area(st.width, st.height, scale));
+                assert!(panel.x >= 0.0 && panel.x + panel.w <= st.width, "{size:?}: {panel:?}");
+                assert!(panel.y >= room.y && panel.y + panel.h <= room.y + room.h, "{size:?}: {panel:?}");
+                assert!(!super::super::overlaps(&panel, &button), "{size:?}");
+                assert!(at(&l, Hit::MenuItem(popup.highlight)).is_some(), "{size:?}: what is set is in sight");
+            }
+        }
+    }
+
+    #[test]
     fn tips_keep_off_the_pointer_the_edges_and_the_pages() {
-        let (t, status) = (tab(), StatusInfo::default());
+        let (t, status) = (tab(), StatusInfo { language: Some("VI".into()), ..StatusInfo::default() });
         let page = Page::new(Profile::Person, None, &Shared::default());
         let driven = Page::new(Profile::Agent, Some("claude".into()), &Shared::default());
         assert!(matches!(driven.view().driver, Driver::Agent(_)));

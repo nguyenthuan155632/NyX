@@ -1,12 +1,13 @@
 //! The menus NyX opens from its own buttons: the commands, from the title
-//! bar, and which engine shows a page, from its address row. What
-//! their rows are and what typing leaves of them; the highlight, the
+//! bar, which engine shows a page, from its address row, and the language of
+//! voice typing, from the status bar. What their rows are and what typing leaves of them; the highlight, the
 //! scrolling and the place in the window are `sidebar_menu`'s.
 
 use crate::actions::Action;
 use crate::browsing::Engine;
 use crate::commands::{self, Group, Now};
 use crate::sidebar_menu::{self, ITEM_H, Menu, SEP_H};
+use crate::voice::language;
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,6 +15,11 @@ pub enum Does {
     Run(Action),
     /// The page of this pane shows in this engine.
     ShowIn(u64, Engine),
+    /// Voice expects the language of this code; "" finds it out.
+    Speak(&'static str),
+    /// It goes on expecting the language that is set, one of the config that
+    /// is not offered.
+    KeepLanguage,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +66,8 @@ pub enum Kind {
     Commands { now: Now, filter: String },
     /// Which engine shows the page of a pane.
     Engines,
+    /// Which language voice expects.
+    Languages,
 }
 
 pub type Popup = Menu<Kind, Row>;
@@ -80,6 +88,25 @@ impl Popup {
     /// WebKit: Chrome keeps what is done there.
     pub fn engines(pane: u64, engine: Engine, private: bool, at: (f32, f32)) -> Popup {
         Self::open(Kind::Engines, engine_rows(pane, engine, private), at)
+    }
+
+    /// `current` is the code that is set. The highlight starts on it.
+    pub fn languages(current: Option<&str>, at: (f32, f32)) -> Popup {
+        let mut entries: Vec<Row> = std::iter::once(("", "Auto (detect)"))
+            .chain(language::LANGUAGES)
+            .map(|(code, name)| {
+                let holds = language::holds(code, current);
+                Row::Item(Item { does: Does::Speak(code), name: name.into(), keys: code, dim: false, ticked: Some(holds) })
+            })
+            .collect();
+        let ticked = |entries: &[Row]| entries.iter().position(|r| matches!(r, Row::Item(item) if item.ticked == Some(true)));
+        if ticked(&entries).is_none() {
+            entries.insert(1, Row::Item(Item { does: Does::KeepLanguage, name: language::short(current), keys: "", dim: false, ticked: Some(true) }));
+        }
+        let holds = ticked(&entries);
+        let mut popup = Self::open(Kind::Languages, entries, at);
+        popup.highlight = holds.unwrap_or(popup.highlight);
+        popup
     }
 
     fn open(target: Kind, entries: Vec<Row>, at: (f32, f32)) -> Popup {
@@ -126,7 +153,8 @@ impl Popup {
                 command_rows(was, filter)
             }
             // A pane keeps its engine: another one takes its place.
-            Kind::Engines => return false,
+            // The language changes only through its menu, which closes then.
+            Kind::Engines | Kind::Languages => return false,
         };
         if entries == self.entries {
             return false;
@@ -342,6 +370,19 @@ mod tests {
         p.step(1, height);
         assert!(p.highlight >= end && p.does(p.highlight).is_some(), "{from}..{end}: {}", p.highlight);
         assert!((drawn(&p).0..drawn(&p).1).contains(&p.highlight));
+    }
+
+    #[test]
+    fn the_language_that_is_set_is_ticked() {
+        let ticked = |p: &Popup| p.entries.iter().position(|r| matches!(r, Row::Item(i) if i.ticked == Some(true)));
+        for (current, does) in [(None, ""), (Some("vi"), "vi"), (Some("RU"), "ru")] {
+            let p = Popup::languages(current, (0.0, 0.0));
+            assert_eq!((p.entries.len(), ticked(&p)), (11, Some(p.highlight)));
+            assert_eq!(p.does(p.highlight), Some(Does::Speak(does)));
+        }
+        // One of the config that is not offered.
+        let p = Popup::languages(Some("th"), (0.0, 0.0));
+        assert_eq!((ticked(&p), p.does(p.highlight), names(&p)[1]), (Some(p.highlight), Some(Does::KeepLanguage), "TH"));
     }
 
     #[test]

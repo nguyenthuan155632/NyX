@@ -15,6 +15,7 @@ mod sidebar;
 mod statusbar;
 mod tabbar;
 mod titlebar;
+mod voicebar;
 pub mod webextras;
 pub mod webpane;
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use overlays::*;
 use palette::*;
 use statusbar::*;
 use titlebar::*;
+use voicebar::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
@@ -90,6 +92,10 @@ pub struct StatusInfo {
     pub command: Option<(String, bool)>,
     /// What NyX itself says for a moment, in place of the rest.
     pub says: Option<String>,
+    /// Voice typing, while there is a session.
+    pub voice: Option<crate::voice::Shown>,
+    /// The language voice expects, in a word: a button.
+    pub language: Option<String>,
     /// Segments set by programs in the focused pane, in key order.
     pub segments: Vec<String>,
     pub cols: usize,
@@ -336,6 +342,8 @@ pub enum Hit {
     WebButton,
     /// Opens the menu of commands.
     MenuButton,
+    /// The language of voice typing, in the status bar: opens its menu.
+    VoiceLanguage,
     /// Anywhere on the Git panel that is not a control.
     Git,
     /// A section of the panel's rail.

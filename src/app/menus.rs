@@ -48,8 +48,8 @@ impl App {
         }
     }
 
-    /// Open the menu `hit` is the button of: the commands, or which engine
-    /// shows a page. One thing over the panes at a time.
+    /// Open the menu `hit` is the button of: the commands, which engine
+    /// shows a page, or the language of voice. One thing over the panes at a time.
     pub(super) fn open_popup(&mut self, wid: WindowId, hit: Hit) {
         self.close_finder(wid);
         self.close_history(wid);
@@ -64,6 +64,7 @@ impl App {
         };
         let mut popup = match hit {
             Hit::MenuButton => popup::Popup::commands(self.now(win, focus), (0.0, 0.0)),
+            Hit::VoiceLanguage => popup::Popup::languages(self.config.voice.language.as_deref(), (0.0, 0.0)),
             _ => {
                 let Some((id, web)) = self.pane_of(win, hit).and_then(|id| Some((id, self.web(id)?))) else {
                     return;
@@ -97,6 +98,11 @@ impl App {
         match does {
             popup::Does::Run(action) => self.choose(event_loop, wid, action),
             popup::Does::ShowIn(id, engine) => self.show_page_in(id, engine),
+            popup::Does::Speak(code) => self.speak(code),
+            popup::Does::KeepLanguage => {
+                let code = self.config.voice.language.clone().unwrap_or_default();
+                self.speak(&code);
+            }
         }
     }
 
@@ -329,6 +335,7 @@ impl App {
             Item::Trash => {
                 let window = win.window.clone();
                 // The menu goes before the question shows.
+                self.end_voice();
                 self.draw(wid);
                 if confirm::ask_safe(&confirm::trash(&target.bare_name()), Some(&window)) {
                     self.file_job(wid, Job::Trash { root: target.root, rel: target.rel });

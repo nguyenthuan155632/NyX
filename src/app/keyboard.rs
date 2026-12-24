@@ -53,8 +53,8 @@ impl App {
         };
         let mods = win.mods;
         // From anywhere in the window: taking a page over cannot wait for a
-        // field to be closed.
-        if self.any_page_key(wid, &event, mods) {
+        // field to be closed, and voice types into the field.
+        if self.any_page_key(wid, &event, mods) || self.voice_key(&event, mods) {
             return;
         }
         let Some(win) = self.windows.get(&wid) else {

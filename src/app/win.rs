@@ -177,7 +177,15 @@ impl Win {
             Taker::Rename
         } else if self.popup.is_some() {
             Taker::Popup
-        } else if self.sidebar.menu.is_some() {
+        } else {
+            self.taker_under_popup(escape)
+        }
+    }
+
+    /// The same for what lies under an open popup.
+    pub(super) fn taker_under_popup(&self, escape: bool) -> held::Taker {
+        use held::Taker;
+        if self.sidebar.menu.is_some() {
             Taker::SidebarMenu
         } else if self.sidebar.edit.is_some() {
             Taker::SidebarField
