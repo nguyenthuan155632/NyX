@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions and closing - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Sessions and closing</h1>
+<p class="lead">What NyX saves and brings back at the next start, when it asks before closing, and how one running NyX answers every later <code>nyx</code> command. The first half is for users, the second for developers.</p>
+
+<h2>What comes back</h2>
+<p class="src">Source: <code>src/session.rs</code>, <code>src/app/saving.rs</code></p>
+<p>When NyX starts, it opens what was open when it last quit.</p>
+<table>
+<tr><th>Comes back</th><th>Does not come back</th></tr>
+<tr><td>Windows, their size, position and stacking order</td><td>Running programs</td></tr>
+<tr><td>Tabs, their names and which one was active</td><td>Scrollback and the text on the screen</td></tr>
+<tr><td>Splits, their sizes and the focused pane</td><td>Unsaved changes in the editor</td></tr>
+<tr><td>Each pane's directory, with a new shell in it</td><td>Private web pages</td></tr>
+<tr><td>Files open in NyX's editor, at the same line and column</td><td>Which pane was enlarged or hidden</td></tr>
+<tr><td>Files shown as <a href="preview.html">previews</a>, images included</td><td>The text size changed with <kbd>⌘</kbd> <kbd>=</kbd> or <kbd>⌘</kbd> <kbd>−</kbd></td></tr>
+<tr><td><a href="browser.html">Web pages</a>, with their history and scroll position when these could be saved</td><td></td></tr>
+<tr><td>The sidebar: shown or not, and its width</td><td></td></tr>
+<tr><td>The <a href="git.html">Git panel</a>: shown or not, its section, expanded or not</td><td></td></tr>
+</table>
+<p>To turn this off, set this in the <a href="configuration.html">configuration</a>:</p>
+<pre><code>restore_session = false</code></pre>
+<h3>Good to know</h3>
+<ul>
+<li>Quitting with <kbd>⌘</kbd> <kbd>Q</kbd> keeps the session. <strong>Closing the last window by hand ends it</strong>, and the next start opens one new window.</li>
+<li><code>nyx edit</code> typed in a shell comes back as the shell in its directory. Only files that NyX itself opened come back in the editor.</li>
+<li>Such a file comes back in NyX's own editor, even if <code>[finder] editor</code> now names another one.</li>
+<li>A web page loads when its pane is first shown, not at the start.</li>
+<li>A window that was in full screen comes back as an ordinary window, with the frame it had before.</li>
+<li>A directory given on the command line opens on top of the restored session.</li>
+<li>If a directory is gone, the shell starts in your home directory. If a file is gone, a shell starts in the file's directory.</li>
+<li>If the window was on a screen that is gone, macOS chooses the place.</li>
+</ul>
+
+<h2>Closing</h2>
+<p class="src">Source: <code>src/app/close.rs</code>, <code>src/confirm.rs</code>, <code>src/closing.rs</code></p>
+<table>
+<tr><th>Action</th><th>Closes</th></tr>
+<tr><td><kbd>⌘</kbd> <kbd>W</kbd></td><td>The focused pane; the last pane closes its tab, the last tab its window</td></tr>
+<tr><td>✕ on a tab, or a middle-click on it</td><td>The tab</td></tr>
+<tr><td>The window's red button</td><td>The window</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>Q</kbd>, Quit in the menu or the Dock, logout, restart</td><td>NyX</td></tr>
+</table>
+<p>Closing the last window also quits NyX.</p>
+<h3>When NyX asks</h3>
+<p>A shell that waits at its prompt closes without a question. If a program is running, NyX shows a sheet:</p>
+<table>
+<tr><th>Closing</th><th>Title</th><th>Button</th></tr>
+<tr><td>A pane</td><td>Close this pane?</td><td>Close</td></tr>
+<tr><td>A tab</td><td>Close this tab?</td><td>Close</td></tr>
+<tr><td>A window</td><td>Close this window?</td><td>Close</td></tr>
+<tr><td>NyX</td><td>Quit NyX?</td><td>Quit</td></tr>
+</table>
+<p>The text names what runs: "vim is running in this tab.", or "3 panes are running programs: cargo, node, ssh." At most four names are listed, then "and 2 more". <kbd>↩</kbd> goes ahead and <kbd>Esc</kbd> cancels.</p>
+<p>Web pages and image previews never cause this question. A web page can ask on its own before it is left; see <a href="browser.html">Browser</a>.</p>
+<div class="note"><p>Voice typing is turned off before the sheet shows, so the microphone does not stay on behind it.</p></div>
+<h3>Unsaved files</h3>
+<p>A pane with NyX's editor is not killed. NyX asks the editor to close, and the editor asks you about unsaved changes: save, discard or cancel.</p>
+<ul>
+<li>With several editors open, they ask one after the other. The one you are looking at goes first, and NyX brings each into view.</li>
+<li>If you cancel in one of them, nothing more closes.</li>
+<li>If other programs run as well, NyX's own sheet about them comes first.</li>
+<li>An editor that neither closes nor asks within 2 seconds gets the usual sheet.</li>
+<li>If you close the same thing again while an editor still asks, NyX shows "An editor is still asking." with "Close anyway? What it has not saved is lost." ("Quit anyway?" when quitting).</li>
+</ul>
+<p>The editor also keeps recovery copies; see <a href="editor.html">Editor</a>.</p>
+
+<h2>One NyX at a time</h2>
+<p class="src">Source: <code>src/instance.rs</code>, <code>src/main.rs</code></p>
+<p>Only one NyX runs per user. <code>nyx DIR</code> in any shell reaches the running app instead of starting a second one. This keeps two apps from overwriting each other's session.</p>
+<ul>
+<li><code>nyx DIR</code> opens a window in the running app, or a tab in its front window when asked to. If NyX is not running, it is started.</li>
+<li><code>nyx preview FILE</code> shows the file in a tab of the front window.</li>
+<li><code>nyx tabs</code> lists the tabs and <code>nyx tab</code> selects one.</li>
+</ul>
+<p>The options are on <a href="command-line.html">Command line</a>.</p>
+<p>If a second NyX cannot reach the first, or is a development build, it runs as a guest: it says so, restores no session and saves none.</p>
+
+<h2>Files on disk</h2>
+<p>NyX keeps its state in <code>~/Library/Application Support/Nyx/</code>.</p>
+<table>
+<tr><th>File</th><th>Content</th></tr>
+<tr><td><code>session.toml</code></td><td>The saved session</td></tr>
+<tr><td><code>.session.toml.tmp</code></td><td>The next session while it is written; renamed over <code>session.toml</code></td></tr>
+<tr><td><code>nyx.lock</code></td><td>Held by the running app</td></tr>
+<tr><td><code>nyx.sock</code></td><td>The socket the running app listens on; removed when it quits</td></tr>
+<tr><td><code>nyx.launch.lock</code></td><td>Held by the command that is starting the app</td></tr>
+</table>
+<p>Web page state, history and site settings are in the same folder; see <a href="browser-internals.html">Browser internals</a>.</p>
+
+<h2>The session file</h2>
+<p class="src">Source: <code>src/session.rs</code></p>
+<p>It is TOML. This example has one window with two tabs; the first tab is split:</p>
+<pre><code>version = 1
+
+[[windows]]
+active = 0
+
+[windows.frame]
+x = 120.0
+y = 80.0
+width = 1100.0
+height = 700.0
+
+[windows.sidebar]
+open = true
+width = 240.0
+
+[windows.git]
+open = true
+section = "c"
+
+[[windows.tabs]]
+name = "server"
+focus = 1
+panes = [
+  { kind = "split", split = "right", ratio = 0.5 },
+  { kind = "pane", cwd = "/work/app" },
+  { kind = "pane", cwd = "/work/app/log" },
+]
+
+[[windows.tabs]]
+focus = 0
+panes = [
+  { kind = "pane", cwd = "/work/app", edit = { file = "/work/app/src/main.rs", line = 12, col = 5 } },
+]</code></pre>
+<h3>Fields</h3>
+<table>
+<tr><th>Where</th><th>Field</th><th>Meaning</th></tr>
+<tr><td>Top</td><td><code>version</code></td><td>Always 1. A file with another version is ignored</td></tr>
+<tr><td>Window</td><td><code>frame</code></td><td>Outer position and inner size, in points</td></tr>
+<tr><td>Window</td><td><code>sidebar</code></td><td><code>open</code>, and <code>width</code> in points (240 when missing)</td></tr>
+<tr><td>Window</td><td><code>git</code></td><td><code>open</code>; <code>section</code>: <code>p</code> pull requests, <code>c</code> commits, <code>b</code> branches, missing for the overview; <code>expanded</code>. Left out when all are at their defaults</td></tr>
+<tr><td>Window</td><td><code>active</code></td><td>Index of the active tab, from 0</td></tr>
+<tr><td>Tab</td><td><code>name</code></td><td>The name you gave it, if any</td></tr>
+<tr><td>Tab</td><td><code>focus</code></td><td>Index of the focused pane, in reading order</td></tr>
+<tr><td>Tab</td><td><code>panes</code></td><td>The split tree in preorder: a split is followed by its two children</td></tr>
+<tr><td>Split</td><td><code>split</code>, <code>ratio</code></td><td><code>right</code> or <code>down</code>; the share of the first child</td></tr>
+<tr><td>Pane</td><td><code>cwd</code></td><td>Directory of its shell</td></tr>
+<tr><td>Pane</td><td><code>edit</code></td><td><code>file</code>, <code>line</code>, <code>col</code>; <code>preview</code> when the file showed as a preview; <code>view</code> for an image</td></tr>
+<tr><td>Web pane (<code>kind = "web"</code>)</td><td><code>cwd</code>, <code>url</code></td><td>Its directory and address; an empty address is an empty page</td></tr>
+<tr><td>Web pane</td><td><code>agent</code></td><td>An agent opened it: it keeps the agents' cookies</td></tr>
+<tr><td>Web pane</td><td><code>chrome</code></td><td>Chrome draws it</td></tr>
+<tr><td>Web pane</td><td><code>state</code></td><td>Name of the file with its history and scroll position</td></tr>
+</table>
+<p>Windows are listed from back to front, so the focused one is opened last and ends on top.</p>
+<h3>Reading with care</h3>
+<p>A file that is not TOML, or has another version, is ignored. A bad value costs only itself: a wrong <code>sidebar</code> loses the sidebar setting, a tab whose <code>panes</code> do not parse is dropped, a line of -1 becomes 1. The split tree may be at most 64 levels deep.</p>
+
+<h2>How saving works</h2>
+<p class="src">Source: <code>src/app/saving.rs</code>, <code>src/session.rs</code></p>
+<ol>
+<li>A change calls <code>App::mark_session</code>: tabs, splits, focus, directory, window frame, sidebar, Git panel and so on.</li>
+<li>One second later (<code>SESSION_DELAY</code>) the event loop calls <code>save_session</code>. More changes in that second do not move the time.</li>
+<li><code>snapshot</code> builds a <code>Session</code> from the windows, ordered by when each last had the focus. Private pages are taken out of the split trees.</li>
+<li>The state of web pages is written beside it.</li>
+<li>If the text is the same as last time, nothing is written. Otherwise <code>session::store</code> writes the temporary file and renames it, so a crash never leaves half a file.</li>
+</ol>
+<p>It is also saved when the app exits. <code>clear_session</code> removes the file when the last window is closed by hand.</p>
+<p>Directories are not polled for this. NyX learns of a <code>cd</code> from the lookups for the <a href="status-bar.html">status bar</a> and from the shell's prompt marks.</p>
+<h3>What the editor tells</h3>
+<p>NyX's editor reports what it has open with user variables (<code>OSC 1337 ; SetUserVar</code>).</p>
+<table>
+<tr><th>Variable</th><th>Meaning</th></tr>
+<tr><td><code>nyx_edit_file</code></td><td>Absolute path of the open file</td></tr>
+<tr><td><code>nyx_edit_pos</code></td><td>Line and column</td></tr>
+<tr><td><code>nyx_edit_modified</code></td><td>Not empty while there are unsaved changes</td></tr>
+<tr><td><code>nyx_edit_asking</code></td><td>Not empty while it asks whether to save</td></tr>
+</table>
+<p>The first three are believed only from a pane whose foreground program is NyX's own executable (<code>App::own_editor</code>). Any program may clear them.</p>
+
+<h2>How restoring works</h2>
+<p class="src">Source: <code>src/main.rs</code>, <code>src/startup.rs</code>, <code>src/app/saving.rs</code></p>
+<ol>
+<li><code>session::load</code> reads the file at startup, before the event loop exists. Directories and files that are gone are dropped. Those on a volume that is not local are kept unchecked, because a look at a dead server could block.</li>
+<li>The first shell is started early, in the directory of the first restored shell pane; see <a href="architecture.html#startup-sequence">Architecture</a>.</li>
+<li><code>App::restore_session</code> creates each window hidden, sets the sidebar and the Git panel, builds the tabs and shows the window.</li>
+<li>The early shell becomes the first pane. If the first tab has no shell pane, it is dropped.</li>
+<li><code>regroup</code> puts the tabs in the order of their groups, for files from older versions.</li>
+</ol>
+<p>A pane that fails to start is left out; a tab without panes and a window without tabs are dropped. If nothing could be opened, a new window opens.</p>
+<h3>Placing windows</h3>
+<p><code>session::place</code> limits the size to the largest screen and to no less than 360 by 240 points. The position is kept only if at least 80 points of the title bar's width, and half of its 28 points of height, are on some screen.</p>
+
+<h2>How closing works</h2>
+<p class="src">Source: <code>src/app/close.rs</code>, <code>src/closing.rs</code>, <code>src/confirm.rs</code></p>
+<p>Every close goes through <code>begin_close</code> with a <code>CloseTarget</code> (a pane, a tab, a window or the app).</p>
+<ol>
+<li>The panes are divided into editors and others. An editor is a pane whose program set mode <code>?5522</code> on the alternate screen.</li>
+<li><code>running</code> looks at the foreground job of the others. <code>confirm::prompt</code> makes the question, or none.</li>
+<li>With no editors, <code>finish_close</code> closes. Otherwise a <code>Closing</code> is kept in <code>App::closing</code>.</li>
+</ol>
+<p><code>drive_closing</code> moves it on whenever one of its panes changes or its time runs out. <code>Closing::step</code> is plain state without a window, and says what to do:</p>
+<table>
+<tr><th>Step</th><th>What the app does</th></tr>
+<tr><td><code>Send(pane)</code></td><td>Ends a preview over the pane and sends the close key, <kbd>⌘</kbd> <kbd>W</kbd> as <code>CSI 119;9u</code></td></tr>
+<tr><td><code>Reveal(pane)</code></td><td>Brings the window, tab and pane into view, as the editor started asking</td></tr>
+<tr><td><code>Wait(time)</code></td><td>Waits: up to 2 seconds (<code>ANSWER_WAIT</code>) for an answer, without limit while a question is up</td></tr>
+<tr><td><code>Done</code></td><td>Every editor is gone: close</td></tr>
+<tr><td><code>Cancelled</code></td><td>The question went away and the editor stayed: the close is off</td></tr>
+<tr><td><code>TimedOut</code></td><td>Shows the usual sheet for the editors that are left</td></tr>
+<tr><td><code>Insisted(pane)</code></td><td>The same close came again: shows "An editor is still asking."</td></tr>
+</table>
+<p>Before it closes, <code>close_waited</code> looks for panes that were opened meanwhile, or that were idle and are busy now. They are asked about the same way. A new, different close replaces one that waits.</p>
+<h3>The sheet</h3>
+<p><code>confirm::ask</code> runs a native <code>NSAlert</code> as a sheet, modally. <code>confirm::ask_safe</code>, used before moving a file to the Trash, has no default button, so <kbd>↩</kbd> does not delete.</p>
+<p>winit would end the app on a quit from the menu, the Dock or a logout. A <a href="architecture.html#patched-winit">patch</a> lets NyX ask first; the app ends only if it calls <code>exit()</code>.</p>
+<h3>Quitting and the session</h3>
+<p>A quit closes editors one by one, which would shrink the session. <code>QuitSession</code> keeps the session as it was when the quit began and saves that one. When the quit is called off, it is dropped and what is open is saved again.</p>
+
+<h2>The instance protocol</h2>
+<p class="src">Source: <code>src/instance.rs</code>, <code>src/main.rs</code></p>
+<h3>Who owns the lock</h3>
+<p>At the start the app tries to lock <code>nyx.lock</code> with <code>flock</code>. The system frees the lock when the process ends, however it ends.</p>
+<table>
+<tr><th>Result (<code>Claim</code>)</th><th>What happens</th></tr>
+<tr><td><code>Owner</code></td><td>It has the lock, binds the socket and restores the session. A socket file left by a crash is replaced</td></tr>
+<tr><td><code>Delivered</code></td><td>Another NyX runs and took the request; this process exits with 0</td></tr>
+<tr><td><code>Guest</code></td><td>Another NyX runs and could not be used: a message on stderr, no session</td></tr>
+</table>
+<p>Only the bundled app hands its request over. A development build always runs as a guest beside a running NyX.</p>
+<h3>Requests</h3>
+<p>One request is one connection. The client writes it and shuts down its side; the app answers and closes.</p>
+<table>
+<tr><th>Request</th><th>Meaning</th><th>Body of the answer</th></tr>
+<tr><td><code>nyx 1 open window</code>, newline, path</td><td>New window in the directory; an empty path is the default one</td><td>none</td></tr>
+<tr><td><code>nyx 1 open tab</code>, newline, path</td><td>New tab in the front window</td><td>none</td></tr>
+<tr><td><code>nyx 1 open preview</code>, newline, path</td><td>Show the file as a preview; the path must be absolute</td><td>none</td></tr>
+<tr><td><code>nyx 1 segment PANE KEY</code>, newline, text</td><td>Set a <a href="status-bar.html">status segment</a>; an empty text clears it</td><td>none</td></tr>
+<tr><td><code>nyx 1 tabs</code></td><td>List the tabs</td><td>One line for each tab</td></tr>
+<tr><td><code>nyx 1 tab WINDOW INDEX</code></td><td>Select a tab by its place</td><td>none</td></tr>
+<tr><td><code>nyx 1 tab id ID</code></td><td>Select a tab by its id</td><td>none</td></tr>
+<tr><td><code>nyx 1 web PANE [sent=MS] [timeout=S]</code>, newline, JSON array of words</td><td>A <a href="web-automation.html"><code>nyx web</code></a> command</td><td>The reply, or <code>pending TICKET</code></td></tr>
+</table>
+<p>The answer is <code>ok</code>, a newline and the body, or <code>error</code> and a reason.</p>
+<ul>
+<li><code>PANE</code> is the pane's <code>NYX_PANE</code>: the app's process id, a colon and the pane's id. For the panes of an earlier app, <code>segment</code> and <code>web</code> do nothing and answer <code>ok</code>.</li>
+<li>Paths are raw bytes, so names that are not UTF-8 work.</li>
+<li>A <code>pending</code> command is asked about again with the words <code>["result","TICKET"]</code>, so no connection waits for a page.</li>
+</ul>
+<h3>The list of tabs</h3>
+<p>Each line has six fields, separated by tabs:</p>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td>Window</td><td>The macOS window number</td></tr>
+<tr><td>Index</td><td>Place in the tab bar, from 0</td></tr>
+<tr><td>Selected</td><td>1 for the window's active tab, else 0</td></tr>
+<tr><td>Title</td><td>As in the tab bar, not shortened; control characters become spaces</td></tr>
+<tr><td>Kind</td><td><code>session</code>, <code>file</code> or <code>web</code></td></tr>
+<tr><td>Id</td><td>The tab's id, which stays the same while the app runs</td></tr>
+</table>
+<p>Windows come from front to back. Windows not on screen yet are left out. Selecting a tab does not bring its window forward.</p>
+<h3>Limits</h3>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Largest request</td><td>64 KiB</td></tr>
+<tr><td>Largest answer</td><td>1 MiB</td></tr>
+<tr><td>Segment key</td><td>Letters, digits, <code>_</code> and <code>-</code></td></tr>
+<tr><td>Segment text</td><td>1024 bytes</td></tr>
+<tr><td>Reading and writing</td><td>3 seconds</td></tr>
+<tr><td>Wait for the event loop</td><td>2 seconds, then <code>error NyX is busy</code></td></tr>
+<tr><td>Wait for an app that is starting</td><td>5 seconds</td></tr>
+</table>
+<p>While the app quits, it answers <code>error NyX is quitting</code>.</p>
+<h3>Threads</h3>
+<p>The socket is bound before the first shell starts, so the shell gets its path in <code>NYX_SOCKET</code>. The thread <code>nyx-instance</code> then reads the requests and sends each to the event loop as a <code>UserEvent</code>. For <code>tabs</code>, <code>tab</code> and <code>web</code> it waits for the answer on a channel. A command whose client has nearly stopped waiting is not carried out (<code>too_late</code>).</p>
+<h3>Starting the app from a shell</h3>
+<p><code>send_or_launch</code> first tries the socket. If nobody listens and nobody holds the lock, it takes <code>nyx.launch.lock</code>, tries again, starts the app and waits until it listens. Two <code>nyx DIR</code> at once therefore start one app, and both directories open.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="windows-tabs-panes.html">Windows, tabs and panes</a></li>
+<li><a href="command-line.html">Command line</a>, <a href="configuration.html">Configuration</a></li>
+<li><a href="chrome-ui.html">Chrome and app loop</a>, <a href="architecture.html">Architecture</a></li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

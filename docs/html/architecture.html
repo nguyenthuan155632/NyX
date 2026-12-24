@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Architecture</h1>
+<p class="lead">The whole of NyX at a glance: what is in the repository, which crate does what, how a key press becomes pixels, what runs on which thread, and how the app starts. Each part links to the page that describes it in detail.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>Cargo.toml</code>, <code>src/main.rs</code>, <code>docs/architecture.md</code></p>
+<p>NyX is a terminal for macOS, written in Rust. Its own code covers the path from the shell to the screen: the pseudo-terminal, the terminal emulator, inline images, the text editor and the drawing of the window. Libraries are used for the window (winit), the GPU (wgpu), fonts (glyphon and cosmic-text) and access to macOS (objc2).</p>
+<table>
+<tr><th>Layer</th><th>Where</th><th>Page</th></tr>
+<tr><td>Shell and its input and output</td><td><code>crates/nyx-pty</code></td><td><a href="pty.html">Shell I/O</a></td></tr>
+<tr><td>Terminal emulation</td><td><code>crates/nyx-vt</code></td><td><a href="engine.html">Terminal engine</a></td></tr>
+<tr><td>Inline images</td><td><code>crates/nyx-images</code></td><td><a href="images.html">Images</a></td></tr>
+<tr><td>Event loop, windows, panes</td><td><code>src/main.rs</code>, <code>src/app.rs</code>, <code>src/app/</code></td><td><a href="chrome-ui.html">Chrome and app loop</a></td></tr>
+<tr><td>Layout of everything around the text</td><td><code>src/ui.rs</code>, <code>src/ui/</code></td><td><a href="chrome-ui.html">Chrome and app loop</a></td></tr>
+<tr><td>Drawing</td><td><code>src/render.rs</code>, <code>src/render/</code></td><td><a href="rendering.html">Renderer</a></td></tr>
+<tr><td>Editor</td><td><code>crates/nyx-edit</code></td><td><a href="editor-internals.html">Editor engine</a></td></tr>
+<tr><td>Git</td><td><code>crates/nyx-git</code>, <code>src/gitpanel/</code></td><td><a href="git-engine.html">Git engine</a>, <a href="git-internals.html">Git panel internals</a></td></tr>
+<tr><td>Web pages</td><td><code>src/browsing/</code>, <code>src/webview/</code>, <code>crates/nyx-sight</code></td><td><a href="browser-internals.html">Browser internals</a>, <a href="sight.html">Chrome panes</a></td></tr>
+<tr><td>Voice typing</td><td><code>crates/nyx-voice</code>, <code>src/voice/</code></td><td><a href="voice-internals.html">Voice engine</a></td></tr>
+</table>
+
+<h2>Design principles</h2>
+<p class="src">Source: <code>docs/architecture.md</code></p>
+<ul>
+<li><strong>Own code from top to bottom.</strong> The parts that decide speed and correctness are in this repository.</li>
+<li><strong>The engine does no I/O.</strong> <code>nyx-vt</code> has no dependencies and no <code>unsafe</code> code. Bytes go in; screen state, events and replies come out.</li>
+<li><strong>Nothing slow on the main thread.</strong> Git, file listings, image decoding, path lookups and the network run on other threads and report back with an event.</li>
+<li><strong>Nothing runs when nothing happens.</strong> The loop sleeps until an event or a known time. There is no frame timer.</li>
+<li><strong>The chrome is a pure function.</strong> It turns a description of the state into rectangles, labels and click areas, so it can be tested without a window.</li>
+<li><strong>Decisions are plain state.</strong> Modules such as <code>closing</code>, <code>held</code>, <code>tips</code> and <code>groups</code> have no window in them, and are tested directly.</li>
+<li><strong>Few features by design.</strong> There is no plugin system, no scripting and no settings window; settings are in one file.</li>
+</ul>
+
+<h2>Repository layout</h2>
+<table>
+<tr><th>Path</th><th>Content</th></tr>
+<tr><td><code>src/</code></td><td>The app, crate <code>nyx</code>: one binary that is the window, the command line and the editor</td></tr>
+<tr><td><code>crates/</code></td><td>Seven library crates</td></tr>
+<tr><td><code>vendor/winit</code></td><td>winit with NyX's patches</td></tr>
+<tr><td><code>assets/</code></td><td>App icon, the script for web pages (<code>page.js</code>), the list of ad hosts, a Starship prompt configuration</td></tr>
+<tr><td><code>benches/</code></td><td><code>engine.rs</code>, the throughput benchmark, with its data in <code>benches/data</code> and <code>gen_data.py</code> that makes it</td></tr>
+<tr><td><code>tests/</code></td><td><code>event_loop.rs</code>: a real child on a real pseudo-terminal, parsed as in the app</td></tr>
+<tr><td><code>scripts/</code></td><td>Building the bundle, the icon, status segments, the web comparison</td></tr>
+<tr><td><code>tools/webbench/</code></td><td>Checks when <code>nyx web</code> answers, against pages whose behaviour is known</td></tr>
+<tr><td><code>skills/</code></td><td>Instructions that teach a coding agent to use NyX; see <a href="skills.html">Agent skills</a></td></tr>
+<tr><td><code>design/</code></td><td>The boards the interface was built from, as HTML and PNG</td></tr>
+<tr><td><code>docs/</code></td><td>These pages, the Markdown documents and the screenshots</td></tr>
+<tr><td><code>.github/workflows/ci.yml</code></td><td>Continuous integration</td></tr>
+</table>
+<p>See <a href="development.html">Building and testing</a> for commands.</p>
+<h3>Scripts</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>bundle.sh</code></td><td>Builds a release and makes <code>target/NyX.app</code>; <code>--install</code> copies it to <code>/Applications</code></td></tr>
+<tr><td><code>make-icon.swift</code></td><td>Draws the app icon into <code>assets/</code></td></tr>
+<tr><td><code>statusline-nyx.sh</code></td><td>Claude Code status line that also sets a status segment</td></tr>
+<tr><td><code>codex-nyx-hook.sh</code></td><td>Codex hook that sets a status segment</td></tr>
+<tr><td><code>nyx-segment.sh</code></td><td>Sets or clears a segment from any script</td></tr>
+<tr><td><code>test-status-scripts.sh</code></td><td>Checks these scripts against <code>scripts/fixtures</code></td></tr>
+<tr><td><code>compare-web.sh</code></td><td>Compares <code>nyx web</code> with automation by screenshots; see <a href="performance.html">Performance</a></td></tr>
+</table>
+
+<h2>The crates</h2>
+<p class="src">Source: <code>Cargo.toml</code>, <code>crates</code></p>
+<table>
+<tr><th>Crate</th><th>What it is</th><th>Main files</th></tr>
+<tr><td><code>nyx</code></td><td>The app</td><td><code>src/</code></td></tr>
+<tr><td><code>nyx-vt</code></td><td>Parser, screen grid, scrollback, selection, links</td><td><code>parser</code>, <code>grid</code>, <code>cell</code>, <code>color</code>, <code>modes</code>, <code>selection</code>, <code>links</code>, <code>graphics</code>, <code>term/</code>, <code>unicode/</code></td></tr>
+<tr><td><code>nyx-pty</code></td><td>Starts a program on a pseudo-terminal, reads and writes it</td><td><code>spawn</code>, <code>pty</code>, <code>ring</code>, <code>lock</code>, <code>command</code>, <code>procinfo</code>, <code>reaper</code>, <code>sys</code></td></tr>
+<tr><td><code>nyx-images</code></td><td>Kitty graphics and iTerm2 images: decoding, memory budget, placement</td><td><code>kitty</code>, <code>iterm</code>, <code>medium</code>, <code>decode</code>, <code>placeholder</code>, <code>engine/</code></td></tr>
+<tr><td><code>nyx-edit</code></td><td>The editor behind <code>nyx edit</code></td><td><code>doc</code>, <code>editor/</code>, <code>text</code>, <code>wrap</code>, <code>highlight/</code>, <code>lang</code>, <code>input</code>, <code>view</code>, <code>recover</code>, <code>mapped</code>, <code>tty</code></td></tr>
+<tr><td><code>nyx-git</code></td><td>Runs <code>git</code> and <code>gh</code>, parses their output</td><td><code>repo</code>, <code>status</code>, <code>log</code>, <code>graph</code>, <code>branch</code>, <code>diff</code>, <code>words</code>, <code>sync</code>, <code>run</code>, <code>github/</code></td></tr>
+<tr><td><code>nyx-sight</code></td><td>Starts a Chromium browser, controls it over pipes and reports what changed in a page</td><td><code>browser</code>, <code>cdp</code>, <code>page</code>, <code>capture</code>, <code>observe</code>, <code>diff</code>, <code>regions</code>, <code>rest</code>, <code>watch</code></td></tr>
+<tr><td><code>nyx-voice</code></td><td>Microphone to text with the ElevenLabs service</td><td><code>session</code>, <code>flow</code>, <code>mic</code>, <code>engine</code>, <code>socket</code>, <code>protocol</code>, <code>key</code>, <code>source</code>, <code>supply</code></td></tr>
+</table>
+<p>The workspace leaves out <code>vendor</code> and the fuzz targets in <code>crates/nyx-vt/fuzz</code>.</p>
+
+<h2>Dependencies</h2>
+<p class="src">Source: <code>Cargo.toml</code></p>
+<table>
+<tr><th>Crate</th><th>Version</th><th>Used for</th></tr>
+<tr><td><code>winit</code></td><td>0.30 (patched)</td><td>Windows, keyboard, mouse, event loop</td></tr>
+<tr><td><code>wgpu</code></td><td>30</td><td>Drawing with Metal</td></tr>
+<tr><td><code>glyphon</code></td><td>0.12</td><td>Fonts, shaping and glyph images (with cosmic-text)</td></tr>
+<tr><td><code>pollster</code></td><td>1.0</td><td>Waits for wgpu's asynchronous start</td></tr>
+<tr><td><code>objc2</code>, <code>objc2-app-kit</code>, <code>block2</code></td><td>0.5, 0.2, 0.5</td><td>AppKit, WebKit and other macOS frameworks</td></tr>
+<tr><td><code>arboard</code></td><td>3.7</td><td>Clipboard</td></tr>
+<tr><td><code>ignore</code></td><td>0.4</td><td>Listing files while honouring <code>.gitignore</code></td></tr>
+<tr><td><code>grep-matcher</code>, <code>grep-regex</code>, <code>grep-searcher</code></td><td>0.1</td><td>Search in files</td></tr>
+<tr><td><code>pulldown-cmark</code></td><td>0.13</td><td>Markdown previews</td></tr>
+<tr><td><code>csv</code></td><td>1.4</td><td>CSV previews</td></tr>
+<tr><td><code>memmap2</code></td><td>0.9</td><td>Mapping files such as fonts into memory</td></tr>
+<tr><td><code>serde</code>, <code>serde_json</code>, <code>toml</code>, <code>toml_edit</code></td><td>1, 1, 1.2, 0.25</td><td>Configuration, session, JSON. <code>toml_edit</code> changes the config file without losing comments</td></tr>
+<tr><td><code>dirs</code></td><td>7</td><td>Home and data directories</td></tr>
+<tr><td><code>sys-locale</code></td><td>0.3</td><td>The system's language, for <code>LANG</code></td></tr>
+<tr><td><code>unicode-segmentation</code>, <code>unicode-width</code></td><td>1.12, 0.2</td><td>Characters as seen, and their width</td></tr>
+<tr><td><code>libc</code></td><td>0.2</td><td>System calls</td></tr>
+</table>
+<h3>Build profiles</h3>
+<table>
+<tr><th>Profile</th><th>Setting</th></tr>
+<tr><td><code>release</code></td><td>One code generation unit for <code>nyx-vt</code></td></tr>
+<tr><td><code>bench</code></td><td>Keeps line information for profilers</td></tr>
+<tr><td><code>dev</code></td><td>Line tables only, no debug information for dependencies, <code>nyx-vt</code> lightly optimised</td></tr>
+</table>
+
+<h2>Patched winit</h2>
+<p class="src">Source: <code>vendor/README.md</code>, <code>vendor/winit</code></p>
+<p><code>vendor/winit</code> is winit 0.30.13 as published, with NyX's changes in separate commits on top. <code>[patch.crates-io]</code> puts it in place.</p>
+<table>
+<tr><th>Patch</th><th>Why</th></tr>
+<tr><td>Text from input methods</td><td>The original could lose text and keys when an input method such as Vietnamese Telex ended a word. <code>ime_press.rs</code> records what happens during a key press and decides afterwards</td></tr>
+<tr><td>Asking before the app ends</td><td>Quit from the menu, the Dock or a logout ends the app only when it agreed, so NyX can ask first</td></tr>
+<tr><td>A key press sent round again</td><td>A web view sends a key it did not use through the app again. A filter drops the second one</td></tr>
+<tr><td>Resizes inside an event handler</td><td>They wait in a queue instead of calling the handler again, for example while a sheet is open</td></tr>
+</table>
+
+<h2>From key press to pixels</h2>
+<h3>Input</h3>
+<p class="src">Source: <code>src/app.rs</code>, <code>src/app/keyboard.rs</code>, <code>src/input.rs</code></p>
+<ol>
+<li>macOS gives the key to winit, which sends a <code>KeyboardInput</code> or <code>Ime</code> event to the main thread.</li>
+<li><code>App::key</code> offers it to whatever has the keys: a field, a menu, a palette, the Git panel, the sidebar, a preview, a web page. The order is in <a href="chrome-ui.html#who-gets-a-key">Chrome and app loop</a>.</li>
+<li>If nothing takes it, a <kbd>⌘</kbd> shortcut runs an <code>Action</code>. Otherwise <code>input::encode_key</code> makes the bytes a terminal program expects.</li>
+<li>The bytes go to the pane's writer. Writing never blocks the main thread.</li>
+</ol>
+<h3>Output</h3>
+<p class="src">Source: <code>src/terminal.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<ol>
+<li>The program answers. An I/O thread of <code>nyx-pty</code> reads the bytes into a ring buffer.</li>
+<li>The consumer thread takes them out and feeds the pane's <code>PaneTerm</code>, under its <code>TermLock</code>. The lock lets the main thread in first.</li>
+<li>The engine updates its grid. Replies to questions of the program go straight back from this thread.</li>
+<li>The main thread gets one <code>Wakeup</code> for a batch of output, reads the terminal's events (title, directory, bell, clipboard, prompt marks) and asks for a redraw.</li>
+</ol>
+<p>A resize takes the same way: the new size reaches the grid at the point of the output where it took effect.</p>
+<h3>Drawing</h3>
+<p class="src">Source: <code>src/app/chrome.rs</code>, <code>src/scene.rs</code>, <code>src/render/surface.rs</code></p>
+<ol>
+<li><code>App::draw</code> brings the chrome up to date. It is laid out again only when its key changed.</li>
+<li>It makes a <code>Scene</code>: the clear colour with the glass opacity, the watermark, the chrome under the text, the panes, the chrome over the text.</li>
+<li>The renderer copies the visible rows that changed, reuses the rest, and draws rounded rectangles and glyphs from an atlas.</li>
+<li>macOS mixes the picture with the blurred desktop behind the window.</li>
+</ol>
+<p>See <a href="rendering.html">Renderer</a>.</p>
+<pre><code>key ─▶ winit ─▶ App::key ─▶ encode_key ─▶ pty ─▶ program
+                                                    │
+pixels ◀─ wgpu ◀─ Scene ◀─ redraw ◀─ Wakeup ◀─ nyx-vt ◀─ ring</code></pre>
+
+<h2>Threads</h2>
+<p class="src">Source: <code>src/main.rs</code>, <code>src/startup.rs</code>, <code>src/instance.rs</code>, <code>crates/nyx-pty/src/pty.rs</code></p>
+<table>
+<tr><th>Thread</th><th>Work</th></tr>
+<tr><td>Main</td><td>Event loop, all AppKit and WebKit calls, layout, drawing</td></tr>
+<tr><td><code>nyx-gpu-init</code></td><td>Starts the GPU while the app starts, then ends</td></tr>
+<tr><td><code>nyx-font-init</code></td><td>Finds and parses the fonts and prepares common characters, then ends</td></tr>
+<tr><td><code>nyx-git</code></td><td>Branch, changes, directory and foreground program for the <a href="status-bar.html">status bar</a></td></tr>
+<tr><td><code>nyx-instance</code></td><td>Requests from other <code>nyx</code> processes; see <a href="sessions.html#the-instance-protocol">Sessions</a></td></tr>
+<tr><td><code>nyx-pty-io</code></td><td>One per pane: reads the shell's output into the ring buffer and writes what was typed</td></tr>
+<tr><td><code>nyx-pty-consumer</code></td><td>One per pane: feeds the output to the terminal</td></tr>
+<tr><td><code>nyx-pty-reaper</code></td><td>One for the whole app: waits for children that end</td></tr>
+<tr><td><code>image decoder</code></td><td>Decodes pictures sent by programs</td></tr>
+<tr><td><code>nyx-finder</code>, <code>nyx-search</code>, <code>nyx-recent</code>, <code>nyx-history</code></td><td>Listing files, searching in them, the files opened before, the shell's history</td></tr>
+<tr><td><code>nyx-sidebar</code>, <code>nyx-files</code></td><td>Reading directories; one file operation of the sidebar's menu</td></tr>
+<tr><td><code>nyx-git-panel</code></td><td>Calls into <code>nyx-git</code> for the Git panel</td></tr>
+<tr><td><code>nyx-paths</code></td><td>Looks whether a path under the pointer exists</td></tr>
+<tr><td><code>nyx-preview</code>, <code>nyx-preview-file</code></td><td>Makes a preview's page; reads files for it</td></tr>
+<tr><td><code>nyx-web-looks</code>, <code>nyx-web-picture</code>, <code>nyx-web-ocr</code></td><td>Pictures of WebKit pages and the text in them</td></tr>
+<tr><td><code>nyx-chrome</code>, <code>nyx-chrome-live</code>, <code>nyx-chrome-PANE</code></td><td>The shared Chrome, the moving picture, and one page for each pane</td></tr>
+<tr><td>Voice</td><td>One for each session of <code>nyx-voice</code></td></tr>
+</table>
+<p>Worker threads talk to the main thread with a <code>UserEvent</code> through winit's <code>EventLoopProxy</code>. The main thread is the only one that changes the app's state. The terminals are the exception: they are shared behind a lock.</p>
+
+<h2>Startup sequence</h2>
+<p class="src">Source: <code>src/main.rs</code>, <code>src/startup.rs</code>, <code>src/app.rs</code></p>
+<p>The shell takes longest to be ready, so it starts first, and the fonts and the GPU are prepared beside it.</p>
+<ol>
+<li><code>startup::init</code> prepares tracing.</li>
+<li><code>cli::parse</code> reads the arguments. Everything but the app itself (<code>nyx edit</code>, <code>nyx tabs</code>, <code>nyx web</code> and so on) runs here and exits; see <a href="command-line.html">Command line</a>.</li>
+<li><code>config::load</code> reads the <a href="configuration.html">configuration</a>.</li>
+<li><code>claim_instance</code> takes the lock, hands the request to the running NyX, or goes on as a guest.</li>
+<li>The socket is bound, so the first shell can be told where it is.</li>
+<li>A thread reads what is remembered of web pages.</li>
+<li><code>session::load</code> reads the saved session.</li>
+<li><code>Early::start</code> starts the first shell, in the directory of the first restored shell pane, while the process still has few threads. Then it starts the threads for the GPU and the fonts.</li>
+<li>The event loop, the clipboard, the <code>nyx-git</code> thread and the <code>App</code> are made.</li>
+<li>The socket server starts. The early shell is attached, so its output is parsed before there is a window.</li>
+<li>winit calls <code>resumed</code>. It waits for the GPU and the fonts, takes over Quit, and watches the Fn key.</li>
+<li>The session is restored, or one window opens. A window is made hidden, sized, drawn once and then shown. Requests from the command line follow.</li>
+</ol>
+<h3>Fonts</h3>
+<p>Font files are mapped into memory and parsed by up to six threads. The memory pages are given back afterwards. Fonts that hold only bitmaps are skipped.</p>
+<h3>Tracing the start</h3>
+<p>With <code>NYX_TRACE_STARTUP=1</code> each phase prints a line: milliseconds since the process started, milliseconds since <code>main</code>, the time in microseconds, and the phase.</p>
+<pre><code>NYX_TRACE_STARTUP=1 target/release/nyx</code></pre>
+<table>
+<tr><th>Phase</th><th>Reached when</th></tr>
+<tr><td><code>main</code></td><td><code>main</code> begins</td></tr>
+<tr><td><code>config loaded</code></td><td>The configuration is read</td></tr>
+<tr><td><code>shell spawned</code>, <code>pty spawned</code></td><td>The first shell runs</td></tr>
+<tr><td><code>font system ready</code>, <code>fonts warmed up</code></td><td>The font thread got there</td></tr>
+<tr><td><code>event loop created</code>, <code>clipboard ready</code></td><td>winit and the clipboard are ready</td></tr>
+<tr><td><code>resumed</code></td><td>winit calls the app</td></tr>
+<tr><td><code>gpu instance</code>, <code>gpu adapter</code>, <code>gpu device</code>, <code>pipelines created</code></td><td>Steps of the GPU's start</td></tr>
+<tr><td><code>ui family resolved</code></td><td>The interface font is chosen</td></tr>
+<tr><td><code>gpu core joined</code>, <code>font system joined</code>, <code>gpu ready</code></td><td>The threads are done</td></tr>
+<tr><td><code>cell metrics (points) ready</code>, <code>window created</code>, <code>cell metrics ready</code>, <code>surface configured</code></td><td>The first window is prepared</td></tr>
+<tr><td><code>first frame prepared</code>, <code>first frame encoded</code>, <code>first frame presented</code></td><td>Steps of the first frame</td></tr>
+<tr><td><code>window shown</code>, <code>window opened</code></td><td>It is on screen</td></tr>
+<tr><td><code>first shell output</code></td><td>The shell wrote something</td></tr>
+</table>
+<p>Measured times are on <a href="performance.html">Performance</a>.</p>
+
+<h2>What a shell is told</h2>
+<p class="src">Source: <code>src/startup.rs</code></p>
+<table>
+<tr><th>Variable</th><th>Value</th></tr>
+<tr><td><code>TERM</code></td><td><code>xterm-256color</code></td></tr>
+<tr><td><code>COLORTERM</code></td><td><code>truecolor</code></td></tr>
+<tr><td><code>TERM_PROGRAM</code></td><td><code>nyx</code></td></tr>
+<tr><td><code>LANG</code></td><td>The system's language, when no locale is set</td></tr>
+<tr><td><code>NYX_PANE</code></td><td>The app's process id, a colon and the pane's id</td></tr>
+<tr><td><code>NYX_SOCKET</code></td><td>Path of the running app's socket</td></tr>
+<tr><td><code>NYX_BIN</code></td><td>Path of the program</td></tr>
+<tr><td><code>CLAUDE_CODE_FORCE_TERMINAL_IMAGES</code>, <code>CLAUDE_CODE_NO_FLICKER</code></td><td>1</td></tr>
+</table>
+<p>Variables of the terminal, editor or agent NyX was started from are removed. The <code>[env]</code> table of the configuration is applied last.</p>
+
+<h2>Data on disk</h2>
+<table>
+<tr><th>Path</th><th>Content</th></tr>
+<tr><td><code>~/.config/nyx/config.toml</code></td><td><a href="configuration.html">Configuration</a></td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/</code></td><td>Session, socket and locks, and what is remembered of web pages and files; see <a href="sessions.html#files-on-disk">Sessions and closing</a></td></tr>
+</table>
+
+<h2>Module map</h2>
+<p>Every file in <code>src/</code>, by topic. Files with tests only are at the end.</p>
+<h3>Start and the app</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/main.rs</code></td><td>Constants, <code>UserEvent</code>, the main structures (<code>App</code>, <code>Win</code>, <code>Tab</code>, <code>Pane</code>, <code>Web</code>), the instance claim and <code>main</code></td></tr>
+<tr><td><code>src/startup.rs</code></td><td>What starts before the event loop: first shell, GPU, fonts; the environment of a pane; tracing</td></tr>
+<tr><td><code>src/cli.rs</code></td><td>Parses the command line and runs the commands that need no window</td></tr>
+<tr><td><code>src/setup.rs</code></td><td><code>nyx setup</code>: installs the status scripts and shell integration</td></tr>
+<tr><td><code>src/config.rs</code></td><td>Reads and checks the configuration; writes single values back</td></tr>
+<tr><td><code>src/config/voice.rs</code></td><td>The <code>[voice]</code> table</td></tr>
+<tr><td><code>src/instance.rs</code></td><td>One NyX per user: the lock, the socket and its protocol</td></tr>
+<tr><td><code>src/session.rs</code></td><td>The saved session: format, reading, writing, placing windows</td></tr>
+<tr><td><code>src/app.rs</code></td><td>The event loop: window events, events from threads, when to wake next</td></tr>
+<tr><td><code>src/tests.rs</code></td><td>Tests of the app's helpers</td></tr>
+</table>
+<h3>App: input and windows</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/app/keyboard.rs</code></td><td>Who gets a key, finder keys, input methods</td></tr>
+<tr><td><code>src/app/shortcuts.rs</code></td><td>From a key event to an <code>Action</code></td></tr>
+<tr><td><code>src/app/running.rs</code></td><td>What each <code>Action</code> does; selecting tabs and panes</td></tr>
+<tr><td><code>src/app/mouse.rs</code></td><td>Clicks, drags, the wheel, clicks on the chrome</td></tr>
+<tr><td><code>src/app/pointer.rs</code></td><td>Which pane has which mouse button; wheel steps</td></tr>
+<tr><td><code>src/app/fields.rs</code></td><td>Renaming a tab, and the search field of a pane</td></tr>
+<tr><td><code>src/app/fnkey.rs</code></td><td>Watches the Fn key</td></tr>
+<tr><td><code>src/app/menus.rs</code></td><td>The popups and the sidebar's menu, and its text field</td></tr>
+<tr><td><code>src/app/palettes.rs</code></td><td>Opens and runs the finder and the history</td></tr>
+<tr><td><code>src/app/sidepanels.rs</code></td><td>The sidebar and the Git panel: opening, keys, clicks</td></tr>
+<tr><td><code>src/app/chrome.rs</code></td><td>Focus, layout, tab titles, the chrome's key, drawing a frame, glass</td></tr>
+<tr><td><code>src/app/opening.rs</code></td><td>New windows, tabs, splits and panes</td></tr>
+<tr><td><code>src/app/close.rs</code></td><td>Closing panes, tabs, windows and the app</td></tr>
+<tr><td><code>src/app/saving.rs</code></td><td>Taking, saving and restoring the session</td></tr>
+<tr><td><code>src/app/pane.rs</code></td><td>A pane's kind, its file, how it ends early</td></tr>
+<tr><td><code>src/app/win.rs</code></td><td>A window's areas, who has its keys, hover, and when to draw again</td></tr>
+<tr><td><code>src/app/ptyevents.rs</code></td><td>What terminals report: output, titles, prompts, segments, exits</td></tr>
+<tr><td><code>src/app/native.rs</code></td><td>Small AppKit helpers: window number, blur, menu, cursor</td></tr>
+<tr><td><code>src/app/links.rs</code></td><td>Which link or path is under the pointer, and opening it</td></tr>
+<tr><td><code>src/app/previews.rs</code></td><td>Shows a pane's file as a preview</td></tr>
+<tr><td><code>src/app/voice.rs</code></td><td>Voice typing: its key, the session, where the words go</td></tr>
+</table>
+<h3>App: web pages</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/app/web.rs</code></td><td>What a pane knows of its web page</td></tr>
+<tr><td><code>src/app/webopening.rs</code></td><td>Opens web panes and tabs, for a person or an agent</td></tr>
+<tr><td><code>src/app/webevents.rs</code></td><td>Requests of <code>nyx web</code> and events of the pages</td></tr>
+<tr><td><code>src/app/webkeys.rs</code></td><td>Keys in a web pane and the address field</td></tr>
+<tr><td><code>src/app/webasks.rs</code></td><td>What a page asks for: downloads, permissions, dialogs, files</td></tr>
+<tr><td><code>src/app/webbeside.rs</code></td><td>What is beside a page: lists, bookmarks, source, the larger view</td></tr>
+</table>
+<h3>Commands and plain state</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/actions.rs</code></td><td><code>Action</code>, and the shortcuts that run them</td></tr>
+<tr><td><code>src/commands.rs</code></td><td>Names, keys and groups of the commands, for menus, chips and tips</td></tr>
+<tr><td><code>src/popup.rs</code></td><td>The rows of the menus opened by NyX's own buttons</td></tr>
+<tr><td><code>src/input.rs</code></td><td>Encodes keys, mouse and pastes for programs</td></tr>
+<tr><td><code>src/held.rs</code></td><td>Keeps a held key from reaching what is under a closed menu</td></tr>
+<tr><td><code>src/tips.rs</code></td><td>When the tip of a button shows</td></tr>
+<tr><td><code>src/tabs.rs</code></td><td>Tab titles and the rename field</td></tr>
+<tr><td><code>src/groups.rs</code></td><td>The three groups of tabs and their order</td></tr>
+<tr><td><code>src/panes.rs</code></td><td>The split tree and its geometry</td></tr>
+<tr><td><code>src/closing.rs</code></td><td>A close that waits for editors</td></tr>
+<tr><td><code>src/confirm.rs</code></td><td>The questions before closing or deleting</td></tr>
+<tr><td><code>src/terminal.rs</code></td><td>A pane's terminal, shared between threads</td></tr>
+<tr><td><code>src/status.rs</code></td><td>Status segments, command times, short messages</td></tr>
+<tr><td><code>src/git.rs</code></td><td>Directory, branch, changes and foreground program of a shell</td></tr>
+<tr><td><code>src/find.rs</code></td><td>Search in the scrollback, jumping between prompts</td></tr>
+</table>
+<h3>Drawing</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/scene.rs</code></td><td>The vocabulary of drawing: rectangles, labels, panes, a frame</td></tr>
+<tr><td><code>src/render.rs</code></td><td>The GPU side's public face</td></tr>
+<tr><td><code>src/render/surface.rs</code></td><td>Builds and draws a window's frame</td></tr>
+<tr><td><code>src/render/pipeline.rs</code></td><td>Shaders and pipelines</td></tr>
+<tr><td><code>src/render/atlas.rs</code></td><td>The glyph atlas</td></tr>
+<tr><td><code>src/render/text.rs</code></td><td>Fonts, fallback, shaping, rows</td></tr>
+<tr><td><code>src/render/shapes.rs</code></td><td>Box drawing, powerline and other shapes of cells</td></tr>
+<tr><td><code>src/render/snapshot.rs</code></td><td>Copies the visible rows out of a terminal</td></tr>
+<tr><td><code>src/render/images.rs</code></td><td>Inline images and the watermark</td></tr>
+<tr><td><code>src/emoji.rs</code></td><td>Which characters are drawn as colour emoji</td></tr>
+<tr><td><code>src/watermark.rs</code></td><td>Makes the pressed-in look of the watermark</td></tr>
+<tr><td><code>src/backdrop.rs</code></td><td>The blur of what is behind the window</td></tr>
+</table>
+<h3>Chrome layout</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/ui.rs</code></td><td>State in, layout out: <code>build</code>, <code>Hit</code>, sizes and colours</td></tr>
+<tr><td><code>src/ui/titlebar.rs</code></td><td>Title bar, chips, buttons, the rename field</td></tr>
+<tr><td><code>src/ui/tabbar.rs</code></td><td>The tab groups and how they give way</td></tr>
+<tr><td><code>src/ui/statusbar.rs</code></td><td>Status bar</td></tr>
+<tr><td><code>src/ui/voicebar.rs</code></td><td>Voice typing in the status bar</td></tr>
+<tr><td><code>src/ui/overlays.rs</code></td><td>Dividers, dimming, preview chip, search field, glass controls</td></tr>
+<tr><td><code>src/ui/palette.rs</code></td><td>Finder and history as drawn</td></tr>
+<tr><td><code>src/ui/menu.rs</code></td><td>Menus and tips</td></tr>
+<tr><td><code>src/ui/sidebar.rs</code></td><td>Sidebar</td></tr>
+<tr><td><code>src/ui/webpane.rs</code></td><td>What is around a web page</td></tr>
+<tr><td><code>src/ui/webpane/bars.rs</code></td><td>Address row and the bar that says who drives</td></tr>
+<tr><td><code>src/ui/webpane/buttons.rs</code></td><td>Buttons with their keys</td></tr>
+<tr><td><code>src/ui/webpane/prompt.rs</code></td><td>The questions about a page</td></tr>
+<tr><td><code>src/ui/webpane/words.rs</code></td><td>Lines made of pieces in several styles</td></tr>
+<tr><td><code>src/ui/webextras.rs</code></td><td>More bands of a web pane</td></tr>
+<tr><td><code>src/ui/webextras/bands.rs</code></td><td>Suggestions, find in page, downloads</td></tr>
+<tr><td><code>src/ui/webextras/dialog.rs</code></td><td>A page's own messages and questions</td></tr>
+<tr><td><code>src/ui/webextras/list.rs</code></td><td>History, bookmarks and downloads as lists</td></tr>
+<tr><td><code>src/ui/git.rs</code></td><td>The Git panel's frame</td></tr>
+<tr><td><code>src/ui/git/bar.rs</code></td><td>What is pinned under a list and beside its filter</td></tr>
+<tr><td><code>src/ui/git/branchrow.rs</code></td><td>Rows of the branches</td></tr>
+<tr><td><code>src/ui/git/cards.rs</code></td><td>Cards, such as the branch card of the overview</td></tr>
+<tr><td><code>src/ui/git/commits.rs</code></td><td>The commits</td></tr>
+<tr><td><code>src/ui/git/diff.rs</code></td><td>The diff view</td></tr>
+<tr><td><code>src/ui/git/graph.rs</code></td><td>The commit graph</td></tr>
+<tr><td><code>src/ui/git/popover.rs</code></td><td>Menus and pickers over the panel</td></tr>
+<tr><td><code>src/ui/git/pr.rs</code></td><td>Pull requests: the shared parts</td></tr>
+<tr><td><code>src/ui/git/pr/controls.rs</code></td><td>Header buttons, tabs and fields of a pull request</td></tr>
+<tr><td><code>src/ui/git/pr/list.rs</code></td><td>The list and its filter chips</td></tr>
+<tr><td><code>src/ui/git/pr/merge.rs</code></td><td>The merge box</td></tr>
+<tr><td><code>src/ui/git/pr/page.rs</code></td><td>The page of a pull request</td></tr>
+<tr><td><code>src/ui/git/review.rs</code></td><td>The review over the whole window</td></tr>
+<tr><td><code>src/ui/git/rich.rs</code></td><td>Descriptions and comments</td></tr>
+<tr><td><code>src/ui/git/split.rs</code></td><td>A file's diff, unified or side by side</td></tr>
+<tr><td><code>src/ui/git/widgets.rs</code></td><td>Shared small pieces</td></tr>
+</table>
+<h3>Files, search and history</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/finder.rs</code></td><td>The file finder</td></tr>
+<tr><td><code>src/finder/listing.rs</code></td><td>Lists the files and keeps the best matches</td></tr>
+<tr><td><code>src/finder/matching.rs</code></td><td>How well a name fits the query</td></tr>
+<tr><td><code>src/search.rs</code></td><td>Search in files</td></tr>
+<tr><td><code>src/recent.rs</code></td><td>Files opened from the finder</td></tr>
+<tr><td><code>src/history.rs</code></td><td>The shell's command history</td></tr>
+<tr><td><code>src/sidebar.rs</code></td><td>The file tree</td></tr>
+<tr><td><code>src/sidebar_menu.rs</code></td><td>The sidebar's menu and its file operations</td></tr>
+<tr><td><code>src/paths.rs</code></td><td>File paths in a terminal's text</td></tr>
+<tr><td><code>src/paths/blocks.rs</code></td><td>The directory each command ran in</td></tr>
+<tr><td><code>src/paths/candidates.rs</code></td><td>Finds what may be a path</td></tr>
+<tr><td><code>src/paths/prober.rs</code></td><td>Looks whether paths exist, off the main thread</td></tr>
+<tr><td><code>src/paths/remote.rs</code></td><td>Programs that run on another machine</td></tr>
+</table>
+<h3>Previews</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/preview.rs</code></td><td>What can be previewed, and as what</td></tr>
+<tr><td><code>src/preview/markdown.rs</code></td><td>Markdown to a page</td></tr>
+<tr><td><code>src/preview/csv_table.rs</code></td><td>CSV to a table</td></tr>
+<tr><td><code>src/preview/images.rs</code></td><td>A page for an image</td></tr>
+<tr><td><code>src/preview/document.rs</code></td><td>The frame and style of these pages</td></tr>
+<tr><td><code>src/preview/encoding.rs</code></td><td>A file's text encoding</td></tr>
+<tr><td><code>src/preview/urls.rs</code></td><td><code>file:</code> addresses and local links</td></tr>
+<tr><td><code>src/previewing.rs</code></td><td>When previews are shown, and their views</td></tr>
+</table>
+<h3>Git panel</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/gitpanel.rs</code></td><td>The panel and its state</td></tr>
+<tr><td><code>src/gitpanel/screen.rs</code></td><td>What a section is to the panel</td></tr>
+<tr><td><code>src/gitpanel/pages.rs</code></td><td>The page shown, and going to another</td></tr>
+<tr><td><code>src/gitpanel/keys.rs</code></td><td>Keys</td></tr>
+<tr><td><code>src/gitpanel/pointer.rs</code></td><td>Clicks and the wheel</td></tr>
+<tr><td><code>src/gitpanel/layout.rs</code></td><td>Sizes</td></tr>
+<tr><td><code>src/gitpanel/list.rs</code></td><td>Lists and the way back</td></tr>
+<tr><td><code>src/gitpanel/reads.rs</code></td><td>Follows the pane's repository and reads it</td></tr>
+<tr><td><code>src/gitpanel/worker.rs</code></td><td>Runs <code>nyx-git</code> off the main thread</td></tr>
+<tr><td><code>src/gitpanel/shared.rs</code></td><td>What all sections know of the repository</td></tr>
+<tr><td><code>src/gitpanel/touch.rs</code></td><td>What each change makes out of date</td></tr>
+<tr><td><code>src/gitpanel/github.rs</code></td><td>Whether GitHub can be reached</td></tr>
+<tr><td><code>src/gitpanel/input.rs</code></td><td>One-line text field</td></tr>
+<tr><td><code>src/gitpanel/textarea.rs</code></td><td>Text field of several lines</td></tr>
+<tr><td><code>src/gitpanel/dialog.rs</code></td><td>Confirmations</td></tr>
+<tr><td><code>src/gitpanel/diffpane.rs</code></td><td>A diff with its scroll position</td></tr>
+<tr><td><code>src/gitpanel/overview.rs</code></td><td>Overview</td></tr>
+<tr><td><code>src/gitpanel/overview/rows.rs</code></td><td>Overview: its items</td></tr>
+<tr><td><code>src/gitpanel/overview/doing.rs</code></td><td>Overview: its jobs and the commit message</td></tr>
+<tr><td><code>src/gitpanel/overview/showing.rs</code></td><td>Overview: its views</td></tr>
+<tr><td><code>src/gitpanel/commits.rs</code></td><td>Commits</td></tr>
+<tr><td><code>src/gitpanel/branches.rs</code></td><td>Branches</td></tr>
+<tr><td><code>src/gitpanel/branches/asks.rs</code></td><td>Branches: words of dialogs and banners</td></tr>
+<tr><td><code>src/gitpanel/branches/doing.rs</code></td><td>Branches: jobs and the name field</td></tr>
+<tr><td><code>src/gitpanel/branches/showing.rs</code></td><td>Branches: the view</td></tr>
+<tr><td><code>src/gitpanel/branches/targets.rs</code></td><td>Branches: which branch a row is</td></tr>
+<tr><td><code>src/gitpanel/pulls.rs</code></td><td>Pull requests: the list</td></tr>
+<tr><td><code>src/gitpanel/create.rs</code></td><td>A new pull request</td></tr>
+<tr><td><code>src/gitpanel/pull.rs</code></td><td>The page of one pull request</td></tr>
+<tr><td><code>src/gitpanel/pull/load.rs</code></td><td>Its reads and checkout</td></tr>
+<tr><td><code>src/gitpanel/pull/view.rs</code></td><td>Its page as laid out</td></tr>
+<tr><td><code>src/gitpanel/pull/layout.rs</code></td><td>Its lines</td></tr>
+<tr><td><code>src/gitpanel/pull/timeline.rs</code></td><td>Its timeline</td></tr>
+<tr><td><code>src/gitpanel/pull/comments.rs</code></td><td>Its comments</td></tr>
+<tr><td><code>src/gitpanel/pull/compose.rs</code></td><td>Writing a comment or reply</td></tr>
+<tr><td><code>src/gitpanel/pull/checks.rs</code></td><td>Its checks and their logs</td></tr>
+<tr><td><code>src/gitpanel/pull/merge.rs</code></td><td>Merging</td></tr>
+<tr><td><code>src/gitpanel/pull/answers.rs</code></td><td>What a confirmed dialog does</td></tr>
+<tr><td><code>src/gitpanel/pull/popovers.rs</code></td><td>Its menus and pickers</td></tr>
+<tr><td><code>src/gitpanel/pull/select.rs</code></td><td>Moving through it</td></tr>
+<tr><td><code>src/gitpanel/pull/keys.rs</code></td><td>Its keys</td></tr>
+<tr><td><code>src/gitpanel/review.rs</code></td><td>The review</td></tr>
+<tr><td><code>src/gitpanel/review/load.rs</code></td><td>Its files and diffs</td></tr>
+<tr><td><code>src/gitpanel/review/files.rs</code></td><td>Its file tree</td></tr>
+<tr><td><code>src/gitpanel/review/content.rs</code></td><td>Comments and threads in the diff</td></tr>
+<tr><td><code>src/gitpanel/review/cursor.rs</code></td><td>The line selected</td></tr>
+<tr><td><code>src/gitpanel/review/view.rs</code></td><td>Its view</td></tr>
+<tr><td><code>src/gitpanel/review/write.rs</code></td><td>Comments, threads and the verdict</td></tr>
+<tr><td><code>src/gitpanel/review/keys.rs</code></td><td>Its keys</td></tr>
+<tr><td><code>src/gitpanel/markdown.rs</code></td><td>Markdown reduced to what the panel shows</td></tr>
+<tr><td><code>src/gitpanel/rich.rs</code></td><td>Descriptions and comments as GitHub renders them</td></tr>
+<tr><td><code>src/gitpanel/flow.rs</code></td><td>Lays these out in lines</td></tr>
+</table>
+<h3>Web pages: rules</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/browsing.rs</code></td><td>What a page is and may do, without a view</td></tr>
+<tr><td><code>src/browsing/command.rs</code></td><td>The commands of an agent</td></tr>
+<tr><td><code>src/browsing/act.rs</code></td><td>What the app carries out for a page</td></tr>
+<tr><td><code>src/browsing/steps.rs</code></td><td>The order of the steps of a command</td></tr>
+<tr><td><code>src/browsing/navigation.rs</code></td><td>Loading and going to pages</td></tr>
+<tr><td><code>src/browsing/settling.rs</code></td><td>When a page has settled</td></tr>
+<tr><td><code>src/browsing/scripts.rs</code></td><td>Scripts sent and their answers</td></tr>
+<tr><td><code>src/browsing/pictures.rs</code></td><td>Pictures for an agent</td></tr>
+<tr><td><code>src/browsing/prompts.rs</code></td><td>Questions to the person</td></tr>
+<tr><td><code>src/browsing/requests.rs</code></td><td>Files a page asks for, and what an agent touched</td></tr>
+<tr><td><code>src/browsing/handover.rs</code></td><td>Taking a page over and handing it back</td></tr>
+<tr><td><code>src/browsing/telling.rs</code></td><td>What an agent is told</td></tr>
+<tr><td><code>src/browsing/words.rs</code></td><td>Words of the replies</td></tr>
+<tr><td><code>src/browsing/address.rs</code></td><td>Addresses, shown and typed</td></tr>
+<tr><td><code>src/browsing/view.rs</code></td><td>What all pages share, and what is shown of one</td></tr>
+<tr><td><code>src/pagescript.rs</code></td><td>The script run in a page</td></tr>
+<tr><td><code>src/webpanes.rs</code></td><td>Panes with pages, who has the keys, waiting replies</td></tr>
+<tr><td><code>src/webtools.rs</code></td><td>Suggestions, find and lists for the person</td></tr>
+<tr><td><code>src/webreading.rs</code></td><td>A page's text in parts</td></tr>
+<tr><td><code>src/webchanges.rs</code></td><td>What is new in a page's text</td></tr>
+<tr><td><code>src/webfind.rs</code></td><td>Lines of a page with some words</td></tr>
+<tr><td><code>src/webfit.rs</code></td><td>Finds an element again</td></tr>
+<tr><td><code>src/webmoving.rs</code></td><td>What of a page moves all the time</td></tr>
+<tr><td><code>src/webtyped.rs</code></td><td>Whether a page shows what was typed</td></tr>
+<tr><td><code>src/webmarks.rs</code></td><td>Numbers in a picture of a page</td></tr>
+<tr><td><code>src/webpictures.rs</code></td><td>Pictures no larger than needed</td></tr>
+<tr><td><code>src/webocr.rs</code></td><td>Text in a picture, with macOS's Vision</td></tr>
+<tr><td><code>src/webbatch.rs</code></td><td><code>nyx web batch</code></td></tr>
+<tr><td><code>src/webflow.rs</code></td><td>Saved workflows</td></tr>
+<tr><td><code>src/webflowrun.rs</code></td><td><code>nyx web flow</code>: runs them</td></tr>
+<tr><td><code>src/webdialogs.rs</code></td><td>A page's messages and questions</td></tr>
+<tr><td><code>src/webdownloads.rs</code></td><td>Downloads</td></tr>
+<tr><td><code>src/webhistory.rs</code></td><td>Pages visited</td></tr>
+<tr><td><code>src/bookmarks.rs</code></td><td>Bookmarks</td></tr>
+<tr><td><code>src/sitesettings.rs</code></td><td>Settings of a site</td></tr>
+<tr><td><code>src/webstores.rs</code></td><td>Loads and saves all of these</td></tr>
+<tr><td><code>src/adblock.rs</code></td><td>Hosts of ads and tracking</td></tr>
+</table>
+<h3>Web pages: views</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/webview.rs</code></td><td>Views for previews</td></tr>
+<tr><td><code>src/webview/view.rs</code></td><td>A page's view, whichever engine draws it</td></tr>
+<tr><td><code>src/webview/browser.rs</code></td><td>Pages in WebKit</td></tr>
+<tr><td><code>src/webview/browser/page.rs</code></td><td>A view from start to end</td></tr>
+<tr><td><code>src/webview/browser/window.rs</code></td><td>A view in its window</td></tr>
+<tr><td><code>src/webview/browser/delegate.rs</code></td><td>What WebKit calls</td></tr>
+<tr><td><code>src/webview/browser/navigation.rs</code></td><td>Going to pages</td></tr>
+<tr><td><code>src/webview/browser/policy.rs</code></td><td>Where a page may go</td></tr>
+<tr><td><code>src/webview/browser/loads.rs</code></td><td>What a page loads, and when it rests</td></tr>
+<tr><td><code>src/webview/browser/answers.rs</code></td><td>Questions of a page</td></tr>
+<tr><td><code>src/webview/browser/downloads.rs</code></td><td>Files from a page</td></tr>
+<tr><td><code>src/webview/browser/keys.rs</code></td><td>Keys and clicks</td></tr>
+<tr><td><code>src/webview/browser/menu.rs</code></td><td>The context menu</td></tr>
+<tr><td><code>src/webview/browser/pictures.rs</code></td><td>Pictures</td></tr>
+<tr><td><code>src/webview/browser/script.rs</code></td><td>Scripts</td></tr>
+<tr><td><code>src/webview/browser/store.rs</code></td><td>Cookies, site data and blocking rules</td></tr>
+<tr><td><code>src/webview/browser/tools.rs</code></td><td>Look, search, print, inspect</td></tr>
+<tr><td><code>src/webview/chrome.rs</code></td><td>Pages in Chrome</td></tr>
+<tr><td><code>src/webview/chrome/engine.rs</code></td><td>The one shared Chrome</td></tr>
+<tr><td><code>src/webview/chrome/tab.rs</code></td><td>One page of it</td></tr>
+<tr><td><code>src/webview/chrome/live.rs</code></td><td>Its moving picture</td></tr>
+<tr><td><code>src/webview/chrome/view.rs</code></td><td>The view that shows the picture</td></tr>
+<tr><td><code>src/webview/chrome/keys.rs</code></td><td>Keys as Chrome knows them</td></tr>
+<tr><td><code>src/webview/filepanel.rs</code></td><td>The system's file chooser</td></tr>
+<tr><td><code>src/webview/asagent.rs</code></td><td>What a page does when an agent uses it</td></tr>
+<tr><td><code>src/webview/compare.rs</code></td><td>Compares <code>nyx web</code> with work by screenshots</td></tr>
+<tr><td><code>src/webview/compare/site.rs</code></td><td>Its pages</td></tr>
+<tr><td><code>src/webview/compare/meter.rs</code></td><td>Its measurements</td></tr>
+<tr><td><code>src/webview/compare/report.rs</code></td><td>Its report</td></tr>
+</table>
+<h3>Voice typing</h3>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>src/voice.rs</code></td><td>The sessions, and the order of what they heard</td></tr>
+<tr><td><code>src/voice/hold.rs</code></td><td>Holding Fn to talk</td></tr>
+<tr><td><code>src/voice/live.rs</code></td><td>Typing words while they are said</td></tr>
+<tr><td><code>src/voice/words.rs</code></td><td>Words to type, or a spoken command</td></tr>
+<tr><td><code>src/voice/language.rs</code></td><td>The languages offered</td></tr>
+</table>
+<h3>Tests</h3>
+<table>
+<tr><th>File</th><th>Tests</th></tr>
+<tr><td><code>src/browsing/tests.rs</code></td><td>Tests of <code>src/browsing.rs</code></td></tr>
+<tr><td><code>src/browsing/tests/downloads.rs</code></td><td>Tests of <code>src/browsing.rs</code>: downloads</td></tr>
+<tr><td><code>src/browsing/tests/driving.rs</code></td><td>Tests of <code>src/browsing.rs</code>: driving</td></tr>
+<tr><td><code>src/browsing/tests/files.rs</code></td><td>Tests of <code>src/browsing.rs</code>: files</td></tr>
+<tr><td><code>src/browsing/tests/flow.rs</code></td><td>Tests of <code>src/browsing.rs</code>: flow</td></tr>
+<tr><td><code>src/browsing/tests/forms.rs</code></td><td>Tests of <code>src/browsing.rs</code>: forms</td></tr>
+<tr><td><code>src/browsing/tests/keys.rs</code></td><td>Tests of <code>src/browsing.rs</code>: keys</td></tr>
+<tr><td><code>src/browsing/tests/loading.rs</code></td><td>Tests of <code>src/browsing.rs</code>: loading</td></tr>
+<tr><td><code>src/browsing/tests/permissions.rs</code></td><td>Tests of <code>src/browsing.rs</code>: permissions</td></tr>
+<tr><td><code>src/browsing/tests/pictures.rs</code></td><td>Tests of <code>src/browsing.rs</code>: pictures</td></tr>
+<tr><td><code>src/browsing/tests/pointing.rs</code></td><td>Tests of <code>src/browsing.rs</code>: pointing</td></tr>
+<tr><td><code>src/browsing/tests/reading.rs</code></td><td>Tests of <code>src/browsing.rs</code>: reading</td></tr>
+<tr><td><code>src/browsing/tests/refusals.rs</code></td><td>Tests of <code>src/browsing.rs</code>: refusals</td></tr>
+<tr><td><code>src/browsing/tests/settling.rs</code></td><td>Tests of <code>src/browsing.rs</code>: settling</td></tr>
+<tr><td><code>src/browsing/tests/sites.rs</code></td><td>Tests of <code>src/browsing.rs</code>: sites</td></tr>
+<tr><td><code>src/browsing/tests/waits.rs</code></td><td>Tests of <code>src/browsing.rs</code>: waits</td></tr>
+<tr><td><code>src/browsing/tests/words.rs</code></td><td>Tests of <code>src/browsing.rs</code>: words</td></tr>
+<tr><td><code>src/finder/tests.rs</code></td><td>Tests of <code>src/finder.rs</code></td></tr>
+<tr><td><code>src/finder/tests/listing.rs</code></td><td>Tests of <code>src/finder.rs</code>: listing</td></tr>
+<tr><td><code>src/finder/tests/matching.rs</code></td><td>Tests of <code>src/finder.rs</code>: matching</td></tr>
+<tr><td><code>src/finder/tests/recent.rs</code></td><td>Tests of <code>src/finder.rs</code>: recent</td></tr>
+<tr><td><code>src/finder/tests/state.rs</code></td><td>Tests of <code>src/finder.rs</code>: state</td></tr>
+<tr><td><code>src/gitpanel/branches/tests.rs</code></td><td>Tests of <code>src/gitpanel/branches.rs</code></td></tr>
+<tr><td><code>src/gitpanel/branches/tests/real.rs</code></td><td>Tests of <code>src/gitpanel/branches.rs</code>: real</td></tr>
+<tr><td><code>src/gitpanel/click_tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: click</td></tr>
+<tr><td><code>src/gitpanel/kept_tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: kept</td></tr>
+<tr><td><code>src/gitpanel/overview/tests.rs</code></td><td>Tests of <code>src/gitpanel/overview.rs</code></td></tr>
+<tr><td><code>src/gitpanel/pulls/cache_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: cache</td></tr>
+<tr><td><code>src/gitpanel/pulls/conversation_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: conversation</td></tr>
+<tr><td><code>src/gitpanel/pulls/create_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: create</td></tr>
+<tr><td><code>src/gitpanel/pulls/merge_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: merge</td></tr>
+<tr><td><code>src/gitpanel/pulls/review_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: review</td></tr>
+<tr><td><code>src/gitpanel/pulls/rich_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: rich</td></tr>
+<tr><td><code>src/gitpanel/pulls/tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code></td></tr>
+<tr><td><code>src/gitpanel/pulls/touch_tests.rs</code></td><td>Tests of <code>src/gitpanel/pulls.rs</code>: touch</td></tr>
+<tr><td><code>src/gitpanel/tests.rs</code></td><td>Tests of <code>src/gitpanel.rs</code></td></tr>
+<tr><td><code>src/gitpanel/tests/keys.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: keys</td></tr>
+<tr><td><code>src/gitpanel/tests/repository.rs</code></td><td>Tests of <code>src/gitpanel.rs</code>: repository</td></tr>
+<tr><td><code>src/paths/tests.rs</code></td><td>Tests of <code>src/paths.rs</code></td></tr>
+<tr><td><code>src/paths/tests/blocks.rs</code></td><td>Tests of <code>src/paths.rs</code>: blocks</td></tr>
+<tr><td><code>src/paths/tests/candidates.rs</code></td><td>Tests of <code>src/paths.rs</code>: candidates</td></tr>
+<tr><td><code>src/paths/tests/prober.rs</code></td><td>Tests of <code>src/paths.rs</code>: prober</td></tr>
+<tr><td><code>src/paths/tests/remote.rs</code></td><td>Tests of <code>src/paths.rs</code>: remote</td></tr>
+<tr><td><code>src/preview/tests.rs</code></td><td>Tests of <code>src/preview.rs</code></td></tr>
+<tr><td><code>src/preview/tests/csv_table.rs</code></td><td>Tests of <code>src/preview.rs</code>: csv table</td></tr>
+<tr><td><code>src/preview/tests/encoding.rs</code></td><td>Tests of <code>src/preview.rs</code>: encoding</td></tr>
+<tr><td><code>src/preview/tests/files.rs</code></td><td>Tests of <code>src/preview.rs</code>: files</td></tr>
+<tr><td><code>src/preview/tests/markdown.rs</code></td><td>Tests of <code>src/preview.rs</code>: markdown</td></tr>
+<tr><td><code>src/render/tests.rs</code></td><td>Tests of <code>src/render.rs</code></td></tr>
+<tr><td><code>src/render/tests/text.rs</code></td><td>Tests of <code>src/render.rs</code>: text</td></tr>
+<tr><td><code>src/ui/git/pr/tests.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code></td></tr>
+<tr><td><code>src/ui/git/pr/tests/list.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: list</td></tr>
+<tr><td><code>src/ui/git/pr/tests/page.rs</code></td><td>Tests of <code>src/ui/git/pr.rs</code>: page</td></tr>
+<tr><td><code>src/ui/tabbar_layout_tests.rs</code></td><td>Properties of the tab bar at many widths</td></tr>
+<tr><td><code>src/ui/tests.rs</code></td><td>Tests of <code>src/ui.rs</code></td></tr>
+<tr><td><code>src/ui/tests/palette.rs</code></td><td>Tests of <code>src/ui.rs</code>: palette</td></tr>
+<tr><td><code>src/ui/tests/statusbar.rs</code></td><td>Tests of <code>src/ui.rs</code>: statusbar</td></tr>
+<tr><td><code>src/ui/tests/titlebar.rs</code></td><td>Tests of <code>src/ui.rs</code>: titlebar</td></tr>
+<tr><td><code>src/ui/webextras/tests.rs</code></td><td>Tests of <code>src/ui/webextras.rs</code></td></tr>
+<tr><td><code>src/ui/webextras/tests/bands.rs</code></td><td>Tests of <code>src/ui/webextras.rs</code>: bands</td></tr>
+<tr><td><code>src/ui/webextras/tests/lists.rs</code></td><td>Tests of <code>src/ui/webextras.rs</code>: lists</td></tr>
+<tr><td><code>src/ui/webpane/tests.rs</code></td><td>Tests of <code>src/ui/webpane.rs</code></td></tr>
+<tr><td><code>src/ui/webpane/tests/chrome.rs</code></td><td>Tests of <code>src/ui/webpane.rs</code>: chrome</td></tr>
+<tr><td><code>src/ui/webpane/tests/prompts.rs</code></td><td>Tests of <code>src/ui/webpane.rs</code>: prompts</td></tr>
+<tr><td><code>src/voice/tests.rs</code></td><td>Tests of <code>src/voice.rs</code></td></tr>
+<tr><td><code>src/webkit_test.rs</code></td><td>A real web view on local pages; run on its own</td></tr>
+<tr><td><code>src/webview/browser/tests.rs</code></td><td>Tests of <code>src/webview/browser.rs</code></td></tr>
+<tr><td><code>src/webview/browser/tests/answers.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: answers</td></tr>
+<tr><td><code>src/webview/browser/tests/downloads.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: downloads</td></tr>
+<tr><td><code>src/webview/browser/tests/forms.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: forms</td></tr>
+<tr><td><code>src/webview/browser/tests/keys.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: keys</td></tr>
+<tr><td><code>src/webview/browser/tests/loads.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: loads</td></tr>
+<tr><td><code>src/webview/browser/tests/navigation.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: navigation</td></tr>
+<tr><td><code>src/webview/browser/tests/page.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: page</td></tr>
+<tr><td><code>src/webview/browser/tests/policy.rs</code></td><td>Tests of <code>src/webview/browser.rs</code>: policy</td></tr>
+<tr><td><code>src/webview/chrome/tests.rs</code></td><td>Tests of <code>src/webview/chrome.rs</code></td></tr>
+<tr><td><code>src/webview/chrome/tests_more.rs</code></td><td>More tests of <code>src/webview/chrome.rs</code></td></tr>
+<tr><td><code>src/webview/testsite.rs</code></td><td>The small local server these tests use</td></tr>
+</table>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="chrome-ui.html">Chrome and app loop</a>: the event loop and the window in detail</li>
+<li><a href="development.html">Building and testing</a>, <a href="performance.html">Performance</a></li>
+<li><a href="index.html">Overview</a> of all pages</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pseudo-terminal - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Pseudo-terminal</h1>
+<p class="lead">How NyX starts a shell on a pseudo-terminal, reads its output, writes its input, resizes it and cleans up. It covers <code>nyx-pty</code> and the code in the app that joins it to the terminal engine.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/lib.rs</code>, <code>crates/nyx-pty/Cargo.toml</code></p>
+<p><code>nyx-pty</code> depends only on <code>libc</code> and works only on macOS. On other systems it compiles to nothing. It knows nothing of escape sequences: it moves bytes between a child process and a <em>sink</em>, which in the app is the terminal.</p>
+<pre><code>child process (shell)
+   |  writes                          ^ reads
+   v                                  |
+kernel pseudo-terminal  &lt;----------  write queue  &lt;-- Pty::write, Writer
+   |  read(2)
+   v
+nyx-pty-io thread
+   |  ring buffer, 1 MiB
+   v
+nyx-pty-consumer thread
+   |  takes the TermLock, feeds the Sink
+   v
+terminal   -->  Event::Wakeup, Event::Exit to the UI</code></pre>
+<pre><code>use std::sync::Arc;
+use nyx_pty::{Command, Event, Options, Pty, TermLock, WindowSize};
+
+let pty = Pty::spawn(&amp;Command::shell(), WindowSize::new(80, 24), Options::default())?;
+let term = Arc::new(TermLock::new(|bytes: &amp;[u8]| { /* parse */ }));
+pty.attach(term.clone(), |event| match event {
+    Event::Wakeup =&gt; { /* request a redraw */ }
+    Event::Exit(_status) =&gt; { /* close the pane */ }
+})?;
+pty.write(b"ls\r".as_slice())?;
+pty.resize(WindowSize::with_cells(100, 30, 9, 18));</code></pre>
+
+<h3>Files</h3>
+<table>
+<tr><th>File</th><th>What it holds</th></tr>
+<tr><td><code>command.rs</code></td><td>What to run: program, arguments, directory, environment.</td></tr>
+<tr><td><code>spawn.rs</code></td><td>Opening the pseudo-terminal, fork and exec.</td></tr>
+<tr><td><code>pty.rs</code></td><td><code>Pty</code>, the I/O and consumer threads, events, options.</td></tr>
+<tr><td><code>ring.rs</code></td><td>The buffer between the two threads.</td></tr>
+<tr><td><code>lock.rs</code></td><td><code>TermLock</code>, the lock that favours the UI.</td></tr>
+<tr><td><code>reaper.rs</code></td><td>Collecting exit statuses and signalling children safely.</td></tr>
+<tr><td><code>procinfo.rs</code></td><td>Asking the system about processes.</td></tr>
+<tr><td><code>sys.rs</code></td><td>Thin wrappers for kqueue and file descriptors.</td></tr>
+<tr><td><code>bin/bench.rs</code></td><td>The <code>nyx-pty-bench</code> tool.</td></tr>
+</table>
+
+<h3>Threads</h3>
+<table>
+<tr><th>Thread</th><th>How many</th><th>Work</th></tr>
+<tr><td><code>nyx-pty-io</code></td><td>One for each <code>Pty</code></td><td>Owns the master side. Reads output into the ring, writes queued input, applies sizes.</td></tr>
+<tr><td><code>nyx-pty-consumer</code></td><td>One for each <code>Pty</code>, started by <code>attach</code></td><td>Feeds the sink and sends events.</td></tr>
+<tr><td><code>nyx-pty-reaper</code></td><td>One for the process</td><td>Waits for children to exit.</td></tr>
+</table>
+<p>The first two run at user-interactive priority unless <code>Options::interactive_qos</code> is off.</p>
+
+<h2>Commands</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/command.rs</code></p>
+<p>A <code>Command</code> describes what to start.</p>
+<table>
+<tr><th>Constructor</th><th>Makes</th></tr>
+<tr><td><code>Command::shell()</code></td><td>The user's login shell: <code>$SHELL</code>, else the one in the password database, else <code>/bin/zsh</code>.</td></tr>
+<tr><td><code>Command::new(program)</code></td><td>A program that is not a login shell.</td></tr>
+<tr><td><code>Command::from_line(line)</code></td><td>A program and its arguments from one line of text.</td></tr>
+<tr><td><code>Command::from_argv(words)</code></td><td>The same from separate words.</td></tr>
+</table>
+<p><code>from_line</code> splits words the way a shell does, with single quotes, double quotes and backslashes. It does not run a shell. An absolute path with spaces may be left unquoted: the shortest run of leading words that names an existing file is taken as the program.</p>
+<table>
+<tr><th>Setter</th><th>Effect</th></tr>
+<tr><td><code>arg</code>, <code>args</code></td><td>Adds arguments.</td></tr>
+<tr><td><code>login</code></td><td>How to make it a login shell; see below.</td></tr>
+<tr><td><code>cwd</code></td><td>The directory to start in. The default is home.</td></tr>
+<tr><td><code>env</code>, <code>env_remove</code></td><td>Sets or removes a variable. These come last and override the others.</td></tr>
+<tr><td><code>term</code></td><td>The value of <code>TERM</code>. The default is <code>xterm-256color</code>.</td></tr>
+<tr><td><code>term_program</code></td><td>The values of <code>TERM_PROGRAM</code> and <code>TERM_PROGRAM_VERSION</code>.</td></tr>
+<tr><td><code>system_locale</code></td><td>The system's locale, used when the environment names none.</td></tr>
+</table>
+
+<h3>Login shells</h3>
+<table>
+<tr><th><code>Login</code></th><th>How the shell starts</th></tr>
+<tr><td><code>Direct</code></td><td>The shell itself, with a dash before its name in <code>argv[0]</code>. This is the default for <code>shell()</code>. According to the code's notes it is 30&ndash;45 ms faster than the wrapper.</td></tr>
+<tr><td><code>Wrapper</code></td><td>Through <code>/usr/bin/login -flp</code>, or <code>-qflp</code> when <code>~/.hushlogin</code> exists.</td></tr>
+<tr><td><code>None</code></td><td>Not a login shell. The default for <code>new()</code>.</td></tr>
+</table>
+
+<h3>Environment</h3>
+<p>The child gets the environment of the app, with these changes, in order:</p>
+<ol>
+<li>Variables that belong to another terminal or session are removed.</li>
+<li><code>TERM</code>, <code>COLORTERM=truecolor</code> and <code>TERM_PROGRAM</code> are set.</li>
+<li><code>USER</code>, <code>LOGNAME</code>, <code>HOME</code> and <code>SHELL</code> are set if missing.</li>
+<li>If none of <code>LC_ALL</code>, <code>LC_CTYPE</code> and <code>LANG</code> is set, a locale is chosen.</li>
+<li>Variables set or removed on the <code>Command</code> are applied.</li>
+</ol>
+<p>The removed variables, by where they come from:</p>
+<table>
+<tr><th>Group</th><th>Variables</th></tr>
+<tr><td>Terminal size and session</td><td><code>LINES</code>, <code>COLUMNS</code>, <code>TERM_SESSION_ID</code>, <code>TERM_PROGRAM_VERSION</code>, <code>WINDOWID</code></td></tr>
+<tr><td>Other terminals</td><td><code>VTE_VERSION</code>, <code>KONSOLE_VERSION</code>, <code>ZED_TERM</code>, <code>TERMINAL_EMULATOR</code>, <code>INSIDE_EMACS</code>, and names starting with <code>GHOSTTY_</code>, <code>ITERM_</code>, <code>KITTY_</code>, <code>ALACRITTY_</code>, <code>WEZTERM_</code>, <code>WARP_</code>, <code>LC_TERMINAL</code>, <code>VSCODE_</code>, <code>__INTELLIJ_</code></td></tr>
+<tr><td>Multiplexers</td><td><code>TMUX</code>, <code>TMUX_PANE</code>, <code>STY</code></td></tr>
+<tr><td>Editors</td><td><code>NVIM</code>, <code>VIM</code>, <code>VIMRUNTIME</code>, <code>MYVIMRC</code>, names starting with <code>NVIM_</code>, <code>GIT_EDITOR</code></td></tr>
+<tr><td>Coding agents</td><td><code>CLAUDECODE</code>, <code>AI_AGENT</code>, <code>CURSOR_TRACE_ID</code>, names starting with <code>CLAUDE_CODE_</code> and <code>CODEX_SANDBOX</code></td></tr>
+<tr><td>Password prompts</td><td><code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code></td></tr>
+<tr><td>Cargo</td><td><code>CARGO</code> and names starting with <code>CARGO_PKG_</code>, with the other variables cargo sets for a program it runs</td></tr>
+<tr><td>Shell and system</td><td><code>SHLVL</code>, <code>OLDPWD</code>, <code>PWD</code>, <code>_</code>, <code>__CFBundleIdentifier</code>, <code>XPC_SERVICE_NAME</code></td></tr>
+</table>
+<p>The locale matters when the app is started from the Dock, where no locale is set. The system's locale becomes <code>LANG=language_REGION.UTF-8</code> if macOS has it. Otherwise only the character set is chosen, with <code>LC_CTYPE</code>.</p>
+
+<h3>Finding the program</h3>
+<p>A name without a slash is looked up in <code>PATH</code>, then in the directories a login shell would add: those in <code>/etc/paths</code> and <code>/etc/paths.d</code>, Homebrew's and MacPorts' folders, <code>/usr/local/bin</code>, the Nix profiles, <code>~/.local/bin</code> and <code>~/.cargo/bin</code>. This makes <code>shell = "fish"</code> work from the Dock.</p>
+
+<h3>What the app runs</h3>
+<p class="src">Source: <code>src/startup.rs</code>, <code>src/config.rs</code></p>
+<p>A pane runs the <code>shell</code> from the configuration as written, or else the login shell started directly. An editor pane runs this same program as <code>nyx edit</code>, or the configured external editor through the user's shell. The app adds:</p>
+<table>
+<tr><th>Variable</th><th>Value</th></tr>
+<tr><td><code>TERM_PROGRAM</code></td><td><code>nyx</code></td></tr>
+<tr><td><code>NYX_PANE</code></td><td>Which pane this is.</td></tr>
+<tr><td><code>NYX_SOCKET</code></td><td>The socket the app listens on.</td></tr>
+<tr><td><code>NYX_BIN</code></td><td>The path of the <code>nyx</code> program.</td></tr>
+<tr><td><code>CLAUDE_CODE_FORCE_TERMINAL_IMAGES</code>, <code>CLAUDE_CODE_NO_FLICKER</code></td><td><code>1</code>; they let one command-line program draw its images, which it does only in terminals it knows by name.</td></tr>
+</table>
+<p>The three <code>NYX_</code> variables are set only when the app listens on its socket, and are never inherited from another NyX. Variables under <code>[env]</code> in the configuration come last. See <a href="configuration.html">Configuration</a> and <a href="command-line.html">Command line</a>.</p>
+
+<h2>Starting the child</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/spawn.rs</code></p>
+<p>The child is started with <code>fork</code> and <code>execve</code>. <code>posix_spawn</code> cannot give a child a controlling terminal, and without one job control does not work.</p>
+
+<h3>In the parent</h3>
+<ol>
+<li>Open a master with <code>posix_openpt</code>, closed on exec. Turn on <code>IUTF8</code>, so erasing a character in the line editor removes a whole one. Set the size.</li>
+<li>Prepare everything the child needs: paths, arguments, environment. After the fork the child may not allocate memory.</li>
+<li>Block signals, fork, and unblock them.</li>
+<li>Wait for the child's report on a pipe.</li>
+</ol>
+<p>The line speed is set to at least 9600, which keeps the kernel's output queue at 1 KiB.</p>
+
+<h3>In the child</h3>
+<p>Only calls that are safe after a fork are used.</p>
+<ol>
+<li><code>setsid</code> makes it a session leader.</li>
+<li>It opens the slave side and makes it the controlling terminal.</li>
+<li>The slave becomes standard input, output and error.</li>
+<li>Every other descriptor is closed but the report pipe, whatever the app left open.</li>
+<li>It writes "ready" to the pipe.</li>
+<li>It changes to the directory; if that fails, to home; if that fails, to <code>/</code>.</li>
+<li>Signal handlers and the signal mask go back to their defaults.</li>
+<li><code>execve</code> runs the program. A script with no interpreter line is run with <code>/bin/sh</code>.</li>
+</ol>
+
+<h3>When it fails</h3>
+<p>The child writes the error number to the pipe, and <code>Pty::spawn</code> returns it as an error. The pipe closes by itself when exec succeeds. The parent waits at most one second for exec, because a program or directory on a hung network disk could block. If the failure comes after that, the child writes <code>nyx: cannot run PATH (errno N)</code> to the terminal and exits with code 127.</p>
+
+<h3>The spawn lock</h3>
+<p>Between creating a descriptor and marking it closed on exec, a fork elsewhere in the process could copy it. <code>spawn_lock()</code> prevents that. <code>Pty::spawn</code> holds it until the child reports that it is ready. The app takes the same lock when it starts <code>git</code> and other programs.</p>
+
+<h3>Failures in the app</h3>
+<p class="src">Source: <code>src/app/opening.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p>If a shell or editor cannot start, the pane still opens and shows the reason, with a hint about the setting to check. A quiet <code>/bin/sleep</code> holds it open. A program that ends within one second of starting also leaves its pane open with a notice, so its last words can be read. An editor that quits cleanly closes its pane however soon.</p>
+
+<h2>Reading output</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/pty.rs</code>, <code>crates/nyx-pty/src/ring.rs</code></p>
+
+<h3>The I/O thread</h3>
+<p>The master is non-blocking and watched with kqueue. When it is readable, the thread reads until nothing is left, at most 64 reads in a pass, so that input and sizes get their turn.</p>
+<p>macOS hands over about 1 KiB for each read. After a full read the thread tries again up to 64 times before it goes back to waiting, because more output usually comes at once. The code's notes put the gain at about 30% more throughput.</p>
+
+<h3>The ring buffer</h3>
+<p>One thread writes and one reads, with no lock. Its size is a power of two, at least 4 KiB and 1 MiB by default. <code>read(2)</code> writes straight into it, so no byte is copied on the way. The two positions sit on separate 128-byte cache lines so the threads do not slow each other.</p>
+<p>When the ring is full, reading stops. The kernel's queue fills, and the child blocks in its next write. Memory stays bounded however much a program prints.</p>
+
+<h3>The consumer thread</h3>
+<p>It takes the lock on the sink, feeds up to 256 KiB in chunks of 16 KiB, and lets go. Between chunks it checks whether another thread wants the lock. When the ring is empty it looks again for up to 100 &micro;s before it sleeps.</p>
+<p>Output that arrives before <code>attach</code> waits in the ring. The app uses this to start the first shell before its window exists.</p>
+
+<h3>Events</h3>
+<table>
+<tr><th>Event</th><th>Meaning</th></tr>
+<tr><td><code>Wakeup</code></td><td>New output was fed to the sink. At most one every 4 ms, and always one after the last output.</td></tr>
+<tr><td><code>Exit(status)</code></td><td>The child ended and all its output has been fed. Sent once, last.</td></tr>
+</table>
+
+<h3>The end of the output</h3>
+<p>After the child exits, output is read until the end of file. A background process may keep the terminal open, so reading also stops when nothing came for 50 ms, or after 1 s in all.</p>
+
+<h2>The lock</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/lock.rs</code></p>
+<p>The renderer and the parser share the terminal. During a flood of output the parser wants the lock all the time, and an ordinary mutex would let it take the lock back before the renderer woke up.</p>
+<p><code>TermLock</code> solves this. A thread that calls <code>lock()</code> and has to wait says so first. The consumer sees that between chunks, releases the lock, and does not take it again while anyone is waiting. So the UI waits for one 16 KiB chunk of parsing at most.</p>
+<p>While it stands back, the consumer first spins 64 times, then yields until 200 &micro;s have passed, then sleeps in steps of 50 &micro;s. A panic while the lock is held does not poison it.</p>
+
+<h2>Writing input</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/pty.rs</code></p>
+<p><code>Pty::write</code> puts bytes in a queue and returns at once. The I/O thread sends them, at most 64 KiB in one call, as the child reads. A <code>Writer</code> is a handle for the same queue that other threads can keep; the terminal uses one for its replies.</p>
+<table>
+<tr><th>Error</th><th>Meaning</th></tr>
+<tr><td><code>WriteError::Full</code></td><td>64 MiB are already waiting; the child is not reading.</td></tr>
+<tr><td><code>WriteError::Closed</code></td><td>The terminal is closed.</td></tr>
+</table>
+<p>Large pastes work while the child prints, because reading and writing take turns on the same thread.</p>
+
+<h2>Resizing</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/pty.rs</code>, <code>src/terminal.rs</code></p>
+<p>The order matters. Output already in the buffer was written for the old size, and parsing it at the new size would garble it. So the grid is not resized when the window is, but at the matching point in the stream:</p>
+<ol>
+<li><code>Pty::resize</code> stores the size and wakes the I/O thread. Only the latest size counts; the same size again does nothing.</li>
+<li>The I/O thread sets it on the terminal, which sends SIGWINCH to the foreground job. It notes how many bytes had been read by then.</li>
+<li>The consumer feeds exactly those bytes, then calls <code>Sink::resize</code>, and goes on with the rest.</li>
+</ol>
+<p>A <code>WindowSize</code> has columns, rows and the size of the cell area in pixels. Programs that draw images read the pixel size.</p>
+
+<h2>Exit and cleanup</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/reaper.rs</code>, <code>crates/nyx-pty/src/pty.rs</code></p>
+
+<h3>The reaper</h3>
+<p>One thread waits for all children with a kqueue exit filter. It calls <code>waitpid</code> only for children of this crate, and installs no SIGCHLD handler, so it does not disturb other code that starts processes.</p>
+<p>A process number can be used again once the child is reaped. Signals are therefore sent under the same lock that reaping takes. Looking up the foreground process goes through that lock too.</p>
+
+<h3>Closing a terminal</h3>
+<p>Dropping a <code>Pty</code> returns at once and does what closing a terminal window does:</p>
+<ol>
+<li>SIGHUP goes to the foreground job and to the shell's group.</li>
+<li>The master closes, and the kernel hangs up the session.</li>
+<li>A child that is still alive after 3 seconds gets SIGKILL.</li>
+</ol>
+<p><code>Pty::close(timeout)</code> does the same and also waits for the threads to end. The questions NyX asks before it closes a pane with a running program are described in <a href="windows-tabs-panes.html">Windows, tabs and panes</a>.</p>
+
+<h2>Asking about processes</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/procinfo.rs</code>, <code>crates/nyx-pty/src/pty.rs</code></p>
+<p>The app uses these for tab titles, the working directory and the status bar.</p>
+<table>
+<tr><th>Method of <code>Pty</code></th><th>Gives</th></tr>
+<tr><td><code>pid</code></td><td>The child that was started.</td></tr>
+<tr><td><code>shell_pid</code>, <code>live_shell_pid</code></td><td>The shell, also when it runs under <code>login</code>; the second only while it lives.</td></tr>
+<tr><td><code>shell_cwd</code>, <code>foreground_cwd</code></td><td>The working directory of the shell, and of the foreground job.</td></tr>
+<tr><td><code>shell_in_foreground</code></td><td>Whether the shell is at its prompt.</td></tr>
+<tr><td><code>foreground_pgrp</code>, <code>foreground_name</code>, <code>foreground_exe</code>, <code>foreground_members</code></td><td>The job in the foreground: its group, its name, its program and its processes.</td></tr>
+<tr><td><code>buffered</code></td><td>Bytes read but not yet parsed.</td></tr>
+</table>
+<table>
+<tr><th>Function</th><th>Gives</th></tr>
+<tr><td><code>process_name</code>, <code>process_path</code></td><td>The short name and the full path of a program.</td></tr>
+<tr><td><code>process_args</code></td><td>Its arguments, at most 64.</td></tr>
+<tr><td><code>process_cwd</code></td><td>Its working directory.</td></tr>
+<tr><td><code>child_pids</code>, <code>group_pids</code></td><td>Its children, or the members of a process group, at most 64.</td></tr>
+<tr><td><code>group_name</code>, <code>terminal_pgrp</code></td><td>The name of a group, and the foreground group of a process's terminal.</td></tr>
+<tr><td><code>is_zombie</code></td><td>Whether it has ended but was not reaped.</td></tr>
+</table>
+<p>They use macOS's <code>libproc</code> and <code>sysctl</code> calls and start no program.</p>
+
+<h2>Options</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/pty.rs</code></p>
+<p>The app uses the defaults.</p>
+<table>
+<tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>buffer</code></td><td>1 MiB</td><td>Size of the ring.</td></tr>
+<tr><td><code>slice</code></td><td>256 KiB</td><td>Most bytes fed while holding the lock once.</td></tr>
+<tr><td><code>chunk</code></td><td>16 KiB</td><td>Bytes for each call of the sink. Bounds how long the UI waits.</td></tr>
+<tr><td><code>wakeup_interval</code></td><td>4 ms</td><td>Shortest time between two wakeups.</td></tr>
+<tr><td><code>write_limit</code></td><td>64 MiB</td><td>Most input waiting to be sent.</td></tr>
+<tr><td><code>exit_drain_idle</code></td><td>50 ms</td><td>Quiet time that ends reading after the child exits.</td></tr>
+<tr><td><code>exit_drain_max</code></td><td>1 s</td><td>Longest reading after the child exits.</td></tr>
+<tr><td><code>kill_grace</code></td><td>3 s</td><td>Time between SIGHUP and SIGKILL. <code>None</code> never kills.</td></tr>
+<tr><td><code>interactive_qos</code></td><td>true</td><td>Run the threads at user-interactive priority.</td></tr>
+</table>
+
+<h2>The terminal of a pane</h2>
+<p class="src">Source: <code>src/terminal.rs</code>, <code>src/app/opening.rs</code></p>
+<p>In the app the sink is a <code>PaneTerm</code>. It holds three things that belong together: the engine's <code>Terminal</code>, the store of <a href="images.html">inline images</a>, and a <code>Writer</code> for replies. <code>SharedTerm</code> is a <code>TermLock&lt;PaneTerm&gt;</code>, shared by the consumer thread and the UI thread.</p>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>new</code></td><td>Makes the terminal, sets the theme's colours, attaches the image store and its memory budget.</td></tr>
+<tr><td><code>advance</code> (as a sink)</td><td>Feeds the bytes through the image store to the terminal, then sends the replies.</td></tr>
+<tr><td><code>resize</code> (as a sink)</td><td>Sets the cell size, resizes the grid, brings the images up to date, sends the replies.</td></tr>
+<tr><td><code>flush_replies</code></td><td>Writes the answers to the program's questions. They go out on the thread that parsed the question, without waiting for the UI.</td></tr>
+<tr><td><code>set_cell_size</code></td><td>Tells the terminal and the image store the size of a cell in pixels.</td></tr>
+<tr><td><code>poll_images</code></td><td>Takes images that were decoded in the background.</td></tr>
+<tr><td><code>clear_scrollback</code></td><td>Clears the scrollback and, on the main screen, the visible text.</td></tr>
+</table>
+<p><code>clear_scrollback</code> erases the screen in place. The usual clear sequence would first move the text into the scrollback that is being cleared.</p>
+<p>The app is told of new output through its event loop. On <code>Wakeup</code> it collects the terminal's events, such as titles and finished commands, and asks for a redraw if the pane is visible.</p>
+
+<h3>The first shell</h3>
+<p class="src">Source: <code>src/startup.rs</code></p>
+<p>At launch the first shell is started before the GPU and the fonts are ready, so all three load at the same time. Its output waits in the ring until the window opens.</p>
+
+<h2>System helpers</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/sys.rs</code></p>
+<p>Small wrappers: <code>Kqueue</code> (register, wait, and a user event to wake a thread), <code>ptsname</code>, <code>set_nonblocking</code>, <code>set_cloexec</code>, <code>set_interactive_qos</code>, and <code>retry</code>, which repeats a call that a signal interrupted. <code>open_fd_count</code> counts the open descriptors for the leak test.</p>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>crates/nyx-pty/tests/</code>, <code>tests/event_loop.rs</code></p>
+<table>
+<tr><th>File</th><th>Checks</th></tr>
+<tr><td><code>pty.rs</code></td><td>Real children end to end: large output and pastes arrive whole, sizes reach the child and the sink in order, exits, shutdown in every state, environment, lookups.</td></tr>
+<tr><td><code>backpressure.rs</code></td><td>A slow sink stops the child and memory stays bounded.</td></tr>
+<tr><td><code>fairness.rs</code></td><td>A renderer always gets the lock during a flood.</td></tr>
+<tr><td><code>leaks.rs</code></td><td>No descriptor and no zombie is left behind.</td></tr>
+<tr><td><code>env_repro.rs</code>, <code>env_locale_repro.rs</code></td><td>Session variables do not leak, and the locale is right when started from the Finder.</td></tr>
+<tr><td><code>shell_line_repro.rs</code></td><td>Quotes and spaces in the <code>shell</code> setting.</td></tr>
+<tr><td><code>tests/event_loop.rs</code></td><td>The engine and a real pseudo-terminal together.</td></tr>
+</table>
+<p>The tests in <code>tests/event_loop.rs</code>:</p>
+<table>
+<tr><th>Test</th><th>Checks</th></tr>
+<tr><td><code>same_grid_through_a_real_pty</code></td><td>A file printed by a real child gives the same grid as feeding it directly.</td></tr>
+<tr><td><code>child_exit_is_reported_after_its_output</code></td><td>The exit comes last.</td></tr>
+<tr><td><code>input_reaches_the_child_and_its_output_comes_back</code></td><td>The round trip of typed input.</td></tr>
+<tr><td><code>resize_reaches_the_child</code></td><td>The child sees the new size.</td></tr>
+<tr><td><code>quick_resizes_leave_child_and_grid_the_same_size</code></td><td>Both end at the last size.</td></tr>
+<tr><td><code>resize_during_a_synchronized_redraw_keeps_its_layout</code></td><td>A redraw under way is parsed at the size it was written for.</td></tr>
+<tr><td><code>output_read_before_a_resize_is_parsed_at_the_old_size</code></td><td>The same for output in the buffer.</td></tr>
+</table>
+<pre><code>cargo test -p nyx-pty
+cargo test -p nyx --test event_loop</code></pre>
+
+<h2>Benchmark tool</h2>
+<p class="src">Source: <code>crates/nyx-pty/src/bin/bench.rs</code></p>
+<pre><code>cargo run --release -p nyx-pty --bin nyx-pty-bench -- [--data DIR] [--runs N] [--login] [throughput] [spawn] [reads]</code></pre>
+<table>
+<tr><th>Section</th><th>Measures</th></tr>
+<tr><td><code>throughput</code></td><td>How fast the output of <code>cat</code> reaches a sink, next to a bare read loop.</td></tr>
+<tr><td><code>spawn</code></td><td>Time to start a shell and get its first byte.</td></tr>
+<tr><td><code>reads</code></td><td>Read sizes and speed for several ways of reading the master.</td></tr>
+</table>
+<p><code>--data</code> names the folder with the input files and defaults to <code>NYX_BENCH_DATA</code>. <code>--runs</code> defaults to 5. <code>--login</code> also times the <code>login</code> wrapper. Results for the whole app are in <a href="performance.html">Performance</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

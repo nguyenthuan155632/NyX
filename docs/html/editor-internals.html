@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor engine (nyx-edit) - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Editor engine (nyx-edit)</h1>
+<p class="lead">The crate <code>nyx-edit</code> is the editor behind <code>nyx edit</code>. This page explains its modules, how text is stored, coloured, wrapped, drawn and saved, and how the app and the editor talk to each other. For keys and use, see <a href="editor.html">Editor</a>.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/lib.rs</code></p>
+<p>The editor is an ordinary terminal program. It reads bytes from the terminal, changes its state, and writes escape sequences back. It runs as a process of its own in a pane, started as <code>nyx edit</code>. A crash in it cannot take the app down, and it works over ssh and in other terminals.</p>
+<pre><code>terminal bytes -&gt; input::Decoder -&gt; Event -&gt; Editor::handle
+                                               |
+                  Doc (rope) &lt;- changes -------+
+                  Highlighter, layout caches &lt;-+
+                                               |
+terminal bytes &lt;- view::Screen::draw &lt;---------+</code></pre>
+<p>The crate exports <code>Editor</code>, <code>Options</code> and <code>run</code>.</p>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>tty.rs</code></td><td>The main loop: terminal modes, reading, writing, signals, timers.</td></tr>
+<tr><td><code>input.rs</code></td><td>Turns bytes into keys, mouse events, pastes and focus changes.</td></tr>
+<tr><td><code>editor.rs</code></td><td>The state: document, selection, undo, mode, caches. Dispatches keys.</td></tr>
+<tr><td><code>editor/editing.rs</code></td><td>Changes to the text, undo and redo, clipboard, indentation, comments.</td></tr>
+<tr><td><code>editor/moving.rs</code></td><td>Cursor moves and scrolling.</td></tr>
+<tr><td><code>editor/find.rs</code></td><td>Find and go to a line.</td></tr>
+<tr><td><code>editor/mouse.rs</code></td><td>Clicks, drags and the wheel.</td></tr>
+<tr><td><code>editor/files.rs</code></td><td>Saving, conflicts, reloading, closing.</td></tr>
+<tr><td><code>doc.rs</code></td><td>The document and its file: opening, saving, watching the disk.</td></tr>
+<tr><td><code>mapped.rs</code></td><td>A byte buffer in mapped memory (private to the crate).</td></tr>
+<tr><td><code>text.rs</code></td><td>Characters, widths, columns, word classes.</td></tr>
+<tr><td><code>wrap.rs</code></td><td>Where long lines break.</td></tr>
+<tr><td><code>highlight.rs</code>, <code>highlight/</code></td><td>Syntax colours.</td></tr>
+<tr><td><code>lang.rs</code></td><td>The table of languages and how one is detected.</td></tr>
+<tr><td><code>view.rs</code></td><td>Draws the screen.</td></tr>
+<tr><td><code>recover.rs</code></td><td>Recovery copies.</td></tr>
+</table>
+<p>Main dependencies: <code>ropey</code> for the text, <code>syntect</code> and <code>two-face</code> for grammars, <code>xxhash-rust</code> for file hashes, <code>unicode-segmentation</code>, <code>memchr</code>, <code>libc</code>, and <a href="engine.html"><code>nyx-vt</code></a> for character widths, so that the editor and the terminal agree on them.</p>
+
+<h2>The document</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/doc.rs</code></p>
+<p><code>Doc</code> holds the text as a rope, the path, the line ending, whether there is a byte order mark, the indentation, whether the file is new, and what is known of the file on disk (<code>Watch</code>).</p>
+<h3>Opening</h3>
+<ol>
+<li>The file must be regular and at most <code>MAX_SIZE</code>, 512 MiB. The size is checked before reading.</li>
+<li>The first 8,192 bytes (<code>SNIFF</code>) are read. A NUL byte there refuses the file as binary.</li>
+<li>The rest is read into a <code>Mapped</code> buffer and hashed with XXH3.</li>
+<li>The byte order mark is removed and remembered. The file is CRLF when at least half of its line breaks are; the CRs are then removed in place.</li>
+<li>The text must be valid UTF-8. The rope is built in parts of at least 4 MiB on up to 8 threads (<code>build_rope</code>).</li>
+<li><code>detect_indent</code> looks at the first 2,000 lines. More lines with tabs give tabs. Otherwise the most common step between 2 and 8 wins; a tie goes to the larger one.</li>
+</ol>
+<p><code>ropey</code> is built so that only LF breaks a line. Other Unicode line separators stay characters in a line.</p>
+<h3>The Mapped buffer</h3>
+<p class="src">Source: <code>crates/nyx-edit/src/mapped.rs</code></p>
+<p>macOS keeps large freed blocks inside the process. <code>Mapped</code> is therefore a growing buffer on anonymous mapped memory, at least 64 KiB and doubled as needed. Dropping it gives the memory back at once.</p>
+
+<h3>Saving</h3>
+<p><code>Doc::save</code> follows symbolic links to the real file (at most 40), encodes the text with its line endings and mark, and picks one of two ways.</p>
+<table>
+<tr><th>Way</th><th>When</th><th>Steps</th></tr>
+<tr><td><code>write_replacing</code></td><td>Normally</td><td>Copy the file to <code>.NAME.nyx-PID.tmp</code>, which carries over extended attributes and access lists; write the new text into the copy; set the mode; flush; rename over the original; flush the directory.</td></tr>
+<tr><td><code>write_in_place</code></td><td>The file has other hard links, belongs to someone else, or no new file can be made in the directory</td><td>Reserve disk space; keep the old text in memory; write; on failure put the old text back.</td></tr>
+</table>
+<p>When putting the old text back fails as well, it goes to a recovery copy, and the message names it. Names that would be longer than 255 bytes are cut and get a hash of the full name.</p>
+
+<h3>Watching the file</h3>
+<p><code>Stamp</code> is the device, inode, size, and times of modification and change. <code>Doc::disk</code> compares it with the last one known and answers <code>Same</code>, <code>Changed</code>, <code>TooBig</code> or <code>Gone</code>.</p>
+<ul>
+<li>The regular look costs one <code>stat</code>. The file is read only when the stamp differs.</li>
+<li>Before a save, an equal stamp is trusted only when the change time is finer than a millisecond (<code>fine</code>). Otherwise the file is read and its hash compared.</li>
+<li>A change younger than 300 ms (<code>SETTLE</code>) is left for the next look.</li>
+</ul>
+
+<h2>Text and positions</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/text.rs</code></p>
+<p>A position in the document is a character index. The cursor only stops between grapheme clusters, so an emoji made of several characters moves as one.</p>
+<ul>
+<li>Control characters are drawn as <code>^X</code>. The C1 controls are drawn as the replacement character.</li>
+<li>A word character is a letter, a digit or <code>_</code>. The other classes are space and everything else (<code>Class</code>).</li>
+<li>For long lines, <code>Marks</code> remembers the column about every 4,096 bytes. Finding a column then starts from the nearest mark, not from the start of the line.</li>
+</ul>
+
+<h2>Editor state</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/editor.rs</code></p>
+<h3>Options</h3>
+<table>
+<tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>tab_width</code></td><td>4</td><td>Columns of a tab</td></tr>
+<tr><td><code>selection</code></td><td><code>#26324F</code></td><td>Selection colour; <code>nyx edit</code> passes the config's</td></tr>
+<tr><td><code>wrap</code></td><td>none</td><td>On, off, or by language</td></tr>
+<tr><td><code>clipboard_limit</code></td><td>256 MiB of base64</td><td>Largest copy</td></tr>
+<tr><td><code>wheel_rows</code></td><td>3</td><td>Rows per wheel report; 1 inside NyX</td></tr>
+</table>
+<h3>Modes</h3>
+<p><code>Mode</code> says where keys go: <code>Edit</code>, <code>Find</code>, <code>GoTo</code>, <code>Close</code> (the question about unsaved changes) or <code>Conflict</code> (the file changed on disk).</p>
+<h3>Undo</h3>
+<p>A <code>Step</code> holds the changes, the selection before and after, a kind (<code>Typing</code>, <code>Backspace</code>, <code>Delete</code>, <code>Other</code>), an id, and the file format when that changed. <code>commit</code> joins a change to the last step when both have the same joinable kind, unless the group was broken or the last step is the saved one.</p>
+<p>The document counts as modified when the id of the current state differs from that of the saved state, or the file was deleted. Undoing back to the saved text therefore clears the dot. Steps are dropped from the oldest once they hold more than 64 MiB (<code>UNDO_BUDGET</code>). The newest always stays.</p>
+<h3>Changing the text</h3>
+<p>Every change goes through <code>replace</code> in <code>editing.rs</code>. It updates the rope, records the change, and tells the highlighter and the layout caches which lines are affected.</p>
+<h3>Reloading</h3>
+<p><code>reload</code> compares the old and the new text, skips the common start and end, and replaces only the middle. The reload is one undo step. Colours and layouts outside the middle stay valid.</p>
+<h3>Find</h3>
+<p>The text is searched in blocks of 64 KiB. Folding case keeps the byte length of every character, so a position in the folded text is one in the original. Matches must start and end on grapheme boundaries. At most 100,000 are kept (<code>MAX_MATCHES</code>).</p>
+
+<h2>Input</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/input.rs</code></p>
+<p><code>Decoder::feed</code> takes bytes in pieces of any size and returns events. It reads:</p>
+<ul>
+<li>Keys in the kitty form <code>CSI code ; mods u</code>, and the older <code>CSI</code>, <code>SS3</code> and Linux console forms.</li>
+<li><code>ESC b</code>, <code>ESC f</code> and <code>ESC d</code>, which many terminals send for <kbd>⌥</kbd><kbd>←</kbd>, <kbd>⌥</kbd><kbd>→</kbd> and <kbd>⌥</kbd><kbd>⌦</kbd>.</li>
+<li>Mouse reports in the SGR form, focus reports, and bracketed pastes up to 512 MiB.</li>
+</ul>
+<p>The modifier bits are Shift 1, Alt 2, Ctrl 4 and Super (⌘) 8. A lone <code>ESC</code> counts as the Esc key after 25 ms without more bytes. A control sequence longer than 64 bytes is dropped.</p>
+
+<h2>Wrapping</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/wrap.rs</code></p>
+<p><code>Layout</code> holds the byte at which each row of a line starts, and the indentation of the rows after the first. That indentation is the line's own, if it takes at most half the row. The last cell of a row stays free for the cursor.</p>
+<p>After an edit, <code>relayout</code> starts three rows before the change and stops as soon as its breaks meet the old ones. Typing in a line of several megabytes does not lay out the whole line again. The editor caches up to 4,096 layouts and column marks for up to 256 long lines (over 16 KiB).</p>
+
+<h2>Highlighting</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/highlight.rs</code>, <code>crates/nyx-edit/src/highlight/</code></p>
+<p>A grammar's state at the start of a line depends on every line above it. <code>Highlighter</code> keeps, for each line, that state, the coloured spans and some flags (<code>Entry</code>), and how far from the top the entries are valid.</p>
+<h3>How work is split</h3>
+<ul>
+<li>The thread <code>syntax-load</code> loads the grammars, so the text shows before they are ready.</li>
+<li>While drawing, up to 4 ms per frame is spent to colour the lines on screen (<code>CATCH_UP</code>), when the valid part is within 500 lines.</li>
+<li>Everything else goes to the thread <code>highlight</code>, in jobs of up to 4,096 lines. Results come back in parts of 512 lines or 2 ms.</li>
+<li>An edit starts a new round, which cancels the jobs under way.</li>
+</ul>
+<h3>After an edit</h3>
+<p>Colouring goes on from the edited line down. When the state at the start of a line is the same as before, the lines below cannot have changed, and the work stops there. Equal states are stored once, so comparing two is cheap.</p>
+<h3>Limits</h3>
+<table>
+<tr><th>Limit</th><th>Value</th><th>Effect</th></tr>
+<tr><td><code>MAX_FILE_BYTES</code></td><td>5 MiB</td><td>Larger files have no colours</td></tr>
+<tr><td><code>MAX_LINE_BYTES</code></td><td>5,000</td><td>Longer lines have no colours</td></tr>
+<tr><td><code>SLOW_LINE</code></td><td>25 ms, twice in a row</td><td>The line is left without colours</td></tr>
+<tr><td><code>DEFER_LINE</code></td><td>4 ms</td><td>The line is coloured between key presses, not before each</td></tr>
+</table>
+<p>The time of a line is measured as processor time of the thread, so a busy machine does not make a line look slow.</p>
+<h3>Palette and languages</h3>
+<p><code>palette.rs</code> maps grammar scopes to NyX's colours. <code>lang.rs</code> holds the table shown in <a href="editor.html#languages">Languages</a>. <code>detect</code> tries the exact file name, the name in any case, the extension (the longest first), then the first line. When two languages claim the same name, the earlier one in the table wins.</p>
+<p><code>for_fence</code> finds a language by the name in a Markdown code fence, with aliases such as <code>shell</code>, <code>golang</code> and <code>csharp</code>. With <code>highlight_text</code> it colours the code in <a href="preview.html#code-blocks">Markdown previews</a>.</p>
+
+<h2>Drawing</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/view.rs</code></p>
+<p>The screen has a title row, the text rows and a status row. The number column is as wide as the last line number, at least three digits, plus three cells.</p>
+<ol>
+<li><code>Screen::draw</code> composes each row as a string of text and escape sequences.</li>
+<li>It writes only the rows that differ from the last frame.</li>
+<li>When the text has only scrolled, it moves the rows with a scroll region and draws just the new ones.</li>
+<li>All of this is inside a synchronized update (private mode 2026), so the terminal never shows half a frame.</li>
+</ol>
+<p>Text rows use the default background, which lets the window's glass through. A window less than three rows high shows blank rows.</p>
+<table>
+<tr><th>Colour</th><th>Value</th><th>Used for</th></tr>
+<tr><td><code>BAR</code></td><td><code>#1F222B</code></td><td>Title and status rows</td></tr>
+<tr><td><code>BAR_TEXT</code></td><td><code>#C9CDD8</code></td><td>Their text, and the current line number</td></tr>
+<tr><td><code>NUMBER</code></td><td><code>#5E6475</code></td><td>Line numbers</td></tr>
+<tr><td><code>MATCH</code></td><td><code>#4A3F22</code></td><td>Matches of a search</td></tr>
+</table>
+
+<h2>The main loop</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/tty.rs</code></p>
+<p><code>run</code> puts the terminal in raw mode, sends the start sequences, and then waits for input, signals and timers.</p>
+<table>
+<tr><th>Sequence</th><th>Purpose</th></tr>
+<tr><td><code>CSI 22 ; 2 t</code></td><td>Save the window title; <code>CSI 23 ; 2 t</code> puts it back at the end</td></tr>
+<tr><td><code>CSI ? 1049 h</code></td><td>Alternate screen</td></tr>
+<tr><td><code>CSI ? 1002 h</code>, <code>CSI ? 1006 h</code></td><td>Mouse clicks and drags, in SGR form</td></tr>
+<tr><td><code>CSI ? 2004 h</code></td><td>Bracketed paste</td></tr>
+<tr><td><code>CSI ? 1004 h</code></td><td>Focus reports</td></tr>
+<tr><td><code>CSI ? 5522 h</code></td><td>NyX's editor mode: ⌘ keys are sent to the editor</td></tr>
+<tr><td><code>CSI 5 SP q</code></td><td>Blinking bar cursor</td></tr>
+</table>
+<table>
+<tr><th>Timer or limit</th><th>Value</th></tr>
+<tr><td>Look at the file on disk</td><td>Every second</td></tr>
+<tr><td>Report the cursor position</td><td>After it has rested for 500 ms</td></tr>
+<tr><td>Give up on a paste without an end</td><td>3 seconds without input</td></tr>
+<tr><td>Read before drawing</td><td>At most 1 MiB or 4 ms</td></tr>
+</table>
+<h3>Signals and crashes</h3>
+<p>Signals that end a program (HUP, INT, QUIT, TERM, USR1, USR2, ALRM, VTALRM, PROF, XCPU) are passed to the loop through a pipe. The loop writes a recovery copy if needed, restores the terminal and exits with 128 plus the signal number. A panic does the same and exits with 101.</p>
+<h3>Recovery copies</h3>
+<p class="src">Source: <code>crates/nyx-edit/src/recover.rs</code></p>
+<p>A copy is written with mode 0600 under a temporary name and renamed with <code>renamex_np(RENAME_EXCL)</code>, which refuses to replace an existing file. The fallback directory has mode 0700. The home directory comes from the user database, not from <code>HOME</code>.</p>
+
+<h2>How the app hosts the editor</h2>
+<h3>Starting it</h3>
+<p class="src">Source: <code>src/startup.rs</code>, <code>src/app/opening.rs</code></p>
+<p><code>App::open_file</code> opens a file in a new tab. <code>startup::Editor</code> says what runs in the pane:</p>
+<table>
+<tr><th>Variant</th><th>Runs</th></tr>
+<tr><td><code>Builtin</code></td><td>NyX's own executable with <code>edit +LINE:COL -- FILE</code>, without a shell</td></tr>
+<tr><td><code>External</code></td><td>The <code>[finder] editor</code> command, through the user's shell with <code>-i -c</code> as a login shell. Shells NyX does not know are replaced by <code>/bin/sh</code>. A name that starts with <code>-</code> or <code>+</code> gets <code>./</code> in front.</td></tr>
+<tr><td><code>View</code></td><td><code>nyx view FILE</code>, which holds the pane of an image <a href="preview.html">preview</a></td></tr>
+</table>
+<p>For editors that count columns in UTF-16 units, NyX reads the line to convert the column. It reads at most 8 MiB of the file for that.</p>
+
+<h3>⌘ keys: private mode 5522</h3>
+<p class="src">Source: <code>src/input.rs</code> (<code>editor_key</code>)</p>
+<p>NyX normally acts on ⌘ keys itself. While a pane has mode 5522 on and shows the alternate screen, these go to the editor:</p>
+<table>
+<tr><th>Keys</th><th>Sent as</th></tr>
+<tr><td><kbd>⌘</kbd> with <code>s z c x a f g l / w</code></td><td><code>CSI code ; mods u</code></td></tr>
+<tr><td><kbd>⌘</kbd> or <kbd>⌥</kbd> with an arrow</td><td><code>CSI 1 ; mods A</code> to <code>D</code></td></tr>
+<tr><td><kbd>⌘</kbd> or <kbd>⌥</kbd> with <kbd>⌫</kbd></td><td><code>CSI 127 ; mods u</code></td></tr>
+<tr><td><kbd>⌘</kbd> or <kbd>⌥</kbd> with <kbd>⌦</kbd></td><td><code>CSI 3 ; mods ~</code></td></tr>
+</table>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> stay with NyX. While a field of NyX, such as the finder, is open over the editor, <kbd>⌘</kbd> with <code>s</code>, <code>w</code>, <code>f</code> and <code>g</code> close it and go to the editor.</p>
+<p>The terminal turns the mode off when the alternate screen is left, on a soft reset, and when the shell marks a prompt or a command (OSC 133). A killed editor therefore cannot leave a shell with editor keys.</p>
+
+<h3>User variables</h3>
+<p class="src">Source: <code>src/session.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p>The editor reports its state with OSC 1337 <code>SetUserVar</code>. Values are base64.</p>
+<table>
+<tr><th>Variable</th><th>Value</th><th>Used for</th></tr>
+<tr><td><code>nyx_edit_asking</code></td><td><code>1</code> while a question is open</td><td>Closing: NyX waits for the answer</td></tr>
+<tr><td><code>nyx_edit_modified</code></td><td><code>1</code> with unsaved changes</td><td>The dot on the tab, and drawing a preview again after a save</td></tr>
+<tr><td><code>nyx_edit_file</code></td><td>The absolute path</td><td>Restoring the session, finding an open file</td></tr>
+<tr><td><code>nyx_edit_pos</code></td><td><code>LINE:COL</code>, from 1</td><td>Restoring the cursor</td></tr>
+</table>
+<p>NyX takes the file, the cursor and the modified state only from its own editor. The pane must be in editor mode, and NyX must have opened it on the editor or find its own executable among the processes in front (<code>runs_own_exe</code>, asked at most once a second). A program that prints the same sequences changes nothing. The variables are forgotten when the mode ends or a command starts or finishes.</p>
+
+<h3>Clipboard</h3>
+<p>Copies go through OSC 52. NyX takes up to 256 MiB of base64 there, about 192 MB of text. In other terminals the editor also runs <code>pbcopy</code>. It knows that it is inside NyX by <code>TERM_PROGRAM=nyx</code>.</p>
+
+<h3>Closing</h3>
+<p class="src">Source: <code>src/closing.rs</code>, <code>src/app/close.rs</code></p>
+<p>To close a pane, NyX sends the editor <kbd>⌘</kbd><kbd>W</kbd> (<code>CSI 119 ; 9 u</code>) and waits. <code>Closing</code> is a queue of the panes to close. For each it decides on a <code>Step</code>: send the key, bring the pane to the front, wait, done, cancelled, timed out after 2 seconds, or insisted, when the user asks for the same close again. Other running programs are confirmed before any editor is asked.</p>
+
+<h3>Sessions</h3>
+<p class="src">Source: <code>src/app/saving.rs</code>, <code>src/session.rs</code></p>
+<p>For a pane that NyX opened on the editor, the session keeps the file, line, column and whether its preview shows (<code>session::Edit</code>). A pane where the user typed <code>nyx edit</code> is kept as a shell. See <a href="sessions.html">Sessions and closing</a>.</p>
+
+<h2>Tests and benchmarks</h2>
+<p class="src">Source: <code>crates/nyx-edit/tests/</code>, <code>crates/nyx-edit/benches/</code></p>
+<table>
+<tr><th>Tests</th><th>What they check</th></tr>
+<tr><td><code>core</code>, <code>data</code>, <code>disk</code>, <code>full_disk</code></td><td>Editing, file contents, changes on disk, a disk without room</td></tr>
+<tr><td><code>undo_model</code>, <code>wrap_model</code>, <code>screen_model</code></td><td>Random edits compared with a simple model</td></tr>
+<tr><td><code>colour_equivalence</code></td><td>Colours after edits against colours made from scratch</td></tr>
+<tr><td><code>fuzz</code>, <code>random</code></td><td>Random input</td></tr>
+<tr><td><code>process</code>, <code>pty</code>, <code>terminal_layer</code>, <code>wheel</code></td><td>The program in a real or modelled terminal</td></tr>
+<tr><td><code>perf</code>, <code>timing</code></td><td>Speed. <code>perf</code> runs in release builds only; <code>timing</code> is ignored by default</td></tr>
+</table>
+<pre><code>cargo test -p nyx-edit
+cargo bench -p nyx-edit --bench edit -- keys</code></pre>
+<p>Benchmark modes include <code>open</code>, <code>keys</code>, <code>scroll</code>, <code>highlight</code>, <code>find</code>, <code>history</code>, <code>save</code>, <code>wrap</code>, <code>startup</code>, <code>memory</code> and <code>all</code>. See <a href="development.html">Building and testing</a> and <a href="performance.html">Performance</a>.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="editor.html">Editor</a>: keys and use.</li>
+<li><a href="engine.html">Terminal engine</a>: the terminal the editor draws in.</li>
+<li><a href="preview.html">Preview</a>: shown over the editor's pane.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

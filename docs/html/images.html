@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inline images - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Inline images</h1>
+<p class="lead">How NyX shows pictures inside the terminal: the kitty graphics protocol, iTerm2 inline images, decoding, memory limits, and how the renderer draws the result.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>crates/nyx-images/src/lib.rs</code>, <code>crates/nyx-images/README.md</code></p>
+<p>The work is split between three places:</p>
+<table>
+<tr><th>Part</th><th>Knows</th></tr>
+<tr><td><code>nyx-vt</code></td><td><em>Where</em> images are. It keeps a list of placements for each screen, tied to lines of text, and moves them when text scrolls or reflows.</td></tr>
+<tr><td><code>nyx-images</code></td><td><em>What</em> they show. It reads the protocols, decodes the data, keeps the pixels within a budget and answers the program.</td></tr>
+<tr><td><code>src/render/images.rs</code></td><td>How to draw them on the GPU.</td></tr>
+</table>
+<p>The crate depends on <code>nyx-vt</code> and on small decoders: <code>png</code>, <code>zune-jpeg</code>, <code>gif</code> and <code>flate2</code>, with <code>libc</code> for shared memory.</p>
+<table>
+<tr><th>File</th><th>What it holds</th></tr>
+<tr><td><code>lib.rs</code></td><td>The public <code>Images</code>, <code>Frame</code>, <code>Draw</code> and <code>Layer</code>.</td></tr>
+<tr><td><code>kitty.rs</code></td><td>Parsing the control data of kitty commands.</td></tr>
+<tr><td><code>iterm.rs</code></td><td>Parsing iTerm2's arguments.</td></tr>
+<tr><td><code>medium.rs</code></td><td>Reading files, temporary files and shared memory.</td></tr>
+<tr><td><code>decode.rs</code></td><td>PNG, JPEG, GIF, raw pixels, zlib.</td></tr>
+<tr><td><code>base64.rs</code></td><td>Base64 that arrives in pieces.</td></tr>
+<tr><td><code>placeholder.rs</code></td><td>Unicode placeholders.</td></tr>
+<tr><td><code>engine.rs</code></td><td>The store and its synchronization with the terminal.</td></tr>
+<tr><td><code>engine/transmit.rs</code></td><td>Receiving kitty images.</td></tr>
+<tr><td><code>engine/place.rs</code></td><td>Placing and deleting.</td></tr>
+<tr><td><code>engine/iterm_file.rs</code></td><td>Receiving iTerm2 images.</td></tr>
+<tr><td><code>engine/images.rs</code></td><td>Eviction, replies, finished decodes.</td></tr>
+<tr><td><code>engine/draw.rs</code></td><td>Building the list of what to draw.</td></tr>
+</table>
+
+<h3>Protocol support at a glance</h3>
+<table>
+<tr><th>Feature</th><th>Supported</th></tr>
+<tr><td>Kitty: transmit, display, put, delete, query</td><td>Yes</td></tr>
+<tr><td>Kitty: PNG, RGB, RGBA, zlib</td><td>Yes</td></tr>
+<tr><td>Kitty: direct data, file, temporary file, shared memory</td><td>Yes</td></tr>
+<tr><td>Kitty: Unicode placeholders</td><td>Yes</td></tr>
+<tr><td>Kitty: animation, relative placements</td><td>No; answered with <code>EINVAL</code></td></tr>
+<tr><td>iTerm2: <code>File=</code> with <code>inline=1</code></td><td>Yes: PNG, JPEG, first frame of a GIF</td></tr>
+<tr><td>iTerm2: downloads (<code>inline=0</code>), multipart files</td><td>No; ignored</td></tr>
+<tr><td>Sixel</td><td>No; ignored</td></tr>
+</table>
+
+<h2>Kitty commands</h2>
+<p class="src">Source: <code>crates/nyx-images/src/kitty.rs</code>, <code>crates/nyx-images/src/engine/transmit.rs</code></p>
+<p>A command is an APC string that starts with <code>G</code>. Keys and values come first, then the data in base64:</p>
+<pre><code>ESC _ G key=value,key=value ; base64 ESC \</code></pre>
+
+<h3>Actions</h3>
+<table>
+<tr><th><code>a=</code></th><th>Effect</th></tr>
+<tr><td><code>t</code></td><td>Transmit an image and keep it. The default.</td></tr>
+<tr><td><code>T</code></td><td>Transmit and show it at the cursor.</td></tr>
+<tr><td><code>p</code></td><td>Show an image sent before.</td></tr>
+<tr><td><code>q</code></td><td>Check that an image would be accepted. Nothing is stored.</td></tr>
+<tr><td><code>d</code></td><td>Delete placements or images.</td></tr>
+<tr><td>others</td><td>Answered with <code>EINVAL:unsupported action</code>.</td></tr>
+</table>
+
+<h3>Keys</h3>
+<table>
+<tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>a</code></td><td><code>t</code></td><td>Action.</td></tr>
+<tr><td><code>q</code></td><td>0</td><td>1 leaves out OK replies, 2 leaves out errors too.</td></tr>
+<tr><td><code>f</code></td><td>32</td><td>Format: 24 is RGB, 32 is RGBA, 100 is PNG.</td></tr>
+<tr><td><code>t</code></td><td><code>d</code></td><td>Where the data is; see <a href="#media">Where the data comes from</a>.</td></tr>
+<tr><td><code>o</code></td><td>none</td><td><code>z</code> for zlib compression.</td></tr>
+<tr><td><code>m</code></td><td>0</td><td>1 when more chunks follow.</td></tr>
+<tr><td><code>s</code>, <code>v</code></td><td>0</td><td>Width and height of raw pixels.</td></tr>
+<tr><td><code>S</code>, <code>O</code></td><td>0</td><td>How many bytes to read from a file, and from where.</td></tr>
+<tr><td><code>i</code></td><td>0</td><td>Image id.</td></tr>
+<tr><td><code>I</code></td><td>0</td><td>Image number; the terminal picks an id and reports it.</td></tr>
+<tr><td><code>p</code></td><td>0</td><td>Placement id.</td></tr>
+<tr><td><code>x</code>, <code>y</code>, <code>w</code>, <code>h</code></td><td>whole image</td><td>Part of the image to show, in pixels. With <code>a=d</code>, <code>x</code> and <code>y</code> name a cell or a range.</td></tr>
+<tr><td><code>X</code>, <code>Y</code></td><td>0</td><td>Offset inside the first cell, in pixels.</td></tr>
+<tr><td><code>c</code>, <code>r</code></td><td>from the image</td><td>Size in columns and rows.</td></tr>
+<tr><td><code>C</code></td><td>0</td><td>1 leaves the cursor where it is.</td></tr>
+<tr><td><code>z</code></td><td>0</td><td>Stacking order.</td></tr>
+<tr><td><code>U</code></td><td>0</td><td>1 makes a virtual placement for Unicode placeholders.</td></tr>
+<tr><td><code>d</code></td><td><code>a</code></td><td>What to delete.</td></tr>
+<tr><td><code>P</code>, <code>Q</code></td><td>none</td><td>Relative placement. Refused.</td></tr>
+</table>
+<p>Unknown keys are skipped. A malformed key or value makes the whole command invalid; it is then dropped without a reply, since its id cannot be trusted.</p>
+
+<h3>Chunks</h3>
+<p>Large images come in several commands with <code>m=1</code> on all but the last. After the first chunk only <code>m</code> and <code>q</code> count. A query that arrives between two chunks is answered by itself, and the transmission goes on after it.</p>
+<p>Base64 is decoded as it arrives. Characters outside the alphabet are skipped, the URL-safe alphabet works too, and each chunk may have its own padding.</p>
+
+<h3>Ids</h3>
+<ul>
+<li>Sending an image under an id already in use replaces the old image and removes its placements.</li>
+<li>An image sent with neither <code>i</code> nor <code>I</code> gets an internal id. It is freed when its last placement goes, and no reply is sent for it.</li>
+<li>With <code>I</code>, later commands refer to the newest image with that number.</li>
+<li>Each screen has its own ids: an image on the alternate screen is not the one with the same id on the main screen.</li>
+</ul>
+
+<h3>Replies</h3>
+<pre><code>ESC _ G i=1,p=2 ; OK ESC \
+ESC _ G i=1 ; ENOENT:no such image ESC \</code></pre>
+<table>
+<tr><th>Error</th><th>Typical reason</th></tr>
+<tr><td><code>EINVAL</code></td><td>Unknown format, unsupported action, no pixels, more than 10,000 pixels on a side.</td></tr>
+<tr><td><code>ENOENT</code></td><td>No such image.</td></tr>
+<tr><td><code>ENODATA</code></td><td>No data, or fewer pixels than declared.</td></tr>
+<tr><td><code>EBADF</code></td><td>The file cannot be read or the image cannot be decoded.</td></tr>
+<tr><td><code>EFBIG</code></td><td>The transmission, file or inflated data is too large.</td></tr>
+<tr><td><code>ENOSPC</code></td><td>The image alone is larger than the memory budget.</td></tr>
+<tr><td><code>EPERM</code></td><td>Not a regular file, or not a temporary file.</td></tr>
+<tr><td><code>ECANCELED</code></td><td>The image was removed before it was decoded.</td></tr>
+</table>
+
+<h2 id="media">Where the data comes from</h2>
+<p class="src">Source: <code>crates/nyx-images/src/medium.rs</code></p>
+<table>
+<tr><th><code>t=</code></th><th>Source</th><th>Rules</th></tr>
+<tr><td><code>d</code></td><td>In the command itself</td><td>May be sent in chunks.</td></tr>
+<tr><td><code>f</code></td><td>A file; the data is its path</td><td>Must be a regular file. Paths under <code>/proc</code>, <code>/sys</code> and <code>/dev</code> are refused.</td></tr>
+<tr><td><code>t</code></td><td>A temporary file</td><td>Must be in a temporary folder, with <code>tty-graphics-protocol</code> in its path. Deleted after reading.</td></tr>
+<tr><td><code>s</code></td><td>POSIX shared memory</td><td>Unlinked after reading.</td></tr>
+</table>
+<p>The temporary folders are the system's one, <code>$TMPDIR</code>, <code>/tmp</code>, <code>/var/tmp</code> and <code>/dev/shm</code>, with links resolved.</p>
+<p>A file is opened without blocking and without following a link in its last part, and what was opened is checked again. A pipe or link swapped in after the first check can therefore neither hang the terminal nor be read.</p>
+
+<h2>Decoding</h2>
+<p class="src">Source: <code>crates/nyx-images/src/decode.rs</code></p>
+<p>Every image becomes RGBA with 8 bits a channel, with the colour already multiplied by alpha. That is what the GPU pipeline blends.</p>
+<table>
+<tr><th>Format</th><th>Notes</th></tr>
+<tr><td>PNG</td><td>All colour types; 16-bit channels and palettes are converted to 8-bit colour.</td></tr>
+<tr><td>JPEG</td><td>iTerm2 images only.</td></tr>
+<tr><td>GIF</td><td>iTerm2 images only. The first frame, placed on the full canvas.</td></tr>
+<tr><td>RGB, RGBA</td><td>Kitty <code>f=24</code> and <code>f=32</code>.</td></tr>
+</table>
+<p>The format is recognized by the first bytes, not by a name. Sizes are read from the header and checked before any pixels are allocated, so a small file that claims to be huge costs nothing. Inflated data may not grow past the declared size or the budget.</p>
+
+<h3>Decoding in the background</h3>
+<p class="src">Source: <code>crates/nyx-images/src/engine.rs</code>, <code>src/app/opening.rs</code>, <code>src/app.rs</code></p>
+<p>Encoded images with more than 1,048,576 pixels are decoded on a thread named <code>image decoder</code>. Its size is known from the header, so the placement is made and the cursor moves at once; the picture appears when it is ready. Queries are always decoded at once.</p>
+<ol>
+<li>The thread finishes an image and calls the waker.</li>
+<li>The waker sends the app the event <code>UserEvent::Images</code> with the pane's id.</li>
+<li>The app calls <code>PaneTerm::poll_images</code> under the terminal's lock, and redraws the window if something changed.</li>
+</ol>
+<p>Replies keep their order. While one waits for a decode, all later replies wait behind it, the terminal's own too. If the image is removed first, its decode is cancelled and the reply goes out as <code>ECANCELED</code>.</p>
+
+<h2>Placement</h2>
+<p class="src">Source: <code>crates/nyx-images/src/engine/place.rs</code></p>
+<p>An image is placed with its top-left corner in the cursor's cell.</p>
+<table>
+<tr><th>Given</th><th>Size</th></tr>
+<tr><td>neither <code>c</code> nor <code>r</code></td><td>The image's own size in pixels.</td></tr>
+<tr><td>only <code>c</code></td><td>That many columns; the height keeps the proportions.</td></tr>
+<tr><td>only <code>r</code></td><td>That many rows; the width keeps the proportions.</td></tr>
+<tr><td>both</td><td>Exactly that box; the image is stretched to fill it.</td></tr>
+</table>
+<p>With <code>c</code> or <code>r</code>, the offset <code>X</code>, <code>Y</code> is taken out of the size, so the image still ends at the edge of the box. The offset is kept inside the first cell.</p>
+<p>A placement with the same image and the same non-zero placement id replaces the earlier one.</p>
+
+<h3>The cursor</h3>
+<p>Unless <code>C=1</code>, the cursor moves to the column after the image, on its last row, scrolling if needed. If the image reaches the right edge, the cursor goes to the start of the next line.</p>
+
+<h3>Layers</h3>
+<table>
+<tr><th><code>z</code></th><th>Layer</th></tr>
+<tr><td>0 and above</td><td>Over the text.</td></tr>
+<tr><td>below 0</td><td>Over cell backgrounds, under the text.</td></tr>
+<tr><td>below &minus;1073741824</td><td>Under cell backgrounds too.</td></tr>
+</table>
+
+<h3>Moving with the text</h3>
+<p>Placements scroll with their line, go into the scrollback and come back. They follow their text when the window changes width. A scroll inside a region moves the images that lie wholly inside it and cuts off the rows that leave it; rows cut off do not come back. How the engine does this is in <a href="engine.html">Terminal engine</a>.</p>
+
+<h2>Deleting</h2>
+<p class="src">Source: <code>crates/nyx-images/src/engine/place.rs</code></p>
+<p>A small letter removes placements. The capital letter also frees the images that have none left.</p>
+<table>
+<tr><th><code>d=</code></th><th>Removes placements</th></tr>
+<tr><td><code>a</code>, <code>A</code></td><td>visible on the screen. The default.</td></tr>
+<tr><td><code>i</code>, <code>I</code></td><td>of the image <code>i</code>, or only its placement <code>p</code>.</td></tr>
+<tr><td><code>n</code>, <code>N</code></td><td>of the newest image with number <code>I</code>, or only its placement <code>p</code>.</td></tr>
+<tr><td><code>c</code>, <code>C</code></td><td>that cover the cursor.</td></tr>
+<tr><td><code>p</code>, <code>P</code></td><td>that cover the cell <code>x</code>, <code>y</code>.</td></tr>
+<tr><td><code>q</code>, <code>Q</code></td><td>that cover the cell <code>x</code>, <code>y</code> and have the order <code>z</code>.</td></tr>
+<tr><td><code>x</code>, <code>X</code></td><td>that cross the column <code>x</code>.</td></tr>
+<tr><td><code>y</code>, <code>Y</code></td><td>that cross the row <code>y</code>.</td></tr>
+<tr><td><code>z</code>, <code>Z</code></td><td>with the order <code>z</code>.</td></tr>
+<tr><td><code>r</code>, <code>R</code></td><td>of images with ids from <code>x</code> to <code>y</code>.</td></tr>
+</table>
+<p>Cells count from 1. Virtual placements have no position, so only <code>i</code>, <code>n</code> and <code>r</code> reach them. A delete sends no reply.</p>
+
+<h3>Other ways images go</h3>
+<ul>
+<li>Erasing their rows, or the rows leaving the scrollback, removes the placements.</li>
+<li>Entering the alternate screen with mode 1049, or leaving it with mode 1047, clears its images. Mode 47 keeps them.</li>
+<li>A full reset clears both screens.</li>
+<li>Images are evicted when memory runs out.</li>
+</ul>
+
+<h2>Unicode placeholders</h2>
+<p class="src">Source: <code>crates/nyx-images/src/placeholder.rs</code>, <code>crates/nyx-images/src/engine/draw.rs</code></p>
+<p>Full-screen programs move text around, and an image tied to the cursor would not follow. With placeholders the program writes ordinary characters, and the image shows wherever they are.</p>
+<ol>
+<li>The program sends the image with <code>U=1</code> and a size in cells. This makes a <em>virtual</em> placement: nothing is drawn yet and the cursor does not move.</li>
+<li>It writes U+10EEEE in each cell the image should cover.</li>
+</ol>
+<table>
+<tr><th>Part of the cell</th><th>Says</th></tr>
+<tr><td>Foreground colour</td><td>The low 24 bits of the image id. A palette colour counts as its index.</td></tr>
+<tr><td>Underline colour</td><td>The placement id; none means any.</td></tr>
+<tr><td>First combining mark</td><td>The row of the image shown here.</td></tr>
+<tr><td>Second mark</td><td>The column.</td></tr>
+<tr><td>Third mark</td><td>The high 8 bits of the image id.</td></tr>
+</table>
+<p>The marks come from kitty's table of 297 characters, which stand for the numbers 0 to 296. Marks may be left out: the cell then continues from the placeholder to its left, if that one has the same colours.</p>
+<p>The image is fitted into the box with its proportions kept, and centred. Neighbouring cells that show neighbouring parts of one row are drawn as one piece. The placeholder character itself is never drawn, with or without an image.</p>
+
+<h2>iTerm2 images</h2>
+<p class="src">Source: <code>crates/nyx-images/src/iterm.rs</code>, <code>crates/nyx-images/src/engine/iterm_file.rs</code></p>
+<pre><code>ESC ] 1337 ; File = inline=1;width=40;height=auto : base64 BEL</code></pre>
+<table>
+<tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>inline</code></td><td>0</td><td>1 shows the image. Anything else is a download, which is dropped and never written to disk.</td></tr>
+<tr><td><code>width</code>, <code>height</code></td><td><code>auto</code></td><td><code>N</code> cells, <code>Npx</code> pixels, <code>N%</code> of the screen, or <code>auto</code>.</td></tr>
+<tr><td><code>preserveAspectRatio</code></td><td>1</td><td>0 stretches the image when both sizes are given.</td></tr>
+<tr><td><code>size</code></td><td>none</td><td>Length of the file. If it does not match, the image is dropped as damaged.</td></tr>
+</table>
+<p>With both sizes on <code>auto</code>, an image wider than the screen is made to fit. An automatic height is at most 255 rows. The image is freed when its placement goes. There are no replies in this protocol, so a failed image just does not appear.</p>
+
+<h2>Limits</h2>
+<p class="src">Source: <code>crates/nyx-images/src/engine.rs</code>, <code>crates/nyx-images/src/engine/images.rs</code></p>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Decoded pixels for each terminal</td><td>320 MiB, set by <code>image_memory</code></td></tr>
+<tr><td>Images on each screen</td><td>4096</td></tr>
+<tr><td>Placements on each screen</td><td>4096, and 4096 virtual ones</td></tr>
+<tr><td>Size of an image</td><td>10,000 &times; 10,000 pixels</td></tr>
+<tr><td>Size of a placement</td><td>1000 &times; 1000 cells</td></tr>
+<tr><td>Control data, file names</td><td>4 KiB</td></tr>
+<tr><td>iTerm2 file</td><td>64 MiB, or the budget if that is smaller</td></tr>
+</table>
+<p>When a new image does not fit in the budget, others are removed until it does. The one used longest ago goes first, and images on screen go last. Images with virtual placements count as on screen, because the store does not know whether their placeholders are visible. An image larger than the whole budget is refused.</p>
+<p><code>image_memory</code> is in MiB; see <a href="configuration.html">Configuration</a>.</p>
+
+<h2>Working with the terminal</h2>
+<p class="src">Source: <code>crates/nyx-images/src/lib.rs</code>, <code>crates/nyx-images/src/engine.rs</code></p>
+<p>The host uses <code>Images</code> in place of two methods of the terminal:</p>
+<pre><code>let images = Images::with_budget(320 &lt;&lt; 20);
+images.attach(&amp;mut term);
+
+images.advance(&amp;mut term, bytes);              // not term.advance
+let replies = images.take_replies(&amp;mut term);  // not term.take_replies
+
+let mut frame = Frame::default();
+images.frame(&amp;term, &amp;mut frame);               // what to draw</code></pre>
+<table>
+<tr><th>Method</th><th>Use</th></tr>
+<tr><td><code>new</code>, <code>with_budget</code>, <code>attach</code>, <code>handler</code></td><td>Making a store and installing it in the terminal.</td></tr>
+<tr><td><code>advance</code></td><td>Feeding output.</td></tr>
+<tr><td><code>take_replies</code>, <code>has_replies</code></td><td>Replies of the terminal and the images, in order.</td></tr>
+<tr><td><code>sync</code></td><td>Catching up after a resize or after clearing the scrollback.</td></tr>
+<tr><td><code>set_waker</code>, <code>poll</code></td><td>Background decoding.</td></tr>
+<tr><td><code>set_cell_size</code></td><td>The size of a cell, for drawing placeholders after a font change.</td></tr>
+<tr><td><code>frame</code></td><td>The images in view.</td></tr>
+<tr><td><code>removed_generation</code>, <code>has_uid</code>, <code>pixels</code></td><td>Keeping a texture cache up to date.</td></tr>
+<tr><td><code>used</code>, <code>image_count</code>, <code>placement_count</code>, <code>virtual_count</code></td><td>Counters.</td></tr>
+</table>
+
+<h3>Why the input is split</h3>
+<p><code>advance</code> cuts the bytes after every ST, BEL and full reset. After each piece it brings the store and the terminal together:</p>
+<ul>
+<li>it notices a switch or clearing of the alternate screen;</li>
+<li>it drops placements the terminal no longer has, and the other way round;</li>
+<li>it does work that needs the terminal's state, such as moving the cursor to the next line after an image at the right edge;</li>
+<li>it puts replies in order.</li>
+</ul>
+<p>The input may stop between the two bytes of an ST. The store remembers that, and leaves the open work until the sequence is complete, so the result does not depend on how the output is cut into reads.</p>
+<p>The store has a mutex of its own, taken only while the terminal's lock is held.</p>
+
+<h2>Drawing</h2>
+<p class="src">Source: <code>crates/nyx-images/src/engine/draw.rs</code>, <code>src/render/images.rs</code>, <code>src/render/surface.rs</code></p>
+<p>For each frame the store fills a <code>Frame</code> with a list of draws in stacking order, and the cells that hold placeholders. A <code>Draw</code> has:</p>
+<table>
+<tr><th>Field</th><th>Content</th></tr>
+<tr><td><code>uid</code></td><td>A number that is new for every transmission. The key for textures.</td></tr>
+<tr><td><code>image_id</code></td><td>The id in the protocol, for information.</td></tr>
+<tr><td><code>pixels</code></td><td>The decoded image, shared.</td></tr>
+<tr><td><code>src</code></td><td>The part to show, in image pixels.</td></tr>
+<tr><td><code>dst</code></td><td>Where it goes, in cells from the top left of the view. Fractions are allowed.</td></tr>
+<tr><td><code>z</code>, <code>layer</code></td><td>The order, and which of the three layers it belongs to.</td></tr>
+</table>
+
+<h3>Textures</h3>
+<ul>
+<li>Each pane has a texture for each image it draws, uploaded the first time and after the terminal's lock is released.</li>
+<li>An image larger than the GPU allows is first reduced by averaging blocks of pixels.</li>
+<li>When the store says an image was removed, its texture is dropped at the next frame.</li>
+<li>If a pane's textures take more than 512 MiB, those not drawn in this frame are dropped.</li>
+</ul>
+
+<h3>On the screen</h3>
+<p>The renderer turns cells into whole pixels and clips the image to the pane, moving the texture coordinates along. Each image is one textured rectangle with linear filtering. The three layers are drawn in their places between backgrounds and text; the full order is in <a href="rendering.html">Rendering</a>.</p>
+<p>Images are taken from the store together with the rows of text. During a synchronized update both stay as they were in the last complete frame.</p>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>crates/nyx-images/tests/</code></p>
+<table>
+<tr><th>File</th><th>Checks</th></tr>
+<tr><td><code>images.rs</code></td><td>The protocols end to end: formats, media, ids, deletes, scrolling, budget, background decoding, placeholders, iTerm2.</td></tr>
+<tr><td><code>anchoring.rs</code></td><td>Images stay with their text through reflow, clears and screen switches.</td></tr>
+<tr><td><code>scroll_regions.rs</code></td><td>Images inside, across and taller than a scroll region.</td></tr>
+<tr><td><code>protocol.rs</code></td><td>Refused commands, layers, limits, broken and mixed transmissions.</td></tr>
+<tr><td><code>hostile.rs</code></td><td>Random and damaged input; the same input split at every byte.</td></tr>
+<tr><td><code>allocation.rs</code></td><td>Compressed data over the budget is refused before it is inflated.</td></tr>
+</table>
+<pre><code>cargo test --release -p nyx-images</code></pre>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

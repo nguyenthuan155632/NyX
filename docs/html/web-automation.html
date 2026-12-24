@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pages an agent drives - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Pages an agent drives</h1>
+<p class="lead">A program in a terminal pane, such as a coding agent, can open and use the web page beside it with the <code>nyx web</code> command. This page covers what you see and what you are asked, every command with its options and replies, and how it works inside.</p>
+
+<figure><img src="../screenshots/web-agent.png" alt="A terminal pane with an agent and, beside it, the web page the agent drives"><figcaption>An agent in the left pane drives the page in the right one. The bar under the address says who drives and what happens now.</figcaption></figure>
+
+<h2>In short</h2>
+<ul>
+<li>The program runs <code>nyx web open URL</code>. The page opens in a pane to the right of its terminal. The keys stay with the terminal.</li>
+<li>It reads the page as text. What can be clicked or typed into has a <strong>reference</strong>, such as <code>e14</code>, that the other commands take.</li>
+<li>Each command prints one reply. The first word is the result: <code>ok</code>, <code>error</code>, <code>needs-permission</code> and so on.</li>
+<li>In a WebKit page you are asked before the program opens a new site, submits a form, uses a password field, downloads a file or gives a file to the page. In a <a href="#webkit-or-chrome">Chrome page</a> you are not asked.</li>
+<li>You can take the page over at any time with <kbd>⌘</kbd><kbd>.</kbd> and hand it back with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></li>
+</ul>
+<p>The web pane itself (address row, history, downloads, private tabs and the rest) is described in <a href="browser.html">Browser</a>. How a coding agent learns the command is described in <a href="skills.html">Agent skills</a>.</p>
+
+<pre><code>$ nyx web open localhost:3000/login
+$ nyx web type e4 "test@example.com"
+$ nyx web click e6 --until-text "Welcome" --read</code></pre>
+
+<h2>What you see</h2>
+<p class="src">Source: <code>src/browsing.rs</code>, <code>src/browsing/view.rs</code>, <code>src/webpanes.rs</code>, <code>assets/page.js</code></p>
+
+<h3>Who drives</h3>
+<p>A bar under the address names the program, the step it finished last and what it does now. The outline of the pane has a colour for the state:</p>
+<table>
+<tr><th>Outline</th><th>State</th></tr>
+<tr><td>Purple</td><td>An agent drives.</td></tr>
+<tr><td>Orange</td><td>It waits for your answer.</td></tr>
+<tr><td>Mint</td><td>You drive.</td></tr>
+</table>
+<p>The tab says it too: the program's name, <strong>Needs you</strong> or <strong>You</strong>. When the tab that needs you is folded away in the tab bar, the chip or the "+N" that hides it has an orange dot.</p>
+<p>The name is that of the program in the foreground of the terminal. When that is <code>nyx</code> itself, because the command was typed at a prompt, or when it is not known, the name is <code>agent</code>.</p>
+
+<h3>The last steps</h3>
+<p>Three lines under the page tell the last steps, with the time and how each ended. A small pane shows one line, or none. NyX keeps the last 100 lines of a page.</p>
+
+<h3>The mark on the page</h3>
+<p>What the agent clicks is outlined and labelled on the page, as in <code>Click e14</code>, for 0.8 seconds. What gets a key is marked too, as in <code>Press Return in e4</code>. The click or key lands at once, so the mark goes sooner when it leads to another page.</p>
+<div class="note"><p>A page can draw something that looks like such a mark. Trust the bars of NyX above and under the page: no page can draw there.</p></div>
+
+<h2>What you are asked</h2>
+<p class="src">Source: <code>src/browsing/prompts.rs</code>, <code>src/browsing/handover.rs</code>, <code>src/app/webasks.rs</code></p>
+<p>This section is about WebKit pages. In a Chrome page none of these prompts appears.</p>
+<table>
+<tr><th>It wants to</th><th>The prompt shows</th><th>Answers</th></tr>
+<tr><td>Open a new site</td><td>The link it follows, or that it opens an address, and the whole address</td><td>Don't allow, Allow once, Always allow this site</td></tr>
+<tr><td>Submit a form</td><td>The button, or the field and the key; where the form goes; every field with its value, hidden ones included. A password is named, never shown</td><td>Don't allow, Allow once</td></tr>
+<tr><td>Type into a password field, or press a key there</td><td>How many characters or which key, into which field, on which site</td><td>Don't allow, Allow once</td></tr>
+<tr><td>Download a file</td><td>The file's name and the site it comes from</td><td>Don't allow, Allow once</td></tr>
+<tr><td>Give the page files</td><td>What it clicks, the whole path of each file, and the site</td><td>Don't allow, Allow once</td></tr>
+<tr><td>Let the page use the camera, the microphone or your location</td><td>Which one, and the site</td><td>Don't allow, Allow once, Always allow</td></tr>
+</table>
+
+<h3>Answering with the keys</h3>
+<p>These work while the web pane that asks has the keys:</p>
+<table>
+<tr><th>Keys</th><th>Answer</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Allow once</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Always allow, where that is offered</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Don't allow</td></tr>
+</table>
+
+<h3>What counts as a new site</h3>
+<ul>
+<li>The site the agent opened <strong>first</strong> is not asked about, whether you are signed in there or not.</li>
+<li>Pages on this Mac are never asked about: <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code>.</li>
+<li>A site with <strong>Always allow this site</strong> is allowed for every page agents drive, until NyX quits.</li>
+<li>Any other site asks.</li>
+</ul>
+<div class="warn"><p>By default a page an agent opens has your logins. On a site you are signed in to, the agent can read what you can read and click what you can click. Set <code>agent_profile = "separate"</code> in the <a href="configuration.html">configuration</a> to give agents logins of their own. This setting does not count in Chrome pages, which have a profile apart from all others.</p></div>
+
+<h3>Rules of the prompts</h3>
+<ul>
+<li>One prompt is open at a time. While it is open the agent can do nothing else on the page. It stays until you answer it or take over.</li>
+<li>A prompt can be allowed only after it has been readable for half a second (500 ms). This keeps a key you were typing from answering it.</li>
+<li>When the pane is too small to show the whole address, all that a form sends or every path, the prompt says how much is missing and the only answer is <strong>Don't allow</strong>. Make the pane bigger to get the other answers.</li>
+<li>If the form changes while you are asked, it is not submitted. This is a check and not a guarantee: a page can still change what it sends as the button is pressed.</li>
+<li>You are not asked about a form the browser will not send because a field in it is empty or wrong. The agent is told which field.</li>
+</ul>
+
+<h3>Forms a page sends by itself</h3>
+<p>A form that the page sends with no button the agent asked you about is stopped while an agent drives, and the agent is told. Some sign-in pages work that way: take over to get through them, then hand back.</p>
+<p>One such form goes through without a question, because some sites check the browser that way first: the first one a page sends, to its own site, when the agent has not clicked, typed or pressed a key in that page. If the server sends it on to another site or port, it is stopped there. These pages may not send one:</p>
+<ul>
+<li>a page that came from a form, and any page it goes on to by itself;</li>
+<li>a page with a form you are being asked about, or refused;</li>
+<li>a page the agent went back or forward to.</li>
+</ul>
+<p>NyX cannot see what a page's own script sends in the background without going to another page. It neither asks about that nor stops it.</p>
+
+<h3>Messages of the page</h3>
+<p>An alert, a question or a text prompt that a WebKit page puts up is for you to answer. Until then <code>read</code>, <code>click</code>, <code>type</code>, <code>press</code> and <code>shot</code> end with <code>error</code> and quote the message. In a Chrome page NyX dismisses the message, which means Cancel, and tells the agent what it said.</p>
+
+<h2>Take over and hand back</h2>
+<p class="src">Source: <code>src/browsing/handover.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>.</kbd></td><td><strong>Take over.</strong> The agent stops at once and the page is yours.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td><strong>Hand back.</strong> The agent may go on.</td></tr>
+</table>
+<ul>
+<li>Taking over drops a command that has not reached the page, all that stand in line behind it, and an open prompt. A click, key or typing that is under way is broken off where it still can be. The agent is told which of the three it was: not done, done, or that it may or may not have been done.</li>
+<li>Going to another page yourself (address row, back, forward, reload, history, bookmarks) takes over too. Searching the page, looking through the lists, adding a bookmark or making the pane bigger does not.</li>
+<li>While you have the page, every command of the agent is answered <code>paused  the person has the page</code>.</li>
+<li>When you hand back, the agent is told which fields you edited and which page you opened. It is not told what else you did. The bar shows what it will be told before you hand back.</li>
+</ul>
+<pre><code>paused  the person took over, e14 was not pressed
+resumed  the person edited e4, opened docs.rs/wgpu
+resumed  the person edited no field and opened no page; what else they did is not known: read the page again</code></pre>
+<p>When the agent's program ends or its terminal closes, the page stays and is yours.</p>
+
+<h2>WebKit or Chrome</h2>
+<p class="src">Source: <code>src/app/webevents.rs</code>, <code>src/app/webopening.rs</code></p>
+<p>A page is shown by WebKit or by a Chrome that NyX starts for itself. <code>nyx web open --chrome URL</code> and <code>--webkit URL</code> name the engine. Without either, a terminal that already has a page keeps its engine, and a new pane gets what <code>agent_engine</code> in the <a href="configuration.html">configuration</a> says (WebKit by default). <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> switches that setting.</p>
+<table>
+<tr><th></th><th>WebKit</th><th>Chrome</th></tr>
+<tr><td>Prompts</td><td>All of the above</td><td>None. The agent opens sites, sends forms, types passwords, downloads and gives files without a question</td></tr>
+<tr><td>Clicks, keys, typing</td><td>Events made by a script, in the order real ones come. A page can tell them from yours and may ignore them</td><td>Those of a real mouse and keyboard, sent by Chrome</td></tr>
+<tr><td>Messages of the page</td><td>You answer</td><td>Dismissed; the agent is told</td></tr>
+<tr><td>Camera, microphone, location</td><td>You are asked</td><td>Refused</td></tr>
+<tr><td>Downloads and file requests</td><td>You are asked</td><td>Only those the agent's own command causes; what the page starts by itself is refused</td></tr>
+<tr><td>Logins</td><td>Yours, or separate ones (<code>agent_profile</code>)</td><td>Those of NyX's Chrome profile</td></tr>
+</table>
+<p>Naming the other engine opens a new pane; the page that was there is then yours. While you have the page, it does not: the agent has to wait. When Chrome cannot be used the reply is an error, never a WebKit page in its place:</p>
+<pre><code>error  Chrome is not installed: install Google Chrome, or use a WebKit page (nyx web open --webkit URL)
+error  another NyX uses the Chrome profile: close its Chrome pages, or use a WebKit page (nyx web open --webkit URL)</code></pre>
+<p>The replies of <code>open</code> and <code>status</code> end with a note that says which engine it is. <a href="sight.html">Chrome panes (nyx-sight)</a> describes how the Chrome page is run and shown.</p>
+
+<h2>Which page an agent has</h2>
+<p class="src">Source: <code>src/app/webopening.rs</code>, <code>src/app/webevents.rs</code></p>
+<ul>
+<li>Each terminal pane has one page at most. The next address goes in the same pane.</li>
+<li>The first <code>open</code> splits the terminal's pane and puts the page to its right. If one pane fills the whole tab at that moment, the panes go back in their places, so that the page does not open unseen.</li>
+<li>After a restart of NyX the page is yours, until an agent in a terminal of the same tab opens an address. It then goes in that pane, if the page is of the engine asked for, and else in a new one.</li>
+<li>No agent opens a private tab.</li>
+</ul>
+
+<h3>A pane that held a page of yours</h3>
+<p>An agent that opens an address in a pane with a page of yours is not shown yours. Until a page it may open is there, the other commands say that no page is open:</p>
+<pre><code>error  no page is open: the one here is the person’s; run nyx web open URL first</code></pre>
+<p><code>back</code> goes no further than the agent's first page. Handing the page back lifts this. There are limits you should know:</p>
+<ul>
+<li>If your page loads again or goes on by itself to a site the agent may open without a question, the agent can read and use it.</li>
+<li>If you had gone back before the agent came, pages ahead can be reached with <code>nyx web forward</code>, when they are on those same sites or on the site of the page that is there.</li>
+<li>If your page goes to another site or sends a file just while the agent's address loads, you are asked as if the agent wanted it, and the agent learns the name of the site or file.</li>
+<li>If you take over between an agent's click on a file and the server's answer, a click of yours within five seconds of that answer counts for the file, and it is saved without a question. The reverse holds when you hand back.</li>
+</ul>
+<p>If that matters for a page, close its pane before an agent works in that tab.</p>
+
+<h2>Command reference</h2>
+<p class="src">Source: <code>src/browsing/command.rs</code>, <code>src/cli.rs</code></p>
+
+<h3>Where it runs</h3>
+<p><code>nyx web</code> works only in a shell that NyX started, and never starts NyX. Elsewhere it prints <code>nyx web: run it in a NyX pane</code> on standard error and ends with status 1. <code>nyx web help</code>, <code>-h</code>, <code>--help</code> or no words at all print the list of commands.</p>
+
+<h3>All commands</h3>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>open URL</code></td><td>Opens an address and lists its references. <code>--chrome</code> or <code>--webkit</code> names the engine</td></tr>
+<tr><td><code>read</code></td><td>The page as text, its first part when it is long</td></tr>
+<tr><td><code>read REF…</code></td><td>Only the text of these elements</td></tr>
+<tr><td><code>read --part N</code></td><td>Part N of a long page</td></tr>
+<tr><td><code>read --find TEXT</code></td><td>Only the lines around TEXT, from all of the page</td></tr>
+<tr><td><code>read --changes</code></td><td>Only what is new since the agent was last given the text</td></tr>
+<tr><td><code>read --main</code></td><td>Without menus, side columns and footers</td></tr>
+<tr><td><code>read --ocr [REF]</code></td><td>The words in the picture of what is in view, or of one element</td></tr>
+<tr><td><code>click REF</code></td><td>Clicks a link, a button or any other element with a reference</td></tr>
+<tr><td><code>click --at X,Y</code></td><td>Clicks a point of what shows</td></tr>
+<tr><td><code>click … --file PATH</code></td><td>Clicks and gives the page this file when it asks for one. Repeat for more files</td></tr>
+<tr><td><code>type REF TEXT</code></td><td>Puts TEXT into a field, or chooses it in a list</td></tr>
+<tr><td><code>press KEY [REF]</code></td><td>Presses a key on an element, or where the focus is</td></tr>
+<tr><td><code>scroll [up|down|top|bottom] [N] [REF]</code></td><td>Scrolls the page, or the box around an element</td></tr>
+<tr><td><code>wait [pN]</code></td><td>Waits for your answer to a prompt, or for the page to be handed back</td></tr>
+<tr><td><code>wait --text TEXT</code></td><td>Waits until TEXT is on the page</td></tr>
+<tr><td><code>wait --gone TEXT</code></td><td>Waits until TEXT is not on the page</td></tr>
+<tr><td><code>wait --quiet</code></td><td>Waits until all of the page is silent</td></tr>
+<tr><td><code>wait --changed</code></td><td>Waits until something in view looks different and is at rest</td></tr>
+<tr><td><code>back</code>, <code>forward</code>, <code>reload</code></td><td>As the browser's buttons. They take no words after them but options</td></tr>
+<tr><td><code>shot FILE</code></td><td>Saves what shows as a PNG</td></tr>
+<tr><td><code>shot REF FILE</code>, <code>shot --small FILE</code>, <code>shot --changes FILE</code></td><td>One element; reduced; only what looks different since the last picture. <code>--marks</code> goes with each</td></tr>
+<tr><td><code>status</code></td><td>Where the page is, who drives it, and whether the last step has settled</td></tr>
+<tr><td><code>batch STEP…</code></td><td>Up to 20 commands one after the other</td></tr>
+<tr><td><code>flow save|run|list|show|delete</code></td><td>Keeps steps that worked and runs them again</td></tr>
+</table>
+
+<h3>Options that go with a step</h3>
+<p>These go with <code>open</code>, <code>click</code>, <code>type</code>, <code>press</code>, <code>scroll</code>, <code>back</code>, <code>forward</code> and <code>reload</code>. Options with a value may be written with a space or with <code>=</code>, as in <code>--find="3 results"</code>.</p>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>--read</code></td><td>After the step, the reply goes on with the page as <code>read</code> gives it</td></tr>
+<tr><td><code>--find TEXT</code></td><td>The same, only the lines around TEXT</td></tr>
+<tr><td><code>--changes</code></td><td>The same, only what changed</td></tr>
+<tr><td><code>--main</code></td><td>The same, only the main content</td></tr>
+<tr><td><code>--until-text TEXT</code></td><td>The reply comes as soon as TEXT is on the page</td></tr>
+<tr><td><code>--until-gone TEXT</code></td><td>The reply comes as soon as TEXT is not on the page any more</td></tr>
+</table>
+<p>Give one of <code>--find</code>, <code>--changes</code> and <code>--main</code>, once. Give one of the two <code>--until</code> options, once. Nothing is read when the step ends with anything but <code>ok</code>. After a prompt, <code>wait pN</code> gives the result alone: <code>read</code> then.</p>
+
+<h3>--timeout</h3>
+<p><code>--timeout SECONDS</code> or <code>--timeout=SECONDS</code> goes with every command and can stand almost anywhere. It takes a whole number.</p>
+<table>
+<tr><th>Command</th><th>Without <code>--timeout</code></th><th>Result when time is up</th></tr>
+<tr><td>A step, <code>read</code>, <code>shot</code></td><td>30 seconds</td><td><code>loading  still loading after 30 s</code>; with <code>--timeout</code>, <code>timed-out  no answer yet…</code></td></tr>
+<tr><td><code>wait</code>, <code>wait pN</code></td><td>30 seconds</td><td><code>timed-out</code>; the prompt stays</td></tr>
+<tr><td>A step with <code>--until-text</code> or <code>--until-gone</code></td><td>30 seconds</td><td><code>timed-out</code>, and a note that the step itself was done</td></tr>
+<tr><td><code>wait --text</code>, <code>--gone</code>, <code>--quiet</code>, <code>--changed</code></td><td>10 seconds</td><td><code>timed-out</code> with the reason</td></tr>
+</table>
+<div class="warn"><p>Where a text stands, an option is that text. So do not put an option right after the reference of <code>type</code>, nor after <code>--text</code>, <code>--gone</code>, <code>--find</code>, <code>--until-text</code> or <code>--until-gone</code>. In <code>type e4 --read</code>, the text typed is <code>--read</code>. Put the option before the reference or after the text.</p></div>
+
+<h2>Replies</h2>
+<p class="src">Source: <code>src/browsing/telling.rs</code>, <code>src/browsing/words.rs</code>, <code>src/cli.rs</code></p>
+<p>A reply is plain text on standard output. The first word is the result. Two spaces and a short detail follow. More lines may follow that. A line that starts with <code>note</code> says what is not done yet, what the page tried and NyX stopped, or something else that matters for the next step.</p>
+<table>
+<tr><th>First word</th><th>Meaning</th></tr>
+<tr><td><code>ok</code></td><td>The command finished.</td></tr>
+<tr><td><code>needs-permission pN</code></td><td>You have to answer prompt <code>pN</code> first. The action has not run.</td></tr>
+<tr><td><code>denied</code></td><td>You chose Don't allow.</td></tr>
+<tr><td><code>timed-out</code></td><td>Time is up with no answer. A prompt stays.</td></tr>
+<tr><td><code>paused</code></td><td>You took over. Nothing runs until you hand back.</td></tr>
+<tr><td><code>resumed</code></td><td>You handed back. The line lists the fields you edited and the page you opened.</td></tr>
+<tr><td><code>stale-ref</code></td><td>The reference has left the page or is another thing now, or the page changed between two parts.</td></tr>
+<tr><td><code>loading</code></td><td>The page was still loading.</td></tr>
+<tr><td><code>port-closed</code></td><td>Nothing answers at that port of this Mac.</td></tr>
+<tr><td><code>host-not-found</code></td><td>No site has that name.</td></tr>
+<tr><td><code>offline</code></td><td>This Mac has no network.</td></tr>
+<tr><td><code>bad-certificate</code></td><td>The site cannot prove who it is, so NyX does not open it.</td></tr>
+<tr><td><code>error</code></td><td>Anything else, with the reason.</td></tr>
+</table>
+
+<h3>Exit status</h3>
+<table>
+<tr><th>Status</th><th>When</th></tr>
+<tr><td><code>0</code></td><td>Every reply above, also <code>error</code>. Read the first word, not the status</td></tr>
+<tr><td><code>1</code></td><td>NyX cannot be reached (not in a NyX pane, or that NyX has quit), or the command cannot be sent because it is over 64 KiB</td></tr>
+<tr><td><code>2</code></td><td><code>--timeout</code> has no whole number after it, or a word is not UTF-8 text</td></tr>
+</table>
+<p>For 1 and 2 the reason is on standard error.</p>
+
+<h3>What keeps a reply honest</h3>
+<ul>
+<li>Control characters, which a terminal would obey, and the marks that turn the direction of text are taken out of all that comes from a page.</li>
+<li>A line of the page that looks like one of NyX's own, such as <code>note  …</code> or <code>step 1  …</code>, gets a tab in place of its second space.</li>
+<li>Page text that looks like a reference, such as <code>[e14</code>, is changed so that it cannot pass for one.</li>
+<li>A reply is at most 200,000 bytes; one that is cut says so.</li>
+</ul>
+
+<h2>Opening and moving</h2>
+<h3>open</h3>
+<p><code>open</code> takes an address with or without <code>https://</code>. An address without a scheme gets <code>https</code>, and <code>http</code> when it is on this Mac. What is no address is searched for, with the search of the <a href="configuration.html">configuration</a>. Several words count as one text. Only <code>http</code> and <code>https</code> open.</p>
+<pre><code>$ nyx web open docs.nyx.test/surface
+ok  “Surface”, 2 forms
+e1  link  Home
+e2  field  Search
+e3  link  Present modes
+12 more, in nyx web read</code></pre>
+<p>Each line has the reference, the kind and the name. The kinds are <code>link</code>, <code>button</code>, <code>field</code>, <code>select</code>, <code>checkbox</code>, <code>radio</code> and <code>element</code>. Up to 50 are listed. A page that shows nothing is looked at again for up to 3 seconds after it has loaded.</p>
+
+<h3>back, forward, reload</h3>
+<p>They answer as <code>open</code> does when the page is there. Where there is nothing to go to: <code>error  there is no page before this one</code> or <code>error  there is no page after this one</code>. A page that came from sending a form is not loaded again, because that would send the form a second time.</p>
+
+<h3>scroll</h3>
+<p>Without words it goes one screen down, less a little so that nothing is skipped. The direction is <code>up</code>, <code>down</code>, <code>top</code> or <code>bottom</code>. A number from 1 to 100 says how many screens, but not with <code>top</code> or <code>bottom</code>. A reference scrolls that element, or the nearest thing around it that scrolls. Where the page itself stands still, what is in the middle of it is scrolled.</p>
+<p>It answers when the page stands again and what it loads because of the scrolling is there. Notes say <code>at the bottom</code>, <code>at the top</code> or <code>nothing to scroll: all of it is in view</code>. You are asked nothing.</p>
+
+<h3>status</h3>
+<pre><code>ok  “Orders”, shop.example/orders, agent drives
+ok  “Orders”, shop.example/orders, the person drives</code></pre>
+<p>It also repeats the <code>not settled</code> note of the last step as it stands now, and says which engine the page is in.</p>
+
+<h2>Reading</h2>
+<p class="src">Source: <code>src/webreading.rs</code>, <code>src/webfind.rs</code>, <code>src/webchanges.rs</code>, <code>src/webocr.rs</code>, <code>assets/page.js</code></p>
+
+<h3>How a page looks as text</h3>
+<table>
+<tr><th>In the text</th><th>Meaning</th></tr>
+<tr><td><code>[e14 Sign in]</code></td><td>An element with its name</td></tr>
+<tr><td><code>[e14 …]</code></td><td>One whose own words follow right after it, such as a card</td></tr>
+<tr><td><code>[e15 link to files.nyx.test/a…]</code></td><td>A link without a name; it says where it leads</td></tr>
+<tr><td><code>[e7 Cart] 3 items</code></td><td>One that is called one thing and shows another</td></tr>
+<tr><td><code>[e2 field City: Hà Nội]</code></td><td>A field with what it holds</td></tr>
+<tr><td><code>[e4 Region (collapsed)]</code></td><td>A state no word on the page tells: <code>expanded</code>, <code>collapsed</code>, <code>pressed</code>, <code>partly pressed</code>, <code>selected</code>, <code>current</code>, <code>invalid</code></td></tr>
+<tr><td><code>Pay (disabled)</code></td><td>Something that cannot be used now. It has no reference</td></tr>
+<tr><td><code>~~$25~~</code>, <code>$19^99</code></td><td>Crossed out words; small raised digits</td></tr>
+<tr><td><code>(a page inside this one, not read: …)</code></td><td>A frame. Its content is not read</td></tr>
+</table>
+<p>What only looks as if it can be pressed, with the hand for a pointer or a stop of the Tab key, has a reference too. What a password field holds is never told. A PDF file has no text here; a note says so and names <code>read --ocr</code>.</p>
+
+<h3>Long pages</h3>
+<p>A page is given in parts of up to 60,000 characters and 400 references each. The reply then ends with a line like this:</p>
+<pre><code>note  part 1 of 3; nyx web read --part 2 reads on</code></pre>
+<p>References of all parts work until their element leaves the page. If the page changed so that the next part would not follow the one before, the reply is <code>stale-ref</code>: start again with <code>nyx web read</code>. If it changed only before that part, the part is given and a note says so. NyX reads no more than 3 million characters of a page.</p>
+
+<h3>--find</h3>
+<p>Gives the lines with TEXT in them and two around each, with <code>…</code> where lines are left out. It looks through all parts. Capitals do not count, and a space matches a line break. Accents count: <code>ha noi</code> does not find <code>Hà Nội</code>. A reference within the words hides no match. It gives about 8,000 characters at most, and lines over 400 characters are cut around the match. A note says how many matches were left out. Without a match the reply is <code>ok  no match for …</code>.</p>
+
+<h3>--changes</h3>
+<pre><code>$ nyx web click e4 --changes
+ok  “Orders”, clicked e4 “Add”, 1 change
+- Total: 0
++ Total: 5</code></pre>
+<p>A line with <code>- </code> is gone, one with <code>+ </code> is new. The comparison is with what the agent was <strong>given</strong>, not with the page as it last was, so nothing in between is lost. The page comes whole, with a note, when no text of it was given yet, when more than half of it is new, or when the changes come to more than 20,000 characters. Every loaded page begins anew. When nothing changed the reply is <code>ok  no changes</code>.</p>
+
+<h3>--main</h3>
+<p>Gives the page's one <code>main</code>, or its one <code>article</code> when there is none, with every dialog that is open. Menus are left out, and so are side columns and footers that have nothing to fill in or press. A note says how much was left out. A page that does not tell its main content comes whole, and the note says that.</p>
+
+<h3>--ocr</h3>
+<p>Recognises the words in a picture of the page, with the Vision framework of macOS. It is done on this Mac and nothing leaves it.</p>
+<pre><code>$ nyx web read --ocr e11
+ok  2 lines recognised in the picture of e11, which may be wrong; each after its point for click --at
+137,106  Total revenue: $12,480.50
+153,156  Doanh thu quý ba tăng mạnh ở Hà Nội</code></pre>
+<ul>
+<li>It looks for the language the page says it is in, English, Vietnamese and Japanese. A note says which of them this Mac does not know.</li>
+<li>A line with a confidence below 0.5 ends with <code>(unsure)</code>.</li>
+<li>At most 400 lines are given. It may take 15 seconds at most.</li>
+<li>Password fields are painted over before the words are looked for, also when the page shows what they hold. In a frame of another site NyX cannot tell where such a field is.</li>
+<li>What looks as before is not recognised again: the last 8 regions are remembered.</li>
+</ul>
+
+<h2>Acting</h2>
+<p class="src">Source: <code>src/browsing/act.rs</code>, <code>src/browsing/steps.rs</code>, <code>src/pagescript.rs</code>, <code>assets/page.js</code></p>
+
+<h3>Before a step lands</h3>
+<p>Before a click, a key on an element or typing lands, the element has to be one a person could use: in view, not disabled, not covered, and in the same place for two frames. NyX scrolls to it and waits up to 2 seconds for that. If it does not come to that, nothing is done:</p>
+<pre><code>error  e14 is covered by &lt;div&gt; “We use cookies”</code></pre>
+<p>The other reasons are of the same kind: <code>is disabled</code>, <code>is hidden now</code>, <code>keeps moving</code>, <code>something came over e14 when the mouse did</code>. This is looked at before you are asked anything, and once more after you allowed it.</p>
+<p>A key without a reference goes to what has the focus, seen or not, and <code>click --at</code> clicks whatever is at the point.</p>
+
+<h3>When an element is another thing now</h3>
+<p>Some pages use an element again for something else, such as the next row of a list after one was deleted. NyX keeps what it told of each reference: its name, and what its row or card says that no other does. When that is another thing by now, nothing is done:</p>
+<pre><code>stale-ref  e14 was “Delete” in “Order 4” and is “Delete” in “Order 5” now; read it again</code></pre>
+<p>A count, a price or a countdown that goes on is no such change, nor is what a field holds. A number that tells which one it is, such as <code>Order 5</code> or <code>report (2).pdf</code>, is.</p>
+
+<h3>click</h3>
+<p>The reply names what was clicked: <code>ok  “Surface”, clicked e14 “Save”</code>. <code>ok</code> means it was clicked, not that its result is there.</p>
+<p><code>click --at X,Y</code> counts in px of the page from the top left of what shows, whatever the screen. If something with a reference is there, that is what is clicked, and you are asked the same as for its reference. Otherwise the reply says, for example, <code>clicked &lt;canvas&gt; at 300,200</code>. The point can be in a frame of the page's own site, but not in one of another site.</p>
+
+<h3>type</h3>
+<p>The whole text goes in at once, with one key down and up for it, and replaces what the field held. The lines of a text go into an editor without Return, which would send it in many a chat. Typing does not submit a form.</p>
+<ul>
+<li>In a list, TEXT is the option. In a list that takes several, name them with commas between; what was chosen before is dropped.</li>
+<li>On a button that submits, the reply is <code>error  eN submits a form; click it instead</code>.</li>
+<li>When the field holds something else afterwards, a note says what: <code>note  the field holds “12345” now</code>. A check box or list that the page sets back has such a note too.</li>
+</ul>
+
+<h3>press</h3>
+<p>The keys are Return, Tab, Shift+Tab, Escape, Space, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, Home and End. Capitals do not matter. <code>Enter</code>, <code>Esc</code>, <code>ArrowUp</code>, <code>ArrowDown</code>, <code>ArrowLeft</code> and <code>ArrowRight</code> are taken as well.</p>
+<ul>
+<li>With a reference that element gets the focus and the key. In a field the first key acts at the end of the text, the next where that one left off.</li>
+<li>Return in a field that sends its form asks about the form. Return on a link to a new site asks about the site. Any key in a password field asks about the field.</li>
+<li>Up and Down in a list choose the next entry. Tab goes to the first element after the last one, never out of the page.</li>
+<li>When a key moves the focus, the reply names the element that has it now.</li>
+<li>There are no shortcuts. A key goes only to the page, never to NyX or a terminal.</li>
+</ul>
+
+<h3>Forms the browser does not send</h3>
+<p>A browser does not send a form in which a field is not filled in as it has to be. Nobody is asked then, and the reply names the fields:</p>
+<pre><code>ok  “Sign up”, clicked e6 “Create account”
+note  the browser did not send the form, for e4 “Email” (Fill out this field)</code></pre>
+
+<h2>When a step is done</h2>
+<p class="src">Source: <code>src/browsing.rs</code>, <code>src/browsing/settling.rs</code></p>
+<p>A step is answered once what it <strong>started</strong> is done, not once the whole page is silent. What the page does on its own account, such as asking for news every second, holds no command.</p>
+<ol>
+<li>After a click, Return, Space, a choice in a list or a scroll, NyX looks which loads the page begins because of it. It waits for those and for what they lead to in turn.</li>
+<li>Then it waits until what can be read has not changed for 0.15 seconds.</li>
+<li>When the step leads to another page, it waits for the document of that page and for what the page itself loads at its start.</li>
+<li>Typing, and any other key, waits only for a few frames. With <code>--read</code> and the like it waits a little over half a second for what the page asks its server for, such as suggestions, and then for that.</li>
+</ol>
+<p>Pictures, fonts, sound, video, event streams, and what only tells a server something are not waited for, nor what a frame loads. Colours, places and classes do not count as changes.</p>
+
+<h3>Not settled</h3>
+<p>A step that waited too long is answered all the same, with a note:</p>
+<pre><code>$ nyx web click e9
+ok  “Prices”, clicked e9 “Show prices”
+note  not settled after 5.0 s: 2 loads this click started are open (GET /api/search…, GET /api/me); the page changed 40 ms ago</code></pre>
+<table>
+<tr><th>Limit</th><th>When it applies</th></tr>
+<tr><td>5 seconds</td><td>No load of the step began or ended for so long</td></tr>
+<tr><td>3 seconds</td><td>All its loads are there, but the page goes on changing</td></tr>
+<tr><td>10 seconds</td><td>In any case, but never later than <code>--timeout</code> allows</td></tr>
+</table>
+<p>Up to 3 loads are named, without what follows the <code>?</code> of their address.</p>
+
+<h3>Nothing changed yet</h3>
+<p>When a click, Return or Space started no load and changed nothing at all, the reply says <code>note  nothing on the page changed yet, and this click started no load</code>. A page that does something only later, on a timer, looks like that. Say what you expect with <code>--until-text</code>.</p>
+
+<h3>--until-text and --until-gone</h3>
+<p>The reply comes as soon as the text is there, or is gone, and nothing else is waited for. NyX looks after the step did what it does, in the page it led to when it led to one. <code>--until-gone</code> first lets the page come to rest, because a "Loading…" may only come a moment after the click. A text that was there before the step ends it at once, so take something new. When time is up:</p>
+<pre><code>timed-out  “3 results” is not on the page yet; see what is there with nyx web read, then go on or wait again
+note  the step itself was done: clicked e7</code></pre>
+
+<h2>Waiting</h2>
+<p class="src">Source: <code>src/browsing/settling.rs</code>, <code>src/webpictures.rs</code></p>
+<table>
+<tr><th>Form</th><th>Ends when</th></tr>
+<tr><td><code>wait pN</code></td><td>You answered that prompt, and what you allowed is done. For a download: when the file is saved</td></tr>
+<tr><td><code>wait</code></td><td>The page needs you (a prompt, or a message of the page), a download is over, or you hand the page back. With nothing to wait for: <code>ok  nothing to wait for</code></td></tr>
+<tr><td><code>wait --text TEXT</code></td><td>TEXT is in the text of the page as <code>read</code> prints it. Capitals count; spaces and line breaks count as one space</td></tr>
+<tr><td><code>wait --gone TEXT</code></td><td>TEXT is not there, also at once if it never was</td></tr>
+<tr><td><code>wait --quiet</code></td><td>Nothing at all loads, pictures included, and nothing has changed for 0.3 seconds</td></tr>
+<tr><td><code>wait --changed</code></td><td>Something in view looks different and has come to rest. The reply says where</td></tr>
+</table>
+<pre><code>$ nyx web wait --changed
+ok  what is in view changed and is at rest, 1 place
+704,320 128x32 px  near e9 “Corner”</code></pre>
+<p>What never rests, such as a spinner, and a blinking caret do not count for <code>--changed</code>. A clock that ticks once a second does. A change since the last picture the agent was given counts too.</p>
+<p>The last four go on in the next page when the page goes to another. They do nothing in the page and ask you nothing. Taking over ends them with <code>paused</code>, a prompt with <code>needs-permission</code>. Other commands for the page stand in line until the wait is over.</p>
+<p>An answer that came when nobody waited is not lost: the outcomes of the last 16 prompts are kept for a later <code>wait pN</code>.</p>
+
+<h2>Pictures</h2>
+<p class="src">Source: <code>src/browsing/pictures.rs</code>, <code>src/webpictures.rs</code>, <code>src/webmarks.rs</code>, <code>src/webmoving.rs</code></p>
+<p>No picture is taken unless a command asks for one. A picture costs a program far more than text, so the skills advise this order: <code>read --find</code>, <code>read --changes</code>, <code>read</code>, <code>read --ocr</code>, a partial <code>shot</code>, a whole <code>shot</code>. When a large canvas or image without a description is in view, <code>read</code> ends with a note that names it and the commands that show it.</p>
+<table>
+<tr><th>Command</th><th>Picture</th></tr>
+<tr><td><code>shot FILE</code></td><td>All that is in view, with every dot of the screen</td></tr>
+<tr><td><code>shot REF FILE</code></td><td>One element with 8 px of room around it, as far as it is in view. At least 64 px on a side; the longest side is at most 1568</td></tr>
+<tr><td><code>shot --small FILE</code></td><td>All in view with one dot to a px; the longest side is at most 1280</td></tr>
+<tr><td><code>shot --changes FILE</code></td><td>Only what looks different since the last picture given</td></tr>
+<tr><td><code>--marks</code> with any</td><td>An outline and a tag with the reference on each element in view. They are drawn in the picture only</td></tr>
+</table>
+<p>FILE counts from the directory the command runs in. The note says how a point of the picture becomes one for <code>click --at</code>:</p>
+<pre><code>$ nyx web shot e9 button.png
+ok  /Users/me/button.png
+note  78x64 px, a point X,Y of the picture is 752+X*0.5,539+Y*0.5 for click --at</code></pre>
+<p>The point 80,60 of this picture is <code>click --at 792,569</code>.</p>
+
+<h3>shot --changes</h3>
+<ul>
+<li>Several places give several files: <code>new.png</code>, <code>new-2.png</code> and so on, each with its own way back to the page.</li>
+<li>When nothing changed the reply is <code>ok  nothing changed</code> and no file is written.</li>
+<li>What never rests is left out, and a note says where it is. NyX takes several pictures to tell, so this can take up to about three seconds longer.</li>
+<li>The whole view comes, reduced, with the reason in a note: <code>no picture of this page was given before</code>, <code>the page was scrolled since the last one</code>, <code>the page shows in another size since the last one</code>, or <code>most of what is in view changed</code>.</li>
+</ul>
+
+<h2>Files</h2>
+<p class="src">Source: <code>src/browsing/requests.rs</code>, <code>src/browsing/prompts.rs</code>, <code>src/app/webasks.rs</code></p>
+<h3>Giving a page files</h3>
+<pre><code>$ nyx web click e8 --file logo.png
+needs-permission p4  give “logo.png” to docs.nyx.test
+$ nyx web wait p4 --timeout 90
+ok  “Surface”, clicked e8 “Upload”, gave “logo.png” to docs.nyx.test</code></pre>
+<ul>
+<li>A path counts from the directory the command runs in. A missing file, a folder or one that cannot be read is an <code>error</code>, and nothing is clicked.</li>
+<li>The files are for that click alone. If the page asks for none: <code>note  the page asked for no file, so “logo.png” was not given</code>.</li>
+<li>A page that takes one file gets none of several. One that wants a folder gets nothing; only you can choose a folder, once you take over.</li>
+<li>A click that makes the page ask for a file, without <code>--file</code>, ends with <code>error</code>.</li>
+<li>If the click submits a form as well, that is asked next, with a prompt of its own. A link to a new site has to be opened without <code>--file</code>.</li>
+</ul>
+<h3>Downloads</h3>
+<p>Once you allow it, <code>wait pN</code> returns when the file is there: <code>ok  saved /Users/me/Downloads/report.pdf</code>. The file goes to the Downloads folder under a name that is free, never over another file. The page can be used meanwhile, and the download goes on when the <code>wait</code> for it runs out. In Chrome the step itself answers <code>ok  downloading “x”; nyx web wait pN says where it is saved</code>.</p>
+
+<h2>Several commands in one: batch</h2>
+<p class="src">Source: <code>src/webbatch.rs</code></p>
+<pre><code>$ nyx web batch 'type e2 "Hà Nội"' 'type e3 "2 May"' 'click e6 --find "results"'
+ok  “Hotels”, clicked e6 “Search”, 1 match for “results”
+step 1  type e2 …: ok
+step 2  type e3 …: ok
+step 3  click e6 --find results: ok
+3 results</code></pre>
+<p>Each step is one argument, with the words it has after <code>nyx web</code>. Without arguments the steps are read from standard input, one a line. Quotes and <code>\</code> work as in a shell; <code>$</code> and <code>*</code> mean only themselves.</p>
+<ul>
+<li>At most 20 steps. All are checked first: <code>error  step 2: …; nothing was run</code>.</li>
+<li>It stops at the first step that ends with anything but <code>ok</code>. The steps after it say <code>not run</code> and are never run later.</li>
+<li>The reply is that of the last step that ran, with a line for each step after its first line. A step before it that reads the page gives its text there. What is typed is not repeated.</li>
+<li>You are asked the same as for each command alone. At a prompt the batch ends, and a note gives the command for the rest, which begins with the wait: <code>nyx web batch "wait p2" …</code></li>
+<li><code>--timeout</code> after <code>batch</code> is for all steps together; within a step, for that step.</li>
+<li>There is no batch in a batch, and no flow.</li>
+</ul>
+<p>The command line does this itself: it sends the steps to the app one by one. The app knows of no batch.</p>
+
+<h2>Workflows: flow</h2>
+<p class="src">Source: <code>src/webflow.rs</code>, <code>src/webflowrun.rs</code>, <code>src/webfit.rs</code>, <code>src/webtyped.rs</code></p>
+<p>A flow is a list of steps that worked once and can be run again in one command, by any program in any project. It is made of what NyX saw the page's program do, not of what the program says it did.</p>
+<pre><code>$ nyx web flow save pay --done-text "Thank you"
+ok  saved pay, 5 steps, email, password (secret)
+run  nyx web flow run pay email=… password=… (a secret better on standard input, with - in its place)
+$ nyx web flow run pay - &lt; values.txt
+ok  “Receipt”, clicked e14 “Pay”, 5 steps of pay done
+step 1  open shop.example/login: ok
+step 2  type {email} into field “Email”: ok
+step 3  type {password} into field “Password”: ok
+step 4  click button “Sign in”: ok
+step 5  click button “Pay”, row “8842” (Order): ok</code></pre>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>flow save NAME</code></td><td>Keeps the steps since the last <code>open</code>. <code>--last N</code>: only the last N. <code>--done-text TEXT</code>: this text is there once all worked; it has to be there now. <code>--replace</code>: in place of the flow of that name</td></tr>
+<tr><td><code>flow run NAME [KEY=VALUE…]</code></td><td>Runs it. <code>-</code> reads <code>KEY=VALUE</code> lines from standard input. <code>--from STEP</code> begins there. <code>--wait pN</code> waits for your answer first. <code>--read</code>, <code>--main</code> or <code>--find TEXT</code> gives the page at the end. <code>--timeout</code> is for all of it</td></tr>
+<tr><td><code>flow list</code></td><td>The flows, with their parameters</td></tr>
+<tr><td><code>flow show NAME</code></td><td>Its steps, and the command that runs it</td></tr>
+<tr><td><code>flow delete NAME</code></td><td>Removes it</td></tr>
+</table>
+
+<h3>What is kept</h3>
+<p>For each step: the command, the site and path of its page, what it waited for, whether and to which site it sent a form, and what tells its element from others. That is its kind and name, its row or card, the heading, form and part of the page around it, the words before it, and its <code>id</code> and <code>name</code> unless they look generated. For a check box, a switch or a fold, also whether it was on. References are not kept. Steps that failed and those that only look (<code>read</code>, <code>shot</code>, <code>status</code>) are left out.</p>
+<p>What is on already, or off, as the step left it, is not pressed again in a run; a note says so.</p>
+
+<h3>What is not kept</h3>
+<p>What was typed is not kept. Each <code>type</code> becomes a parameter named after its field. So does each file, and each value in the query of an address. Parameters are of the kind <code>text</code>, <code>secret</code> or <code>file</code>. Those of password fields are secrets. So is what has a telling name (such as <code>token</code>, <code>secret</code>, <code>password</code>, <code>otp</code>) or looks like a token: 16 or more characters with letters and digits.</p>
+<p>A page can show what was typed, as in the heading <code>Hello Anna</code>. So <code>save</code> compares the words it would keep with the last 300 texts typed in this pane. Words around an element that show one are left out. If the element's name, its row or the awaited text shows one, or if it is a secret, nothing is saved and the <code>error</code> names the step. Nothing is saved either once more than 2 MB were typed in a pane.</p>
+<div class="note"><p>This is a comparison, not a proof. <code>nyx web flow show NAME</code> prints what is kept.</p></div>
+<p>In the replies of a run, secrets of 4 characters or more are shown as <code>•••</code>. A value on a command line can be read in the history of the shell, so give secrets on standard input.</p>
+
+<h3>How an element is found again</h3>
+<ol>
+<li>These must be the same: its kind, whether it is for a password or a file, its name to the letter, the row or card if one was kept, and whatever told it from others of its name when it was saved.</li>
+<li>If several are left, these narrow them one after the other, each only if it leaves any: the part of the page, the form, the heading, the <code>id</code>, the <code>name</code>, the words before it.</li>
+<li>One has to be left. With none or several the run stops. It never goes by the place in a list.</li>
+<li>Its form or its link has to go to the same site as before, and a form in the same way.</li>
+</ol>
+<p>The page has to be the one the step was done on: the same site and path. Parts of a path that look like a number or a key may differ. The element is looked for for up to 3 seconds, and checked once more right before the step.</p>
+
+<h3>When a run stops</h3>
+<pre><code>$ nyx web flow run shop note="Hello"
+error  nothing was done: there is no button “Count”
+step 1  open shop.example/new: ok
+step 2  type {note} into text area “Note”: ok
+step 3  click button “Count”: error
+step 4: not run
+nearest  e5 button “Count letters”, under “Shop”
+note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save shop --replace after that keeps it as it is now</code></pre>
+<p>Nothing goes on by itself. Up to three <code>nearest</code> lines name what comes close, and the note has the way on. When all steps are done, the text of <code>--done-text</code> has to be there, or without one the page has to be the last one of before; otherwise the result is not <code>ok</code>. <code>--from</code> with the number after the last step only looks at that end.</p>
+<p>Each step is held to what the same command alone is. In WebKit you are asked the same questions, and the run ends at each. A flow holds no permission and cannot choose the engine.</p>
+
+<h3>Files and limits</h3>
+<p>Each flow is a JSON file, <code>~/Library/Application Support/Nyx/web-flows/NAME.json</code>. The folder has mode 0700 and the file 0600. A file is checked in full before anything runs. One that is damaged, of a newer NyX, not yours, or that others can write is refused by name and left as it is.</p>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Name</td><td>64 letters, digits, <code>-</code> and <code>_</code>; no <code>-</code> at the start</td></tr>
+<tr><td>Steps, parameters</td><td>50 steps, 40 parameters</td></tr>
+<tr><td>Files in a step</td><td>10</td></tr>
+<tr><td>A wait of a step</td><td>600 seconds</td></tr>
+<tr><td><code>--done-text</code> and other texts</td><td>500 characters</td></tr>
+<tr><td>File size</td><td>256 KiB</td></tr>
+</table>
+
+<h2>How the command reaches the app</h2>
+<p class="src">Source: <code>src/cli.rs</code>, <code>src/instance.rs</code>, <code>src/main.rs</code>, <code>src/app.rs</code>, <code>src/app/webevents.rs</code>, <code>src/webpanes.rs</code></p>
+
+<h3>Environment variables</h3>
+<table>
+<tr><th>Variable</th><th>Value</th></tr>
+<tr><td><code>NYX_PANE</code></td><td><code>&lt;app pid&gt;:&lt;pane id&gt;</code>. Which pane the command speaks for</td></tr>
+<tr><td><code>NYX_SOCKET</code></td><td>The path of the app's socket, <code>nyx.sock</code></td></tr>
+<tr><td><code>NYX_BIN</code></td><td>The path of this <code>nyx</code> program</td></tr>
+</table>
+<p>NyX sets them in every shell it starts, when it listens on its socket. Ones that were inherited are removed first, so a shell never speaks for a pane of another NyX. The <code>[env]</code> table of the <a href="configuration.html">configuration</a> comes last and can override them.</p>
+
+<h3>The request</h3>
+<p>The command opens <code>~/Library/Application Support/Nyx/nyx.sock</code>, writes one request, shuts down the writing side and reads the answer to the end.</p>
+<pre><code>nyx 1 web 4711:3 sent=81234567 timeout=90
+["type","e4","two\nlines"]</code></pre>
+<ul>
+<li>After the pane may come <code>sent=</code>, the time by the system's uptime clock in milliseconds, and <code>timeout=</code> in seconds.</li>
+<li>The words follow as a JSON array of strings. The whole request is at most 64 KiB, an answer at most 1 MiB.</li>
+<li>The answer is <code>ok</code> and the reply, or <code>ok</code> and <code>pending &lt;ticket&gt;</code>. For the latter the command asks again with the words <code>["result","&lt;ticket&gt;"]</code>, on a new connection each time.</li>
+<li>A pane of another NyX gets an empty answer. A bad request gets <code>error &lt;reason&gt;</code>.</li>
+</ul>
+<p>The first question for a result comes after 5 ms. The pause grows to a tenth of the time that has passed, up to 50 ms, and up to 100 ms after 10 seconds.</p>
+<p>See <a href="command-line.html">Command line</a> for the other requests on this socket.</p>
+
+<h3>In the app</h3>
+<ol>
+<li>The thread <code>nyx-instance</code> reads the request and sends the event loop a <code>UserEvent::Web</code>. It waits up to 2 seconds for the answer. If the app is held up longer, the command prints <code>error  NyX is busy</code>, and <code>sent=</code> keeps the app from carrying the command out later.</li>
+<li><code>App::web_request</code> parses the words again with <code>browsing::parse_command</code>. The app does not rely on what the command line checked.</li>
+<li>It finds the web pane whose <code>owner</code> is the terminal pane. For an <code>open</code> without one it adopts or makes a pane.</li>
+<li>It opens a <strong>ticket</strong>, hands the command to the pane's <code>Page</code>, and answers with the reply if there is one at once, else with the ticket.</li>
+</ol>
+<p><code>Tickets</code> keeps a reply for 10 seconds after it was first handed over. A command nobody has asked about for 5 seconds is dropped, and the page forgets it. That is what happens when the command is interrupted with <kbd>⌃</kbd><kbd>C</kbd>. A reply nobody took is not counted as known to the agent: <code>--changes</code> still tells of it.</p>
+
+<h2>The page as a state machine</h2>
+<p class="src">Source: <code>src/browsing.rs</code>, <code>src/browsing/*.rs</code></p>
+<p><code>browsing::Page</code> holds all rules of a web pane and touches no view. It is told what happens, with the time, and returns a list of <code>Effect</code>s that the app carries out in order (<code>App::web_effects</code>). So the rules can be tested without a browser and are the same for both engines.</p>
+<table>
+<tr><th>File</th><th>Content</th></tr>
+<tr><td><code>command.rs</code></td><td>Words to <code>Command</code>s, key names, checks of files and paths</td></tr>
+<tr><td><code>address.rs</code></td><td>What an address row or <code>open</code> takes: address or search; hosts and sites</td></tr>
+<tr><td><code>act.rs</code></td><td>The steps there are, and how each is named in the log, the bar and a flow</td></tr>
+<tr><td><code>steps.rs</code></td><td>Starting a step, finding the element of a flow's step, recording steps</td></tr>
+<tr><td><code>scripts.rs</code></td><td>Scripts sent to the page and what comes of their answers; which text the agent was given</td></tr>
+<tr><td><code>settling.rs</code></td><td>When a step lands and when it is done; the waits; what is due by the clock</td></tr>
+<tr><td><code>requests.rs</code></td><td>What the page asks for: files, downloads, permissions, messages, printing, new windows</td></tr>
+<tr><td><code>navigation.rs</code></td><td>Taking in commands; loads and how they end; back, forward, reload; the address row</td></tr>
+<tr><td><code>prompts.rs</code></td><td>What is asked, and what the answers do</td></tr>
+<tr><td><code>handover.rs</code></td><td>Take over, hand back, an agent that leaves</td></tr>
+<tr><td><code>pictures.rs</code></td><td><code>shot</code>, <code>--ocr</code>, <code>wait --changed</code></td></tr>
+<tr><td><code>telling.rs</code>, <code>words.rs</code></td><td>Replies, notes, clean text</td></tr>
+<tr><td><code>view.rs</code></td><td>What the pane shows: driver, bar, log lines, prompt</td></tr>
+</table>
+
+<h3>One step at a time</h3>
+<p>One step is under way in a page. Others stand in line. A step goes through stages. For a click they are:</p>
+<ol>
+<li><strong>Aim</strong>: wait until the element can be used, 2 seconds at most.</li>
+<li><strong>Describe</strong>: ask the page what a click would do: a link to where, a form with which fields, a password field.</li>
+<li>Decide. If you have to be asked, the reply is <code>needs-permission</code> and the step rests. After you allow it, it goes through Aim again, and the page script compares the form with the one you were shown.</li>
+<li><strong>Press</strong>: the click lands. From here on the loads that begin are counted as the step's.</li>
+<li><strong>Load</strong> or <strong>Settle</strong>: wait for another page, or for this one to come to rest.</li>
+<li>Read what was asked for, and reply.</li>
+</ol>
+
+<h3>Whose loads they are</h3>
+<p>The loads of a step are those that begin from its landing until the page is quiet, those the page begins within 500 ms of a new document being there, and those that begin when one of these ended. Only loads of data count. A form or a navigation that begins within 5 seconds after a click still counts as caused by it.</p>
+
+<h3>What the view is held to</h3>
+<p>While an agent drives a WebKit page, the app gives the web view a list of hosts it may go to: this Mac, the first site, those you allowed once or always. The view itself stops all others, also after a redirect, and the page then asks you. When the person drives there is no such list. In Chrome there is none either. See <a href="browser-internals.html">Browser internals</a> for the view.</p>
+
+<h3>The script in the page</h3>
+<p class="src">Source: <code>src/pagescript.rs</code>, <code>assets/page.js</code></p>
+<p><code>assets/page.js</code> runs in a script world of NyX's own that the page's scripts cannot see. <code>pagescript.rs</code> builds the calls to it and reads its answers, which are JSON. Values go in as JSON strings with <code>&lt;</code> and the two line separators of Unicode escaped, so no text can end the script. Answers are read with care: a page cannot make NyX trust a wrong shape.</p>
+<p>The main functions are <code>snapshot</code> (text and references), <code>describe</code>, <code>describeAt</code> and <code>describeKey</code> (what a step would do), <code>aim</code>, <code>click</code>, <code>pressKey</code>, <code>fill</code>, <code>seek</code> (find the element of a flow), <code>wait</code>, <code>watch</code>, <code>roll</code> (scroll) and <code>look</code> (sizes and places for pictures).</p>
+<p>In Chrome a script answers with what the real mouse and keyboard are to do. NyX does it and then calls <code>goOn</code> in the same world. A part is done once, and nothing more of it is done after you took over.</p>
+
+<h3>Pictures and words in them</h3>
+<p>A picture comes from the view as a PNG. All work on it (cutting, reducing, marks, comparing) is done on a thread of its own. Comparing uses <a href="sight.html">nyx-sight</a>. To leave out what never rests, <code>webmoving.rs</code> looks at up to 22 further pictures, 60 to 200 ms apart, in tiles of 32 px. Recognising text runs on the thread <code>nyx-web-ocr</code>.</p>
+<p>While <code>wait --changed</code> runs, a WebKit page is looked at 8 times a second. <code>docs/browser.md</code> gives the measured cost: about 6% of one core for a pane of 1000 x 700 and 13% for one of 1600 x 1000. A Chrome page sends its picture by itself when it changes.</p>
+
+<h3>Flows inside</h3>
+<p>The command line runs a flow. It sends each step as the internal word <code>flow-step</code> with the element's description, and the app finds the element with <code>seek</code>. <code>flow save</code> asks for the steps with <code>flow-recorded</code>. The app keeps the last 100 steps of a page for that. These two words are refused when typed.</p>
+
+<h3>webtools.rs is for the person</h3>
+<p>Despite its name, <code>src/webtools.rs</code> holds no agent command. It has the address suggestions, the find band and the history, bookmark and download lists of a web pane. See <a href="browser.html">Browser</a> and <a href="browser-internals.html">Browser internals</a>.</p>
+
+<h2>Limits in one table</h2>
+<p class="src">Source: <code>src/browsing.rs</code></p>
+<table>
+<tr><th>What</th><th>Value</th></tr>
+<tr><td>Element has to become usable within</td><td>2 s</td></tr>
+<tr><td>Page without words is looked at again for</td><td>3 s</td></tr>
+<tr><td>Text at rest before a step is answered</td><td>150 ms</td></tr>
+<tr><td>Silence for <code>wait --quiet</code></td><td>300 ms</td></tr>
+<tr><td>Step waits in all</td><td>10 s</td></tr>
+<tr><td>Longest <code>--timeout</code> that counts</td><td>24 h</td></tr>
+<tr><td>Address</td><td>2048 characters</td></tr>
+<tr><td>Name of an element in a reply</td><td>120 characters</td></tr>
+<tr><td>Message of a page in a reply</td><td>300 characters</td></tr>
+<tr><td>Elements listed by <code>open</code></td><td>50</td></tr>
+<tr><td>Reply</td><td>200,000 bytes</td></tr>
+<tr><td>Downloads a page starts by itself before more are refused</td><td>20</td></tr>
+<tr><td>Screens in one <code>scroll</code></td><td>100</td></tr>
+<tr><td>Steps in a batch</td><td>20</td></tr>
+</table>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="browser.html">Browser</a>: the web pane for daily use.</li>
+<li><a href="skills.html">Agent skills</a>: how an agent learns these commands.</li>
+<li><a href="sight.html">Chrome panes (nyx-sight)</a>: how Chrome pages are run and watched.</li>
+<li><a href="command-line.html">Command line</a>: the other <code>nyx</code> commands.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

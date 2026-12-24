@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome and app loop - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Chrome and app loop</h1>
+<p class="lead">How the app reacts to events, who gets a key or a click, and how the parts of the window around the terminal text are laid out and drawn. In this page "chrome" means those parts, not the browser. The user's side is on <a href="windows-tabs-panes.html">Windows, tabs and panes</a>.</p>
+
+<h2>The pieces</h2>
+<p class="src">Source: <code>src/main.rs</code>, <code>src/app.rs</code>, <code>src/app</code>, <code>src/ui.rs</code>, <code>src/ui</code></p>
+<table>
+<tr><th>Piece</th><th>Job</th></tr>
+<tr><td><code>App</code> (<code>src/main.rs</code>)</td><td>All state: windows, panes, configuration, workers, the pending close</td></tr>
+<tr><td><code>src/app.rs</code></td><td>winit's handler: takes events, decides when to wake next</td></tr>
+<tr><td><code>src/app/*</code></td><td>Methods of <code>App</code>, one file for each topic</td></tr>
+<tr><td><code>src/ui.rs</code>, <code>src/ui/*</code></td><td>Pure layout: state in, rectangles, labels and click areas out</td></tr>
+<tr><td><code>src/scene.rs</code></td><td>The words both sides share: <code>Rect</code>, <code>Quad</code>, <code>Label</code>, <code>Scene</code></td></tr>
+<tr><td><code>src/render/*</code></td><td>Draws a <code>Scene</code>; see <a href="rendering.html">Renderer</a></td></tr>
+</table>
+<p>Files of <code>src/app/</code> that have their own pages: the <code>web*</code> files (<a href="browser-internals.html">Browser internals</a>), <code>voice.rs</code> (<a href="voice-internals.html">Voice engine</a>), <code>links.rs</code> (<a href="paths.html">Paths and links</a>), <code>previews.rs</code> (<a href="preview.html">Preview</a>) and <code>saving.rs</code> (<a href="sessions.html">Sessions and closing</a>).</p>
+
+<h2>State</h2>
+<p class="src">Source: <code>src/main.rs</code></p>
+<h3>App</h3>
+<p>There is one <code>App</code>, on the main thread.</p>
+<table>
+<tr><th>Fields</th><th>Meaning</th></tr>
+<tr><td><code>windows</code>, <code>panes</code></td><td>Every <code>Win</code> by window id, every <code>Pane</code> by its number</td></tr>
+<tr><td><code>config</code>, <code>theme</code>, <code>glass</code>, <code>saved_glass</code>, <code>font_size</code></td><td>Settings, and those that change while it runs</td></tr>
+<tr><td><code>gpu</code>, <code>early</code>, <code>prespawned</code></td><td>The GPU, and what was started before the event loop</td></tr>
+<tr><td><code>proxy</code>, <code>git</code></td><td>Ways to send events and to ask the status worker</td></tr>
+<tr><td><code>held</code>, <code>glass_flash</code>, <code>says</code></td><td>The held key, and short messages in the status bar</td></tr>
+<tr><td><code>restore</code>, <code>session_due</code>, <code>session_text</code></td><td><a href="sessions.html#how-saving-works">Sessions</a></td></tr>
+<tr><td><code>closing</code>, <code>closing_due</code>, <code>quit_session</code></td><td><a href="sessions.html#how-closing-works">A close under way</a></td></tr>
+<tr><td><code>paths</code>, <code>link_wait</code></td><td>Lookups of paths, and a click that waits for one</td></tr>
+<tr><td><code>views</code>, <code>browsers</code>, <code>browsing</code>, <code>tickets</code>, <code>stores</code>, <code>downloads</code></td><td>Previews and web pages</td></tr>
+<tr><td><code>voice</code>, <code>voice_session</code>, <code>voice_live</code>, <code>fn_hold</code></td><td>Voice typing</td></tr>
+</table>
+<h3>Win</h3>
+<table>
+<tr><th>Fields</th><th>Meaning</th></tr>
+<tr><td><code>window</code>, <code>surface</code>, <code>size</code>, <code>metrics</code></td><td>The winit window, its GPU surface, its size and the size of a cell</td></tr>
+<tr><td><code>tabs</code>, <code>active</code>, <code>recent</code>, <code>tab_scroll</code>, <code>reveal_active</code></td><td>The tabs, and what the tab bar shows</td></tr>
+<tr><td><code>rects</code></td><td>Areas of the panes that show in the active tab</td></tr>
+<tr><td><code>chrome</code></td><td>The last layout, with the key it was made for</td></tr>
+<tr><td><code>mods</code>, <code>cursor</code>, <code>hover</code>, <code>icon</code>, <code>drag</code>, <code>captured</code></td><td>Keyboard and mouse</td></tr>
+<tr><td><code>finder</code>, <code>history</code>, <code>find</code>, <code>glass_open</code>, <code>popup</code>, <code>tips</code></td><td>What is open over the panes</td></tr>
+<tr><td><code>sidebar</code>, <code>git</code></td><td>The side panels</td></tr>
+<tr><td><code>focused</code>, <code>focused_at</code>, <code>occluded</code>, <code>windowed_frame</code></td><td>Where the window stands, and its frame before full screen</td></tr>
+<tr><td><code>frame_ms</code>, <code>sync_redraw</code>, <code>missed</code></td><td>Timing of frames</td></tr>
+</table>
+<h3>Tab</h3>
+<p>A <code>Tab</code> has an <code>id</code>, a split <code>tree</code> of pane numbers, the pane with the <code>focus</code>, a <code>name</code> if one was given, the <code>rename</code> field while it is open, <code>bigger</code> (the web pane that fills the tab) and <code>hidden</code> (web panes out of sight).</p>
+<h3>Pane</h3>
+<p>A <code>Pane</code> has its terminal (<code>term</code>, shared with the parser thread), its <code>pty</code>, its grid and area, the title and directory, the state of the command that runs, status segments, the file its editor has open, and optionally a <code>preview</code> or a <code>web</code> page. Dropping the pane hangs up its program.</p>
+
+<h2>The event loop</h2>
+<p class="src">Source: <code>src/app.rs</code></p>
+<p><code>App</code> implements winit's <code>ApplicationHandler</code>.</p>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>resumed</code></td><td>Finishes the start: GPU, menu, Fn key, Quit, then the first windows. See <a href="architecture.html#startup-sequence">Architecture</a></td></tr>
+<tr><td><code>window_event</code></td><td>Events of one window</td></tr>
+<tr><td><code>user_event</code></td><td>Events from threads and from macOS</td></tr>
+<tr><td><code>about_to_wait</code></td><td>Does what is due and sets the next time to wake</td></tr>
+<tr><td><code>exiting</code></td><td>Ends voice, saves the session and the web stores, ends downloads, stops Chrome</td></tr>
+</table>
+<h3>Window events</h3>
+<table>
+<tr><th>Event</th><th>Reaction</th></tr>
+<tr><td>Close requested</td><td><code>ask_close_window</code></td></tr>
+<tr><td>Redraw requested</td><td><code>draw</code></td></tr>
+<tr><td>Keyboard, input method, modifiers</td><td><code>keyboard</code>, <code>ime</code>; modifiers are kept in <code>Win::mods</code></td></tr>
+<tr><td>Pointer moved, left, button, wheel</td><td>Hover, drags, clicks, scrolling</td></tr>
+<tr><td>Resized</td><td>Uses the window's present size, closes an open popup, lays out the panes</td></tr>
+<tr><td>Moved</td><td>Notes the frame for the session</td></tr>
+<tr><td>Scale changed</td><td>Measures the cells again</td></tr>
+<tr><td>Focused</td><td>Ends compositions and drags, closes menus, tells programs that asked for focus reports</td></tr>
+<tr><td>Occluded</td><td>Takes previews and web pages away while the window is out of sight; draws again when it shows</td></tr>
+</table>
+<h3>User events</h3>
+<table>
+<tr><th><code>UserEvent</code></th><th>Sent by</th><th>Meaning</th></tr>
+<tr><td><code>Pty(pane, event)</code></td><td>A pane's consumer thread</td><td>Output was parsed, or the program ended</td></tr>
+<tr><td><code>Git(pane, info)</code></td><td><code>nyx-git</code></td><td>Facts for the status bar</td></tr>
+<tr><td><code>Images(pane)</code></td><td>Image decoder</td><td>Pictures are ready</td></tr>
+<tr><td><code>Finder(window)</code>, <code>History(window)</code>, <code>Sidebar(window)</code></td><td>Their workers</td><td>Something was read</td></tr>
+<tr><td><code>GitPanel(window)</code></td><td>Git panel worker</td><td>Answers from the repository</td></tr>
+<tr><td><code>Open</code>, <code>Segment</code>, <code>Tabs</code>, <code>SelectTab</code>, <code>Web</code></td><td><code>nyx-instance</code></td><td><a href="sessions.html#requests">Requests</a> of other <code>nyx</code> processes</td></tr>
+<tr><td><code>Quit</code></td><td>macOS</td><td>Quit from the menu, the Dock or a logout</td></tr>
+<tr><td><code>Paths</code></td><td>Path lookups</td><td>It is known whether a path exists</td></tr>
+<tr><td><code>Preview</code>, <code>PreviewPage</code></td><td>Previews</td><td>A view has news, or a page was made</td></tr>
+<tr><td><code>Browser</code>, <code>ChromeCleared</code></td><td>Web pages</td><td>A page has news, or the Chrome profile was deleted</td></tr>
+<tr><td><code>Files(window, job, result)</code></td><td><code>nyx-files</code></td><td>A file operation of the sidebar ended</td></tr>
+<tr><td><code>Voice(session, event)</code></td><td><code>nyx-voice</code></td><td>Words, or a change of state</td></tr>
+<tr><td><code>Fn(key, time)</code></td><td>The key monitor</td><td>The Fn key</td></tr>
+</table>
+<h3>When it wakes</h3>
+<p><code>about_to_wait</code> collects the earliest of these times. With none, it sets <code>ControlFlow::Wait</code> and the app uses no processor time.</p>
+<ul>
+<li>A program that holds its frame back (synchronized update) has run out of time, or a frame must be tried again.</li>
+<li>The sidebar looks for changes, every 2 seconds while its window has the focus.</li>
+<li>A tip is due.</li>
+<li>The Git panel's "fetched … ago" changes, or GitHub is to be read again.</li>
+<li>A note of the sidebar or a message in the status bar goes away.</li>
+<li>A web page, a preview's file, the held Fn key or the voice session needs a look.</li>
+<li>The session is to be saved, or an editor's time to answer is over.</li>
+</ul>
+
+<h2>Keyboard</h2>
+<p class="src">Source: <code>src/app/keyboard.rs</code>, <code>src/app/shortcuts.rs</code>, <code>src/input.rs</code></p>
+<h3>Who gets a key</h3>
+<p><code>App::key</code> asks in this order. The first that has the keys takes the key.</p>
+<table>
+<tr><th>Order</th><th>Taker</th><th>Function</th></tr>
+<tr><td>1</td><td>Taking over a web page, and the voice shortcut, from anywhere</td><td><code>any_page_key</code>, <code>voice_key</code></td></tr>
+<tr><td>2</td><td>The name of a tab</td><td><code>rename_key</code></td></tr>
+<tr><td>3</td><td>A popup menu</td><td><code>popup_key</code></td></tr>
+<tr><td>4</td><td>The sidebar's menu</td><td><code>menu_key</code></td></tr>
+<tr><td>5</td><td>The sidebar's text field</td><td><code>field_key</code></td></tr>
+<tr><td>6</td><td>Finder</td><td><code>finder_key</code></td></tr>
+<tr><td>7</td><td>Command history</td><td><code>history_key</code></td></tr>
+<tr><td>8</td><td>Glass controls, for <kbd>Esc</kbd> only</td><td><code>key</code></td></tr>
+<tr><td>9</td><td>Git panel</td><td><code>git_key</code></td></tr>
+<tr><td>10</td><td>Sidebar</td><td><code>sidebar_key</code></td></tr>
+<tr><td>11</td><td>Search field of the pane</td><td><code>find_key</code></td></tr>
+<tr><td>12</td><td>A preview</td><td><code>preview_key</code></td></tr>
+<tr><td>13</td><td>A web page</td><td><code>web_key</code></td></tr>
+<tr><td>14</td><td>An editor (mode <code>?5522</code>), for the keys it takes</td><td><code>input::editor_key</code></td></tr>
+<tr><td>15</td><td><kbd>⌘</kbd> shortcuts, except those that edit the line</td><td><code>cmd_action</code>, then <code>run</code></td></tr>
+<tr><td>16</td><td><kbd>⇧</kbd> <kbd>PageUp</kbd>, <kbd>⇧</kbd> <kbd>PageDown</kbd>, <kbd>⇧</kbd> <kbd>Home</kbd>, <kbd>⇧</kbd> <kbd>End</kbd> on the main screen</td><td>Scrolls back</td></tr>
+<tr><td>17</td><td>The program</td><td><code>input::encode_key</code></td></tr>
+</table>
+<p>A key for the program scrolls to the bottom and clears the selection. In a pane whose program has ended, a key closes the pane.</p>
+<p><code>Win::taker</code> gives the same order as a value, and <code>Win::ime_wanted</code> follows it to decide on input methods. The three must be changed together.</p>
+<h3>Held keys</h3>
+<p class="src">Source: <code>src/held.rs</code></p>
+<p>When <kbd>↩</kbd> closes a menu and stays down, its repeats must not reach the shell. <code>Held</code> remembers who took the first press. A repeat counts only while the same taker still has the keys. <kbd>⌘</kbd> shortcuts pass, as each action says itself whether it repeats.</p>
+<h3>Actions and shortcuts</h3>
+<p class="src">Source: <code>src/actions.rs</code>, <code>src/app/running.rs</code></p>
+<p>An <code>Action</code> is a command without its key. <code>App::run</code> carries it out.</p>
+<table>
+<tr><th>Function</th><th>Keys it knows</th></tr>
+<tr><td><code>shortcut</code></td><td><kbd>⌘</kbd> with a character, with <kbd>⇧</kbd> or <kbd>⌃</kbd></td></tr>
+<tr><td><code>option_shortcut</code></td><td><kbd>⌥</kbd> <kbd>⌘</kbd> with a letter</td></tr>
+<tr><td><code>named_shortcut</code></td><td><kbd>⌘</kbd> with arrows, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>PageUp</kbd>, <kbd>PageDown</kbd></td></tr>
+<tr><td><code>in_search</code></td><td>Turns <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>G</kbd> into "previous match" while a search field is open</td></tr>
+<tr><td><code>Action::repeats</code></td><td>Whether holding the key repeats: stepping through tabs, focus, matches, prompts, text size and pages does</td></tr>
+</table>
+<p><code>App::choose</code> runs an action from the menu. It does what the name says, whatever has the focus: <strong>New web page</strong> opens one, also from a web pane where <kbd>⌘</kbd> <kbd>L</kbd> edits the address.</p>
+<p>The character is found by <code>input::shortcut_key</code>: first what macOS makes of the key under <kbd>⌘</kbd>, then the layout's own character, then the key at that place on a US keyboard. So shortcuts work on Russian or Greek layouts too.</p>
+<h3>Keys for programs</h3>
+<p class="src">Source: <code>src/input.rs</code></p>
+<p><code>encode_key</code> writes the sequences xterm uses, with modifiers as <code>CSI 1 ; m X</code>. It follows the program's cursor-key and keypad modes.</p>
+<table>
+<tr><th>Keys</th><th>Sent</th></tr>
+<tr><td><kbd>⌥</kbd> <kbd>←</kbd> / <kbd>⌥</kbd> <kbd>→</kbd></td><td><code>ESC b</code> / <code>ESC f</code></td></tr>
+<tr><td><kbd>⌥</kbd> <kbd>⌫</kbd> / <kbd>⌥</kbd> <kbd>⌦</kbd></td><td><code>ESC DEL</code> / <code>ESC d</code></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>←</kbd> / <kbd>⌘</kbd> <kbd>→</kbd></td><td><code>^A</code> / <code>^E</code></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>⌫</kbd> / <kbd>⌘</kbd> <kbd>⌦</kbd></td><td><code>^U</code> / <code>^K</code></td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>↩</kbd> or <kbd>⌘</kbd> <kbd>↩</kbd></td><td>Line feed</td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>Tab</kbd></td><td><code>CSI Z</code></td></tr>
+<tr><td><kbd>⌃</kbd> with a symbol or digit</td><td>Its control byte, from xterm's table</td></tr>
+</table>
+<p>An editor in mode <code>?5522</code> on the alternate screen gets <kbd>⌘</kbd> with <code>S Z C X A F G L / W</code>, and <kbd>⌘</kbd> or <kbd>⌥</kbd> with arrows, <kbd>⌫</kbd> and <kbd>⌦</kbd>, in the form of the kitty keyboard protocol. <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>F</kbd> and <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd> stay NyX's. From a field over the editor only <kbd>⌘</kbd> <kbd>S</kbd>, <kbd>⌘</kbd> <kbd>W</kbd>, <kbd>⌘</kbd> <kbd>F</kbd> and <kbd>⌘</kbd> <kbd>G</kbd> go on to it.</p>
+<p>A paste is wrapped in <code>CSI 200~</code> and <code>CSI 201~</code> when the program asked for that, with escape characters removed so the text cannot end the wrap. Otherwise line ends become carriage returns.</p>
+<h3>Input methods</h3>
+<p><code>App::ime</code> gives composed and finished text to the same takers. <code>sync_ime</code> turns input methods off where letters are commands, such as the lists of the Git panel; otherwise a method like Telex would hold letters back. The place of the caret is told to macOS so the candidate window opens beside it. <code>end_composition</code> drops a composition when the focus moves.</p>
+<p>The <a href="architecture.html#patched-winit">patched winit</a> keeps text from being lost here.</p>
+<h3>The Fn key</h3>
+<p class="src">Source: <code>src/app/fnkey.rs</code></p>
+<p>winit does not report Fn. An AppKit event monitor sees key and modifier events before any view and sends <code>UserEvent::Fn</code>. It passes every event on, works only while NyX is active, and needs no permission. See <a href="voice.html">Voice typing</a>.</p>
+
+<h2>Mouse</h2>
+<p class="src">Source: <code>src/app/mouse.rs</code>, <code>src/app/pointer.rs</code></p>
+<h3>A press</h3>
+<ol>
+<li>The chrome is brought up to date, so the click meets what is shown.</li>
+<li>A tab's name field ends and keeps the name. The sidebar's field is dropped, and the click goes no further.</li>
+<li>An open menu takes the click.</li>
+<li>If the button was down already, its release was lost: the old drag ends.</li>
+<li><code>chrome_click</code> looks at the <code>Hit</code> under the pointer. A click outside the finder, the history or the glass controls only closes them.</li>
+<li>A middle-click closes a tab, or opens a shell in a directory of the sidebar.</li>
+<li>What is left goes to the pane under the pointer, which gets the focus.</li>
+</ol>
+<h3>Capture</h3>
+<p><code>Capture</code> remembers which pane got which button. The release and the movements in between go to that pane, even outside of it. A release whose press the chrome took is swallowed, so a program never sees half a click.</p>
+<h3>Drags</h3>
+<table>
+<tr><th><code>Drag</code></th><th>Effect</th></tr>
+<tr><td><code>Fill</code>, <code>Blur</code></td><td>Glass sliders; written to the configuration at the release</td></tr>
+<tr><td><code>Divider</code></td><td>Changes the ratio of a split. Ends when another tab or other panes show</td></tr>
+<tr><td><code>Sidebar</code></td><td>Width of the sidebar</td></tr>
+</table>
+<p>Moving the window by the title bar is left to macOS (<code>drag_window</code>). A window that loses the focus ends its drags.</p>
+<h3>In a pane</h3>
+<ul>
+<li>One, two or three clicks within 400 ms select characters, a word or lines.</li>
+<li><kbd>⇧</kbd>-click extends the selection from its farther end.</li>
+<li>A program that asked for the mouse gets the events (<code>input::mouse_report</code>: SGR, SGR pixels, urxvt, UTF-8 or legacy). Holding <kbd>⇧</kbd> selects text instead, except in an editor.</li>
+<li><kbd>⌘</kbd>-click opens a <a href="paths.html">link or path</a>.</li>
+</ul>
+<h3>The wheel</h3>
+<p>It scrolls what is under the pointer: a menu, a palette, the Git panel, the sidebar, the tabs or a pane. An open menu or palette lets nothing behind it scroll. In a pane, a program that asked for the mouse gets wheel buttons 64 and 65; on the alternate screen it gets arrow keys, if that mode is on; otherwise the scrollback moves, three lines for each notch.</p>
+
+<h2>Output from a pane</h2>
+<p class="src">Source: <code>src/app/ptyevents.rs</code></p>
+<p><code>pane_output</code> handles one <code>Wakeup</code>. It asks for a redraw if the pane shows, then goes through the terminal's events:</p>
+<table>
+<tr><th>Event</th><th>Effect</th></tr>
+<tr><td>Title, title reset</td><td>Tab title. A title set by a running job counts only until the job ends</td></tr>
+<tr><td>Directory changed (OSC 7)</td><td>Reads the shell's directory again</td></tr>
+<tr><td>Command started, finished (OSC 133)</td><td>Times for the status bar, the directory for paths in its output, segments of the command go, the Git panel reads again</td></tr>
+<tr><td>Clipboard written, read (OSC 52)</td><td>Sets the clipboard, or answers with it</td></tr>
+<tr><td>Bell</td><td>Bounces the Dock icon once when the window has no focus</td></tr>
+<tr><td>User variable (OSC 1337)</td><td>Status segments, and what <a href="sessions.html#what-the-editor-tells">NyX's editor</a> reports</td></tr>
+</table>
+<p>Status lookups are limited by <code>GitRequests</code>: at most one is on its way and one more waits.</p>
+<p>When the program ends, the pane closes, unless it ended within a second of its start (<code>EARLY_EXIT</code>). Then it stays with a notice. A web pane does not need its program.</p>
+
+<h2>Layout of the window</h2>
+<p class="src">Source: <code>src/ui.rs</code></p>
+<h3>The contract</h3>
+<p><code>ui::build(&amp;UiState, &amp;mut dyn Measure) -&gt; Layout</code> has no side effects and knows nothing of windows, GPU or terminals. <code>Measure</code> tells the width of a text; the renderer provides it, and tests use a fake one.</p>
+<table>
+<tr><th>Field of <code>Layout</code></th><th>Meaning</th></tr>
+<tr><td><code>watermark</code></td><td>The mark behind the panes</td></tr>
+<tr><td><code>under</code></td><td>What is drawn below the terminal text: bars, tabs, dividers, dimming</td></tr>
+<tr><td><code>over</code></td><td>What is drawn above it: palettes, menus, tips, the Git panel over the panes</td></tr>
+<tr><td><code>hits</code></td><td>Pairs of a rectangle and a <code>Hit</code>; later ones lie on top</td></tr>
+<tr><td><code>fill_track</code>, <code>blur_track</code></td><td>The sliders, to turn a pointer position into a value</td></tr>
+<tr><td><code>tab_scroll</code></td><td>The first tab shown</td></tr>
+<tr><td><code>caret</code></td><td>The caret of a text field, for input methods</td></tr>
+</table>
+<p><code>Hit</code> has a value for everything that can be clicked. <code>Layout::hit</code> searches from the end. The same value drives the highlight under the pointer.</p>
+<p>All labels of a layer are drawn after all its rectangles. A label under a menu would show through it, so <code>build</code> leaves out labels that something covers.</p>
+<h3>When it is built</h3>
+<p class="src">Source: <code>src/app/chrome.rs</code></p>
+<p><code>chrome_key</code> collects all that the chrome shows in a <code>ChromeKey</code>. <code>update_chrome</code> builds a new layout only when the key differs from the last. Large parts have a revision number instead of their content, such as the lists of the finder. Typing in a shell therefore does not lay out the chrome.</p>
+<h3>Areas</h3>
+<table>
+<tr><th>Area</th><th>Size in points</th></tr>
+<tr><td>Title bar</td><td>46 high</td></tr>
+<tr><td>Status bar</td><td>36 high, with 12 around it and 4 more above</td></tr>
+<tr><td>Sidebar</td><td>160 to 640 wide, 240 at first; hidden when the panes would get less than 360</td></tr>
+<tr><td>Git panel</td><td>640 wide, 520 in a window under 1180; under 1000 it lies over the panes</td></tr>
+<tr><td>Panes</td><td>The rest (<code>Win::content</code>)</td></tr>
+</table>
+<p><code>relayout</code> divides this among the panes that show (<code>Tab::layout</code>) and gives each its new grid size. The padding is taken from inside each pane. Panes touch; the divider is drawn on the edge.</p>
+<h3>Focus</h3>
+<p><code>after_focus</code> runs after anything that may change the active tab or the focused pane. It ends compositions, closes the search and the menus of the old pane, notes the tab for its group, updates the window title, lays out and marks the session. Code that changes the focus passes the pane that had it before.</p>
+
+<h2>Title bar</h2>
+<p class="src">Source: <code>src/ui/titlebar.rs</code>, <code>src/ui/tabbar.rs</code></p>
+<p>The title bar first tries its chips with words and then without. <code>TabBar::plan</code> says what the tabs look like in the room left. The words stay only if the tabs look the same with them; so do the last three chips. Buttons go only when the plan is <code>crowded</code>: not even the active tab and "+N" fit.</p>
+<p>A plan is a list of parts: <code>Tray</code>, <code>Chip</code>, <code>Plus</code>, <code>Rule</code> and <code>Alone</code>. Ways to save room are tried in order, and the one that shows the most tabs wins, the earliest on a tie. So more room never shows fewer tabs. <code>src/ui/tabbar_layout_tests.rs</code> checks such properties at many widths.</p>
+<table>
+<tr><th>Tab</th><th>Natural width</th><th>Smallest</th></tr>
+<tr><td>Session</td><td>128</td><td>84</td></tr>
+<tr><td>File</td><td>112</td><td>76</td></tr>
+<tr><td>Web page</td><td>146</td><td>90</td></tr>
+</table>
+<p>A tab being renamed has a field of 120 to 260 points. Icons are made of rounded rectangles; there are no image files.</p>
+
+<h2>Commands, menus and tips</h2>
+<p class="src">Source: <code>src/commands.rs</code>, <code>src/popup.rs</code>, <code>src/ui/menu.rs</code>, <code>src/tips.rs</code></p>
+<p><code>commands::TABLE</code> has the name, the keys, the chip and the group of each command. The menu, the chips and the tips all read it, and a test presses the keys it shows.</p>
+<p><code>Now</code> describes the present state. <code>Now::name</code> gives the name that fits ("Hide sidebar"), and <code>Now::acts</code> says whether the command can do something; if not, it is dim.</p>
+<table>
+<tr><th>Popup</th><th>Opened by</th><th>Rows</th></tr>
+<tr><td><code>Commands</code></td><td>The menu button</td><td>All commands by group, filtered by what is typed</td></tr>
+<tr><td><code>Engines</code></td><td>The engine in a page's address row</td><td>WebKit or Chrome. Private pages stay in WebKit</td></tr>
+<tr><td><code>Languages</code></td><td>The language in the status bar</td><td>The languages of voice typing</td></tr>
+</table>
+<p>An open popup is refreshed when things change, and the highlight stays on its command. The sidebar's menu shares the drawing, scrolling and placing (<code>src/sidebar_menu.rs</code>). Menus stay between the title bar and the status bar.</p>
+<p><code>Tips</code> shows a tip after the pointer has rested for 500 ms. <code>tip_place</code> puts it under or over the button, or beside it, and keeps clear of web views, which would hide it.</p>
+<h3>Adding a command</h3>
+<ol>
+<li>Add a value to <code>Action</code>, and its key in <code>shortcut</code> or <code>option_shortcut</code>.</li>
+<li>Carry it out in <code>App::run</code>.</li>
+<li>Add a row to <code>commands::TABLE</code>, and to <code>Now</code> if its name or use depends on the state.</li>
+<li>If it has a button, add a <code>Hit</code>, draw it in <code>src/ui/</code> and handle it in <code>chrome_click</code>.</li>
+</ol>
+
+<h2>Over the panes</h2>
+<p class="src">Source: <code>src/ui/overlays.rs</code>, <code>src/ui/palette.rs</code>, <code>src/app/palettes.rs</code>, <code>src/app/fields.rs</code></p>
+<table>
+<tr><th>Part</th><th>Notes</th></tr>
+<tr><td>Dividers and dimming</td><td>A thin line, and an 8% dark layer on panes without the focus. Web pages are not dimmed</td></tr>
+<tr><td>Preview chip</td><td><strong>Preview</strong> or <strong>Source</strong> at the top right of a file that can be <a href="preview.html">previewed</a></td></tr>
+<tr><td>Search field</td><td>At the top right of its pane, 320 wide, with the count of matches</td></tr>
+<tr><td>Finder and history</td><td>Share one frame, 680 wide, with up to 9 rows (<code>FINDER_ROWS</code>); fewer in a low window</td></tr>
+<tr><td>Glass controls</td><td>Under the title bar, at the right</td></tr>
+</table>
+<p>WebKit views are real macOS views and lie above everything NyX draws. While a palette, a menu or the glass controls are open, or the window is out of sight, they are taken away (<code>Win::panes_covered</code>).</p>
+
+<h2>Drawing a frame</h2>
+<p class="src">Source: <code>src/app/chrome.rs</code>, <code>src/app/win.rs</code></p>
+<p><code>App::draw</code> does the following:</p>
+<ol>
+<li>Searches again if the text of a searched pane changed.</li>
+<li>Lets the sidebar and the Git panel follow the focused pane.</li>
+<li>Updates the chrome, and what is under the pointer.</li>
+<li>Builds the <code>Scene</code> and gives it to the renderer. The text of panes with a preview or a web page is left out.</li>
+<li>Puts previews and web pages in their places.</li>
+<li>Smooths the processor time of the frame for the status bar, which shows it at most twice a second.</li>
+</ol>
+<p>If the frame could not be shown, <code>retry_at</code> plans another: after 8 ms, then twice as long each time, up to a second. A window said to be out of sight is tried once a second, 16 times.</p>
+
+<h2>Glass and watermark</h2>
+<p class="src">Source: <code>src/backdrop.rs</code>, <code>src/watermark.rs</code>, <code>src/app/native.rs</code></p>
+<p>The opacity is the alpha of the clear colour. The blur is a <code>CABackdropLayer</code> of NyX's own under the content, with the window's corner radius. A wide blur works on a smaller picture to save work. If this macOS has no such layer, the window server's blur is used (<code>CGSSetWindowBackgroundBlurRadius</code>).</p>
+<p>The watermark is made once for a size on the processor: a faint tint, a soft shadow inside the letters and a light line below them. Cells with a background cover it.</p>
+<p><code>set_glass</code> changes all windows at once. <code>save_glass</code> writes to the configuration when a slider is let go.</p>
+
+<h2>Splits</h2>
+<p class="src">Source: <code>src/panes.rs</code></p>
+<p><code>Tree</code> is a binary tree. A leaf is a pane number; a split has a direction and the share of its first child, between 0.1 and 0.9.</p>
+<table>
+<tr><th>Function</th><th>Use</th></tr>
+<tr><td><code>split</code>, <code>remove</code>, <code>replace</code></td><td>Change the tree. Removing a pane puts its sibling in the split's place</td></tr>
+<tr><td><code>layout</code>, <code>layout_without</code></td><td>Areas of the panes, on whole pixels, with or without hidden ones</td></tr>
+<tr><td><code>dividers</code>, <code>set_ratio</code></td><td>The lines to drag, known by their route from the root</td></tr>
+<tr><td><code>walk</code>, <code>from_walk</code></td><td>To and from the flat list in the session file, at most 64 levels deep</td></tr>
+<tr><td><code>neighbor</code></td><td>The pane on one side: the nearest, then the one that shares the longest edge</td></tr>
+</table>
+
+<h2>Opening windows, tabs and panes</h2>
+<p class="src">Source: <code>src/app/opening.rs</code></p>
+<ul>
+<li><code>create_window</code> makes a dark, transparent, hidden window that fits the grid. <code>show_window</code> draws the first frame and then shows it, so an empty window is never seen.</li>
+<li><code>add_tab</code> and <code>split</code> start a shell in the directory of the focused pane.</li>
+<li><code>open_file</code> opens a file in NyX's editor, or in the one set by <code>[finder] editor</code>. <code>select_open_file</code> first looks for a tab that has the file open. Two paths are the same file if they are equal or have the same device and inode.</li>
+<li><code>spawn_pane</code> starts the program, and <code>start_pane</code> connects it to a terminal. If a program cannot start, the pane stays and says why.</li>
+<li>Problems in the configuration are shown in the first pane.</li>
+</ul>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>src/tests.rs</code>, <code>src/ui/tests.rs</code>, <code>src/ui/tabbar_layout_tests.rs</code></p>
+<p><code>src/tests.rs</code> checks the app's helpers without a window: frames tried again, what a field passes on to the editor, <kbd>⌘</kbd>-click on links, the size of a new window, mouse capture, the notices of panes that ended. The layout tests build the chrome with a fake <code>Measure</code> and look at rectangles and hits. The modules with plain state have their tests in the same file. See <a href="development.html">Building and testing</a>.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="architecture.html">Architecture</a>, <a href="rendering.html">Renderer</a>, <a href="pty.html">Shell I/O</a>, <a href="engine.html">Terminal engine</a></li>
+<li><a href="sessions.html">Sessions and closing</a>: saving, closing and the instance protocol</li>
+<li><a href="shortcuts.html">Shortcuts and menus</a>: all keys, for users</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

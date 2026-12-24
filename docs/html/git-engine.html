@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git engine (nyx-git) - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Git engine (nyx-git)</h1>
+<p class="lead">The <code>nyx-git</code> crate reads and changes Git repositories through the <code>git</code> program, and reads and changes pull requests through the GitHub CLI, <code>gh</code>. This page covers every module, the exact commands and queries, the parsers, the commit graph, errors and time limits. It also covers <code>src/git.rs</code>, the separate worker that feeds the status bar and the sidebar.</p>
+
+<p>For the panel built on top of this crate, see <a href="git.html">Git panel</a> (how to use it) and <a href="git-internals.html">Git panel internals</a> (screens, jobs and state).</p>
+
+<h2>Two pieces of Git code</h2>
+<p>NyX runs git from two places that share no code. They have different jobs and different safety rules.</p>
+<table>
+<tr><th></th><th><code>crates/nyx-git</code></th><th><code>src/git.rs</code></th></tr>
+<tr><td>Serves</td><td>The Git panel</td><td>The status bar, the sidebar's change marks, and questions about a pane's shell and its foreground job</td></tr>
+<tr><td>Runs when</td><td>The panel asks for something</td><td>Pane output, focus and similar events, for any folder a shell is in</td></tr>
+<tr><td>Status format</td><td>Porcelain v2, with line counts</td><td>Porcelain v1, names and states only</td></tr>
+<tr><td>Threads</td><td>None of its own beyond short helper threads; every call blocks its caller</td><td>A long-lived worker thread with up to four git runs at a time</td></tr>
+<tr><td>Time limit</td><td>180 s for commands that talk to a remote; none for local ones</td><td>2 s for each query</td></tr>
+<tr><td>Repository config</td><td>Used as it is</td><td>Checked first; <code>git status</code> is not run if the repository's own config could start a program</td></tr>
+</table>
+<p>One more direct use of git exists in the panel: <code>src/gitpanel/shared.rs</code> runs <code>git remote</code> beside the status to learn whether the repository has any remote, since the crate has no cheap call for that.</p>
+
+<h2>Design of the crate</h2>
+<p class="src">Source: <code>crates/nyx-git/src/lib.rs</code>, <code>crates/nyx-git/Cargo.toml</code></p>
+<ul>
+<li><strong>The command-line programs are the only back end.</strong> There is no libgit2, no HTTP client and no token handling. The user's git configuration, hooks, credential helpers and <code>gh</code> sign-in apply as they do in a terminal.</li>
+<li><strong>No shell.</strong> Programs are started with an argument list, never through <code>sh -c</code>.</li>
+<li><strong>Machine-readable output.</strong> The crate asks for <code>-z</code>, porcelain v2 and NUL-separated <code>--format</code> strings. File names with spaces, quotes or newlines cannot break a record.</li>
+<li><strong>Parsers are pure functions over bytes</strong> (or JSON values), kept apart from the code that runs a program, so they are tested on fixtures.</li>
+<li><strong>Every call blocks.</strong> The caller must be on a worker thread.</li>
+<li><strong>Paths keep their exact bytes.</strong> They are <code>PathBuf</code>. Text that is only shown, such as diff lines and commit messages, is converted lossily to <code>String</code>.</li>
+</ul>
+<p>The dependencies are <code>libc</code> (process groups, <code>poll</code>, <code>fcntl</code>), <code>serde</code> and <code>serde_json</code>.</p>
+
+<h3>Module map</h3>
+<table>
+<tr><th>Module</th><th>What it holds</th></tr>
+<tr><td><code>lib</code></td><td>Crate documentation and the public re-exports. All modules but <code>github</code> are private.</td></tr>
+<tr><td><code>run</code></td><td>Starting <code>git</code>, <code>gh</code> and <code>ssh</code>; pipes, output caps, time limits; the check of revision arguments</td></tr>
+<tr><td><code>repo</code></td><td><code>Repo</code>, the handle to a working tree; <code>open</code>, <code>init</code>; branch and tag name checks</td></tr>
+<tr><td><code>error</code></td><td><code>Error</code>, <code>Result</code>, and the sorting of git's stderr into error cases</td></tr>
+<tr><td><code>status</code></td><td>HEAD, upstream, the changed files in three groups; stage, unstage, commit</td></tr>
+<tr><td><code>diff</code></td><td>The diff model, the unified diff parser, side-by-side pairing, working-tree diffs</td></tr>
+<tr><td><code>words</code></td><td>Word-level changes inside a pair of diff lines</td></tr>
+<tr><td><code>log</code></td><td>Commits, paging, filtering, refs on commits, a commit's detail, tags</td></tr>
+<tr><td><code>graph</code></td><td>The commit graph's lanes and edges</td></tr>
+<tr><td><code>branch</code></td><td>Local and remote branches, the base branch, remote URLs, push targets, branch actions</td></tr>
+<tr><td><code>sync</code></td><td>Fetch, pull, push, force push</td></tr>
+<tr><td><code>github</code></td><td>Pull requests, reviews, checks and the disk cache; see <a href="#github">GitHub</a></td></tr>
+</table>
+
+<h3>A short example</h3>
+<pre><code>use nyx_git::{Repo, LogQuery, Graph};
+
+let repo = Repo::open("/path/to/checkout")?;
+let status = repo.status()?;
+println!("{} on {:?}, {} staged", repo.name(), status.head, status.staged.len());
+
+let commits = repo.log(&amp;LogQuery::default())?;
+let mut graph = Graph::new();
+for commit in &amp;commits {
+    let row = graph.row(&amp;commit.sha, &amp;commit.parents);
+    println!("lane {} {}", row.lane, commit.subject);
+}</code></pre>
+
+<h3>Public names</h3>
+<table>
+<tr><th>From</th><th>Exported at the crate root</th></tr>
+<tr><td><code>repo</code></td><td><code>Repo</code></td></tr>
+<tr><td><code>error</code></td><td><code>Error</code>, <code>Result</code></td></tr>
+<tr><td><code>status</code></td><td><code>Status</code>, <code>Head</code>, <code>Upstream</code>, <code>Operation</code>, <code>Group</code>, <code>FileChange</code>, <code>FileStatus</code>, <code>LineCounts</code></td></tr>
+<tr><td><code>diff</code></td><td><code>Diff</code>, <code>FileDiff</code>, <code>Hunk</code>, <code>DiffLine</code>, <code>LineKind</code>, <code>DiffLimits</code>, <code>SplitRow</code>, <code>parse_diff</code>, <code>split_rows</code></td></tr>
+<tr><td><code>log</code></td><td><code>Commit</code>, <code>CommitDetail</code>, <code>LogQuery</code>, <code>LogScope</code>, <code>RefKind</code>, <code>RefLabel</code></td></tr>
+<tr><td><code>graph</code></td><td><code>Graph</code>, <code>GraphRow</code>, <code>Edge</code></td></tr>
+<tr><td><code>branch</code></td><td><code>Branch</code>, <code>Branches</code>, <code>Remote</code>, <code>RemoteBranch</code>, <code>RemoteUrl</code>, <code>PushTarget</code>, <code>UniqueCommits</code></td></tr>
+<tr><td><code>sync</code></td><td><code>PushMode</code></td></tr>
+</table>
+<p>The types the panel keeps on disk (<code>Status</code>, <code>Branches</code>, <code>Commit</code>, <code>Diff</code> and what they hold) also implement serde's <code>Serialize</code> and <code>Deserialize</code>.</p>
+
+<h2>Running programs</h2>
+<p class="src">Source: <code>crates/nyx-git/src/run.rs</code></p>
+
+<h3>The git command line</h3>
+<p><code>Git::new(dir, read_only)</code> builds every git call. It starts <code>git</code> from <code>PATH</code> in the given folder with these arguments first:</p>
+<pre><code>git [--no-optional-locks] -c core.quotepath=off -c color.ui=false -c core.pager=cat …</code></pre>
+<p>The environment is set so that output is stable and nothing waits for a person:</p>
+<table>
+<tr><th>Variable</th><th>Value</th><th>Why</th></tr>
+<tr><td><code>LC_ALL</code>, <code>LANGUAGE</code></td><td><code>C</code></td><td>English messages, which the error sorting matches on</td></tr>
+<tr><td><code>GIT_TERMINAL_PROMPT</code></td><td><code>0</code></td><td>Git fails rather than ask for a password</td></tr>
+<tr><td><code>GIT_PAGER</code>, <code>PAGER</code></td><td><code>cat</code></td><td>No pager</td></tr>
+<tr><td><code>GIT_EDITOR</code></td><td><code>true</code></td><td>An editor never opens</td></tr>
+<tr><td><code>GIT_LITERAL_PATHSPECS</code></td><td><code>1</code></td><td>Paths are file names, never globs or <code>:(magic)</code></td></tr>
+<tr><td><code>GIT_OPTIONAL_LOCKS</code></td><td><code>0</code>, read-only calls only</td><td>A status in the panel does not compete with the user's own git for <code>index.lock</code></td></tr>
+</table>
+<p>These variables are removed, since a shell that started NyX may have set them and they would point git elsewhere: <code>GIT_DIR</code>, <code>GIT_WORK_TREE</code>, <code>GIT_INDEX_FILE</code>, <code>GIT_OBJECT_DIRECTORY</code>, <code>GIT_ALTERNATE_OBJECT_DIRECTORIES</code>, <code>GIT_COMMON_DIR</code>, <code>GIT_NAMESPACE</code>, <code>GIT_PREFIX</code>, <code>GIT_EXTERNAL_DIFF</code>, <code>GIT_DIFF_OPTS</code>.</p>
+<p>Standard input is closed unless the call feeds data. Each process leads its own process group, so a time-out can also kill <code>ssh</code>, a remote helper or a hook.</p>
+
+<h3>Builder methods</h3>
+<table>
+<tr><th>Method</th><th>Effect</th></tr>
+<tr><td><code>arg</code>, <code>args</code></td><td>Add arguments</td></tr>
+<tr><td><code>stdin(data)</code></td><td>Feed bytes on standard input (commit and tag messages)</td></tr>
+<tr><td><code>timeout(d)</code></td><td>Kill the whole process group after <code>d</code></td></tr>
+<tr><td><code>max_stdout(n)</code></td><td>Keep at most <code>n</code> bytes, then close the pipe</td></tr>
+<tr><td><code>output()</code></td><td>Run to the end; return status, stdout, stderr and whether stdout was cut</td></tr>
+<tr><td><code>run()</code></td><td>As <code>output</code>, but a failure becomes a sorted <code>Error</code> and success gives stdout</td></tr>
+<tr><td><code>stream()</code></td><td>Start git and read its output as it comes; used by the log</td></tr>
+</table>
+<p><code>Repo</code> offers three starting points: <code>read()</code> (read-only), <code>write()</code>, and <code>network()</code> (not read-only, with the network time limit).</p>
+
+<h3>The read loop</h3>
+<p><code>run_process</code> runs git, gh and ssh to the end on the calling thread:</p>
+<ol>
+<li>It starts the program. Data for standard input is written by a helper thread that is not joined, so a program that never reads it cannot hold up the call.</li>
+<li>Both output pipes are set non-blocking. The loop reads what is there, checks whether the program has exited, then waits with <code>poll</code> for at most 20 ms.</li>
+<li>When the program has exited, the loop reads what is left in the pipes and returns. It does not wait for the pipes to close. A hook may leave a background process that holds them open, and that must not hang the call.</li>
+<li>When the deadline passes, the process group gets <code>SIGKILL</code>, the program is reaped, and the call returns <code>Error::TimedOut</code>.</li>
+</ol>
+<p>Past the stdout cap the pipe is closed, which stops git with <code>SIGPIPE</code>. A cut run that ended that way counts as a success. Stderr is always capped at 1 MB. If git fails and stderr is blank, the error is taken from stdout, because some refusals go there (such as "nothing to commit").</p>
+<p><code>Stream</code> is the incremental form. <code>stop()</code> closes the pipe and kills the group; <code>finish()</code> waits and checks the exit status; dropping an unfinished stream kills it. A helper thread drains stderr. A stream has no time limit.</p>
+
+<h3>Argument safety</h3>
+<p><code>check_rev</code> refuses a revision, branch or remote name that is empty, starts with <code>-</code>, or holds a control character. The error is <code>InvalidName</code>. Without this, a branch named like an option could be read as one. Paths always follow a <code>--</code>.</p>
+
+<h2>Opening a repository</h2>
+<p class="src">Source: <code>crates/nyx-git/src/repo.rs</code></p>
+<p><code>Repo</code> holds the root of the working tree, its git directory and the network time limit. It keeps no other state, so it is cheap to clone and every call reads the repository afresh.</p>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>Repo::open(dir)</code></td><td>Runs <code>git rev-parse --show-toplevel</code> in <code>dir</code>, then <code>git rev-parse --absolute-git-dir</code> in the root. These are two calls because a folder name may hold a newline. A bare repository, or a folder inside <code>.git</code>, gives <code>NotARepository</code>.</td></tr>
+<tr><td><code>Repo::init(dir)</code></td><td>Runs <code>git init --quiet</code>, then opens it. The first branch's name comes from the user's <code>init.defaultBranch</code>.</td></tr>
+<tr><td><code>root()</code>, <code>git_dir()</code></td><td>The two paths. In a linked worktree, <code>git_dir</code> is its folder under the main repository's <code>.git/worktrees</code>.</td></tr>
+<tr><td><code>name()</code></td><td>The root folder's name</td></tr>
+<tr><td><code>set_network_timeout(d)</code></td><td>Changes the limit for remote commands; 180 s by default</td></tr>
+</table>
+<p>New branch names are checked with <code>git check-ref-format --branch</code>, after refusing empty names, a leading <code>-</code>, <code>@{</code>, control characters and the name <code>HEAD</code>. New tag names are checked with <code>git check-ref-format refs/tags/&lt;name&gt;</code>.</p>
+
+<h2>Status</h2>
+<p class="src">Source: <code>crates/nyx-git/src/status.rs</code></p>
+
+<h3>What is run</h3>
+<p><code>Repo::status()</code> runs its reads side by side in a thread scope:</p>
+<pre><code>git status --porcelain=v2 -z --branch --untracked-files=all --find-renames
+git diff &lt;diff options&gt; --cached --numstat -z
+git diff &lt;diff options&gt; --numstat -z
+(the base branch; see Branches)</code></pre>
+<p>The shared diff options make output independent of the user's diff settings. They are used for every diff the crate reads:</p>
+<pre><code>--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/
+--no-relative --find-renames --submodule=short</code></pre>
+<p>If the status or either diff fails, the whole call fails. If only the base branch cannot be read, <code>base</code> is <code>None</code>.</p>
+
+<h3>The Status type</h3>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>head</code></td><td><code>Head::Branch { name, sha }</code> (<code>sha</code> is <code>None</code> before the first commit) or <code>Head::Detached { sha }</code></td></tr>
+<tr><td><code>upstream</code></td><td>Name, <code>ahead</code>, <code>behind</code>, and <code>gone</code> when it is configured but no longer exists</td></tr>
+<tr><td><code>base</code></td><td>The base branch's name</td></tr>
+<tr><td><code>last_fetch</code></td><td>The modification time of <code>FETCH_HEAD</code> in this working tree's git directory</td></tr>
+<tr><td><code>operation</code></td><td>A merge, rebase, cherry-pick, revert or bisect in progress</td></tr>
+<tr><td><code>staged</code>, <code>unstaged</code>, <code>untracked</code></td><td>Lists of <code>FileChange</code>. Conflicted files are in <code>unstaged</code>. Untracked files are listed one by one, not as folders.</td></tr>
+</table>
+<p>A <code>FileChange</code> holds the path, the original path of a rename or copy, the status, line counts, and the <code>binary</code> and <code>conflicted</code> flags. <code>paths()</code> returns both paths of a rename, so it can be staged or unstaged as one. Line counts are <code>None</code> for binary and untracked files.</p>
+<p>The helpers are <code>is_clean()</code> and <code>has_conflicts()</code>.</p>
+
+<h3>Parsing porcelain v2</h3>
+<p><code>parse_porcelain</code> splits the output at NUL and looks at each record's first byte.</p>
+<table>
+<tr><th>Record</th><th>Read as</th></tr>
+<tr><td><code># branch.oid</code></td><td>HEAD's SHA; <code>(initial)</code> means no commit yet</td></tr>
+<tr><td><code># branch.head</code></td><td>The branch; <code>(detached)</code> means none</td></tr>
+<tr><td><code># branch.upstream</code></td><td>The upstream's name</td></tr>
+<tr><td><code># branch.ab +N -M</code></td><td>Ahead and behind. If git names an upstream but prints no such line, the upstream is gone.</td></tr>
+<tr><td><code>1 XY …</code></td><td>An ordinary change; the path follows eight fields. <code>X</code> is the staged side, <code>Y</code> the unstaged side, so one file may be in both lists.</td></tr>
+<tr><td><code>2 XY …</code></td><td>A rename or copy; the path follows nine fields and the original path is the next record</td></tr>
+<tr><td><code>u XY …</code></td><td>A conflict; the path follows ten fields. Goes to <code>unstaged</code> as <code>Unmerged</code>.</td></tr>
+<tr><td><code>? path</code></td><td>Untracked</td></tr>
+<tr><td>Anything else</td><td>Skipped, so ignored files and records from later versions of git do no harm</td></tr>
+</table>
+<p>The numstat output is <code>added TAB removed TAB path</code>. For a rename the path is empty and the old and new names follow as two records. Binary files have <code>-</code> for both counts. Counts are joined to files by the new path.</p>
+
+<h3>File status letters</h3>
+<table>
+<tr><th>Letter</th><th><code>FileStatus</code></th><th>Letter</th><th><code>FileStatus</code></th></tr>
+<tr><td><code>M</code></td><td><code>Modified</code></td><td><code>C</code></td><td><code>Copied</code></td></tr>
+<tr><td><code>A</code></td><td><code>Added</code></td><td><code>T</code></td><td><code>TypeChanged</code></td></tr>
+<tr><td><code>D</code></td><td><code>Deleted</code></td><td><code>U</code></td><td><code>Unmerged</code></td></tr>
+<tr><td><code>R</code></td><td><code>Renamed</code></td><td><code>?</code></td><td><code>Untracked</code></td></tr>
+</table>
+
+<h3>Operations in progress</h3>
+<p>These come from marker files in the git directory, checked in this order: <code>rebase-merge</code> or <code>rebase-apply</code> (rebase), <code>MERGE_HEAD</code>, <code>CHERRY_PICK_HEAD</code>, <code>REVERT_HEAD</code>, <code>BISECT_LOG</code>.</p>
+
+<h3>Stage, unstage and commit</h3>
+<table>
+<tr><th>Method</th><th>Command</th></tr>
+<tr><td><code>stage(paths)</code></td><td><code>git add -- &lt;paths&gt;</code>, which also stages deletions</td></tr>
+<tr><td><code>unstage(paths)</code></td><td><code>git reset --quiet -- &lt;paths&gt;</code>, which also works before the first commit</td></tr>
+<tr><td><code>stage_all()</code></td><td><code>git add --all</code></td></tr>
+<tr><td><code>commit(message)</code></td><td><code>git commit --quiet --cleanup=whitespace --file=-</code> with the message on standard input, then <code>git rev-parse --verify HEAD</code> for the new SHA</td></tr>
+</table>
+<p>An empty list of paths does nothing. A blank commit message is refused before git runs. Hooks run as usual, and lines that start with <code>#</code> are kept.</p>
+
+<h2>Diffs</h2>
+<p class="src">Source: <code>crates/nyx-git/src/diff.rs</code></p>
+<p>One model serves the working tree, commits and pull requests: a <code>Diff</code> holds files, a <code>FileDiff</code> holds hunks, a <code>Hunk</code> holds lines.</p>
+
+<h3>Types</h3>
+<table>
+<tr><th>Type</th><th>Fields worth knowing</th></tr>
+<tr><td><code>Diff</code></td><td><code>files</code> in git's order; <code>truncated</code> when anything was left out</td></tr>
+<tr><td><code>FileDiff</code></td><td><code>old_path</code>, <code>new_path</code>, <code>status</code>, <code>old_mode</code>, <code>new_mode</code>, <code>similarity</code>, <code>binary</code>, <code>hunks</code>, <code>added</code>, <code>removed</code>, <code>truncated</code>. <code>path()</code> gives the path to show; <code>mode_changed()</code> compares the modes.</td></tr>
+<tr><td><code>Hunk</code></td><td>The whole <code>header</code> line, start and count on both sides, <code>lines</code></td></tr>
+<tr><td><code>DiffLine</code></td><td><code>kind</code> (context, added, removed), <code>old_line</code>, <code>new_line</code>, <code>text</code> without its marker, <code>changes</code> (byte ranges of changed words), <code>no_newline</code></td></tr>
+<tr><td><code>SplitRow</code></td><td>For a side-by-side view: indices into the hunk's lines for the left and the right column</td></tr>
+</table>
+
+<h3>Limits</h3>
+<p><code>DiffLimits::default()</code> keeps 20,000 lines over all files and 8 MB of diff text. Past the line limit, lines are still counted in <code>added</code> and <code>removed</code> but not kept. Past the byte limit git is stopped, so the counts cover only what was read. In both cases <code>truncated</code> is set on the file and on the diff.</p>
+
+<h3>Working-tree diffs</h3>
+<p><code>Repo::file_diff(change, group, limits)</code> gives the diff of one file:</p>
+<ul>
+<li><strong>Staged:</strong> <code>git diff &lt;diff options&gt; --cached -- &lt;paths&gt;</code>. Both paths of a rename are passed, so it shows as a rename.</li>
+<li><strong>Unstaged:</strong> the same without <code>--cached</code>.</li>
+<li><strong>Untracked:</strong> git is not run. The file is read directly and shown as all added. A NUL byte in the first 8,000 bytes makes it binary. A symlink shows its target text with mode <code>120000</code>. A nested repository shows no lines and mode <code>160000</code>.</li>
+</ul>
+
+<h3>The unified diff parser</h3>
+<p><code>parse_diff(bytes, limits)</code> goes through the text line by line. It accepts:</p>
+<ul>
+<li><code>git diff</code> and <code>git show</code> output with <code>diff --git</code> headers, modes, renames, copies and binary markers;</li>
+<li>combined diffs of a conflict (<code>diff --cc</code>, <code>@@@</code> hunks), where a line removed from any parent counts as removed, and old line numbers are not given;</li>
+<li>plain <code>---</code>/<code>+++</code> diffs from other tools;</li>
+<li>a bare list of hunks with no file header, such as one file of a GitHub patch, which gives one file with no paths.</li>
+</ul>
+<p>Details that matter:</p>
+<ul>
+<li>A hunk ends when the line counts in its header are used up. A removed line whose text starts with <code>--</code> is therefore not taken for a <code>---</code> header.</li>
+<li>Quoted names are decoded, C escapes and octal bytes included.</li>
+<li>An unquoted <code>diff --git a/x b/y</code> line with spaces in the names is ambiguous. The parser first tries two equal halves; the <code>---</code>, <code>+++</code> or <code>rename</code> lines that follow correct a wrong guess.</li>
+<li>An empty line inside a hunk is an empty context line (<code>diff.suppressBlankEmpty</code>).</li>
+<li><code>\ No newline at end of file</code> sets <code>no_newline</code> on the line before it.</li>
+</ul>
+
+<h3>Pairing lines</h3>
+<p>In each run of removed lines followed by added lines, the first removed line is paired with the first added line, the second with the second, and so on. Lines left over have an empty cell opposite. <code>split_rows(hunk)</code> returns these rows for a split view. The word highlights use the same pairs, so both views agree.</p>
+
+<h2>Word-level changes</h2>
+<p class="src">Source: <code>crates/nyx-git/src/words.rs</code></p>
+<p>For each pair, <code>changes(old, new)</code> finds the parts that differ:</p>
+<ol>
+<li>Each line is split into tokens: a word (letters, digits, <code>_</code>), a run of whitespace, or a single other character.</li>
+<li>The common start and end are set aside.</li>
+<li>The middle is compared by longest common subsequence, if the table has at most 100,000 cells. A larger middle is marked as changed as a whole.</li>
+<li>Changed tokens are joined into byte ranges. Whitespace between two changed tokens is taken in, so <code>foo bar</code> to <code>baz qux</code> is one change.</li>
+</ol>
+<p>No ranges are given when the lines are equal, when either is longer than 10,000 bytes, or when they share nothing but whitespace: marking all of both lines would say no more than the line colours do. Ranges always fall on character boundaries.</p>
+
+<h2>Commit log</h2>
+<p class="src">Source: <code>crates/nyx-git/src/log.rs</code></p>
+
+<h3>Queries</h3>
+<p><code>Repo::log(&amp;LogQuery)</code> returns one page of commits.</p>
+<table>
+<tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>scope</code></td><td><code>Head</code></td><td><code>Head</code>: history of HEAD. <code>All</code>: <code>--branches --remotes --tags HEAD</code>, so no stashes or notes. <code>Rev(s)</code>: one revision.</td></tr>
+<tr><td><code>skip</code></td><td>0</td><td>Commits to leave out first, counted after the filter</td></tr>
+<tr><td><code>after</code></td><td>None</td><td>Start with the commit that follows this one. An unknown SHA gives an empty page.</td></tr>
+<tr><td><code>limit</code></td><td>200</td><td>Most commits returned</td></tr>
+<tr><td><code>filter</code></td><td>None</td><td>Text to look for</td></tr>
+</table>
+<p>The command is:</p>
+<pre><code>git log --no-color --no-show-signature --topo-order --encoding=UTF-8
+        --format=tformat:%H%x00%h%x00%P%x00%aN%x00%aE%x00%at%x00%s%x00%b%x00
+        [--skip=N --max-count=M] &lt;revisions&gt; --</code></pre>
+<p>Each commit is eight NUL-ended fields: SHA, short SHA, parents, author name, author email, author time, subject and body. <code>%aN</code> and <code>%aE</code> respect <code>.mailmap</code>. Topological order puts children before parents, which the graph needs.</p>
+
+<h3>Paging and filtering</h3>
+<p>Without a filter or <code>after</code>, git does the skipping and stops by itself. Otherwise the crate reads git's output as a stream, tests each commit, and stops git as soon as the page is full. A filter that matches little may therefore walk the whole history.</p>
+<p><code>Commit::matches</code> ignores case. It looks in the subject, the body, the author's name and the author's email. A query made only of hex digits also matches the start of the SHA. It runs in NyX, not through <code>git log --grep</code>.</p>
+<p>Before the first commit, <code>Head</code> gives an empty page, and <code>All</code> leaves <code>HEAD</code> out so other branches still show.</p>
+
+<h3>Refs on commits</h3>
+<p>Three reads run side by side before the log: <code>git rev-parse --quiet --verify HEAD</code>, <code>git symbolic-ref --quiet --short HEAD</code>, and:</p>
+<pre><code>git for-each-ref --format=%(objectname)%00%(*objectname)%00%(refname)%00%(symref)%00
+                 refs/heads refs/remotes refs/tags</code></pre>
+<p>An annotated tag is put on the commit it points at. Symbolic refs such as <code>origin/HEAD</code> are skipped. On each commit the order is HEAD, local branches (the current one first), remote branches, tags; each kind by name.</p>
+
+<h3>One commit</h3>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>find_commit(rev)</code></td><td>One commit with its refs (<code>git log --max-count=1</code>)</td></tr>
+<tr><td><code>commit_files(sha)</code></td><td><code>git -c log.showRoot=true show --format= --no-show-signature --diff-merges=first-parent &lt;diff options&gt; --raw --numstat -z &lt;sha&gt; --</code>. The raw records give each file's status, the numstat records its counts.</td></tr>
+<tr><td><code>commit_diff(sha, limits)</code></td><td>The same command with <code>--patch</code> in place of <code>--raw --numstat -z</code></td></tr>
+<tr><td><code>commit_detail(sha, limits)</code></td><td>All three side by side, as a <code>CommitDetail</code></td></tr>
+<tr><td><code>resolve(rev)</code></td><td><code>git rev-parse --verify --end-of-options &lt;rev&gt;^{commit}</code></td></tr>
+<tr><td><code>create_tag(name, at, message)</code></td><td>With a message, <code>git tag --annotate --cleanup=whitespace --file=- &lt;name&gt; &lt;at&gt;</code>, the message on standard input; without one, a lightweight tag</td></tr>
+</table>
+<p>A merge is compared with its first parent, so it shows what it brought in. A root commit shows every file as added.</p>
+
+<h2>Commit graph</h2>
+<p class="src">Source: <code>crates/nyx-git/src/graph.rs</code></p>
+<p>The graph is laid out as plain data; nothing here draws. For each commit in log order, <code>Graph::row(sha, parents)</code> returns a <code>GraphRow</code>:</p>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>lane</code></td><td>The column of the commit's dot, from 0</td></tr>
+<tr><td><code>color</code></td><td>The colour id of the commit's line. The panel maps ids to a palette.</td></tr>
+<tr><td><code>merge</code></td><td>More than one parent</td></tr>
+<tr><td><code>edges</code></td><td>Segments from this row to the next: <code>from</code> lane, <code>to</code> lane, <code>color</code>. Sorted by <code>from</code>, then <code>to</code>.</td></tr>
+<tr><td><code>width</code></td><td>How many lanes the row uses</td></tr>
+</table>
+<p>A <code>Graph</code> keeps its state between rows. Use one <code>Graph</code> for a list and feed it each page in turn: the layout goes on across pages. <code>Graph::layout</code> does a whole list at once.</p>
+
+<h3>The algorithm</h3>
+<p>The state is a list of lanes. Each lane is free, or holds a line: the SHA it leads down to, and its colour. For each commit:</p>
+<ol>
+<li><strong>Find its lane.</strong> If a lane is waiting for this SHA, the commit takes that lane and colour, and the lane becomes free. If not, the commit is the tip of a new line: it takes the leftmost free lane and a new colour.</li>
+<li><strong>Note the lines that pass by.</strong> Every lane still in use gets a straight edge.</li>
+<li><strong>Place each parent</strong>, in order:
+<ul>
+<li><em>First parent, not awaited yet:</em> it goes on in the commit's own lane and colour.</li>
+<li><em>First parent, already awaited further right:</em> that line moves into the commit's lane with a diagonal edge and ends there. The line that goes on stays on the left, as in <code>git log --graph</code>.</li>
+<li><em>Any parent already awaited elsewhere:</em> an edge joins that lane. For the first parent the edge has the commit's colour, for other parents the colour of the line it joins.</li>
+<li><em>Another parent, not awaited yet:</em> it starts a line in the leftmost free lane with a new colour.</li>
+</ul></li>
+<li><strong>Trim</strong> free lanes at the right end, sort the edges and compute the width.</li>
+</ol>
+<p>Two rules follow. A line stays in its lane while it runs: lanes are not moved left when a line beside them ends. A freed lane is used again by the next line that starts.</p>
+
+<h3>Worked example</h3>
+<p>Commit <code>m</code> merges a topic branch (<code>t2</code>, <code>t1</code>) into main; both came from <code>a</code>.</p>
+<pre><code>m        lane 0   edges 0→0, 0→1   a merge; the topic starts lane 1
+| \
+b  |     lane 0   edges 0→0, 1→1
+|  t2    lane 1   edges 0→0, 1→1
+|  t1    lane 1   edges 0→0, 1→0   its parent a is awaited in lane 0: join
+| /
+a        lane 0   no edges         a root ends its line</code></pre>
+<p>A parent that is not in the loaded pages keeps its line open to the bottom. When a text filter is on, the matching commits have gaps between them, so the graph is not meaningful.</p>
+
+<h2>Branches</h2>
+<p class="src">Source: <code>crates/nyx-git/src/branch.rs</code></p>
+
+<h3>The base branch</h3>
+<p>The base (default) branch decides which branches count as merged. It is what <code>git symbolic-ref --quiet refs/remotes/origin/HEAD</code> names. If that is not set, it is the first that exists of <code>origin/main</code>, <code>origin/master</code>, local <code>main</code>, local <code>master</code>.</p>
+
+<h3>Listing branches</h3>
+<p><code>Repo::branches(now)</code> finds the base, then runs four reads side by side:</p>
+<table>
+<tr><th>Command</th><th>For</th></tr>
+<tr><td><code>git for-each-ref --format=… refs/heads</code></td><td>Local branches, nine fields: ref name, SHA, HEAD mark, upstream, track state, commit time, subject, the upstream's remote, the upstream's ref on it</td></tr>
+<tr><td><code>git for-each-ref --format=… refs/remotes</code></td><td>Remote branches, five fields</td></tr>
+<tr><td><code>git config -z --get-regexp ^remote\..*\.url$</code></td><td>Remotes and their URLs</td></tr>
+<tr><td><code>git for-each-ref --format=%(refname) --merged=&lt;base&gt; refs/heads</code></td><td>Which branches are merged; not run without a base</td></tr>
+</table>
+<p>The result is <code>Branches { local, remotes, base }</code>.</p>
+<ul>
+<li><strong>Order of local branches:</strong> the current one, then the rest by latest commit, with merged and stale ones last.</li>
+<li><strong>Merged:</strong> every commit is in the base branch, and it is not the base itself.</li>
+<li><strong>Stale:</strong> not current, and no commit for 90 days. The caller passes the time in <code>now</code>.</li>
+<li><strong>Upstream:</strong> ahead, behind and gone come from <code>%(upstream:track,nobracket)</code>. <code>upstream_remote</code> and <code>upstream_branch</code> are set only when the upstream is on a remote. A branch may also track another local branch.</li>
+<li><strong>Remotes:</strong> <code>origin</code> first, then by name; their branches newest first. A remote's name may hold a <code>/</code>, so the longest known remote name that starts the ref wins.</li>
+</ul>
+
+<h3>Remote URLs</h3>
+<p>A remote's URL is parsed into host, owner and repository (<code>RemoteUrl</code>). Accepted forms are <code>https://host/owner/repo.git</code>, <code>ssh://git@host:22/owner/repo.git</code>, <code>git@host:owner/repo.git</code> and <code>git://host/owner/repo</code>. User and port are dropped and the host is put in lower case. For nested groups, the owner is everything before the last part. Local paths and <code>file://</code> URLs give no location.</p>
+
+<h3>Branch actions</h3>
+<table>
+<tr><th>Method</th><th>Command</th></tr>
+<tr><td><code>checkout(branch)</code></td><td><code>git switch --quiet --no-guess &lt;branch&gt;</code></td></tr>
+<tr><td><code>checkout_remote(remote, branch)</code></td><td><code>git switch --quiet --create &lt;branch&gt; --track refs/remotes/&lt;remote&gt;/&lt;branch&gt;</code></td></tr>
+<tr><td><code>create_branch(name, start, true)</code></td><td><code>git switch --quiet --no-track --create &lt;name&gt; [&lt;start&gt;]</code></td></tr>
+<tr><td><code>create_branch(name, start, false)</code></td><td><code>git branch --no-track &lt;name&gt; [&lt;start&gt;]</code></td></tr>
+<tr><td><code>rename_branch(old, new)</code></td><td><code>git branch --move &lt;old&gt; &lt;new&gt;</code>; the upstream setting follows</td></tr>
+<tr><td><code>delete_branch(branch, force)</code></td><td><code>git branch -d &lt;branch&gt;</code>, or <code>-D</code> with <code>force</code>. Without it, an unmerged branch gives <code>Error::Rejected</code>.</td></tr>
+<tr><td><code>delete_remote_branch(remote, branch)</code></td><td><code>git push --quiet &lt;remote&gt; --delete refs/heads/&lt;branch&gt;</code>, with the network time limit</td></tr>
+</table>
+
+<h3>What a delete would lose</h3>
+<p><code>unique_commits(branch)</code> counts the commits that are on no other branch or tag:</p>
+<pre><code>git rev-list --count refs/heads/&lt;branch&gt; --not --exclude=&lt;branch&gt; --branches
+             [--exclude=&lt;upstream&gt;] --remotes --tags --</code></pre>
+<p><code>local_only</code> is the loss when only the local branch goes. <code>with_upstream</code> is a second count that leaves the upstream branch out too, for deleting both.</p>
+
+<h3>Where a push goes</h3>
+<p><code>push_target(branch)</code> decides this once, so the push, the confirmation and the list of lost commits agree.</p>
+<table>
+<tr><th>The branch's upstream</th><th>Pushed to</th><th>Upstream set?</th></tr>
+<tr><td>A branch on a remote</td><td>That branch</td><td>No, it is already set</td></tr>
+<tr><td>None</td><td>The same name on <code>origin</code>, else on the first remote listed</td><td>Yes</td></tr>
+<tr><td>Another local branch</td><td>The same name on <code>origin</code>, else on the first remote listed</td><td>No, the local upstream is kept</td></tr>
+</table>
+<p><code>PushTarget</code> also holds <code>tracking</code>: the remote-tracking ref, if this repository has fetched one. Its SHA is what a force push with lease expects to find.</p>
+
+<h2>Fetch, pull and push</h2>
+<p class="src">Source: <code>crates/nyx-git/src/sync.rs</code></p>
+<p>All of these run with the network time limit, 180 s by default.</p>
+<table>
+<tr><th>Method</th><th>Command</th></tr>
+<tr><td><code>fetch()</code></td><td><code>git fetch --quiet --prune --all</code></td></tr>
+<tr><td><code>pull()</code>, or <code>pull_branch</code> on the current branch</td><td><code>git pull --quiet --ff-only --no-rebase --no-edit &lt;remote&gt; &lt;ref&gt;</code></td></tr>
+<tr><td><code>pull_branch</code> on another branch</td><td><code>git fetch --quiet &lt;remote&gt; &lt;ref&gt;:refs/heads/&lt;branch&gt;</code>, which moves it without checking it out</td></tr>
+<tr><td><code>push(mode)</code>, <code>push_branch(branch, mode)</code></td><td><code>git push --quiet [mode] [--set-upstream] &lt;remote&gt; refs/heads/&lt;branch&gt;:refs/heads/&lt;target&gt;</code></td></tr>
+<tr><td><code>remote_only_commits(branch)</code></td><td><code>git log … --max-count=50 &lt;tracking SHA&gt; ^refs/heads/&lt;branch&gt; --</code>; local, no network</td></tr>
+</table>
+<p>A pull only ever fast-forwards. When both sides have new commits it fails with <code>Error::Diverged</code>; the crate has no merge or rebase.</p>
+
+<h3>Push modes</h3>
+<table>
+<tr><th><code>PushMode</code></th><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>Normal</code></td><td>None</td><td>Refused unless it fast-forwards the remote</td></tr>
+<tr><td><code>ForceWithLease</code></td><td><code>--force-with-lease=&lt;ref&gt;:&lt;SHA&gt;</code></td><td>Overwrite, but only if the remote branch is still where the last fetch saw it</td></tr>
+<tr><td><code>Force</code></td><td><code>--force</code></td><td>Overwrite whatever is there</td></tr>
+</table>
+<p>The lease names the expected SHA itself. If the remote branch was never fetched, the expected value is empty, which means "there must be no such branch". A lease push thus removes exactly the commits <code>remote_only_commits</code> can list.</p>
+<div class="note"><p><code>remote_only_commits</code> knows the remote as of the last fetch, and lists at most 50 commits. It is empty when the remote branch was never fetched.</p></div>
+
+<h2>Errors</h2>
+<p class="src">Source: <code>crates/nyx-git/src/error.rs</code></p>
+<p>One <code>Error</code> type serves git and GitHub. The cases are the ones the panel shows differently, and each message is short enough to show as it is.</p>
+<table>
+<tr><th>Case</th><th>When</th></tr>
+<tr><td><code>NotARepository</code></td><td>The folder is not in a working tree</td></tr>
+<tr><td><code>GitMissing</code></td><td>No <code>git</code>, or the macOS stub that asks for the Command Line Tools</td></tr>
+<tr><td><code>Offline</code></td><td>The remote or GitHub could not be reached</td></tr>
+<tr><td><code>Auth</code></td><td>Credentials refused, or needed and not available</td></tr>
+<tr><td><code>Rejected</code></td><td>The remote has commits the branch lacks, or a lease no longer matches. Also a delete of an unmerged branch. A force would get past it.</td></tr>
+<tr><td><code>Refused</code></td><td>A push refused for any other reason: a protected branch, a hook, no write access. A force push would be refused too.</td></tr>
+<tr><td><code>Diverged</code></td><td>A pull or branch update cannot fast-forward</td></tr>
+<tr><td><code>Conflict</code></td><td>Conflicts, or local changes would be overwritten, or unmerged paths</td></tr>
+<tr><td><code>InvalidName</code></td><td>A bad branch, tag, revision, host or repository name</td></tr>
+<tr><td><code>TimedOut</code></td><td>The time limit passed and the program was killed</td></tr>
+<tr><td><code>GhMissing</code></td><td>No <code>gh</code> program</td></tr>
+<tr><td><code>NotSignedIn</code></td><td><code>gh</code> has no account for the host</td></tr>
+<tr><td><code>RateLimited</code></td><td>GitHub's rate limit</td></tr>
+<tr><td><code>NotFound</code></td><td>GitHub does not know the object, or the account may not see it; or no remote is on GitHub</td></tr>
+<tr><td><code>Other</code></td><td>Anything else, with the program's message</td></tr>
+</table>
+
+<h3>How git's messages are sorted</h3>
+<p><code>classify</code> looks for known phrases in the lower-cased stderr. The first match wins:</p>
+<ol>
+<li><code>not a git repository (or any</code>: <code>NotARepository</code>. The longer phrase matters, because a broken submodule prints a similar line inside a good repository.</li>
+<li><code>xcrun: error</code> and two similar phrases: <code>GitMissing</code>.</li>
+<li>Host, connection and network failures: <code>Offline</code>, unless the text also shows a rejection or an authentication failure.</li>
+<li>Authentication failures, HTTP 401 and 403, host key failures: <code>Auth</code>.</li>
+<li><code>not possible to fast-forward</code> and the like: <code>Diverged</code>.</li>
+<li><code>(fetch first)</code>, <code>(stale info)</code>, <code>is not fully merged</code>, or a failed push with <code>(non-fast-forward)</code>: <code>Rejected</code>.</li>
+<li><code>(non-fast-forward)</code> without a failed push, which comes from a fetch into a local branch: <code>Diverged</code>.</li>
+<li>Any other failed push, <code>[remote rejected]</code>, a declined hook, or <code>Permission to … denied</code>: <code>Refused</code>.</li>
+<li>Conflict and overwrite phrases: <code>Conflict</code>.</li>
+<li>Otherwise <code>Other</code>.</li>
+</ol>
+
+<h3>The message shown</h3>
+<p><code>summarize</code> keeps the first two different lines that say something and joins them with a middle dot. It drops <code>hint:</code> lines, <code>To &lt;url&gt;</code> lines, rulers and the prefixes <code>fatal:</code>, <code>error:</code>, <code>remote:</code> and <code>warning:</code>. Messages are cut at 300 bytes. If nothing is left it says "Git failed without saying why".</p>
+
+<h2 id="github">GitHub</h2>
+<p class="src">Source: <code>crates/nyx-git/src/github/</code></p>
+<p>The <code>github</code> module reads and changes pull requests through the GitHub CLI that the user is signed in with. NyX never sees the token. Most reads are GraphQL queries and most writes GraphQL mutations, both sent with <code>gh api graphql</code>. A few things use other <code>gh</code> commands.</p>
+<table>
+<tr><th>File</th><th>What it holds</th></tr>
+<tr><td><code>mod.rs</code></td><td>The <code>GitHub</code> handle, running <code>gh</code>, name checks</td></tr>
+<tr><td><code>locate.rs</code></td><td>Finding <code>gh</code>, and which remote is the GitHub repository</td></tr>
+<tr><td><code>repo.rs</code></td><td>Sign-in check, repository settings, merge methods</td></tr>
+<tr><td><code>list.rs</code></td><td>Pull request rows, filters, sort orders, counts, "Needs your attention", branch pull requests</td></tr>
+<tr><td><code>detail.rs</code>, <code>detail/request.rs</code>, <code>detail/parse.rs</code>, <code>detail/merging.rs</code></td><td>One pull request in full: types, query, parser, merge box</td></tr>
+<tr><td><code>files.rs</code></td><td>Changed files, viewed marks, the diff</td></tr>
+<tr><td><code>actions.rs</code></td><td>Everything that changes something</td></tr>
+<tr><td><code>cache.rs</code></td><td>Values kept on disk</td></tr>
+<tr><td><code>errors.rs</code></td><td>Sorting the failures of <code>gh</code> and GraphQL</td></tr>
+<tr><td><code>raw.rs</code></td><td>GitHub's answers as they come, before they become the public types</td></tr>
+<tr><td><code>time.rs</code></td><td>ISO 8601 times to seconds since the Unix epoch</td></tr>
+</table>
+
+<h3>Finding gh</h3>
+<p>The first executable <code>gh</code> on <code>PATH</code> is used, then <code>/opt/homebrew/bin</code>, <code>/usr/local/bin</code> and <code>/opt/local/bin</code>, because an app started from the Finder gets a short <code>PATH</code>. Relative and empty <code>PATH</code> entries are skipped, so the current folder never supplies a <code>gh</code>. If there is none, the handle is still made and its calls fail with <code>GhMissing</code>.</p>
+
+<h3>Finding the repository</h3>
+<p><code>GitHub::for_repo(&amp;repo)</code> picks the remote the way <code>gh</code> does. It reads <code>git config -z --get-regexp ^remote\..*\.(url|gh-resolved)$</code> and ranks the remotes:</p>
+<ol>
+<li>a remote <code>gh</code> marked with <code>gh-resolved</code> (if the mark is <code>owner/name</code>, that repository is used);</li>
+<li><code>upstream</code>;</li>
+<li><code>github</code>;</li>
+<li><code>origin</code>;</li>
+<li>any other, in the order configured.</li>
+</ol>
+<p>Only remotes on a GitHub host count: <code>github.com</code>, <code>*.ghe.com</code>, the hosts in gh's <code>hosts.yml</code>, and the host in <code>GH_HOST</code>. The file is looked for in <code>GH_CONFIG_DIR</code>, else <code>$XDG_CONFIG_HOME/gh</code>, else <code>~/.config/gh</code>. Only its host names are used.</p>
+<p>For an SSH URL with an unknown host, <code>ssh -G &lt;host&gt;</code> tells what the alias stands for. It reads the SSH configuration and connects to nothing; it may take 5 s at most. If no remote is on a GitHub host, the error is <code>NotFound</code> and names the hosts that were skipped.</p>
+<p>The handle also remembers <code>owner/name</code> of every remote on the same host. A pull request from one of those forks counts as coming from this checkout's own branch.</p>
+
+<h3>Running gh</h3>
+<p>A GraphQL call always has the same command line; the query and its variables are one JSON body on standard input:</p>
+<pre><code>gh api graphql --hostname &lt;host&gt; --input -</code></pre>
+<div class="note"><p><strong>User text never reaches a command line.</strong> Comments, titles and commit messages travel only inside the JSON body. They cannot be taken for a flag, and <code>gh api -F</code>, which would read <code>@path</code> as a file, is never used.</p></div>
+<p>The program runs in the working tree, or in <code>/</code> when the handle has none, and in its own process group. Prompts, update notices, spinners, pagers and colour are switched off through the environment. Variables that would send <code>gh</code> elsewhere or change its output are removed: <code>GH_REPO</code>, <code>GH_HOST</code>, <code>GH_DEBUG</code>, <code>DEBUG</code>, <code>GH_FORCE_TTY</code>, <code>GH_BROWSER</code>, <code>BROWSER</code>, <code>GH_EDITOR</code>, <code>CLICOLOR_FORCE</code>, and the git variables listed under <em>Running programs</em>.</p>
+<p>Reads may take 30 s and writes 120 s (<code>set_timeouts</code> changes both). Host, owner and repository names are checked against the characters GitHub allows before a handle is made.</p>
+
+<h3>All gh commands</h3>
+<table>
+<tr><th>Command</th><th>Used for</th></tr>
+<tr><td><code>gh api graphql …</code></td><td>Nearly all reads and writes</td></tr>
+<tr><td><code>gh auth status --hostname &lt;host&gt; --active --json hosts</code></td><td>The sign-in check, when it is needed</td></tr>
+<tr><td><code>gh pr checkout &lt;n&gt; --repo &lt;repo&gt;</code></td><td>Checking out a pull request's branch, forks included</td></tr>
+<tr><td><code>gh pr diff &lt;n&gt; --repo &lt;repo&gt; --color never --allow-escape-sequences</code></td><td>The whole diff</td></tr>
+<tr><td><code>gh api --hostname &lt;host&gt; --paginate repos/&lt;owner&gt;/&lt;name&gt;/pulls/&lt;n&gt;/files?per_page=100</code></td><td>Patches per file, when the whole diff is too large</td></tr>
+<tr><td><code>gh api --hostname &lt;host&gt; --method DELETE repos/…/pulls/&lt;n&gt;/requested_reviewers --input -</code></td><td>Taking back review requests; GraphQL has no mutation for it</td></tr>
+<tr><td><code>gh run rerun &lt;run&gt; --repo &lt;repo&gt; [--failed]</code></td><td>Running an Actions run again</td></tr>
+<tr><td><code>gh run view --job &lt;job&gt; --log-failed --repo &lt;repo&gt;</code></td><td>The log of a job's failed steps, cut at 2 MB</td></tr>
+</table>
+
+<h3>Sign-in and repository settings</h3>
+<p><code>GitHub::check()</code> asks one GraphQL query for the account and the repository's settings. If it answers, the token works, so <code>gh auth status</code> is not run. That command is used only when the query fails for a reason other than the sign-in, the network, a time-out or a missing <code>gh</code>. For a <code>gh</code> without <code>--json</code> on that command, <code>auth()</code> asks GitHub for the viewer's login instead.</p>
+<p><code>RepoInfo</code> holds the node id, the viewer, the name as GitHub spells it, the URL, the default branch, the allowed merge methods, whether branches are deleted on merge, required approvals, whether the viewer may push, whether the repository is archived, and a fork's parent.</p>
+
+<h3>Pull request lists</h3>
+<p><code>pull_requests(filter, sort, after)</code> uses GitHub's search and returns a <code>PrPage</code> of 30 rows with the total and the next page's cursor. The query starts with <code>repo:&lt;owner&gt;/&lt;name&gt; is:pr</code>.</p>
+<table>
+<tr><th><code>PrFilter</code></th><th>Search terms</th></tr>
+<tr><td><code>Open</code></td><td><code>is:open</code> (drafts included)</td></tr>
+<tr><td><code>Mine</code></td><td><code>is:open author:@me</code></td></tr>
+<tr><td><code>ReviewRequested</code></td><td><code>is:open review-requested:@me</code></td></tr>
+<tr><td><code>Draft</code></td><td><code>is:open draft:true</code></td></tr>
+<tr><td><code>Merged</code></td><td><code>is:merged</code></td></tr>
+</table>
+<table>
+<tr><th><code>PrSort</code></th><th>Search term</th></tr>
+<tr><td><code>Updated</code> (default)</td><td><code>sort:updated-desc</code></td></tr>
+<tr><td><code>Newest</code></td><td><code>sort:created-desc</code></td></tr>
+<tr><td><code>Oldest</code></td><td><code>sort:created-asc</code></td></tr>
+<tr><td><code>MostCommented</code></td><td><code>sort:comments-desc</code></td></tr>
+<tr><td><code>LeastUpdated</code></td><td><code>sort:updated-asc</code></td></tr>
+</table>
+<p><code>pr_counts()</code> reads the counts of all five filters in one request. <code>filter_prs</code> narrows rows already read: every word must be in the title, the author's login or name, or a branch name. <code>#41</code> or <code>41</code> also matches numbers that start with those digits.</p>
+
+<h3>Checks of a row</h3>
+<p><code>ChecksSummary</code> counts passed, failed, pending and skipped checks on the head commit, with the names of the failed ones.</p>
+<table>
+<tr><th>State</th><th>GitHub's words</th></tr>
+<tr><td>Passed</td><td><code>SUCCESS</code></td></tr>
+<tr><td>Failed</td><td><code>FAILURE</code>, <code>ERROR</code>, <code>TIMED_OUT</code>, <code>ACTION_REQUIRED</code>, <code>STARTUP_FAILURE</code></td></tr>
+<tr><td>Cancelled</td><td><code>CANCELLED</code>; counted with the skipped ones</td></tr>
+<tr><td>Skipped</td><td><code>NEUTRAL</code>, <code>SKIPPED</code>, <code>STALE</code></td></tr>
+<tr><td>Pending</td><td>Anything else</td></tr>
+</table>
+<p>When one check ran several times on the commit, only the latest run counts, as on GitHub. Two checks are the same when their kind, workflow (or app) and name are equal. A list row reads the first 50 checks; if there are more, GitHub's own totals are used for the counts.</p>
+
+<h3>The review column</h3>
+<p>The first that applies: your review is requested; GitHub's own decision; someone requested changes; a review is requested; someone approved; someone commented (shown as pending); no reviews.</p>
+
+<h3>Needs your attention, and branch pull requests</h3>
+<p><code>watch()</code> reads both in one request: up to 50 open pull requests that wait for your review, up to 50 of your own open ones, and the 100 most recently updated pull requests.</p>
+<ul>
+<li><code>attention()</code> keeps those where your review is requested, and your own with a failed check or, if none failed, with changes requested. Each pull request appears once, the latest update first.</li>
+<li><code>find_branch_pr()</code> finds a branch's pull request: an open one first, else the most recently updated. One from a stranger's fork never matches, even if its branch has the same name.</li>
+<li><code>branch_pull_request(branch)</code> asks GitHub about a single branch, however old its pull request is.</li>
+</ul>
+
+<h3>One pull request</h3>
+<p><code>pull_request(number)</code> reads everything the pull request screen shows into a <code>PullRequestDetail</code>: the description, commits, checks, reviewers, labels, the timeline, review threads, merge state, permissions, auto-merge, GitHub's own merge messages and suggested reviewers.</p>
+<table>
+<tr><th>Part</th><th>How much is read</th></tr>
+<tr><td>Commits</td><td>The first 100, with the full count</td></tr>
+<tr><td>Checks</td><td>100 per request, more pages up to 500 in all. A page that fails leaves the ones already read.</td></tr>
+<tr><td>Timeline</td><td>The first 100 and the last 100 entries. If they do not meet, a <code>TimelineItem::Gap(n)</code> says how many are missing.</td></tr>
+<tr><td>Review threads</td><td>The first 100, with up to 50 comments each</td></tr>
+<tr><td>Labels, review requests, latest reviews</td><td>30 each</td></tr>
+</table>
+<p>How the parser builds the timeline:</p>
+<ul>
+<li>Commits in a row by one author become one entry.</li>
+<li>The threads a review started follow that review. Threads whose review is not in the timeline come last, oldest first.</li>
+<li>Your own pending review is left out.</li>
+<li>An empty "commented" review that only holds replies is left out, because GitHub makes one for every reply.</li>
+<li>Comments by apps are marked as <code>bot</code>. Hidden comments stay, with the reason in <code>minimized</code>.</li>
+</ul>
+<p>Each thread keeps the diff hunk GitHub stores with it. The last four lines are parsed into <code>context</code> with the crate's own diff parser. Checks are sorted by state: failed, pending, passed, skipped, cancelled.</p>
+<p><code>assignable_users(query)</code> finds up to 30 people who can be asked for a review.</p>
+
+<h3>The merge box</h3>
+<p><code>merge_box(&amp;detail)</code> is a pure function. For each merge method it says whether it can be used and, if not, why: "not allowed in this repository", "branch has a merge commit" or "cannot be rebased cleanly". The first usable method, in the order squash, merge, rebase, is preselected.</p>
+<p>It also returns two flags and a sentence:</p>
+<ul>
+<li><code>blocked</code>: a draft, conflicts, GitHub's state is blocked or behind, or no method is usable. Merged and closed pull requests are blocked too.</li>
+<li><code>ready</code>: not blocked, nothing is failing or pending, and GitHub has finished checking. A failing check that is not required leaves a pull request neither blocked nor ready.</li>
+<li><code>message</code>: the reasons in one sentence, such as "Build NyX.app is failing, and Kenji Mori’s review is still pending (2 approvals required)."</li>
+</ul>
+
+<h3>Changed files and the diff</h3>
+<p><code>pull_request_files(number)</code> reads the files with their counts and viewed marks, 100 per request, up to about 3,000, which is GitHub's own limit. A mark is <code>Viewed</code>, <code>Unviewed</code>, or <code>Dismissed</code> when the file changed since.</p>
+<p><code>pull_request_diff(number, limits)</code> parses <code>gh pr diff</code> with <code>parse_diff</code>. Two cases are handled on the way:</p>
+<ul>
+<li>An older <code>gh</code> does not know <code>--allow-escape-sequences</code>. The command is then run again without it.</li>
+<li>GitHub refuses the whole diff of a very large pull request. The diff is then built from the patches per file. Files whose patch GitHub leaves out have no hunks. The line and byte limits hold for the whole diff.</li>
+</ul>
+
+<h3>Actions</h3>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>checkout(number)</code></td><td>Checks the branch out in the working tree; needs a handle from <code>for_repo</code></td></tr>
+<tr><td><code>merge(id, head_ref_id, options)</code></td><td>Merges. <code>expected_head</code> makes GitHub refuse if the branch moved. With <code>delete_branch</code>, a second request deletes the head branch.</td></tr>
+<tr><td><code>enable_auto_merge</code>, <code>disable_auto_merge</code></td><td>Auto-merge, tied to the head that was shown</td></tr>
+<tr><td><code>create_pull_request(repo_id, new)</code></td><td>Opens a pull request and returns its number. Base and head are both branches of the repository.</td></tr>
+<tr><td><code>update_pull_request</code></td><td>Title, description, or both</td></tr>
+<tr><td><code>change_pull_request(id, change)</code></td><td>Close, reopen, convert to draft, mark ready</td></tr>
+<tr><td><code>comment</code>, <code>reply</code>, <code>resolve_thread</code></td><td>Conversation comments, thread replies, resolving and reopening a thread</td></tr>
+<tr><td><code>edit_comment</code>, <code>delete_comment</code></td><td>For conversation comments, reviews and thread comments. A submitted review can be edited but not deleted.</td></tr>
+<tr><td><code>react(id, content, add)</code></td><td>Adds or removes one of GitHub's eight reactions</td></tr>
+<tr><td><code>set_viewed(id, path, viewed)</code></td><td>The viewed mark of a file</td></tr>
+<tr><td><code>request_reviews</code>, <code>remove_review_requests</code></td><td>Asks people and teams for a review, or takes it back. Those already asked are kept.</td></tr>
+<tr><td><code>pending_review</code>, <code>add_review_comment</code>, <code>discard_review</code></td><td>Your review in progress. The first line comment starts one.</td></tr>
+<tr><td><code>submit_review_as_shown</code></td><td>Submits the pending review that was shown, by its id; or, if there was none, makes a review on the head that was shown</td></tr>
+<tr><td><code>rerun(run, failed_only)</code>, <code>job_log(job)</code></td><td>GitHub Actions runs and logs</td></tr>
+</table>
+<div class="warn"><p><code>merge</code> with <code>delete_branch</code> is two requests. If the merge works and the delete fails, the method returns the delete's error although the pull request is merged.</p></div>
+
+<h3>GitHub errors</h3>
+<p><code>gh api graphql</code> prints the answer even when it fails, so the body decides first:</p>
+<table>
+<tr><th>Answer</th><th>Result</th></tr>
+<tr><td>Data, no errors</td><td>Success</td></tr>
+<tr><td>A query with data whose errors are all <code>FORBIDDEN</code> or <code>INSUFFICIENT_SCOPES</code></td><td>The partial data is used. Such errors come from single fields the account may not read, such as a branch protection rule.</td></tr>
+<tr><td>Any other error, and any error in a mutation</td><td>Sorted by the first error's type: <code>RATE_LIMITED</code>, <code>NOT_FOUND</code>, <code>FORBIDDEN</code> and <code>INSUFFICIENT_SCOPES</code> (<code>Auth</code>), else <code>Other</code></td></tr>
+<tr><td>No JSON</td><td>Sorted by stderr and the exit code</td></tr>
+</table>
+<p>For stderr the order is: exit code 4 or a request to run <code>gh auth login</code> (<code>NotSignedIn</code>), connection failures (<code>Offline</code>), rate limits (<code>RateLimited</code>), HTTP 401 and 403 (<code>Auth</code>), HTTP 404 (<code>NotFound</code>), else <code>Other</code>.</p>
+<p>In <code>raw.rs</code>, nearly every field is optional or has a default, so a missing or null field does not fail a read. A deleted account shows as <code>ghost</code>.</p>
+
+<h2>Values kept on disk</h2>
+<p class="src">Source: <code>crates/nyx-git/src/github/cache.rs</code>, <code>src/gitpanel/github.rs</code>, <code>src/gitpanel/shared.rs</code></p>
+<p>The crate can save what it read, so a screen shows something at once and also offline. The app picks the folder: <code>Nyx/github</code> in the user's data folder (<code>~/Library/Application Support/Nyx/github</code>), with a <code>local</code> folder inside it for the repository's own reads.</p>
+<p>Each file is JSON with four keys: <code>format</code> (now 1), <code>repo</code>, <code>value</code> and <code>fetched_at</code>. A file that is missing, damaged, of another format or for another repository reads as nothing. Writes go to a temporary file in the same folder, are synced, then renamed into place, so a reader never sees half a file.</p>
+<table>
+<tr><th>What</th><th>File name</th><th>Kept</th></tr>
+<tr><td>A pull request list</td><td><code>&lt;host&gt;_&lt;owner&gt;_&lt;name&gt;_&lt;filter&gt;[_&lt;sort&gt;].json</code></td><td>One per filter and sort order</td></tr>
+<tr><td>Other values, such as <code>watch</code></td><td><code>&lt;host&gt;_&lt;owner&gt;_&lt;name&gt;_&lt;key&gt;.value.json</code></td><td>One each</td></tr>
+<tr><td>Pull request details</td><td>Key <code>pr-&lt;number&gt;</code></td><td>50 per repository, at most 8 MB each</td></tr>
+<tr><td>Pull request files</td><td>Key <code>files-&lt;number&gt;</code></td><td>50 per repository, at most 2 MB each</td></tr>
+<tr><td>Pull request diffs</td><td>Key <code>diff-&lt;number&gt;-&lt;head SHA&gt;</code></td><td>20 per repository, at most 4 MB each</td></tr>
+<tr><td>Local status, branches, log</td><td><code>local_&lt;folder&gt;_&lt;hash&gt;_&lt;key&gt;.value.json</code></td><td>150 files over all repositories</td></tr>
+</table>
+<p>The last four groups follow a <code>Bound</code>: the most recently used files stay, and none older than 30 days. Reading a file marks it as used. The hash in a local name is 64-bit FNV-1a of the whole path, so two checkouts with the same folder name do not share a file.</p>
+
+<h2>Threads, cancelling and time limits</h2>
+<ul>
+<li><strong>Calls block.</strong> The panel runs each one as a job on its own thread; see <a href="git-internals.html">Git panel internals</a>. <code>Repo</code> and <code>GitHub</code> can be cloned and sent to other threads.</li>
+<li><strong>Some calls read in parallel.</strong> <code>status</code>, <code>branches</code>, <code>log</code> (for the refs), <code>find_commit</code> and <code>commit_detail</code> start several git processes in a thread scope. All of them have ended when the call returns.</li>
+<li><strong>There is no cancel call.</strong> A call that has started runs until it ends or times out. The panel drops answers that are no longer wanted.</li>
+<li><strong>Killing covers the whole process group</strong>, so <code>ssh</code>, remote helpers and hooks go with the program.</li>
+</ul>
+<table>
+<tr><th>Kind of call</th><th>Limit</th></tr>
+<tr><td>Fetch, pull, push, deleting a remote branch</td><td>180 s</td></tr>
+<tr><td>Local git commands</td><td>None</td></tr>
+<tr><td>GitHub reads</td><td>30 s for each run of <code>gh</code></td></tr>
+<tr><td>GitHub writes</td><td>120 s for each run of <code>gh</code></td></tr>
+<tr><td><code>ssh -G</code></td><td>5 s</td></tr>
+</table>
+
+<h2>The status worker</h2>
+<p class="src">Source: <code>src/git.rs</code>, <code>src/main.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p>This module does not use the crate. It answers a small question very often: what is the folder, branch, number of changed files and foreground job of this pane? The answers go to the <a href="status-bar.html">status bar</a> and the <a href="sidebar.html">sidebar</a>.</p>
+
+<h3>Requests and answers</h3>
+<p>At start, <code>main.rs</code> starts the thread <code>nyx-git</code> with <code>git::worker</code>. The app sends a <code>GitRequest { pane, pid }</code> when, for example, the focused pane prints something, a pane gets the focus, or the Git panel changed a repository. Each request brings back one <code>GitInfo</code> as a user event of the event loop.</p>
+<p>On the app's side, <code>GitRequests</code> keeps at most one request in flight for a pane, and remembers at most one more to send after it.</p>
+<table>
+<tr><th><code>GitInfo</code> field</th><th>Meaning</th></tr>
+<tr><td><code>cwd</code></td><td>The shell's folder, asked from the system by process id</td></tr>
+<tr><td><code>branch</code></td><td>The branch; <code>HEAD</code> when detached</td></tr>
+<tr><td><code>changed</code></td><td>Number of entries in <code>git status</code></td></tr>
+<tr><td><code>process</code></td><td>The foreground job's name, when it is not the shell</td></tr>
+<tr><td><code>remote_at</code></td><td>When a program on another machine or in a container was seen in the foreground. Two infos that differ only in this are equal.</td></tr>
+<tr><td><code>files</code></td><td>The changed files as <code>Modified</code>, <code>Added</code>, <code>Deleted</code> or <code>Untracked</code>. <code>None</code> above 5,000 files.</td></tr>
+</table>
+
+<h3>Pacing</h3>
+<table>
+<tr><th>Rule</th><th>Value</th></tr>
+<tr><td>Shortest time between two queries for a pane</td><td>1 s</td></tr>
+<tr><td>Git queries at a time, over all panes</td><td>4, and one for each pane</td></tr>
+<tr><td>Time limit of a query, all its git runs together</td><td>2 s, then the process group is killed</td></tr>
+<tr><td>When the worker stops waiting for a stuck run</td><td>1 s after that</td></tr>
+<tr><td>Pause for a folder after a time-out</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
+<tr><td>A run that counts as slow</td><td>Over 500 ms; untracked files are then no longer listed for that folder</td></tr>
+<tr><td>A pane's state is forgotten after</td><td>10 minutes without a query</td></tr>
+</table>
+<p>While a folder is paused, the last known branch and count are shown. Each query runs on its own thread, so one stuck folder does not hold up other panes. A folder on a network file system is never queried: <code>is_local</code> reads the kernel's cached mount list, which does not wait for a server.</p>
+
+<h3>The command</h3>
+<pre><code>git --no-optional-locks -c safe.bareRepository=explicit -C &lt;dir&gt;
+    -c core.fsmonitor=false -c core.hooksPath=/dev/null
+    status --porcelain=v1 -z -b --ignore-submodules=dirty --untracked-files=normal</code></pre>
+<p>In a slow folder the last option is <code>--untracked-files=no</code>. <code>GIT_NO_LAZY_FETCH=1</code> stops git from fetching missing objects in a partial clone.</p>
+
+<h3>Folders that are not trusted</h3>
+<p>A shell can be in any folder, such as an unpacked archive. The configuration inside such a repository can name programs that <code>git status</code> runs by itself. So the worker reads the configuration first, which runs nothing:</p>
+<pre><code>git … rev-parse --path-format=absolute --git-dir --git-common-dir
+git … config --list --show-scope --show-origin --includes -z</code></pre>
+<p>A repository is unsafe if its own configuration, included files and worktree configuration too, sets any of these:</p>
+<ul>
+<li><code>core.fsmonitor</code> to something other than a boolean;</li>
+<li><code>filter.&lt;name&gt;.clean</code>, <code>.smudge</code> or <code>.process</code>;</li>
+<li><code>remote.&lt;name&gt;.uploadpack</code>.</li>
+</ul>
+<p>Two exceptions are allowed: the same setting with the same value in the user's own global or system configuration, and the filter commands that <code>git lfs install</code> writes. A configuration that cannot be read counts as unsafe.</p>
+<p>In an unsafe repository, <code>git status</code> is not run. Only the branch is shown, read straight from the <code>HEAD</code> file, with a count of 0. A folder that is only laid out like a bare repository is not treated as a repository at all.</p>
+<p>The result of the check is kept for up to 30 s. It is dropped at once if one of the files it depends on changes: <code>.git</code> in the folder or above it, <code>config</code>, <code>config.worktree</code>, <code>HEAD</code>, and included files.</p>
+<div class="note"><p>This check protects the status bar and sidebar only. The Git panel's own calls, made through <code>nyx-git</code>, use the repository's configuration as git does in a terminal.</p></div>
+
+<h3>Helpers used elsewhere</h3>
+<table>
+<tr><th>Function</th><th>Used for</th></tr>
+<tr><td><code>shell_cwd(pid)</code></td><td>The folder of a pane's shell</td></tr>
+<tr><td><code>foreground_job(pid)</code></td><td>The job in the foreground, for example before closing a pane. If the first program of a pipeline has ended, another member gives the name.</td></tr>
+<tr><td><code>foreground_remote(pid)</code></td><td>Whether any program in the foreground group works on another machine or in a container, judged by its arguments: <code>docker exec</code> does, <code>docker build</code> does not. Paths such a program prints are not local; see <a href="paths.html">Paths and links</a>.</td></tr>
+<tr><td><code>is_local(dir)</code>, <code>mount_of(path)</code></td><td>Whether a path is on a local disk, and its mount point. Sessions and path links use these too.</td></tr>
+</table>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>crates/nyx-git/tests/</code>, test modules in <code>crates/nyx-git/src/</code>, <code>src/git.rs</code></p>
+<p>Run them with <code>cargo test -p nyx-git</code>; see <a href="development.html">Building and testing</a>. None needs the network or a GitHub account.</p>
+<table>
+<tr><th>Where</th><th>What it covers</th></tr>
+<tr><td>Test modules beside the code</td><td>Every parser on fixed bytes: porcelain, numstat, log records, refs, branches, remote URLs, diffs (quoted names, combined diffs, cut diffs), word changes, graph shapes, error sorting</td></tr>
+<tr><td><code>tests/repo.rs</code></td><td>Real repositories made with git in temporary folders, with the user's git configuration switched off. Covers pushes and leases between two clones, conflicts, linked worktrees, submodules, odd file names, time-outs, and hooks that leave a process behind.</td></tr>
+<tr><td><code>tests/github.rs</code></td><td>A stand-in <code>gh</code>: a shell script that records its arguments, standard input and folder, and prints a fixed answer. Checks that user text goes only through standard input, and that a slow <code>gh</code> is killed.</td></tr>
+<tr><td><code>tests/fixtures/github/*.json</code></td><td>GraphQL answers for the list, counts, attention, files and several pull requests, read by the parsers' tests</td></tr>
+<tr><td><code>src/git.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs or is slow, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
+</table>
+
+<h2>Known limits</h2>
+<ul>
+<li>Local git commands have no time limit in the crate. On a disk that does not answer, a call can stay out for as long as git does.</li>
+<li>A text filter on the log reads commits one by one until the page is full.</li>
+<li>Only the first 100 review threads and the first 100 commits of a pull request are read. The commit count is known; for threads nothing says that more exist.</li>
+<li>There are no calls to change labels, assignees or a milestone, or to open a pull request from a fork to its parent.</li>
+<li>There are no calls to merge or rebase local branches, stash, or stage part of a file.</li>
+<li>Error sorting depends on the English text of git and <code>gh</code>. A message that changes in a later version falls back to <code>Other</code>, still with its text.</li>
+</ul>
+<p>Issues of the panel itself are in <code>docs/git-known-issues.md</code>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

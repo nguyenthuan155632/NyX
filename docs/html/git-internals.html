@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git panel internals - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Git panel internals</h1>
+<p class="lead">How the Git panel is built: the panel and its four screens, the background jobs, how reads and writes flow, how a pull request's page and review are laid out, and how everything is drawn. For developers.</p>
+<p>What the panel does for its user is on <a href="git.html">Git panel</a>. The crate that runs <code>git</code> and <code>gh</code> and parses their output is on <a href="git-engine.html">Git engine</a>; this page only names the calls made into it. The event loop and the title bar are on <a href="chrome-ui.html">Chrome and app loop</a>, and the GPU side on <a href="rendering.html">Renderer</a>.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>src/gitpanel.rs</code>, <code>src/ui/git.rs</code>, <code>src/app/sidepanels.rs</code></p>
+<p>The panel is three layers. Each knows only the one below it.</p>
+<table>
+<tr><th>Layer</th><th>Where</th><th>Role</th></tr>
+<tr><td>App</td><td><code>src/app/*</code></td><td>Owns one panel per window. Turns window events into panel calls, and does what the panel asks for in return (<code>Outcome</code>)</td></tr>
+<tr><td>Model</td><td><code>src/gitpanel.rs</code>, <code>src/gitpanel/*</code></td><td>State, keys, clicks, jobs. Makes plain-data view models. Knows neither winit nor the GPU</td></tr>
+<tr><td>Drawing</td><td><code>src/ui/git.rs</code>, <code>src/ui/git/*</code></td><td>Turns a <code>GitView</code> into primitives (quads, labels) and hits (rectangles with what a click on them means)</td></tr>
+</table>
+<pre><code> key / click / wheel                       answer of a job
+        |                                        |
+        v                                        v
+  Panel (keys.rs, pointer.rs)            Panel::poll (reads.rs)
+        |                                        |
+        +------------&gt; Screen &lt;------------------+
+                    |         |
+               Reply|         | ctx.run(Job)
+                    v         v
+          Panel::apply_in    Hub -&gt; thread -&gt; nyx-git -&gt; git / gh
+                    |
+                    v
+          Outcome, for the app
+
+  Panel::view -&gt; GitView -&gt; ui::git::draw -&gt; primitives + hits</code></pre>
+<p>These rules hold everywhere:</p>
+<ul>
+<li><strong>Nothing blocks the main thread.</strong> Every call into a repository or GitHub is a <code>Job</code> that runs on a thread of its own.</li>
+<li><strong>Views are data.</strong> A screen returns a <code>ScreenView</code>. Tests compare views without a GPU.</li>
+<li><strong>A key and a click take the same path.</strong> A button carries an action number, and its key runs the same code.</li>
+<li><strong>What is shown is never taken away while it is read again.</strong> Old data stays, faded where it is only a copy from disk.</li>
+<li><strong>An answer for another repository is dropped</strong>, whatever it holds.</li>
+</ul>
+
+<h3>Size of the code</h3>
+<p><code>src/gitpanel</code> and <code>src/ui/git</code> with their roots are about 43,500 lines, tests included. The largest files are <code>src/gitpanel/commits.rs</code> (1,890), <code>src/ui/git/widgets.rs</code> (1,800), <code>src/ui/git.rs</code> (1,513) and <code>src/gitpanel/pulls.rs</code> (1,495).</p>
+
+<h2>Module map</h2>
+
+<h3>The panel</h3>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>src/gitpanel.rs</code></td><td><code>Panel</code>, <code>Section</code>, <code>Key</code>, <code>Outcome</code>, the <code>Watched</code> wrapper; opening, expanding, letting go of the keys, notices</td></tr>
+<tr><td><code>gitpanel/screen.rs</code></td><td>The <code>Screen</code> trait, <code>Ctx</code>, <code>Reply</code>, <code>Command</code>; the states every screen shows alike (loading, empty, not a repository, git missing, offline)</td></tr>
+<tr><td><code>gitpanel/pages.rs</code></td><td>Carries out replies, moves between sections and pages, builds the <code>GitView</code>, the footer and the sheet of keys</td></tr>
+<tr><td><code>gitpanel/keys.rs</code></td><td>Routes keys, pasted text, voice typing and input methods</td></tr>
+<tr><td><code>gitpanel/pointer.rs</code></td><td>Routes clicks and the wheel</td></tr>
+<tr><td><code>gitpanel/reads.rs</code></td><td>Follows the focused pane's repository; reads; delivers answers</td></tr>
+<tr><td><code>gitpanel/worker.rs</code></td><td><code>Job</code>, <code>Done</code>, <code>Hub</code>: the lanes and threads</td></tr>
+<tr><td><code>gitpanel/shared.rs</code></td><td>The status shared by all screens, copies on disk of local reads, ages, the header's sync words</td></tr>
+<tr><td><code>gitpanel/github.rs</code></td><td><code>Store</code>: the sign-in, "Needs your attention", each branch's pull request</td></tr>
+<tr><td><code>gitpanel/touch.rs</code></td><td>What each write changes, and patches laid over late reads</td></tr>
+<tr><td><code>gitpanel/list.rs</code></td><td>A list's selection and scroll; the stack of pages</td></tr>
+<tr><td><code>gitpanel/layout.rs</code></td><td>Sizes and modes; row heights and stops of a view</td></tr>
+<tr><td><code>gitpanel/dialog.rs</code></td><td>Confirmations</td></tr>
+<tr><td><code>gitpanel/input.rs</code></td><td>A one-line field, up to 1,024 bytes</td></tr>
+<tr><td><code>gitpanel/textarea.rs</code></td><td>A field of several lines, up to 64 KB, with wrapping by columns or by interface-font width</td></tr>
+<tr><td><code>gitpanel/diffpane.rs</code></td><td>A scrolled diff with its layout cached</td></tr>
+<tr><td><code>gitpanel/rich.rs</code>, <code>flow.rs</code>, <code>markdown.rs</code></td><td>GitHub bodies: parsing, layout, wrapping</td></tr>
+</table>
+
+<h3>The screens</h3>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>gitpanel/overview.rs</code></td><td>The Overview: <code>Op</code>, banners, the state of pull, push and commit</td></tr>
+<tr><td><code>overview/rows.rs</code></td><td>The rows of the working tree, the branch card, what can be done now</td></tr>
+<tr><td><code>overview/showing.rs</code></td><td>Its views: the list and a file's diff</td></tr>
+<tr><td><code>overview/doing.rs</code></td><td>Its jobs and the message field</td></tr>
+<tr><td><code>gitpanel/commits.rs</code></td><td>The log, scopes, branch picker, search, the selected commit, new branch and tag</td></tr>
+<tr><td><code>gitpanel/branches.rs</code></td><td>The Branches screen and its trait implementation</td></tr>
+<tr><td><code>branches/targets.rs</code></td><td>The rows, which branch each is for, what can be done to it</td></tr>
+<tr><td><code>branches/showing.rs</code></td><td>Its view: rows, tools, bar, banner</td></tr>
+<tr><td><code>branches/doing.rs</code></td><td>Its jobs and the name field</td></tr>
+<tr><td><code>branches/asks.rs</code></td><td>The words of dialogs and banners, <code>check_name</code></td></tr>
+<tr><td><code>gitpanel/pulls.rs</code></td><td>The Pull requests section: the lists, and the pages over them</td></tr>
+<tr><td><code>gitpanel/create.rs</code></td><td>The form of a new pull request</td></tr>
+<tr><td><code>gitpanel/pull.rs</code>, <code>pull/*</code></td><td>A pull request's page</td></tr>
+<tr><td><code>gitpanel/review.rs</code>, <code>review/*</code></td><td>A pull request's review</td></tr>
+</table>
+
+<h3>Drawing</h3>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>src/ui/git.rs</code></td><td>The view model types; the panel's frame: header, rail, footer, body, sheet, dialog</td></tr>
+<tr><td><code>ui/git/widgets.rs</code></td><td>Design tokens and shared pieces: keycaps, chips, pills, buttons, fields, avatars, skeletons, icons</td></tr>
+<tr><td><code>ui/git/bar.rs</code></td><td>The line and action bar under a list, and the ⋯ overflow</td></tr>
+<tr><td><code>ui/git/popover.rs</code></td><td>Menus and pickers under or over their button</td></tr>
+<tr><td><code>ui/git/cards.rs</code></td><td>The Overview's branch card, a card's title line, the message field</td></tr>
+<tr><td><code>ui/git/branchrow.rs</code></td><td>Branch rows in fixed columns</td></tr>
+<tr><td><code>ui/git/commits.rs</code>, <code>graph.rs</code></td><td>The history with its graph, and the commit under it</td></tr>
+<tr><td><code>ui/git/diff.rs</code></td><td>The unified diff</td></tr>
+<tr><td><code>ui/git/split.rs</code></td><td>One file laid out for a review, unified or split</td></tr>
+<tr><td><code>ui/git/review.rs</code></td><td>The review: geometry, tree, threads, composer, bar</td></tr>
+<tr><td><code>ui/git/pr.rs</code></td><td>Types of the pull request views</td></tr>
+<tr><td><code>ui/git/pr/list.rs</code>, <code>page.rs</code>, <code>merge.rs</code>, <code>controls.rs</code></td><td>List rows, the page, the merge box, buttons and controls</td></tr>
+<tr><td><code>ui/git/rich.rs</code></td><td>Drawing laid-out bodies</td></tr>
+</table>
+
+<h2>The panel's state</h2>
+<p class="src">Source: <code>src/gitpanel.rs</code></p>
+<p>Each window has one <code>Panel</code>. Its main fields:</p>
+<table>
+<tr><th>Field</th><th>Holds</th></tr>
+<tr><td><code>open</code>, <code>expanded</code>, <code>focused</code></td><td>Shown, over the whole window, has the keys</td></tr>
+<tr><td><code>section</code>, <code>stacks</code>, <code>screens</code></td><td>The section shown; a stack of pages for each; a <code>Box&lt;dyn Screen&gt;</code> for each</td></tr>
+<tr><td><code>filters</code>, <code>page_filter</code>, <code>field</code></td><td>The <code>/</code> field of each section, the one of a page with its own, and whether it has the keys</td></tr>
+<tr><td><code>pending</code></td><td><code>g</code> was typed; the next key picks a section</td></tr>
+<tr><td><code>sheet</code>, <code>bar_more</code>, <code>dialog</code></td><td>What lies over the page</td></tr>
+<tr><td><code>repeating</code></td><td>The key being handled is a repeat of one held</td></tr>
+<tr><td><code>env</code></td><td>What screens are given: the repository, the shared status, the GitHub store, jobs asked for, the mono font's advance</td></tr>
+<tr><td><code>hub</code></td><td>The jobs</td></tr>
+<tr><td><code>roots</code></td><td>The repository root of each directory seen, cleared past 256</td></tr>
+<tr><td><code>full_restore</code></td><td>Whether the panel was expanded before a review took the window</td></tr>
+<tr><td><code>changed</code></td><td>A job changed the repository; the app reads the panes' branch again</td></tr>
+<tr><td><code>notice</code>, <code>notice_until</code></td><td>A short message from the app, gone after <code>NOTICE_FOR</code> (4 s)</td></tr>
+</table>
+<table>
+<tr><th>Constant</th><th>Value</th><th>Use</th></tr>
+<tr><td><code>BACK_AFTER</code></td><td>30 s</td><td>GitHub data older than this is read again when the window comes back</td></tr>
+<tr><td><code>DOUBLE_CLICK</code></td><td>400 ms</td><td>Two clicks on a row open it</td></tr>
+<tr><td><code>WHEEL_LINE</code></td><td>40 points</td><td>A line of the wheel</td></tr>
+<tr><td><code>NOTICE_FOR</code></td><td>4 s</td><td>How long a notice shows</td></tr>
+</table>
+
+<h3>Redrawing only on change</h3>
+<p>The app holds the panel in <code>gitpanel::Watched</code>. Borrowing it mutably raises a revision number. The cached frame of the window's chrome is keyed by that number and the minute (<code>GitKey { rev, minute }</code>), so ages stay right and an idle panel is not laid out again. Calls made often, such as <code>follow</code>, <code>poll</code>, <code>due</code> and <code>set_window</code>, raise it only when something changed.</p>
+
+<h3>What the app gets back</h3>
+<p><code>Outcome</code> tells the app what to do after a key or a click:</p>
+<table>
+<tr><th>Outcome</th><th>The app</th></tr>
+<tr><td><code>Handled</code></td><td>Draws again</td></tr>
+<tr><td><code>Unhandled</code></td><td>Runs the ⌘ key as its own shortcut</td></tr>
+<tr><td><code>ToPanes</code></td><td>Gives the keys to the pane</td></tr>
+<tr><td><code>Paste</code></td><td>Sends the clipboard's text with <code>paste</code></td></tr>
+<tr><td><code>OpenUrl</code></td><td>Opens the page, if <code>may_open</code> allows it</td></tr>
+<tr><td><code>Copy</code></td><td>Puts the text on the clipboard</td></tr>
+<tr><td><code>TypeAtPrompt</code></td><td>Types the text at a shell prompt without running it, or copies it when there is none</td></tr>
+</table>
+<p><code>link_opens</code> allows only <code>https</code> addresses on the repository's GitHub host or a subdomain, without a user name, backslash, space or control character, up to 8,192 bytes. <code>one_line</code> removes control characters from text that goes to the clipboard or a prompt, so that it cannot run a command or send an escape sequence.</p>
+
+<h2>Screens</h2>
+<p class="src">Source: <code>src/gitpanel/screen.rs</code>, <code>src/gitpanel/pages.rs</code>, <code>src/gitpanel/list.rs</code></p>
+<p>A section implements <code>Screen</code>. Only <code>view</code> is required. The panel owns the stack of pages, the selection and scroll of lists, the <code>/</code> field and dialogs, so these behave the same everywhere.</p>
+<table>
+<tr><th>Group</th><th>Methods</th></tr>
+<tr><td>Showing</td><td><code>view</code>, <code>first_row</code>, <code>shortcuts</code>, <code>more_shortcuts</code>, <code>sheet_first</code>, <code>full</code>, <code>own_filter</code></td></tr>
+<tr><td>Input</td><td><code>open</code>, <code>enter</code>, <code>key</code>, <code>action</code>, <code>item</code>, <code>link</code>, <code>click_chooses</code>, <code>scroll</code>, <code>moved</code></td></tr>
+<tr><td>Closing</td><td><code>escape</code>, <code>menu_open</code>, <code>menu_owns</code>, <code>close_menu</code>, <code>dismiss</code></td></tr>
+<tr><td>Text</td><td><code>editing</code>, <code>insert</code>, <code>preedit</code>, <code>end_composition</code>, <code>leave_field</code></td></tr>
+<tr><td>Data</td><td><code>reload</code>, <code>shown</code>, <code>changed</code>, <code>touched</code>, <code>back</code>, <code>done</code>, <code>forget</code></td></tr>
+<tr><td>Time</td><td><code>due</code>, <code>expire</code></td></tr>
+<tr><td>Selection</td><td><code>row_id</code>, <code>row_of</code></td></tr>
+<tr><td>Dialogs</td><td><code>confirmed</code></td></tr>
+</table>
+<p>Each call gets a <code>Ctx</code>: the repository, filter text, shared status, GitHub store, room in points, scroll and selection, the time, and <code>run</code>, which queues a job.</p>
+
+<h3>Replies and commands</h3>
+<table>
+<tr><th><code>Reply</code></th><th>Meaning</th></tr>
+<tr><td><code>Ignored</code></td><td>Not its key; the panel goes on</td></tr>
+<tr><td><code>Handled</code></td><td>Done, draw again</td></tr>
+<tr><td><code>Push(Page)</code></td><td>Open a page over this one</td></tr>
+<tr><td><code>Confirm(Dialog)</code></td><td>Ask first; the answer comes to <code>confirmed</code> with the dialog's tag</td></tr>
+<tr><td><code>Command(…)</code></td><td><code>InitRepo</code>, <code>Retry</code>, <code>OpenUrl</code>, <code>Copy</code>, <code>TypeAtPrompt</code>, <code>Show(Section, Page)</code>, <code>Back</code></td></tr>
+<tr><td><code>Paste</code></td><td>Give me the clipboard, with <code>insert</code></td></tr>
+<tr><td><code>Select(row)</code></td><td>Select this row of the list</td></tr>
+</table>
+<p><code>Panel::apply_in</code> carries them out.</p>
+
+<h3>Pages</h3>
+<p>A <code>Stack</code> starts with <code>Page::List</code> and grows with <code>Page::Detail(String)</code>. The string is the screen's own. The Pull requests section uses <code>"N"</code> for a page, <code>"N:review"</code> for a review, and <code>"new:BRANCH"</code> for the form.</p>
+
+<h3>Keeping the selection</h3>
+<p>Before an answer changes the rows, <code>remember</code> notes the <code>row_id</code> of each selection (a path, a SHA, a branch). Afterwards <code>restore</code> finds it with <code>row_of</code>. So the selection stays on its item when rows move.</p>
+
+<h3>Full-window pages</h3>
+<p>A page for which <code>full</code> is true expands the panel. <code>sync_full</code> notes in <code>full_restore</code> what the panel was, and gives it back when the page closes. If the user narrows the panel meanwhile, it stays narrow.</p>
+
+<h2>Input</h2>
+<p class="src">Source: <code>src/gitpanel/keys.rs</code>, <code>src/gitpanel/pointer.rs</code>, <code>src/gitpanel/dialog.rs</code></p>
+
+<h3>The order of keys</h3>
+<p>The first that takes the key ends the routing:</p>
+<ol>
+<li>Esc over a notice closes only the notice.</li>
+<li>The ⋯ menu of an action bar. Esc closes it; any other key closes it and goes on.</li>
+<li>The dialog.</li>
+<li>The sheet of keys.</li>
+<li>The panel's filter.</li>
+<li>The screen's own field.</li>
+<li>⌘ keys: the screen, else the app's shortcut.</li>
+<li>The key after <code>g</code>.</li>
+<li>Moving keys go to the screen when it shows no list, or has a menu open.</li>
+<li>The panel's keys: Esc, <code>g</code>, <code>G</code>, <code>j</code>, <code>k</code>, arrows, paging, ↩, <code>/</code>, <code>?</code>, <code>f</code>.</li>
+<li>The screen's letters.</li>
+</ol>
+<p><code>held</code> decides what a held key may repeat: moving, paging, typing and deleting. Anything else acts once per press, and a held key never confirms a dialog.</p>
+
+<h3>Clicks</h3>
+<p>Drawing records a list of rectangles, each with a <code>Hit</code>. <code>Panel::press</code> handles the panel's own kinds:</p>
+<table>
+<tr><th>Hit</th><th>Leads to</th></tr>
+<tr><td><code>GitRow</code></td><td>Selects; a second click within 400 ms opens, as ↩</td></tr>
+<tr><td><code>GitRowAction(row, i)</code></td><td>A button on a row</td></tr>
+<tr><td><code>GitAction(u8)</code></td><td><code>Screen::action</code></td></tr>
+<tr><td><code>GitItem(u32)</code></td><td><code>Screen::item</code>: a control inside a page</td></tr>
+<tr><td><code>GitLink(u32)</code></td><td><code>Screen::link</code>: a link or fold in a body</td></tr>
+<tr><td><code>GitSection</code>, <code>GitHelp</code>, <code>GitExpand</code>, <code>GitFetch</code>, <code>GitMore</code></td><td>The panel's own controls</td></tr>
+<tr><td><code>GitField</code></td><td>Puts the keys in the filter</td></tr>
+<tr><td><code>GitDialog</code>, <code>GitSheet</code>, <code>GitPopover</code></td><td>Parts of what lies on top</td></tr>
+<tr><td><code>GitScrim</code></td><td>Swallows clicks under a dialog or sheet</td></tr>
+</table>
+<p>A click outside an open menu closes the menu. With a dialog open only its controls act. The wheel comes in through <code>scroll_at</code>, with the pointer's distance from the right edge, so a review can scroll the column under the pointer.</p>
+
+<h3>Dialogs</h3>
+<p>A <code>Dialog</code> has a tag, a title, text, an optional check box, options and a field, and a <code>Confirm</code> key: ⌘⌫, ⌥⌘P, ⌘↩, ⇧⌘↩ or ⌥↩. The focus starts on Cancel. A dialog's tag often carries what it was asked for, such as <code>merge:N:method:head</code>, so the answer acts on that and not on what is shown later.</p>
+
+<h2>Background work</h2>
+<p class="src">Source: <code>src/gitpanel/worker.rs</code></p>
+<p>A screen describes a call as a <code>Job</code>. The panel's <code>Hub</code> runs it on a new thread named <code>nyx-git-panel</code>. The answer goes into a channel, the thread wakes the event loop, and the loop calls <code>Panel::poll</code>.</p>
+<pre><code>// In a Screen method:
+ctx.run(Job::on_repo(DIFF, "commit_diff", move |repo| {
+    repo.commit_diff(&amp;sha, DiffLimits::default())
+}).coalesced());
+
+// Later, in the same screen's `done`:
+if done.tag == "commit_diff" {
+    match done.take::&lt;nyx_git::Diff&gt;() { … }
+}</code></pre>
+
+<h3>Lanes</h3>
+<p>A job names a lane. Jobs of one lane run one at a time, in order. Lanes run side by side.</p>
+<table>
+<tr><th>Lane</th><th>For</th></tr>
+<tr><td><code>index</code></td><td>The status, and what changes the index or working tree</td></tr>
+<tr><td><code>remote</code></td><td>Fetch, pull, push</td></tr>
+<tr><td><code>diff</code></td><td>The diff shown</td></tr>
+<tr><td><code>read</code></td><td>Reads that wait on nothing, such as what a force push would lose</td></tr>
+<tr><td><code>cache</code></td><td>Local copies on disk</td></tr>
+<tr><td><code>branches</code>, <code>log</code>, <code>commit</code></td><td>The Branches list, the history, the selected commit</td></tr>
+<tr><td><code>github</code></td><td>The sign-in check and what screens share</td></tr>
+<tr><td><code>github-list</code>, <code>github-counts</code></td><td>Lists and the counts on the chips</td></tr>
+<tr><td><code>github-pull</code>, <code>github-files</code>, <code>github-diff</code></td><td>A page, its changed files, a review's diff</td></tr>
+<tr><td><code>github-cache</code></td><td>GitHub copies on disk</td></tr>
+<tr><td><code>github-write</code></td><td>Everything that changes GitHub</td></tr>
+</table>
+
+<h3>Properties of a job</h3>
+<ul>
+<li><strong>Coalesced:</strong> replaces a waiting job of the same lane and tag. An answer older than the last request is dropped.</li>
+<li><strong>Changing:</strong> changes the repository. The status is read again after it, and the panes' branch too.</li>
+<li><strong>Generation:</strong> each job carries the hub's generation, which grows when the repository changes. <code>Hub::receive</code> drops answers of another generation.</li>
+<li><strong>Panics:</strong> a panic in a job becomes an <code>Error</code>, so a lane never gets stuck.</li>
+</ul>
+<p><code>At::repo</code> opens the repository once per place and shares it between jobs.</p>
+<p>In tests a <code>Manual</code> spawner keeps the tasks until the test runs them, so tests need no threads or sleeps.</p>
+
+<h2>Reading the repository</h2>
+<p class="src">Source: <code>src/gitpanel/reads.rs</code>, <code>src/gitpanel/shared.rs</code></p>
+
+<h3>Following the pane</h3>
+<p>The app calls <code>follow(dir, branch)</code> with the focused pane's directory. The root is looked up once per directory and remembered. A directory that is no repository is looked up each time, because <code>git init</code> can make it one. When the root changes, <code>Hub::set_place</code> starts a new generation, and the stacks, filters, dialog, shared status, GitHub store and screens are reset.</p>
+
+<h3>Status</h3>
+<p><code>status_job</code> reads <code>Repo::status</code> and, on a second thread, <code>git remote</code>. The answer goes into <code>Shared</code>, which every screen sees through <code>Ctx::git</code>. Its <code>version</code> grows with each read. <code>deliver</code> then calls <code>changed</code> on all four screens.</p>
+<p>If the number of files or HEAD changed, <code>changed</code> is set on the panel, and the app reads the branch shown in the <a href="status-bar.html">status bar</a> again.</p>
+
+<h3>When reads happen</h3>
+<table>
+<tr><th>Trigger</th><th>Call</th></tr>
+<tr><td>Panel opened, repository changed</td><td><code>reload</code></td></tr>
+<tr><td>Window in front again</td><td><code>window_focus</code>, <code>came_back</code></td></tr>
+<tr><td>Prompt back, <code>r</code>, Retry</td><td><code>refresh</code></td></tr>
+<tr><td>After a changing job, or any job of the <code>remote</code> lane</td><td><code>deliver</code> calls <code>refresh</code></td></tr>
+<tr><td>Timer</td><td><code>due</code> and <code>github_due</code>, called before the event loop waits</td></tr>
+</table>
+<p><code>soonest</code> picks the next deadline. Deadlines already passed are ignored; they would wake the loop over and over.</p>
+
+<h3>Copies on disk</h3>
+<p><code>save_local</code> and <code>load_local</code> keep the status, the branches and the log as JSON through <code>nyx_git::github::LocalRepo</code>. The status is saved only when it differs from the last one saved. A copy is loaded after the real read was asked for, never in place of it, and sets <code>Shared::kept</code>. While that is set, nothing can be done with the status except show it.</p>
+
+<h2>GitHub</h2>
+<p class="src">Source: <code>src/gitpanel/github.rs</code></p>
+<p><code>Store</code> holds what every screen shares: <code>access</code>, the handle and login, the repository's settings, "Needs your attention" and the pull request of each branch.</p>
+
+<h3>Sign-in</h3>
+<table>
+<tr><th>Step</th><th>Job</th><th>What</th></tr>
+<tr><td><code>Locating</code></td><td><code>gh-locate</code></td><td>Finds the repository's GitHub remote and loads the copy on disk. Asks GitHub nothing</td></tr>
+<tr><td><code>Located</code></td><td></td><td>The handle is known. Copies on disk can be shown</td></tr>
+<tr><td><code>Checking</code></td><td><code>gh-access</code></td><td>Asks <code>gh</code> who is signed in, with a first read beside it</td></tr>
+<tr><td>Ready</td><td><code>gh-watch</code></td><td>Later reads of what screens share</td></tr>
+</table>
+<p>A sign-in once checked is remembered for the whole process (<code>KNOWN</code>, up to 64 repositories), so another window does not ask again. A read that finds the account signed out drops the entry.</p>
+<p><code>Access</code> is one of <code>Unknown</code>, <code>Checking</code>, <code>Ready</code>, <code>NotGitHub</code>, <code>GhMissing</code>, <code>NotSignedIn</code>, <code>Offline</code> and <code>Failed</code>. Three accessors decide what may use the handle:</p>
+<ul>
+<li><code>handle</code>: only when signed in.</li>
+<li><code>offline_handle</code>: also when offline; reads fall back on the copy.</li>
+<li><code>located</code>: as soon as it is found, only for copies on disk.</li>
+</ul>
+
+<h3>Periodic reads</h3>
+<p><code>EVERY</code> is 180 seconds, counted from the end of the last read, and only while the panel shows in a focused window. <code>round</code> grows with each read that starts, and screens that show GitHub data read theirs again when it moves.</p>
+
+<h3>Bounds on disk</h3>
+<table>
+<tr><th>Group</th><th>Files per repository</th><th>Largest file</th></tr>
+<tr><td>Pages (<code>pr-</code>)</td><td>50</td><td>8 MB</td></tr>
+<tr><td>Changed files (<code>files-</code>)</td><td>50</td><td>2 MB</td></tr>
+<tr><td>Diffs (<code>diff-</code>)</td><td>20</td><td>4 MB</td></tr>
+<tr><td>Local reads (<code>local/</code>)</td><td>150 in all repositories</td><td>no limit</td></tr>
+</table>
+<p>All expire after a month. They are in <code>~/Library/Application Support/Nyx/github</code>.</p>
+
+<h2>Writes</h2>
+<p class="src">Source: <code>src/gitpanel/touch.rs</code></p>
+<p>GitHub answers a read made right after a write from before that write. Its search, which feeds the lists and counts, lags most. The panel deals with this in three ways.</p>
+
+<h3>What a write touches</h3>
+<p><code>WRITES</code> maps the tag of every writing job to a <code>Touches</code>: the page, its files, the lists, the shared data, the status, the refs. When its answer comes, <code>Panel::touched</code> tells every screen. One in view reads again now; the others mark their data stale and read when they show.</p>
+<table>
+<tr><th>Tags</th><th>Touch</th></tr>
+<tr><td><code>stage</code>, <code>unstage</code>, <code>stage_all</code></td><td>Status</td></tr>
+<tr><td><code>commit</code>, <code>checkout</code>, <code>create</code>, <code>branch_here</code></td><td>Status, refs</td></tr>
+<tr><td><code>tag_here</code></td><td>Refs</td></tr>
+<tr><td><code>fetch</code>, <code>pull</code></td><td>Status, refs</td></tr>
+<tr><td><code>push</code>, <code>force_push</code>, <code>delete_remote</code>, <code>pr-new-push</code></td><td>All but the files' viewed marks</td></tr>
+<tr><td><code>rename</code>, <code>delete</code>, <code>pr-checkout</code></td><td>Shared, status, refs</td></tr>
+<tr><td><code>pr-comment</code>, <code>pr-reply</code>, <code>pr-delete</code>, <code>pr-auto</code>, <code>rv-reply</code></td><td>Page, lists</td></tr>
+<tr><td><code>pr-edit</code>, <code>pr-request</code>, <code>pr-rerun</code>, <code>pr-state</code>, <code>rv-submit</code></td><td>Page, lists, shared</td></tr>
+<tr><td><code>pr-react</code>, <code>pr-resolve</code>, <code>rv-comment</code>, <code>rv-resolve</code>, <code>rv-discard</code></td><td>Page</td></tr>
+<tr><td><code>pr-merge</code></td><td>All but the files' viewed marks</td></tr>
+<tr><td><code>pr-new-create</code></td><td>Lists, shared</td></tr>
+<tr><td><code>rv-viewed</code></td><td>Files</td></tr>
+</table>
+<p>A new write must be added here, or other screens will not follow it.</p>
+
+<h3>Rechecks</h3>
+<p>After the first read, <code>RECHECKS</code> reads again after 3 seconds and after 16 seconds.</p>
+
+<h3>Patches</h3>
+<p>A <code>Patch</code> describes a change that is already known: <code>Reviewed</code>, <code>State</code>, <code>Title</code>, <code>Body</code>, <code>Commented</code>, <code>Replied</code>, <code>Edited</code>, <code>Deleted</code>, <code>Resolved</code>. It is laid over what is shown at once, and over every read in the next 14 seconds (<code>WINDOW</code>). The last recheck comes after that window, so what GitHub says then stands. A write that failed takes its patch back.</p>
+
+<h2>Overview screen</h2>
+<p class="src">Source: <code>src/gitpanel/overview.rs</code>, <code>src/gitpanel/overview/rows.rs</code>, <code>src/gitpanel/overview/showing.rs</code>, <code>src/gitpanel/overview/doing.rs</code></p>
+<ul>
+<li><code>Op</code> lists what the screen does: <code>Fetch</code>, <code>Pull</code>, <code>Push</code>, <code>Stage</code>, <code>Unstage</code>, <code>StageAll</code>, <code>Commit</code>. <code>Op::tag</code> is the job's tag.</li>
+<li><code>sync_state</code> and <code>commit_state</code> say what can run now, or why not. Buttons and keys both ask them.</li>
+<li><code>stage_file</code> picks the entry to act on. <code>s</code> on a staged file stages the part of it that is not staged yet.</li>
+<li>The list is a <code>Body::Window</code>: every row's height is known, but only rows near the view are made.</li>
+<li>Drafts of the commit message are kept per repository, in memory.</li>
+<li>A detail page remembers its path and group. <code>follow_detail</code> finds the file again after each read, also in another group.</li>
+<li><code>problem</code> turns an <code>Error</code> into a banner. Only network operations get Retry.</li>
+<li>A rejected push first asks for the commits the remote has (<code>remote_only</code>), then shows the force-push dialog.</li>
+</ul>
+
+<h2>Commits screen</h2>
+<p class="src">Source: <code>src/gitpanel/commits.rs</code>, <code>src/ui/git/graph.rs</code></p>
+<table>
+<tr><th>Constant</th><th>Value</th><th>Use</th></tr>
+<tr><td><code>PAGE</code></td><td>200</td><td>Commits read at a time</td></tr>
+<tr><td><code>MAX_PAGE</code></td><td>5,000</td><td>The largest page</td></tr>
+<tr><td><code>MAX_RELOAD</code></td><td>20,000</td><td>The most commits read again at once to keep the place</td></tr>
+<tr><td><code>NEAR_END</code></td><td>60</td><td>Rows from the end at which the next page is read</td></tr>
+<tr><td><code>LIST_SHARE</code></td><td>0.42</td><td>The list's part of the height</td></tr>
+<tr><td><code>LIST_MIN_ROWS</code>, <code>DETAIL_MIN</code></td><td>4 rows, 150 points</td><td>The least room for each part</td></tr>
+</table>
+<p>The scope is HEAD, all branches, or one branch. A filter reads the log again through git, without the graph. The first page of HEAD's log and of all branches' is kept on disk as <code>log-head</code> and <code>log-all</code>.</p>
+<p>The selected commit's diff is laid out by <code>DiffPane</code>. The branch picker is shown as the list itself, which is why a single click chooses there (<code>click_chooses</code>).</p>
+
+<h3>Drawing the graph</h3>
+<p><code>nyx-git</code> gives each commit a lane and edges. <code>graph.rs</code> draws them with rectangles and discs, because the renderer has no lines. A lane is 18 points wide. A commit is a disc of 8 points, a merge a square of 12, HEAD a ring of 13.5. A 45° join is a row of small overlapping discs. <code>palette</code> gives the base branch blue, the current one mint, and the rest four other colours in turn.</p>
+
+<h2>Branches screen</h2>
+<p class="src">Source: <code>src/gitpanel/branches.rs</code>, <code>src/gitpanel/branches/targets.rs</code>, <code>src/gitpanel/branches/doing.rs</code>, <code>src/gitpanel/branches/asks.rs</code></p>
+<ul>
+<li><code>targets.rs</code> builds the rows and answers what can be done to each branch.</li>
+<li><code>check_name</code> refuses bad names early. Git has the last word.</li>
+<li>Checkout, create and rename are guarded against a second press while one runs.</li>
+<li>Delete first asks for the commits that would be lost, then builds the dialog's text from them.</li>
+<li>A force push carries its <code>PushTarget</code>, so it pushes the branch the dialog named.</li>
+<li>While the list is only the copy from disk, actions are off.</li>
+</ul>
+<p>A row's columns have fixed places (<code>branchrow::columns</code>): the name up to 230 points and 40% of the row, ahead and behind 74, age 30, pull request 58. The last commit's subject gets the rest, and is left out under 120 points.</p>
+
+<h2>Pull requests section</h2>
+<p class="src">Source: <code>src/gitpanel/pulls.rs</code></p>
+<p><code>Pulls</code> holds five lists (one per filter), the counts, the sort order, and three pages: <code>Pull</code>, <code>Review</code> and <code>Create</code>. It routes each <code>Screen</code> call by the page's id.</p>
+<ul>
+<li>A list is fresh for 60 seconds (<code>FRESH</code>). The next page is read when 6 rows are left (<code>AHEAD</code>).</li>
+<li>Each filter and order is kept on disk. Offline, <code>read_list</code> returns that copy with the error.</li>
+<li>What a write is known to have changed is laid over lists and counts until GitHub has it.</li>
+<li>⌃R (<code>reread_key</code>) reads a page or a review again.</li>
+</ul>
+
+<h3>The form of a new pull request</h3>
+<p class="src">Source: <code>src/gitpanel/create.rs</code></p>
+<p>One job, <code>pr-new-prep</code>, collects what the form needs: the base branches (up to 30), the commits (up to 100), the template (up to 64 KB). <code>pr-new-push</code> pushes, <code>pr-new-create</code> creates. <code>why_not</code> decides whether Create is on, and gives the reason when it is not.</p>
+
+<h2>A pull request's page</h2>
+<p class="src">Source: <code>src/gitpanel/pull.rs</code>, <code>src/gitpanel/pull/layout.rs</code>, <code>src/gitpanel/pull/view.rs</code></p>
+<p><code>Pull</code> holds the details of the pull requests opened, by number, and the state of the one shown: the tab, scroll, selected stop, drafts, sends on their way, open menus, a check's log.</p>
+
+<h3>Layout and stops</h3>
+<p><code>laid</code> turns the details into <code>Laid</code>: rows with heights, and the list of <code>Stop</code>s that <code>j</code> / <code>k</code> move between (<code>Check</code>, <code>CheckGroup</code>, <code>AllChecks</code>, <code>Reviewer</code>, <code>Comment</code>, <code>Thread</code>, <code>Commit</code>, <code>File</code>). It is cached until its key changes: the details, the tab, the revision, the width, the font, or the minute.</p>
+
+<h3>Codes for clicks</h3>
+<p>Header buttons are <code>u8</code> actions, such as <code>BACK</code> 0, <code>CHECKOUT</code> 1, <code>GITHUB</code> 2, <code>REVIEW</code> 3, <code>MERGE</code> 11, <code>SEND</code> 12. A control inside the page is a <code>u32</code>: the stop's index plus one, shifted by 8, with the control in the low byte. The menu, the reviewer button and the picker have ranges of their own at the top.</p>
+
+<h3>Its modules</h3>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>pull/load.rs</code></td><td>Loads from disk (<code>pr-kept</code>) and GitHub (<code>pr-detail</code>, <code>pr-files</code>), saves (<code>pr-save</code>), lays pending writes over what is read. While GitHub still works out whether the branch can merge, it asks again after 2 seconds, doubling up to 30</td></tr>
+<tr><td><code>pull/layout.rs</code></td><td>Stacks the rows of each tab and fits the header's buttons</td></tr>
+<tr><td><code>pull/view.rs</code></td><td>The view: visible rows, the pinned strip, footer, scrolling a stop into view</td></tr>
+<tr><td><code>pull/timeline.rs</code></td><td>The rail, boxes, folded threads</td></tr>
+<tr><td><code>pull/checks.rs</code></td><td>Check rows and groups, logs (<code>clean_log</code>, 400 lines), re-runs</td></tr>
+<tr><td><code>pull/comments.rs</code></td><td>Quote, delete, react, resolve</td></tr>
+<tr><td><code>pull/compose.rs</code></td><td>Drafts and the field at the bottom</td></tr>
+<tr><td><code>pull/select.rs</code></td><td>Esc, ↩, Tab over links, resolving links</td></tr>
+<tr><td><code>pull/keys.rs</code></td><td>Keys and controls</td></tr>
+<tr><td><code>pull/popovers.rs</code></td><td>The ⋯ menu, reactions, reviewer picker</td></tr>
+<tr><td><code>pull/merge.rs</code></td><td>The merge box and its dialogs</td></tr>
+<tr><td><code>pull/answers.rs</code></td><td>Confirmed dialogs and answers of jobs</td></tr>
+</table>
+
+<h3>Sending a comment</h3>
+<ol>
+<li><code>compose.rs</code> closes the field and records a <code>Pending</code> with a <code>Patch</code>. The comment shows at once with "Sending…".</li>
+<li>The job runs on <code>github-write</code>.</li>
+<li>On success the page is read again. The patch covers reads that do not have the comment yet.</li>
+<li>On failure the patch is withdrawn, the text goes back into the field, and a notice says why.</li>
+</ol>
+
+<h3>Merging safely</h3>
+<p>The dialog's tag holds the number, method and head commit. When it is confirmed, the head is compared with the current one, and the head is also sent to GitHub, which refuses the merge if the branch has moved. Auto-merge is tied to the head in the same way.</p>
+
+<h2>The review</h2>
+<p class="src">Source: <code>src/gitpanel/review.rs</code>, <code>src/ui/git/review.rs</code>, <code>src/ui/git/split.rs</code></p>
+
+<h3>Its modules</h3>
+<table>
+<tr><th>Module</th><th>Role</th></tr>
+<tr><td><code>review/load.rs</code></td><td>Reads the files and diff once per head; keeps 6 diffs in memory; saves both on disk</td></tr>
+<tr><td><code>review/files.rs</code></td><td>The tree: directories, folds (closed above 12 files), filter, viewed marks, next and previous file</td></tr>
+<tr><td><code>review/content.rs</code></td><td>Places threads, cards and the composer between the diff's lines; "Outdated" ones go to the top</td></tr>
+<tr><td><code>review/cursor.rs</code></td><td>The cursor, ranges, changes, scrolling</td></tr>
+<tr><td><code>review/write.rs</code></td><td>Drafts, comments, replies, submitting and discarding</td></tr>
+<tr><td><code>review/keys.rs</code></td><td>Keys and clicks</td></tr>
+<tr><td><code>review/view.rs</code></td><td>The view, with only the rows in view</td></tr>
+</table>
+
+<h3>Sizes</h3>
+<table>
+<tr><th>Part</th><th>Size</th></tr>
+<tr><td>Tree</td><td>26% of the body, 220 to 360 points, at most 40%</td></tr>
+<tr><td>Tree row</td><td>27 points</td></tr>
+<tr><td>Pending-review bar</td><td>52 points</td></tr>
+<tr><td>Split view</td><td>Needs 1,000 points for the diff (<code>SPLIT_MIN</code>), else unified</td></tr>
+</table>
+<p>In split view a removed line and the added line paired with it share their rows, and the pair is as tall as its longer side.</p>
+
+<h3>Rules for writing</h3>
+<ul>
+<li>A comment's place is a side and a line, or a range within one hunk. <code>target</code> checks it.</li>
+<li>Submit and discard dialogs are pinned: <code>Asked</code> records the pull request, the head and the pending review. If any changed, nothing is sent.</li>
+<li>A viewed mark shows at once. Each has a sequence number, so a late failure does not undo a newer choice.</li>
+</ul>
+<p>A diff is stored under the pull request's number and head, so it never needs a new read while the head stays. A link to a file on GitHub needs the SHA-256 of its path, which <code>files.rs</code> computes itself.</p>
+
+<h2>Text from GitHub</h2>
+<p class="src">Source: <code>src/gitpanel/rich.rs</code>, <code>src/gitpanel/flow.rs</code>, <code>src/gitpanel/markdown.rs</code>, <code>src/ui/git/rich.rs</code></p>
+<table>
+<tr><th>Step</th><th>Module</th><th>Result</th></tr>
+<tr><td>Parse</td><td><code>rich.rs</code></td><td><code>Block</code>s and <code>Inline</code>s, from Markdown (<code>pulldown-cmark</code>) and the HTML that GitHub allows</td></tr>
+<tr><td>Lay out</td><td><code>flow.rs</code></td><td><code>Flow</code>: lines at a given width, and stops for links and folds</td></tr>
+<tr><td>Draw</td><td><code>ui/git/rich.rs</code></td><td>One line at a time; a box over several lines is drawn as slices</td></tr>
+</table>
+<p><code>markdown.rs</code> has the wrapping and width functions. The model has no font, so the app gives it the measured width of each ASCII character (<code>set_ui_advances</code>). Text is 13 points on lines of 20, code 12 on 18.</p>
+<p>Nothing is fetched or run. Images become pills or chips; scripts, styles, frames and SVG go with their content.</p>
+
+<h2>Drawing</h2>
+<p class="src">Source: <code>src/ui/git.rs</code>, <code>src/ui/git/widgets.rs</code>, <code>src/gitpanel/layout.rs</code></p>
+<p><code>Panel::view(scale)</code> returns a <code>GitView</code>: size and mode, header, rail, footer, the <code>ScreenView</code>, selection and scroll, and any sheet or dialog.</p>
+
+<h3>The body of a screen</h3>
+<table>
+<tr><th><code>Body</code></th><th>Used for</th></tr>
+<tr><td><code>Loading</code></td><td>Skeleton rows</td></tr>
+<tr><td><code>Notice</code></td><td>Empty, error and "not a repository" states</td></tr>
+<tr><td><code>Rows</code></td><td>A short list</td></tr>
+<tr><td><code>Window</code></td><td>A long list with only the rows in view</td></tr>
+<tr><td><code>Diff</code></td><td>A file's diff</td></tr>
+<tr><td><code>Commits</code></td><td>The history and the selected commit</td></tr>
+<tr><td><code>Pull</code></td><td>A pull request's page</td></tr>
+<tr><td><code>Review</code></td><td>A review</td></tr>
+</table>
+<p>A list is moved by the panel. Other bodies scroll themselves. <code>layout::heights</code> and <code>layout::stops</code> give the panel what it needs to move the selection, from the same view that is drawn.</p>
+
+<h3>Sizes</h3>
+<table>
+<tr><th>Constant</th><th>Points</th></tr>
+<tr><td><code>WIDTH</code> / <code>NARROW_WIDTH</code></td><td>640 / 520</td></tr>
+<tr><td><code>NARROW_BELOW</code> / <code>OVERLAY_BELOW</code></td><td>1180 / 1000</td></tr>
+<tr><td><code>HEADER_H</code> / <code>FOOTER_H</code></td><td>50 / 34</td></tr>
+<tr><td><code>RAIL_W</code></td><td>56</td></tr>
+<tr><td><code>PAD</code> / <code>GAP</code></td><td>14 / 12</td></tr>
+<tr><td><code>FILTER_H</code> / <code>BANNER_H</code> / <code>FOOTNOTE_H</code></td><td>30 / 40 / 40</td></tr>
+</table>
+<p><code>docked</code> gives the width the panes lose. It stays the same when the panel is expanded, so the shells in the panes are not resized.</p>
+
+<h3>Layers</h3>
+<p>Beside the panes the panel is drawn under the window's overlays. Over the panes or expanded, it is drawn in the layer above, with a shadow of 20 points when it is an overlay.</p>
+<div class="note"><p>Labels are drawn after quads. A sheet or dialog therefore cannot simply cover the text under it: <code>cover_labels</code> removes or dims labels where something lies on top.</p></div>
+<p>A row that is only partly in view is cut with <code>clip_band</code>. A stale body is faded. Popovers are placed under their button, or above it when there is no room.</p>
+
+<h3>Colours</h3>
+<p>The panel has its own colours, the same in every theme:</p>
+<table>
+<tr><th>Token</th><th>Colour</th><th>Use</th></tr>
+<tr><td><code>SURFACE_1</code>, <code>SURFACE_2</code></td><td><code>#1F222B</code>, <code>#2A2D36</code></td><td>Panel, cards</td></tr>
+<tr><td><code>BORDER</code></td><td><code>#343845</code></td><td>Borders</td></tr>
+<tr><td><code>TEXT</code></td><td><code>#D4D7E0</code></td><td>Text</td></tr>
+<tr><td><code>MINT</code></td><td><code>#7FD6B0</code></td><td>Current, open, added</td></tr>
+<tr><td><code>DANGER</code></td><td><code>#FF8A7A</code></td><td>Errors, removed</td></tr>
+<tr><td><code>ORANGE</code>, <code>AMBER</code></td><td><code>#E8956B</code>, <code>#F0C674</code></td><td>Changes requested, behind or running</td></tr>
+<tr><td><code>PURPLE</code>, <code>BLUE</code></td><td><code>#B59CF0</code>, <code>#8AB4F8</code></td><td>Merged; the base branch, links</td></tr>
+</table>
+
+<h2>In the app</h2>
+<p class="src">Source: <code>src/app/sidepanels.rs</code>, <code>src/app/opening.rs</code>, <code>src/app/win.rs</code>, <code>src/app/mouse.rs</code>, <code>src/app/shortcuts.rs</code>, <code>src/app/saving.rs</code>, <code>src/session.rs</code></p>
+<table>
+<tr><th>Where</th><th>What</th></tr>
+<tr><td><code>app/opening.rs</code></td><td>Makes the panel with a waker that sends <code>UserEvent::GitPanel(WindowId)</code>, and gives it the font widths</td></tr>
+<tr><td><code>sidepanels.rs</code> <code>toggle_git</code>, <code>expand_git</code></td><td>⇧⌘G and ⇧⌘\</td></tr>
+<tr><td><code>git_takes_keys</code>, <code>git_key</code></td><td>Whether the panel has the keys; sends it one</td></tr>
+<tr><td><code>git_outcome</code></td><td>Carries out an <code>Outcome</code>. ⌘S, ⌘W, ⌘F and ⌘G that the panel leaves go to the editor</td></tr>
+<tr><td><code>git_click</code></td><td>Sends a click</td></tr>
+<tr><td><code>git_lets_go</code></td><td>The keys go to the panes: an expanded panel narrows, an overlay closes</td></tr>
+<tr><td><code>sync_sidebar</code></td><td>Calls <code>follow</code> with the focused pane's directory and branch</td></tr>
+<tr><td><code>app/win.rs</code></td><td>Takes the panel's width from the panes; hides web views the panel covers</td></tr>
+<tr><td><code>app/mouse.rs</code></td><td>The wheel, and clicks outside</td></tr>
+<tr><td><code>app/shortcuts.rs</code></td><td>Turns winit keys into the panel's <code>Key</code></td></tr>
+<tr><td><code>src/session.rs</code>, <code>app/saving.rs</code></td><td>Define and save <code>GitState { open, section, expanded }</code></td></tr>
+</table>
+<p>On <code>UserEvent::GitPanel</code> the app calls <code>poll</code>, draws if something changed, and reads the branch of the panes in that repository again when <code>take_changed</code> says so. Before it waits it calls <code>due</code> and <code>github_due</code>, and waits no longer than the deadline they give.</p>
+<p>Input methods reach the panel through <code>preedit</code> and <code>commit</code>, voice typing through <code>speak</code>, and pasted text through <code>paste</code>.</p>
+
+<h2>Tests</h2>
+<table>
+<tr><th>File</th><th>Covers</th></tr>
+<tr><td><code>src/gitpanel/tests.rs</code>, <code>tests/keys.rs</code>, <code>tests/repository.rs</code></td><td>The panel: focus, routing, following repositories</td></tr>
+<tr><td><code>src/gitpanel/click_tests.rs</code></td><td>Clicks on what is drawn</td></tr>
+<tr><td><code>src/gitpanel/kept_tests.rs</code></td><td>Copies on disk</td></tr>
+<tr><td><code>src/gitpanel/overview/tests.rs</code></td><td>The Overview</td></tr>
+<tr><td><code>src/gitpanel/branches/tests.rs</code>, <code>tests/real.rs</code></td><td>Branches</td></tr>
+<tr><td><code>src/gitpanel/pulls/*_tests.rs</code>, <code>pulls/tests.rs</code></td><td>Lists, pages, reviews, merging, the form, patches, bodies</td></tr>
+<tr><td><code>src/ui/git/pr/tests.rs</code>, <code>tests/list.rs</code>, <code>tests/page.rs</code></td><td>Drawing of pull requests</td></tr>
+</table>
+<p>Other modules have their tests at their end. See <a href="development.html">Building and testing</a> for how to run them. What is not checked by hand yet is under <a href="git.html#known-issues">Known issues</a>.</p>
+
+<h2>Adding to the panel</h2>
+
+<h3>A new action on a screen</h3>
+<ol>
+<li>Handle its key in the screen's <code>key</code>, and its button in <code>action</code> or <code>item</code>, both leading to one function.</li>
+<li>If it can be off, give the reason in the same place the button reads it.</li>
+<li>Run the work as a <code>Job</code> on the fitting lane, with a tag of its own. Mark it <code>changing</code> if it changes the repository.</li>
+<li>Add the tag to <code>WRITES</code> in <code>touch.rs</code>.</li>
+<li>Take the answer in <code>done</code>, and turn an error into a banner or notice.</li>
+<li>Add the key to <code>shortcuts</code> or <code>more_shortcuts</code>, so that <code>?</code> lists it.</li>
+<li>If it loses work or others will see it, return <code>Reply::Confirm</code> and act in <code>confirmed</code>.</li>
+</ol>
+
+<h3>A new kind of view</h3>
+<p>Add its data to <code>Body</code> or a row type in <code>src/ui/git</code>, let the screen fill it, and draw it from that data alone. If it is a list, also extend <code>heights</code> and <code>stops</code> in <code>layout.rs</code>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

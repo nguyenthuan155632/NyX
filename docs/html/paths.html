@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paths and links - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Paths and links</h1>
+<p class="lead">Hold ⌘ and click a web address or a file path in a pane to open it. This page covers what NyX recognises, where it looks for files, what each kind of link opens, and how the detection works inside.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>Under the pointer</th><th>⌘-click opens</th></tr>
+<tr><td>An <code>http://</code> or <code>https://</code> address</td><td>Your browser, or a <a href="browser.html">web pane</a> in NyX when the config says so</td></tr>
+<tr><td>A <code>mailto:</code> address</td><td>Your mail app</td></tr>
+<tr><td>The path of a file that exists</td><td>The file in the <a href="editor.html">editor</a> in a new tab, at its line and column when the text gives them</td></tr>
+<tr><td>The path of an image</td><td>The image as a <a href="preview.html">preview</a></td></tr>
+<tr><td>The path of a directory that exists</td><td>A shell in that directory, in a new tab</td></tr>
+</table>
+<p>While you hold <kbd>⌘</kbd>, what can be opened is underlined and the pointer turns into a hand. Without <kbd>⌘</kbd> nothing changes: dragging selects text and programs that use the mouse get it.</p>
+<p>⌘-click also works inside programs that use the mouse, such as vim or htop. Those programs never see the ⌘-click.</p>
+
+<h2>Web and mail links</h2>
+<p class="src">Source: <code>src/app/links.rs</code>, <code>src/app/webopening.rs</code>, <code>crates/nyx-vt/src/links.rs</code></p>
+<p>There are two kinds. Explicit links are looked at first.</p>
+<h3>Explicit links (OSC 8)</h3>
+<p>A program can attach an address to any text with the escape sequence OSC 8. The text on screen can then be anything, such as an issue number.</p>
+<pre><code>printf '\e]8;;https://example.com\e\\Example\e]8;;\e\\\n'</code></pre>
+<p>All cells of the link next to each other are underlined together, also when the link goes on over a wrapped row.</p>
+<h3>Addresses in the text</h3>
+<p>NyX also finds addresses in plain text. The engine recognises these schemes: <code>https</code>, <code>http</code>, <code>file</code>, <code>ftp</code>, <code>sftp</code>, <code>ssh</code>, <code>git</code>, <code>gemini</code>, <code>gopher</code>, <code>news</code> and <code>mailto</code>.</p>
+<ul>
+<li>The scheme must not follow a letter, a digit, <code>+</code> or <code>.</code>.</li>
+<li>The address ends at a space or at one of <code>&lt; &gt; " \ ` { } | ^</code>.</li>
+<li>Trailing punctuation (<code>. , ; : ! ? ' *</code>) is left out, and so is a closing <code>)</code> or <code>]</code> with no opening one inside the address.</li>
+<li>An address that wraps over several rows is read whole, up to 64 rows each way.</li>
+</ul>
+<div class="note"><p>The app opens only <code>http://</code>, <code>https://</code> and <code>mailto:</code> links. Other schemes are recognised by the engine but not opened, so output in a terminal cannot start other apps on your Mac. The one exception is a <code>file://</code> address in the text, which is read as the path it names.</p></div>
+<h3>Where web links open</h3>
+<p>By default the system's browser opens them. To open them in NyX, set this in the <a href="configuration.html">config</a>:</p>
+<pre><code>[browser]
+links = "nyx"        # or "system", the default</code></pre>
+<p>Mail links always go to the system's handler, through <code>/usr/bin/open</code>.</p>
+
+<h2>File paths</h2>
+<p class="src">Source: <code>src/paths/candidates.rs</code></p>
+<p>Any text that names an existing file or directory is a link. NyX checks the disk, so a word that only looks like a path is not underlined.</p>
+
+<h3>Forms of a path</h3>
+<table>
+<tr><th>Text</th><th>Notes</th></tr>
+<tr><td><code>src/main.rs</code>, <code>./x</code>, <code>../x</code></td><td>Relative to the command's directory; see <a href="#where-relative-paths-start">Where relative paths start</a></td></tr>
+<tr><td><code>Makefile</code></td><td>A bare name, when it exists there</td></tr>
+<tr><td><code>/etc/hosts</code></td><td>An absolute path</td></tr>
+<tr><td><code>~/notes.md</code>, <code>~</code></td><td>Your home directory. Another user's (<code>~name/x</code>) is not supported</td></tr>
+<tr><td><code>"my file.txt"</code>, <code>'x'</code>, <code>`x`</code>, <code>(x)</code>, <code>[x]</code></td><td>In quotes, backticks or brackets; quoted paths may hold spaces</td></tr>
+<tr><td><code>my\ file.txt</code></td><td>Spaces escaped as a shell does</td></tr>
+<tr><td><code>foo(1).txt</code></td><td>Parentheses that are part of the name</td></tr>
+<tr><td><code>file:///Users/me/a.kt</code></td><td>As the path it names, with <code>%XX</code> decoded</td></tr>
+</table>
+<p>A trailing <code>.</code>, <code>,</code>, <code>:</code> or <code>;</code> is left out. A path the terminal wrapped onto the next row counts whole. A path can be up to 1,024 characters long.</p>
+
+<h3>Lines and columns</h3>
+<p>These forms open the file at a place. Only the path and its position are underlined.</p>
+<table>
+<tr><th>Text</th><th>Printed by</th></tr>
+<tr><td><code>src/a.rs:12</code>, <code>src/a.rs:12:5</code></td><td>Compilers, linters, rustc's <code>--&gt; src/a.rs:12:5</code></td></tr>
+<tr><td><code>src/a.rs:12:let x</code></td><td><code>grep -n</code>, <code>rg -n</code>: text glued to the number</td></tr>
+<tr><td><code>from a.rb:12:in 'm'</code></td><td>Ruby</td></tr>
+<tr><td><code>a.ts(12)</code>, <code>a.ts(12,5)</code></td><td>TypeScript, MSVC</td></tr>
+<tr><td><code>File "a.py", line 12</code></td><td>Python tracebacks</td></tr>
+<tr><td><code>at f (a.js:12:5)</code></td><td>Node stack frames</td></tr>
+<tr><td><code>a.pl line 12</code>, <code>a.sh: line 12</code></td><td>Perl, ShellCheck, bash</td></tr>
+<tr><td><code>Main.kt: (12, 5)</code></td><td>Kotlin</td></tr>
+<tr><td><code>./a.js 12:5</code></td><td>webpack</td></tr>
+<tr><td><code>file:///Users/me/Main.kt:12:5</code></td><td>Kotlin, Gradle, Vitest</td></tr>
+</table>
+<p>A position has at most nine digits. Lines and columns count from 1.</p>
+
+<h3>A name before a colon</h3>
+<p>In <code>src/main.rs:fn main()</code> (from <code>grep -r</code>, <code>git grep</code> or <code>rg</code> without line numbers) and in pytest's <code>tests/a.py::test_one</code>, the name before the colon is tried when the whole word is not a file.</p>
+
+<h3>Paths in diffs</h3>
+<p>git prints paths from the root of the repository, not from your directory, and puts <code>a/</code> and <code>b/</code> in front. NyX handles both:</p>
+<ul>
+<li>When <code>a/path</code> or <code>b/path</code> is not there with the prefix, it is tried without.</li>
+<li>Names on the lines of a diff are also looked for from the root of their git repository. Those lines are <code>diff --git</code>, <code>---</code>, <code>+++</code>, <code>rename from</code>, <code>rename to</code>, <code>copy from</code>, <code>copy to</code>, and the lines of <code>--stat</code>.</li>
+<li>Other names are looked for only in the directory. A <code>git status</code> run in a subdirectory therefore never opens a file with the same name at the root.</li>
+<li>A repository at your home directory or above it does not count.</li>
+</ul>
+
+<h2>Where relative paths start</h2>
+<p class="src">Source: <code>src/paths/blocks.rs</code></p>
+<p>A relative path starts from the directory in which the command that printed it ran. A compiler error therefore still opens the right file after you have changed directory.</p>
+<p>This needs the <a href="status-bar.html">shell integration</a>, which marks where the output of each command starts (OSC 133 <code>C</code>). Without the marks, for text at a prompt, and in full-screen programs, the pane's current directory is used.</p>
+<p>NyX remembers the directories of the last 256 commands of a pane.</p>
+
+<h2>Remote programs</h2>
+<p class="src">Source: <code>src/paths/remote.rs</code></p>
+<p>Paths printed by another machine or a container are not on your disk. So paths are not links while such a program is in the foreground, nor in the output of a command during which one was. Web links still work.</p>
+<table>
+<tr><th>Program</th><th>Counts as remote</th></tr>
+<tr><td><code>ssh</code>, <code>autossh</code>, <code>sshpass</code>, <code>mosh</code>, <code>mosh-client</code>, <code>et</code>, <code>telnet</code>, <code>nsenter</code>, <code>lima</code></td><td>Always</td></tr>
+<tr><td><code>docker</code>, <code>podman</code>, <code>nerdctl</code>, <code>finch</code></td><td><code>exec</code>, <code>attach</code>, <code>logs</code>; <code>run</code> when interactive and not detached; <code>start</code> with <code>-a</code> or <code>-i</code>; the same under <code>container</code> and <code>compose</code>; <code>machine ssh</code></td></tr>
+<tr><td><code>docker-compose</code>, <code>podman-compose</code></td><td>The same subcommands</td></tr>
+<tr><td><code>kubectl</code>, <code>oc</code></td><td><code>exec</code>, <code>attach</code>, <code>logs</code>, <code>debug</code>, <code>rsh</code>; <code>run</code> with <code>-i</code> or <code>-t</code></td></tr>
+<tr><td><code>lxc</code>, <code>incus</code></td><td><code>exec</code>, <code>shell</code>, <code>console</code></td></tr>
+<tr><td><code>gcloud</code>, <code>az</code></td><td>Their <code>ssh</code> commands</td></tr>
+<tr><td><code>aws</code></td><td><code>ssm start-session</code>, <code>ecs execute-command</code></td></tr>
+<tr><td><code>vagrant</code>, <code>colima</code>, <code>minikube</code>, <code>tsh</code>, <code>fly</code>, <code>flyctl</code></td><td><code>ssh</code></td></tr>
+<tr><td><code>multipass</code></td><td><code>shell</code>, <code>exec</code></td></tr>
+<tr><td><code>limactl</code></td><td><code>shell</code></td></tr>
+<tr><td><code>orbctl</code></td><td><code>shell</code>, <code>run</code>, <code>ssh</code></td></tr>
+<tr><td><code>orb</code></td><td>Always, except with a management subcommand</td></tr>
+</table>
+<p>The program is also found behind <code>sudo</code>, <code>doas</code>, <code>env</code>, <code>nice</code>, <code>nohup</code>, <code>time</code> and <code>caffeinate</code>. Commands that name local files, such as <code>docker build</code> or <code>kubectl apply -f x.yaml</code>, are not remote, so their paths stay links.</p>
+<p>When the other machine has the shell integration too, the commands run there are remote as well, until the connection ends.</p>
+
+<h2>Opening a path</h2>
+<p class="src">Source: <code>src/app/palettes.rs</code> (<code>open_path</code>, <code>open_waiting_link</code>), <code>src/app/opening.rs</code></p>
+<ol>
+<li>When an editor in a tab of the window has the file open, that tab is selected. The editor does not move to the line.</li>
+<li>A directory opens as a new tab with a shell in it.</li>
+<li>An image opens as a preview.</li>
+<li>With <code>open = "preview"</code> under <code>[preview]</code> in the config, a Markdown, HTML or CSV file opens as a preview, unless the text gives a line.</li>
+<li>Any other file opens in the editor, at its line and column. The editor is NyX's own, or the one named in <code>[finder] editor</code>. See <a href="editor.html#another-editor">Another editor</a>.</li>
+</ol>
+<p>You can click before NyX has checked the disk. If the answer comes within 0.3 seconds, the path opens. The click counts for the row you clicked, even when output scrolls the text meanwhile. A ⌘ double-click opens the path once.</p>
+
+<h2>Slow and network disks</h2>
+<p class="src">Source: <code>src/paths/prober.rs</code></p>
+<p>Disk checks never run on the main thread, so a slow disk does not hold up the window.</p>
+<ul>
+<li>Nothing is checked unless <kbd>⌘</kbd> is held, and a line is checked once while the pointer stays on it.</li>
+<li>Paths on volumes that are not local are never checked, also when a symbolic link leads there. They are not links.</li>
+<li>When a check has not answered for 3 seconds, its volume is left alone until it does. On the system's own volume only the path that hung is left alone.</li>
+</ul>
+
+<h2>How it works inside</h2>
+<h3>Parts</h3>
+<table>
+<tr><th>File</th><th>Role</th></tr>
+<tr><td><code>crates/nyx-vt/src/links.rs</code></td><td>Finds OSC 8 links and addresses at a cell. Returns a <code>Link</code> with <code>uri</code>, <code>start</code>, <code>end</code> and <code>explicit</code>.</td></tr>
+<tr><td><code>src/paths/candidates.rs</code></td><td>Reads the text of a line and lists what may be a path (<code>Candidate</code>), with its line, column and range. It does not touch the disk.</td></tr>
+<tr><td><code>src/paths/blocks.rs</code></td><td><code>Blocks</code>: the directory and remoteness of each command, by the absolute row its output starts on.</td></tr>
+<tr><td><code>src/paths/remote.rs</code></td><td>Tells from a process's arguments whether it works on another machine.</td></tr>
+<tr><td><code>src/paths/prober.rs</code></td><td>Checks candidates on the disk, on its own threads.</td></tr>
+<tr><td><code>src/app/mouse.rs</code></td><td>Follows the pointer (<code>update_link_hover</code>), underlines, and handles the click.</td></tr>
+<tr><td><code>src/app/links.rs</code></td><td>Decides which addresses may be opened and opens them.</td></tr>
+</table>
+
+<h3>From pointer to underline</h3>
+<ol>
+<li>With <kbd>⌘</kbd> held, the app asks the terminal for a web link at the cell. A link that may be opened wins.</li>
+<li>Otherwise it reads the whole logical line, wrapped rows included, and works out the base directory from <code>Blocks</code>. The base is a directory (<code>Base::Dir</code>), the pane's current one (<code>Base::Current</code>), or remote (<code>Base::Remote</code>), in which case nothing more happens.</li>
+<li>The candidates go to the prober. Its answers are kept per line and directory.</li>
+<li>When an answer comes in, the prober wakes the main thread, which underlines the path under the pointer.</li>
+</ol>
+
+<h3>The command blocks</h3>
+<p>The table of commands holds at most 256 entries and looks back at most 10,000 rows for marks. After a resize has reflowed the text, the entries are matched to the marks again. On the alternate screen the current directory is always used.</p>
+
+<h3>The prober</h3>
+<table>
+<tr><th>Constant</th><th>Value</th><th>Meaning</th></tr>
+<tr><td><code>MAX_BUSY</code></td><td>4</td><td>Checks running at once</td></tr>
+<tr><td><code>HUNG</code></td><td>3 s</td><td>After this a check counts as hung</td></tr>
+<tr><td><code>MAX_HUNG</code></td><td>8</td><td>Hung checks tolerated</td></tr>
+<tr><td><code>MAX_LINKS</code></td><td>32</td><td>Symbolic links followed in one path</td></tr>
+</table>
+<p>Its threads are named <code>nyx-paths</code>. A path is walked one component at a time. Before each step the prober looks up the volume in the system's mount table, so a path is dropped before anything touches a remote disk. The search for a repository root stops at the home directory. A panic in a check is caught and counts as no answer.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="finder.html">Finder and search</a>: open files by name or by their text.</li>
+<li><a href="browser.html">Browser</a>: web pages in panes.</li>
+<li><a href="engine.html">Terminal engine</a>: OSC 8 and the other escape sequences.</li>
+<li><a href="shortcuts.html">Shortcuts</a>: every key and mouse action.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

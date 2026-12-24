@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status bar - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Status bar</h1>
+<p class="lead">The bar at the bottom of the window: what each item means, how programs add their own segments, and the scripts for Claude Code and Codex.</p>
+
+<h2>What the bar shows</h2>
+<p class="src">Source: <code>src/ui/statusbar.rs</code>, <code>src/status.rs</code>, <code>src/app/chrome.rs</code></p>
+<p>The bar floats over the bottom of the window. It is about the focused pane, and it shows only what NyX knows. A value that is not known has no placeholder.</p>
+<figure><img src="../screenshots/splits.png" alt="The status bar under two panes, with the NyX mark, the branch, the pane count and a Claude Code segment"><figcaption>The status bar under two panes, with a Claude Code segment and its gauge.</figcaption></figure>
+<h3>On the left</h3>
+<table>
+<tr><th>Item</th><th>Example</th><th>When</th></tr>
+<tr><td>The NyX mark</td><td><code>NyX</code></td><td>Always</td></tr>
+<tr><td>Voice</td><td><code>● Listening</code> and the words being said</td><td>While <a href="voice.html">voice typing</a> is on. <code>Voice…</code> while it starts or ends</td></tr>
+<tr><td>Git branch</td><td><code>main ±3</code></td><td>In a repository. <code>±N</code> is the number of changed files</td></tr>
+<tr><td>Program</td><td>a dot and <code>claude</code></td><td>While a program other than the shell is in the foreground. The dot is orange for <code>claude</code>, teal for <code>codex</code> and blue for others</td></tr>
+<tr><td>Last command</td><td><code>✓ 1.2s</code>, <code>✗ 127 · 3m 05s</code></td><td>When the shell marks its commands</td></tr>
+<tr><td>Panes</td><td><code>2 panes</code></td><td>With more than one pane</td></tr>
+<tr><td>Segments</td><td><code>Opus · ctx 8%</code></td><td>When programs set them</td></tr>
+</table>
+<h3>On the right</h3>
+<table>
+<tr><th>Item</th><th>Example</th><th>When</th></tr>
+<tr><td>Glass</td><td><code>fill 55%</code>, <code>blur 36px</code></td><td>For 2 seconds after you change one of them</td></tr>
+<tr><td>Grid size</td><td><code>100×30</code></td><td>Always: columns and lines of the focused pane</td></tr>
+<tr><td>Frame time</td><td><code>1.40 ms</code></td><td>Always: how long the last frame took</td></tr>
+<tr><td>Language</td><td><code>Voice VI</code></td><td>Always, when there is room. A button</td></tr>
+</table>
+<h3>Messages of NyX</h3>
+<p>Now and then NyX has something to say itself, such as which engine agents open pages in after <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd>. The sentence takes the place of the other items for 6 seconds. Only <code>● Listening</code> stays beside it.</p>
+
+<h2>The items in detail</h2>
+<h3>Branch and changed files</h3>
+<p class="src">Source: <code>src/git.rs</code></p>
+<p>NyX runs <code>git status --porcelain=v1 -z -b</code> in the directory of the shell. The count is the number of entries it lists, untracked ones too. A detached head shows as <code>HEAD</code>.</p>
+<ul>
+<li>The item is refreshed when the focused pane prints something, at most once a second per pane.</li>
+<li>git runs in the background, at most four at a time, and is stopped after 2 seconds. The directory is then left alone for 5 seconds; each further timeout doubles that, up to 5 minutes. Meanwhile the bar shows the last known values.</li>
+<li>If a run takes longer than half a second, untracked files are left out for that directory from then on.</li>
+<li>Directories on network volumes are not asked at all.</li>
+</ul>
+<div class="note"><p>A repository can name programs in its own config that <code>git status</code> would run, such as an fsmonitor hook or a clean filter. In such a repository NyX does not run <code>git status</code>. It reads the branch from <code>HEAD</code> and shows no count. So going into a repository you do not know cannot run anything. Git LFS filters, and filters you set the same way in your own config, are fine. The check is kept for up to 30 seconds and is done again when a config file changes.</p></div>
+<h3>The program in the foreground</h3>
+<p>NyX asks the terminal which process group is in the foreground. When it is not the shell, the name of the group's leader shows. If the leader has ended and others go on, as in <code>cat big | less</code>, the name is that of another member.</p>
+<h3>The last command</h3>
+<p class="src">Source: <code>src/status.rs</code></p>
+<p>This needs the OSC 133 marks: <code>C</code> when a command starts and <code>D;&lt;exit status&gt;</code> when it ends. <code>nyx setup zsh</code> adds them (see <a href="history.html">History and the prompt</a>).</p>
+<table>
+<tr><th>Shown</th><th>Meaning</th></tr>
+<tr><td><code>✓ 1.2s</code></td><td>Exit status 0, after 1.2 seconds</td></tr>
+<tr><td><code>✗ 127 · 3m 05s</code></td><td>Exit status 127, after 3 minutes and 5 seconds</td></tr>
+<tr><td><code>12s</code></td><td>The shell gave no exit status</td></tr>
+</table>
+<p>Times are written as <code>0.4s</code>, <code>12s</code>, <code>3m 05s</code> or <code>2h 07m</code>. The item goes when the next command starts. An end without a start, as after an empty line, changes nothing. A command that failed also makes the dot of its session tab orange, until the next command starts.</p>
+<h3>The language button</h3>
+<p>It shows the language voice typing expects: a code such as <code>VI</code>, or <code>Auto</code>. A click opens a menu with Auto (detect) and Vietnamese, English, Japanese, Chinese, Korean, French, German, Spanish, Portuguese and Russian. The choice is written to <code>[voice] language</code> in the <a href="configuration.html">configuration</a>.</p>
+<h3>The words being said</h3>
+<p>In a window from 900 points on, the bar keeps a fixed place for the words, at least 24 characters or 30% of its width, so nothing moves while you speak. The newest words are the ones in sight; earlier ones give way to <code>…</code>. A narrower bar shows the words after the other items, if there is room, in at most 40% of its width.</p>
+
+<h2>When the window is narrow</h2>
+<p class="src">Source: <code>src/ui/statusbar.rs</code>, <code>src/ui/voicebar.rs</code></p>
+<p>The bar gives way in steps:</p>
+<ol>
+<li>The gauges lose their bars and keep name and value. The language button keeps only its code.</li>
+<li>Long texts of segments are cut with <code>…</code>. If one would get narrower than 72 points, the language button goes, and then those texts, the last one first.</li>
+<li>The narrow bar: the mark, the branch and the name of each segment on the left, and the percentages on the right. All else is left out, except the language button when there is room to spare.</li>
+</ol>
+
+<h2>Segments from programs</h2>
+<p class="src">Source: <code>src/status.rs</code> (<code>Segments</code>), <code>src/instance.rs</code>, <code>src/cli.rs</code></p>
+<p>Any program can put a text in the bar of its pane. There are two ways.</p>
+<h3>With nyx segment</h3>
+<pre><code>nyx segment build 'build: ok'   # set
+nyx segment build               # clear</code></pre>
+<p>This hands the text to the app over its socket and never writes to the terminal. Use it from hooks, status lines and other helpers that run beside a program. Outside NyX it does nothing and ends with 0. It never starts the app.</p>
+<p>The command finds its pane by three variables that NyX sets in its shells:</p>
+<table>
+<tr><th>Variable</th><th>Content</th></tr>
+<tr><td><code>NYX_PANE</code></td><td>The pane, as <code>&lt;app pid&gt;:&lt;pane id&gt;</code>. A request for the pane of another app is ignored.</td></tr>
+<tr><td><code>NYX_SOCKET</code></td><td>The socket of the app</td></tr>
+<tr><td><code>NYX_BIN</code></td><td>The <code>nyx</code> binary of the app, so a script need not find it on <code>PATH</code></td></tr>
+</table>
+<p>A development build that runs beside another NyX does not listen, and does not set them.</p>
+<h3>With an escape sequence</h3>
+<pre><code>printf '\e]1337;SetUserVar=nyx_status_build=%s\a' "$(printf 'build: ok' | base64)"
+printf '\e]1337;SetUserVar=nyx_status_build=\a'      # clear</code></pre>
+<p>This is the user-variable sequence of iTerm2 and WezTerm. The name is <code>nyx_status_</code> and the key; the value is base64. An empty value clears the segment.</p>
+<div class="warn"><p>Write the sequence only as part of your own program's output. When another process writes it to the terminal, it can land in the middle of a sequence of the program that is drawing, and both break.</p></div>
+<h3>Rules</h3>
+<table>
+<tr><th>Rule</th><th>Value</th></tr>
+<tr><td>Segments per pane</td><td>8</td></tr>
+<tr><td>Key</td><td>1 to 32 characters of <code>A-Z a-z 0-9 _ -</code></td></tr>
+<tr><td>Text</td><td>Up to 80 characters on one line. Runs of blanks, new lines, control characters and characters that change the writing direction become one space</td></tr>
+<tr><td>Order</td><td>By key</td></tr>
+<tr><td>Life</td><td>Until cleared, or until the pane closes. One set while a command runs goes when that command ends</td></tr>
+</table>
+<p>The last rule needs the OSC 133 marks. Without them a segment stays until it is cleared.</p>
+<h3>How a text is drawn</h3>
+<p>The parts of a text are the pieces between <code> · </code>. The first is the name of the segment. A part with a percentage, such as <code>7d 4%</code>, is drawn after the texts as a gauge with a name, a bar and a value. From 75% on it is orange. The other colours go round: yellow, blue, violet, mint. A text with right-to-left writing is drawn as one piece in one colour.</p>
+<h3>Example: progress of a script</h3>
+<pre><code>#!/bin/sh
+total=$(ls tests/*.sh | wc -l)
+n=0
+for t in tests/*.sh; do
+  n=$((n + 1))
+  nyx segment tests "tests · done $((100 * n / total))%"
+  sh "$t"
+done
+nyx segment tests</code></pre>
+
+<h2>Claude Code</h2>
+<p class="src">Source: <code>scripts/statusline-nyx.sh</code></p>
+<p><code>nyx setup claude</code> sets <code>statusline-nyx.sh</code> as the status line of Claude Code. The script reads the JSON that Claude Code gives it, prints a line for Claude Code itself, and sets the same text as the segment <code>claude</code>:</p>
+<pre><code>Opus · ctx 8% · $1.23 · 5h 23% · 7d 41%</code></pre>
+<table>
+<tr><th>Part</th><th>Meaning</th></tr>
+<tr><td><code>Opus</code></td><td>The model</td></tr>
+<tr><td><code>ctx 8%</code></td><td>How much of the context is used</td></tr>
+<tr><td><code>$1.23</code></td><td>The cost of the session, with two decimals. <code>&lt;$0.01</code> for less than a cent</td></tr>
+<tr><td><code>5h 23%</code>, <code>7d 41%</code></td><td>Use of the 5-hour and 7-day limits, when Claude Code reports them</td></tr>
+</table>
+<p>A field that is missing or has another type than expected is left out; the rest still shows. By hand, in <code>~/.claude/settings.json</code>:</p>
+<pre><code>"statusLine": { "type": "command", "command": "~/.config/nyx/scripts/statusline-nyx.sh" },
+"hooks": {
+  "SessionEnd": [
+    { "hooks": [{ "type": "command", "command": "~/.config/nyx/scripts/nyx-segment.sh claude \"\"" }] }
+  ]
+}</code></pre>
+<p>The hook clears the segment when the session ends.</p>
+
+<h2>Codex</h2>
+<p class="src">Source: <code>scripts/codex-nyx-hook.sh</code></p>
+<p><code>nyx setup codex</code> adds <code>codex-nyx-hook.sh</code> as a hook for <code>SessionStart</code>, <code>Stop</code> and <code>SessionEnd</code>. The hook gets the model and the path of the session's transcript. It takes the last <code>token_count</code> event of that file and sets the segment <code>codex</code>, with the model, the use of the context and the limits:</p>
+<pre><code>gpt-5-codex · ctx 5% · 5h 6% · 7d 21%</code></pre>
+<p>The names of the limits come from their length in minutes: whole days as <code>7d</code>, whole hours as <code>5h</code>, others as <code>90m</code>. <code>SessionEnd</code> clears the segment. The format of the transcript is not documented by Codex. If it changes, only the model shows. By hand, in <code>~/.codex/config.toml</code>, and the same for <code>Stop</code> and <code>SessionEnd</code>:</p>
+<pre><code>[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "/Users/you/.config/nyx/scripts/codex-nyx-hook.sh"</code></pre>
+<p>Codex runs hooks only when its hooks feature is on (<code>codex features list</code>).</p>
+
+<h2>nyx-segment.sh</h2>
+<p class="src">Source: <code>scripts/nyx-segment.sh</code>, <code>scripts/test-status-scripts.sh</code></p>
+<pre><code>nyx-segment.sh KEY [TEXT]</code></pre>
+<p>The other two scripts call this one. With no text, or an empty one, it clears the segment. Without a key it prints its usage and ends with 2.</p>
+<ol>
+<li>With <code>NYX_PANE</code>, <code>NYX_SOCKET</code> and an executable <code>NYX_BIN</code>, it runs <code>"$NYX_BIN" segment</code>.</li>
+<li>Otherwise, when <code>TERM_PROGRAM</code> is <code>nyx</code>, it writes the escape sequence to <code>/dev/tty</code>. If it has no terminal, as hooks often do, it writes to the terminal of the nearest parent process that has one.</li>
+<li>Outside NyX it does nothing.</li>
+</ol>
+<p>When <code>NYX_STATUS_TTY</code> names a file, the script writes the sequence there in every case. <code>scripts/test-status-scripts.sh</code> uses that to check the scripts against the samples in <code>scripts/fixtures/</code>. The scripts for Claude Code and Codex need <code>jq</code>.</p>
+
+<h2>Setup</h2>
+<pre><code>nyx setup              # the scripts, Claude Code and Codex
+nyx setup --dry-run    # show what would change
+nyx setup --remove     # undo</code></pre>
+<p>Run it again after an update of NyX to update the installed scripts. All targets and options, and how setup keeps your files safe, are in <a href="configuration.html">Configuration</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

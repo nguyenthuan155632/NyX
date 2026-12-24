@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shortcuts and menus - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Shortcuts and menus</h1>
+<p class="lead">Every shortcut and every menu command of NyX, by area, and what each key sends to the program in the terminal.</p>
+
+<h2>How keys are written here</h2>
+<p><kbd>⌘</kbd> is Command, <kbd>⇧</kbd> Shift, <kbd>⌥</kbd> Option, <kbd>⌃</kbd> Control, <kbd>↩</kbd> Return, <kbd>⌫</kbd> Backspace, <kbd>⌦</kbd> forward Delete. Shortcuts cannot be changed in the configuration.</p>
+<p>You do not have to learn them. The menu button at the right end of the title bar lists the commands with their keys, and a button shows its name and keys when the pointer rests on it for half a second.</p>
+
+<h2>Windows, tabs and panes</h2>
+<p class="src">Source: <code>src/actions.rs</code>, <code>src/app/shortcuts.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>T</kbd></td><td>New tab. With the sidebar's keys on a folder: a terminal tab in that folder.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>N</kbd></td><td>New window. With the sidebar's keys on a row: a new file there.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>W</kbd></td><td>Close the pane, then the tab, then the window. Asks first if a program runs in it.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>Q</kbd></td><td>Quit. Asks first if a program runs in any pane.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>D</kbd></td><td>Split right</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></td><td>Split down</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd> and an arrow</td><td>Move the focus to the pane on that side</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>1</kbd> to <kbd>⌘</kbd><kbd>8</kbd></td><td>Go to that tab, counted from the left</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>9</kbd></td><td>Go to the last tab</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>[</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>]</kbd></td><td>Previous tab, next tab</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>R</kbd></td><td>Rename the tab. So does a double click on it.</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd></td><td>Full screen, and back</td></tr>
+</table>
+<p>More in <a href="windows-tabs-panes.html">Windows, tabs and panes</a> and <a href="sessions.html">Sessions and closing</a>.</p>
+
+<h2>Panels, search and view</h2>
+<p class="src">Source: <code>src/actions.rs</code>, <code>src/commands.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>P</kbd></td><td>Find a file and open it (<a href="finder.html">Finder</a>)</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd></td><td>Search the text of the files under the current directory</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>Search the focused pane: its scrollback, or its web page</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>G</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Next match, previous match, while a search is open</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd></td><td>The <a href="history.html">command history</a></td></tr>
+<tr><td><kbd>⌘</kbd><kbd>B</kbd></td><td>Show or hide the <a href="sidebar.html">sidebar</a></td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd></td><td>Give the keys to the sidebar, and back</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Show or hide the <a href="git.html">Git panel</a>, when no search is open</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>\</kbd></td><td>The Git panel over the whole window, and back</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td><td>Show a Markdown, HTML or CSV file as a <a href="preview.html">preview</a>, and back to its source</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></td><td>The glass controls</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>−</kbd>, <kbd>⌘</kbd><kbd>0</kbd></td><td>Text larger, smaller, back to the usual size. Over a preview or a web page: its zoom.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td><td>Turn hands-free <a href="voice.html">voice typing</a> on or off</td></tr>
+<tr><td><kbd>Fn</kbd> held alone</td><td>Speak; let go to type the words</td></tr>
+</table>
+<h3>Which ⇧⌘G does what</h3>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> has two meanings. It is the previous match while the search field of a pane is open, while a web page is being searched, and in NyX's editor (also when the sidebar, the finder, the history or a tab's name has the keys over the editor). In every other place it shows or hides the Git panel. From the panel it always hides it.</p>
+
+<h2>In a terminal</h2>
+<p class="src">Source: <code>src/actions.rs</code>, <code>src/app/keyboard.rs</code>, <code>src/input.rs</code></p>
+<h3>Copy, paste and scroll</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy the selection</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd></td><td>Select the scrollback and the screen</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd></td><td>Clear the scrollback</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↑</kbd>, <kbd>⌘</kbd><kbd>↓</kbd></td><td>Previous prompt, next prompt. Needs the marks of the <a href="history.html">shell integration</a>.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>PageUp</kbd>, <kbd>⌘</kbd><kbd>PageDown</kbd></td><td>Scroll a page</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>Home</kbd>, <kbd>⌘</kbd><kbd>End</kbd></td><td>Scroll to the top, to the bottom</td></tr>
+<tr><td><kbd>⇧</kbd> with <kbd>PageUp</kbd>, <kbd>PageDown</kbd>, <kbd>Home</kbd> or <kbd>End</kbd></td><td>The same. A full-screen program gets these keys itself.</td></tr>
+</table>
+<h3>Edit the command line</h3>
+<p>These are turned into the control characters that shells know, so they work in zsh, bash and most line editors without setup.</p>
+<table>
+<tr><th>Keys</th><th>Action</th><th>Sent</th></tr>
+<tr><td><kbd>⌥</kbd><kbd>←</kbd>, <kbd>⌥</kbd><kbd>→</kbd></td><td>Back or forward a word</td><td><code>ESC b</code>, <code>ESC f</code></td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌦</kbd></td><td>Delete the word before or after</td><td><code>ESC DEL</code>, <code>ESC d</code></td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd>, <kbd>⌘</kbd><kbd>→</kbd></td><td>Start or end of the line</td><td><code>^A</code>, <code>^E</code></td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌘</kbd><kbd>⌦</kbd></td><td>Delete to the start or end of the line</td><td><code>^U</code>, <code>^K</code></td></tr>
+<tr><td><kbd>⇧</kbd><kbd>↩</kbd>, <kbd>⌘</kbd><kbd>↩</kbd></td><td>A new line without sending, in Claude Code and similar tools. In a shell: Enter.</td><td><code>LF</code></td></tr>
+</table>
+<h3>Mouse</h3>
+<table>
+<tr><th>Mouse</th><th>Action</th></tr>
+<tr><td><kbd>⇧</kbd>-click</td><td>Extend the selection to the click</td></tr>
+<tr><td><kbd>⌘</kbd>-click</td><td>Open the link, the file or the directory under the pointer (<a href="paths.html">Paths and links</a>)</td></tr>
+<tr><td>Middle click on a tab</td><td>Close the tab</td></tr>
+<tr><td>Middle click on a folder of the sidebar</td><td>Open a terminal tab there</td></tr>
+<tr><td>Double click on the title bar</td><td>Zoom the window, and back</td></tr>
+</table>
+<h3>The search field</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd>, <kbd>⌘</kbd><kbd>G</kbd>, <kbd>↑</kbd></td><td>The next match up, towards older output</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>↩</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>, <kbd>↓</kbd></td><td>The next match down</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a word, delete the query</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the field</td></tr>
+</table>
+
+<h2>Web pages</h2>
+<p class="src">Source: <code>src/actions.rs</code>, <code>src/webpanes.rs</code>, <code>src/app/webkeys.rs</code></p>
+<h3>From anywhere</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>L</kbd></td><td>A new web page. In a web pane: edit its address. In NyX's editor: the editor's key.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>Hide the web pages beside the terminals of the tab, and show them again. With none there: open an empty one on the right.</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>A new web page in Chrome</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>A new private web page</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>Y</kbd></td><td>The history of web pages</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td>The bookmarks</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd></td><td>The downloads</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd></td><td>Switch the pages agents open between WebKit and Chrome</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>.</kbd></td><td>Take a page over from the agent that drives it. With no agent: stop loading.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>Hand the page back to the agent</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>Go to the page that waits for your answer</td></tr>
+</table>
+<p>On layouts where the period needs Shift, such as French, <kbd>⌘</kbd><kbd>.</kbd> switches between taking over and handing back.</p>
+<h3>In a web pane</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>R</kbd></td><td>Load the page again</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>[</kbd>, <kbd>⌘</kbd><kbd>]</kbd></td><td>Back, forward</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></td><td>Open the page in your default browser</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td>Bookmark the page, or remove the bookmark</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd></td><td>Show the source of the page</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd></td><td>WebKit's inspector</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Print the page</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>The page over its whole tab, and back</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>−</kbd>, <kbd>⌘</kbd><kbd>0</kbd></td><td>Zoom in, out, back to 100%</td></tr>
+</table>
+<h3>While a prompt is open</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Allow once</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Always allow this site, when the prompt is about one</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Do not allow</td></tr>
+<tr><td><kbd>↩</kbd>, <kbd>Esc</kbd></td><td>OK or Cancel on a message of the page; Leave or Stay when it asks before it is left</td></tr>
+</table>
+<h3>In the lists and the address row</h3>
+<p>In the lists of history, bookmarks and downloads the arrows and <kbd>PageUp</kbd> <kbd>PageDown</kbd> choose, <kbd>↩</kbd> opens, <kbd>⌘</kbd><kbd>⌫</kbd> removes, letters filter and <kbd>Esc</kbd> closes. In the address row <kbd>↩</kbd> goes to the address, <kbd>↑</kbd> <kbd>↓</kbd> choose a suggestion and <kbd>Esc</kbd> puts the address back. All other keys go to the page. See <a href="browser.html">Browser</a>.</p>
+
+<h2>Preview</h2>
+<p class="src">Source: <code>src/previewing.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>Esc</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td><td>Back to the source</td></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd></td><td>Scroll a little</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd>, <kbd>Space</kbd>, <kbd>⇧</kbd><kbd>Space</kbd></td><td>Scroll a page</td></tr>
+<tr><td><kbd>Home</kbd>, <kbd>End</kbd>, <kbd>⌘</kbd><kbd>↑</kbd>, <kbd>⌘</kbd><kbd>↓</kbd></td><td>Top, bottom</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>A</kbd></td><td>Copy, select all</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>R</kbd></td><td>Load the file again</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>−</kbd>, <kbd>⌘</kbd><kbd>0</kbd></td><td>Zoom, in steps from 50% to 300%</td></tr>
+</table>
+<p>No key reaches the editor under a preview. Typing, <kbd>⌘</kbd><kbd>F</kbd>, <kbd>⌘</kbd><kbd>V</kbd>, <kbd>⌘</kbd><kbd>S</kbd> and <kbd>⌘</kbd><kbd>Z</kbd> do nothing there.</p>
+
+<h2>The editor</h2>
+<p class="src">Source: <code>src/input.rs</code>, <code>crates/nyx-edit</code></p>
+<p>In a pane that runs <code>nyx edit</code> these keys go to the editor, not to NyX. The full list of its keys is in <a href="editor.html">Editor</a>.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>S</kbd></td><td>Save</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>Z</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd></td><td>Undo, redo</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>X</kbd>, <kbd>⌘</kbd><kbd>A</kbd></td><td>Copy, cut, select all</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd>, <kbd>⌘</kbd><kbd>G</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Find, next match, previous match</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>L</kbd></td><td>Go to a line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>/</kbd></td><td>Comment or uncomment</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>W</kbd></td><td>Close the file</td></tr>
+<tr><td><kbd>⌘</kbd> or <kbd>⌥</kbd> with the arrows, <kbd>⌫</kbd> and <kbd>⌦</kbd></td><td>Move and delete</td></tr>
+</table>
+<p>While a field over the editor has the keys (the search field, the finder, the history, a tab's name) or the sidebar does, only <kbd>⌘</kbd><kbd>S</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>F</kbd> and <kbd>⌘</kbd><kbd>G</kbd> close it and go on to the editor. <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>X</kbd> and <kbd>⌘</kbd><kbd>Z</kbd> never act on the document behind a field.</p>
+
+<h2>The sidebar</h2>
+<p class="src">Source: <code>src/sidebar.rs</code>, <code>src/sidebar_menu.rs</code>, <code>src/app/sidepanels.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Arrows, <kbd>↩</kbd>, letters</td><td>Move, open, jump to a name</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Give the keys back to the pane</td></tr>
+<tr><td><kbd>F2</kbd></td><td>Rename</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Move to the Trash (asks first)</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>N</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>New file, new folder</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>T</kbd></td><td>On a folder: a terminal tab there</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd></td><td>Reveal in the Finder</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd>, <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy the path, copy the path from the sidebar's root</td></tr>
+</table>
+<p>See <a href="sidebar.html">Sidebar</a>.</p>
+
+<h2>Finder and history</h2>
+<p class="src">Source: <code>src/app/palettes.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd>, or <kbd>⌃</kbd><kbd>P</kbd>, <kbd>⌃</kbd><kbd>N</kbd></td><td>Move the selection</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>Move by a page</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open the file, or put the command at the prompt</td></tr>
+<tr><td><kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a character, a word, the query</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste one line into the query</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close</td></tr>
+<tr><td><kbd>Tab</kbd></td><td>Finder only: switch between file names and text in files</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>C</kbd>, <kbd>⌥</kbd><kbd>W</kbd>, <kbd>⌥</kbd><kbd>R</kbd></td><td>Search in files only: match case, whole words, regular expression</td></tr>
+</table>
+
+<h2>The Git panel</h2>
+<p class="src">Source: <code>src/gitpanel/keys.rs</code>, <code>src/gitpanel/</code></p>
+<p>While the panel has the keys, single letters are commands and none reach the pane. In one of its fields letters type. <kbd>?</kbd> lists the keys in the panel. What the commands do is in <a href="git.html">Git panel</a>.</p>
+<h3>Everywhere in the panel</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>g</kbd> then <kbd>o</kbd>, <kbd>p</kbd>, <kbd>c</kbd>, <kbd>b</kbd></td><td>Overview, Pull requests, Commits, Branches</td></tr>
+<tr><td><kbd>j</kbd>, <kbd>k</kbd></td><td>Down, up</td></tr>
+<tr><td><kbd>g</kbd> <kbd>g</kbd>, <kbd>⇧</kbd><kbd>G</kbd></td><td>First row, last row</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Back, then the keys to the pane</td></tr>
+<tr><td><kbd>/</kbd></td><td>Filter</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read the repository again</td></tr>
+</table>
+<h3>Overview</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>s</kbd>, <kbd>u</kbd></td><td>Stage, unstage the selected file</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>S</kbd></td><td>Stage all</td></tr>
+<tr><td><kbd>c</kbd></td><td>Write the commit message; <kbd>↩</kbd> is a new line there and <kbd>⌘</kbd><kbd>↩</kbd> commits</td></tr>
+<tr><td><kbd>p</kbd>, <kbd>⇧</kbd><kbd>P</kbd>, <kbd>f</kbd></td><td>Push, pull, fetch</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Force push (asks first)</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Show the diff of the file</td></tr>
+</table>
+<h3>Commits</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Give the keys to the diff; <kbd>Esc</kbd> goes back to the list</td></tr>
+<tr><td><kbd>y</kbd></td><td>Copy the SHA</td></tr>
+<tr><td><kbd>b</kbd>, <kbd>t</kbd></td><td>Make a branch, a tag at the commit</td></tr>
+<tr><td><kbd>a</kbd></td><td>All branches, or the current one</td></tr>
+</table>
+<h3>Branches</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Check out</td></tr>
+<tr><td><kbd>n</kbd></td><td>Make a new branch from it, and check it out</td></tr>
+<tr><td><kbd>r</kbd></td><td>Rename</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Delete; answer the question with <kbd>⌘</kbd><kbd>⌫</kbd></td></tr>
+<tr><td><kbd>p</kbd>, <kbd>⇧</kbd><kbd>P</kbd>, <kbd>f</kbd></td><td>Push, pull, fetch</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Force push (asks first)</td></tr>
+</table>
+<h3>Pull requests</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>1</kbd> to <kbd>5</kbd></td><td>Open, Mine, Review requested, Draft, Merged</td></tr>
+<tr><td><kbd>c</kbd>, <kbd>o</kbd>, <kbd>y</kbd></td><td>Check out the branch, open on GitHub, copy the link</td></tr>
+<tr><td><kbd>[</kbd>, <kbd>]</kbd></td><td>On a pull request: previous tab, next tab</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>R</kbd></td><td>Open the review</td></tr>
+<tr><td><kbd>r</kbd></td><td>In the list: read GitHub again. On a pull request: write a comment or a reply; <kbd>⌘</kbd><kbd>↩</kbd> sends it</td></tr>
+<tr><td><kbd>x</kbd></td><td>Resolve a thread</td></tr>
+<tr><td><kbd>m</kbd></td><td>Go to the merge box; <kbd>←</kbd> <kbd>→</kbd> choose how, <kbd>⌘</kbd><kbd>↩</kbd> merges after asking</td></tr>
+</table>
+<h3>Review</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>n</kbd>, <kbd>p</kbd></td><td>Next file, previous file</td></tr>
+<tr><td><kbd>]</kbd>, <kbd>[</kbd></td><td>Next change, previous change</td></tr>
+<tr><td><kbd>j</kbd>, <kbd>k</kbd></td><td>Next line, previous line</td></tr>
+<tr><td><kbd>←</kbd>, <kbd>→</kbd></td><td>The old or the new side of a split diff</td></tr>
+<tr><td><kbd>v</kbd></td><td>Mark the file viewed, or not</td></tr>
+<tr><td><kbd>c</kbd></td><td>Comment on the line; <kbd>⌘</kbd><kbd>↩</kbd> adds it to the pending review</td></tr>
+<tr><td><kbd>r</kbd>, <kbd>x</kbd></td><td>Reply to the thread, resolve it</td></tr>
+<tr><td><kbd>d</kbd></td><td>Unified or split diff</td></tr>
+<tr><td><kbd>t</kbd></td><td>Filter the files</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Fold or unfold the directory</td></tr>
+<tr><td><kbd>o</kbd></td><td>Open the file on GitHub</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd>, <kbd>⌥</kbd><kbd>↩</kbd></td><td>Approve, request changes, comment (each asks first)</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Discard the pending review (asks first)</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the review</td></tr>
+</table>
+<p>A plain <kbd>↩</kbd> never merges, submits or discards.</p>
+
+<h2>Small text fields</h2>
+<p class="src">Source: <code>src/webpanes.rs</code> (<code>field_key</code>), <code>src/app/fields.rs</code></p>
+<p>The name of a tab, the name field of the sidebar and the fields of a web pane edit alike:</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>←</kbd>, <kbd>→</kbd></td><td>Move by a character. An emoji counts as one.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd>, <kbd>Home</kbd>, <kbd>⌃</kbd><kbd>A</kbd></td><td>Start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>→</kbd>, <kbd>End</kbd>, <kbd>⌃</kbd><kbd>E</kbd></td><td>End</td></tr>
+<tr><td><kbd>⌫</kbd>, <kbd>⌦</kbd></td><td>Delete before, after</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd>, <kbd>⌘</kbd><kbd>V</kbd></td><td>Select all, paste one line</td></tr>
+<tr><td><kbd>↩</kbd>, <kbd>Esc</kbd></td><td>Keep, leave as it was</td></tr>
+</table>
+
+<h2>The NyX menu</h2>
+<p class="src">Source: <code>src/commands.rs</code> (<code>TABLE</code>), <code>src/app/menus.rs</code>, <code>src/popup.rs</code></p>
+<p>The button with three lines at the right end of the title bar opens the menu of all commands. The names follow the state: <em>Show sidebar</em> becomes <em>Hide sidebar</em>. A command that cannot act now is dim.</p>
+<table>
+<tr><th>Group</th><th>Command</th><th>Keys</th></tr>
+<tr><td>Web</td><td>New web page</td><td><kbd>⌘</kbd><kbd>L</kbd></td></tr>
+<tr><td>Web</td><td>New private web page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td></tr>
+<tr><td>Web</td><td>New web page in Chrome</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd></td></tr>
+<tr><td>Web</td><td>Show web pages / Hide web pages</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd></td></tr>
+<tr><td>Web</td><td>Page over the whole tab / Page back in its place</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td></tr>
+<tr><td>Web</td><td>Load page again</td><td><kbd>⌘</kbd><kbd>R</kbd></td></tr>
+<tr><td>Web</td><td>Open page in default browser</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></td></tr>
+<tr><td>Web</td><td>Bookmark this page / Remove this bookmark</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></td></tr>
+<tr><td>Web</td><td>Print page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td></tr>
+<tr><td>Web</td><td>Show page source</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd></td></tr>
+<tr><td>Web</td><td>Inspect page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd></td></tr>
+<tr><td>Web</td><td>History of web pages</td><td><kbd>⌘</kbd><kbd>Y</kbd></td></tr>
+<tr><td>Web</td><td>Bookmarks</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd></td></tr>
+<tr><td>Web</td><td>Downloads</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd></td></tr>
+<tr><td>Web</td><td>Take page over from agent</td><td><kbd>⌘</kbd><kbd>.</kbd></td></tr>
+<tr><td>Web</td><td>Hand page back to agent</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></td></tr>
+<tr><td>Web</td><td>Go to page that waits for you</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd></td></tr>
+<tr><td>Web</td><td>Agent pages open in: WebKit or Chrome</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>New tab</td><td><kbd>⌘</kbd><kbd>T</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>New window</td><td><kbd>⌘</kbd><kbd>N</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Rename tab</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>R</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Previous tab</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>[</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Next tab</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>]</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Split right</td><td><kbd>⌘</kbd><kbd>D</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Split down</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></td></tr>
+<tr><td>Tabs and panes</td><td>Close pane</td><td><kbd>⌘</kbd><kbd>W</kbd></td></tr>
+<tr><td>Search</td><td>Find a file</td><td><kbd>⌘</kbd><kbd>P</kbd></td></tr>
+<tr><td>Search</td><td>Search in files</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd></td></tr>
+<tr><td>Search</td><td>Search this pane</td><td><kbd>⌘</kbd><kbd>F</kbd></td></tr>
+<tr><td>Search</td><td>Command history</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd></td></tr>
+<tr><td>Git</td><td>Show Git panel / Hide Git panel</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td></tr>
+<tr><td>Git</td><td>Git panel over the whole window / beside the panes</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>\</kbd></td></tr>
+<tr><td>View</td><td>Show sidebar / Hide sidebar</td><td><kbd>⌘</kbd><kbd>B</kbd></td></tr>
+<tr><td>View</td><td>Keys to the sidebar / Keys back to the pane</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd></td></tr>
+<tr><td>View</td><td>Show preview / Show source</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td></tr>
+<tr><td>View</td><td>Turn voice typing on / off</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td></tr>
+<tr><td>View</td><td>Clear scrollback</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd></td></tr>
+<tr><td>View</td><td>Larger terminal text</td><td><kbd>⌘</kbd><kbd>=</kbd></td></tr>
+<tr><td>View</td><td>Smaller terminal text</td><td><kbd>⌘</kbd><kbd>−</kbd></td></tr>
+<tr><td>View</td><td>Usual terminal text size</td><td><kbd>⌘</kbd><kbd>0</kbd></td></tr>
+<tr><td>View</td><td>Glass controls</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></td></tr>
+<tr><td>View</td><td>Show watermark / Hide watermark</td><td>none</td></tr>
+<tr><td>View</td><td>Enter full screen / Leave full screen</td><td><kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd></td></tr>
+</table>
+<h3>Keys in the menu</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd>, or <kbd>⌃</kbd><kbd>P</kbd>, <kbd>⌃</kbd><kbd>N</kbd></td><td>Move. Dim commands are skipped; the ends join.</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Run the command</td></tr>
+<tr><td>Letters</td><td>Keep the commands whose names have every word typed, up to 40 characters. With none left: <code>No command with that name</code>.</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Take a letter back. With <kbd>⌘</kbd> or <kbd>⌥</kbd>: all of them.</td></tr>
+<tr><td><kbd>Esc</kbd>, a click outside</td><td>Close</td></tr>
+</table>
+<p>Any other <kbd>⌘</kbd> shortcut closes the menu and runs. The menu does what it says whatever has the focus: <em>New web page</em> opens one also from a web pane, where <kbd>⌘</kbd><kbd>L</kbd> edits the address.</p>
+<h3>Other menus</h3>
+<ul>
+<li><strong>Engine</strong>, on the engine button of a web pane: shows the page in WebKit or in Chrome. It loads again, with other logins. Private pages show in WebKit only.</li>
+<li><strong>Voice language</strong>, on the language button of the <a href="status-bar.html">status bar</a>: Auto (detect) and ten languages.</li>
+<li><strong>Files</strong>, a right click in the <a href="sidebar.html">sidebar</a>.</li>
+</ul>
+<h3>The menu bar of macOS</h3>
+<p class="src">Source: <code>vendor/winit/src/platform_impl/macos/menu.rs</code>, <code>src/app/native.rs</code></p>
+<p>The menu bar has only the application menu: About, Services, Hide (<kbd>⌘</kbd><kbd>H</kbd>), Hide Others (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd>), Show All and Quit. NyX takes <kbd>⌘</kbd><kbd>Q</kbd> off the Quit item so that the key comes to the app. Both ways ask before they end a running program.</p>
+
+<h2>How a key finds its way</h2>
+<p class="src">Source: <code>src/app/keyboard.rs</code> (<code>App::key</code>), <code>src/actions.rs</code> (<code>cmd_action</code>, <code>char_action</code>)</p>
+<p>A key press goes to the first of these that takes it:</p>
+<ol>
+<li>The keys for a driven page (<kbd>⌘</kbd><kbd>.</kbd> and its variants) and voice (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>)</li>
+<li>The name field of a tab</li>
+<li>An open menu, then the menu of the sidebar, then the name field of the sidebar</li>
+<li>The finder, then the history</li>
+<li>The glass controls, for <kbd>Esc</kbd></li>
+<li>The Git panel, then the sidebar, when they have the keys</li>
+<li>The search field of a pane</li>
+<li>A preview or a web page in the focused pane</li>
+<li>NyX's editor, for the <kbd>⌘</kbd> keys it asked for</li>
+<li>The <kbd>⌘</kbd> shortcuts</li>
+<li>Scrolling with <kbd>⇧</kbd></li>
+<li>The program in the terminal</li>
+</ol>
+<p>A pane whose program has ended closes with any key that is no <kbd>⌘</kbd> shortcut and no modifier.</p>
+<h3>Holding a key</h3>
+<p>A shortcut that is held down runs once. Only these repeat: next and previous tab, moving the focus, larger and smaller text, scrolling, jumping between prompts, and stepping through matches.</p>
+<h3>Keyboard layouts</h3>
+<p>A shortcut is found by the character macOS gives for the key with <kbd>⌘</kbd> down. If that is no plain ASCII character, NyX takes what the layout gives for the key, and at last the place of the key on a US keyboard. So shortcuts work on layouts that do not type Latin letters. <kbd>⇧</kbd> makes no difference for <kbd>⌘</kbd> with T, N, W, Q and C, except where the tables above give it another meaning.</p>
+
+<h2>What the program receives</h2>
+<p class="src">Source: <code>src/input.rs</code> (<code>encode_key</code>), <code>crates/nyx-vt/src/term/control.rs</code></p>
+<p>NyX sends the key codes of xterm. It does not offer the kitty keyboard protocol: the terminal engine knows its commands, but the app leaves them off, and a program that asks gets no answer. The one exception is NyX's own editor, below.</p>
+<h3>Plain keys</h3>
+<table>
+<tr><th>Key</th><th>Sent</th></tr>
+<tr><td><kbd>↩</kbd></td><td><code>CR</code>; with <kbd>⇧</kbd> <code>LF</code>; with <kbd>⌥</kbd> <code>ESC CR</code></td></tr>
+<tr><td><kbd>Tab</kbd></td><td><code>TAB</code>; with <kbd>⇧</kbd> <code>ESC [ Z</code>; with <kbd>⌥</kbd> <code>ESC TAB</code></td></tr>
+<tr><td><kbd>Esc</kbd></td><td><code>ESC</code>; with <kbd>⌥</kbd> <code>ESC ESC</code></td></tr>
+<tr><td><kbd>⌫</kbd></td><td><code>0x7f</code>; with <kbd>⌃</kbd> <code>0x08</code></td></tr>
+<tr><td>Arrows, <kbd>Home</kbd>, <kbd>End</kbd></td><td><code>ESC [ A</code> to <code>D</code>, <code>H</code>, <code>F</code>; <code>ESC O …</code> in application cursor mode</td></tr>
+<tr><td><kbd>Insert</kbd>, <kbd>⌦</kbd>, <kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td><code>ESC [ 2~</code>, <code>3~</code>, <code>5~</code>, <code>6~</code></td></tr>
+<tr><td><kbd>F1</kbd> to <kbd>F4</kbd></td><td><code>ESC O P</code>, <code>Q</code>, <code>R</code>, <code>S</code></td></tr>
+<tr><td><kbd>F5</kbd> to <kbd>F12</kbd></td><td><code>ESC [ 15~</code>, <code>17~</code>, <code>18~</code>, <code>19~</code>, <code>20~</code>, <code>21~</code>, <code>23~</code>, <code>24~</code></td></tr>
+</table>
+<h3>With modifiers</h3>
+<p>Arrows, <kbd>Home</kbd> and <kbd>End</kbd> become <code>ESC [ 1 ; m X</code>, where <code>m</code> is 1, plus 1 for Shift, 2 for Option and 4 for Control. The keys with a <code>~</code> and the function keys carry the same number. <kbd>⌥</kbd><kbd>←</kbd>, <kbd>⌥</kbd><kbd>→</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd> and <kbd>⌥</kbd><kbd>⌦</kbd> are the word keys of the table further up.</p>
+<h3>Control and Option</h3>
+<table>
+<tr><th>Keys</th><th>Sent</th></tr>
+<tr><td><kbd>⌃</kbd> and a letter</td><td><code>0x01</code> to <code>0x1a</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>Space</kbd>, <kbd>@</kbd> or <kbd>2</kbd></td><td><code>NUL</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>[</kbd> or <kbd>3</kbd></td><td><code>ESC</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>\</kbd> or <kbd>4</kbd></td><td><code>0x1c</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>]</kbd> or <kbd>5</kbd></td><td><code>0x1d</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>^</kbd> or <kbd>6</kbd></td><td><code>0x1e</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>_</kbd>, <kbd>-</kbd>, <kbd>/</kbd> or <kbd>7</kbd></td><td><code>0x1f</code></td></tr>
+<tr><td><kbd>⌃</kbd> and <kbd>?</kbd> or <kbd>8</kbd></td><td><code>0x7f</code></td></tr>
+<tr><td><kbd>⌥</kbd> and a character</td><td><code>ESC</code> and the character, with <code>option_as_alt = true</code>. Else what the layout types.</td></tr>
+</table>
+<h3>Number pad</h3>
+<p>In application keypad mode <kbd>0</kbd> to <kbd>9</kbd> send <code>ESC O p</code> to <code>ESC O y</code>. Enter is <code>ESC O M</code>, <code>+</code> <code>k</code>, the comma <code>l</code>, <code>-</code> <code>m</code>, the point <code>n</code>, <code>/</code> <code>o</code>, <code>*</code> <code>j</code> and <code>=</code> <code>X</code>. Otherwise the keys send their characters.</p>
+<h3>Keys for NyX's editor</h3>
+<p>The editor turns on a private mode, <code>CSI ? 5522 h</code>. It counts only on the alternate screen and ends with it, and at the next prompt. While it is on, the <kbd>⌘</kbd> keys of the editor are sent in the form of the kitty protocol: <code>CSI code ; m u</code>, with 8 added to <code>m</code> for <kbd>⌘</kbd>. Arrows are <code>CSI 1 ; m A</code> to <code>D</code>, <kbd>⌫</kbd> is <code>CSI 127 ; m u</code> and <kbd>⌦</kbd> is <code>CSI 3 ; m ~</code>.</p>
+<h3>Paste</h3>
+<p>With bracketed paste on, the text goes between <code>ESC [ 200~</code> and <code>ESC [ 201~</code>, with escape characters taken out, so pasted text cannot end the bracket. Without it, line ends are sent as <code>CR</code>.</p>
+<h3>Mouse reports</h3>
+<table>
+<tr><th>Mode</th><th>Form</th></tr>
+<tr><td><code>?1006</code></td><td>SGR, in cells</td></tr>
+<tr><td><code>?1016</code></td><td>SGR, in pixels</td></tr>
+<tr><td><code>?1015</code></td><td>urxvt</td></tr>
+<tr><td><code>?1005</code></td><td>UTF-8, up to position 2047</td></tr>
+<tr><td>none of them</td><td>The old form, for cells up to 223</td></tr>
+<tr><td><code>?9</code></td><td>X10: presses only</td></tr>
+</table>
+<p>The engine's side of these modes is in <a href="engine.html">Terminal engine</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

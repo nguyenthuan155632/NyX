@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rendering - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Rendering</h1>
+<p class="lead">How a frame gets on screen: from the grid of a terminal and the primitives of the interface to GPU instances, with the text, colours, glass and watermark on the way. It ends with the benchmarks of the engine.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>src/render.rs</code>, <code>src/render/</code>, <code>src/scene.rs</code></p>
+<p>NyX draws with <code>wgpu</code> on Metal. Everything it draws itself is one of three things: a rounded rectangle, a glyph, or a picture. Web pages and previews are not drawn here; they are system views above the window's content (see <a href="browser-internals.html">Browser internals</a>).</p>
+<table>
+<tr><th>File</th><th>What it holds</th></tr>
+<tr><td><code>src/scene.rs</code></td><td>The vocabulary: rectangles, labels, panes, and the <code>Scene</code> that makes a frame.</td></tr>
+<tr><td><code>src/render.rs</code></td><td><code>Gpu</code>, shared by all windows, and <code>CellMetrics</code>.</td></tr>
+<tr><td><code>src/render/surface.rs</code></td><td><code>Surface</code>, one for each window: builds and draws a frame.</td></tr>
+<tr><td><code>src/render/snapshot.rs</code></td><td>Copying a pane's rows out of its terminal.</td></tr>
+<tr><td><code>src/render/text.rs</code></td><td>Fonts, fallback, shaping and glyph positions.</td></tr>
+<tr><td><code>src/render/atlas.rs</code></td><td>The textures that hold rasterized glyphs.</td></tr>
+<tr><td><code>src/render/shapes.rs</code></td><td>Box drawing, Powerline and media symbols drawn as shapes.</td></tr>
+<tr><td><code>src/render/images.rs</code></td><td>Textures for inline images and the watermark.</td></tr>
+<tr><td><code>src/render/pipeline.rs</code></td><td>The shaders and pipelines.</td></tr>
+<tr><td><code>src/emoji.rs</code></td><td>Which characters draw as colour emoji and which as text.</td></tr>
+<tr><td><code>src/watermark.rs</code></td><td>The pressed-in look of the mark.</td></tr>
+<tr><td><code>src/backdrop.rs</code></td><td>The blur behind the window.</td></tr>
+</table>
+
+<h3>One frame</h3>
+<ol>
+<li>The interface code lays out the bars, sidebar and panels and gives two lists of primitives: <code>under</code> the panes and <code>over</code> them. See <a href="chrome-ui.html">Interface drawing</a>.</li>
+<li><code>App::draw</code> puts these and the visible panes in a <code>Scene</code>.</li>
+<li><code>Surface::draw</code> locks each terminal for a moment and copies the rows that changed.</li>
+<li>Rows with new content are shaped; new glyphs are rasterized into the atlas.</li>
+<li>Instances for rectangles, glyphs and images are written to three buffers.</li>
+<li>One render pass draws them, and the frame is presented.</li>
+</ol>
+<p>Nothing is drawn while nothing changes. A frame is asked for by output, input or a change in the interface.</p>
+
+<h2>The scene</h2>
+<p class="src">Source: <code>src/scene.rs</code></p>
+<p>All positions are physical pixels from the window's top-left corner. Colours are sRGB with straight alpha.</p>
+<table>
+<tr><th>Type</th><th>Meaning</th></tr>
+<tr><td><code>Rect</code></td><td>Position and size.</td></tr>
+<tr><td><code>Quad</code></td><td>A filled rectangle with an optional corner radius and an inner border.</td></tr>
+<tr><td><code>Label</code></td><td>One line of interface text: left edge, vertical centre, font, size, colour, and a width to clip at.</td></tr>
+<tr><td><code>Prim</code></td><td>A <code>Quad</code> or a <code>Label</code>.</td></tr>
+<tr><td><code>Watermark</code></td><td>The mark's text, size and centre.</td></tr>
+<tr><td><code>PaneView</code></td><td>One terminal pane: its terminal, its area, focus, text being composed, hovered link and search matches.</td></tr>
+<tr><td><code>Scene</code></td><td>Everything in a frame, with the theme, font and cell size.</td></tr>
+<tr><td><code>Measure</code></td><td>The trait the interface code uses to measure text. <code>Gpu</code> implements it.</td></tr>
+<tr><td><code>FrameStats</code></td><td>What the frame cost, whether it was shown, and when to draw again.</td></tr>
+</table>
+<p>The fonts of a label are <code>Ui</code>, <code>UiMedium</code>, <code>UiBold</code>, <code>Mono</code> and <code>MonoBold</code>.</p>
+
+<h3>Drawing order</h3>
+<p class="src">Source: <code>src/render/surface.rs</code></p>
+<p>From back to front:</p>
+<ol>
+<li>the clear colour: the theme's background with the glass opacity;</li>
+<li>pane backdrops, only where a program changed the default background;</li>
+<li>the watermark;</li>
+<li>the interface <code>under</code> the panes: rectangles only;</li>
+<li>images under cell backgrounds;</li>
+<li>cell backgrounds, search matches, selection, cursor, underlines and shapes;</li>
+<li>images under the text;</li>
+<li>text: the labels of <code>under</code> and all panes;</li>
+<li>images over the text;</li>
+<li>text being composed with an input method;</li>
+<li>the interface <code>over</code> the panes: rectangles, then labels.</li>
+</ol>
+
+<h2>The GPU</h2>
+<p class="src">Source: <code>src/render.rs</code>, <code>src/render/pipeline.rs</code></p>
+<p><code>GpuCore</code> has the device, the pipelines and the glyph atlas. It needs neither the event loop nor fonts, so it is made on another thread at launch while the fonts load. <code>Gpu::assemble</code> joins the two. All windows share one <code>Gpu</code>.</p>
+<p>On macOS only the Metal backend is tried. If there is no GPU, NyX stops with a message.</p>
+
+<p>To see how long each step of a launch takes, start NyX with <code>NYX_TRACE_STARTUP=1</code>. It writes a line to standard error for each phase, with the time since the process started, from the GPU device to the first frame presented.</p>
+
+<h3>Pipelines</h3>
+<table>
+<tr><th>Pipeline</th><th>Bytes for each instance</th><th>Draws</th></tr>
+<tr><td>quad</td><td>64</td><td>Rounded rectangles with borders, triangles and Powerline shapes. The shader computes the distance to the edge and smooths it.</td></tr>
+<tr><td>glyph</td><td>48</td><td>A piece of the atlas, tinted with the text colour, or as it is for colour emoji.</td></tr>
+<tr><td>image</td><td>32</td><td>A textured rectangle with linear filtering.</td></tr>
+</table>
+<p>Each instance is a strip of four corners computed in the vertex shader. There is no index or vertex data beyond the instances.</p>
+
+<h3>Blending</h3>
+<p>The target holds colour multiplied by alpha, and all pipelines blend that way. This keeps the alpha channel right, which matters because macOS uses it to blend the window with the desktop. Text layout comes from the <code>glyphon</code> library, but not its renderer: that one stores the square of the coverage in alpha, which lets the desktop shine through the edges of letters.</p>
+<p>Colours are written as they are, with no conversion to linear light.</p>
+
+<h2>The surface of a window</h2>
+<p class="src">Source: <code>src/render/surface.rs</code></p>
+<p>A <code>Surface</code> has the swap chain, the instance buffers and the caches of one window. It presents in step with the display, with up to two frames in flight. Buffers start at 64 KiB and grow by doubling.</p>
+
+<h3>Caches</h3>
+<table>
+<tr><th>Cache</th><th>Key</th><th>Kept</th></tr>
+<tr><td>Rows of a pane</td><td>Pane and a hash of the row's text and style</td><td>While the row was in the last frame</td></tr>
+<tr><td>Labels</td><td>Text, font and size</td><td>While used in this frame or the one before</td></tr>
+<tr><td>Text widths</td><td>Text, font and size</td><td>Until there are more than 4096</td></tr>
+<tr><td>Glyphs</td><td>Font, glyph, size and subpixel position</td><td>Until the atlas is emptied</td></tr>
+<tr><td>Image textures</td><td>Pane and image</td><td>See <a href="images.html">Inline images</a></td></tr>
+</table>
+<p>Rows are found by content and not by position. When text scrolls by a line, all rows but the new one are already shaped. A change of font, size, scale or ligatures empties the row and label caches.</p>
+
+<h3>Frames that are not shown</h3>
+<p class="src">Source: <code>src/render/surface.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/win.rs</code></p>
+<p>The system may refuse a drawable, for example when the window is covered. Then nothing is uploaded and <code>FrameStats::presented</code> is false. The app tries again, first after 8 ms and then after longer and longer waits, up to one second. For a covered window it tries once a second, 16 times, and then waits until it is shown. A lost surface is made again.</p>
+
+<h3>Frame time</h3>
+<p>The time in the status bar is the CPU time to lay out the interface and build and encode the frame. Waiting for a drawable and for presenting is left out. The number is smoothed and changes at most twice a second. See <a href="status-bar.html">Status bar</a>.</p>
+
+<h2>Panes</h2>
+
+<h3>Copying the rows</h3>
+<p class="src">Source: <code>src/render/snapshot.rs</code></p>
+<p>The parser and the renderer share the terminal's lock, so the renderer holds it only while it copies. A <code>PaneSnap</code> keeps the visible rows from frame to frame. The terminal says which rows changed, and only those are copied. All rows are copied when the size, font, focus, hovered link or default background changes.</p>
+<p>For each row the copy makes:</p>
+<ul>
+<li>the text, with the column of each byte;</li>
+<li>spans with one colour and style;</li>
+<li>rectangles for cell backgrounds;</li>
+<li>rectangles and shapes for what lies over them;</li>
+<li>a hash of text and style, the key of the row cache.</li>
+</ul>
+<p>Shaping, rasterizing and texture uploads happen after the lock is released.</p>
+
+<h3>Synchronized updates</h3>
+<p>While a program is in the middle of an update (mode 2026), its pane keeps the last complete frame. The frame's statistics say when the update times out, and the app draws again then.</p>
+
+<h3>How a cell is drawn</h3>
+<table>
+<tr><th>Attribute</th><th>Drawing</th></tr>
+<tr><td>Default background</td><td>Nothing: the glass shows through.</td></tr>
+<tr><td>Other backgrounds</td><td>An opaque rectangle.</td></tr>
+<tr><td>Faint</td><td>The colour at two thirds.</td></tr>
+<tr><td>Inverse</td><td>Foreground and background swapped.</td></tr>
+<tr><td>Bold, italic</td><td>The font's bold and italic faces.</td></tr>
+<tr><td>Underline</td><td>One straight line in the text colour, for every underline style. A hovered link gets the same line.</td></tr>
+<tr><td>Struck out</td><td>A line through the text.</td></tr>
+<tr><td>Hidden</td><td>No glyph.</td></tr>
+</table>
+<p>Lines are a twelfth of the font size thick, at least one pixel. Blinking, overline and underline colours are stored by the engine but not drawn.</p>
+<p>If a program changes the default background with OSC 11, the pane is filled with that colour, its padding too, and is no longer see-through.</p>
+
+<h3>Cursor</h3>
+<table>
+<tr><th>Shape</th><th>Drawing</th></tr>
+<tr><td>Block</td><td>A filled cell; the character on it takes the background colour.</td></tr>
+<tr><td>Beam</td><td>A thin line at the left of the cell.</td></tr>
+<tr><td>Underline</td><td>A thin line at the bottom.</td></tr>
+<tr><td>Hollow block</td><td>An outline, in every pane without the focus.</td></tr>
+</table>
+<p>The colour is the one a program set, or the theme's. On the right half of a wide character the cursor is drawn at its left half.</p>
+
+<h3>Selection and search</h3>
+<p>The selection is a rectangle in the theme's selection colour. Search matches are amber, the current one brighter. Matches lie over cell backgrounds, and under the selection, the cursor and the text.</p>
+
+<h3>Text being composed</h3>
+<p>Text from an input method that is not yet accepted is drawn at the cursor, over all panes, on an opaque background and with an underline.</p>
+
+<h2>Text</h2>
+<p class="src">Source: <code>src/render/text.rs</code>, <code>src/render.rs</code></p>
+
+<h3>Fonts</h3>
+<table>
+<tr><th>Use</th><th>Font</th></tr>
+<tr><td>Terminal</td><td><code>font_family</code> from the configuration, or the default monospaced font if it is not installed.</td></tr>
+<tr><td>Interface</td><td>The first installed of Inter, <code>.SF NS</code>, System Font and Helvetica Neue.</td></tr>
+</table>
+<p class="src">Source: <code>src/startup.rs</code></p>
+<p>At launch the font files are read on up to six threads and stay mapped in memory. Faces without usable sizes, such as old bitmap fonts, are left out. So is a face of Al Bayan that would draw Arabic fragments in place of icons.</p>
+
+<h3>Cell size</h3>
+<p>The width of a cell is the advance of <code>M</code>, rounded to whole pixels. The height is what the font asks for, rounded. If the font gives none, it is 1.2 times the font size. A grid has at least 2 columns and 1 line.</p>
+
+<h3>Shaping</h3>
+<p>Each row is shaped as one line, so ligatures and combining marks work. A font's advances rarely are whole pixels while cells are, and the text would drift. So every cluster is moved to the start of its own cell. The parts within a cluster keep their distance.</p>
+<p>A ligature must not cross a change of style or the block cursor. An invisible separator between spans prevents it. With <code>ligatures = false</code> the font features for ligatures and contextual alternates are off.</p>
+
+<h3>Characters the font lacks</h3>
+<table>
+<tr><th>Kind</th><th>Font used</th></tr>
+<tr><td>Colour emoji</td><td>Apple Color Emoji.</td></tr>
+<tr><td>Symbols drawn as text</td><td>The first of Menlo, Apple Symbols, Zapf Dingbats, STIXGeneral and Arial Unicode MS that has them.</td></tr>
+<tr><td>Private-use icons</td><td>An installed Nerd Font: the symbols-only font if there is one, else a monospaced one, else any.</td></tr>
+<tr><td>Everything else</td><td>The library's own fallback.</td></tr>
+</table>
+
+<h3>Emoji or text</h3>
+<p class="src">Source: <code>src/emoji.rs</code></p>
+<p>Many symbols have both a text and an emoji form. Plain font fallback would draw &#9992; or &#10084; in colour. <code>emoji::runs</code> cuts text into runs by the default form in the Unicode data. U+FE0F asks for the emoji form and U+FE0E for the text form. Skin tones, flags, keycaps and joined sequences stay in one run.</p>
+
+<h3>The glyph atlas</h3>
+<p class="src">Source: <code>src/render/atlas.rs</code></p>
+<p>Glyphs are rasterized once and packed in rows into two textures: one byte a pixel for ordinary glyphs, starting at 1024 pixels square, and four bytes for colour emoji, starting at 512. When one is full, both are emptied, the full one is doubled in size up to the GPU's limit, and the frame's glyphs are placed again. An epoch number tells cached rows that their positions are out of date.</p>
+
+<h2>Characters drawn as shapes</h2>
+<p class="src">Source: <code>src/render/shapes.rs</code></p>
+<p>Some characters must meet the edges of their cell exactly. They are drawn as rectangles or shapes, so there are no gaps whatever the font.</p>
+<table>
+<tr><th>Characters</th><th>Drawing</th></tr>
+<tr><td>U+2500&ndash;254B without the dashed ones, U+2574&ndash;257B</td><td>Box lines, light and heavy.</td></tr>
+<tr><td>U+256D&ndash;2570</td><td>Rounded corners, drawn as square ones.</td></tr>
+<tr><td>U+2580, 2584, 2588, 258C, 2590</td><td>Half and full blocks.</td></tr>
+<tr><td>U+E0B0&ndash;E0B7</td><td>Powerline separators: triangles, chevrons, half discs and arcs.</td></tr>
+<tr><td>U+23F4&ndash;23FA</td><td>Media symbols: triangles, pause, stop and record, the size of a plain dot.</td></tr>
+</table>
+<p>Double lines, dashed lines and the other block characters come from the font.</p>
+
+<h2>Glass</h2>
+<p class="src">Source: <code>src/backdrop.rs</code>, <code>src/app/native.rs</code>, <code>src/config.rs</code></p>
+<figure><img src="../screenshots/glass.png" alt="A NyX window with the desktop blurred behind it"><figcaption>The desktop shows through the window, blurred.</figcaption></figure>
+<p>Two settings make the look:</p>
+<table>
+<tr><th>Setting</th><th>Default</th><th>Range</th><th>Effect</th></tr>
+<tr><td><code>fill</code></td><td>0.55</td><td>0.20&ndash;1.0</td><td>Opacity of the background: the alpha of the clear colour.</td></tr>
+<tr><td><code>blur</code></td><td>36</td><td>0&ndash;60</td><td>Radius of the blur behind the window, in points.</td></tr>
+</table>
+<p>The blur is a layer of NyX's own, placed under the content view. It is of the kind macOS uses for its own see-through windows, with a Gaussian filter. The system's plain window blur has a tighter corner shape than macOS 26 windows and would show as a light sliver at the corners; a layer is rounded like the content.</p>
+<p>A wide blur hides detail, so the picture to blur is taken smaller:</p>
+<table>
+<tr><th>Radius</th><th>Scale</th></tr>
+<tr><td>24 and more</td><td>1/8</td></tr>
+<tr><td>12 to 24</td><td>1/4</td></tr>
+<tr><td>6 to 12</td><td>1/2</td></tr>
+<tr><td>below 6</td><td>full size</td></tr>
+</table>
+<p>If this macOS lacks the needed classes, NyX uses the window server's blur with the same radius, and if that fails, the plain on or off blur. How to change the look is in <a href="configuration.html">Configuration</a>.</p>
+
+<h2>Watermark</h2>
+<p class="src">Source: <code>src/watermark.rs</code>, <code>src/render/images.rs</code>, <code>src/ui/titlebar.rs</code></p>
+<p>The letters NyX in the middle of the panes look pressed into the surface. They are drawn once on the CPU into a picture, which is made again only when its size changes:</p>
+<ol>
+<li>the letters are rasterized in the bold interface font;</li>
+<li>a faint dark tint fills them;</li>
+<li>a soft shadow lies inside, under their top edges;</li>
+<li>a light hairline runs just below their bottom edges.</li>
+</ol>
+<p>The size follows the area the panes share: 18.2% of its width or 27.3% of its height, whichever is smaller. In an area too small for letters of 28 points, there is no watermark. Text and coloured backgrounds cover it. It can be turned off with <code>watermark</code> under <code>[glass]</code>.</p>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>src/render/tests.rs</code>, <code>src/render/tests/text.rs</code></p>
+<p>The tests draw into a texture without a window and read the pixels back. They cover:</p>
+<ul>
+<li>the drawing order: backdrops, search matches, cursor, selection, composed text;</li>
+<li>Powerline shapes that fill their cells;</li>
+<li>glyphs that start at their cells, with ligatures and with fallback fonts;</li>
+<li>emoji in colour and symbols as text;</li>
+<li>frames held during a synchronized update;</li>
+<li>images reduced to the GPU's limit.</li>
+</ul>
+<p>One test draws the title bar, a menu and an address row into picture files, to be looked at. It runs only when asked for:</p>
+<pre><code>NYX_PICTURES=folder cargo test -p nyx pictures_of_the_menu -- --ignored</code></pre>
+
+<h2>Benchmarks</h2>
+<p class="src">Source: <code>benches/engine.rs</code>, <code>benches/gen_data.py</code></p>
+<p>The benchmark in <code>benches/</code> measures the engine and the pseudo-terminal, without a window or a GPU.</p>
+
+<h3>Input files</h3>
+<pre><code>python3 benches/gen_data.py benches/data</code></pre>
+<p>This writes about 135 MB. The random numbers have a fixed seed, so the files are always the same.</p>
+<table>
+<tr><th>File</th><th>Size</th><th>Content</th></tr>
+<tr><td><code>ascii.txt</code></td><td>50 MB</td><td>Numbered lines of plain words.</td></tr>
+<tr><td><code>color.txt</code></td><td>30 MB</td><td>Words in 24-bit colours, with styles and palette backgrounds.</td></tr>
+<tr><td><code>unicode.txt</code></td><td>20 MB</td><td>Vietnamese, Japanese, Korean, Greek, Russian, emoji and box drawing.</td></tr>
+<tr><td><code>cursor.txt</code></td><td>20 MB</td><td>Cursor addressing, erasing and scrolling.</td></tr>
+<tr><td><code>seq.txt</code></td><td>15 MB</td><td>The numbers from 1 to 2,000,000.</td></tr>
+</table>
+
+<h3>Modes</h3>
+<pre><code>cargo bench --bench engine -- parse
+cargo bench --bench engine -- full</code></pre>
+<table>
+<tr><th>Mode</th><th>Measures</th></tr>
+<tr><td><code>parse</code></td><td>Feeding the file straight into a terminal. Each LF is turned into CR LF first, as a real terminal line does.</td></tr>
+<tr><td><code>full</code></td><td><code>cat</code> on a real pseudo-terminal, into a terminal behind the app's lock. It ends when the reply to a cursor report after the file is produced, so every byte was parsed.</td></tr>
+</table>
+<table>
+<tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>--size COLSxLINES</code></td><td>94x29</td><td>Grid size.</td></tr>
+<tr><td><code>--runs N</code></td><td>5</td><td>Runs of each file.</td></tr>
+<tr><td><code>--chunk N</code></td><td>65536</td><td>Bytes for each call, in <code>parse</code> mode.</td></tr>
+<tr><td><code>--no-render</code></td><td>off</td><td>In <code>full</code> mode, leaves out the stand-in for the UI, which otherwise locks the terminal and reads every visible cell up to 120 times a second.</td></tr>
+<tr><td><code>--dir PATH</code></td><td><code>benches/data</code></td><td>Folder with the files.</td></tr>
+<tr><td>names</td><td>all five</td><td>Which files to run.</td></tr>
+</table>
+<p>The output gives the lowest, median and highest MB/s. It also prints a fingerprint of the final grid, cursor and history, and warns when it differs between runs. <code>full</code> also prints the median number of wakeups.</p>
+<p>Results and a comparison with another terminal are in <a href="performance.html">Performance</a>. The parser has a benchmark of its own, described in <a href="engine.html">Terminal engine</a>, and so does the pseudo-terminal, in <a href="pty.html">Pseudo-terminal</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Performance - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Performance</h1>
+<p class="lead">What is measured in NyX, the results, how to run the measurements yourself, and the design choices behind them. The numbers here were measured earlier and are quoted from the repository's own records; they were not measured again for this page.</p>
+
+<h2>The terminal against Ghostty</h2>
+<p>Measured on an Apple M4 Pro, macOS 26, against Ghostty 1.3.1, both in a window of 94×29 cells. The machine was in normal use, so read the numbers as a comparison, not as absolutes.</p>
+
+<h3>Startup</h3>
+<p>From the launch of the process until the first command of a minimal shell runs, six launches each:</p>
+<table>
+<tr><th></th><th>NyX</th><th>Ghostty</th></tr>
+<tr><td>Median</td><td>19 ms</td><td>204 ms</td></tr>
+<tr><td>Range</td><td>18–21 ms</td><td>201–214 ms</td></tr>
+</table>
+<p>NyX puts its first frame on screen 110 to 125 ms after launch.</p>
+
+<h3>Throughput</h3>
+<p><code>cat</code> of a file, then a round trip for the cursor position, so that every byte has been processed. Median of six runs; lower is better.</p>
+<table>
+<tr><th>Input</th><th>NyX</th><th>Ghostty</th><th></th></tr>
+<tr><td>50 MB of plain ASCII lines</td><td>0.21 s</td><td>0.47 s</td><td>2.2×</td></tr>
+<tr><td>30 MB of truecolor text</td><td>0.15 s</td><td>0.44 s</td><td>2.9×</td></tr>
+<tr><td>20 MB of mixed Unicode</td><td>0.09 s</td><td>0.17 s</td><td>2.0×</td></tr>
+<tr><td><code>seq 1 2000000</code></td><td>0.10 s</td><td>0.18 s</td><td>1.8×</td></tr>
+<tr><td>20 MB of cursor addressing</td><td>0.12 s</td><td>0.24 s</td><td>2.0×</td></tr>
+</table>
+<p>The macOS pseudo-terminal hands a terminal about 1 KB per read, which caps what any terminal can do end to end. The engine on its own parses the same files at 350 to 770 MB/s, so most of what is left is the kernel.</p>
+
+<h3>Memory and idle</h3>
+<table>
+<tr><th></th><th>NyX</th><th>Ghostty</th></tr>
+<tr><td>A new window</td><td>about 100 MB</td><td>122 MB</td></tr>
+<tr><td>After the runs above, with 10,000 lines of scrollback</td><td>124–132 MB</td><td>146 MB</td></tr>
+<tr><td>CPU when idle</td><td>none</td><td>not recorded</td></tr>
+</table>
+
+<h2>What makes it fast</h2>
+<h3>Startup</h3>
+<p class="src">Source: <code>src/startup.rs</code>, <code>src/main.rs</code>, <code>src/render.rs</code></p>
+<ul>
+<li><strong>The shell starts first.</strong> <code>Early::start</code> spawns the first shell before the event loop exists, at the size from the config. The first window resizes it to what fits. Forking while the process is small and has one thread is also the cheapest. The shell's output waits in the pty's buffer until its pane attaches.</li>
+<li><strong>GPU and fonts load beside AppKit.</strong> One thread builds the GPU device and pipelines (<code>nyx-gpu-init</code>), another the font database (<code>nyx-font-init</code>), while the main thread starts AppKit.</li>
+<li><strong>Metal only.</strong> Looking for Vulkan and GL on macOS only costs time, so they are not tried.</li>
+<li><strong>Font files are parsed on several threads</strong>, up to six, and stay mapped into memory. The text layout reads every face whose weight differs for each new set of attributes, and any new colour counts as one. An unmapped face would be opened from disk each time, which costs tens of milliseconds for each new colour.</li>
+<li><strong>Fonts are warmed up</strong> by shaping a few short texts on the font thread.</li>
+<li><strong>Browser history and other stores</strong> are read on a thread of their own, as they can be megabytes.</li>
+</ul>
+
+<h3>Tracing a start</h3>
+<pre><code>NYX_TRACE_STARTUP=1 target/release/nyx</code></pre>
+<p>This prints one line for each phase to standard error:</p>
+<pre><code>nyx-trace &lt;ms since exec&gt; &lt;ms since main&gt; &lt;unix time in µs&gt; &lt;phase&gt;</code></pre>
+<p>Among the phases are <code>main</code>, <code>config loaded</code>, <code>shell spawned</code>, <code>event loop created</code>, <code>gpu ready</code>, <code>window created</code>, <code>first frame presented</code>, <code>window shown</code> and <code>first shell output</code>. Without the variable, each mark is one load of a cached flag.</p>
+
+<h3>Reading the pty</h3>
+<p class="src">Source: <code>crates/nyx-pty/src/pty.rs</code>, <code>crates/nyx-pty/src/ring.rs</code>, <code>crates/nyx-pty/src/lock.rs</code></p>
+<ul>
+<li><strong>Two threads for each pane.</strong> The I/O thread reads into a ring; the consumer thread feeds the engine. While one parses, the other goes on emptying the kernel's small buffer.</li>
+<li><strong>No extra copy.</strong> The ring is lock-free, for one writer and one reader. <code>read(2)</code> writes straight into it, and the engine reads straight from it. The two positions sit on cache lines of their own.</li>
+<li><strong>A short spin.</strong> The consumer waits up to 100 µs for new bytes without sleeping, as they usually follow at once during a flood.</li>
+<li><strong>Bounded memory.</strong> The ring holds 1 MB. When it is full, reading stops and the program blocks in its write.</li>
+<li><strong>The renderer goes first.</strong> <code>TermLock</code> lets the consumer hold the terminal only in chunks of 16 KB while somebody else waits, so a frame never waits longer than one chunk of parsing.</li>
+<li><strong>Wakeups are grouped.</strong> The app hears of new output at most once every 4 ms.</li>
+</ul>
+<p>More on <a href="pty.html">Shell I/O</a>.</p>
+
+<h3>Parsing and the grid</h3>
+<p class="src">Source: <code>crates/nyx-vt/src/parser.rs</code>, <code>crates/nyx-vt/src/term/print.rs</code>, <code>crates/nyx-vt/src/cell.rs</code>, <code>crates/nyx-vt/src/grid.rs</code></p>
+<ul>
+<li><strong>Loops for the common bytes.</strong> Plain text, the parameters of escape sequences and long control strings each have a loop that handles them in bulk. Only the rest goes through the state machine byte by byte.</li>
+<li><strong>Runs of ASCII are written as a run</strong>, up to the end of the row, not character by character.</li>
+<li><strong>A cell is 16 bytes.</strong> Combining marks, links and underline colours are rare and live in side storage of the row. The size is checked when the crate is compiled.</li>
+<li><strong>Scrolling moves nothing.</strong> History and screen share one ring of rows. Once the history is full, a new line advances the start of the ring and reuses the oldest row, without allocating.</li>
+<li><strong>Clearing touches only what was used.</strong> Each row knows which columns may hold something.</li>
+<li><strong>Damage.</strong> The engine tells the renderer which rows changed.</li>
+</ul>
+<p>More on <a href="engine.html">Terminal engine</a>.</p>
+
+<h3>Drawing</h3>
+<p class="src">Source: <code>src/render/surface.rs</code>, <code>src/render/snapshot.rs</code>, <code>src/render/atlas.rs</code></p>
+<ul>
+<li><strong>Only damaged rows are copied</strong> out of the terminal, under a short lock. Shaping text and uploading images happen after the lock is released.</li>
+<li><strong>Shaped rows are kept by a hash of their content.</strong> A row that scrolled is the same row in another place and is not shaped again.</li>
+<li><strong>Glyphs are rasterised once</strong> into an atlas texture. Shapes and glyphs are drawn as instances in a few calls.</li>
+<li><strong>Synchronized updates.</strong> While a program is in the middle of one, the frame before stays on screen, so half-drawn states cost no work.</li>
+<li><strong>Frames follow the display.</strong> The surface presents in FIFO mode, with at most two frames waiting.</li>
+</ul>
+<p>More on <a href="rendering.html">Renderer</a>.</p>
+
+<h3>Idle</h3>
+<p class="src">Source: <code>src/app.rs</code></p>
+<p>The event loop sleeps until something happens. Each part that needs to act later, such as a message in the status bar or an ending voice session, gives the time at which it wants to be woken, and the loop waits until the earliest one. With none, it waits without a limit. The cursor does not blink.</p>
+
+<h2>Measuring the engine</h2>
+<h3>Test data</h3>
+<p class="src">Source: <code>benches/gen_data.py</code></p>
+<pre><code>python3 benches/gen_data.py benches/data     # about 135 MB; the folder must exist</code></pre>
+<table>
+<tr><th>File</th><th>Size</th><th>Content</th></tr>
+<tr><td><code>ascii.txt</code></td><td>50 MB</td><td>Numbered lines of plain words</td></tr>
+<tr><td><code>color.txt</code></td><td>30 MB</td><td>Words in truecolor, some bold, italic or underlined, with 256-colour backgrounds</td></tr>
+<tr><td><code>unicode.txt</code></td><td>20 MB</td><td>Vietnamese, Japanese, Korean, Greek and Russian words, emoji, arrows, box drawing</td></tr>
+<tr><td><code>cursor.txt</code></td><td>20 MB</td><td>Cursor addressing with colours, line clears and scrolling</td></tr>
+<tr><td><code>seq.txt</code></td><td>about 15 MB</td><td>The numbers from 1 to 2,000,000</td></tr>
+</table>
+<p>The generator uses a fixed seed, so every run gives the same files. Git ignores <code>benches/data</code>.</p>
+
+<h3>benches/engine.rs</h3>
+<p class="src">Source: <code>benches/engine.rs</code></p>
+<pre><code>cargo bench --bench engine -- parse          # parser and grid only
+cargo bench --bench engine -- full           # through a real pty
+cargo bench --bench engine -- parse --size 211x53 --runs 9 ascii</code></pre>
+<table>
+<tr><th>Mode</th><th>What is timed</th></tr>
+<tr><td><code>parse</code></td><td>The file is fed straight into a <code>Terminal</code> in chunks, with each line feed turned into CR LF as the pty does. Events and replies are drained after each chunk.</td></tr>
+<tr><td><code>full</code></td><td><code>cat</code> of the file on a real pty into a terminal behind a <code>TermLock</code>, as the app runs it. The time ends when the reply to a cursor position request sent after <code>cat</code> is produced. A stand-in for the window locks the terminal and reads every visible cell, at most 120 times a second.</td></tr>
+</table>
+<table>
+<tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>--size COLSxLINES</code></td><td>94x29</td><td>Size of the grid</td></tr>
+<tr><td><code>--runs N</code></td><td>5</td><td>Runs for each file</td></tr>
+<tr><td><code>--chunk N</code></td><td>65536</td><td>Bytes for each call, in <code>parse</code></td></tr>
+<tr><td><code>--no-render</code></td><td>off</td><td>No stand-in for the window, in <code>full</code></td></tr>
+<tr><td><code>--dir PATH</code></td><td><code>benches/data</code></td><td>Where the files are</td></tr>
+</table>
+<p>After the options come files, by name (<code>ascii</code>) or path. It opens no window and uses no GPU. Each line of the result has the lowest, median and highest MB/s, and a fingerprint of the final grid, cursor and history. If the fingerprint differs between runs, it says so: a fast result must also be a right one.</p>
+
+<h3>Other benchmarks of the terminal</h3>
+<table>
+<tr><th>Command</th><th>Measures</th></tr>
+<tr><td class="wrap"><code>cargo bench -p nyx-vt --bench throughput -- --dir "$PWD/benches/data"</code></td><td>The engine against <code>alacritty_terminal</code> 0.26.0 in one process, on the same bytes, at 94×29 and 211×53. Options: <code>--runs</code>, <code>--chunk</code>, <code>--size</code> (more than once), <code>--engine nyx|alacritty|both</code>.</td></tr>
+<tr><td class="wrap"><code>cargo run --release -p nyx-pty --bin nyx-pty-bench -- --data benches/data throughput</code></td><td>The pty layer alone: into a sink that discards, into a cheap locked sink, and a bare read loop. Also <code>spawn</code> (time to a shell's first output) and <code>reads</code> (sizes that <code>read(2)</code> returns).</td></tr>
+</table>
+
+<h3>Limits that are tested</h3>
+<p>A test feeds 300 MiB of OSC 52 to the parser and checks that a clipboard string past its limit of 256 MiB is dropped without being kept. It is left out of the normal run for its memory:</p>
+<pre><code>cargo test --release -p nyx-vt --lib -- --ignored clipboard</code></pre>
+
+<h2>The finder and search</h2>
+<p class="src">Source: <code>src/finder/tests/matching.rs</code>, <code>src/search.rs</code></p>
+<pre><code>cargo test --release --bin nyx finder_speed -- --ignored --nocapture
+NYX_SEARCH_DIRS=~/work NYX_SEARCH_QUERY="fn main" \
+  cargo test --release --bin nyx search_speed -- --ignored --nocapture</code></pre>
+<p>The first times matching on 500,000 made-up paths, the most the finder lists, for a few queries (ASCII and not), on all threads and on one: the median of 7 runs. The second prints the time to list a folder, to the first lines found and to the end; the default is the current folder and <code>fn main</code>. <code>NYX_SEARCH_DIRS</code> takes several folders with <code>:</code> between them.</p>
+
+<h2>The editor</h2>
+<p class="src">Source: <code>crates/nyx-edit/benches/edit</code>, <code>crates/nyx-edit/tests/perf.rs</code></p>
+<h3>Method</h3>
+<p>All numbers come from <code>cargo bench -p nyx-edit --bench edit</code> on an Apple M4 Pro (12 cores, macOS 26.6), with generated inputs. <code>small</code> is a Rust file of 300 lines, <code>rs10m</code> and <code>rs100m</code> are Rust-like sources of 10 and 100 MB, <code>log50m</code> is a log of 50 MB, <code>csv5k</code> has 5,000 rows of 12 columns, and <code>csvwide</code> 2,000 rows with lines of 5 to 50 KB.</p>
+<p>"In process" is <code>Editor::handle</code> plus drawing into a buffer. "On a pty" runs the editor as its own process on a pseudo-terminal of 120×40, from the bytes written to the end of the frame read back. A wheel step is one report of 3 rows. "Before" is commit 423b324; "after" is the change that added these measurements.</p>
+<table>
+<tr><th></th><th>before</th><th>after</th></tr>
+<tr><td>CSV wheel step, in process (csv5k, wrap off / on)</td><td>110 / 76 µs</td><td>76 / 67 µs</td></tr>
+<tr><td>bytes and SGR sequences per CSV step (csv5k)</td><td>14 KB, 836</td><td>1018 B, 58</td></tr>
+<tr><td>bytes per step, same file as .txt</td><td>5426 B</td><td>433 B</td></tr>
+<tr><td>wheel step on 5–50 KB lines (csvwide, wrap off): median / max</td><td>228 / 754 µs</td><td>82 / 97 µs</td></tr>
+<tr><td>one report → frame on a pty (csv5k / csvwide, wrap off)</td><td>314 / 300 µs</td><td>151 / 161 µs</td></tr>
+<tr><td>300 reports in one write → settled (csv5k / csvwide)</td><td>1.43 ms, 4 frames / 4.41 ms</td><td>0.89 ms, 1 frame / 0.84 ms</td></tr>
+<tr><td><code>Doc::open</code>, 100 MB / 50 MB log / 10 MB</td><td>76.7 / 34.7 / 7.9 ms</td><td>19.0 / 9.8 / 2.8 ms</td></tr>
+<tr><td>first line shown on a pty, 100 MB / 50 MB log / 10 MB</td><td>105 / 57 / 20 ms</td><td>47 / 24 / 11 ms</td></tr>
+<tr><td>RSS with 100 MB / 50 MB open</td><td>216.7 / 109.8 MB (2.2×)</td><td>116.8 / 59.8 MB (1.2×)</td></tr>
+<tr><td>RSS once a 1 MB Rust file is coloured</td><td>64.9 MB</td><td>23.5 MB</td></tr>
+<tr><td>highlighter cache per line</td><td>about 1.6 KB</td><td>58 B</td></tr>
+<tr><td>Enter on a pty after a long line was typed (small, p99)</td><td>51.5 ms</td><td>0.13 ms</td></tr>
+<tr><td>200 characters in one write on a pty (small, p99)</td><td>40.9 ms</td><td>3.0 ms</td></tr>
+<tr><td>⌘S of 100 MB / 10 MB</td><td>124 / 30 ms</td><td>115 / 18 ms</td></tr>
+</table>
+
+<h3>What made the difference</h3>
+<ul>
+<li>A view that moved by a few rows is scrolled by the terminal, and only the rows that came in are drawn. Colour changes send only what changed. A test draws every frame of random scrolling, editing, finding and resizing both ways and checks that the screens are equal cell for cell.</li>
+<li>Rows of long lines read only the part on screen.</li>
+<li>The editor reads all input that is already waiting before it draws, so the reports of one swipe make one frame. It draws only when something it shows changed.</li>
+<li>In NyX a wheel report scrolls one row, and NyX sends all reports of one wheel event in one write.</li>
+<li>Opening counts line endings only when the file has a <code>\r</code>, removes them in place, builds the text's rope from parts on several threads, and hashes with XXH3. The bytes read, and those a save writes, are mapped rather than taken from the allocator, which kept a freed block of the file's size as a second copy.</li>
+<li>The highlighter keeps one copy of each distinct parse state, packs its spans into 6 bytes, and colours on a thread of its own. A frame leaves a long line that is not coloured yet to that thread instead of parsing it while a key waits.</li>
+</ul>
+
+<h3>Budgets</h3>
+<table>
+<tr><th>budget</th><th>result</th></tr>
+<tr><td>keystroke in an ordinary file, p99 end to end &lt; 1 ms</td><td>met for Enter, Backspace, typing at the middle and end (0.06–0.28 ms); typing at the start of <code>small</code> measured 1.03 ms p99 (0.97 before), all of it the Rust grammar re-parsing the line</td></tr>
+<tr><td>scroll step &lt; 0.5 ms and &lt; 1.5 KB</td><td>in process 38–84 µs, 0.3–1 KB; on a pty the median is 85–172 µs, the p99 0.33–0.8 ms</td></tr>
+<tr><td>open 100 MB &lt; 60 ms</td><td>19 ms (<code>Doc::open</code>), 47 ms to the first line on a pty</td></tr>
+<tr><td>find &lt; 10 ms per character (stretch)</td><td>met in small files; 10 MB: 2.4 ms for a rare query, 36 ms for a common one; 100 MB: 25–35 ms</td></tr>
+</table>
+<p>CSV frames stay at about 2.3 times the bytes of the same text as <code>.txt</code>: each coloured field costs its colour and the change back. At about 1 KB a step that is under the budget.</p>
+
+<h3>Against other editors</h3>
+<p>Startup on a pty, from the spawn to the first line of the file shown, and memory once settled. Median of 3 to 5 runs on the same machine.</p>
+<table>
+<tr><th>file</th><th>nyx edit</th><th>vim</th><th>nvim</th><th>hx</th></tr>
+<tr><td>300-line Rust file</td><td>8 ms</td><td>33 ms</td><td>53 ms</td><td>96 ms</td></tr>
+<tr><td>10 MB Rust-like source</td><td>13 ms</td><td>54 ms</td><td>74 ms</td><td>559 ms</td></tr>
+<tr><td>50 MB log</td><td>24 ms</td><td>97 ms</td><td>117 ms</td><td>542 ms</td></tr>
+<tr><td>RSS with the 50 MB log</td><td>60 MB</td><td>64 MB</td><td>77 MB</td><td>459 MB</td></tr>
+</table>
+<p>vim runs with <code>-u NONE</code> and syntax on, nvim with <code>--clean</code>, hx (Helix) with an empty config.</p>
+
+<h3>Running the editor's benchmark</h3>
+<pre><code>cargo bench -p nyx-edit --bench edit -- inproc
+cargo bench -p nyx-edit --bench edit -- compare
+cargo bench -p nyx-edit --bench edit -- scroll rs10m</code></pre>
+<table>
+<tr><th>Mode</th><th>Measures</th></tr>
+<tr><td><code>open</code></td><td>Opening, step by step: read, UTF-8, line count, rope, indent, hash, first frame, first coloured frame</td></tr>
+<tr><td><code>keys</code></td><td>Typing at the start, middle and end, a burst of 200 characters, Enter, Backspace, pastes of 1 KB, 1 MB and 50 MB</td></tr>
+<tr><td><code>scroll</code></td><td>Arrows, pages, the wheel, jumps to the ends and to a line, wrap off and on</td></tr>
+<tr><td><code>highlight</code></td><td>A jump to the end before colouring; the whole file in the background</td></tr>
+<tr><td><code>find</code></td><td>Find as you type (common and rare), the next match</td></tr>
+<tr><td><code>history</code></td><td>Undo and redo, also of a paste of 50 MB, select all and delete, indent</td></tr>
+<tr><td><code>save</code></td><td>Saving, the check for changes on disk, reload</td></tr>
+<tr><td><code>wrap</code></td><td>Wrapping the longest line, reflow after a resize</td></tr>
+<tr><td><code>csv</code></td><td>Wheel scrolling through CSV and the same bytes as plain text</td></tr>
+<tr><td><code>inproc</code></td><td>All of the above</td></tr>
+<tr><td><code>startup</code>, <code>ptykeys</code>, <code>memory</code>, <code>ptycsv</code></td><td>End to end on a pty: start, keys, memory and idle CPU, CSV scrolling</td></tr>
+<tr><td><code>compare</code></td><td>The start of <code>nyx edit</code> and of the other editors installed</td></tr>
+<tr><td><code>all</code></td><td>Everything</td></tr>
+<tr><td><code>spin CASE INPUT [SECS]</code></td><td>Repeats one case, for a profiler</td></tr>
+</table>
+<p>Options are <code>--dir PATH</code>, <code>--runs N</code>, <code>-n N</code> (samples for each key case), <code>--nyx-bin PATH</code> (also run a real <code>nyx</code>) and <code>--clean</code> (delete the inputs). The inputs are made on first use in <code>$TMPDIR/nyx-edit-bench</code>.</p>
+
+<h3>Budget tests</h3>
+<pre><code>cargo test --release -p nyx-edit --test perf -- --test-threads=1 --nocapture
+cargo test --release -p nyx-edit --test perf -- --ignored   # also a save of 200 MB</code></pre>
+<p>They time pathological cases against budgets a person would notice as a hang: typing at the end of a line of 5 MB, <kbd>⌘</kbd><kbd>↓</kbd> in a JavaScript file of 4.5 MB before it is coloured, typing while the background colours it, lines that make a grammar slow, find in a file of 100 MB, and a paste of 50 MB. The budgets hold only in release builds, so the file is empty in a debug build.</p>
+<p>The random tests can run longer:</p>
+<pre><code>NYX_EDIT_SEEDS=30000 cargo test --release -p nyx-edit --test fuzz
+NYX_EDIT_SEEDS=60 cargo test --release -p nyx-edit --test undo_model</code></pre>
+
+<h2>Driving a page: nyx web beside screenshots</h2>
+<p class="src">Source: <code>scripts/compare-web.sh</code>, <code>src/webview/compare.rs</code>, <code>src/webview/compare/</code></p>
+<p>A program can drive a page by looking at a picture of all of it after each step and clicking a point. <a href="web-automation.html"><code>nyx web</code></a> gives it text, references and parts of pictures instead. This compares the two, on the same local pages in the same engine.</p>
+<div class="note"><p><strong>No model takes part.</strong> The steps are scripted. "Good" says that the mechanics of a way reach the goal, which is checked in the page or at its server at the end. It does not say that a model would find the way there.</p></div>
+
+<h3>Running it</h3>
+<pre><code>scripts/compare-web.sh DIR                      # all of it, about an hour
+scripts/compare-web.sh DIR chrome-login sight   # only these parts
+NYX_COMPARE_RUNS=1 scripts/compare-web.sh DIR   # one run of each, about 12 minutes</code></pre>
+<p>It writes <code>report.html</code> (one file, no network, with the assumptions open to change), <code>results.json</code> and <code>results.md</code> to <code>DIR</code>. The parts are <code>sight</code>, and <code>webkit-</code> or <code>chrome-</code> with <code>login</code>, <code>form</code>, <code>long</code>, <code>late</code>, <code>sparse</code>, <code>shifting</code>, <code>canvas</code>, <code>motion</code>, <code>complex</code>, <code>repeat</code> or <code>unchanged</code>. A part that is run again takes the place of its older numbers. Run nothing else beside it. It opens no window and no public site.</p>
+
+<h3>The ways</h3>
+<table>
+<tr><th></th><th>Way</th><th>How</th></tr>
+<tr><td>A1</td><td>Screenshots, fixed pause</td><td>One action, 0.5 s, a picture of all that is in view</td></tr>
+<tr><td>A2</td><td>Screenshots, once still</td><td>The same, but pictures are taken every 0.1 s until two are the same, for 3 s at most</td></tr>
+<tr><td>A3</td><td>Screenshots, several actions a turn</td><td>As A2, with all actions one picture is enough for sent together</td></tr>
+<tr><td>B</td><td><code>nyx web</code>, single commands</td><td>As the skill advises, with <code>--read</code> and <code>--until-text</code></td></tr>
+<tr><td>C</td><td><code>nyx web</code>, batch and partial reads</td><td><code>batch</code>, <code>--find</code>, <code>--changes</code></td></tr>
+<tr><td>D</td><td><code>nyx web</code>, saved flow</td><td>The first time as C, then <code>flow save</code>, then <code>flow run</code></td></tr>
+<tr><td>P</td><td><code>nyx web</code>, pictures of changes</td><td><code>shot --small</code> once, then <code>shot --changes</code></td></tr>
+</table>
+<p>The page is 1280 × 800 with two dots to a pixel, in both engines. The pictures of A are reduced to 1280 × 800.</p>
+<p>What favours A:</p>
+<ul>
+<li>Its points come from the page's true layout. A model has to read them from the picture, and can miss.</li>
+<li>Its actions follow at once. A model takes seconds, in which the page goes on. Only the two lines "with 3 s before each action" of task 7 play that.</li>
+<li>In WebKit its page is driven as the person's own, without NyX's prompts.</li>
+<li>What is wanted is seen at once in a picture, however small it is.</li>
+</ul>
+<p>What favours <code>nyx web</code>: the pages are plain and well made, with labels and real buttons, and the scripts know which words to look for.</p>
+
+<h3>What is counted</h3>
+<table>
+<tr><th>Column</th><th>Meaning</th></tr>
+<tr><td>Calls</td><td>Replies that go back to the agent and that it has to look at before it goes on. An action of A and the picture after it are one. A command, a batch or a run of a flow is one, and so is each wait for a person's answer. A picture from <code>nyx web shot</code> takes one more, to open the file.</td></tr>
+<tr><td>Picture tokens</td><td>Estimates by the published rules of Anthropic's standard models (<code>crates/nyx-sight/src/tokens.rs</code>). The report has four others too.</td></tr>
+<tr><td>Text tokens</td><td>Estimates: characters given and written, divided by 4</td></tr>
+<tr><td>Time</td><td>Measured, without any model. Includes what a page takes to answer and, in WebKit, half a second for each prompt.</td></tr>
+<tr><td>With a model</td><td>Not measured: the time, plus 2.12 s for each call and what is written at 104 tokens a second. 60 tokens written besides each action are assumed.</td></tr>
+<tr><td>Processor time</td><td>This program, and the engine: WebKit's page and GPU processes, or all of Chrome's</td></tr>
+</table>
+
+<h3>Results</h3>
+<p>Apple M4 Pro, 24 GB of memory, December 2026, in normal use. Five runs of each way, in turns. A number is the median, with the 95th percentile in brackets where it is another. Where the engines differ, WebKit comes first and then Chrome.</p>
+<h4>1 Login, then a button in one row</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>7</td><td>9338</td><td>86</td><td>3.99 (4.01) / 4.09 (4.11)</td><td>23.7 / 23.8</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>9 / 7</td><td>12006 / 9338</td><td>100 / 86</td><td>4.75 (4.77) / 2.75 (2.84)</td><td>30.0 / 22.5</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>3</td><td>4002</td><td>86</td><td>1.47 / 1.69 (1.71)</td><td>10.4 / 10.6</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>10 / 5</td><td>0</td><td>279 / 256</td><td>2.46 (2.47) / 0.97 (0.98)</td><td>30.0 / 14.9</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>8 / 3</td><td>0</td><td>309 / 196</td><td>2.43 (2.46) / 0.95 (0.98)</td><td>24.8 / 9.5</td></tr>
+</table>
+<h4>2 A form of 8 fields</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>16</td><td>21344</td><td>184</td><td>9.02 (9.06) / 9.26 (9.28)</td><td>53.9 (54.0) / 54.2</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>17 / 16</td><td>22678 / 21344</td><td>191 / 184</td><td>6.13 (6.17) / 5.42 (5.50)</td><td>53.8 (53.9) / 50.3 (50.4)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>2</td><td>2668</td><td>184</td><td>1.25 (1.28) / 1.45 (1.49)</td><td>8.4 / 8.6</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>12 / 10</td><td>0</td><td>216 / 224</td><td>1.71 (1.74) / 1.39</td><td>34.8 (34.9) / 29.0 (29.1)</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>4 / 2</td><td>0</td><td>280 / 266</td><td>1.72 / 1.38 (1.41)</td><td>13.2 / 7.4</td></tr>
+</table>
+<h4>3 A fact in a long page</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>16</td><td>21344</td><td>336</td><td>9.15 (9.17) / 9.71 (9.78)</td><td>55.5 / 56.1 (56.2)</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>16</td><td>21344</td><td>336</td><td>5.06 (5.08) / 6.22 (6.27)</td><td>51.4 (51.5) / 52.6</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>16</td><td>21344</td><td>336</td><td>5.49 (5.50) / 6.76 (6.81)</td><td>51.9 / 53.1 (53.2)</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>1</td><td>0</td><td>13856 / 13880</td><td>0.28 (0.29) / 0.30</td><td>3.1</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>1</td><td>0</td><td>284 / 308</td><td>0.29 (0.30)</td><td>3.1</td></tr>
+</table>
+<h4>4 A result that comes late</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>5</td><td>6670</td><td>52</td><td>4.89 (4.93) / 4.94</td><td>18.9</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>5</td><td>6670</td><td>52</td><td>3.73 (3.75) / 4.76 (4.77)</td><td>17.7 / 18.7 (18.8)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>5</td><td>6670</td><td>52</td><td>3.66 (3.67) / 3.81 (3.83)</td><td>17.6 (17.7) / 17.8</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>3</td><td>0</td><td>82 / 106</td><td>2.94 (2.96) / 2.97</td><td>11.3 / 11.3 (11.4)</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>3</td><td>0</td><td>88 / 112</td><td>2.95 / 2.97 (2.98)</td><td>11.4</td></tr>
+</table>
+<h4>5 Three sparse changes in a still page</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>4</td><td>5336</td><td>50</td><td>2.36 (2.37) / 2.44 (2.45)</td><td>13.6 / 13.7</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>4</td><td>5336</td><td>50</td><td>1.33 (1.34) / 1.48 (1.53)</td><td>12.6 / 12.7 (12.8)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>4</td><td>5336</td><td>50</td><td>1.42 (1.44) / 1.60 (1.63)</td><td>12.7 / 12.9</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>4</td><td>0</td><td>1176 / 1201</td><td>0.80 (0.81) / 0.80</td><td>11.9</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>4</td><td>0</td><td>430 / 454</td><td>0.79 (0.81) / 0.79</td><td>11.9</td></tr>
+<tr><td>P pictures of changes</td><td>5 of 5</td><td>9</td><td>1526 / 1590</td><td>750 / 816</td><td>1.01 (1.03) / 1.18 (1.20)</td><td>27.3 / 27.5</td></tr>
+</table>
+<h4>5b The same, where a change also shifts the columns</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>4</td><td>5336</td><td>52</td><td>2.37 / 2.42 (2.46)</td><td>13.7</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>4</td><td>5336</td><td>52</td><td>1.33 (1.34) / 1.52 (1.56)</td><td>12.6 / 12.8</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>4</td><td>5336</td><td>52</td><td>1.42 (1.43) / 1.67 (1.68)</td><td>12.7 / 13.0</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>4</td><td>0</td><td>1179 / 1203</td><td>0.80 / 0.79 (0.81)</td><td>11.9</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>4</td><td>0</td><td>432 / 456</td><td>0.79 (0.81) / 0.79 (0.80)</td><td>11.9</td></tr>
+<tr><td>P pictures of changes</td><td>5 of 5</td><td>9</td><td>3686 / 3666</td><td>752 / 818</td><td>1.02 / 1.22</td><td>27.4 / 27.6</td></tr>
+</table>
+<h4>6 Text and a button only in a canvas</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>1.23 (1.24) / 1.25 (1.27)</td><td>6.9</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>0.71 (0.72) / 0.79 (0.81)</td><td>6.4 / 6.4 (6.5)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>0.76 (0.77) / 0.83 (0.88)</td><td>6.4 / 6.5</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>4</td><td>0</td><td>189 / 213</td><td>0.73 (1.14) / 0.81 (1.22)</td><td>11.8 (12.2) / 11.9 (12.3)</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>3</td><td>0</td><td>204 / 228</td><td>0.65 (0.74) / 0.71 (0.80)</td><td>9.0 (9.1) / 9.1 (9.2)</td></tr>
+<tr><td>P pictures of changes</td><td>5 of 5</td><td>5</td><td>1398</td><td>284 / 308</td><td>0.55 / 0.60 (0.62)</td><td>15.1 / 15.2</td></tr>
+</table>
+<h4>7 A page with animation and a feed</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>1.22 (1.24) / 1.37 (1.38)</td><td>6.9 / 7.0</td></tr>
+<tr><td>A1, 3 s before each action</td><td>0 of 5</td><td>10</td><td>13340</td><td>86</td><td>19.72 (19.74) / 20.25 (20.35)</td><td>47.5 / 48.1 (48.2)</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>6.23 (6.31) / 6.42 (6.47)</td><td>11.9 (12.0) / 12.1</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>2</td><td>2668</td><td>26</td><td>6.24 (6.27) / 6.39 (6.41)</td><td>11.9 / 12.0 (12.1)</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>2</td><td>0</td><td>160 / 184</td><td>3.15 / 3.16 (3.18)</td><td>8.8</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>2</td><td>0</td><td>96 / 120</td><td>0.15</td><td>5.9</td></tr>
+<tr><td>C, 3 s before each action</td><td>5 of 5</td><td>2</td><td>0</td><td>96 / 120</td><td>6.14 (6.15) / 6.17 (6.19)</td><td>11.9</td></tr>
+</table>
+<h4>8 The complex page</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>10</td><td>13340</td><td>158</td><td>5.99 (6.02) / 7.01 (7.16)</td><td>34.5 / 35.5 (35.7)</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>10</td><td>13340</td><td>158</td><td>30.66 (30.82) / 31.02 (31.77)</td><td>59.1 (59.3) / 59.5 (60.3)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>6</td><td>8004</td><td>158</td><td>18.72 (18.97) / 19.29 (19.41)</td><td>36.4 (36.7) / 37.0 (37.1)</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>5</td><td>0</td><td>2722 / 2746</td><td>1.17 (1.19) / 1.22 (1.23)</td><td>15.1</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>2</td><td>0</td><td>894 / 918</td><td>1.16 (1.17) / 1.23 (1.24)</td><td>7.0 / 7.0 (7.1)</td></tr>
+</table>
+<h4>9 Task 1 five times, twice after a new layout</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>35</td><td>46690</td><td>428</td><td>19.96 (20.00) / 20.53 (20.60)</td><td>118.5 / 119.0 (119.1)</td></tr>
+<tr><td>A2 once still</td><td>5 of 5</td><td>44 (45) / 35</td><td>58696 (60030) / 46690</td><td>496 / 428</td><td>22.66 (23.85) / 13.83 (13.92)</td><td>146.1 (150.0) / 112.3 (112.4)</td></tr>
+<tr><td>A3 several actions a turn</td><td>5 of 5</td><td>15</td><td>20010</td><td>428</td><td>7.31 (7.32) / 8.54 (8.64)</td><td>51.9 / 53.1 (53.2)</td></tr>
+<tr><td>B single commands</td><td>5 of 5</td><td>50 / 25</td><td>0</td><td>1531 / 1404</td><td>12.32 (12.33) / 4.81 (4.86)</td><td>150.1 (150.2) / 74.3</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>40 / 15</td><td>0</td><td>1600 / 1034</td><td>12.28 (12.31) / 4.85 (4.86)</td><td>124.2 / 47.6</td></tr>
+<tr><td>D saved flow</td><td>5 of 5</td><td>25 / 8</td><td>0</td><td>1519 / 576</td><td>12.22 (12.23) / 4.81 (4.84)</td><td>84.0 / 27.7</td></tr>
+</table>
+<h4>Nothing changed: asked three times</h4>
+<table>
+<tr><th>Way</th><th>Good</th><th>Calls</th><th>Picture tokens, est.</th><th>Text tokens, est.</th><th>Time, s</th><th>With a model, s</th></tr>
+<tr><td>A1 0.5 s pause</td><td>5 of 5</td><td>3</td><td>4002</td><td>0</td><td>2.36 (2.37) / 2.43 (2.44)</td><td>10.4 (10.5) / 10.5</td></tr>
+<tr><td>A1 0.5 s pause, with a spinner</td><td>5 of 5</td><td>3</td><td>4002</td><td>0</td><td>2.37 (2.38) / 2.63 (2.66)</td><td>10.5 / 10.7 (10.8)</td></tr>
+<tr><td>C batch and partial reads</td><td>5 of 5</td><td>3</td><td>0</td><td>67</td><td>1.80 (1.81) / 1.83</td><td>10.1</td></tr>
+<tr><td>C batch and partial reads, with a spinner</td><td>5 of 5</td><td>3</td><td>0</td><td>67</td><td>1.81 / 1.82 (1.83)</td><td>10.1</td></tr>
+<tr><td>P pictures of changes</td><td>5 of 5</td><td>3</td><td>0</td><td>152</td><td>2.03 (2.04) / 2.14 (2.17)</td><td>10.9 / 11.0</td></tr>
+<tr><td>P pictures of changes, with a spinner</td><td>5 of 5</td><td>5 / 6</td><td>128 / 192</td><td>223 / 259</td><td>2.06 (2.07) / 2.28 (2.30)</td><td>16.7 / 19.8</td></tr>
+</table>
+<h4>Processor time, in ms: this program + the engine, medians</h4>
+<table>
+<tr><th>Task</th><th>A1, WebKit</th><th>A2, WebKit</th><th>C, WebKit</th><th>A1, Chrome</th><th>A2, Chrome</th><th>C, Chrome</th></tr>
+<tr><td>1 Login, then a button in one row</td><td>406 + 109</td><td>804 + 116</td><td>83 + 128</td><td>76 + 659</td><td>102 + 836</td><td>19 + 368</td></tr>
+<tr><td>2 A form of 8 fields</td><td>915 + 214</td><td>1479 + 195</td><td>84 + 154</td><td>186 + 1017</td><td>242 + 1398</td><td>26 + 387</td></tr>
+<tr><td>3 A fact in a long page</td><td>1073 + 214</td><td>1638 + 175</td><td>17 + 40</td><td>241 + 1397</td><td>338 + 2202</td><td>8 + 116</td></tr>
+<tr><td>4 A result that comes late</td><td>320 + 82</td><td>506 + 80</td><td>86 + 97</td><td>66 + 412</td><td>80 + 550</td><td>33 + 303</td></tr>
+<tr><td>5 Three sparse changes in a still page</td><td>255 + 62</td><td>387 + 57</td><td>44 + 107</td><td>57 + 329</td><td>72 + 442</td><td>14 + 207</td></tr>
+<tr><td>5b The same, where a change also shifts the columns</td><td>265 + 66</td><td>392 + 61</td><td>44 + 110</td><td>56 + 325</td><td>80 + 467</td><td>13 + 215</td></tr>
+<tr><td>6 Text and a button only in a canvas</td><td>126 + 49</td><td>184 + 38</td><td>211 + 49</td><td>23 + 197</td><td>26 + 252</td><td>126 + 184</td></tr>
+<tr><td>7 A page with animation and a feed</td><td>135 + 59</td><td>1756 + 239</td><td>17 + 35</td><td>27 + 278</td><td>215 + 1514</td><td>5 + 90</td></tr>
+<tr><td>8 The complex page</td><td>985 + 654</td><td>11700 + 2004</td><td>79 + 282</td><td>197 + 2070</td><td>1482 + 13143</td><td>18 + 433</td></tr>
+<tr><td>9 Task 1 five times, twice after a new layout</td><td>2056 + 535</td><td>4007 + 569</td><td>436 + 688</td><td>387 + 3354</td><td>520 + 4063</td><td>96 + 1936</td></tr>
+</table>
+<p>The engine held 202 to 375 MB in WebKit and 554 to 722 MB in Chrome, much the same in all ways of a task.</p>
+
+<h3>Where screenshots are as good or better</h3>
+<ul>
+<li><strong>Text only in a canvas.</strong> A picture shows it at once: 2 calls, where <code>nyx web</code> needs 3 or 4, as the text has to be recognised first.</li>
+<li><strong>Several actions a turn (A3).</strong> Most of what <code>batch</code> saves in calls comes from sending steps together, and that works with screenshots too. For the login and the form A3 needs as many calls as C in Chrome, and fewer in WebKit. Only the tokens and what the points rest on differ.</li>
+<li><strong>WebKit's prompts.</strong> A password and a form each cost a call and the person's time. The prompts are there on purpose; screenshots had none here.</li>
+<li><strong>Pictures of changes cost calls.</strong> P needs 9 calls where A needs 4, as each file has to be opened. When the text says what changed, C is better than either.</li>
+<li><strong>A page that never is still.</strong> <code>nyx web open --read</code> waits 3 s there, so B is slower than A1 without a model. <code>--until-text</code> avoids it. A2 is far worse in such pages.</li>
+<li><strong>Instructions.</strong> The <a href="skills.html">skill</a> is about 2,929 tokens (estimated), once in each session, and each file beside it that a task needs 290 to 990 more.</li>
+</ul>
+
+<h3>Against the targets</h3>
+<table>
+<tr><th>Target</th><th>Verdict</th><th>Numbers</th></tr>
+<tr><td>Diff of two frames &lt; 5 ms at 1080p</td><td><strong>Met</strong></td><td>p95 at most 0.26 ms</td></tr>
+<tr><td>Local work &lt; 20 ms a frame</td><td><strong>Met, by little on the largest screen</strong></td><td>A scrolled frame, p95: 11.3 ms at 1920x1080, 12.2 ms at 2560x1600, 19.6 ms at 3840x2160 (1920x1080 on a Retina screen; 32.4 ms before two loops were made faster for it). Writing the picture as PNG takes about 2 ms more, and is not in it</td></tr>
+<tr><td>80–95 % fewer visual tokens on sparse changes</td><td><strong>Met in part</strong></td><td>94–95 % fewer for each change that leaves the rest where it is, but 70–71 % for the whole task with its first picture. When a change moves the columns of a table, 41–42 %. On the complex page, 11 of 12 small changes save at least 80 %, one 77 %; its 5 large ones were sent whole. With Gemini's rules a crop costs as much as a whole picture, so nothing is saved</td></tr>
+<tr><td>50–80 % fewer LLM calls on repeated workflows</td><td><strong>Met in part</strong></td><td>Five times, with learning and saving, in Chrome: 8 calls for 35 (A1, 77 % fewer), 25 (B, 68 %), 15 (A3 and C, 47 %). In WebKit: 25 for 35 (A1, 29 %), 50 (B, 50 %), 40 (C, 38 %), and more than the 15 of A3</td></tr>
+<tr><td>Nothing sent for unchanged frames</td><td><strong>Met in part</strong></td><td>A still page: no picture, and no observation in 5 s. In these runs <code>shot --changes</code> sent a crop of a spinner in 2 or 3 of 3 looks; since then it leaves out what never rests, for some more time to answer, and the table above is not measured again. The watcher sent one observation in 8 s of the busy page left alone. <code>read --changes</code> always answers with some 67 characters</td></tr>
+</table>
+
+<h3>What this does not show</h3>
+<ul>
+<li>Whether a model reaches the goal, how often it misreads a picture or a reply, or takes a needless step.</li>
+<li>Real sites: large and badly labelled pages, slow networks, frames, sites that refuse automation.</li>
+<li>What tokens are billed. With each call the whole conversation is read again, cached or not; that is counted nowhere, and weighs on the way with more calls.</li>
+<li>Other tools. A is written for this comparison and takes its pictures through NyX's web view. In WebKit that takes most of A's processor time.</li>
+<li>In WebKit, real mouse events: the window is never shown, so the click of A is made by a script, as NyX's own are.</li>
+</ul>
+
+<h3>Watching a page: nyx-sight</h3>
+<p class="src">Source: <code>crates/nyx-sight/examples/measure</code></p>
+<pre><code>cargo run --release -p nyx-sight --example measure</code></pre>
+<p>Measures the crate behind Chrome pages with a real browser and local pages, in under two minutes: capture, comparing frames, and what is sent for a change. With addresses it opens those pages instead. Options: <code>--show</code> (in a window), <code>--local</code> (only the work on frames captured before), <code>--json FILE</code>, and <code>--record DIR</code>, which writes a report with pictures of what was seen, sent and held back. See <a href="sight.html">Chrome panes</a>.</p>
+<p>When <code>nyx web</code> answers, rather than how fast, is checked by <a href="development.html">tools/webbench</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

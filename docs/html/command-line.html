@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command line - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Command line</h1>
+<p class="lead">The complete reference of the <code>nyx</code> command: opening directories and files in the app, the subcommands, their output and exit status, and how a command reaches the running app.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>src/cli.rs</code>, <code>src/main.rs</code></p>
+<p><code>nyx</code> is one binary. It is the app, and it is also the command you run in a shell. The arguments decide which.</p>
+<pre><code>nyx [--window | --tab] [DIR]
+nyx setup [TARGET...] [OPTIONS]
+nyx edit [--wrap | --no-wrap] [+LINE[:COL]] [--] FILE[:LINE[:COL]]
+nyx preview FILE
+nyx segment KEY [TEXT]
+nyx tabs
+nyx tab WINDOW INDEX | --id ID
+nyx web COMMAND [ARGS...] [--timeout SECONDS]
+nyx --help | --version</code></pre>
+<table>
+<tr><th>Command</th><th>What it does</th><th>Needs the running app</th></tr>
+<tr><td><code>nyx [DIR]</code></td><td>Opens a directory in the app</td><td>No, starts it</td></tr>
+<tr><td><code>nyx setup</code></td><td>Installs scripts, hooks and the <code>nyx</code> link</td><td>No</td></tr>
+<tr><td><code>nyx edit</code></td><td>Edits a file in this terminal</td><td>No, works in any terminal</td></tr>
+<tr><td><code>nyx preview</code></td><td>Shows a file as a preview in a new tab</td><td>No, starts it</td></tr>
+<tr><td><code>nyx segment</code></td><td>Sets a segment of the status bar</td><td>Does nothing without it</td></tr>
+<tr><td><code>nyx tabs</code></td><td>Lists the tabs of the app</td><td>Yes</td></tr>
+<tr><td><code>nyx tab</code></td><td>Selects a tab</td><td>Yes</td></tr>
+<tr><td><code>nyx web</code></td><td>Drives the web page beside this terminal</td><td>Yes, in a NyX pane</td></tr>
+</table>
+
+<h3>Put nyx on your PATH</h3>
+<p>The binary is inside the app. Link it once:</p>
+<pre><code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code></pre>
+<p>This makes <code>~/.local/bin/nyx</code>. Setup tells you when that directory is not on your <code>PATH</code>. Inside a NyX pane the path of the binary is also in <code>$NYX_BIN</code>.</p>
+
+<h3>Exit status</h3>
+<table>
+<tr><th>Status</th><th>Meaning</th></tr>
+<tr><td>0</td><td>The command was carried out. For <code>nyx web</code>: a reply came, whatever it says.</td></tr>
+<tr><td>1</td><td>It could not be carried out: no such directory, the app is not running, a setup step failed.</td></tr>
+<tr><td>2</td><td>The arguments are wrong. The message ends with <code>Try `nyx --help`.</code></td></tr>
+</table>
+<p>Errors go to standard error and start with <code>nyx:</code>.</p>
+
+<h2>nyx [DIR]: open a directory</h2>
+<p class="src">Source: <code>src/cli.rs</code> (<code>parse</code>), <code>src/main.rs</code>, <code>src/instance.rs</code></p>
+<pre><code>nyx                    # the current directory, in a new window
+nyx ~/work/project     # a directory
+nyx --tab src          # as a tab of the front window
+nyx -- -odd-name       # a directory whose name starts with "-"</code></pre>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>--window</code></td><td>Opens a new window. This is the default.</td></tr>
+<tr><td><code>--tab</code></td><td>Opens a tab in the front window.</td></tr>
+<tr><td><code>--</code></td><td>Ends the options. What follows is the directory.</td></tr>
+<tr><td><code>-h</code>, <code>--help</code></td><td>Prints the help.</td></tr>
+<tr><td><code>-V</code>, <code>--version</code></td><td>Prints <code>nyx</code> and the version.</td></tr>
+</table>
+<p>The command returns at once. If NyX runs, the window or tab opens there and the app comes to the front. If it does not run, NyX starts, restores the last session, and opens the directory on top of it.</p>
+<ul>
+<li>A relative path is taken from the directory you run it in. <code>.</code> and <code>..</code> are worked out by name, so a directory you reached through a symlink keeps that name.</li>
+<li>A path that does not exist (<code>no such directory</code>) or is a file (<code>not a directory</code>) is an error with status 1. Nothing opens.</li>
+<li>Only one directory can be given.</li>
+</ul>
+
+<h3>How no arguments are understood</h3>
+<table>
+<tr><th>Started from</th><th>Without arguments</th></tr>
+<tr><td>A terminal, with the binary inside <code>NyX.app</code></td><td>Opens the current directory, like <code>nyx .</code></td></tr>
+<tr><td>Finder, the Dock, or <code>open -a NyX</code></td><td>Is the app</td></tr>
+<tr><td>A binary outside the app, such as a development build</td><td>Runs the app in the foreground</td></tr>
+</table>
+<p><code>open -a NyX --args DIR</code> opens DIR like <code>nyx DIR</code>. There is no shell directory then, so a relative path is taken from <code>/</code>. Arguments that start with <code>-psn_</code>, which old versions of macOS pass, are ignored.</p>
+
+<h2>nyx edit: edit a file here</h2>
+<p class="src">Source: <code>src/cli.rs</code> (<code>parse_edit</code>, <code>edit</code>), <code>crates/nyx-edit</code></p>
+<pre><code>nyx edit notes.md
+nyx edit src/main.rs:120        # at line 120
+nyx edit src/main.rs:120:8      # and column 8
+nyx edit +120:8 src/main.rs     # the same, with the place apart
+nyx edit --no-wrap server.log</code></pre>
+<p>Opens the file in NyX's <a href="editor.html">editor</a>, in the terminal you are in. A file that does not exist is made on the first save. The exit status is that of the editor.</p>
+<table>
+<tr><th>Argument</th><th>Effect</th></tr>
+<tr><td><code>FILE:LINE</code>, <code>FILE:LINE:COL</code></td><td>Opens at that place. A <code>:</code> at the end, as <code>grep -n</code> and compilers print it, is fine. If a file with that whole name exists, it is opened instead.</td></tr>
+<tr><td><code>+LINE</code>, <code>+LINE:COL</code></td><td>The place, before the file. The file name is then taken as it is, even when it ends in <code>:12</code>.</td></tr>
+<tr><td><code>--wrap</code>, <code>--no-wrap</code></td><td>Wraps long lines or not. Goes over <code>[editor] wrap</code> in the <a href="configuration.html">configuration</a>.</td></tr>
+<tr><td><code>--</code></td><td>What follows is the file. For names that start with <code>-</code> or <code>+</code>; <code>./</code> in front works too.</td></tr>
+</table>
+<p>The flags and <code>+LINE</code> can come in any order, but before the file. A <code>+</code> word that is no position is an error: <code>bad position +x</code>. One file can be given.</p>
+
+<h2>nyx preview: show a file</h2>
+<p class="src">Source: <code>src/cli.rs</code>, <code>src/main.rs</code></p>
+<pre><code>nyx preview README.md
+nyx preview -- -draft.html</code></pre>
+<p>Shows a Markdown, image, HTML or CSV file as a <a href="preview.html">preview</a> in a new tab of the front window, and returns at once. NyX starts first if it does not run. If the file is open in a tab already, that tab is selected and shows the preview.</p>
+<p>Errors, all with status 1: <code>no such file</code>, <code>not a file</code>, and <code>NyX previews Markdown, images, HTML and CSV files only</code>.</p>
+
+<h2>nyx segment: text in the status bar</h2>
+<p class="src">Source: <code>src/cli.rs</code> (<code>parse_segment</code>), <code>src/instance.rs</code>, <code>src/status.rs</code></p>
+<pre><code>nyx segment build "tests 42/80"   # set
+nyx segment build                 # clear</code></pre>
+<p>Sets the segment KEY of the pane this runs in to TEXT. Without TEXT, or with an empty one, the segment goes away. What the bar does with the text is in <a href="status-bar.html">Status bar</a>.</p>
+<ul>
+<li>KEY is 1 to 32 characters of <code>A-Z a-z 0-9 _ -</code>. Another key is an error with status 2.</li>
+<li>The app takes up to 1024 bytes of TEXT, and shows up to 80 characters.</li>
+<li>Outside NyX, or when the app does not answer, the command does nothing and still ends with 0. So a script can call it everywhere.</li>
+</ul>
+
+<h2>nyx tabs: list the tabs</h2>
+<p class="src">Source: <code>src/instance.rs</code> (<code>TabEntry</code>, <code>format_tabs</code>)</p>
+<pre><code>$ nyx tabs
+4521	0	0	nyx	session	3
+4521	1	1	main.rs	file	12
+88	0	1	~	session	7</code></pre>
+<p>Prints a line per tab: windows from front to back, and the tabs of a window in the order of the tab bar (sessions, then files, then web pages). The six fields are separated by tab characters:</p>
+<table>
+<tr><th>Field</th><th>Content</th></tr>
+<tr><td>1</td><td>The number of the window. It is the window number of macOS, which is also its CGWindowID, so window lists and screen capture find the same window.</td></tr>
+<tr><td>2</td><td>The place of the tab in the tab bar, from 0</td></tr>
+<tr><td>3</td><td><code>1</code> for the active tab of the window, else <code>0</code></td></tr>
+<tr><td>4</td><td>The title, as the tab bar shows it. Control characters are turned into spaces. A private web tab is only <code>Private</code>.</td></tr>
+<tr><td>5</td><td>The group: <code>session</code>, <code>file</code> or <code>web</code></td></tr>
+<tr><td>6</td><td>The id of the tab. It stays the same until the tab closes and is not used again while NyX runs.</td></tr>
+</table>
+<p>A window that is not on the screen yet is not listed. The command does not start NyX. With no app running it fails with status 1.</p>
+<p>This prints the titles of the active tabs:</p>
+<pre><code>nyx tabs | awk -F '\t' '$3 == 1 { print $4 }'</code></pre>
+
+<h2>nyx tab: select a tab</h2>
+<p class="src">Source: <code>src/cli.rs</code> (<code>parse_select_tab</code>), <code>src/instance.rs</code></p>
+<pre><code>nyx tab 4521 2     # the third tab of window 4521
+nyx tab --id 17    # the tab with id 17</code></pre>
+<p>Makes a tab the active one of its window, as a click on it does. It does not bring the window to the front. The place of a tab can change between <code>nyx tabs</code> and <code>nyx tab</code>, so scripts should use <code>--id</code>.</p>
+<p>Errors with status 1: <code>no window N</code>, <code>no tab I in window W</code>, <code>no tab with id N</code>, and no running app. Words that are not numbers are an error with status 2.</p>
+
+<h2>nyx setup: install the extras</h2>
+<p class="src">Source: <code>src/setup.rs</code></p>
+<pre><code>nyx setup                    # scripts, claude and codex
+nyx setup zsh path           # prompt marks, and the nyx link
+nyx setup --dry-run          # show what would change
+nyx setup --remove           # undo everything</code></pre>
+<table>
+<tr><th>Target</th><th>What it installs</th></tr>
+<tr><td><code>scripts</code></td><td>The status scripts in <code>~/.config/nyx/scripts</code></td></tr>
+<tr><td><code>claude</code></td><td>The status line of Claude Code</td></tr>
+<tr><td><code>codex</code></td><td>Hooks of Codex</td></tr>
+<tr><td><code>zsh</code></td><td>Prompt marks in <code>.zshrc</code></td></tr>
+<tr><td><code>path</code></td><td>The link <code>~/.local/bin/nyx</code></td></tr>
+</table>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>--dry-run</code>, <code>-n</code></td><td>Changes nothing.</td></tr>
+<tr><td><code>--remove</code></td><td>Undoes the targets, or all five when none is given.</td></tr>
+<tr><td><code>--force</code>, <code>-f</code></td><td>Replaces a status line or a <code>nyx</code> file that is not NyX's.</td></tr>
+<tr><td><code>--bin-dir DIR</code></td><td>Where <code>path</code> puts the link.</td></tr>
+<tr><td><code>--help</code>, <code>-h</code></td><td>Prints the help of setup.</td></tr>
+</table>
+<p>What each target writes, and how files are kept safe, is in <a href="configuration.html">Configuration</a>.</p>
+
+<h2>nyx web: drive a web page</h2>
+<p class="src">Source: <code>src/cli.rs</code> (<code>WEB_HELP</code>, <code>web_reply</code>), <code>src/browsing/</code></p>
+<p>Drives the web page beside this terminal, from a program running in it. This is a summary; <a href="web-automation.html">Pages an agent drives</a> has every command, reply and rule. <code>nyx web help</code> prints the help.</p>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>open [--chrome | --webkit] URL</code></td><td>Opens a page and lists its references</td></tr>
+<tr><td><code>read [REF...]</code></td><td>Prints the page as text, or only these elements. Also <code>--part N</code>, <code>--find TEXT</code>, <code>--changes</code>, <code>--main</code>, <code>--ocr [REF]</code></td></tr>
+<tr><td><code>click REF</code></td><td>Clicks an element. Also <code>--at X,Y</code>, <code>--file PATH</code></td></tr>
+<tr><td><code>type REF TEXT</code></td><td>Types into a field</td></tr>
+<tr><td><code>press KEY [REF]</code></td><td>Presses a key</td></tr>
+<tr><td><code>scroll [up|down|top|bottom] [N] [REF]</code></td><td>Scrolls the page or a box in it</td></tr>
+<tr><td><code>wait [PROMPT]</code></td><td>Waits for the person. Also <code>--text TEXT</code>, <code>--gone TEXT</code>, <code>--quiet</code>, <code>--changed</code> to wait for the page</td></tr>
+<tr><td><code>back</code>, <code>forward</code>, <code>reload</code></td><td>Moves through the history, or loads again</td></tr>
+<tr><td><code>shot [REF] FILE</code></td><td>Saves the visible page as a PNG. Also <code>--small</code>, <code>--changes</code>, <code>--marks</code></td></tr>
+<tr><td><code>status</code></td><td>Says where the page is and who drives it</td></tr>
+<tr><td><code>batch STEP...</code></td><td>Runs up to 20 commands, one after the other</td></tr>
+<tr><td><code>flow save | run | list | show | delete</code></td><td>Keeps steps and runs them again</td></tr>
+</table>
+<table>
+<tr><th>Option</th><th>Goes with</th><th>Effect</th></tr>
+<tr><td><code>--timeout SECONDS</code></td><td>every command</td><td>How long to wait for the reply. 30 when not given, and 10 for <code>wait</code> with <code>--text</code>, <code>--gone</code>, <code>--quiet</code> or <code>--changed</code>.</td></tr>
+<tr><td><code>--read</code></td><td>commands that act or load</td><td>Prints the page's text after it.</td></tr>
+<tr><td><code>--find TEXT</code>, <code>--changes</code>, <code>--main</code></td><td>the same</td><td>Prints only that part of it.</td></tr>
+<tr><td><code>--until-text TEXT</code>, <code>--until-gone TEXT</code></td><td>the same</td><td>Answers as soon as the text is there, or gone.</td></tr>
+</table>
+<p>Exit status: 0 for every reply, also for one that starts with <code>error</code>; read its first word. 1 when the app cannot be reached, or outside a NyX pane (<code>run it in a NyX pane</code>). 2 for a <code>--timeout</code> that is not a whole number, and for words that are not UTF-8.</p>
+<h3>How a reply is waited for</h3>
+<p>The command sends its words to the app. When the reply is not ready, the app answers <code>pending</code> and a ticket. The command then asks again with the ticket: every 5 milliseconds at first, up to every 50 later, and every 100 after 10 seconds. The app never holds a connection open for a slow page. File names of <code>shot</code> and <code>click --file</code> are made absolute first, because the app does not run in your directory.</p>
+
+<h2>Internal forms</h2>
+<p class="src">Source: <code>src/cli.rs</code>, <code>src/instance.rs</code></p>
+<p>NyX runs these itself. They are not in the help and may change.</p>
+<table>
+<tr><th>Form</th><th>Used for</th></tr>
+<tr><td><code>nyx view FILE</code></td><td>The program in the pane of an image preview. It shows the name, the type and the size of the file, and ends with <kbd>q</kbd>, <kbd>⌃</kbd><kbd>C</kbd> or <kbd>⌃</kbd><kbd>D</kbd>.</td></tr>
+<tr><td><code>nyx web-pane --hold</code></td><td>The program in a web pane. It prints nothing, ignores keys, and ends with its terminal. A directory called <code>web-pane</code> still opens with <code>nyx web-pane</code>.</td></tr>
+<tr><td><code>nyx --launch [--tab | --window] [--preview] -- PATH</code></td><td>How the command starts the app with something to open.</td></tr>
+</table>
+
+<h2>How a command reaches the app</h2>
+<p class="src">Source: <code>src/instance.rs</code>, <code>src/main.rs</code></p>
+<p>Only one NyX runs at a time, so that two of them never restore and overwrite the same session. The app holds the lock <code>nyx.lock</code> in <code>~/Library/Application Support/Nyx</code> and listens on the Unix socket <code>nyx.sock</code> beside it.</p>
+<ol>
+<li><code>nyx DIR</code> and <code>nyx preview</code> try the socket. If the app answers, <code>/usr/bin/open -a</code> then brings it to the front.</li>
+<li>If no app runs, the command starts one: through Launch Services for the bundled app, or as a process of its own session for a binary outside the bundle.</li>
+<li>If an app is just starting, the command waits up to 5 seconds for it.</li>
+</ol>
+<p><code>segment</code> and <code>web</code> use the socket in <code>$NYX_SOCKET</code> and name their pane with <code>$NYX_PANE</code>. <code>tabs</code> and <code>tab</code> use the socket in the data folder.</p>
+<p>A second bundled app hands its request to the first and ends. A development build started while the app is open runs on its own, but does not restore or save the session.</p>
+<h3>The requests</h3>
+<p>A request is one connection: a line, sometimes followed by data. The app answers and closes.</p>
+<table>
+<tr><th>Request line</th><th>Data after it</th></tr>
+<tr><td><code>nyx 1 open window</code>, <code>open tab</code></td><td>An absolute directory, or nothing</td></tr>
+<tr><td><code>nyx 1 open preview</code></td><td>An absolute file</td></tr>
+<tr><td><code>nyx 1 segment &lt;pane&gt; &lt;key&gt;</code></td><td>The text</td></tr>
+<tr><td><code>nyx 1 tabs</code></td><td>nothing</td></tr>
+<tr><td><code>nyx 1 tab &lt;window&gt; &lt;index&gt;</code>, <code>tab id &lt;id&gt;</code></td><td>nothing</td></tr>
+<tr><td><code>nyx 1 web &lt;pane&gt; [sent=…] [timeout=…]</code></td><td>The words, as a JSON array of strings</td></tr>
+</table>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Size of a request</td><td>64 KiB</td></tr>
+<tr><td>Size of an answer</td><td>1 MiB</td></tr>
+<tr><td>Wait for the app's answer</td><td>2 s, then <code>NyX is busy</code></td></tr>
+<tr><td>Reading and writing the socket</td><td>3 s</td></tr>
+</table>
+<p>A request that was answered with <code>NyX is busy</code> is not carried out later. <a href="sessions.html">Sessions and closing</a> describes the lock and the protocol in full.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

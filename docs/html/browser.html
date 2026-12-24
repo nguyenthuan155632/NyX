@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Browser</h1>
+<p class="lead">A web pane shows a web page inside NyX, in a tab of its own or beside a terminal. This page is the full guide to browsing in it: opening pages, the address row, keys, history, bookmarks, search, downloads, permissions, private tabs, ad blocking, and what is stored where.</p>
+
+<figure>
+<img src="../screenshots/browser.png" alt="A web page in a NyX pane, with the address row above it">
+<figcaption>A web page in NyX. The address row is above the page, the status line under it.</figcaption>
+</figure>
+
+<p>Pages are shown by the system's WebKit, the engine of Safari. A page can be shown by <a href="#chrome-pages">Chrome</a> instead. Where the two differ, this guide is about WebKit pages, and the Chrome section lists the differences.</p>
+<p>A program in a terminal pane can drive a page while you watch. That is a topic of its own: see <a href="web-automation.html">Pages an agent drives</a>. For how the browser is built, see <a href="browser-internals.html">Browser internals</a>.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>To</th><th>Do</th></tr>
+<tr><td>Open a page in a new tab</td><td><kbd>⌘</kbd><kbd>L</kbd>, type an address or words, <kbd>↩</kbd></td></tr>
+<tr><td>Open a page beside the terminal</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd>, or the <strong>Web</strong> chip in the title bar</td></tr>
+<tr><td>Go back, forward, reload</td><td><kbd>⌘</kbd><kbd>[</kbd>, <kbd>⌘</kbd><kbd>]</kbd>, <kbd>⌘</kbd><kbd>R</kbd></td></tr>
+<tr><td>Search the page</td><td><kbd>⌘</kbd><kbd>F</kbd></td></tr>
+<tr><td>See history, bookmarks, downloads</td><td><kbd>⌘</kbd><kbd>Y</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd></td></tr>
+<tr><td>Browse without leaving a record</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td></tr>
+<tr><td>Give the page the whole tab, and back</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td></tr>
+<tr><td>Open the page in your usual browser</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></td></tr>
+</table>
+
+<h2>Opening a page</h2>
+<p class="src">Source: <code>src/app/webopening.rs</code>, <code>src/app/webbeside.rs</code>, <code>src/browsing/address.rs</code></p>
+<table>
+<tr><th>Way</th><th>Where the page opens</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>L</kbd></td><td>A new tab with an empty page, the address ready to type. In a web pane it edits that page's address instead. In NyX's editor <kbd>⌘</kbd><kbd>L</kbd> stays the editor's.</td></tr>
+<tr><td>The <strong>+</strong> of the web pages' tray in the tab bar</td><td>The same. The tray shows once the window has a web page tab. A page beside a terminal is part of the terminal's tab.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> or the <strong>Web</strong> chip</td><td>An empty page to the right of the focused pane, in the same tab. In a tab that already has a page beside a terminal it <a href="#hiding-the-pages-of-a-tab">hides or shows</a> the page.</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>A new <a href="#private-tabs">private tab</a>.</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>A new tab with a page in <a href="#chrome-pages">Chrome</a>.</td></tr>
+<tr><td><kbd>⌘</kbd>-click a web link in a terminal</td><td>A web tab in NyX when the config has <code>links = "nyx"</code>. Otherwise your default browser.</td></tr>
+<tr><td><kbd>⌘</kbd>-click or middle-click a link in a page</td><td>A tab behind the one you read. With <kbd>⇧</kbd> as well, the new tab comes in front.</td></tr>
+<tr><td>A link that asks for a window of its own</td><td>A tab in front.</td></tr>
+<tr><td>A row in the history or the bookmarks</td><td>The pane that shows the list.</td></tr>
+<tr><td><code>nyx web open ADDRESS</code> in a terminal</td><td>To the right of that terminal, driven by the program that ran it. See <a href="web-automation.html">Pages an agent drives</a>.</td></tr>
+</table>
+<p>The menu in the title bar has these commands too, in its group for web pages. See <a href="#menu-commands">Menu commands</a>.</p>
+
+<h3>Which addresses open</h3>
+<p>Only <code>http</code> and <code>https</code> addresses open. An address can be up to 2,048 characters long. A local file does not open as a web page: the line under the page says "NyX does not open files as web pages". To look at an HTML file, use the <a href="preview.html">preview</a>.</p>
+<p>A mail or phone link you click opens in your mail or phone app. Links to other apps do not open, and the line under the page says so.</p>
+
+<h3>After a restart</h3>
+<p>The session keeps web pages (see <a href="sessions.html">Sessions and closing</a>). After a restart:</p>
+<ul>
+<li>A page loads again when it is first shown, not all at once at the start.</li>
+<li>It is where it was, with the pages to go back and forward to and how far you had scrolled.</li>
+<li>You drive it, also when an agent did before.</li>
+<li>What a page made itself, such as a PDF it showed you, is gone. The page says so, and <kbd>⌘</kbd><kbd>[</kbd> goes back to the one that made it.</li>
+<li>All panes show, also those you had hidden.</li>
+<li>Private tabs are not kept.</li>
+<li>A Chrome page loads again at its address, without its history or scroll position.</li>
+</ul>
+
+<h2>The address row</h2>
+<p class="src">Source: <code>src/ui/webpane/bars.rs</code>, <code>src/ui/webpane/buttons.rs</code></p>
+<p>From left to right:</p>
+<table>
+<tr><th>Part</th><th>What it does</th></tr>
+<tr><td>Back, forward</td><td>Go through the pages of this pane.</td></tr>
+<tr><td>Reload</td><td>Loads the page again.</td></tr>
+<tr><td><strong>Private</strong></td><td>Shows in a private tab only.</td></tr>
+<tr><td><strong>WebKit</strong> or <strong>Chrome</strong></td><td>What draws the page. Click it to choose the other one. The menu says "It loads again with other logins", or, for a private page, "Private pages show in WebKit only".</td></tr>
+<tr><td>The address</td><td>Click it to edit it. The site's name is in bold.</td></tr>
+<tr><td>Shield</td><td>Whether <a href="#ads">ads</a> are blocked on this site. Click to switch.</td></tr>
+<tr><td>Star</td><td>Whether the page is a <a href="#bookmarks">bookmark</a>. Click to add it or take it out.</td></tr>
+<tr><td>Bigger</td><td>Makes the pane fill its tab, and puts it back. Not there when the page is alone in its tab.</td></tr>
+<tr><td>Open outside</td><td>Opens the page in your default browser.</td></tr>
+<tr><td>✕</td><td>Closes this page, whichever pane has the focus. A terminal beside it stays as it is.</td></tr>
+</table>
+<p>The icon before the address says what kind of page it is:</p>
+<table>
+<tr><th>Icon</th><th>Meaning</th></tr>
+<tr><td>Lock</td><td>The page came over https with a certificate your Mac trusts.</td></tr>
+<tr><td>Server</td><td>A page on this Mac: <code>localhost</code> or a loopback address.</td></tr>
+<tr><td>Globe</td><td>Anything else.</td></tr>
+<tr><td>Warning</td><td>The site could not prove who it is.</td></tr>
+</table>
+<h3>In a narrow pane</h3>
+<p>When the row is short, the path of the address goes first, then the start of a long site name. The end of the name always stays, because it says whose site it is. Before the address gets too short, buttons go in this order: the engine's name, the shield, the star, the bigger button. A narrow pane (under 340 points) keeps only the address and the ✕.</p>
+
+<h3>Typing an address</h3>
+<p>Click the address or press <kbd>⌘</kbd><kbd>L</kbd>, type, and press <kbd>↩</kbd>. <kbd>Esc</kbd> leaves it as it was.</p>
+<table>
+<tr><th>You type</th><th>It opens</th></tr>
+<tr><td>A whole address, <code>https://…</code> or <code>http://…</code></td><td>That address</td></tr>
+<tr><td>A site, <code>docs.rs/wgpu</code></td><td>The site over <code>https://</code></td></tr>
+<tr><td><code>localhost:3000</code>, <code>127.0.0.1:8080</code></td><td>That port of this Mac, over <code>http://</code></td></tr>
+<tr><td>Anything else</td><td>A web search for it, with <code>search</code> of the <a href="#settings">config</a></td></tr>
+</table>
+<p>A text counts as a site when it has no spaces and its name has at least two parts, as <code>example.com</code> does, or is a valid IPv4 address.</p>
+<table>
+<tr><th>Key while you edit</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>X</kbd></td><td>Copy, cut; while all of it is selected, as it is after <kbd>⌘</kbd><kbd>L</kbd></td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of what is copied</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd>, <kbd>⌘</kbd><kbd>→</kbd>, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>⌃</kbd><kbd>A</kbd>, <kbd>⌃</kbd><kbd>E</kbd></td><td>Go to the start or the end</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd></td><td>Choose a suggestion</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open the chosen suggestion, else what you typed</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave the address as it was</td></tr>
+</table>
+
+<h3>Suggestions</h3>
+<p class="src">Source: <code>src/webtools.rs</code></p>
+<p>While you type, up to six matching pages from your bookmarks and your history show under the row. Every word you typed has to be in the page's address or title. The order is:</p>
+<ol>
+<li>pages whose address starts with what you typed (<code>https://</code> and <code>www.</code> do not count),</li>
+<li>then those visited more often,</li>
+<li>then those visited or bookmarked more recently.</li>
+</ol>
+<p>Suggestions come from this Mac only. Nothing you type is sent anywhere until you press <kbd>↩</kbd>.</p>
+
+<h3>The line under the page</h3>
+<p>The status line shows a progress bar while the page loads, a message when something was refused or did not work, and who drives the page.</p>
+
+<h2>Keys</h2>
+<p class="src">Source: <code>src/commands.rs</code>, <code>src/webpanes.rs</code>, <code>src/app/webkeys.rs</code></p>
+<h3>In a web pane</h3>
+<p>What NyX does not take goes to the page, such as <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>V</kbd> and <kbd>⌘</kbd><kbd>Z</kbd>. <kbd>⌘</kbd><kbd>F</kbd> is NyX's, so a page's own search opens only from the page.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>L</kbd></td><td>Edit the address</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>W</kbd></td><td>Close the page. With the focus in a terminal it closes that instead</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>R</kbd></td><td>Load the page again</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>.</kbd></td><td>Stop loading, when no agent has a page in the window</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>[</kbd> / <kbd>⌘</kbd><kbd>]</kbd></td><td>Back / forward</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></td><td>Open the page in your default browser</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>=</kbd> / <kbd>⌘</kbd><kbd>−</kbd> / <kbd>⌘</kbd><kbd>0</kbd></td><td><a href="#zoom">Zoom</a> in / out / back to 100%</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>Search the page</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>G</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Next / previous match, while the search is open</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td>Bookmark the page, or take the bookmark away</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd></td><td>Show the page's source</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd></td><td>Open WebKit's inspector</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Print the page</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>The pane over its whole tab, and back</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the search, else put a pane that fills its tab back, else it goes to the page</td></tr>
+</table>
+<p>While an input method composes text in the page, <kbd>Esc</kbd> is the input method's.</p>
+
+<h3>From any pane of the window</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>Y</kbd></td><td>History</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td>Bookmarks</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd></td><td>Downloads</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>A new private tab</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>A new page in Chrome</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>Hide the pages beside the tab's terminals, or show them again; with none there, open one</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>.</kbd></td><td>Take a page over from an agent</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>Hand it back</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>Go to the page that waits for your answer</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd></td><td>Switch what shows the pages agents open: WebKit or Chrome</td></tr>
+</table>
+<p><kbd>⌘</kbd><kbd>T</kbd>, <kbd>⌘</kbd><kbd>1</kbd> to <kbd>⌘</kbd><kbd>9</kbd> and the other window and tab shortcuts work as usual. See <a href="shortcuts.html">Shortcuts and menus</a>.</p>
+
+<h3>While something asks you</h3>
+<table>
+<tr><th>What is open</th><th>Keys</th></tr>
+<tr><td>A prompt of NyX, such as for the camera</td><td><kbd>⌘</kbd><kbd>↩</kbd> Allow once, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> Always allow this site, <kbd>⌘</kbd><kbd>⌫</kbd> Don't allow</td></tr>
+<tr><td>A message or question of the page</td><td><kbd>↩</kbd> OK, <kbd>Esc</kbd> Cancel</td></tr>
+</table>
+<p>While you edit the address, the prompt's keys belong to the address and its buttons show them dimmed. Press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd> or <kbd>Esc</kbd> to leave the address first. When the address, the search or a list has the keys, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd> gives them to the page's message.</p>
+
+<h3>Menu commands</h3>
+<p>The menu in the title bar lists these commands. One that cannot be used now is dim.</p>
+<table>
+<tr><th>Command</th><th>Keys</th><th>Needs</th></tr>
+<tr><td>New web page</td><td><kbd>⌘</kbd><kbd>L</kbd></td><td></td></tr>
+<tr><td>New private web page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td></td></tr>
+<tr><td>New web page in Chrome</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td></td></tr>
+<tr><td>Show web pages / Hide web pages</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd></td><td>A tab that has more than web pages</td></tr>
+<tr><td>Page over the whole tab / Page back in its place</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>A web pane beside another pane</td></tr>
+<tr><td>Load page again</td><td><kbd>⌘</kbd><kbd>R</kbd></td><td>A web pane</td></tr>
+<tr><td>Open page in default browser</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></td><td>A loaded page</td></tr>
+<tr><td>Bookmark this page / Remove this bookmark</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td>A loaded page</td></tr>
+<tr><td>Print page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>A loaded WebKit page no agent drives</td></tr>
+<tr><td>Show page source</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd></td><td>A loaded page that is not private</td></tr>
+<tr><td>Inspect page</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd></td><td>A loaded WebKit page no agent drives</td></tr>
+<tr><td>History of web pages</td><td><kbd>⌘</kbd><kbd>Y</kbd></td><td></td></tr>
+<tr><td>Bookmarks</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd></td><td></td></tr>
+<tr><td>Downloads</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd></td><td></td></tr>
+<tr><td>Take page over from agent</td><td><kbd>⌘</kbd><kbd>.</kbd></td><td>A page an agent drives</td></tr>
+<tr><td>Hand page back to agent</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>A page you took over</td></tr>
+<tr><td>Go to page that waits for you</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd></td><td>A page with an open question</td></tr>
+<tr><td>Agent pages open in: WebKit / Chrome</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd></td><td></td></tr>
+</table>
+
+<h3>The page's own menu</h3>
+<p class="src">Source: <code>src/webview/browser/menu.rs</code></p>
+<p>A right-click on a WebKit page shows WebKit's menu with these entries of NyX:</p>
+<table>
+<tr><th>Entry</th><th>What it does</th></tr>
+<tr><td>Open Link in New Tab</td><td>Opens a web link in a tab behind this one</td></tr>
+<tr><td>Save Image</td><td>Saves the image to your Downloads folder</td></tr>
+<tr><td>Download Linked File</td><td>Saves what a web link leads to</td></tr>
+<tr><td>Copy Address</td><td>Copies the page's address</td></tr>
+<tr><td>Print…</td><td>Opens the print panel</td></tr>
+<tr><td>View Source</td><td>Shows the source in the editor</td></tr>
+<tr><td>Inspect Element</td><td>Opens the inspector</td></tr>
+</table>
+<p>WebKit's entries that open windows or save a video are left out. A PDF has WebKit's own menu, without NyX's entries. The keys work there too.</p>
+
+<h2>Pages beside a terminal</h2>
+<p class="src">Source: <code>src/webpanes.rs</code>, <code>src/app/webbeside.rs</code></p>
+<p>A web pane is a pane like any other: you split, resize and close it as in <a href="windows-tabs-panes.html">Windows, tabs and panes</a>.</p>
+<h3>Filling the tab</h3>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> or the bigger button puts the page over its whole tab. The panes behind it go on running. It goes back in its place by <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> or <kbd>Esc</kbd>, when another pane gets the focus, and when an agent opens an address in a pane behind it.</p>
+<h3>Hiding the pages of a tab</h3>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> hides all web panes of the tab, and the other panes get their room. The pages go on running, and an agent goes on driving them. Pressed in a page, it gives the focus to the terminal that drives the page, or else to a pane next to it. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> again brings them back where they were, at the same size.</p>
+<p>They also come back by themselves:</p>
+<ul>
+<li>when one of them gets the focus, as with <kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd> or <kbd>⌘</kbd><kbd>Y</kbd>,</li>
+<li>when an agent opens an address in the tab,</li>
+<li>when a page begins to wait for your answer.</li>
+</ul>
+<p>A page you hide while it waits stays hidden, and the tab goes on saying <strong>Needs you</strong>. A tab with web pages only has nothing to hide them for: its <strong>Web</strong> chip is dim and the key does nothing.</p>
+<h3>What the tab says</h3>
+<p>A tab shows the page's title, else its site, else "New tab". A badge says <strong>Needs you</strong>, <strong>You</strong>, the name of the program that drives the page, or <strong>Private</strong>. When several fit, the first of these shows. When the tab that needs you is folded away in the tab bar, the chip or the "+N" that hides it has an orange dot.</p>
+
+<h2>The whole screen</h2>
+<p class="src">Source: <code>src/webview/browser/window.rs</code></p>
+<p>A page's own fullscreen button, such as a video's, gives it the whole screen after a click or a key of yours in the page. While it has it, all keys are the page's.</p>
+<p>The page goes back into its pane by:</p>
+<ul>
+<li><kbd>Esc</kbd> or the page's own button,</li>
+<li>a message of the page,</li>
+<li>a question about your camera, your microphone or your location,</li>
+<li>a button to choose a file,</li>
+<li>another address.</li>
+</ul>
+<p>A page an agent drives does not get the whole screen, and gives it back when an agent starts to drive. A page that loaded while an agent drove has no fullscreen button after <strong>Take over</strong> until you load it again with <kbd>⌘</kbd><kbd>R</kbd>.</p>
+
+<h2>Zoom</h2>
+<p class="src">Source: <code>src/previewing.rs</code>, <code>src/sitesettings.rs</code></p>
+<p><kbd>⌘</kbd><kbd>=</kbd> and <kbd>⌘</kbd><kbd>−</kbd> go through these steps: 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300%. <kbd>⌘</kbd><kbd>0</kbd> goes back to 100%.</p>
+<p>The zoom is kept for each site and is there again the next time you open it. In a private tab it counts for that tab only. What you zoom with two fingers on the trackpad is not kept; <kbd>⌘</kbd><kbd>0</kbd> undoes that too.</p>
+
+<h2>Find in page</h2>
+<p class="src">Source: <code>src/ui/webextras/bands.rs</code>, <code>src/webview/browser/tools.rs</code></p>
+<p><kbd>⌘</kbd><kbd>F</kbd> opens a field under the address row and searches as you type. Upper and lower case do not matter, and the search goes on at the top after the last match.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd>, <kbd>↓</kbd>, <kbd>⌘</kbd><kbd>G</kbd></td><td>Next match</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>↩</kbd>, <kbd>↑</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Match before</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>Back to the field, its text selected</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the search and clear its marks</td></tr>
+</table>
+<ul>
+<li>The field takes up to 200 characters.</li>
+<li>The count stops at <code>10000+</code>, and is left out where NyX cannot tell it, as for a match inside a frame.</li>
+<li>Click the page to use it with the search open.</li>
+<li>After <kbd>Esc</kbd> the caret is back where you were writing. Marks in a frame of another site stay.</li>
+<li><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> shows the <a href="git.html">Git panel</a> again once the search is closed.</li>
+</ul>
+
+<h2>History</h2>
+<p class="src">Source: <code>src/webhistory.rs</code>, <code>src/ui/webextras/list.rs</code></p>
+<p><kbd>⌘</kbd><kbd>Y</kbd> lists the pages you and your agents opened, by day, in the web pane in place of its page. A page an agent opened says so. With the focus in a terminal, the list opens in the tab's web pane, or in a new one.</p>
+<h3>Keys of the lists</h3>
+<p>History, bookmarks and downloads share these keys:</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Letters</td><td>Filter the list</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>PageUp</kbd> <kbd>PageDown</kbd>, the wheel</td><td>Move</td></tr>
+<tr><td><kbd>↩</kbd> or a click</td><td>Open the row</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Remove the chosen row</td></tr>
+<tr><td><kbd>Esc</kbd>, or the key that opened the list</td><td>Close the list</td></tr>
+</table>
+<h3>What is kept</h3>
+<ul>
+<li>The last 20,000 pages, each once, with its title, the time of the last visit and how many visits it had.</li>
+<li>A page whose address changes without loading, as some web apps do it, is there once, at the address that loaded.</li>
+<li>Pages of private tabs are not kept.</li>
+<li>A page that comes back after a restart does not count as a new visit.</li>
+<li>An address longer than 2,048 characters is not kept.</li>
+</ul>
+<h3>Clearing browsing data</h3>
+<p class="src">Source: <code>src/ui/webextras/dialog.rs</code>, <code>src/app/webbeside.rs</code></p>
+<p><strong>Clear…</strong> in the history asks what to clear. Tick what you want, then <kbd>↩</kbd>; <kbd>Esc</kbd> leaves everything.</p>
+<table>
+<tr><th>Box</th><th>What goes</th></tr>
+<tr><td>History</td><td>The list of pages. Ticked at the start.</td></tr>
+<tr><td>Cookies and site data</td><td>Cookies and all that sites stored. That signs you out everywhere.</td></tr>
+<tr><td>Cache</td><td>Copies of files kept to load pages faster.</td></tr>
+<tr><td>Also the agents' store</td><td>The same for the store of agents. Only there with <code>agent_profile = "separate"</code>.</td></tr>
+<tr><td>All of the Chrome profile, logins too</td><td>The <a href="#the-chrome-profile">Chrome profile</a>. Only there once it exists.</td></tr>
+</table>
+<p>Pages that are open stay open, and can still go back. In a pane too small to ask, the line at its bottom says to make it bigger.</p>
+
+<h2>Bookmarks</h2>
+<p class="src">Source: <code>src/bookmarks.rs</code></p>
+<p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd> or the star keeps the page you are on, and takes it out again. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd> lists the bookmarks, with the <a href="#keys-of-the-lists">keys of the lists</a>. (<kbd>⌘</kbd><kbd>D</kbd> splits the pane, as everywhere in NyX.)</p>
+<p>There is room for 5,000 bookmarks. When they are full, no more are added. There are no folders.</p>
+
+<h2>Downloads</h2>
+<p class="src">Source: <code>src/webdownloads.rs</code>, <code>src/app/webasks.rs</code></p>
+<p>A file you download goes straight to your Downloads folder. If its name is taken there, it gets a number, as in <code>report (2).pdf</code>. Nothing is ever overwritten.</p>
+<h3>The band under the page</h3>
+<p>A band shows how far each download is, for three at a time, with a line for how many more there are. It has <strong>Cancel</strong>, and <strong>Show in Finder</strong> once the file is there. The × clears the band; what is still on its way goes on, and shows again when it is done.</p>
+<h3>What stops a download</h3>
+<ul>
+<li><strong>Cancel</strong> in the band.</li>
+<li>Quitting NyX. The part that was there is removed, and the list says "NyX quit before it was done".</li>
+<li>Closing the tab of a <a href="#chrome-pages">Chrome page</a>. Closing the tab of a WebKit page does not stop its downloads.</li>
+</ul>
+<h3>Files a page sends by itself</h3>
+<p>A page may send one file without a click of yours. For another one you are asked: <strong>Don't allow</strong> or <strong>Allow once</strong>.</p>
+<ul>
+<li>A click in the page, or <kbd>↩</kbd> or <kbd>Space</kbd>, counts for the next download that begins only, and for five seconds. So a page cannot fill the folder from one click. A slow server does not use that time up.</li>
+<li>A frame of another site is asked about from its first file on.</li>
+<li>After <strong>Don't allow</strong>, or 20 files without a click, the page is refused more of them. The line under the page says so once.</li>
+<li>A file you click for is always saved. So is one you choose with <strong>Save Image</strong> or <strong>Download Linked File</strong>.</li>
+<li>While an agent drives the page you are asked first, also about one you choose in the menu. A file that an agent's click led to is asked about even when it comes after you took over.</li>
+</ul>
+<h3>File names</h3>
+<p>The site proposes a name, and NyX cleans it: a slash, a backslash or a colon becomes <code>_</code>, invisible characters go, dots at the start go so that the file is not hidden, and a name longer than 200 bytes is cut with its ending kept. A file without a usable name is called <code>download</code>.</p>
+<h3>The list</h3>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>J</kbd> lists the last 1,000 downloads, by day. <kbd>↩</kbd> or a click opens the file in its app. <kbd>⌘</kbd><kbd>⌫</kbd> takes the entry off the list and leaves the file where it is. <strong>Show in Finder</strong> is in the chosen row and in the one under the pointer. <strong>Clear</strong> empties the list at once. A file you moved or deleted shows as "No longer there".</p>
+<p>What a private tab downloads stays in the Downloads folder but is not in the list.</p>
+
+<h2>Site settings</h2>
+<h3>Camera, microphone and location</h3>
+<p class="src">Source: <code>src/browsing/requests.rs</code>, <code>src/sitesettings.rs</code></p>
+<p>When a page wants to use your camera or your microphone, or to know where you are, it waits for your answer in a prompt over the page:</p>
+<table>
+<tr><th>Answer</th><th>What it does</th></tr>
+<tr><td><strong>Don't allow</strong> <kbd>⌘</kbd><kbd>⌫</kbd></td><td>Refuses. You are not asked again until the pane goes to another page. Nothing is stored.</td></tr>
+<tr><td><strong>Allow once</strong> <kbd>⌘</kbd><kbd>↩</kbd></td><td>Allows this one request.</td></tr>
+<tr><td><strong>Always allow this site</strong> <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Is remembered for the site and what it asked for, also after a restart. An agent that opens the site later gets it too.</td></tr>
+</table>
+<ul>
+<li>macOS asks as well, the first time NyX itself uses one of them.</li>
+<li>A private tab asks every time and has no <strong>Always</strong>.</li>
+<li>While an agent drives, the question is still yours. The agent's work goes on meanwhile.</li>
+<li>An answer other than <strong>Allow once</strong> also goes for the same question already in line.</li>
+<li>A page that asks to send notifications is always refused, without a prompt.</li>
+</ul>
+<h3>What is kept for a site</h3>
+<p>For each site NyX keeps its zoom, whether its ads are let through, and what you always allow. All of it is in one file, <code>site-permissions.json</code> (see <a href="#where-things-are-stored">Where things are stored</a>). There is no window to edit it. To forget what you set for a site, quit NyX and delete the site's entry in that file.</p>
+
+<h2>Ads</h2>
+<p class="src">Source: <code>src/adblock.rs</code>, <code>assets/adblock-hosts.txt</code></p>
+<p>Pages do not load anything from 574 hosts known for ads and tracking, nor from hosts under them. This only stops requests: an empty space may stay, and ads a site serves itself still show.</p>
+<ul>
+<li>If a site does not work, click the shield. Its page loads again without blocking, and NyX remembers that for the site. In a private tab it counts for that tab only.</li>
+<li><code>block_ads = false</code> in the <a href="#settings">config</a> turns blocking off for all sites.</li>
+<li>The list comes with NyX and changes only with a new version. The first page opened after an update may load before the list is ready.</li>
+</ul>
+<p>Some kinds of hosts are left out of the list on purpose, because sites break without them: shared file hosts, fonts, sign-in, payment, captchas, video ad players, tag managers, embedded social posts and cookie consent tools.</p>
+
+<h2>Messages of a page</h2>
+<p class="src">Source: <code>src/webdialogs.rs</code>, <code>src/ui/webextras/dialog.rs</code></p>
+<p>A page can put up a message, a question, or a question with a field to type in. It shows in a band over the page, with the name of the site, and the page stands still until you answer: <kbd>↩</kbd> or <strong>OK</strong>, <kbd>Esc</kbd> or <strong>Cancel</strong>.</p>
+<ul>
+<li><kbd>↩</kbd> counts only after half a second, so that one you meant for the page does not answer.</li>
+<li>A long message is cut after eight lines, or fewer in a small pane, and ends with "…".</li>
+<li>A page in a tab you do not see waits, and its tab says <strong>Needs you</strong>.</li>
+<li>In a pane with no room for the buttons and one line of the message, it is answered with Cancel.</li>
+<li>Going to another address or reloading cancels what is open.</li>
+</ul>
+<h3>Stop this page asking</h3>
+<p>From the second message of a page on there is a box, <strong>Stop this page asking</strong>. With it ticked, your answer is the last you have to give: the rest are answered with Cancel until another page loads. A page that fails to load does not count as another.</p>
+<h3>Leave this page?</h3>
+<p>A page that has something you typed can want to be asked before it is left. <strong>Leave this page?</strong> then shows in the same band: "What you typed in it may not be saved." <kbd>↩</kbd> or <strong>Leave</strong> goes on, <kbd>Esc</kbd> or <strong>Stay</strong> keeps the page as it is. It comes when you go to another address, reload, or go back or forward, and when the page goes off by itself.</p>
+<p>The page is left without the question while an agent drives it, after <strong>Stop this page asking</strong>, and in a pane too small to ask in. A frame in the page can have it asked too, and then only that part stays or goes.</p>
+<p>A page that keeps going off by itself has the box here as well. Tick it with <strong>Stay</strong> and the page no longer leaves by itself, nor by a link you click in it. An address you type, back, forward and reload then leave it without the question. A page that goes off many times a second can still get in the way of that: do it again, or close its tab.</p>
+<div class="note">Closing a pane, a tab or a window, or quitting NyX, does not ask about what you typed in a page.</div>
+
+<h2>Files for a page</h2>
+<p class="src">Source: <code>src/webview/filepanel.rs</code></p>
+<p>A page's button to choose a file opens the system's panel over the window. The page gets the files you choose there and nothing else. The panel shows all files, not only the types the page takes. An agent cannot open this panel; how it gives files is in <a href="web-automation.html">Pages an agent drives</a>.</p>
+
+<h2>Printing</h2>
+<p class="src">Source: <code>src/app/webasks.rs</code></p>
+<p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd> opens the system's print panel for the page in the focused web pane, as does <strong>Print…</strong> in the page's menu. Not while an agent drives the page. (<kbd>⌘</kbd><kbd>P</kbd> is the <a href="finder.html">file finder</a> everywhere in NyX, and <kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd> belongs to the <a href="git.html">Git panel</a> while that has the keys.)</p>
+<p>A page's own Print button opens the same panel, for the page or for the part of it that asked. The page stands still until the panel is gone. It may do that once for each click of yours in the page, or <kbd>↩</kbd> or <kbd>Space</kbd>, and for five seconds. A page your click opened may do it once without another. Else nothing opens and the line under the page says "The page wanted to print; ⌥⌘P prints it". The same goes for a page in a tab you do not see and for a pane too small for a page's messages.</p>
+
+<h2>Private tabs</h2>
+<p class="src">Source: <code>src/webview/browser/store.rs</code></p>
+<p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> opens one. The address row and the tab say <strong>Private</strong>. A tab opened from a private page is private too.</p>
+<table>
+<tr><th>What</th><th>In a private tab</th></tr>
+<tr><td>Cookies and logins</td><td>The first private tab starts signed in nowhere. Private tabs open at the same time share their cookies, which are gone when the last of them closes.</td></tr>
+<tr><td>History, session</td><td>Nothing is written.</td></tr>
+<tr><td>Zoom, ads</td><td>Count for that tab only.</td></tr>
+<tr><td>Camera, microphone, location</td><td>Asked every time.</td></tr>
+<tr><td>Bookmarks</td><td>One you add is kept, as you asked for it.</td></tr>
+<tr><td>Downloads</td><td>The file is kept. The list does not name it.</td></tr>
+<tr><td>Source of the page</td><td>Cannot be shown, because that needs a file.</td></tr>
+<tr><td>Chrome</td><td>Not possible: private pages show in WebKit only.</td></tr>
+<tr><td>Agents</td><td>No agent opens a private tab.</td></tr>
+</table>
+<div class="note">A private tab hides nothing from the sites themselves or from your network.</div>
+
+<h2>Source and inspector</h2>
+<p class="src">Source: <code>src/app/webbeside.rs</code>, <code>src/webview/browser/tools.rs</code></p>
+<p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd> opens the page's HTML, as it is now, in NyX's <a href="editor.html">editor</a> in a new tab. It is a copy: changing it changes nothing on the page. Up to 5 MB are shown. Copies older than a week are deleted when you next look at a source.</p>
+<p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd> opens WebKit's inspector in a window of its own. Docked into NyX's window, it goes back to its own at once. It does not open while an agent drives the page, and one that is open closes when an agent starts to drive. A page in Chrome has no inspector here.</p>
+
+<h2>Logins and cookies</h2>
+<p class="src">Source: <code>src/webview/browser/store.rs</code>, <code>src/webview/browser/delegate.rs</code></p>
+<p>A page you open keeps you signed in: its cookies are still there the next time NyX starts. They are NyX's own, not those of your other browsers, so you sign in to a site once more here.</p>
+<ul>
+<li>A login a site keeps only "until the browser closes" is gone when NyX quits. Tick the site's "Keep me signed in" to avoid that.</li>
+<li>Some sites make a secret key and store it in the browser, for example to encrypt messages. Such keys last only until NyX quits. The site may ask you to set it up once more.</li>
+<li>NyX does not use your keychain for web pages. It fills in no passwords and offers no certificates from there.</li>
+</ul>
+<div class="warn"><strong>A page an agent opens has your logins</strong> unless you set <code>agent_profile = "separate"</code>. On a site you are signed in to, the agent can read what you can read and click what you can click. See <a href="web-automation.html">Pages an agent drives</a> for what it must ask first.</div>
+<p>With <code>agent_profile = "separate"</code> the pages agents open have logins of their own, shared among them and never yours. If you sign in on such a page yourself, agents can use that login. On macOS 14 and later those logins are kept; on macOS 13 they are gone when NyX quits.</p>
+
+<h2>Chrome pages</h2>
+<p class="src">Source: <code>src/webview/chrome.rs</code>, <code>src/webview/chrome/engine.rs</code></p>
+<p>A web page can also be shown by Google Chrome, Chromium or Edge, when one is installed on this Mac. NyX starts a Chrome of its own, without a window, and shows its picture in the pane. The address row says <strong>Chrome</strong>, where it has the room.</p>
+<ul>
+<li><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> opens one in a new tab.</li>
+<li>Click <strong>WebKit</strong> in the address row to show this page in Chrome, or <strong>Chrome</strong> to show it in WebKit. Its address loads again there, with the logins of that one. What was typed into it or came before it is gone.</li>
+<li><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> switches what agents get from a plain <code>nyx web open</code>, and writes it to the config. The status bar says for six seconds which it is now.</li>
+</ul>
+<div class="warn"><strong>Agents are not asked about in a Chrome page.</strong> There an agent opens any site, submits forms, types passwords, downloads files and gives files to a page without a prompt. The bar under the address says so while it drives. See <a href="web-automation.html">Pages an agent drives</a>.</div>
+
+<h3>What is different</h3>
+<table>
+<tr><th>Topic</th><th>In a Chrome page</th></tr>
+<tr><td>Camera, microphone, location, notifications</td><td>Always refused, for you as well</td></tr>
+<tr><td>Links to other apps, such as <code>mailto:</code></td><td>Do not open</td></tr>
+<tr><td>Printing, inspector, right-click menu, private tabs</td><td>Not there</td></tr>
+<tr><td>Dragging files in, pinching</td><td>Not there</td></tr>
+<tr><td>Date and colour panels of a page</td><td>Do not show</td></tr>
+<tr><td>Picture</td><td>At most 60 times a second. A WebKit page keeps up with a screen that shows 120</td></tr>
+<tr><td>Zoom above 100%</td><td>Looks soft</td></tr>
+<tr><td>After a restart</td><td>Loads again at its address, without its history or scroll position</td></tr>
+<tr><td>Downloads</td><td>Stop when the tab closes</td></tr>
+<tr><td>Cost</td><td>Several hundred MB of memory, and processor time while the page moves. A hidden page is not pictured</td></tr>
+</table>
+<p>Some sites refuse this Chrome, as it says that it runs without a window. If Chrome crashes the pane says so, and loading the page again starts it.</p>
+
+<h3>The Chrome profile</h3>
+<p>All Chrome pages share one profile, yours and those of agents. <code>agent_profile</code> cannot split it. It is never the profile of your own Chrome, nothing is copied from there, and the logins of your WebKit pages are not in it.</p>
+<div class="warn"><strong>Its cookies are not encrypted with your keychain.</strong> All that protects them is that the folder opens only for your user. Any program you run can read it. Do not sign in there with accounts of value, such as your mail or your bank.</div>
+<ul>
+<li>A login a site keeps only "until the browser closes" is gone when this Chrome stops: when NyX quits, or about a minute after the last Chrome page closed.</li>
+<li>Only one NyX at a time can use the profile.</li>
+<li>To delete it, choose <strong>Clear…</strong> in the <a href="#history">history</a> and tick <strong>All of the Chrome profile, logins too</strong>. Chrome stops for that.</li>
+</ul>
+
+<h2>When a page does not load</h2>
+<p class="src">Source: <code>src/ui/webpane/words.rs</code>, <code>src/webview/browser/policy.rs</code></p>
+<table>
+<tr><th>Page</th><th>What it means</th></tr>
+<tr><td>Nothing on port 3000</td><td>No server runs at that port of this Mac. Start it, then <strong>Try again</strong></td></tr>
+<tr><td>… refused the connection</td><td>The site is there but does not answer</td></tr>
+<tr><td>Can't find …</td><td>No site has that name. <strong>Edit address</strong> to check the spelling</td></tr>
+<tr><td>You're offline</td><td>This Mac has no network. Pages on this Mac still open</td></tr>
+<tr><td>This site can't prove who it is</td><td>Its certificate is expired or not trusted. <strong>Go back</strong> is the only button. With no page before it, that closes the pane</td></tr>
+<tr><td>This page didn't load</td><td>Anything else, with the reason</td></tr>
+</table>
+<p><kbd>⌘</kbd><kbd>R</kbd> tries again on any of them. There is no way past a bad certificate.</p>
+<h3>A page that hangs</h3>
+<p>Press <kbd>⌘</kbd><kbd>R</kbd> or go to another address. Once the page has not answered for some seconds, it is ended; what you typed in it is lost. If the page seems to go on loading, do it again. This does not work while an agent drives: take over first.</p>
+<h3>A page that came from a form</h3>
+<p>Such a page is not loaded again, by reload or by going back to it: that would send the form a second time. NyX refuses and says so in the line under the page. <kbd>⌘</kbd><kbd>L</kbd> and <kbd>↩</kbd> load the address alone, without what the form sent.</p>
+<p>There is one exception, for sites that check the browser first. Reload loads a page again when it came from a form the site sent to its own address before anybody clicked in it or pressed <kbd>↩</kbd> or <kbd>Space</kbd> there.</p>
+<div class="warn">When a plain link or its address led to a page that sends a form by itself, NyX cannot tell it from such a check. Reload may then send the form a second time. If what you see is a receipt or the like, do not reload it.</div>
+
+<h2>Settings</h2>
+<p class="src">Source: <code>src/config.rs</code></p>
+<p>The <code>[browser]</code> table of the <a href="configuration.html">config</a>, with its defaults:</p>
+<pre><code>[browser]
+links = "system"
+search = "https://duckduckgo.com/?q="
+agent_profile = "shared"
+agent_engine = "webkit"
+block_ads = true</code></pre>
+<table>
+<tr><th>Setting</th><th>Values</th><th>What it does</th></tr>
+<tr><td><code>links</code></td><td><code>"system"</code>, <code>"nyx"</code></td><td>Where a web link <kbd>⌘</kbd>-clicked in a terminal opens: your default browser, or a web tab in NyX</td></tr>
+<tr><td><code>search</code></td><td>An address</td><td>What goes before the words you search for. It must start with <code>http://</code> or <code>https://</code>, otherwise the default is used</td></tr>
+<tr><td><code>agent_profile</code></td><td><code>"shared"</code>, <code>"separate"</code></td><td>Whose logins the pages have that agents open. Counts for pages opened after the change, and not for Chrome pages</td></tr>
+<tr><td><code>agent_engine</code></td><td><code>"webkit"</code>, <code>"chrome"</code></td><td>What shows the pages agents open. <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> switches it</td></tr>
+<tr><td><code>block_ads</code></td><td><code>true</code>, <code>false</code></td><td>Whether <a href="#ads">ads</a> are blocked</td></tr>
+</table>
+
+<h2>Where things are stored</h2>
+<p class="src">Source: <code>src/webstores.rs</code></p>
+<p>NyX's data folder is <code>~/Library/Application Support/Nyx</code>. The files can be read only by your user.</p>
+<table>
+<tr><th>What</th><th>Where</th><th>Limit</th></tr>
+<tr><td>History</td><td><code>history.json</code></td><td>20,000 pages</td></tr>
+<tr><td>Bookmarks</td><td><code>bookmarks.json</code></td><td>5,000</td></tr>
+<tr><td>List of downloads</td><td><code>downloads.json</code></td><td>1,000</td></tr>
+<tr><td>Zoom, ads and permissions of sites</td><td><code>site-permissions.json</code></td><td></td></tr>
+<tr><td>Back and forward list and scroll of each pane</td><td><code>web-state/</code></td><td>8 MB a pane</td></tr>
+<tr><td>Chrome profile</td><td><code>chrome/</code></td><td></td></tr>
+<tr><td>Copies of page sources</td><td><code>~/Library/Caches/Nyx/page-source</code></td><td>5 MB each, about a week</td></tr>
+<tr><td>Downloaded files</td><td>Your Downloads folder</td><td></td></tr>
+</table>
+<p>Cookies and site data of WebKit pages are in WebKit's own store for NyX. Use <a href="#clearing-browsing-data">Clear…</a> to remove them.</p>
+<p>When several NyX run at once, the first one writes these files. What you do in the others is not kept. A <code>bookmarks.json</code> that cannot be read is not thrown away: it is renamed to <code>bookmarks.json.broken</code>.</p>
+
+<h2>Not there yet</h2>
+<ul>
+<li><strong>Saved passwords.</strong> Nothing is filled in for you.</li>
+<li><strong>Notifications.</strong> A page that asks to send them is refused without asking you.</li>
+<li><strong>A question before a page is closed.</strong> Closing its pane, tab or window, or quitting NyX, does not ask.</li>
+<li><strong>Windows of a page's own.</strong> One opens as a tab instead, or in the same pane while an agent drives. A page may open one for each click of yours; the line under the page says when it wanted more. A form that opens its answer in a new window is not sent, unless all it sends is in the address. What a page made itself, such as a PDF it shows you, opens in place of the page: <kbd>⌘</kbd><kbd>[</kbd> goes back.</li>
+<li><strong><code>window.close()</code>.</strong> A page cannot close its tab.</li>
+<li><strong>Saving a video from the menu.</strong> Only images and what a link leads to can be saved there.</li>
+<li><strong>File types a page accepts.</strong> The panel for choosing files shows all of them.</li>
+<li><strong>Sites that ask for a password before any page (HTTP Basic).</strong> NyX does not ask you for it: you see the server's refusal, which can be an empty page.</li>
+</ul>
+
+<h2>Agents</h2>
+<figure>
+<img src="../screenshots/web-agent.png" alt="A page an agent drives, with the bar that names the agent">
+<figcaption>A page a program drives. The bar under the address says who drives and what it does.</figcaption>
+</figure>
+<p>A program in a terminal pane can open and drive a page with the <code>nyx web</code> command. In short, for the person at the keyboard:</p>
+<ul>
+<li>The outline of the pane is purple while an agent drives, orange while it waits for you, and mint while you drive.</li>
+<li><strong>Take over</strong> (<kbd>⌘</kbd><kbd>.</kbd>) stops the agent and makes the page yours. Going to another page from the address row, the history or the bookmarks takes over too.</li>
+<li><strong>Hand back</strong> (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd>) gives it back.</li>
+<li>Searching the page, looking through the lists, adding a bookmark or making the pane bigger does not take over.</li>
+<li>Trust the bars of NyX above and under the page. A page can draw something that looks like the marks on the page, but not there.</li>
+</ul>
+<p>What an agent can do, what it must ask first, and the known limits are in <a href="web-automation.html">Pages an agent drives</a>. The commands are in <a href="command-line.html">Command line</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

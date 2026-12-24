@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git panel - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Git panel</h1>
+<p class="lead">The Git panel shows the repository of the focused pane beside your terminal: its branch and changed files, its history, its branches, and its pull requests on GitHub. This page covers every screen, key and mouse action, what the panel does not do, and its known issues.</p>
+<figure><img src="../screenshots/git.png" alt="A NyX window with a terminal on the left and the Git panel on the right, on the Commits section"><figcaption>The panel beside a terminal, on the Commits section: the header, the rail, the history with its graph, and the selected commit with its diff.</figcaption></figure>
+<p>How the panel is built is on <a href="git-internals.html">Git panel internals</a>. How NyX runs <code>git</code> and <code>gh</code> is on <a href="git-engine.html">Git engine</a>.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>To do this</th><th>Press</th></tr>
+<tr><td>Show or hide the panel</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>, or the <strong>Git</strong> chip in the title bar</td></tr>
+<tr><td>Spread it over the whole window, and back</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>\</kbd></td></tr>
+<tr><td>Go to a section</td><td><kbd>g</kbd> then <kbd>o</kbd> Overview, <kbd>p</kbd> Pull requests, <kbd>c</kbd> Commits, <kbd>b</kbd> Branches</td></tr>
+<tr><td>Move, open, go back</td><td><kbd>j</kbd> / <kbd>k</kbd>, <kbd>↩</kbd>, <kbd>Esc</kbd></td></tr>
+<tr><td>Stage a file, write a message, commit</td><td><kbd>s</kbd>, <kbd>c</kbd>, <kbd>⌘</kbd><kbd>↩</kbd></td></tr>
+<tr><td>Push, pull, fetch</td><td><kbd>p</kbd>, <kbd>⇧</kbd><kbd>P</kbd>, <kbd>f</kbd></td></tr>
+<tr><td>See every key for where you are</td><td><kbd>?</kbd></td></tr>
+</table>
+
+<h3>What it does and does not do</h3>
+<table>
+<tr><th>Area</th><th>In the panel</th><th>In the terminal</th></tr>
+<tr><td>Working tree</td><td>Stage and unstage whole files, stage all, read diffs</td><td>Stage single hunks or lines, throw away changes, stash</td></tr>
+<tr><td>Commits</td><td>Commit what is staged, browse history, make a branch or a lightweight tag at a commit</td><td>Amend, revert, cherry-pick, rebase</td></tr>
+<tr><td>Branches</td><td>Check out, make, rename, delete, push, pull (fast-forward only), force push</td><td>Merge, rebase, resolve conflicts</td></tr>
+<tr><td>Pull requests</td><td>List, open, create, comment, review, merge, auto-merge, close, reviewers, checks</td><td>Labels, assignees, milestones (on github.com)</td></tr>
+</table>
+<p>There is no blame view and no stash list. When a merge, rebase, cherry-pick, revert or bisect is in progress the panel says so and names the command that goes on or stops.</p>
+
+<h2>Showing the panel</h2>
+<p class="src">Source: <code>src/app/sidepanels.rs</code>, <code>src/gitpanel.rs</code>, <code>src/gitpanel/layout.rs</code></p>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> or the <strong>Git ⇧⌘G</strong> chip in the title bar shows the panel on the right of the window, under the tabs and above the status bar. The chip is lit while the panel shows. The panes make room for it and get their space back when it hides. Each window has its own panel.</p>
+<p>NyX remembers with the window whether the panel is open, which section it shows and whether it is expanded. They come back when the <a href="sessions.html">session</a> is restored. The keys stay with the terminal then, unless the panel was expanded.</p>
+
+<h3>Width</h3>
+<table>
+<tr><th>Window</th><th>Panel</th></tr>
+<tr><td>1180 points wide or more</td><td>640 points, beside the panes</td></tr>
+<tr><td>From 1000 up to 1180 points</td><td>520 points, beside the panes</td></tr>
+<tr><td>Narrower than 1000 points</td><td>Lies over the right side of the panes, which keep their size</td></tr>
+<tr><td>Expanded</td><td>The whole window; the panes keep their size under it</td></tr>
+</table>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>\</kbd>, or the button at the top right of the panel, expands the panel and narrows it again. When the panel is hidden, the same key opens it expanded. A pull request's <a href="#reviewing">review</a> expands the panel by itself. Closing the review gives back the width it had.</p>
+
+<h3>Where the keys go</h3>
+<p>Showing the panel gives it the keys. A click in it does too. A mint line on its left edge shows that it has them. <kbd>Esc</kbd> at the top level, or a click in a pane, gives them back to the pane.</p>
+<ul>
+<li>While the panel has the keys, nothing typed reaches the pane. While a pane has them, nothing reaches the panel.</li>
+<li><kbd>⌘</kbd> shortcuts of NyX work in both.</li>
+<li>With <a href="editor.html">NyX's editor</a> in the focused pane, <kbd>⌘</kbd><kbd>S</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>F</kbd> and <kbd>⌘</kbd><kbd>G</kbd> go to the editor when the panel does not use them. The editor gets the keys back.</li>
+<li>The keys never go to a pane that the panel hides. When they leave an expanded panel, it narrows first. In a window narrower than 1000 points, where the panel lies over the panes, it closes. Beside the panes it stays as it is.</li>
+<li>An <kbd>Esc</kbd> that closes a menu or a notice does only that. An answer from GitHub, a timer, or the window coming back never moves the keys to the terminal.</li>
+</ul>
+<div class="note"><p>Where a search is open, in the editor or in a pane's search field, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> is the previous match, as in other macOS apps. From the Git panel itself it always hides the panel.</p></div>
+
+<h2>Around the panel</h2>
+<p class="src">Source: <code>src/ui/git.rs</code>, <code>src/gitpanel/pages.rs</code>, <code>src/ui/git/bar.rs</code></p>
+
+<h3>Header</h3>
+<p>The header names the repository of the focused pane's directory and its branch. The root is found the way the <a href="sidebar.html">sidebar</a> finds it. Focus a pane in another project and the panel follows.</p>
+<p>Beside the branch is how far it is from its upstream:</p>
+<table>
+<tr><th>Shown</th><th>Meaning</th></tr>
+<tr><td>↑2 ahead ↓1 behind</td><td>Commits you have that the upstream does not (mint), and the other way round (amber)</td></tr>
+<tr><td>no upstream</td><td>The branch has no upstream</td></tr>
+<tr><td>detached at <code>abc1234</code></td><td>HEAD is on a commit, not a branch</td></tr>
+<tr><td>no commits yet</td><td>The repository is empty</td></tr>
+<tr><td>… is gone</td><td>The upstream branch was deleted from the remote</td></tr>
+<tr><td>fetched 2m ago</td><td>When the last fetch ran, whoever ran it: the panel, the terminal or an editor</td></tr>
+<tr><td>fetching…</td><td>A fetch is running</td></tr>
+</table>
+<p>A click on that line, or <kbd>f</kbd> in any section outside a text field, fetches in the background.</p>
+
+<h3>Rail</h3>
+<p>The rail on the left has the four sections, each with its keys. The one shown is mint. Outside a repository all four are dim. <kbd>?</kbd> at the bottom opens the list of keys.</p>
+
+<h3>Footer</h3>
+<p>The footer names the keys that work where you are. Hints that do not fit are left out.</p>
+
+<h3>Action bars</h3>
+<p>A bar with too little room for its buttons first drops their keycaps. Then it puts the buttons that do not fit into a <strong>⋯</strong> menu. The keys work either way.</p>
+
+<h3>Notices and banners</h3>
+<p>A short notice over the top of the list says why a key did nothing ("Not available.") or what NyX did ("Copied: …"). It moves nothing. It goes at the next key or click, or after 4 seconds. A message that GitHub refused a write stays until the next key or click.</p>
+<p>A banner reports a failed read or action. It has <strong>Retry</strong> where trying again can help, and <kbd>r</kbd> runs it.</p>
+
+<h3>Ages</h3>
+<p>Ages read the same everywhere: "now", then <code>5m</code>, <code>3h</code>, <code>2d</code>, <code>2w</code>, <code>4mo</code>, <code>1y</code>.</p>
+
+<h3>The list of keys</h3>
+<p><kbd>?</kbd> opens a sheet with every key. The keys of the page you are on come first. <kbd>j</kbd> / <kbd>k</kbd>, <kbd>Space</kbd> and the wheel scroll it. <kbd>Esc</kbd> or <kbd>?</kbd> closes it.</p>
+
+<h2>Keys that work everywhere</h2>
+<p class="src">Source: <code>src/gitpanel/keys.rs</code></p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>g</kbd> then <kbd>o</kbd> / <kbd>p</kbd> / <kbd>c</kbd> / <kbd>b</kbd></td><td>Overview / Pull requests / Commits / Branches</td></tr>
+<tr><td><kbd>j</kbd> / <kbd>k</kbd>, <kbd>↓</kbd> / <kbd>↑</kbd>, <kbd>⌃</kbd><kbd>N</kbd> / <kbd>⌃</kbd><kbd>P</kbd></td><td>Next / previous row</td></tr>
+<tr><td><kbd>g</kbd> <kbd>g</kbd> / <kbd>⇧</kbd><kbd>G</kbd></td><td>First / last row</td></tr>
+<tr><td><kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>A page up / down</td></tr>
+<tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>First / last row</td></tr>
+<tr><td><kbd>↩</kbd>, or a double-click</td><td>Open the row</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Back one level: a notice, a menu, a field, an open page, then the keys go to the pane</td></tr>
+<tr><td><kbd>/</kbd></td><td>The section's filter</td></tr>
+<tr><td><kbd>?</kbd></td><td>The list of keys</td></tr>
+<tr><td><kbd>f</kbd></td><td>Fetch</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read again, or retry what failed. In Branches it renames; on a pull request it writes a comment or a reply</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Start a repository, when the directory is not in one</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>\</kbd></td><td>Over the whole window, and back</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Hide the panel</td></tr>
+</table>
+<p>Only moving and typing repeat while a key is held. A key that opens, sends, commits or switches acts once per press.</p>
+
+<h3>In a filter</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Move by a character</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd> / <kbd>⌘</kbd><kbd>→</kbd>, <kbd>⌃</kbd><kbd>A</kbd> / <kbd>⌃</kbd><kbd>E</kbd></td><td>Start / end</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌫</kbd></td><td>Delete a word</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of the clipboard</td></tr>
+<tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Move in the list</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Go to the list</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave the filter</td></tr>
+</table>
+<p>Input methods compose in place, and <a href="voice.html">voice typing</a> can write into the panel's fields.</p>
+
+<h3>Mouse</h3>
+<table>
+<tr><th>Action</th><th>What it does</th></tr>
+<tr><td>Click a row</td><td>Selects it</td></tr>
+<tr><td>Double-click a row</td><td>Opens it, as <kbd>↩</kbd> does</td></tr>
+<tr><td>Click a button, chip, link or tab</td><td>Does what its key does</td></tr>
+<tr><td>Click outside a menu</td><td>Closes the menu</td></tr>
+<tr><td>Wheel</td><td>Scrolls what is under the pointer. In a review, over the tree it scrolls the tree</td></tr>
+<tr><td><kbd>⇧</kbd>-click a line in a review</td><td>Chooses a range of lines</td></tr>
+</table>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>src/gitpanel/overview.rs</code>, <code>src/gitpanel/overview/rows.rs</code>, <code>src/gitpanel/overview/doing.rs</code></p>
+<p><kbd>g</kbd> <kbd>o</kbd>. Three cards: the branch, what needs your attention on GitHub, and the working tree.</p>
+
+<h3>Branch card</h3>
+<ul>
+<li>The branch's name with "current", or the commit and "detached".</li>
+<li><strong>Pull</strong> (<kbd>⇧</kbd><kbd>P</kbd>) and <strong>Push</strong> (<kbd>p</kbd>).</li>
+<li>The name of the upstream, and the base branch the repository compares with (its default branch).</li>
+<li>An operation in progress, with how to go on in the terminal: <code>--continue</code> or <code>--abort</code> for a merge, rebase, cherry-pick or revert, <code>git bisect reset</code> for a bisect. Commit and pull wait until it ends.</li>
+<li>The branch's pull request, when it has one ("#418 open"), and a check that fails on it. A click on the number, or <kbd>v</kbd>, opens it. Without one, <strong>New pull request</strong> (<kbd>v</kbd>) opens the <a href="#a-new-pull-request">form</a>. The base branch has no such button.</li>
+</ul>
+
+<h3>Needs your attention</h3>
+<p>Shown when you are signed in to GitHub and there is something to do. Each row has the title, number, author, reason and age.</p>
+<table>
+<tr><th>Icon</th><th>Reason</th></tr>
+<tr><td>Blue comment</td><td>An open pull request waits for your review</td></tr>
+<tr><td>Red ✕</td><td>Yours, with a failing check</td></tr>
+<tr><td>Orange</td><td>Yours, with changes requested</td></tr>
+</table>
+<p><kbd>j</kbd> / <kbd>k</kbd> stop on these rows as on files. <kbd>↩</kbd> opens the pull request.</p>
+
+<h3>Working tree</h3>
+<p>The card says how many files are staged, unstaged and untracked, then lists them in those three groups. With nothing to commit it says "Working tree clean".</p>
+<p>Each row has a status letter, the folder (dim), the name, and the lines added and removed, or "binary".</p>
+<table>
+<tr><th>Letter</th><th>Status</th></tr>
+<tr><td><code>M</code></td><td>Modified</td></tr>
+<tr><td><code>A</code></td><td>Added</td></tr>
+<tr><td><code>D</code></td><td>Deleted</td></tr>
+<tr><td><code>R</code></td><td>Renamed, shown as "old → new"</td></tr>
+<tr><td><code>C</code></td><td>Copied</td></tr>
+<tr><td><code>T</code></td><td>Type changed</td></tr>
+<tr><td><code>U</code></td><td>In conflict, also marked "conflict"</td></tr>
+<tr><td><code>?</code></td><td>Untracked</td></tr>
+</table>
+<p>A long folder is cut with "…" so that the name always shows. A name that is not UTF-8 shows "�" for what cannot be read, but it is staged and diffed under its real name. Only the rows in view are made, so a tree with thousands of changed files stays quick.</p>
+
+<h3>Staging</h3>
+<p><kbd>s</kbd> stages the selected file and <kbd>u</kbd> unstages it, whichever group it is listed in. <kbd>⇧</kbd><kbd>S</kbd> or <strong>Stage all</strong> stages everything. Under the pointer a row shows a <strong>Stage</strong> or <strong>Unstage</strong> button.</p>
+<p>After a change the selection stays on the same file in the same group. If the file left the group, it goes to the next one, so <kbd>s</kbd> <kbd>s</kbd> <kbd>s</kbd> stages files one after the other.</p>
+<div class="note"><p>The panel stages whole files only. To stage part of a file, use <code>git add -p</code> in the terminal.</p></div>
+
+<h3>A file's diff</h3>
+<p><kbd>↩</kbd> on a file shows its diff. "← Overview" or <kbd>Esc</kbd> goes back.</p>
+<ul>
+<li>Hunk headers are blue. Each line has its old and new number, <code>+</code> or <code>−</code>, a green or red fill, and the words that changed in a brighter one.</li>
+<li>Lines wrap at the panel's width and are never cut.</li>
+<li>Binary files, renames, copies, mode changes and "No newline at end of file" are said.</li>
+<li>A diff over 20,000 lines or 8 MB is cut, and says so.</li>
+<li>This diff is always unified. Only a pull request's review has a split view.</li>
+</ul>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>j</kbd> / <kbd>k</kbd>, <kbd>↓</kbd> / <kbd>↑</kbd>, <kbd>⌃</kbd><kbd>N</kbd> / <kbd>⌃</kbd><kbd>P</kbd></td><td>Scroll a line</td></tr>
+<tr><td><kbd>Space</kbd> / <kbd>⇧</kbd><kbd>Space</kbd>, <kbd>PageDown</kbd> / <kbd>PageUp</kbd></td><td>Scroll a page</td></tr>
+<tr><td><kbd>g</kbd> <kbd>g</kbd> / <kbd>⇧</kbd><kbd>G</kbd>, <kbd>Home</kbd> / <kbd>End</kbd></td><td>Top / bottom</td></tr>
+<tr><td><kbd>s</kbd> / <kbd>u</kbd></td><td>Stage / unstage this file</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read again</td></tr>
+</table>
+<p>The page follows the file into its new group. Once the file has no changes left it says so.</p>
+
+<h3>Committing</h3>
+<p><kbd>c</kbd> or <strong>Commit…</strong> opens the message field under the card's title. It grows from 3 to 10 lines. <kbd>⌘</kbd><kbd>↩</kbd> or the <strong>Commit</strong> button commits what is staged.</p>
+<table>
+<tr><th>Keys in the field</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>New line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Commit</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave the field and keep the text</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd> / <kbd>⌘</kbd><kbd>→</kbd></td><td>Start / end of the line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↑</kbd> / <kbd>⌘</kbd><kbd>↓</kbd></td><td>Start / end of the message</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌫</kbd></td><td>Delete a word</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start of the line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd> / <kbd>⌘</kbd><kbd>V</kbd></td><td>Select all / paste</td></tr>
+</table>
+<p>The button is off and says why while nothing is staged, the message is empty, files are in conflict, or an operation is in progress. While a commit runs it says "Committing…". Each repository keeps its own message until it is committed or NyX quits.</p>
+
+<h3>Push, pull and fetch</h3>
+<p>All three run in the background and are off until the running one ends. When it worked, the counts change and nothing else is said.</p>
+<ul>
+<li>A branch without an upstream is pushed to the remote, which becomes its upstream. The card says so first.</li>
+<li>A branch whose upstream is another local branch is pushed to a branch of its own name on the remote. It keeps its upstream. A push never moves a local branch.</li>
+<li>Push and pull are for the branch the card names, even if HEAD moves before they run.</li>
+<li>Without a remote, on a detached HEAD, and before the first commit, Push and Pull are off and the card says why.</li>
+</ul>
+
+<h3>When a push is refused</h3>
+<p>When the remote has commits you do not, the panel asks whether to force push. The dialog names the remote branch and lists the commits it would lose, as of your last fetch. <strong>With lease</strong> is chosen first: it stops when the remote branch changed since your last fetch. Only <kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd> or a click runs it.</p>
+<p>The force push is of the branch the dialog named, even if HEAD moved meanwhile. If that branch is gone, or the remote branch moved since the dialog was shown, nothing is pushed.</p>
+<p>A push refused for another reason (a failing pre-push hook, a protected branch, no write access) is not offered a force push. A banner gives git's words.</p>
+
+<h3>Banners</h3>
+<table>
+<tr><th>Banner</th><th>When</th></tr>
+<tr><td>Offline.</td><td>The remote cannot be reached</td></tr>
+<tr><td>Not allowed.</td><td>The remote refused your credentials</td></tr>
+<tr><td>Timed out.</td><td>The command took longer than 3 minutes and was stopped</td></tr>
+<tr><td>Diverged.</td><td>The branch and its upstream both have new commits: merge or rebase in the terminal</td></tr>
+<tr><td>Conflict.</td><td>Git reports a conflict</td></tr>
+<tr><td>Rejected.</td><td>The remote or a hook refused; "Push failed." with git's words for a push</td></tr>
+<tr><td>Git is not installed.</td><td>Install the Command Line Tools with <code>xcode-select --install</code>, then retry</td></tr>
+</table>
+
+<h3>Overview keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>s</kbd> / <kbd>u</kbd></td><td>Stage / unstage the selected file</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>S</kbd></td><td>Stage all</td></tr>
+<tr><td><kbd>↩</kbd></td><td>The file's diff, or the pull request</td></tr>
+<tr><td><kbd>c</kbd></td><td>Write the commit message</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Commit (in the message field)</td></tr>
+<tr><td><kbd>p</kbd> / <kbd>⇧</kbd><kbd>P</kbd> / <kbd>f</kbd></td><td>Push / pull / fetch</td></tr>
+<tr><td><kbd>v</kbd></td><td>The branch's pull request, or a new one</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read again, or retry what failed</td></tr>
+</table>
+
+<h2>Commits</h2>
+<p class="src">Source: <code>src/gitpanel/commits.rs</code>, <code>src/ui/git/commits.rs</code>, <code>src/ui/git/graph.rs</code></p>
+<p><kbd>g</kbd> <kbd>c</kbd>. The history, newest first, opening on HEAD.</p>
+
+<h3>The graph</h3>
+<p>Each branch is a straight line in its own colour: the base branch's is blue, the current one's mint. A commit is a dot, a merge a square, HEAD a ring. A line that joins another turns at 45° and runs on straight. The column is as wide as the lanes of the rows in view.</p>
+<p>Before a commit's message are its refs: HEAD, the current branch, other branches, remote branches and tags. Refs that do not fit are counted, as "+2". At the right are the author, the short SHA and the age.</p>
+
+<h3>Which history shows</h3>
+<p>The button left of the filter names the history shown. <kbd>a</kbd> switches between the current branch and all branches. The ▾ beside it, or <kbd>⇧</kbd><kbd>B</kbd>, opens a list of All branches, the current branch, and every local and remote branch. Letters filter that list at once; <kbd>↑</kbd> / <kbd>↓</kbd> move, <kbd>↩</kbd> or one click chooses, <kbd>Esc</kbd> closes it.</p>
+<p>If the branch shown is deleted or renamed, the log goes back to the current branch and says so.</p>
+
+<h3>Searching the history</h3>
+<p><kbd>/</kbd> keeps the commits whose message, author or SHA contains what you type. Git searches the history again for it, so it finds commits that were not on screen. The graph is hidden while a filter is on.</p>
+<p>The history is read 200 commits at a time as you near the end of the list.</p>
+
+<h3>The selected commit</h3>
+<p>Under the list is a card with the subject, <strong>Copy SHA</strong> (<kbd>y</kbd>) and <strong>Branch here</strong> (<kbd>b</kbd>), the author and time, the SHA and parent, the files with their lines added and removed, then the diff. A click on a file scrolls the diff to it.</p>
+<ul>
+<li>A merge is shown against its first parent, and says so.</li>
+<li>The first commit says "root commit".</li>
+<li>The list keeps about two fifths of the height. In a window too short for both, the list takes it all.</li>
+</ul>
+<p><kbd>↩</kbd> gives the diff the keys, so <kbd>j</kbd> / <kbd>k</kbd> scroll it while the list stays in view. <kbd>Esc</kbd> or "← Commits" gives them back to the list.</p>
+
+<h3>A branch or a tag at a commit</h3>
+<p><kbd>b</kbd> asks for the name of a new branch at the commit, <kbd>t</kbd> for a new lightweight tag. <kbd>↩</kbd> makes it, <kbd>Esc</kbd> cancels. The branch is not checked out. A name git does not accept is refused under the field, which stays open.</p>
+
+<h3>When it is read again</h3>
+<p>When HEAD or its upstream moves (a commit, push, pull, checkout or fetch), after a branch or tag is made, renamed or deleted from the panel, and on <kbd>r</kbd>. The selection stays on its commit. A branch or tag made in the shell shows after <kbd>r</kbd>.</p>
+
+<h3>Commits keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Give the diff the keys (<kbd>Esc</kbd>: back to the list)</td></tr>
+<tr><td><kbd>y</kbd></td><td>Copy the full SHA</td></tr>
+<tr><td><kbd>b</kbd> / <kbd>t</kbd></td><td>New branch / tag at the commit</td></tr>
+<tr><td><kbd>a</kbd></td><td>All branches, or the current one</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>B</kbd></td><td>Choose the branch whose history shows</td></tr>
+<tr><td><kbd>/</kbd></td><td>Search message, author and SHA</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read again</td></tr>
+</table>
+
+<h2>Branches</h2>
+<p class="src">Source: <code>src/gitpanel/branches.rs</code>, <code>src/gitpanel/branches/targets.rs</code>, <code>src/gitpanel/branches/asks.rs</code>, <code>src/ui/git/branchrow.rs</code></p>
+<p><kbd>g</kbd> <kbd>b</kbd>. Local branches first, then each remote's, each group with its count. The current branch comes first, then the others by their last commit. Merged and stale ones come last. The list opens on the current branch.</p>
+
+<h3>A row</h3>
+<table>
+<tr><th>Part</th><th>Shows</th></tr>
+<tr><td>Name</td><td>Cut in its middle when long, so its end shows</td></tr>
+<tr><td>Pill</td><td>"current", "merged" or "stale"</td></tr>
+<tr><td>Sync</td><td>↑ ahead and ↓ behind, "—" without an upstream, "gone" when the remote deleted it</td></tr>
+<tr><td>Last commit</td><td>Its subject, where there is room. Left out in the narrow panel</td></tr>
+<tr><td>Age</td><td>Of the last commit</td></tr>
+<tr><td>Pull request</td><td>Its number. A click, or <kbd>v</kbd>, opens it</td></tr>
+</table>
+<p>"Merged" means that the branch is in the base branch, so deleting it loses nothing. "Stale" means no commit for 3 months. Both are dim.</p>
+
+<h3>Actions</h3>
+<p>The bar at the bottom has the actions of the selected branch. One that cannot run is off, and its key or a click says why.</p>
+<ul>
+<li><strong>Checkout</strong> (<kbd>↩</kbd>). When git would overwrite your changes it refuses, the banner says which files, and nothing changes. On a remote branch it makes a local branch that tracks it, or checks out the one that already does.</li>
+<li><strong>New branch</strong> (<kbd>n</kbd>). Type a name; <kbd>↩</kbd> makes it from the selected branch's tip and checks it out.</li>
+<li><strong>Rename</strong> (<kbd>r</kbd>). The field starts with the old name, all selected. Local branches only.</li>
+<li><strong>Push</strong> (<kbd>p</kbd>). Sets an upstream where there is none.</li>
+<li><strong>Pull</strong> (<kbd>⇧</kbd><kbd>P</kbd>). Fast-forward only. A branch that is not checked out is moved without a checkout.</li>
+<li><strong>Force push</strong> (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd>). Asks first, as in the <a href="#when-a-push-is-refused">Overview</a>.</li>
+<li><strong>Fetch</strong> (<kbd>f</kbd>). Fetches every remote and drops the remote branches deleted there.</li>
+<li><strong>Delete</strong> (<kbd>⌫</kbd>). Asks first. See below.</li>
+</ul>
+
+<h3>Names</h3>
+<p>The panel checks a name before git does. It refuses an empty name, spaces, a leading <code>-</code>, <code>..</code>, <code>//</code>, <code>@{</code>, a leading or trailing <code>/</code>, a trailing <code>.</code> or <code>.lock</code>, a part that starts with <code>.</code>, the characters <code>~ ^ : ? * [ \</code>, the names <code>@</code> and <code>HEAD</code>, and a name already taken.</p>
+
+<h3>Deleting a branch</h3>
+<p>The dialog says what is lost: "1 commit on this branch is not on any other branch. Deleting it loses that commit.", or that the branch is merged and loses nothing. <strong>Also delete origin/…</strong> deletes the remote branch as well. It is offered only when the upstream is a branch on a remote.</p>
+<p>Only <kbd>⌘</kbd><kbd>⌫</kbd> or a click deletes, never <kbd>↩</kbd>. On a remote branch, <kbd>⌫</kbd> deletes it from the remote, after asking. The current branch cannot be deleted.</p>
+
+<h3>Branches keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Check out</td></tr>
+<tr><td><kbd>n</kbd></td><td>New branch from the selected one</td></tr>
+<tr><td><kbd>r</kbd></td><td>Rename</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Delete (asks first)</td></tr>
+<tr><td><kbd>p</kbd> / <kbd>⇧</kbd><kbd>P</kbd></td><td>Push / pull</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Force push (asks first)</td></tr>
+<tr><td><kbd>f</kbd></td><td>Fetch</td></tr>
+<tr><td><kbd>v</kbd></td><td>Its pull request, or a new one</td></tr>
+<tr><td><kbd>/</kbd></td><td>Filter by name</td></tr>
+</table>
+<div class="note"><p>In Branches <kbd>r</kbd> renames, so there is no key to read the list again. It is read again after each action and whenever the status changes. <kbd>f</kbd> brings what the remote has.</p></div>
+
+<h2>Pull requests</h2>
+<p class="src">Source: <code>src/gitpanel/pulls.rs</code>, <code>src/gitpanel/github.rs</code>, <code>src/ui/git/pr/list.rs</code></p>
+<p><kbd>g</kbd> <kbd>p</kbd>. The repository's pull requests on GitHub.</p>
+
+<h3>Setting up GitHub</h3>
+<p>The panel reads GitHub through the <a href="https://cli.github.com">GitHub CLI</a>, <code>gh</code>. NyX keeps no token of its own.</p>
+<ol>
+<li>Install it: <code>brew install gh</code>.</li>
+<li>Sign in: <code>gh auth login</code>. When you are signed out, the section offers this command. <kbd>↩</kbd> or the button types it at the focused pane's prompt without running it.</li>
+<li>Press <kbd>r</kbd> in the section to check again.</li>
+</ol>
+<p>The command is typed only at a shell that waits at its prompt. When the pane runs something else, it goes on the clipboard and the panel says so. A repository without a GitHub remote says so; the rest of the panel works without GitHub.</p>
+
+<h3>The list</h3>
+<p>The chips at the top choose a filter and show its count: <kbd>1</kbd> Open, <kbd>2</kbd> Mine, <kbd>3</kbd> Review requested, <kbd>4</kbd> Draft, <kbd>5</kbd> Merged. <kbd>/</kbd> filters what was read by title, author, branch or <code>#number</code>. The next page is read as the selection nears the end.</p>
+<p><kbd>s</kbd> or the sort button opens the orders: recently updated, newest, oldest, most commented, least recently updated. GitHub sorts the whole list, not only what was read. Each repository keeps its order while NyX runs.</p>
+<table>
+<tr><th>Part of a row</th><th>Shows</th></tr>
+<tr><td>Icon</td><td>Open (mint), draft (dashed), merged (purple), closed (red)</td></tr>
+<tr><td>First line</td><td>Title, number, and how long ago it changed</td></tr>
+<tr><td>Second line</td><td>Author, head branch, and "→ base" when the base is not the default branch</td></tr>
+<tr><td>Files</td><td>Their number, from 20 files on</td></tr>
+<tr><td>Checks</td><td>✓ all passed, ✕ and how many failed, ● and how many run, "—" none</td></tr>
+<tr><td>Review</td><td>"Review pending", "Your review", "Approved", "Changes requested", "No reviews" or "Draft"</td></tr>
+<tr><td>Comments</td><td>Their number, left out when there are none</td></tr>
+</table>
+
+<h3>List keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>1</kbd>–<kbd>5</kbd></td><td>Open / Mine / Review requested / Draft / Merged</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open the pull request</td></tr>
+<tr><td><kbd>n</kbd></td><td>New pull request, of the branch checked out</td></tr>
+<tr><td><kbd>s</kbd></td><td>Sort</td></tr>
+<tr><td><kbd>c</kbd></td><td>Check out its branch, with <code>gh pr checkout</code></td></tr>
+<tr><td><kbd>o</kbd> / <kbd>y</kbd></td><td>Open it on GitHub / copy its link</td></tr>
+<tr><td><kbd>/</kbd></td><td>Filter</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read GitHub again</td></tr>
+</table>
+
+<h3>When GitHub is read</h3>
+<ul>
+<li>When the section shows, after the panel's own actions, and on <kbd>r</kbd>.</li>
+<li>Every three minutes while the panel shows in the focused window, counted from the end of the last read. Never while the panel is hidden.</li>
+<li>When the window comes back to the front, if the last read is more than 30 seconds old.</li>
+</ul>
+<p>A read that failed is not tried again by itself, except at the next three-minute read. Until GitHub answers, the list shows as it was last read, with "refreshing…".</p>
+<p>What you change from the panel shows at once and everywhere. NyX then reads it again at once, after 3 seconds and after 16 seconds, because GitHub's lists lag behind a write. A late answer without your change does not take it back.</p>
+
+<h3>Offline</h3>
+<p>The last list read shows faded under "Offline. Showing pull requests from 12m ago." with Retry. Commits, branches and the working tree still work. A rate limit shows GitHub's message and Retry.</p>
+
+<h3>Links</h3>
+<p>The panel opens only <code>https</code> pages on the repository's GitHub host or one of its subdomains. A link elsewhere, such as an outside CI service, is not opened; copy it with <kbd>y</kbd> where there is one. Text the panel copies or types at a prompt is one line without control characters.</p>
+
+<h2>A new pull request</h2>
+<p class="src">Source: <code>src/gitpanel/create.rs</code></p>
+<p><kbd>n</kbd> in the list opens the form for the branch checked out. <kbd>v</kbd> in the Overview or in Branches does so for a branch that has no pull request. The form says what merges into what and lists the commits.</p>
+<p>The field holds the title on its first line, then a blank line and the description. It starts from the first of these that exists:</p>
+<ol>
+<li>The repository's pull request template: <code>pull_request_template.md</code> in <code>.github/</code>, the root or <code>docs/</code>, in any case, up to 64 KB.</li>
+<li>The subject and body of the commit, when there is only one.</li>
+<li>The branch's name in words, and a line for each commit.</li>
+</ol>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Create the pull request</td></tr>
+<tr><td><kbd>↩</kbd>, <kbd>e</kbd></td><td>Write in the field</td></tr>
+<tr><td><kbd>b</kbd></td><td>Choose the base branch (<kbd>j</kbd> / <kbd>k</kbd>, <kbd>↩</kbd>)</td></tr>
+<tr><td><kbd>d</kbd></td><td>Open it as a draft, or not</td></tr>
+<tr><td><kbd>p</kbd></td><td>Push first, when GitHub lacks the branch or its last commits</td></tr>
+<tr><td><kbd>o</kbd></td><td>Open the pull request that already exists</td></tr>
+<tr><td><kbd>r</kbd></td><td>Read the form again</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave the field, then the form</td></tr>
+</table>
+<p><strong>Create pull request</strong> is off and says why while the branch is not on GitHub, has commits GitHub does not have, has nothing the base lacks, already has an open pull request, or the title is empty. A branch that moved on both sides says to pull, then push. When GitHub refuses, the form says why and keeps what you wrote.</p>
+<p>A pull request from a fork to its parent cannot be made here.</p>
+
+<h2>A pull request's page</h2>
+<p class="src">Source: <code>src/gitpanel/pull.rs</code>, <code>src/gitpanel/pull/keys.rs</code>, <code>src/gitpanel/pull/timeline.rs</code>, <code>src/ui/git/pr/page.rs</code></p>
+<p><kbd>↩</kbd> on a row opens its page. At the top are ← back, <strong>Review</strong> (<kbd>⇧</kbd><kbd>R</kbd>), <strong>Checkout</strong> (<kbd>c</kbd>), <strong>GitHub</strong> (<kbd>o</kbd>), ↻ (<kbd>⌃</kbd><kbd>R</kbd>) and ⋯ (<kbd>.</kbd>). Below are the title, the state, what merges into what, and four tabs. <kbd>[</kbd> and <kbd>]</kbd> move between the tabs.</p>
+<p>A long page scrolled past its header keeps a strip at the top with the number, title, state and tabs. The merge box stays at the bottom of an open pull request.</p>
+
+<h3>Moving</h3>
+<p><kbd>j</kbd> / <kbd>k</kbd> scroll and stop on what can be acted on: checks, reviewers, threads, comments, commits, files. <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move between the links and folds inside a body.</p>
+
+<h3>Conversation</h3>
+<p>In order: the description, the checks, the reviewers, the labels, and the timeline with pushes, reviews, comments and review threads. Comments from bots are marked "bot".</p>
+<ul>
+<li>With more than five checks, only those that need eyes show, with "Show all N checks" under them.</li>
+<li>A resolved or outdated thread is folded to one line. <kbd>↩</kbd>, <kbd>Space</kbd> or a click opens it. <kbd>z</kbd> opens or folds them all.</li>
+<li>A comment that GitHub hides says why ("Hidden on GitHub as outdated"), with Show.</li>
+<li>The timeline is read as its first 100 and last 100 entries. A row between them says how many more are on GitHub.</li>
+</ul>
+
+<h3>Commits, Checks and Files</h3>
+<table>
+<tr><th>Tab</th><th>Shows</th><th><kbd>↩</kbd></th></tr>
+<tr><td>Commits</td><td>The commits</td><td>Opens the commit in Commits. <kbd>y</kbd> copies its SHA</td></tr>
+<tr><td>Checks</td><td>Failing, then running, passed and skipped. Several workflows are grouped; those that passed are folded</td><td>Opens the check on GitHub, or opens and folds a group</td></tr>
+<tr><td>Files</td><td>The changed files with their lines added and removed</td><td>Opens the review at that file</td></tr>
+</table>
+
+<h3>How bodies are shown</h3>
+<p class="src">Source: <code>src/gitpanel/rich.rs</code>, <code>src/gitpanel/flow.rs</code></p>
+<p>Descriptions, comments and reviews show as GitHub renders them: headings, bold, italic, struck text, code, lists and task lists, quotes, alerts, tables, rules, code blocks, suggested changes, <code>&lt;details&gt;</code> folds, links, mentions and issue numbers.</p>
+<ul>
+<li>Images are never loaded. A badge becomes a coloured pill with its alt text. Another image becomes a chip that opens it.</li>
+<li>HTML comments, scripts, styles, SVG and frames are left out. Nothing in a body is loaded or run.</li>
+<li>A link to a comment of the same pull request selects it on the page. <code>#123</code> opens that pull request when the lists have read it, and GitHub otherwise.</li>
+</ul>
+
+<h3>Writing</h3>
+<p><kbd>r</kbd> writes a comment, or a reply when a thread is selected. <kbd>↩</kbd> is a new line, <kbd>⌘</kbd><kbd>↩</kbd> sends, <kbd>Esc</kbd> keeps the draft for the next <kbd>r</kbd>. Each pull request and thread has its own draft.</p>
+<ul>
+<li>What you send shows at once, marked "Sending…". If GitHub refuses, it goes and its text is back in the field.</li>
+<li><kbd>q</kbd> quotes the selected comment in a reply.</li>
+<li><kbd>e</kbd> edits the selected comment or the description. <kbd>t</kbd> edits the title.</li>
+<li><kbd>⌫</kbd> deletes the selected comment. It asks first and runs with <kbd>⌘</kbd><kbd>⌫</kbd>. A review's text can be edited but not deleted.</li>
+<li><kbd>+</kbd> opens the eight reactions, <kbd>1</kbd>–<kbd>8</kbd> or a click. A click on a reaction that shows adds yours or takes it back.</li>
+<li><kbd>x</kbd> resolves or unresolves the selected thread.</li>
+</ul>
+<p>What GitHub does not let you do is not offered.</p>
+
+<h3>Checks</h3>
+<p>Checks have their workflow's name first ("CI / Build"), and "Required" when branch protection needs them. On a failed GitHub Actions job:</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>l</kbd></td><td>Show the log of the failed steps in the page, its last 400 lines</td></tr>
+<tr><td><kbd>u</kbd></td><td>Re-run the failed jobs (asks first, <kbd>⌘</kbd><kbd>↩</kbd>)</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>U</kbd></td><td>Re-run all jobs (asks first, <kbd>⌘</kbd><kbd>↩</kbd>)</td></tr>
+<tr><td><kbd>y</kbd></td><td>Copy the check's link</td></tr>
+</table>
+<p>Re-running takes write access to the repository. Checks of other apps have no log or re-run here.</p>
+
+<h3>Reviewers</h3>
+<p><kbd>⇧</kbd><kbd>A</kbd> opens a picker: type part of a name or login, choose with <kbd>↑</kbd> / <kbd>↓</kbd>, and ask with <kbd>⌘</kbd><kbd>↩</kbd> or a click. <kbd>a</kbd> asks the selected reviewer again. <kbd>⌫</kbd> takes back a request that is not answered yet, after asking. This takes triage or write access.</p>
+
+<h3>The ⋯ menu</h3>
+<p><kbd>.</kbd> opens it: edit title, convert to draft or ready for review, close or reopen, show or hide resolved threads, and check out when the header has no room for that button. An entry you may not use is off and says why. A change of state asks first and runs only while the pull request is still in the state the question showed.</p>
+
+<h3>Merging</h3>
+<p class="src">Source: <code>src/gitpanel/pull/merge.rs</code>, <code>src/ui/git/pr/merge.rs</code></p>
+<p>The merge box is folded to one bar with the state ("Blocked.", "Can merge." or "Ready."), the reason and the method. <kbd>m</kbd> opens and folds it. In the open box <kbd>←</kbd> / <kbd>→</kbd> or <kbd>Tab</kbd> choose between squash, merge commit and rebase, as the repository allows.</p>
+<ol>
+<li>Press <kbd>⌘</kbd><kbd>↩</kbd> or click the button.</li>
+<li>Check the dialog. It names the pull request, the method and the base. For a squash or a merge commit you can edit the message: the first line is the title. If you empty it, GitHub writes its own.</li>
+<li>Tick or untick <strong>Delete … after the merge</strong>. It starts as the repository is set, and is offered only for a branch you can push to.</li>
+<li>Press <kbd>⌘</kbd><kbd>↩</kbd> again, or click. A plain <kbd>↩</kbd> never merges.</li>
+</ol>
+<div class="warn"><p>Merging cannot be undone.</p></div>
+<ul>
+<li>A blocked pull request cannot be merged from NyX. The box says why: failing required checks, changes requested, conflicts, a missing review, or a branch behind its base.</li>
+<li>If a push comes in while the dialog is open, NyX does not merge. It says so and reads the page again.</li>
+<li>A draft has <strong>Ready for review</strong> in place of the merge button.</li>
+<li>When the repository allows auto-merge and only checks or reviews are missing, the button is <strong>Enable auto-merge</strong>. It is tied to the commit shown. <strong>Disable auto-merge</strong> turns it off. Both ask first.</li>
+</ul>
+
+<h3>Pull request keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>j</kbd> / <kbd>k</kbd></td><td>Scroll, stopping on what can be acted on</td></tr>
+<tr><td><kbd>Space</kbd>, <kbd>PageDown</kbd> / <kbd>PageUp</kbd></td><td>A page down / up. On a fold, <kbd>Space</kbd> opens it</td></tr>
+<tr><td><kbd>Home</kbd> / <kbd>End</kbd>, <kbd>⇧</kbd><kbd>G</kbd></td><td>Top / bottom</td></tr>
+<tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Previous / next tab</td></tr>
+<tr><td><kbd>Tab</kbd> / <kbd>⇧</kbd><kbd>Tab</kbd></td><td>Next / previous link or fold</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open what is selected</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>R</kbd></td><td>Review the changes</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>R</kbd></td><td>Read the page again</td></tr>
+<tr><td><kbd>r</kbd></td><td>Comment, or reply in the thread</td></tr>
+<tr><td><kbd>q</kbd></td><td>Quote in a reply</td></tr>
+<tr><td><kbd>e</kbd> / <kbd>t</kbd></td><td>Edit the comment or description / the title</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Delete the comment, or take back the reviewer's request</td></tr>
+<tr><td><kbd>+</kbd></td><td>React</td></tr>
+<tr><td><kbd>x</kbd></td><td>Resolve or unresolve the thread</td></tr>
+<tr><td><kbd>z</kbd></td><td>Show or hide every resolved and outdated thread</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>A</kbd> / <kbd>a</kbd></td><td>Request a review / ask the reviewer again</td></tr>
+<tr><td><kbd>l</kbd></td><td>The failed check's log</td></tr>
+<tr><td><kbd>u</kbd> / <kbd>⇧</kbd><kbd>U</kbd></td><td>Re-run failed jobs / all jobs</td></tr>
+<tr><td><kbd>m</kbd></td><td>Open or fold the merge box</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Merge, or auto-merge. In a field: send</td></tr>
+<tr><td><kbd>.</kbd></td><td>The ⋯ menu</td></tr>
+<tr><td><kbd>c</kbd> / <kbd>o</kbd></td><td>Check out / open on GitHub</td></tr>
+<tr><td><kbd>y</kbd></td><td>Copy the link; on a commit, its SHA</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Back</td></tr>
+</table>
+
+<h2>Reviewing</h2>
+<p class="src">Source: <code>src/gitpanel/review.rs</code>, <code>src/gitpanel/review/keys.rs</code>, <code>src/gitpanel/review/write.rs</code>, <code>src/ui/git/review.rs</code></p>
+<p><kbd>⇧</kbd><kbd>R</kbd> on a pull request opens its review at the first file you have not viewed. <kbd>↩</kbd> on a file in the Files tab opens it at that file. The panel spreads over the whole window. <kbd>Esc</kbd> or <strong>Close review</strong> goes back.</p>
+
+<h3>Files</h3>
+<p>On the left are the changed files by directory. Each has its status letter, name, lines added and removed, and a box that is ticked once you have viewed it. A directory with more than 12 files starts folded; <kbd>↩</kbd> or a click opens it. <kbd>t</kbd> filters the files by path.</p>
+<p><kbd>v</kbd> marks the file viewed and goes on to the next one not viewed. The mark goes to GitHub in the background. If GitHub refuses it, it comes back with a banner.</p>
+
+<h3>The diff</h3>
+<p>The diff starts split: the old file on the left, the new one on the right. <kbd>d</kbd> changes between split and unified. With less than 1000 points of width it is always unified.</p>
+<p><kbd>j</kbd> / <kbd>k</kbd> move a cursor from line to line. <kbd>←</kbd> / <kbd>→</kbd> put it on the old or new side of a split row. <kbd>]</kbd> / <kbd>[</kbd> go to the next and previous change. A file over 20,000 lines or 8 MB is cut and says so; <kbd>o</kbd> opens it on GitHub.</p>
+
+<h3>Comments on lines</h3>
+<ol>
+<li>Put the cursor on a line. For a range, press <kbd>⇧</kbd><kbd>J</kbd> / <kbd>⇧</kbd><kbd>K</kbd> or <kbd>⇧</kbd>-click another line. A range stays within one hunk.</li>
+<li>Press <kbd>c</kbd> and write. <kbd>↩</kbd> is a new line.</li>
+<li>Press <kbd>⌘</kbd><kbd>↩</kbd>. The comment joins your pending review, which only you can see until you submit it. <kbd>Esc</kbd> keeps the draft for that line.</li>
+</ol>
+<p>Threads show under their line. <kbd>r</kbd> replies, <kbd>x</kbd> resolves, <kbd>z</kbd> opens a resolved one. Threads whose line is no longer in the diff are at the top of the file under "Outdated".</p>
+
+<h3>Submitting</h3>
+<p>The bar at the bottom shows your pending review and its comments. Each action asks first and takes an optional summary.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Approve</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Request changes</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>↩</kbd></td><td>Comment</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Discard the pending review and its comments</td></tr>
+</table>
+<p>You cannot approve or request changes on your own pull request. If a push or another pending review came in while the dialog was open, nothing is submitted and a banner says why. Offline, what was read still shows, but writing is off.</p>
+
+<h3>Review keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>n</kbd> / <kbd>p</kbd></td><td>Next / previous file</td></tr>
+<tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>Next / previous change</td></tr>
+<tr><td><kbd>j</kbd> / <kbd>k</kbd>, <kbd>⌃</kbd><kbd>N</kbd> / <kbd>⌃</kbd><kbd>P</kbd></td><td>Next / previous line</td></tr>
+<tr><td><kbd>Space</kbd> / <kbd>⇧</kbd><kbd>Space</kbd>, <kbd>PageDown</kbd> / <kbd>PageUp</kbd></td><td>A page down / up</td></tr>
+<tr><td><kbd>Home</kbd> / <kbd>End</kbd>, <kbd>⇧</kbd><kbd>G</kbd></td><td>Top / bottom</td></tr>
+<tr><td><kbd>←</kbd> / <kbd>→</kbd>, <kbd>h</kbd> / <kbd>l</kbd></td><td>Old / new side</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>J</kbd> / <kbd>⇧</kbd><kbd>K</kbd>, <kbd>⇧</kbd><kbd>↓</kbd> / <kbd>⇧</kbd><kbd>↑</kbd></td><td>Choose a range of lines</td></tr>
+<tr><td><kbd>c</kbd></td><td>Comment on the line or range</td></tr>
+<tr><td><kbd>r</kbd> / <kbd>x</kbd></td><td>Reply to / resolve the line's thread</td></tr>
+<tr><td><kbd>z</kbd></td><td>Show or hide the line's resolved thread, or every one of the file</td></tr>
+<tr><td><kbd>v</kbd></td><td>Viewed, or not</td></tr>
+<tr><td><kbd>d</kbd></td><td>Unified / split</td></tr>
+<tr><td><kbd>t</kbd></td><td>Filter files</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Fold or unfold the directory</td></tr>
+<tr><td><kbd>o</kbd></td><td>Open the file on GitHub</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>R</kbd></td><td>Read the review again</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Let the range go, then close the review</td></tr>
+</table>
+
+<h2>Confirmations</h2>
+<p class="src">Source: <code>src/gitpanel/dialog.rs</code></p>
+<p>What loses work, or what others will see, asks first. <strong>Cancel</strong> has the focus to begin with, so <kbd>↩</kbd> and <kbd>Space</kbd> cancel. The action runs only with its own keys or a click:</p>
+<table>
+<tr><th>Keys</th><th>Confirms</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a branch or a comment, take back a review request, discard a pending review</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Force push</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Merge, auto-merge, approve, re-run checks, change a pull request's state</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Request changes</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>↩</kbd></td><td>Submit a review as a comment</td></tr>
+</table>
+<p><kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move between the controls, <kbd>Space</kbd> ticks a box, <kbd>↑</kbd> / <kbd>↓</kbd> choose between options. Holding a key down never confirms: it takes a new press.</p>
+
+<h2>Outside a repository</h2>
+<p>Each section says that the directory is not a repository and offers <code>git init</code>. <kbd>⌘</kbd><kbd>↩</kbd> or a click starts one there. A repository made in the shell shows when the prompt is back, when the window comes to the front, or on <kbd>r</kbd>. To see another repository, <code>cd</code> to it in the pane.</p>
+
+<h2>Reading the repository</h2>
+<p class="src">Source: <code>src/gitpanel/reads.rs</code>, <code>src/gitpanel/shared.rs</code></p>
+<p>Git runs in the background. The panel shows what it read last until the new status comes. It reads the status:</p>
+<ul>
+<li>when the panel opens, or the focused pane moves to another repository;</li>
+<li>when the window comes back to the front;</li>
+<li>when the shell in the focused pane is back at its prompt (this needs the prompt marks of <code>nyx setup</code>, see the <a href="status-bar.html">status bar</a>);</li>
+<li>when the status bar sees the number of changed files change;</li>
+<li>after anything done in the panel, and on <kbd>r</kbd>.</li>
+</ul>
+<p>While the panel is hidden it reads nothing. A read that fails keeps what was read before under a red banner with Retry.</p>
+
+<h3>What is kept on disk</h3>
+<p>Each screen first shows what was read the last time, even after NyX was quit, and reads it again. A copy on disk is faded, and nothing can be staged, committed, pushed, pulled, checked out or deleted from it.</p>
+<table>
+<tr><th>What</th><th>Kept</th></tr>
+<tr><td>The status</td><td>The last one read</td></tr>
+<tr><td>Branches</td><td>The last list read</td></tr>
+<tr><td>Commits</td><td>The first 200 of HEAD's history and of all branches'</td></tr>
+<tr><td>Pull request lists</td><td>Each filter and order</td></tr>
+<tr><td>Pull request pages</td><td>The last 50 opened</td></tr>
+<tr><td>A review's files</td><td>The last 50 read</td></tr>
+<tr><td>A review's diffs</td><td>The last 20, by pull request and head commit</td></tr>
+</table>
+<p>The files are in <code>~/Library/Application Support/Nyx/github</code>, and its <code>local</code> folder for the status, branches and history. Files older than 30 days are removed, and the <code>local</code> folder keeps at most 150. A page over 8 MB or a diff over 4 MB is not kept. You can delete the folder; it is written again.</p>
+
+<h2>Known issues</h2>
+<p>From <code>docs/git-known-issues.md</code>, as of 2026-12-21. Nothing here loses work or acts on GitHub without asking.</p>
+
+<h3>Gets in the way</h3>
+<ul>
+<li>The Overview and the pull request list open with no row chosen.</li>
+<li>A file's diff from the Overview or a commit has no split view.</li>
+<li>A commit's card shows a cut title and never the commit's body.</li>
+<li>Labels, assignees and the milestone cannot be changed.</li>
+<li>A pull request from a fork to its parent cannot be made.</li>
+<li>Switching branches does not warn about unsaved files in the editor.</li>
+<li>With more than 100 review threads, the rest are not read, and nothing says so.</li>
+</ul>
+
+<h3>Cosmetic or rare</h3>
+<ul>
+<li>The review's file tree does not show that more files lie below. The wheel and <kbd>n</kbd> / <kbd>p</kbd> reach them.</li>
+<li>A check's row cuts its name before it drops the duration.</li>
+<li>A side lane in the commit graph is not the colour of its branch's chip.</li>
+<li>The filter chips are missing while the pull request list is first read, so the rows move when they arrive.</li>
+<li>The draft merge box has more room above its first line than other boxes.</li>
+<li>The same author can show different initials on commits made under two git identities.</li>
+<li>After <code>cd</code>, the panel can show the old folder for about a second.</li>
+<li>The "is gone" hint after a merge that deleted the branch needs a fetch. The panel does not fetch by itself.</li>
+<li>Input methods are off while the sidebar's tree has the keys.</li>
+<li>In a window under 1000 points the panel covers the end of long terminal lines. That is how the overlay is meant to work.</li>
+</ul>
+
+<h3>The terminal prompt when the width changes</h3>
+<p>Opening the panel changes the width of the panes, so the prompt is laid out again.</p>
+<ul>
+<li>Prompts finished before the build that tracks them stay as they were laid out.</li>
+<li>The gap in a prompt's first line must be plain spaces on the default background. A fill character or a coloured fill is not laid out again.</li>
+<li>After the prompt was drawn in a very narrow pane and the pane grows, one blank row can be left under it.</li>
+</ul>
+
+<h3>Not yet tried by hand</h3>
+<p>These pass their tests, but were not all tried in the running app or against GitHub.</p>
+<ul>
+<li><strong>On GitHub:</strong> requesting, re-requesting and removing a reviewer; re-running a check; auto-merge; submitting a review as Approve or Request changes in the current build; merging with a merge commit or a rebase.</li>
+<li><strong>On disk:</strong> pages, files, diffs, the status, branches and history shown from disk at start.</li>
+<li><strong>Recent changes:</strong> a notice that clears in a window without focus; a comment shown as "Sending…" and put back when refused; the strip pinned over a long page; the chips' counts in the 520-point panel.</li>
+<li><strong>Screens:</strong> the new pull request form's base menu and scrolling; the review's submit dialogs; the Mine, Review requested and Draft filters with real data; the check log; an empty commit.</li>
+<li><strong>Bodies:</strong> tables, alerts, suggestions, images, headings below the second level, and reviews from bots other than Copilot.</li>
+<li><strong>Conditions:</strong> offline, signed out, no <code>gh</code>, a repository not on GitHub, a very large repository, a pull request with hundreds of comments, GitHub Enterprise.</li>
+<li><strong>Input:</strong> hover, the wheel, a right click, held keys, the ⋯ menu of a narrow action bar, split view at exactly 1180 points.</li>
+<li><strong>Timing:</strong> the re-reads after 3 and 16 seconds, and the 14 seconds in which a late answer cannot undo a write, are guesses at GitHub's lag.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

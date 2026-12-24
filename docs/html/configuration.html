@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Configuration</h1>
+<p class="lead">Every setting of the config file, how NyX reads and writes that file, what <code>nyx setup</code> installs, and the environment variables NyX sets, removes and reads.</p>
+
+<h2>The config file</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/config/voice.rs</code></p>
+<p>NyX reads one file: <code>~/.config/nyx/config.toml</code>. The path is always this one; <code>XDG_CONFIG_HOME</code> is not looked at. The file is <a href="https://toml.io/">TOML</a>. It does not have to exist, and every key in it is optional. A missing file means the default settings.</p>
+<p>This is the whole file with its defaults. Lines that start with <code>#</code> are settings that are unset, or shown as examples.</p>
+<pre><code>font_family = "Menlo"
+font_size = 13.0      # 6 - 72
+ligatures = true      # the font's coding ligatures (-&gt;, !=, &gt;=), if it has any
+padding = 14.0        # space around the text of each pane, in points, 0 - 64
+scrollback = 10000    # lines kept per terminal
+option_as_alt = true
+cols = 100            # initial window size, in cells
+rows = 30
+# shell = "/bin/zsh"  # your login shell when unset
+image_memory = 320    # MiB of decoded inline images kept per terminal
+# terminal_name = "nyx 0.1.0"
+restore_session = true
+
+# [env]
+# EDITOR = "nvim"
+
+[glass]
+fill = 0.55           # 0.20 - 1.0
+blur = 36             # 0 - 60
+dim_inactive = true
+watermark = true
+
+# [finder]
+# editor = "nvim"
+
+# [editor]
+# wrap = "auto"       # "auto", "on", "off"
+
+# [preview]
+# open = "source"     # "source" or "preview"
+# network = false
+
+# [browser]
+# links = "system"    # "system" or "nyx"
+# search = "https://duckduckgo.com/?q="
+# agent_profile = "shared"  # "shared" or "separate"
+# agent_engine = "webkit"   # "webkit" or "chrome"
+# block_ads = true
+
+# [voice]
+# language = "vi"
+# model = "scribe_v3_live"  # or "scribe_v2_realtime"
+# pause = 0.8         # 0.3 - 3.0
+# idle = 60           # 5 - 3600
+
+# [colors]
+# foreground = "#DDE3F0"
+# background = "#0A0E1C"
+# cursor     = "#6FE3B6"
+# selection  = "#26324F"
+# palette    = ["#1C2233", "..."]   # 16 ANSI colours</code></pre>
+
+<h3>When a change takes effect</h3>
+<p>The file is read once, when the app starts. NyX does not watch it. After you edit it by hand, quit NyX with <kbd>⌘</kbd><kbd>Q</kbd> and start it again.</p>
+<p><code>nyx edit</code> is a program of its own, so it reads the file each time it starts. It uses the <code>[colors]</code> table and <code>[editor] wrap</code> and prints no warnings.</p>
+<p>A few settings can be changed inside the app. They take effect at once and are written to the file:</p>
+<table>
+<tr><th>Setting</th><th>How to change it in the app</th><th>Takes effect</th></tr>
+<tr><td><code>[glass] fill</code>, <code>blur</code></td><td>The sliders of the glass controls, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></td><td>At once in every window; written when the slider is let go</td></tr>
+<tr><td><code>[glass] watermark</code></td><td>The N button in the title bar, or the menu</td><td>At once in every window</td></tr>
+<tr><td><code>[browser] agent_engine</code></td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd>, or the menu</td><td>For the next page an agent opens</td></tr>
+<tr><td><code>[voice] language</code></td><td>The language button of the <a href="status-bar.html">status bar</a></td><td>For the next voice session; hands-free voice starts again with it</td></tr>
+</table>
+
+<h3>What happens with mistakes</h3>
+<p>Each key is checked on its own. A mistake costs only the key it is in.</p>
+<table>
+<tr><th>Problem</th><th>What NyX does</th></tr>
+<tr><td>A key NyX does not know</td><td>Skips it: <code>unknown setting `x`; skipped</code>. When you wrote <code>-</code> where the key has <code>_</code>, the message adds <code>(did you mean `font_size`?)</code>.</td></tr>
+<tr><td>A value of the wrong type</td><td>Skips that key. Its default is used.</td></tr>
+<tr><td>A number outside its range</td><td>Moves it to the nearer end. <code>font_size</code>, <code>pause</code> and <code>idle</code> also give a warning; <code>padding</code>, <code>fill</code> and <code>blur</code> do not.</td></tr>
+<tr><td>A colour that cannot be read</td><td>Uses the default of that colour, with a warning.</td></tr>
+<tr><td>The file is not valid TOML</td><td>Ignores the whole file: <code>not valid TOML (line N): …; using the default settings</code>.</td></tr>
+<tr><td>The file cannot be read</td><td><code>cannot read it (…); using the default settings</code></td></tr>
+</table>
+<p>Warnings go to standard error. They are also shown in yellow in the first pane when NyX starts:</p>
+<pre><code>nyx: some settings in ~/.config/nyx/config.toml were skipped:
+  - unknown setting `font-size` (did you mean `font_size`?); skipped</code></pre>
+<p>Control characters in the messages are escaped, so text of the file cannot send commands to the terminal.</p>
+
+<h2>General settings</h2>
+<p class="src">Source: <code>src/config.rs</code></p>
+<p>These keys stand at the top of the file, before the first <code>[table]</code>.</p>
+<table>
+<tr><th>Key</th><th>Type</th><th>Default</th><th>Allowed</th><th>Effect</th></tr>
+<tr><td><code>font_family</code></td><td>string</td><td><code>"Menlo"</code></td><td>The name of an installed font</td><td>The font of the terminals.</td></tr>
+<tr><td><code>font_size</code></td><td>number</td><td><code>13.0</code></td><td>6 to 72</td><td>Text size in points.</td></tr>
+<tr><td><code>ligatures</code></td><td>boolean</td><td><code>true</code></td><td></td><td>Draws the coding ligatures of the font.</td></tr>
+<tr><td><code>padding</code></td><td>number</td><td><code>14.0</code></td><td>0 to 64</td><td>Space around the text of each pane, in points.</td></tr>
+<tr><td><code>scrollback</code></td><td>integer</td><td><code>10000</code></td><td>0 or more</td><td>Lines kept above the screen, per terminal.</td></tr>
+<tr><td><code>option_as_alt</code></td><td>boolean</td><td><code>true</code></td><td></td><td>The Option key works as Alt (Meta).</td></tr>
+<tr><td><code>cols</code></td><td>integer</td><td><code>100</code></td><td>0 to 65535</td><td>Width of a new window, in cells.</td></tr>
+<tr><td><code>rows</code></td><td>integer</td><td><code>30</code></td><td>0 to 65535</td><td>Height of a new window, in cells.</td></tr>
+<tr><td><code>shell</code></td><td>string or list of strings</td><td>unset</td><td>A program and its arguments</td><td>What runs in a new terminal. Your login shell when unset.</td></tr>
+<tr><td><code>image_memory</code></td><td>integer</td><td><code>320</code></td><td>0 or more</td><td>MiB of decoded inline images kept per terminal.</td></tr>
+<tr><td><code>terminal_name</code></td><td>string</td><td><code>"nyx &lt;version&gt;"</code></td><td>1 to 64 printable ASCII characters</td><td>The answer to a program that asks for the terminal's name.</td></tr>
+<tr><td><code>restore_session</code></td><td>boolean</td><td><code>true</code></td><td></td><td>Opens the last session's windows, tabs and splits at start.</td></tr>
+</table>
+
+<h3>font_family and font_size</h3>
+<p>NyX looks for fonts in these directories:</p>
+<ul>
+<li><code>/Library/Fonts</code></li>
+<li><code>/System/Library/Fonts</code></li>
+<li><code>/System/Library/AssetsV2/com_apple_MobileAsset_Font*</code></li>
+<li><code>/Network/Library/Fonts</code></li>
+<li><code>~/Library/Fonts</code></li>
+</ul>
+<p>The fonts are loaded on a thread of their own (<code>nyx-font-init</code>) with up to six helpers, and the files are memory-mapped, so this does not hold up the first window. How text is drawn is in <a href="rendering.html">Rendering</a>.</p>
+<p>A size outside 6 to 72 is moved to the nearer end with a warning. A size that is not a number becomes 13. <kbd>⌘</kbd><kbd>=</kbd> and <kbd>⌘</kbd><kbd>−</kbd> change the size by one point inside the same bounds, and <kbd>⌘</kbd><kbd>0</kbd> goes back to the size of the config. These keys do not write to the file.</p>
+
+<h3>ligatures</h3>
+<p>Ligatures come from the font. Menlo has none. Fonts such as JetBrains Mono or Fira Code join <code>-&gt;</code>, <code>!=</code>, <code>&gt;=</code> and the like. A ligature is drawn over the same cells as the characters it replaces, so the grid, the selection and what is copied stay the same. Cells of different colours or styles are never joined, and neither is the cell under the block cursor. With <code>false</code> each character is drawn on its own.</p>
+
+<h3>option_as_alt</h3>
+<p>With <code>true</code>, Option and a character send <code>ESC</code> and the character, as shells and editors expect of Alt. With <code>false</code>, Option types the special characters of your keyboard layout. The word-editing keys (<kbd>⌥</kbd><kbd>←</kbd>, <kbd>⌥</kbd><kbd>→</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌦</kbd>) work either way. See <a href="shortcuts.html">Shortcuts and menus</a>.</p>
+
+<h3>cols and rows</h3>
+<p>The size of a window that is not restored from a session. The window is made big enough for that many cells plus the padding and the bars around them. The first shell always gets at least 2 columns and 1 row.</p>
+
+<h3>shell</h3>
+<p>Two forms work:</p>
+<pre><code>shell = "zsh -c 'tmux new -A -s main'"   # a line, split into words
+shell = ["fish", "-l"]                   # the words themselves</code></pre>
+<p>A string is split like a shell line: single quotes, double quotes and backslashes count. Nothing is expanded: no variables, no <code>~</code>, no <code>*</code>. A quote that is never closed runs to the end of the line.</p>
+<p>A program without a path is looked for in this order: the <code>PATH</code> of the child, <code>/etc/paths</code> and <code>/etc/paths.d/*</code>, then <code>/opt/homebrew/bin</code>, <code>/usr/local/bin</code>, <code>/run/current-system/sw/bin</code>, <code>/nix/var/nix/profiles/default/bin</code>, <code>/opt/local/bin</code>, <code>~/.nix-profile/bin</code>, <code>~/.local/bin</code> and <code>~/.cargo/bin</code>. The extra places are needed because an app started from the Dock has only the system's directories on its <code>PATH</code>.</p>
+<p>How a shell is started is in <a href="pty.html">PTY and child processes</a>.</p>
+
+<h3>image_memory</h3>
+<p>The most memory, in MiB, that one terminal keeps for decoded inline images. See <a href="images.html">Images</a>.</p>
+
+<h3>terminal_name</h3>
+<p>A program can ask the terminal for its name and version (XTVERSION, <code>CSI &gt; q</code>). Some choose features, such as inline images, by the answer. Set this only if you know what the program expects. A value that is empty, longer than 64 characters or not printable ASCII is replaced by the default, with a warning.</p>
+
+<h3>restore_session</h3>
+<p>With <code>true</code> NyX brings back the windows, their size and position, the tabs and their names, the splits, and the directory of each pane. The state is in <code>~/Library/Application Support/Nyx/session.toml</code>. <a href="sessions.html">Sessions</a> describes it.</p>
+
+<h2>[env]: variables for your shells</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/startup.rs</code></p>
+<pre><code>[env]
+EDITOR = "nvim"
+MY_LEVEL = 3
+VERBOSE = true</code></pre>
+<p>Each entry is set in the environment of every shell NyX starts. Values are strings; integers, numbers and booleans are turned into text. The entries are applied last, so they win over everything else NyX sets, including <code>TERM</code>.</p>
+<p>These are skipped with a warning: a value of another type (a list, a table, a date), an empty name, a name with <code>=</code> or a NUL byte, and a value with a NUL byte.</p>
+
+<h2>[glass]: the look of the window</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/app/chrome.rs</code></p>
+<table>
+<tr><th>Key</th><th>Type</th><th>Default</th><th>Allowed</th><th>Effect</th></tr>
+<tr><td><code>fill</code></td><td>number</td><td><code>0.55</code></td><td>0.20 to 1.0</td><td>How solid the background is. At 1.0 nothing shows through.</td></tr>
+<tr><td><code>blur</code></td><td>number</td><td><code>36</code></td><td>0 to 60</td><td>How much of a blur what is behind the window gets, in pixels.</td></tr>
+<tr><td><code>dim_inactive</code></td><td>boolean</td><td><code>true</code></td><td></td><td>Dims panes that do not have the focus.</td></tr>
+<tr><td><code>watermark</code></td><td>boolean</td><td><code>true</code></td><td></td><td>The NyX mark in the middle of the window, behind the text and any coloured cell backgrounds.</td></tr>
+</table>
+<p>Values outside the range are moved to the nearer end without a warning. The glass controls (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>) have a slider for <code>fill</code>, in whole percents, and one for <code>blur</code>, in whole pixels. While they change, the status bar shows both values.</p>
+<figure><img src="../screenshots/glass.png" alt="The glass controls over a NyX window"><figcaption>The glass controls, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>.</figcaption></figure>
+<p><code>watermark</code> is written to the file only once you have turned it off, or when the file mentions it already.</p>
+
+<h2>[colors]: the theme</h2>
+<p class="src">Source: <code>src/config.rs</code></p>
+<p>NyX has one built-in theme and no theme files. You change it colour by colour. A colour is <code>#RRGGBB</code>; the <code>#</code> may be left out.</p>
+<table>
+<tr><th>Key</th><th>Default</th><th>Used for</th></tr>
+<tr><td><code>foreground</code></td><td><code>#DDE3F0</code></td><td>Text with no colour of its own</td></tr>
+<tr><td><code>background</code></td><td><code>#0A0E1C</code></td><td>The background of the terminal</td></tr>
+<tr><td><code>cursor</code></td><td><code>#6FE3B6</code></td><td>The cursor</td></tr>
+<tr><td><code>selection</code></td><td><code>#26324F</code></td><td>The background of selected text</td></tr>
+<tr><td><code>palette</code></td><td>see below</td><td>The 16 ANSI colours: 8 normal, then 8 bright</td></tr>
+</table>
+<h3>The palette</h3>
+<table>
+<tr><th>Colour</th><th>Normal (0 to 7)</th><th>Bright (8 to 15)</th></tr>
+<tr><td>Black</td><td><code>#1C2233</code></td><td><code>#4E566B</code></td></tr>
+<tr><td>Red</td><td><code>#FF8B7A</code></td><td><code>#FFA99C</code></td></tr>
+<tr><td>Green</td><td><code>#6FE3B6</code></td><td><code>#93F0CB</code></td></tr>
+<tr><td>Yellow</td><td><code>#FFC46B</code></td><td><code>#FFD591</code></td></tr>
+<tr><td>Blue</td><td><code>#7FB0FF</code></td><td><code>#A8C9FF</code></td></tr>
+<tr><td>Magenta</td><td><code>#D9A6FF</code></td><td><code>#E7C4FF</code></td></tr>
+<tr><td>Cyan</td><td><code>#7FE3E0</code></td><td><code>#A6F0EE</code></td></tr>
+<tr><td>White</td><td><code>#C5CCDB</code></td><td><code>#ECEFF8</code></td></tr>
+</table>
+<p>A <code>palette</code> with fewer than 16 entries changes only the first ones; the rest keep their defaults. Entries past the sixteenth are ignored with a warning.</p>
+<p>Colours 16 to 255 are fixed. 16 to 231 are the usual 6×6×6 cube with the steps 0, 95, 135, 175, 215 and 255. 232 to 255 are greys, from 8 in steps of 10.</p>
+<p>The colours of the tab bar, the sidebar and the status bar are part of the program and are not in the config.</p>
+
+<h2>[finder]: another editor for files</h2>
+<p class="src">Source: <code>src/config.rs</code></p>
+<table>
+<tr><th>Key</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+<tr><td><code>editor</code></td><td>string</td><td>unset</td><td>The command that opens files picked in the <a href="finder.html">finder</a>, instead of NyX's own <a href="editor.html">editor</a>. Empty means NyX's editor.</td></tr>
+</table>
+<p>The value is a command line, such as <code>"nvim"</code> or <code>"zed --wait"</code>. The <code>VISUAL</code> and <code>EDITOR</code> variables do not change which editor is used. A value with a NUL byte is refused with a warning.</p>
+<p>The command runs through your interactive login shell when that is zsh, bash, sh, ksh, mksh, dash, yash or fish, and through <code>/bin/sh</code> otherwise. The file is the last argument. When a line is known, for example from the search in files, NyX passes it in the way that editor understands:</p>
+<table>
+<tr><th>Editor</th><th>Arguments</th></tr>
+<tr><td><code>vi</code>, <code>vim</code>, <code>nvim</code>, <code>mvim</code>, <code>gvim</code>, <code>mg</code>, <code>joe</code>, <code>jed</code>, <code>pico</code>, <code>nano</code>, <code>ne</code>, <code>emacs</code>, <code>emacsclient</code>, <code>micro</code>, <code>kak</code></td><td><code>+LINE FILE</code></td></tr>
+<tr><td><code>hx</code>, <code>helix</code>, <code>zed</code>, <code>subl</code></td><td><code>FILE:LINE[:COL]</code></td></tr>
+<tr><td><code>code</code>, <code>code-insiders</code>, <code>codium</code>, <code>vscodium</code>, <code>cursor</code>, <code>windsurf</code></td><td><code>--goto FILE:LINE[:COL]</code></td></tr>
+<tr><td>Any other</td><td><code>FILE</code> only</td></tr>
+</table>
+<p>A file name that starts with <code>-</code> or <code>+</code> gets <code>./</code> in front, so the editor does not take it for an option.</p>
+
+<h2>[editor]: NyX's own editor</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/cli.rs</code></p>
+<table>
+<tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr>
+<tr><td><code>wrap</code></td><td><code>"auto"</code>, <code>"on"</code>, <code>"off"</code></td><td><code>"auto"</code></td><td>Whether long lines wrap. <code>"auto"</code> wraps Markdown, plain text and other prose, but not code.</td></tr>
+</table>
+<p><code>nyx edit --wrap</code> and <code>--no-wrap</code>, and <kbd>⌥</kbd><kbd>Z</kbd> in the editor, go over it for one file. See <a href="editor.html">Editor</a>.</p>
+
+<h2>[preview]: Markdown, HTML, CSV and images</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/app/opening.rs</code>, <code>src/app/previews.rs</code></p>
+<table>
+<tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr>
+<tr><td><code>open</code></td><td><code>"source"</code>, <code>"preview"</code></td><td><code>"source"</code></td><td>How Markdown, HTML and CSV files open from the finder, the sidebar or a <kbd>⌘</kbd>-click: in the editor, or as a preview.</td></tr>
+<tr><td><code>network</code></td><td>boolean</td><td><code>false</code></td><td>Lets HTML files load images, scripts and styles from the network.</td></tr>
+</table>
+<p>A file opened at a line always opens in the editor. Images always open as previews. <code>network</code> is only about HTML files: the pages NyX makes of Markdown, CSV and images never load anything from the network. See <a href="preview.html">Preview</a>.</p>
+
+<h2>[browser]: web pages</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/app/webopening.rs</code>, <code>src/app/webevents.rs</code></p>
+<table>
+<tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr>
+<tr><td><code>links</code></td><td><code>"system"</code>, <code>"nyx"</code></td><td><code>"system"</code></td><td>Where a <kbd>⌘</kbd>-clicked web link of a terminal opens: your default browser, or a web pane.</td></tr>
+<tr><td><code>search</code></td><td>An address that starts with <code>http://</code> or <code>https://</code></td><td><code>"https://duckduckgo.com/?q="</code></td><td>What the address row puts before words that are not an address.</td></tr>
+<tr><td><code>agent_profile</code></td><td><code>"shared"</code>, <code>"separate"</code></td><td><code>"shared"</code></td><td>Whose cookies and logins a WebKit page has that an agent opens.</td></tr>
+<tr><td><code>agent_engine</code></td><td><code>"webkit"</code>, <code>"chrome"</code></td><td><code>"webkit"</code></td><td>What shows a page an agent opens with a plain <code>nyx web open</code>.</td></tr>
+<tr><td><code>block_ads</code></td><td>boolean</td><td><code>true</code></td><td>Keeps web pages from loading anything from hosts known for ads and tracking.</td></tr>
+</table>
+<div class="warn"><p>With <code>agent_profile = "shared"</code> an agent can read and do what you can on every site you are signed in to, once that site is allowed. With <code>agent_engine = "chrome"</code> agents act in the page without asking you, with the logins of the Chrome profile; <code>agent_profile</code> does not count there. Read <a href="browser.html">Browser</a> and <a href="web-automation.html">Web automation</a> first.</p></div>
+<p>A <code>search</code> that does not start with <code>http://</code> or <code>https://</code> gives a warning, and the default is used. A change of <code>agent_profile</code> counts for pages opened after it. The shield in the address row turns ad blocking off for one site.</p>
+<p>What you set for a single site while you browse (its zoom, its ads, and whether it may always use the camera, the microphone or the location) is not in the config. It is in <code>~/Library/Application Support/Nyx/site-permissions.json</code>. Delete a site's entry there, while NyX is not running, to be asked again.</p>
+
+<h2>[voice]: voice typing</h2>
+<p class="src">Source: <code>src/config/voice.rs</code>, <code>crates/nyx-voice/src/protocol.rs</code>, <code>crates/nyx-voice/src/key.rs</code></p>
+<table>
+<tr><th>Key</th><th>Type</th><th>Default</th><th>Allowed</th><th>Effect</th></tr>
+<tr><td><code>language</code></td><td>string</td><td>unset</td><td>A code such as <code>"vi"</code>, <code>"en"</code> or <code>"pt-br"</code></td><td>The language you speak. Found out from the speech when unset or empty.</td></tr>
+<tr><td><code>model</code></td><td>string</td><td><code>"scribe_v3_live"</code></td><td><code>"scribe_v3_live"</code>, <code>"scribe_v2_realtime"</code></td><td>The speech model of the service.</td></tr>
+<tr><td><code>pause</code></td><td>number</td><td><code>0.8</code></td><td>0.3 to 3.0</td><td>Hands-free only: seconds of silence that end a piece of speech.</td></tr>
+<tr><td><code>idle</code></td><td>number</td><td><code>60</code></td><td>5 to 3600</td><td>Seconds without words until voice turns itself off.</td></tr>
+</table>
+<p>A language code is made lowercase. One longer than 16 bytes, or with anything but letters, digits and <code>-</code>, gives a warning and counts as unset. <code>pause</code> and <code>idle</code> outside their range move to the nearer end, with a warning.</p>
+<p>The key of the service is not in the config. It is the <code>ELEVENLABS_API_KEY</code> variable. NyX looks in its own environment first and then asks your login shell. See <a href="voice.html">Voice typing</a>.</p>
+
+<h2>How NyX writes to the file</h2>
+<p class="src">Source: <code>src/config.rs</code> (<code>save_glass</code>, <code>save_agent_engine</code>, <code>save_voice_language</code>, <code>save_to</code>)</p>
+<p>When you change a setting in the app, NyX edits only the lines of that key. Comments, the order of keys, blank lines and Windows line endings stay. If the table or the key is missing, it is added.</p>
+<ul>
+<li>The new text is written to <code>.config.toml.nyx-tmp</code> in the same directory and then renamed over the file, so a crash cannot leave half a file. The permissions of the file are kept.</li>
+<li>If the config is a symlink, as with dotfiles in a repository, the file it points to is changed. A link to nothing is refused.</li>
+<li>Before writing, NyX parses the edited text again and checks that it says what was meant. If not, nothing is written.</li>
+<li>A table written inline (<code>glass = { fill = 0.5 }</code>) or with dotted keys is not touched: <code>[glass] is not written so that it can be changed safely; edit its settings by hand</code>.</li>
+<li>Numbers are written with at most two decimals.</li>
+</ul>
+<p>If saving fails, the change still holds until NyX quits, and the reason goes to standard error.</p>
+
+<h2>nyx setup</h2>
+<p class="src">Source: <code>src/setup.rs</code>, <code>scripts/</code></p>
+<p><code>nyx setup</code> installs the optional parts of NyX that live outside the app: the status scripts, the status segments of Claude Code and Codex, the shell integration of zsh, and a link to the <code>nyx</code> command.</p>
+<pre><code>nyx setup [TARGET ...] [--dry-run] [--remove] [--force] [--bin-dir DIR]</code></pre>
+<table>
+<tr><th>Target</th><th>What it installs</th><th>Where</th><th>By default</th></tr>
+<tr><td><code>scripts</code></td><td><code>nyx-segment.sh</code>, <code>statusline-nyx.sh</code>, <code>codex-nyx-hook.sh</code></td><td><code>~/.config/nyx/scripts</code></td><td>yes</td></tr>
+<tr><td><code>claude</code></td><td>A status line and a <code>SessionEnd</code> hook; also the scripts</td><td><code>settings.json</code> in <code>$CLAUDE_CONFIG_DIR</code> or <code>~/.claude</code></td><td>yes</td></tr>
+<tr><td><code>codex</code></td><td><code>SessionStart</code>, <code>Stop</code> and <code>SessionEnd</code> hooks; also the scripts</td><td><code>config.toml</code> in <code>$CODEX_HOME</code> or <code>~/.codex</code></td><td>yes</td></tr>
+<tr><td><code>zsh</code></td><td>Prompt marks (OSC 133)</td><td><code>.zshrc</code> in <code>$ZDOTDIR</code> or your home</td><td>no</td></tr>
+<tr><td><code>path</code></td><td>A link to this <code>nyx</code> binary</td><td><code>~/.local/bin/nyx</code></td><td>no</td></tr>
+</table>
+<table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>--dry-run</code>, <code>-n</code></td><td>Shows what would change and changes nothing.</td></tr>
+<tr><td><code>--remove</code></td><td>Takes the targets out again. Without targets: all five.</td></tr>
+<tr><td><code>--force</code>, <code>-f</code></td><td>Replaces a status line or a <code>nyx</code> file that is not NyX's.</td></tr>
+<tr><td><code>--bin-dir DIR</code></td><td>Puts the link of <code>path</code> in DIR.</td></tr>
+<tr><td><code>--help</code>, <code>-h</code></td><td>Prints the help.</td></tr>
+</table>
+<p>The exit status is 0, 1 when a step failed, and 2 for bad arguments.</p>
+
+<h3>How it changes files</h3>
+<p>Setup first works out all steps from what it finds, then carries them out. Each target prints a line, with the files it creates, updates, removes or links under it. If a step fails, the later steps of that target are skipped: <code>(skipped: an earlier change failed)</code>.</p>
+<ul>
+<li>A file is replaced only if it still holds what was read. Otherwise: <code>changed while setup was running; left alone</code>.</li>
+<li>A file that is changed is copied first, to <code>&lt;name&gt;.nyx-backup-YYYYMMDD-HHMMSS</code> (UTC) beside it; a second one in the same second gets <code>-2</code>.</li>
+<li>Symlinks are followed. A link to nothing, a read-only file, and anything that is not a regular file are refused.</li>
+<li>Running setup again changes nothing when all is in place.</li>
+</ul>
+
+<h3>scripts</h3>
+<p>The three scripts are built into the binary and written with mode 0755. <code>--remove</code> deletes them; one that you have changed is backed up first. The directory goes too when it is empty. What the scripts do is in <a href="status-bar.html">Status bar</a>.</p>
+
+<h3>claude</h3>
+<p>Sets <code>statusLine</code> to the script <code>statusline-nyx.sh</code> and adds a <code>SessionEnd</code> hook that clears the segment. If you have another status line, it is kept, unless you pass <code>--force</code>. Then the old one is stored in <code>~/.config/nyx/setup-state.json</code> (<code>replaced_claude_status_lines</code>), and <code>--remove</code> puts it back. The target is skipped when the directory of Claude Code does not exist.</p>
+
+<h3>codex</h3>
+<p>Adds three hooks that run <code>codex-nyx-hook.sh</code>. The file is edited in place, with its comments kept. When the hooks in the file are not lists of tables (<code>[[hooks.Stop]]</code>), setup refuses to change them. Hooks must be turned on in Codex for this to work; setup says so.</p>
+
+<h3>zsh</h3>
+<p>Adds this block to the end of <code>.zshrc</code>:</p>
+<pre><code># &gt;&gt;&gt; nyx shell integration &gt;&gt;&gt;
+if [[ $TERM_PROGRAM == nyx ]]; then
+  _nyx_preexec() { printf '\e]133;C\a' }
+  _nyx_precmd() { printf '\e]133;D;%s\a\e]133;A\a' "$?" }
+  preexec_functions+=(_nyx_preexec)
+  precmd_functions=(_nyx_precmd $precmd_functions)
+fi
+# &lt;&lt;&lt; nyx shell integration &lt;&lt;&lt;</code></pre>
+<p>An older block is updated in place. If the file already has <code>133;C</code> outside the block, setup leaves it alone, because the marks are there already. <code>--remove</code> takes the block out; a file that is then empty is deleted (with a backup), unless it is a symlink. What the marks do is in <a href="history.html">History and the prompt</a>.</p>
+
+<h3>path</h3>
+<p>Links <code>~/.local/bin/nyx</code> to the binary that runs setup. The first time, call it by its full path:</p>
+<pre><code>/Applications/NyX.app/Contents/MacOS/nyx setup path</code></pre>
+<p>Setup warns when the directory is not on your <code>PATH</code> and when the binary is not the one of <code>NyX.app</code>. Another file with that name is kept unless you pass <code>--force</code>.</p>
+<p>The status scripts need <code>jq</code>. Setup says so when it is missing (<code>brew install jq</code>).</p>
+
+<h2>Environment variables</h2>
+<p class="src">Source: <code>src/startup.rs</code> (<code>environment</code>), <code>crates/nyx-pty/src/command.rs</code></p>
+
+<h3>Set in every shell</h3>
+<table>
+<tr><th>Variable</th><th>Value</th><th>When</th></tr>
+<tr><td><code>TERM</code></td><td><code>xterm-256color</code></td><td>always</td></tr>
+<tr><td><code>COLORTERM</code></td><td><code>truecolor</code></td><td>always</td></tr>
+<tr><td><code>TERM_PROGRAM</code></td><td><code>nyx</code></td><td>always; there is no <code>TERM_PROGRAM_VERSION</code></td></tr>
+<tr><td><code>CLAUDE_CODE_FORCE_TERMINAL_IMAGES</code></td><td><code>1</code></td><td>always; Claude Code shows images inline</td></tr>
+<tr><td><code>CLAUDE_CODE_NO_FLICKER</code></td><td><code>1</code></td><td>always</td></tr>
+<tr><td><code>NYX_PANE</code></td><td><code>&lt;app pid&gt;:&lt;pane id&gt;</code></td><td>when the app listens on its socket</td></tr>
+<tr><td><code>NYX_SOCKET</code></td><td>The path of the app's socket</td><td>when the app listens on its socket</td></tr>
+<tr><td><code>NYX_BIN</code></td><td>The path of the <code>nyx</code> binary</td><td>when the app listens on its socket</td></tr>
+<tr><td><code>USER</code>, <code>LOGNAME</code>, <code>HOME</code>, <code>SHELL</code></td><td>From the system's user record</td><td>when missing</td></tr>
+<tr><td><code>LANG</code></td><td><code>&lt;language&gt;_&lt;REGION&gt;.UTF-8</code>, from the system settings</td><td>when none of <code>LC_ALL</code>, <code>LC_CTYPE</code> and <code>LANG</code> is set</td></tr>
+<tr><td><code>LC_CTYPE</code></td><td><code>C.UTF-8</code>, or <code>UTF-8</code></td><td>when no such locale could be found</td></tr>
+</table>
+<p><code>NYX_PANE</code>, <code>NYX_SOCKET</code> and <code>NYX_BIN</code> let programs in the pane talk to the app: <code>nyx web</code>, <code>nyx segment</code> and the status scripts use them. Values inherited from another NyX are removed. A test for running inside NyX is <code>[ -n "$NYX_PANE" ]</code>.</p>
+
+<h3>Removed from every shell</h3>
+<p>NyX may itself be started from another terminal, an editor or a coding agent. The variables of that program would mislead the ones you run, so they are taken out:</p>
+<table>
+<tr><th>Group</th><th>Variables</th></tr>
+<tr><td>Terminal size and identity</td><td><code>LINES</code>, <code>COLUMNS</code>, <code>TERM_SESSION_ID</code>, <code>TERM_PROGRAM_VERSION</code>, <code>WINDOWID</code>, <code>VTE_VERSION</code>, <code>TERMINAL_EMULATOR</code>, <code>KONSOLE_VERSION</code>, <code>ZED_TERM</code>, <code>INSIDE_EMACS</code></td></tr>
+<tr><td>Multiplexers</td><td><code>TMUX</code>, <code>TMUX_PANE</code>, <code>STY</code></td></tr>
+<tr><td>Agents and editors</td><td><code>CLAUDECODE</code>, <code>AI_AGENT</code>, <code>CURSOR_TRACE_ID</code>, <code>GIT_EDITOR</code>, <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code>, <code>NVIM</code>, <code>VIM</code>, <code>VIMRUNTIME</code>, <code>MYVIMRC</code></td></tr>
+<tr><td>Cargo</td><td><code>CARGO</code>, <code>CARGO_MANIFEST_DIR</code>, <code>CARGO_MANIFEST_PATH</code>, <code>CARGO_PRIMARY_PACKAGE</code>, <code>CARGO_CRATE_NAME</code>, <code>CARGO_BIN_NAME</code></td></tr>
+<tr><td>Shell and system</td><td><code>SHLVL</code>, <code>OLDPWD</code>, <code>PWD</code>, <code>_</code>, <code>__CFBundleIdentifier</code>, <code>XPC_SERVICE_NAME</code></td></tr>
+<tr><td>Everything that starts with</td><td><code>GHOSTTY_</code>, <code>ITERM_</code>, <code>KITTY_</code>, <code>ALACRITTY_</code>, <code>WEZTERM_</code>, <code>WARP_</code>, <code>LC_TERMINAL</code>, <code>CLAUDE_CODE_</code>, <code>CODEX_SANDBOX</code>, <code>NVIM_</code>, <code>VSCODE_</code>, <code>CARGO_PKG_</code>, <code>__INTELLIJ_</code></td></tr>
+</table>
+<p>To keep one of them, set it in <code>[env]</code>.</p>
+
+<h3>Read by NyX</h3>
+<table>
+<tr><th>Variable</th><th>What NyX uses it for</th></tr>
+<tr><td><code>SHELL</code></td><td>Your login shell, the format of the command history, and running an external editor</td></tr>
+<tr><td><code>HOME</code>, <code>USER</code>, <code>PATH</code>, <code>PWD</code></td><td>The usual meaning; <code>PWD</code> keeps the name of a directory reached through a symlink</td></tr>
+<tr><td><code>HISTFILE</code>, <code>ZDOTDIR</code>, <code>XDG_DATA_HOME</code></td><td>Finding the <a href="history.html">command history</a>; <code>ZDOTDIR</code> also for <code>nyx setup zsh</code></td></tr>
+<tr><td><code>CLAUDE_CONFIG_DIR</code>, <code>CODEX_HOME</code></td><td>Where <code>nyx setup</code> finds the settings of Claude Code and Codex</td></tr>
+<tr><td><code>GH_CONFIG_DIR</code>, <code>XDG_CONFIG_HOME</code>, <code>GH_HOST</code></td><td>Which GitHub hosts <code>gh</code> is signed in to, for the <a href="git.html">Git panel</a></td></tr>
+<tr><td><code>TMPDIR</code></td><td>Image files that programs hand over by path</td></tr>
+<tr><td><code>ELEVENLABS_API_KEY</code></td><td>The key for <a href="voice.html">voice typing</a></td></tr>
+<tr><td><code>NYX_CHROME</code></td><td>The path of the Chromium browser for Chrome pages. When unset: Google Chrome, Chromium or Microsoft Edge in <code>/Applications</code> or <code>~/Applications</code>, then on <code>PATH</code></td></tr>
+<tr><td><code>NYX_RECOVER_DIR</code></td><td>Where the editor puts recovery copies that cannot go next to their file. When unset: <code>~/Library/Application Support/Nyx/recover</code></td></tr>
+<tr><td><code>NYX_STATUS_TTY</code></td><td>Read by the status scripts: writes the segment to this file instead of the terminal, for testing them</td></tr>
+<tr><td><code>NYX_TRACE_STARTUP</code></td><td>Any value but empty and <code>0</code>: prints how long each phase of the start took to standard error</td></tr>
+</table>
+<p>A line of the startup trace is <code>nyx-trace &lt;ms since exec&gt; &lt;ms since main&gt; &lt;unix µs&gt; &lt;phase&gt;</code>. See <a href="performance.html">Performance</a>.</p>
+<p>Some more variables steer only tests and benchmarks: <code>NYX_BENCH_DATA</code>, <code>NYX_PTY_STRESS</code>, <code>NYX_EDIT_SEEDS</code>, <code>NYX_PICTURES</code>, <code>NYX_FULL_SWEEP</code>, <code>NYX_COMPARE</code>, <code>NYX_COMPARE_TASKS</code> and <code>NYX_COMPARE_RUNS</code>. See <a href="development.html">Development</a>.</p>
+
+<h3>Set for git and gh</h3>
+<p>The git that NyX runs for the Git panel gets <code>LC_ALL=C</code>, <code>LANGUAGE=C</code>, <code>GIT_TERMINAL_PROMPT=0</code>, <code>GIT_PAGER=cat</code>, <code>PAGER=cat</code>, <code>GIT_EDITOR=true</code> and <code>GIT_LITERAL_PATHSPECS=1</code>, and <code>GIT_OPTIONAL_LOCKS=0</code> when it only reads. The GitHub command <code>gh</code> gets <code>GH_PROMPT_DISABLED</code>, <code>GH_NO_UPDATE_NOTIFIER</code>, <code>GH_SPINNER_DISABLED</code> and <code>NO_COLOR</code>, among others. So neither stops to ask, starts a pager or answers in another language. These do not reach your shells. See <a href="git-engine.html">Git engine</a>.</p>
+
+<h2>Files NyX uses</h2>
+<p class="src">Source: <code>src/config.rs</code>, <code>src/setup.rs</code>, <code>src/instance.rs</code></p>
+<table>
+<tr><th>Path</th><th>What it is</th></tr>
+<tr><td><code>~/.config/nyx/config.toml</code></td><td>The settings on this page</td></tr>
+<tr><td><code>~/.config/nyx/scripts/</code></td><td>The status scripts, from <code>nyx setup</code></td></tr>
+<tr><td><code>~/.config/nyx/setup-state.json</code></td><td>The status line that <code>nyx setup claude --force</code> replaced</td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/session.toml</code></td><td>The <a href="sessions.html">session</a></td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/nyx.lock</code>, <code>nyx.sock</code></td><td>The lock of the one running app, and its socket</td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/site-permissions.json</code></td><td>What you set for single web sites</td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/web-flows/</code></td><td>Saved flows of <a href="web-automation.html">web automation</a></td></tr>
+<tr><td><code>~/Library/Application Support/Nyx/recover/</code></td><td>Recovery copies of the editor</td></tr>
+</table>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

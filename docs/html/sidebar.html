@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidebar - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Sidebar</h1>
+<p class="lead">The file tree at the left of the window: what it shows, how to move in it, its right-click menu, making and renaming files, and how it reads the disk.</p>
+
+<h2>Show and hide</h2>
+<p class="src">Source: <code>src/sidebar.rs</code>, <code>src/app/sidepanels.rs</code></p>
+<p><kbd>⌘</kbd><kbd>B</kbd>, or the button left of the tabs, shows the files of the project you work in. The panes make room for it and get their space back when it hides.</p>
+<table>
+<tr><th>Measure</th><th>Value</th></tr>
+<tr><td>Width at first</td><td>240 points</td></tr>
+<tr><td>Smallest width</td><td>160 points</td></tr>
+<tr><td>Largest width</td><td>640 points, and at most half of the window</td></tr>
+<tr><td>Left for the panes</td><td>At least 360 points</td></tr>
+</table>
+<p>Drag the right edge of the sidebar to change its width. When a window gets too narrow for the sidebar and 360 points of panes, the sidebar hides until there is room again. <kbd>⌘</kbd><kbd>B</kbd> in such a window makes the window wider.</p>
+<p>Whether the sidebar shows, and its width, are kept for each window in the saved <a href="sessions.html">session</a>.</p>
+
+<h2>What it shows</h2>
+<p class="src">Source: <code>src/sidebar.rs</code> (<code>project_root</code>, <code>read_listing</code>, <code>natural_cmp</code>)</p>
+<h3>The root</h3>
+<p>The root is the git repository that holds the directory of the focused pane: the nearest folder above it with a <code>.git</code>. Without a repository it is the directory itself. A repository at your home or at <code>/</code>, as people have for dotfiles, counts only when you are exactly there.</p>
+<p>The name of the root stands at the top. When you focus a pane in another project, the tree follows. When you come back, the first tree is as you left it: folders open, the same row selected, scrolled to the same place. When a repository is made with <code>git init</code> or removed above the directory, the root moves at the next look for changes.</p>
+<h3>Order and hidden files</h3>
+<ul>
+<li>Folders come first, then files.</li>
+<li>Names are in natural order without regard to case: <code>file2</code> comes before <code>file10</code>.</li>
+<li>What <code>.gitignore</code>, <code>.ignore</code> and your global git excludes leave out is not shown. These rules count outside a repository too.</li>
+<li><code>.git</code> is hidden. Other names that start with a dot are shown.</li>
+<li>A symlink to a folder opens like a folder.</li>
+</ul>
+<h3>Colours</h3>
+<table>
+<tr><th>Mark</th><th>Meaning</th></tr>
+<tr><td>Yellow name</td><td>The file is modified, or something in the folder is</td></tr>
+<tr><td>Green name</td><td>The file is new or untracked, or something in the folder is and nothing there is modified</td></tr>
+<tr><td>Mint bar</td><td>The file is open in the editor of the focused pane</td></tr>
+<tr><td>Mint frame</td><td>The selected row, while the sidebar has the keys</td></tr>
+</table>
+<p>The colours come from the same <code>git status</code> that the <a href="status-bar.html">status bar</a> uses. With more than 5,000 changed files the names are not coloured.</p>
+<p>A small dot before a file name tells its kind:</p>
+<table>
+<tr><th>Dot</th><th>Files</th></tr>
+<tr><td>Orange</td><td><code>rs</code> <code>c</code> <code>h</code> <code>cc</code> <code>cpp</code> <code>hpp</code> <code>go</code> <code>swift</code> <code>zig</code> <code>m</code></td></tr>
+<tr><td>Blue</td><td><code>js</code> <code>mjs</code> <code>ts</code> <code>tsx</code> <code>jsx</code> <code>py</code> <code>rb</code> <code>php</code> <code>java</code> <code>kt</code> <code>lua</code> <code>ex</code> <code>exs</code></td></tr>
+<tr><td>Violet</td><td><code>toml</code> <code>json</code> <code>yaml</code> <code>yml</code> <code>lock</code> <code>xml</code> <code>ini</code> <code>cfg</code> <code>conf</code> <code>plist</code></td></tr>
+<tr><td>Mint</td><td><code>sh</code> <code>zsh</code> <code>bash</code> <code>fish</code></td></tr>
+<tr><td>Light</td><td><code>md</code> <code>txt</code> <code>rst</code> <code>adoc</code></td></tr>
+<tr><td>Grey</td><td>All others</td></tr>
+</table>
+<h3>When there is nothing to show</h3>
+<table>
+<tr><th>Text</th><th>Meaning</th></tr>
+<tr><td><code>Reading…</code></td><td>The folder is being read</td></tr>
+<tr><td><code>Empty</code></td><td>The folder has nothing in it that is shown</td></tr>
+<tr><td><code>No directory</code></td><td>The directory of the pane is not known</td></tr>
+</table>
+
+<h2>Mouse</h2>
+<p class="src">Source: <code>src/app/mouse.rs</code>, <code>src/app/sidepanels.rs</code></p>
+<table>
+<tr><th>Mouse</th><th>Action</th></tr>
+<tr><td>Click on a folder</td><td>Open or close it</td></tr>
+<tr><td>Click on a file</td><td>Open it in a new tab, in the <a href="editor.html">editor</a> or as a <a href="preview.html">preview</a></td></tr>
+<tr><td><kbd>⌘</kbd>-click or middle click on a folder</td><td>Open a new tab with a shell in it</td></tr>
+<tr><td>Right click or <kbd>⌃</kbd>-click</td><td>Open the menu</td></tr>
+<tr><td>Wheel</td><td>Scroll the tree</td></tr>
+<tr><td>Drag the right edge</td><td>Change the width</td></tr>
+</table>
+<p>When a tab of the window has the file open in the editor already, that tab is selected. NyX finds it also through a symlink, a hard link, or a name written with other case or accents, when the volume takes these as the same file. This includes an editor you started with <code>nyx edit</code>.</p>
+<p>Images open as previews. Markdown, HTML and CSV files follow <code>[preview] open</code> in the <a href="configuration.html">configuration</a>.</p>
+<p>Files cannot be dragged in the tree, and there is no filter field. To find a file by name, use the <a href="finder.html">finder</a>.</p>
+
+<h2>Keys</h2>
+<p class="src">Source: <code>src/app/sidepanels.rs</code>, <code>src/sidebar.rs</code> (<code>Tree</code>)</p>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd> gives the keys to the sidebar and shows it when it is hidden. A click in the sidebar gives it the keys too.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd></td><td>Previous row, next row</td></tr>
+<tr><td><kbd>→</kbd></td><td>Open the folder. When it is open: go to its first entry</td></tr>
+<tr><td><kbd>←</kbd></td><td>Close the folder. When it is closed, or on a file: go to the folder above</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Open the file, or open or close the folder</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>Move a page</td></tr>
+<tr><td><kbd>Home</kbd>, <kbd>End</kbd></td><td>First row, last row</td></tr>
+<tr><td>Letters</td><td>Jump to the next name that starts with them</td></tr>
+<tr><td><kbd>Esc</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd>, a click in a pane</td><td>Give the keys back to the pane</td></tr>
+</table>
+<p>Letters typed within 0.9 seconds of each other make one word. After a longer pause a new one starts.</p>
+<p>These act on the selected row, without the menu:</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>F2</kbd></td><td>Rename</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Move to the Trash</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>N</kbd></td><td>New file in the folder, or beside the file</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>New folder, in the same way</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>T</kbd></td><td>On a folder: a terminal tab there. On a file: a new tab as always.</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd></td><td>Reveal in the Finder</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy the path</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy the path from the root</td></tr>
+</table>
+<p>Other <kbd>⌘</kbd> shortcuts work as always. <kbd>⌘</kbd><kbd>V</kbd>, <kbd>⌘</kbd><kbd>A</kbd>, <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>X</kbd> and <kbd>⌘</kbd><kbd>Z</kbd> do nothing, so they cannot change the pane behind. Over NyX's editor, <kbd>⌘</kbd><kbd>S</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>F</kbd> and <kbd>⌘</kbd><kbd>G</kbd> give the keys back and go to the editor. A new tab or split, the search field, and moving to another pane or tab give the keys back too.</p>
+
+<h2>The right-click menu</h2>
+<p class="src">Source: <code>src/sidebar_menu.rs</code> (<code>Item</code>, <code>entries</code>, <code>Menu</code>), <code>src/app/menus.rs</code></p>
+<p>A right click selects the row, gives the sidebar the keys and opens the menu at the pointer. A right click on the empty part, or on the name at the top, opens the menu of the root folder. It has no Rename and no Move to Trash.</p>
+<table>
+<tr><th>Item</th><th>On a file</th><th>On a folder</th><th>Keys</th><th>What it does</th></tr>
+<tr><td>Open</td><td>yes</td><td>no</td><td><kbd>↩</kbd></td><td>The same as a click</td></tr>
+<tr><td>Open with Default App</td><td>yes</td><td>no</td><td></td><td>Opens it in the app macOS uses for it</td></tr>
+<tr><td>New Terminal Tab Here</td><td>no</td><td>yes</td><td><kbd>⌘</kbd><kbd>T</kbd></td><td>A shell in the folder</td></tr>
+<tr><td>New File…</td><td>no</td><td>yes</td><td><kbd>⌘</kbd><kbd>N</kbd></td><td>Asks for a name in the tree</td></tr>
+<tr><td>New Folder…</td><td>no</td><td>yes</td><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd></td><td>Asks for a name in the tree</td></tr>
+<tr><td>Reveal in Finder</td><td>yes</td><td>yes</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd></td><td>Selects it in a Finder window</td></tr>
+<tr><td>Copy Path</td><td>yes</td><td>yes</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td><td>The whole path</td></tr>
+<tr><td>Copy Relative Path</td><td>yes</td><td>yes</td><td><kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td><td>The path from the root; <code>.</code> for the root</td></tr>
+<tr><td>Copy Name</td><td>yes</td><td>yes</td><td></td><td>The name alone</td></tr>
+<tr><td>Rename…</td><td>yes</td><td>yes</td><td><kbd>F2</kbd></td><td>A field on the row</td></tr>
+<tr><td>Move to Trash</td><td>yes</td><td>yes</td><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Asks, then moves it</td></tr>
+</table>
+<h3>Using the menu</h3>
+<ul>
+<li>The first item is highlighted at the start. <kbd>↑</kbd> <kbd>↓</kbd>, or <kbd>⌃</kbd><kbd>P</kbd> <kbd>⌃</kbd><kbd>N</kbd>, move the highlight and go round at the ends.</li>
+<li><kbd>↩</kbd>, a click, or the keys an item shows run it.</li>
+<li><kbd>Esc</kbd> or a click elsewhere closes the menu. A right click on another row opens the menu of that row.</li>
+<li>Other <kbd>⌘</kbd> shortcuts close it and run. The finder, the history, the search field, the glass controls and another tab close it too.</li>
+<li>The menu stays between the title bar and the status bar. When it does not fit, its items scroll, and a small arrow shows that there are more.</li>
+</ul>
+
+<h2>New files, new folders and renaming</h2>
+<p class="src">Source: <code>src/sidebar_menu.rs</code> (<code>Field</code>, <code>check_name</code>, <code>rename</code>), <code>src/app/sidepanels.rs</code></p>
+<p>These put a text field in the tree: on the row itself for a rename, or on a new first row of the folder. A rename starts with the name selected without its extension. For a folder, and for a name such as <code>.gitignore</code>, all of it is selected.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Make or rename it</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave it as it was</td></tr>
+<tr><td><kbd>←</kbd>, <kbd>→</kbd></td><td>Move by a character</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd>, <kbd>Home</kbd>, <kbd>↑</kbd>, <kbd>⌃</kbd><kbd>A</kbd></td><td>Start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>→</kbd>, <kbd>End</kbd>, <kbd>↓</kbd>, <kbd>⌃</kbd><kbd>E</kbd></td><td>End</td></tr>
+<tr><td><kbd>⌫</kbd>, <kbd>⌦</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd></td><td>Delete a character before, after, a word</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌃</kbd><kbd>U</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd>, <kbd>⌘</kbd><kbd>V</kbd></td><td>Select all, paste one line</td></tr>
+</table>
+<p>Only <kbd>↩</kbd> makes or renames something. A click elsewhere or another shortcut drops the field, and that click does nothing else. The field also goes when the file or the folder it belongs to is gone.</p>
+<p>When it worked, the tree shows the change at once and the entry is selected. A new file opens in the editor.</p>
+<h3>Names that are refused</h3>
+<p>The reason shows under the field, and the field stays open.</p>
+<table>
+<tr><th>Message</th><th>Reason</th></tr>
+<tr><td><code>Type a name</code></td><td>The name is empty</td></tr>
+<tr><td><code>A name cannot contain “/”</code></td><td>It has a slash</td></tr>
+<tr><td><code>“..” is not a name you can use</code></td><td>It is <code>.</code> or <code>..</code></td></tr>
+<tr><td><code>The name is too long</code></td><td>It has more than 255 bytes</td></tr>
+<tr><td><code>“x” already exists here</code></td><td>The folder has that name, also as a broken symlink or another hard link to the same file</td></tr>
+</table>
+<p>Errors of the disk show in the same place. Nothing is ever written over: a file is made only if it is new, and a rename uses the system call that fails when the target exists. Changing only the case or the Unicode form of a name works on volumes that ignore these.</p>
+<h3>Special cases</h3>
+<ul>
+<li>A name that the ignore rules hide is made all the same. It is not shown, and a note says <code>“x” is hidden by .gitignore</code>.</li>
+<li>A symlink is renamed or moved to the Trash itself, never what it points to.</li>
+<li>The root, and any folder it is in, cannot be renamed or moved to the Trash, also not when you reach it through a symlink: <code>That is the sidebar's root, or a folder it is in</code>.</li>
+<li>A name that is not UTF-8 shows with a <code>�</code>. Its menu has only the three Copy items, and the note says <code>“x” is not named in UTF-8, so it can only be copied from here</code>.</li>
+</ul>
+<div class="note"><p>A tab that has a renamed file open keeps the old name, and the editor goes on saving to the old path. Close the tab and open the file again. The same is true for files in a renamed folder.</p></div>
+
+<h2>Move to Trash</h2>
+<p class="src">Source: <code>src/sidebar_menu.rs</code> (<code>Job</code>), <code>src/app/menus.rs</code></p>
+<p>NyX asks first. The question has no default button: <kbd>↩</kbd> does nothing, <kbd>Esc</kbd> cancels, and only a click on Move to Trash goes on. The entry goes to the Trash of macOS, and you can put it back from there.</p>
+<h3>Notes</h3>
+<p>When moving, opening or revealing fails, a note at the bottom of the sidebar gives the reason, such as <code>Could not move “x” to the Trash: …</code>. It stays for 8 seconds. A click on it, or the next key, puts it away.</p>
+
+<h2>How it works inside</h2>
+<p class="src">Source: <code>src/sidebar.rs</code> (<code>Sidebar</code>, <code>Tree</code>, <code>Listing</code>), <code>src/ui/sidebar.rs</code></p>
+<h3>Types</h3>
+<table>
+<tr><th>Type</th><th>What it is</th></tr>
+<tr><td><code>Sidebar</code></td><td>The sidebar of one window: open or not, width, focus, note, field, and its trees</td></tr>
+<tr><td><code>Tree</code></td><td>One root: listings, open folders, the rows, the selection and the scroll position</td></tr>
+<tr><td><code>Listing</code></td><td>The entries of one folder, with the time the folder last changed</td></tr>
+<tr><td><code>Target</code>, <code>Item</code>, <code>Menu</code></td><td>What the right-click menu is about, its items, and its state</td></tr>
+<tr><td><code>Field</code></td><td>The text field for a name</td></tr>
+<tr><td><code>SidebarView</code></td><td>The rows in sight, ready to be drawn. The drawing code knows nothing of the disk.</td></tr>
+</table>
+<h3>Reading folders</h3>
+<p>A folder is read only when it is opened. The reading is done on the thread <code>nyx-sidebar</code>, so the window does not wait for a folder with tens of thousands of files. The <code>ignore</code> crate applies the ignore rules. The result goes into an inbox, and the main loop is woken to take it (<code>Sidebar::poll</code>).</p>
+<p>Every two seconds, while the window has the focus, the times of the open folders are compared with the ones read before. Only folders that changed are read again. The end of a command at a prompt can also start such a look (see <a href="history.html">History and the prompt</a>).</p>
+<p>NyX changes a listing itself right after it made, renamed or moved a file. Each such change gives the folder a new stamp, and the answer of a read that began before it is dropped. So an old answer cannot bring back a file that was just removed.</p>
+<h3>File jobs</h3>
+<p>Moving to the Trash, opening with the default app and revealing in the Finder run on the thread <code>nyx-files</code>. A slow or lost network volume does not hold up the window.</p>
+<h3>Limits</h3>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Entries read of one folder</td><td>100,000</td></tr>
+<tr><td>Trees kept whole</td><td>32, the ones shown last</td></tr>
+<tr><td>Older roots whose open folders and selection are remembered</td><td>256</td></tr>
+<tr><td>Changed files that colour the tree</td><td>5,000</td></tr>
+<tr><td>Time between two looks for changes</td><td>2 seconds</td></tr>
+</table>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal engine - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Terminal engine</h1>
+<p class="lead">How <code>nyx-vt</code> turns a stream of bytes from a program into a grid of cells, and every escape sequence it understands. This page is for someone reading the code.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/lib.rs</code>, <code>crates/nyx-vt/README.md</code></p>
+<p><code>nyx-vt</code> is a library with no window, no threads and no input or output of its own. The host gives it bytes; it updates a grid, collects events for the host and collects replies for the program. It has no dependencies at run time. <code>alacritty_terminal</code> 0.26.0 is a development dependency, used as the reference in the differential tests and the benchmark.</p>
+<p>One pass through the engine looks like this:</p>
+<pre><code>bytes from the PTY
+   |
+   v
+Parser           state machine; finds text, controls and sequences
+   |  Actor trait
+   v
+Terminal         modes, cursor, colours, tab stops, two screens
+   |
+   +--&gt; Grid     rows of cells, scrollback, reflow
+   +--&gt; events   title, bell, clipboard, working directory ...
+   +--&gt; replies  bytes to write back to the program
+   +--&gt; damage   which rows the renderer must copy again</code></pre>
+
+<h3>Modules</h3>
+<table>
+<tr><th>File</th><th>What it holds</th></tr>
+<tr><td><code>parser.rs</code></td><td>The byte-level state machine and the <code>Actor</code> trait it calls.</td></tr>
+<tr><td><code>cell.rs</code></td><td>The 16-byte cell, its flags, underline styles and rare per-cell data.</td></tr>
+<tr><td><code>color.rs</code></td><td>Packed colours, the palette, colour specifications.</td></tr>
+<tr><td><code>charset.rs</code></td><td>Character sets G0 to G3 and the shifts between them.</td></tr>
+<tr><td><code>grid.rs</code></td><td>Rows, the ring buffer with scrollback, scrolling and reflow.</td></tr>
+<tr><td><code>modes.rs</code></td><td>The <code>TermMode</code> bit set.</td></tr>
+<tr><td><code>selection.rs</code></td><td>Mouse selection and the text it covers.</td></tr>
+<tr><td><code>links.rs</code></td><td>Finding the link under a cell.</td></tr>
+<tr><td><code>graphics.rs</code></td><td>Hooks for inline images and the placement lists.</td></tr>
+<tr><td><code>event.rs</code></td><td>Events for the host.</td></tr>
+<tr><td><code>base64.rs</code></td><td>Encoding and decoding for clipboard and user-variable payloads.</td></tr>
+<tr><td><code>unicode/mod.rs</code>, <code>unicode/tables.rs</code></td><td>Character widths and emoji properties. The tables are generated.</td></tr>
+<tr><td><code>term/mod.rs</code></td><td>The public <code>Terminal</code>, its settings, resize, damage and accessors.</td></tr>
+<tr><td><code>term/print.rs</code></td><td>Writing text into the grid.</td></tr>
+<tr><td><code>term/control.rs</code></td><td>C0, C1, ESC and CSI handling, modes and SGR.</td></tr>
+<tr><td><code>term/strings.rs</code></td><td>OSC, DCS and APC handling, and applying graphics commands.</td></tr>
+</table>
+
+<h3>Using it</h3>
+<pre><code>use nyx_vt::{Config, Terminal};
+
+let mut term = Terminal::new(80, 24, Config::default());
+term.set_cell_size_px(10, 20);
+term.advance(b"\x1b[1mhello\x1b[0m\r\n");
+for event in term.drain_events() { /* title, bell, ... */ }
+let reply = term.take_replies();   // write these to the PTY</code></pre>
+<p>In the app, bytes do not go straight to <code>Terminal::advance</code>. They go through <code>nyx_images::Images::advance</code>, which calls it. See <a href="images.html">Inline images</a> and <a href="pty.html">Pseudo-terminal</a>.</p>
+
+<h2>Parser</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/parser.rs</code></p>
+<p>The parser follows the well-known state machine for DEC terminals. It can stop after any byte and go on with the next call, so it does not matter how the input is cut into reads. It knows nothing of the terminal: it calls the methods of an <code>Actor</code>, which <code>Terminal</code> provides.</p>
+
+<h3>States</h3>
+<table>
+<tr><th>State</th><th>Meaning</th></tr>
+<tr><td><code>Ground</code></td><td>Ordinary text.</td></tr>
+<tr><td><code>Escape</code>, <code>EscapeIntermediate</code></td><td>After ESC, and after its intermediate bytes.</td></tr>
+<tr><td><code>CsiEntry</code>, <code>CsiParam</code>, <code>CsiIntermediate</code></td><td>Inside a control sequence.</td></tr>
+<tr><td><code>CsiIgnore</code></td><td>A malformed control sequence, skipped to its final byte.</td></tr>
+<tr><td><code>DcsEntry</code>, <code>DcsParam</code>, <code>DcsIntermediate</code>, <code>DcsPassthrough</code>, <code>DcsIgnore</code></td><td>The same for device control strings, plus their body.</td></tr>
+<tr><td><code>OscString</code></td><td>An operating system command.</td></tr>
+<tr><td><code>ApcString</code></td><td>An application program command (kitty graphics).</td></tr>
+<tr><td><code>IgnoreString</code></td><td>SOS and PM strings, read and thrown away.</td></tr>
+</table>
+
+<h3>The Actor trait</h3>
+<table>
+<tr><th>Method</th><th>Called for</th></tr>
+<tr><td><code>print_ascii</code></td><td>A run of printable ASCII bytes.</td></tr>
+<tr><td><code>print_chars</code></td><td>A run of decoded characters.</td></tr>
+<tr><td><code>execute</code></td><td>A control character.</td></tr>
+<tr><td><code>esc_dispatch</code>, <code>csi_dispatch</code></td><td>A complete ESC or CSI sequence.</td></tr>
+<tr><td><code>string_mode</code></td><td>The start of a string; the answer says whether to buffer, stream or discard it.</td></tr>
+<tr><td><code>osc_dispatch</code>, <code>dcs_dispatch</code>, <code>apc_dispatch</code></td><td>A complete buffered string.</td></tr>
+<tr><td><code>stream_data</code>, <code>stream_end</code></td><td>Pieces of a streamed string, and its end.</td></tr>
+</table>
+<p><code>string_mode</code> is asked with the head of the string: what comes before the first <code>;</code>, at most 32 bytes. Image payloads are streamed, so they are never held in the parser. Strings no one wants are discarded without being stored.</p>
+
+<h3>Limits</h3>
+<table>
+<tr><th>Limit</th><th>Value</th><th>What happens past it</th></tr>
+<tr><td>Parameters in a sequence, with sub-parameters</td><td>32</td><td>The sequence is dropped.</td></tr>
+<tr><td>Intermediate bytes</td><td>2</td><td>The sequence is dropped.</td></tr>
+<tr><td>Parameter value</td><td>65535</td><td>The value is capped.</td></tr>
+<tr><td>Buffered string</td><td>8 MiB by default (<code>Config::max_string_len</code>, at least 64 bytes)</td><td>The string is dropped.</td></tr>
+<tr><td>Clipboard string (OSC 52)</td><td>256 MiB</td><td>The string is dropped.</td></tr>
+</table>
+<p>The string buffer grows by doubling. After a payload that made it larger than 1 MiB, its memory is freed.</p>
+
+<h3>How strings and broken sequences end</h3>
+<ul>
+<li>BEL ends an OSC string only. ESC ends any string; the usual end is ST, <code>ESC \</code>.</li>
+<li>CAN and SUB abort a sequence or a string.</li>
+<li>C0 controls inside a CSI sequence are executed at once, and the sequence goes on.</li>
+<li>A non-ASCII byte inside a CSI or DCS header makes the parser ignore the rest of that sequence. Inside an ESC sequence it abandons the sequence.</li>
+</ul>
+
+<h3>UTF-8</h3>
+<p>Text is decoded as UTF-8. Each maximal part of a broken sequence becomes one U+FFFD. A sequence split between two reads is put together again.</p>
+<p>C1 controls are accepted only as code points U+0080 to U+009F, that is, encoded in UTF-8. A raw byte in 0x80 to 0x9F is broken UTF-8 and becomes U+FFFD.</p>
+
+<h3>Speed</h3>
+<p>The parser spends most of its time in a few bulk loops:</p>
+<ul>
+<li><code>printable_ascii_len</code> and <code>no_controls_len</code> look at eight bytes at a time in one 64-bit word.</li>
+<li><code>ground</code> hands whole runs of ASCII to the terminal.</li>
+<li><code>ground_utf8</code> decodes into a buffer of 128 characters before calling the terminal.</li>
+<li><code>csi_params</code> reads parameters without going through the state machine byte by byte.</li>
+<li><code>string_bulk</code> copies string bodies in large pieces.</li>
+</ul>
+
+<h2>Cells</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/cell.rs</code></p>
+<p>A cell takes 16 bytes, so a row is a flat array that copies and clears fast.</p>
+<table>
+<tr><th>Offset</th><th>Field</th><th>Content</th></tr>
+<tr><td>0</td><td><code>ch</code></td><td>The character.</td></tr>
+<tr><td>4</td><td><code>fg</code></td><td>Foreground colour, packed.</td></tr>
+<tr><td>8</td><td><code>bg</code></td><td>Background colour, packed.</td></tr>
+<tr><td>12</td><td><code>flags</code></td><td>16 bits of style and layout.</td></tr>
+<tr><td>14</td><td><code>extra</code></td><td>0, or 1 plus an index into the row's side storage.</td></tr>
+</table>
+
+<h3>Flags</h3>
+<table>
+<tr><th>Bit</th><th>Flag</th><th>Meaning</th></tr>
+<tr><td>0</td><td><code>BOLD</code></td><td>Bold.</td></tr>
+<tr><td>1</td><td><code>DIM</code></td><td>Faint.</td></tr>
+<tr><td>2</td><td><code>ITALIC</code></td><td>Italic.</td></tr>
+<tr><td>3&ndash;5</td><td>underline style</td><td>0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed.</td></tr>
+<tr><td>6</td><td><code>BLINK</code></td><td>Blinking.</td></tr>
+<tr><td>7</td><td><code>INVERSE</code></td><td>Foreground and background swapped.</td></tr>
+<tr><td>8</td><td><code>HIDDEN</code></td><td>Not shown.</td></tr>
+<tr><td>9</td><td><code>STRIKE</code></td><td>Struck out.</td></tr>
+<tr><td>10</td><td><code>WIDE</code></td><td>First half of a two-cell character.</td></tr>
+<tr><td>11</td><td><code>WIDE_SPACER</code></td><td>Second half of a two-cell character.</td></tr>
+<tr><td>12</td><td><code>LEADING_SPACER</code></td><td>Left blank at the end of a line because a wide character did not fit.</td></tr>
+<tr><td>13</td><td><code>OVERLINE</code></td><td>Line above.</td></tr>
+</table>
+<div class="note">The engine stores more than the renderer draws. The renderer draws every underline style as one straight line in the text colour, and does not draw blinking, overline or reverse video (mode 5). See <a href="rendering.html">Rendering</a>.</div>
+
+<h3>Rare data</h3>
+<p>Few cells need more than a character and a style. Those that do point to a <code>CellExtra</code> kept by their row:</p>
+<ul>
+<li><code>zerowidth</code>: combining marks and the rest of an emoji sequence, at most 32 characters;</li>
+<li><code>hyperlink</code>: a shared <code>Hyperlink</code> with its <code>id</code> and <code>uri</code>;</li>
+<li><code>underline_color</code>: the colour set with SGR 58.</li>
+</ul>
+<p>A row clears out unused entries when it holds more than twice its columns plus eight. Erased cells take the current background colour, as xterm does.</p>
+
+<h2>Colours</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/color.rs</code></p>
+<p>A <code>Color</code> is one 32-bit number. The top byte says what it is: 0 the default colour, 1 a palette index, 2 a 24-bit colour. The low 24 bits hold the value. A cell keeps the index rather than the resolved colour, so a palette change recolours text already on screen.</p>
+<p>The <code>Palette</code> has two layers: the theme the host sets with <code>set_theme</code>, and changes the program made with OSC sequences. Resetting a colour removes the program's change and shows the theme again. The layers cover 256 entries, the default foreground and background, and the cursor. Without a theme the foreground is <code>#d8d8d8</code> and the background <code>#181818</code>. The default table holds the 16 ANSI colours, a 6&times;6&times;6 cube and 24 greys.</p>
+
+<h3>Colour specifications</h3>
+<table>
+<tr><th>Form</th><th>Meaning</th></tr>
+<tr><td><code>rgb:R/G/B</code></td><td>One to four hex digits for each part, scaled to 8 bits.</td></tr>
+<tr><td><code>#RGB</code>, <code>#RRGGBB</code>, <code>#RRRGGGBBB</code>, <code>#RRRRGGGGBBBB</code></td><td>The most significant bits of each part.</td></tr>
+<tr><td><code>rgbi:R/G/B</code></td><td>Numbers from 0 to 1.</td></tr>
+</table>
+<p>Colour names are not supported. Replies always use <code>rgb:RRRR/GGGG/BBBB</code>.</p>
+
+<h2>Grid and scrollback</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/grid.rs</code></p>
+<p>The visible screen and its scrollback live in one ring of rows. Row 0 of the ring is the oldest line of history; the last rows are the screen. Once the history is full, scrolling by a line takes the oldest row, clears it and uses it as the new bottom row. Nothing is allocated and no row moves.</p>
+<p>Lines are named in three ways:</p>
+<table>
+<tr><th>Name</th><th>Meaning</th></tr>
+<tr><td>Screen line</td><td>0 is the top of the screen; negative numbers go up into the scrollback.</td></tr>
+<tr><td>Viewport row</td><td>0 is the top row shown, which depends on how far the view is scrolled back.</td></tr>
+<tr><td>Absolute line</td><td>The number of lines ever scrolled off, plus the screen line. It stays the same as the text moves up, so selections, marks and image placements use it.</td></tr>
+</table>
+
+<h3>Rows</h3>
+<p>Each <code>Row</code> holds its cells, the side storage described above, whether the line continues on the next row (soft wrap), and a prompt mark. It also remembers which part may hold something other than blanks, so clearing a row touches only that part.</p>
+
+<h3>Scrolling</h3>
+<ul>
+<li>Lines go to the scrollback when they leave the top of a region that starts at the top of the main screen.</li>
+<li>Lines removed with DL are gone; they never go to the scrollback.</li>
+<li>The alternate screen has no scrollback.</li>
+<li>When the view is scrolled back, it stays on its text while new output arrives.</li>
+<li>Clearing the whole main screen (ED 2) first moves the used rows into the scrollback, so the text is not lost.</li>
+</ul>
+
+<h2>Resizing and reflow</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/grid.rs</code>, <code>crates/nyx-vt/src/term/mod.rs</code></p>
+<p><code>Terminal::resize</code> takes columns and lines, at least 1 by 1.</p>
+<table>
+<tr><th>Case</th><th>What happens</th></tr>
+<tr><td>Height only, or the alternate screen</td><td><code>resize_plain</code>. A shorter screen first drops blank rows below the cursor, then pushes top rows into the history. A taller one takes rows back from the history. Text is not rewrapped.</td></tr>
+<tr><td>Width change on the main screen</td><td><code>resize_reflow</code>. Soft-wrapped lines are joined and wrapped again at the new width.</td></tr>
+</table>
+<p>During a reflow:</p>
+<ul>
+<li>the top line of the screen stays, and longer text flows into blank rows below;</li>
+<li>text below the cursor is never dropped;</li>
+<li>a view that is scrolled back stays on its text;</li>
+<li>the cursor, the saved cursor, prompt marks and image placements move with their line.</li>
+</ul>
+<p>A resize clears the selection.</p>
+
+<h3>Prompts</h3>
+<p>A shell with integration marks its prompt with OSC 133. The engine uses the marks in two ways when the width changes.</p>
+<ul>
+<li><strong>An open prompt</strong>, where the shell is waiting for input, is cleared from its first row down, and the cursor goes to its start. The shell then redraws it in the right place. <code>OSC 133;A;redraw=0</code> turns this off. <code>redraw=last</code> limits it to the last line.</li>
+<li><strong>A finished prompt</strong> that fills the line to the right edge has a left part, a gap and a right part. The engine remembers the gap, and a later reflow makes it wider or narrower so the right part stays at the edge instead of wrapping. The gap must be at least two blanks.</li>
+</ul>
+<p>How the shell sends these marks is described in <a href="status-bar.html">Status bar</a> and <a href="configuration.html">Configuration</a>.</p>
+
+<h2>The terminal</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/mod.rs</code></p>
+<p>A <code>Terminal</code> has two screens. Each has its own grid, saved cursor, image placements and keyboard flags. One cursor serves both.</p>
+
+<h3>Settings</h3>
+<table>
+<tr><th>Field of <code>Config</code></th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>scrollback</code></td><td>10,000</td><td>Lines of history on the main screen.</td></tr>
+<tr><td><code>cursor_shape</code></td><td>Block</td><td>Shape until a program changes it.</td></tr>
+<tr><td><code>cursor_blinking</code></td><td>false</td><td>Whether that cursor blinks.</td></tr>
+<tr><td><code>allow_clipboard_read</code></td><td>false</td><td>Whether a program may read the clipboard with OSC 52.</td></tr>
+<tr><td><code>allow_clipboard_write</code></td><td>true</td><td>Whether a program may set it.</td></tr>
+<tr><td><code>max_string_len</code></td><td>8 MiB</td><td>Longest buffered string.</td></tr>
+<tr><td><code>sync_timeout</code></td><td>150 ms</td><td>Longest a synchronized update may hold back drawing.</td></tr>
+<tr><td><code>version_string</code></td><td><code>nyx-vt(VERSION)</code></td><td>Answer to XTVERSION.</td></tr>
+<tr><td><code>word_separators</code></td><td>Punctuation, brackets, quotes, space and tab</td><td>Where a word selection stops.</td></tr>
+<tr><td><code>kitty_keyboard</code></td><td>false</td><td>Whether the kitty keyboard protocol is answered.</td></tr>
+<tr><td><code>quirks</code></td><td>all off</td><td>Compatibility switches for the tests; see <a href="#quirks">Quirks</a>.</td></tr>
+</table>
+<p>The app sets only two of these: the scrollback from its configuration, and the version string, which is <code>nyx</code> and its version unless <code>terminal_name</code> is set. Everything else keeps its default. So in the app a program cannot read the clipboard with OSC 52, and the kitty keyboard protocol is not offered.</p>
+
+<h3>Main methods</h3>
+<table>
+<tr><th>Group</th><th>Methods</th></tr>
+<tr><td>Input and output</td><td><code>advance</code>, <code>drain_events</code>, <code>take_replies</code>, <code>has_replies</code>, <code>clipboard_reply</code></td></tr>
+<tr><td>Size</td><td><code>resize</code>, <code>set_cell_size_px</code>, <code>cols</code>, <code>lines</code></td></tr>
+<tr><td>Scrollback</td><td><code>set_scrollback</code>, <code>clear_history</code>, <code>history_len</code>, <code>scroll_display</code>, <code>display_offset</code></td></tr>
+<tr><td>Reading text</td><td><code>viewport_row</code>, <code>row</code>, <code>cell</code>, <code>cell_extra</code>, <code>line_chars</code>, <code>grid</code></td></tr>
+<tr><td>Positions</td><td><code>abs_line</code>, <code>line_of_abs</code>, <code>scroll_region</code>, <code>is_tab_stop</code></td></tr>
+<tr><td>State</td><td><code>cursor</code>, <code>mode</code>, <code>palette</code>, <code>palette_mut</code>, <code>title</code>, <code>cwd</code>, <code>keyboard_flags</code>, <code>is_alt_screen</code>, <code>alt_screen_clears</code>, <code>resets</code>, <code>semantic_marks</code></td></tr>
+<tr><td>Drawing</td><td><code>damage</code>, <code>reset_damage</code>, <code>mark_fully_damaged</code>, <code>sync_pending</code>, <code>sync_deadline</code></td></tr>
+<tr><td>Images</td><td><code>set_graphics_handler</code>, <code>apply_graphics</code>, <code>placements</code>, <code>visible_placements</code></td></tr>
+<tr><td>Selection and links</td><td><code>start_selection</code>, <code>update_selection</code>, <code>clear_selection</code>, <code>has_selection</code>, <code>selection_range</code>, <code>selection_to_string</code>, <code>link_at</code></td></tr>
+</table>
+<p>The cursor shapes are block, underline, beam, hollow block and hidden. Programs cannot ask for the hollow block; hosts draw it in unfocused windows.</p>
+
+<h3>Damage</h3>
+<p>The terminal keeps one bit for each screen line, plus one flag for "everything". <code>damage()</code> gives either <code>Damage::Full</code> or the viewport rows that changed. The rows the cursor left and entered are always among them. Scrolling, moving the view, and changing the palette or the selection mark everything. The renderer copies the damaged rows and calls <code>reset_damage</code>.</p>
+
+<h3>Synchronized updates</h3>
+<p>A program sets mode 2026 before it redraws and resets it after. In between, <code>sync_pending</code> is true and the renderer keeps showing the last complete frame. If the program does not finish in time, the update ends on its own; <code>sync_deadline</code> says when.</p>
+
+<h2>Printing text</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/print.rs</code></p>
+<ul>
+<li>ASCII runs are written a row segment at a time.</li>
+<li>After the last column is filled, the cursor waits there. The next character wraps to a new line and marks the row as soft-wrapped. Without autowrap it overwrites the last cell.</li>
+<li>A wide character takes two cells. When only one is left, that cell becomes a leading spacer and the character goes to the next line. Without autowrap, the character is dropped.</li>
+<li>Writing over one half of a wide character blanks the other half.</li>
+<li>Zero-width characters are added to the cell before them.</li>
+<li>Writing on a selected line drops the selection.</li>
+<li>A tab over blank cells is stored in the first of them, so copied text has a tab and not spaces.</li>
+</ul>
+
+<h3>Emoji sequences</h3>
+<p>These join the cell before them, which then holds the whole sequence and is two cells wide:</p>
+<ul>
+<li>a skin tone after a pictograph;</li>
+<li>the second regional indicator of a flag;</li>
+<li>a pictograph after a zero-width joiner;</li>
+<li>U+FE0F after a character with an emoji form, including the keycap bases <code>0</code>&ndash;<code>9</code>, <code>#</code> and <code>*</code>.</li>
+</ul>
+
+<h2>Character widths</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/unicode/mod.rs</code>, <code>crates/nyx-vt/src/unicode/tables.rs</code></p>
+<p>Widths come from Unicode 16.0.0 data in two-stage tables with two bits per character. The first rule that applies wins:</p>
+<ol>
+<li>Controls are 0 wide.</li>
+<li>A few exceptions: U+2D7F, U+FF9E and U+FF9F are 1; U+115F, U+17A4 and U+17D8 are 2.</li>
+<li>Characters that are ignorable by default, extend the character before them, or are Hangul vowels and finals are 0.</li>
+<li>East Asian Wide and Fullwidth characters are 2.</li>
+<li>Everything else is 1.</li>
+</ol>
+<p>East Asian Ambiguous characters are therefore one cell wide. <code>cluster_width</code> measures a string as the terminal would print it, with emoji sequences joined.</p>
+<p>To make the tables again, run the generator from <code>crates/nyx-vt</code>:</p>
+<pre><code>python3 tools/gen_unicode.py --download DIR   # fetch the data files first
+python3 tools/gen_unicode.py DIR              # use files already in DIR</code></pre>
+
+<h2>Character sets</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/charset.rs</code></p>
+<table>
+<tr><th>Final byte</th><th>Set</th></tr>
+<tr><td><code>B</code></td><td>ASCII</td></tr>
+<tr><td><code>0</code></td><td>DEC Special Graphics (line drawing)</td></tr>
+<tr><td><code>A</code></td><td>UK: <code>#</code> prints as &pound;</td></tr>
+</table>
+<p>A program assigns a set to G0, G1, G2 or G3 and then shifts to it: SI and SO select G0 and G1, LS2 and LS3 select G2 and G3, and SS2 and SS3 take one character from G2 or G3.</p>
+
+<h2>Escape sequences</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/control.rs</code>, <code>crates/nyx-vt/src/term/strings.rs</code></p>
+<p>These tables list what the code handles. A missing or zero count usually means 1. Anything not listed is ignored.</p>
+
+<h3>C0 controls</h3>
+<table>
+<tr><th>Control</th><th>Effect</th></tr>
+<tr><td>BEL</td><td>Sends a <code>Bell</code> event.</td></tr>
+<tr><td>BS</td><td>Moves the cursor left by one.</td></tr>
+<tr><td>HT</td><td>Moves to the next tab stop. Stops are every 8 columns at first.</td></tr>
+<tr><td>LF, VT, FF</td><td>Moves down, scrolling at the bottom of the region. In linefeed mode it also returns to column 0.</td></tr>
+<tr><td>CR</td><td>Moves to the start of the line.</td></tr>
+<tr><td>SO, SI</td><td>Selects G1, G0.</td></tr>
+<tr><td>CAN, SUB</td><td>Aborts the current sequence.</td></tr>
+<tr><td>ESC</td><td>Starts a sequence.</td></tr>
+</table>
+<p>NUL, DEL and all other C0 controls are ignored.</p>
+
+<h3>C1 controls</h3>
+<p>Accepted as code points encoded in UTF-8. They do the same as ESC and the letter shown.</p>
+<table>
+<tr><th>Code point</th><th>Name</th><th>Same as</th></tr>
+<tr><td>U+0084</td><td>IND</td><td><code>ESC D</code></td></tr>
+<tr><td>U+0085</td><td>NEL</td><td><code>ESC E</code></td></tr>
+<tr><td>U+0088</td><td>HTS</td><td><code>ESC H</code></td></tr>
+<tr><td>U+008D</td><td>RI</td><td><code>ESC M</code></td></tr>
+<tr><td>U+008E, U+008F</td><td>SS2, SS3</td><td><code>ESC N</code>, <code>ESC O</code></td></tr>
+<tr><td>U+0090</td><td>DCS</td><td><code>ESC P</code></td></tr>
+<tr><td>U+0098, U+009E</td><td>SOS, PM</td><td>A string that is ignored.</td></tr>
+<tr><td>U+009A</td><td>DECID</td><td><code>ESC Z</code></td></tr>
+<tr><td>U+009B</td><td>CSI</td><td><code>ESC [</code></td></tr>
+<tr><td>U+009C</td><td>ST</td><td><code>ESC \</code></td></tr>
+<tr><td>U+009D</td><td>OSC</td><td><code>ESC ]</code></td></tr>
+<tr><td>U+009F</td><td>APC</td><td><code>ESC _</code></td></tr>
+</table>
+
+<h3>ESC sequences</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Effect</th></tr>
+<tr><td><code>ESC 7</code></td><td>DECSC</td><td>Saves the cursor, style, character sets and origin mode.</td></tr>
+<tr><td><code>ESC 8</code></td><td>DECRC</td><td>Restores them.</td></tr>
+<tr><td><code>ESC D</code></td><td>IND</td><td>Moves down, scrolling if needed.</td></tr>
+<tr><td><code>ESC E</code></td><td>NEL</td><td>Moves to the start of the next line.</td></tr>
+<tr><td><code>ESC H</code></td><td>HTS</td><td>Sets a tab stop at the cursor.</td></tr>
+<tr><td><code>ESC M</code></td><td>RI</td><td>Moves up, scrolling down at the top.</td></tr>
+<tr><td><code>ESC N</code>, <code>ESC O</code></td><td>SS2, SS3</td><td>Takes the next character from G2, G3.</td></tr>
+<tr><td><code>ESC n</code>, <code>ESC o</code></td><td>LS2, LS3</td><td>Selects G2, G3.</td></tr>
+<tr><td><code>ESC Z</code></td><td>DECID</td><td>Asks for the device attributes.</td></tr>
+<tr><td><code>ESC c</code></td><td>RIS</td><td>Resets everything, with the scrollback, palette and title.</td></tr>
+<tr><td><code>ESC =</code>, <code>ESC &gt;</code></td><td>DECKPAM, DECKPNM</td><td>Application keypad on, off.</td></tr>
+<tr><td><code>ESC # 8</code></td><td>DECALN</td><td>Fills the screen with <code>E</code>.</td></tr>
+<tr><td><code>ESC (</code>, <code>)</code>, <code>*</code>, <code>+</code> and a set</td><td>SCS</td><td>Assigns a character set to G0, G1, G2, G3.</td></tr>
+<tr><td><code>ESC \</code></td><td>ST</td><td>Ends a string.</td></tr>
+</table>
+
+<h3>CSI: cursor movement</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Effect</th></tr>
+<tr><td><code>CSI n A</code></td><td>CUU</td><td>Up.</td></tr>
+<tr><td><code>CSI n B</code>, <code>CSI n e</code></td><td>CUD, VPR</td><td>Down.</td></tr>
+<tr><td><code>CSI n C</code>, <code>CSI n a</code></td><td>CUF, HPR</td><td>Right.</td></tr>
+<tr><td><code>CSI n D</code></td><td>CUB</td><td>Left.</td></tr>
+<tr><td><code>CSI n E</code>, <code>CSI n F</code></td><td>CNL, CPL</td><td>To the start of a line below, above.</td></tr>
+<tr><td><code>CSI n G</code>, <code>CSI n `</code></td><td>CHA, HPA</td><td>To a column.</td></tr>
+<tr><td><code>CSI n d</code></td><td>VPA</td><td>To a line.</td></tr>
+<tr><td><code>CSI l ; c H</code>, <code>CSI l ; c f</code></td><td>CUP, HVP</td><td>To a line and column.</td></tr>
+<tr><td><code>CSI n I</code>, <code>CSI n Z</code></td><td>CHT, CBT</td><td>Forward, back by tab stops.</td></tr>
+<tr><td><code>CSI s</code>, <code>CSI u</code></td><td>SCOSC, SCORC</td><td>Saves, restores the cursor.</td></tr>
+</table>
+<p>Up and down stop at the scroll margin when the cursor starts inside the region.</p>
+
+<h3>CSI: editing and scrolling</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Effect</th></tr>
+<tr><td><code>CSI n @</code></td><td>ICH</td><td>Inserts blank cells.</td></tr>
+<tr><td><code>CSI n P</code></td><td>DCH</td><td>Deletes cells.</td></tr>
+<tr><td><code>CSI n X</code></td><td>ECH</td><td>Erases cells in place.</td></tr>
+<tr><td><code>CSI n L</code>, <code>CSI n M</code></td><td>IL, DL</td><td>Inserts, deletes lines in the scroll region.</td></tr>
+<tr><td><code>CSI n J</code>, <code>CSI ? n J</code></td><td>ED</td><td>Erases: 0 below, 1 above, 2 the screen, 3 the scrollback.</td></tr>
+<tr><td><code>CSI n K</code>, <code>CSI ? n K</code></td><td>EL</td><td>Erases in the line: 0 right, 1 left, 2 all.</td></tr>
+<tr><td><code>CSI n S</code>, <code>CSI n T</code></td><td>SU, SD</td><td>Scrolls the region up, down.</td></tr>
+<tr><td><code>CSI n b</code></td><td>REP</td><td>Repeats the last character. Works only right after a printed character.</td></tr>
+<tr><td><code>CSI t ; b r</code></td><td>DECSTBM</td><td>Sets the top and bottom of the scroll region.</td></tr>
+<tr><td><code>CSI n g</code></td><td>TBC</td><td>Clears a tab stop: 0 here, 3 all.</td></tr>
+</table>
+<p>ED 3 sent on the alternate screen clears the main screen's scrollback. An edit that would leave half of a wide character erases the whole character.</p>
+
+<h3>CSI: modes, style and cursor shape</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Effect</th></tr>
+<tr><td><code>CSI n h</code>, <code>CSI n l</code></td><td>SM, RM</td><td>Sets, resets an ANSI mode: 4 (insert) or 20 (linefeed also returns).</td></tr>
+<tr><td><code>CSI ? n h</code>, <code>CSI ? n l</code></td><td>DECSET, DECRST</td><td>Sets, resets a private mode; see the next table.</td></tr>
+<tr><td><code>CSI n $ p</code>, <code>CSI ? n $ p</code></td><td>DECRQM</td><td>Asks for a mode. The answer is 1 set, 2 reset or 0 unknown.</td></tr>
+<tr><td><code>CSI ... m</code></td><td>SGR</td><td>Sets the text style.</td></tr>
+<tr><td><code>CSI n SP q</code></td><td>DECSCUSR</td><td>Cursor shape, 0 to 6.</td></tr>
+<tr><td><code>CSI ! p</code></td><td>DECSTR</td><td>Soft reset.</td></tr>
+</table>
+<p>The soft reset turns off insert, origin, application cursor keys, application keypad and the editor mode. It also resets the margins, style, character sets and saved cursor, and shows the cursor.</p>
+
+<h3>CSI: reports</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Reply</th></tr>
+<tr><td><code>CSI c</code></td><td>DA1</td><td><code>CSI ? 62 ; 22 ; 52 c</code></td></tr>
+<tr><td><code>CSI &gt; c</code></td><td>DA2</td><td><code>CSI &gt; 1 ; 277 ; 0 c</code></td></tr>
+<tr><td><code>CSI = c</code></td><td>DA3</td><td><code>DCS ! | 00000000 ST</code></td></tr>
+<tr><td><code>CSI 5 n</code></td><td>DSR</td><td><code>CSI 0 n</code></td></tr>
+<tr><td><code>CSI 6 n</code></td><td>CPR</td><td>The cursor position, <code>CSI l ; c R</code></td></tr>
+<tr><td><code>CSI ? 6 n</code></td><td>DECXCPR</td><td><code>CSI ? l ; c R</code></td></tr>
+<tr><td><code>CSI &gt; q</code></td><td>XTVERSION</td><td><code>DCS &gt; | version ST</code></td></tr>
+<tr><td><code>CSI 14 t</code></td><td>Text area in pixels</td><td><code>CSI 4 ; h ; w t</code></td></tr>
+<tr><td><code>CSI 16 t</code></td><td>Cell in pixels</td><td><code>CSI 6 ; h ; w t</code></td></tr>
+<tr><td><code>CSI 18 t</code></td><td>Text area in cells</td><td><code>CSI 8 ; lines ; cols t</code></td></tr>
+</table>
+<p><code>CSI 22 t</code> and <code>CSI 23 t</code> save the title on a stack and take it back. The stack holds 10 titles, each cut to 4096 bytes. Other window operations are ignored.</p>
+
+<h3>CSI: kitty keyboard</h3>
+<p>These work only with <code>Config::kitty_keyboard</code>, which the app leaves off.</p>
+<table>
+<tr><th>Sequence</th><th>Effect</th></tr>
+<tr><td><code>CSI ? u</code></td><td>Asks for the current flags.</td></tr>
+<tr><td><code>CSI &gt; flags u</code></td><td>Pushes flags. The stack holds 16 entries for each screen.</td></tr>
+<tr><td><code>CSI &lt; n u</code></td><td>Pops entries.</td></tr>
+<tr><td><code>CSI = flags ; mode u</code></td><td>Mode 1 sets the flags, 2 adds them, 3 removes them.</td></tr>
+</table>
+
+<h3>Private modes</h3>
+<table>
+<tr><th>Mode</th><th>Meaning when set</th></tr>
+<tr><td>1</td><td>Application cursor keys (DECCKM).</td></tr>
+<tr><td>5</td><td>Reverse video (DECSCNM).</td></tr>
+<tr><td>6</td><td>Origin mode: positions count from the scroll region (DECOM).</td></tr>
+<tr><td>7</td><td>Autowrap (DECAWM). On at first.</td></tr>
+<tr><td>9</td><td>X10 mouse reports.</td></tr>
+<tr><td>12</td><td>Blinking cursor.</td></tr>
+<tr><td>25</td><td>Cursor shown (DECTCEM). On at first.</td></tr>
+<tr><td>47</td><td>Alternate screen, without clearing it.</td></tr>
+<tr><td>66</td><td>Application keypad (DECNKM).</td></tr>
+<tr><td>1000</td><td>Mouse: presses and releases.</td></tr>
+<tr><td>1002</td><td>Mouse: also movement with a button held.</td></tr>
+<tr><td>1003</td><td>Mouse: all movement.</td></tr>
+<tr><td>1004</td><td>Focus reports.</td></tr>
+<tr><td>1005</td><td>Mouse positions in UTF-8.</td></tr>
+<tr><td>1006</td><td>Mouse positions in SGR form.</td></tr>
+<tr><td>1007</td><td>The wheel sends arrow keys on the alternate screen. On at first.</td></tr>
+<tr><td>1015</td><td>Mouse positions in urxvt form.</td></tr>
+<tr><td>1016</td><td>Mouse positions in SGR form, in pixels.</td></tr>
+<tr><td>1036, 1039</td><td>Alt sends ESC. The state is kept, nothing more.</td></tr>
+<tr><td>1047</td><td>Alternate screen; cleared when leaving it.</td></tr>
+<tr><td>1048</td><td>Saves the cursor; resetting restores it.</td></tr>
+<tr><td>1049</td><td>Saves the cursor and enters a cleared alternate screen; resetting goes back and restores the cursor.</td></tr>
+<tr><td>2004</td><td>Bracketed paste.</td></tr>
+<tr><td>2026</td><td>Synchronized update.</td></tr>
+<tr><td>2048</td><td>Size reports in the input: <code>CSI 48 ; lines ; cols ; height ; width t</code> when set and after each resize.</td></tr>
+<tr><td>5522</td><td>NyX's own: the program is an editor that wants the <kbd>&#8984;</kbd> keys the app would otherwise use.</td></tr>
+</table>
+<p>Some details:</p>
+<ul>
+<li>Mouse tracking is one setting. Setting one of 9, 1000, 1002 and 1003 replaces the others, and resetting any of them turns tracking off. The position formats replace each other too.</li>
+<li>DECRQM answers for every mode in the table but 1036, 1039 and 1048.</li>
+<li>Mode 5522 is used by <a href="editor.html">the built-in editor</a>. It is also turned off by a reset, by leaving the alternate screen, and by the prompt marks A, C and D, so an editor that crashed does not keep the keys.</li>
+</ul>
+
+<h3>SGR</h3>
+<table>
+<tr><th>Code</th><th>Style</th></tr>
+<tr><td>0</td><td>Reset.</td></tr>
+<tr><td>1, 2, 3</td><td>Bold, faint, italic.</td></tr>
+<tr><td>4, <code>4:0</code>&ndash;<code>4:5</code></td><td>Underline; none, single, double, curly, dotted, dashed.</td></tr>
+<tr><td>5, 6</td><td>Blink.</td></tr>
+<tr><td>7, 8, 9</td><td>Inverse, hidden, struck out.</td></tr>
+<tr><td>21</td><td>Double underline.</td></tr>
+<tr><td>22&ndash;25, 27&ndash;29</td><td>Turns off bold and faint, italic, underline, blink; inverse, hidden, strike.</td></tr>
+<tr><td>30&ndash;37, 90&ndash;97</td><td>Foreground, normal and bright.</td></tr>
+<tr><td>40&ndash;47, 100&ndash;107</td><td>Background, normal and bright.</td></tr>
+<tr><td>38, 48, 58</td><td>Foreground, background, underline colour; see below.</td></tr>
+<tr><td>39, 49, 59</td><td>Back to the default of each.</td></tr>
+<tr><td>53, 55</td><td>Overline on, off.</td></tr>
+</table>
+<p>Codes 38, 48 and 58 take a colour in any of these forms. Values above 255 are capped.</p>
+<pre><code>38;5;n          palette index
+38;2;r;g;b      24-bit colour
+38:5:n
+38:2:r:g:b
+38:2:cs:r:g:b   with a colour space, which is ignored</code></pre>
+
+<h3>OSC</h3>
+<p>A reply ends the way the question did, with BEL or ST.</p>
+<table>
+<tr><th>Command</th><th>Effect</th></tr>
+<tr><td><code>0</code>, <code>2</code></td><td>Sets the title. An empty title resets it.</td></tr>
+<tr><td><code>1</code></td><td>Sets the icon name.</td></tr>
+<tr><td><code>4 ; n ; spec</code></td><td>Sets or, with <code>?</code>, asks for palette colours. Several pairs may follow.</td></tr>
+<tr><td><code>7 ; file://host/path</code></td><td>Reports the working directory. A plain absolute path works too.</td></tr>
+<tr><td><code>8 ; params ; uri</code></td><td>Starts a hyperlink; an empty address ends it. <code>id=</code> joins separate parts.</td></tr>
+<tr><td><code>9 ; text</code></td><td>Notification. <code>9;4;</code> (progress) is ignored.</td></tr>
+<tr><td><code>10</code>, <code>11</code>, <code>12</code></td><td>Sets or asks for the foreground, background and cursor colours. Further values go to the next number.</td></tr>
+<tr><td><code>52 ; which ; base64</code></td><td>Sets the clipboard. Reading it needs <code>allow_clipboard_read</code>.</td></tr>
+<tr><td><code>104</code>, <code>110</code>, <code>111</code>, <code>112</code></td><td>Resets the palette, foreground, background and cursor colours.</td></tr>
+<tr><td><code>133 ; A</code></td><td>A prompt starts. Takes <code>redraw=</code>.</td></tr>
+<tr><td><code>133 ; B</code></td><td>The typed command starts.</td></tr>
+<tr><td><code>133 ; C</code></td><td>The command's output starts.</td></tr>
+<tr><td><code>133 ; D ; exit</code></td><td>The command ended, with its exit code if given.</td></tr>
+<tr><td><code>777 ; notify ; title ; body</code></td><td>Notification with a title.</td></tr>
+<tr><td><code>1337 ; File=...</code></td><td>An inline image, streamed to the graphics handler. So are <code>MultipartFile=</code> and <code>FilePart=</code>.</td></tr>
+<tr><td><code>1337 ; CurrentDir=path</code></td><td>Reports the working directory.</td></tr>
+<tr><td><code>1337 ; SetUserVar=name=base64</code></td><td>Sets a user variable, which NyX uses for <a href="status-bar.html">status bar segments</a>.</td></tr>
+</table>
+<p>A user variable's name may have 64 bytes and its value 4096. At most 64 wait for the host; a new value replaces the one waiting under the same name. An OSC 1337 that is not an image may be 64 KiB long.</p>
+
+<h3>DCS and APC</h3>
+<table>
+<tr><th>Sequence</th><th>Name</th><th>Effect</th></tr>
+<tr><td><code>DCS $ q ... ST</code></td><td>DECRQSS</td><td>Asks for a setting: <code>m</code> (style), <code>r</code> (margins), <code>SP q</code> (cursor shape), <code>" q</code> or <code>" p</code>. Others get <code>DCS 0 $ r ST</code>.</td></tr>
+<tr><td><code>DCS + q ... ST</code></td><td>XTGETTCAP</td><td>Answers <code>TN</code> or <code>name</code> (<code>xterm-256color</code>), <code>Co</code> or <code>colors</code> (256) and <code>RGB</code> (8/8/8).</td></tr>
+<tr><td><code>DCS ... q ... ST</code></td><td>Sixel</td><td>Streamed to the graphics handler, which ignores it.</td></tr>
+<tr><td><code>APC G ... ST</code></td><td>Kitty graphics</td><td>Streamed to the graphics handler. See <a href="images.html">Inline images</a>.</td></tr>
+</table>
+
+<h3>Not supported</h3>
+<p>The crate's README lists what was left out on purpose:</p>
+<ul>
+<li>left and right margins, 132-column mode, smooth scroll, reverse wrap, double-height and double-width lines;</li>
+<li>mode 2027, saving and restoring modes, <code>modifyOtherKeys</code>, colour-scheme reports;</li>
+<li>protected cells, rectangular operations, column insert and delete, scrolling left and right;</li>
+<li>colour names, and OSC 3, 5, 6, 13&ndash;19, 22, 50, 105 and 106;</li>
+<li>kitty's OSC 21, 66 and 99;</li>
+<li>C1 controls as raw bytes, VT52 mode, 96-character sets, and moving or resizing the window.</li>
+</ul>
+
+<h2>Events</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/event.rs</code></p>
+<p>The host takes these with <code>drain_events</code> after feeding bytes.</p>
+<table>
+<tr><th>Event</th><th>Sent when</th></tr>
+<tr><td><code>Title</code>, <code>ResetTitle</code></td><td>The title was set, or set to nothing.</td></tr>
+<tr><td><code>IconName</code></td><td>OSC 1 or 0.</td></tr>
+<tr><td><code>Bell</code></td><td>BEL outside a string.</td></tr>
+<tr><td><code>ClipboardStore</code></td><td>A program sets the clipboard.</td></tr>
+<tr><td><code>ClipboardLoad</code></td><td>A program asks for it, where that is allowed. The host answers with <code>clipboard_reply</code>.</td></tr>
+<tr><td><code>CwdChanged</code></td><td>The working directory was reported.</td></tr>
+<tr><td><code>Notification</code></td><td>OSC 9 or 777.</td></tr>
+<tr><td><code>MouseModeChanged</code>, <code>CursorStyleChanged</code>, <code>ColorsChanged</code></td><td>The setting changed.</td></tr>
+<tr><td><code>ScreenChanged</code></td><td>The alternate screen was entered or left.</td></tr>
+<tr><td><code>CommandStarted</code>, <code>CommandFinished</code></td><td>OSC 133 C and D. They carry the line and the exit code.</td></tr>
+<tr><td><code>UserVar</code></td><td>A user variable was set.</td></tr>
+<tr><td><code>SyncEnded</code></td><td>A synchronized update ended.</td></tr>
+</table>
+
+<h2>Selection</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/selection.rs</code></p>
+<table>
+<tr><th>Kind</th><th>Covers</th></tr>
+<tr><td><code>Simple</code></td><td>From one point to another, along the text.</td></tr>
+<tr><td><code>Block</code></td><td>A rectangle.</td></tr>
+<tr><td><code>Semantic</code></td><td>Whole words, up to a word separator.</td></tr>
+<tr><td><code>Lines</code></td><td>Whole lines, with their soft-wrapped parts.</td></tr>
+</table>
+<p>Each end also has a side, left or right half of the cell. Selections are tied to absolute lines, so they follow their text into the scrollback. Writing on their lines, a resize, a switch of screens and ED 2 clear them.</p>
+<p>In the copied text, soft-wrapped lines are joined, blanks at the end of lines are cut, tabs come back as tabs, and combining marks are kept.</p>
+
+<h2>Links</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/links.rs</code></p>
+<p><code>link_at</code> finds the link that covers a cell. A hyperlink set with OSC 8 comes first. Otherwise it looks for an address in the text, following soft wraps up to 64 rows each way.</p>
+<p>These schemes count: <code>https</code>, <code>http</code>, <code>file</code>, <code>ftp</code>, <code>sftp</code>, <code>ssh</code>, <code>git</code>, <code>gemini</code> and <code>gopher</code> with <code>://</code>, and <code>news:</code> and <code>mailto:</code>. Punctuation at the end is not part of the address, and neither is a closing bracket that was not opened in it.</p>
+<p>File paths are found by the app, not the engine. See <a href="paths.html">Paths</a>.</p>
+
+<h2>Graphics hooks</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/graphics.rs</code>, <code>crates/nyx-vt/src/term/strings.rs</code></p>
+<p>The engine does not decode images. It streams payloads to a <code>GraphicsHandler</code> and keeps a list of placements for each screen.</p>
+<table>
+<tr><th>Handler method</th><th>Called</th></tr>
+<tr><td><code>begin(protocol, context)</code></td><td>When a payload starts. The context has the cursor, the size in cells, the cell size in pixels and which screen is active.</td></tr>
+<tr><td><code>data(chunk)</code></td><td>For each piece.</td></tr>
+<tr><td><code>end(aborted, out)</code></td><td>At the end. The handler adds commands to <code>out</code>.</td></tr>
+</table>
+<table>
+<tr><th>Command</th><th>Effect</th></tr>
+<tr><td><code>Place</code></td><td>Puts an image at the cursor and, if asked, moves the cursor past it.</td></tr>
+<tr><td><code>PlaceAt</code></td><td>Puts an image at a given cell.</td></tr>
+<tr><td><code>Delete</code></td><td>Removes placements: all, by image, by placement, at a cell, on a row, in a column, or by z-index.</td></tr>
+<tr><td><code>Reply</code></td><td>Sends bytes to the program.</td></tr>
+</table>
+<p>A placement is tied to an absolute line, so it scrolls with the text, goes into the scrollback and moves in a reflow. It disappears when its rows are cleared or leave the scrollback. A scroll inside a region moves only the placements that lie wholly inside it, and records in <code>clip_top</code> and <code>clip_bottom</code> the rows it cut off.</p>
+
+<h2 id="quirks">Quirks</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/mod.rs</code></p>
+<p>By default the engine follows xterm and the DEC documents. The reference engine in the differential tests differs in some places. Each difference has a switch in <code>Quirks</code>, so the two can be compared cell for cell. The app leaves all of them off.</p>
+<table>
+<tr><th>Switch</th><th>When on</th></tr>
+<tr><td><code>index_keeps_pending_wrap</code></td><td>LF, VT, FF, IND and RI keep a pending wrap.</td></tr>
+<tr><td><code>last_column_write_clears_wrap</code></td><td>Writing the last column marks the row as not wrapped.</td></tr>
+<tr><td><code>drop_stray_c1_bytes</code></td><td>Broken bytes 0x80 to 0x9F are dropped instead of becoming U+FFFD.</td></tr>
+<tr><td><code>delete_lines_at_top_saves_history</code></td><td>Lines deleted at the top go to the scrollback.</td></tr>
+<tr><td><code>clear_screen_always_saves_a_row</code></td><td>ED 2 always pushes at least one row into the scrollback.</td></tr>
+<tr><td><code>cursor_motion_ignores_margins</code></td><td>Moving up and down crosses the scroll margins.</td></tr>
+<tr><td><code>resize_lines_first</code></td><td>The height changes before the reflow, and rows below the cursor may be lost.</td></tr>
+<tr><td><code>ignore_c1_controls</code></td><td>C1 controls in UTF-8 do nothing.</td></tr>
+<tr><td><code>restore_keeps_origin_mode</code></td><td>Restoring the cursor leaves origin mode alone.</td></tr>
+<tr><td><code>cbt_needs_tab_stop</code></td><td>CBT does not move without a tab stop to the left.</td></tr>
+<tr><td><code>origin_reset_keeps_cursor</code></td><td>Resetting origin mode does not home the cursor.</td></tr>
+<tr><td><code>locking_shift_is_global</code></td><td>SI and SO are not saved with the cursor.</td></tr>
+<tr><td><code>edits_keep_wide_halves</code></td><td>Edits may leave half of a wide character.</td></tr>
+<tr><td><code>per_codepoint_width</code></td><td>Emoji sequences are not joined.</td></tr>
+<tr><td><code>mouse_reset_keeps_other_modes</code></td><td>Resetting one mouse mode leaves the others on.</td></tr>
+<tr><td><code>edits_keep_cursor</code></td><td>ICH, DCH, ECH, IL and DL leave the cursor and a pending wrap alone.</td></tr>
+<tr><td><code>tab_wraps_at_margin</code></td><td>A tab with a pending wrap goes to the next line.</td></tr>
+<tr><td><code>alt_screen_keeps_own_cursor</code></td><td>Each screen keeps its own cursor.</td></tr>
+<tr><td><code>rep_after_controls</code></td><td>REP works after controls too.</td></tr>
+</table>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>crates/nyx-vt/tests/</code></p>
+<table>
+<tr><th>File</th><th>Checks</th></tr>
+<tr><td><code>tests/terminal/</code></td><td>Behaviour by topic: damage, editing, images, OSC, prompts, reflow, replies, selection, wide characters, xterm rules.</td></tr>
+<tr><td><code>tests/line_chars.rs</code></td><td>Reading a logical line with its positions.</td></tr>
+<tr><td><code>tests/no_panic.rs</code></td><td>Random input with fixed seeds never panics, and gives the same result however it is split.</td></tr>
+<tr><td><code>tests/differential.rs</code></td><td>The same bytes in this engine and in <code>alacritty_terminal</code> give the same screen.</td></tr>
+</table>
+
+<h3>Differential test</h3>
+<p>With the quirks on, both engines get the same input and their grids are compared. The input is a set of written cases, random sequences with and without resizes, and the benchmark files. A debug build runs 100 random cases and a release build 1,500. The benchmark files are read from <code>NYX_BENCH_DATA</code>; a debug build uses the first 256 KiB of each. A short list of seeds, <code>REFLOW_DIVERGENCES</code>, names the cases where the two are known to reflow differently.</p>
+<pre><code>cargo test -p nyx-vt
+cargo test --release -p nyx-vt --test differential</code></pre>
+<p>One test feeds 300 MiB of clipboard data to check the limit. It is skipped unless asked for:</p>
+<pre><code>cargo test --release -p nyx-vt --lib -- --ignored clipboard</code></pre>
+
+<h3>Fuzzing</h3>
+<p class="src">Source: <code>crates/nyx-vt/fuzz/</code></p>
+<p>The fuzz target is a workspace of its own and needs <code>cargo-fuzz</code>. The first bytes of each input choose the size, the quirks, how the input is split and how often it resizes. The rest is fed to the terminal, and then everything is read back.</p>
+<pre><code>cd crates/nyx-vt
+cargo fuzz run advance</code></pre>
+
+<h2>Benchmark</h2>
+<p class="src">Source: <code>crates/nyx-vt/benches/throughput.rs</code></p>
+<p>Compares the parse speed of this engine and the reference in one process. It prints the lowest and median MB/s.</p>
+<pre><code>cargo bench -p nyx-vt --bench throughput -- --dir benches/data</code></pre>
+<table>
+<tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>--dir DIR</code></td><td><code>NYX_BENCH_DATA</code></td><td>Folder with the input files.</td></tr>
+<tr><td><code>--runs N</code></td><td>7</td><td>Runs of each file.</td></tr>
+<tr><td><code>--chunk BYTES</code></td><td>65536</td><td>Bytes given to each call.</td></tr>
+<tr><td><code>--size COLSxLINES</code></td><td>94x29 and 211x53</td><td>Grid size; may be repeated.</td></tr>
+<tr><td><code>--engine NAME</code></td><td>both</td><td><code>nyx</code>, <code>alacritty</code> or <code>both</code>.</td></tr>
+</table>
+<p>The files are made by <code>benches/gen_data.py</code>; see <a href="rendering.html">Rendering</a>. Measured results are in <a href="performance.html">Performance</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

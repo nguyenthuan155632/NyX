@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>NyX</h1>
+<p class="lead">NyX is a terminal app for macOS, written in Rust. Tabs, splits, a file finder, an editor, previews, a Git panel, a web browser and voice typing are built in. This site documents every feature, and how each part works inside.</p>
+
+<figure>
+<img src="../screenshots/splits.png" alt="A NyX window with two panes, the sidebar, finder and watermark buttons in the title bar, and the status bar with the git branch, the pane count and a segment with a usage gauge">
+<figcaption>Two panes in one window, with the title bar above and the status bar below.</figcaption>
+</figure>
+
+<h2>What NyX is</h2>
+<ul>
+<li><strong>A terminal.</strong> Its own engine, with truecolor, mouse support, ligatures, colour emoji, inline images (kitty and iTerm2 protocols), input methods, and 10,000 lines of scrollback by default.</li>
+<li><strong>A small workbench around it.</strong> Files, text search, edits, commits, pull requests and web pages open in the same window, in tabs and panes.</li>
+<li><strong>One app, one process.</strong> The app and the <code>nyx</code> command are the same program. There is no plugin system and no scripting language. Settings are one short file.</li>
+<li><strong>For the Mac only.</strong> It needs macOS 13 or later, and uses Metal, AppKit and WebKit.</li>
+</ul>
+
+<h2>Install</h2>
+<p>You need a Rust toolchain and Apple's command line tools (<code>xcode-select --install</code>).</p>
+<pre><code>git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install    # builds NyX.app and copies it to /Applications</code></pre>
+<p>The app is signed ad hoc, not notarised. Then, if you like:</p>
+<pre><code>/Applications/NyX.app/Contents/MacOS/nyx setup path   # put `nyx` on your PATH
+nyx setup                                             # Claude Code and Codex in the status bar
+nyx ~/work/project                                    # open a directory from any shell</code></pre>
+<p>Some features use what is on your Mac already, and are not there without it:</p>
+<table>
+<tr><th>Feature</th><th>Needs</th></tr>
+<tr><td>Pull requests in the Git panel</td><td>GitHub's <code>gh</code>, signed in</td></tr>
+<tr><td>Chrome pages</td><td>Google Chrome, Chromium or Edge</td></tr>
+<tr><td>Voice typing</td><td>An ElevenLabs key with the Speech to Text permission</td></tr>
+</table>
+
+<h2>First keys</h2>
+<table>
+<tr><th>Keys</th><th>Action</th><th>More</th></tr>
+<tr><td><kbd>⌘</kbd> <kbd>P</kbd></td><td>Find a file by name</td><td><a href="finder.html">Finder and search</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>F</kbd></td><td>Search the text of the files</td><td><a href="finder.html">Finder and search</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>F</kbd></td><td>Search the scrollback</td><td><a href="finder.html">Finder and search</a></td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd></td><td>Past commands</td><td><a href="history.html">History and the prompt</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>B</kbd></td><td>The project's files</td><td><a href="sidebar.html">Sidebar</a></td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>G</kbd></td><td>The Git panel</td><td><a href="git.html">Git panel</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>L</kbd></td><td>A web page in a tab of its own</td><td><a href="browser.html">Browser</a></td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd></td><td>A web page beside the terminal</td><td><a href="browser.html">Browser</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd></td><td>Switch a file between source and preview</td><td><a href="preview.html">Preview</a></td></tr>
+<tr><td><kbd>Fn</kbd> held</td><td>Talk; the words are typed</td><td><a href="voice.html">Voice typing</a></td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>O</kbd></td><td>Glass: how much of the desktop shows through</td><td><a href="windows-tabs-panes.html">Windows, tabs and panes</a></td></tr>
+</table>
+<p>All of them: <a href="shortcuts.html">Shortcuts and menus</a>.</p>
+
+<h2>A tour</h2>
+
+<h3>Windows, tabs and panes</h3>
+<p>Tabs sit in the title bar in three groups: terminal sessions, files and web pages. Panes split to the right and down, as deep as you like. After a restart your windows, tabs, splits and directories are back. The window is translucent, with live controls for fill and blur.</p>
+<figure>
+<img src="../screenshots/glass.png" alt="The glass controls open under the title bar, with sliders for fill and blur">
+<figcaption>The glass controls. See <a href="windows-tabs-panes.html">Windows, tabs and panes</a> and <a href="sessions.html">Sessions and closing</a>.</figcaption>
+</figure>
+
+<h3>Finder and text search</h3>
+<p>The finder lists the files under the current directory, leaves out what <code>.gitignore</code> ignores, and shows those you opened lately first. In Text mode it searches their contents with ripgrep's engine.</p>
+<figure>
+<img src="../screenshots/finder.png" alt="The file finder over two panes, listing the files that match a few typed letters">
+<figcaption>Files that match a few letters. See <a href="finder.html">Finder and search</a>.</figcaption>
+</figure>
+<figure>
+<img src="../screenshots/search.png" alt="The finder in Text mode: lines that contain the query, each with its file and line number">
+<figcaption>Text mode: Return opens the file at the line.</figcaption>
+</figure>
+
+<h3>Command history</h3>
+<p>Your shell's past commands, newest first. Return puts one at the prompt, ready to edit.</p>
+<figure>
+<img src="../screenshots/history.png" alt="The command history over a shell: past commands, the newest first, each with how long ago it ran">
+<figcaption>Past commands. See <a href="history.html">History and the prompt</a>.</figcaption>
+</figure>
+
+<h3>Editor and sidebar</h3>
+<p><code>nyx edit FILE</code> edits a file in the pane, with syntax highlighting and the usual Mac keys. Files you pick in the finder or the sidebar, or <kbd>⌘</kbd>-click in a terminal's output, open in it. The sidebar shows the project's files, with changed ones tinted.</p>
+<figure>
+<img src="../screenshots/editor.png" alt="The title bar with two tab groups, two terminal sessions on the left and three files on the right, above the sidebar and a Rust file open in the editor">
+<figcaption>A file open beside the sidebar. See <a href="editor.html">Editor</a>, <a href="sidebar.html">Sidebar</a> and <a href="paths.html">Paths and links</a>.</figcaption>
+</figure>
+
+<h3>Previews</h3>
+<p>Markdown, images, HTML and CSV are shown as they are meant to be seen, in the pane. A preview follows its file as you save it, and loads nothing from the network.</p>
+<figure>
+<img src="../screenshots/preview-markdown.png" alt="A Markdown file shown as a page, with a heading, a paragraph and a table">
+<figcaption>Markdown</figcaption>
+</figure>
+<figure>
+<img src="../screenshots/preview-csv.png" alt="A CSV file shown as a table with numbered rows and numbers aligned to the right">
+<figcaption>CSV</figcaption>
+</figure>
+<figure>
+<img src="../screenshots/preview-html.png" alt="An HTML report shown as a browser would show it, with cards, a chart and a table">
+<figcaption>HTML</figcaption>
+</figure>
+<figure>
+<img src="../screenshots/preview-image.png" alt="An image fitted to the pane, with its name, pixel size and file size under it">
+<figcaption>An image. See <a href="preview.html">Preview</a>.</figcaption>
+</figure>
+
+<h3>Git panel</h3>
+<p>The repository of the focused pane: changed files, commit, push, pull and fetch, the history with its graph, branches, and pull requests on GitHub with a review of their files.</p>
+<figure>
+<img src="../screenshots/git.png" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">
+<figcaption>The history and the diff of a commit. See <a href="git.html">Git panel</a>.</figcaption>
+</figure>
+
+<h3>Browser</h3>
+<p>Web pages in a tab or beside the terminal, shown by the system's WebKit: history, bookmarks, find, downloads, private tabs, and a block list for known ad and tracking hosts. A page can be shown by Chrome instead.</p>
+<figure>
+<img src="../screenshots/browser.png" alt="A web page in a tab of its own, in the web pages' tray of the tab bar, with the address row above it and a mint outline that says you are driving">
+<figcaption>A page in a tab of its own. See <a href="browser.html">Browser</a>.</figcaption>
+</figure>
+
+<h3>Pages an agent drives</h3>
+<p>A program in a terminal can open a page beside it with <code>nyx web</code>, read it as text, click and type. You see each step. In a WebKit page NyX asks you before the program opens another site, submits a form, types into a password field, or moves a file. <kbd>⌘</kbd><kbd>.</kbd> takes the page over at once.</p>
+<figure>
+<img src="../screenshots/web-agent.png" alt="A terminal on the left where a program ran nyx web commands, and the page it drives on the right, outlined in orange: NyX asks whether the agent may submit the form, and shows where it goes and what is in it">
+<figcaption>NyX asks before a form is sent. See <a href="web-automation.html">Pages an agent drives</a>.</figcaption>
+</figure>
+<div class="warn"><p>In a Chrome page an agent is not stopped by any prompt. Read what that means on <a href="web-automation.html">Pages an agent drives</a> before you sign in there.</p></div>
+
+<h3>Status bar and voice</h3>
+<p>The status bar shows the git branch, the running program, how the last command ended, and segments that your tools and scripts set, with percentages drawn as gauges. See <a href="status-bar.html">Status bar</a>.</p>
+<p>Hold <kbd>Fn</kbd>, speak and let go, and the words are typed at the prompt. This uses ElevenLabs with your own key. See <a href="voice.html">Voice typing</a>.</p>
+
+<h2>Speed</h2>
+<p>Measured on an Apple M4 Pro against Ghostty 1.3.1, in windows of the same size:</p>
+<table>
+<tr><th></th><th>NyX</th><th>Ghostty</th></tr>
+<tr><td>Launch to the first prompt</td><td>19 ms</td><td>204 ms</td></tr>
+<tr><td>50 MB of plain text</td><td>0.21 s</td><td>0.47 s</td></tr>
+<tr><td>30 MB of truecolor text</td><td>0.15 s</td><td>0.44 s</td></tr>
+<tr><td>20 MB of mixed Unicode</td><td>0.09 s</td><td>0.17 s</td></tr>
+<tr><td>Memory of a new window</td><td>about 100 MB</td><td>122 MB</td></tr>
+</table>
+<p>Method, more results and how to repeat them: <a href="performance.html">Performance</a>.</p>
+
+<h2>Start here</h2>
+<div class="cards">
+<a class="card" href="architecture.html"><strong>Architecture</strong><span>The parts of NyX, their threads, and how data flows between them.</span></a>
+<a class="card" href="development.html"><strong>Building and testing</strong><span>Build, test, bundle and install; scripts, tools and vendored code.</span></a>
+<a class="card" href="performance.html"><strong>Performance</strong><span>What is measured, how to run it, and what makes it fast.</span></a>
+</div>
+
+<h2>Using NyX</h2>
+<div class="cards">
+<a class="card" href="windows-tabs-panes.html"><strong>Windows, tabs and panes</strong><span>Tab groups, splits, the title bar and the glass window.</span></a>
+<a class="card" href="sessions.html"><strong>Sessions and closing</strong><span>What comes back after a restart, and what NyX asks before it closes.</span></a>
+<a class="card" href="sidebar.html"><strong>Sidebar</strong><span>The project's file tree, its keys and its menu.</span></a>
+<a class="card" href="status-bar.html"><strong>Status bar</strong><span>What it shows, coding agents, and your own segments.</span></a>
+<a class="card" href="history.html"><strong>History and the prompt</strong><span>Past commands, jumping between prompts, and a matching prompt.</span></a>
+<a class="card" href="finder.html"><strong>Finder and search</strong><span>Files by name, text in files, and search in the scrollback.</span></a>
+<a class="card" href="paths.html"><strong>Paths and links</strong><span>Opening files, directories and addresses from a terminal's output.</span></a>
+<a class="card" href="editor.html"><strong>Editor</strong><span><code>nyx edit</code>: keys, languages, wrapping, and files that change on disk.</span></a>
+<a class="card" href="preview.html"><strong>Preview</strong><span>Markdown, images, HTML and CSV in a pane.</span></a>
+<a class="card" href="git.html"><strong>Git panel</strong><span>Changes, commits, branches, history and pull requests.</span></a>
+<a class="card" href="browser.html"><strong>Browser</strong><span>Web pages in tabs and panes, bookmarks, downloads and privacy.</span></a>
+<a class="card" href="web-automation.html"><strong>Pages an agent drives</strong><span><code>nyx web</code>: reading, clicking, typing, flows, and what must be asked first.</span></a>
+<a class="card" href="voice.html"><strong>Voice typing</strong><span>Hold Fn to talk, or hands-free; commands, languages and the key.</span></a>
+</div>
+
+<h2>Reference</h2>
+<div class="cards">
+<a class="card" href="configuration.html"><strong>Configuration</strong><span>Every setting in the config file.</span></a>
+<a class="card" href="command-line.html"><strong>Command line</strong><span>The <code>nyx</code> command and all it can do.</span></a>
+<a class="card" href="shortcuts.html"><strong>Shortcuts and menus</strong><span>Every key and every menu entry.</span></a>
+<a class="card" href="skills.html"><strong>Agent skills</strong><span>Instructions that teach a coding agent to use <code>nyx web</code>.</span></a>
+</div>
+
+<h2>Internals</h2>
+<div class="cards">
+<a class="card" href="engine.html"><strong>Terminal engine (nyx-vt)</strong><span>Parser, grid, scrollback, reflow, selection and modes.</span></a>
+<a class="card" href="pty.html"><strong>Shell I/O (nyx-pty)</strong><span>Starting shells, moving bytes, resizing and ending.</span></a>
+<a class="card" href="images.html"><strong>Images (nyx-images)</strong><span>The kitty and iTerm2 image protocols.</span></a>
+<a class="card" href="rendering.html"><strong>Renderer</strong><span>Drawing with wgpu on Metal: shapes, text and images.</span></a>
+<a class="card" href="chrome-ui.html"><strong>Chrome and app loop</strong><span>Title bar, status bar, menus, hit regions and the event loop.</span></a>
+<a class="card" href="editor-internals.html"><strong>Editor engine (nyx-edit)</strong><span>Text, undo, wrapping, highlighting and saving.</span></a>
+<a class="card" href="git-engine.html"><strong>Git engine (nyx-git)</strong><span>Reading repositories through git, and pull requests through gh.</span></a>
+<a class="card" href="git-internals.html"><strong>Git panel internals</strong><span>State, workers and screens of the panel.</span></a>
+<a class="card" href="browser-internals.html"><strong>Browser internals</strong><span>Web views, the page script, permissions and stores.</span></a>
+<a class="card" href="sight.html"><strong>Chrome panes (nyx-sight)</strong><span>Talking to Chrome, and telling what changed on a page.</span></a>
+<a class="card" href="voice-internals.html"><strong>Voice engine (nyx-voice)</strong><span>Microphone, socket, protocol, and the order of words.</span></a>
+</div>
+
+<h2>Licence</h2>
+<p>NyX is released under either the MIT licence or the Apache License 2.0, at your choice. The bundled copy of winit keeps its own licence (Apache-2.0). NyX stands on <a href="https://wgpu.rs">wgpu</a>, <a href="https://github.com/rust-windowing/winit">winit</a> and <a href="https://github.com/pop-os/cosmic-text">cosmic-text</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

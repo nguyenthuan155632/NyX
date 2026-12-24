@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History and the prompt - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>History and the prompt</h1>
+<p class="lead">Finding past commands and putting them back at the prompt, what NyX does with the marks a shell sends around its prompt and commands, and a prompt in the colours of NyX.</p>
+
+<h2>The command history</h2>
+<p class="src">Source: <code>src/history.rs</code>, <code>src/app/palettes.rs</code>, <code>src/ui/palette.rs</code></p>
+<p><kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd> opens the past commands of your shell over the panes, the newest at the top. Type to narrow the list. <kbd>↩</kbd> puts the selected command at the prompt of the focused pane. It does not run it, so you can change it first.</p>
+<p>The <strong>History</strong> chip in the title bar and <em>Command history</em> in the menu open it too.</p>
+<figure><img src="../screenshots/history.png" alt="The command history over a shell, with past commands and how long ago each ran"><figcaption>The command history. At the right of each row: how long ago the command ran.</figcaption></figure>
+<h3>Keys</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Typing</td><td>Filter the list. Input methods work too.</td></tr>
+<tr><td><kbd>↑</kbd>, <kbd>↓</kbd>, or <kbd>⌃</kbd><kbd>P</kbd>, <kbd>⌃</kbd><kbd>N</kbd></td><td>Move the selection. It goes round at the ends.</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>Move a page. It stops at the ends.</td></tr>
+<tr><td><kbd>↩</kbd>, or a click</td><td>Put the command at the prompt</td></tr>
+<tr><td><kbd>⌫</kbd>, <kbd>⌥</kbd><kbd>⌫</kbd>, <kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a character, a word, the whole query</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of the clipboard that is not blank</td></tr>
+<tr><td><kbd>Esc</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd>, a click outside</td><td>Close</td></tr>
+</table>
+<p>Other <kbd>⌘</kbd> shortcuts close the history and run. The finder and the history are never open together.</p>
+<h3>How the command gets to the prompt</h3>
+<p>It is pasted, as <kbd>⌘</kbd><kbd>V</kbd> pastes text. When the shell has bracketed paste on, as zsh and fish do at their prompt, a command with several lines arrives whole and does not run. Without bracketed paste its line ends would run it line by line. Over a <a href="preview.html">preview</a> or a web page nothing is pasted.</p>
+<h3>Matching and order</h3>
+<ul>
+<li>Every word you type has to be in the command, in any order. Case does not count, also beyond ASCII. The matches are highlighted.</li>
+<li>Commands are sorted by when they ran, the newest first. Those without a time keep their place in the file, later ones first. Filtering does not change the order.</li>
+<li>A command that ran more than once shows once, where it ran last. Blank ones are left out.</li>
+<li>A command with several lines shows on one row, with <code>↵</code> between its lines. A row shows up to 400 characters, and is cut with <code>…</code> at the edge.</li>
+</ul>
+<p>The age is <code>now</code>, <code>5m</code>, <code>3h</code> or <code>2d</code>. From seven days on it is the day, such as <code>12 Dec</code>, and from 365 days on the year is added. Commands without a time have none. The footer shows the file and the count: <code>1,234 commands</code>, or <code>12 of 1,234 commands</code> while you filter.</p>
+
+<h3>Which file is read</h3>
+<table>
+<tr><th>Shell</th><th>File</th><th>Format</th></tr>
+<tr><td>zsh</td><td><code>$HISTFILE</code>, else <code>.zsh_history</code> in <code>$ZDOTDIR</code> or your home</td><td>Plain lines, or <code>: &lt;start&gt;:&lt;elapsed&gt;;&lt;command&gt;</code> with <code>EXTENDED_HISTORY</code>. A line that ends in a backslash goes on.</td></tr>
+<tr><td>bash</td><td><code>$HISTFILE</code>, else <code>~/.bash_history</code></td><td>Plain lines. With <code>HISTTIMEFORMAT</code> set, a line <code>#&lt;time&gt;</code> before each command gives its age.</td></tr>
+<tr><td>fish</td><td><code>fish/fish_history</code> in <code>$XDG_DATA_HOME</code>, else in <code>~/.local/share</code></td><td>Lines <code>- cmd:</code> and <code>when:</code></td></tr>
+</table>
+<p>The shell is the one of the <code>shell</code> setting, when that is zsh, bash or fish. Otherwise it is <code>$SHELL</code>. <code>$HISTFILE</code> counts only when NyX itself was started with it. Shells mostly set it without exporting it, so the usual place is what is read. For fish it is ignored.</p>
+<p>A shell writes its history when a command ends or only when the shell ends, depending on its options. What it has not written is not in the list. To see commands of open shells:</p>
+<pre><code># zsh, in ~/.zshrc
+setopt INC_APPEND_HISTORY EXTENDED_HISTORY
+
+# bash, in ~/.bashrc
+PROMPT_COMMAND='history -a'
+HISTTIMEFORMAT='%F %T '</code></pre>
+<h3>When the list is empty</h3>
+<table>
+<tr><th>Text</th><th>Meaning</th></tr>
+<tr><td><code>Reading the history…</code></td><td>The file is being read</td></tr>
+<tr><td><code>No matching commands</code></td><td>Nothing has all the words you typed</td></tr>
+<tr><td><code>The history is empty</code></td><td>The file has no commands</td></tr>
+<tr><td><code>No history: the shell is not zsh, bash or fish</code></td><td>NyX does not know the format of your shell</td></tr>
+<tr><td><code>No history at …</code></td><td>There is no such file</td></tr>
+<tr><td><code>Cannot read …</code></td><td>The file could not be read</td></tr>
+</table>
+<h3>How it works inside</h3>
+<p>The file is read again each time the list opens, on the thread <code>nyx-history</code>. NyX only reads it and never writes to it.</p>
+<p>zsh stores some bytes in a coded form: the byte <code>0x83</code> and then the real byte with bit <code>0x20</code> turned over. NyX undoes that, so accents and other letters read well.</p>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Read from the end of the file</td><td>8 MiB, from the first whole command in it</td></tr>
+<tr><td>Different commands kept</td><td>The newest 20,000</td></tr>
+<tr><td>Rows in sight</td><td>9, fewer in a low window</td></tr>
+</table>
+
+<h2>Prompt marks (OSC 133)</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/strings.rs</code> (<code>osc_semantic</code>), <code>src/setup.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p>A terminal sees only text. It cannot tell a prompt from output. A shell can say where things begin and end with short, invisible marks:</p>
+<table>
+<tr><th>Mark</th><th>Sent as</th><th>Meaning</th></tr>
+<tr><td>A</td><td><code>ESC ] 133 ; A BEL</code></td><td>A prompt starts</td></tr>
+<tr><td>B</td><td><code>ESC ] 133 ; B BEL</code></td><td>The prompt ends, and what you type starts</td></tr>
+<tr><td>C</td><td><code>ESC ] 133 ; C BEL</code></td><td>A command starts, and its output</td></tr>
+<tr><td>D</td><td><code>ESC ] 133 ; D ; &lt;exit status&gt; BEL</code></td><td>The command ended</td></tr>
+</table>
+<h3>Turn them on</h3>
+<p>For zsh:</p>
+<pre><code>nyx setup zsh</code></pre>
+<p>This adds a small block to <code>.zshrc</code>, which works only inside NyX. Open a new tab after it; shells that are open keep their old functions. What the block says is in <a href="configuration.html">Configuration</a>. Setup has no target for other shells. Any shell or prompt that sends these marks works.</p>
+<h3>What NyX does with them</h3>
+<table>
+<tr><th>Feature</th><th>Marks it needs</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>↑</kbd> and <kbd>⌘</kbd><kbd>↓</kbd> go from prompt to prompt</td><td>A, or else D</td></tr>
+<tr><td>Exit status and time of the last command in the <a href="status-bar.html">status bar</a></td><td>C and D</td></tr>
+<tr><td>The dot of a session tab turns orange after a command that failed</td><td>C and D</td></tr>
+<tr><td>A status segment goes when the command that set it ends</td><td>C and D</td></tr>
+<tr><td>Relative paths in old output open the right file</td><td>C and D</td></tr>
+<tr><td>The prompt stays whole when the pane changes its width</td><td>A; for older prompts also C</td></tr>
+<tr><td>The directory and the Git panel are looked at again when a command ends</td><td>D</td></tr>
+<tr><td>The mode of NyX's editor ends when the shell is back</td><td>any of A, C and D</td></tr>
+</table>
+<h3>Jump between prompts</h3>
+<p class="src">Source: <code>src/find.rs</code> (<code>prompt_lines</code>)</p>
+<p><kbd>⌘</kbd><kbd>↑</kbd> scrolls so that the previous prompt is at the top of the pane, and <kbd>⌘</kbd><kbd>↓</kbd> goes to the next one. Held down, they go on. Without marks they do nothing.</p>
+
+<h2>Command blocks</h2>
+<p class="src">Source: <code>src/paths/blocks.rs</code></p>
+<p>For each pane NyX remembers which rows are the output of which command, and the directory that command ran in. You do not see these blocks: they cannot be folded or selected. They are there for <a href="paths.html">paths</a>. When you <kbd>⌘</kbd>-click <code>src/main.rs:12</code> in the output of an old build, NyX looks in the directory of that build, even if you have gone somewhere else with <code>cd</code> since.</p>
+<ul>
+<li>The last 256 commands of a pane are kept.</li>
+<li>To find the block of a row, up to 10,000 rows are looked through.</li>
+<li>A command during which a program worked on another machine or in a container, such as <code>ssh</code>, is marked as remote. Paths in its output are no links, because they are not on this disk.</li>
+<li>Nothing is recorded while a program uses the alternate screen.</li>
+</ul>
+
+<h2>The prompt when the width changes</h2>
+<p class="src">Source: <code>crates/nyx-vt/src/term/mod.rs</code> (<code>PromptRedraw</code>, <code>finish_prompt</code>)</p>
+<p>Many prompts have something at the right edge, such as a clock. If the terminal just wrapped such a line anew for another width, the clock would land on a row of its own. NyX avoids that.</p>
+<h3>The prompt you are at</h3>
+<p>After an A mark the shell draws its prompt again when the width changes. So NyX clears the prompt first, and the shell draws it fresh. A shell can say with an option of the A mark what it draws again:</p>
+<table>
+<tr><th>Option</th><th>What NyX clears</th></tr>
+<tr><td>none</td><td>The whole prompt</td></tr>
+<tr><td><code>redraw=last</code></td><td>Only its last line</td></tr>
+<tr><td><code>redraw=0</code></td><td>Nothing; the prompt is wrapped like other text</td></tr>
+</table>
+<h3>Older prompts</h3>
+<p>The shell does not draw older prompts again, so NyX lays them out itself. When a prompt is finished, NyX notes which of its lines were filled up to the last column with a run of blanks between a left and a right part. On a change of width only those blanks grow or shrink, and the right part stays at the edge. If both parts no longer fit, one blank stays and the line wraps.</p>
+<ul>
+<li>A prompt is finished at the next C, or at the next D when the line was empty.</li>
+<li>A prompt of up to 256 rows is looked at.</li>
+<li>If the shell has sent no C mark so far, only the first two rows of a prompt are taken, because what follows may be output.</li>
+<li>The output of commands is never changed this way. Nor is anything on the alternate screen.</li>
+</ul>
+
+<h2>A prompt in the colours of NyX</h2>
+<p class="src">Source: <code>assets/starship.toml</code></p>
+<p>The prompt itself is drawn by your shell, not by NyX. The repository has a config for <a href="https://starship.rs">Starship</a> that matches the status bar. It has two lines: chips on the first, with the time at the right edge, and the character <code>❯</code> on the second, mint, or orange after a failure.</p>
+<table>
+<tr><th>Chip</th><th>Shown</th><th>Module</th></tr>
+<tr><td><code>NyX</code></td><td>Inside NyX only, where <code>NYX_PANE</code> is set</td><td><code>env_var.NYX_PANE</code></td></tr>
+<tr><td>Folder, such as <code>…/nyx</code></td><td>Always; the last folder of the path</td><td><code>directory</code></td></tr>
+<tr><td>Branch</td><td>In a git repository, up to 30 characters</td><td><code>git_branch</code></td></tr>
+<tr><td><code>✘ 1</code></td><td>After a command that failed, with its exit status</td><td><code>status</code></td></tr>
+<tr><td>Time</td><td>Always, as hours and minutes</td><td><code>time</code></td></tr>
+</table>
+<h3>Set it up</h3>
+<ol>
+<li>Install Starship, for example with <code>brew install starship</code>.</li>
+<li>Install a <a href="https://www.nerdfonts.com">Nerd Font</a> and set it in <code>~/.config/nyx/config.toml</code>. The round ends of the chips and the icons need it.
+<pre><code>font_family = "JetBrainsMono Nerd Font"</code></pre></li>
+<li>Copy the config from the repository. Keep your own first, if you have one.
+<pre><code>[ -e ~/.config/starship.toml ] &amp;&amp; cp ~/.config/starship.toml ~/.config/starship.toml.backup
+cp assets/starship.toml ~/.config/starship.toml</code></pre></li>
+<li>Start Starship at the end of <code>~/.zshrc</code>, if that is not there yet.
+<pre><code>eval "$(starship init zsh)"</code></pre></li>
+<li>Restart NyX for the font, and open a new tab.</li>
+</ol>
+<p>To use this prompt only in NyX, save the config as <code>~/.config/starship-nyx.toml</code> and put this line before the <code>eval</code>:</p>
+<pre><code>[[ $TERM_PROGRAM == nyx ]] &amp;&amp; export STARSHIP_CONFIG=~/.config/starship-nyx.toml</code></pre>
+<h3>Change it</h3>
+<table>
+<tr><th>To get</th><th>Change</th></tr>
+<tr><td>More of the path</td><td><code>truncation_length</code> under <code>[directory]</code></td></tr>
+<tr><td>Other colours</td><td>The <code>style</code> of a chip, and the same background colour in the two round ends of its <code>format</code></td></tr>
+<tr><td>No Nerd Font</td><td>Remove the round ends, and use plain text for the <code>symbol</code> of <code>[git_branch]</code> and the clock in <code>[time]</code></td></tr>
+<tr><td>Other chips, or another order</td><td>The <code>format</code> at the top of the file</td></tr>
+</table>
+<p>The cursor keeps the colour of the terminal. A prompt cannot change it after a failure.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

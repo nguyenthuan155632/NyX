@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser internals - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Browser internals</h1>
+<p class="lead">How the built-in browser is made: the web views and their delegates, the shared Chrome, the chrome drawn around a page, the app code that joins them, the stores on disk, and the tests and benchmarks.</p>
+
+<p>For the use of the browser see <a href="browser.html">Browser</a>. The rules for pages an agent drives (<code>src/browsing/*</code>, the <code>nyx web</code> commands, batches, flows) are in <a href="web-automation.html">Pages an agent drives</a>. The library that talks to Chrome and works on pictures is in <a href="sight.html">Chrome panes (nyx-sight)</a>. The app loop and the drawing primitives are in <a href="chrome-ui.html">Chrome and app loop</a>.</p>
+
+<h2>The layers</h2>
+<table>
+<tr><th>Layer</th><th>Code</th><th>What it knows</th></tr>
+<tr><td>Views</td><td><code>src/webview/browser/*</code>, <code>src/webview/chrome/*</code>, <code>src/webview/view.rs</code></td><td>AppKit, WebKit, Chrome. Take calls, tell events</td></tr>
+<tr><td>Rules</td><td><code>src/browsing.rs</code>, <code>src/browsing/*</code></td><td>What a page may do, who drives, what is asked. No window, no clock of its own</td></tr>
+<tr><td>Plain state</td><td><code>src/webpanes.rs</code>, <code>webtools.rs</code>, <code>webdialogs.rs</code>, <code>webdownloads.rs</code>, <code>webhistory.rs</code>, <code>bookmarks.rs</code>, <code>sitesettings.rs</code>, <code>webstores.rs</code></td><td>Keys, lists, questions, files. Tested without a window</td></tr>
+<tr><td>Drawing</td><td><code>src/ui/webpane.rs</code>, <code>src/ui/webextras.rs</code> and their folders</td><td>Bands around the page. Primitives for the renderer</td></tr>
+<tr><td>App</td><td><code>src/app/web*.rs</code></td><td>Joins all of the above to windows, tabs and panes</td></tr>
+</table>
+<p>The rules are a pure state machine. A method of <code>browsing::Page</code> takes what happened and the time, and answers with a list of <code>Effect</code>s. The app carries these out. The views push <code>browser::Event</code>s, and the app turns each into a call of <code>Page</code>. So the same rules serve both engines, and most of them are tested with neither.</p>
+
+<h3>One round trip</h3>
+<ol>
+<li>Something happens: a key, a click in the chrome, a <code>nyx web</code> command, an event of a view.</li>
+<li>The app calls <code>on_page</code> with a closure over <code>Page</code>. It returns <code>Vec&lt;Effect&gt;</code>.</li>
+<li><code>web_effects</code> does <code>Reply</code>, <code>OpenSystem</code>, <code>Redraw</code>, <code>Download</code>, <code>Files</code> and <code>Permit</code> at once. The rest goes in the pane's <code>waiting</code> queue.</li>
+<li><code>send_waiting</code> makes the view if there is none (<code>make_browser</code>) and calls it, in order.</li>
+<li>The view pushes events into a queue and wakes the app loop. <code>browser_events</code> takes them, with one match arm for each kind, and calls <code>Page</code> again.</li>
+</ol>
+
+<h3>Threads</h3>
+<table>
+<tr><th>Thread</th><th>What runs there</th></tr>
+<tr><td>Main</td><td>All of WebKit and AppKit, the rules, the app, the drawing</td></tr>
+<tr><td><code>nyx-web-looks</code></td><td>One for each wait on a WebKit page's picture: compares snapshots</td></tr>
+<tr><td><code>nyx-web-picture</code></td><td>One for each <code>pictures::make</code>: cuts, reduces and compares pictures, or recognises text</td></tr>
+<tr><td><code>nyx-chrome</code></td><td>Lets each new Chrome page go on or closes it, for as long as Chrome runs</td></tr>
+<tr><td><code>nyx-chrome-PANE</code></td><td>One for each Chrome tab: takes the app's messages and Chrome's events in one line</td></tr>
+<tr><td><code>nyx-chrome-live</code></td><td>One for each Chrome tab's picture: takes and decodes frames</td></tr>
+<tr><td><code>nyx-preview-file</code></td><td>4 of them: read the files a preview's page names</td></tr>
+<tr><td>One at the start</td><td>Loads <code>WebStores</code> while the window comes up</td></tr>
+</table>
+
+<h2>The module for web views</h2>
+<p class="src">Source: <code>src/webview.rs</code></p>
+<p><code>webview.rs</code> holds the web view of <a href="preview.html">previews</a> and the helpers all views share. WebKit is loaded with <code>dlopen</code> at the first use, so a NyX without web panes never pays for it. All calls are Objective-C messages through <code>objc2</code>.</p>
+<h3>A preview's view</h3>
+<ul>
+<li>It is the opposite of a browser pane: no cookies kept (a non-persistent store), a default policy of refusing navigations, and it never takes the keys.</li>
+<li><code>decide</code> judges each navigation. <code>Gate</code> lets one link open outside within 1.5 s of a click, and at most one a second.</li>
+<li>Files beside the document come through a scheme of NyX's own, <code>nyx-file:</code>, read by 4 threads. The real path must lie under the root, the name must end as an image, and the bytes must look like one. One file can have 256 MB, all under way together 512 MB.</li>
+<li>When the page's process crashes it is loaded again, at most twice in 10 s. Then the pane says "Preview stopped".</li>
+<li><code>Spot</code> remembers the scroll position and puts it back after a new render.</li>
+</ul>
+<h3>Shared helpers</h3>
+<p><code>nsstring</code> and <code>ns_text</code> turn text to and from <code>NSString</code>, <code>Frame</code> is a rect as AppKit lays it out, <code>file_url</code> makes a file's URL, <code>composed</code> tells about input methods, and <code>may_revive</code> decides whether a page that died is loaded again.</p>
+
+<h2>One view, two engines</h2>
+<p class="src">Source: <code>src/webview/view.rs</code></p>
+<pre><code>pub enum View {
+    WebKit(Browser),
+    Chrome(Chrome),
+}</code></pre>
+<p>The app holds a <code>View</code> for each web pane. The macro <code>both!</code> writes the methods both engines have, such as <code>load</code>, <code>place</code>, <code>state</code>, <code>eval</code>, <code>shot</code> and <code>find</code>. The macro <code>webkit!</code> writes those only WebKit has, such as printing, the inspector, the guard and the whole screen; for a Chrome page they do nothing. <code>halt</code> and <code>driven</code> are for Chrome: they break off a click under way, and say whether changes are to be outlined.</p>
+
+<h2>WebKit: the browser view</h2>
+<p class="src">Source: <code>src/webview/browser.rs</code></p>
+<p><code>browser.rs</code> has the types and the state all parts share. Its folder has the parts by topic. Everything runs on the main thread.</p>
+<h3>Types</h3>
+<table>
+<tr><th>Type</th><th>What it is</th></tr>
+<tr><td><code>Browser</code></td><td>A view as the app holds it: the <code>WKWebView</code>, its pane, its profile, its frame. Dropping it ends the page</td></tr>
+<tr><td><code>Profile</code></td><td><code>Person</code>, <code>Agent</code> or <code>Private</code>: which store of cookies</td></tr>
+<tr><td><code>State</code></td><td>What the page is at now: address, title, loading, progress, back and forward</td></tr>
+<tr><td><code>Fetching</code></td><td>What the page still loads</td></tr>
+<tr><td><code>Failure</code></td><td><code>HostNotFound</code>, <code>Offline</code>, <code>Refused</code>, <code>Certificate(why)</code>, <code>Other(why)</code></td></tr>
+<tr><td><code>Entry</code></td><td>What NyX knows of a live view: guard, load under way, form allowed, crashes, search number, and more. By the view's address in the thread-local <code>VIEWS</code></td></tr>
+<tr><td><code>Forms</code></td><td>What is known of forms the page sends by itself: <code>may_send</code>, <code>goes</code>, <code>strays</code>, <code>arrives</code>, <code>loads_without</code></td></tr>
+<tr><td><code>Handler</code></td><td>A block of WebKit's that waits for an answer. Each is called once</td></tr>
+<tr><td><code>Pass</code></td><td>The load NyX asked for, which the guard does not hold back</td></tr>
+</table>
+<h3>Events</h3>
+<p>A view never calls the app. It pushes an <code>Event</code> and wakes the loop with the function given to <code>set_waker</code>.</p>
+<table>
+<tr><th>Group</th><th>Events</th></tr>
+<tr><td>What the person did in the page</td><td><code>Clicked</code>, <code>Pressed</code> (Return or Space), <code>Menu</code></td></tr>
+<tr><td>Loading</td><td><code>Changed</code>, <code>Committed</code>, <code>Ready</code>, <code>Finished</code>, <code>Failed</code>, <code>Kept</code>, <code>Again</code></td></tr>
+<tr><td>Refused</td><td><code>Blocked</code> (by the guard), <code>Refused</code>, <code>Unsent</code></td></tr>
+<tr><td>Answers to calls</td><td><code>Evaluated</code>, <code>Holds</code>, <code>Shot</code>, <code>Made</code>, <code>Moved</code>, <code>Found</code>, <code>RulesReady</code></td></tr>
+<tr><td>Windows</td><td><code>NewTab</code>, <code>Returned</code> (from the whole screen)</td></tr>
+<tr><td>Questions</td><td><code>PermissionAsked</code>, <code>DialogAsked</code>, <code>FilesAsked</code>, <code>PrintAsked</code>, <code>Withdrawn</code></td></tr>
+<tr><td>Downloads</td><td><code>DownloadBegan</code>, <code>DownloadAsked</code>, <code>DownloadDone</code>, <code>DownloadFailed</code></td></tr>
+</table>
+<h3>Making a view: <code>page.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/page.rs</code></p>
+<p><code>Browser::new</code> makes a <code>WKWebView</code> above the window's content view, hidden until it has a frame. It sets:</p>
+<ul>
+<li>the store of the profile, and a user agent that ends as Safari's (<code>Version/N Safari/605.1.15</code>, with the version of the installed Safari, or 18.6);</li>
+<li>no windows from scripts by themselves, and sound only after a click;</li>
+<li>the page script <code>assets/page.js</code>, at the start of each main document, in a content world of its own named <code>NyX</code>, which the page cannot reach;</li>
+<li>a message handler <code>nyx</code> in that world, for waits that are over;</li>
+<li>the delegates and the observers of address, title, progress and the like;</li>
+<li>back and forward swipes, and zoom with two fingers.</li>
+</ul>
+<p><code>place</code> puts the view over the page's band or hides it. <code>load</code> notes the navigation it started, so that it can be told from what the page does. <code>end_hung</code> ends the process of a page that hangs before the person goes on; not while an agent drives.</p>
+<h3>Where a page may go: <code>policy.rs</code> and <code>navigation.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/policy.rs</code>, <code>src/webview/browser/navigation.rs</code></p>
+<p><code>decide_action</code> is WebKit's question before each navigation. It ends in a <code>Verdict</code>:</p>
+<table>
+<tr><th>Verdict</th><th>When</th></tr>
+<tr><td><code>Allow</code></td><td>An address of the web (<code>http</code>, <code>https</code>, <code>about</code>, <code>blob</code>, <code>data</code>) that no rule below stops</td></tr>
+<tr><td><code>Cancel</code></td><td>Another scheme; a click for a new tab, told as <code>NewTab</code>; a form that would be sent again; a form an agent's page sends unasked</td></tr>
+<tr><td><code>Block</code></td><td>The guard is on and the host is neither the page's own nor allowed. Told as <code>Blocked</code></td></tr>
+<tr><td><code>Download</code></td><td>A link with <code>download</code></td></tr>
+</table>
+<p>The checks go in this order: download, click for a new tab, form sent again, redirect of a form to another site, unasked form, then the guard (<code>decide</code>). For a redirect the guard's home is the host the navigation started for, not the page's.</p>
+<p><code>decide_response</code> turns an answer into a download when WebKit cannot show its type, or when the server says <code>Content-Disposition: attachment</code>.</p>
+<p>Some points that are easy to miss:</p>
+<ul>
+<li><strong>The address shown.</strong> <code>shown_url</code> keeps the old address while a page loads another by itself. A page cannot name a site before it is there.</li>
+<li><strong>Hosts.</strong> <code>plain_url</code> lets WebKit write the address, so a name with other letters is compared and shown as <code>xn--…</code>. <code>plain_host</code> drops case, <code>www.</code>, brackets and a final dot.</li>
+<li><strong>New windows.</strong> <code>new_window</code> makes no view. It tells where the window leads. An empty one is refused, and so is one for a form that does not send all in its address.</li>
+<li><strong>Ready.</strong> WebKit's own news that the document is all there is checked with a small script: a page with a <code>refresh</code> tag is about to go on, so it is not told as ready.</li>
+<li><strong>Crashes.</strong> A page whose process died is loaded again, unless it keeps dying: then "The page keeps crashing".</li>
+</ul>
+<p>Errors of WebKit become a <code>Failure</code>:</p>
+<table>
+<tr><th>Error</th><th>Failure</th></tr>
+<tr><td>-1003, -1006</td><td><code>HostNotFound</code></td></tr>
+<tr><td>-1009</td><td><code>Offline</code></td></tr>
+<tr><td>-1004</td><td><code>Refused</code></td></tr>
+<tr><td>-1204 to -1201</td><td><code>Certificate</code></td></tr>
+<tr><td>-999, and WebKit's 102 and 204</td><td>None: stopped, replaced or refused by NyX</td></tr>
+<tr><td>Anything else</td><td><code>Other</code>, with the text</td></tr>
+</table>
+<h3>Questions of a page: <code>answers.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/answers.rs</code></p>
+<p>Alerts, confirms, prompts, "leave this page", file choosers, camera, microphone, location and <code>print()</code> all work the same way. The delegate keeps WebKit's block under a number and pushes an event with it. The app answers with <code>permission_answer</code>, <code>dialog_answer</code>, <code>files_answer</code> or <code>print_over</code>, each once. A page that is left or a view that goes is told no, and the app gets <code>Withdrawn</code>. A question makes the page give back the whole screen first.</p>
+<p>All of this is off until the app says it answers (<code>downloads</code>, <code>permissions</code>, <code>dialogs</code>). Until then everything is refused.</p>
+<h3>Certificates and the Keychain: <code>delegate.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/delegate.rs</code></p>
+<p>One delegate object serves all views, all downloads and NyX's menu entries; another serves the stores. The system checks server certificates alone, and nothing here can pass a bad one. Any other challenge (a password, a client certificate) is declined, as the answer could come from the Keychain.</p>
+<p>WebKit wraps the keys that pages store with a key it keeps in the login Keychain. NyX answers with 16 random bytes made for this run. That is why such keys of a site last only until NyX quits.</p>
+<h3>Keys: <code>keys.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/keys.rs</code></p>
+<p>The view is a subclass of <code>WKWebView</code>. While it has the keys, each press is first offered to the filter given to <code>set_key_filter</code> (<code>webpanes::takes_key</code>). NyX's own shortcuts go to the content view, the rest to the page.</p>
+<ul>
+<li>WebKit sends a press the page made nothing of through the app a second time. <code>LastPress</code> tells such an event, and a key held down, from a new press by time and code. A key stays with whoever got it first.</li>
+<li>While an input method composes, its keys are its own, <kbd>Esc</kbd> too.</li>
+<li>NyX has no Edit menu, so copy, paste, undo and the like are sent as editing commands along the responder chain, after the page had its turn.</li>
+<li><code>flagsChanged:</code> goes to the content view as well, or NyX would think <kbd>⌘</kbd> still held.</li>
+<li>When the keys leave the page, a script notes the caret, and puts it back when they return.</li>
+</ul>
+<h3>What a page loads: <code>loads.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/loads.rs</code></p>
+<p><code>Loads</code> lists the requests of the page itself, for steps that wait until a page is at rest. It is fed by WebKit's private <code>_WKResourceLoadDelegate</code>, asked for first. Beacons, reports, pings, sound, video and event streams are left out, as nothing waits for them. The processes of WebKit may be 100 ms apart in what they tell.</p>
+<h3>The page's menu: <code>menu.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/menu.rs</code></p>
+<p><code>page_menu</code> plans the menu from WebKit's identifiers: it drops the entries that open windows and save media, renames two, and adds NyX's (<code>MenuItem</code>). <code>will_open_menu</code> puts the plan into the <code>NSMenu</code>. Another menu, such as a page's select list, is left alone.</p>
+<h3>Downloads: <code>downloads.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/downloads.rs</code></p>
+<p>A <code>WKDownload</code> asks where to go; that becomes <code>DownloadAsked</code>. The app answers with <code>download_to(id, path)</code> or <code>download_cancel(id)</code>, and reads <code>download_progress(id)</code>. A piece of a file that was broken off is removed, as it would be taken for the whole. The event says whether a frame of another site started it.</p>
+<h3>Scripts: <code>script.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/script.rs</code></p>
+<p><code>run</code> evaluates a script in NyX's content world. A script may go on in parts, with 20 ms between them, so that the page can draw. The small scripts here note and restore the caret, count the matches of a search and give the page's source.</p>
+<h3>Tools: <code>tools.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/tools.rs</code></p>
+<table>
+<tr><th>Method</th><th>How</th></tr>
+<tr><td><code>find</code></td><td>WebKit's <code>findString:</code>, either case, wrapping. WebKit does not count, so the script <code>COUNT</code> does, for at most 300 ms and 10,000 matches. When the script and WebKit disagree the count is left out. A number for each search drops late answers</td></tr>
+<tr><td><code>guard</code>, <code>allow_form</code>, <code>acts</code></td><td>What holds an agent's page: allowed hosts, the one form it may send, and that an act comes next</td></tr>
+<tr><td><code>shot</code>, <code>watch</code></td><td>A picture; and a look 8 times a second until what is in view changed and rests, at an uneven pace so that something turning at the same speed does not seem to stand still</td></tr>
+<tr><td><code>state_bytes</code>, <code>restore_state</code></td><td>WebKit's <code>interactionState</code> as bytes: history, scroll, form fields. Not for a private page</td></tr>
+<tr><td><code>print</code>, <code>print_asked</code></td><td>The system's print panel as a sheet, for the page or the frame that asked</td></tr>
+<tr><td><code>inspect</code>, <code>undock</code></td><td>The inspector; one docked in NyX's window is moved out</td></tr>
+<tr><td><code>take_keys</code>, <code>give_keys</code>, <code>set_zoom</code>, <code>unpinch</code></td><td>First responder, <code>pageZoom</code>, magnification</td></tr>
+</table>
+<h3>Pictures: <code>pictures.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/pictures.rs</code></p>
+<p>Takes snapshots, writes PNG, draws the reference marks into a layer (<code>marks_layer</code>), and runs picture work on its own thread (<code>make</code>). Other threads hand work to the main thread through the queue <code>FOR_MAIN</code>.</p>
+<h3>Cookies and content rules: <code>store.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/store.rs</code></p>
+<table>
+<tr><th>Profile</th><th>Store</th></tr>
+<tr><td><code>Person</code></td><td>WebKit's default store for the app</td></tr>
+<tr><td><code>Agent</code></td><td>A store with a fixed identifier, on macOS 14 and later. Before that one in memory, shared by all agents' pages</td></tr>
+<tr><td><code>Private</code></td><td>One in memory for all private views. It goes with the last of them (<code>sweep_private</code>)</td></tr>
+</table>
+<p><code>clear_data</code> removes site data, the cache or both. <code>rules_compile</code> looks up a compiled content rule list by its identifier, compiles it when there is none, and gives it to every view that wants rules.</p>
+<h3>The whole screen and the view: <code>window.rs</code></h3>
+<p class="src">Source: <code>src/webview/browser/window.rs</code></p>
+<p>Observes WebKit's fullscreen state. While a page has the screen its view is WebKit's, and <code>place</code> leaves it alone until <code>Returned</code>. The file also has the view's class, the shared placing code, and the preference that lets a page draw faster than 60 times a second.</p>
+<h3>The file panel</h3>
+<p class="src">Source: <code>src/webview/filepanel.rs</code></p>
+<p>An <code>NSOpenPanel</code> as a sheet of the window, with <code>choose</code>, <code>close</code> and <code>close_for</code>. Its answer goes to <code>files_answer</code>.</p>
+
+<h2>Chrome</h2>
+<p class="src">Source: <code>src/webview/chrome.rs</code>, <code>src/webview/chrome/*</code></p>
+<p>Chrome runs without a window. Its picture is shown in a view of NyX's, which sends back the mouse and the keys. It speaks the Chrome DevTools Protocol through <a href="sight.html">nyx-sight</a>. What happens is told with the same <code>browser::Event</code>s.</p>
+<p><code>chrome.rs</code> has the shared engine, the queue <code>TOLD</code> from the tabs to the main thread, and <code>OWNERS</code>: which tab waits for the answer to which question.</p>
+<h3>The process: <code>engine.rs</code></h3>
+<p class="src">Source: <code>src/webview/chrome/engine.rs</code></p>
+<p>One Chrome serves all panes. It starts with the first page that loads.</p>
+<table>
+<tr><th>In the folder <code>chrome</code> (mode 0700)</th><th>What it is</th></tr>
+<tr><td><code>lock</code></td><td>Locked with <code>flock</code> by the one NyX that uses the profile</td></tr>
+<tr><td><code>profile/</code></td><td>Chrome's profile</td></tr>
+<tr><td><code>downloads/</code></td><td>Files under way, until it is known where they go</td></tr>
+</table>
+<table>
+<tr><th>Limit</th><th>Time</th></tr>
+<tr><td>Runs on after its last page closed</td><td>60 s</td></tr>
+<tr><td>Each call that sets it up</td><td>15 s</td></tr>
+<tr><td>The one before may take to end</td><td>10 s</td></tr>
+<tr><td>NyX waits for it when it quits</td><td>3 s</td></tr>
+<tr><td>A new NyX waits for the lock of one that quits</td><td>4 s</td></tr>
+</table>
+<p>What is shut off for all pages:</p>
+<ul>
+<li>17 permissions are denied, among them camera, microphone, location, notifications, clipboard and screen capture.</li>
+<li>WebBluetooth, WebUSB, WebHID, Serial and FileSystemAccess are turned off. Should a page get at a camera after all, it is a made-up one.</li>
+<li>Links to other programs. Chrome allows a page one such hand-over after a click. <code>hands_nothing_on</code> uses that up with the address <code>nyx-nowhere:</code>, which no program answers.</li>
+<li>Windows. A window a page opens stands still until it is known whose it is (<code>Windows</code>, <code>Tabs</code>, <code>Step</code>). One that belongs to nobody is closed.</li>
+</ul>
+<p>The device scale is always 2. On another screen the picture is made smaller.</p>
+<h3>A page: <code>tab.rs</code></h3>
+<p class="src">Source: <code>src/webview/chrome/tab.rs</code></p>
+<p>Each page has a thread. It takes <code>Msg</code> from the app and from Chrome in one line and answers with <code>Told</code>, so it never keeps the app waiting.</p>
+<ul>
+<li><strong>Requests.</strong> Every document stops before it is asked for and again when its server answers (<code>paused</code>). An address that is not of the web is refused, also after a redirect, and a form is not sent twice.</li>
+<li><strong>Windows.</strong> A window has 3 s to say where it goes. It is closed, and the address is told as <code>NewTab</code> (<code>windowed</code>).</li>
+<li><strong>Frames.</strong> Frames of other sites run in sessions of their own. Each is held to the same rules before it goes on.</li>
+<li><strong>Downloads.</strong> Chrome names the file by a number. When it is done it gets its name by a hard link, or a copy on another disk, and never over a file that is there.</li>
+<li><strong>Clicks and keys of an agent</strong> are real mouse and key events, given as steps (<code>Hand</code>). What the person does at that moment waits, for at most 1 s, and comes after.</li>
+<li><strong>Ads.</strong> The hosts of the ad list are given to Chrome as blocked addresses, but for the page of such a host itself.</li>
+<li><strong>Errors.</strong> <code>failure</code> turns Chrome's names for errors into the same <code>Failure</code>s, with a sentence for each.</li>
+</ul>
+<h3>The picture: <code>live.rs</code></h3>
+<p class="src">Source: <code>src/webview/chrome/live.rs</code></p>
+<p>A thread takes the newest frame, as JPEG of quality 92 and at most 60 a second, decodes it and puts it in one slot. A frame not taken in time is replaced by the next, so neither side waits. Nothing is captured while the page is hidden and nobody waits for a change. <code>Sizes</code> drops frames of a size nobody asked for, which Chrome sends when a tab comes to its front.</p>
+<h3>The view: <code>view.rs</code></h3>
+<p class="src">Source: <code>src/webview/chrome/view.rs</code></p>
+<p>An <code>NSView</code> with a layer for the picture. While an agent drives, up to 8 outlines show what changed, for 0.9 s. The view sends mouse, wheel and keys to the tab, and is an <code>NSTextInputClient</code>, so input methods work and their window is at the caret. It also shows the pointer's shape and a page's select list as an <code>NSMenu</code>, and does copy, cut and paste.</p>
+<h3>Keys: <code>keys.rs</code>, and the script <code>world.js</code></h3>
+<p class="src">Source: <code>src/webview/chrome/keys.rs</code>, <code>src/webview/chrome/world.js</code></p>
+<p><code>keys.rs</code> maps AppKit's key codes to the names a page knows and AppKit's editing selectors to Chrome's commands. <code>world.js</code> runs in every frame, in a world of its own. It tells the pointer's shape, where the caret is, and clicks on links of other programs.</p>
+
+<h2>Web panes: small decisions</h2>
+<p class="src">Source: <code>src/webpanes.rs</code></p>
+<p>Pure functions that the app asks. Each has tests in the same file.</p>
+<table>
+<tr><th>Function or type</th><th>What it decides</th></tr>
+<tr><td><code>Tickets</code></td><td>Replies to <code>nyx web</code> commands that take time. A reply is kept 10 s; one nobody asks about any more is dropped after 5 s</td></tr>
+<tr><td><code>takes_key</code>, <code>set_takes</code></td><td>Which keys NyX takes from a page. The app sets what each pane takes now, as the filter is called inside AppKit</td></tr>
+<tr><td><code>key_use</code></td><td>What a key does in a web pane, by what is offered now</td></tr>
+<tr><td><code>field_key</code>, <code>field_repeats</code>, <code>find_repeats</code></td><td>What a key does in a field, and which act again while held down</td></tr>
+<tr><td><code>page_key</code>, <code>page_key_on</code>, <code>acted_on</code></td><td><kbd>⌘</kbd><kbd>.</kbd> and its two relatives, and the page of the window they act on. Also on layouts where the period needs <kbd>⇧</kbd></td></tr>
+<tr><td><code>toggled</code>, <code>out_of_sight</code>, <code>in_sight</code></td><td>What <kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> does, and which panes are hidden</td></tr>
+<tr><td><code>fills</code>, <code>covers</code></td><td>Whether a pane fills its tab, and what it covers</td></tr>
+<tr><td><code>page_has_keys</code></td><td>Whether the page gets the keyboard: shown, no field being edited, nothing else busy</td></tr>
+<tr><td><code>look_every</code></td><td>How often a view's state is read: every 100 ms while it loads on screen, every second at rest or while it loads hidden, never at rest and hidden</td></tr>
+<tr><td><code>step</code></td><td>The progress in 25 steps, so that not every change draws a frame</td></tr>
+<tr><td><code>frame</code></td><td>The page's band in points, for the native view</td></tr>
+<tr><td><code>title</code>, <code>badge</code></td><td>What a tab says</td></tr>
+<tr><td><code>permitted</code>, <code>store_of</code>, <code>adopted</code>, <code>agent_name</code></td><td>What a permission covers, which store a profile means, which page a terminal takes over after a restart, and what an agent is called</td></tr>
+</table>
+
+<h2>Tools beside a page</h2>
+<p class="src">Source: <code>src/webtools.rs</code></p>
+<p><code>Tools</code> is what a pane has for the person: the address field, the suggestions, the search and the open list. It turns the stores into rows, and keeps the chosen row in place when others come. A new filter chooses the first row. The search begins 150 ms after the last letter and takes 200 characters.</p>
+
+<h2>Dialogs of a page</h2>
+<p class="src">Source: <code>src/webdialogs.rs</code></p>
+<p><code>Dialogs</code> is a queue for each pane. One is shown, the rest wait behind it. All times are passed in.</p>
+<table>
+<tr><th>Rule</th><th>In the code</th></tr>
+<tr><td>OK counts only 500 ms after the dialog was first on screen. Cancel always counts</td><td><code>READ_FIRST</code>, <code>answer</code></td></tr>
+<tr><td>From the second dialog of a page on, the box "Stop this page asking" is offered</td><td><code>count</code>, <code>more</code></td></tr>
+<tr><td>Stopped: an alert and "leave?" are answered yes, the rest with Cancel</td><td><code>unheard</code></td></tr>
+<tr><td>Stopped with Stay: the page does not leave by itself either</td><td><code>held</code></td></tr>
+<tr><td>The person goes elsewhere: what is open is cancelled, and only "leave?" is still asked</td><td><code>leave</code>, <code>leaving</code></td></tr>
+<tr><td>Nothing loads for 1 s after that: the page stays, and may ask again</td><td><code>at_rest</code>, <code>BEGINS</code></td></tr>
+<tr><td>Another page came: all is forgotten</td><td><code>new_page</code></td></tr>
+</table>
+
+<h2>Downloads</h2>
+<p class="src">Source: <code>src/webdownloads.rs</code></p>
+<p>Three things in one file, all without a window:</p>
+<ul>
+<li><strong>Names.</strong> <code>file_name</code> makes one safe name of what a site proposes: no path, not hidden, no invisible characters or ones that turn text around, at most 200 bytes with an ending of up to 20 kept. <code>names</code> gives <code>name (2)</code> and so on, up to 1,000.</li>
+<li><strong><code>Tray</code>.</strong> The downloads of the whole app since it started: those that ask where to go (<code>Offer</code>) and those that go or went. Progress is read every 250 ms. They belong to no pane, so they outlive one.</li>
+<li><strong><code>Downloads</code>.</strong> The list that is kept, as <code>Record</code>s.</li>
+</ul>
+<p><code>at_quit</code> removes the piece of a download that is still under way. Whether a file may be saved without asking is decided in <code>src/browsing/requests.rs</code>.</p>
+
+<h2>What is remembered</h2>
+<p class="src">Source: <code>src/webstores.rs</code></p>
+<p><code>WebStores</code> holds the history, the bookmarks, the downloads and the site settings, and says when to write them. They are written 4 s after the first change, and at quit. <code>webhistory::write</code> writes a new file with mode 0600 beside the old one and renames it, so a crash never leaves half a file.</p>
+<p>Several NyX can run. Only the one that owns the session writes. The others read the files once and keep their changes to themselves.</p>
+<table>
+<tr><th>File</th><th>Format</th><th>When it cannot be read</th></tr>
+<tr><td><code>history.json</code></td><td><code>{"entries": [{"url", "title", "time", "visits", "agent"}]}</code></td><td>Empty history</td></tr>
+<tr><td><code>bookmarks.json</code></td><td><code>{"bookmarks": [{"url", "title", "added"}]}</code></td><td>Renamed to <code>bookmarks.json.broken</code></td></tr>
+<tr><td><code>downloads.json</code></td><td>Records with <code>name</code>, <code>path</code>, <code>host</code>, <code>size</code>, <code>time</code>, <code>failed</code></td><td>Empty list</td></tr>
+<tr><td><code>site-permissions.json</code></td><td><code>{"sites": {HOST: {…}}}</code></td><td>No settings: every site asks</td></tr>
+<tr><td><code>web-state/KEY</code></td><td>WebKit's archive of a pane's history and scroll</td><td>The page loads at its address</td></tr>
+</table>
+<p>Times are seconds since 1970. The key of a state is 32 hex digits. It comes back from the session file, which anybody may have edited, so <code>state_key</code> checks it before it names a file. A state over 8 MB is not kept, nor is the one before it, as that would lead to where the pane no longer is. States of panes that are gone are swept when the session is saved.</p>
+<h3>History and suggestions</h3>
+<p class="src">Source: <code>src/webhistory.rs</code></p>
+<p><code>History</code> has each address once, by time, at most 20,000. Only <code>http</code> and <code>https</code> addresses of up to 2,048 characters are kept: a cut one would lead elsewhere. Titles are cut at 300 characters. <code>retitle</code> takes a title that came later without counting a visit. A page the person visited stays the person's, also when an agent visits it.</p>
+<p><code>suggest</code> runs on each key over the whole history. It lowers each entry into one buffer that is used again, and keeps only the best few, so no entry costs an allocation and nothing is sorted.</p>
+<h3>Bookmarks</h3>
+<p class="src">Source: <code>src/bookmarks.rs</code></p>
+<p>A flat list in the order they were added, each address once, at most 5,000. When it is full none is dropped. <code>load</code> sets a broken file aside, as nobody can visit bookmarks back into being. <code>glance</code> is for a NyX that may not write.</p>
+<h3>Site settings</h3>
+<p class="src">Source: <code>src/sitesettings.rs</code></p>
+<pre><code>{
+  "sites": {
+    "example.com": {
+      "camera": "always",
+      "microphone": "always",
+      "ads_allowed": true,
+      "zoom": 1.25
+    }
+  }
+}</code></pre>
+<p>Only what differs from the default is written, and a site with nothing left is taken out. The only answer kept is "always". A zoom outside 0.25 to 5 is not used. <code>key</code> brings a host into one form: lower case, without <code>www.</code>. What is no host gets no settings.</p>
+
+<h2>Ad blocking</h2>
+<p class="src">Source: <code>src/adblock.rs</code>, <code>assets/adblock-hosts.txt</code></p>
+<p>The list is built in: 574 hosts, one a line, <code>#</code> for comments. <code>rules</code> makes one content rule for each host:</p>
+<pre><code>url-filter  ^[a-z]+://([^/:]+\.)?HOST[/:]
+load-type   third-party
+action      block</code></pre>
+<ul>
+<li>The filter fits the host and what is under it, with any scheme. It does not fit <code>notexample.com</code> for <code>example.com</code>.</li>
+<li>Third-party only: the host's own page still opens when somebody visits it.</li>
+<li>A line that is no host is skipped, as WebKit refuses a whole list for one bad filter.</li>
+<li><code>version</code> is an FNV-1a hash of the list and the shape of a rule. The compiled list is called <code>nyx-ads-VERSION</code>, so WebKit compiles again only after a change.</li>
+</ul>
+<p>The rules are compiled at the first WebKit page, not when NyX starts. Pages do not wait for them. Chrome gets the same hosts as blocked addresses.</p>
+
+<h2>Drawing the pane</h2>
+<h3>The bands</h3>
+<p class="src">Source: <code>src/ui/webpane.rs</code></p>
+<p>A native view lies over everything NyX draws, so nothing may count on being seen on top of the page. <code>bands</code> plans where each part goes, and <code>draw</code> draws from the same plan. The app puts the web view exactly in the page's band.</p>
+<p>From top to bottom: address, suggestions, search, driver bar, prompt, dialog, page, downloads, last steps, status line. When there is too little height, room is given in this order: driver bar, address, status, prompt, dialog, suggestions, search, downloads, last steps. The page gets the rest.</p>
+<table>
+<tr><th>Part</th><th>Size in points</th></tr>
+<tr><td>Outline of the pane</td><td>2</td></tr>
+<tr><td>A pane counts as narrow</td><td>under 340 wide</td></tr>
+<tr><td>Address row</td><td>40</td></tr>
+<tr><td>Driver bar</td><td>58, narrow 44</td></tr>
+<tr><td>Last steps</td><td>3 rows of 25, narrow one of 28</td></tr>
+<tr><td>Status line</td><td>27</td></tr>
+<tr><td>A suggestion, the search</td><td>30, 40</td></tr>
+<tr><td>A download, the line for more</td><td>34, 20</td></tr>
+<tr><td>A row of a list, a day's heading</td><td>32, 30</td></tr>
+</table>
+<h3>The parts</h3>
+<table>
+<tr><th>File</th><th>What it draws</th></tr>
+<tr><td><code>src/ui/webpane/bars.rs</code></td><td>Address row, driver bar, error pages (<code>trouble</code>), last steps, status line</td></tr>
+<tr><td><code>src/ui/webpane/buttons.rs</code></td><td>Buttons with their keys, and the stroke icons on a 24 unit grid</td></tr>
+<tr><td><code>src/ui/webpane/prompt.rs</code></td><td>The prompt. <code>Amount</code> says how much of a long value shows. When any of it is left out the only button is the one that refuses, as nobody should allow what they cannot read</td></tr>
+<tr><td><code>src/ui/webpane/words.rs</code></td><td>Text: <code>clean</code> drops characters that hide or reorder text, <code>keep_end</code> cuts a host at its start, <code>wrap</code> breaks lines, <code>parts</code> splits an address, <code>is_local</code> tells this Mac</td></tr>
+<tr><td><code>src/ui/webextras.rs</code></td><td>The frame of the bands below, their hits, and the small buttons of the address row</td></tr>
+<tr><td><code>src/ui/webextras/bands.rs</code></td><td>Suggestions, search, downloads</td></tr>
+<tr><td><code>src/ui/webextras/dialog.rs</code></td><td>A page's dialogs. <code>dialog_plan</code> gives nothing when not even the buttons and one line fit</td></tr>
+<tr><td><code>src/ui/webextras/list.rs</code></td><td>History, bookmarks, downloads, and the sheet for clearing data. Only rows in view are looked at</td></tr>
+</table>
+<div class="note">All text from a page or a server goes through <code>clean</code> before it is drawn. Without that a page could make a prompt say something else.</div>
+
+<h2>The app side</h2>
+<p>A web pane is a normal pane with a program that only waits, so tabs, splits and closing need no special case. Its <code>Web</code> struct (<code>src/main.rs</code>) holds the <code>Page</code>, the profile, the engine, the terminal that drives it, the queue of effects, the tools, the dialogs and what is kept between runs (<code>Keeps</code>).</p>
+<table>
+<tr><th>File</th><th>What it does</th></tr>
+<tr><td><code>src/app/web.rs</code></td><td>Methods of <code>Web</code>: which field has the keys, the ads and zoom of a host (a private page has its own), and what the chrome shows beside the page</td></tr>
+<tr><td><code>src/app/webopening.rs</code></td><td>Opening panes and tabs, changing the engine, restoring from the session, carrying out effects, making and placing views, and the keyboard</td></tr>
+<tr><td><code>src/app/webevents.rs</code></td><td><code>nyx web</code> commands, <code>browser_events</code>, <code>web_time</code> (what is due), closing</td></tr>
+<tr><td><code>src/app/webkeys.rs</code></td><td>Keys in a web pane, in its address, in its fields; take over, hand back; answers; clicks on the chrome</td></tr>
+<tr><td><code>src/app/webbeside.rs</code></td><td>What is beside the page: history, bookmarks, shield, bigger, hide and show, source, inspector, search, lists, clearing data</td></tr>
+<tr><td><code>src/app/webasks.rs</code></td><td>Downloads, permissions, dialogs, files and printing</td></tr>
+</table>
+<h3>Views and the keyboard</h3>
+<p class="src">Source: <code>src/app/webopening.rs</code></p>
+<ul>
+<li><code>sync_browsers</code> places the views of a window, or hides them: when the tab is not in front, a list is open, another pane covers them, or there is no room. Dialogs without room are cancelled, or their page would stand still unseen.</li>
+<li><code>sync_keys</code> is the one place that decides who has the keyboard. It gives it to the page of the focused pane or takes it back.</li>
+<li>A page that loads out of sight is laid out at the size it will have. In a view with no size its elements would have none either.</li>
+<li>A page from the session loads when it is first shown.</li>
+</ul>
+<h3>Time</h3>
+<p class="src">Source: <code>src/app/webevents.rs</code></p>
+<p><code>web_time</code> runs what is due and answers when the next is: ticks of the rules, searches, lists that changed, looks at the views, old tickets, downloads and saving. It never answers "at once", as something always due would spin the loop.</p>
+<h3>Page source</h3>
+<p class="src">Source: <code>src/app/webbeside.rs</code></p>
+<p>The source comes as the answer of a script with the tag <code>u64::MAX</code>. It is written to <code>~/Library/Caches/Nyx/page-source</code> with mode 0600 and opened in the editor as text, whatever the config says of previews. Files older than 7 days are removed then.</p>
+
+<h2>Modules for programs that drive a page</h2>
+<p>These serve <code>nyx web</code>. The names can mislead, so here is what each is. The full story is in <a href="web-automation.html">Pages an agent drives</a> and <a href="sight.html">Chrome panes (nyx-sight)</a>.</p>
+<table>
+<tr><th>Module</th><th>What it does</th></tr>
+<tr><td><code>src/webfind.rs</code></td><td><code>read --find</code>: the lines of a page's text that hold some words, with 2 lines around each and at most 8,000 characters. The person's search in a page is not here, but in <code>browser/tools.rs</code></td></tr>
+<tr><td><code>src/webfit.rs</code></td><td>Finds an element of a saved flow again. <code>Element</code> is what is kept of it, and <code>choose</code> names the one that is meant or says why none is. Nothing is weighed or guessed. It has nothing to do with zoom</td></tr>
+<tr><td><code>src/webchanges.rs</code></td><td><code>read --changes</code>: compares the page with what the program was last given, not with what the page last was. At most 20,000 characters</td></tr>
+<tr><td><code>src/webpictures.rs</code></td><td>Pictures no larger than needed: all in view, reduced to 1,280, one element, or only what changed. Each comes with the way from its points back to the page</td></tr>
+<tr><td><code>src/webmoving.rs</code></td><td>Tells what moves all the time, such as a spinner, from a change. It takes up to 11 pictures, or 22 when unsure, and compares tiles of 32 dots</td></tr>
+<tr><td><code>src/webmarks.rs</code></td><td>Places the reference tags (<code>e14</code>) in a picture, in 6 colours, where they cover the least. The page never has them</td></tr>
+<tr><td><code>src/webtyped.rs</code></td><td>Tells whether a text of the page shows something that was typed, also cut or masked, so that a saved flow never holds it. What cannot be told counts as shown</td></tr>
+<tr><td><code>src/pagescript.rs</code>, <code>assets/page.js</code></td><td>The script in each page, and the calls to it. The page can shape its answers, so none is taken on trust</td></tr>
+</table>
+
+<h2>Private WebKit calls</h2>
+<p>Some things WebKit has no public call for: whether a navigation is a redirect, "leave this page?", location, printing a frame, the resource loads, the inspector's window, the key for stored keys. NyX uses WebKit's own messages for them. Each is asked for first with <code>respondsToSelector:</code>. On a WebKit without it that part falls back or is not there, and the page still works.</p>
+
+<h2>Tests</h2>
+<h3>Without a window</h3>
+<p>The plain modules have unit tests beside them. The view's have theirs in <code>src/webview/browser/tests/</code> by topic: answers, downloads, forms, keys, loads, navigation, page, policy. The drawing is tested on its primitives in <code>src/ui/webpane/tests/</code> and <code>src/ui/webextras/tests/</code>, in many sizes of pane.</p>
+<h3>With a real page</h3>
+<p class="src">Source: <code>src/webkit_test.rs</code>, <code>src/webview/testsite.rs</code>, <code>src/webview/asagent.rs</code></p>
+<pre><code>cargo test -p nyx --test webkit -- --ignored          # WebKit
+cargo test -p nyx --test webkit -- --ignored flow     # only what is named so
+cargo test -p nyx chrome -- --ignored                 # Chrome</code></pre>
+<ul>
+<li><code>webkit_test.rs</code> is a program without the usual test harness, as WebKit needs the main thread. It drives a real <code>WKWebView</code> through the app's own rules. Nothing is shown and nothing takes the focus.</li>
+<li><code>testsite.rs</code> is a small server on <code>127.0.0.1</code>, and the trait <code>Drives</code> that both engines have in the tests.</li>
+<li><code>asagent.rs</code> has 39 scenarios whose names start with <code>agent-</code>. Each compares what a page did with what <code>nyx web</code> said it did, in both engines.</li>
+</ul>
+
+<h2>Benchmarks</h2>
+<h3>Beside whole screenshots</h3>
+<p class="src">Source: <code>scripts/compare-web.sh</code>, <code>src/webview/compare.rs</code>, <code>src/webview/compare/*</code>, <code>docs/browser-benchmark.md</code></p>
+<p>Compares <code>nyx web</code> with automation by screenshots, on the same local pages in the same engine. The steps are scripted and no model takes part.</p>
+<pre><code>scripts/compare-web.sh DIR                      # all of it, about an hour
+scripts/compare-web.sh DIR chrome-login sight   # only these parts
+scripts/compare-web.sh DIR report               # only the report anew
+NYX_COMPARE_RUNS=1 scripts/compare-web.sh DIR   # one run of each, about 12 minutes</code></pre>
+<table>
+<tr><th>Way</th><th>What it is</th></tr>
+<tr><td>A1, A2, A3</td><td>Screenshots: after a fixed pause of 0.5 s, once the page is still, and with several actions a turn</td></tr>
+<tr><td>B, C, D</td><td><code>nyx web</code>: single commands, batches with partial reads, a saved flow</td></tr>
+<tr><td>P</td><td><code>nyx web</code> with pictures of changes</td></tr>
+</table>
+<p>The parts are <code>sight</code>, and <code>webkit-</code> or <code>chrome-</code> with one of <code>login</code>, <code>form</code>, <code>long</code>, <code>late</code>, <code>sparse</code>, <code>shifting</code>, <code>canvas</code>, <code>motion</code>, <code>complex</code>, <code>repeat</code>, <code>unchanged</code>. <code>DIR</code> gets <code>report.html</code>, <code>results.json</code> and <code>results.md</code>, with the numbers of each part in <code>parts/</code> and the output in <code>logs/</code>. A part run again replaces its older numbers.</p>
+<table>
+<tr><th>File</th><th>What it has</th></tr>
+<tr><td><code>compare.rs</code></td><td>The tasks and the ways</td></tr>
+<tr><td><code>compare/site.rs</code></td><td>The pages</td></tr>
+<tr><td><code>compare/meter.rs</code></td><td>Processor time and memory of NyX and the engine</td></tr>
+<tr><td><code>compare/report.rs</code>, <code>report.html</code></td><td>The results and their page</td></tr>
+</table>
+<p>Run nothing else beside it: it measures time. The results, with what favours each side, are in <code>docs/browser-benchmark.md</code>.</p>
+<h3>When a command answers</h3>
+<p class="src">Source: <code>tools/webbench/*</code></p>
+<p><code>server.py</code> serves small pages of which it is known what they show once done, and delays its answers. <code>run.py</code> drives a copy of NyX through them and judges each reply. It needs macOS and Python 3.</p>
+<pre><code>cargo build --bin nyx
+clang -dynamiclib -fobjc-arc -framework Cocoa -framework WebKit -o /tmp/sight.dylib tools/webbench/sight.m
+python3 tools/webbench/run.py --sight /tmp/sight.dylib
+python3 tools/webbench/run.py --delays 300 button-fetch feed</code></pre>
+<table>
+<tr><th>Verdict</th><th>The reply</th></tr>
+<tr><td><code>right</code></td><td>Came once the page showed all it was going to</td></tr>
+<tr><td><code>early, said so</code></td><td>Came before that, and says so</td></tr>
+<tr><td><code>WRONG</code></td><td>Came before that and did not say so, or a click landed where a person could not have clicked</td></tr>
+<tr><td><code>hung</code></td><td>Came only as time was up</td></tr>
+<tr><td><code>refused</code></td><td>Is an error where none was expected</td></tr>
+</table>
+<p>The default delays are 0, 300 and 3,000 ms. A covered window runs a page's timers only once a second and draws nothing. The small library <code>sight.m</code> keeps WebKit from noticing that. The cases named <code>limit-spinner</code>, <code>limit-feed</code> and <code>limit-abort</code> are known limits and counted on their own.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

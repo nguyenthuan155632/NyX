@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Editor</h1>
+<p class="lead">NyX has a text editor of its own that runs right in a pane. It has no modes, uses the usual Mac keys and colours popular languages. This page covers opening and saving files, every key, wrapping, files that change on disk, recovery after a crash, and the limits.</p>
+<figure><img src="../screenshots/editor.png" alt="A source file open in the editor, with line numbers, coloured code, a title line and a status line"><figcaption>The editor in a tab.</figcaption></figure>
+<p>For how it is built, see <a href="editor-internals.html">Editor engine</a>.</p>
+
+<h2>Open a file</h2>
+<p>There are four ways:</p>
+<ul>
+<li>Pick it in the <a href="finder.html">finder</a> (<kbd>⌘</kbd><kbd>P</kbd>), by name or by its text.</li>
+<li>Pick it in the <a href="sidebar.html">sidebar</a>.</li>
+<li><a href="paths.html">⌘-click its path</a> in the output of a command.</li>
+<li>Type <code>nyx edit FILE</code> in a pane.</li>
+</ul>
+<p>The first three open a new tab, which closes with the file. The last one runs in the pane where you typed it.</p>
+
+<h3>The nyx edit command</h3>
+<p class="src">Source: <code>src/cli.rs</code> (<code>parse_edit</code>, <code>edit</code>)</p>
+<pre><code>nyx edit [--wrap|--no-wrap] [+LINE[:COL]] [--] FILE[:LINE[:COL]]</code></pre>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>nyx edit src/main.rs</code></td><td>Opens the file.</td></tr>
+<tr><td><code>nyx edit src/main.rs:120</code></td><td>Opens it at line 120.</td></tr>
+<tr><td><code>nyx edit src/main.rs:120:5</code></td><td>Line 120, column 5. A colon at the end, as compilers print it, is accepted.</td></tr>
+<tr><td><code>nyx edit +120:5 -- a.rs:2</code></td><td>Line 120, column 5 of a file named <code>a.rs:2</code>.</td></tr>
+<tr><td><code>nyx edit notes.md</code></td><td>When the file does not exist, it is made on the first save.</td></tr>
+<tr><td><code>nyx edit --wrap main.rs</code></td><td>Wraps long lines. <code>--no-wrap</code> does not.</td></tr>
+</table>
+<p>If a file really is named <code>a.rs:12</code>, that file is opened.</p>
+<p>The editor also runs in other terminals. See <a href="#in-other-terminals">In other terminals</a>.</p>
+
+<h3>Files it does not open</h3>
+<table>
+<tr><th>Message</th><th>Reason</th></tr>
+<tr><td><code>not a text file (binary, or not UTF-8)</code></td><td>The text is not valid UTF-8, or there is a NUL byte in the first 8 KB.</td></tr>
+<tr><td><code>too large to open</code></td><td>The file is over 512 MB. It is refused before any of it is read.</td></tr>
+<tr><td><code>is a directory</code></td><td></td></tr>
+<tr><td><code>not a regular file</code></td><td>A FIFO, a socket or a device.</td></tr>
+</table>
+
+<h2>The screen</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/view.rs</code></p>
+<ul>
+<li><strong>Top line</strong>: the file name, a dot (●) when there are unsaved changes, <code>new file</code> for a file not made yet, the directory, and the language at the right.</li>
+<li><strong>Left</strong>: line numbers.</li>
+<li><strong>Bottom line</strong>: the line and column of the cursor, the size of the selection, notes about the file on disk, and messages such as <code>Saved</code>. At the right: <code>Wrap</code> when lines wrap, the indentation (<code>Tabs</code> or <code>Spaces: 4</code>), the line ending (<code>LF</code> or <code>CRLF</code>) and the encoding (<code>UTF-8</code> or <code>UTF-8 BOM</code>).</li>
+</ul>
+<p>The editor uses your font, and the window's glass shows through the text. The tab is named after the file, with a dot while there are unsaved changes.</p>
+
+<h2>Keys</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/editor.rs</code>, <code>crates/nyx-edit/src/editor/</code></p>
+<h3>File</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>S</kbd></td><td>Save</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>W</kbd></td><td>Close. With unsaved changes it asks: <kbd>↩</kbd> save, <kbd>D</kbd> discard, <kbd>Esc</kbd> cancel</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td><td>Show the <a href="preview.html">preview</a> of a Markdown, HTML or CSV file</td></tr>
+</table>
+<h3>Editing</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>Z</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd></td><td>Undo / redo</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌘</kbd><kbd>X</kbd> / <kbd>⌘</kbd><kbd>V</kbd></td><td>Copy / cut / paste. With nothing selected, copy and cut take the whole line</td></tr>
+<tr><td><kbd>↩</kbd></td><td>New line, indented like the one before</td></tr>
+<tr><td><kbd>Tab</kbd> / <kbd>⇧</kbd><kbd>Tab</kbd></td><td>Indent / outdent. With several lines selected, all of them</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>/</kbd></td><td>Comment the selected lines out, or back in</td></tr>
+<tr><td><kbd>⌫</kbd> / <kbd>⌦</kbd></td><td>Delete the character before / after. In leading spaces, <kbd>⌫</kbd> goes back one level of indentation</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>⌫</kbd> / <kbd>⌥</kbd><kbd>⌦</kbd></td><td>Delete the word before / after</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd> / <kbd>⌘</kbd><kbd>⌦</kbd></td><td>Delete to the start / end of the line. When already there, join with the line before / after</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>Z</kbd></td><td>Wrap long lines, or stop wrapping them</td></tr>
+</table>
+<h3>Moving</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Arrows</td><td>Move by character and by row</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>←</kbd> / <kbd>⌥</kbd><kbd>→</kbd></td><td>Move by word</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>↑</kbd> / <kbd>⌥</kbd><kbd>↓</kbd></td><td>Move by paragraph, to the next blank line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>←</kbd> or <kbd>Home</kbd></td><td>Start of the row. Again: start of the line's text. Again: start of the line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>→</kbd> or <kbd>End</kbd></td><td>End of the row. Again: end of the line</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>↑</kbd> / <kbd>⌘</kbd><kbd>↓</kbd></td><td>Start / end of the file. <kbd>⌘</kbd> or <kbd>⌃</kbd> with <kbd>Home</kbd> / <kbd>End</kbd> does the same</td></tr>
+<tr><td><kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>Move a page</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>L</kbd> or <kbd>⌃</kbd><kbd>G</kbd></td><td>Go to a line</td></tr>
+</table>
+<h3>Selecting</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⇧</kbd> with any of the moves</td><td>Extend the selection</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Drop the selection</td></tr>
+</table>
+<h3>Finding</h3>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>Find in the file</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>G</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Next / previous match</td></tr>
+</table>
+<p>Held down, ⌘ with a letter acts once. The arrows, the delete keys and undo and redo repeat.</p>
+
+<h3>Mouse</h3>
+<table>
+<tr><th>Action</th><th>Result</th></tr>
+<tr><td>Click</td><td>Places the cursor</td></tr>
+<tr><td>Drag</td><td>Selects; past the edge, the text scrolls</td></tr>
+<tr><td>Double-click, triple-click</td><td>Selects a word, a line. Dragging on extends by words or lines</td></tr>
+<tr><td><kbd>⇧</kbd>-click</td><td>Extends the selection to the click</td></tr>
+<tr><td>Wheel or trackpad</td><td>Scrolls. In NyX the text follows your fingers row by row, and a notch of a mouse wheel scrolls 3 rows</td></tr>
+</table>
+
+<h2>Editing in detail</h2>
+<h3>Undo</h3>
+<p>Typing without a break undoes as one step, and so does a row of deletions. A paste is one step. Saving also ends a step. Undo keeps up to 64 MB of text; past that the oldest steps go, but the newest always stays. A reload from disk can be undone too.</p>
+<h3>Copy and paste</h3>
+<p>Copied text can be up to about 192 MB. A larger copy or cut is refused with a message, and the cut deletes nothing.</p>
+<p>A paste may be up to 512 MB. Line endings in it become those of the file. NUL characters are left out, with a note.</p>
+<h3>Indentation</h3>
+<p>The editor reads the indentation from the first 2,000 lines: tabs, or spaces with the step the file uses most, from 2 to 8. When it cannot tell, it uses 4 spaces. <kbd>Tab</kbd> inserts the same kind and goes to the next stop. A tab is shown 4 columns wide.</p>
+<h3>Comments</h3>
+<p><kbd>⌘</kbd><kbd>/</kbd> uses the comment marks of the file's language; see <a href="#languages">Languages</a>. When all selected lines are commented, they are uncommented. Otherwise a mark is put at the smallest indentation of the lines. In languages with only block comments, each line gets a block of its own. For a language without comments, such as JSON, the bottom line says so.</p>
+
+<h2>Find</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/editor/find.rs</code></p>
+<p>Press <kbd>⌘</kbd><kbd>F</kbd>. The bottom line becomes the find field. When you have text selected on a single line, it becomes the query.</p>
+<table>
+<tr><th>Keys in the field</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd> / <kbd>⇧</kbd><kbd>↩</kbd></td><td>Next / previous match; <kbd>⌘</kbd><kbd>G</kbd> and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> do the same</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Delete the last character; with a modifier, clear the query</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of the clipboard</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the field</td></tr>
+</table>
+<p>Any other key closes the field and acts on the text.</p>
+<ul>
+<li>Case is ignored unless the query has a capital letter.</li>
+<li>All matches are marked and counted, for example <code>3 of 12</code>. At most 100,000 are counted; the number then has a <code>+</code>.</li>
+<li>The search wraps around at the end of the file.</li>
+<li>A match covers whole characters as shown: <code>cafe</code> does not match the start of <code>café</code> written with a combining accent.</li>
+</ul>
+<div class="note"><p>The editor finds text but has no replace command. For a replacement over a whole file, use another tool, such as <code>sed</code>. The editor picks up the change by itself.</p></div>
+
+<h3>Go to a line</h3>
+<p>Press <kbd>⌘</kbd><kbd>L</kbd> or <kbd>⌃</kbd><kbd>G</kbd>, type <code>LINE</code> or <code>LINE:COLUMN</code>, and press <kbd>↩</kbd>.</p>
+
+<h2>Long lines</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/wrap.rs</code></p>
+<p>Prose wraps: Markdown, reStructuredText, plain text and files of an unknown language. A long line goes on over as many rows as it needs. It breaks after a space; a word longer than a row breaks between two characters. The rows after the first start under the line's indentation, and only the first has a line number.</p>
+<p>Code does not wrap. The view scrolls sideways to follow the cursor.</p>
+<p>Change it for the open file with <kbd>⌥</kbd><kbd>Z</kbd>, for one start with <code>--wrap</code> or <code>--no-wrap</code>, or for every file in the <a href="configuration.html">config</a>:</p>
+<pre><code>[editor]
+wrap = "auto"        # prose wraps, code does not; or "on", "off"</code></pre>
+
+<h2>Saving</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/doc.rs</code></p>
+<p>Saving writes a new file next to the old one, flushes it to disk and renames it over the old one. A crash never leaves half a file. These are kept:</p>
+<ul>
+<li>Permissions, extended attributes (such as Finder tags) and access control lists.</li>
+<li>Symbolic links: the file they point to is saved.</li>
+<li>Line endings. A file counts as CRLF when at least half of its line breaks are.</li>
+<li>The byte order mark, and a missing line break at the end of the file.</li>
+</ul>
+<p>Some files are written in place instead: those with other hard links, those owned by another user, and those in a directory where no new file can be made. The editor first makes sure there is room, and puts the old text back when the write fails. The message says how it ended:</p>
+<table>
+<tr><th>Message</th><th>Meaning</th></tr>
+<tr><td><code>Saved</code></td><td>The file is on disk.</td></tr>
+<tr><td><code>Cannot save:</code> … <code>no permission to write the file</code></td><td>The file is read-only.</td></tr>
+<tr><td><code>Cannot save:</code> … <code>(the file is as it was)</code></td><td>The write failed and nothing changed.</td></tr>
+<tr><td><code>the file is partly written; its old text is in</code> …</td><td>Putting the old text back failed too. It is in the copy named.</td></tr>
+</table>
+
+<h2>When the file changes on disk</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/editor/files.rs</code></p>
+<p>The editor looks at the file once a second, when its pane gets the focus, and right before saving. A file changed in the last 0.3 seconds is left for a later look, because another program may still be writing it.</p>
+<table>
+<tr><th>Case</th><th>What happens</th></tr>
+<tr><td>Changed, and you have no unsaved changes</td><td>The file is read again: <code>Reloaded</code>. The cursor keeps its line and column. <kbd>⌘</kbd><kbd>Z</kbd> gives back the old text.</td></tr>
+<tr><td>Changed, and you have unsaved changes</td><td>Your text stays. The bottom line says <code>File changed on disk</code>, and <kbd>⌘</kbd><kbd>S</kbd> asks what to do.</td></tr>
+<tr><td>Deleted</td><td>The text stays open and counts as unsaved. <kbd>⌘</kbd><kbd>S</kbd> writes the file again.</td></tr>
+<tr><td>Changed into something the editor cannot open</td><td><code>Cannot reload</code>, and the text stays.</td></tr>
+<tr><td>Written with the same content, or only touched</td><td>Nothing.</td></tr>
+</table>
+<p>The question on saving is: <kbd>O</kbd> overwrites the file, <kbd>R</kbd> reads it again and drops your changes, <kbd>Esc</kbd> cancels. <kbd>⌘</kbd><kbd>W</kbd> while it asks makes the answer close the editor too.</p>
+
+<h2>Closing</h2>
+<p class="src">Source: <code>src/closing.rs</code>, <code>src/app/close.rs</code></p>
+<p>Every way of closing goes through the editor: <kbd>⌘</kbd><kbd>W</kbd>, the close button of the tab or the window, and <kbd>⌘</kbd><kbd>Q</kbd>. An editor with unsaved changes comes to the front and asks. With several editors, each is asked in turn. Cancelling in one of them calls off the whole close.</p>
+<p>An editor that neither quits nor asks within two seconds gets NyX's usual question instead. When you ask for the same close again while an editor's question is open, NyX offers to close without the answer; unsaved changes are then lost. More about this is in <a href="sessions.html">Sessions and closing</a>.</p>
+
+<h2>Recovery</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/recover.rs</code></p>
+<p>When the editor is ended with unsaved changes, it writes them to a recovery copy. This covers a closed terminal, a crash of NyX or of the editor, and <code>kill</code>. It does not cover <code>kill -9</code>, which no program can catch.</p>
+<ul>
+<li>The copy is next to the file, named <code>.NAME.nyx-recover</code>. Further ones are <code>.NAME.nyx-recover-2</code> and so on, up to 9. An older copy is never overwritten.</li>
+<li>When that is not possible, it is in <code>~/Library/Application Support/Nyx/recover/</code>, or in the directory that the environment variable <code>NYX_RECOVER_DIR</code> names.</li>
+<li>Only you can read it.</li>
+</ul>
+<p>The next time you open the file, the bottom line says <code>Unsaved changes are in</code> and names the copy. Take what you need from it, then delete it. The editor does not delete it for you.</p>
+
+<h2>After a restart</h2>
+<p>With <code>restore_session</code> on, the default, tabs that NyX opened on a file come back with the editor at the same line and column. If the file is gone, you get a shell in its directory. A pane in which you typed <code>nyx edit</code> yourself comes back as a shell. See <a href="sessions.html">Sessions and closing</a>.</p>
+
+<h2>Large files</h2>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Largest file</td><td>512 MB</td></tr>
+<tr><td>Largest file with colours</td><td>5 MB</td></tr>
+<tr><td>Longest line with colours</td><td>5,000 bytes</td></tr>
+<tr><td>Undo</td><td>64 MB of text</td></tr>
+<tr><td>Copy, in NyX</td><td>About 192 MB</td></tr>
+</table>
+<p>A line of any length costs only what is on screen to edit, move in or draw.</p>
+
+<h2>Another editor</h2>
+<p class="src">Source: <code>src/startup.rs</code> (<code>edit_command</code>, <code>editor_args</code>)</p>
+<p>Files from the finder, the sidebar and a ⌘-click can open in another editor:</p>
+<pre><code>[finder]
+editor = "nvim"          # or "zed --wait", "code --wait", "hx"</code></pre>
+<p>NyX runs the command through your shell as an interactive login shell, so your <code>PATH</code> applies. It does not use <code>VISUAL</code> or <code>EDITOR</code>. When the command is not found, the tab says so and closes on <kbd>↩</kbd>. <code>nyx edit</code> itself is not affected.</p>
+<p>A file with a line opens there in these editors. Others get the file alone.</p>
+<table>
+<tr><th>Editors</th><th>Given as</th></tr>
+<tr><td>vi, vim, nvim, mvim, gvim, mg, joe, jed, pico, nano, ne, emacs, emacsclient, micro, kak</td><td><code>+LINE</code>, without the column</td></tr>
+<tr><td>Helix (<code>hx</code>, <code>helix</code>), Zed, Sublime Text (<code>subl</code>)</td><td><code>FILE:LINE:COL</code></td></tr>
+<tr><td>VS Code (<code>code</code>, <code>code-insiders</code>), VSCodium (<code>codium</code>, <code>vscodium</code>), Cursor, Windsurf</td><td><code>--goto FILE:LINE:COL</code></td></tr>
+</table>
+
+<h2>In other terminals</h2>
+<p><code>nyx edit</code> works in any terminal. Most terminals keep <kbd>⌘</kbd> for themselves, so these keys work as well:</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌃</kbd><kbd>S</kbd></td><td>Save</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>Q</kbd> or <kbd>⌃</kbd><kbd>W</kbd></td><td>Close</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>F</kbd></td><td>Find</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>G</kbd></td><td>Go to a line</td></tr>
+<tr><td><kbd>⌃</kbd><kbd>Z</kbd> / <kbd>⌃</kbd><kbd>Y</kbd></td><td>Undo / redo</td></tr>
+</table>
+<p>There the editor also hands copied text to <code>pbcopy</code>, which has no size limit, and each wheel step scrolls 3 rows.</p>
+
+<h2>Languages</h2>
+<p class="src">Source: <code>crates/nyx-edit/src/lang.rs</code>, <code>crates/nyx-edit/src/highlight/palette.rs</code></p>
+<p>The language is found by the file name, then the extension, then the first line (such as <code>#!/usr/bin/env python3</code>). The text shows at once and the colours follow a moment later.</p>
+<table>
+<tr><th>Colour</th><th>Used for</th></tr>
+<tr><td>Violet</td><td>Keywords and tags</td></tr>
+<tr><td>Mint</td><td>Strings</td></tr>
+<tr><td>Teal</td><td>Escapes and regular expressions</td></tr>
+<tr><td>Orange</td><td>Numbers and constants</td></tr>
+<tr><td>Yellow</td><td>Types and attributes</td></tr>
+<tr><td>Blue</td><td>Functions, headings, links and keys</td></tr>
+<tr><td>Grey, italic</td><td>Comments and quotes</td></tr>
+<tr><td>Coral</td><td>Deleted text</td></tr>
+</table>
+<p>These are all the languages. A <code>*</code> in a file name stands for any ending. The last column shows the marks that <kbd>⌘</kbd><kbd>/</kbd> uses.</p>
+<table>
+<tr><th>Language</th><th>Extensions and file names</th><th><code>#!</code> programs</th><th>Comment</th></tr>
+<tr><td>Rust</td><td><code>.rs</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Python</td><td><code>.py</code> <code>.pyw</code> <code>.pyi</code> <code>.py3</code> <code>.pyx</code> <code>.pxd</code> <code>.gyp</code> <code>.gypi</code> <code>.bzl</code> <code>.bazel</code> <code>SConstruct</code> <code>SConscript</code> <code>Snakefile</code> <code>BUILD</code> <code>WORKSPACE</code> <code>Tiltfile</code></td><td><code>python</code> <code>pypy</code> <code>uv</code></td><td><code>#</code></td></tr>
+<tr><td>JavaScript</td><td><code>.js</code> <code>.mjs</code> <code>.cjs</code></td><td><code>node</code> <code>nodejs</code> <code>bun</code> <code>qjs</code></td><td><code>//</code></td></tr>
+<tr><td>JavaScript JSX</td><td><code>.jsx</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>TypeScript</td><td><code>.ts</code> <code>.mts</code> <code>.cts</code></td><td><code>deno</code> <code>ts-node</code> <code>tsx</code></td><td><code>//</code></td></tr>
+<tr><td>TSX</td><td><code>.tsx</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Go</td><td><code>.go</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>C</td><td><code>.c</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>C++</td><td><code>.cpp</code> <code>.cc</code> <code>.cxx</code> <code>.c++</code> <code>.cp</code> <code>.h</code> <code>.hh</code> <code>.hpp</code> <code>.hxx</code> <code>.h++</code> <code>.inl</code> <code>.ipp</code> <code>.tpp</code> <code>.ixx</code> <code>.cppm</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Objective-C</td><td><code>.m</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Objective-C++</td><td><code>.mm</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>C#</td><td><code>.cs</code> <code>.csx</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Java</td><td><code>.java</code> <code>.bsh</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Kotlin</td><td><code>.kt</code> <code>.kts</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Scala</td><td><code>.scala</code> <code>.sbt</code> <code>.sc</code></td><td><code>scala</code></td><td><code>//</code></td></tr>
+<tr><td>Groovy</td><td><code>.groovy</code> <code>.gvy</code> <code>.gradle</code> <code>Jenkinsfile</code></td><td><code>groovy</code></td><td><code>//</code></td></tr>
+<tr><td>Swift</td><td><code>.swift</code></td><td><code>swift</code></td><td><code>//</code></td></tr>
+<tr><td>Dart</td><td><code>.dart</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Zig</td><td><code>.zig</code> <code>.zon</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>D</td><td><code>.d</code> <code>.di</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Solidity</td><td><code>.sol</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Ruby</td><td><code>.rb</code> <code>.rake</code> <code>.gemspec</code> <code>.podspec</code> <code>.ru</code> <code>.rbw</code> <code>.jbuilder</code> <code>.thor</code> <code>Gemfile</code> <code>Rakefile</code> <code>Guardfile</code> <code>Podfile</code> <code>Vagrantfile</code> <code>Brewfile</code> <code>Fastfile</code> <code>Capfile</code> <code>.irbrc</code> <code>.pryrc</code></td><td><code>ruby</code> <code>jruby</code> <code>macruby</code> <code>rake</code></td><td><code>#</code></td></tr>
+<tr><td>Crystal</td><td><code>.cr</code></td><td><code>crystal</code></td><td><code>#</code></td></tr>
+<tr><td>PHP</td><td><code>.php</code> <code>.phtml</code> <code>.php3</code> <code>.php4</code> <code>.php5</code> <code>.php7</code> <code>.phps</code> <code>.phpt</code></td><td><code>php</code></td><td><code>//</code></td></tr>
+<tr><td>Perl</td><td><code>.pl</code> <code>.pm</code> <code>.pod</code> <code>.t</code> <code>.psgi</code></td><td><code>perl</code></td><td><code>#</code></td></tr>
+<tr><td>Lua</td><td><code>.lua</code> <code>.rockspec</code> <code>.luacheckrc</code></td><td><code>lua</code> <code>luajit</code></td><td><code>--</code></td></tr>
+<tr><td>Shell</td><td><code>.sh</code> <code>.bash</code> <code>.zsh</code> <code>.ksh</code> <code>.ash</code> <code>.dash</code> <code>.ebuild</code> <code>.eclass</code> <code>.bashrc</code> <code>.bash_profile</code> <code>.bash_login</code> <code>.bash_logout</code> <code>.bash_aliases</code> <code>.profile</code> <code>.zshrc</code> <code>.zshenv</code> <code>.zprofile</code> <code>.zlogin</code> <code>.zlogout</code> <code>.envrc</code> <code>PKGBUILD</code> <code>APKBUILD</code></td><td><code>sh</code> <code>bash</code> <code>zsh</code> <code>ksh</code> <code>dash</code> <code>ash</code></td><td><code>#</code></td></tr>
+<tr><td>Fish</td><td><code>.fish</code></td><td><code>fish</code></td><td><code>#</code></td></tr>
+<tr><td>AWK</td><td><code>.awk</code></td><td><code>awk</code> <code>gawk</code> <code>mawk</code> <code>nawk</code></td><td><code>#</code></td></tr>
+<tr><td>Tcl</td><td><code>.tcl</code></td><td><code>tclsh</code> <code>wish</code></td><td><code>#</code></td></tr>
+<tr><td>Batch</td><td><code>.bat</code> <code>.cmd</code></td><td></td><td><code>REM</code></td></tr>
+<tr><td>HTML</td><td><code>.html</code> <code>.htm</code> <code>.xhtml</code> <code>.shtml</code></td><td></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>Vue</td><td><code>.vue</code></td><td></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>Svelte</td><td><code>.svelte</code></td><td></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>Jinja</td><td><code>.j2</code> <code>.jinja</code> <code>.jinja2</code></td><td></td><td><code>{# #}</code></td></tr>
+<tr><td>Twig</td><td><code>.twig</code></td><td></td><td><code>{# #}</code></td></tr>
+<tr><td>ERB</td><td><code>.erb</code> <code>.rhtml</code></td><td></td><td><code>&lt;%# %&gt;</code></td></tr>
+<tr><td>XML</td><td><code>.xml</code> <code>.xsd</code> <code>.xsl</code> <code>.xslt</code> <code>.svg</code> <code>.plist</code> <code>.rss</code> <code>.atom</code> <code>.xaml</code> <code>.csproj</code> <code>.fsproj</code> <code>.vcxproj</code> <code>.props</code> <code>.targets</code> <code>.storyboard</code> <code>.xib</code> <code>.wsdl</code></td><td></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>CSS</td><td><code>.css</code></td><td></td><td><code>/* */</code></td></tr>
+<tr><td>SCSS</td><td><code>.scss</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Sass</td><td><code>.sass</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Less</td><td><code>.less</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Stylus</td><td><code>.styl</code> <code>.stylus</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>JSON</td><td><code>.json</code> <code>.geojson</code> <code>.webmanifest</code> <code>.har</code> <code>.ipynb</code> <code>.jsonl</code> <code>.ndjson</code> <code>.avsc</code> <code>.prettierrc</code> <code>.babelrc</code> <code>.eslintrc</code> <code>composer.lock</code> <code>flake.lock</code> <code>Pipfile.lock</code> <code>.watchmanconfig</code></td><td></td><td>none</td></tr>
+<tr><td>JSON with Comments</td><td><code>.jsonc</code> <code>.json5</code> <code>.code-workspace</code> <code>.sublime-settings</code> <code>.sublime-keymap</code> <code>tsconfig.json</code> <code>jsconfig.json</code> <code>.swcrc</code> <code>devcontainer.json</code> <code>settings.json</code> <code>keybindings.json</code> <code>launch.json</code> <code>tasks.json</code> <code>extensions.json</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Jsonnet</td><td><code>.jsonnet</code> <code>.libsonnet</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>YAML</td><td><code>.yaml</code> <code>.yml</code> <code>.clang-format</code> <code>.clang-tidy</code> <code>.yamllint</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>TOML</td><td><code>.toml</code> <code>Cargo.lock</code> <code>Pipfile</code> <code>poetry.lock</code> <code>uv.lock</code> <code>pdm.lock</code> <code>Gopkg.lock</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>INI</td><td><code>.ini</code> <code>.cfg</code> <code>.inf</code> <code>.desktop</code> <code>.service</code> <code>.socket</code> <code>.timer</code> <code>.editorconfig</code> <code>.coveragerc</code> <code>.pylintrc</code> <code>.npmrc</code> <code>hgrc</code> <code>.hgrc</code></td><td></td><td><code>;</code></td></tr>
+<tr><td>Properties</td><td><code>.properties</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Env</td><td><code>.env</code> <code>.env</code> <code>.env.*</code> <code>.flaskenv</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Markdown</td><td><code>.md</code> <code>.markdown</code> <code>.mdown</code> <code>.mkd</code> <code>.mkdn</code> <code>.mdx</code></td><td></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>reStructuredText</td><td><code>.rst</code> <code>.rest</code></td><td></td><td>none</td></tr>
+<tr><td>AsciiDoc</td><td><code>.adoc</code> <code>.asciidoc</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>LaTeX</td><td><code>.tex</code> <code>.ltx</code> <code>.sty</code> <code>.cls</code></td><td></td><td><code>%</code></td></tr>
+<tr><td>BibTeX</td><td><code>.bib</code></td><td></td><td><code>%</code></td></tr>
+<tr><td>Org</td><td><code>.org</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>SQL</td><td><code>.sql</code> <code>.ddl</code> <code>.dml</code> <code>.psql</code> <code>.pgsql</code> <code>.mysql</code></td><td></td><td><code>--</code></td></tr>
+<tr><td>Dockerfile</td><td><code>.dockerfile</code> <code>.containerfile</code> <code>Dockerfile</code> <code>Containerfile</code> <code>Dockerfile.*</code> <code>Containerfile.*</code> <code>dockerfile</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Makefile</td><td><code>.mk</code> <code>.mak</code> <code>.make</code> <code>Makefile</code> <code>makefile</code> <code>GNUmakefile</code> <code>Makefile.am</code> <code>Makefile.in</code> <code>OCamlMakefile</code> <code>BSDmakefile</code></td><td><code>make</code></td><td><code>#</code></td></tr>
+<tr><td>CMake</td><td><code>.cmake</code> <code>CMakeLists.txt</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Ninja</td><td><code>.ninja</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Nix</td><td><code>.nix</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Terraform</td><td><code>.tf</code> <code>.tfvars</code> <code>.hcl</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>GraphQL</td><td><code>.graphql</code> <code>.graphqls</code> <code>.gql</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Protocol Buffers</td><td><code>.proto</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Haskell</td><td><code>.hs</code> <code>.hs-boot</code></td><td><code>runhaskell</code> <code>runghc</code> <code>stack</code></td><td><code>--</code></td></tr>
+<tr><td>Elm</td><td><code>.elm</code></td><td></td><td><code>--</code></td></tr>
+<tr><td>PureScript</td><td><code>.purs</code></td><td></td><td><code>--</code></td></tr>
+<tr><td>OCaml</td><td><code>.ml</code> <code>.mli</code></td><td><code>ocaml</code></td><td><code>(* *)</code></td></tr>
+<tr><td>F#</td><td><code>.fs</code> <code>.fsi</code> <code>.fsx</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Elixir</td><td><code>.ex</code> <code>.exs</code> <code>mix.lock</code></td><td><code>elixir</code></td><td><code>#</code></td></tr>
+<tr><td>Erlang</td><td><code>.erl</code> <code>.hrl</code> <code>.escript</code> <code>rebar.config</code> <code>rebar.lock</code></td><td><code>escript</code></td><td><code>%</code></td></tr>
+<tr><td>Clojure</td><td><code>.clj</code> <code>.cljs</code> <code>.cljc</code> <code>.edn</code> <code>.bb</code></td><td><code>bb</code> <code>clojure</code></td><td><code>;</code></td></tr>
+<tr><td>Lisp</td><td><code>.lisp</code> <code>.cl</code> <code>.el</code> <code>.lsp</code> <code>.scm</code> <code>.ss</code> <code>.emacs</code></td><td><code>sbcl</code> <code>guile</code></td><td><code>;</code></td></tr>
+<tr><td>Racket</td><td><code>.rkt</code></td><td><code>racket</code></td><td><code>;</code></td></tr>
+<tr><td>R</td><td><code>.r</code> <code>.rprofile</code> <code>.Rprofile</code></td><td><code>rscript</code></td><td><code>#</code></td></tr>
+<tr><td>Julia</td><td><code>.jl</code></td><td><code>julia</code></td><td><code>#</code></td></tr>
+<tr><td>Nim</td><td><code>.nim</code> <code>.nims</code> <code>.nimble</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Fortran</td><td><code>.f90</code> <code>.f95</code> <code>.f03</code> <code>.f08</code></td><td></td><td><code>!</code></td></tr>
+<tr><td>Assembly</td><td><code>.asm</code> <code>.nasm</code> <code>.yasm</code> <code>.s</code></td><td></td><td><code>;</code></td></tr>
+<tr><td>GLSL</td><td><code>.glsl</code> <code>.vert</code> <code>.frag</code> <code>.geom</code> <code>.comp</code> <code>.tesc</code> <code>.tese</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>WGSL</td><td><code>.wgsl</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Verilog</td><td><code>.v</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>SystemVerilog</td><td><code>.sv</code> <code>.svh</code></td><td></td><td><code>//</code></td></tr>
+<tr><td>Vim Script</td><td><code>.vim</code> <code>.vimrc</code> <code>.gvimrc</code> <code>_vimrc</code> <code>vimrc</code></td><td></td><td><code>"</code></td></tr>
+<tr><td>Diff</td><td><code>.diff</code> <code>.patch</code> <code>.rej</code></td><td></td><td>none</td></tr>
+<tr><td>Git Commit</td><td><code>COMMIT_EDITMSG</code> <code>MERGE_MSG</code> <code>TAG_EDITMSG</code> <code>SQUASH_MSG</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Git Rebase</td><td><code>git-rebase-todo</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Git Ignore</td><td><code>.gitignore</code> <code>.gitignore</code> <code>.dockerignore</code> <code>.ignore</code> <code>.rgignore</code> <code>.npmignore</code> <code>.prettierignore</code> <code>.eslintignore</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Git Config</td><td><code>.gitconfig</code> <code>.gitconfig</code> <code>.gitmodules</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Git Attributes</td><td><code>.gitattributes</code> <code>.gitattributes</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>SSH Config</td><td><code>ssh_config</code> <code>config.ssh</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Nginx</td><td><code>nginx.conf</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Apache Conf</td><td><code>.htaccess</code> <code>.htaccess</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>CSV</td><td><code>.csv</code> <code>.tsv</code></td><td></td><td>none</td></tr>
+<tr><td>Requirements</td><td><code>requirements.txt</code> <code>requirements.in</code> <code>constraints.txt</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Crontab</td><td><code>crontab</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>HTTP</td><td><code>.http</code></td><td></td><td><code>#</code></td></tr>
+<tr><td>Log</td><td><code>.log</code></td><td></td><td>none</td></tr>
+</table>
+<p>Any other file is <code>Plain Text</code>.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="preview.html">Preview</a>: see Markdown, HTML and CSV files as pages.</li>
+<li><a href="finder.html">Finder and search</a>: open files.</li>
+<li><a href="editor-internals.html">Editor engine</a>: how the editor works inside.</li>
+<li><a href="command-line.html">Command line</a>: all <code>nyx</code> commands.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

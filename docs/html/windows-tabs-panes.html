@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows, tabs and panes - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Windows, tabs and panes</h1>
+<p class="lead">How to open, move, name, split and close things in a NyX window, and how to set its look. The code behind it is described in <a href="chrome-ui.html">Chrome and app loop</a>.</p>
+<figure><img src="../screenshots/splits.png" alt="A NyX window with split panes"><figcaption>One tab split into panes, under the title bar with its tab groups.</figcaption></figure>
+
+<h2>In short</h2>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>⌘</kbd> <kbd>N</kbd></td><td>New window</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>T</kbd></td><td>New tab, in the directory of the focused pane</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>D</kbd> / <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd></td><td>Split right / split down</td></tr>
+<tr><td><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>←</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>→</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↑</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↓</kbd></td><td>Move the focus to the pane on that side</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>8</kbd></td><td>Go to that tab, counted from the left</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>9</kbd></td><td>Go to the last tab</td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>[</kbd> / <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>]</kbd></td><td>Previous / next tab; goes round at the ends</td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd></td><td>Rename the tab</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>W</kbd></td><td>Close the pane, then the tab, then the window</td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd></td><td>Glass controls</td></tr>
+<tr><td><kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>F</kbd></td><td>Full screen</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>Q</kbd></td><td>Quit</td></tr>
+</table>
+<p>The menu button at the right end of the title bar (three lines) lists these commands with their keys. All shortcuts are in <a href="shortcuts.html">Shortcuts and menus</a>.</p>
+
+<h2>Windows</h2>
+<p class="src">Source: <code>src/app/opening.rs</code>, <code>src/app/native.rs</code>, <code>src/app/win.rs</code></p>
+<p><kbd>⌘</kbd> <kbd>N</kbd> opens a new window with one shell. <code>nyx DIR</code> in a shell opens a window in that directory in the running app; see <a href="command-line.html">Command line</a>.</p>
+<h3>Size</h3>
+<p>A new window is as large as the grid set by <code>cols</code> and <code>rows</code> in the <a href="configuration.html">configuration</a> (100 by 30), with the padding of the pane and the two bars added. The smallest window is 360 by 240 points.</p>
+<h3>Moving and enlarging</h3>
+<ul>
+<li>Drag an empty part of the title bar to move the window.</li>
+<li>Double-click an empty part of the title bar to enlarge the window, and again to put it back.</li>
+<li><kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>F</kbd> enters and leaves full screen. The menu calls it <strong>Enter full screen</strong> or <strong>Leave full screen</strong>.</li>
+</ul>
+<h3>Window title</h3>
+<p>The name macOS shows for the window (Mission Control, the Window menu) is the title of the active tab. NyX does not draw it in the window.</p>
+<h3>Attention</h3>
+<p>When a program rings the bell in a window without the focus, the Dock icon bounces once.</p>
+
+<h2>The title bar</h2>
+<p class="src">Source: <code>src/ui/titlebar.rs</code>, <code>src/commands.rs</code>, <code>src/tips.rs</code></p>
+<p>From left to right: the macOS window buttons, the sidebar button, the tabs, the chips and the icon buttons.</p>
+<table>
+<tr><th>Button</th><th>What a click does</th><th>Keys</th></tr>
+<tr><td>Sidebar</td><td>Shows or hides the <a href="sidebar.html">sidebar</a></td><td><kbd>⌘</kbd> <kbd>B</kbd></td></tr>
+<tr><td>Tab groups</td><td>See <a href="#tab-groups">Tab groups</a></td><td></td></tr>
+<tr><td><strong>Web</strong> chip</td><td>Hides or shows the web pages in the tab. Dim when the tab has only web pages</td><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd></td></tr>
+<tr><td><strong>Git</strong> chip</td><td>Shows or hides the <a href="git.html">Git panel</a></td><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>G</kbd></td></tr>
+<tr><td><strong>History</strong> chip</td><td>Opens the <a href="history.html">command history</a></td><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd></td></tr>
+<tr><td><strong>Files</strong> chip</td><td>Opens the <a href="finder.html">finder</a></td><td><kbd>⌘</kbd> <kbd>P</kbd></td></tr>
+<tr><td>Letter in a frame</td><td>Shows or hides the watermark</td><td>none</td></tr>
+<tr><td>Frame with a line</td><td>Splits the focused pane to the right</td><td><kbd>⌘</kbd> <kbd>D</kbd></td></tr>
+<tr><td>Half-filled ring</td><td>Opens the glass controls</td><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd></td></tr>
+<tr><td>Three lines</td><td>Opens the menu of commands</td><td>none</td></tr>
+</table>
+<p>A chip is lit while the thing it opens is there.</p>
+<p>Rest the pointer on a button for half a second to see a tip with its name and keys. The tip goes when the pointer leaves, or at a click, a key press or a scroll.</p>
+<h3>In a narrow window</h3>
+<p>The bar gives things up in this order:</p>
+<ol>
+<li>The words on the chips. The keys stay.</li>
+<li>The Web, Git and History chips, in that order. They never make a tab narrower.</li>
+<li>The other buttons, from the Files chip on, only when not even the active tab and its "+N" would fit. The menu button goes last.</li>
+</ol>
+
+<h2>The menu of commands</h2>
+<p class="src">Source: <code>src/popup.rs</code>, <code>src/app/menus.rs</code>, <code>src/commands.rs</code></p>
+<p>Click the three lines to open the menu. It lists the commands in five groups: Web, Tabs and panes, Search, Git, and View. It is NyX's command palette.</p>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td>Letters</td><td>Keep only the commands that have every typed word in their name (up to 40 characters)</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Take back one letter; <kbd>⌘</kbd> <kbd>⌫</kbd> or <kbd>⌥</kbd> <kbd>⌫</kbd> takes back all</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>⌃</kbd> <kbd>P</kbd> <kbd>⌃</kbd> <kbd>N</kbd></td><td>Move the highlight</td></tr>
+<tr><td><kbd>↩</kbd></td><td>Run the highlighted command</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the menu</td></tr>
+<tr><td>A <kbd>⌘</kbd> shortcut</td><td>Closes the menu and runs the shortcut</td></tr>
+</table>
+<p>A click on a command runs it. A click outside only closes the menu. A command that cannot act now is dim. Names follow the state: <strong>Show sidebar</strong> becomes <strong>Hide sidebar</strong> while it is open.</p>
+<p>Scrolling, going to a tab by number, moving the focus, stepping through matches, and copy and paste are not in the menu.</p>
+<p>When the window is too short, the list scrolls and a small arrow shows that there is more.</p>
+
+<h2>Tabs</h2>
+<p class="src">Source: <code>src/tabs.rs</code>, <code>src/app/fields.rs</code>, <code>src/app/mouse.rs</code>, <code>src/ui/tabbar.rs</code></p>
+<table>
+<tr><th>To</th><th>Do this</th></tr>
+<tr><td>Open a terminal tab</td><td><kbd>⌘</kbd> <kbd>T</kbd>, or <strong>+</strong> after the sessions</td></tr>
+<tr><td>Open a file</td><td><kbd>⌘</kbd> <kbd>P</kbd>, or <strong>+</strong> after the files</td></tr>
+<tr><td>Open a web page</td><td><kbd>⌘</kbd> <kbd>L</kbd>, or <strong>+</strong> after the web pages. In a web pane <kbd>⌘</kbd> <kbd>L</kbd> edits the address instead</td></tr>
+<tr><td>Select a tab</td><td>Click it, or use the keys above</td></tr>
+<tr><td>Close a tab</td><td>Click its ✕, or middle-click the tab</td></tr>
+<tr><td>Rename a tab</td><td>Double-click it, or <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd></td></tr>
+<tr><td>See more tabs</td><td>Scroll over the tabs, or click <strong>+N</strong></td></tr>
+</table>
+<p>A new terminal tab starts in the directory of the focused pane. New tabs go after the others of their group.</p>
+<p>Tabs keep the order they were opened in, inside their group. They cannot be dragged to another place or window.</p>
+<h3>Tab groups</h3>
+<p class="src">Source: <code>src/groups.rs</code></p>
+<p>Every tab belongs to one of three groups. Each group has its own tray, always in this order:</p>
+<table>
+<tr><th>Group</th><th>What is in it</th><th>Colour and icon</th></tr>
+<tr><td>Sessions</td><td>Shells, and everything that is not one of the other two</td><td>Mint, a prompt</td></tr>
+<tr><td>Files</td><td>Files NyX opened: from the finder, the sidebar, a <kbd>⌘</kbd>-click, <code>nyx preview</code>, or a restored session</td><td>Blue, a page</td></tr>
+<tr><td>Web pages</td><td>Tabs whose first pane is a <a href="browser.html">web page</a></td><td>Grey, a globe</td></tr>
+</table>
+<ul>
+<li>The first pane of a tab decides its group. A shell split beside an editor keeps the tab among the files. When the editor's pane closes, the tab becomes a session.</li>
+<li><code>nyx edit</code> typed in a shell stays a session.</li>
+<li>The sessions always show. The files and web pages show only when there are some.</li>
+<li>The tray with the active tab has a mint outline.</li>
+<li>The same order counts for <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd>, for <code>nyx tabs</code> and for the <a href="sessions.html">saved session</a>.</li>
+</ul>
+<p>Click a group's icon and count to go back to the tab of that group you used last. With no session tab, a click on the sessions' icon opens one.</p>
+<h3>What a tab shows</h3>
+<table>
+<tr><th>Mark</th><th>Meaning</th></tr>
+<tr><td>Mint dot</td><td>A session</td></tr>
+<tr><td>Orange dot</td><td>The last command in the tab's focused pane failed (exit status other than 0). The next command clears it</td></tr>
+<tr><td>Letters such as RS or MD</td><td>The type of the file. On a coloured pill while the file shows as a <a href="preview.html">preview</a></td></tr>
+<tr><td>Grey dot in place of the ✕</td><td>The file has unsaved changes in NyX's editor. Point at the tab to get the ✕</td></tr>
+<tr><td>A program's name in purple</td><td>That program drives a web page in the tab</td></tr>
+<tr><td><strong>Needs you</strong> in orange</td><td>The program waits for your answer</td></tr>
+<tr><td><strong>You</strong> in mint</td><td>You took the page over</td></tr>
+<tr><td><strong>Private</strong> in blue</td><td>The tab has a private web page</td></tr>
+</table>
+<p>The orange dot needs the shell integration; see <a href="status-bar.html">Status bar</a>.</p>
+<h3>Titles</h3>
+<p>A name you gave always wins. Otherwise the focused pane decides, in this order:</p>
+<ol>
+<li>For a file tab, the name of the file. For a web page, its title, or its site.</li>
+<li>In an editor, the title the editor set.</li>
+<li>The title set by the program that runs in front, such as <code>vim</code> or <code>ssh</code>, until it ends.</li>
+<li>The last part of the current directory: <code>~</code> for your home, <code>/</code> for the root.</li>
+<li>Any title a program set.</li>
+<li><code>NyX</code>.</li>
+</ol>
+<p>The title follows a <code>cd</code> at the next prompt.</p>
+<h3>Renaming</h3>
+<p>Double-click the tab or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd>. The title becomes a text field with everything selected.</p>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd></td><td>Keep the name</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leave the tab as it was</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Move by one character as seen; an emoji counts as one</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>←</kbd> <kbd>⌘</kbd> <kbd>→</kbd>, <kbd>Home</kbd> <kbd>End</kbd></td><td>Start / end</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>⌫</kbd></td><td>Delete to the start</td></tr>
+<tr><td><kbd>⌘</kbd> <kbd>V</kbd></td><td>Paste the first line that is not blank</td></tr>
+</table>
+<ul>
+<li>A name has at most 64 characters.</li>
+<li>Click elsewhere, or use another shortcut such as <kbd>⌘</kbd> <kbd>T</kbd>, and the name is kept.</li>
+<li>Empty the field and press <kbd>↩</kbd> to go back to the automatic title.</li>
+<li>Names are saved with the session.</li>
+</ul>
+<h3>When tabs do not fit</h3>
+<p class="src">Source: <code>src/ui/tabbar.rs</code></p>
+<ol>
+<li>The groups without the active tab fold into chips with their icon, their count and the title of their last tab. Click a chip to go to that tab.</li>
+<li>The active group's tabs get narrower. Then only those around the active tab show, and <strong>+N</strong> stands for the rest. Click it to go to the next one left out.</li>
+<li>The chips lose their titles, then the <strong>+</strong> buttons go, then the header of the active tray, each only when that shows one more tab.</li>
+<li>In a very narrow window only the active tab shows, with <strong>+N</strong>.</li>
+</ol>
+<p>Scrolling over the tabs can take the active one out of view. Switching tabs, renaming or resizing the window brings it back. An orange dot on a chip or on <strong>+N</strong> means a hidden tab needs your answer.</p>
+
+<h2>Panes</h2>
+<p class="src">Source: <code>src/panes.rs</code>, <code>src/app/opening.rs</code>, <code>src/app/pane.rs</code></p>
+<p>A tab can be split into panes, and each pane split again.</p>
+<h3>Splitting</h3>
+<p><kbd>⌘</kbd> <kbd>D</kbd> puts a new pane to the right of the focused one, <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> below it. Each gets half of the room. The new pane starts a shell in the same directory and gets the focus.</p>
+<h3>Moving between panes</h3>
+<ul>
+<li>Click a pane to focus it.</li>
+<li><kbd>⌥</kbd> <kbd>⌘</kbd> with an arrow goes to the nearest pane on that side. When several touch it, the one sharing the longest edge wins.</li>
+</ul>
+<p>Unfocused panes are drawn slightly darker, and their cursor is hollow. Set <code>dim_inactive = false</code> in <code>[glass]</code> to stop the darkening. Web pages are never darkened.</p>
+<h3>Resizing</h3>
+<p>Drag the line between two panes. You can grab it up to 3 points to either side. Each side keeps at least a tenth of the room. There is no shortcut for this. The sizes are saved with the session.</p>
+<h3>One pane over the whole tab</h3>
+<p>Only a web page can fill its tab: <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>↩</kbd> enlarges it, and the same keys or <kbd>Esc</kbd> put it back. Moving the focus with <kbd>⌥</kbd> <kbd>⌘</kbd> and an arrow puts it back too. Terminal panes have no such command.</p>
+<p><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd> hides the web pages beside a tab's terminals and shows them again. They keep running and keep their place. See <a href="browser.html">Browser</a>.</p>
+<h3>Closing panes</h3>
+<p><kbd>⌘</kbd> <kbd>W</kbd> closes the focused pane, and its neighbour takes the room. The last pane closes the tab, and the last tab closes the window. NyX asks first when a program is running; see <a href="sessions.html#closing">Sessions and closing</a>.</p>
+<p>After closing the active tab you go to the next tab of its group, else the one before it in the group, else another group.</p>
+<h3>When a program ends</h3>
+<p>A pane closes when its shell exits. If the program ended within a second of starting, the pane stays so you can read why:</p>
+<pre><code>[process exited: code 127]
+[press any key to close this pane]</code></pre>
+<p>An editor that NyX opened on a file and that ends without an error closes at once. A program that could not start leaves its pane open with the reason.</p>
+
+<h2>Glass and look</h2>
+<p class="src">Source: <code>src/ui/overlays.rs</code>, <code>src/backdrop.rs</code>, <code>src/watermark.rs</code>, <code>src/app/chrome.rs</code></p>
+<figure><img src="../screenshots/glass.png" alt="The glass controls open under the title bar"><figcaption>The glass controls, with the sliders for fill and blur.</figcaption></figure>
+<p><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd> or the ring button opens two sliders. Changes show at once in every window. <kbd>Esc</kbd> or a click outside closes them.</p>
+<table>
+<tr><th>Setting</th><th>Range</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>fill</code></td><td>0.20 to 1.0</td><td>0.55</td><td>How solid the background is; 1.0 lets nothing through</td></tr>
+<tr><td><code>blur</code></td><td>0 to 60</td><td>36</td><td>How much what is behind the window is blurred</td></tr>
+<tr><td><code>dim_inactive</code></td><td>true / false</td><td>true</td><td>Darken the panes without the focus</td></tr>
+<tr><td><code>watermark</code></td><td>true / false</td><td>true</td><td>The NyX mark pressed into the background</td></tr>
+</table>
+<ul>
+<li>They are in the <code>[glass]</code> table of <code>~/.config/nyx/config.toml</code>. The sliders write <code>fill</code> and <code>blur</code> there when you let go; the rest of the file stays as it is.</li>
+<li>The new values show in the status bar for two seconds.</li>
+<li>The watermark lies behind the text, in the middle of the area the panes share. It is left out when that area is too small.</li>
+<li>Cells with a background colour of their own cover the glass.</li>
+</ul>
+<h3>Text size</h3>
+<p><kbd>⌘</kbd> <kbd>=</kbd> makes the terminal text larger, <kbd>⌘</kbd> <kbd>−</kbd> smaller, by one point, between 6 and 72. <kbd>⌘</kbd> <kbd>0</kbd> goes back to <code>font_size</code> of the configuration. It counts for all windows and is not saved. In a preview or a web page the same keys zoom the page.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="sessions.html">Sessions and closing</a>: what comes back at the next start</li>
+<li><a href="sidebar.html">Sidebar</a>, <a href="status-bar.html">Status bar</a>, <a href="finder.html">Finder and search</a></li>
+<li><a href="shortcuts.html">Shortcuts and menus</a>, <a href="configuration.html">Configuration</a></li>
+<li><a href="chrome-ui.html">Chrome and app loop</a>: how all this is made</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

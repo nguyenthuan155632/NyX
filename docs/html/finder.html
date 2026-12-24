@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finder and search - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Finder and search</h1>
+<p class="lead">NyX has three ways to find things: open a file by name (⌘P), search the text of files (⇧⌘F), and search what a pane has printed (⌘F). This page covers the keys, the matching rules, the limits, and how each one works inside.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>Keys</th><th>What it searches</th><th>What opening a result does</th></tr>
+<tr><td><kbd>⌘</kbd><kbd>P</kbd></td><td>The names of the files under the pane's directory</td><td>Opens the file in the <a href="editor.html">editor</a>, in a new tab</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd></td><td>The text inside those files</td><td>Opens the file at the matching line and column</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>F</kbd></td><td>The screen and scrollback of the focused pane</td><td>Scrolls the pane to the match</td></tr>
+</table>
+<p>With NyX's own editor in the focused pane, <kbd>⌘</kbd><kbd>F</kbd> goes to the editor and searches the open file. See <a href="editor.html#find">Find in the editor</a>. The search over past shell commands (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>H</kbd>) has a page of its own: <a href="history.html">Command history</a>.</p>
+
+<h2>The file finder</h2>
+<p class="src">Source: <code>src/finder.rs</code>, <code>src/finder/</code>, <code>src/app/palettes.rs</code>, <code>src/ui/palette.rs</code></p>
+<figure><img src="../screenshots/finder.png" alt="The file finder open over a pane, with a query and a list of matching files"><figcaption>The finder on the Files tab.</figcaption></figure>
+<p>Press <kbd>⌘</kbd><kbd>P</kbd>, or click the ⌘P button in the title bar. The finder opens on the current directory of the focused pane. When that directory is not known, it uses your home directory.</p>
+<p>It lists every file under that directory and narrows the list as you type. The selected file opens in a new tab that starts in the same directory. The tab closes when the editor exits.</p>
+<p>If an editor in a tab of this window already has the file open, that tab is selected instead. The editor stays where it is; it does not move to the line of a text match.</p>
+
+<h3>Keys in the finder</h3>
+<p class="src">Source: <code>src/app/keyboard.rs</code> (<code>finder_key</code>)</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Typing</td><td>Filters the list, or searches. Input methods work too: text being composed is already used as part of the query.</td></tr>
+<tr><td><kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>⌃</kbd><kbd>P</kbd> / <kbd>⌃</kbd><kbd>N</kbd></td><td>Move the selection. It wraps around at both ends.</td></tr>
+<tr><td><kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>Move the selection a page. It stops at the ends.</td></tr>
+<tr><td><kbd>↩</kbd>, or a click on a row</td><td>Open the file in a new tab. On the Text tab, open it at the line.</td></tr>
+<tr><td><kbd>Tab</kbd></td><td>Switch between Files and Text. The query stays.</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>P</kbd></td><td>Switch to Files, or close the finder when it is there already.</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd></td><td>Switch to Text, or close the finder when it is there already.</td></tr>
+<tr><td><kbd>⌥</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>W</kbd> / <kbd>⌥</kbd><kbd>R</kbd></td><td>Text search: match case / whole words / regular expression.</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Delete the last character as you see it (an accented letter or an emoji goes as one).</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of the clipboard into the query.</td></tr>
+<tr><td><kbd>Esc</kbd>, or a click outside</td><td>Close.</td></tr>
+</table>
+<p><kbd>⌘</kbd><kbd>A</kbd> and <kbd>⌘</kbd><kbd>C</kbd> do nothing, because the field has no selection. Any other NyX shortcut closes the finder and then runs. When NyX's editor is in the pane below, the editor's own ⌘ keys, such as <kbd>⌘</kbd><kbd>S</kbd>, close the finder and go to the editor.</p>
+
+<h3>What it shows</h3>
+<ul>
+<li>At most nine rows at a time, fewer in a low window. The list scrolls through the best 300 matches.</li>
+<li>Each row has a badge with the file's extension (up to four letters), the name, and the directory. The letters that matched are highlighted.</li>
+<li>Files you opened lately are marked <strong>recent</strong> while the query is empty.</li>
+<li>The footer shows the number of matching files and of listed files, such as <code>40 / 1,234</code>.</li>
+</ul>
+<table>
+<tr><th>Text</th><th>Meaning</th></tr>
+<tr><td><code>Open a file…</code> / <code>Search in files…</code></td><td>The query is empty, on the Files or the Text tab.</td></tr>
+<tr><td><code>Looking for files…</code></td><td>The listing has begun and has found nothing yet.</td></tr>
+<tr><td><code>No files here</code></td><td>The listing is complete and empty.</td></tr>
+<tr><td><code>No matching files</code></td><td>No listed path matches the query.</td></tr>
+<tr><td><code>scanning…</code> in the footer</td><td>The listing is still going on.</td></tr>
+<tr><td><code>stopped at</code> and a number</td><td>The directory has more files than the finder lists (500,000).</td></tr>
+</table>
+
+<h2>What the finder lists</h2>
+<p class="src">Source: <code>src/finder/listing.rs</code></p>
+<p>The finder lists regular files under the directory, hidden ones included. These are left out:</p>
+<ul>
+<li>What <code>.gitignore</code>, <code>.ignore</code>, <code>.git/info/exclude</code> or git's global excludes ignore. The rules of parent directories count too, and <code>.gitignore</code> applies outside git repositories as well.</li>
+<li>Everything named <code>.git</code>.</li>
+<li><code>~/Library</code>, when the finder is opened on your home directory.</li>
+<li>FIFOs, sockets and devices, which could block a program that opens them.</li>
+<li>Files whose path is not valid UTF-8.</li>
+</ul>
+<p>A symbolic link to a regular file is listed. A symbolic link to a directory is not followed.</p>
+<p>The listing stops at 500,000 files and says so. It says so again when the same listing is shown later.</p>
+
+<h3>While the list fills</h3>
+<p>The list appears at once and grows as files are found. Until you move the selection it stays on the best match. Once you have moved it, it stays on the file you chose, even as other files arrive above it.</p>
+<p>When you open the finder again on the same directory, the last listing shows at once and a new one replaces it in the background.</p>
+
+<h2>How names are matched</h2>
+<p class="src">Source: <code>src/finder/matching.rs</code></p>
+<p>The letters you type must appear in the path in the same order. They need not be next to each other: <code>fmain</code> finds <code>src/finder/main.rs</code>.</p>
+<ul>
+<li>Case is ignored, also beyond ASCII: <code>école</code> finds <code>École.md</code>. A file that has a capital letter where you typed one ranks a little higher.</li>
+<li>Accented letters match only themselves: <code>e</code> does not find <code>é</code>.</li>
+<li>Letters are compared one by one, so <code>ß</code> does not find <code>SS</code>.</li>
+<li>Spaces in the query are ignored.</li>
+<li>A <code>/</code> in the query means you are matching the whole path. The preference for the file name is then off.</li>
+</ul>
+
+<h3>Ranking</h3>
+<p>Each path gets a score in the manner of fzf. The best way to place the query's letters in the path wins.</p>
+<table>
+<tr><th>What counts</th><th>Points</th></tr>
+<tr><td>Each matched letter</td><td>16</td></tr>
+<tr><td>A letter at the start of the path or after <code>/</code></td><td>9</td></tr>
+<tr><td>A letter after <code>_ - .</code>, a space or similar punctuation; or such a character itself</td><td>8</td></tr>
+<tr><td>A capital after a small letter (camelCase), or a digit after a letter</td><td>7</td></tr>
+<tr><td>A letter that follows the previous match directly</td><td>at least 4</td></tr>
+<tr><td>A letter in the file name rather than in a directory</td><td>3</td></tr>
+<tr><td>A capital typed and found as the same capital</td><td>1</td></tr>
+<tr><td>Starting a gap between two matched letters</td><td>−3</td></tr>
+<tr><td>Each further character in the gap</td><td>−1</td></tr>
+</table>
+<p>The position bonus of the first letter counts twice. Between equal scores the shorter path comes first, then alphabetical order. With an empty query every path scores the same, so the shortest come first, after your recent files.</p>
+
+<h2>Recent files</h2>
+<p class="src">Source: <code>src/recent.rs</code></p>
+<p>NyX remembers the files you open from the finder, from either tab, for each directory the finder was opened on.</p>
+<ul>
+<li>It keeps the last 50 files for each of the last 200 directories.</li>
+<li>With an empty query they come first, the latest at the top. <kbd>⌘</kbd><kbd>P</kbd> then <kbd>↩</kbd> opens the last file again.</li>
+<li>With a query they get a small bonus: 8 points for the latest four, falling to 2 for older ones. That settles near ties. It does not lift a file over a clearly better match.</li>
+<li>A file that a finished listing no longer finds is forgotten. A listing that stopped at 500,000 files forgets nothing.</li>
+</ul>
+
+<h3>The recent files file</h3>
+<p>The list is in <code>~/Library/Application Support/Nyx/recent.json</code>. Delete the file to start over.</p>
+<pre><code>{
+  "version": 1,
+  "roots": [
+    { "root": "/Users/me/project", "files": ["src/main.rs", "README.md"] }
+  ]
+}</code></pre>
+<ul>
+<li>Several NyX processes can share the file. Each one saves only what it added or forgot, on top of what the file holds at that moment, under a lock (<code>.recent.json.lock</code> next to it).</li>
+<li>The file is written under a temporary name and renamed.</li>
+<li>A missing or unreadable file counts as an empty list.</li>
+<li>A file with another <code>version</code> is left alone, and nothing is saved over it.</li>
+<li>Entries that are absolute, contain <code>..</code> or a NUL are dropped on reading.</li>
+</ul>
+
+<h2>Search in files</h2>
+<p class="src">Source: <code>src/search.rs</code></p>
+<figure><img src="../screenshots/search.png" alt="The finder's Text tab with matching lines from several files"><figcaption>The Text tab: each row is a matching line, with its file below.</figcaption></figure>
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd>, or <kbd>Tab</kbd> in the finder. The query is searched for inside the files the finder lists. The search uses the libraries of ripgrep.</p>
+<p>Each row shows the line number, the line without its indentation, and the file. A long line is cut around its first match. Rows come in path order, then line order. New rows are only added at the end, so the selection does not move while the search runs.</p>
+
+<h3>Options</h3>
+<table>
+<tr><th>Toggle</th><th>Keys</th><th>Effect</th></tr>
+<tr><td><code>Aa</code></td><td><kbd>⌥</kbd><kbd>C</kbd></td><td>Match case exactly. Without it, case is ignored unless the query has a capital letter.</td></tr>
+<tr><td><code>ab</code></td><td><kbd>⌥</kbd><kbd>W</kbd></td><td>Match whole words only.</td></tr>
+<tr><td><code>.*</code></td><td><kbd>⌥</kbd><kbd>R</kbd></td><td>Read the query as a regular expression, in Rust's syntax. Without it, the query is plain text.</td></tr>
+</table>
+<p>You can also click the toggles. When a regular expression does not parse, the list says <code>The query is not a valid regular expression</code> and the footer gives the reason.</p>
+
+<h3>Limits</h3>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>Shortest query</td><td>2 characters</td></tr>
+<tr><td>Matching lines</td><td>5,000; the search then stops and the count shows a <code>+</code></td></tr>
+<tr><td>Largest file read</td><td>16 MB</td></tr>
+<tr><td>Text shown of a line</td><td>About 180 bytes, starting at most 40 bytes before the first match</td></tr>
+<tr><td>Highlights in a row</td><td>32</td></tr>
+<tr><td>Wait after the last key</td><td>40 ms</td></tr>
+</table>
+<p>Binary files (those with a NUL byte), FIFOs and devices are skipped. When the file listing itself stopped at its limit, the footer adds <code>in the first 500,000 files</code>.</p>
+<p>The search needs a complete listing. On the first open in a directory it says <code>Searching…</code> until the listing is done. When you open the finder there again, the search starts at once on the last listing.</p>
+
+<h2>Opening results in another editor</h2>
+<p>Results open in NyX's <a href="editor.html">editor</a>. To use another one, set it in the <a href="configuration.html">config</a>:</p>
+<pre><code>[finder]
+editor = "nvim"          # or "zed --wait", "code --wait", "hx"</code></pre>
+<p>The value is a shell command line. The file name is added at the end. See <a href="editor.html#another-editor">Another editor</a> for how it is run and which editors open at the right line. Images always open as a <a href="preview.html">preview</a>. With <code>open = "preview"</code> under <code>[preview]</code>, Markdown, HTML and CSV files do too, unless they are opened at a line.</p>
+
+<h2>Search in a pane</h2>
+<p class="src">Source: <code>src/find.rs</code>, <code>src/app/fields.rs</code></p>
+<p>Press <kbd>⌘</kbd><kbd>F</kbd> to search the screen and the scrollback of the focused pane. The field sits at the top right of the pane. Every match is highlighted and the current one is brighter.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↩</kbd>, <kbd>↑</kbd> or <kbd>⌘</kbd><kbd>G</kbd></td><td>Next match up, toward older output</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>↩</kbd>, <kbd>↓</kbd> or <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></td><td>Next match down, toward newer output</td></tr>
+<tr><td><kbd>⌫</kbd> / <kbd>⌥</kbd><kbd>⌫</kbd> / <kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a character / a word / the whole query</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>V</kbd></td><td>Paste the first line of the clipboard</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>PageUp</kbd> / <kbd>⇧</kbd><kbd>PageDown</kbd></td><td>Scroll the pane a page</td></tr>
+<tr><td><kbd>⇧</kbd><kbd>Home</kbd> / <kbd>⇧</kbd><kbd>End</kbd></td><td>Scroll the pane to the top / the bottom</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the field and clear the highlights</td></tr>
+</table>
+<p>Moving through the matches wraps around at both ends. While the field is closed, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> shows the <a href="git.html">Git panel</a> instead. Moving the focus to another pane closes the field.</p>
+
+<h3>What matches</h3>
+<ul>
+<li>Case is always ignored.</li>
+<li>A line the terminal wrapped is searched as one line, so a match can run over the end of a row.</li>
+<li>An accented letter is the same whether it is one character or a letter and a combining accent. <code>cafe</code> does not match the start of <code>café</code>, because a match covers whole cells.</li>
+<li>A tab counts as one space.</li>
+<li>An emoji matches with or without its variation selector.</li>
+<li>Matches do not overlap.</li>
+</ul>
+
+<h3>The counter</h3>
+<p>The field shows, for example, <code>3/12</code>: the current match, counted from the newest, and the total. It says <code>No matches</code> when there are none. A new query starts at the newest match at or above the bottom of the view. When that match is out of sight, or hidden under the field, the pane scrolls to bring it near the middle.</p>
+<p>New output is searched as it arrives. The current match stays the current one and the view does not jump.</p>
+
+<h3>Jump between prompts</h3>
+<p><kbd>⌘</kbd><kbd>↑</kbd> and <kbd>⌘</kbd><kbd>↓</kbd> show the previous or next shell prompt at the top of the view. They use the marks that a shell sends (OSC 133): prompt starts when there are any, otherwise command ends. See <a href="status-bar.html">Status bar</a> for the shell setup.</p>
+
+<h2>How the finder works inside</h2>
+<h3>Parts</h3>
+<table>
+<tr><th>File</th><th>Role</th></tr>
+<tr><td><code>src/finder.rs</code></td><td>The state of an open finder: query, mode, results, selection, cached listing.</td></tr>
+<tr><td><code>src/finder/listing.rs</code></td><td><code>Index</code> (the paths), <code>Scan</code> (a running listing), <code>walker</code> (the ignore rules).</td></tr>
+<tr><td><code>src/finder/matching.rs</code></td><td><code>Query</code>, <code>score</code>, <code>positions</code>, <code>best</code>.</td></tr>
+<tr><td><code>src/search.rs</code></td><td>The text search and its threads.</td></tr>
+<tr><td><code>src/recent.rs</code></td><td>The recent files and their file on disk.</td></tr>
+<tr><td><code>src/app/palettes.rs</code></td><td>Opens and closes the finder, opens a result, turns the state into rows to draw.</td></tr>
+<tr><td><code>src/ui/palette.rs</code></td><td>Draws the panel. See <a href="chrome-ui.html">Interface drawing</a>.</td></tr>
+</table>
+<p>Only one palette is open at a time: opening the finder closes the history palette, and the other way round.</p>
+
+<h3>Listing</h3>
+<p><code>Scan::start</code> starts a thread named <code>nyx-finder</code>.</p>
+<ol>
+<li>It first looks for the recent files, reading only the directories on their way. Those that the ignore rules allow are handed over at once. That is why the last file can be opened before a long listing gets to it.</li>
+<li>It then walks the tree in parallel with the <code>ignore</code> crate. Each walking thread collects paths and hands them over in batches: 32 paths for the first 2,048, then 1,024.</li>
+<li>A batch wakes the main thread once. No further wake-up is sent until the main thread has called <code>Scan::take</code>.</li>
+</ol>
+<p>Dropping the <code>Scan</code> sets a cancel flag, which stops the walk. If the thread cannot be started, the listing is reported as done, so the finder does not wait for ever.</p>
+<p><code>Index</code> keeps all paths in one string, with the end of each path and the start of its file name in two lists of 32-bit numbers. This keeps half a million paths small and close together in memory.</p>
+
+<h3>Matching</h3>
+<p>For each path, <code>window</code> first finds the smallest part that can hold the match, or rejects the path. The score is then worked out as a table of query letters by path letters inside that window. ASCII queries are matched on bytes; others on characters. A query with a non-ASCII letter skips ASCII paths at once.</p>
+<p>From 16,384 paths on, matching is spread over the processor's cores, at most 16 threads. When you add letters to a query, only the paths that matched before are matched again. The positions to highlight are worked out only for the rows shown.</p>
+
+<h3>Text search</h3>
+<p>The search runs on a thread named <code>nyx-search</code>, which uses up to 12 worker threads. Files may finish out of order, so results are handed over in the order of the listing. The next key press stops the running search and starts the 40 ms wait again. Files are opened without blocking, so a FIFO that took a file's place cannot hang a thread.</p>
+
+<h3>Searching the scrollback</h3>
+<p><code>FindState</code> keeps the query, the matches and the part of the terminal they cover (<code>Scope</code>). For new output only the rows that may have changed are searched again: the old screen, the row above it, and what is new. When the scrollback drops its oldest rows, the start of the oldest line is searched until the result agrees with the old one. A resize, a switch of screens, a reset or new tab stops lead to a full search. Matches are kept by absolute line number, which stays the same while the text scrolls.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="paths.html">Paths and links</a>: open a file by clicking its path in the output.</li>
+<li><a href="sidebar.html">Sidebar</a>: browse the files as a tree.</li>
+<li><a href="editor.html">Editor</a> and <a href="preview.html">Preview</a>: where results open.</li>
+<li><a href="shortcuts.html">Shortcuts</a>: every key in one place.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

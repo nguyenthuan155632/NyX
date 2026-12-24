@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome panes (nyx-sight) - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Chrome panes (nyx-sight)</h1>
+<p class="lead">The crate <code>nyx-sight</code> starts a Chromium browser, talks to it over pipes, captures its pages and finds what changed in them. This page describes the crate and how the app builds its Chrome panes, page pictures and <code>nyx web wait --changed</code> on it.</p>
+
+<p>How a Chrome page is used is described in <a href="browser.html">Browser</a> and, for agents, in <a href="web-automation.html">Pages an agent drives</a>. The view of WebKit pages is in <a href="browser-internals.html">Browser internals</a>.</p>
+
+<h2>Overview</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/lib.rs</code>, <code>crates/nyx-sight/Cargo.toml</code></p>
+<p>The crate has two halves. The first starts and speaks to a browser. The second knows nothing of browsers: it works on pixels and the time, and is used for WebKit pages too. Each part can be used without the next.</p>
+<table>
+<tr><th>Module</th><th>What it does</th></tr>
+<tr><td><code>browser</code></td><td>Finds and starts a browser with a profile of its own; stops it</td></tr>
+<tr><td><code>cdp</code></td><td>The DevTools protocol over a pair of pipes: calls, events, timeouts</td></tr>
+<tr><td><code>page</code></td><td>One page: navigate, run a script, set the size, take a screenshot</td></tr>
+<tr><td><code>capture</code></td><td>Keeps the newest frames of a page, as the browser draws them</td></tr>
+<tr><td><code>image</code>, <code>base64</code></td><td>Decodes PNG and JPEG to RGB, crops, reduces, writes PNG</td></tr>
+<tr><td><code>diff</code></td><td>Finds the tiles in which two frames differ</td></tr>
+<tr><td><code>activity</code> (private)</td><td>What each tile has been doing, to tell news from noise</td></tr>
+<tr><td><code>regions</code> (private)</td><td>From changed tiles to a few rectangles</td></tr>
+<tr><td><code>observe</code></td><td>Decides which changes are worth reporting, and when</td></tr>
+<tr><td><code>rest</code></td><td>Waits for one change and its end, for who asks once</td></tr>
+<tr><td><code>coords</code></td><td>From a pixel of a reported image back to the page</td></tr>
+<tr><td><code>tokens</code></td><td>Estimates what an image costs a vision model</td></tr>
+<tr><td><code>watch</code></td><td>Runs capture and observation on threads of its own</td></tr>
+<tr><td><code>error</code></td><td>The error type</td></tr>
+</table>
+<p>It depends on <code>libc</code>, <code>png</code>, <code>zune-jpeg</code>, <code>serde</code> and <code>serde_json</code>, and on no other crate of NyX.</p>
+<pre><code>browser ── pipe ──&gt; cdp ──&gt; capture ──&gt; image ──&gt; diff ──&gt; observe ──&gt; views with their way back
+                                                            └──&gt; rest (one change, once)</code></pre>
+
+<h3>Example</h3>
+<pre><code>use std::time::Duration;
+use nyx_sight::{Browser, LaunchOptions, Viewport, Watch};
+
+let browser = Browser::launch(&amp;LaunchOptions::default())?;
+let page = browser.new_page(Viewport::default())?;
+let watch = Watch::start(&amp;page, Default::default(), Default::default())?;
+page.set_content("&lt;button&gt;Send&lt;/button&gt;")?;
+while let Some(sight) = watch.next(Duration::from_secs(2))? {
+    for view in &amp;sight.observation.views {
+        println!("{:?}: {} bytes", view.map.part, view.to_png()?.len());
+    }
+}</code></pre>
+
+<h2>Starting a browser</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/browser.rs</code></p>
+
+<h3>Which browser</h3>
+<p><code>find_browser()</code> takes the first of these that is a file:</p>
+<ol>
+<li>The path in the environment variable <code>NYX_CHROME</code>. When it is set, nothing else is looked for.</li>
+<li>Google Chrome, Chromium or Microsoft Edge in <code>/Applications</code>, then in <code>~/Applications</code>.</li>
+<li><code>google-chrome</code>, <code>google-chrome-stable</code>, <code>chromium</code> or <code>chromium-browser</code> in a folder of <code>PATH</code>.</li>
+</ol>
+
+<h3>LaunchOptions</h3>
+<table>
+<tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>program</code></td><td>none</td><td>The browser to run, in place of the one that is found</td></tr>
+<tr><td><code>profile</code></td><td>none</td><td>A profile folder to use and keep. Without one a temporary folder is made, with mode 0700, and removed afterwards</td></tr>
+<tr><td><code>headless</code></td><td><code>true</code></td><td>Runs without a window (<code>--headless=new</code>)</td></tr>
+<tr><td><code>scale</code></td><td>1.0</td><td>Device pixels for each CSS pixel. Frames of a headless browser are as large as this says</td></tr>
+<tr><td><code>flags</code></td><td>empty</td><td>More flags</td></tr>
+</table>
+<div class="note"><p>The person's own browser profile is never used. A profile folder that lies in the folder of Chrome, Chromium or Edge, or that contains it, is refused with an error.</p></div>
+
+<h3>The pipes</h3>
+<p>The browser is started with <code>--remote-debugging-pipe</code>. No port is opened, so no other program can connect to it. Two pipes are made that close on exec. The browser gets its ends as descriptors 3 and 4, set in the new process between fork and exec, so nothing else that is started receives them. Standard input, output and error are <code>/dev/null</code>.</p>
+
+<h3>Flags</h3>
+<table>
+<tr><th>Flags</th><th>Why</th></tr>
+<tr><td><code>--no-first-run</code>, <code>--no-default-browser-check</code>, <code>--disable-default-apps</code></td><td>No questions at the start</td></tr>
+<tr><td><code>--disable-extensions</code>, <code>--disable-sync</code>, <code>--disable-background-networking</code>, <code>--disable-component-update</code>, <code>--disable-breakpad</code>, <code>--metrics-recording-only</code></td><td>Nothing runs or is sent besides the pages</td></tr>
+<tr><td><code>--mute-audio</code></td><td>Pages make no sound</td></tr>
+<tr><td><code>--disable-background-timer-throttling</code>, <code>--disable-backgrounding-occluded-windows</code>, <code>--disable-renderer-backgrounding</code></td><td>The page keeps drawing though nobody looks at its window</td></tr>
+<tr><td><code>--use-mock-keychain</code>, <code>--password-store=basic</code></td><td>No question from the keychain</td></tr>
+<tr><td><code>--force-color-profile=srgb</code></td><td>The same colours on every screen</td></tr>
+<tr><td><code>--disable-features=Translate,MediaRouter</code></td><td>No bars of these features</td></tr>
+</table>
+
+<h3>Start and stop</h3>
+<p>The browser has 30 seconds for its first answer. Downloads are denied until somebody says otherwise. When a <code>Browser</code> is dropped it is asked to close, has 3 seconds for that, and is then killed. Only the process started here is ever stopped. A temporary profile is removed after that, with up to 40 tries over 2 seconds, because helper processes may still write.</p>
+
+<h2>The protocol</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/cdp.rs</code></p>
+<p>A message is JSON text that ends with a zero byte. One thread, <code>nyx-sight-cdp</code>, reads for all pages. It hands each message on as the bytes that arrived. The receiver parses it into borrowed fields, so a frame of half a megabyte is not copied before somebody looks at it. The buffers go back to a pool of 8.</p>
+<table>
+<tr><th>Method of <code>Connection</code></th><th>What it does</th></tr>
+<tr><td><code>call</code></td><td>Sends a call and waits for its result, with a time limit</td></tr>
+<tr><td><code>ask</code></td><td>Sends a call and returns. A closure gets the result on the reading thread. It must be quick, and must not call the browser and wait</td></tr>
+<tr><td><code>send</code></td><td>Sends a call whose reply is dropped</td></tr>
+<tr><td><code>subscribe</code></td><td>Gives a queue of the named events of one session, or of the browser itself</td></tr>
+<tr><td><code>watch</code></td><td>The same with a closure on the reading thread</td></tr>
+</table>
+<ul>
+<li>Every half second without a message the reader checks that the browser still runs. This matters when another process keeps the pipe open after a crash.</li>
+<li>When the connection ends, every waiting call and every subscription ends with <code>Error::Closed</code> and the reason, and so does every later call.</li>
+<li>Writing does not block for ever: the pipe is non-blocking and each message has a deadline. If a message was cut in half when time ran out, the connection is closed, because the rest would be read as part of the next one.</li>
+<li>A reply that comes after its caller gave up finds nobody and is dropped.</li>
+</ul>
+
+<h2>A page</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/page.rs</code></p>
+<p><code>Page</code> is one tab, attached with a session of its own. Clones are the same page. It has <code>navigate</code>, <code>set_content</code>, <code>evaluate</code>, <code>set_viewport</code>, <code>screenshot</code>, <code>call</code>, <code>send</code>, <code>subscribe</code> and <code>close</code>. A call has 15 seconds.</p>
+<p>The default <code>Viewport</code> is 1920 x 1080 at scale 1. Each page is told to behave as if it had the focus. Without that the browser stops drawing a page as soon as another one is opened, and a watch would take that for stillness.</p>
+
+<h2>Capturing</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/capture.rs</code></p>
+<p>The browser sends a frame (<code>Page.screencastFrame</code>) whenever the page is drawn anew. It goes on only once frames are acknowledged. Holding that back sets the pace: the browser skips frames instead of encoding ones nobody will look at. It keeps the last frame it skipped and sends it later, so the final state of a burst always arrives.</p>
+<table>
+<tr><th>Field of <code>CaptureOptions</code></th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>fps</code></td><td>30</td><td>Most frames in a second, 1 to 60</td></tr>
+<tr><td><code>encoding</code></td><td>PNG</td><td>PNG is exact. JPEG takes a quality from 0 to 100</td></tr>
+<tr><td><code>ring</code></td><td>4</td><td>Frames kept, still encoded, before the oldest is dropped</td></tr>
+</table>
+<ul>
+<li><code>latest</code> gives the newest frame and drops older ones. <code>next</code> gives the oldest that is kept. <code>CaptureStats</code> counts what was received and dropped.</li>
+<li><code>refresh</code> asks for a frame even if the page is still, by starting the screencast again. The first frame can be lost while a page goes to another. So it is asked for again after 150 ms, then after twice that, up to every 5 seconds.</li>
+<li>When the page changes size, the screencast is started again, because the browser often sends no frame of the new size by itself.</li>
+<li><code>CaptureStats::hidden</code> says that the browser has stopped drawing the page. Silence then says nothing about the page.</li>
+<li>Each <code>Frame</code> has a number, a count of the documents loaded so far, when it was drawn and when it arrived.</li>
+</ul>
+<p>The thread is called <code>nyx-sight-capture</code>. A slow reader never holds it up.</p>
+
+<h2>Images</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/image.rs</code>, <code>crates/nyx-sight/src/base64.rs</code></p>
+<p>An <code>Image</code> is 8-bit RGB, rows from top to bottom. A page is opaque, so there is no alpha; that saves a quarter of the memory of each frame. A side may be up to 10,000 pixels.</p>
+<ul>
+<li><code>decode</code> reads a PNG or JPEG into the memory the image already has.</li>
+<li><code>crop</code> cuts out a part and makes it smaller by averaging. It never makes one larger.</li>
+<li><code>reduced</code> makes one pixel of each square of N by N, with a quick path for 2.</li>
+<li><code>copy_part</code> and <code>blank</code> copy or paint a part. <code>to_png</code> writes a file.</li>
+</ul>
+<p>The crate has a decoder of its own because the one in <a href="images.html">nyx-images</a> makes a new RGBA buffer for every image.</p>
+
+<h2>Comparing two frames</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/diff.rs</code></p>
+<p>The frame is cut into square tiles of 32 pixels by default. For each tile the colour samples that differ are counted, 16 at a time with NEON on Apple silicon and 32 at a time with AVX2 on Intel processors that have it. Rows that are the same are skipped as a whole.</p>
+<p>A tile has changed when more than <code>samples</code> of its colour samples differ by more than <code>level</code>, or when one in <code>share</code> of them differs by more than <code>faint</code>. The second rule finds a pale highlight behind a row, in which no single sample moves far.</p>
+<table>
+<tr><th>Tolerance</th><th><code>level</code></th><th><code>samples</code></th><th><code>faint</code></th><th><code>share</code></th><th>For</th></tr>
+<tr><td><code>EXACT</code></td><td>12</td><td>6</td><td>2</td><td>16</td><td>PNG frames</td></tr>
+<tr><td><code>LOSSY</code></td><td>28</td><td>12</td><td>6</td><td>8</td><td>JPEG frames, where a change also disturbs the pixels around it</td></tr>
+</table>
+
+<h2>What is worth reporting</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/observe.rs</code>, <code>crates/nyx-sight/src/activity.rs</code>, <code>crates/nyx-sight/src/regions.rs</code></p>
+<p>The <code>Observer</code> compares each frame with two others: with the one before it, which tells what is moving now, and with the pixels it last <strong>delivered</strong>, which tells what the receiver does not know yet. Only the second decides whether something is sent. So a change too slow to notice from frame to frame adds up until it is noticed, and one that is held back is still owed.</p>
+<p>It has no thread and no clock. The caller gives it frames and the time with <code>push</code>, asks <code>due</code> when there will be something, and gets it with <code>take</code>.</p>
+
+<h3>When a change is finished</h3>
+<p>A tile that keeps changing is not worth reporting until it stops. How long it must be quiet depends on its own rhythm: a spinner that moves at every frame has stopped after a few frames without change, a clock only when it misses a second.</p>
+<ul>
+<li>Changes of the last 6 seconds count. Five of them make a rhythm. The tile then has to rest one and a half times its longest pause, at most 1.5 seconds.</li>
+<li>A small change that goes back and forth between known states is taken for a blinking caret and is left out.</li>
+<li>Twenty changes within 6 seconds make an animation. Its tiles come to rest together.</li>
+<li>Something new beside a blinking caret is still news.</li>
+<li>What never settles is held back for 2 seconds at first, then for twice as long each time, up to 30 seconds. It is shown less and less often, but never not at all.</li>
+</ul>
+
+<h3>ObserveOptions</h3>
+<table>
+<tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>tile</code></td><td>32</td><td>Side of a tile, 32 or 64 pixels</td></tr>
+<tr><td><code>tolerance</code></td><td><code>EXACT</code></td><td>What counts as different</td></tr>
+<tr><td><code>settle</code>, <code>settle_small</code></td><td>60 ms</td><td>Quiet time after which a change counts as finished; the second for one no larger than a caret</td></tr>
+<tr><td><code>settle_page</code></td><td>150 ms</td><td>The same for a page that has just been opened</td></tr>
+<tr><td><code>gather</code></td><td>300 ms</td><td>How long a finished change waits for others, and the least time between two observations</td></tr>
+<tr><td><code>settle_beside</code></td><td>0</td><td>Quiet time for a change right beside something that moves on</td></tr>
+<tr><td><code>hold</code>, <code>hold_most</code></td><td>2 s, 30 s</td><td>How long something that never settles is held back, at first and at most</td></tr>
+<tr><td><code>resync</code></td><td>60 s</td><td>After this long the next change is sent as a whole frame</td></tr>
+<tr><td><code>padding</code></td><td>16</td><td>CSS pixels shown around a change</td></tr>
+<tr><td><code>least</code></td><td>200</td><td>Smallest side of a crop</td></tr>
+<tr><td><code>crops</code></td><td>6</td><td>Most crops in one observation</td></tr>
+<tr><td><code>overview_edge</code>, <code>crop_edge</code></td><td>1280, 1568</td><td>Longest side of a whole frame and of a crop, as sent</td></tr>
+</table>
+
+<h3>Observation</h3>
+<p>An <code>Observation</code> has the images to send (<code>views</code>), whether they are the whole frame or parts (<code>overview</code>), the share of the frame that changed, the parts that still move, and a <code>Cause</code>:</p>
+<table>
+<tr><th>Cause</th><th>Meaning</th></tr>
+<tr><td><code>First</code></td><td>The first look at the page</td></tr>
+<tr><td><code>Navigation</code></td><td>Another document was loaded</td></tr>
+<tr><td><code>Resize</code></td><td>Another size or scale</td></tr>
+<tr><td><code>Lost</code></td><td>The state was lost, for example because a frame could not be read</td></tr>
+<tr><td><code>Change</code></td><td>Something changed</td></tr>
+<tr><td><code>Resync</code></td><td>Something changed, and it is time for a whole frame again</td></tr>
+<tr><td><code>StillMoving</code></td><td>Something has been moving for too long to keep waiting for its end</td></tr>
+</table>
+
+<h3>From tiles to pictures</h3>
+<p>Touching tiles make a group, corners included. More than 64 groups means that the frame has changed all over. Each group gets its padding. Two boxes are joined where one image costs no more than two; an image counts as 20,000 pixels beyond its own. Then the cheapest pairs are joined until 6 are left. If the crops together are no smaller than the whole frame reduced, the whole frame is sent.</p>
+<p>Pictures are sent no finer than the page's own pixels, so a Retina screen does not make them larger.</p>
+
+<h3>since: two pictures, once</h3>
+<p><code>since(before, now, geometry, options)</code> compares two pictures of a page however far apart in time. It answers <code>Nothing</code>, <code>Parts</code> with the views, or <code>Most</code>, when the whole view reduced is no more to send. Pictures of different sizes have <code>Most</code> changed.</p>
+
+<h2>Waiting for one change</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/rest.rs</code></p>
+<p><code>Rest</code> waits until a page changed and came to rest, once, and says where. It is an observer that is more patient, because who waited acts on the answer and is not told again. It works on frames reduced to the page's own pixels.</p>
+<table>
+<tr><th>Quiet time</th><th>Value</th></tr>
+<tr><td>After a change</td><td>300 ms</td></tr>
+<tr><td>After one as small as a caret</td><td>800 ms</td></tr>
+<tr><td>For what still moves beside it</td><td>up to 1 s</td></tr>
+<tr><td>Beside what goes on moving</td><td>1.5 s</td></tr>
+</table>
+<p>It can start from a picture given earlier. A change since then counts too. The result, <code>Moved</code>, has the parts in pixels of the page, whether they are most of the view, and the view as it is known now, for the next wait. A frame of another size ends the wait: all of it changed.</p>
+
+<h2>From a pixel back to the page</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/coords.rs</code></p>
+<p>There are four spaces. Each is a scaling and a shift of the next:</p>
+<ol>
+<li>the <strong>image</strong> sent: a crop, possibly made smaller;</li>
+<li>the <strong>frame</strong>: device pixels of the captured view;</li>
+<li>the <strong>viewport</strong>: CSS pixels from its top left corner, which is what mouse events take;</li>
+<li>the <strong>document</strong>: CSS pixels from the top of the page, scrolling included.</li>
+</ol>
+<p><code>Geometry</code> tells how a frame lay over the page (scale, scroll, zoom). A <code>ViewMap</code> leads from an image to any of the others and back. Points are continuous: 0,0 is the corner of the first pixel. <code>ViewMap::click(x, y)</code> gives the middle of a whole pixel, for a mouse event.</p>
+
+<h2>Token estimates</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/tokens.rs</code></p>
+<p>Estimates what an image costs a vision model, by each provider's published rules as of December 2026. What is billed can differ. A new provider needs one more implementation of the trait <code>ImageTokens</code>.</p>
+<table>
+<tr><th>Type</th><th>Rule</th></tr>
+<tr><td><code>Anthropic::HIGH_RESOLUTION</code>, <code>STANDARD</code></td><td>One token for each patch of 28 x 28, after reducing to a longest side (2576 or 1568) and a number of patches (4784 or 1568)</td></tr>
+<tr><td><code>OpenAiPatches::HIGH</code></td><td>Patches of 32 x 32 times 1.2, at most 2500 patches, longest side 2048</td></tr>
+<tr><td><code>OpenAiTiles</code></td><td>85, and 170 for each tile of 512 x 512, after reducing to 2048 by 768</td></tr>
+<tr><td><code>Gemini</code></td><td>The same for every size: 280, 560, 1120 or 2240 by resolution setting</td></tr>
+</table>
+
+<h2>Watching on its own</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/watch.rs</code></p>
+<p><code>Watch</code> puts capture and observer together. The thread <code>nyx-sight-watch</code> decodes the newest frame and gives it to the observer. What is ready goes into a queue of 4. When the reader is slow and the queue is full, nothing more is taken from the observer. It adds up what changed, and the reader finds that as one observation later. So the reader never holds up the capture and never misses a change.</p>
+<p><code>look</code> gives a closer look at a part of the newest frame without asking the browser. <code>reset</code> sends the whole page next. <code>stats</code> tells the frames observed, those that could not be read, and the time spent. With JPEG frames the tolerance becomes <code>LOSSY</code> by itself.</p>
+<div class="note"><p>The app does not use <code>Watch</code>. It has a loop of its own that also shows the picture; see <a href="#the-live-picture">The live picture</a>. <code>Watch</code> is used by the crate's tests and by its measuring example.</p></div>
+
+<h2>Errors</h2>
+<p class="src">Source: <code>crates/nyx-sight/src/error.rs</code></p>
+<table>
+<tr><th>Error</th><th>Text</th><th>When</th></tr>
+<tr><td><code>NoBrowser</code></td><td><code>no browser: …</code></td><td>None is installed, or the given one is not there</td></tr>
+<tr><td><code>Launch</code></td><td><code>could not start the browser: …</code></td><td>The process, a thread or the profile folder failed</td></tr>
+<tr><td><code>Closed</code></td><td><code>the browser is gone: …</code></td><td>It quit, crashed or was closed</td></tr>
+<tr><td><code>Timeout</code></td><td><code>… had no answer after … ms</code></td><td>The browser did not answer or take the message in time</td></tr>
+<tr><td><code>Protocol</code></td><td><code>METHOD: …</code></td><td>The browser refused a call, or a script threw</td></tr>
+<tr><td><code>Bad</code></td><td><code>unreadable data: …</code></td><td>A message or image could not be read</td></tr>
+</table>
+
+<h2>How the app uses it</h2>
+<p class="src">Source: <code>src/webview/chrome.rs</code>, <code>src/webview/chrome/*</code>, <code>src/webpictures.rs</code>, <code>src/webmoving.rs</code>, <code>src/webocr.rs</code></p>
+<table>
+<tr><th>In the app</th><th>What of the crate</th></tr>
+<tr><td><code>chrome/engine.rs</code></td><td><code>Browser</code>, <code>LaunchOptions</code>, <code>find_browser</code>, <code>Connection</code>: the shared Chrome</td></tr>
+<tr><td><code>chrome/tab.rs</code></td><td>Calls and events of one page</td></tr>
+<tr><td><code>chrome/live.rs</code></td><td><code>Capture</code>, <code>Observer</code>, <code>Rest</code>: the moving picture, the outlines, <code>wait --changed</code></td></tr>
+<tr><td><code>webpictures.rs</code></td><td><code>Image</code>, <code>since</code>, <code>ViewMap</code>, <code>Rest</code>: <code>nyx web shot</code>, for both engines</td></tr>
+<tr><td><code>webmoving.rs</code></td><td><code>diff::compare</code>: finds what never rests</td></tr>
+<tr><td><code>webocr.rs</code></td><td><code>Image</code>: the picture the words are looked for in</td></tr>
+</table>
+
+<h2>The shared Chrome</h2>
+<p class="src">Source: <code>src/webview/chrome/engine.rs</code></p>
+<p>All Chrome panes share one Chrome. It starts with the first page and stops 60 seconds after the last one closed, or when NyX quits. <code>Engine</code> counts the pages. It is started with 2 device pixels to a CSS pixel, as a Retina screen has.</p>
+
+<h3>The folder</h3>
+<table>
+<tr><th>In <code>~/Library/Application Support/Nyx/chrome</code></th><th>Content</th></tr>
+<tr><td><code>lock</code></td><td>Locked with <code>flock</code> while a NyX has the profile. Only one can</td></tr>
+<tr><td><code>profile/</code></td><td>Chrome's profile, with the cookies and logins of all Chrome pages. It is kept</td></tr>
+<tr><td><code>downloads/</code></td><td>Files that are being downloaded, until it is known where they go. Emptied at each start</td></tr>
+</table>
+<p>The folder has mode 0700; a link in its place is refused. That mode is all that protects the logins, because Chrome is told to leave the keychain alone.</p>
+<div class="warn"><p>Any program you run can read this profile. Do not sign in there with accounts of value.</p></div>
+<p>A second NyX is told <code>another NyX uses the Chrome profile…</code>. One that starts waits up to 4 seconds for one that quits just then.</p>
+<p><strong>Clear…</strong> in the history can delete the profile. Chrome is stopped for that, on the thread <code>nyx-chrome-delete</code>.</p>
+
+<h3>What is closed off for all pages</h3>
+<ul>
+<li>Bluetooth, USB, HID, serial ports and access to local files are turned off in Chrome.</li>
+<li>17 permissions are denied for every site, among them camera, microphone, location, notifications, reading the clipboard and capturing the screen. Should a page ever get at a camera, it is one that Chrome makes up.</li>
+<li>Addresses for other programs, such as <code>mailto:</code>, are handed to none. Chrome allows one such address after each click or key, and no setting ends that. So NyX uses that one up at once, on an empty page of its own, with an address no program is for.</li>
+</ul>
+
+<h3>New windows</h3>
+<p>Everything new in Chrome stands still until NyX knows whose it is. <code>Windows</code> decides that in the order things are told: a page being made for a pane goes on, a window a page opened is told to that page's tab, and one that belongs to nobody is closed.</p>
+
+<h3>Quitting</h3>
+<p>Chrome does not end while it downloads. So downloads are denied and broken off first, then it is asked to close. NyX waits 3 seconds at most in all and then ends it. The part of a file that was not complete is removed.</p>
+
+<h2>One page: the tab thread</h2>
+<p class="src">Source: <code>src/webview/chrome/tab.rs</code>, <code>src/webview/chrome/world.js</code>, <code>src/webview/chrome/keys.rs</code></p>
+<p>Each Chrome pane has a thread of its own. It takes messages (<code>Msg</code>) from the app and from Chrome in one line, and never keeps the app waiting. What happens in the page is told with the same <code>browser::Event</code>s as in a WebKit view. So the rules in <code>browsing::Page</code> are the same for both.</p>
+
+<h3>What is held before anything loads</h3>
+<p>A new page is set up in full before its first address. If one of these calls fails, the page is not used:</p>
+<ul>
+<li>Every document request is stopped for a look, and every answer to one (<code>Fetch.enable</code>). Only <code>http</code> and <code>https</code> go on, also after a redirect.</li>
+<li>A chooser for files is told to NyX and not shown.</li>
+<li>Bad certificates and server sign-ins are declined.</li>
+<li>Frames of other sites and workers stand still until they are held to the same.</li>
+<li>NyX's scripts are added to every document, in a script world called <code>NyX</code> that the page cannot see.</li>
+</ul>
+<p>A form is not sent twice: when a reload would send one again it is stopped, with <code>Loading it again would send the form again</code>.</p>
+
+<h3>world.js</h3>
+<p>This script runs before <code>assets/page.js</code>, in the page and in every frame. It tells what a picture does not: the shape of the pointer, where the caret is (for the window of an input method), a list the page wants to open, and links that lead to another program. It also does copy, cut, paste, find and the choice in a list. Nothing is copied from a password field.</p>
+<p>A list opens as a menu of macOS, because Chrome would show it in a window nobody sees. It has up to 2,000 rows.</p>
+
+<h3>The person's mouse and keys</h3>
+<p>The view turns events of AppKit into <code>Input</code>s, and the tab into <code>Input.dispatchMouseEvent</code>, <code>dispatchKeyEvent</code>, <code>insertText</code> and <code>imeSetComposition</code>. <code>keys.rs</code> has the table from a key of the Mac to the names a page knows. Of several moves of the pointer that wait in line only the last is sent.</p>
+
+<h3>An agent's click and yours</h3>
+<p>A script of NyX's in the page answers with a list of what the mouse and keyboard are to do: move, press, key, text, wait for a frame. The tab does these one after the other and then has the script go on in the same world.</p>
+<ul>
+<li>What you do with the mouse and keys meanwhile waits, 1 second at most, and comes right after.</li>
+<li>If you hold the mouse down on the page, the step is not done: <code>the person holds the mouse down on the page, so nothing was done; do it again</code>.</li>
+<li>If you take over, the rest is dropped. Only a button or key that is down is let go.</li>
+<li>If the page went to another before anything was done to it, the reply says so.</li>
+</ul>
+
+<h3>Windows of the page</h3>
+<p>A window that a page opens is not shown. It has 3 seconds to ask for its address. That request is stopped, the window is closed, and the address goes to the app, which opens it in a new tab, or in the same pane while an agent drives.</p>
+
+<h3>Downloads</h3>
+<p>Chrome writes a file under a name of its own in <code>downloads/</code>. Once it is complete and the app has said where it goes, it is linked there, or copied when it is on another disk. A file that is there already is never written over.</p>
+
+<h3>When Chrome stops</h3>
+<table>
+<tr><th>Message</th><th>When</th></tr>
+<tr><td><code>Chrome stopped; loading the page again starts it</code></td><td>The connection is gone</td></tr>
+<tr><td><code>The page crashed; it can be loaded again</code></td><td>Only this page crashed</td></tr>
+<tr><td><code>The page was closed; it can be loaded again</code></td><td>The page is gone from Chrome</td></tr>
+</table>
+
+<h2>The live picture</h2>
+<p class="src">Source: <code>src/webview/chrome/live.rs</code>, <code>src/webview/chrome/view.rs</code></p>
+<p>The pane shows a picture of the page that is renewed as Chrome draws. The thread <code>nyx-chrome-live</code> captures JPEG frames of quality 92, at most 60 a second, with a ring of one frame. It decodes the newest, turns it into the pixels the screen takes, and says that it is there. It never waits for the app, nor the app for it: a picture that is not taken in time is replaced by the next.</p>
+<ul>
+<li><strong>Nothing is captured while the page cannot be seen</strong>: the pane is hidden, or its window is covered or minimized. It goes on only when somebody waits for the page to change.</li>
+<li>The buffer of a picture that is not shown any more is used for the next one.</li>
+<li>Chrome sometimes makes a page as small as its own unseen window. A picture of a size nobody asked for is not shown. The page is given its size again, every 150 ms, up to 5 times; after that the picture is shown as it is.</li>
+<li>If the frames end though the page is still wanted, the capture is tried again after 300 ms.</li>
+</ul>
+
+<h3>Outlines of what changed</h3>
+<p>While an agent drives, an <code>Observer</code> looks at the same frames. What changed is outlined in the view for 0.9 seconds, up to 8 places at once. Whole frames are not outlined, only parts. The outlines are layers of NyX's view and are not in the page or in pictures of it.</p>
+
+<h3>wait --changed</h3>
+<p>For <code>nyx web wait --changed</code> the live thread runs a <code>Rest</code> on the frames, also when the pane is hidden. It starts from the last picture the agent was given, if there is one, and answers when the change has come to rest. A WebKit page has no such stream: there <code>src/webview/browser/tools.rs</code> takes pictures of it and gives them to a <code>Rest</code> in the same way.</p>
+
+<h3>The view</h3>
+<p>The view is a plain AppKit view with one layer for the picture and one for each outline. Changes are shown without animation. The picture goes to the layer as a <code>CGImage</code> on the same memory, with nothing copied. The view also answers what an input method asks, so Vietnamese or Japanese text can be composed in a Chrome page.</p>
+
+<h2>Pictures for an agent</h2>
+<p class="src">Source: <code>src/webpictures.rs</code>, <code>src/webmoving.rs</code></p>
+<p><code>nyx web shot</code> asks the view for a PNG: <code>Page.captureScreenshot</code> in Chrome, the web view's own snapshot in WebKit. From there on both are the same. <code>shot --changes</code> uses <code>since</code> with the last picture given. The note with the way back to the page comes from the <code>ViewMap</code>.</p>
+<p>What never rests is found by <code>webmoving.rs</code>. It compares further pictures, taken at uneven times, in tiles of 32 px. See <a href="web-automation.html">Pages an agent drives</a> for the command and its replies.</p>
+
+<h2>Threads</h2>
+<table>
+<tr><th>Thread</th><th>One for each</th><th>Task</th></tr>
+<tr><td><code>nyx-sight-cdp</code></td><td>Chrome</td><td>Reads all messages</td></tr>
+<tr><td><code>nyx-chrome</code></td><td>Chrome</td><td>Lets new windows and workers go on, or closes them</td></tr>
+<tr><td><code>nyx-chrome-PANE</code> (the number of the pane)</td><td>pane</td><td>Rules, loads, input and downloads of one page</td></tr>
+<tr><td><code>nyx-chrome-live</code></td><td>pane</td><td>Makes pictures ready, finds what changed</td></tr>
+<tr><td><code>nyx-sight-capture</code></td><td>running capture</td><td>Takes frames, sets the pace</td></tr>
+<tr><td><code>nyx-chrome-end</code></td><td>last page closed</td><td>Waits 60 seconds, then stops Chrome</td></tr>
+<tr><td><code>nyx-chrome-delete</code></td><td>request</td><td>Deletes the profile</td></tr>
+</table>
+<p>AppKit is touched on the main thread only. What tabs tell is collected in a list and taken from there by one call on the main queue.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>At most 60 pictures a second. A WebKit page keeps up with a screen that shows 120.</li>
+<li>A page zoomed above 100% looks soft, because the live picture comes without the extra dots. <code>nyx web shot</code> is sharp.</li>
+<li>Panels a page opens for a date or a colour do not show.</li>
+<li>No printing, inspector, right-click menu, private tab, dragging of files or pinching.</li>
+<li>After a restart a page loads again at its address, without its history or how far you had scrolled.</li>
+<li>Some sites refuse this Chrome, because it says that it runs without a window.</li>
+<li>It costs more than a WebKit page: several hundred MB of memory, and processor time while the page moves.</li>
+</ul>
+
+<h2>Testing and measuring</h2>
+<p class="src">Source: <code>crates/nyx-sight/tests/browser.rs</code>, <code>crates/nyx-sight/examples/measure/</code>, <code>scripts/compare-web.sh</code>, <code>docs/browser-benchmark.md</code></p>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>cargo test -p nyx-sight</code></td><td>The tests that need no browser: comparing, observing, coordinates, the protocol over a pair of pipes</td></tr>
+<tr><td><code>cargo test -p nyx-sight -- --ignored</code></td><td>The tests with a real browser. They are left out by default because not every machine has one</td></tr>
+<tr><td><code>cargo run --release -p nyx-sight --example measure</code></td><td>Measures decoding, comparing, the time from a change to its report, a still page and a busy one, in under two minutes</td></tr>
+<tr><td><code>scripts/compare-web.sh DIR</code></td><td>Compares <code>nyx web</code> with driving a page by screenshots, in both engines, in about an hour</td></tr>
+</table>
+<p>The example takes addresses to open in place of the local pages. <code>--record DIR</code> writes a report with pictures, <code>--show</code> does everything in a window, <code>--json FILE</code> writes the numbers, and <code>--local</code> measures only the work on frames that were captured before.</p>
+<p>Numbers in <code>docs/browser-benchmark.md</code>, on an Apple M4 Pro in December 2026:</p>
+<table>
+<tr><th>Target</th><th>Measured (95th percentile)</th></tr>
+<tr><td>Comparing two frames of 1920 x 1080 in under 5 ms</td><td>At most 0.26 ms</td></tr>
+<tr><td>Local work on a scrolled frame in under 20 ms</td><td>11.3 ms at 1920 x 1080, 12.2 ms at 2560 x 1600, 19.6 ms at 3840 x 2160</td></tr>
+<tr><td>Nothing sent for a still page</td><td>No observation in 5 seconds</td></tr>
+</table>
+<p>See <a href="performance.html">Performance</a> for the numbers of the rest of NyX, and <a href="development.html">Building and testing</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

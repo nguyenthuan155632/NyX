@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Preview</h1>
+<p class="lead">NyX shows Markdown, images, HTML and CSV files as they are meant to be seen, right in the pane. This page covers how to open a preview, its keys, what each kind of file shows, what a preview is allowed to do, and how it is built.</p>
+
+<h2>Kinds of file</h2>
+<p class="src">Source: <code>src/preview.rs</code> (<code>Kind</code>)</p>
+<table>
+<tr><th>Kind</th><th>Extensions</th><th>Shown as</th></tr>
+<tr><td>Markdown</td><td><code>.md</code> <code>.markdown</code> <code>.mdown</code> <code>.mkd</code></td><td>A formatted page in GitHub's style</td></tr>
+<tr><td>Image</td><td><code>.png</code> <code>.jpg</code> <code>.jpeg</code> <code>.gif</code> <code>.webp</code> <code>.bmp</code> <code>.ico</code> <code>.tiff</code> <code>.tif</code> <code>.heic</code> <code>.heif</code> <code>.avif</code> <code>.svg</code></td><td>The image, fitted to the pane, with its name and sizes</td></tr>
+<tr><td>HTML</td><td><code>.html</code> <code>.htm</code> <code>.xhtml</code></td><td>The page itself, as a browser shows it</td></tr>
+<tr><td>CSV</td><td><code>.csv</code> <code>.tsv</code></td><td>A table with a fixed header and numbered rows</td></tr>
+</table>
+<p>The extension decides, in any case: <code>README.MD</code> works. A file named only <code>.md</code> has no extension and is not previewed.</p>
+
+<h2>Open a preview</h2>
+<p class="src">Source: <code>src/app/previews.rs</code>, <code>src/app/opening.rs</code>, <code>src/cli.rs</code></p>
+<p><strong>Images</strong> open as a preview wherever you pick them: in the <a href="finder.html">finder</a>, in the <a href="sidebar.html">sidebar</a>, or with a <a href="paths.html">⌘-click</a> on the path.</p>
+<p><strong>Markdown, HTML and CSV</strong> files open in the <a href="editor.html">editor</a>. From there:</p>
+<ul>
+<li>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd> to show the preview, and again to go back to the source.</li>
+<li>Or click the button at the top right of the pane. It says <strong>Preview</strong> over the source and <strong>Source</strong> over the preview.</li>
+</ul>
+<h3>From the command line</h3>
+<pre><code>nyx preview README.md</code></pre>
+<p>This opens the file straight in its preview, in the running NyX, or starts NyX. It refuses a file it cannot preview:</p>
+<table>
+<tr><th>Message</th><th>Reason</th></tr>
+<tr><td><code>no such file</code></td><td>The path does not exist.</td></tr>
+<tr><td><code>not a file</code></td><td>The path is a directory or something else.</td></tr>
+<tr><td><code>NyX previews Markdown, images, HTML and CSV files only</code></td><td>The extension is not in the table above.</td></tr>
+</table>
+<h3>Open in the preview by default</h3>
+<pre><code>[preview]
+open = "preview"      # or "source", the default</code></pre>
+<p>With this in the <a href="configuration.html">config</a>, Markdown, HTML and CSV files from the finder, the sidebar and a ⌘-click open in their preview. A file opened at a line, such as <code>notes.md:12</code> or a match of the text search, still opens in the source.</p>
+<h3>After a restart</h3>
+<p>The <a href="sessions.html">session</a> keeps previews. After a restart they are back.</p>
+
+<h2>Keys</h2>
+<p class="src">Source: <code>src/previewing.rs</code> (<code>key_use</code>)</p>
+<p>The preview takes the keys of its pane. Nothing you type reaches the editor under it.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Scroll a little</td></tr>
+<tr><td><kbd>PageUp</kbd> / <kbd>PageDown</kbd>, <kbd>⇧</kbd><kbd>Space</kbd> / <kbd>Space</kbd></td><td>Scroll a page up / down</td></tr>
+<tr><td><kbd>Home</kbd> / <kbd>End</kbd>, <kbd>⌘</kbd><kbd>↑</kbd> / <kbd>⌘</kbd><kbd>↓</kbd></td><td>Go to the top / the bottom</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>C</kbd></td><td>Copy the selected text</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>A</kbd></td><td>Select all</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>=</kbd> / <kbd>⌘</kbd><kbd>−</kbd> / <kbd>⌘</kbd><kbd>0</kbd></td><td>Zoom in / out / back to 100%</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>R</kbd></td><td>Load the file again</td></tr>
+<tr><td><kbd>Esc</kbd> or <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></td><td>Back to the source. An image has no source; close it with <kbd>⌘</kbd><kbd>W</kbd>.</td></tr>
+</table>
+<p>The zoom steps are 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 percent.</p>
+<p>Window and tab shortcuts such as <kbd>⌘</kbd><kbd>T</kbd>, <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>P</kbd> and <kbd>⌘</kbd><kbd>1</kbd> work as usual. Keys that would act on the text below do nothing: paste, find (<kbd>⌘</kbd><kbd>F</kbd>, <kbd>⌘</kbd><kbd>G</kbd>), clear, save and undo.</p>
+<p>The mouse scrolls, selects text and follows links. Over the band around the page, such as the row of the button, the wheel does nothing.</p>
+<p><kbd>⌘</kbd><kbd>W</kbd> over a preview whose file has unsaved changes goes back to the source first, so the editor can ask what to do with them.</p>
+
+<h2>It follows the file</h2>
+<p>When the file is saved in the editor or changed by another program, the preview shows the new content and keeps its scroll position. An image keeps the size it was shown at.</p>
+<p>NyX looks at the file once a second: its size, its time of change and its inode. It looks only while the preview is on screen in the window you are using. When nothing is previewed, no timer runs.</p>
+<p>When the file changes again while its page is still being made, that page is dropped and the newest content is shown.</p>
+
+<h2>Markdown</h2>
+<p class="src">Source: <code>src/preview/markdown.rs</code></p>
+<figure><img src="../screenshots/preview-markdown.png" alt="A Markdown file shown as a page, with a heading, a paragraph and a table"><figcaption>A Markdown preview.</figcaption></figure>
+<p>These parts of GitHub's Markdown are supported on top of the standard:</p>
+<ul>
+<li>Tables, task lists, footnotes and strikethrough.</li>
+<li>Alerts: <code>&gt; [!NOTE]</code>, <code>[!TIP]</code>, <code>[!IMPORTANT]</code>, <code>[!WARNING]</code> and <code>[!CAUTION]</code>, each with its colour and title.</li>
+<li>YAML front matter, shown as a dimmed code block at the top.</li>
+<li>Bare addresses in the text that start with <code>http://</code>, <code>https://</code> or <code>www.</code> become links.</li>
+<li>Headings get ids as on GitHub, so <code>[text](#my-heading)</code> works. Repeated headings are numbered: <code>my-heading-1</code>.</li>
+</ul>
+<h3>Code blocks</h3>
+<p>A fenced code block whose language NyX knows is coloured like the <a href="editor.html#languages">editor</a>. The first 256 KB of code in a file are coloured, over all its blocks. The rest is plain text.</p>
+<h3>Images in Markdown</h3>
+<p><code>![](shot.png)</code> shows an image from the file's folder or below it. A relative path, an absolute path and a <code>file:</code> address all work, as long as the image is inside that folder. Images from the network do not load. An image written as raw HTML, <code>&lt;img src="shot.png"&gt;</code>, does not show either.</p>
+<h3>Raw HTML</h3>
+<p>Raw HTML in the file is kept, except tags that could run code, load something or leave the page. Those are shown as text: <code>script</code>, <code>iframe</code>, <code>frame</code>, <code>frameset</code>, <code>object</code>, <code>embed</code>, <code>applet</code>, <code>meta</code>, <code>base</code>, <code>link</code>, <code>form</code> and <code>portal</code>.</p>
+
+<h2>CSV tables</h2>
+<p class="src">Source: <code>src/preview/csv_table.rs</code></p>
+<figure><img src="../screenshots/preview-csv.png" alt="A CSV file shown as a table with numbered rows and numbers aligned to the right"><figcaption>A CSV preview.</figcaption></figure>
+<ul>
+<li>The first row is the header. It stays at the top while you scroll.</li>
+<li>The other rows are numbered from 1.</li>
+<li>A column in which every filled cell is a number is aligned to the right. Signs, thousands separators, decimals, exponents and <code>%</code> count as parts of a number.</li>
+<li>A column is as wide as its longest text, up to 40 characters. Longer text ends in an ellipsis; hold the pointer over the cell to read more.</li>
+</ul>
+<h3>The separator</h3>
+<p>A <code>.tsv</code> file is separated by tabs. For a <code>.csv</code> file NyX looks at the first 50 lines, within the first 64 KB. It takes the comma, semicolon or tab that splits most lines into the same number of fields. Separators in quotes do not count. When it cannot tell, it takes the comma.</p>
+<h3>Large tables</h3>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>File size</td><td>256 MB</td></tr>
+<tr><td>Rows shown</td><td>5,000</td></tr>
+<tr><td>Columns shown</td><td>200</td></tr>
+<tr><td>Cells shown in all</td><td>50,000, so a table 100 columns wide shows 500 rows</td></tr>
+<tr><td>Cell text in all</td><td>1 MB</td></tr>
+<tr><td>Text of one cell</td><td>256 characters in the table, 2,000 in its tooltip</td></tr>
+</table>
+<p>A line under the table says what was left out, such as <code>Showing the first 5,000 of 81,220 rows</code>. An empty file shows <code>Empty file</code>.</p>
+
+<h2>Images</h2>
+<p class="src">Source: <code>src/preview/images.rs</code></p>
+<figure><img src="../screenshots/preview-image.png" alt="An image fitted to the pane, with its name, pixel size and file size under it"><figcaption>An image preview.</figcaption></figure>
+<p>An image is centred and made to fit the pane. It is never shown larger than its own size. Click it to switch between fitted and actual size. The line below shows its name, its size in pixels and its file size.</p>
+<p>The size of an SVG comes from its <code>width</code> and <code>height</code>, or from its <code>viewBox</code>.</p>
+<p>An image has no text source. The pane under it runs a small internal command, <code>nyx view</code>, which holds the place and ends when the pane is closed.</p>
+
+<h2>HTML pages</h2>
+<figure><img src="../screenshots/preview-html.png" alt="An HTML report shown as a browser would show it, with cards and a table"><figcaption>An HTML preview.</figcaption></figure>
+<p>An HTML file is shown as it is and runs its own scripts, but it has no network by default. For files you trust, you can allow it:</p>
+<pre><code>[preview]
+network = true</code></pre>
+<p>This applies to HTML files only. The other previews never load anything from the network. To browse web sites, use the <a href="browser.html">browser</a>.</p>
+<p>When a page makes the web engine crash, it is loaded again, at most twice in ten seconds. After that the pane says <strong>Preview stopped</strong>, and <kbd>⌘</kbd><kbd>R</kbd> tries again.</p>
+
+<h2>Links in a preview</h2>
+<p class="src">Source: <code>src/webview.rs</code> (<code>decide</code>, <code>Gate</code>)</p>
+<table>
+<tr><th>Link to</th><th>In Markdown</th><th>In HTML</th></tr>
+<tr><td>A web page or <code>mailto:</code> address</td><td>Opens in your browser or mail app</td><td>The same</td></tr>
+<tr><td>A place in the same page</td><td>Goes there</td><td>Goes there</td></tr>
+<tr><td>A file in the same folder or below</td><td>Opens in NyX</td><td>Opens in place</td></tr>
+<tr><td>A file outside that folder</td><td>Nothing</td><td>Nothing</td></tr>
+</table>
+<p>A web link opens only right after a real click of yours, within 1.5 seconds. One click opens one link, and at most one link per second opens outside NyX. A script that follows links by itself opens nothing.</p>
+<p>The folder is the real one on disk. A link that leads outside it through a symbolic link or <code>..</code> does nothing.</p>
+
+<h2>What a preview may do</h2>
+<p>Files are not always yours, so previews are restricted:</p>
+<ul>
+<li><strong>No network</strong>, unless you turn it on for HTML files. No images, fonts, scripts or WebSockets are loaded from outside.</li>
+<li><strong>No WebRTC</strong>, also with <code>network = true</code>, because it can get past the network rules.</li>
+<li><strong>Only the file's own folder.</strong> A page can read files in the folder of the previewed file and below it.</li>
+<li><strong>No scripts</strong> in Markdown, CSV and image previews.</li>
+<li><strong>No windows, downloads, file pickers, camera, microphone or alerts.</strong></li>
+<li><strong>Nothing is kept.</strong> Cookies and storage are in memory only.</li>
+<li><strong>No context menu</strong>, and nothing can be dragged out.</li>
+</ul>
+
+<h2>Text encodings</h2>
+<p class="src">Source: <code>src/preview/encoding.rs</code></p>
+<p>Markdown and CSV files may be UTF-8 or UTF-16, which Excel writes as "Unicode text". A byte order mark decides. Without one, a file counts as UTF-16 when nearly every other byte is NUL. Bytes that are not valid show as <code>�</code>. For an HTML file, WebKit works out the encoding.</p>
+<p>The <a href="editor.html#files-it-does-not-open">editor</a> opens UTF-8 only.</p>
+
+<h2>Other limits</h2>
+<ul>
+<li>Markdown files up to 8 MB. A larger file shows <code>Too large to preview</code>.</li>
+<li>Images served to a page up to 256 MB each.</li>
+<li>Eight previews are kept ready. Past that, the one not seen for the longest is let go and made again, at the same scroll position, when you return to it.</li>
+<li>A preview hides while the finder, the history palette, a menu or the glass controls are open, because the web view lies above everything NyX draws.</li>
+</ul>
+
+<h2>How it works inside</h2>
+<h3>Parts</h3>
+<table>
+<tr><th>File</th><th>Role</th></tr>
+<tr><td><code>src/preview.rs</code></td><td>Picks the kind, reads the file and returns the HTML page (<code>page</code>). Holds the limits and the colours (<code>Look</code>).</td></tr>
+<tr><td><code>src/preview/markdown.rs</code></td><td>Markdown to HTML, with <code>pulldown-cmark</code>.</td></tr>
+<tr><td><code>src/preview/csv_table.rs</code></td><td>CSV to HTML, with the <code>csv</code> crate.</td></tr>
+<tr><td><code>src/preview/images.rs</code></td><td>The image page, SVG sizes, and telling an image by its first bytes.</td></tr>
+<tr><td><code>src/preview/document.rs</code></td><td>The page around the content: stylesheet, colours, escaping, notice pages.</td></tr>
+<tr><td><code>src/preview/encoding.rs</code></td><td>UTF-8 and UTF-16.</td></tr>
+<tr><td><code>src/preview/urls.rs</code></td><td>File addresses, signed image addresses, the network rules and the guard script.</td></tr>
+<tr><td><code>src/previewing.rs</code></td><td>Plain rules, testable without a window: keys, zoom, place, eviction, file checks, one render at a time.</td></tr>
+<tr><td><code>src/app/previews.rs</code></td><td>Ties previews to panes, windows and threads.</td></tr>
+<tr><td><code>src/webview.rs</code></td><td>The WebKit view and its restrictions.</td></tr>
+</table>
+
+<h3>From file to page</h3>
+<ol>
+<li><code>start_preview</code> marks the pane as showing a preview (<code>Shown</code>) and closes a search field on it. WebKit is loaded at this point, the first time only, so starting NyX costs nothing extra.</li>
+<li><code>render_preview</code> notes the file's <code>Stamp</code> and starts a thread named <code>nyx-preview</code>, which calls <code>preview::page</code>. An HTML file skips this step and is loaded directly.</li>
+<li>The page comes back to the main thread as <code>UserEvent::PreviewPage</code> with a render number. An outdated number is ignored.</li>
+<li><code>sync_previews</code> creates the web view when the preview is first on screen, puts it over the pane, below the button, and hides it when something covers the pane.</li>
+</ol>
+<p><code>Renders</code> allows one render at a time per preview. Asking again sets the running one's stop flag and starts a new one when it has ended. The Markdown and CSV code checks the flag as it goes.</p>
+
+<h3>The generated page</h3>
+<p>A generated page is one complete HTML document with its stylesheet inside. Colours come from the terminal theme and the font from the config, written as CSS variables. All text from the file is escaped. Each page carries this policy:</p>
+<pre><code>default-src 'none'; img-src nyx-file: data:; media-src nyx-file: data:;
+font-src file: data:; style-src 'unsafe-inline'; script-src 'none';
+base-uri 'none'; form-action 'none'</code></pre>
+<p>Markdown and image pages are transparent, so the window's glass shows through. A CSV page has an opaque background, which makes a large table scroll smoothly.</p>
+<p>A CSV page is split into tables of 200 rows with the same column widths. WebKit skips those off screen (<code>content-visibility: auto</code>). Rows past the limits are not turned into text: a small state machine (<code>Counter</code>) counts them.</p>
+
+<h3>Local images: the nyx-file scheme</h3>
+<p>Generated pages cannot read files themselves. Their images use addresses of the form <code>nyx-file:///path?k=…</code>, which NyX serves.</p>
+<ul>
+<li>The key is a hash of the path made with random keys of this run. An address written in the file, or changed, is refused. The text <code>nyx-file</code> in raw HTML is also replaced.</li>
+<li>The file is opened first and checked afterwards, by the real path of the open file. Swapping a symbolic link in between has no effect.</li>
+<li>It must be a regular file in the page's folder or below, have an image's extension, and start like an image.</li>
+<li>Four threads named <code>nyx-preview-file</code> read the files. At most 512 MB are held at once; further requests wait. Anything refused gets a 404.</li>
+</ul>
+
+<h3>Blocking the network</h3>
+<p>A WebKit content rule list blocks every load, then lets <code>file:</code>, <code>data:</code>, <code>about:</code>, <code>blob:</code> and <code>nyx-file:</code> through, and blocks WebSockets once more by name. When the rules cannot be compiled, previews are off. In HTML files a script that runs before the page's own removes WebRTC and, without the network, WebSockets, server-sent events, WebTransport and beacons, in every frame.</p>
+
+<h2>Related pages</h2>
+<ul>
+<li><a href="editor.html">Editor</a>: the source behind a preview.</li>
+<li><a href="browser.html">Browser</a>: web sites in panes.</li>
+<li><a href="configuration.html">Configuration</a>: the <code>[preview]</code> table.</li>
+</ul>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

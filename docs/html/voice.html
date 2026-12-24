@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice typing - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Voice typing</h1>
+<p class="lead">Hold Fn, speak, and let go: what you said is typed at the prompt of the terminal pane that has the keys. This page covers the keys, the spoken commands, the languages, the API key, what the status bar shows, and what the service hears and bills.</p>
+
+<h2>In short</h2>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>Fn</kbd> (the 🌐 key) held alone</td><td>Talk while you hold it. The words are typed as you say them; letting go ends the piece.</td></tr>
+<tr><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>M</kbd></td><td>Hands-free: turns voice on, and off again. A pause ends each piece.</td></tr>
+</table>
+<p>The menu command <strong>Turn voice typing on</strong> (<strong>Turn voice typing off</strong> while it is on) does the same as <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+<p>Before the first use you need two things:</p>
+<ol>
+<li>An <a href="https://elevenlabs.io">ElevenLabs</a> key with the <strong>Speech to Text</strong> permission, exported as <code>ELEVENLABS_API_KEY</code> in your shell's startup file. See <a href="#the-api-key">The API key</a>.</li>
+<li>The microphone: macOS asks for it the first time. See <a href="#microphone-access">Microphone access</a>.</li>
+</ol>
+<p>Voice is off every time NyX starts. Closing the last window or quitting turns it off.</p>
+
+<h2>Hold Fn to talk</h2>
+<p class="src">Source: <code>src/voice/hold.rs</code>, <code>src/app/fnkey.rs</code></p>
+<ol>
+<li>Click a terminal pane, so that it has the keys.</li>
+<li>Hold <kbd>Fn</kbd> with no other key. Voice starts after a quarter of a second (250 ms).</li>
+<li>Wait for <code>● Listening</code> in the status bar, then speak. Words appear at the prompt while you talk.</li>
+<li>Let go. The last words follow a moment later.</li>
+</ol>
+<p>You can start the next hold at once. You need not wait for the last words of the one before.</p>
+
+<h3>Fn with another key</h3>
+<p>Fn is also half of ordinary key combinations, such as Fn with an arrow, <kbd>⌫</kbd> or an F-key. These keep working:</p>
+<ul>
+<li>If another key or modifier comes before the 250 ms are over, voice does not start.</li>
+<li>If it comes after voice has started, voice stops and what was typed of that piece is taken back.</li>
+<li>If another modifier was already down as you pressed Fn (for example <kbd>⌘</kbd> right after <kbd>⌘</kbd><kbd>V</kbd>), Fn counts from the moment you let that modifier go.</li>
+<li>While hands-free voice is on, Fn does nothing special.</li>
+</ul>
+
+<h3>When the window loses the keys</h3>
+<p>NyX looks at Fn only while it is the app in front. If its window loses the keys while you hold Fn, that counts as letting go: what you said until then is still typed.</p>
+<p>macOS does not always tell an app that a key was let go, for example while a system menu is open. NyX therefore checks five times a second whether Fn is still down, so the microphone does not stay on.</p>
+
+<h3>Set the 🌐 key to "Do Nothing"</h3>
+<div class="warn"><p>macOS has its own action for this key pressed alone: it changes the input source, shows Emoji &amp; Symbols, or starts dictation. NyX cannot hold that back, so it may happen as well when you let go. Turn it off in System Settings &gt; Keyboard &gt; "Press 🌐 key to", or use <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p></div>
+<p>On a keyboard without an Fn key, use <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.</p>
+
+<h2>Hands-free</h2>
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> and speak. Each time you pause, the piece you said becomes final. By default a pause is 0.8 seconds of silence; change it with <code>pause</code> in the <a href="#settings">settings</a>. A longer pause lets you think in the middle of a sentence; a shorter one finishes sooner.</p>
+<p>Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> again to stop, or say "stop listening". The last words then take about a second, or up to about three when you had said nothing more.</p>
+<p>The key works from anywhere in the window, also while a text field of NyX is open. The field stays open, because the words can go there.</p>
+
+<h3>What turns it off by itself</h3>
+<ul>
+<li>60 seconds without words (<code>idle</code> in the settings). Only text with a letter or a digit counts as words, so noise does not keep it on.</li>
+<li>A question of NyX's own, such as the one before it closes a pane where something runs, or before a file goes to the Trash.</li>
+<li>Quitting NyX.</li>
+<li>A fault: no key, no microphone, no connection, or an error of the service. The status bar says why.</li>
+</ul>
+
+<h2>Live words at the prompt</h2>
+<p class="src">Source: <code>src/app/voice.rs</code>, <code>src/voice/live.rs</code></p>
+<p>In a terminal, words are typed while you say them. The service may hear a word differently once it has heard more. NyX then deletes from the first character that changed and types the new ending. It does this until the piece is final: when you let go of Fn, or after a pause when hands-free.</p>
+<p>What to know about it:</p>
+<ul>
+<li>The words of one piece stay in the pane where the piece began, even if you click another pane while you speak.</li>
+<li>A final piece ends with a space, so the next one joins on.</li>
+<li>Line breaks and other control characters are never typed. Voice cannot press Return with the words.</li>
+<li>If you say a command, such as "send", you see it typed like any word. It is deleted again before it acts.</li>
+<li>If an earlier piece is still waiting for its last words, the next piece is not typed live. It is typed whole once it is final, so that the order stays right.</li>
+<li>A word that an input method is still composing (Vietnamese Telex, for example) is typed first.</li>
+<li>Typing with the keyboard in the same line while you speak can confuse the corrections: they are sent as Backspace and assume that the line still ends with the spoken words.</li>
+</ul>
+
+<h2>Spoken commands</h2>
+<p class="src">Source: <code>src/voice/words.rs</code></p>
+<p>Say one of these alone: in one hold of Fn, or with a pause before and after it.</p>
+<table>
+<tr><th>Say</th><th>What it does</th></tr>
+<tr><td>"gửi", "gửi đi", "gởi", "gởi đi", "send", "enter"</td><td>Presses Return</td></tr>
+<tr><td>"xoá", "xoá hết", "clear"</td><td>Clears the line (sends Ctrl-U)</td></tr>
+<tr><td>"tắt mic", "tắt micro", "stop listening"</td><td>Turns voice off</td></tr>
+</table>
+<ul>
+<li>Upper and lower case, and signs around the words, make no difference: "Send." and "(send)" are the command.</li>
+<li>Both ways to write a Vietnamese tone count: "xoá" and "xóa" are one word. Another tone, or none, is another word: "xoa" is typed.</li>
+<li>In a longer sentence these words are typed like any others: "clear the cache" is text.</li>
+</ul>
+<div class="note"><p>Voice never presses Return by itself. Read what it typed, then say "send" or press <kbd>↩</kbd>.</p></div>
+
+<h3>When a command is dropped</h3>
+<p>Return and clear act on what is already there, so NyX is careful with them. They belong to the pane you said them to: the one that had the keys as you let go of Fn or, hands-free, as you began to say the command. A command is dropped, and the status bar says so, when:</p>
+<table>
+<tr><th>What happened</th><th>What the bar says</th></tr>
+<tr><td>Another pane has the keys by now</td><td><code>Voice: another pane has the keys now, so the command was dropped</code></td></tr>
+<tr><td>The command, or the words before it, took longer than five seconds</td><td><code>Voice: the command was dropped, as words came too late</code></td></tr>
+<tr><td>The words before it were lost, for example with the connection</td><td>The reason, followed by <code>; the command after it was dropped</code> when the command was already waiting</td></tr>
+</table>
+
+<h2>Where the words go</h2>
+<table>
+<tr><th>What has the keys</th><th>What happens</th></tr>
+<tr><td>A terminal pane, also with an editor or another program in it</td><td>The words are typed there, live</td></tr>
+<tr><td>A text field of NyX: a tab's name, a name in the sidebar, the finder, the command history, the search field, a field of the Git panel</td><td>Each piece is added to the field's text once it is final. Of the commands, only the one that turns voice off works.</td></tr>
+<tr><td>A web page, a preview, a list or a menu</td><td>Nothing is typed. The bar says <code>Voice types into a terminal: click one, then speak</code></td></tr>
+<tr><td>Another app</td><td>Nothing is typed</td></tr>
+</table>
+<p>The language menu is an exception among menus: words go on to what is under it.</p>
+<p>If you hold Fn where no words can go, NyX does not listen at all, and shows the message as you let go.</p>
+
+<h2>What the status bar shows</h2>
+<p class="src">Source: <code>src/ui/voicebar.rs</code>, <code>src/ui/statusbar.rs</code></p>
+<table>
+<tr><th>Mark</th><th>Meaning</th></tr>
+<tr><td><code>Voice…</code> (grey)</td><td>Voice is starting, or the last words are on their way</td></tr>
+<tr><td><code>● Listening</code> (red)</td><td>The service hears you</td></tr>
+</table>
+<p>The mark stands right after the NyX mark and is never cut or hidden for lack of room. A message of NyX's own takes over the bar for a while, but <code>● Listening</code> stays beside it.</p>
+<p>In a terminal the bar shows only the mark, as the words are at the prompt. When the words go into a field of NyX, the bar also shows what is being said after <code>● Listening</code>. If there is not enough room, the beginning is cut and the end stays.</p>
+<p>When voice stops by itself the bar shows the reason for six seconds:</p>
+<table>
+<tr><th>Message</th><th>What to do</th></tr>
+<tr><td class="wrap"><code>Voice: no key: ELEVENLABS_API_KEY is not set in your login shell</code></td><td>Export the key. See <a href="#the-api-key">The API key</a>.</td></tr>
+<tr><td class="wrap"><code>Voice: Microphone access is off for NyX: System Settings &gt; Privacy &amp; Security &gt; Microphone</code></td><td>Turn NyX on in that list</td></tr>
+<tr><td class="wrap"><code>Voice: allow NyX the microphone when macOS asks, then start voice again</code></td><td>The question of macOS ended your hold. Allow it, then hold Fn again.</td></tr>
+<tr><td class="wrap"><code>Voice: no microphone was found</code>, <code>Voice: no sound comes from the microphone</code>, <code>Voice: the microphone did not start: …</code></td><td>Check the input device in System Settings &gt; Sound</td></tr>
+<tr><td class="wrap"><code>Voice: connection lost: …</code></td><td>Check the network. An HTTP 401 or 403 here means that the key was refused.</td></tr>
+<tr><td class="wrap"><code>Voice: … (auth_error)</code>, <code>Voice: … (quota_exceeded)</code> and others</td><td>An error of the service, with its own name for it in brackets</td></tr>
+<tr><td class="wrap"><code>Voice: stopped: nothing was said for a while</code></td><td>Start it again when you need it</td></tr>
+</table>
+
+<h2>Languages</h2>
+<p class="src">Source: <code>src/voice/language.rs</code>, <code>src/popup.rs</code></p>
+<p>The button at the right end of the status bar, such as <code>Voice VI</code> or <code>Voice Auto</code>, shows the language voice expects. In a narrower window it is cut to its code, and then left out. Click it to choose:</p>
+<table>
+<tr><th>Menu entry</th><th>Code</th></tr>
+<tr><td>Auto (detect)</td><td>none: the service finds out from what you say</td></tr>
+<tr><td>Tiếng Việt</td><td><code>vi</code></td></tr>
+<tr><td>English</td><td><code>en</code></td></tr>
+<tr><td>日本語</td><td><code>ja</code></td></tr>
+<tr><td>中文</td><td><code>zh</code></td></tr>
+<tr><td>한국어</td><td><code>ko</code></td></tr>
+<tr><td>Français</td><td><code>fr</code></td></tr>
+<tr><td>Deutsch</td><td><code>de</code></td></tr>
+<tr><td>Español</td><td><code>es</code></td></tr>
+<tr><td>Português</td><td><code>pt</code></td></tr>
+<tr><td>Русский</td><td><code>ru</code></td></tr>
+</table>
+<p>Naming the language you speak helps with short phrases.</p>
+<ul>
+<li>The choice counts from the next time voice starts. Hands-free voice that is on starts again with it at once, and the words from before are still typed. A hold of Fn ends in the language it began with.</li>
+<li>It is saved as <code>language</code> in the config file. If the file cannot be changed, the bar says that the language holds until NyX quits.</li>
+<li>The config takes other codes too. One that is not in the menu appears there as an extra entry, by its code.</li>
+</ul>
+
+<h2>The API key</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/key.rs</code></p>
+<p>Speech becomes text at ElevenLabs, with your own key. Put it in your shell's startup file:</p>
+<pre><code>export ELEVENLABS_API_KEY="..."</code></pre>
+<p>The key needs the <strong>Speech to Text</strong> permission. There is no setting for it in the config file.</p>
+<p>NyX looks for it in this order:</p>
+<ol>
+<li>The key it found last time, kept in memory while NyX runs.</li>
+<li>Its own environment, if you started NyX from a shell that has the variable.</li>
+<li>Your login shell (<code>$SHELL</code>, or <code>/bin/zsh</code>). An app opened from the Dock does not get what your shell exports, so NyX runs the shell once and asks for the variable. That can take a moment; NyX gives up after five seconds.</li>
+</ol>
+<p>A key that was not found is looked for again the next time, so you can add it to the startup file without restarting NyX. If the service refuses a key, NyX forgets it and asks your shell again next time.</p>
+
+<h2>Microphone access</h2>
+<p>macOS asks for the microphone the first time you use voice, and again after a new build of NyX is installed. NyX asks only once it has a key. The question takes the keys, and that ends a hold of Fn: allow it, then hold Fn again.</p>
+<p>If you said no, turn it on in System Settings &gt; Privacy &amp; Security &gt; Microphone.</p>
+<p>Voice listens to the Mac's current input device. If you change the device while voice is on, NyX starts the microphone again within a few seconds. With a device of several channels it takes the loudest one.</p>
+
+<h2>Sound, privacy and cost</h2>
+<ul>
+<li>While voice is on, the sound of your microphone goes to ElevenLabs, over an encrypted connection, and nowhere else.</li>
+<li>While voice is off, NyX does not listen.</li>
+<li>NyX writes neither the key nor what you said to a log or a file. If a message of the service contains the key, it is replaced by <code>[key]</code> before it is shown.</li>
+<li>What is typed into a shell is in that shell's history once you run it, as with anything you type.</li>
+<li>ElevenLabs bills by the second, silence included. That is why voice turns itself off after 60 seconds without words, and why it is never on at startup.</li>
+</ul>
+
+<h2>Settings</h2>
+<p class="src">Source: <code>src/config/voice.rs</code></p>
+<p>In <code>~/.config/nyx/config.toml</code>:</p>
+<pre><code>[voice]
+language = "vi"            # unset or "": found out from what you say
+model = "scribe_v3_live"   # or "scribe_v2_realtime"
+pause = 0.8                # seconds of silence that end a piece, 0.3 - 3.0
+idle = 60                  # seconds without words until voice turns off, 5 - 3600</code></pre>
+<table>
+<tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>language</code></td><td>unset</td><td>A language code of up to 16 letters, digits and hyphens. Case does not matter. Anything else is ignored with a warning, and the language is detected.</td></tr>
+<tr><td><code>model</code></td><td><code>"scribe_v3_live"</code></td><td>The model of the service. The default shows its first text sooner and knows more English words in the middle of another language.</td></tr>
+<tr><td><code>pause</code></td><td><code>0.8</code></td><td>Seconds of silence that end a piece. For hands-free only: with Fn, letting go ends the piece. Values outside 0.3 to 3.0 are moved to the nearer end, with a warning.</td></tr>
+<tr><td><code>idle</code></td><td><code>60</code></td><td>Seconds without words until voice turns itself off. Values outside 5 to 3600 are moved to the nearer end, with a warning.</td></tr>
+</table>
+<p>See <a href="configuration.html">Configuration</a> for the rest of the file.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>Voice needs a network connection.</li>
+<li>At most five seconds of speech are kept while the connection opens. What you say before <code>● Listening</code> is normally not lost, but a slow start can lose the beginning.</li>
+<li>If the last words of one piece take longer than five seconds, the pieces after it stop waiting and may be typed first.</li>
+<li>Voice types; it does not run NyX commands. Apart from the spoken commands above, everything you say is text.</li>
+</ul>
+<p>How it works inside: <a href="voice-internals.html">Voice engine (nyx-voice)</a>. All keys: <a href="shortcuts.html">Shortcuts and menus</a>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

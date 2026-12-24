@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building and testing - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Building and testing</h1>
+<p class="lead">How to build NyX from source, run its tests, and make and install the app bundle. Also a guide to everything in the repository that is not the app's own code: scripts, assets, benches, tools and vendored crates.</p>
+
+<h2>Prerequisites</h2>
+<table>
+<tr><th>What</th><th>Why</th></tr>
+<tr><td>macOS 13 or later</td><td>NyX is for the Mac only. The bundle's <code>LSMinimumSystemVersion</code> is 13.0.</td></tr>
+<tr><td>A stable Rust toolchain</td><td>All crates use edition 2024. No toolchain is pinned; CI uses the current stable one.</td></tr>
+<tr><td>Apple's command line tools (<code>xcode-select --install</code>)</td><td>A C compiler for the Objective-C part of <code>nyx-voice</code>; <code>codesign</code>, <code>plutil</code></td></tr>
+</table>
+<p>Some tasks need more:</p>
+<table>
+<tr><th>Task</th><th>Needs</th></tr>
+<tr><td>Regenerating the icon</td><td><code>swift</code> and <code>iconutil</code></td></tr>
+<tr><td>Testing the status scripts</td><td><code>jq</code></td></tr>
+<tr><td>Benchmark data, <code>tools/webbench</code></td><td>Python 3</td></tr>
+<tr><td>Fuzzing the engine</td><td><code>cargo-fuzz</code></td></tr>
+<tr><td>Tests of Chrome pages</td><td>Google Chrome or another Chromium browser; <code>NYX_CHROME</code> names a certain one</td></tr>
+</table>
+
+<h2>Quick start</h2>
+<pre><code>git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh              # builds target/NyX.app
+open target/NyX.app</code></pre>
+<p>To install it to <code>/Applications</code>:</p>
+<pre><code>scripts/bundle.sh --install</code></pre>
+<p>While you edit:</p>
+<pre><code>CARGO_BUILD_JOBS=4 cargo check
+CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 cargo test -p nyx-git</code></pre>
+
+<h2>Repository layout</h2>
+<table>
+<tr><th>Path</th><th>Holds</th></tr>
+<tr><td><code>src/</code></td><td>The app: windows, tabs, panes, rendering, and all features. See <a href="architecture.html">Architecture</a>.</td></tr>
+<tr><td><code>crates/nyx-vt</code></td><td><a href="engine.html">The terminal engine</a></td></tr>
+<tr><td><code>crates/nyx-pty</code></td><td><a href="pty.html">Shell I/O</a></td></tr>
+<tr><td><code>crates/nyx-images</code></td><td><a href="images.html">Inline images</a></td></tr>
+<tr><td><code>crates/nyx-edit</code></td><td><a href="editor-internals.html">The editor</a></td></tr>
+<tr><td><code>crates/nyx-git</code></td><td><a href="git-engine.html">Git and GitHub</a></td></tr>
+<tr><td><code>crates/nyx-sight</code></td><td><a href="sight.html">Chrome panes</a></td></tr>
+<tr><td><code>crates/nyx-voice</code></td><td><a href="voice-internals.html">Voice</a></td></tr>
+<tr><td><code>tests/</code></td><td>End-to-end tests of the terminal pipeline</td></tr>
+<tr><td><code>benches/</code></td><td>Throughput benchmark and its data generator</td></tr>
+<tr><td><code>scripts/</code></td><td>Bundling, the icon, status segments, comparisons</td></tr>
+<tr><td><code>tools/webbench</code></td><td>Checks when <code>nyx web</code> answers</td></tr>
+<tr><td><code>assets/</code></td><td>Icon, page script, ad-block list, prompt</td></tr>
+<tr><td><code>design/</code></td><td>The boards the interface was built from</td></tr>
+<tr><td><code>skills/</code></td><td><a href="skills.html">Instructions for coding agents</a></td></tr>
+<tr><td><code>vendor/</code></td><td>A patched copy of winit</td></tr>
+<tr><td><code>docs/</code></td><td>Documentation in Markdown, screenshots, and this site in <code>docs/html</code></td></tr>
+<tr><td><code>.github/workflows/ci.yml</code></td><td>Continuous integration</td></tr>
+</table>
+
+<h2>The Cargo workspace</h2>
+<p class="src">Source: <code>Cargo.toml</code></p>
+<p>The root package <code>nyx</code> is the app. The seven crates are workspace members. <code>crates/nyx-vt/fuzz</code> and <code>vendor</code> are excluded: the first is built on its own with <code>cargo-fuzz</code>, the second holds patched dependencies.</p>
+<p>There are no Cargo features to choose: every build has everything.</p>
+
+<h3>Targets of the root package</h3>
+<p>Automatic discovery of tests is off (<code>autotests = false</code>); each target is named.</p>
+<table>
+<tr><th>Target</th><th>File</th><th>Notes</th></tr>
+<tr><td>binary <code>nyx</code></td><td><code>src/main.rs</code></td><td>The app and the <code>nyx</code> command are one binary</td></tr>
+<tr><td>test <code>event_loop</code></td><td><code>tests/event_loop.rs</code></td><td>Runs with the normal suite</td></tr>
+<tr><td>test <code>webkit</code></td><td><code>src/webkit_test.rs</code></td><td>Drives a real <code>WKWebView</code>, which needs the main thread. It has no test harness and runs only when asked for.</td></tr>
+<tr><td>bench <code>engine</code></td><td><code>benches/engine.rs</code></td><td>Its own <code>main</code></td></tr>
+</table>
+
+<h3>Profiles</h3>
+<table>
+<tr><th>Profile</th><th>Setting</th><th>Why</th></tr>
+<tr><td><code>release.package.nyx-vt</code></td><td><code>codegen-units = 1</code></td><td>The engine's hot loops are optimised as a whole</td></tr>
+<tr><td><code>bench</code></td><td><code>debug = 1</code></td><td>Line information for profilers</td></tr>
+<tr><td><code>dev</code></td><td><code>debug = "line-tables-only"</code></td><td>Line numbers in backtraces without the rest: faster builds, smaller <code>target</code></td></tr>
+<tr><td><code>dev.package."*"</code></td><td><code>debug = false</code></td><td>No debug information for dependencies</td></tr>
+<tr><td><code>dev.package.nyx-vt</code></td><td><code>opt-level = 1</code></td><td>The differential tests replay large inputs</td></tr>
+</table>
+
+<h3>Main dependencies of the app</h3>
+<table>
+<tr><th>Crate</th><th>Used for</th></tr>
+<tr><td><code>wgpu</code>, <code>glyphon</code></td><td>Drawing on Metal; text layout and rasterising (through cosmic-text and swash)</td></tr>
+<tr><td><code>winit</code> (vendored)</td><td>Windows, input, the event loop</td></tr>
+<tr><td><code>objc2</code>, <code>objc2-app-kit</code>, <code>block2</code></td><td>AppKit and WebKit</td></tr>
+<tr><td><code>ignore</code>, <code>grep-matcher</code>, <code>grep-regex</code>, <code>grep-searcher</code></td><td>The finder and text search: ripgrep's own parts</td></tr>
+<tr><td><code>pulldown-cmark</code>, <code>csv</code></td><td>Previews</td></tr>
+<tr><td><code>serde</code>, <code>serde_json</code>, <code>toml</code>, <code>toml_edit</code></td><td>Config, session, messages; edits of the config that keep its comments</td></tr>
+<tr><td><code>arboard</code></td><td>The clipboard</td></tr>
+<tr><td><code>memmap2</code></td><td>Font files mapped into memory</td></tr>
+</table>
+
+<h2>Build rules of the repository</h2>
+<p class="src">Source: <code>CLAUDE.md</code></p>
+<p>The repository's own working rules keep builds light:</p>
+<ul>
+<li>Stay at 4 threads: <code>CARGO_BUILD_JOBS=4</code>, and <code>RUST_TEST_THREADS=4</code> for tests.</li>
+<li>Use <code>cargo check</code> while editing.</li>
+<li>Test only the crate that changed (<code>cargo test -p nyx-git</code>), then run the full suite once at the end: <code>cargo test --workspace --no-fail-fast</code>.</li>
+<li>Avoid clean builds. Clear <code>target</code> only when the disk space is needed.</li>
+</ul>
+<p>And for installing:</p>
+<ul>
+<li>After every merge or push to <code>main</code>, build that commit and install it with <code>CARGO_BUILD_JOBS=4 scripts/bundle.sh --install</code>. A change to documents only needs no new build.</li>
+<li>Install only finished work that passed the full suite. Try anything else in <code>target/NyX.app</code>.</li>
+<li>Check that the installed app is the new build. A running NyX keeps the old build until it is restarted with <kbd>⌘</kbd><kbd>Q</kbd>.</li>
+</ul>
+
+<h2>Tests</h2>
+<h3>The normal suite</h3>
+<pre><code>cargo test --workspace --no-fail-fast          # everything that needs nothing special
+cargo clippy --workspace --all-targets         # as CI runs it</code></pre>
+<p>Unit tests sit beside the code they test: in a <code>tests</code> module of the file, or in <code>tests.rs</code> and a <code>tests/</code> folder beside it. The crates also have integration tests in <code>crates/*/tests</code>.</p>
+<table>
+<tr><th>Where</th><th>What stands out</th></tr>
+<tr><td><code>src/</code></td><td>The chrome is a pure function from state to shapes, so layouts are tested without a GPU. <code>src/input.rs</code> also includes the tests of the winit patch.</td></tr>
+<tr><td><code>crates/nyx-vt/tests</code></td><td><code>terminal/</code> by topic, <code>no_panic.rs</code>, and <code>differential.rs</code>, which compares NyX's engine with the unmodified <code>alacritty_terminal</code> 0.26.0 cell by cell</td></tr>
+<tr><td><code>crates/nyx-pty/tests</code></td><td>Real child processes on real ptys: fairness, back-pressure, leaks, environment</td></tr>
+<tr><td><code>crates/nyx-images/tests</code></td><td>Protocols, anchoring, hostile input, allocation limits</td></tr>
+<tr><td><code>crates/nyx-edit/tests</code></td><td>Model tests against simple reference versions (undo, wrap, screen), random event sequences, disk faults, performance budgets</td></tr>
+<tr><td><code>crates/nyx-git/tests</code></td><td>Real repositories in temporary folders, and GitHub replies</td></tr>
+<tr><td><code>crates/nyx-voice/src/*_tests.rs</code></td><td>Sessions without a microphone or a network, see <a href="voice-internals.html">Voice engine</a></td></tr>
+</table>
+
+<h3>tests/event_loop.rs</h3>
+<p>End-to-end tests of the terminal as the app wires it: a real child on a real pty, its output fed to a <code>Terminal</code> through a sink that writes replies back and applies resizes in stream order. They check that:</p>
+<ul>
+<li>the grid after <code>cat</code> through a pty is the same as after parsing the file directly, whatever the read boundaries were;</li>
+<li>a child's exit is reported after all of its output;</li>
+<li>input reaches the child and its output comes back;</li>
+<li>resizes reach the child, and quick ones leave child and grid at the same size;</li>
+<li>a resize during a synchronized redraw keeps its layout;</li>
+<li>output read before a resize is parsed at the old size.</li>
+</ul>
+<p>The comparison also uses the first 3 MB of each file in <code>benches/data</code>, if they are there, and says which it skips.</p>
+
+<h3>Tests that run only when asked for</h3>
+<table>
+<tr><th>Command</th><th>What it needs or does</th></tr>
+<tr><td class="wrap"><code>cargo test -p nyx --test webkit -- --ignored</code></td><td>A real <code>WKWebView</code>, driven through the app's own rules. Nothing is shown and nothing takes the focus. Add names, such as <code>flow</code>, to run only those parts.</td></tr>
+<tr><td class="wrap"><code>cargo test -p nyx --bin nyx chrome -- --ignored</code></td><td>Tests of Chrome pages, with a real browser. The name filter also matches slow ones that measure.</td></tr>
+<tr><td class="wrap"><code>cargo test -p nyx-sight -- --ignored</code></td><td>The crate behind Chrome pages, with a real browser</td></tr>
+<tr><td class="wrap"><code>cargo test --release -p nyx-edit --test perf -- --test-threads=1</code></td><td>Time budgets of the editor; empty in a debug build. With <code>--ignored</code> it also saves a file of 200 MB.</td></tr>
+<tr><td class="wrap"><code>cargo test --release -p nyx-vt --lib -- --ignored clipboard</code></td><td>Feeds 300 MiB of OSC 52 to the parser</td></tr>
+<tr><td class="wrap"><code>cargo test --release --bin nyx finder_speed -- --ignored --nocapture</code></td><td>Times the finder on 500,000 made-up paths</td></tr>
+<tr><td class="wrap"><code>cargo test --release search_speed -- --ignored --nocapture</code></td><td>Times text search in <code>NYX_SEARCH_DIRS</code> for <code>NYX_SEARCH_QUERY</code></td></tr>
+<tr><td class="wrap"><code>cargo test --release sidebar_layout_cost -- --ignored --nocapture</code></td><td>Times the layout with and without a sidebar</td></tr>
+<tr><td class="wrap"><code>NYX_FULL_SWEEP=1 cargo test trays_hold_at_every_width -- --ignored</code></td><td>Lays out the tab bar at every width: a few minutes</td></tr>
+<tr><td class="wrap"><code>NYX_PICTURES=DIR cargo test pictures_of_the_menu -- --ignored</code></td><td>Draws the title bar, its menu, an address row and a tip into <code>DIR</code> as PPM files</td></tr>
+<tr><td class="wrap"><code>cargo test -p nyx-voice -- --ignored</code></td><td>Asks your real login shell for the voice key</td></tr>
+</table>
+
+<h3>Variables that tests and benches read</h3>
+<table>
+<tr><th>Variable</th><th>Read by</th></tr>
+<tr><td><code>NYX_BENCH_DATA</code></td><td>The folder of the bench files, for <code>nyx-vt</code>'s differential tests and throughput bench, <code>nyx-pty</code>'s tests and <code>nyx-pty-bench</code></td></tr>
+<tr><td><code>NYX_EDIT_SEEDS</code></td><td>How many random cases the editor's <code>fuzz</code> and <code>undo_model</code> tests run</td></tr>
+<tr><td><code>NYX_CHROME</code></td><td>The browser that <code>nyx-sight</code> starts</td></tr>
+<tr><td><code>NYX_COMPARE</code>, <code>NYX_COMPARE_RUNS</code>, <code>NYX_COMPARE_TASKS</code></td><td>The comparison run by <code>scripts/compare-web.sh</code></td></tr>
+<tr><td><code>NYX_TRACE_STARTUP</code></td><td>The app itself: prints the phases of its start, see <a href="performance.html">Performance</a></td></tr>
+</table>
+
+<h3>Fuzzing the engine</h3>
+<p class="src">Source: <code>crates/nyx-vt/fuzz</code></p>
+<p>One target, <code>advance</code>, feeds arbitrary bytes to a <code>Terminal</code>. The first bytes of the input choose the size, the compatibility switches, the scrollback, and how the rest is split and interleaved with resizes and scrolling, so that one corpus explores all of them. Now and then it reads back the whole grid and checks that the cursor and the damaged rows are in range.</p>
+<pre><code>cd crates/nyx-vt/fuzz
+cargo fuzz run advance</code></pre>
+<p>It is a workspace of its own and is not built with the app.</p>
+
+<h2>Continuous integration</h2>
+<p class="src">Source: <code>.github/workflows/ci.yml</code></p>
+<p>It runs on pushes to <code>main</code>, on pull requests and by hand. A newer push to the same branch replaces the run in progress. Both jobs run on <code>macos-latest</code> with a limit of 30 minutes.</p>
+<table>
+<tr><th>Job</th><th>Steps</th></tr>
+<tr><td>Test</td><td><code>cargo clippy --workspace --all-targets</code>, then <code>cargo test --workspace --no-fail-fast</code></td></tr>
+<tr><td>Build NyX.app</td><td><code>scripts/bundle.sh</code>; <code>codesign --verify --deep --strict</code>; <code>nyx --version</code> from the bundle; an archive made with <code>ditto</code>, which keeps the signature, uploaded as <code>NyX-macos-arm64</code></td></tr>
+</table>
+
+<h2>The app bundle</h2>
+<p class="src">Source: <code>scripts/bundle.sh</code></p>
+<pre><code>scripts/bundle.sh [--install]</code></pre>
+<p>Any other argument prints the usage and exits with 2. The script stops at the first error and prints the path of the bundle at its end. Its steps:</p>
+<ol>
+<li>Read the version from the root <code>Cargo.toml</code>.</li>
+<li><code>cargo build --release</code>.</li>
+<li>Delete <code>target/NyX.app</code> and assemble it anew.</li>
+<li>Write <code>Info.plist</code> and check it with <code>plutil -lint</code>.</li>
+<li>Sign the bundle ad hoc: <code>codesign --force --deep -s -</code>.</li>
+<li>With <code>--install</code>: delete <code>/Applications/NyX.app</code> and copy the new bundle there.</li>
+</ol>
+<div class="note"><p><code>--install</code> does not stop a running NyX. It goes on with the old build until you restart it with <kbd>⌘</kbd><kbd>Q</kbd>.</p></div>
+
+<h3>Layout</h3>
+<pre><code>NyX.app/
+  Contents/
+    Info.plist
+    MacOS/nyx             the app, and the nyx command
+    Resources/NyX.icns
+    _CodeSignature/       written by codesign</code></pre>
+<p>Everything else is inside the binary: the page script, the ad-block list and the status scripts are compiled in. <code>nyx setup path</code> puts the command on your <code>PATH</code>, see <a href="command-line.html">Command line</a>.</p>
+
+<h3>Info.plist</h3>
+<table>
+<tr><th>Key</th><th>Value</th><th>Why</th></tr>
+<tr><td><code>CFBundleIdentifier</code></td><td><code>dev.nyx.terminal</code></td><td></td></tr>
+<tr><td><code>CFBundleExecutable</code>, <code>CFBundleIconFile</code></td><td><code>nyx</code>, <code>NyX</code></td><td></td></tr>
+<tr><td><code>CFBundleShortVersionString</code>, <code>CFBundleVersion</code></td><td>from <code>Cargo.toml</code></td><td></td></tr>
+<tr><td><code>LSMinimumSystemVersion</code></td><td><code>13.0</code></td><td></td></tr>
+<tr><td><code>NSHighResolutionCapable</code></td><td>true</td><td>Drawn at the screen's full resolution</td></tr>
+<tr><td><code>LSApplicationCategoryType</code></td><td>developer tools</td><td></td></tr>
+<tr><td><code>NSCameraUsageDescription</code>, <code>NSMicrophoneUsageDescription</code>, <code>NSLocationUsageDescription</code></td><td>a sentence each</td><td>What macOS shows when it asks. Without them macOS ends the app instead of asking.</td></tr>
+<tr><td><code>NSAppTransportSecurity</code></td><td><code>NSAllowsArbitraryLoadsInWebContent</code>, <code>NSAllowsLocalNetworking</code></td><td>Without it a web pane refuses every <code>http://</code> page, also one served by this Mac. It opens web views and local addresses only.</td></tr>
+</table>
+
+<h3>Signing</h3>
+<p>The signature is ad hoc: it has no developer identity, and the app is not notarised. After a new build is installed, macOS asks for the microphone again.</p>
+
+<h2>Scripts</h2>
+<table>
+<tr><th>Script</th><th>Purpose</th></tr>
+<tr><td><code>bundle.sh</code></td><td>Builds, signs and installs the app (above)</td></tr>
+<tr><td><code>make-icon.swift</code></td><td>Draws the app icon</td></tr>
+<tr><td><code>compare-web.sh</code></td><td>Compares <code>nyx web</code> with automation by screenshots</td></tr>
+<tr><td><code>nyx-segment.sh</code></td><td>Sets or clears a segment of the status bar</td></tr>
+<tr><td><code>statusline-nyx.sh</code></td><td>Claude Code's status line, also shown in NyX's</td></tr>
+<tr><td><code>codex-nyx-hook.sh</code></td><td>A Codex hook that shows its session in the status bar</td></tr>
+<tr><td><code>test-status-scripts.sh</code></td><td>Checks the three above</td></tr>
+</table>
+
+<h3>make-icon.swift</h3>
+<p class="src">Source: <code>scripts/make-icon.swift</code></p>
+<pre><code>swift scripts/make-icon.swift      # from the project root</code></pre>
+<p>Draws the icon with Core Graphics: a rounded body of 824 points centred on a canvas of 1024 (Apple's icon grid), an eclipsed disc with a glowing ring, a prompt chevron and a cursor. It writes <code>assets/icon-1024.png</code>, the ten sizes in <code>assets/NyX.iconset</code> (16 to 512 points, at one and two pixels to a point), and <code>assets/NyX.icns</code> through <code>iconutil</code>.</p>
+
+<h3>compare-web.sh</h3>
+<p class="src">Source: <code>scripts/compare-web.sh</code></p>
+<pre><code>scripts/compare-web.sh DIR                      # all of it, about an hour
+scripts/compare-web.sh DIR chrome-login sight   # only these parts
+scripts/compare-web.sh DIR report               # only the report anew
+NYX_COMPARE_RUNS=1 scripts/compare-web.sh DIR   # a quick look</code></pre>
+<p>It builds in release with 4 jobs, runs each part, keeps its numbers in <code>DIR/parts</code> and its log in <code>DIR/logs</code>, and writes <code>report.html</code>, <code>results.json</code> and <code>results.md</code>. It removes <code>NYX_BIN</code> and <code>NYX_PANE</code> from its environment, so the NyX it is typed in is not touched. Method and results are on the <a href="performance.html">Performance</a> page.</p>
+
+<h3>Status segment scripts</h3>
+<p class="src">Source: <code>scripts/nyx-segment.sh</code>, <code>scripts/statusline-nyx.sh</code>, <code>scripts/codex-nyx-hook.sh</code></p>
+<p><code>nyx-segment.sh KEY [TEXT]</code> sets a segment for the pane it runs in; without text it clears it.</p>
+<ul>
+<li>In a pane of a NyX that sets <code>NYX_PANE</code>, <code>NYX_SOCKET</code> and <code>NYX_BIN</code>, it runs <code>$NYX_BIN segment</code>, which hands the text over by the app's socket.</li>
+<li>Otherwise it writes an OSC 1337 <code>SetUserVar</code> sequence to <code>/dev/tty</code>, or to the terminal of the nearest ancestor process that has one.</li>
+<li>Outside NyX it does nothing.</li>
+</ul>
+<p>The other two read JSON from standard input with <code>jq</code> and build a line such as <code>Opus · ctx 8% · $1.23 · 5h 23% · 7d 41%</code>. Each field is read on its own, so a missing or odd field drops only itself. All three are compiled into the binary, and <code>nyx setup</code> installs them. For their use see <a href="status-bar.html">Status bar</a>.</p>
+
+<h3>test-status-scripts.sh and fixtures</h3>
+<p class="src">Source: <code>scripts/test-status-scripts.sh</code>, <code>scripts/fixtures</code></p>
+<p>Runs the scripts on sample data and compares the text. It needs <code>jq</code>, prints <code>ok</code> or <code>FAIL</code> for each check, and exits with an error if one failed. <code>NYX_STATUS_TTY</code> sends the sequence to a file instead of a terminal.</p>
+<table>
+<tr><th>Fixture</th><th>Holds</th></tr>
+<tr><td><code>claude-statusline.json</code></td><td>A normal status line input</td></tr>
+<tr><td><code>claude-statusline-odd-types.json</code></td><td>The same with fields of unexpected types</td></tr>
+<tr><td><code>codex-rollout.jsonl</code></td><td>A session file with token counts and rate limits</td></tr>
+<tr><td><code>codex-rollout-odd-types.jsonl</code></td><td>With fields of unexpected types</td></tr>
+<tr><td><code>codex-rollout-truncated.jsonl</code></td><td>With an event cut short</td></tr>
+</table>
+
+<h2>Assets</h2>
+<table>
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>assets/NyX.icns</code>, <code>NyX.iconset</code>, <code>icon-1024.png</code></td><td>The app icon, made by <code>make-icon.swift</code></td></tr>
+<tr><td><code>assets/page.js</code></td><td>The script NyX runs in web pages to read and drive them; compiled in by <code>src/pagescript.rs</code>. See <a href="browser-internals.html">Browser internals</a>.</td></tr>
+<tr><td><code>assets/adblock-hosts.txt</code></td><td>Hosts of advertising and tracking, one per line; subdomains are blocked with them. Compiled in by <code>src/adblock.rs</code>. The head of the file says what is left out on purpose, such as CDNs, sign-in and captchas.</td></tr>
+<tr><td><code>assets/starship.toml</code></td><td>A Starship prompt in the status bar's colours. See <a href="history.html">History and the prompt</a>.</td></tr>
+</table>
+
+<h2>Design boards</h2>
+<p>The folder <code>design/</code> holds five boards, each as an HTML page and a picture of it. The interface was built from them. They carry the name Veil, and the app may differ from them.</p>
+<table>
+<tr><th>Board</th><th>Shows</th></tr>
+<tr><td><code>1-default-window</code></td><td>The default window</td></tr>
+<tr><td><code>2-splits-blocks</code></td><td>Splits and command blocks</td></tr>
+<tr><td><code>3-command-palette</code></td><td>A command palette and the glass controls</td></tr>
+<tr><td><code>4-settings</code></td><td>Appearance settings</td></tr>
+<tr><td><code>5-icon-themes</code></td><td>Icon, palette and type</td></tr>
+</table>
+
+<h2>Benchmarks</h2>
+<table>
+<tr><th>Benchmark</th><th>Measures</th></tr>
+<tr><td><code>benches/engine.rs</code></td><td>The engine alone, and through a real pty</td></tr>
+<tr><td><code>crates/nyx-vt/benches/throughput.rs</code></td><td>The engine against <code>alacritty_terminal</code> 0.26.0</td></tr>
+<tr><td><code>crates/nyx-pty/src/bin/bench.rs</code> (<code>nyx-pty-bench</code>)</td><td>Pty throughput, shell start, read sizes</td></tr>
+<tr><td><code>crates/nyx-edit/benches/edit</code></td><td>The editor, in process and on a pty</td></tr>
+<tr><td><code>crates/nyx-sight/examples/measure</code></td><td>Watching a Chrome page for changes</td></tr>
+</table>
+<p>How to run them, and their results: <a href="performance.html">Performance</a>.</p>
+
+<h2>tools/webbench</h2>
+<p class="src">Source: <code>tools/webbench/README.md</code>, <code>run.py</code>, <code>server.py</code>, <code>sight.m</code></p>
+<p>Checks <em>when</em> <code>nyx web</code> answers. An answer should come once a page shows all it is going to show, not earlier. <code>server.py</code> serves small pages of which it is known what they show at the end, and delays its answers by a given time. <code>run.py</code> drives a copy of NyX through them and judges each reply.</p>
+<pre><code>cargo build --bin nyx
+clang -dynamiclib -fobjc-arc -framework Cocoa -framework WebKit -o /tmp/sight.dylib tools/webbench/sight.m
+python3 tools/webbench/run.py --sight /tmp/sight.dylib      # all pages, at 0, 300 and 3000 ms
+python3 tools/webbench/run.py --delays 300 button-fetch feed # two of them, at one delay
+python3 tools/webbench/server.py                            # only the pages, to look at them</code></pre>
+<table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>--nyx FILE</code></td><td>The binary to copy; <code>target/debug/nyx</code> by default</td></tr>
+<tr><td><code>--dir DIR</code></td><td>Where the copy and its home go; a temporary folder by default</td></tr>
+<tr><td><code>--delays A,B</code></td><td>Delays in milliseconds</td></tr>
+<tr><td><code>--sight LIB</code></td><td>A small library loaded into the copy that keeps WebKit from noticing that its window is covered. Otherwise the page's timers run once a second, and nothing is drawn.</td></tr>
+</table>
+<p>The copy is signed as an app of its own (<code>dev.nyx.bench</code>), has a home folder of its own, and is closed at the end.</p>
+<table>
+<tr><th>Verdict</th><th>The reply</th></tr>
+<tr><td><code>right</code></td><td>came once the page showed all it was going to because of the command</td></tr>
+<tr><td><code>early, said so</code></td><td>came before that, with a line that says so</td></tr>
+<tr><td><code>WRONG</code></td><td>came before that and did not say so, or a click landed where a person could not have clicked</td></tr>
+<tr><td><code>hung</code></td><td>came only as time was up, or the end of a list was never told</td></tr>
+<tr><td><code>refused</code></td><td>is an error where none was expected</td></tr>
+</table>
+<p>A verdict that changes with the delay is listed at the end. The cases named <code>limit-…</code> are counted on their own: nothing in those pages tells what is to come, so no rule can be right about them without <code>--until-text</code> or the like.</p>
+
+<h2>Vendored winit</h2>
+<p class="src">Source: <code>vendor/README.md</code>, <code>vendor/winit</code></p>
+<p><code>vendor/winit</code> is winit 0.30.13 as published on crates.io, with changes for macOS. It is wired in with <code>[patch.crates-io]</code> in the root <code>Cargo.toml</code>. The changes are separate commits on top of the import:</p>
+<pre><code>git log -p -- vendor/winit</code></pre>
+<table>
+<tr><th>Patch</th><th>Problem in the original</th><th>What it does</th></tr>
+<tr><td>Text from input methods</td><td>Text counted as a commit only while there was marked text. Vietnamese Telex and VNI lost the word and the key that ended it, and keys passed on after a commit were dropped.</td><td><code>keyDown:</code> records everything the input method does during a press and decides afterwards (<code>ime_press.rs</code>). A <kbd>⌘</kbd> press always reaches the app. Disallowing input also ends a composition.</td></tr>
+<tr><td>Asking before the app ends</td><td>The menu's Quit, the Dock and logout ended the app without asking it</td><td>The delegate implements <code>applicationShouldTerminate:</code> and calls a handler the app registers with <code>on_terminate_request</code>. NyX uses it to ask when a program is still running.</td></tr>
+<tr><td>A key press sent round again</td><td>A web view sends a key its page made nothing of through the application once more, some time later. The terminal would type what the page already had.</td><td><code>keyDown:</code> first asks a function registered with <code>set_key_down_filter</code></td></tr>
+<tr><td>Resizes inside an event handler</td><td>A resize during a modal dialog called the handler again</td><td>It is queued instead</td></tr>
+</table>
+<p>With no handler or filter registered, the second and third change nothing. To move to a newer winit: import the release over <code>winit/</code>, apply these commits again, and drop a patch once winit handles the case itself.</p>
+
+<h2>Licences</h2>
+<p>NyX is released under either the MIT licence (<code>LICENSE-MIT</code>) or the Apache License 2.0 (<code>LICENSE-APACHE</code>), at your choice. Contributions are licensed the same way, unless stated otherwise. The copy of winit keeps its own licence, Apache-2.0. The crates under <code>crates/</code> are marked <code>publish = false</code>.</p>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice engine (nyx-voice) - NyX documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Voice engine (nyx-voice)</h1>
+<p class="lead">How speech becomes text in NyX: the <code>nyx-voice</code> crate that listens and talks to the speech service, and the code in the app that turns its events into typed words. For using the feature, see <a href="voice.html">Voice typing</a>.</p>
+
+<h2>Overview</h2>
+<p>There are two halves.</p>
+<ul>
+<li><code>crates/nyx-voice</code> knows the microphone, the network and the service. It knows nothing of panes, keys or windows. Its public face is <code>Session</code>: a thread that listens, and a callback that gets the text.</li>
+<li>The app decides when a session starts and ends, in which order pieces are typed, what counts as a command, and where the words go.</li>
+</ul>
+<pre><code>microphone --&gt; mic.rs / engine.m --&gt; session thread --&gt; socket.rs --&gt; speech service
+                (audio thread)       flow, buffer,      (macOS's own       |
+                                     supply, audio       threads)          |
+                                          ^                                |
+                                          +------- JSON text frames -------+
+                                          |
+                                     Event callback
+                                          |
+                        UserEvent::Voice(id, event)   (winit event loop proxy)
+                                          |
+                        App::voice_event on the main thread
+                                          |
+                 voice::Voice (order, commands) --&gt; terminal pane or a field of NyX</code></pre>
+
+<h3>Modules of the crate</h3>
+<p class="src">Source: <code>crates/nyx-voice/src/lib.rs</code></p>
+<table>
+<tr><th>Module</th><th>Job</th><th>Touches the system</th></tr>
+<tr><td><code>session</code></td><td>Runs a session on its own thread and carries messages between the parts</td><td>threads</td></tr>
+<tr><td><code>flow</code></td><td>Decides what a session does next: what is sent, what the app hears, when it ends</td><td>no</td></tr>
+<tr><td><code>supply</code></td><td>Watches that sound keeps coming; says when to start the microphone anew</td><td>no</td></tr>
+<tr><td><code>protocol</code></td><td>Messages to and from the service, its address, its models</td><td>no</td></tr>
+<tr><td><code>audio</code></td><td>Sample rates, loudness, channel choice, 16-bit samples, resampling</td><td>no</td></tr>
+<tr><td><code>buffer</code></td><td>Holds sound until there is a message's worth, or somebody to send it to</td><td>no</td></tr>
+<tr><td><code>base64</code></td><td>Standard padded base64 encoding</td><td>no</td></tr>
+<tr><td><code>event</code></td><td><code>Options</code>, <code>Event</code>, <code>Reason</code></td><td>no</td></tr>
+<tr><td><code>source</code></td><td>The <code>Source</code> trait: a microphone or a stand-in</td><td>no</td></tr>
+<tr><td><code>key</code></td><td>Finds the API key and keeps it out of messages</td><td>environment, login shell</td></tr>
+<tr><td><code>mic</code></td><td>The microphone as a <code>Source</code></td><td>AVFoundation</td></tr>
+<tr><td><code>engine</code>, <code>engine.m</code></td><td><code>AVAudioEngine</code> behind calls that catch exceptions</td><td>AVFoundation</td></tr>
+<tr><td><code>socket</code></td><td>A WebSocket client</td><td><code>NSURLSession</code></td></tr>
+<tr><td><code>objc</code></td><td>Strings and errors of Objective-C</td><td>Foundation</td></tr>
+</table>
+<p>The split has a purpose: <code>flow</code>, <code>supply</code>, <code>audio</code>, <code>buffer</code> and <code>base64</code> are plain logic, tested without a microphone or a network. They are given the time as an argument and read no clock.</p>
+
+<h3>Dependencies and build</h3>
+<p class="src">Source: <code>crates/nyx-voice/Cargo.toml</code>, <code>crates/nyx-voice/build.rs</code></p>
+<p>The crate depends on <code>block2</code> and <code>objc2</code> (calls to macOS), <code>libc</code>, <code>serde</code> and <code>serde_json</code>. There is no async runtime, no audio library and no TLS library: macOS does all of that.</p>
+<p><code>build.rs</code> compiles <code>src/engine.m</code> with the <code>cc</code> crate, using <code>-fobjc-exceptions</code> and <code>-mmacosx-version-min=11.0</code>. The Objective-C file exists because Rust cannot catch an Objective-C exception.</p>
+
+<h2>Public interface</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/lib.rs</code>, <code>crates/nyx-voice/src/session.rs</code>, <code>crates/nyx-voice/src/event.rs</code></p>
+<pre><code>use nyx_voice::{Event, Key, Options, Session};
+
+let session = Session::start(Options::default(), Key::find, |event| match event {
+    Event::Partial(text) =&gt; println!("... {text}"),
+    Event::Committed(text) =&gt; println!("{text}"),
+    Event::Stopped(why) =&gt; println!("stopped: {why}"),
+    _ =&gt; {}
+});
+// Later: the microphone goes off, and the last words still come.
+session.finish();</code></pre>
+
+<h3>Session</h3>
+<table>
+<tr><th>Call</th><th>Effect</th></tr>
+<tr><td><code>Session::start(options, key, on_event)</code></td><td>Starts to listen to the microphone. <code>key</code> runs on a thread of its own, <code>on_event</code> on the session's thread.</td></tr>
+<tr><td><code>Session::start_with(options, key, source, on_event)</code></td><td>The same with another source of sound, made on the session's thread. Used by the tests and the <code>transcribe</code> example.</td></tr>
+<tr><td><code>commit()</code></td><td>Ends the running segment now, without waiting for a pause</td></tr>
+<tr><td><code>finish(self)</code></td><td>Turns the microphone off a moment later and ends once the last text has come. Another session may start meanwhile.</td></tr>
+<tr><td><code>stop(self)</code>, or dropping it</td><td>Ends at once. Text that has not come is lost.</td></tr>
+</table>
+<p>None of these calls blocks, so all of them may be made on the main thread. They only send a message to the session's thread.</p>
+
+<h3>Options</h3>
+<table>
+<tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>model</code></td><td><code>ScribeV3Live</code></td><td>The model of the service</td></tr>
+<tr><td><code>language</code></td><td><code>None</code></td><td>A language code; <code>None</code> has the service find out</td></tr>
+<tr><td><code>segments</code></td><td><code>Pause(800 ms)</code></td><td>What makes the text of a segment final</td></tr>
+<tr><td><code>idle</code></td><td>60 s</td><td>Ends by itself after this long without words</td></tr>
+</table>
+
+<h3>Events</h3>
+<table>
+<tr><th>Event</th><th>Meaning</th></tr>
+<tr><td><code>Listening</code></td><td>The service is ready</td></tr>
+<tr><td><code>Partial(text)</code></td><td>The text of the running segment so far, in place of the one before. Empty when there is none after all.</td></tr>
+<tr><td><code>Committed(text)</code></td><td>The final text of the segment. It can be empty, also after partial text: the service has dropped that then.</td></tr>
+<tr><td><code>Level(f32)</code></td><td>Loudness from 0 to 1, about ten times a second</td></tr>
+<tr><td><code>Warning(text)</code></td><td>Something the service wants known; the session goes on</td></tr>
+<tr><td><code>Stopped(reason)</code></td><td>The session is over and the microphone off. Always the last event, and sent exactly once.</td></tr>
+</table>
+
+<h3>Reasons</h3>
+<p><code>Reason</code> implements <code>Display</code> with words for the person.</p>
+<table>
+<tr><th>Reason</th><th>When</th></tr>
+<tr><td><code>Asked</code></td><td>The app asked for it</td></tr>
+<tr><td><code>NoKey</code></td><td>No key was found</td></tr>
+<tr><td><code>MicDenied</code></td><td>The person or a setting refuses the microphone</td></tr>
+<tr><td><code>MicUnasked</code></td><td>The app finished the session while macOS was still asking about the microphone</td></tr>
+<tr><td><code>Mic(why)</code></td><td>There is no microphone, or it does not work. Also used for a fault (panic) in the session's thread.</td></tr>
+<tr><td><code>Network(why)</code></td><td>The connection failed, or the last words did not come</td></tr>
+<tr><td><code>Server { kind, text }</code></td><td>The service ended it; <code>kind</code> is its own name for the error</td></tr>
+<tr><td><code>Idle</code></td><td>There were no words for a while</td></tr>
+</table>
+
+<h2>The session thread</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/session.rs</code></p>
+<h3>Threads</h3>
+<table>
+<tr><th>Thread</th><th>Does</th></tr>
+<tr><td>Key lookup</td><td>Runs the <code>key</code> closure once and sends the result. A panic there counts as no key.</td></tr>
+<tr><td>Session</td><td>Owns the <code>Worker</code>: source, flow, socket, resampler and supply. Calls <code>on_event</code>.</td></tr>
+<tr><td>Audio (macOS)</td><td>Calls the tap block with each buffer of sound; the block only converts it and sends it on</td></tr>
+<tr><td>Network (macOS)</td><td>Connects, sends and receives; hands each frame to the socket's callback</td></tr>
+</table>
+<p>Everything reaches the session thread through one <code>mpsc</code> channel of <code>Msg</code>: <code>Key</code>, <code>Allowed</code>, <code>Sound</code>, <code>Socket</code>, <code>Commit</code>, <code>Finish</code> and <code>Stop</code>. No state is shared, so there are no locks in the session.</p>
+
+<h3>The loop</h3>
+<p><code>Worker::work</code> waits up to 100 ms (<code>TICK</code>) for a message, handles it, and then:</p>
+<ol>
+<li>finishes, if the wait for the last block of sound is over;</li>
+<li>asks the flow what is due (<code>Flow::tick</code>), when there is a socket;</li>
+<li>starts the microphone again if the sound has dried up.</li>
+</ol>
+<p>The loop's return type is <code>Result&lt;Infallible, Reason&gt;</code>: an error is the only way out, so every end has a reason. The whole worker runs inside <code>catch_unwind</code>. However it ends, the source is stopped and the socket closed before <code>Stopped</code> is sent.</p>
+
+<h3>Order of a start</h3>
+<ol>
+<li>The key lookup starts on its thread.</li>
+<li>If the microphone is already allowed, it starts at once, so that nothing said is lost while the key is looked up and the socket opens. If it is denied, the session ends with <code>MicDenied</code>.</li>
+<li>When the key arrives and the person was never asked about the microphone, macOS asks now. Without a key there would be no use for the question.</li>
+<li>Once there is both a key and a sample rate, the socket opens. The flow gets ten seconds from this moment for the service to answer.</li>
+<li><code>session_started</code> arrives: the app gets <code>Listening</code>, and the sound kept so far is sent.</li>
+</ol>
+
+<h3>Order of an end</h3>
+<p>Sound comes in blocks of about a tenth of a second. When the app calls <code>finish</code>, the block with the end of the last word is still being filled. The session therefore waits up to 200 ms (<code>LAST_BLOCK</code>) for one more block, stops the microphone, and tells the flow that no more sound comes. The flow then decides how long to wait for the last text.</p>
+<p>If there never was any sound though the microphone had at least a second, the session ends with <code>Mic</code> instead of a silent <code>Asked</code>.</p>
+
+<h2>The flow</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/flow.rs</code></p>
+<p><code>Flow</code> is a state machine. Each input (<code>sound</code>, <code>commit</code>, <code>finish</code>, <code>heard</code>, <code>tick</code>, <code>end</code>) returns a list of <code>Act</code>s, which the worker carries out: <code>Send</code> a frame, <code>Tell</code> the app, <code>MicOff</code>, or <code>End</code>.</p>
+<table>
+<tr><th>Stage</th><th>Meaning</th><th>Leaves it when</th></tr>
+<tr><td><code>Opening(until)</code></td><td>Waiting for the service; sound is kept in the buffer</td><td><code>session_started</code> arrives, or 10 s pass (<code>OPEN_LIMIT</code>)</td></tr>
+<tr><td><code>Open(last)</code></td><td>Sound is sent as it comes; <code>last</code> is the last time there was text</td><td>the app finishes, or <code>idle</code> passes without words</td></tr>
+<tr><td><code>Finishing</code></td><td>No more sound; waiting for the last text</td><td>that text is there, or its time is up</td></tr>
+</table>
+<p>A <code>commit</code> or <code>finish</code> that comes while the socket is opening is remembered and carried out as soon as it is open.</p>
+
+<h3>Segments: pause or commit</h3>
+<p>A segment is a stretch of speech whose text becomes final at once. There are two ways to end one, chosen when the session opens:</p>
+<table>
+<tr><th><code>Segments</code></th><th>Used for</th><th>How a segment ends</th></tr>
+<tr><td><code>Pause(d)</code></td><td>Hands-free (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>)</td><td>The service hears a pause of <code>d</code>, kept within 0.3 to 3 seconds</td></tr>
+<tr><td><code>Commit</code></td><td>Holding Fn</td><td>The client sends a commit message</td></tr>
+</table>
+<p>In a session that looks for pauses, the service does not answer a commit message, and drops what it heard. To end a segment early there, the flow gives the service a pause: it pads the last part, then sends 100 ms of silence every 100 ms until the final text comes. Real sound that arrives meanwhile stays in the buffer and is sent afterwards.</p>
+
+<h3>How long the last text may take</h3>
+<table>
+<tr><th>Constant</th><th>Value</th><th>Meaning</th></tr>
+<tr><td><code>COMMIT_LIMIT</code></td><td>3 s</td><td>From a commit message to its final text</td></tr>
+<tr><td><code>PAUSE_LIMIT</code></td><td>2 s</td><td>The same after a pause that was long enough, on top of the pause itself</td></tr>
+<tr><td><code>SETTLE_LIMIT</code></td><td>500 ms</td><td>With pauses: how long after a text another may follow. The one that came may belong to a segment before the last, and nothing in it tells.</td></tr>
+</table>
+<p>Sound that was kept until the service opened (the backlog) is sent in one go, but the service takes a while to go through it. The limits therefore count from when the backlog would have been spoken.</p>
+<p>With commits, every commit is answered, if only with an empty text. The flow counts unanswered commits and ends when the last one is answered. If the time runs out with sound sent and a commit unanswered, or with partial text still shown, the reason is <code>Network("the last words did not come")</code>, not a silent end.</p>
+
+<h3>Ending for a fault without losing words</h3>
+<p><code>Flow::end</code> is used when the session must stop by itself: the microphone is gone, or nothing was said for a while. If partial text is shown that is not final yet, the flow turns the microphone off, finishes normally, and reports the original reason afterwards.</p>
+
+<h3>What counts as words</h3>
+<p>Text resets the idle time only if it has a letter or a digit. Noise can make lone punctuation, and silence is billed.</p>
+
+<h2>Sound</h2>
+<h3>The microphone</h3>
+<p class="src">Source: <code>crates/nyx-voice/src/mic.rs</code>, <code>crates/nyx-voice/src/engine.rs</code>, <code>crates/nyx-voice/src/engine.m</code></p>
+<p><code>Mic</code> implements <code>Source</code> with <code>AVAudioEngine</code>:</p>
+<ul>
+<li><code>allowed</code> reads <code>AVCaptureDevice</code>'s authorization status for audio. <code>None</code> means that the person was not asked yet.</li>
+<li><code>ask</code> requests access. macOS calls back on any thread.</li>
+<li><code>start</code> makes a new engine, checks the input format (a rate of zero or no channels means that there is no microphone; only 32-bit float samples are taken) and installs a tap of about a tenth of a second.</li>
+<li><code>stop</code> drops the engine.</li>
+</ul>
+<p>The tap reads each <code>AVAudioPCMBuffer</code> by its own rate, channel count and stride. The rate is read from the buffer, not from the format seen before, because a device can change while it is started. If the rate changes, the session makes a new resampler; the rate that the service was told stays.</p>
+
+<h3>Exceptions</h3>
+<p><code>AVAudioEngine</code> raises an Objective-C exception when the input device changes under its hands. An exception that reached Rust would end the app. So the calls that can raise are three C functions in <code>engine.m</code>, each with <code>@try</code> and <code>@catch</code>:</p>
+<table>
+<tr><th>Function</th><th>Does</th></tr>
+<tr><td><code>nyx_voice_engine_new</code></td><td>Makes the engine and tells the format of its input</td></tr>
+<tr><td><code>nyx_voice_engine_start</code></td><td>Installs the tap and starts the engine. No format is given for the tap: it takes the one the input has at that moment, which leaves less time for the two to differ.</td></tr>
+<tr><td><code>nyx_voice_engine_stop</code></td><td>Removes the tap, stops and releases the engine, each step on its own so that one failure does not skip the next</td></tr>
+</table>
+<p>The first two return <code>NULL</code> or a <code>malloc</code>ed error text, which <code>engine.rs</code> copies and frees. The file is compiled without ARC, so memory is managed by hand.</p>
+
+<h3>From samples to frames</h3>
+<p class="src">Source: <code>crates/nyx-voice/src/audio.rs</code>, <code>crates/nyx-voice/src/buffer.rs</code>, <code>crates/nyx-voice/src/base64.rs</code></p>
+<ul>
+<li><strong>Channel.</strong> <code>loudest</code> picks one channel by its energy. Not the mean: a microphone on one channel of many would become faint, and channels of opposite phase would cancel each other. Another channel must have more than twice the energy of the current one, as each change can be heard as a click.</li>
+<li><strong>Samples.</strong> <code>to_16_bits</code> turns a float into a signed 16-bit sample.</li>
+<li><strong>Rate.</strong> <code>sending_rate</code> keeps the device's rate if the service takes it (8000, 16000, 22050, 24000, 44100 or 48000 Hz). Any other rate is resampled to 16000 Hz.</li>
+<li><strong>Resampler.</strong> Linear interpolation. Its position is counted in whole steps, so no rounding adds up, and parts of any length give the same result as the whole.</li>
+<li><strong>Level.</strong> Mean power on a decibel scale from -60 dB (0) to full scale (1).</li>
+<li><strong>Buffer.</strong> <code>next</code> gives a message's worth: at least a tenth of a second, at most one second. It holds at most five seconds; the oldest sound goes first.</li>
+</ul>
+
+<h3>When the sound dries up</h3>
+<p class="src">Source: <code>crates/nyx-voice/src/supply.rs</code></p>
+<p>An input device can be changed or taken away. The only sign of it is that no sound comes at all, not even silence. <code>Supply</code> watches for that:</p>
+<table>
+<tr><th>Situation</th><th>Limit</th><th>Then</th></tr>
+<tr><td>Sound came before and stopped</td><td>1 s</td><td>start again</td></tr>
+<tr><td>Started, no sound yet (a Bluetooth microphone may take a while)</td><td>2 s</td><td>start again</td></tr>
+<tr><td>The last start failed</td><td>2 s</td><td>start again</td></tr>
+<tr><td>Three starts in a row without sound</td><td>as above</td><td>give up, with the last error or "no sound comes from the microphone"</td></tr>
+</table>
+<p>A failed first start ends the session at once. A failed restart does not: the devices may still be changing places.</p>
+
+<h3>The Source trait</h3>
+<p class="src">Source: <code>crates/nyx-voice/src/source.rs</code></p>
+<p>A <code>Source</code> has <code>allowed</code>, <code>ask</code>, <code>start(feed)</code> and <code>stop</code>. It lives on the session's thread. <code>Feed</code> takes one channel of samples to the session, with <code>push</code> at the agreed rate or <code>push_at</code> at another one. It never blocks, so an audio thread may call it.</p>
+
+<h2>The wire protocol</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/protocol.rs</code></p>
+<p>One WebSocket is one session. Sound goes up and text comes down, both as JSON text frames.</p>
+<h3>Address</h3>
+<pre><code>wss://api.elevenlabs.io/v1/speech-to-text/realtime
+    ?model_id=scribe_v3_live
+    &amp;audio_format=pcm_48000
+    &amp;commit_strategy=vad&amp;vad_silence_threshold_secs=0.8
+    &amp;language_code=vi</code></pre>
+<table>
+<tr><th>Parameter</th><th>Value</th></tr>
+<tr><td><code>model_id</code></td><td><code>scribe_v3_live</code> or <code>scribe_v2_realtime</code></td></tr>
+<tr><td><code>audio_format</code></td><td><code>pcm_</code> and the sample rate</td></tr>
+<tr><td><code>commit_strategy</code></td><td><code>vad</code> for pauses, <code>manual</code> for commits</td></tr>
+<tr><td><code>vad_silence_threshold_secs</code></td><td>The pause, only with <code>vad</code></td></tr>
+<tr><td><code>language_code</code></td><td>Percent-encoded; left out when no language is set</td></tr>
+</table>
+<p>The key travels in the header <code>xi-api-key</code> of the upgrade request, never in the address.</p>
+
+<h3>From NyX</h3>
+<p>There is one message type. The sound is 16-bit little-endian PCM, one channel, in base64:</p>
+<pre><code>{"message_type":"input_audio_chunk","audio_base_64":"AQD+/w==","commit":false,"sample_rate":16000}</code></pre>
+<p>A commit is the same message with no sound and <code>"commit":true</code>.</p>
+
+<h3>From the service</h3>
+<table>
+<tr><th><code>message_type</code></th><th>Field read</th><th>Becomes</th></tr>
+<tr><td><code>session_started</code></td><td><code>session_id</code></td><td><code>Started</code></td></tr>
+<tr><td><code>partial_transcript</code></td><td><code>text</code></td><td><code>Partial</code></td></tr>
+<tr><td><code>committed_transcript</code></td><td><code>text</code></td><td><code>Committed</code></td></tr>
+<tr><td><code>warning</code></td><td><code>warning</code></td><td><code>Warning</code></td></tr>
+<tr><td>an error type, see below</td><td><code>error</code></td><td><code>Error { kind, text }</code></td></tr>
+<tr><td>anything else</td><td></td><td><code>Ignored</code></td></tr>
+</table>
+<p>The error types known are: <code>error</code>, <code>auth_error</code>, <code>quota_exceeded</code>, <code>commit_throttled</code>, <code>unaccepted_terms</code>, <code>rate_limited</code>, <code>queue_overflow</code>, <code>resource_exhausted</code>, <code>session_time_limit_exceeded</code>, <code>input_error</code>, <code>invalid_request</code>, <code>chunk_size_exceeded</code>, <code>insufficient_audio_activity</code> and <code>transcriber_error</code>.</p>
+<p>The reader is forgiving on purpose. A field that is missing or of another type counts as empty, and an unknown message type is ignored, so that a change on the service's side does not end a session. The transcript with timestamps is ignored too, or a segment could be typed twice. A frame that is not JSON or has no type becomes an error of the kind <code>malformed</code>.</p>
+<p><code>commit_throttled</code> is the one error that does not end a session: it means that there was too little new sound to commit, and counts as the answer to that commit.</p>
+<p>According to the module's notes, the service closes a session that sends nothing for 15 seconds, and bills every second of sound it is sent, silence included.</p>
+
+<h2>The socket</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/socket.rs</code>, <code>crates/nyx-voice/src/objc.rs</code></p>
+<ul>
+<li>Built on <code>NSURLSession</code> with an ephemeral configuration: no cookies or caches on disk.</li>
+<li>The request's timeout is set to a day. macOS would otherwise give up on a socket that receives nothing, and a silent room is no reason to. The flow watches the time instead.</li>
+<li><code>receive</code> waits for one message and calls itself again, as macOS's receive is good for one only.</li>
+<li>A failed send is not reported. The pending receive fails too, and that one comes after a last message in which the service may have said why.</li>
+<li><code>Closed</code> is always the last event. It carries the HTTP status if the upgrade was refused, else the close code and reason, else the error of macOS. <code>key_refused</code> is set for HTTP 401 and 403.</li>
+<li>Every text that comes from the network goes through <code>Key::scrub</code>.</li>
+<li>Dropping the socket closes it with code 1000, reports nothing more, and invalidates the session, which macOS would keep otherwise.</li>
+</ul>
+
+<h2>The key</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/key.rs</code></p>
+<p><code>Key::find</code> gives the remembered key, or looks in the environment, or asks the login shell. A lock (<code>ASKING</code>) makes sure that sessions started in a row do not each start a shell.</p>
+<h3>Asking the login shell</h3>
+<ol>
+<li>The shell is <code>$SHELL</code> if that is an absolute path, else <code>/bin/zsh</code>. It is run with <code>-lic</code> and a script that prints the variable between two marks, so that anything else the startup files print is ignored.</li>
+<li>The variable is removed from the child's environment first: the shell's own files must set it.</li>
+<li>The child runs in a session of its own (<code>setsid</code>), so an interactive shell cannot take over the terminal NyX was started from.</li>
+<li>Its output is read on a thread. Something a startup file leaves running can hold the pipe open long after the shell is done. Only the last 64 KB are kept, as the key comes last.</li>
+<li>After the second mark, or after five seconds, the whole process group is killed.</li>
+</ol>
+<h3>A key that was refused</h3>
+<p>When the service answers <code>auth_error</code>, or HTTP 401 or 403, the session calls <code>Key::forget</code>. The next lookup prefers the shell over a key of NyX's own environment that was refused, as NyX may have been started before the person changed it. If the shell has none, the refused key is tried again: its permissions may have changed.</p>
+<h3>Never shown</h3>
+<p><code>Key</code> has no <code>Display</code>, and its <code>Debug</code> prints <code>Key(hidden)</code>. A key must be printable ASCII without spaces, so that nothing can be smuggled into the HTTP header.</p>
+
+<h2>The app side</h2>
+<h3>Watching the Fn key</h3>
+<p class="src">Source: <code>src/app/fnkey.rs</code>, <code>src/voice/hold.rs</code></p>
+<p>winit has no name for the Fn modifier. NyX adds a local <code>NSEvent</code> monitor for key down, key up and changed flags. It sees each key before any view does, also those that a web page or an input method keeps, only while NyX is the active app, and it needs no permission. Every event goes on as it came.</p>
+<p>Two small types make sense of the events:</p>
+<table>
+<tr><th>Type</th><th>Takes</th><th>Gives</th></tr>
+<tr><td><code>Watch</code></td><td>Raw key events: kind, key code, modifier flags</td><td><code>FnKey::Down</code>, <code>Up</code> or <code>Chord</code></td></tr>
+<tr><td><code>Hold</code></td><td><code>FnKey</code> and the time</td><td>When voice starts, and <code>Talk::Finish</code>, <code>Discard</code> or <code>Nowhere</code> at the end</td></tr>
+</table>
+<ul>
+<li>Fn is key code 63. Code 179, a press that macOS makes of the Globe key itself, is ignored.</li>
+<li>Arrows and F-keys carry the Fn flag as well, so the flag alone means nothing: only a flags event with Fn's own code counts as Fn going down.</li>
+<li><code>Watch</code> does not remember which other keys are down. A key let go in another app would otherwise make Fn deaf.</li>
+<li><code>Watch::look</code> is asked when a window gets the keys, as Fn may already be down.</li>
+<li>The time of an event is taken from its timestamp, not from when it was handled, so a busy app does not stretch the 250 ms.</li>
+<li><code>Hold::lost</code> compares with what macOS says every 200 ms while Fn is held. "Up" is believed only if macOS has said "down" in this hold: a program that remaps keys can keep Fn out of what macOS says.</li>
+</ul>
+<p>There is no timer while Fn is up. <code>App::fn_due</code> and <code>App::voice_due</code> return when they want to be asked again, and the event loop sleeps until then.</p>
+
+<h3>Order of the pieces: voice::Voice</h3>
+<p class="src">Source: <code>src/voice.rs</code></p>
+<p>One session listens at a time, but those before it may still owe their last words, each over its own connection. <code>Voice</code> keeps the order. It is plain state; the wiring is in <code>src/app/voice.rs</code>.</p>
+<table>
+<tr><th>Field</th><th>Holds</th></tr>
+<tr><td><code>id</code>, <code>stage</code>, <code>mode</code></td><td>The number of the newest session; off, starting or listening; free (hands-free) or held (Fn)</td></tr>
+<tr><td><code>partial</code></td><td>The text being said, for the status bar</td></tr>
+<tr><td><code>aim</code></td><td>The pane that had the keys when the piece being said began (hands-free)</td></tr>
+<tr><td><code>ending</code></td><td>Sessions told to finish, each with a deadline and the pane its last words belong to</td></tr>
+<tr><td><code>kept</code></td><td>Final pieces that wait for an older session, so that a "send" does not overtake the words it is to send</td></tr>
+<tr><td><code>lost</code></td><td>Sessions that were under way when words were lost: the next command of one of them is dropped</td></tr>
+</table>
+<p>Its methods return what to do, <code>Do</code> (<code>Start</code>, <code>Finish</code>, <code>Stop</code>, <code>Nothing</code>), or a list of <code>Outcome</code>s (<code>Redraw</code>, <code>Spoken</code>, <code>Say</code>).</p>
+<ul>
+<li>An ending session holds later pieces back for 5 seconds (<code>WAIT</code>). After that they are typed, but commands among them are dropped, as they could act on something else than was meant.</li>
+<li>15 seconds later (<code>FORGET</code>) it is forgotten, and its words are no longer typed. In all, a session can need up to 18 seconds: to find the key, to connect, and for the last words.</li>
+<li>Events of a session that was stopped are ignored.</li>
+</ul>
+
+<h3>Text or command: voice::words</h3>
+<p class="src">Source: <code>src/voice/words.rs</code></p>
+<p><code>interpret</code> turns a final piece into a <code>Spoken</code>: <code>Nothing</code>, <code>Text</code>, <code>Send</code>, <code>Clear</code> or <code>Off</code>. Before the comparison the text is lowercased, stripped of signs at both ends and decomposed. The tone mark is moved to the end of its word, so that both ways to place it are equal.</p>
+<p>Text gets one space at its end. Control characters become spaces: in a program that does not bracket a paste, a line break would be Return, and an escape could end the bracket.</p>
+
+<h3>Live typing: voice::live</h3>
+<p class="src">Source: <code>src/voice/live.rs</code>, <code>src/app/voice.rs</code></p>
+<p><code>Live</code> remembers the session, the pane and what is typed of the running piece. <code>retyped(from, to)</code> compares the two texts by grapheme clusters, sends one Delete (<code>0x7f</code>) for each cluster that is no longer right, and then the new ending. A letter with its accents, or an emoji with a skin tone, is one Delete.</p>
+<p>For each <code>Partial</code> of the listening session, <code>type_live</code>:</p>
+<ol>
+<li>does nothing while an older session owes its last words;</li>
+<li>at the first text of a piece, takes the terminal pane that has the keys, and has the input method's composition typed first;</li>
+<li>writes the difference straight to the pty. This is not a bracketed paste.</li>
+</ol>
+<p>When the piece is final, the typed text is changed to the final one, or removed if it was a command. The event then goes to <code>Voice::heard</code> with its text emptied, so that nothing is typed twice. A piece that was never typed live is pasted as a whole, bracketed if the program asked for that.</p>
+
+<h3>Where the words go</h3>
+<p class="src">Source: <code>src/app/voice.rs</code></p>
+<p><code>words_go(window)</code> asks who has the keys (<code>held::Taker</code>). <code>Below</code> is the pane itself, which must be a terminal that has not ended, not a web page or a preview. The fields that take words are tab rename, sidebar field, finder, history and search, and the Git panel while a field is being edited. Lists and menus take letters as commands, so they take no words.</p>
+<p><code>type_in_field</code> adds the text to the field as a paste does. The space between two pieces comes first there, as one at the end would be searched for.</p>
+
+<h3>From session to event loop</h3>
+<p><code>do_voice</code> starts the session with <code>Key::find</code> and a callback that sends <code>UserEvent::Voice(id, event)</code> through winit's event loop proxy. <code>Level</code> events are dropped there: nothing shows them, and they come ten times a second. For a hold of Fn, <code>segments</code> is set to <code>Commit</code>, as letting go ends the piece sooner than a pause would.</p>
+<p>Before any modal question, the app calls <code>end_voice</code>: until the question is answered no event is handled, and the microphone would stay on.</p>
+
+<h3>The status bar</h3>
+<p class="src">Source: <code>src/ui/voicebar.rs</code>, <code>src/ui/statusbar.rs</code></p>
+<p><code>Voice::shown</code> gives a <code>Shown</code>: whether it listens, the partial text, and whether the bar shows that text (only for a field of NyX). From a width of 900 points the bar keeps a slot for the words: 30% of its width, and at least 24 characters. The slot does not depend on the words, so nothing moves as they change. In a smaller bar the words take what is left, up to 40% of the width. <code>ellipsize_start</code> cuts the beginning, as the end is what was said last.</p>
+
+<h3>Configuration</h3>
+<p class="src">Source: <code>src/config/voice.rs</code></p>
+<p>The <code>[voice]</code> table is checked after it is read: <code>pause</code> and <code>idle</code> are forced into their ranges, and <code>language</code> is lowercased and limited to 16 letters, digits and hyphens, as it goes into an address. <code>save_voice_language</code> changes only that key in the file and keeps comments and everything else. A file that says nothing of the language stays as it is when Auto is chosen.</p>
+
+<h2>Error handling in one table</h2>
+<table>
+<tr><th>What fails</th><th>Noticed by</th><th>Result</th></tr>
+<tr><td>No key anywhere</td><td><code>Msg::Key(None)</code></td><td><code>NoKey</code></td></tr>
+<tr><td>Key refused</td><td>HTTP 401/403 or <code>auth_error</code></td><td><code>Network</code> or <code>Server</code>; the key is forgotten</td></tr>
+<tr><td>The service does not answer</td><td><code>Flow::tick</code>, 10 s</td><td><code>Network</code></td></tr>
+<tr><td>The connection breaks</td><td><code>SocketEvent::Closed</code></td><td><code>Network</code>; but a close after the last text came, while finishing, is no loss</td></tr>
+<tr><td>The input device changes</td><td><code>Supply::due</code></td><td>The microphone is started again, up to three times</td></tr>
+<tr><td>An Objective-C exception</td><td><code>engine.m</code></td><td>An error text, handled like a failed start</td></tr>
+<tr><td>A panic in the key lookup</td><td><code>catch_unwind</code></td><td><code>NoKey</code></td></tr>
+<tr><td>A panic in the session</td><td><code>catch_unwind</code></td><td><code>Mic("voice stopped because of a fault in NyX")</code></td></tr>
+<tr><td>Last words never come</td><td><code>Flow::tick</code></td><td><code>Network("the last words did not come")</code></td></tr>
+</table>
+
+<h2>Tests</h2>
+<p class="src">Source: <code>crates/nyx-voice/src/*_tests.rs</code>, <code>src/voice/tests.rs</code></p>
+<table>
+<tr><th>File</th><th>What it checks</th></tr>
+<tr><td><code>flow_tests.rs</code></td><td>The state machine with made-up times: sound before the open, commits, silence for a pause, idle, finishing, lost words, backlog</td></tr>
+<tr><td><code>session_tests.rs</code></td><td>Whole sessions with a stand-in for the microphone, as far as they get without a network: no key, denied, broken, panics, restarts</td></tr>
+<tr><td><code>socket_tests.rs</code></td><td>The socket against a small WebSocket server on this Mac: text both ways, a refusal, nobody there, the goodbye. Nothing leaves the machine.</td></tr>
+<tr><td>in <code>audio</code>, <code>buffer</code>, <code>base64</code>, <code>supply</code>, <code>protocol</code>, <code>key</code>, <code>objc</code>, <code>engine</code>, <code>mic</code></td><td>Each module on its own. The engine test provokes an exception without a microphone; the key tests use stand-in shells that are slow, chatty or endless.</td></tr>
+<tr><td><code>src/voice/tests.rs</code>, <code>hold.rs</code>, <code>words.rs</code>, <code>live.rs</code></td><td>Order of pieces, the Fn key, commands and retyping</td></tr>
+</table>
+<pre><code>cargo test -p nyx-voice                 # no microphone, no service
+cargo test -p nyx-voice -- --ignored    # also asks your real login shell for the key</code></pre>
+
+<h3>Examples that use the real service</h3>
+<p class="src">Source: <code>crates/nyx-voice/examples/listen.rs</code>, <code>crates/nyx-voice/examples/transcribe.rs</code></p>
+<div class="warn"><p>Both examples connect to the service with your key, and every second is billed.</p></div>
+<table>
+<tr><th>Example</th><th>Does</th><th>Options</th></tr>
+<tr><td><code>listen</code></td><td>Listens to the microphone and prints each event with its time until Ctrl-C</td><td><code>--model M</code>, <code>--language L</code>, <code>--levels</code></td></tr>
+<tr><td><code>transcribe</code></td><td>Runs a session on a 16-bit PCM WAV file, as fast as it would be spoken, and says how much sound was sent. Up to 2.5 seconds of silence follow the file.</td><td><code>FILE.wav</code>, <code>--model M</code>, <code>--language L</code>, <code>--manual</code> (commits only), <code>--finish</code> (end the session where the file ends)</td></tr>
+</table>
+<pre><code>cargo run -p nyx-voice --example listen -- --language vi
+cargo run -p nyx-voice --example transcribe -- speech.wav --finish</code></pre>
+</main>
+<script src="nav.js"></script>
+</body>
+</html>
