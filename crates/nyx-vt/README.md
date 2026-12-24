@@ -325,7 +325,7 @@ of the comparison. Each is narrow and commented where it is applied in
   DCH past the right margin, DSR 6 under DECOM, OSC strings cancelled by
   CAN/SUB, the alternate screen in runs with resizes (alacritty moves the
   inactive screen's cursor by its own rules). Each of these is covered by
-  `tests/terminal.rs` with the xterm behaviour instead.
+  `tests/terminal/` with the xterm behaviour instead.
 - DA1/DA2 replies are normalised (nyx-vt reports VT220 with features;
   alacritty `?6c`), and RIS's silent title reset is not compared.
 - Before a column change the cursor is parked below the text, because
