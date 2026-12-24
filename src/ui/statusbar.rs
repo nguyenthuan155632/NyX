@@ -264,7 +264,8 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
         let text = format!("{} panes", info.pane_count);
         own.push(entry(Item::Text(text, Font::Mono, BAR_MUTED), false, false));
     }
-    let slot = spoken_room(ui, bar.w);
+    // Words that are typed in the terminal as they are said need none.
+    let slot = if info.voice.as_ref().is_some_and(|v| v.bar) { spoken_room(ui, bar.w) } else { 0.0 };
     let voice = |v: &crate::voice::Shown| Item::Voice { listening: v.listening, said: v.partial.clone(), room: slot };
     let voice = info.voice.iter().map(|v| entry(voice(v), false, true)).collect();
     let mut groups = vec![vec![entry(Item::Logo, false, true)], voice, own];
@@ -353,7 +354,7 @@ pub(super) fn status_bar(ui: &mut Ui, st: &UiState) {
     draw_left(ui, &left, x0, limit, cy, bars);
     // In a small bar, what is being said has the room that is left, so that
     // nothing moves or goes for it as it grows.
-    if let Some(voice) = info.voice.as_ref().filter(|v| slot == 0.0 && v.listening && !v.partial.is_empty()) {
+    if let Some(voice) = info.voice.as_ref().filter(|v| v.bar && slot == 0.0 && v.listening && !v.partial.is_empty()) {
         let x = x0 + total_width(ui, &left, bars) + STATUS_GAP * s;
         let room = (limit - x).min(SPOKEN_MOST * bar.w);
         if room >= min {

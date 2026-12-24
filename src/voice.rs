@@ -4,6 +4,7 @@
 
 pub mod hold;
 pub mod language;
+pub mod live;
 mod words;
 
 use std::ops::RangeInclusive;
@@ -12,8 +13,7 @@ use std::time::{Duration, Instant};
 use nyx_voice::{Event, Reason};
 
 use hold::Talk;
-pub use words::{Spoken, joined};
-use words::interpret;
+pub use words::{Spoken, interpret, joined};
 
 /// Said when the words have nowhere to go.
 pub const NOWHERE: &str = "Voice types into a terminal: click one, then speak";
@@ -54,6 +54,9 @@ pub struct Shown {
     pub listening: bool,
     /// What is being said, as far as it is known.
     pub partial: String,
+    /// The bar shows that: it goes into a field of NyX. A terminal shows it
+    /// itself, as it is typed there while it is said.
+    pub bar: bool,
 }
 
 /// What the app does with its session.
@@ -122,6 +125,21 @@ impl Voice {
         self.stage != Stage::Off
     }
 
+    /// Session `id` is the one that listens.
+    pub fn listens_to(&self, id: u64) -> bool {
+        self.on() && id == self.id
+    }
+
+    /// The last words of session `id` are still to come.
+    pub fn owes(&self, id: u64) -> bool {
+        self.ending.iter().any(|e| e.id == id)
+    }
+
+    /// Those of some session are.
+    pub fn owes_any(&self) -> bool {
+        !self.ending.is_empty()
+    }
+
     /// It is on, and not only while Fn is held.
     pub fn hands_free(&self) -> bool {
         self.on() && self.mode == Mode::Free
@@ -179,7 +197,7 @@ impl Voice {
     }
 
     pub fn shown(&self) -> Option<Shown> {
-        (self.on() || !self.ending.is_empty()).then(|| Shown { listening: self.stage == Stage::Listening, partial: self.partial.clone() })
+        (self.on() || !self.ending.is_empty()).then(|| Shown { listening: self.stage == Stage::Listening, partial: self.partial.clone(), bar: false })
     }
 
     /// Session `id` tells `event`. One that ends changes nothing about the
@@ -292,8 +310,8 @@ impl Voice {
     }
 }
 
-/// `text` from the service, fit for the status bar.
-fn one_line(text: &str) -> String {
+/// `text` from the service, fit for one line.
+pub fn one_line(text: &str) -> String {
     text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 

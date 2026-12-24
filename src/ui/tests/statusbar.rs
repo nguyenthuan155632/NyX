@@ -208,7 +208,7 @@ fn status_items_never_overlap() {
 fn voice_shows_what_it_hears() {
     use crate::voice::Shown;
     let status = |listening, partial: &str| StatusInfo {
-        voice: Some(Shown { listening, partial: partial.into() }),
+        voice: Some(Shown { listening, partial: partial.into(), bar: true }),
         branch: Some("main".into()),
         ..StatusInfo::default()
     };
@@ -231,9 +231,30 @@ fn voice_shows_what_it_hears() {
 }
 
 #[test]
+fn words_typed_in_the_terminal_as_they_are_said_take_no_room_in_the_bar() {
+    use crate::voice::Shown;
+    let status = |partial: &str, bar| StatusInfo {
+        voice: Some(Shown { listening: true, partial: partial.into(), bar }),
+        branch: Some("main".into()),
+        ..StatusInfo::default()
+    };
+    let branch = |status: &StatusInfo| {
+        let l = build(&state(2400.0, 1000.0, &[], status), &mut Fake);
+        status_labels(&l, 1000.0).into_iter().find(|i| i.2 == "main").unwrap().0
+    };
+    for w in [2400.0, 1400.0, 1100.0] {
+        assert_eq!(status_texts(w, &status("git status", false)), [LOGO, "● Listening", "main", "0.00 ms"], "{w}");
+    }
+    // The branch is right after the mark, wherever the words are shown it
+    // is further on.
+    assert_eq!(branch(&status("git status", false)), branch(&status("", false)));
+    assert!(branch(&status("", false)) < branch(&status("", true)));
+}
+
+#[test]
 fn a_cut_at_the_start_keeps_accents_on_their_letters() {
     let partial = "e\u{301}".repeat(400);
-    let status = StatusInfo { voice: Some(crate::voice::Shown { listening: true, partial }), ..StatusInfo::default() };
+    let status = StatusInfo { voice: Some(crate::voice::Shown { listening: true, partial, bar: true }), ..StatusInfo::default() };
     let texts = status_texts(1400.0, &status);
     let said = texts.iter().find(|t| t.starts_with('…')).unwrap();
     assert_eq!(said.chars().nth(1), Some('e'), "{said}");
@@ -299,7 +320,7 @@ fn what_is_being_said_shows_and_nothing_moves_or_goes_for_it() {
         };
         for w in [1280.0, 1440.0, 1600.0] {
             let mut bar = |partial: &str| {
-                status.voice = Some(Shown { listening: true, partial: partial.into() });
+                status.voice = Some(Shown { listening: true, partial: partial.into(), bar: true });
                 status_labels(&build(&state(w * 2.0, 1000.0, &[], &status), &mut Fake), 1000.0)
             };
             let empty = bar("");
@@ -317,7 +338,7 @@ fn what_is_being_said_shows_and_nothing_moves_or_goes_for_it() {
 
 #[test]
 fn a_microphone_that_is_on_shows_in_the_smallest_window() {
-    let voice = crate::voice::Shown { listening: true, partial: "xin chào".into() };
+    let voice = crate::voice::Shown { listening: true, partial: "xin chào".into(), bar: true };
     let mut status = StatusInfo {
         branch: Some("feature/a-very-long-branch-name-indeed".into()),
         process: Some("claude".into()),
@@ -340,7 +361,7 @@ fn a_microphone_that_is_on_shows_in_the_smallest_window() {
 fn the_bar_changes_once_as_voice_turns_on() {
     let mut status = StatusInfo { branch: Some("main".into()), segments: vec!["Fable 5.2 · 7d 4%".into()], ..StatusInfo::default() };
     let mut bar = |listening| {
-        status.voice = Some(crate::voice::Shown { listening, partial: String::new() });
+        status.voice = Some(crate::voice::Shown { listening, partial: String::new(), bar: true });
         let mut items = status_labels(&build(&state(2560.0, 1000.0, &[], &status), &mut Fake), 1000.0);
         items.retain(|i| i.2 != "Voice…" && i.2 != "● Listening");
         items

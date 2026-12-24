@@ -243,9 +243,9 @@ How these were measured, and how to run them yourself:
 
 **Voice typing**
 - Hold Fn (the 🌐 key), speak, and let go: what you said is typed into the
-  terminal pane that has the keys, as a paste would be. ⇧⌘M turns voice on
+  terminal pane that has the keys. ⇧⌘M turns voice on
   hands-free, where a short pause ends each piece, and off again.
-- The words show in the status bar as they are heard. Said alone, "send" or
+- The words are typed at the prompt as you say them. Said alone, "send" or
   "gửi" presses Return, "clear" or "xoá" clears the line, and "stop
   listening" or "tắt mic" turns voice off. Voice never presses Return by
   itself.

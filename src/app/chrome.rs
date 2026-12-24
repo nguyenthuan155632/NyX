@@ -350,7 +350,7 @@ impl App {
                     .and_then(|p| p.commands.last)
                     .map(|c| (c.label(), c.failed())),
                 says: self.says.1.visible(Instant::now()).then(|| self.says.0.clone()),
-                voice: self.voice.shown(),
+                voice: self.voice.shown().map(|v| crate::voice::Shown { bar: self.words_in_bar(win.window.id()), ..v }),
                 language: crate::voice::language::short(self.config.voice.language.as_deref()),
                 segments: shell.map_or_else(Vec::new, |p| p.segments.texts()),
                 cols: shell.map_or(0, |p| p.grid.0),

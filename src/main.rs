@@ -562,6 +562,8 @@ struct App {
     voice: voice::Voice,
     /// While it listens; dropped, the microphone goes off.
     voice_session: Option<nyx_voice::Session>,
+    /// What is typed of the piece being said, where it is typed as it is said.
+    voice_live: Option<voice::live::Live>,
     fn_hold: voice::hold::Hold,
 }
 
@@ -786,6 +788,7 @@ fn main() {
         ads_asked: false,
         voice: Default::default(),
         voice_session: None,
+        voice_live: None,
         fn_hold: Default::default(),
     };
     // Neither loads WebKit: the first page does.

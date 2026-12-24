@@ -1,7 +1,8 @@
 //! Voice typing: the key, the session, and where the words go.
 
 use super::*;
-use crate::voice::{Do, Here, MOVED, Mode, NOWHERE, Outcome, Spoken, joined};
+use crate::voice::live::{Live, retyped};
+use crate::voice::{Do, Here, MOVED, Mode, NOWHERE, Outcome, Spoken, interpret, joined, one_line};
 
 impl App {
     /// ⇧⌘M, from anywhere in the window: a field that is open stays, as the
@@ -65,6 +66,12 @@ impl App {
         self.windows.iter().any(|(&wid, w)| w.focused && self.words_go(wid).is_some())
     }
 
+    /// The status bar of window `wid` shows what is being said: it goes into
+    /// a field of NyX. A terminal has it typed as it is said.
+    pub(super) fn words_in_bar(&self, wid: WindowId) -> bool {
+        self.words_go(wid).is_some_and(|taker| taker != held::Taker::Below)
+    }
+
     /// What takes spoken words in window `wid`: its terminal (`Below`) or a
     /// field of NyX. `None` for a page, a preview, lists and menus.
     fn words_go(&self, wid: WindowId) -> Option<held::Taker> {
@@ -108,17 +115,92 @@ impl App {
                     session.finish();
                 }
             }
-            Do::Stop => self.voice_session = None,
+            Do::Stop => {
+                self.voice_session = None;
+                // Nothing was meant to be said.
+                self.retype("");
+                self.voice_live = None;
+            }
         }
         self.redraw_bars();
     }
 
-    pub(super) fn voice_event(&mut self, id: u64, event: nyx_voice::Event) {
-        let outcomes = self.voice.heard(id, event, self.here());
+    pub(super) fn voice_event(&mut self, id: u64, mut event: nyx_voice::Event) {
+        let here = self.here();
+        match &event {
+            nyx_voice::Event::Partial(text) => self.type_live(id, &one_line(text), here.pane),
+            nyx_voice::Event::Committed(text) if self.voice_live.as_ref().is_some_and(|l| l.id == id) => {
+                // What is typed of the piece becomes what it is in the end;
+                // of a command nothing stays.
+                let spoken = interpret(text);
+                let typed = matches!(spoken, Spoken::Text(_));
+                self.retype(if let Spoken::Text(text) = &spoken { text } else { "" });
+                self.voice_live = None;
+                if typed {
+                    // The words are there: only the piece ends.
+                    event = nyx_voice::Event::Committed(String::new());
+                }
+            }
+            _ => {}
+        }
+        let outcomes = self.voice.heard(id, event, here);
         if !self.voice.on() {
             self.voice_session = None;
         }
+        // Of a session that is over nothing comes to change them.
+        if self.voice_live.as_ref().is_some_and(|l| !self.voice.listens_to(l.id) && !self.voice.owes(l.id)) {
+            self.voice_live = None;
+        }
         self.voice_outcomes(outcomes);
+    }
+
+    /// Session `id` hears `text` so far of the piece being said: it is typed
+    /// in the terminal `pane` that has the keys, in place of what was typed
+    /// of the piece before. Not while an older session owes its last words,
+    /// which go before these: then they are typed when the piece ends.
+    fn type_live(&mut self, id: u64, text: &str, pane: Option<u64>) {
+        if self.voice_live.as_ref().is_some_and(|l| l.id != id) {
+            self.voice_live = None;
+        }
+        if !self.voice.listens_to(id) {
+            return;
+        }
+        if self.voice_live.is_none() {
+            let (Some(pane), false, false) = (pane, text.is_empty(), self.voice.owes_any()) else {
+                return;
+            };
+            // A word still being composed was typed before what is said.
+            if let Some(wid) = self.windows.iter().find(|(_, w)| w.focused).map(|(&id, _)| id) {
+                let word = self.finish_composing(wid);
+                if !word.is_empty() && !word.ends_with(char::is_whitespace) {
+                    self.send_to_editor(wid, b" ".to_vec());
+                }
+            }
+            self.voice_live = Some(Live { id, pane, typed: String::new() });
+        }
+        self.retype(text);
+    }
+
+    /// Changes what is typed of the piece being said to `to`.
+    fn retype(&mut self, to: &str) {
+        let Some(live) = self.voice_live.as_mut() else {
+            return;
+        };
+        let bytes = retyped(&live.typed, to);
+        live.typed = to.to_string();
+        if bytes.is_empty() {
+            return;
+        }
+        let Some(pane) = self.panes.get(&live.pane).filter(|p| p.web.is_none() && p.preview.is_none() && !p.ended) else {
+            return;
+        };
+        {
+            let mut guard = pane.term.lock();
+            guard.term.scroll_display(Scroll::Bottom);
+            guard.term.clear_selection();
+        }
+        pane.write(bytes);
+        self.redraw_bars();
     }
 
     /// Words that waited too long for those before them. When to look again,

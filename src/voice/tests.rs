@@ -37,7 +37,7 @@ fn held() -> Voice {
 fn fn_talks_while_it_is_held() {
     let mut v = held();
     v.heard(1, Event::Partial("git".into()), here());
-    assert_eq!(v.shown(), Some(Shown { listening: true, partial: "git".into() }));
+    assert_eq!(v.shown(), Some(Shown { listening: true, partial: "git".into(), bar: false }));
     assert_eq!(v.let_go(Talk::Finish, here()), Do::Finish);
     assert_eq!(v.shown(), Some(Shown::default()));
     assert_eq!(v.heard(1, Event::Committed("git status".into()), here()), [Outcome::Redraw, typed("git status ")]);
@@ -70,7 +70,7 @@ fn what_is_shown_follows_the_session() {
     assert_eq!(v.shown(), Some(Shown::default()));
     assert_eq!(v.heard(1, Event::Listening, here()), [Outcome::Redraw]);
     assert_eq!(v.heard(1, Event::Partial("git\nsta".into()), here()), [Outcome::Redraw]);
-    assert_eq!(v.shown(), Some(Shown { listening: true, partial: "git sta".into() }));
+    assert_eq!(v.shown(), Some(Shown { listening: true, partial: "git sta".into(), bar: false }));
     assert_eq!(v.heard(1, Event::Level(0.5), here()), []);
     assert_eq!(v.heard(1, Event::Committed("git status".into()), here()), [Outcome::Redraw, typed("git status ")]);
     assert_eq!(v.shown().unwrap().partial, "");
@@ -103,7 +103,7 @@ fn a_new_hold_starts_while_the_last_words_are_still_to_come() {
     assert_eq!(v.hold(), Do::Start(2, Mode::Held));
     assert_eq!(v.heard(2, Event::Listening, here()), [Outcome::Redraw]);
     v.heard(2, Event::Partial("new".into()), here());
-    let new = Some(Shown { listening: true, partial: "new".into() });
+    let new = Some(Shown { listening: true, partial: "new".into(), bar: false });
     // The first one is typed, and changes nothing about the second.
     assert_eq!(v.heard(1, Event::Listening, here()), []);
     assert_eq!(v.heard(1, Event::Partial("old".into()), here()), []);

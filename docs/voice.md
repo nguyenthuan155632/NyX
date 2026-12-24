@@ -6,7 +6,7 @@ prompt and in programs such as Claude Code and Codex.
 
 | Keys | Action |
 |---|---|
-| Fn held alone | Talk while you hold it; the words are typed when you let go |
+| Fn held alone | Talk while you hold it; the words are typed as you say them |
 | ⇧⌘M | Hands-free: turn voice on, and again to turn it off |
 
 Voice starts once Fn has been down alone for a quarter of a second, so wait
@@ -36,9 +36,14 @@ turns it off.
 ## What the status bar shows
 
 - `Voice…` while it starts, and while the last words are on their way.
-- `● Listening`, then the words as they are heard, the newest of them when
-  there is not room for all. They can still change, and are typed when you let
-  go of Fn, or, after ⇧⌘M, at a short pause in your speech.
+- `● Listening` while it hears you. In a terminal the bar shows no more: the
+  words are typed at the prompt as you say them. They can still change, so
+  NyX deletes and types again what the service hears otherwise, until you let
+  go of Fn or, after ⇧⌘M, pause for a moment. A spoken command is typed like
+  any word, and taken away again before it acts.
+- When the words go into a field of NyX (the finder, a search, a tab's name),
+  the bar shows them after `● Listening`, and they are typed when the piece
+  ends.
 - When voice stops by itself, the reason, for six seconds: no key, no access
   to the microphone, no connection, an error of the service, or nothing said
   for a while.
