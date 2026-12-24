@@ -23,7 +23,6 @@ mod engine;
 mod keys;
 mod live;
 mod tab;
-mod target;
 mod view;
 
 pub use view::{Chrome, on_main};
