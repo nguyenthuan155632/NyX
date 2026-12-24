@@ -650,6 +650,8 @@ at a time can use the profile.
 
 ### Limits
 
+- It is drawn at most 60 times a second. A WebKit page keeps up with a screen that
+  shows 120.
 - A page zoomed above 100% looks soft: Chrome sends its live picture without
   the extra dots. `nyx web shot` is sharp.
 - The panels a page opens for a date or a colour do not show.

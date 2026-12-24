@@ -935,6 +935,59 @@ fn chrome_measures() {
 }
 
 #[test]
+#[ignore = "runs Chrome"]
+fn a_page_that_opens_as_the_pane_is_resized_moves_on() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.tab.live.visible(true);
+    let live = rig.tab.live.clone();
+    for i in 0..6 {
+        rig.send(Msg::Size { width: 900.0 + f64::from(i) * 20.0, height: 700.0 });
+        rig.web(&["open", &server.url("/ticks")]);
+        rig.pass(300);
+        let before = live.stats().frames;
+        rig.pass(700);
+        assert!(live.stats().frames > before, "it stands still after {i}");
+    }
+}
+
+/// How smooth a page is while it is scrolled, as `chrome_measures` is run.
+#[test]
+#[ignore = "measures"]
+fn chrome_scrolling_measures() {
+    let server = Server::start(|_, _| {
+        let card = |n: usize| format!("<article><h2>Entry {n}</h2><p>{}</p><div style='height:60px;background:linear-gradient(90deg,hsl({} 70% 60%),#fff)'></div></article>", "Some words of a page that is read. ".repeat(12), n * 37 % 360);
+        (String::new(), format!("<style>body{{font:15px sans-serif;columns:2}}</style>{}", (0..600).map(card).collect::<String>()))
+    });
+    let mut rig = Rig::new();
+    for (width, height) in [(1000.0, 700.0), (1500.0, 900.0)] {
+        rig.send(Msg::Size { width, height });
+        rig.web(&["open", &server.url("/")]);
+        rig.tab.live.visible(true);
+        rig.pass(1500);
+        let live = rig.tab.live.clone();
+        let start = Instant::now();
+        let (mut at, mut wheel, mut gaps) = (start, start, Vec::new());
+        while start.elapsed() < Duration::from_secs(4) {
+            if wheel.elapsed() >= Duration::from_micros(8333) {
+                wheel = Instant::now();
+                rig.send(Msg::Input(Input::Wheel { x: 300.0, y: 300.0, dx: 0.0, dy: -12.0, mods: Mods::default() }));
+            }
+            if let Some(p) = live.take() {
+                gaps.push(at.elapsed().as_secs_f64() * 1000.0);
+                at = Instant::now();
+                live.give_back(p.pixels);
+            }
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        gaps.remove(0);
+        let rate = gaps.len() as f64 / 4.0;
+        gaps.sort_by(f64::total_cmp);
+        println!("{width}x{height}: {rate:.0} pictures/s; between two: median {:.1} ms, 95% {:.1} ms, worst {:.1} ms", gaps[gaps.len() / 2], gaps[gaps.len() * 95 / 100], gaps[gaps.len() - 1]);
+    }
+}
+
+#[test]
 fn what_leads_off_the_web_is_known_by_its_address() {
     assert!(may_load("https://a.test/") && may_load("HTTP://a.test"));
     for url in ["file:///etc/hosts", "chrome://version", "mailto:a@b.test", "data:text/html,x", "about:blank", "ws://a.test", "", "javascript:1"] {

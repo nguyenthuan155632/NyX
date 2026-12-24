@@ -126,8 +126,20 @@ pub struct CaptureStats {
     pub dropped: u64,
 }
 
+struct Asked {
+    /// The screencast before it.
+    over: u64,
+    at: Instant,
+    /// How long it is waited for.
+    wait: Duration,
+}
+
 #[derive(Default)]
 struct Ring {
+    /// The screencast the last frame was of.
+    session: u64,
+    /// A new one was asked for, of which there is no frame yet.
+    asked: Option<Asked>,
     frames: VecDeque<Frame>,
     stats: CaptureStats,
     /// Set by [`Capture::wake`] until the consumer has seen it.
@@ -236,7 +248,7 @@ impl Capture {
 
     /// Asks for a frame even if the page is still.
     pub fn refresh(&self) -> Result<()> {
-        restart(&self.page, &params(self.encoding))
+        restart(&self.page, &params(self.encoding), &self.shared)
     }
 
     /// The newest frame, waiting up to `timeout` for one. Older ones are
@@ -282,13 +294,25 @@ impl Drop for Capture {
 
 fn params(encoding: Encoding) -> Value {
     let mut params = encoding.params();
-    params["maxFramesInFlight"] = 1.into();
+    // Making one takes longer than the time for one where a page is large: the
+    // next are begun meanwhile. `gap` still keeps the pace.
+    params["maxFramesInFlight"] = 3.into();
     params["sendLastFrame"] = true.into();
     params
 }
 
+/// How long the first frame of a screencast is waited for before another is
+/// asked for, and at most after several.
+const FIRST: Duration = Duration::from_millis(150);
+const LONGEST: Duration = Duration::from_secs(5);
+
 /// Starting a screencast always brings a first frame.
-fn restart(page: &Page, params: &Value) -> Result<()> {
+fn restart(page: &Page, params: &Value, shared: &Shared) -> Result<()> {
+    {
+        let mut ring = shared.lock();
+        let wait = ring.asked.as_ref().map_or(FIRST, |a| (a.wait * 2).min(LONGEST));
+        ring.asked = Some(Asked { over: ring.session, at: Instant::now(), wait });
+    }
     page.send("Page.stopScreencast", json!({}))?;
     page.send("Page.startScreencast", params.clone())
 }
@@ -304,24 +328,35 @@ fn run(
     keep: usize,
 ) -> Error {
     const IDLE: Duration = Duration::from_secs(3600);
-    // The frame to acknowledge, and when.
-    let mut ack: Option<(u64, Instant)> = None;
+    // The frames to acknowledge, and when.
+    let mut acks: VecDeque<(u64, Instant)> = VecDeque::new();
     let mut beat = Instant::now();
     let mut id = 0;
     let mut document = 0;
     loop {
-        let wait = ack.map_or(IDLE, |(_, at)| at.saturating_duration_since(Instant::now()));
+        // Asked for as the page goes to another, it can be lost: the browser says
+        // nothing then. A hidden page has none.
+        let again = {
+            let ring = shared.lock();
+            ring.asked.as_ref().filter(|_| !ring.stats.hidden).map(|a| a.at + a.wait)
+        };
+        if again.is_some_and(|at| at <= Instant::now()) {
+            if let Err(e) = restart(page, params, shared) {
+                return e;
+            }
+            acks.clear();
+            continue;
+        }
+        let next = acks.front().map(|(_, at)| *at).into_iter().chain(again).min();
+        let wait = next.map_or(IDLE, |at| at.saturating_duration_since(Instant::now()));
         let event = match events.next(wait) {
             Ok(event) => event,
             Err(e) => return e,
         };
-        if let Some((frame, at)) = ack
-            && at <= Instant::now()
-        {
+        while let Some((frame, _)) = acks.pop_front_if(|(_, at)| *at <= Instant::now()) {
             if let Err(e) = page.send("Page.screencastFrameAck", json!({"sessionId": frame})) {
                 return e;
             }
-            ack = None;
         }
         let Some(event) = event else { continue };
         if event.method == "Page.frameNavigated" {
@@ -340,10 +375,10 @@ fn run(
         }
         if event.method == "Page.frameResized" {
             // The browser often sends no frame of the new size by itself.
-            if let Err(e) = restart(page, params) {
+            if let Err(e) = restart(page, params, shared) {
                 return e;
             }
-            ack = None;
+            acks.clear();
             continue;
         }
         let Ok(header) = event.params::<Header>() else {
@@ -351,8 +386,13 @@ fn run(
         };
         // Counted from when the last frame was due, not from when this one
         // came, or the time the browser takes would slow the pace down.
+        {
+            let mut ring = shared.lock();
+            ring.session = header.session_id;
+            ring.asked.take_if(|a| a.over != header.session_id);
+        }
         beat = (beat + gap).max(event.received);
-        ack = Some((header.session_id, beat));
+        acks.push_back((header.session_id, beat));
         id += 1;
         let drawn = header.metadata.timestamp.unwrap_or(0.0).max(0.0);
         let frame = Frame {

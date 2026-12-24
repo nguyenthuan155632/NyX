@@ -1757,6 +1757,7 @@ impl Browser {
             let prefs: Retained<AnyObject> = msg_send_id![&config, preferences];
             // A window only from something the person or NyX did.
             let _: () = msg_send![&prefs, setJavaScriptCanOpenWindowsAutomatically: Bool::NO];
+            as_fast_as_the_screen(&prefs);
             // Sound waits for a click, as in Safari.
             let _: () = msg_send![&config, setMediaTypesRequiringUserActionForPlayback: AUDIO];
             let controller: Retained<AnyObject> = msg_send_id![&config, userContentController];
@@ -3834,6 +3835,32 @@ extern "C" fn flags_changed(this: &AnyObject, _sel: Sel, event: *mut AnyObject) 
         }
         if let Some(superclass) = AnyClass::get("WKWebView") {
             let _: () = msg_send![super(this, superclass), flagsChanged: event];
+        }
+    }
+}
+
+/// WebKit draws pages about 60 times a second, also where the screen shows 120,
+/// unless this is off. Where it is not known the page is as it was.
+///
+/// # Safety
+/// On the main thread; `prefs` is a WKPreferences.
+unsafe fn as_fast_as_the_screen(prefs: &AnyObject) {
+    unsafe {
+        let class = class!(WKPreferences);
+        let known: bool = msg_send![class, respondsToSelector: sel!(_features)];
+        let sets: bool = msg_send![prefs, respondsToSelector: sel!(_setEnabled:forFeature:)];
+        if !known || !sets {
+            return;
+        }
+        let features: Retained<AnyObject> = msg_send_id![class, _features];
+        let count: usize = msg_send![&features, count];
+        for i in 0..count {
+            let feature: Retained<AnyObject> = msg_send_id![&features, objectAtIndex: i];
+            let key: Option<Retained<AnyObject>> = msg_send_id![&feature, key];
+            let is: bool = key.is_some_and(|key| msg_send![&key, isEqualToString: &*nsstring("PreferPageRenderingUpdatesNear60FPSEnabled")]);
+            if is {
+                let _: () = msg_send![prefs, _setEnabled: Bool::NO, forFeature: &*feature];
+            }
         }
     }
 }

@@ -443,7 +443,7 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 4] = [("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
+        let tests: [(&str, Test); 5] = [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -580,6 +580,19 @@ mod real {
     }
 
     /// How long a snapshot takes, and what a wait costs.
+    /// How often a page may draw.
+    fn draws(rig: &mut Rig) {
+        let server = Server::start(|_, _| (String::new(), "<h1>0</h1><script>let n = 0; const h = document.querySelector('h1'); const f = () => { n++; requestAnimationFrame(f); }; f(); setInterval(() => { h.textContent = `drew ${n}`; n = 0; }, 1000);</script>".into()));
+        rig.web(&["open", &server.url("/")], None);
+        for _ in 0..3 {
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_millis(1100) {
+                rig.pass();
+            }
+            println!("  {}", rig.web(&["read"], None).lines().filter(|l| l.contains("drew")).collect::<String>());
+        }
+    }
+
     fn costs(rig: &mut Rig) {
         let server = Server::start(|_, _| (String::new(), COMPLEX.into()));
         rig.web(&["open", &server.url("/")], None);
