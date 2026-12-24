@@ -159,7 +159,7 @@ How these were measured, and how to run them yourself:
   <img src="docs/screenshots/preview-csv.png" width="410" alt="A CSV file shown as a table with numbered rows and numbers aligned to the right">
 </p>
 <p align="center">
-  <img src="docs/screenshots/preview-html.png" width="410" alt="An HTML report shown as a browser would show it, with cards and a table">
+  <img src="docs/screenshots/preview-html.png" width="410" alt="An HTML report shown as a browser would show it, with cards, a chart and a table">
   <img src="docs/screenshots/preview-image.png" width="410" alt="An image fitted to the pane, with its name, pixel size and file size under it">
 </p>
 
@@ -185,6 +185,10 @@ How these were measured, and how to run them yourself:
   each is ahead and behind. ⇧⌘\ spreads the panel over the whole window.
   See [docs/git.md](docs/git.md).
 
+<p align="center">
+  <img src="docs/screenshots/git.png" width="820" alt="The Git panel beside a terminal: the branch and how far it is from its upstream, the commits with their graph, and the diff of the chosen commit">
+</p>
+
 **A web browser in a pane**
 - ⌘L opens a web page in a tab of its own; ⇧⌘L opens one beside the
   terminal, and hides it and shows it again. Pages are shown by the system's
@@ -201,6 +205,10 @@ How these were measured, and how to run them yourself:
   back where they were, with their history and how far you had scrolled.
 - ⌥⌘L shows a page in Google Chrome instead, for sites that want it. See
   [docs/browser.md](docs/browser.md).
+
+<p align="center">
+  <img src="docs/screenshots/browser.png" width="820" alt="A web page in a tab of its own, in the web pages' tray of the tab bar, with the address row above it and a mint outline that says you are driving">
+</p>
 
 **Pages your coding agent can drive**
 - `nyx web open ADDRESS` in a terminal opens a page to its right for the
@@ -228,6 +236,10 @@ How these were measured, and how to run them yourself:
 - Two [skills](skills/README.md) teach Claude Code, Codex and Cursor the
   command, and how to keep a guide to a site as they drive it. See
   [docs/command-line.md](docs/command-line.md#web-pages).
+
+<p align="center">
+  <img src="docs/screenshots/web-agent.png" width="820" alt="A terminal on the left where a program ran nyx web commands, and the page it drives on the right, outlined in orange: NyX asks whether the agent may submit the form, and shows where it goes and what is in it">
+</p>
 
 **Voice typing**
 - Hold Fn (the 🌐 key), speak, and let go: what you said is typed into the
