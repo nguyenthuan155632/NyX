@@ -7,7 +7,8 @@
 <p align="center">
   <b>The fast terminal for macOS.</b><br>
   Opens in 19 ms. Finishes heavy output two to three times sooner than Ghostty.<br>
-  Glass window, tabs, splits, a file finder, a sidebar and an editor, all built in.
+  Tabs, splits, a file finder, an editor, a Git panel and a web browser, all built in.<br>
+  Hold Fn and speak to type. Let your coding agent drive a web page while you watch.
 </p>
 
 <p align="center">
@@ -28,14 +29,22 @@ less memory.
 background work. An idle NyX uses 0% CPU.
 
 **Everything is already there.** Tabs, splits, scrollback search, a file
-finder with text search, a project sidebar, an editor, session restore and
-inline images work out of the box. No
-multiplexer to set up, no plugins to install, one short config file if you
-want to change something.
+finder with text search, a project sidebar, an editor, previews, a Git panel
+with pull requests, a web browser, session restore and inline images work out
+of the box. No multiplexer to set up, no plugins to install, one short config
+file if you want to change something.
 
 **It shows what your coding agent is doing.** Claude Code and Codex put their
 model, context use, cost and rate limits in NyX's status bar, next to your
 git branch. One command sets it up.
+
+**Your coding agent gets a browser you can see.** A program in a terminal
+opens a web page beside it with `nyx web`, reads it as text, clicks and
+types. You watch every step, are asked before it submits a form or types a
+password, and take the page over with one key.
+
+**You can talk to it.** Hold Fn, say what you want, let go: the words are
+typed at the prompt, in a shell or in Claude Code and Codex.
 
 **It looks like one thing.** A single translucent window whose tab bar,
 status bar and controls are drawn by the same renderer as your text, with
@@ -162,9 +171,86 @@ How these were measured, and how to run them yourself:
 - A [prompt to match](docs/prompt.md), for Starship
 - Claude Code and Codex: model, context use, cost and rate limits, set up with
   `nyx setup`
-- Your own scripts can add segments with one command
-- Voice typing: hold Fn, speak, let go, and the words are typed into the
-  terminal (or ⇧⌘M, hands-free), with your own ElevenLabs key. See [docs/voice.md](docs/voice.md)
+- Your own scripts can add segments with one command.
+  See [docs/status-bar.md](docs/status-bar.md).
+
+**A Git panel**
+- ⇧⌘G shows the repository of the focused pane in a panel on the right:
+  the branch and how far it is from its upstream, the changed files, and
+  commit, push, pull and fetch without leaving the window.
+- Pull requests on GitHub, read through `gh`: lists for Open, Mine, Review
+  requested and Draft, a new pull request, and a review of the changed
+  files, unified or split, with what you have viewed kept.
+- The history with its graph, and the local and remote branches with how far
+  each is ahead and behind. ⇧⌘\ spreads the panel over the whole window.
+  See [docs/git.md](docs/git.md).
+
+**A web browser in a pane**
+- ⌘L opens a web page in a tab of its own; ⇧⌘L opens one beside the
+  terminal, and hides it and shows it again. Pages are shown by the system's
+  WebKit, the engine of Safari, and keep you signed in from one start of NyX
+  to the next.
+- What a daily browser needs: history (⌘Y), bookmarks (⌥⌘B, ⇧⌘B), find in
+  page (⌘F), downloads that never overwrite a file, printing, the page's
+  source and the inspector, and private tabs (⌥⌘N) that leave nothing behind.
+- Requests to some 600 hosts known for ads and tracking are not made; the
+  shield turns that off for a site that needs it. A page asks you before it
+  uses the camera, the microphone or your location.
+- ⌘-click a link in a terminal to open it here instead of your default
+  browser (`links = "nyx"` in the config). After a restart your pages are
+  back where they were, with their history and how far you had scrolled.
+- ⌥⌘L shows a page in Google Chrome instead, for sites that want it. See
+  [docs/browser.md](docs/browser.md).
+
+**Pages your coding agent can drive**
+- `nyx web open ADDRESS` in a terminal opens a page to its right for the
+  program that ran it. It then reads the page as text, names what is on it
+  by references such as `e14`, and clicks, types, presses keys, scrolls and
+  waits for what it expects: `nyx web read`, `click e14`, `type e4 "…"`,
+  `wait --text "3 results"`.
+- You see who is driving: a bar under the address names the program and its
+  last steps, the pane's outline is purple while an agent drives, orange
+  while it waits for you and mint while you drive, and what it clicks is
+  outlined on the page.
+- It must ask first. Before an agent opens another site, submits a form,
+  types into a password field, downloads a file or gives the page a file,
+  NyX shows you exactly what would go where, and you allow it or not.
+- ⌘. takes the page over at once; ⇧⌘. hands it back, and the agent is told
+  which fields you edited.
+- It need not look at whole screenshots: it can read only a part of a page,
+  only what changed, or the words in a picture of one element, recognised on
+  this Mac. Several steps go in one command (`nyx web batch`), and steps that
+  worked can be kept and run again (`nyx web flow`).
+- In a Chrome page (`nyx web open --chrome`) an agent is not stopped by any
+  prompt, in a Chrome profile of NyX's own that is never your browser's.
+  Read [what that means](docs/browser.md#chrome-pages) before you sign in
+  there.
+- Two [skills](skills/README.md) teach Claude Code, Codex and Cursor the
+  command, and how to keep a guide to a site as they drive it. See
+  [docs/command-line.md](docs/command-line.md#web-pages).
+
+**Voice typing**
+- Hold Fn (the 🌐 key), speak, and let go: what you said is typed into the
+  terminal pane that has the keys, as a paste would be. ⇧⌘M turns voice on
+  hands-free, where a short pause ends each piece, and off again.
+- The words show in the status bar as they are heard. Said alone, "send" or
+  "gửi" presses Return, "clear" or "xoá" clears the line, and "stop
+  listening" or "tắt mic" turns voice off. Voice never presses Return by
+  itself.
+- A button at the end of the status bar picks the language: detected, or one
+  of Vietnamese, English, Japanese, Chinese, Korean, French, German, Spanish,
+  Portuguese and Russian.
+- Speech becomes text at ElevenLabs, with your own key in
+  `ELEVENLABS_API_KEY`. The sound of your microphone goes there while voice
+  is on, and nowhere else; ElevenLabs bills by the second, so voice turns
+  itself off after a minute without words. See [docs/voice.md](docs/voice.md).
+
+**A command for your scripts**
+- `nyx DIR` opens a directory from any shell, `nyx edit FILE:LINE` edits a
+  file in the terminal and `nyx preview FILE` shows one as a preview.
+- `nyx tabs` lists the running app's tabs and `nyx tab` switches between
+  them, for scripts and other programs. See
+  [docs/command-line.md](docs/command-line.md).
 
 ## NyX and the others
 
@@ -174,6 +260,9 @@ How these were measured, and how to run them yourself:
 | Heavy output | 1.8–2.9× faster than Ghostty | |
 | Idle CPU | 0% | varies |
 | Tabs, splits, search, file finder, sidebar, editor | built in | built in, through a multiplexer, or another app |
+| Git panel with pull requests and reviews | built in | another app |
+| Web pages beside the terminal, driven by a coding agent while you watch | built in | another browser, and a tool to drive it |
+| Voice typing into the prompt | built in, with your own ElevenLabs key | another app |
 | Coding-agent status in the bar | built in, one command | script it yourself, where a status bar exists |
 | Glass window with live controls | built in | varies |
 | Configuration | one short file | large option surface |
@@ -184,7 +273,8 @@ the better choice today.
 
 ## Install
 
-Requires macOS 13 or later and a Rust toolchain.
+Requires macOS 13 or later, a Rust toolchain and Apple's command line
+tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/nguyenthuan155632/NyX.git
@@ -202,6 +292,11 @@ nyx setup                                             # Claude Code and Codex in
 nyx ~/work/project                                    # open a directory from any shell
 ```
 
+Some features use what is on your Mac already, and are simply not there
+without it: pull requests in the Git panel need GitHub's `gh`, signed in;
+Chrome pages need Google Chrome, Chromium or Edge; voice typing needs an
+ElevenLabs key with the Speech to Text permission.
+
 ## Learn more
 
 | | |
@@ -214,12 +309,13 @@ nyx ~/work/project                                    # open a directory from an
 | [Editor](docs/editor.md) | `nyx edit`: the built-in editor, its keys and languages |
 | [Preview](docs/preview.md) | ⌘⇧V: Markdown, images, HTML and CSV, their keys, and what a preview may do |
 | [Browser](docs/browser.md) | ⌘L: web pages in a pane, with history, bookmarks and downloads, and what a program that drives one must ask you first |
-| [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the key it needs |
+| [Driving a page](docs/browser-benchmark.md) | What `nyx web` saves an agent beside whole screenshots, measured, and where it does not |
+| [Voice typing](docs/voice.md) | Hold Fn, speak, let go (or ⇧⌘M): the spoken commands, the language button, the key it needs |
 | [Configuration](docs/configuration.md) | Fonts, colours, glass, shell, session restore |
 | [Status bar](docs/status-bar.md) | What it shows, Claude Code and Codex, your own segments |
 | [Prompt](docs/prompt.md) | A Starship prompt in the status bar's colours, and how to set it up |
-| [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs |
-| [Skills](skills/README.md) | Instructions that teach a coding agent to drive a web page with `nyx web` |
+| [Command line](docs/command-line.md) | `nyx DIR`, `--tab`, how one app serves every shell, listing and switching tabs, and all of `nyx web` |
+| [Skills](skills/README.md) | Instructions that teach a coding agent to drive a web page with `nyx web`, and to keep a guide to a site |
 | [Performance](docs/performance.md) | The full benchmarks and how to reproduce them |
 | [How NyX is built](docs/architecture.md) | The engine, the renderer, and how to work on the code |
 
