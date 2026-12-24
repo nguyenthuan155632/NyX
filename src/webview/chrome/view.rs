@@ -1,5 +1,5 @@
-//! The view a page of Chrome's is seen in: its newest picture, with an outline
-//! for a moment around what changed under an agent's hands, and everything the
+//! The view a page of Chrome's is seen in: its newest picture, with a frame
+//! that shuts for a moment on what changed under an agent's hands, and everything the
 //! person does there sent on to the page. The thin AppKit side.
 
 use std::cell::{Cell, RefCell};
@@ -18,6 +18,7 @@ use objc2::{class, msg_send, msg_send_id, sel};
 use super::engine::{SCALE, lock};
 use super::keys;
 use super::live::{Live, Picture};
+use super::target::{Part, Targets};
 use super::tab::{self, Button, Handle, Input, List, Mods, Msg, Progress, Told};
 use crate::webpictures::Wait;
 use crate::webview::browser::{self, Event, Fetching, Span, State, To};
@@ -32,9 +33,10 @@ const COMMAND: usize = 1 << 20;
 const NOWHERE: Span = Span { at: isize::MAX as usize, len: 0 };
 /// How far a notch of a wheel without fine steps goes.
 const NOTCH: f64 = 40.0;
-/// The outlines of what changed: how many at once, and for how long.
-const MOST_OUTLINES: usize = 8;
-const OUTLINE: f64 = 0.9;
+/// How many frames show what changed at once.
+const MOST_TARGETS: usize = 8;
+/// The picture's light is known at so many places across, and down.
+const PLACES: usize = 64;
 /// What a key an input method took is to a page.
 const COMPOSES: u32 = 229;
 /// `NSWindowOcclusionStateVisible`.
@@ -56,7 +58,7 @@ unsafe impl Encode for Point {
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-struct Color(*mut c_void);
+pub(super) struct Color(pub(super) *mut c_void);
 
 // SAFETY: a CGColorRef.
 unsafe impl Encode for Color {
@@ -123,10 +125,11 @@ struct Entry {
     progress: Progress,
     live: Arc<Live>,
     view: *const AnyObject,
-    /// The layer with the picture, and those that outline what changed.
+    /// The layer with the picture, and those that show what changed.
     picture: Retained<AnyObject>,
-    outlines: Vec<Retained<AnyObject>>,
-    next: Cell<usize>,
+    targets: RefCell<Targets>,
+    /// How light the picture is: see `lights`.
+    lights: RefCell<Vec<u8>>,
     /// The picture's size, in its pixels.
     pixels: Cell<(u32, u32)>,
     zoom: Cell<f64>,
@@ -285,6 +288,33 @@ fn place_of(part: Rect<u32>, point: f64, height: f64) -> Frame {
     Frame { x, y: height - y - h, w, h }
 }
 
+/// How light `picture` is at `PLACES` times `PLACES` places, row by row.
+fn lights(picture: &Picture) -> Vec<u8> {
+    let (w, h) = (picture.width as usize, picture.height as usize);
+    let at = |n: usize, all: usize| (2 * n + 1) * all / (2 * PLACES);
+    let light = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        let [b, g, r] = picture.pixels.get(i..i + 3).map_or([255; 3], |p| [p[0], p[1], p[2]].map(u32::from));
+        ((r * 54 + g * 183 + b * 19) >> 8) as u8
+    };
+    (0..PLACES * PLACES).map(|n| light(at(n % PLACES, w), at(n / PLACES, h))).collect()
+}
+
+/// Whether a picture of `size` is light at `part`, by its `lights`.
+fn light(lights: &[u8], size: (u32, u32), part: &Rect<u32>) -> bool {
+    if lights.len() < PLACES * PLACES || size.0 == 0 || size.1 == 0 {
+        return true;
+    }
+    let span = |from: u32, long: u32, all: u32| {
+        let at = |n: u32| (n as usize * PLACES / all as usize).min(PLACES - 1);
+        at(from)..=at((from + long).saturating_sub(1).max(from))
+    };
+    let all: Vec<u32> = span(part.y, part.height, size.1)
+        .flat_map(|y| span(part.x, part.width, size.0).map(move |x| u32::from(lights[y * PLACES + x])))
+        .collect();
+    all.iter().sum::<u32>() >= 128 * all.len() as u32
+}
+
 impl Entry {
     fn send(&self, input: Input) {
         let _ = self.tx.send(Msg::Input(input));
@@ -311,6 +341,9 @@ impl Entry {
             let _: () = msg_send![class!(CATransaction), begin];
             let _: () = msg_send![class!(CATransaction), setDisableActions: Bool::YES];
             if size.0 > 0 {
+                if self.driven.get() {
+                    *self.lights.borrow_mut() = lights(&picture);
+                }
                 let image = image(&self.live, picture);
                 if !image.is_null() {
                     let _: () = msg_send![&self.picture, setContents: image.cast::<AnyObject>()];
@@ -321,9 +354,10 @@ impl Entry {
                 }
             }
             if self.driven.get() {
-                for part in changed.into_iter().take(MOST_OUTLINES) {
-                    self.outline(part);
-                }
+                let (point, height, lights) = (self.point(), self.height(), self.lights.borrow());
+                let part = |part: Rect<u32>| Part { light: light(&lights, self.pixels.get(), &part), at: place_of(part, point, height) };
+                let parts: Vec<_> = changed.into_iter().map(part).collect();
+                self.targets.borrow_mut().shut_on(&parts);
             }
             let _: () = msg_send![class!(CATransaction), commit];
         }
@@ -336,23 +370,6 @@ impl Entry {
         // SAFETY: as in `show`.
         unsafe {
             let _: () = msg_send![&self.picture, setFrame: place_of(all, self.point(), self.height())];
-        }
-    }
-
-    unsafe fn outline(&self, part: Rect<u32>) {
-        let at = self.next.replace((self.next.get() + 1) % self.outlines.len());
-        // SAFETY: as in `show`. The animation ends by itself, and the layer is
-        // not seen then.
-        unsafe {
-            let layer = &self.outlines[at];
-            let _: () = msg_send![layer, setFrame: place_of(part, self.point(), self.height())];
-            let fades: Retained<AnyObject> = msg_send_id![class!(CABasicAnimation), animationWithKeyPath: &*nsstring("opacity")];
-            let from: Retained<AnyObject> = msg_send_id![class!(NSNumber), numberWithDouble: 0.9f64];
-            let to: Retained<AnyObject> = msg_send_id![class!(NSNumber), numberWithDouble: 0.0f64];
-            let _: () = msg_send![&fades, setFromValue: &*from];
-            let _: () = msg_send![&fades, setToValue: &*to];
-            let _: () = msg_send![&fades, setDuration: OUTLINE];
-            let _: () = msg_send![layer, addAnimation: &*fades, forKey: &*nsstring("nyx")];
         }
     }
 
@@ -490,25 +507,15 @@ impl Chrome {
             let view: Option<Retained<AnyObject>> = msg_send_id![msg_send_id![view_class()?, alloc], initWithFrame: zero];
             let view = view?;
             let layer = || -> Retained<AnyObject> { msg_send_id![class!(CALayer), layer] };
-            // A CGColor lives as long as the NSColor it is of: that is kept
-            // until the layers have theirs.
-            let color = |r: f64, g: f64, b: f64| -> Retained<AnyObject> {
-                msg_send_id![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64]
-            };
-            let (white, orange) = (color(1.0, 1.0, 1.0), color(1.0, 0.55, 0.0));
-            let of = |color: &Retained<AnyObject>| -> Color { msg_send![color, CGColor] };
+            // Kept until the layer has its CGColor.
+            let white: Retained<AnyObject> =
+                msg_send_id![class!(NSColor), colorWithSRGBRed: 1.0f64, green: 1.0f64, blue: 1.0f64, alpha: 1.0f64];
+            let ground: Color = msg_send![&white, CGColor];
             let (root, picture) = (layer(), layer());
             let _: () = msg_send![&root, setMasksToBounds: Bool::YES];
-            let _: () = msg_send![&root, setBackgroundColor: of(&white)];
+            let _: () = msg_send![&root, setBackgroundColor: ground];
             let _: () = msg_send![&root, addSublayer: &*picture];
-            let outlines: Vec<_> = (0..MOST_OUTLINES).map(|_| layer()).collect();
-            for outline in &outlines {
-                let _: () = msg_send![outline, setBorderWidth: 2.0f64];
-                let _: () = msg_send![outline, setBorderColor: of(&orange)];
-                let _: () = msg_send![outline, setCornerRadius: 3.0f64];
-                let _: () = msg_send![outline, setOpacity: 0.0f32];
-                let _: () = msg_send![&root, addSublayer: &**outline];
-            }
+            let targets = RefCell::new(Targets::new(&root, MOST_TARGETS));
             let _: () = msg_send![&view, setLayer: &*root];
             let _: () = msg_send![&view, setWantsLayer: Bool::YES];
             let _: () = msg_send![&view, setHidden: Bool::YES];
@@ -519,8 +526,8 @@ impl Chrome {
                 live: tab.live.clone(),
                 view: Retained::as_ptr(&view),
                 picture,
-                outlines,
-                next: Cell::new(0),
+                targets,
+                lights: RefCell::default(),
                 pixels: Cell::new((0, 0)),
                 zoom: Cell::new(1.0),
                 hidden: Cell::new(true),
@@ -580,7 +587,7 @@ impl Chrome {
         !self.entry.hidden.get()
     }
 
-    /// Whether an agent drives: what changes is outlined then.
+    /// Whether an agent drives: what changes gets a frame then.
     pub fn driven(&self, on: bool) {
         if self.entry.driven.replace(on) != on {
             self.tab.live.marks(on);
@@ -1290,6 +1297,16 @@ fn view_class() -> Option<&'static AnyClass> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_light_or_dark_where_it_is() {
+        let (width, height) = (200u32, 100u32);
+        let pixels = (0..width * height).flat_map(|n| if n % width < 100 { [255; 4] } else { [20; 4] }).collect();
+        let lights = lights(&Picture { width, height, pixels, changed: Vec::new() });
+        let at = |x, y, width, height| light(&lights, (200, 100), &Rect { x, y, width, height });
+        assert!(at(0, 0, 90, 100) && at(98, 50, 1, 1) && !at(110, 0, 90, 100) && !at(199, 99, 1, 1));
+        assert!(light(&[], (200, 100), &Rect { x: 0, y: 0, width: 1, height: 1 }));
+    }
 
     #[test]
     fn a_key_types_or_edits_or_is_the_input_methods() {

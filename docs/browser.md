@@ -502,6 +502,10 @@ cannot go back to your pages behind its first one either. This has
   in `Click e14`, for 0.8 seconds. So is what gets a key, as in
   `Press Return in e4`. The click or the key lands at once, so the mark goes
   sooner when it leads to another page.
+- **The frame on what changed**, in a Chrome page. While an agent drives, a
+  green frame shuts on each part of the page that changed, and a line sweeps
+  it, in a third of a second. With *Reduce motion* on in macOS it only appears
+  and fades.
 
 The marks on the page are a convenience: a page can draw something that
 looks the same. The bars of NyX, above and under the page, are what to
