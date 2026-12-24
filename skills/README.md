@@ -8,6 +8,7 @@ only when it comes to that. Link or copy the whole folder, not `SKILL.md` alone.
 | Skill | What it teaches |
 | --- | --- |
 | [nyx-web](nyx-web/SKILL.md) | Driving the web page beside the terminal with `nyx web` |
+| [nyx-web-learn](nyx-web-learn/SKILL.md) | Keeping a guide to a site in its own repo, with scripts for the slow steps, and correcting it after every run. Needs `nyx-web` |
 
 ## Installing
 
@@ -17,6 +18,7 @@ only when it comes to that. Link or copy the whole folder, not `SKILL.md` alone.
 ```sh
 mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/nyx-web" ~/.claude/skills/nyx-web
+ln -s "$PWD/skills/nyx-web-learn" ~/.claude/skills/nyx-web-learn
 ```
 
 **Codex** and **Cursor** read the same kind of folder, from `~/.codex/skills`
