@@ -12,7 +12,14 @@ impl App {
     /// Paste `text` into the focused pane of `wid`, as ⌘V does: bracketed
     /// when its program asked for it, at the bottom of its screen.
     pub(super) fn paste(&mut self, wid: WindowId, text: &str) {
-        if let Some(pane) = self.focused(wid).filter(|p| p.web.is_none())
+        if let Some(id) = self.focused_pane(wid) {
+            self.paste_in(id, text);
+        }
+    }
+
+    /// The same for pane `id`, whatever has the keys.
+    pub(super) fn paste_in(&mut self, id: u64, text: &str) {
+        if let Some(pane) = self.panes.get(&id).filter(|p| p.web.is_none())
             && !text.is_empty()
         {
             let mode = {
@@ -23,7 +30,7 @@ impl App {
                 term.mode()
             };
             pane.write(input::paste(text, mode));
-            self.redraw(wid);
+            self.redraw(pane.window);
         }
     }
 

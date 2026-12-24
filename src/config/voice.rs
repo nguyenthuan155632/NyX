@@ -8,6 +8,7 @@ use nyx_voice::{Model, Options, Segments};
 use serde::Deserialize;
 
 use super::{path, save_to, with_keys};
+use crate::voice::hotkey::{self, Combo};
 
 /// Allowed `pause`, in seconds: what the service takes.
 const PAUSE_RANGE: RangeInclusive<f32> = 0.3..=3.0;
@@ -25,6 +26,9 @@ pub struct Voice {
     /// Seconds without words after which voice turns itself off,
     /// `IDLE_RANGE`.
     pub idle: u32,
+    /// The keys that are held to talk from any app, if any.
+    #[serde(deserialize_with = "hotkey::setting")]
+    pub global: Option<Combo>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -46,7 +50,7 @@ impl Default for VoiceModel {
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { language: None, model: VoiceModel::default(), pause: 0.8, idle: 60 }
+        Self { language: None, model: VoiceModel::default(), pause: 0.8, idle: 60, global: Some(Combo::DEFAULT) }
     }
 }
 
@@ -121,7 +125,7 @@ mod tests {
         assert_eq!((cfg.voice, warnings.len()), (Voice::default(), 0));
         let (cfg, warnings) = parse("[voice]\nlanguage = \"vi\"\nmodel = \"scribe_v2_realtime\"\npause = 1\nidle = 30\n");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(cfg.voice, Voice { language: Some("vi".into()), model: VoiceModel::V2, pause: 1.0, idle: 30 });
+        assert_eq!(cfg.voice, Voice { language: Some("vi".into()), model: VoiceModel::V2, pause: 1.0, idle: 30, ..Voice::default() });
         assert_eq!(parse("[voice]\nlanguage = \"\"\n").0.voice.language, None);
         assert_eq!(parse("[voice]\nlanguage = \"VI\"\n").0.voice.options().language.as_deref(), Some("vi"));
     }
@@ -133,11 +137,28 @@ mod tests {
             ("language = \"vi&x=1\"", "voice.language"),
             ("pause = \"long\"", "voice.pause"),
             ("idle = -1", "voice.idle"),
+            ("global = \"ctrl+nope\"", "voice.global"),
+            ("global = 5", "voice.global"),
         ] {
             let (cfg, warnings) = parse(&format!("cols = 90\n[voice]\n{line}\n"));
             assert_eq!((cfg.cols, cfg.voice), (90, Voice::default()), "{line}");
             assert!(warnings.len() == 1 && warnings[0].starts_with(key), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn the_keys_for_any_app_can_be_changed_and_turned_off() {
+        let global = |line: &str| {
+            let (cfg, warnings) = parse(&format!("[voice]\n{line}\n"));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            cfg.voice.global
+        };
+        assert_eq!(global(""), Some(Combo::DEFAULT));
+        assert_eq!(global("global = \"cmd+f5\""), Some(Combo { code: 96, modifiers: 1 << 8 }));
+        for off in ["global = \"\"", "global = false"] {
+            assert_eq!(global(off), None, "{off}");
+        }
+        assert_eq!(global("global = true"), Some(Combo::DEFAULT));
     }
 
     #[test]

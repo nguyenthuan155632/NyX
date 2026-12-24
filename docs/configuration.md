@@ -48,6 +48,7 @@ watermark = true      # the NyX mark behind the text
 # model = "scribe_v3_live"  # or "scribe_v2_realtime"
 # pause = 0.8         # with ⇧⌘M: seconds of silence that end a piece of speech, 0.3 - 3.0
 # idle = 60           # seconds without words until voice turns itself off, 5 - 3600
+# global = "ctrl+alt+v"  # keys held to talk to NyX from any app; "" for none
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -122,7 +123,9 @@ while NyX is not running, to be
 `[voice]` is about [voice typing](voice.md) (hold Fn, or ⇧⌘M). `language` is a code such
 as `"vi"` or `"en"`; the button at the right end of the status bar changes it
 here, and writes `""` for Auto. `pause` and `idle` outside their ranges are moved to the
-nearer end. The key of the service is not in the config: it is the
+nearer end. `global` names the keys that you hold to talk
+[from any app](voice.md#from-any-app); `""` or `false` turns that off, and keys NyX
+cannot read leave it at ⌃⌥V. The key of the service is not in the config: it is the
 `ELEVENLABS_API_KEY` variable of your shell.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`

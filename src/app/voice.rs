@@ -52,6 +52,7 @@ impl App {
         self.fn_left();
         let what = self.voice.finish(self.here());
         self.do_voice(what);
+        self.end_global();
     }
 
     /// Now, and the pane that spoken words go to, if they go to one.
@@ -67,7 +68,7 @@ impl App {
 
     /// What takes spoken words in window `wid`: its terminal (`Below`) or a
     /// field of NyX. `None` for a page, a preview, lists and menus.
-    fn words_go(&self, wid: WindowId) -> Option<held::Taker> {
+    pub(super) fn words_go(&self, wid: WindowId) -> Option<held::Taker> {
         use held::Taker;
         let win = self.windows.get(&wid)?;
         // The menu of languages is about voice: words go on under it.
@@ -90,7 +91,7 @@ impl App {
                 self.says.1 = Default::default();
                 let proxy = self.proxy.clone();
                 let mut options = self.config.voice.options();
-                if mode == Mode::Held {
+                if mode != Mode::Free {
                     // Letting go ends the piece, which is sooner than a pause.
                     options.segments = nyx_voice::Segments::Commit;
                 }
@@ -133,7 +134,11 @@ impl App {
         for outcome in outcomes {
             match outcome {
                 Outcome::Redraw => self.redraw_bars(),
-                Outcome::Say(what) => self.say(what),
+                Outcome::Say(what) => {
+                    self.global_note(&what);
+                    self.say(what);
+                }
+                Outcome::Global { id, spoken, pane } => self.global_words(id, pane, spoken),
                 Outcome::Spoken(Spoken::Off, _) => {
                     let what = self.voice.finish(self.here());
                     self.do_voice(what);
@@ -166,16 +171,25 @@ impl App {
             };
             return self.type_in_field(wid, taker, &text);
         }
-        let word = self.finish_composing(wid);
-        match spoken {
-            Spoken::Text(text) if !word.is_empty() => self.paste(wid, &format!("{} ", joined(&word, &text))),
-            Spoken::Text(text) => self.paste(wid, &text),
-            Spoken::Send => self.send_to_editor(wid, b"\r".to_vec()),
-            // Ctrl-U, as ⌘⌫ sends.
-            Spoken::Clear => self.send_to_editor(wid, b"\x15".to_vec()),
-            Spoken::Nothing | Spoken::Off => {}
+        if let Some(id) = self.focused_pane(wid) {
+            self.type_in_terminal(id, spoken);
         }
         true
+    }
+
+    /// Types what was said in the terminal of pane `id`.
+    pub(super) fn type_in_terminal(&mut self, id: u64, spoken: Spoken) {
+        // Only the pane that has the keys is composed in.
+        let wid = self.panes.get(&id).map(|p| p.window).filter(|&wid| self.focused_pane(wid) == Some(id));
+        let word = wid.map(|wid| self.finish_composing(wid)).unwrap_or_default();
+        match spoken {
+            Spoken::Text(text) if !word.is_empty() => self.paste_in(id, &format!("{} ", joined(&word, &text))),
+            Spoken::Text(text) => self.paste_in(id, &text),
+            Spoken::Send => self.send_to_pane(id, b"\r".to_vec()),
+            // Ctrl-U, as ⌘⌫ sends.
+            Spoken::Clear => self.send_to_pane(id, b"\x15".to_vec()),
+            Spoken::Nothing | Spoken::Off => {}
+        }
     }
 
     /// Types the word an input method is still composing in the terminal of

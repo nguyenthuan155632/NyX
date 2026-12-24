@@ -173,14 +173,21 @@ impl App {
 
     /// Send `bytes` from `editor_key` to the focused pane of `wid`.
     pub(super) fn send_to_editor(&mut self, wid: WindowId, bytes: Vec<u8>) {
-        if let Some(pane) = self.focused(wid) {
+        if let Some(id) = self.focused_pane(wid) {
+            self.send_to_pane(id, bytes);
+        }
+    }
+
+    /// Send `bytes`, as typed there, to pane `id`.
+    pub(super) fn send_to_pane(&mut self, id: u64, bytes: Vec<u8>) {
+        if let Some(pane) = self.panes.get(&id) {
             {
                 let mut guard = pane.term.lock();
                 guard.term.scroll_display(Scroll::Bottom);
                 guard.term.clear_selection();
             }
             pane.write(bytes);
-            self.redraw(wid);
+            self.redraw(pane.window);
         }
     }
 

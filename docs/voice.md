@@ -8,6 +8,7 @@ prompt and in programs such as Claude Code and Codex.
 |---|---|
 | Fn held alone | Talk while you hold it; the words are typed when you let go |
 | ⇧⌘M | Hands-free: turn voice on, and again to turn it off |
+| ⌃⌥V held, in any app | Talk to the terminal without going to NyX ([below](#from-any-app)) |
 
 Voice starts once Fn has been down alone for a quarter of a second, so wait
 for `● Listening` before the first word. Fn with another key (an arrow, ⌫, an
@@ -21,7 +22,8 @@ dictation. NyX cannot hold that back, so it may happen too when you let go.
 Turn it off in System Settings > Keyboard > "Press 🌐 key to", or use ⇧⌘M. On a
 keyboard without an Fn key, use ⇧⌘M.
 
-NyX looks at Fn only while it is the app in front. If its window loses the
+NyX looks at Fn only while it is the app in front; for other apps there is
+[⌃⌥V](#from-any-app). If its window loses the
 keys while you hold Fn, that counts as letting go.
 
 After you let go, the words take a moment to come; after ⇧⌘M it is about a
@@ -32,6 +34,51 @@ seconds do the next ones stop waiting.
 
 Voice is always off when NyX starts, and closing the last window or quitting
 turns it off.
+
+## From any app
+
+Hold ⌃⌥V while you are in another app, speak, and let go: the words are
+typed into the terminal, and the other app stays in front. They go to the pane
+that had the keys in the NyX window you used last, as it was when you began to
+speak, also when another pane has the keys by the time they come. The same
+keys work while NyX is in front.
+
+A small panel near the bottom of the screen with the mouse shows that NyX
+listens, the words as they are heard, and the tab that gets them. As with Fn,
+voice starts after a quarter of a second: wait for `● Listening`. The panel
+takes neither keys nor clicks, and goes by itself.
+
+**Tap to send.** For six seconds after the words are typed, a short tap of
+the same keys presses Return in that pane, and the panel says `Sent`. A longer
+press is a new piece of speech. The panel offers the tap only when it would
+send all that you said. So a tap does nothing while any words
+are still on their way, after some were lost, once you held the keys again
+to say more, and once you typed, pasted or clicked in that pane after the
+words were typed. What was at the prompt before them is sent with them. "Send" and the other [spoken commands](#spoken-commands) work too.
+
+The panel says so, and NyX does not listen, when the window you used last has
+no terminal with the keys (a web page, a preview, the finder or a list has
+them), and when voice is on already with ⇧⌘M.
+
+**Other keys.** Choose them in the config, or turn this off:
+
+```toml
+[voice]
+global = "ctrl+alt+j"      # "" turns it off
+```
+
+Keys that macOS or another app uses already may do both things, or not come
+through: ⌃⌥Space, for one, is macOS's own for the next input source.
+
+Write modifiers (`ctrl`, `alt`, `shift`, `cmd`) and one key with `+` between
+them: a letter, a digit, a sign, `space`, `return`, `tab`, `escape`, or `f1` to
+`f20`. Only an F-key can do without `ctrl`, `alt` or `cmd`. Letters and signs
+are by their place on a US keyboard. A change counts from the next start of
+NyX. When another app has the keys for itself, the status bar says so as NyX
+starts.
+
+NyX asks macOS for these keys only, and sees nothing else you type in other
+apps. It needs no permission for that besides the microphone.
 
 ## What the status bar shows
 
@@ -88,8 +135,9 @@ on:
   text. Of the spoken commands only the one that turns voice off works there.
 - A web page or its address, a preview, or a list: nowhere. The words are
   dropped, and the status bar says that voice types into a terminal. The same
-  happens while another app is in front. If you hold Fn there, NyX does
-  not listen, and says so when you let go.
+  happens while another app is in front, but for what you say with
+  [⌃⌥V](#from-any-app). If you hold Fn there, NyX does not listen, and
+  says so when you let go.
 
 A word that an input method is still composing in the terminal is typed first.
 
@@ -126,9 +174,10 @@ language = "vi"            # unset or "": found out from what you say
 model = "scribe_v3_live"   # or "scribe_v2_realtime"
 pause = 0.8                # seconds of silence that end a piece, 0.3 - 3.0
 idle = 60                  # seconds without words until voice turns off, 5 - 3600
+global = "ctrl+alt+v"  # held to talk from any app; "" for none
 ```
 
-`pause` counts for ⇧⌘M only; with Fn, letting go ends the piece. A longer one
+`pause` counts for ⇧⌘M only; with keys you hold, letting go ends the piece. A longer one
 lets you think in the middle of a sentence; a shorter one
 types sooner. See [Configuration](configuration.md).
 
@@ -136,7 +185,8 @@ types sooner. See [Configuration](configuration.md).
 
 - It needs a network connection.
 - The first time you hold Fn, the question about the microphone takes the keys,
-  and that ends the hold. Allow it, then hold Fn again.
+  and that ends the hold. Allow it, then hold Fn again. Use it once in NyX
+  before you talk from another app.
 - macOS asks for access to the microphone the first time, and again after a
   new build of NyX is installed. If you said no, turn it on in System
   Settings > Privacy & Security > Microphone.

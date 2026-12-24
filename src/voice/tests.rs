@@ -261,3 +261,52 @@ fn a_command_does_not_act_without_the_words_before_it() {
     v.heard(2, Event::Stopped(Reason::Asked), at(t0, 2000));
     assert_eq!(v.heard(3, commit("gửi"), at(t0, 2100)), [Outcome::Redraw, Outcome::Spoken(Spoken::Send, Some(1))]);
 }
+
+#[test]
+fn words_from_any_app_go_to_the_pane_they_were_meant_for() {
+    let t0 = Instant::now();
+    let away = |ms| Here { pane: None, ..at(t0, ms) };
+    let to = |id, spoken| Outcome::Global { id, spoken, pane: 7 };
+    let mut v = Voice::default();
+    assert_eq!(v.hold_global(7), Do::Start(1, Mode::Global));
+    assert!(v.global() && !v.hands_free());
+    // Fn does not end it, and it does not end what others began.
+    assert_eq!((v.hold(), v.let_go(Talk::Finish, away(0)), v.hold_global(8)), (Do::Nothing, Do::Nothing, Do::Nothing));
+    assert_eq!(v.let_go_global(Talk::Finish, away(0)), Do::Finish);
+    assert_eq!(held().let_go_global(Talk::Finish, away(0)), Do::Nothing);
+    // One of Fn's after it waits for it, and is typed where the keys are.
+    v.hold();
+    v.let_go(Talk::Finish, at(t0, 100));
+    assert_eq!(v.heard(2, Event::Committed("two".into()), at(t0, 200)), [Outcome::Redraw]);
+    assert_eq!(v.heard(1, Event::Committed("gửi".into()), at(t0, 300)), [Outcome::Redraw, to(1, Spoken::Send)]);
+    assert!(v.owes_global(0) && v.owes_any());
+    assert_eq!(v.heard(1, Event::Stopped(Reason::Asked), at(t0, 300)), [typed("two "), Outcome::Redraw]);
+    assert!(!v.owes_global(0) && v.owes_any());
+}
+
+#[test]
+fn words_that_were_lost_are_missed_by_all_under_way() {
+    let t0 = Instant::now();
+    let mut v = two(t0);
+    v.heard(1, Event::Stopped(Reason::Network("gone".into())), at(t0, 1100));
+    assert!(v.lacks_words(2));
+    // Also once a command was dropped for it, but not what comes after.
+    v.heard(2, Event::Committed("gửi".into()), at(t0, 1200));
+    v.heard(2, Event::Stopped(Reason::Asked), at(t0, 1200));
+    v.hold();
+    assert!(v.lacks_words(2) && !v.lacks_words(3));
+    // One that never says that it is over has lost them too.
+    v.let_go(Talk::Finish, at(t0, 2000));
+    v.due(at(t0, 30_000).now);
+    assert!(v.lacks_words(3) && !v.owes_any());
+}
+
+#[test]
+fn the_panes_of_old_sessions_are_forgotten() {
+    let mut v = Voice::default();
+    for id in 1..=3 {
+        v.hold_global(7);
+        v.let_go_global(Talk::Discard, here());
+        assert_eq!(v.global, [(id, 7)]);
+    }
+}

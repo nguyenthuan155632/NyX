@@ -249,6 +249,9 @@ How these were measured, and how to run them yourself:
   "gửi" presses Return, "clear" or "xoá" clears the line, and "stop
   listening" or "tắt mic" turns voice off. Voice never presses Return by
   itself.
+- From any other app, hold ⌃⌥V and speak: the words go to the terminal you
+  used last, and a small panel shows them. A short tap of the same keys then
+  presses Return. NyX stays in the back and needs no extra permission.
 - A button at the end of the status bar picks the language: detected, or one
   of Vietnamese, English, Japanese, Chinese, Korean, French, German, Spanish,
   Portuguese and Russian.

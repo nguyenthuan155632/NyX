@@ -145,6 +145,8 @@ enum UserEvent {
     Voice(u64, nyx_voice::Event),
     /// The Fn key, held alone to talk (see `voice::hold`).
     Fn(voice::hold::FnKey, Instant),
+    /// The keys that talk from any app went down (true) or up, at `.1`.
+    HotKey(bool, Instant),
 }
 
 struct Pane {
@@ -153,6 +155,8 @@ struct Pane {
     term: Arc<SharedTerm>,
     /// The child and its I/O threads; dropping it hangs up.
     pty: Pty,
+    /// How often the person wrote to it: keys, pastes, clicks.
+    inputs: std::cell::Cell<u64>,
     /// Set by the shell; `None` until it sets one.
     title: Option<String>,
     /// `title` was set by a job the shell ran rather than by the shell at
@@ -563,6 +567,8 @@ struct App {
     /// While it listens; dropped, the microphone goes off.
     voice_session: Option<nyx_voice::Session>,
     fn_hold: voice::hold::Hold,
+    /// Talking from any app.
+    global: app::Global,
 }
 
 /// A preview's web view.
@@ -787,6 +793,7 @@ fn main() {
         voice: Default::default(),
         voice_session: None,
         fn_hold: Default::default(),
+        global: Default::default(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();

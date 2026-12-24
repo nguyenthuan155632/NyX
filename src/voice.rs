@@ -2,7 +2,9 @@
 //! is typed. Plain state and text, so it can be tested without a
 //! microphone; `app/voice.rs` has the wiring.
 
+pub mod global;
 pub mod hold;
+pub mod hotkey;
 pub mod language;
 mod words;
 
@@ -36,6 +38,8 @@ pub enum Mode {
     Free,
     /// While Fn is held: letting go ends the one piece.
     Held,
+    /// The same with the keys that work in any app.
+    Global,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +78,8 @@ pub enum Outcome {
     Redraw,
     /// With the pane it was said to.
     Spoken(Spoken, Option<u64>),
+    /// Said from any app: it goes to this pane, whatever has the keys.
+    Global { id: u64, spoken: Spoken, pane: u64 },
     /// The status bar says it for a moment.
     Say(String),
 }
@@ -115,6 +121,12 @@ pub struct Voice {
     /// Words were lost while these sessions were under way: the next command
     /// of one of them must not act without them.
     lost: Option<RangeInclusive<u64>>,
+    /// The sessions begun from any app that may still owe words, and the
+    /// pane that gets them.
+    global: Vec<(u64, u64)>,
+    /// The last session that was under way as words were lost. Unlike
+    /// `lost`, no command that is dropped takes this back.
+    short: u64,
 }
 
 impl Voice {
@@ -152,9 +164,32 @@ impl Voice {
         if self.on() { Do::Nothing } else { self.begin(Mode::Held) }
     }
 
+    /// The keys that work in any app are held, to talk to `pane`.
+    pub fn hold_global(&mut self, pane: u64) -> Do {
+        if self.on() {
+            return Do::Nothing;
+        }
+        let mut global = std::mem::take(&mut self.global);
+        global.retain(|&(id, _)| self.owes(id));
+        self.global = global;
+        let what = self.begin(Mode::Global);
+        self.global.push((self.id, pane));
+        what
+    }
+
     /// Fn, held to talk, is that no more.
     pub fn let_go(&mut self, talk: Talk, here: Here) -> Do {
-        if !self.on() || self.mode != Mode::Held {
+        self.end_hold(Mode::Held, talk, here)
+    }
+
+    /// Nor are the keys that work in any app.
+    pub fn let_go_global(&mut self, talk: Talk, here: Here) -> Do {
+        self.end_hold(Mode::Global, talk, here)
+    }
+
+    /// Each ends only what it began.
+    fn end_hold(&mut self, mode: Mode, talk: Talk, here: Here) -> Do {
+        if !self.on() || self.mode != mode {
             return Do::Nothing;
         }
         match talk {
@@ -176,6 +211,44 @@ impl Voice {
         self.ending.push(Ending { id: self.id, by: here.now + WAIT, pane: self.aim.unwrap_or(here.pane) });
         self.off();
         Do::Finish
+    }
+
+    /// It is on while the keys that work in any app are held.
+    pub fn global(&self) -> bool {
+        self.on() && self.mode == Mode::Global
+    }
+
+    /// Session `id` still listens.
+    pub fn is_current(&self, id: u64) -> bool {
+        self.on() && self.id == id
+    }
+
+    /// Words may still come, whoever they are for: one listens, one ends, or
+    /// a piece waits for its turn.
+    pub fn owes_any(&self) -> bool {
+        self.on() || !self.ending.is_empty() || !self.kept.is_empty()
+    }
+
+    /// Session `id` was let go and may still owe words.
+    fn owes(&self, id: u64) -> bool {
+        self.ending.iter().any(|e| e.id == id) || self.kept.iter().any(|k| k.0 == id)
+    }
+
+    /// Words said from any app, after those of session `after` (0: any), may
+    /// still come.
+    pub fn owes_global(&self, after: u64) -> bool {
+        self.global.iter().any(|&(id, _)| id > after && (self.is_current(id) || self.owes(id)))
+    }
+
+    /// The same of the sessions before the one that listens.
+    pub fn owes_global_before(&self) -> bool {
+        self.global.iter().any(|&(id, _)| self.owes(id))
+    }
+
+    /// Words were lost before session `id` was over: what it typed may be
+    /// only part of the line.
+    pub fn lacks_words(&self, id: u64) -> bool {
+        id <= self.short
     }
 
     pub fn shown(&self) -> Option<Shown> {
@@ -243,6 +316,7 @@ impl Voice {
                     out.push(Outcome::Redraw);
                     return out;
                 }
+                self.short = self.id;
                 // Also after it was turned off: the last words are lost, and
                 // commands said after them would act without them.
                 let mut why = format!("Voice: {}", one_line(&reason.to_string()));
@@ -271,7 +345,15 @@ impl Voice {
         // Of one that is past its time the words can still come.
         let late = |id: u64| self.ending.iter().any(|e| e.id < id && e.by <= now);
         free.into_iter()
-            .map(|(id, spoken, pane)| if spoken.is_command() && late(id) { Outcome::Say(LATE.into()) } else { Outcome::Spoken(spoken, pane) })
+            .map(|(id, spoken, pane)| {
+                if spoken.is_command() && late(id) {
+                    return Outcome::Say(LATE.into());
+                }
+                match self.global.iter().find(|(of, _)| *of == id) {
+                    Some(&(_, pane)) => Outcome::Global { id, spoken, pane },
+                    None => Outcome::Spoken(spoken, pane),
+                }
+            })
             .collect()
     }
 
@@ -285,6 +367,7 @@ impl Voice {
         self.ending.retain(|e| e.by + FORGET > now);
         let mut out = self.release(now);
         if self.ending.len() < before {
+            self.short = self.id;
             out.push(Outcome::Redraw);
         }
         let next = self.ending.iter().map(|e| if e.by > now { e.by } else { e.by + FORGET }).min();

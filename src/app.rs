@@ -2,6 +2,9 @@ mod chrome;
 mod close;
 mod fields;
 mod fnkey;
+mod global;
+mod hotkey;
+mod hud;
 mod keyboard;
 mod links;
 mod menus;
@@ -29,6 +32,7 @@ mod win;
 use super::*;
 
 pub(crate) use close::*;
+pub(crate) use global::Global;
 pub(crate) use links::*;
 use menus::*;
 pub(crate) use native::*;
@@ -79,6 +83,7 @@ impl ApplicationHandler<UserEvent> for App {
         for open in std::mem::take(&mut self.pending_open) {
             self.open_request(event_loop, open);
         }
+        self.watch_hotkey();
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
@@ -161,6 +166,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::PreviewPage(id, render, page) => self.preview_page(id, render, page),
             UserEvent::Voice(id, event) => self.voice_event(id, event),
             UserEvent::Fn(key, at) => self.fn_key(key, at),
+            UserEvent::HotKey(down, at) => self.hotkey(down, at),
             UserEvent::Images(id) => {
                 let Some(pane) = self.panes.get(&id) else {
                     return;
@@ -249,8 +255,9 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.web_time(now) {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
-        // Fn is held, and may be to talk; or the last words are to come.
-        for at in [self.fn_due(now), self.voice_due(now)].into_iter().flatten() {
+        // Fn or the keys for any app are held, and may be to talk; or the
+        // last words are to come. The panel last: it shows what came of it.
+        for at in [self.fn_due(now), self.hotkey_due(now), self.voice_due(now), self.show_global(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane
@@ -292,6 +299,7 @@ impl ApplicationHandler<UserEvent> for App {
     /// Quitting (also at logout or restart): keep the windows still open.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.voice_session = None;
+        self.global = Global::default();
         self.save_session();
         if !self.config.restore_session {
             // Of the sessions before that was turned off.

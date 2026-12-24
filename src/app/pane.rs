@@ -153,7 +153,9 @@ pub(crate) fn config_notice(warnings: &[String]) -> String {
 }
 
 impl Pane {
+    /// Writes what the person typed, pasted or said.
     pub(super) fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        self.inputs.set(self.inputs.get() + 1);
         let _ = self.pty.write(bytes);
     }
 
@@ -228,13 +230,18 @@ impl Pane {
             report_pixel(pos.1, self.rect.y, self.grid.1, self.cell_px.1),
         );
         if let Some(bytes) = input::mouse_reports(button, pressed, count, cell, pixel, mods, mode) {
-            self.write(bytes);
+            // To move over it, or to scroll, changes nothing in it.
+            if button < 32 {
+                self.write(bytes);
+            } else {
+                let _ = self.pty.write(bytes);
+            }
         }
     }
 
     pub(super) fn focus_report(&self, focused: bool) {
         if self.mode().contains(TermMode::FOCUS_IN_OUT) {
-            self.write(if focused {
+            let _ = self.pty.write(if focused {
                 &b"\x1b[I"[..]
             } else {
                 &b"\x1b[O"[..]

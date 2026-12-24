@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 /// How long Fn is held alone before voice starts.
-const WAIT: Duration = Duration::from_millis(250);
+pub(super) const WAIT: Duration = Duration::from_millis(250);
 /// How often it is looked whether Fn is still down while it talks: AppKit
 /// does not tell of a key let go while a menu of macOS is open, and the
 /// microphone must not stay on.
@@ -99,6 +99,13 @@ impl Watch {
         }
         // The chord may be what moved the keys.
         if self.down && self.chord { None } else { self.went_down(others) }
+    }
+
+    /// Another key went down that AppKit does not tell of.
+    pub fn other_key(&mut self) -> Option<FnKey> {
+        self.pending = false;
+        self.chord = self.down;
+        self.down.then_some(FnKey::Chord)
     }
 
     fn went_down(&mut self, others: bool) -> Option<FnKey> {
@@ -282,6 +289,17 @@ mod tests {
         w.key(Kind::Down, LEFT, FN_FLAG);
         w.look(0);
         assert_eq!(w.look(FN_FLAG), Some(FnKey::Down));
+    }
+
+    #[test]
+    fn a_key_only_macos_told_of_makes_a_chord() {
+        let mut w = Watch::default();
+        assert_eq!(w.other_key(), None, "Fn is up");
+        assert_eq!(w.key(Kind::Flags, FN, FN_FLAG), Some(FnKey::Down));
+        assert_eq!(w.other_key(), Some(FnKey::Chord));
+        assert_eq!(w.look(FN_FLAG), None, "it stays one");
+        w.key(Kind::Flags, FN, 0);
+        assert_eq!(w.key(Kind::Flags, FN, FN_FLAG), Some(FnKey::Down));
     }
 
     #[test]

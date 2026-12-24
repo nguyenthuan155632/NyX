@@ -491,6 +491,7 @@ impl App {
         startup::mark_once("pty spawned");
         Ok(Pane {
             id,
+            inputs: Default::default(),
             window,
             term,
             pty,

@@ -37,6 +37,7 @@ on the status bar's language button, for half a second and a small tip says what
 | ⌘C / ⌘V | Copy / paste |
 | ⌘⇧V | Show a Markdown, HTML or CSV file as a [preview](preview.md), and back to its source |
 | Fn held alone | Speak, and let go: the words are [typed](voice.md) into the terminal |
+| ⌃⌥V held, in any app | Speak, and let go: the words are typed into the terminal you used last. A short tap within six seconds [sends](voice.md#from-any-app) them |
 | ⇧⌘M | Turn [voice typing](voice.md) on or off, hands-free |
 | ⌘L | A new [web page](browser.md) (in a web pane: edit its address; in NyX's editor: the editor's) |
 | ⇧⌘L | Hide the web pages beside the tab's terminals, and show them again; with none there, open an empty [web page](browser.md) to the right of the focused pane |

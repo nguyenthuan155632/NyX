@@ -34,14 +34,14 @@ fn with_watch(look: impl FnOnce(&mut Watch) -> Option<FnKey>) -> Option<FnKey> {
 }
 
 /// The modifiers that are down now, whoever has the keys.
-fn flags() -> usize {
+pub(super) fn flags() -> usize {
     // SAFETY: a class property, which is an NSUInteger.
     unsafe { msg_send![class!(NSEvent), modifierFlags] }
 }
 
 /// When the event of `timestamp`, in seconds since the Mac started, happened:
 /// a while ago when NyX was busy. One that cannot be right counts as now.
-fn moment(timestamp: f64) -> Instant {
+pub(super) fn moment(timestamp: f64) -> Instant {
     // SAFETY: plain messages; the uptime is a double, on the same clock.
     let uptime: f64 = unsafe {
         let info: Retained<AnyObject> = msg_send_id![class!(NSProcessInfo), processInfo];
@@ -87,6 +87,14 @@ impl App {
     pub(super) fn fn_key(&mut self, key: FnKey, at: Instant) {
         let talk = self.fn_hold.key(key, at);
         self.fn_talk(talk);
+    }
+
+    /// The keys that work in any app went down: with Fn, as F-keys can need
+    /// it, they are a chord, which AppKit does not tell of.
+    pub(super) fn fn_chord(&mut self, at: Instant) {
+        if let Some(key) = with_watch(Watch::other_key) {
+            self.fn_key(key, at);
+        }
     }
 
     /// The window lost the keys: macOS does not tell of a key let go after
