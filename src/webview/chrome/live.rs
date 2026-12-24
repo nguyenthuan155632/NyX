@@ -4,6 +4,7 @@
 //! time is replaced by the next. Nothing is captured while the page is hidden
 //! and nobody waits for it to change.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,42 @@ const FPS: u32 = 60;
 const LOOKS: Duration = Duration::from_millis(500);
 /// How soon a page whose frames ended is tried again.
 const AGAIN: Duration = Duration::from_millis(300);
+
+/// How long the page has to come back to its size before it is asked again, and
+/// how often that is done before its pictures are shown as they are.
+const FITS: Duration = Duration::from_millis(150);
+const TRIES: u32 = 5;
+/// Sizes remembered: more than there are pictures under way.
+const SIZES: usize = 64;
+
+/// The sizes the page was given and may still come in, in pixels, the newest
+/// last. Chrome makes a page as small as its own window, which nobody sees, when
+/// its tab comes to the front there: such a picture has a size nobody asked for.
+#[derive(Default)]
+struct Sizes(VecDeque<(u32, u32)>);
+
+impl Sizes {
+    fn ask(&mut self, size: (u32, u32)) {
+        if self.0.back() != Some(&size) {
+            self.0.push_back(size);
+        }
+        if self.0.len() > SIZES {
+            self.0.pop_front();
+        }
+    }
+
+    /// Whether a picture this large is one of the page as it was asked for.
+    /// Those before that size do not come any more.
+    fn fits(&mut self, width: u32, height: u32) -> bool {
+        // Chrome rounds where a pixel of the page is not a whole number of them.
+        let near = |&(w, h): &(u32, u32)| w.abs_diff(width) <= 3 && h.abs_diff(height) <= 3;
+        let at = self.0.iter().rposition(near);
+        if let Some(at) = at {
+            self.0.drain(..at);
+        }
+        at.is_some() || self.0.is_empty()
+    }
+}
 
 /// A picture of the page.
 #[derive(Default)]
@@ -42,6 +79,7 @@ struct Wants {
     visible: bool,
     /// Whether what changes is to be told.
     marks: bool,
+    sizes: Sizes,
     /// Somebody waits for what is in view to change.
     wait: Option<(u64, Wait)>,
     over: bool,
@@ -74,12 +112,18 @@ pub struct Live {
     stats: Mutex<Stats>,
     wake: Box<dyn Fn() + Send + Sync>,
     moved: Box<dyn Fn(u64, Moved) + Send + Sync>,
+    shrunk: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Live {
     /// `wake` is called from the thread when there is a new picture and none
-    /// was waiting to be taken; `moved` when a wait has what it is for.
-    pub fn start(wake: impl Fn() + Send + Sync + 'static, moved: impl Fn(u64, Moved) + Send + Sync + 'static) -> std::io::Result<Arc<Live>> {
+    /// was waiting to be taken; `moved` when a wait has what it is for; `shrunk`
+    /// when the page has lost its size and is to be given it again.
+    pub fn start(
+        wake: impl Fn() + Send + Sync + 'static,
+        moved: impl Fn(u64, Moved) + Send + Sync + 'static,
+        shrunk: impl Fn() + Send + Sync + 'static,
+    ) -> std::io::Result<Arc<Live>> {
         let live = Arc::new(Live {
             wants: Mutex::default(),
             changed: Condvar::new(),
@@ -89,6 +133,7 @@ impl Live {
             stats: Mutex::default(),
             wake: Box::new(wake),
             moved: Box::new(moved),
+            shrunk: Box::new(shrunk),
         });
         let theirs = live.clone();
         std::thread::Builder::new().name("nyx-chrome-live".into()).spawn(move || theirs.run())?;
@@ -109,6 +154,11 @@ impl Live {
             w.page = page;
             w.pages += 1;
         });
+    }
+
+    /// The page is given this size, in pixels. To be told before Chrome is.
+    pub fn sized(&self, width: u32, height: u32) {
+        lock(&self.wants).sizes.ask((width, height));
     }
 
     pub fn visible(&self, on: bool) {
@@ -184,6 +234,9 @@ impl Live {
         let (mut file, mut image) = (Vec::new(), Image::default());
         let mut wait = LOOKS;
         let mut rest: Option<(u64, Rest)> = None;
+        // Since when the page has a size nobody gave it, and how often it was
+        // given its own again.
+        let mut shrunk: Option<(Instant, u32)> = None;
         loop {
             let (marks, visible, begins) = {
                 let wants = lock(&self.wants);
@@ -207,12 +260,35 @@ impl Live {
                 // is still would send none until it changed.
                 capture.refresh()?;
             }
+            if let Some((at, tries)) = &mut shrunk
+                && at.elapsed() >= FITS
+                && *tries < TRIES
+            {
+                (*at, *tries) = (Instant::now(), *tries + 1);
+                (self.shrunk)();
+                capture.refresh()?;
+            }
+            if shrunk.is_some() {
+                wait = wait.min(FITS);
+            }
             if let Some(frame) = capture.latest(wait)? {
                 let Ok(geometry) = frame.decode(&mut file, &mut image) else {
                     // A page that is still by now would not send another.
                     capture.refresh()?;
                     continue;
                 };
+                if lock(&self.wants).sizes.fits(image.width, image.height) {
+                    shrunk = None;
+                } else {
+                    let (_, tries) = *shrunk.get_or_insert_with(|| {
+                        (self.shrunk)();
+                        (Instant::now(), 1)
+                    });
+                    if tries < TRIES {
+                        wait = LOOKS;
+                        continue;
+                    }
+                }
                 if visible {
                     self.put(&image);
                 }
@@ -291,5 +367,30 @@ impl Live {
                 (self.wake)();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_of_a_size_nobody_asked_for_does_not_fit() {
+        let mut sizes = Sizes::default();
+        assert!(sizes.fits(1000, 338), "nothing was asked for");
+        sizes.ask((1792, 1442));
+        assert!(!sizes.fits(1000, 338));
+        assert!(sizes.fits(1792, 1442) && sizes.fits(1790, 1444));
+
+        // One made before the pane was resized is shown until the next comes.
+        sizes.ask((1900, 1442));
+        sizes.ask((2000, 1442));
+        assert!(sizes.fits(1792, 1442) && sizes.fits(1900, 1442));
+        assert!(!sizes.fits(1792, 1442), "older than the one that came");
+        assert!(sizes.fits(2000, 1442) && !sizes.fits(1900, 1442));
+
+        (0..500).for_each(|n| sizes.ask((n, n)));
+        assert_eq!(sizes.0.len(), SIZES);
+        assert!(sizes.fits(499, 499));
     }
 }

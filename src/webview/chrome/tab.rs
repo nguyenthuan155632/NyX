@@ -230,6 +230,8 @@ pub enum Msg {
     Halt,
     Shot { tag: u64 },
     Size { width: f64, height: f64 },
+    /// The page has not the size it was given any more.
+    Shrunk,
     Zoom(f64),
     Find { text: String, forward: bool },
     FindClear,
@@ -484,7 +486,9 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
     let pictures = out.clone();
     let changes = out.clone();
     let moved = move |tag, moved| changes(Told::Event(Event::Moved { pane, tag, moved }));
-    let live = Live::start(move || pictures(Told::Picture), moved)?;
+    let again = Mutex::new(tx.clone());
+    let shrunk = move || drop(lock(&again).send(Msg::Shrunk));
+    let live = Live::start(move || pictures(Told::Picture), moved, shrunk)?;
     let (state, dead, progress) = (Arc::default(), Arc::default(), Progress::default());
     let mut tab = Tab {
         pane,
@@ -844,6 +848,7 @@ impl Tab {
         }
         self.pages += 1;
         let number = self.pages;
+        self.sized();
         let opened = self.engine.open(self.viewport(), self.tx.clone())?;
         let (connection, session) = (opened.running.connection().clone(), opened.page.session().to_string());
         let hears = || Hears { page: number, tx: Mutex::new(self.tx.clone()) };
@@ -1007,6 +1012,7 @@ impl Tab {
                     self.resize();
                 }
             }
+            Msg::Shrunk => self.resize(),
             Msg::Zoom(zoom) => {
                 if self.zoom != zoom {
                     self.zoom = zoom;
@@ -1135,7 +1141,15 @@ impl Tab {
         Viewport { width: css(self.size.0), height: css(self.size.1), scale: SCALE * self.zoom }
     }
 
+    /// Pictures of the size the page is given are to be shown from now on.
+    fn sized(&self) {
+        let v = self.viewport();
+        let pixels = |css: u32| (f64::from(css) * v.scale).round() as u32;
+        self.live.sized(pixels(v.width), pixels(v.height));
+    }
+
     fn resize(&self) {
+        self.sized();
         let v = self.viewport();
         let params = json!({"width": v.width, "height": v.height, "deviceScaleFactor": v.scale, "mobile": false});
         self.send("Emulation.setDeviceMetricsOverride", params);

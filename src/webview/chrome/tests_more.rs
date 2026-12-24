@@ -759,3 +759,63 @@ fn a_text_never_lands_in_another_field_than_the_one_told() {
     // That it got it is not to be helped; but it is told.
     starts(&answer, "error  the page gave the keys to a page inside it");
 }
+
+/// Goes on for `ms` and tells the sizes of the pictures that came, each once
+/// in a row.
+fn sizes(rig: &mut Rig, ms: u64) -> Vec<(u32, u32)> {
+    let (end, mut sizes) = (Instant::now() + Duration::from_millis(ms), Vec::new());
+    while Instant::now() < end {
+        rig.pass(5);
+        if let Some(p) = rig.tab.live.take()
+            && p.width > 0
+            && sizes.last() != Some(&(p.width, p.height))
+        {
+            sizes.push((p.width, p.height));
+        }
+    }
+    sizes
+}
+
+#[test]
+#[ignore = "needs a browser"]
+fn a_page_is_shown_as_large_as_its_pane_when_its_tab_comes_to_the_front() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.send(Msg::Size { width: 896.0, height: 721.0 });
+    rig.tab.live.visible(true);
+    rig.web(&["open", &server.url("/ticks")]);
+    assert_eq!(sizes(&mut rig, 500).last(), Some(&(1792, 1442)));
+
+    // Another pane comes and goes: Chrome has this one in front then, and would
+    // show as much of it as its own small window has room for.
+    for i in 0..3 {
+        let mut other = beside(&rig);
+        other.web(&["open", &server.url("/second")]);
+        drop(other);
+        assert_eq!(sizes(&mut rig, 700), [(1792, 1442)], "a pane closed, {i}");
+    }
+    let mut other = beside(&rig);
+    other.web(&["open", &server.url("/second")]);
+    let target = |rig: &Rig, end: &str| {
+        let all = rig.engine.connection().unwrap().call(None, "Target.getTargets", json!({}), Duration::from_secs(5)).unwrap();
+        all["targetInfos"].as_array().unwrap().iter().find(|t| t["url"].as_str().unwrap().ends_with(end)).unwrap()["targetId"].clone()
+    };
+    for i in 0..3 {
+        for end in ["/second", "/ticks"] {
+            let to = json!({"targetId": target(&rig, end)});
+            rig.engine.connection().unwrap().call(None, "Target.activateTarget", to, Duration::from_secs(5)).unwrap();
+            rig.pass(100);
+        }
+        assert_eq!(sizes(&mut rig, 700), [(1792, 1442)], "to the front, {i}");
+    }
+
+    // The pane is resized: pictures of its new size come, and no others last.
+    for (width, height) in [(1200.0, 800.0), (333.0, 517.0), (896.0, 721.0)] {
+        rig.send(Msg::Size { width, height });
+        let last = sizes(&mut rig, 700).last().copied();
+        assert_eq!(last, Some((width as u32 * 2, height as u32 * 2)));
+    }
+    rig.send(Msg::Zoom(1.1));
+    let last = sizes(&mut rig, 700).last().copied().unwrap();
+    assert!(last.0.abs_diff(1792) < 4 && last.1.abs_diff(1442) < 4, "{last:?}");
+}
