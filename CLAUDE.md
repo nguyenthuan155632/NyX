@@ -1,5 +1,9 @@
 # Working in this repo
 
+Before a change to panes, web pages, saved data or Git status, read
+[Where to change what](docs/architecture.md#where-to-change-what): where to
+start, who changes the state, the rule to keep and the test to run.
+
 ## Builds
 
 - Stay at 4 threads (`CARGO_BUILD_JOBS=4`, and `RUST_TEST_THREADS=4` for

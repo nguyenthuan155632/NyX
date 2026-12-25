@@ -141,7 +141,7 @@
 <li>The engine updates its grid. Replies to questions of the program go straight back from this thread.</li>
 <li>The main thread gets one <code>Wakeup</code> for a batch of output, reads the terminal's events (title, directory, bell, clipboard, prompt marks) and asks for a redraw.</li>
 </ol>
-<p>A resize takes the same way: the new size reaches the grid at the point of the output where it took effect.</p>
+<p>A resize takes the same way. The I/O thread sets the size of the pseudo-terminal, and the grid gets it after the output read before that and ahead of what is read later. See <a href="pty.html">Shell I/O</a>.</p>
 <h3>Drawing</h3>
 <p class="src">Source: <code>src/app/chrome.rs</code>, <code>src/scene.rs</code>, <code>src/render/surface.rs</code></p>
 <ol>
