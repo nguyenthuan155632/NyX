@@ -155,6 +155,7 @@ cargo clippy --workspace --all-targets         # as CI runs it</code></pre>
 <tr><td class="wrap"><code>cargo test --release --bin nyx finder_speed -- --ignored --nocapture</code></td><td>Times the finder on 500,000 made-up paths</td></tr>
 <tr><td class="wrap"><code>cargo test --release search_speed -- --ignored --nocapture</code></td><td>Times text search in <code>NYX_SEARCH_DIRS</code> for <code>NYX_SEARCH_QUERY</code></td></tr>
 <tr><td class="wrap"><code>cargo test --release page_find_growth -- --ignored --nocapture</code></td><td>Times <code>nyx web read --find</code> on pages of three sizes, and fails when the time grows much faster than the page</td></tr>
+<tr><td class="wrap"><code>cargo test --release save_speed -- --ignored --nocapture</code></td><td>Times saving the web history and the session, in a temporary folder: about a minute</td></tr>
 <tr><td class="wrap"><code>cargo test --release sidebar_layout_cost -- --ignored --nocapture</code></td><td>Times the layout with and without a sidebar</td></tr>
 <tr><td class="wrap"><code>NYX_FULL_SWEEP=1 cargo test trays_hold_at_every_width -- --ignored</code></td><td>Lays out the tab bar at every width: a few minutes</td></tr>
 <tr><td class="wrap"><code>NYX_PICTURES=DIR cargo test pictures_of_the_menu -- --ignored</code></td><td>Draws the title bar, its menu, an address row and a tip into <code>DIR</code> as PPM files</td></tr>

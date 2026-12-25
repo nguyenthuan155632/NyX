@@ -282,6 +282,9 @@ pub fn new_key() -> String {
 }
 
 #[cfg(test)]
+mod save_speed;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
