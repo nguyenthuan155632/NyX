@@ -262,8 +262,8 @@ struct Keeps {
     /// The name its history and scroll are saved under (see `webstores`);
     /// empty for a private page, of which nothing is saved.
     state: String,
-    /// What was saved last under it, by its hash.
-    saved: Option<u64>,
+    /// What is there under it.
+    disk: webstores::OnDisk,
     /// Opened from the session: goes on where it was when it first loads.
     restores: bool,
     /// The first page from the session was visited in an earlier run.

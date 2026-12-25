@@ -323,7 +323,7 @@
 <tr><td><code>site-permissions.json</code></td><td><code>{"sites": {HOST: {…}}}</code></td><td>No settings: every site asks</td></tr>
 <tr><td><code>web-state/KEY</code></td><td>WebKit's archive of a pane's history and scroll</td><td>The page loads at its address</td></tr>
 </table>
-<p>Times are seconds since 1970. The key of a state is 32 hex digits. It comes back from the session file, which anybody may have edited, so <code>state_key</code> checks it before it names a file. A state over 8 MB is not kept, nor is the one before it, as that would lead to where the pane no longer is. States of panes that are gone are swept when the session is saved.</p>
+<p>Times are seconds since 1970. The key of a state is 32 hex digits. It comes back from the session file, which anybody may have edited, so <code>state_key</code> checks it before it names a file. A state over 8 MB is not kept, nor is the one before it, as that would lead to where the pane no longer is. A state that could not be written or removed is tried again the next time the session is saved. States of panes that are gone are swept when the session is saved.</p>
 <h3>History and suggestions</h3>
 <p class="src">Source: <code>src/webhistory.rs</code></p>
 <p><code>History</code> has each address once, by time, at most 20,000. Only <code>http</code> and <code>https</code> addresses of up to 2,048 characters are kept: a cut one would lead elsewhere. Titles are cut at 300 characters. <code>retitle</code> takes a title that came later without counting a visit. A page the person visited stays the person's, also when an agent visits it.</p>

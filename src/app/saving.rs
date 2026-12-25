@@ -75,7 +75,6 @@ impl App {
     /// Saves where the web panes named in `states` are, those that have a
     /// view: one not shown since the start is still where its file says.
     fn keep_states(&mut self, states: &std::collections::HashSet<&str>) {
-        use std::hash::{DefaultHasher, Hash, Hasher};
         for (id, browser) in &self.browsers {
             let Some(web) = self.panes.get_mut(id).and_then(|p| p.web.as_mut()) else {
                 continue;
@@ -83,21 +82,7 @@ impl App {
             if web.private() || !states.contains(web.keeps.state.as_str()) {
                 continue;
             }
-            let Some(bytes) = browser.state_bytes() else {
-                // What was saved is where the page no longer is, unless it
-                // only crashed there.
-                if !browser.is_dead() && web.keeps.saved.take().is_some() {
-                    self.stores.drop_state(&web.keeps.state);
-                }
-                continue;
-            };
-            let mut hash = DefaultHasher::new();
-            bytes.hash(&mut hash);
-            let hash = Some(hash.finish());
-            if web.keeps.saved != hash {
-                self.stores.keep_state(&web.keeps.state, &bytes);
-                web.keeps.saved = hash;
-            }
+            self.stores.keep_state(&web.keeps.state, browser.state_bytes().as_deref(), browser.is_dead(), &mut web.keeps.disk);
         }
     }
 

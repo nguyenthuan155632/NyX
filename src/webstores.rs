@@ -8,6 +8,7 @@
 //! itself.
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -147,25 +148,39 @@ impl WebStores {
         std::fs::read(path).ok()
     }
 
-    /// One that is too big is not kept, nor is the one before it: that says
-    /// where the pane no longer is.
-    pub fn keep_state(&self, key: &str, bytes: &[u8]) {
-        if bytes.len() as u64 > MOST_STATE {
-            self.drop_state(key);
-        } else if let Some(path) = self.state_path(key)
-            && let Err(err) = write(&path, bytes)
-        {
-            eprintln!("nyx: cannot save where a web page was: {err}");
+    /// Brings the file of the web pane `key` up to `state`, where its page is
+    /// now. `None`: it cannot tell, so what was kept says where it no longer
+    /// is, unless it only crashed there (`dead`). `disk` changes only with the
+    /// file: what fails is done the next time.
+    pub fn keep_state(&self, key: &str, state: Option<&[u8]>, dead: bool, disk: &mut OnDisk) {
+        let Some(path) = self.state_path(key) else {
+            return;
+        };
+        // One that is too big is not kept, nor is the one before it.
+        if let Some(bytes) = state.filter(|b| b.len() as u64 <= MOST_STATE) {
+            let now = OnDisk::State(hash(bytes));
+            if *disk != now {
+                match write(&path, bytes) {
+                    Ok(()) => *disk = now,
+                    Err(err) => eprintln!("nyx: cannot save where a web page was: {err}"),
+                }
+            }
+            return;
         }
-    }
-
-    /// Nothing is known any more of where the web pane `key` is.
-    pub fn drop_state(&self, key: &str) {
-        if let Some(path) = self.state_path(key)
-            && let Err(err) = std::fs::remove_file(&path)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!("nyx: cannot remove where a web page was: {err}");
+        let remove = match disk {
+            OnDisk::Unknown => state.is_some(),
+            OnDisk::State(_) => state.is_some() || !dead,
+            OnDisk::Stale => true,
+            OnDisk::Nothing => false,
+        };
+        if remove {
+            *disk = match std::fs::remove_file(&path) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    eprintln!("nyx: cannot remove where a web page was: {err}");
+                    OnDisk::Stale
+                }
+                _ => OnDisk::Nothing,
+            };
         }
     }
 
@@ -184,6 +199,27 @@ impl WebStores {
     fn state_path(&self, key: &str) -> Option<PathBuf> {
         Some(self.dir.as_deref()?.join(STATES).join(Path::new(state_key(key)?)))
     }
+}
+
+/// What is on disk of where a web pane was, as far as this run knows: what
+/// was done there, not what was tried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnDisk {
+    /// Nothing was done yet: there may be a file of the run before.
+    #[default]
+    Unknown,
+    /// The state with this hash.
+    State(u64),
+    /// Nothing.
+    Nothing,
+    /// A state from where the pane no longer is, which could not be removed.
+    Stale,
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    bytes.hash(&mut hash);
+    hash.finish()
 }
 
 const HISTORY: &str = "history.json";
@@ -271,7 +307,7 @@ mod tests {
         owner.save();
         std::fs::write(dir.join(BOOKMARKS), "not a list").unwrap();
         let key = new_key();
-        owner.keep_state(&key, b"here");
+        keep(&owner, &key, b"here");
         let mut guest = WebStores::load(Some(dir.clone()), false);
         assert_eq!(guest.history.entries().count(), 1);
         guest.history.visit("https://b.test/", "", 6, false);
@@ -281,7 +317,10 @@ mod tests {
         guest.downloaded(Instant::now());
         assert_eq!(guest.due(), None);
         guest.save();
-        guest.keep_state(&new_key(), b"there");
+        let mut disk = OnDisk::default();
+        guest.keep_state(&new_key(), Some(b"there"), false, &mut disk);
+        guest.keep_state(&key, Some(&vec![7; MOST_STATE as usize + 1]), false, &mut disk);
+        assert_eq!(disk, OnDisk::Unknown, "nothing was done");
         guest.sweep_states(&HashSet::new());
         assert_eq!(WebStores::load(Some(dir.clone()), false).history.entries().count(), 1);
         assert_eq!(std::fs::read(dir.join(BOOKMARKS)).unwrap(), b"not a list", "not set aside either");
@@ -295,14 +334,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Keeps `bytes` for a pane of which nothing was kept yet.
+    fn keep(s: &WebStores, key: &str, bytes: &[u8]) -> OnDisk {
+        let mut disk = OnDisk::default();
+        s.keep_state(key, Some(bytes), false, &mut disk);
+        disk
+    }
+
+    /// Does `act` while nothing can be written to the states in `dir`, nor
+    /// removed: a file has their folder's place.
+    fn out_of_reach(dir: &Path, act: impl FnOnce()) {
+        let (states, away) = (dir.join(STATES), dir.join("away"));
+        std::fs::create_dir_all(&states).unwrap();
+        std::fs::rename(&states, &away).unwrap();
+        std::fs::write(&states, "in the way").unwrap();
+        act();
+        std::fs::remove_file(&states).unwrap();
+        std::fs::rename(&away, &states).unwrap();
+    }
+
     #[test]
     fn a_state_is_kept_for_its_pane_until_it_is_swept() {
         let dir = folder("state");
         let s = WebStores::load(Some(dir.clone()), true);
         let (a, b) = (new_key(), new_key());
         assert_ne!(a, b);
-        s.keep_state(&a, &[0, 159, 146, 150]);
-        s.keep_state(&b, b"b");
+        keep(&s, &a, &[0, 159, 146, 150]);
+        keep(&s, &b, b"b");
         assert_eq!(mode(&dir.join(STATES).join(&a)), 0o600);
         assert_eq!(s.state(&a).as_deref(), Some(&[0, 159, 146, 150][..]));
         s.sweep_states(&HashSet::from([a.as_str()]));
@@ -313,24 +371,119 @@ mod tests {
     }
 
     #[test]
+    fn a_state_that_could_not_be_written_is_written_the_next_time() {
+        let dir = folder("write");
+        let s = WebStores::load(Some(dir.clone()), true);
+        let key = new_key();
+        let mut disk = OnDisk::default();
+        let mut save = |state: &[u8]| s.keep_state(&key, Some(state), false, &mut disk);
+        out_of_reach(&dir, || save(b"one"));
+        assert_eq!(s.state(&key), None);
+        save(b"one");
+        assert_eq!(s.state(&key).as_deref(), Some(&b"one"[..]));
+        // Kept now: not written a third time.
+        std::fs::remove_file(dir.join(STATES).join(&key)).unwrap();
+        save(b"one");
+        assert_eq!(s.state(&key), None);
+        // One that is there stays when the next cannot take its place.
+        save(b"two");
+        out_of_reach(&dir, || save(b"three"));
+        assert_eq!(s.state(&key).as_deref(), Some(&b"two"[..]));
+        save(b"three");
+        assert_eq!(s.state(&key).as_deref(), Some(&b"three"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_that_could_not_be_removed_is_removed_the_next_time() {
+        let dir = folder("remove");
+        let s = WebStores::load(Some(dir.clone()), true);
+        let key = new_key();
+        let mut disk = keep(&s, &key, b"one");
+        let mut save = |state: Option<&[u8]>, dead| s.keep_state(&key, state, dead, &mut disk);
+        out_of_reach(&dir, || save(None, false));
+        assert!(s.state(&key).is_some());
+        save(None, false);
+        assert_eq!(s.state(&key), None);
+        // The page is back where it was: that is written again.
+        save(Some(b"one"), false);
+        assert_eq!(s.state(&key).as_deref(), Some(&b"one"[..]));
+        // It left, and crashed since: it did not crash where the file says.
+        out_of_reach(&dir, || save(None, false));
+        save(None, true);
+        assert_eq!(s.state(&key), None);
+        // One that somebody else removed is removed.
+        save(Some(b"one"), false);
+        std::fs::remove_file(dir.join(STATES).join(&key)).unwrap();
+        save(None, false);
+        assert_eq!(disk, OnDisk::Nothing);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_that_crashed_is_kept_where_it_was() {
+        let dir = folder("dead");
+        let s = WebStores::load(Some(dir.clone()), true);
+        let key = new_key();
+        let mut disk = keep(&s, &key, b"one");
+        s.keep_state(&key, None, true, &mut disk);
+        assert!(s.state(&key).is_some());
+        // What came after could not be written: the last known still counts.
+        out_of_reach(&dir, || s.keep_state(&key, Some(b"two"), false, &mut disk));
+        s.keep_state(&key, None, true, &mut disk);
+        assert_eq!(s.state(&key).as_deref(), Some(&b"one"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_state_too_big_to_keep_leaves_no_older_one() {
         let dir = folder("big");
         let s = WebStores::load(Some(dir.clone()), true);
         let (a, b) = (new_key(), new_key());
-        s.keep_state(&a, b"before");
-        s.keep_state(&b, b"b");
+        let mut disk = keep(&s, &a, b"before");
+        keep(&s, &b, b"b");
         let most = vec![7; MOST_STATE as usize];
-        s.keep_state(&a, &most);
+        let more = vec![7; MOST_STATE as usize + 1];
+        s.keep_state(&a, Some(&most), false, &mut disk);
         assert_eq!(s.state(&a), Some(most));
-        s.keep_state(&a, &vec![7; MOST_STATE as usize + 1]);
-        assert_eq!(s.state(&a), None);
-        assert!(!dir.join(STATES).join(&a).exists() && s.state(&b).is_some());
-        s.drop_state(&a);
-        // One that only reads removes nothing.
-        WebStores::load(Some(dir.clone()), false).drop_state(&b);
-        assert!(s.state(&b).is_some());
-        s.drop_state(&b);
-        assert_eq!(s.state(&b), None);
+        let path = dir.join(STATES).join(&a);
+        out_of_reach(&dir, || s.keep_state(&a, Some(&more), false, &mut disk));
+        assert!(path.exists());
+        s.keep_state(&a, Some(&more), false, &mut disk);
+        assert!(!path.exists() && s.state(&b).is_some());
+        // Small enough again, and the same as before.
+        s.keep_state(&a, Some(b"before"), false, &mut disk);
+        assert_eq!(s.state(&a).as_deref(), Some(&b"before"[..]));
+        s.keep_state(&a, Some(&more), false, &mut disk);
+        s.keep_state(&a, Some(b"before"), false, &mut disk);
+        assert_eq!(s.state(&a).as_deref(), Some(&b"before"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_of_the_run_before_is_there_until_its_page_has_moved_on() {
+        let dir = folder("before");
+        let s = WebStores::load(Some(dir.clone()), true);
+        let key = new_key();
+        let restored = || {
+            keep(&s, &key, b"before");
+            OnDisk::default()
+        };
+        // Its page did not come yet, or crashed at once.
+        let mut disk = restored();
+        s.keep_state(&key, None, false, &mut disk);
+        s.keep_state(&key, None, true, &mut disk);
+        assert!(s.state(&key).is_some());
+        // It has too much to keep: the file is removed though this run did
+        // not write it, and one that stays is not forgotten.
+        let more = vec![7; MOST_STATE as usize + 1];
+        out_of_reach(&dir, || s.keep_state(&key, Some(&more), false, &mut disk));
+        assert!(s.state(&key).is_some());
+        s.keep_state(&key, None, false, &mut disk);
+        assert_eq!(s.state(&key), None);
+        disk = restored();
+        s.keep_state(&key, Some(&more), false, &mut disk);
+        assert_eq!(s.state(&key), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -343,7 +496,7 @@ mod tests {
         }
         let dir = folder("outside");
         let s = WebStores::load(Some(dir.clone()), true);
-        s.keep_state("../history.json", b"x");
+        keep(&s, "../history.json", b"x");
         assert!(!dir.join(HISTORY).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
