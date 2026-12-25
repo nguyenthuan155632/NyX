@@ -53,6 +53,8 @@ pub mod filepanel;
 #[cfg(test)]
 pub mod compare;
 #[cfg(test)]
+pub mod framecosts;
+#[cfg(test)]
 pub mod testsite;
 pub mod view;
 

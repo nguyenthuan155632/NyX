@@ -6,6 +6,7 @@ use super::*;
 use crate::browsing::{Command, Effect, Engine as Kind, Page, Profile, Shared, Window as Opens, parse_command};
 use crate::webview::browser::Dialog;
 use crate::webview::compare::{self, Both};
+use crate::webview::framecosts::{self, Costs};
 use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 #[path = "tests_more.rs"]
@@ -1192,6 +1193,19 @@ impl Both for Rig {
         self.send(Msg::Shot { tag: OWN });
         self.until(Duration::from_secs(1), |rig| rig.own.take()).ok_or("no picture came")?
     }
+}
+
+impl Costs for Rig {
+    fn main_thread(&mut self) -> Option<[Duration; 2]> {
+        None
+    }
+}
+
+/// What pictures cost of a page that is not in view, as `framecosts` says.
+#[test]
+#[ignore = "measures"]
+fn chrome_frames() {
+    framecosts::frames(&mut Rig::new());
 }
 
 /// The tasks of the comparison named in `NYX_COMPARE_TASKS`, each in a Chrome of

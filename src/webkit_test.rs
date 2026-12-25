@@ -89,6 +89,7 @@ mod real {
     use crate::browsing::{Answer, Effect, Page, Profile, Shared, Window as Opens, parse_command};
     use crate::webview::browser::{self, Browser, Dialog, Event};
     use crate::webview::compare::{self, Both};
+    use crate::webview::framecosts::{self, Costs};
     use crate::webview::testsite::{self, Drives, Folder, Server};
     use crate::webview::{Frame, nsstring};
 
@@ -104,6 +105,8 @@ mod real {
         folder: Folder,
         snapshots: Vec<Duration>,
         asked: Option<Instant>,
+        /// How long the main thread worked in the turn that took it longest.
+        longest: Duration,
         /// The person may be asked something.
         asks: bool,
         /// The dialogs the page waits in, for the person to answer.
@@ -164,6 +167,7 @@ mod real {
                 folder: Folder::new(),
                 snapshots: Vec::new(),
                 asked: None,
+                longest: Duration::ZERO,
                 asks: false,
                 dialogs: Vec::new(),
                 own: None,
@@ -292,6 +296,12 @@ mod real {
 
         /// Lets things happen for a moment.
         fn pass(&mut self) {
+            let before = worked();
+            self.turn();
+            self.longest = self.longest.max(worked() - before);
+        }
+
+        fn turn(&mut self) {
             // SAFETY: Foundation's messages, on the main thread.
             autoreleasepool(|_| unsafe {
                 let turns: Retained<AnyObject> = msg_send_id![class!(NSRunLoop), currentRunLoop];
@@ -375,6 +385,12 @@ mod real {
         }
     }
 
+    impl Costs for Rig {
+        fn main_thread(&mut self) -> Option<[Duration; 2]> {
+            Some([worked(), std::mem::take(&mut self.longest)])
+        }
+    }
+
     impl Both for Rig {
         fn pids(&self) -> compare::Pids {
             compare::Pids::These(engine_pids(self))
@@ -444,7 +460,8 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 5] = [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs)];
+        let tests: [(&str, Test); 6] =
+            [("draws", draws), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -531,6 +548,16 @@ mod real {
         let pids = engine_pids(rig);
         assert!(pids.len() == 2, "WebKit's processes");
         [of(std::process::id() as i32), pids.into_iter().map(of).sum()]
+    }
+
+    /// The processor time this thread, the main one, spent so far.
+    fn worked() -> Duration {
+        let mut at = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: fills the struct it is given.
+        unsafe {
+            libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut at);
+        }
+        Duration::new(at.tv_sec as u64, at.tv_nsec as u32)
     }
 
     /// WebKit's processes that draw the page.
