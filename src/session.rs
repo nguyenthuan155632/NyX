@@ -565,9 +565,13 @@ fn keep_dir(dir: &Path, is_local: impl Fn(&Path) -> bool, is_dir: impl Fn(&Path)
 /// Write `text` as the saved session, or remove the file when `None`. The
 /// file is replaced in one step, so a crash never leaves half of it.
 pub fn store(text: Option<&str>) -> std::io::Result<()> {
-    let path = path().ok_or_else(|| std::io::Error::other("no data directory"))?;
+    store_at(&path().ok_or_else(|| std::io::Error::other("no data directory"))?, text)
+}
+
+/// `store` for the session file `path`.
+pub fn store_at(path: &Path, text: Option<&str>) -> std::io::Result<()> {
     let Some(text) = text else {
-        return match std::fs::remove_file(&path) {
+        return match std::fs::remove_file(path) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
             _ => Ok(()),
         };
@@ -576,7 +580,7 @@ pub fn store(text: Option<&str>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(".session.toml.tmp");
     std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path).inspect_err(|_| {
+    std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
 }

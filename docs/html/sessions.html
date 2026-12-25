@@ -164,7 +164,7 @@ panes = [
 <li>The state of web pages is written beside it.</li>
 <li>If the text is the same as last time, nothing is written. Otherwise <code>session::store</code> writes the temporary file and renames it, so a crash never leaves half a file.</li>
 </ol>
-<p>It is also saved when the app exits. <code>clear_session</code> removes the file when the last window is closed by hand.</p>
+<p>It is also saved when the app exits. <code>clear_session</code> removes the file when the last window is closed by hand, and then where its web pages were (<code>web-state</code>). If the file cannot be removed, those stay too: the next start opens that session.</p>
 <p>Directories are not polled for this. NyX learns of a <code>cd</code> from the lookups for the <a href="status-bar.html">status bar</a> and from the shell's prompt marks.</p>
 <h3>What the editor tells</h3>
 <p>NyX's editor reports what it has open with user variables (<code>OSC 1337 ; SetUserVar</code>).</p>

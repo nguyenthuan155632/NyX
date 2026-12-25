@@ -63,11 +63,8 @@ impl App {
         if self.session_text.as_ref() == Some(&text) {
             return;
         }
-        match session::store(Some(&text)) {
-            Ok(()) => {
-                self.session_text = Some(text);
-                self.stores.sweep_states(&states);
-            }
+        match store_session(self.config.restore_session, Some(&text), &states, &self.stores, session::store) {
+            Ok(()) => self.session_text = Some(text),
             Err(err) => eprintln!("nyx: cannot save session: {err}"),
         }
     }
@@ -102,12 +99,9 @@ impl App {
     pub(super) fn clear_session(&mut self) {
         self.session_due = None;
         self.session_text = None;
-        if self.config.restore_session
-            && let Err(err) = session::store(None)
-        {
+        if let Err(err) = store_session(self.config.restore_session, None, &Default::default(), &self.stores, session::store) {
             eprintln!("nyx: cannot clear session: {err}");
         }
-        self.stores.sweep_states(&Default::default());
     }
 
     /// Open the windows of a saved session. False if none could be opened.
@@ -263,6 +257,24 @@ impl App {
     }
 }
 
+/// Has `store` put `text` in the place of the session file (`None`: there is
+/// no session any more), when NyX keeps one (`restore`), and then removes where
+/// web pages were, but for `states`, which `text` names. Not when the file of
+/// before is still there: it names others, and is what opens next.
+fn store_session(
+    restore: bool,
+    text: Option<&str>,
+    states: &std::collections::HashSet<&str>,
+    stores: &webstores::WebStores,
+    store: impl FnOnce(Option<&str>) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if restore {
+        store(text)?;
+    }
+    stores.sweep_states(states);
+    Ok(())
+}
+
 /// Outer position and inner size of a window, in points.
 pub(super) fn window_frame(window: &Window) -> Option<Frame> {
     let scale = window.scale_factor();
@@ -282,4 +294,123 @@ pub(super) fn window_frame(window: &Window) -> Option<Frame> {
 /// system place it when no such frame is known.
 pub(crate) fn frame_to_save(current: Option<Frame>, fullscreen: bool, windowed: Option<Frame>) -> Option<Frame> {
     if fullscreen { windowed } else { current }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use webstores::{OnDisk, WebStores, new_key};
+
+    /// An empty folder of the test's own.
+    fn folder(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nyx-saving-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A session with one web page, which was where the state `key` says.
+    fn with_page(key: &str) -> Session {
+        let page = session::WebPage { url: "https://a.test/".into(), agent: false, chrome: false, state: key.into() };
+        let tab = TabState::capture(&Tree::new(1), 1, None, |_| session::Saved::Web(None, page.clone()));
+        Session::new(vec![WindowState { frame: None, sidebar: None, git: None, active: 0, tabs: vec![tab] }])
+    }
+
+    /// Saves `session` as the file in `dir`.
+    fn save(dir: &Path, stores: &WebStores, session: &Session) -> PathBuf {
+        let file = dir.join("session.toml");
+        let store = |text: Option<&str>| session::store_at(&file, text);
+        store_session(true, session.to_text().as_deref(), &session.web_states().collect(), stores, store).unwrap();
+        file
+    }
+
+    /// The same, after where its pages are.
+    fn saved(dir: &Path, stores: &WebStores, session: &Session) -> PathBuf {
+        for key in session.web_states() {
+            stores.keep_state(key, Some(b"there"), false, &mut OnDisk::default());
+        }
+        save(dir, stores, session)
+    }
+
+    /// The session in `file` when each state it names is there.
+    fn whole(file: &Path, stores: &WebStores) -> Option<Session> {
+        let session = Session::parse(&std::fs::read_to_string(file).ok()?)?;
+        let whole = session.web_states().all(|key| stores.state(key).is_some());
+        whole.then_some(session)
+    }
+
+    fn refused(_: Option<&str>) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+
+    #[test]
+    fn a_session_that_could_not_be_removed_keeps_the_states_of_its_pages() {
+        let dir = folder("clear");
+        let stores = WebStores::load(Some(dir.clone()), true);
+        let (key, none) = (new_key(), HashSet::new());
+        let session = with_page(&key);
+        let file = saved(&dir, &stores, &session);
+        assert!(store_session(true, None, &none, &stores, refused).is_err());
+        assert_eq!(whole(&file, &stores), Some(session));
+        // The next time it can be: both go.
+        let clear = || store_session(true, None, &none, &stores, |text| session::store_at(&file, text));
+        clear().unwrap();
+        assert!(!file.exists() && stores.state(&key).is_none());
+        // No file at all is as good as one removed.
+        stores.keep_state(&key, Some(b"left over"), false, &mut OnDisk::default());
+        clear().unwrap();
+        assert_eq!(stores.state(&key), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_session_takes_the_states_of_the_old_one_with_it_only_once_it_is_there() {
+        let dir = folder("replace");
+        let stores = WebStores::load(Some(dir.clone()), true);
+        let (old, new) = (new_key(), new_key());
+        let before = with_page(&old);
+        let file = saved(&dir, &stores, &before);
+        let after = with_page(&new);
+        let text = after.to_text();
+        let states = HashSet::from([new.as_str()]);
+        assert!(store_session(true, text.as_deref(), &states, &stores, refused).is_err());
+        assert_eq!(whole(&file, &stores), Some(before));
+        saved(&dir, &stores, &after);
+        assert_eq!(whole(&file, &stores), Some(after));
+        assert_eq!(stores.state(&old), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The editors of a quit close the last window with a session to keep:
+    /// the one from before they closed.
+    #[test]
+    fn a_quit_keeps_the_session_and_its_pages_though_all_windows_are_closed() {
+        let dir = folder("quit");
+        let stores = WebStores::load(Some(dir.clone()), true);
+        let session = with_page(&new_key());
+        let file = saved(&dir, &stores, &session);
+        let mut quit = closing::QuitSession::default();
+        quit.begin(|| session.clone());
+        // The pages went with their windows: nothing more is known of them.
+        save(&dir, &stores, &quit.to_save(|| Session::new(Vec::new())));
+        assert_eq!(whole(&file, &stores), Some(session));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_session_to_keep_only_the_owner_removes_the_states() {
+        let dir = folder("off");
+        let stores = WebStores::load(Some(dir.clone()), true);
+        let (key, none) = (new_key(), HashSet::new());
+        let file = saved(&dir, &stores, &with_page(&key));
+        let untouched = |_: Option<&str>| panic!("the session is not kept");
+        let guest = WebStores::load(Some(dir.clone()), false);
+        store_session(false, None, &none, &guest, untouched).unwrap();
+        assert!(whole(&file, &stores).is_some());
+        // The session of before it was turned off stays as it is.
+        store_session(false, None, &none, &stores, untouched).unwrap();
+        assert!(file.exists() && stores.state(&key).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

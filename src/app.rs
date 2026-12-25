@@ -295,7 +295,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.save_session();
         if !self.config.restore_session {
             // Of the sessions before that was turned off.
-            self.stores.sweep_states(&Default::default());
+            self.clear_session();
         }
         self.end_downloads();
         self.stores.save();
