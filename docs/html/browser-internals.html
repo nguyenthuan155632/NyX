@@ -330,7 +330,7 @@
 <p><code>suggest</code> runs on each key over the whole history. It lowers each entry into one buffer that is used again, and keeps only the best few, so no entry costs an allocation and nothing is sorted.</p>
 <h3>Bookmarks</h3>
 <p class="src">Source: <code>src/bookmarks.rs</code></p>
-<p>A flat list in the order they were added, each address once, at most 5,000. When it is full none is dropped. <code>load</code> sets a broken file aside, as nobody can visit bookmarks back into being. <code>glance</code> is for a NyX that may not write.</p>
+<p>A flat list in the order they were added, each address once. From 5,000 on no more are added. None is ever dropped, so there can be more: a file read late is joined with what was added meanwhile. <code>load</code> sets a broken file aside, as nobody can visit bookmarks back into being. <code>glance</code> is for a NyX that may not write.</p>
 <h3>Site settings</h3>
 <p class="src">Source: <code>src/sitesettings.rs</code></p>
 <pre><code>{

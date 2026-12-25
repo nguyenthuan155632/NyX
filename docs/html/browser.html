@@ -304,7 +304,7 @@
 <h2>Bookmarks</h2>
 <p class="src">Source: <code>src/bookmarks.rs</code></p>
 <p><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd> or the star keeps the page you are on, and takes it out again. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>B</kbd> lists the bookmarks, with the <a href="#keys-of-the-lists">keys of the lists</a>. (<kbd>⌘</kbd><kbd>D</kbd> splits the pane, as everywhere in NyX.)</p>
-<p>There is room for 5,000 bookmarks. When they are full, no more are added. There are no folders.</p>
+<p>There is room for 5,000 bookmarks. When they are full, no more are added, but none is ever dropped: see <a href="#where-things-are-stored">what happens to a file that cannot be read</a>. There are no folders.</p>
 
 <h2>Downloads</h2>
 <p class="src">Source: <code>src/webdownloads.rs</code>, <code>src/app/webasks.rs</code></p>
@@ -509,7 +509,7 @@ block_ads = true</code></pre>
 <tr><td>Downloaded files</td><td>Your Downloads folder</td><td></td></tr>
 </table>
 <p>Cookies and site data of WebKit pages are in WebKit's own store for NyX. Use <a href="#clearing-browsing-data">Clear…</a> to remove them.</p>
-<p>When several NyX run at once, the first one writes these files. What you do in the others is not kept. A damaged <code>bookmarks.json</code> is not thrown away: it is renamed to <code>bookmarks.json.broken</code>, or to <code>bookmarks.json.broken-2</code> and so on if there is one already. One that cannot be read stays as it is. Until it can be, bookmarks you add are not saved, and the status bar says so.</p>
+<p>When several NyX run at once, the first one writes these files. What you do in the others is not kept. A damaged <code>bookmarks.json</code> is not thrown away: it is renamed to <code>bookmarks.json.broken</code>, or to <code>bookmarks.json.broken-2</code> and so on if there is one already. One that cannot be read stays as it is. Until it can be, bookmarks you add are not saved, and the status bar says so. Then they come after those of the file, all of them, even when that makes more than 5,000.</p>
 
 <h2>Not there yet</h2>
 <ul>

@@ -209,7 +209,11 @@ They are in `bookmarks.json`. If that file is damaged, NyX starts a new one and
 keeps the old one beside it as `bookmarks.json.broken`, the next as
 `bookmarks.json.broken-2` and so on. A file that cannot be read stays as it is.
 Until it can be, what you add is only in the running NyX, and the status bar
-says that it is not saved.
+says that it is not saved. Then it comes after the ones in the file.
+
+There is room for 5,000. When they are full no more are added, but none is ever
+dropped: if those of a file read late and your new ones are more than that, all
+are kept, and the status bar says so.
 
 ## Find in page
 

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::bookmarks::{Bookmarks, Io};
+use crate::bookmarks::{self, Bookmarks, Io};
 use crate::files::write;
 use crate::sitesettings::Sites;
 use crate::webdownloads::Downloads;
@@ -160,18 +160,23 @@ impl WebStores {
                 false
             }
         };
+        let mut says = Vec::new();
         if self.unsaved.bookmarks {
             let held = self.bookmarks.held();
             let done = self.bookmarks.save(&dir.join(BOOKMARKS), &self.io);
             if held && !self.bookmarks.held() {
                 // Those of the file came to those added here.
                 self.rev += 1;
+                let count = self.bookmarks.list().len();
+                if count > bookmarks::CAP {
+                    says.push(format!("You have {count} bookmarks, and there is room for {}: all are kept, but no more are added", bookmarks::CAP));
+                }
             }
             // Once for each change, not with each page visited after it.
             if let Err(err) = &done
                 && std::mem::take(&mut self.unsaved.untold)
             {
-                self.says = Some(not_saved(err));
+                says.push(not_saved(err));
             }
             self.unsaved.bookmarks = !told("the bookmarks", done);
         }
@@ -180,6 +185,9 @@ impl WebStores {
         }
         if self.unsaved.downloads {
             self.unsaved.downloads = !told("the list of downloads", self.downloads.save(&dir.join(DOWNLOADS)));
+        }
+        for what in says {
+            self.tell(what);
         }
     }
 
@@ -191,6 +199,13 @@ impl WebStores {
         if self.writer.as_ref().is_some_and(|w| !w.save_now(&self.history, most)) {
             eprintln!("nyx: cannot save the web history: the disk takes too long");
         }
+    }
+
+    fn tell(&mut self, what: String) {
+        self.says = Some(match self.says.take() {
+            Some(before) => format!("{before}. {what}"),
+            None => what,
+        });
     }
 
     /// Where the web pane `key` was, as `keep_state` wrote it.
@@ -443,6 +458,30 @@ mod tests {
         assert_eq!(marked(&s), all);
         assert_eq!(s.says(), None);
         assert_eq!(marked(&WebStores::load(Some(dir.clone()), true)), all);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_that_do_not_fit_beside_those_of_the_file_are_kept_and_told() {
+        let dir = folder("many");
+        let path = dir.join(BOOKMARKS);
+        let old: Vec<_> = (0..bookmarks::CAP).map(|i| serde_json::json!({ "url": format!("https://old.test/{i}") })).collect();
+        std::fs::write(&path, serde_json::json!({ "bookmarks": old }).to_string()).unwrap();
+        let mut s = WebStores::load_with(Some(dir.clone()), true, Io { read: |_| refuses(), ..Io::default() });
+        edit(&mut s, "https://new.test/");
+        assert!(s.says().is_some());
+        s.io = Io::default();
+        s.save();
+        assert!(s.says().is_some_and(|w| w.starts_with("You have 5001 bookmarks, and there is room for 5000: all are kept")));
+        for s in [&s, &WebStores::load(Some(dir.clone()), true)] {
+            assert_eq!(marked(s).len(), bookmarks::CAP + 1);
+            assert_eq!(marked(s).last(), Some(&"https://new.test/"));
+        }
+        // Told once.
+        s.bookmarks.remove("https://old.test/0");
+        s.bookmarked(Instant::now());
+        s.save();
+        assert_eq!((s.says(), marked(&s).len()), (None, bookmarks::CAP));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

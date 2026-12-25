@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::files::{rename_new, write};
 use crate::webhistory::{Query, kept, title};
 
-/// Most bookmarks kept. When it is full no more are added: none is dropped
-/// that the person did not remove.
+/// How many bookmarks there is room for. When it is full no more are added:
+/// none is dropped that the person did not remove, so there are more when some
+/// were added while the file could not be read, or the file has more.
 pub const CAP: usize = 5_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,11 +78,8 @@ impl Bookmarks {
         match list {
             Some(list) => {
                 let new = std::mem::replace(&mut self.bookmarks, list.bookmarks);
-                for b in new {
-                    if self.bookmarks.len() < CAP && !self.has(&b.url) {
-                        self.bookmarks.push(b);
-                    }
-                }
+                let there: HashSet<String> = self.bookmarks.iter().map(|b| b.url.clone()).collect();
+                self.bookmarks.extend(new.into_iter().filter(|b| !there.contains(&b.url)));
             }
             None => {
                 let to = set_aside(path, io).map_err(|err| io::Error::other(format!("their file is broken and cannot be set aside: {err}")))?;
@@ -107,7 +105,6 @@ impl Bookmarks {
         let mut list = serde_json::from_slice::<Bookmarks>(text).ok()?;
         let mut seen = HashSet::new();
         list.bookmarks.retain(|b| kept(&b.url) && seen.insert(b.url.clone()));
-        list.bookmarks.truncate(CAP);
         for b in &mut list.bookmarks {
             b.title = title(&b.title);
         }
@@ -239,13 +236,13 @@ mod tests {
         assert!(full.toggle("https://new.test/", "", 1));
         assert_eq!(full.list().len(), CAP);
 
-        // A file with too many.
+        // A file with more loses none, and gets no other.
         let dir = folder("cap");
         let path = dir.join("bookmarks.json");
         save(&mut Bookmarks { bookmarks: (0..CAP + 5).map(mark).collect(), held: false }, &path);
-        let back = load(&path);
-        assert_eq!(back.list().len(), CAP);
-        assert!(back.has("https://a.test/0"));
+        let mut back = load(&path);
+        assert_eq!(back.list().len(), CAP + 5);
+        assert!(!back.toggle("https://new.test/", "", 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -318,6 +315,30 @@ mod tests {
         save(&mut b, &path);
         assert_eq!(urls(&load(&path)), ["https://new.test/"]);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_added_while_a_full_file_could_not_be_read_are_kept() {
+        let dir = folder("late-full");
+        let path = dir.join("bookmarks.json");
+        let mark = |i: usize| Bookmark { url: format!("https://a.test/{i}"), title: String::new(), added: 0 };
+        for (old, new, all) in [(CAP, 1, CAP + 1), (CAP - 1, 2, CAP + 1), (CAP - 2, 2, CAP)] {
+            save(&mut Bookmarks { bookmarks: (0..old).map(mark).collect(), held: false }, &path);
+            let (mut b, _) = Bookmarks::load(&path, &Io { read: |_| Err(io::ErrorKind::TimedOut.into()), ..Io::default() });
+            for i in 0..new {
+                assert!(b.toggle(&format!("https://new.test/{i}"), "", 1));
+            }
+            // One that is in the file too is not another one.
+            assert!(b.toggle("https://a.test/0", "", 1));
+            save(&mut b, &path);
+            // Also for the next start.
+            for b in [&b, &load(&path)] {
+                assert_eq!(b.list().len(), all, "{old} and {new}");
+                assert!((0..new).all(|i| b.has(&format!("https://new.test/{i}"))), "{old} and {new}");
+            }
+            assert_eq!(b.toggle("https://more.test/", "", 1), all < CAP);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
