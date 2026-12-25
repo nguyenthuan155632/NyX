@@ -386,6 +386,8 @@ fn verb(v: Verb) -> (&'static str, Glyph, Rgba) {
     match v {
         Verb::Open => ("Open", Glyph::Globe, PURPLE),
         Verb::Click => ("Click", Glyph::Pointer, PURPLE),
+        Verb::Hover => ("Hover", Glyph::Pointer, PURPLE),
+        Verb::Drag => ("Drag", Glyph::Pointer, PURPLE),
         Verb::Type => ("Type", Glyph::Letter, PURPLE),
         Verb::Press => ("Press", Glyph::Letter, PURPLE),
         Verb::Read => ("Read", Glyph::Lines, PURPLE),

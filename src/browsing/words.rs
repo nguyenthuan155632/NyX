@@ -1,4 +1,6 @@
+use super::mouse::told;
 use super::*;
+use crate::pagescript::mouse as script;
 
 /// Answers these tickets. Every reply goes through here: it is printed in a
 /// terminal as it is, so nothing in it may act on that terminal.
@@ -121,16 +123,24 @@ pub(super) fn differs(step: &webflow::Step, target: &Target) -> Option<String> {
             (step.submits != to).then(|| format!("the key sends {} now, and sent {} when this was saved", form(&to), form(&step.submits)))
         };
     };
+    let other = is_other(want, target).or_else(|| is_other(step.to.as_ref()?, target.to.as_deref()?));
+    if other.is_some() {
+        return other;
+    }
+    (step.submits != to).then(|| format!("{} sends {} now, and sent {} when this was saved", tidy(&want.words()), form(&to), form(&step.submits)))
+}
+
+/// Why `target` is not `want`, if it is not.
+fn is_other(want: &webfit::Element, target: &Target) -> Option<String> {
     let Some(seen) = &target.seen else { return Some("what was found is no longer what it was".into()) };
     let mut found = vec![seen.it.clone()];
     found.extend(seen.others.iter().cloned());
     let sought = webfit::Sought { found, ..webfit::Sought::default() };
     match webfit::choose(want, &sought) {
-        Ok(0) => {}
-        Ok(_) => return Some(format!("{} is another element now", tidy(&want.words()))),
-        Err(not) => return Some(not_it(want, &not, &sought)),
+        Ok(0) => None,
+        Ok(_) => Some(format!("{} is another element now", tidy(&want.words()))),
+        Err(not) => Some(not_it(want, &not, &sought)),
     }
-    (step.submits != to).then(|| format!("{} sends {} now, and sent {} when this was saved", tidy(&want.words()), form(&to), form(&step.submits)))
 }
 
 /// The site a form goes to, as a flow keeps it.
@@ -138,9 +148,12 @@ pub(super) fn goes_to(submit: &Submit) -> String {
     webflow::origin(&submit.action).unwrap_or_default()
 }
 
-/// The script of what lands on the page: a click or a key.
+/// The script of what lands on the page: what the mouse does, or a key.
 pub(super) fn lands(act: &Act) -> Option<String> {
     match act {
+        Act::Click { id, at, how, .. } if !how.is_plain() => Some(script::click_as(*id, at.as_ref().map(|at| (at.x, at.y)), how)),
+        Act::Hover(end) => Some(script::hover(end.id?, end.point())),
+        Act::Drag { from, to } => Some(script::drag(from.told(), &told(to))),
         Act::Click { id, at: Some(at), .. } => Some(pagescript::click_at(*id, at.x, at.y)),
         Act::Click { id, .. } => Some(pagescript::click(*id)),
         Act::Press { key, id, password, .. } => Some(pagescript::press(*id, *key, *password)),

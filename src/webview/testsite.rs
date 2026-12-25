@@ -127,6 +127,8 @@ pub trait Drives {
     /// The person takes the page over while this command is under way, once
     /// `then` says so; a second goes by after that. What the command said.
     fn taken_over(&mut self, words: &[&str], then: &dyn Fn() -> bool) -> String;
+    /// The person gives it back.
+    fn hands_back(&mut self);
 }
 
 /// Text that is only in a picture, a spinner and a caret that never stop, and
@@ -440,7 +442,7 @@ fn twins(v: &str) -> String {
 }
 
 /// Runs `nyx web flow` with `args`, its files in the folder of the test.
-fn flow(rig: &mut dyn Drives, args: &[&str], input: &str) -> String {
+pub fn flow(rig: &mut dyn Drives, args: &[&str], input: &str) -> String {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let folder = rig.file("data");
     let with = webflowrun::With { store: Store::new(&folder), most: None, input: &mut || Ok(input.to_string()), cwd: folder.clone() };

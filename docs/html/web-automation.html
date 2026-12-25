@@ -177,6 +177,10 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><td><code>read --ocr [REF]</code></td><td>The words in the picture of what is in view, or of one element</td></tr>
 <tr><td><code>click REF</code></td><td>Clicks a link, a button or any other element with a reference</td></tr>
 <tr><td><code>click --at X,Y</code></td><td>Clicks a point of what shows</td></tr>
+<tr><td><code>click … --double</code>, <code>click … --right</code></td><td>A double click; one with the right button, for the page's own menu</td></tr>
+<tr><td><code>click … --with KEYS</code></td><td>Clicks with <code>shift</code>, <code>command</code>, <code>option</code> or <code>control</code> held, or several with commas between</td></tr>
+<tr><td><code>hover REF</code>, <code>hover --at X,Y</code></td><td>Moves the mouse there and leaves it</td></tr>
+<tr><td><code>drag REF --to REF</code>, <code>--to X,Y</code>, <code>--by DX,DY</code></td><td>Drags an element onto another one, to a point, or so far. <code>--at X,Y</code> in place of the first REF</td></tr>
 <tr><td><code>click … --file PATH</code></td><td>Clicks and gives the page this file when it asks for one. Repeat for more files</td></tr>
 <tr><td><code>type REF TEXT</code></td><td>Puts TEXT into a field, or chooses it in a list</td></tr>
 <tr><td><code>press KEY [REF]</code></td><td>Presses a key on an element, or where the focus is</td></tr>
@@ -198,7 +202,7 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 </table>
 
 <h3>Options that go with a step</h3>
-<p>These go with <code>open</code>, <code>click</code>, <code>type</code>, <code>press</code>, <code>scroll</code>, <code>back</code>, <code>forward</code> and <code>reload</code>. Options with a value may be written with a space or with <code>=</code>, as in <code>--find="3 results"</code>.</p>
+<p>These go with <code>open</code>, <code>click</code>, <code>hover</code>, <code>drag</code>, <code>type</code>, <code>press</code>, <code>scroll</code>, <code>back</code>, <code>forward</code> and <code>reload</code>. Options with a value may be written with a space or with <code>=</code>, as in <code>--find="3 results"</code>.</p>
 <table>
 <tr><th>Option</th><th>Effect</th></tr>
 <tr><td><code>--read</code></td><td>After the step, the reply goes on with the page as <code>read</code> gives it</td></tr>
@@ -352,6 +356,24 @@ ok  2 lines recognised in the picture of e11, which may be wrong; each after its
 <h3>click</h3>
 <p>The reply names what was clicked: <code>ok  “Surface”, clicked e14 “Save”</code>. <code>ok</code> means it was clicked, not that its result is there.</p>
 <p><code>click --at X,Y</code> counts in px of the page from the top left of what shows, whatever the screen. If something with a reference is there, that is what is clicked, and you are asked the same as for its reference. Otherwise the reply says, for example, <code>clicked &lt;canvas&gt; at 300,200</code>. The point can be in a frame of the page's own site, but not in one of another site.</p>
+<p><code>--double</code> clicks twice. What sends a form, and a link to another page, is clicked once all the same, and a <code>note</code> says so, unless the page has gone by then. <code>--right</code> tells the page of a right click. No menu of the browser or of NyX ever opens; if the page shows none of its own, a <code>note</code> says that. <code>--with shift,command</code> clicks with keys held. A link and what sends a form are not clicked so, because a browser would open another window or save the page: <code>error  e5 “Docs” is a link, which …</code></p>
+
+<h3>hover</h3>
+<p>The mouse goes onto the element and stays there, so a menu that opened is still open for the next command. Nothing is pressed, and the page may not do what it may after a click, such as open a window.</p>
+<p>WebKit gets made events, as no real mouse reaches a page nobody has under theirs. Menus that a script opens work. One that opens by a style alone (<code>:hover</code>) does not, and the <code>note</code> says to use Chrome.</p>
+
+<h3>drag</h3>
+<pre><code>ok  “Board”, dragged e5 “Fix login” to e9 “Done”</code></pre>
+<p>The mouse is pressed, moves a few pixels, goes there in several moves, rests 0.15 s over the target and lets go. Pages that follow the pointer and pages that use the browser's drag and drop (<code>draggable</code>) both take it. What the page marks as <code>draggable</code> has a reference; a bare column is named by a point, or by a card in it.</p>
+<ul>
+<li>Both ends have to be what the agent was told of, in view and not covered. If they do not fit in the window together, NyX scrolls on the way.</li>
+<li>A slider of the browser (<code>input type=range</code>) is taken at its knob.</li>
+<li>A click that would come of a drag is kept from the page, so a drag follows no link and presses no button.</li>
+<li>If the page takes nothing there: <code>note  the page takes nothing there, so it was let go without a drop</code>.</li>
+<li>If you take over on the way, it is called off: no drop, or back to where it began, and the button is let go.</li>
+<li>A form the page would send because of a drop is not asked about, so in WebKit it is not sent, and the reply says so.</li>
+<li>In WebKit nothing is dragged inside a frame.</li>
+</ul>
 
 <h3>type</h3>
 <p>The whole text goes in at once, with one key down and up for it, and replaces what the field held. The lines of a text go into an editor without Return, which would send it in many a chat. Typing does not submit a form.</p>

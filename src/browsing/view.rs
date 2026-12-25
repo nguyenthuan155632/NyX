@@ -116,6 +116,8 @@ pub enum Answer {
 pub enum Verb {
     Open,
     Click,
+    Hover,
+    Drag,
     Type,
     Press,
     Read,

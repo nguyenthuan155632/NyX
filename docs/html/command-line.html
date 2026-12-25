@@ -172,7 +172,9 @@ nyx setup --remove           # undo everything</code></pre>
 <tr><th>Command</th><th>What it does</th></tr>
 <tr><td><code>open [--chrome | --webkit] URL</code></td><td>Opens a page and lists its references</td></tr>
 <tr><td><code>read [REF...]</code></td><td>Prints the page as text, or only these elements. Also <code>--part N</code>, <code>--find TEXT</code>, <code>--changes[=N]</code>, <code>--main</code>, <code>--ocr [REF]</code></td></tr>
-<tr><td><code>click REF</code></td><td>Clicks an element. Also <code>--at X,Y</code>, <code>--file PATH</code></td></tr>
+<tr><td><code>click REF</code></td><td>Clicks an element. Also <code>--at X,Y</code>, <code>--file PATH</code>, <code>--double</code>, <code>--right</code>, <code>--with KEYS</code></td></tr>
+<tr><td><code>hover REF</code></td><td>Moves the mouse there and leaves it. Also <code>--at X,Y</code></td></tr>
+<tr><td><code>drag REF --to REF</code></td><td>Drags an element onto another one. Also <code>--to X,Y</code>, <code>--by DX,DY</code>, and <code>--at X,Y</code> for where it begins</td></tr>
 <tr><td><code>type REF TEXT</code></td><td>Types into a field</td></tr>
 <tr><td><code>press KEY [REF]</code></td><td>Presses a key</td></tr>
 <tr><td><code>scroll [up|down|top|bottom] [N] [REF]</code></td><td>Scrolls the page or a box in it</td></tr>

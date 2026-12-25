@@ -1,7 +1,7 @@
 //! The script NyX runs in a browsed page, and what it answers: the page as
 //! a list of numbered elements an agent can name, and the acts on them.
 //!
-//! The script is `assets/page.js`. The functions here build the calls to it
+//! The script is `assets/page.js`, with `assets/mouse.js` before it. The functions here build the calls to it
 //! as JavaScript source, and the `parse_*` functions read the JSON it
 //! answers with. The page can shape much of what an answer says, so nothing
 //! in one is taken on trust.
@@ -14,12 +14,13 @@ use serde_json::Value;
 
 use crate::webfit::{self, Seen, Sought};
 
+pub mod mouse;
 mod pointing;
 
 pub use pointing::*;
 
 /// Installed in every browsed page before the page's own scripts run.
-pub const SOURCE: &str = include_str!("../assets/page.js");
+pub const SOURCE: &str = concat!(include_str!("../assets/mouse.js"), include_str!("../assets/page.js"));
 
 /// What an element is to someone using the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +234,9 @@ pub struct Target {
     /// What tells it again without its number.
     #[serde(default)]
     pub seen: Option<Box<Seen>>,
+    /// For a drag: what is at its other end.
+    #[serde(default)]
+    pub to: Option<Box<Target>>,
 }
 
 /// Where to scroll.

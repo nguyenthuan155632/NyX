@@ -11,6 +11,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use crate::browsing;
+use crate::pagescript::mouse::How;
 use crate::pagescript::{Key, Way};
 use crate::webfit::Element;
 use crate::webview::composed;
@@ -26,6 +27,8 @@ const MOST_TYPED: usize = 2 << 20;
 pub const MOST_TEXT: usize = 500;
 const MOST_ADDRESS: usize = 2048;
 const MOST_FILE: u64 = 256 << 10;
+/// How many pixels a drag goes to one side.
+const MOST_FAR: f64 = 10000.0;
 const MOST_NAME: usize = 64;
 /// Longest wait a step may have of its own.
 pub const MOST_SECONDS: u64 = 600;
@@ -52,6 +55,8 @@ pub struct Param {
 pub enum Does {
     Open,
     Click,
+    Hover,
+    Drag,
     Type,
     Press,
     Scroll,
@@ -89,6 +94,14 @@ pub struct Step {
     pub page: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element: Option<Element>,
+    /// For `click`: how, when it is no plain one.
+    #[serde(default, skip_serializing_if = "How::is_plain")]
+    pub how: How,
+    /// For `drag`: the element it goes to, or how far it goes; one of the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Element>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<(f64, f64)>,
     /// For `type`: the parameter that is typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
@@ -330,13 +343,13 @@ impl std::fmt::Debug for Recorded {
 
 impl Step {
     pub fn new(does: Does) -> Step {
-        Step { does, url: None, page: None, element: None, value: None, files: Vec::new(), key: None, way: None, on: None, submits: None, until: None, leads: None }
+        Step { does, url: None, page: None, element: None, how: How::default(), to: None, by: None, value: None, files: Vec::new(), key: None, way: None, on: None, submits: None, until: None, leads: None }
     }
 
     /// Every text of it that may name parameters.
     fn texts(&mut self) -> Vec<&mut String> {
         let mut all: Vec<&mut String> = Vec::new();
-        if let Some(e) = &mut self.element {
+        for e in self.element.iter_mut().chain(&mut self.to) {
             all.push(&mut e.name);
             if let Some(row) = &mut e.row {
                 all.push(&mut row.text);
@@ -352,9 +365,9 @@ impl Step {
 
     /// The sites it names, besides the address it opens.
     fn sites(&self) -> Vec<&str> {
-        let e = self.element.as_ref();
-        let of = [self.page.as_ref(), self.leads.as_ref(), self.submits.as_ref(), e.and_then(|e| e.link.as_ref()), e.and_then(|e| e.sends.as_ref()).map(|s| &s.to)];
-        of.into_iter().flatten().filter_map(|url| parts(url).map(|(site, _)| &url[..site.len().min(url.len())])).collect()
+        let elements = self.element.iter().chain(&self.to).flat_map(|e| [e.link.as_ref(), e.sends.as_ref().map(|s| &s.to)]);
+        let of = [self.page.as_ref(), self.leads.as_ref(), self.submits.as_ref()];
+        of.into_iter().chain(elements).flatten().filter_map(|url| parts(url).map(|(site, _)| &url[..site.len().min(url.len())])).collect()
     }
 
     /// The parameters it needs.
@@ -388,7 +401,12 @@ impl Step {
         };
         let verb = match self.does {
             Does::Open => format!("open {}", self.url.as_deref().map(told).unwrap_or_default()),
-            Does::Click => format!("click {of}{on}"),
+            Does::Click => format!("{} {of}{}{on}", self.how.verb(), self.how.with()),
+            Does::Hover => format!("hover {of}"),
+            Does::Drag => {
+                let by = self.by.map_or_else(|| "to a point".into(), |(dx, dy)| format!("by {dx},{dy}"));
+                format!("drag {of} {}", self.to.as_ref().map_or(by, |to| format!("to {}", to.words())))
+            }
             Does::Type => format!("type {{{}}} into {of}", self.value.as_deref().unwrap_or_default()),
             Does::Press if of.is_empty() => format!("press {}", self.key.as_deref().unwrap_or_default()),
             Does::Press => format!("press {} in {of}{on}", self.key.as_deref().unwrap_or_default()),
@@ -429,16 +447,25 @@ impl Step {
         if has != takes {
             return Err("it has what does not belong to it, or lacks something".into());
         }
+        let far = |n: f64| n.is_finite() && n.abs() <= MOST_FAR;
+        let drags = match (&self.to, self.by) {
+            (None, None) => self.does != Does::Drag,
+            (to, by) => self.does == Does::Drag && to.is_some() != by.is_some() && by.is_none_or(|(dx, dy)| far(dx) && far(dy)),
+        };
+        let how = &self.how;
+        if !drags || !how.is_plain() && (self.does != Does::Click || !self.files.is_empty() || how.double && how.right) {
+            return Err("it has what does not belong to it, or lacks something".into());
+        }
         if self.on.is_some() && (self.element.is_none() || !matches!(self.does, Does::Click | Does::Press)) {
             return Err("it turns on what it does not name".into());
         }
-        let on_element = matches!(self.does, Does::Click | Does::Type);
+        let on_element = matches!(self.does, Does::Click | Does::Hover | Does::Drag | Does::Type);
         let element = match (&self.element, self.does) {
-            (Some(e), Does::Click | Does::Type | Does::Press | Does::Scroll) => Some(e),
+            (Some(e), Does::Click | Does::Hover | Does::Drag | Does::Type | Does::Press | Does::Scroll) => Some(e),
             (None, _) if !on_element => None,
             _ => return Err("it names an element and takes none, or the other way round".into()),
         };
-        if let Some(e) = element {
+        for e in element.into_iter().chain(&self.to) {
             for site in e.link.iter().chain(e.sends.as_ref().map(|s| &s.to)) {
                 if !site.is_empty() && origin(site).as_ref() != Some(site) {
                     return Err("a link or a form of it goes to no site".into());
@@ -731,7 +758,7 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
         if record.cut {
             notes.push(format!("what step {n} waited for did not come then, so it waits for nothing"));
         }
-        if record.step.element.as_ref().is_some_and(Element::alike) {
+        if record.step.element.iter().chain(&record.step.to).any(Element::alike) {
             notes.push(format!("nothing tells the element of step {n} from its equals, so a run stops there"));
         }
     }
@@ -815,8 +842,8 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
         fills(step.texts(), &of)?;
         // What shows something typed is left out where it is not needed.
         while let Some(is_secret) = shown(step.texts()) {
-            let element = step.element.as_mut().filter(|_| !is_secret);
-            let spare = element.and_then(|e| e.spare(|text| shown(vec![&mut text.to_string()]).is_some()));
+            let elements = step.element.iter_mut().chain(&mut step.to).filter(|_| !is_secret);
+            let spare = elements.into_iter().find_map(|e| e.spare(|text| shown(vec![&mut text.to_string()]).is_some()));
             *spare.ok_or_else(|| why(is_secret, &of))? = None;
         }
         let opened: HashSet<String> = records[..=taken[n].0].iter().filter_map(|r| browsing::host(r.step.url.as_deref()?)).collect();
@@ -1068,6 +1095,58 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("nyx-webflow-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn what_the_mouse_did_is_kept_and_checked() {
+        use crate::pagescript::mouse::Held;
+        let mut drag = done(Does::Drag, Some(element("Fix login")), None);
+        drag.step.to = Some(element("Done"));
+        let mut slide = done(Does::Drag, Some(element("Volume")), None);
+        slide.step.by = Some((40.0, -2.5));
+        let mut twice = done(Does::Click, Some(element("report")), None);
+        twice.step.how = How { double: true, ..How::default() };
+        let mut range = done(Does::Click, Some(element("photo")), None);
+        range.step.how = How { keys: vec![Held::Shift, Held::Command], ..How::default() };
+        let hover = done(Does::Hover, Some(element("Products")), None);
+        let flow = drafted(&[open("https://a.test/"), hover, drag, slide, twice, range], None, None).unwrap().flow;
+        let labels: Vec<String> = flow.steps.iter().skip(1).map(Step::label).collect();
+        let named = |name: &str| element(name).words();
+        assert_eq!(labels, [
+            format!("hover {}", named("Products")),
+            format!("drag {} to {}", named("Fix login"), named("Done")),
+            format!("drag {} by 40,-2.5", named("Volume")),
+            format!("double-click {}", named("report")),
+            format!("click {} with shift and command", named("photo")),
+        ]);
+        let json = serde_json::to_string(&flow).unwrap();
+        assert_eq!(serde_json::from_str::<Flow>(&json).unwrap(), flow);
+        assert!(flow.check().is_ok());
+        // Only what belongs to such a step may be in it.
+        type Change = fn(&mut Step);
+        let bad: [(usize, Change); 8] = [
+            (2, |s| s.to = None),
+            (2, |s| s.by = Some((1.0, 2.0))),
+            (3, |s| s.by = Some((f64::INFINITY, 0.0))),
+            (3, |s| s.by = Some((0.0, 20000.0))),
+            (1, |s| s.to = s.element.clone()),
+            (1, |s| s.element = None),
+            (2, |s| s.how.double = true),
+            (4, |s| s.how.right = true),
+        ];
+        for (at, change) in bad {
+            let mut flow = flow.clone();
+            change(&mut flow.steps[at]);
+            assert!(flow.check().is_err(), "{:?}", flow.steps[at]);
+        }
+    }
+
+    #[test]
+    fn what_was_typed_is_kept_out_of_what_it_is_dragged_to() {
+        let mut drag = done(Does::Drag, Some(element("Fix login")), None);
+        drag.step.to = Some(element("Column hunter2!"));
+        let said = drafted(&[open("https://a.test/"), typing("Password", true, "hunter2!"), drag], None, None).unwrap_err();
+        assert!(said.contains("step 3 has a text with a secret in it"), "{said}");
     }
 
     #[test]

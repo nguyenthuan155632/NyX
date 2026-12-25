@@ -460,8 +460,12 @@ It can also scroll, take a picture of what shows with the references written on
 it, and click a point of that picture, for what has no reference, such as a
 map. The references are in the picture only, not on your page. A click at a
 point asks you all that a click on a reference does, and is outlined and
-labelled the same. Scrolling asks nothing, and counts as pressing Page Down
-does: after it the page may send no form by itself.
+labelled the same. It can rest the mouse on something, so that its menu opens,
+drag a card, a slider or a line of a list, click twice, with the right button or
+with a key held ([how](command-line.md#hovering-dragging-and-other-clicks)). You
+are asked the same as for a click, and a right click opens no menu of NyX's or of
+the system. Scrolling asks nothing, and counts as pressing Page Down does: after
+it the page may send no form by itself. The same goes for a hover and a drag.
 
 It can point at something on the page for you, such as where to sign in, with an
 outline, an arrow and a few words
@@ -511,8 +515,8 @@ cannot go back to your pages behind its first one either. This has
   ended. A small pane shows one line, or none.
 - **The mark on the page.** What the agent clicks is outlined and labelled, as
   in `Click e14`, for 0.8 seconds. So is what gets a key, as in
-  `Press Return in e4`. The click or the key lands at once, so the mark goes
-  sooner when it leads to another page.
+  `Press Return in e4`. Of a drag both ends are outlined. The click or the key
+  lands at once, so the mark goes sooner when it leads to another page.
 - **What the agent points at.** A blue-green outline with an arrow and words in a
   light box, which always begin with `Agent:`. The words are the agent's, not NyX's,
   and NyX never asks you anything that way. It stays until you click there or the
@@ -594,7 +598,8 @@ stays until you answer it or take over.
 **Take over** (⌘.) stops the agent at once: a command that has not reached the
 page is dropped, and so is an open prompt. A click, a key or typing that is under
 way is broken off where it can still be; the agent is told that it may or may not
-have been done. The page is yours, and every command of
+have been done. A drag is called off: nothing is dropped, and no button stays
+down. The page is yours, and every command of
 the agent is told that you took over. Going to another page from
 the address row while an agent drives takes over too, and so does opening
 one from the history or the bookmarks. Searching the page, looking through

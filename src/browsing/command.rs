@@ -1,4 +1,5 @@
 use super::*;
+use crate::pagescript::mouse::{Goal, How, Spot};
 
 /// What an agent asks of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +31,11 @@ pub enum Command {
     Recognise(Option<u32>),
     /// Click what is at a point of the page as it shows, in its pixels.
     ClickAt(f64, f64),
+    /// A click that is no plain one.
+    ClickAs(Spot, How),
+    /// Move the mouse there, and leave it.
+    Hover(Spot),
+    Drag(Spot, Goal<Spot>),
     /// Scroll so many screens; an element, or what scrolls around it, or the
     /// page.
     Scroll(Way, u32, Option<u32>),
@@ -147,7 +153,7 @@ impl Command {
 pub(super) const ONE_SHOW: &str = "one of --find, --changes and --main is given, once, and no --part, --ocr or reference with it";
 
 /// The commands `--read`, `--until-text` and `--until-gone` go with.
-const ACTS: [&str; 8] = ["open", "click", "press", "type", "back", "forward", "reload", "scroll"];
+const ACTS: [&str; 10] = ["open", "click", "hover", "drag", "press", "type", "back", "forward", "reload", "scroll"];
 
 /// Which of `words` is a text that may look like a flag but is none, by where
 /// it stands: what `type` types, what is waited for, and the files of `click`.
@@ -249,7 +255,7 @@ fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
 }
 
 /// `300,200` as a point.
-fn point(word: &str) -> Option<(f64, f64)> {
+pub(super) fn point(word: &str) -> Option<(f64, f64)> {
     let number = |n: &str| if n.bytes().all(|b| b.is_ascii_digit() || b == b'.') { n.parse::<f64>().ok() } else { None };
     let (x, y) = word.split_once(',')?;
     Some((number(x)?, number(y)?))
@@ -394,7 +400,11 @@ pub fn parse_command(args: &[String]) -> Result<Command, String> {
     {
         return if rest.is_empty() { Ok(Command::Show(show)) } else { Err(ONE_SHOW.into()) };
     }
-    parse_alone(word, rest).map(|command| command.and(more))
+    let command = parse_alone(word, rest)?;
+    if !more.files.is_empty() && matches!(command, Command::ClickAs(..)) {
+        return Err("--file goes with a plain click only".into());
+    }
+    Ok(command.and(more))
 }
 
 /// `word` and the `rest` after it, which has no flag that goes with others.
@@ -425,15 +435,9 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
             }
         }
         "read" => Ok(Command::Read(rest.iter().map(element).collect::<Result<_, _>>()?)),
-        "click" if rest.iter().any(|w| w.starts_with("--at")) => {
-            let at = match rest {
-                [flag, at] if flag == "--at" => Some(at.as_str()),
-                [word] => word.strip_prefix("--at="),
-                _ => None,
-            };
-            let (x, y) = at.and_then(point).ok_or("--at takes a point like 300,200, and no reference goes with it")?;
-            Ok(Command::ClickAt(x, y))
-        }
+        "click" => mouse::click(rest),
+        "hover" => mouse::hover(rest),
+        "drag" => mouse::drag(rest),
         "scroll" => {
             const USAGE: &str = "scroll takes up, down, top or bottom, then a number of screens, then a reference, and each may be left out";
             let mut rest = rest;
@@ -475,10 +479,6 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
             let order = Order { of, marks: marks == 1 };
             Ok(if order == Order::default() { Command::Shot(file.into()) } else { Command::Picture(file.into(), order) })
         }
-        "click" => match rest {
-            [id] => Ok(Command::Click(element(id)?)),
-            _ => Err("click needs one reference, like e14".into()),
-        },
         "type" => match rest {
             [id, text] => Ok(Command::Type(element(id)?, text.clone())),
             _ => Err("type needs a reference and one text, in quotes".into()),

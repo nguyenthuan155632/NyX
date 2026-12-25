@@ -37,6 +37,8 @@ nyx web read --changes      # only what is new since you were last given the tex
 nyx web read --main         # without menus, side columns and footers
 nyx web read --ocr [REF]    # the words in the picture of what is in view, or of one element
 nyx web click REF           # click a link or a button
+nyx web hover REF           # rest the mouse there: a menu that opens stays for the next command
+nyx web drag REF --to REF   # drag onto another element; --to X,Y a point; --by DX,DY so many px
 nyx web type REF TEXT       # type TEXT into a field (TEXT is one argument: quote it)
 nyx web press KEY [REF]     # press a key on an element, or where the focus is
 nyx web wait [PROMPT]       # wait for the person's answer, or for the page back
@@ -52,7 +54,10 @@ nyx web batch 'STEP' 'STEP'...  # several of these in one call
 nyx web flow list               # the saved workflows, and what each needs
 ```
 
-`--read` with `open`, `click`, `type`, `press`, `scroll`, `back`, `forward` or
+`click` also takes `--double`, `--right` (for the page's own menu) and
+`--with shift` (or `command`, `option`, `control`; to choose a range or several).
+
+`--read` with `open`, `click`, `hover`, `drag`, `type`, `press`, `scroll`, `back`, `forward` or
 `reload` gives the page's text in the same reply; `--find TEXT`, `--changes` or
 `--main` in its place gives only that of it. `--until-text TEXT` or
 `--until-gone TEXT` with the same commands answers as soon as TEXT is on the
@@ -94,6 +99,18 @@ reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
    meant before you go on. `ok` names what was pressed: look that it is what you meant.
 6. Read the first word of every reply, not the exit status: it is 0 for
    every result below.
+
+### Menus, boards and sliders
+
+- A menu that opens under the mouse: `hover REF --changes`, then click its entry. If the
+  `note` says that it opens only in Chrome, `nyx web open --chrome URL`.
+- A card of a board or a line of a list: `drag e5 --to e9`, where e9 can be a card in
+  the other column. An empty column mostly has no reference: take a point of it from a
+  `shot`, `--to 640,300`. Then `read --changes`: some pages put a line before the target
+  and some after.
+- A slider: `drag e7 --by 40,0`, and look at the value it has then. For a plain
+  `field` with a number, `type e7 40` is exact.
+- Nothing came of a click on a line or a file: try `click e3 --double`, or `--right` for its menu.
 
 ### Fewer round trips
 

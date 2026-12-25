@@ -83,6 +83,7 @@ const UNREAD_LONG: Duration = Duration::from_secs(1);
 const HEARS: &[&str] = &[
     "Fetch.authRequired",
     "Fetch.requestPaused",
+    "Input.dragIntercepted",
     "Inspector.targetCrashed",
     "Network.dataReceived",
     "Network.loadingFailed",
@@ -307,8 +308,22 @@ struct Handed {
 #[serde(try_from = "Vec<Value>")]
 enum Hand {
     Move(f64, f64),
-    Press(f64, f64),
-    Release(f64, f64),
+    /// With these keys (see `Mods::bits`), as which click of a double one; and
+    /// let go again.
+    Press(f64, f64, u8, u8),
+    Release(f64, f64, u8, u8),
+    /// Of a drag (see `drag`): the button goes down as soon as Chrome hands
+    /// over what it drags, the mouse goes on, Chrome is waited for, and it is
+    /// let go there, or called off.
+    Grab(f64, f64),
+    Hold(f64, f64),
+    Drag(f64, f64),
+    Lifted,
+    Drop(f64, f64),
+    Off,
+    Back(f64, f64),
+    Tell(f64, f64, drag::Last, Value),
+    Loose,
     /// One of those an agent may press, by its name, down and up.
     Key(String),
     KeyUp(KeyPress),
@@ -338,7 +353,12 @@ impl TryFrom<Vec<Value>> for Hand {
         let at = |n: usize| list.get(n).and_then(Value::as_f64).ok_or("no number");
         Ok(match text(0)?.as_str() {
             "move" => Hand::Move(at(1)?, at(2)?),
-            "press" => Hand::Press(at(1)?, at(2)?),
+            "press" => Hand::Press(at(1)?, at(2)?, at(3)? as u8, at(4)? as u8),
+            "grab" => Hand::Grab(at(1)?, at(2)?),
+            "drag" => Hand::Drag(at(1)?, at(2)?),
+            "lifted" => Hand::Lifted,
+            "drop" => Hand::Drop(at(1)?, at(2)?),
+            "off" => Hand::Off,
             "key" => Hand::Key(text(1)?),
             "down" => Hand::Down(text(1)?, text(2)?, at(3)? as u32),
             "up" => Hand::Up(text(1)?, text(2)?, at(3)? as u32),
@@ -436,6 +456,8 @@ pub struct Tab {
     hands: Option<(Instant, u64)>,
     /// What the person did meanwhile, which comes after it in its order.
     theirs: VecDeque<Msg>,
+    /// The button NyX holds down for a drag.
+    grab: Option<drag::Grab>,
     /// How often the person took over: what began before that is not gone on
     /// with.
     halts: u64,
@@ -516,6 +538,7 @@ pub fn start(engine: Engine, pane: u64, out: impl Fn(Told) + Send + Sync + 'stat
         down: 0,
         hands: None,
         theirs: VecDeque::new(),
+        grab: None,
         halts: 0,
         history: Vec::new(),
         at: 0,
@@ -634,7 +657,7 @@ impl Tab {
         loop {
             let msg = match next.take() {
                 Some(msg) => msg,
-                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).chain(self.loads.next()).chain(self.lets_theirs()).min() {
+                None => match self.windows.values().map(|w| w.until).chain(self.swaps.map(|(at, _)| at)).chain(self.loads.next()).chain(self.lets_theirs()).chain(self.drag_ends()).min() {
                     None => match rx.recv() {
                         Ok(msg) => msg,
                         Err(_) => return,
@@ -643,6 +666,9 @@ impl Tab {
                         Ok(msg) => msg,
                         Err(RecvTimeoutError::Timeout) => {
                             self.close_windows();
+                            if self.drag_ends().is_some_and(|at| at <= Instant::now()) {
+                                self.calls_off(|_| {});
+                            }
                             if self.lets_theirs().is_some_and(|at| at <= Instant::now()) {
                                 self.catch_up();
                             }
@@ -906,6 +932,7 @@ impl Tab {
         self.list = None;
         self.down = 0;
         self.hands = None;
+        self.grab = None;
         self.theirs.clear();
         self.going = None;
         self.posted = false;
@@ -1033,10 +1060,10 @@ impl Tab {
                     self.set_ads();
                 }
             }
-            // The mouse is NyX's for the moment of a click.
+            // The mouse is NyX's for the moment of a click, or of a drag.
             Msg::Input(_) | Msg::Copy { .. } | Msg::Paste(_) | Msg::Choose(_) => {
                 self.theirs.push_back(msg);
-                if self.hands.is_none_or(|(since, _)| since.elapsed() > HANDS) {
+                if self.grab.is_none() && self.hands.is_none_or(|(since, _)| since.elapsed() > HANDS) {
                     self.catch_up();
                 }
             }
@@ -1208,6 +1235,10 @@ impl Tab {
         let handed = result.as_deref().ok().filter(|json| json.starts_with("{\"hand\":")).map(serde_json::from_str::<Handed>);
         // Many a script only looks, or belongs to another step.
         let has = self.hands.is_some_and(|(_, of)| of == tag);
+        let over = halts != self.halts || !matches!(handed, Some(Ok(_)));
+        if over && self.grab.as_ref().is_some_and(|grab| grab.tag == tag) {
+            return self.calls_off(move |tab| tab.goes_on(tag, gesture, halts, world, result));
+        }
         match handed {
             Some(_) if halts != self.halts => {
                 self.lets_go_of(tag);
@@ -1256,7 +1287,7 @@ impl Tab {
 
     /// When what the person did waits no longer.
     fn lets_theirs(&self) -> Option<Instant> {
-        let (since, _) = self.hands.filter(|_| !self.theirs.is_empty())?;
+        let (since, _) = self.hands.filter(|_| !self.theirs.is_empty() && self.grab.is_none())?;
         Some(since + HANDS)
     }
 
@@ -1299,23 +1330,63 @@ impl Tab {
 
     /// Does these one after another, each once the page is through with the one
     /// before it, and `then` goes on. Each is done once, whatever comes of it.
-    /// Once the person took over only what is down is let go.
+    /// Once the person took over only what is down is let go (see `Hand::ends`).
     fn hand(&mut self, mut hand: VecDeque<Hand>, halts: u64, then: impl FnOnce(&mut Tab) + Send + 'static) {
         loop {
-            if self.halts != halts && !matches!(hand.front(), Some(Hand::Release(..) | Hand::KeyUp(_))) {
+            if self.halts != halts && !hand.front().is_some_and(Hand::ends) {
                 hand.clear();
             }
             let Some(next) = hand.pop_front() else { return then(self) };
-            let mouse = |kind: &str, x: f64, y: f64, down: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "clickCount": u8::from(kind != "mouseMoved")});
+            let mouse = |kind: &str, x: f64, y: f64, down: u8, keys: u8, count: u8| json!({"type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { "left" }, "buttons": down, "modifiers": keys, "clickCount": count});
             // What is typed goes in one: each on its own takes a frame.
             let waits = hand.is_empty() || !matches!(next, Hand::Down(..) | Hand::Text(_) | Hand::Line);
             let (method, params) = match next {
-                Hand::Move(x, y) => ("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0)),
-                Hand::Press(x, y) => {
-                    hand.push_front(Hand::Release(x, y));
-                    ("Input.dispatchMouseEvent", mouse("mousePressed", x, y, 1))
+                Hand::Move(x, y) => ("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0, 0, 0)),
+                Hand::Press(x, y, keys, count) => {
+                    hand.push_front(Hand::Release(x, y, keys, count));
+                    ("Input.dispatchMouseEvent", mouse("mousePressed", x, y, 1, keys, count))
                 }
-                Hand::Release(x, y) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0)),
+                Hand::Release(x, y, keys, count) => ("Input.dispatchMouseEvent", mouse("mouseReleased", x, y, 0, keys, count)),
+                Hand::Grab(x, y) => {
+                    let Some((_, tag)) = self.hands else { continue };
+                    self.grabs(tag, (x, y));
+                    return self.ask(None, "Input.setInterceptDrags", json!({"enabled": true}), move |tab, result| {
+                        // Without that the button stays up.
+                        if result.is_ok() {
+                            hand.push_front(Hand::Hold(x, y));
+                        }
+                        tab.hand(hand, halts, then);
+                    });
+                }
+                Hand::Hold(x, y) => {
+                    let Some(order) = self.holds((x, y)) else { continue };
+                    order
+                }
+                Hand::Drag(x, y) => {
+                    let Some(order) = self.drags((x, y)) else { continue };
+                    order
+                }
+                Hand::Lifted => {
+                    if self.lifted() {
+                        continue;
+                    }
+                    hand.push_front(Hand::Lifted);
+                    hand.push_front(Hand::Frame);
+                    continue;
+                }
+                Hand::Drop(x, y) => {
+                    let ends = self.drops((x, y));
+                    hand = ends.into_iter().chain(hand).collect();
+                    continue;
+                }
+                Hand::Off => {
+                    let ends = self.off();
+                    hand = ends.into_iter().chain(hand).collect();
+                    continue;
+                }
+                Hand::Back(x, y) => drag::back(x, y),
+                Hand::Tell(x, y, kind, data) => drag::tell(x, y, kind, &data),
+                Hand::Loose => ("Input.setInterceptDrags", json!({"enabled": false})),
                 Hand::Key(name) => {
                     let Some(key) = keys::named(&name) else { continue };
                     hand.push_front(Hand::KeyUp(key.clone()));
@@ -1441,6 +1512,7 @@ impl Tab {
         let own = self.page.as_ref().is_some_and(|page| page.page.session() == session);
         match event.method {
             "Fetch.requestPaused" => self.paused(&session, &p),
+            "Input.dragIntercepted" => self.intercepted(&p["data"]),
             "Fetch.authRequired" => {
                 self.send_to(&session, "Fetch.continueWithAuth", json!({"requestId": p["requestId"], "authChallengeResponse": {"response": "CancelAuth"}}));
             }
@@ -1989,6 +2061,9 @@ fn key_params(key: &KeyPress, down: bool) -> Value {
     }
     params
 }
+
+#[path = "drag.rs"]
+mod drag;
 
 #[cfg(test)]
 #[path = "tests.rs"]

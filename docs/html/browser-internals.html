@@ -249,6 +249,7 @@
 <li><strong>Frames.</strong> Frames of other sites run in sessions of their own. Each is held to the same rules before it goes on.</li>
 <li><strong>Downloads.</strong> Chrome names the file by a number. When it is done it gets its name by a hard link, or a copy on another disk, and never over a file that is there.</li>
 <li><strong>Clicks and keys of an agent</strong> are real mouse and key events, given as steps (<code>Hand</code>). What the person does at that moment waits, for at most 1 s, and comes after.</li>
+<li><strong>Drags of an agent</strong> (<code>drag.rs</code>) hold the button down from one part of a step to the next. A page can have the browser drag an element, which would be a drag of the system. So <code>Input.setInterceptDrags</code> is on before the button goes down, and if that fails it does not go down. What Chrome then says it would drag is only told to the page, with <code>Input.dispatchDragEvent</code>. It is turned off once the button is up. However the step ends (done, an error, a take over, 8 s gone), the drag is called off if it is still under way and the button is let go. What the person does meanwhile waits for that.</li>
 <li><strong>Ads.</strong> The hosts of the ad list are given to Chrome as blocked addresses, but for the page of such a host itself.</li>
 <li><strong>Errors.</strong> <code>failure</code> turns Chrome's names for errors into the same <code>Failure</code>s, with a sentence for each.</li>
 </ul>

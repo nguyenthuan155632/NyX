@@ -8,6 +8,7 @@ mod flow;
 mod forms;
 mod keys;
 mod loading;
+mod mouse;
 mod permissions;
 mod pictures;
 mod pointing;

@@ -37,6 +37,7 @@ mod act;
 mod address;
 mod command;
 mod handover;
+mod mouse;
 mod navigation;
 mod numbers;
 mod pictures;
@@ -330,6 +331,8 @@ struct Job {
 struct Flowing {
     step: webflow::Step,
     looks: bool,
+    /// The first of its two elements, once the second is looked for.
+    first: Option<u32>,
     /// What was found when it was looked for last, and why that was not it.
     found: Option<u32>,
     lacks: String,

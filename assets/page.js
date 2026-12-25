@@ -5,9 +5,11 @@
 // what it is asked for, `{"error": "..."}`, `{"stale": true}` when an element
 // has left the page, or `{"became": "..."}` when it is not what NyX told of it
 // any more. `src/pagescript.rs` builds the calls and reads
-// the answers.
+// the answers. What the mouse does beside a click is in `mouse.js`.
 (() => {
   'use strict';
+  const mouseWith = globalThis.__nyxMouse;
+  delete globalThis.__nyxMouse;
   if (typeof globalThis.__nyx?.snapshot === 'function') return;
 
   const MOST_ELEMENTS = 400; // Listed: the text numbers all of them.
@@ -58,6 +60,7 @@
   const box = method(Element, 'getBoundingClientRect');
   const scrollTo = method(Element, 'scrollIntoView');
   const innerText = getter(HTMLElement, 'innerText');
+  const outerHtml = getter(Element, 'outerHTML');
   const focus = method(HTMLElement, 'focus');
   const blur = method(HTMLElement, 'blur');
   const press = method(HTMLElement, 'click');
@@ -222,8 +225,11 @@
       }
     }
     if (isEditor(el)) return 'area';
-    return roleKind(el) ?? (pressables.has(el) ? 'other' : null);
+    return roleKind(el) ?? (pressables.has(el) || isCard(el) ? 'other' : null);
   };
+  // What the page says can be dragged, as a card on a board. There may be other
+  // things to press in it.
+  const isCard = (el) => attr(el, 'draggable') === 'true' && isHtml(el) && !HOLDERS.has(tag(el)) && PLAIN.has(roleOf(el));
 
   // What a person sees they can press though it does not say what it is: it has
   // the hand for a pointer, or the keyboard stops at it. `render` finds them.
@@ -620,7 +626,7 @@
 
   const bare = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const FAR = new Set(['p', 'ul', 'ol', 'dl', 'table', 'blockquote', 'figure', 'form', 'hr']);
-  const CANDIDATES = 'a[href],button,input,textarea,select,summary,label,[contenteditable],[role]';
+  const CANDIDATES = 'a[href],button,input,textarea,select,summary,label,[contenteditable],[role],[draggable=true]';
 
   // Walks what a person can see below `start`. `numbering`: elements
   // without a number get one. `turns`: the elements at which what `read --main`
@@ -748,7 +754,8 @@
 
       let kind = kindOf(node);
       const hand = style.cursor === 'pointer';
-      if (kind === null && !pointed && shows && laidOut && (hand || tabbed(node))) {
+      const card = kind === 'other' && isCard(node);
+      if ((kind === null || card) && !pointed && shows && laidOut && (hand || tabbed(node))) {
         if (hand) findPressable(node);
         else if (pressable(node)) isPressable(node);
         kind = kindOf(node);
@@ -762,7 +769,7 @@
         if (width <= 1 && height <= 1 && childrenOf(node).length === 0) return;
       }
       const was = pointed;
-      pointed = hand || kind !== null;
+      pointed = hand || (kind !== null && !(card && !pressables.has(node)));
       put(node, out, shows, depth, marks, { name, style, inline, laidOut, kind });
       pointed = was;
     };
@@ -1693,8 +1700,11 @@
   // A view nobody sees takes no real mouse and no real key in WebKit, so there
   // they are made here. Chrome takes them from NyX: a function answers with
   // what is to be done in `hand`, in order, and goes on once it is.
-  //   ['move', x, y]  ['press', x, y]  ['key', name]  ['down' or 'up', name]
-  //   ['text', words]  ['frame'], a moment in which the page draws
+  //   ['move', x, y]  ['press', x, y, keys, count]  ['key', name]
+  //   ['down' or 'up', name]  ['text', words]
+  //   ['frame'], a moment in which the page draws
+  //   ['grab', x, y]  ['drag', x, y]  ['lifted']  ['drop', x, y]  ['off'], of
+  //   a drag: that the browser has one of its own now, and that it is called off
   // WebKit is only asked for the last.
   const real = globalThis.__nyxReal === true;
   delete globalThis.__nyxReal;
@@ -1703,7 +1713,10 @@
   let later = null; // The rest of the step under way.
   // `undo`: has the page be as if the part under way had not begun.
   const handed = (hand, then, undo) => {
+    // One before that never went on, as when the person holds the mouse.
+    const left = later;
     later = { n: ++parts, then, undo };
+    left?.undo?.();
     return { hand, n: parts };
   };
   // A part is done once, and by nobody else than who was told its number.
@@ -1832,7 +1845,8 @@
 
   // The mouse goes to `el`, for a page that is told of it by made events.
   let over = null;
-  const point = (el, at) => {
+  // `quiet`: as a pointer alone, once the page wants no events of a mouse.
+  const point = (el, at, quiet = false) => {
     const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     const still = { ...at, detail: 0 };
     const up = (node) => {
@@ -1843,22 +1857,23 @@
     const was = over && isConnected(over) ? over : null;
     over = el;
     const [from, to] = [up(was), up(el)];
-    const quiet = { bubbles: false, cancelable: false };
+    const alone = { bubbles: false, cancelable: false };
+    const tell = (node, event) => quiet || send(node, event);
     if (was !== el) {
       if (was) {
         send(was, new PointerEvent('pointerout', { ...pointer, relatedTarget: el }));
-        for (const n of from) if (!to.includes(n)) send(n, new PointerEvent('pointerleave', { ...pointer, ...quiet, relatedTarget: el }));
-        send(was, new MouseEvent('mouseout', { ...still, relatedTarget: el }));
-        for (const n of from) if (!to.includes(n)) send(n, new MouseEvent('mouseleave', { ...still, ...quiet, relatedTarget: el }));
+        for (const n of from) if (!to.includes(n)) send(n, new PointerEvent('pointerleave', { ...pointer, ...alone, relatedTarget: el }));
+        tell(was, new MouseEvent('mouseout', { ...still, relatedTarget: el }));
+        for (const n of from) if (!to.includes(n)) tell(n, new MouseEvent('mouseleave', { ...still, ...alone, relatedTarget: el }));
       }
       const entered = to.filter((n) => !from.includes(n)).reverse();
       send(el, new PointerEvent('pointerover', { ...pointer, relatedTarget: was }));
-      for (const n of entered) send(n, new PointerEvent('pointerenter', { ...pointer, ...quiet, relatedTarget: was }));
-      send(el, new MouseEvent('mouseover', { ...still, relatedTarget: was }));
-      for (const n of entered) send(n, new MouseEvent('mouseenter', { ...still, ...quiet, relatedTarget: was }));
+      for (const n of entered) send(n, new PointerEvent('pointerenter', { ...pointer, ...alone, relatedTarget: was }));
+      tell(el, new MouseEvent('mouseover', { ...still, relatedTarget: was }));
+      for (const n of entered) tell(n, new MouseEvent('mouseenter', { ...still, ...alone, relatedTarget: was }));
     }
-    send(el, new PointerEvent('pointermove', pointer));
-    send(el, new MouseEvent('mousemove', still));
+    send(el, new PointerEvent('pointermove', { ...pointer, button: -1 }));
+    tell(el, new MouseEvent('mousemove', still));
   };
 
   // The mouse is pressed on `el`: the focus goes to the nearest around it that
@@ -1877,8 +1892,8 @@
   // `x`, `y`: where on the page as it shows, for a click at a point; without
   // them it goes to the middle of the element. The mouse is there a moment
   // before it presses, as every mouse is: some pages know only then what is
-  // pressed.
-  const click = (id, x = null, y = null) => {
+  // pressed. `how`: `{ double, right, keys }`, for more than a plain click.
+  const click = (id, x = null, y = null, how = PLAINLY) => {
     const owner = usable(id);
     const known = toldOf(owner);
     const told = described.get(owner);
@@ -1888,6 +1903,10 @@
     unchanged(el, told);
     if (styleOf(el).pointerEvents === 'none' && acting(el) === el && !CONTROLS.has(tag(el))) {
       throw new Error(`e${id} takes no clicks now`);
+    }
+    // With keys a browser opens another window, or saves the page.
+    if (how.keys.length > 0 && !how.right && (targetOf(el).href || targetOf(el).submit)) {
+      throw new Error(`e${id} is a link or sends a form, which is clicked without keys`);
     }
     watchStir(el);
     if (!placed) reveal(el);
@@ -1907,10 +1926,11 @@
       same();
       return now;
     };
-    if (spot) return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, still(), told, given, spot, same));
+    if (spot) return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, still(), told, given, spot, same, how));
     point(el, mouseAt(el, placed));
-    return handed([['frame']], () => pressMade(still(), told, placed));
+    return handed([['frame']], () => pressMade(still(), told, placed, how));
   };
+  const PLAINLY = { double: false, right: false, keys: [] };
 
   const mouseAt = (el, placed) => {
     const middle = placed ?? middleOf(el);
@@ -1920,12 +1940,39 @@
     };
   };
 
-  const pressMade = (el, told, placed) => {
+  // Why a double click is only one, of which `clicked` was the first; null when
+  // it goes on. A form is sent once, as the person was asked.
+  const onlyOnce = (el, clicked) => {
+    const { submit, href } = isConnected(el) ? targetOf(el) : {};
+    if (submit) return 'it sends a form, so it was clicked once';
+    if (!isConnected(el)) return 'it left the page at the first click, so there was no second';
+    const here = (url) => url.split('#')[0] === location.href.split('#')[0] || /^javascript:/i.test(url);
+    return href && !here(href) && !clicked?.defaultPrevented ? 'it is a link, which the first click followed' : null;
+  };
+
+  const pressMade = (el, told, placed, how) => {
     if (!isConnected(el)) throw STALE;
-    unchanged(el, told);
-    const at = mouseAt(el, placed);
-    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    if (how.right) return mouse.pressRight(el, placed, how.keys);
+    let clicked = null;
+    const heard = how.double ? hearing([viewOf(el)], ['click'], (event) => { clicked = event; }) : () => {};
     stir.begin();
+    try {
+      const first = pressOnce(el, told, placed, how.keys, 1);
+      if (!how.double) return first;
+      const why = onlyOnce(el, clicked);
+      if (why) return { ...first, note: first.note ?? why };
+      const second = pressOnce(el, told, placed, how.keys, 2);
+      if (isConnected(el)) send(el, new MouseEvent('dblclick', { ...mouseAt(el, placed), ...mouse.heldIn(how.keys), detail: 2 }));
+      return second;
+    } finally {
+      heard();
+    }
+  };
+  // `count`: which click of a double one it is.
+  const pressOnce = (el, told, placed, keys, count) => {
+    unchanged(el, told);
+    const at = { ...mouseAt(el, placed), ...mouse.heldIn(keys), detail: count };
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     send(el, new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
     if (send(el, new MouseEvent('mousedown', { ...at, buttons: 1 })) && isConnected(el)) focusAt(el);
     send(el, new PointerEvent('pointerup', pointer));
@@ -1938,7 +1985,8 @@
       // A button, a link and a field are pressed as ever. Not so what is no
       // HTML element, such as an icon in a button, nor what asks where it was
       // clicked.
-      if (isHtml(el) && !(placed && button === el && !NATIVE.has(tag(el)))) press(el);
+      const plainly = keys.length === 0 && (count === 1 || NATIVE.has(tag(button)));
+      if (isHtml(el) && plainly && !(placed && button === el && !NATIVE.has(tag(el)))) press(el);
       else send(el, new MouseEvent('click', at));
     } finally {
       note = sent();
@@ -1948,24 +1996,28 @@
 
   // How often the mouse follows what moves when it comes near.
   const FOLLOWS = 5;
-  const MOUSE = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  const MOUSE = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'];
   // `from`: where the mouse is.
   // `same`: throws once `el` is another thing than was told.
-  const pressReal = (id, el, told, given, from, same, times = 0) => {
+  // `count`: which click of a double one it is.
+  const pressReal = (id, el, told, given, from, same, how, times = 0, count = 1) => {
     if (!isConnected(el)) throw STALE;
     same();
     unchanged(el, told);
     const spot = spotOf(el, given);
     if (!spot) throw new Error(`something came over e${id} when the mouse did, so it was not clicked; read the page again`);
     if (times < FOLLOWS && Math.hypot(spot.x - from.x, spot.y - from.y) > 1) {
-      return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, same, times + 1));
+      return handed([['move', spot.x, spot.y], ['frame']], () => pressReal(id, el, told, given, spot, same, how, times + 1));
     }
-    let [came, wrong, down, halted] = [false, null, false, false];
+    // Real ones could open a menu of the browser: on a Mac a click with
+    // control is one with the right button.
+    if (how.right || how.keys.includes('control')) return pressMade(el, told, given && pointIn(el, given.x, given.y), how);
+    let [came, wrong, down, halted, clicked] = [false, null, false, false, null];
     const heard = hearing([viewOf(el)], MOUSE, (event) => {
       if (!event.isTrusted) return;
       down = event.type.endsWith('down');
       if (halted) {
-        if (event.type === 'click') swallow(event);
+        if (event.type.endsWith('click')) swallow(event);
         else if (event.type === 'mouseup') setTimeout(heard); // The click comes before that.
         return;
       }
@@ -1978,6 +2030,7 @@
         }
       }
       came = true;
+      if (event.type === 'click') clicked = event;
       if (!wrong && event.type === 'click') {
         try {
           unchanged(el, told); // The page has just had a chance to change it.
@@ -1989,12 +2042,18 @@
     });
     const button = acting(el);
     const sent = watchSend(button.form ?? null, button, told);
-    stir.begin();
-    return handed([['press', spot.x, spot.y]], () => {
+    if (count === 1) stir.begin();
+    return handed([['press', spot.x, spot.y, mouse.bitsOf(how.keys), count]], () => {
       heard();
-      const note = sent();
+      let note = sent();
       if (wrong) throw typeof wrong === 'string' ? new Error(wrong) : wrong;
       if (!came) throw new Error(`the click did not reach e${id}; read the page again`);
+      if (how.double && count === 1) {
+        const over = isConnected(el) && !spotOf(el, given) ? 'something came over it at the first click, so there was no second' : null;
+        const why = onlyOnce(el, clicked) ?? over;
+        if (!why) return pressReal(id, el, told, given, spot, same, how, FOLLOWS, 2);
+        note ??= why;
+      }
       return { done: true, note, on: isConnected(el) ? isOn(el) : null };
     }, () => {
       // What is down is let go, and that is to be no click.
@@ -2633,37 +2692,40 @@
     return el;
   };
 
-  const place = () => {
-    if (!mark) return;
-    const boxes = mark.els.filter((el) => isConnected(el)).map((el) => boxHere(el))
-      .filter((b) => b.width > 0 || b.height > 0);
-    let edge;
-    if (mark.els.length === 0) {
-      edge = { left: 3, top: 3, right: innerWidth - 3, bottom: innerHeight - 3 };
-    } else if (boxes.length === 0) {
-      mark.host.style.setProperty('display', 'none', 'important');
-      return;
-    } else {
-      edge = {
-        left: Math.min(...boxes.map((b) => b.left)) - 5,
-        top: Math.min(...boxes.map((b) => b.top)) - 5,
-        right: Math.max(...boxes.map((b) => b.right)) + 5,
-        bottom: Math.max(...boxes.map((b) => b.bottom)) + 5,
-      };
+  // Around what a part of the mark is for; null when nothing of it shows.
+  const aroundOf = ({ els, at }) => {
+    if (at) {
+      const { x, y } = at();
+      return { left: x - 10, top: y - 10, right: x + 10, bottom: y + 10 };
     }
+    if (els.length === 0) return { left: 3, top: 3, right: innerWidth - 3, bottom: innerHeight - 3 };
+    const boxes = els.filter((el) => isConnected(el)).map((el) => boxHere(el))
+      .filter((b) => b.width > 0 || b.height > 0);
+    return boxes.length === 0 ? null : {
+      left: Math.min(...boxes.map((b) => b.left)) - 5,
+      top: Math.min(...boxes.map((b) => b.top)) - 5,
+      right: Math.max(...boxes.map((b) => b.right)) + 5,
+      bottom: Math.max(...boxes.map((b) => b.bottom)) + 5,
+    };
+  };
+  const place = () => {
     const put = (el, name, px) => el.style.setProperty(name, `${px}px`, 'important');
-    mark.host.style.setProperty('display', 'block', 'important');
-    put(mark.outline, 'left', edge.left);
-    put(mark.outline, 'top', edge.top);
-    put(mark.outline, 'width', edge.right - edge.left);
-    put(mark.outline, 'height', edge.bottom - edge.top);
-    // Above the outline, else below it, else inside its top.
-    const { width, height } = box(mark.label);
-    const above = edge.top - height - 3;
-    const below = edge.bottom + 3;
-    const top = above >= 0 ? above : below + height <= innerHeight ? below : Math.max(edge.top, 0) + 3;
-    put(mark.label, 'left', Math.max(2, Math.min(edge.left, innerWidth - width - 2)));
-    put(mark.label, 'top', top);
+    for (const part of mark?.parts ?? []) {
+      const edge = aroundOf(part);
+      for (const el of [part.outline, part.tab]) el.style.setProperty('visibility', edge ? 'visible' : 'hidden', 'important');
+      if (!edge) continue;
+      put(part.outline, 'left', edge.left);
+      put(part.outline, 'top', edge.top);
+      put(part.outline, 'width', edge.right - edge.left);
+      put(part.outline, 'height', edge.bottom - edge.top);
+      // Above the outline, else below it, else inside its top.
+      const { width, height } = box(part.tab);
+      const above = edge.top - height - 3;
+      const below = edge.bottom + 3;
+      const top = above >= 0 ? above : below + height <= innerHeight ? below : Math.max(edge.top, 0) + 3;
+      put(part.tab, 'left', Math.max(2, Math.min(edge.left, innerWidth - width - 2)));
+      put(part.tab, 'top', top);
+    }
   };
 
   const unmark = () => {
@@ -2677,8 +2739,11 @@
     return { done: true };
   };
 
-  const setMark = (ids, label, ms) => {
-    const els = ids.map(element);
+  const setMark = (ids, label, ms) => drawMark([{ els: ids.map(element) }], label, ms);
+  // Each of `parts` has its own outline, around its `els` or the point `at`
+  // tells, and a `label`. The first has that of the whole.
+  const drawMark = (parts, label, ms) => {
+    const [{ els = [] }] = parts;
     unmark();
     if (!root(document)) return { done: true };
     // A mark nobody can see tells nobody anything.
@@ -2695,18 +2760,21 @@
     });
     host.setAttribute('aria-hidden', 'true');
     const shadow = host.attachShadow({ mode: 'closed' });
-    const outline = styled(shadow, {
-      position: 'fixed', 'box-sizing': 'border-box', border: `2px solid ${colour}`,
-      'border-radius': '8px', 'pointer-events': 'none',
+    const drawn = parts.map((part, i) => {
+      const outline = styled(shadow, {
+        position: 'fixed', 'box-sizing': 'border-box', border: `2px ${i > 0 ? 'dashed' : 'solid'} ${colour}`,
+        'border-radius': part.at ? '50%' : '8px', 'pointer-events': 'none',
+      });
+      const tab = styled(shadow, {
+        position: 'fixed', display: 'flex', 'align-items': 'center', gap: '8px', padding: '3px 8px',
+        background: colour, color: '#fff', 'border-radius': '4px', 'white-space': 'nowrap',
+        font: '600 12px/14px -apple-system, system-ui, sans-serif', 'pointer-events': 'none',
+      });
+      styled(tab, {}).textContent = i > 0 ? part.label : label;
+      return { els: [], ...part, outline, tab };
     });
-    const tab = styled(shadow, {
-      position: 'fixed', display: 'flex', 'align-items': 'center', gap: '8px', padding: '3px 8px',
-      background: colour, color: '#fff', 'border-radius': '4px', 'white-space': 'nowrap',
-      font: '600 12px/14px -apple-system, system-ui, sans-serif', 'pointer-events': 'none',
-    });
-    styled(tab, {}).textContent = label;
     if (ms > 0) {
-      const track = styled(tab, {
+      const track = styled(drawn[0].tab, {
         width: '34px', height: '3px', 'border-radius': '2px', overflow: 'hidden',
         background: 'rgba(255, 255, 255, 0.4)',
       });
@@ -2716,7 +2784,7 @@
     }
     hosts.add(host);
     appendChild(root(document), host);
-    mark = { els, host, outline, label: tab, timer: ms > 0 ? setTimeout(unmark, ms) : 0 };
+    mark = { parts: drawn, host, timer: ms > 0 ? setTimeout(unmark, ms) : 0 };
     addEventListener('scroll', place, { capture: true, passive: true });
     addEventListener('resize', place, true);
     place();
@@ -2783,12 +2851,13 @@
   // something scrolls, a field gets another value.
   const STIRS = ['toggle', 'play', 'pause', 'scroll'];
   const MOST_HELD = 300;
-  const watchStir = (el, typed = false) => {
+  const heldBy = (field) => (['checkbox', 'radio'].includes(typeIn(field)) ? field.checked : field.value);
+  // `text`: what the page showed before, for what may change by a style alone.
+  const watchStir = (el, typed = false, text = null) => {
     stir?.end();
     // How the page was right before the press: `reveal` scrolls it too.
     let [places, fields] = [null, []];
     const placeOf = (view) => (nodeType(view) === 9 ? `${scrollX} ${scrollY}` : `${view.scrollLeft} ${view.scrollTop}`);
-    const heldBy = (field) => (['checkbox', 'radio'].includes(typeIn(field)) ? field.checked : field.value);
     const hear = (event) => {
       if (mine.moved || hosts.has(event.target)) return;
       if (event.type !== 'scroll') mine.end(true);
@@ -2805,7 +2874,7 @@
         for (let up = el; up; up = parentOf(up)) places.set(up, placeOf(up));
         fields = [...findInPage(document, 'input,select,textarea')].slice(0, MOST_HELD).filter((f) => !typed || f !== el).map((f) => [f, heldBy(f)]);
       },
-      idle: () => !mine.moved && fields.every(([field, value]) => heldBy(field) === value),
+      idle: () => !mine.moved && fields.every(([field, value]) => heldBy(field) === value) && (text === null || text === textNow()),
       end: (moved = false) => {
         mine.moved ||= moved;
         mine.observer.disconnect();
@@ -2817,6 +2886,20 @@
     eachRoot(document, findInPage, (top) => mine.observer.observe(top, {
       subtree: true, childList: true, characterData: true, attributes: true,
     }));
+    return mine;
+  };
+  const textNow = () => render(root(document), false, MOST_PAGE).text;
+  // For a drag, which changes much on its way: what counts is whether the page
+  // is as it was when it is over.
+  const watchNet = () => {
+    stir?.end();
+    const all = () => [
+      ...childNodes(root(document))].filter((node) => isElement(node) && !hosts.has(node))
+      .map((node) => outerHtml(node).replace(/ (class|style)=""/g, ''))
+      .concat(textNow(), [...findInPage(document, 'input,select,textarea')].slice(0, MOST_HELD).map((field) => String(heldBy(field))));
+    const was = all();
+    const same = (now) => now.length === was.length && now.every((one, i) => one === was[i]);
+    stir = { begin: () => {}, idle: () => same(all()), end: () => {} };
   };
 
   // Tells NyX once, as wait `n`, that `text` is on the page or, with `gone`,
@@ -3138,12 +3221,12 @@
   // Where a click at `x`, `y` lands in `owner`, which was told of. Null when
   // that is no longer there: what has a reference is clicked in its middle
   // then, as ever.
-  const pointIn = (owner, x, y) => {
+  const pointIn = (owner, x, y, none = `nothing was clicked at ${x},${y}`) => {
     const part = shownPart();
     const at = hit(part.left + x, part.top + y);
     if (at && !at.far && within(at.el, owner)) return at;
     if (kindOf(owner)) return null;
-    throw new Error(`the page moved, so nothing was clicked at ${x},${y}; look at it again`);
+    throw new Error(`the page moved, so ${none}; look at it again`);
   };
 
   // What a click does that lands on `el` in `owner`, the one that is told of.
@@ -3223,6 +3306,12 @@
       const at = hit(b.left + b.width * x, b.top + b.height * y)?.el;
       return at && (within(at, el) || within(el, at) || acting(at) === acting(el));
     });
+
+  // The first number for what gets one next, `next` or a later one.
+  const numbersFrom = (next) => {
+    unused = Math.max(unused, next, 1);
+    return unused;
+  };
 
   // --- Before a step lands ------------------------------------------------
 
@@ -3924,6 +4013,13 @@
   // Half of a character pair is not valid text and would spoil the JSON.
   const json = (value) =>
     JSON.stringify(value, (_, v) => (typeof v === 'string' ? v.replace(/[\ud800-\udfff]/gu, '\ufffd') : v));
+  const mouse = mouseWith({
+    real, handed, hearing, under, swallow, send, matches, scrollTo, setRange: setInputValue, isConnected, isHtml, tag, typeIn, styleOf, parentOf,
+    element, kindOf, frameAround, visible, disabled, toldOf, tellOne, isStill, Other, landing, forget: (el) => described.delete(el),
+    takesText, isEditor, hasPanel, NATIVE, within, lands, hit, shownPart, boxHere, pointOf, pointIn, reveal, coverOf, coverName,
+    mouseAt, point, focusAt, viewOf, watchStir, watchNet, textNow, clear, endWait, drawMark, numbersFrom,
+  });
+
   const answer = (f) => (...args) => {
     try {
       return json(f(...args));
@@ -3960,6 +4056,11 @@
       roll: answer(roll),
       rolled: answer(rolled),
       stay: answer(stay),
+      hover: answer(mouse.hover),
+      aimDrag: answer(mouse.aimDrag),
+      describeDrag: answer(mouse.describeDrag),
+      markDrag: answer(mouse.markDrag),
+      drag: answer(mouse.drag),
       point: answer(pointAt),
       unpoint: answer(() => unpoint()),
       veil: answer(veil),

@@ -831,6 +831,30 @@ fn picture(rig: &mut Rig, limit: u64) -> Option<super::super::live::Picture> {
     rig.until(Duration::from_millis(limit), |_| live.take().filter(|p| p.width > 0))
 }
 
+/// A page that takes its time over every move holds the person's mouse up no
+/// longer than it may: the drag is called off, and the agent is told.
+#[test]
+#[ignore = "needs a browser"]
+fn a_drag_that_takes_too_long_is_called_off() {
+    let server = Server::start(site);
+    let mut rig = Rig::new();
+    rig.web(&["open", &server.url("/where")]);
+    for (drag, slow, ends) in [("", "pointermove", "mouseup"), ("draggable=true", "dragover", "dragend")] {
+        rig.eval(&format!(
+            "document.body.innerHTML = '<main id=all style=\"height:400px\"><div id=a tabindex=0 {drag}>Box</div></main><button>After</button><p id=said>it had'; \
+             for (const kind of ['mouseup', 'dragend', 'drop']) all.addEventListener(kind, () => {{ said.textContent += ' ' + kind; }}); \
+             all.addEventListener('{slow}', (e) => {{ if (e.type === 'pointermove' && !e.buttons) return; const by = Date.now() + 900; while (Date.now() < by); }}); \
+             all.addEventListener('mousemove', (e) => {{ said.dataset.held = e.buttons; }}); ''"
+        ));
+        let at = rig.reference("Box");
+        let said = rig.web_for(&["drag", &at, "--by", "300,200"], Some(Duration::from_secs(19)));
+        assert_eq!(said, format!("error  the page took too long over the drag of {at}, so it was called off"));
+        rig.web(&["hover", &at]);
+        assert_eq!(rig.eval("said.textContent + ', held ' + said.dataset.held"), format!("it had {ends}, held 0"));
+        assert!(rig.click("After").starts_with("ok"));
+    }
+}
+
 #[test]
 #[ignore = "needs a browser"]
 fn the_picture_is_sharp_live_and_only_there_when_seen() {
@@ -1059,6 +1083,10 @@ impl Drives for Rig {
         self.replies.remove(&self.ticket).unwrap()
     }
 
+    fn hands_back(&mut self) {
+        self.by_hand(false);
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.folder.0.join(name)
     }
@@ -1145,7 +1173,9 @@ agent!(
     agent_used_again "agent-used-again", agent_under_the_mouse "agent-under-the-mouse", agent_same_thing "agent-same-thing",
     agent_set_back "agent-set-back", agent_debounced "agent-debounced", agent_frames "agent-frames", agent_pdf "agent-pdf", agent_states "agent-states",
     agent_copies "agent-copies", agent_month "agent-month", agent_live "agent-live", agent_numbered "agent-numbered", agent_question "agent-question",
-    agent_typed_away "agent-typed-away", agent_code "agent-code"
+    agent_typed_away "agent-typed-away", agent_code "agent-code",
+    agent_mouse_menus "agent-mouse-menus", agent_mouse_board "agent-mouse-board", agent_mouse_sorting "agent-mouse-sorting", agent_mouse_far "agent-mouse-far", agent_mouse_again "agent-mouse-again",
+    agent_mouse_clicks "agent-mouse-clicks", agent_mouse_called_off "agent-mouse-called-off", agent_mouse_sends "agent-mouse-sends"
 );
 
 /// What an agent points at, the same way.

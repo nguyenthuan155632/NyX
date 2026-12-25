@@ -323,11 +323,11 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 <p>The view turns events of AppKit into <code>Input</code>s, and the tab into <code>Input.dispatchMouseEvent</code>, <code>dispatchKeyEvent</code>, <code>insertText</code> and <code>imeSetComposition</code>. <code>keys.rs</code> has the table from a key of the Mac to the names a page knows. Of several moves of the pointer that wait in line only the last is sent.</p>
 
 <h3>An agent's click and yours</h3>
-<p>A script of NyX's in the page answers with a list of what the mouse and keyboard are to do: move, press, key, text, wait for a frame. The tab does these one after the other and then has the script go on in the same world.</p>
+<p>A script of NyX's in the page answers with a list of what the mouse and keyboard are to do: move, press, key, text, wait for a frame, and for a drag grab, drag and drop. The tab does these one after the other and then has the script go on in the same world.</p>
 <ul>
-<li>What you do with the mouse and keys meanwhile waits, 1 second at most, and comes right after.</li>
+<li>What you do with the mouse and keys meanwhile waits, 1 second at most (8 for a drag), and comes right after.</li>
 <li>If you hold the mouse down on the page, the step is not done: <code>the person holds the mouse down on the page, so nothing was done; do it again</code>.</li>
-<li>If you take over, the rest is dropped. Only a button or key that is down is let go.</li>
+<li>If you take over, the rest is dropped. Only a button or key that is down is let go; a drag is called off first.</li>
 <li>If the page went to another before anything was done to it, the reply says so.</li>
 </ul>
 

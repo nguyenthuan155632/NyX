@@ -143,13 +143,19 @@ impl Page {
     fn halt(&mut self, job: &Job, out: &mut Vec<Effect>) -> bool {
         let under_way = matches!(job.stage, Stage::Press(_) | Stage::Fill(_));
         if under_way {
-            out.push(Effect::Halt);
-            self.eval(pagescript::halt(), out);
+            self.stops(out);
         }
         if matches!(job.act, Act::Scroll { .. }) {
             self.eval(pagescript::stay(), out);
         }
         under_way
+    }
+
+    /// What the page is under way with goes no further, and is as if it had not
+    /// begun as far as that can be.
+    pub(super) fn stops(&mut self, out: &mut Vec<Effect>) {
+        out.push(Effect::Halt);
+        self.eval(pagescript::halt(), out);
     }
 
     /// The agent's program ended, or the pane closes: whatever it waits for

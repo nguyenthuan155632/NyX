@@ -359,6 +359,10 @@ mod real {
             self.replies.remove(&self.ticket).unwrap()
         }
 
+        fn hands_back(&mut self) {
+            self.by_hand(false);
+        }
+
         fn file(&self, name: &str) -> PathBuf {
             self.folder.0.join(name)
         }

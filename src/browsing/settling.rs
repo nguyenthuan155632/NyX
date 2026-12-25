@@ -1,4 +1,6 @@
+use super::mouse::{End, told};
 use super::*;
+use crate::pagescript::mouse as script;
 
 impl Page {
     /// What the script with this tag waits for is so now. `idle`: nothing at
@@ -15,6 +17,7 @@ impl Page {
     pub(super) fn met(&mut self, idle: bool, now: Instant, out: &mut Vec<Effect>) {
         // The script told, and looks no more.
         self.watching = None;
+        let real = self.free();
         let loads = &self.state.fetching.loads;
         let Some(job) = &mut self.job else { return };
         match (&job.act, job.stage) {
@@ -49,6 +52,7 @@ impl Page {
                     Act::Click { at: Some(At { what: Some(_), .. }), .. } => false,
                     _ if job.inside => false,
                     _ if job.rest.typed => true,
+                    Act::Hover(end) | Act::Drag { from: end, .. } => !end.bare(),
                     Act::Click { .. } | Act::Press { key: Key::Return | Key::Space, .. } => {
                         matches!(job.kind, Some(ElementKind::Button | ElementKind::Link | ElementKind::Other))
                     }
@@ -56,7 +60,9 @@ impl Page {
                 };
                 if nothing && tells {
                     let what = if job.rest.typed { "nothing else" } else { "nothing" };
-                    job.rest.note = Some(format!("{what} on the page changed yet, and {} started no load", job.act.noun()));
+                    // Only a real mouse shows what a style alone would.
+                    let styles = if matches!(job.act, Act::Hover(_)) && !real { "; what the page shows by a style alone opens only in Chrome, with nyx web open --chrome" } else { "" };
+                    job.rest.note = Some(format!("{what} on the page changed yet, and {} started no load{styles}", job.act.noun()));
                 }
                 self.loaded(now, out);
             }
@@ -128,7 +134,11 @@ impl Page {
                 tag
             }
             Act::Click { id, at: Some(At { x, y, .. }), .. } => self.eval(pagescript::describe_again(id, x, y), out),
-            Act::Click { id, .. } | Act::Type { id, .. } => self.eval(pagescript::describe(id), out),
+            Act::Click { id, .. } | Act::Type { id, .. } | Act::Hover(End { id: Some(id), .. }) => self.eval(pagescript::describe(id), out),
+            Act::Drag { ref from, ref to } => {
+                let script = script::describe_drag(from.told(), &told(to), self.next);
+                self.numbers(script, out)
+            }
             _ => return,
         };
         self.stage(Stage::Describe(tag), now);
@@ -257,7 +267,8 @@ impl Page {
             // The room the question took from the page may not be back yet, and
             // the point is another one until it is.
             (Act::Click { id, at: Some(At { x, y, size: Some(size), .. }), .. }, Stage::Aim { .. }) => Some(pagescript::aim_at(n, *id, (*x, *y), *size)),
-            (act, Stage::Aim { .. }) => act.aim().map(|id| pagescript::aim(n, id, matches!(act, Act::Click { .. }))),
+            (Act::Drag { from, to }, Stage::Aim { .. }) => Some(script::aim_drag(n, from.told(), &told(to))),
+            (act, Stage::Aim { .. }) => act.aim().map(|id| pagescript::aim(n, id, matches!(act, Act::Click { .. } | Act::Hover(_)))),
             (_, Stage::Expect) => {
                 let until = job.expects.as_ref()?;
                 (matches!(until, Until::Text(_)) || self.ready || !loading).then(|| until.script(n))
@@ -361,7 +372,13 @@ impl Page {
                     }
                 }
                 Stage::Load { .. } if late => self.finish(format!("loading  still loading after {} s", job.patience.as_secs()), &mut out),
-                _ if late => self.finish("error  the page did not answer".into(), &mut out),
+                _ if late => {
+                    // It may be held by the mouse still.
+                    if matches!((&job.act, stage), (Act::Drag { .. }, Stage::Press(_))) {
+                        self.stops(&mut out);
+                    }
+                    self.finish("error  the page did not answer".into(), &mut out);
+                }
                 _ => {}
             }
         }

@@ -1,4 +1,6 @@
+use super::mouse::{End, goes, how_so};
 use super::*;
+use crate::pagescript::mouse::{Goal, How, Spot};
 
 /// What the app carries out for a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,10 +87,13 @@ pub(super) enum Act {
     /// `link`: the element whose link this follows.
     Open { url: String, link: Option<(u32, String)> },
     /// `at`: only once `ClickAt` found what is there.
-    Click { id: u32, name: String, href: Option<String>, at: Option<At>, files: Option<Files> },
+    Click { id: u32, name: String, href: Option<String>, at: Option<At>, files: Option<Files>, how: How },
     /// Becomes a `Click` as soon as the page said what is there, and is one
     /// in all that follows.
-    ClickAt { x: f64, y: f64, files: Option<Files> },
+    ClickAt { x: f64, y: f64, files: Option<Files>, how: How },
+    /// The mouse goes there and stays.
+    Hover(End),
+    Drag { from: End, to: Goal<End> },
     Scroll { way: Way, screens: u32, id: Option<u32> },
     Type { id: u32, name: String, text: String, password: bool },
     /// `id`: `None` for the page itself, and until it is known what has the
@@ -119,8 +124,18 @@ impl Act {
         Some(match command {
             Command::Open(url) => Act::Open { url, link: None },
             Command::Read(ids) => Act::Read(ids),
-            Command::Click(id) => Act::Click { id, name: String::new(), href: None, at: None, files: None },
-            Command::ClickAt(x, y) => Act::ClickAt { x, y, files: None },
+            Command::Click(id) => Act::click(id, How::default()),
+            Command::ClickAt(x, y) => Act::ClickAt { x, y, files: None, how: How::default() },
+            Command::ClickAs(Spot::Ref(id), how) => Act::click(id, how),
+            Command::ClickAs(Spot::At(x, y), how) => Act::ClickAt { x, y, files: None, how },
+            Command::Hover(spot) => Act::Hover(End::of(spot)),
+            Command::Drag(from, to) => {
+                let to = match to {
+                    Goal::To(spot) => Goal::To(End::of(spot)),
+                    Goal::By(dx, dy) => Goal::By(dx, dy),
+                };
+                Act::Drag { from: End::of(from), to }
+            }
             Command::Scroll(way, screens, id) => Act::Scroll { way, screens, id },
             Command::Show(show) => Act::Show(show),
             Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::In(command, _) => return Act::of(*command),
@@ -141,6 +156,10 @@ impl Act {
         })
     }
 
+    fn click(id: u32, how: How) -> Act {
+        Act::Click { id, name: String::new(), href: None, at: None, files: None, how }
+    }
+
     /// The same click with files for the page, if there are any.
     pub(super) fn with(mut self, paths: Vec<PathBuf>) -> Act {
         if let Act::Click { files, .. } | Act::ClickAt { files, .. } = &mut self {
@@ -151,12 +170,18 @@ impl Act {
         self
     }
 
-    /// What a step of a flow does once its element is found, as `id`; `None`
-    /// for one that only looks where the page is.
-    pub(super) fn found(order: &webflow::Order, files: &[PathBuf], id: Option<u32>) -> Option<Act> {
+    /// What a step of a flow does once its element is found, as `id`, and that
+    /// it is dragged to, as `to`; `None` for one that only looks where the page
+    /// is.
+    pub(super) fn found(order: &webflow::Order, files: &[PathBuf], id: Option<u32>, to: Option<u32>) -> Option<Act> {
         let step = &order.step;
         Some(match (step.does, id) {
-            (Does::Click, Some(id)) => Act::Click { id, name: String::new(), href: None, at: None, files: None }.with(files.to_vec()),
+            (Does::Click, Some(id)) => Act::click(id, step.how.clone()).with(files.to_vec()),
+            (Does::Hover, Some(id)) => Act::Hover(End::element(id)),
+            (Does::Drag, Some(id)) => {
+                let by = || step.by.map(|(dx, dy)| Goal::By(dx, dy));
+                Act::Drag { from: End::element(id), to: to.map(|to| Goal::To(End::element(to))).or_else(by)? }
+            }
             (Does::Type, Some(id)) => Act::Type { id, name: String::new(), text: order.text.clone().unwrap_or_default(), password: false },
             (Does::Press, id) => Act::Press { key: Key::named(step.key.as_deref()?)?, id, name: String::new(), href: None, password: false },
             (Does::Scroll, id) => {
@@ -167,7 +192,7 @@ impl Act {
             (Does::Forward, _) => Act::Forward,
             (Does::Reload, _) => Act::Reload,
             (Does::Wait, _) => Act::Until(Until::of(step.until.as_ref()?)?),
-            (Does::Open | Does::Click | Does::Type, _) => return None,
+            (Does::Open | Does::Click | Does::Hover | Does::Drag | Does::Type, _) => return None,
         })
     }
 
@@ -177,6 +202,8 @@ impl Act {
         let mut step = webflow::Step::new(match self {
             Act::Open { .. } => Does::Open,
             Act::Click { .. } => Does::Click,
+            Act::Hover(_) => Does::Hover,
+            Act::Drag { .. } => Does::Drag,
             Act::Type { .. } => Does::Type,
             Act::Press { .. } => Does::Press,
             Act::Scroll { .. } => Does::Scroll,
@@ -188,6 +215,8 @@ impl Act {
         });
         match self {
             Act::Open { url, .. } => step.url = Some(url.clone()),
+            Act::Click { how, .. } => step.how = how.clone(),
+            Act::Drag { to: Goal::By(dx, dy), .. } => step.by = Some((*dx, *dy)),
             Act::Press { key, .. } => step.key = Some(key.name().into()),
             Act::Scroll { way, screens, .. } => step.way = Some((way.name().into(), *screens)),
             Act::Until(until) => step.until = Some(until.kept(None)?),
@@ -207,6 +236,8 @@ impl Act {
         match self {
             Act::Open { .. } => Verb::Open,
             Act::Click { .. } | Act::ClickAt { .. } => Verb::Click,
+            Act::Hover(_) => Verb::Hover,
+            Act::Drag { .. } => Verb::Drag,
             Act::Scroll { .. } => Verb::Scroll,
             Act::Type { .. } => Verb::Type,
             Act::Press { .. } => Verb::Press,
@@ -215,6 +246,8 @@ impl Act {
             Act::Seek { order, .. } => match order.step.does {
                 Does::Open => Verb::Open,
                 Does::Click => Verb::Click,
+                Does::Hover => Verb::Hover,
+                Does::Drag => Verb::Drag,
                 Does::Type => Verb::Type,
                 Does::Press => Verb::Press,
                 Does::Scroll => Verb::Scroll,
@@ -238,8 +271,11 @@ impl Act {
     pub(super) fn subject(&self) -> String {
         match self {
             Act::Open { url, .. } => short(url).to_string(),
-            Act::Click { id, name, at, .. } => clicks_named(*id, name, at.as_ref()),
-            Act::ClickAt { x, y, .. } => format!("at {x},{y}"),
+            Act::Click { id, name, at, how, .. } => format!("{}{}", clicks_named(*id, name, at.as_ref()), how_so(how)),
+            Act::ClickAt { x, y, how, .. } => format!("at {x},{y}{}", how_so(how)),
+            Act::Hover(end) if end.id.is_none() => format!("at {}", end.short()),
+            Act::Hover(end) => end.words(),
+            Act::Drag { from, to } => format!("{} {}", from.words(), goes(to, End::words)),
             Act::Scroll { way, screens, id } => {
                 let far = if *screens > 1 { format!(", {screens} screens") } else { String::new() };
                 let of = id.map(|id| format!(", at e{id}")).unwrap_or_default();
@@ -291,8 +327,10 @@ impl Act {
         match self {
             Act::Open { url, .. } => format!("opening {}", short(url)),
             Act::Click { id, href: Some(href), .. } => format!("click e{id}, opens {}", short(href)),
-            Act::Click { id, at, .. } => format!("click {}", clicks(*id, at.as_ref())),
-            Act::ClickAt { .. } => format!("click {}", self.subject()),
+            Act::Click { id, at, how, .. } => format!("{} {}{}", how.verb(), clicks(*id, at.as_ref()), how.with()),
+            Act::ClickAt { x, y, how, .. } => format!("{} at {x},{y}{}", how.verb(), how.with()),
+            Act::Hover(end) => format!("hover {}", end.short()),
+            Act::Drag { from, to } => format!("drag {} {}", from.short(), goes(to, End::short)),
             Act::Scroll { .. } => format!("scrolling {}", self.subject()),
             Act::Type { id, .. } => format!("typing into e{id}"),
             Act::Press { key, id, href: Some(href), .. } => format!("press {}, opens {}", key_in(*key, *id), short(href)),
@@ -314,8 +352,19 @@ impl Act {
     pub(super) fn did(&self, ok: bool) -> String {
         let (did, could_not) = match self {
             Act::Open { url, .. } => (format!("opened {}", short(url)), format!("open {}", short(url))),
-            Act::Click { id, at, .. } => (format!("clicked {}", clicks(*id, at.as_ref())), format!("click {}", clicks(*id, at.as_ref()))),
-            Act::ClickAt { .. } => (format!("clicked {}", self.subject()), format!("click {}", self.subject())),
+            Act::Click { id, at, how, .. } => {
+                let what = format!("{}{}", clicks(*id, at.as_ref()), how.with());
+                (format!("{}ed {what}", how.verb()), format!("{} {what}", how.verb()))
+            }
+            Act::ClickAt { x, y, how, .. } => {
+                let what = format!("at {x},{y}{}", how.with());
+                (format!("{}ed {what}", how.verb()), format!("{} {what}", how.verb()))
+            }
+            Act::Hover(end) => (format!("hovered {}", end.short()), format!("hover {}", end.short())),
+            Act::Drag { from, to } => {
+                let what = format!("{} {}", from.short(), goes(to, End::short));
+                (format!("dragged {what}"), format!("drag {what}"))
+            }
             Act::Scroll { .. } => (format!("scrolled {}", self.subject()), format!("scroll {}", self.subject())),
             Act::Type { id, .. } => (format!("typed into e{id}"), format!("type into e{id}")),
             Act::Press { key, id, .. } => (format!("pressed {}", key_in(*key, *id)), format!("press {}", key_in(*key, *id))),
@@ -342,6 +391,10 @@ impl Act {
             (Act::Click { id, at, .. }, false) => format!("{} was not pressed", clicks(*id, at.as_ref())),
             (Act::Click { id, at, .. }, true) => format!("{} was already pressed", clicks(*id, at.as_ref())),
             (Act::ClickAt { x, y, .. }, _) => format!("nothing was pressed at {x},{y}"),
+            (Act::Hover(end), false) => format!("the mouse was not moved to {}", end.short()),
+            (Act::Hover(end), true) => format!("the mouse was already on {}", end.short()),
+            (Act::Drag { from, .. }, false) => format!("{} was not dragged", from.short()),
+            (Act::Drag { from, to }, true) => format!("{} was already dragged {}", from.short(), goes(to, End::short)),
             (Act::Scroll { .. }, false) => "the page was not scrolled".into(),
             (Act::Scroll { .. }, true) => "the page was being scrolled".into(),
             (Act::Type { id, .. }, false) => format!("nothing was typed into e{id}"),
@@ -366,6 +419,8 @@ impl Act {
             Act::Click { id, at, .. } => format!("{} may or may not have been pressed", clicks(*id, at.as_ref())),
             Act::Type { id, .. } => format!("e{id} may or may not have been filled"),
             Act::Press { key, .. } => format!("{} may or may not have been pressed", key.name()),
+            // It is called off, unless it was over that very moment.
+            Act::Drag { from, .. } => format!("the drag of {} was called off, unless it had just ended", from.short()),
             _ => return self.cut(true),
         };
         format!("{what}; read the page")
@@ -377,6 +432,7 @@ impl Act {
             Act::Open { .. } => "not opened",
             Act::Click { .. } | Act::ClickAt { .. } | Act::Press { .. } => "not pressed",
             Act::Type { .. } => "not typed",
+            Act::Drag { .. } => "not dragged",
             Act::Download { .. } => "not downloaded",
             _ => "stopped",
         }
@@ -394,7 +450,16 @@ impl Act {
     pub(super) fn aim(&self) -> Option<u32> {
         match self {
             Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. } => Some(*id),
+            Act::Hover(end) => end.id,
             _ => None,
+        }
+    }
+
+    /// Whether it is a click as any other, which may turn something on or off.
+    pub(super) fn turns(&self) -> bool {
+        match self {
+            Act::Click { how, .. } => how.is_plain(),
+            act => matches!(act, Act::Press { .. }),
         }
     }
 
@@ -406,7 +471,9 @@ impl Act {
     /// What was pressed, for the first line of its reply.
     pub(super) fn pressed(&self) -> String {
         match self {
-            Act::Click { id, name, at, .. } => format!(", clicked {}", clicks_named(*id, name, at.as_ref())),
+            Act::Click { id, name, at, how, .. } => format!(", {}ed {}{}", how.verb(), clicks_named(*id, name, at.as_ref()), how.with()),
+            Act::Hover(end) => format!(", hovered {}", end.words()),
+            Act::Drag { from, to } => format!(", dragged {} {}", from.words(), goes(to, End::words)),
             Act::Press { key, id: Some(id), name, .. } => format!(", pressed {} in {}", key.name(), named(*id, name)),
             _ => String::new(),
         }
@@ -416,6 +483,8 @@ impl Act {
     pub(super) fn noun(&self) -> &'static str {
         match self {
             Act::Click { .. } => "this click",
+            Act::Hover(_) => "this hover",
+            Act::Drag { .. } => "this drag",
             Act::Press { .. } => "this key",
             Act::Scroll { .. } => "this scroll",
             Act::Type { .. } => "this step",

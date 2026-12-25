@@ -101,6 +101,21 @@ Usage:
                              because of that, give it this one; again for more
                              files. The person is asked first, every time,
                              but not in Chrome
+  nyx web click REF --double | --right
+                             a double click, or one with the right button, for
+                             the page's own menu; with --at X,Y as well
+  nyx web click REF --with KEYS
+                             click while keys are held: shift, command, option,
+                             control, or several with commas between. Not on
+                             a link or what sends a form
+  nyx web hover REF          move the mouse onto an element and leave it there,
+                             such as for a menu that opens under it; or --at X,Y
+  nyx web drag REF --to REF | X,Y
+                             drag an element onto another one, or to a point
+  nyx web drag REF --by DX,DY
+                             drag it so many px to the right and down, such as
+                             a slider by 40,0; less than 0 for left and up.
+                             Both with --at X,Y in place of the first REF
   nyx web scroll [up|down|top|bottom] [N] [REF]
                              scroll the page N screens (default: down, 1), or
                              the element REF or what scrolls around it
@@ -167,9 +182,10 @@ Usage:
                              or --find TEXT the page is printed at the end
   nyx web flow list | show NAME | delete NAME
 
-  --read                     with open, click, type, press, scroll, back,
-                             forward and reload: print the page's text as
-                             well once that is done, as nyx web read does
+  --read                     with open, click, hover, drag, type, press,
+                             scroll, back, forward and reload: print the
+                             page's text as well once that is done, as
+                             nyx web read does
   --find TEXT, --changes[=N], --main
                              with the same, one of them: print that of it
   --until-text TEXT          with the same: answer as soon as TEXT is on the
@@ -179,7 +195,8 @@ Usage:
 A command that loads or changes the page answers once what it started is done,
 not once the whole page is silent. When that takes too long, a line starting
 with note  not settled  says what is still open. wait --quiet waits for all of
-the page. A click waits up to 2 seconds until its element can be clicked.
+the page. A click waits up to 2 seconds until its element can be clicked, and
+hover and drag do the same.
 
 The first word of every reply is the result: ok when the command finished,
 needs-permission when the person has to answer first, or what went wrong.

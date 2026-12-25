@@ -1,3 +1,4 @@
+use super::mouse::End;
 use super::*;
 
 impl Page {
@@ -222,7 +223,7 @@ impl Page {
 
     pub(super) fn stale(&mut self, out: &mut Vec<Effect>) {
         let what = match self.job.as_ref().map(|job| &job.act) {
-            Some(Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. }) => format!("e{id} has left the page"),
+            Some(Act::Click { id, .. } | Act::Type { id, .. } | Act::Press { id: Some(id), .. } | Act::Hover(End { id: Some(id), .. })) => format!("e{id} has left the page"),
             Some(Act::Scroll { id: Some(id), .. }) => format!("e{id} has left the page"),
             Some(Act::Recognise(Some(id)) | Act::Shot(_, Order { of: Of::Element(id), .. })) => format!("e{id} has left the page"),
             Some(Act::Read(ids) | Act::Point(Point::At(ids, _))) if ids.len() == 1 => format!("e{} has left the page", ids[0]),
@@ -236,7 +237,7 @@ impl Page {
         let Some(mut job) = self.job.take() else { return };
         let word = text.split_whitespace().next().unwrap_or_default().to_string();
         let word = word.as_str();
-        if word == "ok" && matches!(job.act, Act::Click { .. } | Act::Press { .. }) && !job.arrived && !job.late {
+        if word == "ok" && matches!(job.act, Act::Click { .. } | Act::Press { .. } | Act::Hover(_) | Act::Drag { .. }) && !job.arrived && !job.late {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
         // Also one that did what it does though its page took too long.

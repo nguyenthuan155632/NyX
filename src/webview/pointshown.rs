@@ -159,6 +159,10 @@ fn ends(rig: &mut dyn Person) {
     rig.web(&["type", &mail, "anna@example.com"], None);
     assert_eq!(js(rig, "mail.value"), "anna@example.com");
     assert!(is_shown(rig));
+    for words in [&["click", &mail, "--double"][..], &["click", &mail, "--right"], &["hover", &mail], &["drag", &mail, "--by", "40,0"]] {
+        let said = rig.web(words, None);
+        assert!(said.starts_with("ok  ") && is_shown(rig), "{words:?}: {said}");
+    }
     // Nor a click of the person elsewhere; one in it does, and the page gets it.
     js(rig, "out.textContent = ''");
     rig.presses(800.0, 600.0);

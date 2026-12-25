@@ -127,22 +127,29 @@ nyx web scroll bottom e7             # scroll a list or a box to its end
 nyx web shot --marks page.png        # the picture with the references on it
 nyx web click --at 300,200           # click a point of the picture
 nyx web click e8 --file logo.png     # click, and give the page this file when it asks
+nyx web click e3 --double            # double-click
+nyx web click e3 --right             # right-click, for the page's own menu
+nyx web click e6 --with shift        # click with a key held
+nyx web hover e14                    # move the mouse there, and leave it
+nyx web drag e5 --to e9              # drag one thing onto another
+nyx web drag e7 --by 40,0            # drag it 40 px to the right
 nyx web point e4 "Sign in here"      # show the person something on the page
 nyx web point --area 300,200,120,40 "This total is wrong"   # the same for a part of the page
 nyx web point --off                  # take that away
 ```
 
 When `open` goes to a pane that holds a page of yours, the program is not
-shown that page. Until a page it may open is there, `read`, `click`, `type`,
-`press`, `shot`, `point`, `back`, `forward` and `reload` end with `error  no page is open`, or
-with why its address did not load, and `status` says that no page is open.
+shown that page. Until a page it may open is there, `read`, `click`, `hover`,
+`drag`, `type`, `press`, `shot`, `point`, `back`, `forward` and `reload` end with
+`error  no page is open`, or with why its address did not load, and `status` says
+that no page is open.
 That page is mostly the one it opened, but it can be yours, when yours loads
 again or goes on by itself on a site the program may open without a question.
 After that, `back` goes no further than that first page; `forward` can reach a
 page of yours that was ahead. Handing the page back lifts all of this.
 [Known limits](browser.md#a-pane-that-held-a-page-of-yours) has the details.
 
-`open`, `reload`, `back`, `forward`, `click`, `press`, `type` and `scroll`
+`open`, `reload`, `back`, `forward`, `click`, `hover`, `drag`, `press`, `type` and `scroll`
 answer once what they started is done, not once the whole page is silent. What
 the page does on its own account, such as asking for news every second, holds
 no command:
@@ -551,7 +558,9 @@ part of the page around it, the words before it, and its `id` and `name` unless
 they look generated. References are not kept. Steps that failed, and those that
 only look (`read`, `shot`, `status`), are left out. The words of the page that
 tell an element, such as the order number of its row, are in the file: a flow
-that pays order 8842 pays that one and no other.
+that pays order 8842 pays that one and no other. Of a drag both elements are kept.
+One that began or ended at a bare point cannot be found again, so a flow with it is
+not saved; `--by` is kept as it is.
 
 What is on already, or off, as the step left it, is not pressed again in a run: a
 `note` says so. Flows saved before NyX kept that press it as ever.
@@ -646,8 +655,8 @@ last one, never out of the page. In WebKit a page can tell such a key from one o
 yours, and may ignore it. When a key moves the focus, the reply names the element
 that has it now. There are no shortcuts: keys with ⌘ are yours.
 
-`--read` goes with `open`, `click`, `type`, `press`, `scroll`, `back`,
-`forward` and `reload`. Once the command is done, the reply goes on with the
+`--read` goes with `open`, `click`, `hover`, `drag`, `type`, `press`, `scroll`,
+`back`, `forward` and `reload`. Once the command is done, the reply goes on with the
 page as `read` gives it, its first part when it is long:
 
 ```
@@ -852,6 +861,62 @@ is 1 when NyX cannot be reached or the command cannot be sent (more than
 is not UTF-8 text, with the reason on standard error. `nyx web` works only
 in a shell NyX started, and never starts NyX. `nyx web help` lists the
 commands.
+
+### Hovering, dragging and other clicks
+
+`hover` moves the mouse onto something and leaves it there. A menu that opens
+under it stays open for the next command: `read` shows it, and a click on an
+entry of it works.
+
+```
+$ nyx web hover e2 --changes
+ok  “Shop”, hovered e2 “Products”, 1 change since text 1, now text 2
++ - [e14 Lamps]
+$ nyx web click e14
+ok  “Shop”, clicked e14 “Lamps”
+```
+
+In WebKit no real mouse reaches a page an agent drives. A menu that a script
+opens works there, but one that opens by its style alone (`:hover`) does not,
+and the `note` says to use `nyx web open --chrome`.
+
+`drag` takes something and lets it go elsewhere: on another element, at a
+point, or so many px to the right and down.
+
+```
+$ nyx web drag e5 --to e9
+ok  “Board”, dragged e5 “Fix login” to e9 “Done”
+$ nyx web drag e7 --by 40,0
+ok  “Photo”, dragged e7 “Brightness” by 40,0
+```
+
+It works for pages that follow the mouse, such as sliders and lists that are
+sorted, and for those that use the drag and drop of the browser. What the page
+says can be dragged has a reference. A column to drop on often has none: name a
+card in it, or a point from a picture, as in `--to 640,300`. Both ends are held
+to what is said of a click: in view, not covered, and still what the agent was
+told of. When they do not fit in the window together, NyX scrolls on the way. A
+drag is never a click as well, wherever it ends. If the page takes nothing at
+that place, the reply has
+`note  the page takes nothing there, so it was let go without a drop`. A list
+or a field for a date or a colour opens at a press, so it is not dragged; use
+`type`. In WebKit nothing is dragged in a page inside the page.
+
+`click --double` is a double click. What sends a form is clicked once all the
+same, as you are asked about one, and so is a link that leads to another page;
+the `note` says so, unless the page has gone by then. `click --right` tells the
+page of a right click and never opens the menu of the browser or of NyX: if the
+page shows none of its own, a `note` says so. `click --with shift` clicks with a
+key held, as to choose a range; the keys are `shift`, `command`, `option` and
+`control`, several with commas between. With a key held a browser opens a link in
+another window, or saves it, so a link and what sends a form are not clicked with
+one. `--file` goes with a plain click only.
+
+You are asked the same as for a click. A form that a page would send because
+something was dropped or hovered is not asked about, so in WebKit it is not
+sent, and the reply says so. If you take over in the middle of a drag, it is
+called off: nothing is dropped, what follows the mouse goes back to where it
+began, and no button stays down.
 
 ### WebKit or Chrome
 

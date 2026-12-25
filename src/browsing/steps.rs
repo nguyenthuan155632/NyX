@@ -1,4 +1,7 @@
+use super::mouse::{End, goes, no_keys, told};
 use super::*;
+use crate::pagescript::mouse as script;
+use crate::pagescript::mouse::{Goal, How};
 
 impl Page {
     /// Ends every call: starts what waits in line if it can, and brings the
@@ -146,7 +149,7 @@ impl Page {
         }
         if matches!(
             act,
-            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Point(_) | Act::Seek { .. }
+            Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::Shot(..) | Act::Recognise(_) | Act::ClickAt { .. } | Act::Hover(_) | Act::Drag { .. } | Act::Scroll { .. } | Act::Point(_) | Act::Seek { .. }
         ) {
             // Who only looks sees that it did not.
             let acts = !matches!(act, Act::Read(_) | Act::Show(_) | Act::Part(_) | Act::Until(_) | Act::Shot(..) | Act::Recognise(_));
@@ -165,7 +168,7 @@ impl Page {
         }
         if let Act::Seek { order, .. } = act {
             if let Some(job) = &mut self.job {
-                job.flow = Some(Box::new(Flowing { step: order.step, looks: order.looks, found: None, lacks: String::new() }));
+                job.flow = Some(Box::new(Flowing { step: order.step, looks: order.looks, first: None, found: None, lacks: String::new() }));
             }
             return self.seek((now + SEEKS).min(by.max(now + SEEK)), now, out);
         }
@@ -210,8 +213,8 @@ impl Page {
                     self.settles(now);
                 }
             }
-            Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::ClickAt { .. } | Act::Scroll { .. } | Act::Point(_) if self.goes_on() => self.finish(GOES_ON.into(), out),
-            Act::ClickAt { x, y, .. } => {
+            Act::Click { .. } | Act::Type { .. } | Act::Press { .. } | Act::ClickAt { .. } | Act::Hover(_) | Act::Drag { .. } | Act::Scroll { .. } | Act::Point(_) if self.goes_on() => self.finish(GOES_ON.into(), out),
+            Act::ClickAt { x, y, .. } | Act::Hover(End { id: None, at: Some(At { x, y, .. }), .. }) => {
                 let tag = self.eval(pagescript::describe_at(x, y, self.next), out);
                 self.numbering.push(tag);
                 self.stage(Stage::Describe(tag), now);
@@ -233,7 +236,7 @@ impl Page {
                 self.stage(Stage::Scroll(tag), now);
             }
             // The script for it is sent as this call ends.
-            Act::Click { .. } | Act::Type { .. } | Act::Press { id: Some(_), .. } => self.stage(Stage::Aim { until: (now + AIMS).min(by.max(now)) }, now),
+            Act::Click { .. } | Act::Hover(_) | Act::Drag { .. } | Act::Type { .. } | Act::Press { id: Some(_), .. } => self.stage(Stage::Aim { until: (now + AIMS).min(by.max(now)) }, now),
             // What has the focus is where a person's key goes, seen or not.
             Act::Press { key, id, .. } => {
                 let tag = self.eval(pagescript::describe_key(id, key, self.next), out);
@@ -307,7 +310,7 @@ impl Page {
         let Some(flow) = &mut job.flow else { return };
         let there = !comes && flow.step.page.as_deref().is_none_or(|page| webflow::is_at(page, &here));
         if there && now < until {
-            let Some(element) = &flow.step.element else { return self.finds_it(None, now, out) };
+            let Some(element) = flow.wants() else { return self.finds_it(None, now, out) };
             let script = pagescript::seek(self.next, element);
             let tag = self.numbers(script, out);
             return self.stage(Stage::Seek { tag: Some(tag), at: now, until }, now);
@@ -335,7 +338,9 @@ impl Page {
     /// `at`.
     pub(super) fn sought(&mut self, sought: Result<webfit::Sought, String>, (at, until): (Instant, Instant), now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
-        let Some(Flowing { step: webflow::Step { element: Some(want), .. }, found, lacks, .. }) = job.flow.as_deref_mut() else { return };
+        let Some(flow) = job.flow.as_deref_mut() else { return };
+        let Some(want) = flow.wants().cloned() else { return };
+        let (want, Flowing { step, first, found, lacks, .. }) = (&want, flow);
         let (one, why) = match &sought {
             Ok(sought) => match webfit::choose(want, sought) {
                 Ok(at) => (sought.found[at].number, String::new()),
@@ -348,7 +353,14 @@ impl Page {
         let sure = lacks.is_empty() || *found == one;
         *found = one;
         if let Some(id) = one.filter(|_| sure) {
-            return self.finds_it(Some(id), now, out);
+            if step.to.is_none() || first.is_some() {
+                return self.finds_it(Some(id), now, out);
+            }
+            // Now for what it is dragged to.
+            (*first, *found, *lacks) = (Some(id), None, String::new());
+            job.stage = Stage::Seek { tag: None, at: now, until: until.max(now + SEEK) };
+            job.until = until + LOADS;
+            return;
         }
         if !why.is_empty() {
             *lacks = why;
@@ -361,7 +373,11 @@ impl Page {
     fn finds_it(&mut self, id: Option<u32>, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &mut self.job else { return };
         let Act::Seek { order, files } = &job.act else { return };
-        let Some(act) = Act::found(order, files, id) else {
+        let (id, to) = match job.flow.as_ref().and_then(|flow| flow.first) {
+            Some(first) => (Some(first), id),
+            None => (id, None),
+        };
+        let Some(act) = Act::found(order, files, id, to) else {
             let text = format!("ok  {}", self.name());
             return self.finish(text, out);
         };
@@ -379,12 +395,19 @@ impl Page {
     pub(super) fn seen_as(&mut self, seen: Option<&webfit::Seen>, inside: bool) {
         let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) else { return };
         let needs = !matches!(record.step.does, Does::Press | Does::Scroll) || seen.is_some();
-        match seen.map(webfit::Element::of) {
-            Some(Ok(element)) if !inside => record.step.element = Some(element),
-            Some(Err(why)) => record.problem = Some(why),
-            _ if inside => record.problem = Some("it is in a page inside this one".into()),
-            _ if needs => record.problem = Some("it is no element with a reference".into()),
-            _ => {}
+        match kept(seen, inside) {
+            Ok(element) => record.step.element = Some(element),
+            Err(why) if needs => record.problem = Some(why),
+            Err(_) => {}
+        }
+    }
+
+    /// The same for what it is dragged to.
+    fn seen_to(&mut self, to: &Target) {
+        let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) else { return };
+        match kept(to.seen.as_deref(), to.inside) {
+            Ok(element) => record.step.to = Some(element),
+            Err(why) => drop(record.problem.get_or_insert(format!("of what it is dragged to: {why}"))),
         }
     }
 
@@ -424,7 +447,7 @@ impl Page {
     }
 
     /// What acting on the element would do is known: ask the person, or act.
-    pub(super) fn described(&mut self, target: Target, now: Instant, out: &mut Vec<Effect>) {
+    pub(super) fn described(&mut self, mut target: Target, now: Instant, out: &mut Vec<Effect>) {
         if self.goes_on() {
             return self.finish(GOES_ON.into(), out);
         }
@@ -432,19 +455,30 @@ impl Page {
         let label = tidy(&target.name);
         let line = job.line;
         (job.kind, job.on, job.inside) = (Some(target.kind), target.on, target.inside);
-        if let Act::ClickAt { x, y, files } = &mut job.act {
+        if let Act::ClickAt { x, y, files, how } = &mut job.act {
             let Some(id) = target.id else { return self.finish("error  there is nothing to click there".into(), out) };
             // A click on that element from here on, with all that is asked of one.
             let at = Some(At { x: *x, y: *y, what: target.what.clone(), size: target.size });
-            job.act = Act::Click { id, name: String::new(), href: None, at, files: files.take() };
+            job.act = Act::Click { id, name: String::new(), href: None, at, files: files.take(), how: std::mem::take(how) };
         }
-        if target.inside {
+        // These follow no link and send no form, whatever they are done to.
+        if matches!(&job.act, Act::Hover(_) | Act::Drag { .. }) || matches!(&job.act, Act::Click { how, .. } if how.right) {
+            (target.href, target.submit) = (None, None);
+        }
+        if target.inside || target.to.as_ref().is_some_and(|to| to.inside) {
             out.push(Effect::ActsInside);
         }
         match &mut job.act {
             Act::Click { name, href, .. } => {
                 name.clone_from(&label);
                 href.clone_from(&target.href);
+            }
+            Act::Hover(end) => end.is(&target),
+            Act::Drag { from, to } => {
+                from.is(&target);
+                if let (Goal::To(end), Some(target)) = (to, &target.to) {
+                    end.is(target);
+                }
             }
             Act::Type { name, password, .. } => {
                 name.clone_from(&label);
@@ -468,6 +502,9 @@ impl Page {
             return self.finish(format!("{NOTHING}{why}"), out);
         }
         self.seen_as(target.seen.as_deref(), target.inside);
+        if let Some(to) = &target.to {
+            self.seen_to(to);
+        }
         if let Some(record) = self.job.as_mut().and_then(|job| job.record.as_mut()) {
             record.step.submits = target.submit.as_ref().map(goes_to);
         }
@@ -505,7 +542,16 @@ impl Page {
                 let tag = self.fill(id, &text, target.password, out);
                 self.stage(Stage::Fill(tag), now);
             }
-            Act::Click { id, ref at, ref files, .. } => {
+            Act::Hover(ref end) => self.lands_now(end.id.as_slice(), &format!("Hover {}", end.short()), &act, now, out),
+            Act::Drag { ref from, ref to } => {
+                let label = format!("Drag {} {}", from.short(), goes(to, End::short));
+                self.eval(script::mark_drag(from.told(), &told(to), &label, LANDS.as_millis() as u32), out);
+                self.lands_by_script(&act, now, out);
+            }
+            Act::Click { id, ref how, .. } if no_keys(id, &target, how).is_some() => {
+                self.finish(no_keys(id, &target, how).unwrap_or_default(), out);
+            }
+            Act::Click { id, ref at, ref files, ref how, .. } => {
                 if let Some(files) = files {
                     if let Some(to) = target.href.as_deref().and_then(host).filter(|to| !self.reachable(to)) {
                         return self.finish(format!("error  {} leads to {to}, which has to be opened without --file", clicks(id, at.as_ref())), out);
@@ -537,7 +583,12 @@ impl Page {
                 {
                     return self.ask_site(Some((id, label)), href, out);
                 }
-                self.lands_now(&[id], &format!("Click {}", clicks(id, at.as_ref())), &act, now, out);
+                let verb = match how {
+                    How { right: true, .. } => "Right-click",
+                    How { double: true, .. } => "Double-click",
+                    _ => "Click",
+                };
+                self.lands_now(&[id], &format!("{verb} {}{}", clicks(id, at.as_ref()), how.with()), &act, now, out);
             }
             Act::Press { key, id, .. } => {
                 // The page itself holds no form, no password and no link.
@@ -566,11 +617,20 @@ impl Page {
     /// mark stays a moment so the person sees where it went.
     fn lands_now(&mut self, ids: &[u32], label: &str, act: &Act, now: Instant, out: &mut Vec<Effect>) {
         self.eval(pagescript::mark(ids, label, LANDS.as_millis() as u32), out);
-        if let Some(script) = lands(act) {
-            self.lands(now);
-            let tag = self.press(script, out);
-            self.stage(Stage::Press(tag), now);
-        }
+        self.lands_by_script(act, now, out);
+    }
+
+    fn lands_by_script(&mut self, act: &Act, now: Instant, out: &mut Vec<Effect>) {
+        let Some(script) = lands(act) else { return };
+        self.lands(now);
+        let tag = if matches!(act, Act::Hover(_)) {
+            // Nothing is pressed, so the page may not do what a click allows it.
+            out.push(Effect::Acts);
+            self.eval(script, out)
+        } else {
+            self.press(script, out)
+        };
+        self.stage(Stage::Press(tag), now);
     }
 
     /// The click or the key landed: the page settles. What the page still
@@ -620,5 +680,22 @@ impl Page {
         }
         let focus = focus.map(|(id, name)| format!(", the focus is on {}", named(id, &tidy(&name))));
         self.finish(format!("ok  {}{clicked}{gave}{}", self.name(), focus.unwrap_or_default()), out);
+    }
+}
+
+impl Flowing {
+    /// The element that is looked for now.
+    fn wants(&self) -> Option<&webfit::Element> {
+        if self.first.is_some() { self.step.to.as_ref() } else { self.step.element.as_ref() }
+    }
+}
+
+/// What is `seen` as a flow keeps it, or why it cannot be found again.
+fn kept(seen: Option<&webfit::Seen>, inside: bool) -> Result<webfit::Element, String> {
+    match seen.map(webfit::Element::of) {
+        Some(Err(why)) => Err(why),
+        _ if inside => Err("it is in a page inside this one".into()),
+        Some(Ok(element)) => Ok(element),
+        None => Err("it is no element with a reference".into()),
     }
 }

@@ -56,7 +56,7 @@ impl Page {
                         job.focus = focus;
                         // Only what it turned it to: a page may do so later.
                         let turned = on.filter(|_| on != job.on || job.kind == Some(ElementKind::Radio));
-                        if let Some(record) = job.record.as_mut().filter(|r| r.step.element.is_some()) {
+                        if let Some(record) = job.record.as_mut().filter(|r| r.step.element.is_some() && job.act.turns()) {
                             record.step.on = turned.or(record.step.on);
                         }
                     }

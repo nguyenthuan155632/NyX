@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use crate::webview::testsite::{Drives, Request, Server, html};
 
+mod mouse;
+
 type Scenario = fn(&mut dyn Drives);
 
-pub const SCENARIOS: [(&str, Scenario); 40] = [
+pub const SCENARIOS: [(&str, Scenario); 48] = [
     ("agent-keys", keys),
     ("agent-suggestion", suggestion),
     ("agent-pointed-at", pointed_at),
@@ -50,6 +52,14 @@ pub const SCENARIOS: [(&str, Scenario); 40] = [
     ("agent-question", question),
     ("agent-typed-away", typed_away),
     ("agent-code", code),
+    ("agent-mouse-menus", mouse::menus),
+    ("agent-mouse-board", mouse::board),
+    ("agent-mouse-sorting", mouse::sorting),
+    ("agent-mouse-far", mouse::far),
+    ("agent-mouse-clicks", mouse::clicks),
+    ("agent-mouse-again", mouse::again),
+    ("agent-mouse-called-off", mouse::called_off),
+    ("agent-mouse-sends", mouse::sends),
 ];
 
 /// One page that says `Invoice 8841`.
@@ -265,7 +275,7 @@ fn page(r: &Request, _: u16) -> (String, String) {
         }
         "/commas" => r#"<select multiple aria-label=Likes onchange="out.textContent = [...this.selectedOptions].map((o) => o.text).join('|')"><option>Books<option>Travel, food<option>Sport</select>"#,
         "/saved" => return ("200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store".into(), r#"{"saved":true}"#.into()),
-        _ => "<h1>Sent</h1>",
+        path => mouse::page(path).unwrap_or("<h1>Sent</h1>"),
     };
     html(&format!("{body}{OUT}"))
 }
