@@ -38,7 +38,7 @@ jobs:
         with:
           shared-key: test # The WebKit job reads it too.
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --workspace --no-fail-fast
 

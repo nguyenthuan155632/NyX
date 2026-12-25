@@ -119,7 +119,7 @@ CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 cargo test -p nyx-git</code></pre>
 <h2>Tests</h2>
 <h3>The normal suite</h3>
 <pre><code>cargo test --workspace --no-fail-fast          # everything that needs nothing special
-cargo clippy --locked --workspace --all-targets  # as CI runs it</code></pre>
+cargo clippy --locked --workspace --all-targets -- -D warnings  # as CI runs it</code></pre>
 <p>Unit tests sit beside the code they test: in a <code>tests</code> module of the file, or in <code>tests.rs</code> and a <code>tests/</code> folder beside it. The crates also have integration tests in <code>crates/*/tests</code>.</p>
 <table>
 <tr><th>Where</th><th>What stands out</th></tr>
@@ -184,7 +184,7 @@ cargo fuzz run advance</code></pre>
 <p>It runs on pushes to <code>main</code>, on pull requests and by hand. A newer push to the same branch replaces the run in progress. All jobs run on <code>macos-latest</code> with 4 threads and a limit of 30 minutes, the WebKit one of 15.</p>
 <table>
 <tr><th>Job</th><th>Steps</th></tr>
-<tr><td>Test</td><td><code>scripts/test-status-scripts.sh</code>, then <code>cargo clippy --locked --workspace --all-targets</code>, then <code>cargo test --locked --workspace --no-fail-fast</code></td></tr>
+<tr><td>Test</td><td><code>scripts/test-status-scripts.sh</code>, then <code>cargo clippy --locked --workspace --all-targets -- -D warnings</code>, then <code>cargo test --locked --workspace --no-fail-fast</code></td></tr>
 <tr><td>WebKit</td><td><code>cargo test --locked -p nyx --test webkit -- --ignored reads flow</code>: reading a page and the flows, in a real <code>WKWebView</code>. It fails too when one of the names no longer runs anything.</td></tr>
 <tr><td>Build NyX.app</td><td><code>scripts/bundle.sh</code>; <code>codesign --verify --deep --strict</code>; <code>nyx --version</code> from the bundle; an archive made with <code>ditto</code>, which keeps the signature, uploaded as <code>NyX-macos-arm64</code></td></tr>
 </table>
