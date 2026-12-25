@@ -5,12 +5,15 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+mod run;
+
+use run::run;
 
 /// Minimum time between two git status queries for one pane.
 const GIT_INTERVAL: Duration = Duration::from_secs(1);
@@ -167,8 +170,16 @@ pub(crate) fn changed_files(out: &str) -> Option<Arc<Vec<(String, Change)>>> {
 struct Settings {
     git: PathBuf,
     /// A git run taking longer is killed, and git is paused for that
-    /// directory (`backoff`).
+    /// directory (`backoff`). So is one that prints more than the limits
+    /// below, which leave room for far more than large repositories need.
     timeout: Duration,
+    /// Bytes of the two paths of a repository, 1,024 each at most on macOS.
+    max_paths: usize,
+    /// Bytes of its config: a branch with an upstream takes about 200, so
+    /// this is for some 40,000 of them.
+    max_config: usize,
+    /// Bytes of its status: half a million changed files with paths of 60.
+    max_status: usize,
     /// Runs at a time, so a hung one cannot hold up the other panes.
     max_running: usize,
     /// A run taking longer than this stops listing untracked files for the
@@ -184,6 +195,9 @@ impl Default for Settings {
         Self {
             git: PathBuf::from("git"),
             timeout: Duration::from_secs(2),
+            max_paths: 16 << 10,
+            max_config: 8 << 20,
+            max_status: 32 << 20,
             max_running: 4,
             slow: Duration::from_millis(500),
             env: Vec::new(),
@@ -191,8 +205,8 @@ impl Default for Settings {
     }
 }
 
-/// How long git is paused for a directory after its `failures`-th timeout
-/// in a row: 5 s, doubling, at most 5 minutes.
+/// How long git is paused for a directory after `failures` runs in a row that
+/// were given up: 5 s, doubling, at most 5 minutes.
 fn backoff(failures: u32) -> Duration {
     Duration::from_secs(5)
         .saturating_mul(1 << failures.saturating_sub(1).min(6))
@@ -204,10 +218,10 @@ fn backoff(failures: u32) -> Duration {
 struct PaneState {
     last_run: Option<Instant>,
     /// Branch and count last found, and where; shown while git is paused or
-    /// timed out in that same directory.
+    /// was given up in that same directory.
     last_good: Option<(PathBuf, Option<String>, usize)>,
-    /// Directory where git timed out, how often in a row, and until when it
-    /// is not run there.
+    /// Directory where git was given up, how often in a row, and until when
+    /// it is not run there.
     paused: Option<(PathBuf, u32, Instant)>,
     /// Directory where git status was slow: untracked files are skipped.
     slow: Option<PathBuf>,
@@ -217,8 +231,11 @@ struct PaneState {
 /// or `None` when there is no repository to report on.
 enum Outcome {
     Done(Option<(Option<String>, usize)>, Duration, Option<Arc<Vec<(String, Change)>>>),
+    /// git did not run, or broke off.
     Failed,
-    TimedOut,
+    /// git took too long or printed too much, as it would if it was run
+    /// again: it is paused for the directory.
+    GaveUp,
 }
 
 enum Msg {
@@ -242,10 +259,10 @@ struct Running {
 /// Runs git queries off the UI thread, at most once per `GIT_INTERVAL` per
 /// pane: a request arriving sooner waits here, never on the UI thread.
 /// Every request gets an answer. git runs on threads of its own, a few at a
-/// time, and is killed after a timeout; a directory where it timed out is
-/// left alone for a while, and one on a network file system is never
-/// queried. `send` delivers a result and returns false once nobody listens
-/// anymore.
+/// time, and is killed after a timeout or when it prints too much; the
+/// directory is then left alone for a while, and one on a network file
+/// system is never queried. `send` delivers a result and returns false once
+/// nobody listens anymore.
 pub fn worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) -> bool) {
     run_worker(requests, send, Settings::default());
 }
@@ -316,7 +333,7 @@ fn run_worker(requests: mpsc::Receiver<GitRequest>, send: impl Fn(u64, GitInfo) 
         let (late, on_time): (Vec<_>, Vec<_>) = running.drain(..).partition(|r| r.give_up <= now);
         running = on_time;
         for r in late {
-            let info = finish(panes.entry(r.pane).or_default(), &r, Outcome::TimedOut, &settings);
+            let info = finish(panes.entry(r.pane).or_default(), &r, Outcome::GaveUp, &settings);
             if !send(r.pane, info) {
                 return;
             }
@@ -419,7 +436,7 @@ fn finish(state: &mut PaneState, r: &Running, outcome: Outcome, settings: &Setti
             state.last_good = Some((r.cwd.clone(), info.branch.clone(), info.changed));
         }
         Outcome::Failed => {}
-        Outcome::TimedOut => {
+        Outcome::GaveUp => {
             let failures = match &state.paused {
                 Some((dir, n, _)) if *dir == r.cwd => n + 1,
                 _ => 1,
@@ -477,14 +494,13 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
                 "--ignore-submodules=dirty",
                 if untracked { "--untracked-files=normal" } else { "--untracked-files=no" },
             ]);
-            match run(cmd, deadline) {
-                Run::Exited(true, out) => {
+            match run(cmd, settings.max_status, deadline) {
+                Ok(Some(out)) => {
                     let out = String::from_utf8_lossy(&out);
                     Outcome::Done(Some(parse_git_status(&out)), start.elapsed(), changed_files(&out))
                 }
-                Run::Exited(false, _) => Outcome::Done(None, start.elapsed(), None),
-                Run::Failed => Outcome::Failed,
-                Run::TimedOut => Outcome::TimedOut,
+                Ok(None) => Outcome::Done(None, start.elapsed(), None),
+                Err(outcome) => outcome,
             }
         }
     }
@@ -502,58 +518,6 @@ fn git_command(settings: &Settings, dir: &Path) -> Command {
         .args(["--no-optional-locks", "-c", "safe.bareRepository=explicit", "-C"])
         .arg(dir);
     cmd
-}
-
-/// How a git run ended: whether it succeeded, and its output.
-enum Run {
-    Exited(bool, Vec<u8>),
-    Failed,
-    TimedOut,
-}
-
-/// Runs `cmd`, killed if not done by `deadline`.
-fn run(mut cmd: Command, deadline: Instant) -> Run {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        // Its own process group, so a timeout kills whatever git started.
-        .process_group(0);
-    // git keeps the descriptors it inherits: none may be half made by a
-    // PTY being opened at this moment.
-    let child = {
-        let _guard = nyx_pty::spawn_lock();
-        cmd.spawn()
-    };
-    let Ok(mut child) = child else {
-        return Run::Failed;
-    };
-    let (tx, rx) = mpsc::channel();
-    if let Some(mut stdout) = child.stdout.take() {
-        let reader = std::thread::Builder::new().name("nyx-git-read".into()).spawn(move || {
-            let mut out = Vec::new();
-            let _ = stdout.read_to_end(&mut out);
-            let _ = tx.send(out);
-        });
-        if reader.is_err() {
-            kill(child);
-            return Run::Failed;
-        }
-    }
-    let Ok(out) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
-        kill(child);
-        return Run::TimedOut;
-    };
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Run::Exited(status.success(), out),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            Ok(None) => {
-                kill(child);
-                return Run::TimedOut;
-            }
-            Err(_) => return Run::Failed,
-        }
-    }
 }
 
 /// What the check of a directory's repository found.
@@ -630,11 +594,8 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
         dir.ancestors().map(|d| d.join(".git")).map(|p| (p.clone(), stamp(&p))).collect();
     let mut cmd = git_command(settings, dir);
     cmd.args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
-    let out = match run(cmd, deadline) {
-        Run::Exited(true, out) => out,
-        Run::Exited(false, _) => return Ok(Verdict { repo: Repo::None, stamps, at }),
-        Run::Failed => return Err(Outcome::Failed),
-        Run::TimedOut => return Err(Outcome::TimedOut),
+    let Some(out) = run(cmd, settings.max_paths, deadline)? else {
+        return Ok(Verdict { repo: Repo::None, stamps, at });
     };
     let out = String::from_utf8_lossy(&out);
     let mut lines = out.lines();
@@ -650,12 +611,7 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
     }
     let mut cmd = git_command(settings, dir);
     cmd.args(["config", "--list", "--show-scope", "--show-origin", "--includes", "-z"]);
-    let entries = match run(cmd, deadline) {
-        Run::Exited(true, out) => parse_config(&out),
-        Run::Exited(false, _) => None,
-        Run::Failed => return Err(Outcome::Failed),
-        Run::TimedOut => return Err(Outcome::TimedOut),
-    };
+    let entries = run(cmd, settings.max_config, deadline)?.and_then(|out| parse_config(&out));
     let safe = entries.as_deref().is_some_and(config_is_safe);
     // Files included from the repository's config. A relative origin is
     // relative to wherever git moved to (the work tree's top, usually):
@@ -781,21 +737,6 @@ fn head_branch(git_dir: &Path) -> Option<String> {
     }
 }
 
-/// Kills git and its process group; reaps it on a thread of its own, since
-/// a process stuck on a dead mount may take long to go.
-fn kill(mut child: std::process::Child) {
-    if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: plain system call; the group is the one git leads.
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
-    }
-    let _ = child.kill();
-    let _ = std::thread::Builder::new()
-        .name("nyx-git-reap".into())
-        .spawn(move || {
-            let _ = child.wait();
-        });
-}
-
 /// Whether `dir` is on a local file system. Uses the kernel's cached mount
 /// list (`MNT_NOWAIT`), which never waits on a network server; unknown
 /// counts as local.
@@ -855,6 +796,7 @@ fn local_in(mounts: &[(PathBuf, bool)], dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
 
     struct Discard;
 
@@ -1038,31 +980,37 @@ mod tests {
     /// a repository with an empty config, and for any other command logs its
     /// arguments to `log` and then runs `body`.
     fn fake_git(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        fake_git_checked(name, "printf '/nonexistent/.git\\n/nonexistent/.git\\n'; exit 0", "exit 0", body)
+    }
+
+    /// The same, with what it runs to say where the repository is and what
+    /// is in its config.
+    pub(super) fn fake_git_checked(name: &str, paths: &str, config: &str, body: &str) -> (PathBuf, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("nyx-git-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("log");
         let script = dir.join("git");
-        let checks = "case \"$*\" in\n*' rev-parse '*) printf '/nonexistent/.git\\n/nonexistent/.git\\n'; exit 0;;\n*' config --list '*) exit 0;;\nesac";
+        let checks = format!("case \"$*\" in\n*' rev-parse '*) {paths};;\n*' config --list '*) {config};;\nesac");
         std::fs::write(&script, format!("#!/bin/sh\n{checks}\necho \"$*\" >> '{}'\n{body}\n", log.display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         (script, log)
     }
 
-    fn runs(log: &Path) -> Vec<String> {
+    pub(super) fn runs(log: &Path) -> Vec<String> {
         std::fs::read_to_string(log).unwrap_or_default().lines().map(String::from).collect()
     }
 
     /// A worker using `git`, and its request and result channels.
-    fn start(settings: Settings) -> (mpsc::Sender<GitRequest>, mpsc::Receiver<(u64, GitInfo)>) {
+    pub(super) fn start(settings: Settings) -> (mpsc::Sender<GitRequest>, mpsc::Receiver<(u64, GitInfo)>) {
         let (req_tx, req_rx) = mpsc::channel();
         let (res_tx, res_rx) = mpsc::channel();
         std::thread::spawn(move || run_worker(req_rx, move |pane, info| res_tx.send((pane, info)).is_ok(), settings));
         (req_tx, res_rx)
     }
 
-    fn request(tx: &mpsc::Sender<GitRequest>, pane: u64) {
+    pub(super) fn request(tx: &mpsc::Sender<GitRequest>, pane: u64) {
         tx.send(GitRequest { pane, pid: std::process::id() }).unwrap();
     }
 
@@ -1228,7 +1176,7 @@ mod tests {
             match git_query(&self.settings, dir, true, verdicts) {
                 Outcome::Done(found, _, _) => found,
                 Outcome::Failed => panic!("git failed"),
-                Outcome::TimedOut => panic!("git timed out"),
+                Outcome::GaveUp => panic!("git timed out"),
             }
         }
 

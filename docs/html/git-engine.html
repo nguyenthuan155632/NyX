@@ -666,7 +666,7 @@ a        lane 0   no edges         a root ends its line</code></pre>
 </table>
 
 <h2>The status worker</h2>
-<p class="src">Source: <code>src/git.rs</code>, <code>src/main.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/ptyevents.rs</code></p>
+<p class="src">Source: <code>src/git.rs</code>, <code>src/git/run.rs</code>, <code>src/main.rs</code>, <code>src/app/pane.rs</code>, <code>src/app/chrome.rs</code>, <code>src/app/ptyevents.rs</code></p>
 <p>This module does not use the crate. It answers a small question very often: what is the folder, branch, number of changed files and foreground job of this pane? The answers go to the <a href="status-bar.html">status bar</a> and the <a href="sidebar.html">sidebar</a>.</p>
 
 <h3>Requests and answers</h3>
@@ -688,11 +688,13 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <tr><td>Shortest time between two queries for a pane</td><td>1 s</td></tr>
 <tr><td>Git queries at a time, over all panes</td><td>4, and one for each pane</td></tr>
 <tr><td>Time limit of a query, all its git runs together</td><td>2 s, then the process group is killed</td></tr>
+<tr><td>Most that is read of a run</td><td>32 MB of <code>git status</code>, 8 MB of <code>git config</code>, 16 KB of <code>git rev-parse</code>; past that the process group is killed</td></tr>
 <tr><td>When the worker stops waiting for a stuck run</td><td>1 s after that</td></tr>
-<tr><td>Pause for a folder after a time-out</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
+<tr><td>Pause for a folder after a time-out or too much output</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
 <tr><td>A run that counts as slow</td><td>Over 500 ms; untracked files are then no longer listed for that folder</td></tr>
 <tr><td>A pane's state is forgotten after</td><td>10 minutes without a query</td></tr>
 </table>
+<p>An answer counts only when all of it was read. What came before a time-out, a limit, a read error or the death of git by a signal is dropped: it does not reach the status bar, and it cannot make a repository count as safe.</p>
 <p>While a folder is paused, the last known branch and count are shown. Each query runs on its own thread, so one stuck folder does not hold up other panes. A folder on a network file system is never queried: <code>is_local</code> reads the kernel's cached mount list, which does not wait for a server.</p>
 
 <h3>The command</h3>
@@ -734,7 +736,7 @@ git … config --list --show-scope --show-origin --includes -z</code></pre>
 <tr><td><code>tests/repo.rs</code></td><td>Real repositories made with git in temporary folders, with the user's git configuration switched off. Covers pushes and leases between two clones, conflicts, linked worktrees, submodules, odd file names, time-outs, and hooks that leave a process behind.</td></tr>
 <tr><td><code>tests/github.rs</code></td><td>A stand-in <code>gh</code>: a shell script that records its arguments, standard input and folder, and prints a fixed answer. Checks that user text goes only through standard input, and that a slow <code>gh</code> is killed.</td></tr>
 <tr><td><code>tests/fixtures/github/*.json</code></td><td>GraphQL answers for the list, counts, attention, files and several pull requests, read by the parsers' tests</td></tr>
-<tr><td><code>src/git.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs or is slow, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
+<tr><td><code>src/git.rs</code>, <code>src/git/run/tests.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs, is slow, prints too much or breaks off, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
 </table>
 
 <h2>Known limits</h2>
