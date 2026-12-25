@@ -14,9 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::bookmarks::{Bookmarks, Io};
+use crate::files::write;
 use crate::sitesettings::Sites;
 use crate::webdownloads::Downloads;
-use crate::webhistory::{History, write};
+use crate::webhistory::History;
 
 /// How long after a change the files are written: a page visited is mostly
 /// followed by its title, and by another page.

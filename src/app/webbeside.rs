@@ -244,7 +244,7 @@ impl App {
         };
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = webtools::source_name(browsing::host(web.url()).as_deref(), count, history::now());
-        if let Err(err) = webhistory::write(&dir.join(&name), html) {
+        if let Err(err) = files::write(&dir.join(&name), html) {
             return eprintln!("nyx: cannot write the source of a page: {err}");
         }
         forget_sources(&dir);

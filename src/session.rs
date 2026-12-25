@@ -563,7 +563,8 @@ fn keep_dir(dir: &Path, is_local: impl Fn(&Path) -> bool, is_dir: impl Fn(&Path)
 }
 
 /// Write `text` as the saved session, or remove the file when `None`. The
-/// file is replaced in one step, so a crash never leaves half of it.
+/// file is replaced in one step, so a crash never leaves half of it, and only
+/// the person may read it: it names pages and folders.
 pub fn store(text: Option<&str>) -> std::io::Result<()> {
     store_at(&path().ok_or_else(|| std::io::Error::other("no data directory"))?, text)
 }
@@ -576,13 +577,7 @@ pub fn store_at(path: &Path, text: Option<&str>) -> std::io::Result<()> {
             _ => Ok(()),
         };
     };
-    let dir = path.parent().ok_or_else(|| std::io::Error::other("no directory"))?;
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(".session.toml.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    crate::files::write(path, text)
 }
 
 #[cfg(test)]
@@ -1325,5 +1320,51 @@ mod tests {
         assert_eq!(saved_active(&[true, false, true], 1), 0);
         assert_eq!(saved_active(&[false, true], 0), 0);
         assert_eq!(saved_active(&[], 0), 0);
+    }
+
+    /// It names pages and folders: nobody else is to read it, however it
+    /// comes to be there.
+    #[test]
+    fn the_file_is_the_persons_alone_and_whole() {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("nyx-session-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (path, tmp) = (dir.join("session.toml"), dir.join(".session.toml.tmp"));
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let open = |path: &Path| std::fs::set_permissions(path, PermissionsExt::from_mode(0o644)).unwrap();
+        let holds = |text: &str| {
+            assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), mode(&path)), (text, 0o600));
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
+        };
+        store_at(&path, Some("one")).unwrap();
+        holds("one");
+        // An older NyX let everybody read it, and what it left in a crash.
+        open(&path);
+        std::fs::write(&tmp, "left").unwrap();
+        open(&tmp);
+        let mut reader = std::fs::File::open(&tmp).unwrap();
+        store_at(&path, Some("two")).unwrap();
+        holds("two");
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "left", "who had that open does not see the new one");
+        // A link there leads nowhere.
+        let other = dir.with_extension("other");
+        std::fs::write(&other, "theirs").unwrap();
+        std::os::unix::fs::symlink(&other, &tmp).unwrap();
+        store_at(&path, Some("three")).unwrap();
+        holds("three");
+        assert_eq!(std::fs::read(&other).unwrap(), b"theirs");
+        // What cannot be written leaves the one before.
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(store_at(&path, Some("four")).is_err());
+        std::fs::remove_dir(&tmp).unwrap();
+        holds("three");
+        store_at(&path, None).unwrap();
+        store_at(&path, None).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_file(&other);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -313,7 +313,7 @@
 
 <h2>What is remembered</h2>
 <p class="src">Source: <code>src/webstores.rs</code></p>
-<p><code>WebStores</code> holds the history, the bookmarks, the downloads and the site settings, and says when to write them. They are written 4 s after the first change, and at quit. <code>webhistory::write</code> writes a new file with mode 0600 beside the old one and renames it, so a crash never leaves half a file.</p>
+<p><code>WebStores</code> holds the history, the bookmarks, the downloads and the site settings, and says when to write them. They are written 4 s after the first change, and at quit. <code>files::write</code> writes a new file with mode 0600 beside the old one and renames it, so a crash never leaves half a file.</p>
 <p>Several NyX can run. Only the one that owns the session writes. The others read the files once and keep their changes to themselves.</p>
 <table>
 <tr><th>File</th><th>Format</th><th>When it cannot be read</th></tr>

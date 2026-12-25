@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::rename_new;
-use crate::webhistory::{Query, kept, title, write};
+use crate::files::{rename_new, write};
+use crate::webhistory::{Query, kept, title};
 
 /// Most bookmarks kept. When it is full no more are added: none is dropped
 /// that the person did not remove.

@@ -14,7 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::browsing;
-use crate::webhistory::write;
+use crate::files::write;
 
 /// What a site asks to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

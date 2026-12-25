@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::{Bookmark, Bookmarks};
 use crate::browsing;
+use crate::files::write;
 use crate::history::civil;
 
 /// Most pages kept, the ones visited longest ago dropped first.
@@ -335,7 +336,7 @@ fn bare(url: &str) -> &str {
     rest.strip_prefix("www.").unwrap_or(rest)
 }
 
-// Shared with the bookmarks and the site settings ----------------------------
+// Shared with the bookmarks --------------------------------------------------
 
 /// Whether a page's address may be kept: http or https, with a host, and
 /// not too long.
@@ -346,25 +347,6 @@ pub fn kept(url: &str) -> bool {
 /// A page's title as it is kept.
 pub fn title(text: &str) -> String {
     text.trim().chars().take(TITLE).collect()
-}
-
-/// `text` as the file at `path`, whose folder is made if needed. The file is
-/// replaced in one step, so a crash never leaves half of it. Only the person
-/// may read it: it says where they were.
-pub fn write(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let bad = || std::io::Error::other("not the path of a file");
-    let dir = path.parent().ok_or_else(bad)?;
-    let name = path.file_name().ok_or_else(bad)?.to_string_lossy();
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    // One left by a crash may have other permissions, which opening it keeps.
-    let _ = std::fs::remove_file(&tmp);
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp);
-    file.and_then(|mut f| f.write_all(text.as_ref())).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
 }
 
 #[cfg(test)]

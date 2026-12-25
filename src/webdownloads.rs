@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::write;
 use crate::ui::webextras::{self, DownloadState};
-use crate::webhistory::{Query, write};
+use crate::webhistory::Query;
 
 /// Most downloads kept in the list, the oldest dropped first.
 pub const CAP: usize = 1_000;
