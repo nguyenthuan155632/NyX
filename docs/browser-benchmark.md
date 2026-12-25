@@ -244,6 +244,31 @@ a task.
   each file beside it that a task needs 290 to 990 more. For one short task that is most of
   what the pictures of A3 cost (4002 for the login), and less than those of A1 (9338).
 
+## Real pages
+
+The pages above are made for this. `tools/websurvey/run.py` opens 56 public pages in
+WebKit instead, among them documentation, news, shops, upload tools and demos of form
+controls, in three languages, and only looks at them. It compares what `nyx web read`
+gives with the words macOS recognises on the screen, and with what the page can be
+pressed at. Each page is read before and after a change, on the same load.
+
+| | Before | Now |
+|---|---|---|
+| Links and controls with a reference | 100 % | 100 % |
+| Labels of a box, a round button or a file field that is not laid out | 93.2 % | 100 % |
+| Pressed by a script, with the hand or a role, and no reference in or around it | 26 of 413 | 7 |
+| Characters of all pages | 768,883 | 769,200 |
+| Reading a page, at the median | 5.2 ms | 5.2 ms |
+
+98.5 % of the letters seen on the screen are in the text. Most lines that are not are in
+pictures (29) and frames (7). A picture took 8.6 ms at
+the median and recognising its words 246 ms, some 50 times as long as reading the text. So
+a picture is worth its cost for how a page looks and for what is only drawn, and hardly
+ever for finding where to click.
+
+What this does not tell: whether a click does what it should (`agent-labels` checks that
+in both engines, on a page of its own), and pages behind a login, such as editors.
+
 ## Against the targets
 
 | Target | Verdict | Numbers |
@@ -258,8 +283,8 @@ a task.
 
 - Whether a model reaches the goal, how often it misreads a picture or a reply, or takes
   a needless step. The steps here are the best ones, known beforehand.
-- Real sites: large and badly labelled pages, slow networks, frames, sites that
-  refuse automation.
+- Whole tasks on real sites: slow networks, frames, sites that refuse automation. What is
+  read of real pages is measured [above](#real-pages).
 - What tokens are billed. Text is divided by 4, and references and Vietnamese or Japanese
   text take more. With each call the whole conversation is read again, cached or not;
   that is counted nowhere, and weighs on the way with more calls.
