@@ -26,7 +26,9 @@ pub fn write(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     })
 }
 
-/// `rename`, failing when `to` exists.
+/// `rename`, failing when `to` exists. A volume that cannot do that in one
+/// step is `Unsupported`: to look first would replace a file that comes in
+/// between.
 pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let (a, b) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
@@ -35,12 +37,8 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let err = std::io::Error::last_os_error();
-    // A volume that cannot rename exclusively: look, then rename.
     if matches!(err.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
-        if std::fs::symlink_metadata(to).is_ok() {
-            return Err(std::io::ErrorKind::AlreadyExists.into());
-        }
-        return std::fs::rename(from, to);
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "this volume cannot rename a file without risk to another"));
     }
     Err(err)
 }

@@ -754,7 +754,14 @@ pub fn rename(dir: &Path, old: &str, new: &str) -> Result<(), String> {
         // ignores it.
         return std::fs::rename(&from, &to).map_err(|e| reason(&e));
     }
-    rename_new(&from, &to).map_err(|e| exists_or(e, new))
+    match rename_new(&from, &to) {
+        // Some memory sticks and network volumes: look again, then rename.
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+            free(dir, new, Some(old))?;
+            std::fs::rename(&from, &to).map_err(|e| reason(&e))
+        }
+        done => done.map_err(|e| exists_or(e, new)),
+    }
 }
 
 /// Whether `new` in `dir` is only another spelling of entry `old` (case,

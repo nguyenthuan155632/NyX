@@ -318,7 +318,7 @@
 <table>
 <tr><th>File</th><th>Format</th><th>When it cannot be read</th></tr>
 <tr><td><code>history.json</code></td><td><code>{"entries": [{"url", "title", "time", "visits", "agent"}]}</code></td><td>Empty history</td></tr>
-<tr><td><code>bookmarks.json</code></td><td><code>{"bookmarks": [{"url", "title", "added"}]}</code></td><td>Damaged: renamed to <code>bookmarks.json.broken</code>, <code>.broken-2</code> and so on, never over another. Not readable: left there, and not written until it can be read or set aside (<code>settle</code> in <code>src/bookmarks.rs</code>)</td></tr>
+<tr><td><code>bookmarks.json</code></td><td><code>{"bookmarks": [{"url", "title", "added"}]}</code></td><td>Damaged: renamed to <code>bookmarks.json.broken</code>, <code>.broken-2</code> and so on, never over another. Not readable: left there, and not written until it can be read or set aside (<code>settle</code> in <code>src/bookmarks.rs</code>). A volume that cannot rename a file without risk to another, such as exFAT, counts as one where it cannot be set aside</td></tr>
 <tr><td><code>downloads.json</code></td><td>Records with <code>name</code>, <code>path</code>, <code>host</code>, <code>size</code>, <code>time</code>, <code>failed</code></td><td>Empty list</td></tr>
 <tr><td><code>site-permissions.json</code></td><td><code>{"sites": {HOST: {…}}}</code></td><td>No settings: every site asks</td></tr>
 <tr><td><code>web-state/KEY</code></td><td>WebKit's archive of a pane's history and scroll</td><td>The page loads at its address</td></tr>
