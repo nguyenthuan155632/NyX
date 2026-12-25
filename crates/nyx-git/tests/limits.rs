@@ -307,6 +307,59 @@ fn refs_that_cannot_be_read_are_not_an_empty_log() {
     assert_eq!(f.log(LogQuery { scope: LogScope::All, ..LogQuery::default() }).unwrap().len(), 1);
 }
 
+/// With exit status 1 git says that there is no commit, with others that it
+/// cannot tell.
+#[test]
+fn a_fatal_error_is_not_an_empty_log() {
+    if apart() {
+        return;
+    }
+    let f = Fixture::new("fatal");
+    for command in ["rev-parse", "symbolic-ref"] {
+        for code in [2, 128] {
+            f.fake(command, &format!("echo 'fatal: bad config line 8' >&2; exit {code}"));
+            for scope in [LogScope::Head, LogScope::All] {
+                let log = f.log(LogQuery { scope, ..LogQuery::default() });
+                assert_eq!(message(log.unwrap_err()), "bad config line 8", "{command} {code}");
+            }
+        }
+        std::fs::remove_file(f.dir.join(".git/fake").join(command)).unwrap();
+    }
+    assert_eq!(f.log(LogQuery::default()).unwrap().len(), 1);
+    // A HEAD that is on no branch has none to name.
+    git(&f.dir, &["checkout", "-q", "--detach"]);
+    assert_eq!(f.log(LogQuery::default()).unwrap().len(), 1);
+}
+
+/// To `rev-parse` the branch of a damaged repository is as one without a
+/// commit.
+#[test]
+fn a_damaged_branch_is_not_an_empty_log() {
+    if apart() {
+        return;
+    }
+    let f = Fixture::new("damaged");
+    for text in ["", "garbage\n"] {
+        std::fs::write(f.dir.join(".git/refs/heads/main"), text).unwrap();
+        assert!(f.log(LogQuery::default()).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn refs_that_break_off_are_an_error() {
+    if apart() {
+        return;
+    }
+    let f = Fixture::new("halfrefs");
+    let whole = format!("printf '{SHA}\\0\\0refs/heads/main\\0\\0\\n'");
+    f.fake("for-each-ref", &format!("{whole}; exit 0"));
+    assert_eq!(f.log(LogQuery::default()).unwrap().len(), 1);
+    for part in ["aaaa", "aaaa\\0", "aaaa\\0\\0refs/heads/ne", "aaaa\\0\\0refs/heads/new\\0"] {
+        f.fake("for-each-ref", &format!("{whole}; printf '{part}'; exit 0"));
+        assert!(message(f.log(LogQuery::default()).unwrap_err()).contains("broke off"), "{part}");
+    }
+}
+
 #[test]
 fn a_repository_without_a_commit_has_an_empty_log() {
     if apart() {
@@ -390,6 +443,64 @@ fn a_status_that_stalls_or_dies_is_an_error() {
     }
 }
 
+/// Git says each time that all went well.
+#[test]
+fn a_status_that_breaks_off_is_an_error() {
+    if apart() {
+        return;
+    }
+    let f = Fixture::new("cut");
+    let sha = "a".repeat(40);
+    let ordinary = |n: usize| format!("N... 100644 100644 100644 {sha} {sha} {}", "R100 ".repeat(n));
+    let parts = [
+        // In a name, in the fields before it, and before the old name.
+        "? half of a na".to_string(),
+        "1 .M N... 100644 1006".into(),
+        format!("1 .M {}a.t", ordinary(0)),
+        format!("2 R. {}new.txt", ordinary(1)),
+        format!("2 R. {}new.txt\\0", ordinary(1)),
+        format!("2 R. {}new.txt\\0a.t", ordinary(1)),
+        // Whole to look at, but without what is to be there.
+        "? \\0".into(),
+        "1 .M N... 100644\\0".into(),
+        format!("2 R. {}new.txt\\0\\0", ordinary(1)),
+        "u UU N... 100644\\0".into(),
+    ];
+    for part in parts {
+        f.fake("status", &format!("{PORCELAIN}; printf '{part}'; exit 0"));
+        assert!(message(f.status().unwrap_err()).contains("broke off"), "{part}");
+    }
+    // Not even where HEAD is.
+    for part in ["", "# branch.oid (initial)\\0"] {
+        f.fake("status", &format!("printf '{part}'; exit 0"));
+        assert!(message(f.status().unwrap_err()).contains("broke off"), "{part}");
+    }
+    f.fake("status", &format!("{PORCELAIN}; exit 0"));
+    for staged in [true, false] {
+        for part in ["1", "1\\t1\\ta.tx", "1\\t1\\t\\0", "1\\t1\\t\\0a.txt\\0", "1\\t1\\t\\0a.txt\\0b.tx", "1\\t1\\0"] {
+            f.fake_counts(staged, &format!("printf '1\\t1\\tnew.txt\\000{part}'; exit 0"));
+            assert!(message(f.status().unwrap_err()).contains("broke off"), "{staged} {part}");
+        }
+        f.fake_counts(staged, "printf '1\\t1\\tnew.txt\\0-\\t-\\t\\0a.txt\\0b.txt\\0'; exit 0");
+        assert_eq!(f.status().unwrap().untracked.len(), 1);
+    }
+}
+
+#[test]
+fn the_files_of_a_commit_that_break_off_are_an_error() {
+    if apart() {
+        return;
+    }
+    let f = Fixture::new("halfshow");
+    let raw = ":100644 100644 aaaaaaa bbbbbbb M\\0a.txt\\000";
+    f.fake("show", &format!("printf '{raw}1\\t1\\ta.txt\\0'; exit 0"));
+    assert_eq!(f.soon(|repo| repo.commit_files(SHA)).unwrap().len(), 1);
+    for part in [":100644 1006", ":100644 100644 aaaaaaa bbbbbbb M\\0", ":100644 100644 aaaaaaa bbbbbbb R100\\0a.txt\\0", "1\\t1\\ta.tx", "1\\t1\\0"] {
+        f.fake("show", &format!("printf '{raw}{part}'; exit 0"));
+        assert!(message(f.soon(|repo| repo.commit_files(SHA)).unwrap_err()).contains("broke off"), "{part}");
+    }
+}
+
 /// The base branch is a hint in the status, and what counts as merged in the
 /// list of branches.
 #[test]
@@ -407,8 +518,12 @@ fn a_base_branch_that_cannot_be_read_is_left_out_of_the_status_only() {
         assert_eq!(f.status().unwrap().base, None, "{script}");
         assert!(f.soon(|repo| repo.branches(0)).is_err(), "{script}");
     }
-    f.fake("symbolic-ref", "exit 1");
-    assert_eq!(f.status().unwrap().base.as_deref(), Some("main"));
+    // There is none, or it is damaged: the usual names are looked for.
+    for code in [1, 128] {
+        f.fake("symbolic-ref", &format!("exit {code}"));
+        assert_eq!(f.status().unwrap().base.as_deref(), Some("main"), "{code}");
+        assert_eq!(f.soon(|repo| repo.branches(0)).unwrap().base.as_deref(), Some("main"), "{code}");
+    }
     f.fake("for-each-ref", "sleep 60");
     assert_eq!(f.status().unwrap().base, None);
 }

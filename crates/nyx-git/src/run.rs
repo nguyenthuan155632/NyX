@@ -180,15 +180,21 @@ impl Output {
         self.ok()
     }
 
-    /// The line git printed; `None` when it says with its exit status that
-    /// there is nothing to print. A git that was stopped before it could say
-    /// either is an error.
-    pub fn line_if_any(&self) -> Result<Option<String>> {
-        if !self.truncated && self.status.code().is_some_and(|c| c != 0) {
+    /// What git printed; `None` when it says with exit status 1 that there is
+    /// nothing. With any other it failed, and cannot tell.
+    pub fn if_any(&self) -> Result<Option<&[u8]>> {
+        if !self.truncated && self.status.code() == Some(1) {
             return Ok(None);
         }
         self.whole()?;
-        Ok(Some(String::from_utf8_lossy(line(&self.stdout)).into_owned()))
+        Ok(Some(&self.stdout))
+    }
+
+    /// As [`if_any`](Output::if_any), for one line.
+    pub fn line_if_any(&self) -> Result<Option<String>> {
+        let Some(out) = self.if_any()? else { return Ok(None) };
+        let line = out.strip_suffix(b"\n").ok_or_else(broke_off)?;
+        Ok(Some(String::from_utf8_lossy(line).into_owned()))
     }
 }
 
@@ -449,6 +455,37 @@ pub(crate) fn check_rev(rev: &str) -> Result<()> {
 pub(crate) fn bytes_to_path(bytes: &[u8]) -> std::path::PathBuf {
     use std::os::unix::ffi::OsStringExt;
     OsString::from_vec(bytes.to_vec()).into()
+}
+
+/// The records in `bytes`, each of which git ends with a NUL. An error when
+/// the last one has none: the output was cut off there, whatever git's exit
+/// status says. (Between two records nothing tells.)
+pub(crate) fn records(bytes: &[u8]) -> Result<impl Iterator<Item = &[u8]>> {
+    if bytes.last().is_some_and(|&b| b != 0) {
+        return Err(broke_off());
+    }
+    Ok(bytes.split_inclusive(|&b| b == 0).map(|r| &r[..r.len() - 1]))
+}
+
+/// The records of a `--format` of `n` fields that each end with a NUL; git
+/// adds a newline to each record.
+pub(crate) fn rows(bytes: &[u8], n: usize) -> Result<Vec<Vec<&[u8]>>> {
+    let mut fields = records(bytes.strip_suffix(b"\n").unwrap_or(bytes))?;
+    let mut rows = Vec::new();
+    while let Some(first) = fields.next() {
+        let mut row = vec![first.strip_prefix(b"\n").unwrap_or(first)];
+        row.extend(fields.by_ref().take(n - 1));
+        if row.len() < n {
+            return Err(broke_off());
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Why a list is not used that lacks its end, or a part of a record.
+pub(crate) fn broke_off() -> Error {
+    Error::Other("Git's output broke off".into())
 }
 
 /// One trimmed line of output as text: the last newline removed, nothing else.

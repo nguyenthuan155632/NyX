@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use crate::diff::{Diff, DiffLimits, mark_cut, parse_diff};
 use crate::error::{Error, Result};
 use crate::repo::Repo;
-use crate::run::{Output, bytes_to_path, check_rev, line};
+use crate::run::{Output, broke_off, bytes_to_path, check_rev, line, records, rows};
 use crate::status::{DIFF_OPTIONS, FileChange, FileStatus, numstat_record};
 
 /// What kind of ref a label names.
@@ -141,9 +141,10 @@ const MAX_PAGE: usize = 128 << 20;
 const MAX_REFS: usize = 64 << 20;
 
 /// Builds a commit from its eight format fields.
-fn commit_from(fields: &[Vec<u8>]) -> Option<Commit> {
-    let text = |i: usize| String::from_utf8_lossy(&fields[i]).into_owned();
-    let sha = String::from_utf8_lossy(fields[0].strip_prefix(b"\n").unwrap_or(&fields[0])).trim().to_string();
+fn commit_from<F: AsRef<[u8]>>(fields: &[F]) -> Option<Commit> {
+    let text = |i: usize| String::from_utf8_lossy(fields[i].as_ref()).into_owned();
+    // After the newline that ends the record before.
+    let sha = text(0).trim().to_string();
     if sha.is_empty() {
         return None;
     }
@@ -160,10 +161,9 @@ fn commit_from(fields: &[Vec<u8>]) -> Option<Commit> {
     })
 }
 
-/// Parses log output made with [`FORMAT`].
-pub(crate) fn parse_log(bytes: &[u8]) -> Vec<Commit> {
-    let fields: Vec<Vec<u8>> = bytes.split(|&b| b == 0).map(<[u8]>::to_vec).collect();
-    fields.chunks(FIELDS).filter(|c| c.len() == FIELDS).filter_map(commit_from).collect()
+/// Parses log output made with [`FORMAT`]; an error when it broke off.
+pub(crate) fn parse_log(bytes: &[u8]) -> Result<Vec<Commit>> {
+    Ok(rows(bytes, FIELDS)?.iter().filter_map(|fields| commit_from(fields)).collect())
 }
 
 /// Refs by the commit they point at.
@@ -172,12 +172,11 @@ pub(crate) type RefMap = HashMap<String, Vec<RefLabel>>;
 /// Parses `for-each-ref` output made with
 /// `%(objectname)%00%(*objectname)%00%(refname)%00%(symref)%00` (annotated
 /// tags are filed under the commit they point at; symbolic refs such as
-/// `origin/HEAD` are skipped) and adds HEAD.
-pub(crate) fn parse_refs(bytes: &[u8], head: Option<&str>, head_branch: Option<&str>) -> RefMap {
+/// `origin/HEAD` are skipped) and adds HEAD. An error when it broke off.
+pub(crate) fn parse_refs(bytes: &[u8], head: Option<&str>, head_branch: Option<&str>) -> Result<RefMap> {
     let mut map: RefMap = HashMap::new();
-    let fields: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
-    for rec in fields.chunks(4).filter(|c| c.len() == 4) {
-        let text = |b: &[u8]| String::from_utf8_lossy(b).trim_start_matches('\n').to_string();
+    for rec in rows(bytes, 4)? {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         let (oid, peeled, name, symref) = (text(rec[0]), text(rec[1]), text(rec[2]), rec[3]);
         if !symref.is_empty() {
             continue;
@@ -201,15 +200,16 @@ pub(crate) fn parse_refs(bytes: &[u8], head: Option<&str>, head_branch: Option<&
     for labels in map.values_mut() {
         labels.sort_by(|a, b| (a.kind, !a.current, &a.name).cmp(&(b.kind, !b.current, &b.name)));
     }
-    map
+    Ok(map)
 }
 
 /// Parses `--raw --numstat -z` output of one commit into its files: raw
 /// records (`:modes shas status NUL path [NUL path]`) give the status, the
-/// numstat records that follow give the line counts.
-pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Vec<FileChange> {
+/// numstat records that follow give the line counts. An error when any part
+/// is missing.
+pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Result<Vec<FileChange>> {
     let mut files: Vec<FileChange> = Vec::new();
-    let mut parts = bytes.split(|&b| b == 0).peekable();
+    let mut parts = records(bytes)?;
     let mut counts = Vec::new();
     while let Some(part) = parts.next() {
         if part.is_empty() {
@@ -219,8 +219,9 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Vec<FileChange> {
             let status = meta.rsplit(|&b| b == b' ').next().unwrap_or_default();
             let letter = status.first().copied().unwrap_or(b'M');
             let two = matches!(letter, b'R' | b'C');
-            let first = parts.next().unwrap_or_default();
-            let (orig, path) = if two { (Some(first), parts.next().unwrap_or_default()) } else { (None, first) };
+            let mut name = || parts.next().filter(|name| !name.is_empty()).ok_or_else(broke_off);
+            let first = name()?;
+            let (orig, path) = if two { (Some(first), name()?) } else { (None, first) };
             let status = FileStatus::from_letter(letter).unwrap_or(FileStatus::Modified);
             files.push(FileChange {
                 path: bytes_to_path(path),
@@ -230,8 +231,8 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Vec<FileChange> {
                 binary: false,
                 conflicted: status == FileStatus::Unmerged,
             });
-        } else if let Some(n) = numstat_record(part, &mut parts) {
-            counts.push(n);
+        } else {
+            counts.push(numstat_record(part, &mut parts)?);
         }
     }
     // Both lists come in the same order; match by path anyway, to be safe.
@@ -241,7 +242,7 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Vec<FileChange> {
             f.binary = n.lines.is_none();
         }
     }
-    files
+    Ok(files)
 }
 
 impl Repo {
@@ -257,10 +258,11 @@ impl Repo {
             (refs, head.join(), branch.join())
         });
         // An error is not taken for a repository without a commit: its log
-        // would be empty.
+        // would be empty. Where the branch is damaged, `rev-parse` says no
+        // more than that there is no commit, and `symbolic-ref` fails.
         let text = |r: std::thread::Result<Result<Output>>| r.map_err(|_| Error::Other("A git reader thread panicked".into()))??.line_if_any();
         let (refs, head, branch) = (refs?, text(head)?, text(branch)?);
-        Ok(parse_refs(&refs, head.as_deref(), branch.as_deref()))
+        parse_refs(&refs, head.as_deref(), branch.as_deref())
     }
 
     /// A page of the log in topological order (children before parents,
@@ -374,7 +376,7 @@ impl Repo {
             .arg(format!("--max-count={limit}"))
             .args([rev, &format!("^{not}"), "--"])
             .run()?;
-        Ok(parse_log(&out))
+        parse_log(&out)
     }
 
     /// One commit with its refs.
@@ -385,7 +387,7 @@ impl Repo {
             let out = self.read().args(["log", "--no-color", "--no-show-signature", "--encoding=UTF-8", "--max-count=1", FORMAT, rev, "--"]).run();
             (out, refs.join())
         });
-        let mut commit = parse_log(&out?).into_iter().next().ok_or_else(|| Error::Other(format!("No commit {rev}")))?;
+        let mut commit = parse_log(&out?)?.into_iter().next().ok_or_else(|| Error::Other(format!("No commit {rev}")))?;
         if let Ok(Ok(refs)) = refs {
             commit.refs = refs.get(&commit.sha).cloned().unwrap_or_default();
         }
@@ -403,7 +405,7 @@ impl Repo {
             .args(DIFF_OPTIONS)
             .args(["--raw", "--numstat", "-z", sha, "--"])
             .run()?;
-        Ok(parse_raw_numstat(&out))
+        parse_raw_numstat(&out)
     }
 
     /// The diff of a commit against its first parent (everything added for a
@@ -468,7 +470,7 @@ mod tests {
             "{SHA_B}\0bbbbbbb\0{SHA_A}\0Zoë Ångström\0zoe@example.com\01700000000\0Add history store\0Longer text.\n\nTrailer: x\n\n\0\n\
              {SHA_A}\0aaaaaaa\0\0you\0you@example.com\01690000000\0Root\0\0\n"
         );
-        let commits = parse_log(out.as_bytes());
+        let commits = parse_log(out.as_bytes()).unwrap();
         assert_eq!(commits.len(), 2);
         let c = &commits[0];
         assert_eq!((c.sha.as_str(), c.short_sha.as_str()), (SHA_B, "bbbbbbb"));
@@ -508,7 +510,7 @@ mod tests {
             "{SHA_A}\0\0refs/heads/main\0\0\n{SHA_A}\0\0refs/remotes/origin/main\0\0\n{SHA_A}\0\0refs/remotes/origin/HEAD\0refs/remotes/origin/main\0\n\
              {SHA_B}\0{SHA_A}\0refs/tags/v1.0\0\0\n{SHA_A}\0\0refs/heads/feat\0\0\n{SHA_A}\0\0refs/tags/light\0\0\n"
         );
-        let map = parse_refs(out.as_bytes(), Some(SHA_A), Some("main"));
+        let map = parse_refs(out.as_bytes(), Some(SHA_A), Some("main")).unwrap();
         let labels: Vec<(RefKind, &str, bool)> = map[SHA_A].iter().map(|r| (r.kind, r.name.as_str(), r.current)).collect();
         assert_eq!(
             labels,
@@ -530,7 +532,7 @@ mod tests {
         let out = b":100644 100644 1111111 2222222 M\0src/a.rs\0:000000 100644 0000000 3333333 A\0img.png\0:100644 100644 4444444 4444444 R100\0old dir/x.rs\0new dir/x.rs\0\
 3\t1\tsrc/a.rs\0-\t-\timg.png\0\
 0\t0\t\0old dir/x.rs\0new dir/x.rs\0";
-        let files = parse_raw_numstat(out);
+        let files = parse_raw_numstat(out).unwrap();
         let p = |s: &str| PathBuf::from(s);
         assert_eq!(files.len(), 3);
         assert_eq!((files[0].status, &files[0].path, files[0].lines.map(|l| (l.added, l.removed))), (FileStatus::Modified, &p("src/a.rs"), Some((3, 1))));

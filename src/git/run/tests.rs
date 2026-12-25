@@ -144,10 +144,29 @@ fn a_status_cut_anywhere_is_not_shown() {
     pane.ask_well();
 }
 
+/// Git says that all went well, and what it printed lacks a part.
+#[test]
+fn half_an_answer_is_not_believed() {
+    let mut pane = Pane::new("half");
+    pane.ask_well();
+    let cut = |text: &'static str, by: usize| &text[..text.len() - by];
+    let status = ["", "## ma", "## main", "## main\0 M", "## main\0 M a", "## main\0 M \0", "## main\0R  new", "## main\0R  new\0", "## main\0R  new\0ol", "## main\0R  new\0\0", " M a\0"];
+    let answers = [("paths", cut(PATHS, 1)), ("paths", cut(PATHS, 5)), ("config", cut(CONFIG, 1)), ("config", cut(CONFIG, 9))];
+    for (what, text) in answers.into_iter().chain(status.map(|text| ("status", text))) {
+        let whole = std::fs::read(pane.file(what)).unwrap();
+        std::fs::write(pane.file(what), text).unwrap();
+        let info = pane.ask_in_vain(what);
+        assert_eq!((info.branch, info.changed), (None, 0), "{what} {text:?}");
+        std::fs::write(pane.file(what), whole).unwrap();
+        pane.ask_well();
+    }
+}
+
 #[test]
 fn a_long_status_is_read_to_its_end() {
     let mut pane = Pane::new("long");
-    let text: String = (0..20_000).map(|i| format!("?? some/folder/file{i:05}\0")).collect();
+    let files: String = (0..20_000).map(|i| format!("?? some/folder/file{i:05}\0")).collect();
+    let text = format!("## main\0{files}");
     std::fs::write(pane.file("status"), &text).unwrap();
     pane.settings.max_status = text.len();
     assert_eq!(pane.ask().changed, 20_000);

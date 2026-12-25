@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::branch::{RemoteUrl, parse_remote_url};
+use crate::error::Error;
+use crate::run::records;
 
 /// Folders gh is usually installed in, searched after `PATH`: an app
 /// started from the Finder gets a minimal `PATH` without them.
@@ -33,10 +35,11 @@ pub(crate) struct RemoteConfig {
 }
 
 /// Parses `git config -z --get-regexp '^remote\..*\.(url|gh-resolved)$'`
-/// output (`key\nvalue\0` records) into remotes, in the order seen.
-pub(crate) fn parse_remote_config(bytes: &[u8]) -> Vec<RemoteConfig> {
+/// output (`key\nvalue\0` records) into remotes, in the order seen; an error
+/// when it broke off.
+pub(crate) fn parse_remote_config(bytes: &[u8]) -> Result<Vec<RemoteConfig>, Error> {
     let mut remotes: Vec<RemoteConfig> = Vec::new();
-    for rec in bytes.split(|&b| b == 0) {
+    for rec in records(bytes)? {
         let rec = String::from_utf8_lossy(rec);
         let Some((key, value)) = rec.split_once('\n') else { continue };
         let Some(rest) = key.strip_prefix("remote.") else { continue };
@@ -59,7 +62,7 @@ pub(crate) fn parse_remote_config(bytes: &[u8]) -> Vec<RemoteConfig> {
             remotes[i].resolved = value;
         }
     }
-    remotes
+    Ok(remotes)
 }
 
 /// The repository gh would use for a checkout, and the checkout's other
@@ -209,6 +212,10 @@ pub(crate) fn github_host(host: &str, url: &str, known: &[String], resolve: &dyn
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    fn parse_remote_config(bytes: &[u8]) -> Vec<RemoteConfig> {
+        super::parse_remote_config(bytes).unwrap()
+    }
 
     #[test]
     fn gh_is_found_on_path_then_in_install_folders() {

@@ -121,6 +121,8 @@ for commit in &amp;commits {
 <li>Both output pipes are set non-blocking. The loop reads what is there, checks whether the program has exited, then waits with <code>poll</code> for at most 20 ms.</li>
 <li>When the program has exited, the loop reads what is left in the pipes and returns. It does not wait for the pipes to close. A hook may leave a background process that holds them open, and that must not hang the call.</li>
 <li>A read error on stdout is not the end of the output: for a read-only git command, and for a diff or a log from <code>gh</code>, the call fails. A command that changes something is judged by its exit status alone.</li>
+<li>A list that lacks its end is an error too, although git ended with 0. Git ends each record with a NUL, so <code>records</code> and <code>rows</code> refuse output without one at the end, and the parsers refuse a record that lacks a part. Only a list cut exactly between two records cannot be told from a whole one.</li>
+<li>Where git may have nothing to print, exit status 1 says so (<code>Output::if_any</code>). Any other failure is an error and never passes for "none".</li>
 <li>When the deadline passes, the process group gets <code>SIGKILL</code>, the program is reaped (by a thread, if it is not gone within a second, as on a disk that does not answer), and the call returns <code>Error::TimedOut</code>, or <code>Error::Other</code> for a read of the local repository.</li>
 </ol>
 <p>Past the stdout cap the pipe is closed, which stops git with <code>SIGPIPE</code>. A cut run that ended that way counts as a success. Stderr is always capped at 1 MB. If git fails and stderr is blank, the error is taken from stdout, because some refusals go there (such as "nothing to commit").</p>
@@ -292,7 +294,7 @@ git diff &lt;diff options&gt; --numstat -z
 <p>Three reads run side by side before the log: <code>git rev-parse --quiet --verify HEAD</code>, <code>git symbolic-ref --quiet --short HEAD</code>, and:</p>
 <pre><code>git for-each-ref --format=%(objectname)%00%(*objectname)%00%(refname)%00%(symref)%00
                  refs/heads refs/remotes refs/tags</code></pre>
-<p>An annotated tag is put on the commit it points at. Symbolic refs such as <code>origin/HEAD</code> are skipped. These reads have 3 minutes too, and 64 MB; if one of them fails, so does the log. On each commit the order is HEAD, local branches (the current one first), remote branches, tags; each kind by name.</p>
+<p>An annotated tag is put on the commit it points at. Symbolic refs such as <code>origin/HEAD</code> are skipped. These reads have 3 minutes too, and 64 MB; if one of them fails or breaks off, so does the log. In a repository whose branch is damaged, <code>rev-parse</code> ends with 1, as before the first commit, but <code>symbolic-ref</code> fails with 128, so that is an error and not an empty log. On each commit the order is HEAD, local branches (the current one first), remote branches, tags; each kind by name.</p>
 
 <h3>One commit</h3>
 <table>
@@ -692,7 +694,7 @@ a        lane 0   no edges         a root ends its line</code></pre>
 <tr><td>Shortest time between two queries for a pane</td><td>1 s</td></tr>
 <tr><td>Git queries at a time, over all panes</td><td>4, and one for each pane</td></tr>
 <tr><td>Time limit of a query, all its git runs together</td><td>2 s, then the process group is killed</td></tr>
-<tr><td>Most that is read of a run</td><td>32 MB of <code>git status</code>, 8 MB of <code>git config</code>, 16 KB of <code>git rev-parse</code>; past that the process group is killed</td></tr>
+<tr><td>Most that is read of a run</td><td>32 MB of <code>git status</code>, 8 MB of <code>git config</code>, 16 KB of <code>git rev-parse</code>; past that the process group is killed. Output that lacks its end, or a part of a record, is not used either</td></tr>
 <tr><td>When the worker stops waiting for a stuck run</td><td>1 s after that</td></tr>
 <tr><td>Pause for a folder after a time-out or too much output</td><td>5 s, doubled each time in a row, at most 5 minutes</td></tr>
 <tr><td>A run that counts as slow</td><td>Over 500 ms; untracked files are then no longer listed for that folder</td></tr>
@@ -739,9 +741,9 @@ git … config --list --show-scope --show-origin --includes -z</code></pre>
 <tr><td>Test modules beside the code</td><td>Every parser on fixed bytes: porcelain, numstat, log records, refs, branches, remote URLs, diffs (quoted names, combined diffs, cut diffs), word changes, graph shapes, error sorting</td></tr>
 <tr><td><code>tests/repo.rs</code></td><td>Real repositories made with git in temporary folders, with the user's git configuration switched off. Covers pushes and leases between two clones, conflicts, linked worktrees, submodules, odd file names, time-outs, and hooks that leave a process behind.</td></tr>
 <tr><td><code>tests/limits.rs</code></td><td>A stand-in <code>git</code> that prints too much, breaks off, does not end or leaves a process behind, for the status and the log. It is run by way of <code>PATH</code>, for one command at a time.</td></tr>
+<tr><td><code>tests/apart/mod.rs</code></td><td>Runs each test of <code>repo.rs</code> and <code>limits.rs</code> again in a program of its own, started with the variables it needs. No test sets a variable of the running program, which others may read at that moment.</td></tr>
 <tr><td><code>tests/github.rs</code></td><td>A stand-in <code>gh</code>: a shell script that records its arguments, standard input and folder, and prints a fixed answer. Checks that user text goes only through standard input, and that a slow <code>gh</code> is killed.</td></tr>
 <tr><td><code>tests/fixtures/github/*.json</code></td><td>GraphQL answers for the list, counts, attention, files and several pull requests, read by the parsers' tests</td></tr>
-<tr><td><code>tests/apart/mod.rs</code></td><td>Runs each test of <code>repo.rs</code> and <code>limits.rs</code> again in a program of its own, started with the variables it needs. No test sets a variable of the running program, which others may read at that moment.</td></tr>
 <tr><td><code>src/git.rs</code>, <code>src/git/run/tests.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs, is slow, prints too much or breaks off, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
 </table>
 

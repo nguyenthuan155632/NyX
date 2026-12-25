@@ -101,51 +101,44 @@ pub fn foreground_remote(pid: u32) -> bool {
     })
 }
 
-/// The records of `git status --porcelain=v1 -z -b`: the branch header (if
-/// any) and the entries as (XY, path). Names are never quoted with `-z`; a
-/// rename or copy is followed by a record holding the old name.
-fn status_records(out: &str) -> (Option<&str>, Vec<(&str, &str)>) {
-    let mut records = out.split('\0').filter(|r| !r.is_empty());
-    let mut head = None;
+/// The records of `git status --porcelain=v1 -z -b`: the branch header and the
+/// entries as (XY, path). Names are never quoted with `-z`; a rename or copy
+/// is followed by a record holding the old name. `None` when any part is
+/// missing: a file that is not listed looks as if it had no change.
+fn status_records(out: &str) -> Option<(&str, Vec<(&str, &str)>)> {
+    let mut records = out.strip_suffix('\0')?.split('\0');
+    let head = records.next()?.strip_prefix("## ").filter(|head| !head.is_empty())?;
     let mut entries = Vec::new();
-    while let Some(r) = records.next() {
-        if let Some(h) = r.strip_prefix("## ").filter(|_| head.is_none() && entries.is_empty()) {
-            head = Some(h);
-            continue;
-        }
-        let (Some(xy), Some(path)) = (r.get(..2), r.get(3..)) else {
-            continue;
-        };
+    while let Some(record) = records.next() {
+        let path = record.get(3..).filter(|path| !path.is_empty())?;
+        let xy = record[..3].strip_suffix(' ')?;
         if xy.contains('R') || xy.contains('C') {
-            records.next();
+            records.next().filter(|old| !old.is_empty())?;
         }
         entries.push((xy, path));
     }
-    (head, entries)
+    Some((head, entries))
 }
 
 /// Branch name and number of changed files from
-/// `git status --porcelain=v1 -z -b`.
-fn parse_git_status(out: &str) -> (Option<String>, usize) {
-    let (head, entries) = status_records(out);
-    let branch = head.map(|head| {
-        let head = head
-            .strip_prefix("No commits yet on ")
-            .or_else(|| head.strip_prefix("Initial commit on "))
-            .unwrap_or(head);
-        let end = head
-            .find("...")
-            .or_else(|| head.find(' '))
-            .unwrap_or(head.len());
-        head[..end].to_string()
-    });
-    (branch, entries.len())
+/// `git status --porcelain=v1 -z -b`; `None` when it is not whole.
+fn parse_git_status(out: &str) -> Option<(String, usize)> {
+    let (head, entries) = status_records(out)?;
+    let head = head
+        .strip_prefix("No commits yet on ")
+        .or_else(|| head.strip_prefix("Initial commit on "))
+        .unwrap_or(head);
+    let end = head
+        .find("...")
+        .or_else(|| head.find(' '))
+        .unwrap_or(head.len());
+    Some((head[..end].to_string(), entries.len()))
 }
 
-/// The changed files listed by `git status --porcelain=v1 -z`, at most
-/// `MAX_FILES`.
+/// The changed files listed by `git status --porcelain=v1 -z -b`; `None` when
+/// it is not whole or lists more than `MAX_FILES`.
 pub(crate) fn changed_files(out: &str) -> Option<Arc<Vec<(String, Change)>>> {
-    let (_, entries) = status_records(out);
+    let (_, entries) = status_records(out)?;
     if entries.len() > MAX_FILES {
         return None;
     }
@@ -497,7 +490,10 @@ fn git_query(settings: &Settings, dir: &Path, untracked: bool, verdicts: &Verdic
             match run(cmd, settings.max_status, deadline) {
                 Ok(Some(out)) => {
                     let out = String::from_utf8_lossy(&out);
-                    Outcome::Done(Some(parse_git_status(&out)), start.elapsed(), changed_files(&out))
+                    match parse_git_status(&out) {
+                        Some((branch, changed)) => Outcome::Done(Some((Some(branch), changed)), start.elapsed(), changed_files(&out)),
+                        None => Outcome::Failed,
+                    }
                 }
                 Ok(None) => Outcome::Done(None, start.elapsed(), None),
                 Err(outcome) => outcome,
@@ -597,6 +593,10 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
     let Some(out) = run(cmd, settings.max_paths, deadline)? else {
         return Ok(Verdict { repo: Repo::None, stamps, at });
     };
+    // Cut off, though git says all is well: half a path is another folder.
+    if !out.ends_with(b"\n") {
+        return Err(Outcome::Failed);
+    }
     let out = String::from_utf8_lossy(&out);
     let mut lines = out.lines();
     let (Some(git_dir), Some(common_dir), None) = (lines.next(), lines.next(), lines.next()) else {
@@ -611,7 +611,11 @@ fn check_repo(settings: &Settings, dir: &Path, deadline: Instant) -> Result<Verd
     }
     let mut cmd = git_command(settings, dir);
     cmd.args(["config", "--list", "--show-scope", "--show-origin", "--includes", "-z"]);
-    let entries = run(cmd, settings.max_config, deadline)?.and_then(|out| parse_config(&out));
+    let out = run(cmd, settings.max_config, deadline)?;
+    if out.as_ref().is_some_and(|out| out.last().is_some_and(|&b| b != 0)) {
+        return Err(Outcome::Failed);
+    }
+    let entries = out.and_then(|out| parse_config(&out));
     let safe = entries.as_deref().is_some_and(config_is_safe);
     // Files included from the repository's config. A relative origin is
     // relative to wherever git moved to (the work tree's top, usually):
@@ -898,20 +902,19 @@ mod tests {
     #[test]
     fn git_status() {
         let out = "## main...origin/main [ahead 1]\0 M src/main.rs\0?? new.rs\0R  b\0a\0";
-        assert_eq!(parse_git_status(out), (Some("main".into()), 3));
+        assert_eq!(parse_git_status(out), Some(("main".into(), 3)));
         assert_eq!(
             parse_git_status("## feature/x\0"),
-            (Some("feature/x".into()), 0)
+            Some(("feature/x".into(), 0))
         );
         assert_eq!(
             parse_git_status("## No commits yet on main\0?? a\0"),
-            (Some("main".into()), 1)
+            Some(("main".into(), 1))
         );
         assert_eq!(
             parse_git_status("## HEAD (no branch)\0"),
-            (Some("HEAD".into()), 0)
+            Some(("HEAD".into(), 0))
         );
-        assert_eq!(parse_git_status(""), (None, 0));
     }
 
     /// Names git would quote, and a rename to a name holding ` -> `, come
@@ -954,7 +957,7 @@ mod tests {
             ("é", Change::Untracked),
         ];
         assert_eq!(files.iter().map(|(p, c)| (p.as_str(), *c)).collect::<Vec<_>>(), want);
-        assert_eq!(parse_git_status(&out).1, 5);
+        assert_eq!(parse_git_status(&out).unwrap().1, 5);
     }
 
     #[test]
@@ -973,7 +976,7 @@ mod tests {
         for ((p, c), (wp, wc)) in files.iter().zip(want) {
             assert_eq!((p.as_str(), *c), (wp, wc));
         }
-        assert!(changed_files(&" M x\0".repeat(MAX_FILES + 1)).is_none());
+        assert!(changed_files(&format!("## main\0{}", " M x\0".repeat(MAX_FILES + 1))).is_none());
     }
 
     /// A stand-in for git in a scratch directory: a shell script that finds
@@ -1432,19 +1435,18 @@ mod tests {
         files.sort_by(|a, b| a.0.cmp(&b.0));
         let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(names, ["## moved", "added_both", "both", "new\nline", "ours_del", "theirs_del", "wt_moved"], "{out:?}");
-        assert_eq!(parse_git_status(&out), (Some("main".into()), 7), "{out:?}");
+        assert_eq!(parse_git_status(&out), Some(("main".into(), 7)), "{out:?}");
     }
 
-    /// Any output cut anywhere, or made of random records, parses
-    /// without a panic and never yields more entries than records.
+    /// Any output cut anywhere is refused, unless that was between two
+    /// records, where nothing tells; random records do not panic.
     #[test]
     fn truncated_and_random_status_output() {
         let full = "## main...origin/main [ahead 1]\0R  new name\0old name\0 M a\0?? b\0UU c\0C  d\0e\0";
         for cut in 0..=full.len() {
             let s = &full[..cut];
-            let n = s.split('\0').filter(|r| !r.is_empty()).count();
-            assert!(parse_git_status(s).1 <= n);
-            let _ = changed_files(s);
+            let whole = ["[ahead 1]\0", "old name\0", " M a\0", "?? b\0", "UU c\0", "\0e\0"].iter().any(|end| s.ends_with(end));
+            assert_eq!((parse_git_status(s).is_some(), changed_files(s).is_some()), (whole, whole), "{s:?}");
         }
         let mut x: u64 = 0x1234_5678_9abc_def1;
         let parts = ["## ", "R ", " R", "C ", "??", " M", "UU", "\0", "a", "é", " ", "\n", "->", "#"];
