@@ -1,15 +1,18 @@
 //! What the crate makes of a git that prints too much, breaks off, does not
 //! end or leaves something behind. A stand-in comes first in `PATH`: for a
-//! command that the repository has a script for, it runs that, else git. This
-//! is a program of its own because `PATH` is one for all tests of a program.
+//! command that the repository has a script for, it runs that, else git. Each
+//! test has a program of its own for that (see `apart`).
 
+mod apart;
+
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use apart::is_apart;
 use nyx_git::{Commit, Error, FileChange, LogQuery, LogScope, Repo, Status};
 
 /// Longer than anything here takes; a test that waits for it has failed.
@@ -17,34 +20,33 @@ const LONG: Duration = Duration::from_secs(30);
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-fn setup() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let path = std::env::var("PATH").unwrap();
-        let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|p| p.is_file()).expect("git is installed");
+/// Every test begins with `if apart() { return; }`.
+fn apart() -> bool {
+    apart::apart(|| {
+        let path = std::env::var_os("PATH").unwrap();
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        let real = dirs.iter().map(|d| d.join("git")).find(|p| p.is_file()).expect("git is installed");
         // Kept: the program cannot tell which of its tests is the last.
         let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nyx-git-limits");
         std::fs::create_dir_all(&bin).unwrap();
         // Scripts end with `exit`, or git goes on as if there was none.
         let script = format!("#!/bin/sh\nfor a; do if [ -f \".git/fake/$a\" ]; then . \".git/fake/$a\"; fi; done\nexec '{}' \"$@\"\n", real.display());
-        // In one step, as another run of the program may use it now.
-        let new = bin.join(format!("git-{}", std::process::id()));
+        // In one step, as another test may use it now.
+        let new = bin.join(format!("git-{}-{:?}", std::process::id(), std::thread::current().id()));
         std::fs::write(&new, script).unwrap();
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&new, bin.join("git")).unwrap();
-        // SAFETY: every test calls setup() before anything else, and Once
-        // holds the others back until the variables are set.
-        unsafe {
-            std::env::set_var("PATH", format!("{}:{path}", bin.display()));
-            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
-            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-            for who in ["AUTHOR", "COMMITTER"] {
-                std::env::set_var(format!("GIT_{who}_NAME"), "Test Author");
-                std::env::set_var(format!("GIT_{who}_EMAIL"), "test@example.com");
-                std::env::set_var(format!("GIT_{who}_DATE"), "@1700000000 +0000");
-            }
+        dirs.insert(0, bin);
+        let mut vars: Vec<(&str, OsString)> = vec![
+            ("PATH", std::env::join_paths(dirs).unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+        ];
+        for (name, email, date) in [("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"), ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE")] {
+            vars.extend([(name, "Test Author".into()), (email, "test@example.com".into()), (date, "@1700000000 +0000".into())]);
         }
-    });
+        vars
+    })
 }
 
 /// A repository in a temporary folder, with one commit on `main`.
@@ -55,7 +57,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        setup();
+        assert!(is_apart(), "the test does not begin with `if apart() {{ return; }}`");
         let dir = std::env::temp_dir().join(format!("nyx-git-limits-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -146,6 +148,9 @@ fn message(e: Error) -> String {
 
 #[test]
 fn a_short_page_of_the_log_is_not_an_error() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("short");
     assert_eq!(f.log(LogQuery::default()).unwrap().len(), 1);
     f.fake("log", &format!("{0}; printf 'Body\\0\\n'; {0}; printf '\\0\\n'; exit 0", head()));
@@ -157,6 +162,9 @@ fn a_short_page_of_the_log_is_not_an_error() {
 
 #[test]
 fn a_log_that_breaks_off_is_an_error() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("broken");
     let whole = format!("{}; printf '\\0\\n'", head());
     // In a field, between two fields, and just before a body's end. Git
@@ -175,6 +183,9 @@ fn a_log_that_breaks_off_is_an_error() {
 
 #[test]
 fn a_commit_of_16_mb_is_read_and_a_larger_one_is_an_error() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("record");
     let body = (16 << 20) - HEAD;
     f.fake("log", &format!("{}; {}; printf '\\0\\n'; exit 0", head(), letters(body)));
@@ -191,6 +202,9 @@ fn a_commit_of_16_mb_is_read_and_a_larger_one_is_an_error() {
 
 #[test]
 fn a_page_of_too_many_bytes_is_an_error() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("page");
     // Nine commits of 15 MB, where a page may have 128.
     let one = format!("{}; {}; printf '\\0\\n'", head(), letters(15 << 20));
@@ -202,6 +216,9 @@ fn a_page_of_too_many_bytes_is_an_error() {
 
 #[test]
 fn many_warnings_do_not_stop_the_log() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("warnings");
     f.fake("log", &format!("{} >&2; {}; {} >&2; printf 'Body\\0\\n'; exit 0", letters(3 << 20), head(), letters(3 << 20)));
     assert_eq!(f.log(LogQuery::default()).unwrap()[0].body, "Body");
@@ -212,6 +229,9 @@ fn many_warnings_do_not_stop_the_log() {
 
 #[test]
 fn a_full_page_stops_a_log_without_end() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("endless");
     f.fake("log", &format!("echo $$ > .git/pid; while :; do {}; printf 'Body\\0\\n'; done", head()));
     let query = LogQuery { filter: Some("body".into()), limit: 3, skip: 2, ..LogQuery::default() };
@@ -221,6 +241,9 @@ fn a_full_page_stops_a_log_without_end() {
 
 #[test]
 fn a_silent_log_is_given_up() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("silent");
     f.repo.set_read_timeout(Duration::from_millis(1000));
     // Before its first byte, within a commit, and after the last one.
@@ -234,6 +257,9 @@ fn a_silent_log_is_given_up() {
 
 #[test]
 fn a_log_that_never_ends_is_given_up_too() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("trickle");
     f.repo.set_read_timeout(Duration::from_millis(1000));
     f.fake("log", &format!("while :; do {}; printf '\\0\\n'; done", head()));
@@ -243,6 +269,9 @@ fn a_log_that_never_ends_is_given_up_too() {
 
 #[test]
 fn a_process_left_behind_does_not_hold_up_the_log() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("left");
     // Git ends, and has said all.
     f.fake("log", &format!("{LEAVE_BEHIND}; {}; printf '\\0\\n'; exit 0", head()));
@@ -260,6 +289,9 @@ fn a_process_left_behind_does_not_hold_up_the_log() {
 /// The refs are read before the log, and tell whether there is a commit.
 #[test]
 fn refs_that_cannot_be_read_are_not_an_empty_log() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("refs");
     f.fake("for-each-ref", &format!("{}; exit 0", letters((64 << 20) + 1)));
     assert!(message(f.log(LogQuery::default()).unwrap_err()).contains("64 MB"));
@@ -277,6 +309,9 @@ fn refs_that_cannot_be_read_are_not_an_empty_log() {
 
 #[test]
 fn a_repository_without_a_commit_has_an_empty_log() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("unborn");
     git(&f.dir, &["checkout", "-q", "--orphan", "new"]);
     assert_eq!(f.log(LogQuery::default()), Ok(Vec::new()));
@@ -300,6 +335,9 @@ impl Fixture {
 
 #[test]
 fn a_whole_status_is_read() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("status");
     std::fs::write(f.dir.join("a.txt"), "one\ntwo\n").unwrap();
     std::fs::write(f.dir.join("b.txt"), "b\n").unwrap();
@@ -313,6 +351,9 @@ fn a_whole_status_is_read() {
 
 #[test]
 fn a_status_or_a_count_of_too_many_bytes_is_an_error() {
+    if apart() {
+        return;
+    }
     let f = Fixture::new("long");
     let long = |start: &str, n: usize| format!("{start}; {}; printf '\\0'; exit 0", letters(n));
     // One untracked file with a very long name.
@@ -328,6 +369,9 @@ fn a_status_or_a_count_of_too_many_bytes_is_an_error() {
 
 #[test]
 fn a_status_that_stalls_or_dies_is_an_error() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("stalls");
     f.repo.set_read_timeout(Duration::from_millis(1000));
     let stall = "echo $$ > .git/pid; sleep 60; exit 0";
@@ -350,6 +394,9 @@ fn a_status_that_stalls_or_dies_is_an_error() {
 /// list of branches.
 #[test]
 fn a_base_branch_that_cannot_be_read_is_left_out_of_the_status_only() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("base");
     git(&f.dir, &["update-ref", "refs/remotes/origin/next", "HEAD"]);
     git(&f.dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/next"]);
@@ -368,6 +415,9 @@ fn a_base_branch_that_cannot_be_read_is_left_out_of_the_status_only() {
 
 #[test]
 fn a_repository_has_a_remote_or_none() {
+    if apart() {
+        return;
+    }
     let mut f = Fixture::new("remote");
     assert!(!f.soon(Repo::has_remote));
     git(&f.dir, &["remote", "add", "origin", "/nonexistent/origin"]);

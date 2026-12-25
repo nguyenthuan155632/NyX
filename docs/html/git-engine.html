@@ -741,6 +741,7 @@ git … config --list --show-scope --show-origin --includes -z</code></pre>
 <tr><td><code>tests/limits.rs</code></td><td>A stand-in <code>git</code> that prints too much, breaks off, does not end or leaves a process behind, for the status and the log. It is run by way of <code>PATH</code>, for one command at a time.</td></tr>
 <tr><td><code>tests/github.rs</code></td><td>A stand-in <code>gh</code>: a shell script that records its arguments, standard input and folder, and prints a fixed answer. Checks that user text goes only through standard input, and that a slow <code>gh</code> is killed.</td></tr>
 <tr><td><code>tests/fixtures/github/*.json</code></td><td>GraphQL answers for the list, counts, attention, files and several pull requests, read by the parsers' tests</td></tr>
+<tr><td><code>tests/apart/mod.rs</code></td><td>Runs each test of <code>repo.rs</code> and <code>limits.rs</code> again in a program of its own, started with the variables it needs. No test sets a variable of the running program, which others may read at that moment.</td></tr>
 <tr><td><code>src/git.rs</code>, <code>src/git/run/tests.rs</code></td><td>The worker with a stand-in <code>git</code> that hangs, is slow, prints too much or breaks off, and real repositories whose configuration sets a trap. These belong to the app, not to the crate.</td></tr>
 </table>
 
