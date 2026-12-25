@@ -2,12 +2,12 @@
 //! commit; a commit's detail; branches and tags made at a commit.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 
 use crate::diff::{Diff, DiffLimits, mark_cut, parse_diff};
 use crate::error::{Error, Result};
 use crate::repo::Repo;
-use crate::run::{bytes_to_path, check_rev, line};
+use crate::run::{Output, bytes_to_path, check_rev, line};
 use crate::status::{DIFF_OPTIONS, FileChange, FileStatus, numstat_record};
 
 /// What kind of ref a label names.
@@ -131,6 +131,15 @@ pub struct CommitDetail {
 const FORMAT: &str = "--format=tformat:%H%x00%h%x00%P%x00%aN%x00%aE%x00%at%x00%s%x00%b%x00";
 const FIELDS: usize = 8;
 
+/// The most bytes of one commit in the log. Messages of a few hundred
+/// kilobytes exist, so this leaves much room.
+const MAX_COMMIT: usize = 16 << 20;
+/// The most bytes of a page. The panel asks for 20,000 commits at most, so
+/// they can have 6 kilobytes each; a usual one has less than one.
+const MAX_PAGE: usize = 128 << 20;
+/// The most bytes read of all refs, some 100 for each.
+const MAX_REFS: usize = 64 << 20;
+
 /// Builds a commit from its eight format fields.
 fn commit_from(fields: &[Vec<u8>]) -> Option<Commit> {
     let text = |i: usize| String::from_utf8_lossy(&fields[i]).into_owned();
@@ -238,28 +247,29 @@ pub(crate) fn parse_raw_numstat(bytes: &[u8]) -> Vec<FileChange> {
 impl Repo {
     /// Refs by commit, and HEAD.
     pub(crate) fn ref_map(&self) -> Result<RefMap> {
+        let git = || self.read_at_most(MAX_REFS);
         let (refs, head, branch) = std::thread::scope(|s| {
-            let head = s.spawn(|| self.read().args(["rev-parse", "--quiet", "--verify", "HEAD"]).output());
-            let branch = s.spawn(|| self.read().args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output());
-            let refs = self
-                .read()
+            let head = s.spawn(|| git().args(["rev-parse", "--quiet", "--verify", "HEAD"]).output());
+            let branch = s.spawn(|| git().args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output());
+            let refs = git()
                 .args(["for-each-ref", "--format=%(objectname)%00%(*objectname)%00%(refname)%00%(symref)%00", "refs/heads", "refs/remotes", "refs/tags"])
                 .run();
             (refs, head.join(), branch.join())
         });
-        let text = |r: std::thread::Result<Result<crate::run::Output>>| match r {
-            Ok(Ok(out)) if out.status.success() => Some(String::from_utf8_lossy(line(&out.stdout)).into_owned()),
-            _ => None,
-        };
-        let (head, branch) = (text(head), text(branch));
-        Ok(parse_refs(&refs?, head.as_deref(), branch.as_deref()))
+        // An error is not taken for a repository without a commit: its log
+        // would be empty.
+        let text = |r: std::thread::Result<Result<Output>>| r.map_err(|_| Error::Other("A git reader thread panicked".into()))??.line_if_any();
+        let (refs, head, branch) = (refs?, text(head)?, text(branch)?);
+        Ok(parse_refs(&refs, head.as_deref(), branch.as_deref()))
     }
 
     /// A page of the log in topological order (children before parents,
     /// like `git log --graph`), with refs on each commit. Feed the pages to
     /// one [`Graph`](crate::Graph) in order. With a filter, the graph of the
     /// matching commits has gaps; the panel may hide it then. Empty before
-    /// the first commit.
+    /// the first commit. A page with fewer commits than asked for is the
+    /// last one; a log that broke off, took too long or has too much in it is
+    /// an error.
     pub fn log(&self, query: &LogQuery) -> Result<Vec<Commit>> {
         let mut revs: Vec<String> = match &query.scope {
             LogScope::Head => vec!["HEAD".into()],
@@ -288,32 +298,40 @@ impl Repo {
             // Without a filter git can skip and stop by itself.
             git = git.arg(format!("--skip={}", query.skip)).arg(format!("--max-count={}", query.limit));
         }
-        let mut stream = git.args(&revs).arg("--").stream()?;
+        let mut stream = git.args(&revs).arg("--").stream(self.read_timeout)?;
 
         let mut out = Vec::new();
         let mut skip = if filter.is_none() && query.after.is_none() { 0 } else { query.skip };
         let mut waiting_for = query.after.as_deref();
-        let mut reader = BufReader::new(stream.stdout());
+        let mut reader = BufReader::new(&mut stream);
         let mut fields: Vec<Vec<u8>> = Vec::with_capacity(FIELDS);
+        // Bytes of the commit being read, and of those in `out`.
+        let (mut size, mut page) = (0, 0);
+        let mut whole = true;
         let mut done = query.limit == 0;
         while !done {
             let mut field = Vec::new();
-            match reader.read_until(0, &mut field) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) => return Err(Error::Other(format!("Could not read git log: {e}"))),
+            let room = MAX_COMMIT - size;
+            // With its NUL, a field may have one byte more.
+            if let Err(e) = reader.by_ref().take(room as u64 + 1).read_until(0, &mut field) {
+                return Err(Error::Other(format!("Could not read git log: {e}")));
             }
             if field.last() == Some(&0) {
                 field.pop();
+            } else if field.len() > room {
+                return Err(Error::Other(format!("The log has a commit of more than {} MB", MAX_COMMIT >> 20)));
             } else {
-                // The newline after the last record.
+                // The end, with the newline after the last record.
+                whole = fields.is_empty() && matches!(field.as_slice(), b"" | b"\n");
                 break;
             }
+            size += field.len();
             fields.push(field);
             if fields.len() < FIELDS {
                 continue;
             }
             let commit = commit_from(&fields);
+            let size = std::mem::take(&mut size);
             fields.clear();
             let Some(mut commit) = commit else { continue };
             if let Some(after) = waiting_for {
@@ -329,15 +347,20 @@ impl Repo {
                 skip -= 1;
                 continue;
             }
+            page += size;
+            if page > MAX_PAGE {
+                return Err(Error::Other(format!("This part of the log has more than {} MB", MAX_PAGE >> 20)));
+            }
             commit.refs = refs.get(&commit.sha).cloned().unwrap_or_default();
             out.push(commit);
             done = out.len() >= query.limit;
         }
         drop(reader);
-        if done {
-            stream.stop();
-        } else {
+        if !done {
             stream.finish()?;
+            if !whole {
+                return Err(Error::Other("Git log broke off within a commit".into()));
+            }
         }
         Ok(out)
     }

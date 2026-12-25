@@ -9,6 +9,11 @@ use crate::run::{Git, bytes_to_path, line};
 /// How long fetch, pull and push may run before they are killed.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How long one read of the repository may take. As long as that: a filter
+/// that matches nothing walks the whole history, which is minutes for the
+/// largest repositories on a slow disk.
+const READ_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// A Git working tree. Cheap to clone; every method runs `git` in
 /// [`root`](Repo::root) and blocks until it finishes.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +21,7 @@ pub struct Repo {
     root: PathBuf,
     git_dir: PathBuf,
     network_timeout: Duration,
+    pub(crate) read_timeout: Duration,
 }
 
 impl Repo {
@@ -36,7 +42,7 @@ impl Repo {
             return Err(Error::NotARepository);
         }
         let git_dir = Git::new(&root, true).args(["rev-parse", "--absolute-git-dir"]).run()?;
-        Ok(Repo { git_dir: bytes_to_path(line(&git_dir)), root, network_timeout: NETWORK_TIMEOUT })
+        Ok(Repo { git_dir: bytes_to_path(line(&git_dir)), root, network_timeout: NETWORK_TIMEOUT, read_timeout: READ_TIMEOUT })
     }
 
     /// Creates a repository in `dir` (`git init`) and opens it. The initial
@@ -69,9 +75,21 @@ impl Repo {
         self.network_timeout = timeout;
     }
 
+    /// Sets how long git may take for a page of the [log](Repo::log) before
+    /// it is killed and the call fails. Three minutes by default.
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        self.read_timeout = timeout;
+    }
+
     /// A read-only git command in the working tree.
     pub(crate) fn read(&self) -> Git {
         Git::new(&self.root, true)
+    }
+
+    /// A read-only git command that is killed when it takes too long, and
+    /// stopped when it prints more than `max` bytes.
+    pub(crate) fn read_at_most(&self, max: usize) -> Git {
+        self.read().timeout(self.read_timeout).max_stdout(max)
     }
 
     /// A git command that changes the repository.

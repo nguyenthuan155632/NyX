@@ -7,11 +7,15 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result, classify};
+
+mod stream;
+
+use stream::Stream;
 
 /// The program to run. `git` from `PATH`.
 const GIT: &str = "git";
@@ -31,9 +35,14 @@ pub(crate) const REPO_ENV: &[&str] = &[
     "GIT_DIFF_OPTS",
 ];
 
+/// Why a read failed that ran into its time limit. `Error::TimedOut` is for
+/// what talks to a remote.
+const TOOK_TOO_LONG: &str = "Git took too long and was stopped";
+
 /// One git invocation being put together.
 pub(crate) struct Git {
     cmd: Command,
+    read_only: bool,
     stdin: Option<Vec<u8>>,
     timeout: Option<Duration>,
     max_stdout: Option<usize>,
@@ -75,7 +84,7 @@ impl Git {
             cmd.env("GIT_OPTIONAL_LOCKS", "0").arg("--no-optional-locks");
         }
         cmd.args(["-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.pager=cat"]);
-        Git { cmd, stdin: None, timeout: None, max_stdout: None }
+        Git { cmd, read_only, stdin: None, timeout: None, max_stdout: None }
     }
 
     /// Adds one argument.
@@ -114,28 +123,24 @@ impl Git {
 
     /// Runs to the end and returns what it printed, whatever the exit status.
     pub fn output(mut self) -> Result<Output> {
-        run_process(&mut self.cmd, self.stdin.take(), self.timeout, self.max_stdout, Program::Git)
+        run_process(&mut self.cmd, self.stdin.take(), self.timeout, self.max_stdout, Program::Git).map_err(|e| match e {
+            Error::TimedOut if self.read_only => Error::Other(TOOK_TOO_LONG.into()),
+            e => e,
+        })
     }
 
     /// Runs and returns stdout when git succeeded, else the classified error.
     pub fn run(self) -> Result<Vec<u8>> {
         let out = self.output()?;
-        out.ok()?;
+        out.whole()?;
         Ok(out.stdout)
     }
 
     /// Starts git and hands over its stdout to read as it comes; for output
-    /// that is consumed until enough has been seen.
-    pub fn stream(mut self) -> Result<Stream> {
-        let mut child = spawn(&mut self.cmd, Program::Git)?;
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let mut stderr = child.stderr.take().expect("stderr is piped");
-        let stderr_thread = thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stderr.read_to_end(&mut buf);
-            buf
-        });
-        Ok(Stream { child, stdout: Some(stdout), stderr_thread: Some(stderr_thread) })
+    /// that is consumed until enough has been seen. Kills git after
+    /// `timeout`.
+    pub fn stream(mut self, timeout: Duration) -> Result<Stream> {
+        Ok(Stream::new(spawn(&mut self.cmd, Program::Git)?, Instant::now() + timeout))
     }
 }
 
@@ -151,48 +156,25 @@ impl Output {
             Err(classify(&self.stderr))
         }
     }
-}
 
-/// A running git whose stdout is read incrementally.
-pub(crate) struct Stream {
-    child: Child,
-    stdout: Option<ChildStdout>,
-    stderr_thread: Option<thread::JoinHandle<Vec<u8>>>,
-}
-
-impl Stream {
-    /// The output to read.
-    pub fn stdout(&mut self) -> &mut ChildStdout {
-        self.stdout.as_mut().expect("stdout is still open")
-    }
-
-    /// Stops reading early: git gets a broken pipe and exits.
-    pub fn stop(mut self) {
-        self.stdout = None;
-        kill_group(&mut self.child);
-        if let Some(t) = self.stderr_thread.take() {
-            let _ = t.join();
+    /// As [`ok`](Output::ok), and an error too when stdout was cut: for
+    /// output that means something else when its end is missing.
+    pub fn whole(&self) -> Result<()> {
+        if self.truncated {
+            return Err(Error::Other(format!("Git printed more than {} MB", self.stdout.len() >> 20)));
         }
+        self.ok()
     }
 
-    /// Waits for git after its output was read to the end.
-    pub fn finish(mut self) -> Result<()> {
-        self.stdout = None;
-        let status = self.child.wait().map_err(|e| io_error(e, Program::Git))?;
-        let stderr = self.stderr_thread.take().and_then(|t| t.join().ok()).unwrap_or_default();
-        if status.success() { Ok(()) } else { Err(classify(&stderr)) }
-    }
-}
-
-impl Drop for Stream {
-    fn drop(&mut self) {
-        if self.stderr_thread.is_some() {
-            self.stdout = None;
-            kill_group(&mut self.child);
-            if let Some(t) = self.stderr_thread.take() {
-                let _ = t.join();
-            }
+    /// The line git printed; `None` when it says with its exit status that
+    /// there is nothing to print. A git that was stopped before it could say
+    /// either is an error.
+    pub fn line_if_any(&self) -> Result<Option<String>> {
+        if !self.truncated && self.status.code().is_some_and(|c| c != 0) {
+            return Ok(None);
         }
+        self.whole()?;
+        Ok(Some(String::from_utf8_lossy(line(&self.stdout)).into_owned()))
     }
 }
 
@@ -291,7 +273,7 @@ pub(crate) fn run_process(cmd: &mut Command, stdin: Option<Vec<u8>>, timeout: Op
             break;
         }
         let wait = deadline.map_or(POLL_STEP, |d| (d - now).min(POLL_STEP));
-        poll(&[&out, &err], wait);
+        poll([&out, &err], wait);
     }
     let status = status.expect("the loop ends with an exit status");
     Ok(Output { status, stdout: out.buf, stderr: err.buf, truncated: out.truncated })
@@ -308,6 +290,8 @@ struct Pipe {
     buf: Vec<u8>,
     max: Option<usize>,
     truncated: bool,
+    /// Past the cap, read on and drop what comes instead of closing.
+    drain: bool,
 }
 
 impl Pipe {
@@ -320,46 +304,52 @@ impl Pipe {
             }
             std::fs::File::from(fd)
         });
-        Pipe { fd, buf: Vec::new(), max, truncated: false }
+        Pipe { fd, buf: Vec::new(), max, truncated: false, drain: false }
     }
 
     /// Reads everything available now. Past the cap the pipe is closed,
     /// which stops git with SIGPIPE instead of reading a huge diff only to
     /// throw it away.
     fn read(&mut self) {
-        let Some(fd) = self.fd.as_mut() else { return };
+        while self.read_some() {}
+    }
+
+    /// Reads once; false when there is nothing more for now.
+    fn read_some(&mut self) -> bool {
+        let Some(fd) = self.fd.as_mut() else { return false };
         let mut chunk = [0u8; 64 * 1024];
-        loop {
-            match fd.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    self.buf.extend_from_slice(&chunk[..n]);
-                    if let Some(max) = self.max
-                        && self.buf.len() > max
-                    {
-                        self.buf.truncate(max);
-                        self.truncated = true;
-                        break;
-                    }
+        match fd.read(&mut chunk) {
+            Ok(0) => {}
+            Ok(n) => {
+                self.buf.extend_from_slice(&chunk[..n]);
+                let Some(max) = self.max.filter(|&max| self.buf.len() > max) else {
+                    return true;
+                };
+                self.buf.truncate(max);
+                self.truncated = true;
+                if self.drain {
+                    return true;
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-                Err(_) => break,
             }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return false,
+            Err(_) => {}
         }
         self.fd = None;
+        false
     }
 }
 
 /// Waits until one of the open pipes has something to read (or is closed),
-/// at most `wait`.
-fn poll(pipes: &[&Pipe], wait: Duration) {
-    let mut fds: Vec<libc::pollfd> = pipes.iter().filter_map(|p| p.fd.as_ref()).map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+/// at most `wait`; which of them do.
+fn poll<const N: usize>(pipes: [&Pipe; N], wait: Duration) -> [bool; N] {
+    // A closed one is -1, which poll skips.
+    let mut fds = pipes.map(|p| libc::pollfd { fd: p.fd.as_ref().map_or(-1, |f| f.as_raw_fd()), events: libc::POLLIN, revents: 0 });
     let ms = wait.as_millis().clamp(1, 1000) as libc::c_int;
     // SAFETY: `fds` is a valid array of `fds.len()` pollfd structs.
-    unsafe {
-        libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms);
-    }
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+    // After an error (a signal) nothing is said of them.
+    fds.map(|f| ready > 0 && f.revents != 0)
 }
 
 fn spawn(cmd: &mut Command, program: Program) -> Result<Child> {
@@ -380,6 +370,7 @@ fn io_error(e: io::Error, program: Program) -> Error {
 
 /// Waits for the child until `deadline`; `None` when it is still running.
 fn wait_until(child: &mut Child, deadline: Instant, program: Program) -> Result<Option<ExitStatus>> {
+    let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| io_error(e, program))? {
             return Ok(Some(status));
@@ -388,7 +379,10 @@ fn wait_until(child: &mut Child, deadline: Instant, program: Program) -> Result<
         if now >= deadline {
             return Ok(None);
         }
-        thread::sleep((deadline - now).min(Duration::from_millis(20)));
+        // Short at first: a program that was killed, or closed its pipes,
+        // ends about now.
+        let step = ((now - start) / 8).clamp(Duration::from_micros(200), Duration::from_millis(20));
+        thread::sleep((deadline - now).min(step));
     }
 }
 
@@ -404,8 +398,25 @@ fn kill_group(child: &mut Child) {
             libc::kill(-pgid, libc::SIGKILL);
         }
         let _ = child.kill();
+        reap(child, KILL_WAIT);
     }
-    let _ = child.wait();
+}
+
+/// How long to wait for a program that was killed.
+const KILL_WAIT: Duration = Duration::from_secs(1);
+
+/// Reaps a program that was killed. One that waits for a disk that does not
+/// answer goes only when the disk does, and nobody is to wait for that: after
+/// `wait` a thread takes over.
+fn reap(child: &mut Child, wait: Duration) {
+    if let Ok(None) = wait_until(child, Instant::now() + wait, Program::Git) {
+        let pid = child.id() as libc::pid_t;
+        thread::spawn(move || {
+            // SAFETY: plain syscall. Nobody else waits for this child from
+            // here on, so its id is not another process's yet.
+            while unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } == -1 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {}
+        });
+    }
 }
 
 /// Checks a revision or ref argument before it reaches git's command line,
@@ -432,6 +443,24 @@ pub(crate) fn line(bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_does_not_go_is_reaped_later() {
+        let mut child = Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let (stdin, pid) = (child.stdin.take(), child.id() as libc::pid_t);
+        reap(&mut child, Duration::ZERO);
+        drop(child);
+        // SAFETY: signal 0 only asks whether the process is there; a zombie
+        // is.
+        let there = || unsafe { libc::kill(pid, 0) == 0 };
+        assert!(there());
+        drop(stdin);
+        let end = Instant::now() + Duration::from_secs(20);
+        while there() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!there());
+    }
 
     #[test]
     fn revisions_that_look_like_options_are_refused() {
