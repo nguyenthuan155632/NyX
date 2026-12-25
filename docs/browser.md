@@ -193,11 +193,14 @@ sites stored (that signs you out everywhere), and the cache. With
 `agent_profile = "separate"` a box adds the agents' cookies and cache.
 Another box deletes the [Chrome profile](#the-chrome-profile), once there is one. Pages
 that are open stay open, and can still go back. In a pane too small to ask,
-the line at its bottom says to make it bigger.
+the line at its bottom says to make it bigger. When the history cannot be
+removed from the disk, the status bar says so, and NyX tries again with your
+next page and when it quits.
 
 History, bookmarks, the list of downloads and what is set for each site are
 files only your user can read, in NyX's data folder. When several NyX run at once, the first one
-writes them; what you do in the others is not kept.
+writes them; what you do in the others is not kept, and a history cleared
+there is still on disk.
 
 ## Bookmarks
 

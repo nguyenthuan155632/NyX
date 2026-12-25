@@ -68,7 +68,7 @@ fn history(dir: &Path, pages: usize) {
     // A page visited again, and then all that the window's thread does once
     // the save is due, or waits for when it is to be on disk at once.
     let mut n = 0;
-    for (what, save) in [("changed, and the save begun", WebStores::save as fn(&mut WebStores)), ("changed, until it is on disk", |s| s.save_now(QUITS))] {
+    for (what, save) in [("changed, and the save begun", WebStores::save as fn(&mut WebStores)), ("changed, until it is on disk", |s| drop(s.save_now(WAITS)))] {
         measure(what, |rest| {
             n += 1;
             let title = format!("Visited for sample {n}");
@@ -76,7 +76,7 @@ fn history(dir: &Path, pages: usize) {
             stores.visited(Instant::now());
             let before = number(&path);
             let took = time(rest, || save(&mut stores));
-            stores.save_now(QUITS);
+            stores.save_now(WAITS);
             assert!(number(&path) != before && std::fs::read_to_string(&path).unwrap().contains(&title));
             took
         });

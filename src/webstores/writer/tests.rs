@@ -159,9 +159,6 @@ fn cleared_pages_stay_gone_though_older_histories_were_on_their_way() {
     assert_eq!(held.begins(), 2);
     visit(&mut s, "c");
     assert!(held.waits(3));
-    // As `clear_browsing_data` does it.
-    s.history.clear();
-    s.visited(Instant::now());
     let Held { begun, go, shared } = held;
     let released = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
@@ -172,10 +169,11 @@ fn cleared_pages_stay_gone_though_older_histories_were_on_their_way() {
                 go.send(Ok(())).unwrap();
             }
         });
-        s.save_now(Duration::MAX);
+        s.clear_history(Instant::now(), LONG);
         assert!(released.load(std::sync::atomic::Ordering::SeqCst), "the older one was still to come");
         assert_eq!(on_disk(&dir), "");
     });
+    assert_eq!(s.says(), None);
     // Nothing is left that could write.
     assert!(!shared.lock().runs);
     assert_eq!(begun.try_iter().collect::<Vec<_>>(), [0]);
@@ -195,7 +193,7 @@ fn at_quit_all_is_written_also_what_just_failed() {
     for done in [Ok(()), refused(), Ok(())] {
         held.go.send(done).unwrap();
     }
-    s.save_now(LONG);
+    assert_eq!(s.save_now(LONG), Written::Saved);
     assert_eq!(on_disk(&dir), "a b c");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -207,7 +205,7 @@ fn a_disk_that_hangs_holds_up_quitting_only_so_long() {
     visit(&mut s, "a");
     assert_eq!(held.begins(), 1);
     let start = Instant::now();
-    s.save_now(Duration::from_millis(50));
+    assert_eq!(s.save_now(Duration::from_millis(50)), Written::TimedOut);
     assert!((Duration::from_millis(50)..LONG).contains(&start.elapsed()));
     assert_eq!(on_disk(&dir), "");
     held.go.send(Ok(())).unwrap();
@@ -233,7 +231,112 @@ fn a_write_that_panics_leaves_nobody_waiting() {
     let mut s = with(&dir, Io { write: Box::new(|_, _| panic!("in a test")), ..Io::default() });
     visit(&mut s, "a");
     let start = Instant::now();
-    s.save_now(LONG);
+    assert!(matches!(s.save_now(LONG), Written::Failed(why) if !why.is_empty()));
     assert!(start.elapsed() < LONG);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The pages in `dir`, "a" with a disk that takes nothing more.
+fn full(dir: &Path) -> WebStores {
+    let mut s = with(dir, Io::default());
+    visit(&mut s, "a");
+    assert_eq!((s.save_now(LONG), on_disk(dir).as_str()), (Written::Saved, "a"));
+    s.writer = Some(Writer::new(dir.join(HISTORY), Io { write: Box::new(|_, _| refused()), ..Io::default() }));
+    s
+}
+
+#[test]
+fn a_history_that_did_not_reach_the_disk_is_not_called_saved() {
+    let dir = folder("failed");
+    let mut s = full(&dir);
+    visit(&mut s, "b");
+    let why = refused().unwrap_err().to_string();
+    assert_eq!(s.save_now(LONG), Written::Failed(why));
+    assert_eq!(on_disk(&dir), "a");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_disk_that_takes_no_file_can_still_lose_the_cleared_one() {
+    let dir = folder("full");
+    let mut s = full(&dir);
+    s.clear_history(Instant::now(), LONG);
+    assert!(!dir.join(HISTORY).exists());
+    assert_eq!(s.says(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn whoever_clears_a_history_that_stays_on_disk_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = folder("stays");
+    let may = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mut s = with(&dir, Io::default());
+    visit(&mut s, "a");
+    assert_eq!(s.save_now(LONG), Written::Saved);
+    // Files can neither be made nor removed.
+    may(0o500);
+    s.clear_history(Instant::now(), LONG);
+    assert_eq!((s.history.entries().count(), on_disk(&dir).as_str()), (0, "a"));
+    assert!(s.says().is_some_and(|w| w.starts_with("Your history is not cleared on disk yet: ")));
+    assert!(s.due().is_some(), "it is tried again");
+    // Cleared again, with nothing in it any more: that says so too.
+    s.clear_history(Instant::now(), LONG);
+    assert!(s.says().is_some());
+    may(0o700);
+    assert_eq!(s.save_now(LONG), Written::Saved);
+    assert_eq!(on_disk(&dir), "");
+    s.clear_history(Instant::now(), LONG);
+    assert_eq!((s.says(), s.due()), (None, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_disk_that_hangs_holds_up_clearing_only_so_long() {
+    let dir = folder("clear-hangs");
+    let (mut s, held) = held(&dir);
+    held.go.send(Ok(())).unwrap();
+    visit(&mut s, "a");
+    s.save_now(LONG);
+    assert_eq!(held.begins(), 1);
+    visit(&mut s, "b");
+    assert_eq!(held.begins(), 2);
+    s.clear_history(Instant::now(), Duration::from_millis(50));
+    assert!(s.says().is_some_and(|w| w.ends_with("the disk takes too long")));
+    // It goes on: the older one gets there, and then the cleared one.
+    for _ in 0..2 {
+        held.go.send(Ok(())).unwrap();
+    }
+    assert_eq!(s.save_now(LONG), Written::Saved);
+    assert_eq!(on_disk(&dir), "");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pages_that_could_not_be_read_are_cleared_too() {
+    let dir = folder("unread");
+    std::fs::write(dir.join(HISTORY), "https://a.test/ in a file that is broken").unwrap();
+    let mut s = with(&dir, Io::default());
+    assert_eq!(s.history.entries().count(), 0);
+    s.clear_history(Instant::now(), LONG);
+    assert!(!std::fs::read_to_string(dir.join(HISTORY)).unwrap().contains("a.test"));
+    assert_eq!(s.says(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clearing_where_another_nyx_writes_says_that_it_does() {
+    let dir = folder("guest");
+    let mut s = with(&dir, Io::default());
+    visit(&mut s, "a");
+    s.save_now(LONG);
+    let mut guest = WebStores::load(Some(dir.clone()), false);
+    guest.clear_history(Instant::now(), LONG);
+    assert_eq!((guest.history.entries().count(), on_disk(&dir).as_str()), (0, "a"));
+    assert!(guest.says().is_some_and(|w| w.contains("in this NyX only")));
+    // With no folder there is nothing on disk.
+    let mut nowhere = WebStores::load(None, true);
+    nowhere.clear_history(Instant::now(), LONG);
+    assert_eq!(nowhere.says(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }

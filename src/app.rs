@@ -303,7 +303,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.clear_session();
         }
         self.end_downloads();
-        self.stores.save_now(webstores::QUITS);
+        self.stores.save_now(webstores::WAITS);
         webview::chrome::quit();
     }
 

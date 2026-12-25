@@ -149,8 +149,10 @@ impl History {
         true
     }
 
+    /// Forgets all pages. A change even when there are none: a file that
+    /// could not be read may have some.
     pub fn clear(&mut self) {
-        self.changes += u64::from(!self.entries.is_empty());
+        self.changes += 1;
         self.entries.clear();
     }
 
@@ -457,8 +459,6 @@ mod tests {
     #[test]
     fn pages_are_forgotten() {
         let mut h = History::default();
-        h.clear();
-        assert_eq!(h.changes(), 0);
         h.visit("https://a.test/", "A", 1, false);
         h.visit("https://b.test/", "B", 2, false);
         assert!(h.remove("https://a.test/"));
@@ -467,6 +467,9 @@ mod tests {
         h.clear();
         assert_eq!(h.entries().count(), 0);
         assert_eq!(h.changes(), 4);
+        // Nothing is known of what the disk may have.
+        h.clear();
+        assert_eq!(h.changes(), 5);
     }
 
     #[test]

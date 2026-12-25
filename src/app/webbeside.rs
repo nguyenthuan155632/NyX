@@ -563,11 +563,7 @@ impl App {
         };
         self.set_clear_sheet(id, None);
         if what.history {
-            self.stores.history.clear();
-            self.stores.visited(Instant::now());
-            // Not in a while: it is to be gone now, and an older history that
-            // is being written must not come after it.
-            self.stores.save_now(Duration::MAX);
+            self.stores.clear_history(Instant::now(), webstores::WAITS);
         }
         if what.cookies || what.cache {
             webview::browser::clear_data(Profile::Person, what.cookies, what.cache);

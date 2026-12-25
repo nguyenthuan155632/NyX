@@ -20,14 +20,14 @@ use crate::files::write;
 use crate::sitesettings::Sites;
 use crate::webdownloads::Downloads;
 use crate::webhistory::History;
-use writer::Writer;
+use writer::{Writer, Written};
 
 /// How long after a change the files are written: a page visited is mostly
 /// followed by its title, and by another page.
 const DELAY: Duration = Duration::from_secs(4);
-/// How long NyX waits at quit for the history to be written. That takes
-/// milliseconds; a disk that hangs is not waited for.
-pub const QUITS: Duration = Duration::from_secs(5);
+/// How long NyX waits for the history to be written, at quit and when it is
+/// cleared. That takes milliseconds; a disk that hangs is not waited for.
+pub const WAITS: Duration = Duration::from_secs(5);
 /// A page can put as much as it likes in its state; more is not kept.
 const MOST_STATE: u64 = 8 << 20;
 
@@ -39,6 +39,8 @@ pub struct WebStores {
     pub downloads: Downloads,
     /// Where they are written; `None`: nowhere.
     dir: Option<PathBuf>,
+    /// The files are there, and another NyX writes them.
+    guest: bool,
     /// Writes the history there.
     writer: Option<Writer>,
     /// Counts the changes of the history, the bookmarks and the downloads,
@@ -81,6 +83,7 @@ impl WebStores {
             downloads: Downloads::load(&dir.join(DOWNLOADS)),
             writer: owner.then(|| Writer::new(dir.join(HISTORY), writer::Io::default())),
             dir: owner.then_some(dir),
+            guest: !owner,
             says: read.err().map(|err| {
                 eprintln!("nyx: cannot load the bookmarks: {err}");
                 not_saved(&err)
@@ -192,13 +195,39 @@ impl WebStores {
     }
 
     /// `save`, and waits until the history is written too, for `most` at the
-    /// longest. Unless that ran out, no page it does not have comes back to
-    /// the disk after that.
-    pub fn save_now(&mut self, most: Duration) {
+    /// longest, and tells what became of it. Where nothing is written that is
+    /// `Saved`.
+    pub fn save_now(&mut self, most: Duration) -> Written {
         self.save();
-        if self.writer.as_ref().is_some_and(|w| !w.save_now(&self.history, most)) {
-            eprintln!("nyx: cannot save the web history: the disk takes too long");
+        let written = self.writer.as_ref().map_or(Written::Saved, |w| w.save_now(&self.history, most));
+        if written == Written::TimedOut {
+            eprintln!("nyx: cannot save the web history: {TOO_LONG}");
         }
+        written
+    }
+
+    /// Forgets the pages visited, here and on disk. Whoever clears them wants
+    /// them gone: when they are not gone from the disk the person is told, and
+    /// it is tried again soon, with each change and at quit.
+    pub fn clear_history(&mut self, now: Instant, most: Duration) {
+        self.history.clear();
+        self.visited(now);
+        if self.guest {
+            return self.tell("The history is cleared in this NyX only: the one opened first keeps it".into());
+        }
+        // Not in a while: it is to be gone now, and an older history that is
+        // being written must not come after it.
+        let why = match self.save_now(most) {
+            Written::Saved => return,
+            // A full disk takes no new file, but the old one can go.
+            Written::Failed(why) => match self.dir.as_ref().map(|dir| std::fs::remove_file(dir.join(HISTORY))) {
+                Some(Err(err)) if err.kind() != std::io::ErrorKind::NotFound => why,
+                _ => return,
+            },
+            Written::TimedOut => TOO_LONG.into(),
+        };
+        self.wait(now);
+        self.tell(format!("Your history is not cleared on disk yet: {why}"));
     }
 
     fn tell(&mut self, what: String) {
@@ -294,6 +323,8 @@ fn hash(bytes: &[u8]) -> u64 {
 fn not_saved(err: &std::io::Error) -> String {
     format!("Changes to your bookmarks are not saved: {err}")
 }
+
+const TOO_LONG: &str = "the disk takes too long";
 
 const HISTORY: &str = "history.json";
 const BOOKMARKS: &str = "bookmarks.json";
