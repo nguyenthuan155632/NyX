@@ -277,7 +277,12 @@ in `[e15 link to files.nyx.test/a…]`: the `…` is for what is left out. An
 element whose name is not what it shows has those words after it, as in
 `[e7 Cart] 3 items`. What only looks as if it can be pressed, with the hand for a
 pointer or a stop of the Tab key, such as a day of a calendar, has a reference too; in a row with other
-references in it that is on its first words. What is crossed out stands as
+references in it that is on its first words. So has the label of a box, a round
+button or a file field that the page hides to draw its own: `[e5 radio Express: true]`,
+or `[e6 Choose a file]`, which takes `click e6 --file PATH`. A small picture to press
+that has no name is told by what the page's code calls it, if that is a common
+word such as `close`, `search` or `next`, as in `[e8 (icon: close)]`; else it is
+only `[e8]`. What is crossed out stands as
 `~~$25~~`, and small raised digits as in `$19^99`. A page in a frame is not read:
 its place says `(a page inside this one, not read: …)`, without an address when it
 has none. A PDF file has no text here: a `note` says so, and how to read it. Characters

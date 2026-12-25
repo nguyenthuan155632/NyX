@@ -1136,7 +1136,7 @@ macro_rules! agent {
 agent!(
     agent_keys "agent-keys", agent_suggestion "agent-suggestion", agent_pointed_at "agent-pointed-at", agent_keyup "agent-keyup",
     agent_editor "agent-editor", agent_unread_answer "agent-unread-answer", agent_words "agent-words", agent_incomplete_form "agent-incomplete-form",
-    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed", agent_taken_over "agent-taken-over",
+    agent_leaves "agent-leaves", agent_lines "agent-lines", agent_unnamed "agent-unnamed", agent_labels "agent-labels", agent_taken_over "agent-taken-over",
     agent_steps "agent-steps", agent_routes "agent-routes", agent_list_in_view "agent-list-in-view", agent_files "agent-files",
     agent_windows "agent-windows", agent_other_row "agent-other-row", agent_days "agent-days", agent_slow_suggestions "agent-slow-suggestions",
     agent_accents "agent-accents", agent_popover "agent-popover", agent_empty_window "agent-empty-window", agent_commas "agent-commas",

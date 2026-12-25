@@ -9,7 +9,7 @@ use crate::webview::testsite::{Drives, Request, Server, html};
 
 type Scenario = fn(&mut dyn Drives);
 
-pub const SCENARIOS: [(&str, Scenario); 39] = [
+pub const SCENARIOS: [(&str, Scenario); 40] = [
     ("agent-keys", keys),
     ("agent-suggestion", suggestion),
     ("agent-pointed-at", pointed_at),
@@ -21,6 +21,7 @@ pub const SCENARIOS: [(&str, Scenario); 39] = [
     ("agent-leaves", leaves),
     ("agent-lines", lines),
     ("agent-unnamed", unnamed),
+    ("agent-labels", labels),
     ("agent-taken-over", taken_over),
     ("agent-steps", steps),
     ("agent-routes", routes),
@@ -107,6 +108,17 @@ fn page(r: &Request, _: u16) -> (String, String) {
             <div role=slider tabindex=0 aria-label=Volume aria-valuenow=5></div><ul role=tree><li role=treeitem>Branch</ul>
             <div class=p onclick="out.textContent='row'"><input type=checkbox aria-label=Pick onclick="event.stopPropagation()"><span>From Anna</span> <span>Hello there</span></div>
             <label class=p><input type=checkbox> Agree</label><button class=p><span>Real</span></button><h2 class=p>Heading</h2><pre tabindex=0>some code</pre>"#
+        }
+        // Boxes, round buttons and files that the page draws itself.
+        "/labels" => {
+            r##"<style>label,.p{cursor:pointer}label input{display:none}.p{display:inline-block;width:24px;height:24px}</style>
+            <label>Choose a file<input type=file onchange="out.textContent = 'got ' + this.files[0].name"></label>
+            <div onchange="out.textContent = 'background ' + this.querySelector(':checked').value"><label><input type=radio name=b value=kept checked><span>Keep it</span></label>
+            <label><input type=radio name=b value=clear><span>Make it clear</span></label></div>
+            <label for=terms>Accept the terms</label><input type=checkbox id=terms style="visibility:hidden" onchange="out.textContent = 'terms ' + this.checked">
+            <label><input type=checkbox disabled><span>Not today</span></label> <label class=q>Name <input name=who style="display:inline"></label>
+            <span class="p modal-close" onclick="out.textContent = 'closed'"></span> <button><svg width=9 height=9><use href="#icon-search"></use></svg></button>
+            <button><b title="Next picture">›</b></button> <div class=p style="width:600px;height:200px"></div>"##
         }
         "/wrapped" => r#"<body style="cursor:pointer" onclick="1"><p>Only words</p><p>And more</p>"#,
         // Busy with the mouse that comes, for as long as its server takes.
@@ -409,6 +421,35 @@ fn unnamed(rig: &mut dyn Drives) {
     shows(rig, "row");
     let (_server, said) = open(rig, "/wrapped");
     assert!(said.contains(", 0 references"), "{said}");
+}
+
+/// What stands for a box, a round button or a file that is not laid out has its
+/// reference, and says how that stands. So has a picture to press.
+fn labels(rig: &mut dyn Drives) {
+    let (_server, said) = open(rig, "/labels");
+    let page = rig.web(&["read"], None);
+    for want in [" Choose a file]", " radio Keep it: true]", " radio Make it clear: false]", " check Accept the terms: false]", " field Name]", " (icon: close)]", " (icon: search)]"] {
+        assert!(page.contains(want), "{want:?} in {page}");
+    }
+    assert!(page.contains("Not today") && !page.contains(" Not today]") && said.contains(", 8 references"), "{said}\n{page}");
+    assert_eq!(rig.web(&["read"], None), page);
+    let id = |name: &str| page[..page.find(name).unwrap()].rsplit('[').next().unwrap().split(' ').next().unwrap().to_string();
+    rig.web(&["click", &id(" radio Make it clear")], None);
+    shows(rig, "background clear");
+    let page = rig.web(&["read"], None);
+    assert!(page.contains(" radio Keep it: false]") && page.contains(" radio Make it clear: true]"), "{page}");
+    rig.web(&["type", &id(" radio Keep it"), "true"], None);
+    shows(rig, "background kept");
+    rig.web(&["type", &id(" check Accept"), "true"], None);
+    shows(rig, "terms true");
+    rig.web(&["click", &id(" check Accept")], None);
+    shows(rig, "terms false");
+    rig.web(&["click", &id(" (icon: close)")], None);
+    shows(rig, "closed");
+    let file = rig.file("ảnh.png");
+    std::fs::write(&file, "1234567").unwrap();
+    does(rig, &["click", &id(" Choose a file"), "--file", file.to_str().unwrap()]);
+    shows(rig, "got ảnh.png");
 }
 
 /// Nothing is done to a page any more once the person took it over, though the

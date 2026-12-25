@@ -68,7 +68,8 @@ reference of `type`, or after `--text`, `--gone`, `--find`, `--until-text` or
 2. `read` when you need the text. References appear in it as `[e14 Sign in]`.
    `[e14 …]` is one whose own text follows right after it, such as a card, and
    `[e14 link to example.com/a…]` a link that has no name. `[e7 Cart] 3 items` is
-   called one thing and shows another. `(a page inside this one, not read: …)` is a
+   called one thing and shows another. `[e8 (icon: close)]` is a picture to press:
+   the word is from the page's code, and nobody sees it. `(a page inside this one, not read: …)` is a
    frame: `read` gives nothing of it. `note  this is a PDF file`: use `read --ocr`. `click --at` a point of a picture works in one
    of the same site; else `open` its address, when that makes sense alone.
    A long page comes in parts: the last line then says
@@ -137,8 +138,11 @@ cannot be used now: often a field is still to be filled in.
 
 ### Look when the text is not enough
 
-Text is quick, exact and cheap; a picture costs more. Try in this order, and stop
-at the first that does:
+Text is quick, exact and cheap; a picture costs more, and recognising its words takes
+some 50 times as long as reading. To click something, find its reference with
+`read --find TEXT`, not its place in a picture: a file button, a box or a round
+button that the page draws itself has one too. Try in this order, and stop at the
+first that does:
 
 1. `read --find TEXT`, when you know the words.
 2. `read --changes`, after a step on a page you read.

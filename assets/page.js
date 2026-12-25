@@ -179,9 +179,22 @@
     return Object.hasOwn(ROLES, role) ? ROLES[role] : null;
   };
 
+  // The box, the round button or the file that `label` is all a person sees of,
+  // when the page draws it itself and has laid out nothing for the real one.
+  const STANDS = { checkbox: 'check', radio: 'radio', file: 'button' };
+  const standsFor = (label) => {
+    const control = tag(label) === 'label' ? label.control : null;
+    return control && tag(control) === 'input' && Object.hasOwn(STANDS, typeOf(control)) && !visible(control) ? control : null;
+  };
+
   // What an element is to someone using the page; null when it is only content.
   const kindOf = (el) => {
     switch (tag(el)) {
+      case 'label': {
+        const control = standsFor(el);
+        if (control) return STANDS[typeOf(control)];
+        break;
+      }
       case 'a':
       case 'area':
         if (hasAttr(el, 'href')) return 'link';
@@ -225,15 +238,21 @@
   const PLAIN = new Set([
     '', 'presentation', 'none', 'generic', 'img', 'gridcell', 'cell', 'row', 'listitem', 'article', 'group', 'region', 'heading',
   ]);
+  const isIcon = (el) => {
+    const { width, height } = box(el);
+    return Math.min(width, height) >= 8 && Math.max(width, height) <= 80;
+  };
   const tabbed = (el) => /^\s*\d+\s*$/.test(attr(el, 'tabindex') ?? '');
   const pressable = (el) => {
     if (!isHtml(el) || HOLDERS.has(tag(el)) || !PLAIN.has(roleOf(el))) return false;
+    const style = styleOf(el);
     const inner = shadowRoot(el);
     if ([...findAll(el, CANDIDATES), ...(inner ? findInShadow(inner, CANDIDATES) : [])].some((n) => kindOf(n))) return false;
     const said = words(el, false, MOST_CARD) || attr(el, 'aria-label') || attr(el, 'title') || '';
-    if (said.length > MOST_CARD || !/[\p{L}\p{N}]/u.test(said)) return false;
+    if (said.length > MOST_CARD) return false;
+    // Without a word it is a picture to press, as an arrow or a cross is.
+    if (!/[\p{L}\p{N}]/u.test(said)) return style.cursor === 'pointer' && isIcon(el);
     // One that scrolls has the keyboard for that.
-    const style = styleOf(el);
     return style.cursor === 'pointer' || !/auto|scroll/.test(style.overflowX + style.overflowY);
   };
   const isPressable = (el) => {
@@ -255,7 +274,7 @@
     if (first) isPressable(first);
   };
 
-  const disabled = (el) => matches(el, ':disabled') || attr(el, 'aria-disabled') === 'true';
+  const disabled = (el) => matches(standsFor(el) ?? el, ':disabled') || attr(el, 'aria-disabled') === 'true';
 
   // Whether the element is laid out where a person can see it.
   const visible = (el) => {
@@ -429,7 +448,11 @@
       },
       () => attr(el, 'placeholder') ?? attr(el, 'aria-placeholder'),
       () => attr(el, 'title'),
+      () => attr(standsFor(el) ?? el, 'aria-label'),
       () => (CONTROLS.has(name) ? attr(el, 'name') : ''),
+      // A picture to press often has its name only in what draws it.
+      () => (CONTROLS.has(name) || isEditor(el) ? '' : [...findAll(el, '[aria-label],[title]')].slice(0, 8)
+        .filter((by) => attr(by, 'aria-hidden') !== 'true' && !kindOf(by)).map((by) => attr(by, 'aria-label') ?? attr(by, 'title')).find((said) => tidy(said)) ?? ''),
       () => (kind === 'link' ? leadsTo(el) : ''),
     ];
     for (const attempt of tries) {
@@ -439,8 +462,26 @@
     return '';
   };
 
-  const checked = (el) =>
-    tag(el) === 'input' ? el.checked : attr(el, 'aria-checked') === 'true';
+  // What the page itself calls the picture of something without a name. Only
+  // words that say what it is for: nobody sees these, and most say how it looks.
+  const ICONS = new Set(('account add attach avatar back bell bookmark calendar camera cart chat clear close code collapse copy delete '
+    + 'dismiss download drive dropbox edit ellipsis expand facebook filter forward fullscreen github google hamburger heart help home info '
+    + 'information instagram language like line link linkedin location lock login logout mail map menu mic minus moon more next notification '
+    + 'pause pencil phone pin play plus prev previous print profile question redo refresh reload remove reply rotate save search send '
+    + 'settings share sort star sun theme trash twitter undo upload user video volume wishlist world youtube zoom').split(' '));
+  const iconOf = (el) => {
+    for (const by of [el, ...findAll(el, 'i,svg,use,img,span')].slice(0, 6)) {
+      const said = ['class', 'id', 'data-icon', 'data-testid', 'href'].map((name) => (name === 'href' && tag(by) !== '' ? '' : attr(by, name) ?? ''));
+      const found = said.join(' ').slice(0, 400).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter((word) => ICONS.has(word));
+      if (found.length > 0) return [...new Set(found)].slice(0, 2).join(' ');
+    }
+    return '';
+  };
+
+  const checked = (el) => {
+    const by = standsFor(el) ?? el;
+    return tag(by) === 'input' ? by.checked : attr(by, 'aria-checked') === 'true';
+  };
 
   // What a field holds, as plain text; null for what holds nothing, and
   // for a password.
@@ -579,7 +620,7 @@
 
   const bare = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const FAR = new Set(['p', 'ul', 'ol', 'dl', 'table', 'blockquote', 'figure', 'form', 'hr']);
-  const CANDIDATES = 'a[href],button,input,textarea,select,summary,[contenteditable],[role]';
+  const CANDIDATES = 'a[href],button,input,textarea,select,summary,label,[contenteditable],[role]';
 
   // Walks what a person can see below `start`. `numbering`: elements
   // without a number get one. `turns`: the elements at which what `read --main`
@@ -634,7 +675,8 @@
         const label = [id === undefined ? '' : `e${id}`, word ?? '', as].filter(Boolean).join(' ');
         return `[${label}${held ? `: ${held}` : ''}${state}]`;
       };
-      return { mark: marked(card || name), short: marked('…'), name };
+      const icon = card || name ? '' : iconOf(el);
+      return { mark: marked(card || name || (icon && `(icon: ${icon})`)), short: marked('…'), name };
     };
 
     const code = (el, out) => {
@@ -741,8 +783,9 @@
       if (kind && shows && laidOut) {
         if (!disabled(node)) {
           const content = !CONTROLS.has(name) && !isEditor(node);
+          const own = standsFor(node);
           const nested = content
-            && ([...findAll(node, CANDIDATES)].some((n) => kindOf(n)) || shadowRoot(node) !== null);
+            && ([...findAll(node, CANDIDATES)].some((n) => n !== own && kindOf(n)) || shadowRoot(node) !== null);
           const all = content ? words(node, false, 4 * MOST_CARD) : '';
           // The words of a card are its name, and are told once: in the mark
           // when they fit there, else after it.
@@ -1304,7 +1347,7 @@
       kind,
       name,
       secret: secret(el),
-      file: typeIn(el) === 'file',
+      file: typeIn(standsFor(el) ?? el) === 'file',
       near: name === '' || !['button', 'link', 'other'].includes(kind) ? wordsBefore(el) : null,
       rows: rowsOf(el, name, crowd),
       heading: headingOf(el, headings),
