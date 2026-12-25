@@ -1,4 +1,5 @@
 use super::*;
+use crate::webview::browser::Taken;
 
 /// A page of one colour, one dot to a pixel.
 fn blank(width: u32, height: u32) -> nyx_sight::Image {
@@ -11,11 +12,16 @@ fn image(png: &[u8]) -> nyx_sight::Image {
     image
 }
 
+/// It as Chrome gives it.
+fn taken(picture: &nyx_sight::Image) -> Option<Taken> {
+    Some(Taken::Png(Arc::new(picture.to_png().unwrap())))
+}
+
 impl Pane {
     /// The web view answers with `picture`: what is to be made of it.
     fn pictured(&mut self, picture: &nyx_sight::Image) -> (u64, Work) {
         let Some(Effect::Shot { tag }) = self.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!("{:?}", self.out) };
-        self.out = self.page.shot(*tag, Some(picture.to_png().unwrap()), |_, _| panic!("written as it is"), self.now);
+        self.out = self.page.shot(*tag, taken(picture), self.now);
         let work = self.out.iter().find_map(|e| if let Effect::Make { tag, work } = e { Some((*tag, (**work).clone())) } else { None });
         work.expect("some work")
     }
@@ -43,22 +49,16 @@ impl Pane {
         let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
         self.run(ticket, parse_command(&words).unwrap());
         self.answer_eval(look(0));
-        let files = if words == ["shot", "/tmp/a.png"] {
-            let Some(Effect::Shot { tag }) = self.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!() };
-            self.out = self.page.shot(*tag, Some(pictures(0).to_png().unwrap()), |_, _| true, self.now);
-            Vec::new()
-        } else {
-            let mut n = 0;
-            loop {
-                let (tag, work) = self.pictured(&pictures(n));
-                let files = self.make(tag, work);
-                if self.page.job.is_none() {
-                    break files;
-                }
-                n += 1;
-                self.pass(200);
-                self.answer_eval(look(n));
+        let mut n = 0;
+        let files = loop {
+            let (tag, work) = self.pictured(&pictures(n));
+            let files = self.make(tag, work);
+            if self.page.job.is_none() {
+                break files;
             }
+            n += 1;
+            self.pass(200);
+            self.answer_eval(look(n));
         };
         (self.said(ticket), files.into_iter().map(|(file, png)| (file, image(&png))).collect())
     }
@@ -237,6 +237,28 @@ fn no_picture_is_made_of_another_page_than_was_asked_for() {
     assert!(p.make(tag, work).is_empty() && p.silent());
 }
 
+#[test]
+fn a_plain_picture_of_a_page_that_came_meanwhile_is_written_but_not_counted_as_given() {
+    // It came before the picture was taken, or while the file was made.
+    for before in [true, false] {
+        let mut p = Pane::open();
+        p.run(2, Command::Shot("/tmp/a.png".into()));
+        p.answer_eval(stands(0));
+        let shot = std::mem::take(&mut p.out);
+        if before {
+            p.arrive_only("https://docs.nyx.test/other", "Other");
+        }
+        p.out = shot;
+        let (tag, work) = p.pictured(&blank(500, 400));
+        if !before {
+            p.arrive_only("https://docs.nyx.test/other", "Other");
+        }
+        assert_eq!(p.make(tag, work).len(), 1);
+        assert_eq!(p.said(2), "ok  /tmp/a.png\nnote  500x400 px, page scrolled to y=0");
+        assert_eq!(p.page.pictured, Pictured::default());
+    }
+}
+
 fn moved(parts: &[[f64; 4]], most: bool) -> Moved {
     Moved { parts: parts.iter().map(|&[x, y, w, h]| Rect::new(x, y, w, h)).collect(), most, known: blank(500, 400) }
 }
@@ -399,21 +421,23 @@ fn a_picture_is_answered_when_it_is_written() {
         p.answer_eval(json!({ "width": 1280, "height": 899.6, "y": 640, "things": [] }));
         let Some(Effect::Shot { tag }) = p.out.iter().find(|e| matches!(e, Effect::Shot { .. })) else { panic!() };
         let tag = *tag;
-        p.out = p.page.shot(tag + 1, None, |_, _| panic!("another picture"), p.now);
+        assert_eq!(p.page.shot(tag + 1, None, p.now), []);
+        let Some((wide, writes)) = ok else {
+            p.out = p.page.shot(tag, None, p.now);
+            assert_eq!(p.said(ticket), text);
+            continue;
+        };
+        let (tag, work) = p.pictured(&blank(wide, 100));
         assert!(p.silent());
-        let mut to = None;
-        let png = ok.map(|(wide, _)| blank(wide, 100).to_png().unwrap());
-        p.out = p.page.shot(
-            tag,
-            png.clone(),
-            |file, bytes| {
-                to = Some((file.to_path_buf(), bytes.to_vec()));
-                ok.is_some_and(|(_, writes)| writes)
-            },
-            p.now,
-        );
+        let mut to = Vec::new();
+        let write = |file: &Path, png: &[u8]| {
+            to.push((file.to_path_buf(), png.to_vec()));
+            writes
+        };
+        p.out = p.page.made(tag, work.run(), write, p.now);
         assert_eq!(p.said(ticket), text);
-        assert_eq!(to, png.map(|png| ("/tmp/a.png".into(), png)));
+        // The file is the engine's, byte for byte.
+        assert_eq!(to, [("/tmp/a.png".into(), blank(wide, 100).to_png().unwrap())]);
     }
 }
 
@@ -437,13 +461,23 @@ fn a_picture_of_the_persons_page_is_not_written() {
     let (mut p, tag) = shoot();
     p.arrive_at("https://docs.nyx.test/private", 3);
     assert!(p.silent());
-    p.out = p.page.shot(tag, Some(vec![]), |_, _| panic!("the person's page"), p.now);
+    p.out = p.page.shot(tag, taken(&blank(5, 4)), p.now);
+    assert_eq!(p.said(21), NOT_YOURS);
+    // Or while the file was made.
+    let (mut p, _) = shoot();
+    let (tag, work) = p.pictured(&blank(5, 4));
+    p.arrive_at("https://docs.nyx.test/private", 3);
+    assert!(p.make(tag, work).is_empty());
     assert_eq!(p.said(21), NOT_YOURS);
     // The person took it over: the job is over.
     let (mut p, tag) = shoot();
     p.take_over();
-    p.out = p.page.shot(tag, Some(vec![]), |_, _| panic!("no longer asked for"), p.now);
-    assert!(p.silent());
+    p.out = p.page.shot(tag, taken(&blank(5, 4)), p.now);
+    assert!(p.silent() && !p.out.iter().any(|e| matches!(e, Effect::Make { .. })));
+    let (mut p, _) = shoot();
+    let (tag, work) = p.pictured(&blank(5, 4));
+    p.take_over();
+    assert!(p.make(tag, work).is_empty() && p.silent());
 }
 
 #[test]

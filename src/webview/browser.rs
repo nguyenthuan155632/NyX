@@ -23,7 +23,8 @@
 //! would supply are declined (see `challenged`), and so is the key WebKit
 //! keeps there for the ones pages store (see `store_key`).
 //!
-//! Everything here runs on the main thread, where web views live.
+//! Everything here runs on the main thread, where web views live, but for what
+//! is made of pictures (see `make`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -62,6 +63,7 @@ mod page;
 mod pictures;
 mod policy;
 mod script;
+mod snapshot;
 mod store;
 mod tools;
 mod window;
@@ -78,6 +80,7 @@ use navigation::*;
 pub use pictures::*;
 pub use policy::*;
 pub(super) use script::*;
+pub use snapshot::*;
 pub use store::*;
 use tools::*;
 pub(super) use window::*;
@@ -239,7 +242,8 @@ pub enum Event {
     /// `pagescript::wait`).
     /// `idle`: nothing at all in the page changed since the last click or key.
     Holds { pane: u64, tag: u64, idle: bool },
-    Shot { pane: u64, tag: u64, png: Option<Vec<u8>> },
+    /// A picture was taken (see `Browser::shot`), or could not be.
+    Shot { pane: u64, tag: u64, taken: Option<Taken> },
     /// What `make` was given is done.
     Made { pane: u64, tag: u64, made: Made },
     /// What is in view changed and came to rest (see `Browser::watch`).

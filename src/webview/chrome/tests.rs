@@ -220,7 +220,7 @@ impl Rig {
                 self.page.kept(&why, now)
             }
             Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
-            Event::Shot { tag: OWN, png, .. } => return self.own = Some(png.ok_or("no picture".into())),
+            Event::Shot { tag: OWN, taken, .. } => return self.own = Some(taken.and_then(|taken| taken.file()).map(Arc::unwrap_or_clone).ok_or("no picture".into())),
             Event::Evaluated { tag, result, .. } => {
                 let fetching = lock(&self.tab.state).fetching.clone();
                 self.page.fetches(fetching);
@@ -253,7 +253,7 @@ impl Rig {
                 }
                 vec![]
             }
-            Event::Shot { tag, png, .. } => self.page.shot(tag, png, |file, png| std::fs::write(file, png).is_ok(), now),
+            Event::Shot { tag, taken, .. } => self.page.shot(tag, taken, now),
             Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
             Event::FilesAsked { id, host, many, folders, .. } => self.page.files_asked(id, &host, many, folders, crate::browsing::sendable, now),
             other => panic!("{other:?}"),

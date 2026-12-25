@@ -364,7 +364,7 @@ while let Some(sight) = watch.next(Duration::from_secs(2))? {
 
 <h2>Pictures for an agent</h2>
 <p class="src">Source: <code>src/webpictures.rs</code>, <code>src/webmoving.rs</code></p>
-<p><code>nyx web shot</code> asks the view for a PNG: <code>Page.captureScreenshot</code> in Chrome, the web view's own snapshot in WebKit. From there on both are the same. <code>shot --changes</code> uses <code>since</code> with the last picture given. The note with the way back to the page comes from the <code>ViewMap</code>.</p>
+<p><code>nyx web shot</code> asks the view for a picture: a PNG file from <code>Page.captureScreenshot</code> in Chrome, the pixels of the web view's own snapshot in WebKit. Once these are read both are the same. <code>shot --changes</code> uses <code>since</code> with the last picture given. The note with the way back to the page comes from the <code>ViewMap</code>.</p>
 <p>What never rests is found by <code>webmoving.rs</code>. It compares further pictures, taken at uneven times, in tiles of 32 px. See <a href="web-automation.html">Pages an agent drives</a> for the command and its replies.</p>
 
 <h2>Threads</h2>

@@ -34,7 +34,7 @@ use super::engine::{Engine, Opened, SCALE, lock};
 use super::keys;
 use super::live::Live;
 use crate::pagescript;
-use crate::webview::browser::{self, Answer, Dialog, Event, Failure, Fetched, Loads, State};
+use crate::webview::browser::{self, Answer, Dialog, Event, Failure, Fetched, Loads, State, Taken};
 
 /// The world NyX's scripts run in, apart from the page's.
 const WORLD: &str = "NyX";
@@ -1124,15 +1124,16 @@ impl Tab {
     fn shot(&mut self, tag: u64) {
         let pane = self.pane;
         if self.page.is_none() {
-            return self.tell(Event::Shot { pane, tag, png: None });
+            return self.tell(Event::Shot { pane, tag, taken: None });
         }
-        self.ask(None, "Page.captureScreenshot", json!({"format": "png"}), move |tab, result| {
-            let png = result.ok().and_then(|r| {
+        // The file gets larger for that, but is there sooner.
+        self.ask(None, "Page.captureScreenshot", json!({"format": "png", "optimizeForSpeed": true}), move |tab, result| {
+            let taken = result.ok().and_then(|r| {
                 let mut png = Vec::new();
                 base64::decode(r["data"].as_str()?.as_bytes(), &mut png).ok()?;
-                Some(png)
+                Some(Taken::Png(Arc::new(png)))
             });
-            tab.tell(Event::Shot { pane, tag, png });
+            tab.tell(Event::Shot { pane, tag, taken });
         });
     }
 

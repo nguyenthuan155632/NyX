@@ -80,6 +80,7 @@ fn main() {
 mod real {
     use std::collections::HashMap;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use objc2::rc::{Allocated, Retained, autoreleasepool};
@@ -239,7 +240,7 @@ mod real {
                 }
                 Event::Failed { url, failure, .. } => self.page.failed(url, failure, now),
                 Event::Evaluated { tag: OWN, result, .. } => return self.own = Some(result.map(String::into_bytes)),
-                Event::Shot { tag: OWN, png, .. } => return self.own = Some(png.ok_or("no picture".into())),
+                Event::Shot { tag: OWN, taken, .. } => return self.own = Some(taken.and_then(|taken| taken.file()).map(Arc::unwrap_or_clone).ok_or("no picture".into())),
                 Event::Evaluated { tag, result, .. } => {
                     self.page.fetches(self.browser.fetching());
                     self.page.evaluated(tag, result, now)
@@ -248,11 +249,11 @@ mod real {
                     self.look();
                     self.page.holds(tag, idle, now)
                 }
-                Event::Shot { tag, png, .. } => {
+                Event::Shot { tag, taken, .. } => self.page.shot(tag, taken, now),
+                Event::Made { tag, made, .. } => {
                     self.snapshots.extend(self.asked.take().map(|at| at.elapsed()));
-                    self.page.shot(tag, png, write, now)
+                    self.page.made(tag, made, write, now)
                 }
-                Event::Made { tag, made, .. } => self.page.made(tag, made, write, now),
                 Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
                 Event::Refused { url, why, .. } => self.page.refused(&url, &why, now),
                 Event::Blocked { url, .. } => self.page.blocked(url, now),

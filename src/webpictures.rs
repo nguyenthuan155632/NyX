@@ -19,7 +19,7 @@ use crate::pagescript::Look;
 use crate::webmarks::{self, Marks};
 use crate::webmoving::Motion;
 use crate::webocr::{self, Known};
-use crate::webview::browser;
+use crate::webview::browser::{self, NO_PICTURE, Taken};
 
 /// Room around an element, and the least a picture of one shows on a side, in
 /// pixels of the page.
@@ -145,7 +145,7 @@ pub enum Task {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Work {
     pub task: Task,
-    pub png: Arc<Vec<u8>>,
+    pub taken: Taken,
     pub look: Look,
     pub given: Given,
     /// The pictures before this one, for what changed.
@@ -155,7 +155,8 @@ pub struct Work {
 /// One picture for the agent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
-    pub png: Vec<u8>,
+    /// The file.
+    pub png: Arc<Vec<u8>>,
     pub map: ViewMap,
 }
 
@@ -188,6 +189,10 @@ fn read(png: &[u8]) -> Result<Image, String> {
     Ok(image)
 }
 
+fn file_of(image: &Image) -> Result<Arc<Vec<u8>>, String> {
+    image.to_png().map(Arc::new).map_err(|e| e.to_string())
+}
+
 /// `marks` drawn over `image`.
 fn marked(image: &Image, marks: &Marks) -> Option<Image> {
     let layer = browser::marks_layer(marks, image.width, image.height)?;
@@ -216,7 +221,7 @@ fn size(part: Rect<u32>, scale: Point, sharp: bool, edge: f64) -> (u32, u32) {
 fn view(image: &Image, part: Rect<u32>, (width, height): (u32, u32), geometry: Geometry) -> Result<Picture, String> {
     let small = image.crop(part, width, height);
     let map = ViewMap { part, width: small.width, height: small.height, geometry };
-    Ok(Picture { png: small.to_png().map_err(|e| e.to_string())?, map })
+    Ok(Picture { png: file_of(&small)?, map })
 }
 
 /// `area` of the page in the dots of a picture of it, as far as it goes.
@@ -251,8 +256,11 @@ impl Work {
     }
 
     fn make(mut self) -> Result<Made, String> {
+        if matches!(self.task, Task::Picture(order, _) if order == Order::default()) {
+            return self.whole();
+        }
         let motion = self.motion.take();
-        let image = read(&self.png)?;
+        let image = self.taken.image()?;
         let seat = Seat::of(&self.look).ok_or("the page did not say how large it shows")?;
         let scale = Point::new(f64::from(image.width) / seat.width, f64::from(image.height) / seat.height);
         let geometry = Geometry { scale, scroll: Point::new(seat.x, seat.y), zoom: 1.0 };
@@ -260,6 +268,28 @@ impl Work {
             Task::Picture(order, marks) => self.picture(*order, marks.as_ref(), &image, motion, seat, geometry),
             Task::Read(known) => self.text(known, image, scale),
         }
+    }
+
+    /// All that is in view as it is drawn, in the file the engine makes of it:
+    /// also of a page that could not say how it stands.
+    fn whole(&self) -> Result<Made, String> {
+        let png = self.taken.file().ok_or(NO_PICTURE)?;
+        let (width, height) = webmarks::png_size(&png).unwrap_or_default();
+        let geometry = Geometry { scale: Point::new(1.0, 1.0), scroll: Point::new(self.look.x, self.look.y), zoom: 1.0 };
+        let map = ViewMap { part: Rect::new(0, 0, width, height), width, height, geometry };
+        let given = Given::all(png.clone(), &self.look);
+        Ok(Made::Pictures { list: vec![Picture { png, map }], why: None, given, moves: Vec::new() })
+    }
+
+    /// What the agent knows once it was given all of `image`. It is kept as a
+    /// file, a small part of the size: each page has one for as long as it is
+    /// there. That takes a moment, so only for what is given.
+    fn all(&self, image: &Image) -> Result<Given, String> {
+        let png = match &self.taken {
+            Taken::Png(png) => png.clone(),
+            Taken::Snapshot(_) => file_of(image)?,
+        };
+        Ok(Given::all(png, &self.look))
     }
 
     fn picture(&self, order: Order, marks: Option<&Marks>, image: &Image, motion: Option<Box<Motion>>, seat: Seat, geometry: Geometry) -> Result<Made, String> {
@@ -270,11 +300,11 @@ impl Work {
         let shown = drawn.as_ref().unwrap_or(image);
         let all = image.bounds();
         let whole = |edge: f64| view(shown, all, size(all, geometry.scale, false, edge), geometry);
-        let given = Given::all(self.png.clone(), &self.look);
+        let given = || self.all(image);
         let one = |picture: Picture, why, given| Ok(Made::Pictures { list: vec![picture], why, given, moves: Vec::new() });
         match order.of {
-            Of::View => one(view(shown, all, (image.width, image.height), geometry)?, None, given),
-            Of::Small => one(whole(SMALL)?, None, given),
+            Of::View => one(view(shown, all, (image.width, image.height), geometry)?, None, given()?),
+            Of::Small => one(whole(SMALL)?, None, given()?),
             Of::Element(_) => {
                 let area = self.look.part.as_ref().ok_or("the page did not say where that is")?.area;
                 let area = roomy(area, &self.look);
@@ -284,15 +314,15 @@ impl Work {
             }
             Of::Changes => {
                 let Some((before, stood)) = &self.given.view else {
-                    return one(whole(SMALL)?, Some("no picture of this page was given before"), given);
+                    return one(whole(SMALL)?, Some("no picture of this page was given before"), given()?);
                 };
                 if let Some(why) = stood.moved(&seat) {
-                    return one(whole(SMALL)?, Some(why), given);
+                    return one(whole(SMALL)?, Some(why), given()?);
                 }
                 let motion = match motion {
                     Some(mut motion) => {
                         if !motion.takes(image.clone()) {
-                            return one(whole(SMALL)?, Some("the page shows in another size since the last one"), given);
+                            return one(whole(SMALL)?, Some("the page shows in another size since the last one"), given()?);
                         }
                         motion
                     }
@@ -301,7 +331,7 @@ impl Work {
                         match nyx_sight::since(&before, image, geometry, &ObserveOptions::default()) {
                             // What it was compared with stays: small steps add up.
                             Since::Nothing => return Ok(Made::Nothing { given: Given { waited: None, ..self.given.clone() }, moves: Vec::new() }),
-                            _ if before.bounds() != image.bounds() => return one(whole(SMALL)?, Some("most of what is in view changed"), given),
+                            _ if before.bounds() != image.bounds() => return one(whole(SMALL)?, Some("most of what is in view changed"), given()?),
                             _ => Box::new(Motion::new(before, image.clone())),
                         }
                     }
@@ -313,7 +343,7 @@ impl Work {
                 let moves = moves.iter().map(|r| geometry.rect_to_viewport(*r)).collect();
                 match nyx_sight::since(&before, &now, geometry, &ObserveOptions::default()) {
                     Since::Nothing => Ok(Made::Nothing { given: Given { waited: None, ..self.given.clone() }, moves }),
-                    Since::Most => one(whole(SMALL)?, Some("most of what is in view changed"), given),
+                    Since::Most => one(whole(SMALL)?, Some("most of what is in view changed"), given()?),
                     Since::Parts(parts) => {
                         let mut known = before;
                         let mut list = Vec::new();
@@ -322,8 +352,7 @@ impl Work {
                             list.push(view(shown, map.part, Anthropic::STANDARD.resized(map.width, map.height), geometry)?);
                         }
                         list.sort_by_key(|p| (p.map.part.y, p.map.part.x));
-                        let png = known.to_png().map_err(|e| e.to_string())?;
-                        Ok(Made::Pictures { list, why: None, given: Given::all(Arc::new(png), &self.look), moves })
+                        Ok(Made::Pictures { list, why: None, given: Given::all(file_of(&known)?, &self.look), moves })
                     }
                 }
             }
@@ -340,8 +369,8 @@ impl Work {
             && known.bounds() == image.bounds()
         {
             known.copy_part(image, part);
-            if let Ok(now) = known.to_png() {
-                *png = Arc::new(now);
+            if let Ok(now) = file_of(&known) {
+                *png = now;
             }
         }
         if let Some((known, stood)) = &mut given.waited
@@ -414,11 +443,6 @@ pub fn file(first: &Path, n: usize) -> PathBuf {
         name.push(end);
     }
     first.with_file_name(name)
-}
-
-/// How wide a picture is, in its own dots.
-pub fn wide(png: &[u8]) -> u32 {
-    webmarks::png_size(png).unwrap_or_default().0
 }
 
 #[cfg(test)]

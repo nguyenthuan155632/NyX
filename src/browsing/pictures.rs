@@ -1,4 +1,12 @@
 use super::*;
+use crate::webview::browser::{NO_PICTURE, Taken};
+
+/// Whether `act` is a picture of what is in view as it is drawn. It is taken
+/// and written also of a page that cannot say how it stands, and of one that
+/// came in place of the one it was asked of.
+fn plain(act: &Act) -> bool {
+    matches!(act, Act::Shot(_, order) if *order == Order::default())
+}
 
 impl Page {
     /// Takes the picture, now that it is known what is in it, or has the web
@@ -8,7 +16,7 @@ impl Page {
         let Some(job) = &mut self.job else { return };
         match look {
             Ok(look) => job.look = look,
-            Err(_) if matches!(job.act, Act::Shot(_, order) if order == Order::default()) => {}
+            Err(_) if plain(&job.act) => {}
             Err(e) => return self.finish(no_answer(&e), out),
         }
         job.document = document;
@@ -42,45 +50,31 @@ impl Page {
         self.stage(Stage::Shoot(self.tag), now);
     }
 
-    /// The picture with this tag was taken: `write` puts one in the file it is
-    /// for, and says whether it could. Not called when it is no longer wanted
-    /// or may show the person's page.
-    pub fn shot(&mut self, tag: u64, png: Option<Vec<u8>>, write: impl FnMut(&Path, &[u8]) -> bool, now: Instant) -> Vec<Effect> {
+    /// The picture with this tag was taken: what was asked for is to be made of
+    /// it, unless it is no longer wanted or may show the person's page.
+    pub fn shot(&mut self, tag: u64, taken: Option<Taken>, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         if self.job.as_ref().is_some_and(|job| job.stage == Stage::Shoot(tag)) {
-            self.taken_picture(png, write, now, &mut out);
+            self.taken_picture(taken, now, &mut out);
         }
         self.settle(out, now)
     }
 
-    fn taken_picture(&mut self, png: Option<Vec<u8>>, mut write: impl FnMut(&Path, &[u8]) -> bool, now: Instant, out: &mut Vec<Effect>) {
+    fn taken_picture(&mut self, taken: Option<Taken>, now: Instant, out: &mut Vec<Effect>) {
         let Some(job) = &self.job else { return };
-        let same = job.document == self.document;
         if self.theirs {
             return self.finish(NOT_YOURS.into(), out);
         }
-        let Some(png) = png else { return self.finish("error  no picture could be taken of the page".into(), out) };
+        let Some(taken) = taken else { return self.finish(no_answer(NO_PICTURE), out) };
         let task = match &job.act {
-            Act::Shot(file, order) if *order == Order::default() => {
-                let text = if write(file, &png) {
-                    format!("ok  {}{}", file.display(), size_note(&job.look, webpictures::wide(&png)))
-                } else {
-                    format!("error  could not write {}", file.display())
-                };
-                if same && text.starts_with("ok") {
-                    let given = Pictured::all(Arc::new(png), &job.look);
-                    self.pictures(given);
-                }
-                return self.finish(text, out);
-            }
-            _ if !same => return self.finish(OTHER_PAGE.into(), out),
+            act if job.document != self.document && !plain(act) => return self.finish(OTHER_PAGE.into(), out),
             Act::Shot(_, order) => Task::Picture(*order, order.marks.then(|| webmarks::marks(&job.look))),
             Act::Recognise(_) => Task::Read(self.recognised.clone()),
             _ => return,
         };
         let (look, given) = (job.look.clone(), self.pictured.clone());
         let motion = self.job.as_mut().and_then(|job| job.motion.take());
-        let work = Work { task, png: Arc::new(png), look, given, motion };
+        let work = Work { task, taken, look, given, motion };
         self.tag += 1;
         out.push(Effect::Make { tag: self.tag, work: Box::new(work) });
         self.stage(Stage::Make(self.tag), now);
@@ -92,13 +86,15 @@ impl Page {
         self.pictured_before = Some((ticket, std::mem::replace(&mut self.pictured, given)));
     }
 
-    /// The work with this tag is done. `write` as in `shot`.
+    /// The work with this tag is done. `write` puts a picture in the file it is
+    /// for, and says whether it could. Not called when it is no longer wanted
+    /// or may show the person's page.
     pub fn made(&mut self, tag: u64, made: Made, mut write: impl FnMut(&Path, &[u8]) -> bool, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         let Some(job) = self.job.as_ref().filter(|job| job.stage == Stage::Make(tag)) else { return self.settle(out, now) };
-        let (act, look) = (job.act.clone(), job.look.clone());
+        let (act, look, same) = (job.act.clone(), job.look.clone(), job.document == self.document);
         let made = match made {
-            Made::More(motion, gap) if !self.theirs && job.document == self.document => {
+            Made::More(motion, gap) if !self.theirs && same => {
                 if let Some(job) = &mut self.job {
                     job.motion = Some(motion);
                 }
@@ -109,7 +105,7 @@ impl Page {
         };
         let text = if self.theirs {
             NOT_YOURS.into()
-        } else if job.document != self.document {
+        } else if !same && !plain(&act) {
             OTHER_PAGE.into()
         } else {
             match (made, &act) {
@@ -125,7 +121,10 @@ impl Page {
                     if let Some((file, _)) = failed {
                         format!("error  could not write {}", file.display())
                     } else {
-                        self.pictures(given);
+                        // Of another page it says nothing of this one.
+                        if same {
+                            self.pictures(given);
+                        }
                         given_note(file, *order, &list, why, &look) + &moves_note(&moves)
                     }
                 }

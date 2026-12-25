@@ -17,16 +17,16 @@ impl Browser {
         run_on(self.view.clone(), script, gesture, Box::new(move |result| push(Event::Evaluated { pane, tag, result })));
     }
 
-    /// Takes a picture of the visible page: it comes as `Event::Shot`.
+    /// Takes a picture of the visible page: it comes as `Event::Shot`. The
+    /// main thread has nothing else to do with it: all of NyX would stand
+    /// still meanwhile.
     pub fn shot(&self, tag: u64) {
         let pane = self.pane;
         // The page does this before it draws the picture.
         run(&self.view, CURRENT, false, |_| ());
-        // SAFETY: on the main thread; the image is an NSImage or nil.
+        // SAFETY: a web view, on the main thread.
         unsafe {
-            snapshot(&self.view, move |image| {
-                push(Event::Shot { pane, tag, png: image.and_then(|image| png_data(image)) });
-            });
+            snapshot(&self.view, move |taken| push(Event::Shot { pane, tag, taken: taken.map(Taken::Snapshot) }));
         }
     }
 
@@ -39,7 +39,7 @@ impl Browser {
         self.entry(|e| e.watched = Some(tag));
         let looks = move || {
             let mut rest = wait.begin(Tolerance::EXACT);
-            let (mut before, mut image) = (Vec::new(), Image::default());
+            let (mut before, mut image) = (None::<Pixels>, Image::default());
             let ticks = [LOOKS - LOOKS / 8, LOOKS + LOOKS / 8];
             // Not at an even pace, or what turns at the same one would stand
             // still.
@@ -47,14 +47,14 @@ impl Browser {
                 let began = Instant::now();
                 let (tx, rx) = mpsc::channel();
                 on_main(move || look(view, tag, tx));
-                match rx.recv() {
+                match rx.recv().map(|taken| taken.and_then(|taken| taken.pixels())) {
                     Ok(Some(frame)) => {
                         let now = Instant::now();
-                        let moved = if frame.bytes == before {
+                        let moved = if before.as_ref().is_some_and(|before| before.bytes() == frame.bytes()) {
                             None
                         } else {
                             let read = frame.read(&mut image);
-                            before = frame.bytes;
+                            before = Some(frame);
                             if read { rest.push(&image, now) } else { None }
                         };
                         if let Some(moved) = moved.or_else(|| rest.take(now)) {

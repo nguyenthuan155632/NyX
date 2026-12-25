@@ -8,6 +8,7 @@ mod loads;
 mod navigation;
 mod page;
 mod policy;
+mod snapshot;
 
 fn hosts(list: &[&str]) -> Vec<String> {
     list.iter().map(|h| h.to_string()).collect()

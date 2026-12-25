@@ -235,9 +235,7 @@ impl App {
                     self.look_at_page(pane);
                     self.on_page(pane, |page, now| page.holds(tag, idle, now));
                 }
-                Event::Shot { pane, tag, png } => {
-                    self.on_page(pane, |page, now| page.shot(tag, png, |file, png| std::fs::write(file, png).is_ok(), now));
-                }
+                Event::Shot { pane, tag, taken } => self.on_page(pane, |page, now| page.shot(tag, taken, now)),
                 Event::Made { pane, tag, made } => {
                     self.on_page(pane, |page, now| page.made(tag, made, |file, png| std::fs::write(file, png).is_ok(), now));
                 }

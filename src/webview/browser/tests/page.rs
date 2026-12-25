@@ -209,16 +209,3 @@ fn an_error_says_what_was_thrown_and_where() {
         assert_eq!(error_url(&error("NSErrorFailingURLKey", &url)).as_deref(), Some("https://gone.test/a"));
     }
 }
-
-#[test]
-fn an_image_becomes_a_png() {
-    // SAFETY: AppKit's messages, with the types they declare; drawing
-    // nothing, the bitmap needs no window.
-    unsafe {
-        let alloc: Allocated<AnyObject> = msg_send_id![class!(NSImage), alloc];
-        let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x01D\x00;";
-        let data: Retained<AnyObject> = msg_send_id![class!(NSData), dataWithBytes: gif.as_ptr().cast::<c_void>(), length: gif.len()];
-        let image: Retained<AnyObject> = msg_send_id![alloc, initWithData: &*data];
-        assert!(png_data(&image).unwrap().starts_with(b"\x89PNG\r\n"));
-    }
-}
