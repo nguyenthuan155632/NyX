@@ -177,10 +177,11 @@ pub fn is_text(words: &[String], at: usize) -> bool {
         if text {
             text = false;
         } else if !typed
-            && (acts && matches!(word.as_str(), "--find" | "--until-text" | "--until-gone") || words[0] == "read" && word == "--find" || words[0] == "click" && word == "--file")
+            && (acts && matches!(word.as_str(), "--find" | "--until-text" | "--until-gone")
+                || words[0] == "read" && word == "--find"
+                || words[0] == "click" && word == "--file"
+                || words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone"))
         {
-            text = true;
-        } else if !typed && words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone") {
             text = true;
         } else if typed || !matches!(word.as_str(), "--read" | "--changes" | "--main") && !["--until-", "--find=", "--changes="].iter().any(|flag| word.starts_with(flag)) {
             plain += 1;

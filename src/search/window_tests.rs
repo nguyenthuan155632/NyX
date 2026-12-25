@@ -215,7 +215,7 @@ fn files_that_cannot_be_searched_let_the_others_go_on() {
     std::fs::create_dir_all(dir.join("folder")).unwrap();
     std::fs::write(dir.join("binary"), b"needle\0\n").unwrap();
     std::fs::write(dir.join("closed"), "needle\n").unwrap();
-    std::fs::set_permissions(dir.join("closed"), std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(dir.join("closed"), std::fs::Permissions::from_mode(0o000)).unwrap();
     std::fs::write(dir.join("empty"), "").unwrap();
     std::fs::write(dir.join("text"), "needle\n").unwrap();
     let names = ["binary", "closed", "empty", "folder", "gone", "text"];

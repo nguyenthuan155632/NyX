@@ -124,7 +124,7 @@ pub(super) extern "C" fn view_changed(_this: &AnyObject, _sel: Sel, path: *mut A
         (FULL, None | Some((_, true))) => end_full(view),
         (NOT_FULL, Some((pane, _))) => push(Event::Returned(pane)),
         (NOT_FULL, None) => {
-            let at = |l: &Retained<AnyObject>| Retained::as_ptr(l) == view as *const AnyObject;
+            let at = |l: &Retained<AnyObject>| std::ptr::eq(Retained::as_ptr(l), view);
             let gone = LEAVING.with(|l| {
                 let mut leaving = l.borrow_mut();
                 leaving.iter().position(at).map(|i| leaving.remove(i))

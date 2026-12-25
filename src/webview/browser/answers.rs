@@ -160,14 +160,14 @@ unsafe fn origin_host(origin: *const AnyObject) -> String {
         if origin.is_null() {
             return String::new();
         }
-        forwarded(origin, sel!(host)).as_ref().and_then(|h| ns_text(h)).map(|h| plain_host(&h)).unwrap_or_default()
+        forwarded(origin, sel!(host)).as_ref().and_then(ns_text).map(|h| plain_host(&h)).unwrap_or_default()
     }
 }
 
 /// The text of a dialog, as much as is passed on.
 unsafe fn message_text(text: *const AnyObject) -> String {
     // SAFETY: the caller passes an NSString or nil.
-    let text = unsafe { text.as_ref().and_then(|t| ns_text(t)).unwrap_or_default() };
+    let text = unsafe { text.as_ref().and_then(ns_text).unwrap_or_default() };
     text.chars().take(MAX_MESSAGE).collect()
 }
 

@@ -198,7 +198,7 @@ pub(super) extern "C" fn download_place(
             let url = url_parts(forwarded(response, sel!(URL)).cast_mut()).map(|(text, _)| text).unwrap_or_default();
             host = download_host(&url);
         }
-        let name = name.as_ref().and_then(|n| ns_text(n)).unwrap_or_default();
+        let name = name.as_ref().and_then(ns_text).unwrap_or_default();
         if host.is_empty() {
             // Made by the page itself (`data:`).
             host = from;
