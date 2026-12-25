@@ -7,6 +7,8 @@
 //! owns the session writes them. Another reads them and keeps its changes to
 //! itself.
 
+mod writer;
+
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -18,10 +20,14 @@ use crate::files::write;
 use crate::sitesettings::Sites;
 use crate::webdownloads::Downloads;
 use crate::webhistory::History;
+use writer::Writer;
 
 /// How long after a change the files are written: a page visited is mostly
 /// followed by its title, and by another page.
 const DELAY: Duration = Duration::from_secs(4);
+/// How long NyX waits at quit for the history to be written. That takes
+/// milliseconds; a disk that hangs is not waited for.
+pub const QUITS: Duration = Duration::from_secs(5);
 /// A page can put as much as it likes in its state; more is not kept.
 const MOST_STATE: u64 = 8 << 20;
 
@@ -33,6 +39,8 @@ pub struct WebStores {
     pub downloads: Downloads,
     /// Where they are written; `None`: nowhere.
     dir: Option<PathBuf>,
+    /// Writes the history there.
+    writer: Option<Writer>,
     /// Counts the changes of the history, the bookmarks and the downloads,
     /// for the lists made of them.
     rev: u64,
@@ -43,7 +51,7 @@ pub struct WebStores {
     io: Io,
 }
 
-/// The files that are behind (the history knows by itself).
+/// The files that are behind (of the history the writer knows).
 #[derive(Debug, Default)]
 struct Unsaved {
     bookmarks: bool,
@@ -71,6 +79,7 @@ impl WebStores {
             bookmarks,
             sites: Sites::load(&dir.join(SITES)),
             downloads: Downloads::load(&dir.join(DOWNLOADS)),
+            writer: owner.then(|| Writer::new(dir.join(HISTORY), writer::Io::default())),
             dir: owner.then_some(dir),
             says: read.err().map(|err| {
                 eprintln!("nyx: cannot load the bookmarks: {err}");
@@ -134,13 +143,16 @@ impl WebStores {
         self.due
     }
 
-    /// Writes what changed. What cannot be written is tried again after the
-    /// next change.
+    /// Writes what changed, and has the history written by a thread. What
+    /// cannot be written is tried again after the next change.
     pub fn save(&mut self) {
         self.due = None;
         let Some(dir) = &self.dir else {
             return;
         };
+        if let Some(writer) = &self.writer {
+            writer.save(&self.history);
+        }
         let told = |what: &str, done: std::io::Result<()>| match done {
             Ok(()) => true,
             Err(err) => {
@@ -148,9 +160,6 @@ impl WebStores {
                 false
             }
         };
-        if self.history.dirty() {
-            told("the web history", self.history.save(&dir.join(HISTORY)));
-        }
         if self.unsaved.bookmarks {
             let held = self.bookmarks.held();
             let done = self.bookmarks.save(&dir.join(BOOKMARKS), &self.io);
@@ -171,6 +180,16 @@ impl WebStores {
         }
         if self.unsaved.downloads {
             self.unsaved.downloads = !told("the list of downloads", self.downloads.save(&dir.join(DOWNLOADS)));
+        }
+    }
+
+    /// `save`, and waits until the history is written too, for `most` at the
+    /// longest. Unless that ran out, no page it does not have comes back to
+    /// the disk after that.
+    pub fn save_now(&mut self, most: Duration) {
+        self.save();
+        if self.writer.as_ref().is_some_and(|w| !w.save_now(&self.history, most)) {
+            eprintln!("nyx: cannot save the web history: the disk takes too long");
         }
     }
 
@@ -324,7 +343,7 @@ mod tests {
         });
         s.downloaded(now + Duration::from_secs(3));
         assert_eq!((s.due(), s.rev()), (Some(now + DELAY), 3));
-        s.save();
+        s.save_now(Duration::MAX);
         assert_eq!(s.due(), None);
         for file in [HISTORY, BOOKMARKS, SITES, DOWNLOADS] {
             assert_eq!(mode(&dir.join(file)), 0o600, "{file}: the person's alone");
@@ -346,7 +365,7 @@ mod tests {
         let dir = folder("guest");
         let mut owner = WebStores::load(Some(dir.clone()), true);
         owner.history.visit("https://a.test/", "", 5, false);
-        owner.save();
+        owner.save_now(Duration::MAX);
         std::fs::write(dir.join(BOOKMARKS), "not a list").unwrap();
         let key = new_key();
         keep(&owner, &key, b"here");
@@ -358,7 +377,10 @@ mod tests {
         guest.bookmarked(Instant::now());
         guest.downloaded(Instant::now());
         assert_eq!(guest.due(), None);
+        assert!(guest.writer.is_none());
         guest.save();
+        guest.history.clear();
+        guest.save_now(Duration::MAX);
         let mut disk = OnDisk::default();
         guest.keep_state(&new_key(), Some(b"there"), false, &mut disk);
         guest.keep_state(&key, Some(&vec![7; MOST_STATE as usize + 1]), false, &mut disk);
@@ -386,7 +408,7 @@ mod tests {
         s.bookmarked(Instant::now());
         s.history.visit(url, "", 1, false);
         s.visited(Instant::now());
-        s.save();
+        s.save_now(Duration::MAX);
     }
 
     fn marked(s: &WebStores) -> Vec<&str> {

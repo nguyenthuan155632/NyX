@@ -65,19 +65,22 @@ fn history(dir: &Path, pages: usize) {
         assert!(number(&path) != before && std::fs::read_to_string(&path).unwrap() == text);
         took
     });
-    // A page visited again, and then all that `web_time` does once the save is
-    // due.
+    // A page visited again, and then all that the window's thread does once
+    // the save is due, or waits for when it is to be on disk at once.
     let mut n = 0;
-    measure("changed, then all of it saved", |rest| {
-        n += 1;
-        let title = format!("Visited for sample {n}");
-        stores.history.visit(&page(n % pages).url, &title, 1_800_000_000 + n as u64, false);
-        stores.visited(Instant::now());
-        let before = number(&path);
-        let took = time(rest, || stores.save());
-        assert!(number(&path) != before && std::fs::read_to_string(&path).unwrap().contains(&title));
-        took
-    });
+    for (what, save) in [("changed, and the save begun", WebStores::save as fn(&mut WebStores)), ("changed, until it is on disk", |s| s.save_now(QUITS))] {
+        measure(what, |rest| {
+            n += 1;
+            let title = format!("Visited for sample {n}");
+            stores.history.visit(&page(n % pages).url, &title, 1_800_000_000 + n as u64, false);
+            stores.visited(Instant::now());
+            let before = number(&path);
+            let took = time(rest, || save(&mut stores));
+            stores.save_now(QUITS);
+            assert!(number(&path) != before && std::fs::read_to_string(&path).unwrap().contains(&title));
+            took
+        });
+    }
     assert_eq!(stores.history.entries().count(), pages);
 }
 

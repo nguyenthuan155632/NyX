@@ -196,7 +196,8 @@ cargo test --release --bin nyx save_speed -- --ignored --nocapture
 **What is saved when.** `about_to_wait` runs at every turn of the event loop
 and saves only what is due. The web history is written whole 4 s after its
 first change (a page visited, or its title), so at most once in 4 s while
-pages come, and never when nothing changes; bookmarks, downloads and site
+pages come, and never when nothing changes. A thread writes it, from a copy;
+only clearing it and quitting wait for that. Bookmarks, downloads and site
 settings are written in the same call when they changed. The session is due
 1 s after the first change to a window, tab, pane or page. Then every window,
 shell and web view is asked where it is, and what differs is written. Both can
@@ -213,34 +214,41 @@ save mostly comes when the thread has slept: the processor has slowed down
 then. The thread has the priority of the window's. Each sample that writes is
 checked to have put a new file with the new content there. Milliseconds; each
 number is the middle one of three runs, which for the full history differ by
-up to 10 % at p50.
+up to 10 % at p50. "Before" is c8a1b9b, where the window's thread wrote the
+history itself.
 
 | | in a row: p50 | p95 | after a rest: p50 | p95 |
 |---|---|---|---|---|
 | **history of 200 pages, 41 KB**, as JSON | 0.04 | 0.05 | 0.12 | 0.15 |
 | copied, as for another thread | 0.01 | 0.03 | 0.04 | 0.05 |
 | the file replaced | 1.1 | 1.4 | 1.9 | 2.5 |
-| changed, then all of it saved | 1.2 | 1.6 | 2.0 | 2.6 |
+| changed and saved, before | 1.2 | 1.6 | 2.0 | 2.6 |
+| **the same now: a copy, and a thread started** | 0.06 | 0.08 | 0.10 | 0.14 |
+| the same until it is on disk | 1.4 | 1.7 | 2.2 | 2.9 |
 | **history of 20,000 pages (the most), 4.2 MB**, as JSON | 2.1 | 2.3 | 5.9 | 9.2 |
 | copied, as for another thread | 0.4 | 0.6 | 2.4 | 2.6 |
 | the file replaced | 2.3 | 6.1 | 6.3 | 8.7 |
-| changed, then all of it saved | 4.4 | 7.0 | 10.4 | 14.0 |
+| changed and saved, before | 4.4 | 7.0 | 10.4 | 14.0 |
+| **the same now: a copy, and a thread started** | 0.6 | 0.6 | 2.5 | 2.8 |
+| the same until it is on disk | 5.3 | 7.8 | 12.5 | 15.5 |
 | **session of 20 tabs, 6 KB**: its text, and the file replaced | 0.6 | 1.0 | 1.8 | 2.6 |
 | **state of one page, 64 KB**: the file replaced | 0.6 | 1.2 | 2.0 | 2.7 |
 
-A full history takes more than the frame after a rest, and half of it without
-one. Nearly all of that is the JSON and the file, which need no window; a copy
-for another thread takes a quarter of it or less. So the history is worth
-writing on a thread of its own. The rest of what is measured is well within
-the budget.
+Written by the window's thread, a full history took more than the frame after
+a rest, and half of it without one. Nearly all of that was the JSON and the
+file, which need no window; the copy for a thread that writes them takes a
+quarter of it or less. The rest of what is measured is well within the budget.
 
 **What this does not show.** On the window's thread as well, and not measured:
 asking each window for its frame, the kernel for the folder of each shell, and
-WebKit for the state of each page (`state_bytes`), which can be up to 8 MB. The
-files are not flushed to the disk (NyX does not ask for that either), so these
-are the times of the system's cache on a quiet machine: a busy or full disk
-takes longer. Longer addresses and titles than these (about 210 bytes a page)
-take more of everything.
+WebKit for the state of each page (`state_bytes`), of which up to 8 MB are
+kept. The files are not flushed to the disk (NyX does not ask for that either),
+so these are the times of the system's cache on a quiet machine: a busy or full
+disk takes longer. With 16 programs that never rest on the 12 cores, replacing
+the small file took 80 to 130 ms at p50 and 210 to 300 ms at p95, and the
+session and the states are still written by the window's thread. Longer
+addresses and titles than these (about 210 bytes a page) take more of
+everything.
 
 ---
 

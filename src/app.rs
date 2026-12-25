@@ -298,7 +298,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.clear_session();
         }
         self.end_downloads();
-        self.stores.save();
+        self.stores.save_now(webstores::QUITS);
         webview::chrome::quit();
     }
 
