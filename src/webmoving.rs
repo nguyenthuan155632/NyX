@@ -36,6 +36,9 @@ const MORE: usize = 2 * MOST;
 const TILE: u32 = 32;
 /// Changed samples of a tile up to which it may be a text caret.
 const CARET: u32 = 3 * 128;
+/// Most dots across a caret that is higher, or lies in two tiles: a sharp screen
+/// draws one of 2 x 18 pixels with 144 dots.
+const THIN: u32 = 6;
 /// Samples of a tile that may be as they never were before: the soft edges of
 /// what turns fall elsewhere each time.
 const EDGES: usize = 64;
@@ -158,6 +161,25 @@ impl Motion {
         false
     }
 
+    /// Whether what is not as before in `tile` and those around it is one upright
+    /// line, as a caret is.
+    fn is_line(&self, tile: usize) -> bool {
+        let grid = self.grid();
+        let (mut from, mut to) = ((u32::MAX, u32::MAX), (0, 0));
+        for r in (0..self.owed.len()).filter(|&other| self.owed[other] > 0 && grid.touch(tile, other)).map(|other| grid.rect(other)) {
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    let at = y as usize * self.last.stride() + x as usize * 3;
+                    if self.before.rgb[at..at + 3] != self.last.rgb[at..at + 3] {
+                        (from, to) = ((from.0.min(x), from.1.min(y)), (to.0.max(x + 1), to.1.max(y + 1)));
+                    }
+                }
+            }
+        }
+        let (wide, high) = (to.0.saturating_sub(from.0), to.1.saturating_sub(from.1));
+        (1..=THIN).contains(&wide) && high > 2 * wide
+    }
+
     /// When the next picture is to be taken; `None` once enough is known.
     pub fn next(&self) -> Option<Duration> {
         let owed = &self.owed;
@@ -174,7 +196,7 @@ impl Motion {
             || (self.gaps < SOME && self.changed.iter().any(|bits| bits & 3 != 0))
             || moving.iter().any(|&tile| self.is_new(tile))
             // It can still be on its way back: beside what moves, or a caret.
-            || (0..owed.len()).any(|tile| owed[tile] > 0 && !self.back[tile] && !moving.contains(&tile) && (near(tile) <= CARET || moving.iter().any(|&m| self.grid().touch(m, tile))));
+            || (0..owed.len()).any(|tile| owed[tile] > 0 && !self.back[tile] && !moving.contains(&tile) && (near(tile) <= CARET || self.is_line(tile) || moving.iter().any(|&m| self.grid().touch(m, tile))));
         on.then(|| GAPS[self.gaps % MOST])
     }
 
@@ -263,6 +285,11 @@ mod tests {
         // A caret, which only has two states.
         let caret = |i: &mut Image, t: u32| i.blank(Rect::new(40, 40, 2, 20), if t % 8 < 4 { [0; 3] } else { [250; 3] });
         for (was, from) in [(0, 4), (4, 1), (0, 6)] {
+            assert_eq!(look(&drawn(caret, was), |i, t| caret(i, t + from)).0, [0; 0], "{was} {from}");
+        }
+        // On a sharp screen, in two tiles, and seen first just as it went.
+        let caret = |i: &mut Image, t: u32| i.blank(Rect::new(48, 40, 4, 36), if t % 12 < 6 { [0; 3] } else { [250; 3] });
+        for (was, from) in [(0, 6), (6, 0), (0, 7), (3, 6)] {
             assert_eq!(look(&drawn(caret, was), |i, t| caret(i, t + from)).0, [0; 0], "{was} {from}");
         }
         // Nothing moves: that is known soon.
