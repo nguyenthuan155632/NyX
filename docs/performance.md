@@ -48,6 +48,22 @@ most it lists, for a few queries (ASCII and not), on all threads and on one:
 cargo test --release --bin nyx finder_speed -- --ignored --nocapture
 ```
 
+How `nyx web read --find` copes with the two kinds of page that once took it
+seconds: a line of marks that are never closed (up to 20,000), and one letter
+with a pile of accents (up to 60,000 pairs).
+
+```sh
+cargo test --release --bin nyx page_find_growth -- --ignored --nocapture
+```
+
+It prints the median of 21 searches for each of three sizes, each twice the
+one before, and how much longer each takes than the last. It fails when four
+times the page takes eight times as long or more, by the fastest search of
+each. A search that reads the page once takes about 4 times as long (20,000
+marks take 50 to 60 ms, 60,000 pairs 7 ms); one that goes back over the page
+for each mark or accent takes 16 times. The normal run counts the steps of the
+search instead of the time.
+
 A test that feeds 300 MiB of OSC 52 to the parser, to check that a
 clipboard string past its 256 MiB limit is dropped without being kept, is
 left out of the normal run for its memory; run it with:

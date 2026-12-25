@@ -152,6 +152,11 @@ NYX_SEARCH_DIRS=~/work NYX_SEARCH_QUERY="fn main" \
   cargo test --release --bin nyx search_speed -- --ignored --nocapture</code></pre>
 <p>The first times matching on 500,000 made-up paths, the most the finder lists, for a few queries (ASCII and not), on all threads and on one: the median of 7 runs. The second prints the time to list a folder, to the first lines found and to the end; the default is the current folder and <code>fn main</code>. <code>NYX_SEARCH_DIRS</code> takes several folders with <code>:</code> between them.</p>
 
+<h2>Words in a web page</h2>
+<p class="src">Source: <code>src/webfind.rs</code></p>
+<pre><code>cargo test --release --bin nyx page_find_growth -- --ignored --nocapture</code></pre>
+<p>Times <code>nyx web read --find</code> on the two kinds of page that once took it seconds: a line of marks that are never closed (up to 20,000), and one letter with a pile of accents (up to 60,000 pairs). It prints the median of 21 searches for each of three sizes, each twice the one before, and fails when four times the page takes eight times as long or more, by the fastest search of each. A search that reads the page once takes about 4 times as long; one that goes back over the page for each mark or accent takes 16 times. The normal tests count the steps of the search instead.</p>
+
 <h2>The editor</h2>
 <p class="src">Source: <code>crates/nyx-edit/benches/edit</code>, <code>crates/nyx-edit/tests/perf.rs</code></p>
 <h3>Method</h3>
